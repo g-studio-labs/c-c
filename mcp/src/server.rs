@@ -3436,6 +3436,24 @@ fn tool_defs() -> Value {
             }
         },
         {
+            "name": "add_doc_page_attachment",
+            "description": "Upload an image (or a PDF) to a doc page, from a local `path` or an `https` URL, and get back the `markdown` to paste into the page body (write_doc_page / append_doc_page). It does NOT write into the page: where it goes is up to you. An attachment that no page of a shared tree cites is NOT visible with the share link — cite it, or the person with the link sees a broken picture. For a proposals page, the convention is a table with the picture today next to the proposed one, each row carrying its point marker:\n| # | Page | Today | Proposal |\n|---|---|---|---|\n| [[3.2 aprobar]] | Reconstructive surgery | ![today](…/raw) | ![proposal](…/raw) |\nAn image inside a table cell shows as a thumbnail that opens full size. Only `https` URLs are fetched, by this machine (never by cac), up to 30 MB; the file type is decided by the bytes, never by the extension or the header, and anything that is not an image or a PDF is refused. Needs `docs:write`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string", "enum": ["space", "folder", "list"] },
+                    "ownerId": { "type": "string" },
+                    "pageId": { "type": "string", "description": "The page the picture belongs to, from list_doc_pages." },
+                    "path": { "type": "string", "description": "A file on this machine, absolute. Give this or `url`, not both." },
+                    "url": { "type": "string", "description": "An https address to download it from. Give this or `path`, not both." },
+                    "alt": { "type": "string", "description": "The picture's alternative text (what the markdown shows if it does not load). Defaults to the file name." },
+                    "fileName": { "type": "string", "description": "Name to store it under. Defaults to the file's own name." },
+                    "dryRun": { "type": "boolean", "description": "Validate the page and the token's permission without reading or writing." }
+                },
+                "required": ["kind", "ownerId", "pageId"]
+            }
+        },
+        {
             "name": "list_repo_docs",
             "description": "The markdown files of the GitHub repos linked to a space (docs as code): README, docs/… — each with its id, path and title, grouped by repo with its branch and when it last synced. Read-only: they are edited in the repository with a pull request, and cac's copy updates on every push to the default branch. Get the spaceId from list_task_spaces.",
             "inputSchema": {
@@ -3862,19 +3880,22 @@ fn attachment_source(args: &Value) -> Result<AttachmentSource, String> {
     }
 }
 
+/// El último tramo de una dirección, sin consulta ni ancla.
+fn url_file_name(url: &str) -> String {
+    url.rsplit('/')
+        .next()
+        .map(|s| s.split(['?', '#']).next().unwrap_or(s).to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "attachment".to_string())
+}
+
 /// Los bytes, el tipo y el nombre por defecto. Una ruta pasa por las mismas
 /// guardas que soltar un fichero en la app (`dropped::read_path`).
 fn load_source(source: &AttachmentSource) -> Result<(Vec<u8>, String, String), String> {
     match source {
         AttachmentSource::Url(url) => {
             let (bytes, ctype) = fetch_bytes(url)?;
-            let name = url
-                .rsplit('/')
-                .next()
-                .map(|s| s.split(['?', '#']).next().unwrap_or(s).to_string())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "attachment".to_string());
-            Ok((bytes, ctype, name))
+            Ok((bytes, ctype, url_file_name(url)))
         }
         AttachmentSource::Path(path) => {
             let bytes = crate::dropped::read_path(path).map_err(|e| match e.as_str() {
@@ -3909,6 +3930,94 @@ fn attachment_markdown(file_name: &str, content_type: &str, url: &str) -> String
     } else {
         format!("[{file_name}]({url})")
     }
+}
+
+/// Lo más grande que cac guarda como adjunto.
+const DOC_ATTACHMENT_MAX: usize = 30 * 1024 * 1024;
+
+/// Suma un trozo de lo que se baja, o corta en cuanto pasa del tope: leer sin
+/// tope dejaría que una dirección cualquiera llenara la memoria de quien la
+/// escribió.
+fn push_capped(buf: &mut Vec<u8>, chunk: &[u8], max: usize) -> Result<(), String> {
+    if buf.len() + chunk.len() > max {
+        return Err(format!("the file is bigger than the {} MB an attachment can be", max / (1024 * 1024)));
+    }
+    buf.extend_from_slice(chunk);
+    Ok(())
+}
+
+/// Sólo `https`: el MCP baja el fichero en la máquina de quien lo corre, y con
+/// `http` cualquiera en el camino cambiaría lo que se sube a la página.
+fn require_https(url: &str) -> Result<(), String> {
+    if url.len() >= 8 && url[..8].eq_ignore_ascii_case("https://") {
+        Ok(())
+    } else {
+        Err("only https:// addresses are fetched".into())
+    }
+}
+
+/// Baja una dirección `https` leyendo a trozos con tope. El tipo que diga la
+/// cabecera no se usa: lo decide `sniff_attachment`.
+fn fetch_https_capped(url: &str, max: usize) -> Result<Vec<u8>, String> {
+    require_https(url)?;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(120))
+            // Una redirección a http se saltaría la regla de arriba.
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.url().scheme() == "https" && attempt.previous().len() < 5 {
+                    attempt.follow()
+                } else {
+                    attempt.stop()
+                }
+            }))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let mut res = client.get(url).send().await.map_err(|e| format!("could not fetch {url}: {e}"))?;
+        if !res.status().is_success() {
+            return Err(format!("could not fetch {url}: {}", res.status()));
+        }
+        if res.content_length().is_some_and(|n| n as usize > max) {
+            return Err(format!("the file is bigger than the {} MB an attachment can be", max / (1024 * 1024)));
+        }
+        let mut buf = Vec::new();
+        while let Some(chunk) = res.chunk().await.map_err(|e| e.to_string())? {
+            push_capped(&mut buf, &chunk, max)?;
+        }
+        Ok(buf)
+    })
+}
+
+/// El tipo de lo que se sube, mirando los bytes: imágenes y PDF. Un `.png` que
+/// es HTML no pasa, y ni la extensión ni la cabecera deciden nada.
+fn sniff_attachment(bytes: &[u8]) -> Option<&'static str> {
+    let at = |n: usize, what: &[u8]| bytes.get(n..n + what.len()) == Some(what);
+    if at(0, b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if at(0, b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if at(0, b"GIF87a") || at(0, b"GIF89a") {
+        Some("image/gif")
+    } else if at(0, b"RIFF") && at(8, b"WEBP") {
+        Some("image/webp")
+    } else if at(4, b"ftyp") && (at(8, b"avif") || at(8, b"avis")) {
+        Some("image/avif")
+    } else if at(4, b"ftyp") && (at(8, b"heic") || at(8, b"heix") || at(8, b"mif1")) {
+        Some("image/heic")
+    } else if at(0, b"%PDF-") {
+        Some("application/pdf")
+    } else {
+        None
+    }
+}
+
+/// El texto alternativo sin lo que rompería el markdown de una imagen.
+fn clean_alt(alt: &str) -> String {
+    alt.chars().filter(|c| !matches!(c, '[' | ']' | '\n' | '\r')).collect::<String>().trim().to_string()
 }
 
 /// Un servicio desplegable de un servidor, por su id. La ruta lista todos: no
@@ -4466,6 +4575,43 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 // Listo para pegar: quien llama no tiene por qué saber cómo
                 // escribe cac la referencia a un adjunto.
                 "markdown": attachment_markdown(&file_name, &ctype, rel),
+            }))
+        }
+
+        "add_doc_page_attachment" => {
+            let (kind, id, page) = page_target(cfg, args)?;
+            let source = attachment_source(args)?;
+            let view = api_get(cfg, &format!("/api/v1/docs/{kind}/{id}/pages/{page}"));
+            if arg_bool(args, "dryRun") {
+                return dry_run(cfg, "docs:write", view);
+            }
+            let doc_id = view?
+                .get("page")
+                .and_then(|p| p.get("docId"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .ok_or("cac did not say which document that page belongs to")?;
+            let (bytes, default_name) = match &source {
+                AttachmentSource::Url(url) => {
+                    let bytes = fetch_https_capped(url, DOC_ATTACHMENT_MAX)?;
+                    (bytes, url_file_name(url))
+                }
+                AttachmentSource::Path(_) => {
+                    let (bytes, _, name) = load_source(&source)?;
+                    (bytes, name)
+                }
+            };
+            let ctype = sniff_attachment(&bytes).ok_or("only images (png, jpeg, gif, webp, avif, heic) and PDF can go on a page, judging by the file's bytes")?;
+            let file_name = arg_str(args, "fileName").unwrap_or(default_name);
+            let att = api_upload(cfg, &format!("/api/v1/docs/{}/attachments", urlencode(&doc_id)), &file_name, ctype, bytes)?;
+            let rel = att.get("url").and_then(|v| v.as_str()).unwrap_or_default();
+            let alt = arg_str(args, "alt").map(|a| clean_alt(&a)).filter(|a| !a.is_empty()).unwrap_or_else(|| clean_alt(&file_name));
+            Ok(json!({
+                "id": att.get("id"),
+                "fileName": att.get("fileName"),
+                "bytes": att.get("bytes"),
+                "markdown": attachment_markdown(&alt, ctype, rel),
+                "note": "Not written into the page: paste `markdown` where it goes. Until a page cites it, the share link does not show it.",
             }))
         }
 
@@ -9472,6 +9618,60 @@ mod tests {
             let props = &tool(&defs, name)["inputSchema"]["properties"];
             assert!(props.get("path").is_some() && props.get("url").is_some(), "{name}");
         }
+    }
+
+    /// Sólo `https`, y lo que se baja tiene tope. Mutantes: aceptar `http`, o
+    /// sumar trozos sin mirar el tope.
+    #[test]
+    fn add_doc_page_attachment_refuses_plain_http_and_oversize() {
+        assert!(require_https("https://cdn.example/a.png").is_ok());
+        assert!(require_https("HTTPS://cdn.example/a.png").is_ok());
+        for bad in ["http://cdn.example/a.png", "ftp://x/a.png", "//cdn.example/a.png", "file:///etc/passwd", "cdn.example/a.png", ""] {
+            assert!(require_https(bad).is_err(), "{bad}");
+        }
+        // Se rechaza antes de abrir ninguna conexión.
+        let said = fetch_https_capped("http://cdn.example/a.png", DOC_ATTACHMENT_MAX).unwrap_err();
+        assert!(said.contains("https"), "{said}");
+
+        let mut buf = Vec::new();
+        assert!(push_capped(&mut buf, &[0; 6], 10).is_ok());
+        assert!(push_capped(&mut buf, &[0; 4], 10).is_ok(), "justo en el tope cabe");
+        assert!(push_capped(&mut buf, &[0], 10).is_err(), "un byte más no");
+        assert_eq!(buf.len(), 10, "lo que no cabe no se guarda");
+        assert!(push_capped(&mut Vec::new(), &[0; 11], 10).is_err(), "un trozo solo ya pasado del tope");
+    }
+
+    /// El tipo se decide por los bytes. Mutante: fiarse de lo que diga el nombre.
+    #[test]
+    fn add_doc_page_attachment_checks_the_type_by_its_bytes() {
+        let html = b"<!doctype html><html><script>alert(1)</script></html>";
+        assert_eq!(sniff_attachment(html), None, "un .png que es HTML se rechaza");
+        assert_eq!(sniff_attachment(b""), None);
+        assert_eq!(sniff_attachment(b"\x89PNG"), None, "la firma entera, no un trozo");
+        assert_eq!(sniff_attachment(b"\x89PNG\r\n\x1a\nrest"), Some("image/png"));
+        assert_eq!(sniff_attachment(b"\xff\xd8\xff\xe0rest"), Some("image/jpeg"));
+        assert_eq!(sniff_attachment(b"GIF89arest"), Some("image/gif"));
+        assert_eq!(sniff_attachment(b"RIFF\0\0\0\0WEBPrest"), Some("image/webp"));
+        assert_eq!(sniff_attachment(b"RIFF\0\0\0\0WAVErest"), None, "un wav no es una imagen");
+        assert_eq!(sniff_attachment(b"\0\0\0\x18ftypavif"), Some("image/avif"));
+        assert_eq!(sniff_attachment(b"\0\0\0\x18ftypheic"), Some("image/heic"));
+        assert_eq!(sniff_attachment(b"%PDF-1.7"), Some("application/pdf"));
+        assert_eq!(sniff_attachment(b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"), None, "un SVG puede llevar scripts");
+    }
+
+    /// La herramienta existe, pide la página y dice lo que el agente tiene que
+    /// saber: que no escribe en la página y que sin citarla no se ve.
+    #[test]
+    fn add_doc_page_attachment_says_how_to_show_the_picture() {
+        let defs = tool_defs();
+        let def = tool(&defs, "add_doc_page_attachment");
+        assert_eq!(def["inputSchema"]["required"], json!(["kind", "ownerId", "pageId"]));
+        for key in ["path", "url", "alt", "dryRun"] {
+            assert!(def["inputSchema"]["properties"].get(key).is_some(), "{key}");
+        }
+        let said = def["description"].as_str().unwrap();
+        assert!(said.contains("cite") && said.contains("NOT visible") && said.contains("[[3.2 aprobar]]") && said.contains("docs:write"), "{said}");
+        assert_eq!(clean_alt("la [foto]\nde hoy"), "la fotode hoy");
     }
 
     #[test]

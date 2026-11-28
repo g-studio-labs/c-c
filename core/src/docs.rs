@@ -14,6 +14,7 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
+use crate::ApiError;
 use crate::doc_edit::{DocEdit, DocEditWhat, DocLeave};
 use crate::doc_header::DocInfo;
 use crate::doc_links::{DocJump, DocLinkFailure};
@@ -447,6 +448,39 @@ impl Core {
 }
 
 impl Docs {
+    /// Sube un fichero (imagen o PDF) a un documento y devuelve cómo queda
+    /// citado. Una página compartida sólo enseña los adjuntos que alguna
+    /// página del árbol cita, así que subirlo no basta: hay que pegar la
+    /// referencia en el cuerpo.
+    pub async fn upload_attachment(&self, doc_id: &str, file_name: &str, bytes: Vec<u8>) -> Result<DocAttachment, ApiError> {
+        crate::task::attachment_fits(bytes.len() as u64)?;
+        let (content_type, body) = crate::task::multipart(file_name, &bytes);
+        self.core.upload(&doc_attachment_path(doc_id), &content_type, body).await
+    }
+}
+
+/// Ruta de subida de adjuntos de un documento.
+pub(crate) fn doc_attachment_path(doc_id: &str) -> String {
+    format!("/api/v1/docs/{doc_id}/attachments")
+}
+
+/// Un adjunto de un documento. Espejo de `domain.DocAttachment`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocAttachment {
+    pub id: String,
+    /// Relativa al servidor (`/api/v1/docs/<doc>/attachments/<id>/raw`): es la que se cita.
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub file_name: String,
+    #[serde(default)]
+    pub content_type: String,
+    #[serde(default)]
+    pub bytes: u64,
+}
+
+impl Docs {
     pub fn state(&self) -> DocsState {
         self.core.inner.docs.lock().expect("docs lock").clone()
     }
@@ -651,6 +685,20 @@ impl Docs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Los adjuntos de un documento se suben a su ruta, no a la de una tarea
+    /// ni a la de una nota, y lo que contesta el servidor se lee tal cual.
+    ///
+    /// Roturas que atrapa: subir a otra ruta (una imagen que «sube» y no
+    /// aparece); perder la dirección con la que queda citada.
+    #[test]
+    fn a_doc_attachment_goes_to_its_documents_route() {
+        assert_eq!(doc_attachment_path("d1"), "/api/v1/docs/d1/attachments");
+        let reply = r#"{"id":"a1","url":"/api/v1/docs/d1/attachments/a1/raw","fileName":"hoy.png","contentType":"image/png","bytes":2048}"#;
+        let att: DocAttachment = serde_json::from_str(reply).unwrap();
+        assert_eq!(att.url, "/api/v1/docs/d1/attachments/a1/raw");
+        assert_eq!((att.file_name.as_str(), att.content_type.as_str(), att.bytes), ("hoy.png", "image/png", 2048));
+    }
 
     /// Mientras llega no se dice «vacío», y al recargar lo que ya se leía no
     /// se cambia por un «cargando».

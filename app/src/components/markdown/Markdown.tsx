@@ -1,6 +1,6 @@
 import { slugify } from "@/lib/headings";
 import { useT } from "@/lib/i18n";
-import { createElement, useMemo, useState, type ReactNode } from "react";
+import { createContext, createElement, useContext, useMemo, useState, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import { isPageHref } from "./page-block";
 import MermaidDiagram from "@/components/markdown/MermaidDiagram";
@@ -233,6 +233,18 @@ export default function Markdown({
             // Con lo que traiga (un `<p align="center">` de un README).
             return <p {...rest}>{children}</p>;
           },
+          // Una celda dice a sus imágenes que van en una tabla: ahí son
+          // miniaturas (una columna «hoy | propuesta» las pone lado a lado).
+          td: ({ node: _node, ...rest }) => (
+            <InCell.Provider value={true}>
+              <td {...rest} />
+            </InCell.Provider>
+          ),
+          th: ({ node: _node, ...rest }) => (
+            <InCell.Provider value={true}>
+              <th {...rest} />
+            </InCell.Provider>
+          ),
           img: ({ src, alt, width, height }) => (
             <Imagen
               src={mediaSrc(typeof src === "string" ? (imageSrc ? (imageSrc(src) ?? undefined) : src) : undefined)}
@@ -257,6 +269,12 @@ export default function Markdown({
  * would be trapped by any ancestor with a transform or its own scroll — and
  * comments live inside exactly that kind of drawer.
  */
+
+/** Si lo que se pinta está dentro de una celda de tabla. */
+const InCell = createContext(false);
+
+/** El tope de alto de una imagen en una celda: una miniatura, que abre entera al pulsarla. */
+const CELL_IMAGE_MAX = "max-h-40";
 
 /**
  * Una imagen del texto, y qué se enseña cuando ya no está.
@@ -284,6 +302,7 @@ function Imagen({
 }) {
   const { t } = useT();
   const [roto, setRoto] = useState(false);
+  const inCell = useContext(InCell);
 
   if (!src || roto) {
     return (
@@ -313,7 +332,7 @@ function Imagen({
       className={cn(
         "my-2 cursor-zoom-in rounded-md border object-contain",
         // Con tamaño puesto a mano, ése manda; sin él, el tope de siempre.
-        width || height ? "max-w-full" : "max-h-80",
+        width || height ? "max-w-full" : inCell ? CELL_IMAGE_MAX : "max-h-80",
         // Una imagen en un enlace va en línea y sin marco: es una insignia o
         // un logo, y una fila de ellas tiene que quedar en una fila.
         "[a_&]:my-0 [a_&]:inline [a_&]:cursor-pointer [a_&]:rounded-none [a_&]:border-0 [a_&]:align-middle",
