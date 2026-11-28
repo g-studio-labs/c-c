@@ -81,8 +81,9 @@ func TestTheBasecampWebhookIsA404ForAnUnknownSecret(t *testing.T) {
 func TestOnlyMembersSeeWhatAwaitsAReply(t *testing.T) {
 	db, cleanup := githubDB(t)
 	defer cleanup()
+	// org_memberships: de ahí salen las empresas del equipo (external/team).
 	if err := db.AutoMigrate(&domain.BasecampConnection{}, &domain.BasecampProject{}, &domain.BasecampPerson{},
-		&domain.BasecampLink{}, &domain.BasecampEvent{}, &domain.BasecampThread{}); err != nil {
+		&domain.BasecampLink{}, &domain.BasecampEvent{}, &domain.BasecampThread{}, &domain.OrgMembership{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&domain.BasecampProject{OrgID: "org-1", SpaceID: "sp-1", ProjectID: 42, Name: "Proteus",
@@ -118,8 +119,34 @@ func TestOnlyMembersSeeWhatAwaitsAReply(t *testing.T) {
 		strings.Contains(rec.Body.String(), "Ya contestado") {
 		t.Fatalf("a viewer of org-1: %d %s", rec.Code, rec.Body.String())
 	}
+	if !strings.Contains(rec.Body.String(), `"external":`) || !strings.Contains(rec.Body.String(), `"team":`) {
+		t.Fatalf("lastExternal does not say which side the person is on: %s", rec.Body.String())
+	}
 	rec = call("org-2", domain.OrgRoleAdmin)
 	if rec.Code == http.StatusOK || strings.Contains(rec.Body.String(), "Hilo del cliente") {
 		t.Fatalf("an admin of another org: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Lanzar la carga es de un admin (command-and-control-581). Este servidor
+	// no tiene la app de Basecamp: al admin le contesta que no está
+	// configurado, sin llegar a apuntar nada.
+	post := func(role domain.OrgRole) *httptest.ResponseRecorder {
+		pair, err := repository.GenerateTokens("u-1", "ana", false, []domain.OrgMembershipClaim{{OrgID: "org-1", Role: role}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/organizations/org-1/basecamp/backfill",
+			strings.NewReader(`{"since":"2026-11-01"}`))
+		req.Header.Set("Authorization", "Bearer "+pair.AccessToken)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := post(domain.OrgRoleMember); rec.Code != http.StatusForbidden {
+		t.Fatalf("a member launched a backfill: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := post(domain.OrgRoleAdmin); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "basecamp-off") {
+		t.Fatalf("an admin without the Basecamp app: %d %s", rec.Code, rec.Body.String())
 	}
 }

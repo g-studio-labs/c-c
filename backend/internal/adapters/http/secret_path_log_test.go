@@ -148,6 +148,7 @@ var publicPathParams = map[string]bool{
 	"orgId":          true,
 	"userId":         true,
 	"projectId":      true,
+	"runId":          true,
 	"personId":       true,
 	"recordingId":    true,
 	"ref":            true,
