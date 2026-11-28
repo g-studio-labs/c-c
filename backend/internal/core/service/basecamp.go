@@ -105,6 +105,10 @@ type BasecampService struct {
 	// (journalOut). enrichTimeout: el plazo para completarlo.
 	journal       *EventJournal
 	enrichTimeout time.Duration
+	// pacer: el ritmo de la carga y el barrido; spawn: cómo se lanza una
+	// carga (basecamp_backfill.go).
+	pacer basecampPacer
+	spawn func(func())
 }
 
 func NewBasecampService(repo *repository.BasecampRepository, cfg BasecampConfig, hub *events.Hub,
@@ -446,6 +450,20 @@ func (s *BasecampService) Start(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-t.C:
+			}
+		}
+	}()
+	// El barrido de Docs & Files, aparte: lo que no llega por webhook tiene
+	// que salir en menos de una hora (command-and-control-581).
+	go func() {
+		t := time.NewTicker(basecampSweepEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				s.SweepFiles(ctx)
 			}
 		}
 	}()

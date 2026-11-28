@@ -1,0 +1,367 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/guz-studio/cac/backend/internal/core/domain"
+)
+
+// La carga de hilos desde una fecha y el barrido de Docs & Files
+// (command-and-control-581), contra el Basecamp de mentira de
+// basecamp_test.go.
+
+// countingPacer: el ritmo de las pruebas. No espera de verdad: apunta cada
+// Wait y lo que se le pide dormir.
+type countingPacer struct {
+	mu     sync.Mutex
+	waits  int
+	sleeps []time.Duration
+}
+
+func (p *countingPacer) Wait(context.Context) error {
+	p.mu.Lock()
+	p.waits++
+	p.mu.Unlock()
+	return nil
+}
+
+func (p *countingPacer) Sleep(_ context.Context, d time.Duration) error {
+	p.mu.Lock()
+	p.sleeps = append(p.sleeps, d)
+	p.mu.Unlock()
+	return nil
+}
+
+var (
+	// bcJavier: de otra empresa y sin marcar cliente, como la gente de TCG en
+	// su propia cuenta de Basecamp.
+	bcJavier = domain.BasecampPersonWire{ID: 500, Name: "Javier", EmailAddress: "javier@xtc.com",
+		Company: &domain.BasecampCompany{ID: 3, Name: "XTC"}}
+	// bcDwit: la cuenta genérica del equipo, de la empresa del equipo y sin
+	// casar con nadie.
+	bcDwit = domain.BasecampPersonWire{ID: 600, Name: "Dwit", EmailAddress: "hola@dwit.mx",
+		Company: &domain.BasecampCompany{ID: 1, Name: "DWIT"}}
+	// bcStranger: sin empresa: no se sabe de qué lado está.
+	bcStranger = domain.BasecampPersonWire{ID: 700, Name: "Quién", EmailAddress: "quien@x.com"}
+	// bcPartner: de la empresa del cliente, sin marcar cliente.
+	bcPartner = domain.BasecampPersonWire{ID: 800, Name: "Socia", EmailAddress: "socia@proteus.com",
+		Company: &domain.BasecampCompany{ID: 2, Name: "Proteus"}}
+)
+
+// bcPeopleWithCompanies: la gente del proyecto con su empresa.
+const bcPeopleWithCompanies = `[
+	{"id":101,"name":"Ana Bc","email_address":"ana@dwit.mx","attachable_sgid":"sgid-ana","company":{"id":1,"name":"DWIT"}},
+	{"id":102,"name":"Bob Bc","email_address":"bob@dwit.mx","attachable_sgid":"sgid-bob","company":{"id":1,"name":"DWIT"}},
+	{"id":200,"name":"Cliente","email_address":"cliente@proteus.com","client":true,"company":{"id":2,"name":"Proteus"}},
+	{"id":500,"name":"Javier","email_address":"javier@xtc.com","company":{"id":3,"name":"XTC"}},
+	{"id":600,"name":"Dwit","email_address":"hola@dwit.mx","company":{"id":1,"name":"DWIT"}}]`
+
+func bcURL(kind string, id int64) string {
+	return fmt.Sprintf("https://3.basecamp.com/%d/buckets/%d/%s/%d", bcAccount, bcProject, kind, id)
+}
+
+func bcItem(typ string, id int64, at string, who domain.BasecampPersonWire, title, content string, parent map[string]any) map[string]any {
+	m := map[string]any{"id": id, "type": typ, "created_at": at, "title": title, "content": content,
+		"app_url": bcURL("recordings", id), "creator": who,
+		"bucket": map[string]any{"id": bcProject, "name": "Proteus", "type": "Project"}}
+	if parent != nil {
+		m["parent"] = parent
+	}
+	return m
+}
+
+const (
+	bcMessage  = int64(7100)
+	bcDocument = int64(7200)
+	bcUpload   = int64(7300)
+	bcUpload2  = int64(7400)
+)
+
+// seedHistory: lo que hay en Basecamp desde antes de conectar, del más nuevo
+// al más viejo, como lo da la API:
+//   - un mensaje del cliente (3-nov) que Ana contestó (4-nov): no espera;
+//   - dos comentarios del cliente en el to-do (4 y 5-nov): espera desde el 4;
+//   - un documento de Javier (6-nov): espera;
+//   - un fichero de Ana (7-nov): no espera;
+//   - un fichero de la cuenta «Dwit» (8-nov): espera, del equipo sin casar;
+//   - un comentario viejo (20-oct), de antes de la fecha.
+func seedHistory(f *bcFixture) {
+	msg := map[string]any{"id": bcMessage, "title": "Arranque", "type": "Message", "app_url": bcURL("messages", bcMessage)}
+	todo := map[string]any{"id": bcTodo, "title": "Arreglar el login", "type": "Todo", "app_url": bcURL("todos", bcTodo)}
+	f.fake.mu.Lock()
+	defer f.fake.mu.Unlock()
+	f.fake.peopleJSON = bcPeopleWithCompanies
+	f.fake.listed["Message"] = []map[string]any{
+		bcItem("Message", bcMessage, "2026-11-03T10:00:00Z", bcClient, "Arranque", "<div>¿Empezamos?</div>", nil),
+	}
+	f.fake.listed["Comment"] = []map[string]any{
+		bcItem("Comment", 8105, "2026-11-05T10:00:00Z", bcClient, "Re: Arreglar el login", "<div>¿Y el login?</div>", todo),
+		bcItem("Comment", 8103, "2026-11-04T12:00:00Z", bcClient, "Re: Arreglar el login", "<div>¿Hay noticias?</div>", todo),
+		bcItem("Comment", 8104, "2026-11-04T10:00:00Z", bcAna, "Re: Arranque", "<div>Sí</div>", msg),
+		bcItem("Comment", 8101, "2026-10-20T10:00:00Z", bcClient, "Re: Arranque", "<div>viejo</div>", msg),
+		bcItem("Comment", 8100, "2026-10-19T10:00:00Z", bcClient, "Re: Arranque", "<div>más viejo</div>", msg),
+	}
+	f.fake.listed["Document"] = []map[string]any{
+		bcItem("Document", bcDocument, "2026-11-06T10:00:00Z", bcJavier, "Sistema de hubs", "<div>Va el documento</div>", nil),
+	}
+	f.fake.listed["Upload"] = []map[string]any{
+		bcItem("Upload", bcUpload2, "2026-11-08T10:00:00Z", bcDwit, "plano.pdf", "", nil),
+		bcItem("Upload", bcUpload, "2026-11-07T10:00:00Z", bcAna, "logo.png", "", nil),
+	}
+}
+
+func (f *bcFixture) backfill(t *testing.T, apply bool) *domain.BasecampBackfillReport {
+	t.Helper()
+	opts := backfillOptions{apply: apply, syncPeople: apply, types: domain.BasecampBackfillTypes}
+	rep, err := f.svc.Backfill(context.Background(), "org-1", time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), opts)
+	if err != nil {
+		t.Fatalf("backfill (apply=%v): %v", apply, err)
+	}
+	return rep
+}
+
+func (f *bcFixture) count(t *testing.T, model any) int64 {
+	t.Helper()
+	var n int64
+	if err := f.db.Model(model).Count(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func awaitingIDs(list []domain.BasecampAwaiting) []int64 {
+	out := []int64{}
+	for _, a := range list {
+		out = append(out, a.RecordingID)
+	}
+	return out
+}
+
+// El ensayo cuenta lo que haría la carga sin escribir nada; aplicada hace
+// exactamente eso; y volver a aplicarla no cambia nada.
+//
+// Roturas que atrapa: que el ensayo escriba hilos o personas; contar en el
+// ensayo otra cosa que lo que hace la carga; aplicar del más nuevo al más
+// viejo (el to-do esperaría desde el último comentario del cliente, no desde
+// el primero); leer lo de antes de la fecha; que una segunda carga duplique o
+// mueva algo, o que su ensayo cuente como nuevos los que ya esperaban.
+func TestABackfillDryRunCountsWhatTheRealOneDoes(t *testing.T) {
+	f := newBasecampFixture(t)
+	f.svc.WithPacer(&countingPacer{})
+	seedHistory(f)
+	people := f.count(t, &domain.BasecampPerson{})
+
+	dry := f.backfill(t, false)
+	if n := f.count(t, &domain.BasecampThread{}); n != 0 {
+		t.Fatalf("a dry run wrote %d threads", n)
+	}
+	if n := f.count(t, &domain.BasecampPerson{}); n != people {
+		t.Fatalf("a dry run wrote people: %d → %d", people, n)
+	}
+	want := map[string]int{"Message": 1, "Comment": 3, "Document": 1, "Upload": 2}
+	if fmt.Sprint(dry.Read) != fmt.Sprint(want) || dry.Threads != 5 || dry.NewThreads != 5 ||
+		dry.AwaitingBefore != 0 || dry.AwaitingAfter != 3 || dry.NowAwaiting != 3 || dry.Projects != 1 || len(dry.Errors) != 0 {
+		t.Fatalf("dry run report: %+v", dry)
+	}
+
+	real := f.backfill(t, true)
+	if real.Threads != dry.Threads || real.NewThreads != dry.NewThreads || real.AwaitingAfter != dry.AwaitingAfter ||
+		real.NowAwaiting != dry.NowAwaiting || fmt.Sprint(real.Read) != fmt.Sprint(dry.Read) {
+		t.Fatalf("the real run did not do what the dry run said:\n dry  %+v\n real %+v", dry, real)
+	}
+	if got := awaitingIDs(f.awaiting(t)); fmt.Sprint(got) != fmt.Sprint([]int64{bcTodo, bcDocument, bcUpload2}) {
+		t.Fatalf("awaiting after the backfill: %v", got)
+	}
+	if th := f.thread(t, bcMessage); th.AwaitingReply || th.LastTeamReplyByID != "u-ana" {
+		t.Fatalf("the message Ana answered is %+v", th)
+	}
+	if th := f.thread(t, bcTodo); th.AwaitingSince == nil || !th.AwaitingSince.Equal(time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)) {
+		t.Fatalf("the to-do should await since the client's first comment: %+v", th.AwaitingSince)
+	}
+
+	dryAgain := f.backfill(t, false)
+	if dryAgain.NowAwaiting != 0 || dryAgain.AwaitingBefore != 3 || dryAgain.AwaitingAfter != 3 || dryAgain.NewThreads != 0 {
+		t.Fatalf("a dry run over what is already loaded: %+v", dryAgain)
+	}
+	again := f.backfill(t, true)
+	if again.NewThreads != 0 || again.NowAwaiting != 0 || again.AwaitingBefore != 3 || again.AwaitingAfter != 3 {
+		t.Fatalf("a second run changed something: %+v", again)
+	}
+	if n := f.count(t, &domain.BasecampThread{}); n != 5 {
+		t.Fatalf("after two runs there are %d threads", n)
+	}
+}
+
+// La lista se lee página a página y se para al pasar de la fecha, al ritmo
+// del pacer, y un 429 se espera lo que pide y se reintenta.
+//
+// Roturas que atrapa: seguir leyendo páginas de antes de la fecha; llamar
+// sin pasar por el pacer; rendirse (o no esperar) ante un 429.
+func TestABackfillPagesUntilTheDateAndWaitsOutA429(t *testing.T) {
+	f := newBasecampFixture(t)
+	p := &countingPacer{}
+	f.svc.WithPacer(p)
+	seedHistory(f)
+	f.fake.mu.Lock()
+	f.fake.listTooMany = 1
+	f.fake.mu.Unlock()
+
+	rep := f.backfill(t, false)
+	if rep.Read["Comment"] != 3 || len(rep.Errors) != 0 {
+		t.Fatalf("report: %+v", rep)
+	}
+	f.fake.mu.Lock()
+	calls := append([]url.Values(nil), f.fake.listCalls...)
+	f.fake.mu.Unlock()
+	comments := 0
+	for _, q := range calls {
+		if q.Get("type") == "Comment" {
+			comments++
+			if q.Get("page") == "3" {
+				t.Fatalf("read page 3 of comments, all of it older than the date")
+			}
+		}
+	}
+	// La primera llamada fue el 429 (de Message); los comentarios, dos páginas.
+	if comments != 2 {
+		t.Fatalf("comment pages read: %d (%v)", comments, calls)
+	}
+	if p.waits != len(calls) || p.waits != rep.Requests {
+		t.Fatalf("pacer waits %d, calls %d, reported %d", p.waits, len(calls), rep.Requests)
+	}
+	if len(p.sleeps) != 1 || p.sleeps[0] != 2*time.Second {
+		t.Fatalf("after a 429 it slept %v", p.sleeps)
+	}
+}
+
+// El barrido de Docs & Files sólo lee documentos y ficheros, los mete como
+// hilos esperando acuse, y no duplica ni pisa lo que llegó por webhook.
+//
+// Roturas que atrapa: barrer otros tipos; no dejar el documento de fuera
+// esperando; que un fichero ya contestado por el equipo (por webhook)
+// vuelva a esperar; dos hilos para un mismo recording.
+func TestTheSweepBringsNewDocsAndFilesWithoutDuplicatingWebhooks(t *testing.T) {
+	f := newBasecampFixture(t)
+	f.svc.WithPacer(&countingPacer{})
+	f.now = time.Date(2026, 11, 8, 11, 0, 0, 0, time.UTC)
+	seedHistory(f)
+	// El equipo ya contestó en el fichero de «Dwit» por webhook, después de
+	// subirse.
+	reply := commentAt(9500, 9501, bcAna, "<div>Recibido</div>", "2026-11-08T10:30:00Z")
+	reply = []byte(strings.NewReplacer(fmt.Sprintf(`"id":%d`, bcTodo), fmt.Sprintf(`"id":%d`, bcUpload2),
+		`"type":"Todo"`, `"type":"Upload"`).Replace(string(reply)))
+	f.deliver(t, reply)
+
+	f.svc.SweepFiles(context.Background())
+
+	f.fake.mu.Lock()
+	for _, q := range f.fake.listCalls {
+		if typ := q.Get("type"); typ != "Document" && typ != "Upload" {
+			f.fake.mu.Unlock()
+			t.Fatalf("the sweep read %q", typ)
+		}
+	}
+	f.fake.mu.Unlock()
+	// La ventana es de tres horas: el documento del 6-nov no entra; sí los
+	// ficheros del 8.
+	if got := awaitingIDs(f.awaiting(t)); len(got) != 0 {
+		t.Fatalf("awaiting after the sweep: %v", got)
+	}
+	var n int64
+	f.db.Model(&domain.BasecampThread{}).Where("recording_id = ?", bcUpload2).Count(&n)
+	if n != 1 {
+		t.Fatalf("threads for the upload: %d", n)
+	}
+
+	// Un documento nuevo de Javier, dentro de la ventana: entra esperando.
+	f.fake.mu.Lock()
+	f.fake.listed["Document"] = append([]map[string]any{
+		bcItem("Document", bcDocument+1, "2026-11-08T10:45:00Z", bcJavier, "Hubs v2", "<div>Otra versión</div>", nil),
+	}, f.fake.listed["Document"]...)
+	f.fake.mu.Unlock()
+	f.svc.SweepFiles(context.Background())
+	if got := awaitingIDs(f.awaiting(t)); fmt.Sprint(got) != fmt.Sprint([]int64{bcDocument + 1}) {
+		t.Fatalf("awaiting after a new document: %v", got)
+	}
+}
+
+// La lista dice de qué lado está quien escribió lo último: de fuera (un
+// cliente, otra empresa), del equipo sin casar (la empresa de los casados) o
+// sin saberlo (sin empresa).
+//
+// Roturas que atrapa: tomar a alguien de otra empresa (Javier) por «falta
+// casar»; tomar a la cuenta del equipo sin casar («Dwit») por de fuera; dar
+// por sabido el lado de alguien sin empresa; que un cliente casado haga de su
+// empresa la del equipo.
+func TestAwaitingSaysWhetherTheLastWordIsFromOutsideOrTheTeam(t *testing.T) {
+	f := newBasecampFixture(t)
+	f.svc.WithPacer(&countingPacer{})
+	seedHistory(f)
+	f.fake.mu.Lock()
+	f.fake.listed["Upload"] = append(f.fake.listed["Upload"],
+		bcItem("Upload", bcUpload+50, "2026-11-02T10:00:00Z", bcStranger, "x.txt", "", nil))
+	f.fake.listed["Document"] = append(f.fake.listed["Document"],
+		bcItem("Document", bcDocument+50, "2026-11-02T09:00:00Z", bcPartner, "Contrato", "<div>Firmado</div>", nil))
+	f.fake.mu.Unlock()
+	// El cliente tiene cuenta en cac: casado, sigue siendo de fuera, y su
+	// empresa no pasa a ser la del equipo.
+	if _, err := f.svc.MatchPerson("org-1", bcClient.ID, "u-carla"); err != nil {
+		t.Fatal(err)
+	}
+	f.backfill(t, true)
+
+	side := map[int64][2]bool{}
+	for _, a := range f.awaiting(t) {
+		side[a.RecordingID] = [2]bool{a.LastExternal.External, a.LastExternal.Team}
+	}
+	want := map[int64][2]bool{
+		bcTodo:          {true, false},  // el cliente
+		bcDocument:      {true, false},  // Javier, de otra empresa
+		bcUpload2:       {false, true},  // «Dwit», del equipo sin casar
+		bcUpload + 50:   {false, false}, // sin empresa
+		bcDocument + 50: {true, false},  // de la empresa del cliente, sin marcar cliente
+	}
+	if fmt.Sprint(side) != fmt.Sprint(want) {
+		t.Fatalf("sides (external, team): %v, want %v", side, want)
+	}
+}
+
+// Lanzar una carga: la fecha se valida, sólo una a la vez por org, y al
+// acabar queda su informe.
+//
+// Roturas que atrapa: aceptar una fecha futura o de hace más de 120 días;
+// lanzar dos a la vez; no guardar cómo acabó.
+func TestStartingABackfillValidatesAndRunsOneAtATime(t *testing.T) {
+	f := newBasecampFixture(t)
+	f.svc.WithPacer(&countingPacer{})
+	seedHistory(f)
+	for _, bad := range []string{"2026-12-01", "2026-07-01", "ayer", ""} {
+		if _, err := f.svc.StartBackfill("org-1", "u-ana", bad, false); !errors.Is(err, domain.ErrBasecampBackfillSince) {
+			t.Fatalf("since %q: %v", bad, err)
+		}
+	}
+	var pending func()
+	f.svc.WithSpawn(func(run func()) { pending = run })
+	run, err := f.svc.StartBackfill("org-1", "u-ana", "2026-11-01", false)
+	if err != nil || run.Status != domain.BasecampBackfillRunning {
+		t.Fatalf("start: %+v %v", run, err)
+	}
+	if _, err := f.svc.StartBackfill("org-1", "u-ana", "2026-11-01", true); !errors.Is(err, domain.ErrBasecampBackfillRunning) {
+		t.Fatalf("a second backfill while one runs: %v", err)
+	}
+	pending()
+	got, err := f.svc.BackfillRun("org-1", run.ID)
+	if err != nil || got.Status != domain.BasecampBackfillDone || got.Report == nil || got.Report.NowAwaiting != 3 || got.Report.Apply {
+		t.Fatalf("after running: %+v %v", got, err)
+	}
+	if _, err := f.svc.StartBackfill("org-1", "u-ana", "2026-11-01", true); err != nil {
+		t.Fatalf("once it ended another one can start: %v", err)
+	}
+}

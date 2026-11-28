@@ -121,8 +121,14 @@ type BasecampPerson struct {
 	Email    string `gorm:"type:varchar(255)" json:"email"`
 	// Client: es de la empresa cliente (Basecamp lo marca). Lo normal es que
 	// no case con nadie del equipo, y la app lo enseña aparte al asignar.
-	Client bool   `json:"client"`
-	UserID string `gorm:"type:varchar(36);index" json:"userId"`
+	Client bool `json:"client"`
+	// CompanyID y CompanyName: la empresa que Basecamp le pone. Es lo que
+	// distingue a alguien de fuera (otra empresa) de alguien del equipo sin
+	// casar (la empresa de los casados), cuando la cuenta de Basecamp es del
+	// cliente y nadie sale marcado `client` (command-and-control-581).
+	CompanyID   int64  `gorm:"not null;default:0" json:"companyId"`
+	CompanyName string `gorm:"type:varchar(200);not null;default:''" json:"companyName"`
+	UserID      string `gorm:"type:varchar(36);index" json:"userId"`
 	// MatchedBy: `email` (automático) o `manual` (un admin). Uno manual no lo
 	// pisa una sincronización.
 	MatchedBy string `gorm:"type:varchar(10)" json:"matchedBy,omitempty"`
@@ -240,11 +246,18 @@ type BasecampBucket struct {
 
 // BasecampPersonWire: una persona como la escribe Basecamp.
 type BasecampPersonWire struct {
-	ID             int64  `json:"id"`
-	Name           string `json:"name"`
-	EmailAddress   string `json:"email_address"`
-	AttachableSGID string `json:"attachable_sgid"`
-	Client         bool   `json:"client"`
+	ID             int64            `json:"id"`
+	Name           string           `json:"name"`
+	EmailAddress   string           `json:"email_address"`
+	AttachableSGID string           `json:"attachable_sgid"`
+	Client         bool             `json:"client"`
+	Company        *BasecampCompany `json:"company"`
+}
+
+// BasecampCompany: la empresa de una persona de Basecamp.
+type BasecampCompany struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
 }
 
 // Los eventos que se atienden. El resto se recibe y se ignora.

@@ -125,17 +125,43 @@ func (t *BasecampThread) AnsweredBy(userID string) bool {
 	return t.LastExternalAt == nil || !t.LastTeamReplyAt.Before(*t.LastExternalAt)
 }
 
-// BasecampAwaitingExternal: lo último que dijo alguien de fuera en un hilo.
-// `matched: false` con `client: false` es una persona sin casar: puede ser
-// del equipo con otra cuenta, y se arregla casándola en Organización →
-// Basecamp.
+// BasecampAwaitingExternal: lo último que dijo alguien que no contó como del
+// equipo en un hilo. Quién es lo dicen `external` y `team`
+// (BasecampPersonSide): `external` es alguien de fuera (un cliente, otra
+// empresa), y no hay nada que casar; `team` sin `matched` es alguien del
+// equipo sin casar, y se arregla casándolo en Organización → Basecamp; los
+// dos en falso es que Basecamp aún no dijo de qué empresa es.
 type BasecampAwaitingExternal struct {
 	PersonID int64      `json:"personId"`
 	Name     string     `json:"name"`
 	Client   bool       `json:"client"`
 	Matched  bool       `json:"matched"`
+	External bool       `json:"external"`
+	Team     bool       `json:"team"`
 	At       *time.Time `json:"at"`
 	Excerpt  string     `json:"excerpt"`
+}
+
+// BasecampPersonSide: si una persona de Basecamp es de fuera o del equipo.
+//
+// Un cliente es de fuera, y alguien casado con un miembro (que no es
+// cliente), del equipo. Del resto decide la empresa: la de alguien casado es
+// la del equipo, y cualquier otra, de fuera. Hace falta porque cuando la
+// cuenta de Basecamp es del cliente, su gente no sale marcada `client`: es
+// la del equipo la que es invitada (command-and-control-581). Sin empresa, o
+// sin nadie casado de quien sacar la del equipo, no se sabe: los dos falsos.
+func BasecampPersonSide(client, matched bool, companyID int64, teamCompanies map[int64]bool) (external, team bool) {
+	switch {
+	case client:
+		return true, false
+	case matched:
+		return false, true
+	case companyID == 0 || len(teamCompanies) == 0:
+		return false, false
+	case teamCompanies[companyID]:
+		return false, true
+	}
+	return true, false
 }
 
 // LastExternalOut y LastClientOut: lo de fuera de un hilo, para la lista y

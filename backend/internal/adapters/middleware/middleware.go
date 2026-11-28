@@ -384,6 +384,11 @@ var patWritable = []struct {
 	// número (command-and-control-557).
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/tasks/[^/]+/basecamp/?$`), domain.ScopeTasksWrite},
 	{http.MethodDelete, regexp.MustCompile(`^/api/v1/tasks/[^/]+/basecamp/[0-9]+$`), domain.ScopeTasksManage},
+	// La carga de hilos de Basecamp desde una fecha (MCP `basecamp_backfill`,
+	// command-and-control-581). Con manage porque aplicada pone al día el
+	// «por contestar» que lee todo el equipo; el ensayo va por la misma ruta,
+	// y el handler pide además ser admin de la org.
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/organizations/[^/]+/basecamp/backfill/?$`), domain.ScopeTasksManage},
 	// Documentación: añadir al final de una sección y registrar una decisión.
 	//
 	// Las dos sólo añaden. `append` concatena en la base sin leer antes, así que

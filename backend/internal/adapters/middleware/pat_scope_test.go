@@ -50,6 +50,9 @@ func TestEachEndpointAsksForTheRightScope(t *testing.T) {
 		// Enlazar con Basecamp añade; soltar quita lo que alguien dejó.
 		{http.MethodPost, "/api/v1/tasks/abc/basecamp", domain.ScopeTasksWrite},
 		{http.MethodDelete, "/api/v1/tasks/abc/basecamp/5001", domain.ScopeTasksManage},
+		// La carga de hilos de Basecamp (command-and-control-581): pone al día
+		// lo que lee todo el equipo, también su ensayo por la misma ruta.
+		{http.MethodPost, "/api/v1/organizations/o1/basecamp/backfill", domain.ScopeTasksManage},
 		{http.MethodPatch, "/api/v1/notes/abc", domain.ScopeNotesManage},
 		{http.MethodPost, "/api/v1/reports/abc/comments", domain.ScopeReportsWrite},
 		{http.MethodPost, "/api/v1/reports/abc/images", domain.ScopeReportsWrite},
@@ -247,6 +250,13 @@ func TestUnlistedEndpointsAreUnreachable(t *testing.T) {
 		req(http.MethodPost, "/api/v1/posts/p1/pin"),
 		req(http.MethodDelete, "/api/v1/posts/p1"),
 		req(http.MethodDelete, "/api/v1/posts/p1/comments/c1"),
+		// De Basecamp, un token carga hilos; conectar, desconectar, enlazar
+		// proyectos o casar personas sigue siendo de una persona.
+		req(http.MethodPost, "/api/v1/organizations/o1/basecamp/connect"),
+		req(http.MethodDelete, "/api/v1/organizations/o1/basecamp/"),
+		req(http.MethodPut, "/api/v1/organizations/o1/basecamp/projects/42"),
+		req(http.MethodPut, "/api/v1/organizations/o1/basecamp/people/7"),
+		req(http.MethodPost, "/api/v1/organizations/o1/basecamp/backfill/extra"),
 	}
 	for _, r := range unreachable {
 		if _, ok := patScopeFor(r); ok {

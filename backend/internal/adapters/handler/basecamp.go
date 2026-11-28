@@ -83,6 +83,10 @@ func basecampError(w http.ResponseWriter, err error) {
 		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
 	case errors.Is(err, domain.ErrBasecampReconnect):
 		SendErrorResponse(w, http.StatusConflict, "Basecamp asks to connect again", "basecamp-reconnect")
+	case errors.Is(err, domain.ErrBasecampBackfillSince):
+		SendErrorResponse(w, http.StatusBadRequest, "since is a day (2026-11-01) or an RFC 3339 time, not in the future and at most 120 days back", "basecamp-backfill-bad-since")
+	case errors.Is(err, domain.ErrBasecampBackfillRunning):
+		SendErrorResponse(w, http.StatusConflict, "A backfill is already running for this organization", "basecamp-backfill-running")
 	case errors.Is(err, domain.ErrBasecampUnreachable):
 		SendErrorResponse(w, http.StatusBadGateway, "Basecamp did not answer", "basecamp-unreachable")
 	default:
@@ -232,6 +236,57 @@ func (h *BasecampHandler) MatchPerson(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	SendResult(w, http.StatusOK, domain.APIResponse[*domain.BasecampPerson]{Success: true, Data: p})
+}
+
+// Backfill: `POST …/basecamp/backfill`, admin. Lanza la carga de hilos desde
+// `since` y contesta 202 con la carga en marcha; sin `apply` es un ensayo
+// que no escribe nada (command-and-control-581).
+func (h *BasecampHandler) Backfill(w http.ResponseWriter, r *http.Request) {
+	orgID, ok := scopeOrg(w, r, domain.OrgRoleAdmin)
+	if !ok {
+		return
+	}
+	req, err := ValidateRequest[domain.BasecampBackfillRequest](r)
+	if err != nil {
+		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
+		return
+	}
+	user, _ := currentUser(r)
+	run, err := h.svc.StartBackfill(orgID, user.UserID, req.Since, req.Apply)
+	if err != nil {
+		basecampError(w, err)
+		return
+	}
+	SendResult(w, http.StatusAccepted, domain.APIResponse[*domain.BasecampBackfillRun]{Success: true, Data: run})
+}
+
+// BackfillRuns: `GET …/basecamp/backfill`, admin. Las últimas cargas.
+func (h *BasecampHandler) BackfillRuns(w http.ResponseWriter, r *http.Request) {
+	orgID, ok := scopeOrg(w, r, domain.OrgRoleAdmin)
+	if !ok {
+		return
+	}
+	out, err := h.svc.BackfillRuns(orgID)
+	if err != nil {
+		basecampError(w, err)
+		return
+	}
+	SendResult(w, http.StatusOK, domain.APIResponse[[]domain.BasecampBackfillRun]{Success: true, Data: out})
+}
+
+// BackfillRun: `GET …/basecamp/backfill/{runId}`, admin. Una carga, con lo
+// que leyó y lo que cambió cuando acaba.
+func (h *BasecampHandler) BackfillRun(w http.ResponseWriter, r *http.Request) {
+	orgID, ok := scopeOrg(w, r, domain.OrgRoleAdmin)
+	if !ok {
+		return
+	}
+	run, err := h.svc.BackfillRun(orgID, chi.URLParam(r, "runId"))
+	if err != nil {
+		basecampError(w, err)
+		return
+	}
+	SendResult(w, http.StatusOK, domain.APIResponse[*domain.BasecampBackfillRun]{Success: true, Data: run})
 }
 
 // taskInOrg: la tarea de la URL, para un miembro de su org con el rol pedido

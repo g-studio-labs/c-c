@@ -62,6 +62,15 @@ type fakeBasecamp struct {
 	// recordingsHang: si no es nil, la API de recordings no contesta hasta
 	// que se cierra o quien llama se cansa.
 	recordingsHang chan struct{}
+	// La lista de recordings de la carga (command-and-control-581): por tipo,
+	// del más nuevo al más viejo, en páginas de listPage (2 si es 0); cuántas
+	// veces contesta 429 antes de servir, y lo que pidió cada llamada.
+	listed      map[string][]map[string]any
+	listPage    int
+	listTooMany int
+	listCalls   []url.Values
+	// peopleJSON: si no es "", la gente del proyecto.
+	peopleJSON string
 }
 
 type hookPut struct {
@@ -75,7 +84,8 @@ type hookPut struct {
 const bcOtherAccount = int64(1000)
 
 func newFakeBasecamp(t *testing.T) *fakeBasecamp {
-	f := &fakeBasecamp{access: "at-1", nextHook: 7, recordings: map[string]string{}, hookPayloads: map[string]string{}}
+	f := &fakeBasecamp{access: "at-1", nextHook: 7, recordings: map[string]string{}, hookPayloads: map[string]string{},
+		listed: map[string][]map[string]any{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /authorization/token", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
@@ -205,7 +215,53 @@ func newFakeBasecamp(t *testing.T) *fakeBasecamp {
 		}
 	}
 	mux.HandleFunc(fmt.Sprintf("GET /%d/buckets/%d/{rest...}", bcAccount, bcProject), authed(recording))
+	mux.HandleFunc(fmt.Sprintf("GET /%d/projects/recordings.json", bcAccount), authed(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		f.mu.Lock()
+		f.listCalls = append(f.listCalls, q)
+		if f.listTooMany > 0 {
+			f.listTooMany--
+			f.mu.Unlock()
+			w.Header().Set("Retry-After", "2")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		all := f.listed[q.Get("type")]
+		size := f.listPage
+		f.mu.Unlock()
+		if q.Get("bucket") != fmt.Sprint(bcProject) || q.Get("sort") != "created_at" || q.Get("direction") != "desc" {
+			fmt.Fprint(w, `[]`)
+			return
+		}
+		if size == 0 {
+			size = 2
+		}
+		page := 1
+		fmt.Sscan(q.Get("page"), &page)
+		from, to := (page-1)*size, page*size
+		if from > len(all) {
+			from = len(all)
+		}
+		if to >= len(all) {
+			to = len(all)
+		} else {
+			next := url.Values{}
+			for k, v := range q {
+				next[k] = v
+			}
+			next.Set("page", fmt.Sprint(page+1))
+			w.Header().Set("Link", fmt.Sprintf(`<%s/%d/projects/recordings.json?%s>; rel="next"`, f.srv.URL, bcAccount, next.Encode()))
+		}
+		_ = json.NewEncoder(w).Encode(all[from:to])
+	}))
 	mux.HandleFunc(fmt.Sprintf("GET /%d/projects/%d/people.json", bcAccount, bcProject), authed(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		people := f.peopleJSON
+		f.mu.Unlock()
+		if people != "" {
+			fmt.Fprint(w, people)
+			return
+		}
 		fmt.Fprint(w, `[
 			{"id":101,"name":"Ana Bc","email_address":"ANA@dwit.mx","attachable_sgid":"sgid-ana"},
 			{"id":102,"name":"Bob Bc","email_address":"bob@dwit.mx","attachable_sgid":"sgid-bob"},
@@ -293,7 +349,7 @@ func basecampDB(t *testing.T) *gorm.DB {
 		&domain.Request{}, &domain.RequestVersion{},
 		&domain.BasecampConnection{}, &domain.BasecampProject{}, &domain.BasecampPerson{},
 		&domain.BasecampLink{}, &domain.BasecampEvent{}, &domain.BasecampOAuthState{}, &domain.BasecampAssignment{},
-		&domain.BasecampThread{}, &domain.UserEvent{}, &domain.UserEventHead{}); err != nil {
+		&domain.BasecampThread{}, &domain.BasecampBackfillRun{}, &domain.UserEvent{}, &domain.UserEventHead{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := repository.EnsureGitHubIndexes(db); err != nil {

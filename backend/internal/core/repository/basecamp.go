@@ -225,6 +225,23 @@ func (r *BasecampRepository) CountUnmatched(orgID string) int64 {
 // correo con un miembro de la org si aún no tiene usuario. Una persona casada
 // a mano no la mueve nadie más que un admin.
 func (r *BasecampRepository) UpsertPerson(orgID string, w domain.BasecampPersonWire) (*domain.BasecampPerson, error) {
+	p, err := r.PreviewPerson(orgID, w)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.db.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "org_id"}, {Name: "person_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"name", "email", "sgid", "client", "company_id", "company_name",
+			"user_id", "matched_by", "updated_at"}),
+	}).Create(p).Error; err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// PreviewPerson: la persona como quedaría con UpsertPerson, sin escribir
+// nada. Es lo que usa el ensayo de la carga.
+func (r *BasecampRepository) PreviewPerson(orgID string, w domain.BasecampPersonWire) (*domain.BasecampPerson, error) {
 	if w.ID == 0 {
 		return nil, gorm.ErrRecordNotFound
 	}
@@ -248,16 +265,14 @@ func (r *BasecampRepository) UpsertPerson(orgID string, w domain.BasecampPersonW
 		p.SGID = w.AttachableSGID
 	}
 	p.Client = w.Client
+	// Una mención o un evento sin empresa no borra la que ya se sabía.
+	if w.Company != nil && w.Company.ID != 0 {
+		p.CompanyID, p.CompanyName = w.Company.ID, strings.TrimSpace(w.Company.Name)
+	}
 	if p.UserID == "" && p.Email != "" {
 		if uid := r.memberByEmail(orgID, p.Email); uid != "" {
 			p.UserID, p.MatchedBy = uid, "email"
 		}
-	}
-	if err := r.db.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "org_id"}, {Name: "person_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"name", "email", "sgid", "client", "user_id", "matched_by", "updated_at"}),
-	}).Create(&p).Error; err != nil {
-		return nil, err
 	}
 	return &p, nil
 }
