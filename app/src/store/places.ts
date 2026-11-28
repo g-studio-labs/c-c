@@ -5,6 +5,15 @@ import { placeOf, usePlacesStore } from "@/store/places.store";
 import { useTasksStore } from "@/store/tasks.store";
 
 /**
+ * Un documento que es de esta org, o que se está abriendo y todavía no dice de
+ * cuál: con la app recién arrancada `openDoc` corre antes de saber la org y lo
+ * sella con «». Es el de un enlace, no el de la org de antes.
+ */
+export function opensHere(doc: { orgId?: string }, loading: boolean, orgId: string | null) {
+  return doc.orgId === orgId || (!doc.orgId && loading);
+}
+
+/**
  * Volver a lo que tenías abierto en esta org: su lista y su documento. Lo
  * llama `alCambiarDeOrg` después de cerrar lo de la org anterior. Si la lista
  * ya no existe, `fetchTree` la descarta al llegar el árbol, como siempre.
@@ -12,6 +21,11 @@ import { useTasksStore } from "@/store/tasks.store";
 export function restoreTasksPlace(orgId: string | null) {
   const p = placeOf(orgId);
   const t = useTasksStore.getState();
+  // Un documento ya abierto y sellado con esta org es el que te trajo aquí —un
+  // enlace a una subpágina de esta org—: `selectList` lo cerraría (`focusList`)
+  // y `openDoc` lo cambiaría por el último que viste, la página principal
+  // (command-and-control-582).
+  if (orgId && t.activeDoc && opensHere(t.activeDoc, t.loadingDoc, orgId)) return;
   if (p.listId) void t.selectList(p.listId).catch(() => {});
   else useTasksStore.setState({ activeListId: null });
   // Después de la lista: seleccionarla cierra el documento. Y no si hay una

@@ -1,6 +1,6 @@
 import { useDMStore } from "@/store/dm.store";
 import { useOrgsStore } from "@/store/orgs.store";
-import { restoreTasksPlace } from "@/store/places";
+import { opensHere, restoreTasksPlace } from "@/store/places";
 import { useRepoDocs } from "@/store/repo-docs.store";
 import { useTasksStore } from "@/store/tasks.store";
 
@@ -33,7 +33,7 @@ export function alCambiarDeOrg(_antes: string | null, ahora: string | null) {
   // cierra también. Quien abre una tarea para luego cambiar de org espera a
   // tenerla cargada — ver `lib/ir-en-org.ts`.
   if (t.openTaskId && t.detail?.task.orgId !== ahora) t.closeTask();
-  if (t.activeDoc && t.activeDoc.orgId !== ahora) t.closeDoc();
+  if (t.activeDoc && !opensHere(t.activeDoc, t.loadingDoc, ahora)) t.closeDoc();
   // El tablero en pantalla es de una lista de la org de antes. `fetchTree`
   // descarta la selección si no está en el árbol nuevo; mientras llega, no se
   // pinta el tablero de la otra.
