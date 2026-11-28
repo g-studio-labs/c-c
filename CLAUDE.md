@@ -142,7 +142,11 @@ desalojó cac-service: producción caída unos 20 minutos. Ahora su volumen es u
 fichero de tamaño fijo montado en el nodo, `remote.sh` purga lo que nadie usa
 antes de cada corrida, producción va con `cac-production` y disco efímero
 pedido, y `disk-alert` avisa al 80 %. **Ningún caché de desarrollo va en un
-volumen sin tope en gstd.**
+volumen sin tope en gstd.** La purga lee el layout de `target/` del cargo de
+la caja (1.100: `build/<crate>/<hash>/`), que no es el de siempre: la primera
+versión buscaba `.fingerprint/` y `deps/` y en la caja no encontraba nada. Si
+sube el cargo de la imagen, se vuelve a copiar la muestra
+(`scripts/testdata/box_target_cargo_1_100.txt`) desde la caja.
 → Guardianes: `ansible::tests::the_build_box_cache_has_a_real_cap_on_the_node`,
 `production_outranks_the_build_box_when_the_disk_fills`,
 `a_full_disk_is_told_in_cac_before_the_kubelet_evicts`,

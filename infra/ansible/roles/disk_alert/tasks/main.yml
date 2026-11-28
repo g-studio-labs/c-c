@@ -72,3 +72,16 @@
     enabled: true
     daemon_reload: true
   when: not ansible_check_mode
+
+# Un aviso que cac rechaza sólo deja un error en el journal cada cinco
+# minutos: el disco se llena igual y nadie se entera. Así que aplicar falla si
+# cac no lo aceptaría, con el motivo (lo típico: el dueño del token está en
+# varias organizaciones y falta disk_alert_org_id). Es un ensayo: no avisa.
+- name: El aviso se puede mandar
+  ansible.builtin.shell:
+    cmd: set -a && . /etc/cac/disk-alert.env && /usr/bin/python3 /usr/local/lib/cac/disk_alert.py --check
+    executable: /bin/bash
+  register: disk_alert_check
+  changed_when: false
+  failed_when: "disk_alert_check.rc != 0 or 'aviso: se puede mandar' not in disk_alert_check.stdout"
+  when: not ansible_check_mode

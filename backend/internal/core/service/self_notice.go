@@ -110,6 +110,9 @@ func (s *SelfNoticeService) Send(claims *domain.ClaimsJWT, via string, req domai
 	if err != nil {
 		return "", err
 	}
+	if req.DryRun {
+		return orgID, nil
+	}
 	if !s.allow(claims.UserID) {
 		return "", ErrNoticeTooMany
 	}

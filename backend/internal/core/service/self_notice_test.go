@@ -94,3 +94,28 @@ func TestASelfNoticeLoopIsCapped(t *testing.T) {
 		t.Errorf("%d avisos", len(inbox.got))
 	}
 }
+
+// Un ensayo contesta lo mismo que el aviso de verdad sobre la organización,
+// pero no avisa a nadie ni gasta del tope. Es lo que deja al aviso de disco
+// comprobar que se puede mandar sin mandarlo (command-and-control-580).
+// Mutantes: que el ensayo avise; que se salte la organización; que gaste.
+func TestADryRunTellsWhereTheNoticeWouldLandWithoutSendingIt(t *testing.T) {
+	inbox := &recordingInbox{}
+	s := NewSelfNoticeService(nil, inbox, nil)
+	both := &domain.ClaimsJWT{UserID: "u-jose", Orgs: member("o1", "o2")}
+	if _, err := s.Send(both, "", domain.SelfNoticeRequest{Title: "x", DryRun: true}); !errors.Is(err, ErrNoticeOrgAmbiguous) {
+		t.Errorf("sin orgId y con varias: %v", err)
+	}
+	for i := 0; i < selfNoticeLimit+1; i++ {
+		got, err := s.Send(both, "", domain.SelfNoticeRequest{Title: "x", OrgID: "o2", DryRun: true})
+		if err != nil || got != "o2" {
+			t.Fatalf("el %d.º ensayo: %q %v", i+1, got, err)
+		}
+	}
+	if len(inbox.got) != 0 {
+		t.Errorf("un ensayo avisó: %d avisos", len(inbox.got))
+	}
+	if _, err := s.Send(both, "", domain.SelfNoticeRequest{Title: "x", OrgID: "o2"}); err != nil || len(inbox.got) != 1 {
+		t.Errorf("después de los ensayos, el aviso de verdad: %v, %d avisos", err, len(inbox.got))
+	}
+}

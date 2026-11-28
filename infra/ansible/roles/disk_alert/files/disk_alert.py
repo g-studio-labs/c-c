@@ -2,8 +2,9 @@
 """Avisa en cac cuando un disco de este servidor pasa del umbral.
 
 Lo corre un timer de systemd cada pocos minutos (rol `disk_alert`). El aviso
-llega a la campana (y al teléfono) de quien es dueño del token, que sólo
-tiene el scope `notify:me`: no puede hacer nada más en cac. Se repite cada
+llega a la campana (y al teléfono) de quien es dueño del token. El token sólo
+tiene el scope `notify:me`, que es la única escritura que le deja hacer; leer,
+como todo token personal, puede leer lo que su dueño ve. Se repite cada
 `DISK_ALERT_REPEAT_HOURS` mientras siga lleno, y vuelve a avisar si baja y
 vuelve a subir.
 
@@ -13,11 +14,16 @@ queda por debajo del de desalojo del kubelet (~84 % en gstd): el aviso llega
 con cac todavía arriba para recibirlo.
 
   disk_alert.py            # mira y avisa si toca
-  disk_alert.py --check    # sólo dice cómo está y si el token entra; no avisa
+  disk_alert.py --check    # dice cómo está y si el aviso se puede mandar; no avisa
+
+Con varias organizaciones, el aviso necesita `CAC_ORG_ID` (si no, cac contesta
+409 y no llega nada). `--check` se lo pregunta a cac con un ensayo
+(`dryRun`), así que lo que dice es lo que haría el aviso de verdad.
 """
 
 import json
 import os
+import urllib.error
 import socket
 import sys
 import time
@@ -75,13 +81,58 @@ def notice(host, path, percent, free, total):
 
 
 def api(base, token, method, route, body=None):
+    """(estado, cuerpo JSON); un 4xx o 5xx también vuelve, no se lanza."""
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(base.rstrip("/") + route, data=data, method=method)
     req.add_header("Authorization", f"Bearer {token}")
     if data is not None:
         req.add_header("Content-Type", "application/json")
-    with urllib.request.urlopen(req, timeout=20) as res:
-        return res.status
+    try:
+        with urllib.request.urlopen(req, timeout=20) as res:
+            status, raw = res.status, res.read()
+    except urllib.error.HTTPError as err:
+        status, raw = err.code, err.read()
+    try:
+        return status, json.loads(raw or b"{}")
+    except ValueError:
+        return status, {}
+
+
+def payload(title, body, org, dry_run=False):
+    out = {"title": title, "body": body}
+    if org:
+        out["orgId"] = org
+    if dry_run:
+        out["dryRun"] = True
+    return out
+
+
+def can_send(base, token, org, host):
+    """(se puede, qué decir). Pregunta a cac con un ensayo del aviso."""
+    if not token:
+        return False, "falta el token (CAC_TOKEN)"
+    try:
+        status, answer = api(
+            base, token, "POST", "/api/v1/notifications/self",
+            payload(f"Prueba del aviso de disco de {host}", "", org, dry_run=True),
+        )
+    except Exception as err:  # noqa: BLE001
+        return False, f"cac no contestó: {err}"
+    data = answer.get("data")
+    if status == 200:
+        landed = (data or {}).get("orgId", "")
+        if (data or {}).get("sent"):
+            # Un backend sin `dryRun` lo manda de verdad: llegó una prueba.
+            return True, f"se puede mandar (llegó un aviso de prueba; cae en {landed})"
+        return True, f"se puede mandar (cae en la organización {landed})"
+    if status == 409:
+        orgs = ", ".join(f"{o.get('name') or '?'} = {o.get('id')}" for o in (data or []))
+        return False, f"el dueño del token está en varias organizaciones: falta CAC_ORG_ID (disk_alert_org_id): {orgs}"
+    if status == 403 and answer.get("error") == "not-a-member":
+        return False, f"el dueño del token no está en la organización {org} (CAC_ORG_ID)"
+    if status in (401, 403):
+        return False, f"cac no acepta el token para avisar ({status} {answer.get('error', '')}): ¿tiene el scope notify:me?"
+    return False, f"cac contestó {status} {answer.get('error', '')}"
 
 
 def main(argv):
@@ -100,12 +151,8 @@ def main(argv):
         for path in paths:
             percent, free, total = usage(path)
             print(f"{path}: {percent} % ({free:.0f} GiB libres de {total:.0f}); avisa desde el {threshold} %")
-        try:
-            ok = bool(token) and api(base, token, "GET", "/api/v1/auth/me") == 200
-        except Exception as err:  # noqa: BLE001
-            print(f"cac contestó: {err}")
-            ok = False
-        print("token: " + ("entra" if ok else "NO entra"))
+        ok, said = can_send(base, token, org, host)
+        print(("aviso: " if ok else "aviso: NO ") + said)
         return 0 if ok else 1
 
     failed = False
@@ -115,14 +162,14 @@ def main(argv):
             continue
         title, body = notice(host, path, percent, free, total)
         print(title, flush=True)
-        payload = {"title": title, "body": body}
-        if org:
-            payload["orgId"] = org
         try:
-            api(base, token, "POST", "/api/v1/notifications/self", payload)
-            mark(state_dir, path, now)
+            status, answer = api(base, token, "POST", "/api/v1/notifications/self", payload(title, body, org))
         except Exception as err:  # noqa: BLE001 — se reintenta en la siguiente pasada
-            print(f"no pude avisar en cac: {err}", file=sys.stderr)
+            status, answer = 0, {"error": str(err)}
+        if status == 200:
+            mark(state_dir, path, now)
+        else:
+            print(f"no pude avisar en cac: {status} {answer.get('error', '')}", file=sys.stderr)
             failed = True
     return 1 if failed else 0
 

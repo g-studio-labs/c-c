@@ -17,6 +17,11 @@ type SelfNoticeRequest struct {
 	Body  string `json:"body" validate:"max=1000"`
 	// Link: adónde lleva al pulsarlo, una ruta de la app («/tasks?item=…»).
 	Link string `json:"link" validate:"max=500"`
+	// DryRun: contesta si el aviso se mandaría y en qué organización caería,
+	// sin mandarlo ni gastar del tope. Lo usa la verificación del aviso de
+	// disco (command-and-control-580): comprobar que el token entra no basta,
+	// con varias organizaciones y sin orgId el aviso real da 409.
+	DryRun bool `json:"dryRun"`
 }
 
 // SelfNoticeResult: lo que contesta un aviso mandado.

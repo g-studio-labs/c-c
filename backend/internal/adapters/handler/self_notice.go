@@ -31,7 +31,7 @@ func (h *SelfNoticeHandler) Send(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 		SendResult(w, http.StatusOK, domain.APIResponse[domain.SelfNoticeResult]{
-			Success: true, Data: domain.SelfNoticeResult{Sent: true, OrgID: orgID},
+			Success: true, Data: domain.SelfNoticeResult{Sent: !req.DryRun, OrgID: orgID},
 		})
 	case errors.Is(err, service.ErrNoticeOrgAmbiguous):
 		// Con la lista, para que el agente elija sin otra consulta.

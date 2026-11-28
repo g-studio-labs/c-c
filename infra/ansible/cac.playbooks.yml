@@ -409,7 +409,7 @@ playbooks:
       - { name: disk_alert_percent, description: "Porcentaje de disco ocupado desde el que se avisa. Por debajo del de desalojo del kubelet (~85 %), para que cac siga arriba al recibirlo.", default: 80 }
       - { name: disk_alert_repeat_hours, description: "Horas entre un aviso y el siguiente mientras el disco siga lleno.", default: 6 }
       - { name: disk_alert_paths, description: "Los puntos de montaje que se miran.", type: list, default: ["/"] }
-      - { name: disk_alert_org_id, description: "La organización en cuya campana cae el aviso; vacío si el dueño del token sólo está en una.", default: "" }
+      - { name: disk_alert_org_id, description: "La organización en cuya campana cae el aviso. Obligatoria si el dueño del token está en más de una: sin ella cac rechaza el aviso, y aplicar falla diciendo cuáles hay.", default: "" }
       - name: disk_alert_token
         description: Token personal de cac con sólo el scope notify:me (el aviso le llega a su dueño).
         secret: true
@@ -418,7 +418,7 @@ playbooks:
   - id: disk-alert-verify
     file: playbooks/disk-alert-verify.yml
     name: Verificar el aviso de disco
-    description: El timer está en marcha, y el script dice cómo están los discos y que el token entra en cac. No avisa ni cambia nada.
+    description: El timer está en marcha, y el script dice cómo están los discos y si cac aceptaría el aviso (un ensayo con la organización configurada). No avisa ni cambia nada.
     hosts: all
     risk: read
     become: true

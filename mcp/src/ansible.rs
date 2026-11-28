@@ -2804,7 +2804,16 @@ playbooks:
         assert_eq!(timer["ansible.builtin.systemd"]["enabled"].as_bool(), Some(true), "tras reiniciar no miraría nadie");
         let script = std::fs::read_to_string(root.join("roles/disk_alert/files/disk_alert.py")).unwrap();
         assert!(script.contains("/api/v1/notifications/self"));
+        assert!(script.contains("\"dryRun\""), "--check no le pregunta a cac por el aviso, sólo por el token");
+        // Con varias organizaciones y sin `disk_alert_org_id` el aviso de verdad
+        // da 409: aplicar y verificar tienen que fallar ahí, no salir en verde.
+        let applies = tasks
+            .iter()
+            .find(|t| t.get("ansible.builtin.shell").is_some_and(|s| s["cmd"].as_str().is_some_and(|c| c.contains("disk_alert.py --check"))))
+            .expect("aplicar no comprueba que el aviso se pueda mandar");
+        assert!(applies["failed_when"].as_str().is_some_and(|f| f.contains("aviso: se puede mandar")));
         let verify = std::fs::read_to_string(root.join("playbooks/disk-alert-verify.yml")).unwrap();
         assert!(verify.contains("disk_alert.py --check"), "la verificación avisaría de verdad");
+        assert!(verify.contains("'aviso: se puede mandar' not in check.stdout"), "la verificación sólo mira el token");
     }
 }
