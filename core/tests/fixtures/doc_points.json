@@ -1,0 +1,266 @@
+{
+  "cases": [
+    {
+      "name": "doctorinigo",
+      "body": "# Propuestas SEO · doctorinigo.com\n\n## 1. Títulos\n\n| # | Página | Hoy | Propuesta |\n|---|---|---|---|\n| [[1.1 aprobar]] | Inicio | Dr. Iñigo | Dr. Iñigo · Cirujano plástico en CDMX |\n| [[1.2]] | Rinoplastia | Rinoplastia | Rinoplastia en CDMX \\| Dr. Iñigo |\n\n## 3. Imágenes\n\n| # | Página | Hoy | Propuesta |\n|---|---|---|---|\n| [[3.1 aprobar]] | Portada | ![hoy](/api/v1/docs/d/attachments/a1/raw) | ![propuesta](/api/v1/docs/d/attachments/a2/raw) |\n\n## 4. Preguntas para el doctor\n\n- [[4.1 dato]] ¿La foto es el doctor? Si no, ¿cuál ponemos?\n- [[4.2 aprobar]] ¿El logo es el oficial y se puede usar?\n  Lo tomamos de la página de contacto.\n",
+      "points": [
+        {
+          "id": "1.1",
+          "kind": "aprobar",
+          "options": [],
+          "text": "Inicio | Dr. Iñigo | Dr. Iñigo · Cirujano plástico en CDMX",
+          "hash": "3965346e9b576c2fa5a0cb10b7a26337864b248af1d2ccbdfbf05ff30b823737",
+          "block": "row"
+        },
+        {
+          "id": "1.2",
+          "kind": "aprobar",
+          "options": [],
+          "text": "Rinoplastia | Rinoplastia | Rinoplastia en CDMX | Dr. Iñigo",
+          "hash": "5ab59315ad8ab40bce9c2393692a9b72cd7526bc471b6cc946782dbf018e02aa",
+          "block": "row"
+        },
+        {
+          "id": "3.1",
+          "kind": "aprobar",
+          "options": [],
+          "text": "Portada | ![hoy](/api/v1/docs/d/attachments/a1/raw) | ![propuesta](/api/v1/docs/d/attachments/a2/raw)",
+          "hash": "074f7b0910828bb13d00f9a6c7f4cb7db0fe9116c9415a1495b1d310ae2bb7ab",
+          "block": "row"
+        },
+        {
+          "id": "4.1",
+          "kind": "dato",
+          "options": [],
+          "text": "¿La foto es el doctor? Si no, ¿cuál ponemos?",
+          "hash": "d61ee7bc95e62466d8aa4eba76f60a02bc7bf0deed95be0b40b01e28d88c3271",
+          "block": "item"
+        },
+        {
+          "id": "4.2",
+          "kind": "aprobar",
+          "options": [],
+          "text": "¿El logo es el oficial y se puede usar? Lo tomamos de la página de contacto.",
+          "hash": "09bc4928dff42ce58c4924e8d72dbdfafdd5d8da0ac99766193f25980956ea06",
+          "block": "item"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "spectank",
+      "body": "# Oferta Spectank\n\n## 1. Título de la portada [[1 elegir:A,B]]\n\nA: Instala tu spectank en un día\nB: Spectank, agua limpia en tu casa\n\n## 2. Descripción [[2 elegir:A,B,C]]\n\nA: Primera\nB: Segunda\nC: Tercera\n\n### Notas del punto 2\n\nTexto que cuelga del 2.\n\n## 3. Garantía [[3 aprobar]]\n\nCinco años de garantía.\n",
+      "points": [
+        {
+          "id": "1",
+          "kind": "elegir",
+          "options": [
+            "A",
+            "B"
+          ],
+          "text": "1. Título de la portada A: Instala tu spectank en un día B: Spectank, agua limpia en tu casa",
+          "hash": "6cf422dda278267e139d00a4857f1997e122735bed7834556a7f469a9b5e9d8c",
+          "block": "heading"
+        },
+        {
+          "id": "2",
+          "kind": "elegir",
+          "options": [
+            "A",
+            "B",
+            "C"
+          ],
+          "text": "2. Descripción A: Primera B: Segunda C: Tercera ### Notas del punto 2 Texto que cuelga del 2.",
+          "hash": "fca2f8ffc67097b6deaac6d495a798ac631e8322ea2640001ffc5c96ab741e58",
+          "block": "heading"
+        },
+        {
+          "id": "3",
+          "kind": "aprobar",
+          "options": [],
+          "text": "3. Garantía Cinco años de garantía.",
+          "hash": "d33bc61f753b4ba6d839b55ea01421a7b49b5cd5e4471210a41ff717f3fcd9f3",
+          "block": "heading"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "casayaax",
+      "body": "# Casa Yaax\n\n**Garrafón en portada** [[garrafon-portada]] Cambiar la foto del garrafón por la de la casa.\n\nTexto suelto sin punto.\n\n[[casa-1 dato]] Qué nombre de colonia usamos en la descripción.\n",
+      "points": [
+        {
+          "id": "garrafon-portada",
+          "kind": "aprobar",
+          "options": [],
+          "text": "**Garrafón en portada** Cambiar la foto del garrafón por la de la casa.",
+          "hash": "a455e5593fd5532a63e2e8d66950992dbd1fbc9199392649e0709b157f5fff4a",
+          "block": "paragraph"
+        },
+        {
+          "id": "casa-1",
+          "kind": "dato",
+          "options": [],
+          "text": "Qué nombre de colonia usamos en la descripción.",
+          "hash": "72815573e93bb7e20d9cb5322ae773505ac2bee89b45b3efc47135d8ac43eb25",
+          "block": "paragraph"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "desiflu",
+      "body": "# Desiflu\n\n## Títulos\n\n1. [[t1 aprobar]] Desiflu · jarabe para la gripa\n2. [[t2 elegir:hoy,nuevo]] Desiflu D · antigripal\n\n| Imagen | Estado |\n|--|--|\n| [[i1 aprobar]] | Pendiente |\n\n\u003e [[q1 dato]] ¿Cuál es el precio vigente?\n",
+      "points": [
+        {
+          "id": "t1",
+          "kind": "aprobar",
+          "options": [],
+          "text": "Desiflu · jarabe para la gripa",
+          "hash": "690b6192397327babf65daf6b10c7e68051c8417df98496c44c7c1831737d50b",
+          "block": "item"
+        },
+        {
+          "id": "t2",
+          "kind": "elegir",
+          "options": [
+            "hoy",
+            "nuevo"
+          ],
+          "text": "Desiflu D · antigripal",
+          "hash": "95e285e2792ed90224e8aa928b8a529612e53be9d951045ed760b7c21b2b1e81",
+          "block": "item"
+        },
+        {
+          "id": "i1",
+          "kind": "aprobar",
+          "options": [],
+          "text": "Pendiente",
+          "hash": "2ef68536d8e212339255f6e2558db3f6317121b2e50871e5c276e5cab96891d5",
+          "block": "row"
+        },
+        {
+          "id": "q1",
+          "kind": "dato",
+          "options": [],
+          "text": "\u003e ¿Cuál es el precio vigente?",
+          "hash": "78dee2a1acf8eca731c95ff467d702b6591f39414cc316a51b52d24ecfa73440",
+          "block": "paragraph"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "escaped",
+      "body": "| \\[\\[1.1 elegir:A,B\\]\\] | Inicio |\n- \\[\\[4.1 dato\\]\\] Pregunta",
+      "points": [
+        {
+          "id": "1.1",
+          "kind": "elegir",
+          "options": [
+            "A",
+            "B"
+          ],
+          "text": "Inicio",
+          "hash": "58fcc9468fe1f60716a71caef50fce70a6d2d46f7a2c0d0f45f1f76dc7779625",
+          "block": "row"
+        },
+        {
+          "id": "4.1",
+          "kind": "dato",
+          "options": [],
+          "text": "Pregunta",
+          "hash": "afe75b7047aff63fc0333f10e763aeeb655f8dc02b211eada92b8d307972486f",
+          "block": "item"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "inside_code",
+      "body": "```\n[[1.1]] valla\n```\n\nUsa `[[1.2]]` así y [[1.3]].",
+      "points": [
+        {
+          "id": "1.3",
+          "kind": "aprobar",
+          "options": [],
+          "text": "Usa `[[1.2]]` así y .",
+          "hash": "4208f8f7bd121a4312a5f230d25a0cd52598732f098ed428f4418c6d4a659b49",
+          "block": "paragraph"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "two_in_one_block",
+      "body": "| [[2]] [[3]] | celda |\n\n- [[4]] uno\n- [[4 dato]] repetido",
+      "points": [
+        {
+          "id": "2",
+          "kind": "aprobar",
+          "options": [],
+          "text": "celda",
+          "hash": "7c726d58c5007ccaae9f9a20b55c9c4f11f0045c5d36b7575268eac12cd6cd62",
+          "block": "row"
+        },
+        {
+          "id": "4",
+          "kind": "aprobar",
+          "options": [],
+          "text": "uno",
+          "hash": "bf0ec3694e122e067d9964a38ec7d8415781df4b24f442ad767b4621fb98f8c5",
+          "block": "item"
+        }
+      ],
+      "warnings": [
+        {
+          "id": "3",
+          "kind": "second-in-block"
+        },
+        {
+          "id": "4",
+          "kind": "duplicate"
+        }
+      ]
+    },
+    {
+      "name": "one_option",
+      "body": "- [[1 elegir:A]] texto",
+      "points": [],
+      "warnings": [
+        {
+          "id": "1",
+          "kind": "bad-options"
+        }
+      ]
+    },
+    {
+      "name": "nine_options",
+      "body": "- [[1 elegir:a,b,c,d,e,f,g,h,i]] texto",
+      "points": [],
+      "warnings": [
+        {
+          "id": "1",
+          "kind": "bad-options"
+        }
+      ]
+    },
+    {
+      "name": "id_with_underscore",
+      "body": "- [[a_b]] texto",
+      "points": [],
+      "warnings": []
+    },
+    {
+      "name": "bad_kind",
+      "body": "- [[1 aprobado]] texto",
+      "points": [],
+      "warnings": [
+        {
+          "id": "1",
+          "kind": "bad-kind"
+        }
+      ]
+    }
+  ]
+}

@@ -100,6 +100,15 @@ func MarkdownHeadings(body string, maxLevel int) []MarkdownHeading {
 // título (`level` > 0) y cuál es su texto. Un `#` dentro de un bloque de
 // código no es un título.
 func scanMarkdown(body string, each func(line, heading string, level int)) {
+	scanMarkdownLines(body, func(line string, _ bool, heading string, level int) {
+		each(line, heading, level)
+	})
+}
+
+// scanMarkdownLines es scanMarkdown diciendo además si la línea es de un
+// bloque de código (la de las vallas incluida), para quien busca algo que
+// dentro de un bloque de código es sólo texto.
+func scanMarkdownLines(body string, each func(line string, inCode bool, heading string, level int)) {
 	fence := ""
 	for line := range strings.SplitSeq(body, "\n") {
 		t := strings.TrimLeft(line, " \t")
@@ -115,11 +124,12 @@ func scanMarkdown(body string, each func(line, heading string, level int)) {
 		case fence != "" && marker == fence:
 			fence = ""
 		}
+		inCode := fence != "" || marker != ""
 		text, level := "", 0
-		if fence == "" && marker == "" {
+		if !inCode {
 			text, level = markdownHeading(line)
 		}
-		each(line, text, level)
+		each(line, inCode, text, level)
 	}
 }
 

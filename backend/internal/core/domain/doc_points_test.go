@@ -1,0 +1,313 @@
+package domain
+
+import (
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// Las cuatro páginas de propuestas SEO del caso real (doctorinigo,
+// spectankoferta, casayaax, desiflu), reducidas a su forma y marcadas como las
+// marcaría el agente: una por cada manera de poner un punto. No son copia
+// literal de las páginas de Galena, que son del cliente.
+const (
+	pageDoctorInigo = `# Propuestas SEO · doctorinigo.com
+
+## 1. Títulos
+
+| # | Página | Hoy | Propuesta |
+|---|---|---|---|
+| [[1.1 aprobar]] | Inicio | Dr. Iñigo | Dr. Iñigo · Cirujano plástico en CDMX |
+| [[1.2]] | Rinoplastia | Rinoplastia | Rinoplastia en CDMX \| Dr. Iñigo |
+
+## 3. Imágenes
+
+| # | Página | Hoy | Propuesta |
+|---|---|---|---|
+| [[3.1 aprobar]] | Portada | ![hoy](/api/v1/docs/d/attachments/a1/raw) | ![propuesta](/api/v1/docs/d/attachments/a2/raw) |
+
+## 4. Preguntas para el doctor
+
+- [[4.1 dato]] ¿La foto es el doctor? Si no, ¿cuál ponemos?
+- [[4.2 aprobar]] ¿El logo es el oficial y se puede usar?
+  Lo tomamos de la página de contacto.
+`
+
+	pageSpectank = `# Oferta Spectank
+
+## 1. Título de la portada [[1 elegir:A,B]]
+
+A: Instala tu spectank en un día
+B: Spectank, agua limpia en tu casa
+
+## 2. Descripción [[2 elegir:A,B,C]]
+
+A: Primera
+B: Segunda
+C: Tercera
+
+### Notas del punto 2
+
+Texto que cuelga del 2.
+
+## 3. Garantía [[3 aprobar]]
+
+Cinco años de garantía.
+`
+
+	pageCasaYaax = `# Casa Yaax
+
+**Garrafón en portada** [[garrafon-portada]] Cambiar la foto del garrafón por la de la casa.
+
+Texto suelto sin punto.
+
+[[casa-1 dato]] Qué nombre de colonia usamos en la descripción.
+`
+
+	pageDesiflu = `# Desiflu
+
+## Títulos
+
+1. [[t1 aprobar]] Desiflu · jarabe para la gripa
+2. [[t2 elegir:hoy,nuevo]] Desiflu D · antigripal
+
+| Imagen | Estado |
+|--|--|
+| [[i1 aprobar]] | Pendiente |
+
+> [[q1 dato]] ¿Cuál es el precio vigente?
+`
+)
+
+func pointShape(points []DocPoint) []string {
+	out := []string{}
+	for _, p := range points {
+		out = append(out, p.ID+":"+p.Block)
+	}
+	return out
+}
+
+func TestEveryMarkerOfTheFourRealPagesIsFound(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want []string
+	}{
+		{"doctorinigo", pageDoctorInigo, []string{
+			"1.1:row", "1.2:row", "3.1:row", "4.1:item", "4.2:item",
+		}},
+		{"spectank", pageSpectank, []string{
+			"1:heading", "2:heading", "3:heading",
+		}},
+		{"casayaax", pageCasaYaax, []string{
+			"garrafon-portada:paragraph", "casa-1:paragraph",
+		}},
+		{"desiflu", pageDesiflu, []string{
+			"t1:item", "t2:item", "i1:row", "q1:paragraph",
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			points, warnings := ParsePoints(c.body)
+			if got := pointShape(points); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("puntos = %v, quería %v", got, c.want)
+			}
+			if len(warnings) != 0 {
+				t.Errorf("avisos inesperados: %v", warnings)
+			}
+		})
+	}
+}
+
+func TestEachBlockGivesItsTextWithoutTheMarker(t *testing.T) {
+	points, _ := ParsePoints(pageDoctorInigo + "\n" + pageSpectank)
+	text := map[string]string{}
+	for _, p := range points {
+		text[p.ID] = p.Text
+	}
+	checks := map[string]string{
+		"1.2": "Rinoplastia | Rinoplastia | Rinoplastia en CDMX | Dr. Iñigo",
+		"4.2": "¿El logo es el oficial y se puede usar? Lo tomamos de la página de contacto.",
+		"1":   "1. Título de la portada A: Instala tu spectank en un día B: Spectank, agua limpia en tu casa",
+	}
+	for id, w := range checks {
+		if text[id] != w {
+			t.Errorf("texto de %s = %q, quería %q", id, text[id], w)
+		}
+	}
+	// El título 2 cubre su sección entera, subtítulos incluidos, y no llega al 3.
+	if !strings.Contains(text["2"], "Texto que cuelga del 2.") || strings.Contains(text["2"], "Cinco años") {
+		t.Errorf("la sección del título 2 = %q", text["2"])
+	}
+}
+
+func TestAnEscapedMarkerIsTheSameMarker(t *testing.T) {
+	plain := "| [[1.1 elegir:A,B]] | Inicio |\n- [[4.1 dato]] Pregunta\n\n## Título [[7]]\n"
+	escaped := strings.NewReplacer("[[", `\[\[`, "]]", `\]\]`).Replace(plain)
+	if plain == escaped {
+		t.Fatal("la prueba no escapó nada")
+	}
+	a, aw := ParsePoints(plain)
+	b, bw := ParsePoints(escaped)
+	if len(a) != 3 || !reflect.DeepEqual(a, b) || len(aw)+len(bw) != 0 {
+		t.Errorf("escapado y sin escapar deben dar lo mismo\nplano: %+v %v\nescapado: %+v %v", a, aw, b, bw)
+	}
+}
+
+func TestAMarkerInsideCodeIsText(t *testing.T) {
+	body := "```\n[[1.1]] dentro de una valla\n```\n\n~~~\n[[1.2]]\n~~~\n\nUsa `[[1.3]]` así.\n\nY este sí [[1.4]].\n"
+	points, warnings := ParsePoints(body)
+	if got := pointShape(points); !reflect.DeepEqual(got, []string{"1.4:paragraph"}) || len(warnings) != 0 {
+		t.Errorf("puntos = %v avisos = %v", got, warnings)
+	}
+	// El código en línea se queda en el texto del punto.
+	points, _ = ParsePoints("Usa `[[1.3]]` y [[1.4]].")
+	if len(points) != 1 || points[0].Text != "Usa `[[1.3]]` y ." {
+		t.Errorf("texto = %+v", points)
+	}
+}
+
+func TestTheMarkerIsNotPartOfThePointText(t *testing.T) {
+	a, _ := ParsePoints("- [[2.1 aprobar]] Cambiar el título")
+	b, _ := ParsePoints("- [[2.1 dato]]   Cambiar   el título")
+	c, _ := ParsePoints("- [[9.9 aprobar]] Cambiar el título\n")
+	d, _ := ParsePoints("- [[2.1 aprobar]] Cambiar otro título")
+	if len(a) != 1 || len(b) != 1 || len(c) != 1 || len(d) != 1 {
+		t.Fatalf("no salió un punto en cada una: %v %v %v %v", a, b, c, d)
+	}
+	if a[0].Text != "Cambiar el título" || strings.Contains(a[0].Text, "[[") {
+		t.Errorf("el texto lleva el marcador: %q", a[0].Text)
+	}
+	if a[0].Hash != b[0].Hash || a[0].Hash != c[0].Hash {
+		t.Error("el hash cambió por el tipo, el id o los espacios, no por el texto")
+	}
+	if a[0].Hash == d[0].Hash {
+		t.Error("el hash no cambió al cambiar el texto")
+	}
+	if a[0].Hash != PointHash("Cambiar el título") {
+		t.Error("el hash no es PointHash del texto")
+	}
+	if PointHash("Cambiar   el\ttítulo ") != a[0].Hash {
+		t.Error("PointHash no colapsa los espacios")
+	}
+}
+
+func TestBadKindsAndOptionsWarnInsteadOfGuessing(t *testing.T) {
+	nine := "elegir:" + strings.Join(strings.Fields("a b c d e f g h i"), ",")
+	cases := []struct {
+		name, marker, warn string
+	}{
+		{"un tipo que no existe", "[[1 aprobado]]", PointWarnBadKind},
+		{"un alias en inglés", "[[1 approve]]", PointWarnBadKind},
+		{"una sola opción", "[[1 elegir:A]]", PointWarnBadOptions},
+		{"nueve opciones", "[[1 " + nine + "]]", PointWarnBadOptions},
+		{"una opción vacía", "[[1 elegir:A,,B]]", PointWarnBadOptions},
+		{"opciones repetidas", "[[1 elegir:A,A]]", PointWarnBadOptions},
+		{"una opción con espacio", "[[1 elegir:A b,C]]", PointWarnBadOptions},
+		{"elegir sin dos puntos", "[[1 elegir]]", PointWarnBadKind},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			points, warnings := ParsePoints("- " + c.marker + " texto")
+			if len(points) != 0 {
+				t.Errorf("registró un punto que no entendió: %+v", points)
+			}
+			if !reflect.DeepEqual(warnings, []PointWarning{{ID: "1", Kind: c.warn}}) {
+				t.Errorf("avisos = %v, quería %s", warnings, c.warn)
+			}
+		})
+	}
+	// Ocho opciones es el tope y vale.
+	eight := "elegir:" + strings.Join(strings.Fields("a b c d e f g h"), ",")
+	points, warnings := ParsePoints("- [[1 " + eight + "]] texto")
+	if len(points) != 1 || len(points[0].Options) != 8 || len(warnings) != 0 {
+		t.Errorf("ocho opciones: %+v %v", points, warnings)
+	}
+}
+
+func TestAnIDWithAnUnderscoreOrJunkIsNotAMarker(t *testing.T) {
+	for _, body := range []string{"[[a_b]] texto", `[[a\_b]] texto`, "[[ ]] texto", "[[" + strings.Repeat("9", 21) + "]]", "[[.5]]"} {
+		points, warnings := ParsePoints(body)
+		if len(points) != 0 || len(warnings) != 0 {
+			t.Errorf("%q: puntos %v avisos %v", body, points, warnings)
+		}
+	}
+	points, _ := ParsePoints("[[" + strings.Repeat("9", 20) + "]] texto")
+	if len(points) != 1 {
+		t.Error("un id de 20 caracteres es el tope y vale")
+	}
+}
+
+func TestADuplicateOrASecondMarkerInABlockIsIgnoredWithAWarning(t *testing.T) {
+	body := "- [[1 aprobar]] uno\n- [[1 dato]] repetido\n\n| [[2]] [[3]] | celda |\n\nPárrafo [[4]]\ncontinúa [[5]]\n"
+	points, warnings := ParsePoints(body)
+	if got := pointShape(points); !reflect.DeepEqual(got, []string{"1:item", "2:row", "4:paragraph"}) {
+		t.Errorf("puntos = %v", got)
+	}
+	want := []PointWarning{
+		{ID: "1", Kind: PointWarnDuplicate},
+		{ID: "3", Kind: PointWarnSecondInBlock},
+		{ID: "5", Kind: PointWarnSecondInBlock},
+	}
+	if !reflect.DeepEqual(warnings, want) {
+		t.Errorf("avisos = %v", warnings)
+	}
+	if points[0].Kind != PointKindApprove {
+		t.Errorf("el repetido pisó al primero: %+v", points[0])
+	}
+}
+
+func TestPointKindsAndOptionsAreParsed(t *testing.T) {
+	points, _ := ParsePoints("- [[a]] x\n- [[b dato]] y\n- [[c elegir:A,B-2]] z\n")
+	got := fmt.Sprintf("%s %s|%s %v|%s %v", points[0].Kind, points[0].Options, points[1].Kind, points[1].Options, points[2].Kind, points[2].Options)
+	if got != "aprobar []|dato []|elegir [A B-2]" {
+		t.Errorf("got %s", got)
+	}
+}
+
+func TestTheTextOfAPointIsOneLineAndClipped(t *testing.T) {
+	long := strings.Repeat("palabra ", 400)
+	points, _ := ParsePoints("## T [[1]]\n\n" + long + "\n\nsegundo\npárrafo\n")
+	if len(points) != 1 {
+		t.Fatalf("puntos = %+v", points)
+	}
+	if n := len([]rune(points[0].Text)); n > maxPointTextRunes || n < maxPointTextRunes-10 {
+		t.Errorf("largo = %d", n)
+	}
+	if strings.ContainsAny(points[0].Text, "\n\t") || strings.Contains(points[0].Text, "  ") {
+		t.Error("el texto no es una línea")
+	}
+}
+
+// docPointsContract es lo que lee el core en Rust (`core/tests/fixtures/doc_points.json`):
+// cada caso con su cuerpo y lo que el parser de Go saca de él. El parser de
+// Rust tiene que dar lo mismo.
+func docPointsContract() map[string]any {
+	nine := "elegir:" + strings.Join(strings.Fields("a b c d e f g h i"), ",")
+	bodies := []struct{ name, body string }{
+		{"doctorinigo", pageDoctorInigo},
+		{"spectank", pageSpectank},
+		{"casayaax", pageCasaYaax},
+		{"desiflu", pageDesiflu},
+		{"escaped", `| \[\[1.1 elegir:A,B\]\] | Inicio |` + "\n" + `- \[\[4.1 dato\]\] Pregunta`},
+		{"inside_code", "```\n[[1.1]] valla\n```\n\nUsa `[[1.2]]` así y [[1.3]]."},
+		{"two_in_one_block", "| [[2]] [[3]] | celda |\n\n- [[4]] uno\n- [[4 dato]] repetido"},
+		{"one_option", "- [[1 elegir:A]] texto"},
+		{"nine_options", "- [[1 " + nine + "]] texto"},
+		{"id_with_underscore", "- [[a_b]] texto"},
+		{"bad_kind", "- [[1 aprobado]] texto"},
+	}
+	type tcase struct {
+		Name     string         `json:"name"`
+		Body     string         `json:"body"`
+		Points   []DocPoint     `json:"points"`
+		Warnings []PointWarning `json:"warnings"`
+	}
+	cases := make([]tcase, 0, len(bodies))
+	for _, b := range bodies {
+		points, warnings := ParsePoints(b.body)
+		cases = append(cases, tcase{b.name, b.body, points, warnings})
+	}
+	return map[string]any{"cases": cases}
+}
