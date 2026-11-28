@@ -3437,7 +3437,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "add_doc_page_attachment",
-            "description": "Upload an image (or a PDF) to a doc page, from a local `path` or an `https` URL, and get back the `markdown` to paste into the page body (write_doc_page / append_doc_page). It does NOT write into the page: where it goes is up to you. An attachment that no page of a shared tree cites is NOT visible with the share link — cite it, or the person with the link sees a broken picture. For a proposals page, the convention is a table with the picture today next to the proposed one, each row carrying its point marker:\n| # | Page | Today | Proposal |\n|---|---|---|---|\n| [[3.2 aprobar]] | Reconstructive surgery | ![today](…/raw) | ![proposal](…/raw) |\nAn image inside a table cell shows as a thumbnail that opens full size. Only `https` URLs are fetched, by this machine (never by cac), up to 30 MB; the file type is decided by the bytes, never by the extension or the header, and anything that is not an image or a PDF is refused. Needs `docs:write`.",
+            "description": "Upload an image (or a PDF) to a doc page, from a local `path` or an `https` URL, and get back the `markdown` to paste into the page body (write_doc_page / append_doc_page). It does NOT write into the page: where it goes is up to you. An attachment that no page of a shared tree cites is NOT visible with the share link — cite it, or the person with the link sees a broken picture. For a proposals page, the convention is a table with the picture today next to the proposed one, each row carrying its point marker:\n| # | Page | Today | Proposal |\n|---|---|---|---|\n| [[3.2 aprobar]] | Reconstructive surgery | ![today](…/raw) | ![proposal](…/raw) |\nAn image inside a table cell shows as a thumbnail that opens full size. Only `https` URLs are fetched, by this machine (never by cac), up to 30 MB, and never from localhost or a private network (the address and every redirect are checked); the file type is decided by the bytes, never by the extension or the header, and anything that is not an image or a PDF is refused. Needs `docs:write`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -3956,40 +3956,165 @@ fn require_https(url: &str) -> Result<(), String> {
     }
 }
 
-/// Baja una dirección `https` leyendo a trozos con tope. El tipo que diga la
-/// cabecera no se usa: lo decide `sniff_attachment`.
+/// Una dirección que no es de internet: la propia máquina, la red de la casa o
+/// de la nube (`169.254.169.254`). Un texto de fuera que le pida al agente
+/// «sube esta captura» no debe poder apuntarlo a la intranet.
+fn is_internal_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || o[0] == 0
+                || (o[0] == 100 && (64..=127).contains(&o[1]))
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_internal_ip(IpAddr::V4(v4));
+            }
+            let first = v6.segments()[0];
+            v6.is_loopback() || v6.is_unspecified() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+/// Qué contesta una petición de la descarga: una redirección, o el cuerpo ya
+/// leído con tope.
+enum Hop {
+    Redirect(String),
+    Body(Vec<u8>),
+}
+
+/// Lo que toca la red en la descarga, para que una prueba la pueda sustituir
+/// sin salir a internet: resolver un nombre y pedir una dirección a una IP ya
+/// fijada.
+struct Net {
+    resolve: Box<dyn Fn(&str, u16) -> Result<Vec<std::net::IpAddr>, String>>,
+    get: Box<dyn Fn(&reqwest::Url, std::net::IpAddr, usize) -> Result<Hop, String>>,
+}
+
+fn declared_too_big(content_length: Option<u64>, max: usize) -> Result<(), String> {
+    if content_length.is_some_and(|n| n as usize > max) {
+        return Err(format!("the file is bigger than the {} MB an attachment can be", max / (1024 * 1024)));
+    }
+    Ok(())
+}
+
+fn real_net() -> Net {
+    Net {
+        resolve: Box::new(|host, port| {
+            use std::net::ToSocketAddrs;
+            let found: Vec<_> = (host, port)
+                .to_socket_addrs()
+                .map_err(|e| format!("could not resolve {host}: {e}"))?
+                .map(|a| a.ip())
+                .collect();
+            if found.is_empty() {
+                return Err(format!("could not resolve {host}"));
+            }
+            Ok(found)
+        }),
+        get: Box::new(|url, ip, max| {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| e.to_string())?;
+            rt.block_on(async {
+                let host = url.host_str().unwrap_or_default().to_string();
+                let port = url.port_or_known_default().unwrap_or(443);
+                let client = reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(120))
+                    // Las redirecciones las sigue `fetch_https_capped` a mano,
+                    // revisando cada salto. Y sin proxy del entorno: un proxy
+                    // resolvería el nombre por su cuenta y la IP fijada no
+                    // valdría de nada.
+                    .redirect(reqwest::redirect::Policy::none())
+                    .no_proxy()
+                    // La conexión va a la IP que ya se revisó; el nombre sigue
+                    // siendo el de la URL para el certificado.
+                    .resolve(&host, std::net::SocketAddr::new(ip, port))
+                    .build()
+                    .map_err(|e| e.to_string())?;
+                let mut res = client.get(url.clone()).send().await.map_err(|e| format!("could not fetch {url}: {e}"))?;
+                if res.status().is_redirection() {
+                    let to = res
+                        .headers()
+                        .get(reqwest::header::LOCATION)
+                        .and_then(|v| v.to_str().ok())
+                        .ok_or_else(|| format!("could not fetch {url}: redirect without a location"))?;
+                    return Ok(Hop::Redirect(to.to_string()));
+                }
+                if !res.status().is_success() {
+                    return Err(format!("could not fetch {url}: {}", res.status()));
+                }
+                declared_too_big(res.content_length(), max)?;
+                let mut buf = Vec::new();
+                while let Some(chunk) = res.chunk().await.map_err(|e| e.to_string())? {
+                    push_capped(&mut buf, &chunk, max)?;
+                }
+                Ok(Hop::Body(buf))
+            })
+        }),
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_NET: std::cell::RefCell<Option<std::rc::Rc<Net>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn net() -> std::rc::Rc<Net> {
+    #[cfg(test)]
+    if let Some(n) = TEST_NET.with(|n| n.borrow().clone()) {
+        return n;
+    }
+    std::rc::Rc::new(real_net())
+}
+
+/// Revisa un destino antes de conectar: `https`, y que ni la IP escrita ni
+/// ninguna a la que el nombre resuelva sea interna. Devuelve la IP a la que
+/// hay que conectar.
+fn vet_destination(url: &reqwest::Url, resolve: &dyn Fn(&str, u16) -> Result<Vec<std::net::IpAddr>, String>) -> Result<std::net::IpAddr, String> {
+    require_https(url.as_str())?;
+    let refused = || format!("{} is on an internal network: only public addresses are fetched", url.host_str().unwrap_or_default());
+    let host = url.host_str().ok_or("the address has no host")?;
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+        return if is_internal_ip(ip) { Err(refused()) } else { Ok(ip) };
+    }
+    let lower = host.trim_end_matches('.').to_ascii_lowercase();
+    if lower == "localhost" || lower.ends_with(".localhost") {
+        return Err(refused());
+    }
+    let found = resolve(host, url.port_or_known_default().unwrap_or(443))?;
+    if found.is_empty() || found.iter().any(|ip| is_internal_ip(*ip)) {
+        return Err(refused());
+    }
+    Ok(found[0])
+}
+
+/// Baja una dirección `https` leyendo a trozos con tope, sin tocar la red
+/// interna: cada salto (la dirección y cada redirección) se revisa y se
+/// conecta a la IP revisada. El tipo que diga la cabecera no se usa: lo decide
+/// `sniff_attachment`.
 fn fetch_https_capped(url: &str, max: usize) -> Result<Vec<u8>, String> {
     require_https(url)?;
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| e.to_string())?;
-    rt.block_on(async {
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(120))
-            // Una redirección a http se saltaría la regla de arriba.
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                if attempt.url().scheme() == "https" && attempt.previous().len() < 5 {
-                    attempt.follow()
-                } else {
-                    attempt.stop()
-                }
-            }))
-            .build()
-            .map_err(|e| e.to_string())?;
-        let mut res = client.get(url).send().await.map_err(|e| format!("could not fetch {url}: {e}"))?;
-        if !res.status().is_success() {
-            return Err(format!("could not fetch {url}: {}", res.status()));
+    let net = net();
+    let mut current = reqwest::Url::parse(url).map_err(|e| format!("{url} is not an address: {e}"))?;
+    for _ in 0..=5 {
+        let ip = vet_destination(&current, &*net.resolve)?;
+        match (net.get)(&current, ip, max)? {
+            Hop::Body(bytes) => return Ok(bytes),
+            Hop::Redirect(to) => {
+                current = current.join(&to).map_err(|e| format!("bad redirect to {to}: {e}"))?;
+            }
         }
-        if res.content_length().is_some_and(|n| n as usize > max) {
-            return Err(format!("the file is bigger than the {} MB an attachment can be", max / (1024 * 1024)));
-        }
-        let mut buf = Vec::new();
-        while let Some(chunk) = res.chunk().await.map_err(|e| e.to_string())? {
-            push_capped(&mut buf, &chunk, max)?;
-        }
-        Ok(buf)
-    })
+    }
+    Err("too many redirects".into())
 }
 
 /// El tipo de lo que se sube, mirando los bytes: imágenes y PDF. Un `.png` que
@@ -9659,6 +9784,233 @@ mod tests {
         assert_eq!(sniff_attachment(b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"), None, "un SVG puede llevar scripts");
     }
 
+    /// Un cac falso con una página `d1` que acepta adjuntos.
+    fn attachment_cac() -> (Cfg, std::sync::Arc<std::sync::Mutex<Vec<(String, String, Value)>>>) {
+        fake_cac(|m, p, _| {
+            if m == "POST" && p.ends_with("/attachments") {
+                json!({ "id": "a1", "fileName": "x", "bytes": 1, "url": "/api/v1/attachments/a1/raw" })
+            } else {
+                json!({ "page": { "docId": "d1" } })
+            }
+        })
+    }
+
+    fn uploads(seen: &std::sync::Mutex<Vec<(String, String, Value)>>) -> Vec<(String, Value)> {
+        seen.lock().unwrap().iter().filter(|(m, p, _)| m == "POST" && p.ends_with("/attachments")).map(|(_, p, b)| (p.clone(), b.clone())).collect()
+    }
+
+    fn attach_args(extra: Value) -> Value {
+        let mut a = json!({ "kind": "space", "ownerId": "s1", "pageId": "p1" });
+        a.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        a
+    }
+
+    /// Pone una red falsa en este hilo mientras dura la prueba. `gets` cuenta
+    /// las peticiones que llegarían a internet.
+    struct FakeNet(std::rc::Rc<std::cell::RefCell<Vec<String>>>);
+    impl FakeNet {
+        fn install(
+            resolve: impl Fn(&str) -> Vec<std::net::IpAddr> + 'static,
+            reply: impl Fn(&str) -> Hop + 'static,
+        ) -> FakeNet {
+            let gets = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+            let log = gets.clone();
+            let net = Net {
+                resolve: Box::new(move |h, _| Ok(resolve(h))),
+                get: Box::new(move |url, ip, _| {
+                    log.borrow_mut().push(format!("{url} @ {ip}"));
+                    Ok(reply(url.as_str()))
+                }),
+            };
+            TEST_NET.with(|n| *n.borrow_mut() = Some(std::rc::Rc::new(net)));
+            FakeNet(gets)
+        }
+        /// El cuerpo llega en trozos de ceros tras una firma de PNG.
+        fn install_chunks(declared: Option<u64>, chunks: Vec<usize>) -> FakeNet {
+            let gets = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+            let log = gets.clone();
+            let net = Net {
+                resolve: Box::new(|_, _| Ok(public())),
+                get: Box::new(move |url, ip, max| {
+                    log.borrow_mut().push(format!("{url} @ {ip}"));
+                    declared_too_big(declared, max)?;
+                    let mut buf = PNG.to_vec();
+                    for n in &chunks {
+                        push_capped(&mut buf, &vec![0; *n], max)?;
+                    }
+                    Ok(Hop::Body(buf))
+                }),
+            };
+            TEST_NET.with(|n| *n.borrow_mut() = Some(std::rc::Rc::new(net)));
+            FakeNet(gets)
+        }
+        fn gets(&self) -> Vec<String> {
+            self.0.borrow().clone()
+        }
+    }
+    impl Drop for FakeNet {
+        fn drop(&mut self) {
+            TEST_NET.with(|n| *n.borrow_mut() = None);
+        }
+    }
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
+
+    fn public() -> Vec<std::net::IpAddr> {
+        vec!["93.184.216.34".parse().unwrap()]
+    }
+
+    /// Un `hoy.png` que es HTML no sube, y cac no recibe ninguna subida.
+    /// Rotura que atrapa: fiarse de la extensión (`mime_of`) en vez de los bytes.
+    #[test]
+    fn the_tool_refuses_a_png_that_is_html_and_uploads_nothing() {
+        let dir = std::env::temp_dir().join(format!("cac-577-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("hoy.png");
+        std::fs::write(&path, b"<!doctype html><script>alert(1)</script>").unwrap();
+        let (cfg, seen) = attachment_cac();
+        let err = run_tool(&cfg, "add_doc_page_attachment", &attach_args(json!({ "path": path.to_str().unwrap() }))).unwrap_err();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(err.contains("judging by the file's bytes"), "{err}");
+        assert!(uploads(&seen).is_empty(), "no debió subir nada: {:?}", uploads(&seen));
+    }
+
+    /// Una imagen buena sube, con el tipo que dicen sus bytes aunque el nombre
+    /// diga otra cosa, y el markdown cita lo que devolvió cac.
+    #[test]
+    fn the_tool_uploads_a_good_image_with_the_type_of_its_bytes() {
+        let dir = std::env::temp_dir().join(format!("cac-577-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Con extensión de JPEG pero firma de PNG: manda la firma.
+        let path = dir.join("hoy.jpg");
+        std::fs::write(&path, PNG).unwrap();
+        let (cfg, seen) = attachment_cac();
+        let out = run_tool(&cfg, "add_doc_page_attachment", &attach_args(json!({ "path": path.to_str().unwrap(), "alt": "hoy" }))).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        let up = uploads(&seen);
+        assert_eq!(up.len(), 1);
+        assert_eq!(up[0].0, "/api/v1/docs/d1/attachments");
+        let body = up[0].1.as_str().unwrap().to_ascii_lowercase();
+        assert!(body.contains("content-type: image/png") && !body.contains("image/jpeg"), "{body}");
+        assert_eq!(out["markdown"], "![hoy](/api/v1/attachments/a1/raw)");
+    }
+
+    /// Una URL `http://` se rechaza sin pedir nada, ni a internet ni al cac.
+    /// Rotura que atrapa: bajarla con `fetch_bytes` (http y sin tope).
+    #[test]
+    fn the_tool_refuses_plain_http_without_asking_anything() {
+        let net = FakeNet::install(|_| public(), |_| Hop::Body(PNG.to_vec()));
+        let (cfg, seen) = attachment_cac();
+        let err = run_tool(&cfg, "add_doc_page_attachment", &attach_args(json!({ "url": "http://cdn.example/a.png" }))).unwrap_err();
+        assert!(err.contains("https"), "{err}");
+        assert!(net.gets().is_empty(), "{:?}", net.gets());
+        assert!(uploads(&seen).is_empty());
+    }
+
+    /// Lo que pasa del tope se corta, venga declarado o a trozos, y lo que
+    /// justo cabe sube. La red falsa entrega con las mismas dos reglas que la
+    /// real (`declared_too_big` y `push_capped`) y con el tope que le da la
+    /// herramienta.
+    #[test]
+    fn the_tool_refuses_a_download_over_the_cap() {
+        let mb = 1024 * 1024;
+        let cases: [(Option<u64>, Vec<usize>, bool); 3] = [
+            (Some((DOC_ATTACHMENT_MAX + 1) as u64), vec![], false),
+            (None, vec![mb; 31], false),
+            (Some(DOC_ATTACHMENT_MAX as u64), vec![mb; 29], true),
+        ];
+        for (declared, chunks, fits) in cases {
+            let net = FakeNet::install_chunks(declared, chunks);
+            let (cfg, seen) = attachment_cac();
+            let out = run_tool(&cfg, "add_doc_page_attachment", &attach_args(json!({ "url": "https://cdn.example/a.png" })));
+            assert_eq!(net.gets().len(), 1);
+            if fits {
+                assert!(out.is_ok(), "{out:?}");
+                assert_eq!(uploads(&seen).len(), 1);
+            } else {
+                assert!(out.unwrap_err().contains("bigger than"));
+                assert!(uploads(&seen).is_empty());
+            }
+        }
+    }
+
+    /// Una redirección de https a http se corta, y sin pedir el salto.
+    /// Rotura que atrapa: seguir cualquier redirección.
+    #[test]
+    fn the_tool_refuses_a_redirect_from_https_to_http() {
+        let net = FakeNet::install(|_| public(), |url| {
+            if url == "https://cdn.example/a.png" { Hop::Redirect("http://cdn.example/b.png".into()) } else { Hop::Body(PNG.to_vec()) }
+        });
+        let (cfg, seen) = attachment_cac();
+        let err = run_tool(&cfg, "add_doc_page_attachment", &attach_args(json!({ "url": "https://cdn.example/a.png" }))).unwrap_err();
+        assert!(err.contains("https"), "{err}");
+        assert_eq!(net.gets().len(), 1, "el salto a http no se pide: {:?}", net.gets());
+        assert!(uploads(&seen).is_empty());
+    }
+
+    /// Una URL https buena se baja, se conecta a la IP revisada y sube con el
+    /// tipo de sus bytes.
+    #[test]
+    fn the_tool_uploads_a_good_https_image_pinned_to_the_checked_ip() {
+        let net = FakeNet::install(|_| public(), |_| Hop::Body(PNG.to_vec()));
+        let (cfg, seen) = attachment_cac();
+        let out = run_tool(&cfg, "add_doc_page_attachment", &attach_args(json!({ "url": "https://cdn.example/a.png?x=1" }))).unwrap();
+        assert_eq!(net.gets(), vec!["https://cdn.example/a.png?x=1 @ 93.184.216.34".to_string()]);
+        let up = uploads(&seen);
+        assert_eq!(up.len(), 1);
+        assert!(up[0].1.as_str().unwrap().to_ascii_lowercase().contains("content-type: image/png"));
+        assert_eq!(out["markdown"], "![a.png](/api/v1/attachments/a1/raw)");
+    }
+
+    /// La descarga no alcanza la red interna: ni escrita como IP, ni como
+    /// `localhost`, ni como un nombre que resuelve ahí (aunque sea sólo una de
+    /// sus IP), ni por una redirección. Nada llega a pedirse.
+    /// Rotura que atrapa: no revisar el destino (o revisar sólo la escrita).
+    #[test]
+    fn the_tool_never_fetches_from_an_internal_network() {
+        let net = FakeNet::install(
+            |host| match host {
+                "intranet.example" => vec!["10.0.0.7".parse().unwrap()],
+                "mixed.example" => vec!["93.184.216.34".parse().unwrap(), "192.168.1.9".parse().unwrap()],
+                "v6.example" => vec!["::1".parse().unwrap()],
+                _ => public(),
+            },
+            |url| if url == "https://cdn.example/hop.png" { Hop::Redirect("https://169.254.169.254/latest/meta-data".into()) } else { Hop::Body(PNG.to_vec()) },
+        );
+        let (cfg, seen) = attachment_cac();
+        for bad in [
+            "https://localhost/a.png",
+            "https://app.localhost/a.png",
+            "https://127.0.0.1/a.png",
+            "https://127.9.9.9:8443/a.png",
+            "https://[::1]/a.png",
+            "https://[::ffff:127.0.0.1]/a.png",
+            "https://10.1.2.3/a.png",
+            "https://172.16.0.1/a.png",
+            "https://172.31.255.255/a.png",
+            "https://192.168.0.10/a.png",
+            "https://169.254.169.254/latest/meta-data",
+            "https://0.0.0.0/a.png",
+            "https://[fd00::1]/a.png",
+            "https://[fe80::1]/a.png",
+            "https://2130706433/a.png",
+            "https://intranet.example/a.png",
+            "https://mixed.example/a.png",
+            "https://v6.example/a.png",
+            "https://cdn.example/hop.png",
+        ] {
+            let err = run_tool(&cfg, "add_doc_page_attachment", &attach_args(json!({ "url": bad }))).unwrap_err();
+            assert!(err.contains("internal network"), "{bad}: {err}");
+        }
+        // La única petición que salió es el primer salto de la redirección.
+        assert_eq!(net.gets(), vec!["https://cdn.example/hop.png @ 93.184.216.34".to_string()]);
+        assert!(uploads(&seen).is_empty());
+        // Los bordes de los rangos: lo de al lado de lo interno es público.
+        for ok in ["172.15.255.255", "172.32.0.0", "11.0.0.1", "169.253.0.1", "192.167.1.1", "93.184.216.34", "2606:4700::1111"] {
+            assert!(!is_internal_ip(ok.parse().unwrap()), "{ok}");
+        }
+    }
+
     /// La herramienta existe, pide la página y dice lo que el agente tiene que
     /// saber: que no escribe en la página y que sin citarla no se ve.
     #[test]
@@ -11065,7 +11417,10 @@ mod tests {
                 hlog.lock().unwrap().push(cac);
                 let mut buf = vec![0; len];
                 reader.read_exact(&mut buf).unwrap();
-                let body: Value = serde_json::from_slice(&buf).unwrap_or(Value::Null);
+                // Un cuerpo que no es JSON (un multipart) queda como texto, para que una
+                // prueba pueda mirar lo que se subió.
+                let body: Value = serde_json::from_slice(&buf)
+                    .unwrap_or_else(|_| if buf.is_empty() { Value::Null } else { Value::String(String::from_utf8_lossy(&buf).into_owned()) });
                 let data = answer(&method, &path, &body);
                 log.lock().unwrap().push((method, path, body));
                 // Una respuesta con `__status` es un error de cac con ese código,
