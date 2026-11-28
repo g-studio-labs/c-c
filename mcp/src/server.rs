@@ -3969,15 +3969,30 @@ fn is_internal_ip(ip: std::net::IpAddr) -> bool {
                 || v4.is_link_local()
                 || v4.is_unspecified()
                 || v4.is_broadcast()
+                || v4.is_multicast()
                 || o[0] == 0
+                || o[0] >= 240
                 || (o[0] == 100 && (64..=127).contains(&o[1]))
         }
         IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                return is_internal_ip(IpAddr::V4(v4));
+            let s = v6.segments();
+            // `::ffff:a.b.c.d`, `::a.b.c.d` y NAT64 (`64:ff9b::a.b.c.d`)
+            // llevan dentro una IPv4: decide la de dentro.
+            if let Some(v4) = v6.to_ipv4() {
+                if !v6.is_loopback() && !v6.is_unspecified() {
+                    return is_internal_ip(IpAddr::V4(v4));
+                }
             }
-            let first = v6.segments()[0];
-            v6.is_loopback() || v6.is_unspecified() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+            if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+                let [a, b] = s[6].to_be_bytes();
+                let [c, d] = s[7].to_be_bytes();
+                return is_internal_ip(IpAddr::V4(std::net::Ipv4Addr::new(a, b, c, d)));
+            }
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (s[0] & 0xfe00) == 0xfc00
+                || (s[0] & 0xffc0) == 0xfe80
         }
     }
 }
@@ -9998,6 +10013,11 @@ mod tests {
             "https://mixed.example/a.png",
             "https://v6.example/a.png",
             "https://cdn.example/hop.png",
+            "https://224.0.0.1/a.png",
+            "https://240.0.0.1/a.png",
+            "https://[ff02::1]/a.png",
+            "https://[::10.0.0.7]/a.png",
+            "https://[64:ff9b::a00:7]/a.png",
         ] {
             let err = run_tool(&cfg, "add_doc_page_attachment", &attach_args(json!({ "url": bad }))).unwrap_err();
             assert!(err.contains("internal network"), "{bad}: {err}");
@@ -10006,9 +10026,144 @@ mod tests {
         assert_eq!(net.gets(), vec!["https://cdn.example/hop.png @ 93.184.216.34".to_string()]);
         assert!(uploads(&seen).is_empty());
         // Los bordes de los rangos: lo de al lado de lo interno es público.
-        for ok in ["172.15.255.255", "172.32.0.0", "11.0.0.1", "169.253.0.1", "192.167.1.1", "93.184.216.34", "2606:4700::1111"] {
+        for ok in ["172.15.255.255", "172.32.0.0", "11.0.0.1", "169.253.0.1", "192.167.1.1", "93.184.216.34", "2606:4700::1111", "223.255.255.255", "64:ff9b::5db8:d822"] {
             assert!(!is_internal_ip(ok.parse().unwrap()), "{ok}");
         }
+    }
+
+    /// Un servidor HTTP de verdad en `ip:port` (port 0: el que toque) que
+    /// contesta siempre `reply` y apunta la primera línea de cada petición.
+    /// Es para probar el transporte real (`real_net().get`) sin TLS y sin
+    /// salir de la máquina: `get` no mira el esquema, eso lo hace
+    /// `vet_destination` antes.
+    fn local_server(ip: &str, port: u16, reply: Vec<u8>) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind((ip, port)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut conn) = conn else { continue };
+                let mut head = vec![];
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && conn.read(&mut byte).map(|n| n == 1).unwrap_or(false) {
+                    head.push(byte[0]);
+                }
+                let first = String::from_utf8_lossy(&head).lines().next().unwrap_or_default().to_string();
+                log.lock().unwrap().push(first);
+                let _ = conn.write_all(&reply);
+                let _ = conn.shutdown(std::net::Shutdown::Both);
+            }
+        });
+        (port, seen)
+    }
+
+    fn ok_reply(body: &[u8]) -> Vec<u8> {
+        let mut r = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).into_bytes();
+        r.extend_from_slice(body);
+        r
+    }
+
+    /// DNS rebinding, con el transporte real: el nombre (`localhost`) resuelve
+    /// a 127.0.0.1, pero la IP revisada es 127.0.0.2. La conexión tiene que ir
+    /// a la revisada y la otra no ver nada.
+    /// Rotura que atrapa: quitar `.resolve(host, ip)`, con lo que reqwest
+    /// vuelve a resolver el nombre por su cuenta al conectar.
+    #[test]
+    fn the_real_transport_connects_to_the_checked_ip_not_to_what_the_name_resolves_to_now() {
+        let (port, checked) = local_server("127.0.0.2", 0, ok_reply(PNG));
+        let (_, rebound) = local_server("127.0.0.1", port, ok_reply(b"intranet"));
+        let url = reqwest::Url::parse(&format!("http://localhost:{port}/a.png")).unwrap();
+        let got = (real_net().get)(&url, "127.0.0.2".parse().unwrap(), 1024);
+        assert!(matches!(&got, Ok(Hop::Body(b)) if b == PNG), "{:?}", got.as_ref().map(|_| ()));
+        assert_eq!(*checked.lock().unwrap(), vec!["GET /a.png HTTP/1.1".to_string()]);
+        assert!(rebound.lock().unwrap().is_empty(), "llegó a la IP que no se revisó");
+    }
+
+    /// Una redirección vuelve sin seguir, con una sola petición, para que
+    /// `fetch_https_capped` revise el salto (https y red interna) antes de dar
+    /// otro. Las dos direcciones apuntan a este mismo servidor, para que
+    /// seguirlas no salga de la máquina.
+    /// Rotura que atrapa: `Policy::none()` → `Policy::limited(10)`.
+    #[test]
+    fn the_real_transport_hands_back_a_redirect_without_following_it() {
+        // Un salto relativo y uno absoluto a http; los dos vuelven a esta
+        // máquina (el nombre `localhost` está fijado a la IP revisada).
+        for to in ["/b", "http://localhost/latest/meta-data"] {
+            let reply = format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes();
+            let (port, seen) = local_server("127.0.0.1", 0, reply);
+            let url = reqwest::Url::parse(&format!("http://localhost:{port}/a.png")).unwrap();
+            let got = (real_net().get)(&url, "127.0.0.1".parse().unwrap(), 1024);
+            assert!(matches!(&got, Ok(Hop::Redirect(l)) if l == to), "{to}: {:?}", got.as_ref().map(|_| ()));
+            assert_eq!(*seen.lock().unwrap(), vec!["GET /a.png HTTP/1.1".to_string()], "{to}");
+        }
+    }
+
+    /// El tope en el bucle real: un cuerpo sin `Content-Length` (se lee hasta
+    /// que el servidor cierra) que pasa del tope se corta; justo en el tope
+    /// pasa; y uno que declara más de la cuenta se rechaza.
+    /// Rotura que atrapa: `push_capped` → `buf.extend_from_slice(&chunk)`
+    /// (leer sin tope) o quitar `declared_too_big`.
+    #[test]
+    fn the_real_transport_reads_with_a_cap() {
+        let max = 256 * 1024;
+        let fetch = |reply: Vec<u8>| {
+            let (port, _) = local_server("127.0.0.1", 0, reply);
+            let url = reqwest::Url::parse(&format!("http://localhost:{port}/a.png")).unwrap();
+            (real_net().get)(&url, "127.0.0.1".parse().unwrap(), max)
+        };
+        let undeclared = |n: usize| {
+            let mut r = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec();
+            r.extend(std::iter::repeat(b'x').take(n));
+            r
+        };
+        let over = fetch(undeclared(max + 1));
+        assert!(matches!(&over, Err(e) if e.contains("bigger than")), "{:?}", over.as_ref().map(|_| ()));
+        let at = fetch(undeclared(max));
+        assert!(matches!(&at, Ok(Hop::Body(b)) if b.len() == max), "{:?}", at.as_ref().map(|_| ()));
+        let mut declared = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", max + 1).into_bytes();
+        declared.extend_from_slice(PNG);
+        let lied = fetch(declared);
+        assert!(matches!(&lied, Err(e) if e.contains("bigger than")), "{:?}", lied.as_ref().map(|_| ()));
+    }
+
+    /// Un proxy en el entorno no se usa: resolvería el nombre por su cuenta y
+    /// la IP revisada no valdría de nada. Se prueba en un proceso hijo (esta
+    /// misma prueba, `#[ignore]`) porque las variables de proxy son del
+    /// proceso entero y las otras pruebas corren a la vez.
+    /// Rotura que atrapa: quitar `.no_proxy()`.
+    #[test]
+    fn the_real_transport_ignores_the_environment_proxy() {
+        let (target, seen) = local_server("127.0.0.1", 0, ok_reply(PNG));
+        let (proxy, proxied) = local_server("127.0.0.1", 0, b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec());
+        let proxy_url = format!("http://127.0.0.1:{proxy}");
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "server::tests::real_transport_child_behind_a_proxy", "--ignored", "--test-threads=1"])
+            .env("CAC_577_TARGET_PORT", target.to_string())
+            .env("HTTP_PROXY", &proxy_url)
+            .env("http_proxy", &proxy_url)
+            .env("HTTPS_PROXY", &proxy_url)
+            .env("https_proxy", &proxy_url)
+            .env("ALL_PROXY", &proxy_url)
+            .env("all_proxy", &proxy_url)
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}\n{}", String::from_utf8_lossy(&out.stderr));
+        assert!(proxied.lock().unwrap().is_empty(), "pasó por el proxy: {:?}", proxied.lock().unwrap());
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    #[ignore = "lo lanza the_real_transport_ignores_the_environment_proxy en un proceso hijo"]
+    fn real_transport_child_behind_a_proxy() {
+        let port = std::env::var("CAC_577_TARGET_PORT").expect("sólo como proceso hijo");
+        let url = reqwest::Url::parse(&format!("http://pinned.invalid:{port}/a.png")).unwrap();
+        let got = (real_net().get)(&url, "127.0.0.1".parse().unwrap(), 1024);
+        assert!(matches!(&got, Ok(Hop::Body(b)) if b == PNG), "{:?}", got.as_ref().map(|_| ()));
     }
 
     /// La herramienta existe, pide la página y dice lo que el agente tiene que
