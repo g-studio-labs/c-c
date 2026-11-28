@@ -10392,7 +10392,7 @@ mod tests {
         // Y el MCP sólo llega a Ansible por `provision_cli::request`, que sólo
         // ensaya: ni `run_playbook`, ni la ejecución con autorización.
         let src = include_str!("server.rs");
-        let code = src.split("#[cfg(test)]").next().unwrap();
+        let code = crate::host::production_code(src);
         assert!(code.contains("crate::provision_cli::request("));
         for forbidden in ["run_playbook", "provision_cli::run", "provision_cli::main", "run_grant", "execute("] {
             assert!(!code.contains(forbidden), "el MCP llama a {forbidden}");
