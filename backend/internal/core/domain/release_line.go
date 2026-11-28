@@ -47,6 +47,7 @@ var cacArtifactLines = map[string][]string{
 	"desktop":           {"desktop-v"},
 	"core":              {"desktop-v"},
 	"voice":             {"desktop-v"},
+	"diagram":           {"desktop-v"},
 	"ops":               {"v", "desktop-v"},
 	"mcp":               {"v", "mcp-v", "desktop-v"},
 	".claude":           {"v", "mcp-v", "desktop-v"},
