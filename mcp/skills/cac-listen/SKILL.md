@@ -113,9 +113,17 @@ asignan, o es un aviso tuyo), `external` y `data`.
 
 - `data.author.client` y `data.author.matched` dicen quién escribió.
   `matched: false` es una persona de Basecamp que **no está casada** con nadie
-  de la organización en cac: cuenta como de fuera. Díselo así al usuario: «X
-  no está casado: cásalo en Organización → Basecamp». Casar a alguien es una
-  decisión de una persona; tú no lo haces.
+  de la organización en cac: cuenta como de fuera para «por contestar», pero
+  **no quiere decir que falte casarla**. Lo normal es que un cliente (o la
+  gente de la empresa del cliente, que en su propia cuenta de Basecamp no sale
+  marcada `client`) no esté casado, porque no tiene cuenta en cac.
+- Quién es lo dice `basecamp_awaiting` en `lastExternal`: `external: true` es
+  alguien de fuera (cliente u otra empresa) y no hay nada que casar;
+  `team: true` con `matched: false` es alguien del equipo sin casar (la misma
+  empresa que los casados, p. ej. una cuenta genérica): sólo entonces díselo
+  al usuario así, «X no está casado: cásalo en Organización → Basecamp»; los
+  dos en `false` es que Basecamp aún no dijo de qué empresa es. Casar a
+  alguien es una decisión de una persona; tú no lo haces.
 - Un hilo **no se limpia solo** si quien contestó del equipo no está casado, o
   si el cliente escribe «gracias»: `basecamp_awaiting` puede seguir
   enseñándolo. Dilo en vez de darlo por contestado.
