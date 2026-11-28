@@ -120,6 +120,16 @@ class Planner(unittest.TestCase):
         self.assertIn("hooks_test.py", self.plan(".claude/hooks/cac_hooks.py", local=True))
         self.assertEqual(self.plan("docs/x.md", local=True).strip(), "")
 
+    def test_the_box_sweep_runs_its_tests_when_it_or_remote_sh_changes(self):
+        for path in ("scripts/box_sweep.py", "scripts/remote.sh"):
+            self.assertEqual(self.plan(path, local=True).splitlines(), ["python3 -I scripts/box_sweep_test.py"], path)
+
+    def test_the_disk_alert_runs_its_tests_when_its_role_changes(self):
+        self.assertEqual(
+            self.plan("infra/ansible/roles/disk_alert/files/disk_alert.py", local=True).splitlines(),
+            ["python3 -I infra/ansible/roles/disk_alert/files/disk_alert_test.py"],
+        )
+
     def test_what_tauri_links_checks_tauri(self):
         for crate in ("core/src/chat.rs", "mcp/src/lib.rs", "ops/src/lib.rs"):
             self.assertIn("cd app/src-tauri && cargo check", self.plan(crate, local=True), crate)

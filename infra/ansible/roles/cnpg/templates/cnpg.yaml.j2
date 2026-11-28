@@ -3,6 +3,17 @@
 # (~/projects/dwit/infra/k8s/dwit-kb/db/), pero con una instancia, el plugin
 # barman-cloud y S3. El rol dueño y la base nacen con el clúster; la
 # contraseña la gestiona CNPG desde el Secret `cnpg-owner`.
+# La prioridad de producción, la misma que pide cac-service
+# (backend/k8s/0-priority-cluster.yaml, y una prueba vigila que digan lo
+# mismo). Aquí también para que el Postgres no dependa de que alguien la haya
+# aplicado antes: su pod no se crearía.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata: {name: cac-production}
+value: 1000000
+globalDefault: false
+description: Producción de cac (API y Postgres). Lo último que se desaloja.
+---
 apiVersion: barmancloud.cnpg.io/v1
 kind: ObjectStore
 metadata: {name: s3-backup-store, namespace: data}
@@ -51,8 +62,13 @@ spec:
         # Si se recrea el clúster desde este bucket, el nombre nuevo tiene que
         # ser otro (postgres-v2): barman no mezcla dos líneas de WAL.
         serverName: postgres-v1
+  # Con el disco del nodo lleno, el kubelet desaloja primero a quien gasta más
+  # disco efímero del que pidió, y luego por prioridad: el 28-nov-2026 la caja
+  # de compilación llenó el de gstd y se llevó cac-service
+  # (command-and-control-580). Cambiar esto reinicia la instancia.
+  priorityClassName: cac-production
   resources:
-    requests: {cpu: 500m, memory: 2Gi}
+    requests: {cpu: 500m, memory: 2Gi, ephemeral-storage: 2Gi}
     limits: {memory: 4Gi}
   postgresql:
     parameters:

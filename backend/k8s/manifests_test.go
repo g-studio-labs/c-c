@@ -394,3 +394,31 @@ func TestDeploysDoNotOverlap(t *testing.T) {
 		}
 	}
 }
+
+// Con el disco del nodo lleno, el kubelet desaloja primero a quien gasta más
+// disco efímero del que pidió y luego por prioridad. El 28-nov-2026 la caja
+// de compilación llenó el disco de gstd y se llevó cac-service
+// (command-and-control-580): sin prioridad ni disco pedido, iba a la par de la
+// caja. Roturas que atrapa: quitarle la prioridad, pedir una que no es la del
+// fichero de clúster, una prioridad que no está por encima de lo normal, no
+// pedir disco efímero, o ponerle un tope que lo desalojaría a él.
+func TestCacServiceOutranksTheBuildBoxWhenTheDiskFills(t *testing.T) {
+	pc := find(t, docs(t, "0-priority-cluster.yaml"), "PriorityClass", "cac-production")
+	if asInt(pc["value"]) <= 0 || pc["globalDefault"] == true {
+		t.Fatalf("la prioridad de producción tiene que ir por encima de lo que no pide ninguna, y no ser la de todos: %v", pc)
+	}
+
+	spec := m(find(t, docs(t, "2-deployment.yaml"), "Deployment", "cac-service"), "spec", "template", "spec")
+	if got := m(spec, "priorityClassName"); got != "cac-production" {
+		t.Fatalf("cac-service va con prioridad %v, no con cac-production", got)
+	}
+	for _, c := range m(spec, "containers").([]any) {
+		res := m(c, "resources")
+		if m(res, "requests", "ephemeral-storage") == nil {
+			t.Fatalf("%v no pide disco efímero: con el disco lleno sería de los primeros en irse", m(c, "name"))
+		}
+		if m(res, "limits", "ephemeral-storage") != nil {
+			t.Fatalf("%v tiene tope de disco efímero: pasarse lo desalojaría", m(c, "name"))
+		}
+	}
+}

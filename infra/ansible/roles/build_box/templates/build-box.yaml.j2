@@ -224,10 +224,40 @@ spec:
             limits: {cpu: "{{ build_box_cpu }}", memory: "{{ build_box_memory_gi }}Gi"}
           volumeMounts:
             - {name: work, mountPath: /work}
+  # El volumen de tamaño fijo del rol (ver tasks/main.yml), no `local-path`:
+  # `local-path` no pone tope y llenó el disco de gstd (command-and-control-580).
+  # Las plantillas de volumen de un StatefulSet no se pueden cambiar: pasar de
+  # una clase a otra es borrar el StatefulSet y su PVC (la caché se pierde).
   volumeClaimTemplates:
     - metadata: {name: work}
       spec:
         accessModes: [ReadWriteOnce]
-        storageClassName: local-path
+        storageClassName: rust-box
+        volumeName: rust-box-work
         resources:
           requests: {storage: "{{ build_box_disk_gi }}Gi"}
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata: {name: rust-box}
+provisioner: kubernetes.io/no-provisioner
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Retain
+---
+# Reservado para la caja (`claimRef`): nadie más se lo lleva.
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: rust-box-work}
+spec:
+  capacity: {storage: "{{ build_box_disk_gi }}Gi"}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: rust-box
+  claimRef: {namespace: build, name: work-rust-box-0}
+  local:
+    path: "{{ build_box_volume_dir }}/mnt/work"
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - {key: kubernetes.io/hostname, operator: In, values: ["{{ build_box_node.stdout }}"]}

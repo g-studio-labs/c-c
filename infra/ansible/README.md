@@ -27,8 +27,15 @@ Playbooks para dejar un servidor listo desde cero, por etapas:
    Y la **caja de compilación** (`build-box`, sin secretos): un namespace
    `build` con cuota y prioridad por debajo de todo, y un StatefulSet
    `rust-box` donde se compila y se prueba la app nativa, con su caché en un
-   volumen. Se apaga sola si nadie la usa; la enciende `scripts/remote.sh`. Su
+   volumen de **tamaño fijo**: un fichero reservado entero en el nodo y montado
+   como ext4 (`/var/lib/rustbox`), para que una caché llena falle a cargo y no
+   al nodo (con `local-path` llenó el disco de gstd, command-and-control-580).
+   `scripts/remote.sh` la purga antes de cada corrida (`scripts/box_sweep.py`).
+   Se apaga sola si nadie la usa; la enciende `scripts/remote.sh`. Su
    imagen es `infra/build-box/` (workflow `rust-box image`).
+   Y para cualquier servidor, el **aviso de disco lleno** (`disk-alert`): un
+   timer que avisa en cac (con un token de sólo `notify:me`) cuando un disco
+   pasa del 80 %.
 
 Los dos emiten un certificado wildcard `*.<base_domain>` por reto DNS en
 Cloudflare, y dejan un `whoami.<base_domain>` como prueba de humo. En

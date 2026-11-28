@@ -358,7 +358,8 @@ playbooks:
       Encima de k8s: un namespace `build` con cuota, prioridad por debajo de
       todo y una política de red que sólo deja salir a internet, y la caja
       `rust-box` donde se compila y se prueba la app nativa, con su caché en
-      un volumen. Sin secretos. No la enciende ni la apaga: eso es de
+      un volumen de tamaño fijo (un fichero reservado y montado en el nodo).
+      Sin secretos. No la enciende ni la apaga: eso es de
       `scripts/remote.sh` y de su apagado por falta de uso. Idempotente.
     hosts: k8s_control_plane
     risk: change
@@ -371,17 +372,54 @@ playbooks:
       - { name: build_box_image, description: "Imagen de la caja (ghcr.io/g-studio-labs/cac-rust-box:<fecha>-<sha>, la publica el workflow `rust-box image`).", required: true }
       - { name: build_box_cpu, description: "Núcleos de techo, y compilaciones a la vez. La reserva es de medio núcleo: si hay pelea, cede la caja.", default: 8 }
       - { name: build_box_memory_gi, description: "GiB de memoria de techo.", default: 20 }
-      - { name: build_box_disk_gi, description: "GiB del volumen de la caché. local-path no deja ampliarlo después: se elige bien al principio.", default: 120 }
+      - { name: build_box_disk_gi, description: "GiB del volumen de la caché: un fichero de ese tamaño, reservado entero en el disco del nodo, y su tope de verdad (con la caché llena falla cargo, no el nodo). Puede crecer volviendo a aplicar; encoger, no.", default: 120 }
+      - { name: build_box_host_free_percent, description: "Porcentaje del disco del nodo que tiene que quedar libre después de reservar el volumen; si no, el playbook falla antes de reservar.", default: 30 }
       - { name: build_box_idle_minutes, description: "Minutos sin uso tras los que la caja se apaga sola.", default: 120 }
 
   - id: build-box-verify
     file: playbooks/build-box-verify.yml
     name: Verificar la caja de compilación
     description: >-
-      La caja cede ante todo y no lleva llave del API, el apagado sólo puede
-      escalarla, y un pod de prueba (se borra solo) no llega a Postgres, Valkey,
+      La caja cede ante todo y no lleva llave del API, su volumen es el de
+      tamaño fijo y está montado, el apagado sólo puede escalarla, y un pod de prueba (se borra solo) no llega a Postgres, Valkey,
       cac ni al API pero sí a internet. No enciende la caja. No cambia nada.
     hosts: k8s_control_plane
+    risk: read
+    become: true
+    become_password_from: OPS_PASSWORD
+
+  - id: disk-alert
+    file: playbooks/disk-alert-site.yml
+    name: Aviso de disco lleno
+    description: >-
+      Un timer de systemd que mira los discos cada cinco minutos y, si uno
+      pasa del umbral, avisa en cac (campana y teléfono) a quien es dueño del
+      token, que sólo tiene `notify:me`. Repite cada pocas horas mientras siga
+      lleno. Para cualquier servidor. Idempotente.
+    hosts: all
+    risk: change
+    verify: disk-alert-verify
+    # Quitarlo es `systemctl disable --now cac-disk-alert.timer` y borrar
+    # /etc/cac/disk-alert.env; se hace a mano.
+    rollback: manual
+    become: true
+    become_password_from: OPS_PASSWORD
+    vars:
+      - { name: cac_url, default: "https://cac.guz-studio.dev" }
+      - { name: disk_alert_percent, description: "Porcentaje de disco ocupado desde el que se avisa. Por debajo del de desalojo del kubelet (~85 %), para que cac siga arriba al recibirlo.", default: 80 }
+      - { name: disk_alert_repeat_hours, description: "Horas entre un aviso y el siguiente mientras el disco siga lleno.", default: 6 }
+      - { name: disk_alert_paths, description: "Los puntos de montaje que se miran.", type: list, default: ["/"] }
+      - { name: disk_alert_org_id, description: "La organización en cuya campana cae el aviso; vacío si el dueño del token sólo está en una.", default: "" }
+      - name: disk_alert_token
+        description: Token personal de cac con sólo el scope notify:me (el aviso le llega a su dueño).
+        secret: true
+        from: CAC_NOTIFY_TOKEN
+
+  - id: disk-alert-verify
+    file: playbooks/disk-alert-verify.yml
+    name: Verificar el aviso de disco
+    description: El timer está en marcha, y el script dice cómo están los discos y que el token entra en cac. No avisa ni cambia nada.
+    hosts: all
     risk: read
     become: true
     become_password_from: OPS_PASSWORD

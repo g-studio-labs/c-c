@@ -19,6 +19,28 @@
       check_mode: false
       failed_when: box.rc != 0 or box.stdout != 'build-low false '
 
+    # El tope del disco es el volumen de tamaño fijo: si la caja vuelve a un
+    # PVC de `local-path`, crece sin límite en el disco de producción
+    # (28-nov-2026, command-and-control-580).
+    - name: El volumen de la caja es el de tamaño fijo, montado
+      ansible.builtin.shell:
+        cmd: >-
+          mountpoint -q /var/lib/rustbox/mnt && echo -n 'montado ';
+          kubectl get pv rust-box-work
+          -o jsonpath='{.spec.local.path} {.spec.claimRef.namespace}/{.spec.claimRef.name} ';
+          kubectl -n build get statefulset rust-box
+          -o jsonpath='{.spec.volumeClaimTemplates[0].spec.storageClassName}'
+      register: volume
+      changed_when: false
+      check_mode: false
+      failed_when: volume.stdout != 'montado /var/lib/rustbox/mnt/work build/work-rust-box-0 rust-box'
+
+    - name: Uso del volumen de la caja
+      ansible.builtin.command: df -h /var/lib/rustbox/mnt
+      register: volume_df
+      changed_when: false
+      check_mode: false
+
     - name: Los huérfanos los recoge el pause del pod, no un sleep
       ansible.builtin.shell:
         cmd: kubectl -n build get statefulset rust-box -o jsonpath='{.spec.template.spec.shareProcessNamespace}'
@@ -71,4 +93,4 @@
 
     - name: Resultado
       ansible.builtin.debug:
-        msg: "{{ net.stdout_lines + state.stdout_lines }}"
+        msg: "{{ net.stdout_lines + volume_df.stdout_lines + state.stdout_lines }}"

@@ -120,6 +120,10 @@ def local_plan(changed):
         steps.append("python3 .claude/hooks/hooks_test.py")
     if touched("scripts/test-changed.sh", "scripts/test_changed_plan"):
         steps.append("python3 -I scripts/test_changed_plan_test.py")
+    if touched("scripts/remote.sh", "scripts/box_sweep"):
+        steps.append("python3 -I scripts/box_sweep_test.py")
+    if touched("infra/ansible/roles/disk_alert/"):
+        steps.append("python3 -I infra/ansible/roles/disk_alert/files/disk_alert_test.py")
     return steps
 
 

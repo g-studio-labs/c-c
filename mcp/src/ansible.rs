@@ -2643,4 +2643,168 @@ playbooks:
         assert!(!path.exists(), "el fichero de variables sobrevivió");
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    /// Los documentos de un manifiesto de k8s hecho con Jinja: cada `{{ … }}`
+    /// pasa a ser `x` para que se pueda leer como YAML.
+    fn k8s_docs(template: &str) -> Vec<serde_yaml::Value> {
+        let mut text = String::new();
+        let mut rest = template;
+        while let Some(start) = rest.find("{{") {
+            text.push_str(&rest[..start]);
+            let end = rest[start..].find("}}").expect("un {{ sin cerrar") + start + 2;
+            text.push('x');
+            rest = &rest[end..];
+        }
+        text.push_str(rest);
+        serde_yaml::Deserializer::from_str(&text)
+            .map(|d| serde_yaml::Value::deserialize(d).unwrap())
+            .filter(|v| !v.is_null())
+            .collect()
+    }
+
+    fn k8s_doc<'a>(docs: &'a [serde_yaml::Value], kind: &str, name: &str) -> &'a serde_yaml::Value {
+        docs.iter()
+            .find(|d| d["kind"].as_str() == Some(kind) && d["metadata"]["name"].as_str() == Some(name))
+            .unwrap_or_else(|| panic!("no hay {kind}/{name}"))
+    }
+
+    // La caja de compilación llenó el disco de gstd con `target/` (272 GB en un
+    // PVC de `local-path`, que no pone tope) y el kubelet desalojó cac-service
+    // (28-nov-2026, command-and-control-580). Su volumen es ahora un fichero de
+    // tamaño fijo, reservado entero y montado en el nodo. Roturas que atrapa:
+    // volver a `local-path`; un PV que apunta al montaje mismo y no a una
+    // carpeta de dentro (si no se monta, escribiría sin tope en el disco del
+    // nodo); no reservar el fichero entero; un mkfs sin mirar antes si ya hay
+    // sistema de ficheros (borraría la caché en cada pasada); reservar sin
+    // comprobar que al nodo le queda margen; un montaje que no es un loop o
+    // sin el último acceso exacto que usa la purga; una verificación que no lo
+    // mira.
+    #[test]
+    fn the_build_box_cache_has_a_real_cap_on_the_node() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible");
+        let role = root.join("roles/build_box");
+        let docs = k8s_docs(&std::fs::read_to_string(role.join("templates/build-box.yaml.j2")).unwrap());
+        let box_ = k8s_doc(&docs, "StatefulSet", "rust-box");
+        let claim = &box_["spec"]["volumeClaimTemplates"][0]["spec"];
+        assert_eq!(claim["storageClassName"].as_str(), Some("rust-box"), "la caja vuelve a un volumen sin tope");
+        assert_eq!(claim["volumeName"].as_str(), Some("rust-box-work"));
+        let pv = k8s_doc(&docs, "PersistentVolume", "rust-box-work");
+        assert_eq!(pv["spec"]["storageClassName"].as_str(), Some("rust-box"));
+        assert_eq!(pv["spec"]["claimRef"]["name"].as_str(), Some("work-rust-box-0"), "el volumen no está reservado para la caja");
+        assert_eq!(k8s_doc(&docs, "StorageClass", "rust-box")["provisioner"].as_str(), Some("kubernetes.io/no-provisioner"));
+        let vars: serde_yaml::Value = serde_yaml::from_str(&std::fs::read_to_string(role.join("vars/main.yml")).unwrap()).unwrap();
+        let dir = vars["build_box_volume_dir"].as_str().unwrap();
+        assert!(
+            pv["spec"]["local"]["path"].as_str().unwrap().ends_with("/mnt/work"),
+            "el PV tiene que ser una carpeta DENTRO del montaje, que no existe si no se monta"
+        );
+
+        let text = std::fs::read_to_string(role.join("tasks/main.yml")).unwrap();
+        let tasks = ansible_tasks(&text);
+        let cmd = |t: &serde_yaml::Value| {
+            ["ansible.builtin.command", "ansible.builtin.shell"]
+                .iter()
+                .filter_map(|m| t.get(*m))
+                .map(|c| c.get("cmd").unwrap_or(c).as_str().unwrap_or_default().to_string())
+                .next()
+                .unwrap_or_default()
+        };
+        let pos = |needle: &str| tasks.iter().position(|t| cmd(t).contains(needle)).unwrap_or_else(|| panic!("ninguna tarea corre «{needle}»"));
+        let room = tasks
+            .iter()
+            .position(|t| {
+                t.get("ansible.builtin.assert").and_then(|a| a["that"].as_str()).is_some_and(|that| {
+                    ["avail", "want", ">=", "build_box_host_free_percent"].iter().all(|w| that.contains(w))
+                })
+            })
+            .expect("nadie comprueba que, tras reservar, al nodo le quede su margen libre");
+        let alloc = pos("fallocate -l");
+        assert!(room < alloc, "el margen se comprueba después de reservar");
+        let mkfs = cmd(&tasks[pos("mkfs.ext4")]);
+        assert!(mkfs.find("blkid").is_some_and(|b| b < mkfs.find("mkfs.ext4").unwrap()), "mkfs sin mirar si ya hay sistema de ficheros");
+        let unit = tasks
+            .iter()
+            .find_map(|t| t.get("ansible.builtin.copy").and_then(|c| c["content"].as_str()).filter(|c| c.contains("[Mount]")))
+            .expect("no hay unidad de montaje");
+        assert!(unit.contains("Where={{ build_box_volume_dir }}/mnt"), "{unit}");
+        let options = unit.lines().find(|l| l.starts_with("Options=")).unwrap();
+        assert!(options.contains("loop") && options.contains("strictatime"), "{options}");
+        let workdir = tasks
+            .iter()
+            .position(|t| t.get("ansible.builtin.file").and_then(|f| f["path"].as_str()).is_some_and(|p| p.ends_with("/mnt/work")))
+            .expect("nadie crea la carpeta de la caja dentro del volumen");
+        assert!(pos("mountpoint -q") < workdir, "la carpeta se crearía en el disco del nodo si no está montado");
+        assert_eq!(
+            vars["build_box_mount_unit"].as_str().unwrap(),
+            format!("{}.mount", format!("{dir}/mnt").trim_start_matches('/').replace('/', "-")),
+            "el nombre de la unidad no es su ruta escapada: systemd no la arranca"
+        );
+
+        let m = parse_manifest(&std::fs::read_to_string(root.join(MANIFEST_FILE)).unwrap()).unwrap();
+        let pb = m.playbooks.iter().find(|p| p.id == "build-box").unwrap();
+        assert!(pb.vars.iter().any(|v| v.name == "build_box_host_free_percent" && v.default.is_some()));
+        let verify = std::fs::read_to_string(root.join("playbooks/build-box-verify.yml")).unwrap();
+        assert!(verify.contains("mountpoint -q") && verify.contains("rust-box-work"), "la verificación no mira el volumen");
+    }
+
+    // Con el disco del nodo lleno, el kubelet desaloja antes a quien gasta más
+    // disco efímero del que pidió y después por prioridad; el 28-nov-2026 se
+    // llevó cac-service por delante de la caja (command-and-control-580). El
+    // Postgres lleva la misma prioridad que cac-service, y la declara él
+    // también para no depender de que alguien la aplicara antes. Roturas que
+    // atrapa: un Postgres sin prioridad o sin disco efímero pedido; una
+    // PriorityClass que en el Postgres y en backend/k8s dicen cosas distintas;
+    // una caja que no queda por debajo de producción.
+    #[test]
+    fn production_outranks_the_build_box_when_the_disk_fills() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let cnpg = k8s_docs(&std::fs::read_to_string(root.join("infra/ansible/roles/cnpg/templates/cnpg.yaml.j2")).unwrap());
+        let backend = k8s_docs(&std::fs::read_to_string(root.join("backend/k8s/0-priority-cluster.yaml")).unwrap());
+        let ours = k8s_doc(&backend, "PriorityClass", "cac-production");
+        let theirs = k8s_doc(&cnpg, "PriorityClass", "cac-production");
+        assert_eq!(ours["value"], theirs["value"], "la prioridad de producción vale distinto en el Postgres y en cac-service");
+        let cluster = &k8s_doc(&cnpg, "Cluster", "postgres")["spec"];
+        assert_eq!(cluster["priorityClassName"].as_str(), Some("cac-production"), "el Postgres no tiene la prioridad de producción");
+        assert!(!cluster["resources"]["requests"]["ephemeral-storage"].is_null(), "el Postgres no pide disco efímero");
+        assert!(cluster["resources"]["limits"]["ephemeral-storage"].is_null(), "un tope de disco efímero desalojaría al Postgres");
+
+        let build = k8s_docs(&std::fs::read_to_string(root.join("infra/ansible/roles/build_box/templates/build-box.yaml.j2")).unwrap());
+        let low = k8s_doc(&build, "PriorityClass", "build-low")["value"].as_i64().unwrap();
+        assert!(low < ours["value"].as_i64().unwrap() && low < 0, "la caja no queda por debajo de producción");
+    }
+
+    // El 28-nov-2026 el disco de gstd se llenó sin que nadie se enterara hasta
+    // que cac se cayó (command-and-control-580). Roturas que atrapa: un
+    // umbral por encima del desalojo del kubelet (el aviso llegaría con cac
+    // caído); el token sin nombre de secreto o escrito en un fichero legible
+    // o en el registro; un timer que no se habilita; una verificación que
+    // avisa de verdad en vez de sólo comprobar.
+    #[test]
+    fn a_full_disk_is_told_in_cac_before_the_kubelet_evicts() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible");
+        let m = parse_manifest(&std::fs::read_to_string(root.join(MANIFEST_FILE)).unwrap()).unwrap();
+        let pb = m.playbooks.iter().find(|p| p.id == "disk-alert").expect("no hay playbook disk-alert");
+        assert_eq!(pb.verify.as_deref(), Some("disk-alert-verify"));
+        let percent = pb.vars.iter().find(|v| v.name == "disk_alert_percent").and_then(|v| v.default.clone()).unwrap();
+        assert!(percent.as_u64().unwrap() < 85, "el aviso llega después de que el kubelet empiece a desalojar");
+        let token = pb.vars.iter().find(|v| v.name == "disk_alert_token").unwrap();
+        assert!(token.secret && token.from.as_deref() == Some("CAC_NOTIFY_TOKEN"));
+
+        let tasks = ansible_tasks(&std::fs::read_to_string(root.join("roles/disk_alert/tasks/main.yml")).unwrap());
+        let env = tasks
+            .iter()
+            .find(|t| t.get("ansible.builtin.copy").is_some_and(|c| c["content"].as_str().is_some_and(|x| x.contains("disk_alert_token"))))
+            .expect("el token no llega al servidor");
+        assert_eq!(env["ansible.builtin.copy"]["mode"].as_str(), Some("0600"));
+        assert_eq!(env["no_log"].as_bool(), Some(true), "el token saldría en el registro de Ansible");
+        let timer = tasks
+            .iter()
+            .find(|t| t.get("ansible.builtin.systemd").is_some_and(|s| s["name"].as_str() == Some("cac-disk-alert.timer")))
+            .expect("el timer no se arranca");
+        assert_eq!(timer["ansible.builtin.systemd"]["enabled"].as_bool(), Some(true), "tras reiniciar no miraría nadie");
+        let script = std::fs::read_to_string(root.join("roles/disk_alert/files/disk_alert.py")).unwrap();
+        assert!(script.contains("/api/v1/notifications/self"));
+        let verify = std::fs::read_to_string(root.join("playbooks/disk-alert-verify.yml")).unwrap();
+        assert!(verify.contains("disk_alert.py --check"), "la verificación avisaría de verdad");
+    }
 }

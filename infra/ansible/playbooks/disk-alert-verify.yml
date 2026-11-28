@@ -1,0 +1,28 @@
+---
+# Comprueba el aviso de disco: el timer está en marcha y el script, en modo
+# `--check`, dice cómo están los discos y que el token entra en cac. No avisa
+# ni cambia nada.
+- name: Verificar el aviso de disco
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: El timer está en marcha
+      ansible.builtin.command: systemctl is-active cac-disk-alert.timer
+      register: timer
+      changed_when: false
+      check_mode: false
+      failed_when: timer.stdout != 'active'
+
+    - name: Los discos y el token
+      ansible.builtin.shell:
+        cmd: set -a && . /etc/cac/disk-alert.env && /usr/bin/python3 /usr/local/lib/cac/disk_alert.py --check
+        executable: /bin/bash
+      register: check
+      changed_when: false
+      check_mode: false
+      failed_when: "check.rc != 0 or 'token: entra' not in check.stdout"
+
+    - name: Resultado
+      ansible.builtin.debug:
+        msg: "{{ check.stdout_lines }}"

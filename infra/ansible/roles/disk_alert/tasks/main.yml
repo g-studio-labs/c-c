@@ -1,0 +1,74 @@
+---
+# Un aviso en cac cuando un disco del servidor pasa del umbral: un timer de
+# systemd que corre `disk_alert.py` cada cinco minutos y, si toca, llama a
+# `POST /api/v1/notifications/self` con un token que sólo tiene `notify:me`.
+# El 28-nov-2026 el disco de gstd se llenó sin aviso y el kubelet desalojó
+# cac-service (command-and-control-580).
+
+- name: Hay token para avisar
+  ansible.builtin.assert:
+    that: disk_alert_token | default('') | length > 0
+    fail_msg: Falta disk_alert_token (CAC_NOTIFY_TOKEN), un token personal de cac con sólo el scope notify:me.
+    quiet: true
+
+- name: Carpeta de cac
+  ansible.builtin.file: {path: /usr/local/lib/cac, state: directory, mode: "0755"}
+
+- name: El script del aviso
+  ansible.builtin.copy:
+    src: disk_alert.py
+    dest: /usr/local/lib/cac/disk_alert.py
+    mode: "0755"
+
+- name: Su configuración, con el token
+  ansible.builtin.copy:
+    dest: /etc/cac/disk-alert.env
+    owner: root
+    group: root
+    mode: "0600"
+    content: |
+      CAC_URL={{ cac_url }}
+      CAC_TOKEN={{ disk_alert_token }}
+      CAC_ORG_ID={{ disk_alert_org_id }}
+      DISK_ALERT_PERCENT={{ disk_alert_percent }}
+      DISK_ALERT_REPEAT_HOURS={{ disk_alert_repeat_hours }}
+      DISK_ALERT_PATHS={{ disk_alert_paths | join(' ') }}
+  no_log: true
+
+- name: Servicio y timer del aviso
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    mode: "0644"
+    content: "{{ item.content }}"
+  loop:
+    - name: cac-disk-alert.service
+      content: |
+        # {{ ansible_managed }}
+        [Unit]
+        Description=Aviso en cac si un disco pasa del {{ disk_alert_percent }} %
+        Wants=network-online.target
+        After=network-online.target
+        [Service]
+        Type=oneshot
+        EnvironmentFile=/etc/cac/disk-alert.env
+        StateDirectory=cac-disk-alert
+        ExecStart=/usr/bin/python3 /usr/local/lib/cac/disk_alert.py
+    - name: cac-disk-alert.timer
+      content: |
+        # {{ ansible_managed }}
+        [Unit]
+        Description=Mira los discos cada cinco minutos
+        [Timer]
+        OnBootSec=2min
+        OnUnitActiveSec=5min
+        [Install]
+        WantedBy=timers.target
+  loop_control: {label: "{{ item.name }}"}
+
+- name: Timer en marcha
+  ansible.builtin.systemd:
+    name: cac-disk-alert.timer
+    state: started
+    enabled: true
+    daemon_reload: true
+  when: not ansible_check_mode

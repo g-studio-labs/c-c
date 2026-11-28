@@ -5,6 +5,12 @@
 # StatefulSet `rust-box` con su caché en un volumen. Sin secretos y sin
 # permisos: lo único que habla con el API es el apagado, y sólo para escalar
 # la caja. Ver command-and-control-464.
+#
+# El volumen tiene tope de verdad: un fichero de tamaño fijo, reservado entero
+# al crearlo (`fallocate`) y montado como ext4. Con `local-path` no lo tenía:
+# pedía 120 Gi, llegó a 309 GB, llenó el disco de gstd, el kubelet entró en
+# DiskPressure y desalojó cac-service (28-nov-2026, command-and-control-580).
+# Así, con la caché llena, quien se queda sin sitio es cargo y no el nodo.
 
 - name: Hay imagen de la caja
   ansible.builtin.assert:
@@ -13,6 +19,125 @@
       Falta build_box_image: la etiqueta que publicó el workflow `rust-box image`
       (ghcr.io/g-studio-labs/cac-rust-box:<fecha>-<sha>).
     quiet: true
+
+- name: Carpeta del volumen de la caja
+  ansible.builtin.file:
+    path: "{{ build_box_volume_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Lo que mide hoy el fichero del volumen
+  ansible.builtin.stat:
+    path: "{{ build_box_volume_dir }}/volume.img"
+    get_checksum: false
+  register: build_box_img
+
+# Reservarlo no puede dejar a producción sin margen: después de reservar,
+# el disco tiene que seguir con `build_box_host_free_percent` libre. Mejor que
+# falle aquí que en el kubelet.
+- name: Cabe el volumen sin dejar al nodo sin margen
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      df -B1 --output=avail,size {{ build_box_volume_dir }} | tail -1
+    executable: /bin/bash
+  register: build_box_df
+  changed_when: false
+  check_mode: false
+
+- name: El volumen cabe
+  vars:
+    want: "{{ build_box_disk_gi | int * 1073741824 }}"
+    have: "{{ build_box_img.stat.size | default(0) }}"
+    avail: "{{ build_box_df.stdout.split()[0] | int }}"
+    disk: "{{ build_box_df.stdout.split()[1] | int }}"
+  ansible.builtin.assert:
+    that: (avail | int) - ([(want | int) - (have | int), 0] | max) >= (disk | int) * (build_box_host_free_percent | int) // 100
+    fail_msg: >-
+      Un volumen de {{ build_box_disk_gi }} GiB dejaría el disco con menos del
+      {{ build_box_host_free_percent }} % libre ({{ (avail | int) // 1073741824 }} GiB libres de
+      {{ (disk | int) // 1073741824 }}). Baja build_box_disk_gi o libera sitio.
+    quiet: true
+
+# Crecer se puede (sólo hacia arriba); encoger, no: habría que vaciarlo.
+- name: Reservar el volumen entero
+  ansible.builtin.command: fallocate -l {{ build_box_disk_gi | int * 1073741824 }} {{ build_box_volume_dir }}/volume.img
+  when: (build_box_img.stat.size | default(0) | int) < (build_box_disk_gi | int * 1073741824)
+  register: build_box_alloc
+
+# Sólo si no tiene sistema de ficheros: volver a aplicar no borra la caché.
+- name: Sistema de ficheros del volumen
+  ansible.builtin.shell:
+    cmd: |
+      if blkid -p {{ build_box_volume_dir }}/volume.img >/dev/null; then echo kept; exit 0; fi
+      mkfs.ext4 -q -F -m 0 -L rust-box {{ build_box_volume_dir }}/volume.img && echo made
+    executable: /bin/bash
+  register: build_box_mkfs
+  changed_when: "'made' in build_box_mkfs.stdout"
+  when: not ansible_check_mode
+
+# `strictatime` + `lazytime`: la purga de `remote.sh` (scripts/box_sweep.py)
+# elige qué borrar por el último acceso, y con `relatime` sólo se apunta una
+# vez al día. `lazytime` lo guarda en memoria y lo escribe sin prisa.
+- name: Montaje del volumen
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/{{ build_box_mount_unit }}
+    mode: "0644"
+    content: |
+      # {{ ansible_managed }}
+      [Unit]
+      Description=Volumen de la caja de compilacion (rust-box), de tamano fijo
+      [Mount]
+      What={{ build_box_volume_dir }}/volume.img
+      Where={{ build_box_volume_dir }}/mnt
+      Type=ext4
+      Options=loop,nodev,nosuid,strictatime,lazytime
+      [Install]
+      WantedBy=local-fs.target
+
+- name: Volumen montado
+  ansible.builtin.systemd:
+    name: "{{ build_box_mount_unit }}"
+    state: started
+    enabled: true
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: Si creció, el sistema de ficheros crece con él
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      dev=$(findmnt -n -o SOURCE {{ build_box_volume_dir }}/mnt)
+      losetup -c "$dev"
+      resize2fs "$dev"
+    executable: /bin/bash
+  when: build_box_alloc is changed and not ansible_check_mode
+
+# El volumen del PV es una carpeta DENTRO del montaje: si un día no se monta,
+# la ruta no existe y el pod no arranca, en vez de escribir sin tope en el
+# disco del nodo.
+- name: El volumen está montado antes de usarlo
+  ansible.builtin.command: mountpoint -q {{ build_box_volume_dir }}/mnt
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Carpeta de la caja dentro del volumen
+  ansible.builtin.file:
+    path: "{{ build_box_volume_dir }}/mnt/work"
+    state: directory
+    owner: "1000"
+    group: "1000"
+    mode: "0755"
+  when: not ansible_check_mode
+
+- name: Nombre del nodo
+  ansible.builtin.shell:
+    cmd: kubectl get node "$(hostname | tr A-Z a-z)" -o jsonpath='{.metadata.labels.kubernetes\.io/hostname}'
+  register: build_box_node
+  changed_when: false
+  check_mode: false
 
 - name: Manifiesto de la caja
   ansible.builtin.template:

@@ -134,6 +134,21 @@ base `C` seguiría saliendo bien.
 revienta la inserción porque la columna tiene `default:0.5`; los caminos que
 saben dónde va la tarjeta le ponen el suyo.
 
+**La caja de compilación comparte disco con producción.** `rust-box` vive en
+gstd, en el mismo disco que cac-service y Postgres, y `target/` es uno para
+todos los worktrees: crece con cada uno. En un PVC de `local-path` (que no pone
+tope) llegó a 272 GB el 28-nov-2026, el kubelet entró en `DiskPressure` y
+desalojó cac-service: producción caída unos 20 minutos. Ahora su volumen es un
+fichero de tamaño fijo montado en el nodo, `remote.sh` purga lo que nadie usa
+antes de cada corrida, producción va con `cac-production` y disco efímero
+pedido, y `disk-alert` avisa al 80 %. **Ningún caché de desarrollo va en un
+volumen sin tope en gstd.**
+→ Guardianes: `ansible::tests::the_build_box_cache_has_a_real_cap_on_the_node`,
+`production_outranks_the_build_box_when_the_disk_fills`,
+`a_full_disk_is_told_in_cac_before_the_kubelet_evicts`,
+`k8s.TestCacServiceOutranksTheBuildBoxWhenTheDiskFills` y
+`scripts/box_sweep_test.py`.
+
 **El webview de Linux es WebKitGTK, y no se porta como Chrome.** Lo que
 funciona en la web (o en WhatsApp Web) puede no funcionar en la app. Soltar un
 fichero desde Thunar escribía su ruta en el mensaje por tres cosas que **no

@@ -30,6 +30,8 @@ spec:
         app: cac-service
     spec:
       serviceAccountName: cac-hub
+      # Por encima de todo lo que comparte el nodo (ver 0-priority-cluster.yaml).
+      priorityClassName: cac-production
       # La pausa de arriba (15 s) más el apagado ordenado: con los 30 s de
       # siempre, un long-poll del agente (25 s) se cortaría a medias.
       terminationGracePeriodSeconds: 50
@@ -41,8 +43,12 @@ spec:
           # de TCG (runner-isolated), y con la CPU llena recibía la parte
           # mínima; con la memoria corta, era el primero en ser desalojado. Usa
           # ~32Mi en reposo; el tope deja margen para las subidas (30 MB).
+          #
+          # Y disco efímero pedido, sin tope: con el disco lleno, el kubelet
+          # desaloja antes a quien gasta más de lo que pidió, y sin pedir nada
+          # cualquier log ya es pasarse (28-nov-2026, command-and-control-580).
           resources:
-            requests: {cpu: 100m, memory: 256Mi}
+            requests: {cpu: 100m, memory: 256Mi, ephemeral-storage: 1Gi}
             limits: {memory: 1Gi}
           # Listo cuando contesta: `/health` no toca la base, y el servidor
           # sólo escucha después de migrar. Sin esto, el proxy mandaba tráfico

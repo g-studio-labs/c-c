@@ -81,6 +81,7 @@ if ! $sync_only && ! $kill_only && [[ $# -eq 0 ]]; then
   exit 2
 fi
 
+scripts_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(git rev-parse --show-toplevel)"
 here="$(git rev-parse --show-prefix)"
 # Un worktree, una copia: dos worktrees de la misma rama no se pisan.
@@ -131,6 +132,13 @@ trap 'rm -f "$ignored"' EXIT
 git -C "$root" ls-files --others --ignored --exclude-standard --directory | sed 's|^|/|' >"$ignored"
 say_swept "$(sweep)"
 kube exec "$POD" -- mkdir -p "$src" "$remote_out"
+# La caché no se come el volumen: marca esta copia como usada, borra las de
+# worktrees olvidados y, pasado el 70 %, lo que hace más tiempo que nadie usa
+# de `target/`, y avisa si no basta. Va por la entrada estándar y desde la
+# carpeta de este script: un worktree de una rama vieja no lo tiene. Que falle
+# no frena la corrida. Ver command-and-control-580.
+kube exec -i "$POD" -- python3 - --root /work --keep "$name" <"$scripts_dir/box_sweep.py" ||
+  echo "remote.sh: no pude purgar la caché de la caja" >&2
 # Por contenido y sin copiar fechas: con `-a` un fichero que se rompió allí y
 # se devuelve desde aquí llegaba con su fecha de aquí, más vieja que la del
 # último build, y cargo daba por bueno el binario con la rotura dentro (24-nov,

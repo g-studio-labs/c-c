@@ -1,0 +1,6 @@
+---
+# Donde vive el volumen de la caja en el nodo. El nombre de la unidad de
+# systemd tiene que ser la ruta del montaje escapada: sin guiones en la ruta,
+# es la ruta con «-» por «/».
+build_box_volume_dir: /var/lib/rustbox
+build_box_mount_unit: var-lib-rustbox-mnt.mount

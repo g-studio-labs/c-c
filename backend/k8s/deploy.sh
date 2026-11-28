@@ -8,9 +8,10 @@
 # sólo se comprueba que estén, para que un clúster sin ellos falle diciendo por
 # qué en vez de dejar pods en CreateContainerConfigError.
 #
-# Tampoco el namespace, los permisos del runner ni los de clúster de cac-hub
-# (0-rbac-cluster.yaml): ésos los pone un admin, porque el runner no puede
-# darse permisos a sí mismo.
+# Tampoco el namespace, los permisos del runner, los de clúster de cac-hub
+# (0-rbac-cluster.yaml) ni la prioridad de producción (0-priority-cluster.yaml,
+# que cac-service pide y sin la que su pod no se crea): ésos los pone un admin,
+# porque son de clúster y el runner no puede darse permisos a sí mismo.
 set -euo pipefail
 
 NS="${NS:-cac}"
@@ -24,8 +25,8 @@ if ! kubectl -n "$NS" get secret cac-secret cac-valkey livekit-secret recordings
   exit 1
 fi
 
-# Los manifiestos, sin 1-secrets.yaml (es un ejemplo vacío) ni
-# 0-rbac-cluster.yaml (de clúster: lo aplica un admin).
+# Los manifiestos, sin 1-secrets.yaml (es un ejemplo vacío) ni los de
+# clúster (0-rbac-cluster.yaml, 0-priority-cluster.yaml: los aplica un admin).
 for f in 0-rbac.yaml 2-deployment.yaml 3-service.yaml 4-http-route.yaml \
          5-livekit.yaml 6-livekit-route.yaml 7-livekit-egress.yaml; do
   kubectl apply --server-side --force-conflicts -n "$NS" -f "$DIR/$f"

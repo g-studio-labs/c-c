@@ -1,0 +1,19 @@
+# La prioridad de producción: cac-service (2-deployment.yaml) y su Postgres
+# (el `Cluster` de CNPG en infra/ansible/roles/cnpg, que la declara igual).
+# Aparte y aplicada por un admin, como 0-rbac-cluster.yaml: es de clúster y
+# el runner que despliega sólo tiene permisos en `cac`. **Tiene que existir
+# antes de desplegar**: un pod que pide una PriorityClass que no existe no se
+# crea.
+#
+# Cuando el disco del nodo se llena, el kubelet desaloja primero a quien gasta
+# más disco efímero del que pidió, después por prioridad. El 28-nov-2026 la
+# caja de compilación llenó el disco de gstd y el kubelet se llevó cac-service
+# (command-and-control-580): sin prioridad ni disco pedido, producción y la
+# caja (`build-low`, -100) iban a la par.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: cac-production
+value: 1000000
+globalDefault: false
+description: Producción de cac (API y Postgres). Lo último que se desaloja.

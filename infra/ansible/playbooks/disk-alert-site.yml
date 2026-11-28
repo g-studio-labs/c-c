@@ -1,0 +1,9 @@
+---
+# Aviso en cac cuando un disco del servidor pasa del umbral (80 % por
+# defecto). Sirve para cualquier servidor; trae su secreto: un token con sólo
+# `notify:me`. Idempotente.
+- name: Aviso de disco lleno
+  hosts: all
+  become: true
+  roles:
+    - {role: disk_alert, tags: [disk_alert]}
