@@ -3,8 +3,11 @@
 import fcntl
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -12,7 +15,9 @@ sys.path.insert(0, HERE)
 import box_sweep  # noqa: E402
 
 DAY = 86400
-NOW = 1_800_000_000
+# Con el reloj de verdad: un «ahora» fijo por delante de hoy hacía que el atime
+# que deja la propia lectura de la purga pareciera de hace semanas, y las
+# pruebas pasaban con una purga que en la caja no borraba nada.
 KIB = 1 << 10
 MIB = 1 << 20
 # Lo que cargo 1.100 dejó de verdad en rust-box-0, copiado de allí.
@@ -34,7 +39,7 @@ def write(path, size, age_days):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as handle:
         handle.write(os.urandom(size))
-    t = NOW - age_days * DAY
+    t = time.time() - age_days * DAY
     os.utime(path, (t, t))
 
 
@@ -74,7 +79,7 @@ class RealLayout(unittest.TestCase):
         self.age[last] = 0
         for here, _, files in os.walk(os.path.join(self.target, last)):
             for f in files:
-                os.utime(os.path.join(here, f), (NOW - 2 * 3600, NOW - 2 * 3600))
+                os.utime(os.path.join(here, f), (time.time() - 2 * 3600,) * 2)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -100,7 +105,7 @@ class RealLayout(unittest.TestCase):
 
     def test_over_the_high_mark_the_sweep_leaves_target_under_the_low_mark(self):
         total = self.used() * 100 // 85
-        result = box_sweep.sweep(self.root, "", 70, 50, 14, FakeDisk(self.root, total), now=NOW)
+        result = box_sweep.sweep(self.root, "", 70, 50, 14, FakeDisk(self.root, total))
         self.assertLess(result.percent, 50)
         self.assertGreater(result.removed, 0)
         left = self.present()
@@ -118,7 +123,7 @@ class RealLayout(unittest.TestCase):
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             total = self.used() * 100 // 85
-            result = box_sweep.sweep(self.root, "", 70, 50, 14, FakeDisk(self.root, total), now=NOW)
+            result = box_sweep.sweep(self.root, "", 70, 50, 14, FakeDisk(self.root, total))
         finally:
             os.close(fd)
         self.assertEqual(result.removed, 0)
@@ -129,9 +134,9 @@ class RealLayout(unittest.TestCase):
     def test_what_was_used_in_the_last_hour_is_not_touched_and_it_says_so(self):
         for here, _, files in os.walk(self.target):
             for f in files:
-                os.utime(os.path.join(here, f), (NOW - 20 * 60, NOW - 3 * DAY))
+                os.utime(os.path.join(here, f), (time.time() - 20 * 60, time.time() - 3 * DAY))
         total = self.used() * 100 // 85
-        result = box_sweep.sweep(self.root, "", 70, 50, 14, FakeDisk(self.root, total), now=NOW)
+        result = box_sweep.sweep(self.root, "", 70, 50, 14, FakeDisk(self.root, total))
         self.assertEqual(result.removed, 0)
         self.assertEqual(self.present(), self.units)
         self.assertEqual(result.recent, len(self.units))
@@ -162,8 +167,8 @@ class Sweep(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_sweep(self, total, keep="", stale_days=14):
-        return box_sweep.sweep(self.root, keep, 70, 50, stale_days, FakeDisk(self.root, total), now=NOW)
+    def run_sweep(self, total, keep="", stale_days=14, now=None):
+        return box_sweep.sweep(self.root, keep, 70, 50, stale_days, FakeDisk(self.root, total), now=now)
 
     def test_below_the_high_mark_nothing_is_touched(self):
         old_unit(self.profile, "old", "a" * 16, 4 * MIB, 90)
@@ -191,7 +196,7 @@ class Sweep(unittest.TestCase):
         old_unit(self.profile, "readtoday", "5" * 16, 4 * MIB, 40)
         old_unit(self.profile, "idle", "6" * 16, 4 * MIB, 10)
         fp = os.path.join(self.profile, ".fingerprint", "readtoday-" + "5" * 16, "lib-readtoday")
-        os.utime(fp, (NOW - 2 * 3600, NOW - 40 * DAY))
+        os.utime(fp, (time.time() - 2 * 3600, time.time() - 40 * DAY))
         self.run_sweep(total=11 * MIB)
         self.assertEqual(old_unit_files(self.profile, "6" * 16), [])
         self.assertEqual(len(old_unit_files(self.profile, "5" * 16)), 3)
@@ -207,15 +212,91 @@ class Sweep(unittest.TestCase):
     def test_copies_of_worktrees_nobody_uses_are_dropped_and_the_caller_is_kept(self):
         for name, age in (("gone", 30), ("mine", 30), ("busy", 2)):
             write(os.path.join(self.root, "src", name, "Cargo.toml"), 10, age)
-            os.utime(os.path.join(self.root, "src", name), (NOW - age * DAY, NOW - age * DAY))
+            os.utime(os.path.join(self.root, "src", name), (time.time() - age * DAY,) * 2)
             write(os.path.join(self.root, "out", name, "shot.png"), 10, age)
-        result = self.run_sweep(total=100 * MIB, keep="mine")
+        now = time.time()
+        result = self.run_sweep(total=100 * MIB, keep="mine", now=now)
         self.assertEqual(result.dropped, ["gone"])
         self.assertFalse(os.path.exists(os.path.join(self.root, "src", "gone")))
         self.assertFalse(os.path.exists(os.path.join(self.root, "out", "gone")))
         self.assertTrue(os.path.exists(os.path.join(self.root, "src", "busy")))
         mine = os.path.join(self.root, "src", "mine")
-        self.assertEqual(os.stat(mine).st_mtime, NOW, "la copia que llama no queda marcada como usada")
+        self.assertEqual(os.stat(mine).st_mtime, now, "la copia que llama no queda marcada como usada")
+
+
+STRICT_ENV = "BOX_SWEEP_STRICTATIME"
+
+
+def age_tree(root, days):
+    """Envejece ficheros y directorios, con atime igual a mtime: así también
+    `relatime` pone al día el atime de un directorio al listarlo."""
+    t = time.time() - days * DAY
+    every = []
+    for here, dirs, files in os.walk(root):
+        every.append(here)
+        every += [os.path.join(here, n) for n in dirs + files]
+    for p in reversed(every):
+        os.utime(p, (t, t), follow_symlinks=False)
+
+
+class OwnReadsAreNotUse(unittest.TestCase):
+    """Lo que la purga lista para mirar no cuenta como uso. En un sistema de
+    ficheros que apunta atimes (el volumen de la caja monta con
+    `strictatime`), contar el directorio dejaba cada unidad «usada hace 0 s»."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+        self.target = os.path.join(self.root, "target")
+        profile = os.path.join(self.target, "debug")
+        os.makedirs(os.path.join(self.root, "tmp"))
+        write(os.path.join(profile, ".cargo-lock"), 0, 0)
+        self.units = []
+        for i in range(8):
+            unit = os.path.join(profile, "build", f"crate{i}", f"{i:016x}")
+            write(os.path.join(unit, "fingerprint", "lib-crate"), 4 * KIB, 0)
+            write(os.path.join(unit, "out", "lib.rlib"), 256 * KIB, 0)
+            self.units.append(unit)
+        age_tree(self.target, 30)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def sweep_at(self, percent):
+        used = box_sweep.size_of(self.root, set())[0]
+        return box_sweep.sweep(self.root, "", 70, 50, 14, FakeDisk(self.root, used * 100 // percent))
+
+    def test_two_sweeps_in_a_row_keep_purging_what_is_old(self):
+        # Sin esto la prueba no vería nada: listar tiene que mover el atime. Con
+        # `noatime` (el /tmp de más de una máquina) sólo cuenta la del tmpfs.
+        probe = os.path.join(self.target, "debug", "build")
+        before = os.lstat(probe).st_atime
+        os.listdir(probe)
+        if os.lstat(probe).st_atime < before + DAY:
+            self.assertFalse(os.environ.get(STRICT_ENV), "el tmpfs con strictatime no apunta atimes")
+            self.skipTest("este sistema de ficheros no apunta atimes")
+        first = self.sweep_at(85)
+        self.assertGreater(first.removed, 0)
+        self.assertEqual(first.recent, 0, "la primera pasada tomó su propia lectura por uso")
+        self.assertTrue([u for u in self.units if os.path.exists(u)])
+        second = self.sweep_at(85)
+        self.assertGreater(second.removed, 0)
+        self.assertEqual(second.recent, 0, "la segunda pasada tomó la lectura de la primera por uso")
+
+    def test_on_a_filesystem_mounted_with_strictatime(self):
+        if os.environ.get(STRICT_ENV):
+            self.skipTest("ya estamos dentro")
+        unshare = shutil.which("unshare")
+        if not unshare or subprocess.run([unshare, "-rm", "true"], capture_output=True).returncode:
+            self.skipTest("no se puede montar un tmpfs aquí (unshare -rm)")
+        with tempfile.TemporaryDirectory() as mnt:
+            script = 'mount -t tmpfs -o strictatime none "$1" && TMPDIR="$1" exec "$2" -I "$3" OwnReadsAreNotUse'
+            run = subprocess.run(
+                [unshare, "-rm", "sh", "-c", script, "sh", mnt, sys.executable, os.path.abspath(__file__)],
+                env={**os.environ, STRICT_ENV: "1"}, capture_output=True, text=True,
+            )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("OK (skipped=1)", run.stderr, "dentro del tmpfs se saltó la de las dos pasadas")
 
 
 class RemoteSh(unittest.TestCase):

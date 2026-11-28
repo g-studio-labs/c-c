@@ -29,7 +29,8 @@ aparte: borrarla sólo hace que ese crate se recompile entero.
 
 Se borra la huella primero, para que un corte a medias deje algo que cargo
 recompila y no algo que da por bueno. La última vez que se usó una unidad es
-el `atime` o `mtime` más reciente de sus ficheros: cargo lee la huella en cada
+el `atime` o `mtime` más reciente de sus ficheros regulares (nunca de sus
+directorios, que esta misma purga lista): cargo lee la huella en cada
 build, también en uno que no recompila nada (el volumen se monta con
 `strictatime` para eso).
 
@@ -45,6 +46,7 @@ import fcntl
 import os
 import re
 import shutil
+import stat
 import sys
 import time
 from dataclasses import dataclass, field
@@ -74,7 +76,12 @@ class Disk:
 
 def size_of(path, seen):
     """Bytes en disco de un fichero o un árbol, sin contar dos veces un enlace
-    duro (cargo sube los binarios al perfil con uno), y su último uso."""
+    duro (cargo sube los binarios al perfil con uno), y su último uso.
+
+    El último uso sale sólo de ficheros regulares, y con `lstat`, que no los
+    abre. El atime de un directorio lo cambia cualquiera que lo liste, esta
+    purga la primera: contándolo, cada unidad salía «usada hace 0 s» en la
+    misma pasada que la miraba y nunca se borraba nada."""
     total, newest = 0, 0.0
     stack = [path]
     while stack:
@@ -83,13 +90,14 @@ def size_of(path, seen):
             st = os.lstat(p)
         except FileNotFoundError:
             continue
-        newest = max(newest, st.st_atime, st.st_mtime)
-        if os.path.isdir(p) and not os.path.islink(p):
+        if stat.S_ISDIR(st.st_mode):
             try:
                 stack.extend(os.path.join(p, e) for e in os.listdir(p))
             except OSError:
                 pass
             continue
+        if stat.S_ISREG(st.st_mode):
+            newest = max(newest, st.st_atime, st.st_mtime)
         if (st.st_dev, st.st_ino) not in seen:
             seen.add((st.st_dev, st.st_ino))
             total += st.st_blocks * 512
