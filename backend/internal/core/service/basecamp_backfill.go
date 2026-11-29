@@ -249,33 +249,92 @@ func (s *BasecampService) Backfill(ctx context.Context, orgID string, since time
 	for id, t := range before {
 		after[id] = t
 	}
-	for _, x := range said {
-		w, err := s.saidWrite(orgID, x, apply)
-		if err != nil {
-			return rep, err
-		}
+	write := func(w domain.BasecampThreadWrite) error {
 		if apply {
 			t, err := s.repo.ApplyToThread(w)
 			if err != nil {
-				return rep, err
+				return err
 			}
-			after[x.threadID] = *t
-			continue
+			after[w.RecordingID] = *t
+			return nil
 		}
-		t := after[x.threadID]
+		t := after[w.RecordingID]
 		if t.RecordingID == 0 {
-			t = domain.BasecampThread{OrgID: orgID, RecordingID: x.threadID, ProjectID: x.project.ProjectID}
+			t = domain.BasecampThread{OrgID: orgID, RecordingID: w.RecordingID, ProjectID: w.ProjectID}
 		}
 		t.Apply(w)
-		after[x.threadID] = t
+		after[w.RecordingID] = t
+		return nil
 	}
+	// La empresa de quien dijo lo último de fuera en cada hilo, para el lado
+	// en la lista del informe.
+	company := map[int64]int64{}
+	projectOf := map[int64]*domain.BasecampProject{}
+	for _, x := range said {
+		w, companyID, err := s.saidWrite(orgID, x, apply)
+		if err != nil {
+			return rep, err
+		}
+		if err := write(w); err != nil {
+			return rep, err
+		}
+		projectOf[x.threadID] = x.project
+		if w.External {
+			// Van del más viejo al más nuevo: se queda la del último.
+			company[x.threadID] = companyID
+		}
+	}
+	// Un to-do completado, archivado o en la papelera no espera respuesta. La
+	// lista no dice si un to-do está hecho, así que se le pregunta a cada uno
+	// de los que quedarían esperando.
+	for _, id := range ids {
+		t := after[id]
+		if !t.AwaitingReply || t.Type != "Todo" {
+			continue
+		}
+		closed, err := s.todoClosed(ctx, conn, t.ProjectID, id)
+		rep.Requests++
+		if err != nil {
+			if ctx.Err() != nil {
+				return rep, ctx.Err()
+			}
+			rep.Errors = append(rep.Errors, domain.BasecampBackfillError{ProjectID: t.ProjectID, Type: "Todo", Error: err.Error()})
+			continue
+		}
+		if closed {
+			rep.Closed++
+		}
+		if closed != t.Closed {
+			if err := write(domain.BasecampThreadWrite{OrgID: orgID, RecordingID: id, ProjectID: t.ProjectID,
+				At: s.now().UTC(), Closed: &closed}); err != nil {
+				return rep, err
+			}
+		}
+	}
+	teams, err := s.repo.TeamCompanies(orgID)
+	if err != nil {
+		return rep, err
+	}
+	rep.Awaiting = []domain.BasecampBackfillThread{}
 	delta := 0
 	for _, id := range ids {
 		old, existed := before[id]
 		if !existed {
 			rep.NewThreads++
 		}
-		was, is := existed && old.AwaitingReply, after[id].AwaitingReply
+		t := after[id]
+		was, is := existed && old.Waiting(), t.Waiting()
+		if is {
+			ext, team := domain.BasecampPersonSide(t.LastExternalClient, t.LastExternalMatched, company[id], teams)
+			name := ""
+			if p := projectOf[id]; p != nil {
+				name = p.Name
+			}
+			rep.Awaiting = append(rep.Awaiting, domain.BasecampBackfillThread{ProjectID: t.ProjectID, ProjectName: name,
+				RecordingID: id, Type: t.Type, Title: t.Title, AppURL: domain.SafeBasecampURL(t.AppURL),
+				AwaitingSince: t.AwaitingSince, LastName: t.LastExternalName, LastAt: t.LastExternalAt,
+				External: ext, Team: team, Matched: t.LastExternalMatched})
+		}
 		if is && !was {
 			rep.NowAwaiting++
 		}
@@ -291,12 +350,30 @@ func (s *BasecampService) Backfill(ctx context.Context, orgID string, since time
 	} else {
 		rep.AwaitingAfter = rep.AwaitingBefore + delta
 	}
+	sort.SliceStable(rep.Awaiting, func(i, k int) bool {
+		a, b := rep.Awaiting[i].AwaitingSince, rep.Awaiting[k].AwaitingSince
+		return a != nil && (b == nil || a.Before(*b))
+	})
 	return rep, nil
+}
+
+// todoClosed: si el to-do está completado, archivado o en la papelera. Uno
+// que ya no existe (404) tampoco espera a nadie.
+func (s *BasecampService) todoClosed(ctx context.Context, conn *domain.BasecampConnection, projectID, todoID int64) (bool, error) {
+	var rec domain.BasecampAssignable
+	_, _, err := s.pacedGet(ctx, conn.OrgID, s.accountURL(conn, fmt.Sprintf("/buckets/%d/todos/%d.json", projectID, todoID)), &rec)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return rec.Completed || (rec.Status != "" && rec.Status != "active"), nil
 }
 
 // saidWrite: lo que algo leído de la API le cuenta a su hilo, con el mismo
 // criterio que un webhook (trackThread) para decir quién es del equipo.
-func (s *BasecampService) saidWrite(orgID string, x bcSaid, apply bool) (domain.BasecampThreadWrite, error) {
+func (s *BasecampService) saidWrite(orgID string, x bcSaid, apply bool) (domain.BasecampThreadWrite, int64, error) {
 	creator := *x.item.Creator
 	var person *domain.BasecampPerson
 	var err error
@@ -306,7 +383,11 @@ func (s *BasecampService) saidWrite(orgID string, x bcSaid, apply bool) (domain.
 		person, err = s.repo.PreviewPerson(orgID, creator)
 	}
 	if err != nil {
-		return domain.BasecampThreadWrite{}, err
+		return domain.BasecampThreadWrite{}, 0, err
+	}
+	var companyID int64
+	if person != nil {
+		companyID = person.CompanyID
 	}
 	author := s.authorOf(orgID, creator, person)
 	return domain.BasecampThreadWrite{OrgID: orgID, RecordingID: x.threadID, ProjectID: x.project.ProjectID,
@@ -314,7 +395,7 @@ func (s *BasecampService) saidWrite(orgID string, x bcSaid, apply bool) (domain.
 		Said: true, At: x.item.CreatedAt.UTC(), External: !author.team, AuthorName: strings.TrimSpace(creator.Name),
 		AuthorClient: creator.Client || (person != nil && person.Client),
 		AuthorUserID: author.userID(), AuthorPersonID: creator.ID, AuthorMatched: author.matched,
-		Excerpt: domain.BasecampPlainText(x.item.Text(), basecampExcerpt)}, nil
+		Excerpt: domain.BasecampPlainText(x.item.Text(), basecampExcerpt)}, companyID, nil
 }
 
 // listRecordings: lo de un tipo escrito en el proyecto desde `since`, del

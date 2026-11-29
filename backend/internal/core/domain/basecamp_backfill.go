@@ -85,9 +85,33 @@ type BasecampBackfillReport struct {
 	AwaitingBefore int `json:"awaitingBefore"`
 	AwaitingAfter  int `json:"awaitingAfter"`
 	NowAwaiting    int `json:"nowAwaiting"`
+	// Closed: los hilos que esperarían, pero cuyo to-do está completado,
+	// archivado o en la papelera, y por eso no cuentan.
+	Closed int `json:"closed"`
+	// Awaiting: los hilos que tocó y quedan (o quedarían) esperando, del que
+	// más lleva al que menos: para comparar la carga con otro recuento.
+	Awaiting []BasecampBackfillThread `json:"awaiting"`
 	// Requests: las llamadas a Basecamp.
 	Requests int                     `json:"requests"`
 	Errors   []BasecampBackfillError `json:"errors"`
+}
+
+// BasecampBackfillThread: un hilo de BasecampBackfillReport.Awaiting, con
+// quién habló último y de qué lado está (BasecampPersonSide; `team` sin
+// `matched` es alguien del equipo sin casar).
+type BasecampBackfillThread struct {
+	ProjectID     int64      `json:"projectId"`
+	ProjectName   string     `json:"projectName"`
+	RecordingID   int64      `json:"recordingId"`
+	Type          string     `json:"type"`
+	Title         string     `json:"title"`
+	AppURL        string     `json:"appUrl"`
+	AwaitingSince *time.Time `json:"awaitingSince"`
+	LastName      string     `json:"lastName"`
+	LastAt        *time.Time `json:"lastAt"`
+	External      bool       `json:"external"`
+	Team          bool       `json:"team"`
+	Matched       bool       `json:"matched"`
 }
 
 // BasecampBackfillError: un proyecto o un tipo que Basecamp no dejó leer. Lo

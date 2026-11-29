@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -97,6 +98,8 @@ const (
 func seedHistory(f *bcFixture) {
 	msg := map[string]any{"id": bcMessage, "title": "Arranque", "type": "Message", "app_url": bcURL("messages", bcMessage)}
 	todo := map[string]any{"id": bcTodo, "title": "Arreglar el login", "type": "Todo", "app_url": bcURL("todos", bcTodo)}
+	// El to-do sigue abierto: la carga se lo pregunta a la API.
+	f.setTodo(bcTodo, "Arreglar el login", "")
 	f.fake.mu.Lock()
 	defer f.fake.mu.Unlock()
 	f.fake.peopleJSON = bcPeopleWithCompanies
@@ -293,7 +296,8 @@ func TestABackfillPagesUntilTheDateAndWaitsOutA429(t *testing.T) {
 	if comments != 2 {
 		t.Fatalf("comment pages read: %d (%v)", comments, calls)
 	}
-	if p.waits != len(calls) || p.waits != rep.Requests {
+	// Más una: la pregunta de si el to-do que queda esperando está hecho.
+	if p.waits != len(calls)+1 || p.waits != rep.Requests {
 		t.Fatalf("pacer waits %d, calls %d, reported %d", p.waits, len(calls), rep.Requests)
 	}
 	if len(p.sleeps) != 1 || p.sleeps[0] != 2*time.Second {
@@ -447,5 +451,102 @@ func TestStartingABackfillValidatesAndRunsOneAtATime(t *testing.T) {
 	}
 	if _, err := f.svc.StartBackfill("org-1", "u-ana", "2026-11-01", true); err != nil {
 		t.Fatalf("once it ended another one can start: %v", err)
+	}
+}
+
+// closedTodo: cómo contesta la API por un to-do completado o archivado.
+func (f *bcFixture) closedTodo(id int64, completed bool, status string) {
+	body, _ := json.Marshal(map[string]any{"id": id, "type": "Todo", "title": "Hecho", "app_url": todoURL(id),
+		"completed": completed, "status": status, "assignees": []any{},
+		"bucket": map[string]any{"id": bcProject, "name": "Proteus", "type": "Project"}})
+	f.fake.mu.Lock()
+	f.fake.recordings[fmt.Sprintf("todos/%d", id)] = string(body)
+	f.fake.mu.Unlock()
+}
+
+// Un to-do completado, archivado o que ya no existe no espera respuesta,
+// aunque lo último sea de fuera: es lo que separaba la carga (218 hilos en
+// el ensayo de Dwit México) del recuento a mano (81), y noventa de la
+// diferencia eran to-dos completados. Reabrirlo lo devuelve a la lista, y
+// el informe lista los hilos que quedan esperando, con quién habló último.
+//
+// Roturas que atrapa: no mirar `completed`; no mirar `status` (archivado);
+// tomar un 404 por abierto; preguntar por un documento como si fuera un
+// to-do; que «por contestar» o su cuenta no miren el cierre; que el webhook
+// de completar o reabrir no lo mueva; que una reapertura vieja que llega
+// tarde reabra lo que se completó después; que el informe no traiga la
+// lista o no diga el lado de quien habló último.
+func TestAClosedTodoDoesNotAwaitAReply(t *testing.T) {
+	f := newBasecampFixture(t)
+	f.svc.WithPacer(&countingPacer{})
+	seedHistory(f)
+	const (
+		archived = bcTodo + 10
+		gone     = bcTodo + 20
+	)
+	f.closedTodo(bcTodo, true, "active")
+	f.closedTodo(archived, false, "archived")
+	ref := func(id int64) map[string]any {
+		return map[string]any{"id": id, "title": fmt.Sprintf("To-do %d", id), "type": "Todo", "app_url": bcURL("todos", id)}
+	}
+	f.fake.mu.Lock()
+	f.fake.listed["Comment"] = append([]map[string]any{
+		bcItem("Comment", 8201, "2026-11-09T10:00:00Z", bcClient, "Re", "<div>¿Y esto?</div>", ref(archived)),
+		bcItem("Comment", 8202, "2026-11-09T09:00:00Z", bcClient, "Re", "<div>¿Y aquello?</div>", ref(gone)),
+	}, f.fake.listed["Comment"]...)
+	f.fake.mu.Unlock()
+
+	dry := f.backfill(t, false)
+	if dry.Closed != 3 || dry.AwaitingAfter != 2 || dry.NowAwaiting != 2 || len(dry.Errors) != 0 {
+		t.Fatalf("dry run: closed %d, awaiting %d → %d (now %d), errors %v", dry.Closed, dry.AwaitingBefore,
+			dry.AwaitingAfter, dry.NowAwaiting, dry.Errors)
+	}
+	type row struct {
+		ID        int64
+		Type, Who string
+		Ext, Team bool
+	}
+	var got []row
+	for _, a := range dry.Awaiting {
+		got = append(got, row{a.RecordingID, a.Type, a.LastName, a.External, a.Team})
+		if a.Title == "" || a.AppURL == "" || a.ProjectName != "Proteus" || a.LastAt == nil || a.AwaitingSince == nil {
+			t.Fatalf("a row of the report says too little: %+v", a)
+		}
+	}
+	want := []row{{bcDocument, "Document", "Javier", false, false}, {bcUpload2, "Upload", "Dwit", false, false}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("the dry run lists %v, want %v", got, want)
+	}
+
+	real := f.backfill(t, true)
+	if real.Closed != 3 || real.AwaitingAfter != 2 {
+		t.Fatalf("real run: %+v", real)
+	}
+	// Con la gente sincronizada, el informe ya dice de qué lado es cada uno.
+	sides := map[int64][2]bool{}
+	for _, a := range real.Awaiting {
+		sides[a.RecordingID] = [2]bool{a.External, a.Team}
+	}
+	if fmt.Sprint(sides) != fmt.Sprint(map[int64][2]bool{bcDocument: {true, false}, bcUpload2: {false, true}}) {
+		t.Fatalf("sides in the report (external, team): %v", sides)
+	}
+	if got := awaitingIDs(f.awaiting(t)); fmt.Sprint(got) != fmt.Sprint([]int64{bcDocument, bcUpload2}) {
+		t.Fatalf("awaiting after the backfill: %v", got)
+	}
+
+	// Lo reabren: vuelve a esperar, desde el comentario del cliente. Una
+	// completada de antes que llega tarde no lo cierra; una nueva, sí.
+	reopen := []byte(strings.Replace(string(todoCompleted(90, "2099-01-01T10:00:00Z")), `"todo_completed"`, `"todo_uncompleted"`, 1))
+	f.deliver(t, reopen)
+	if got := awaitingIDs(f.awaiting(t)); fmt.Sprint(got) != fmt.Sprint([]int64{bcTodo, bcDocument, bcUpload2}) {
+		t.Fatalf("awaiting after reopening the to-do: %v", got)
+	}
+	f.deliver(t, todoCompleted(91, "2098-01-01T10:00:00Z"))
+	if got := awaitingIDs(f.awaiting(t)); len(got) != 3 {
+		t.Fatalf("an older completion that arrived late closed the reopened to-do: %v", got)
+	}
+	f.deliver(t, todoCompleted(92, "2099-01-02T10:00:00Z"))
+	if got := awaitingIDs(f.awaiting(t)); fmt.Sprint(got) != fmt.Sprint([]int64{bcDocument, bcUpload2}) {
+		t.Fatalf("awaiting after completing it again: %v", got)
 	}
 }

@@ -50,7 +50,19 @@ type BasecampThread struct {
 	LastTeamReplyByID  string `gorm:"type:varchar(36)"`
 	AwaitingReply      bool   `gorm:"not null;default:false;index"`
 	AwaitingSince      *time.Time
+	// Closed: el to-do del hilo está completado, archivado o en la papelera
+	// (command-and-control-581, vuelta b). Un hilo cerrado no espera
+	// respuesta aunque lo último sea de fuera: el «gracias, cerrado» del
+	// cliente en un to-do hecho no se contesta. Se guarda aparte de
+	// AwaitingReply para que reabrir el to-do lo devuelva a la lista sin
+	// volver a leer el hilo. ClosedAt: la hora del último cambio que se
+	// aplicó; uno más viejo que llega tarde no lo mueve.
+	Closed   bool `gorm:"not null;default:false"`
+	ClosedAt *time.Time
 }
+
+// Waiting: el hilo está en «por contestar».
+func (t *BasecampThread) Waiting() bool { return t.AwaitingReply && !t.Closed }
 
 func (BasecampThread) TableName() string { return "basecamp_threads" }
 
@@ -75,6 +87,9 @@ type BasecampThreadWrite struct {
 	// AuthorMatched: casado con un miembro de la org (aunque sea cliente).
 	AuthorMatched bool
 	Excerpt       string
+	// Closed: el to-do se cerró (true) o se reabrió (false) a la hora At;
+	// nil, el evento no dice nada de eso.
+	Closed *bool
 }
 
 // Apply: el hilo después de este evento. Lo de Basecamp llega fuera de orden,
@@ -93,6 +108,10 @@ func (t *BasecampThread) Apply(w BasecampThreadWrite) {
 	}
 	if w.ProjectID != 0 {
 		t.ProjectID = w.ProjectID
+	}
+	if w.Closed != nil && (t.ClosedAt == nil || !w.At.Before(*t.ClosedAt)) {
+		at := w.At
+		t.Closed, t.ClosedAt = *w.Closed, &at
 	}
 	if !w.Said || (t.LastEventAt != nil && w.At.Before(*t.LastEventAt)) {
 		return

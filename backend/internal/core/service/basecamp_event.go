@@ -125,6 +125,11 @@ func (s *BasecampService) trackThread(proj *domain.BasecampProject, ev domain.Ba
 		AuthorClient: author.wire.Client || (author.person != nil && author.person.Client),
 		AuthorUserID: author.userID(), AuthorPersonID: author.wire.ID, AuthorMatched: author.matched,
 		Excerpt: domain.BasecampPlainText(ev.Recording.Content, basecampExcerpt)}
+	switch ev.Kind {
+	case domain.BasecampTodoCompleted, domain.BasecampTodoUncompleted:
+		closed := ev.Kind == domain.BasecampTodoCompleted
+		w.Closed = &closed
+	}
 	thread, err := s.repo.ApplyToThread(w)
 	if err != nil {
 		lg.Warn(fmt.Sprintf("basecamp: updating thread %d of org %s: %v", targetID, proj.OrgID, err))
@@ -402,7 +407,7 @@ func (s *BasecampService) eventData(f basecampFull, todo *domain.BasecampAssigna
 		"appUrl": domain.SafeBasecampURL(targetURL), "recent": recent}
 	if t := f.thread; t != nil {
 		thread["type"] = t.Type
-		thread["awaitingReply"] = t.AwaitingReply
+		thread["awaitingReply"] = t.Waiting()
 		thread["awaitingSince"] = t.AwaitingSince
 		if t.LastExternalAt != nil {
 			thread["lastExternal"] = t.LastExternalOut()

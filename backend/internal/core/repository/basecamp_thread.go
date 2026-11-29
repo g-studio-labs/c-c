@@ -71,7 +71,7 @@ func (r *BasecampRepository) Awaiting(orgID string) ([]domain.BasecampAwaiting, 
 		LEFT JOIN task_spaces s ON s.id = i.space_id
 		LEFT JOIN basecamp_people bp ON bp.org_id = t.org_id AND bp.person_id = t.last_external_person_id
 			AND t.last_external_person_id <> 0
-		WHERE t.org_id = ? AND t.awaiting_reply
+		WHERE t.org_id = ? AND t.awaiting_reply AND NOT t.closed
 		ORDER BY t.awaiting_since ASC NULLS LAST, t.recording_id ASC`, orgID).Scan(&rows).Error
 	if err != nil {
 		return nil, err
@@ -131,7 +131,7 @@ func (r *BasecampRepository) CountAwaiting(orgID string) int64 {
 	var n int64
 	r.db.Raw(`SELECT COUNT(*) FROM basecamp_threads t
 		JOIN basecamp_projects p ON p.org_id = t.org_id AND p.project_id = t.project_id
-		WHERE t.org_id = ? AND t.awaiting_reply`, orgID).Scan(&n)
+		WHERE t.org_id = ? AND t.awaiting_reply AND NOT t.closed`, orgID).Scan(&n)
 	return n
 }
 

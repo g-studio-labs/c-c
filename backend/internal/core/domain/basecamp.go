@@ -219,6 +219,8 @@ type BasecampAssignable struct {
 	Parent    *BasecampRecordRef `json:"parent"`
 	DueOn     string             `json:"due_on"`
 	Completed bool               `json:"completed"`
+	// Status: active, archived o trashed.
+	Status string `json:"status"`
 }
 
 type BasecampRecording struct {
