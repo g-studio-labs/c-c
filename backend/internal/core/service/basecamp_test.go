@@ -69,6 +69,9 @@ type fakeBasecamp struct {
 	listPage    int
 	listTooMany int
 	listCalls   []url.Values
+	// listNextBase: si no es "", el `Link` de la página siguiente apunta a
+	// este host y no al de la API.
+	listNextBase string
 	// peopleJSON: si no es "", la gente del proyecto.
 	peopleJSON string
 }
@@ -250,7 +253,13 @@ func newFakeBasecamp(t *testing.T) *fakeBasecamp {
 				next[k] = v
 			}
 			next.Set("page", fmt.Sprint(page+1))
-			w.Header().Set("Link", fmt.Sprintf(`<%s/%d/projects/recordings.json?%s>; rel="next"`, f.srv.URL, bcAccount, next.Encode()))
+			base := f.srv.URL
+			f.mu.Lock()
+			if f.listNextBase != "" {
+				base = f.listNextBase
+			}
+			f.mu.Unlock()
+			w.Header().Set("Link", fmt.Sprintf(`<%s/%d/projects/recordings.json?%s>; rel="next"`, base, bcAccount, next.Encode()))
 		}
 		_ = json.NewEncoder(w).Encode(all[from:to])
 	}))

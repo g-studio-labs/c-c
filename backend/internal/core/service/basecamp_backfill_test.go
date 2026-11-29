@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -98,7 +100,11 @@ func seedHistory(f *bcFixture) {
 	f.fake.mu.Lock()
 	defer f.fake.mu.Unlock()
 	f.fake.peopleJSON = bcPeopleWithCompanies
+	// Un mensaje de otro proyecto colado en la lista de éste: no cuenta.
+	foreign := bcItem("Message", bcMessage+1, "2026-11-03T11:00:00Z", bcClient, "Otro proyecto", "<div>No es de aquí</div>", nil)
+	foreign["bucket"] = map[string]any{"id": bcProject + 1, "name": "Otro", "type": "Project"}
 	f.fake.listed["Message"] = []map[string]any{
+		foreign,
 		bcItem("Message", bcMessage, "2026-11-03T10:00:00Z", bcClient, "Arranque", "<div>¿Empezamos?</div>", nil),
 	}
 	f.fake.listed["Comment"] = []map[string]any{
@@ -151,12 +157,24 @@ func awaitingIDs(list []domain.BasecampAwaiting) []int64 {
 // ensayo otra cosa que lo que hace la carga; aplicar del más nuevo al más
 // viejo (el to-do esperaría desde el último comentario del cliente, no desde
 // el primero); leer lo de antes de la fecha; que una segunda carga duplique o
-// mueva algo, o que su ensayo cuente como nuevos los que ya esperaban.
+// mueva algo, o que su ensayo cuente como nuevos los que ya esperaban; contar
+// lo de otro proyecto que la API cuele en la lista; que la carga avise a
+// alguien (aviso o diario) o cree tareas, comentarios o pedidos: una carga
+// inicial de ochenta hilos serían ochenta avisos.
 func TestABackfillDryRunCountsWhatTheRealOneDoes(t *testing.T) {
 	f := newBasecampFixture(t)
 	f.svc.WithPacer(&countingPacer{})
+	f.withJournal(t)
 	seedHistory(f)
 	people := f.count(t, &domain.BasecampPerson{})
+	quiet := func() string {
+		f.inbox.mu.Lock()
+		notices := len(f.inbox.list)
+		f.inbox.mu.Unlock()
+		return fmt.Sprint(notices, f.count(t, &domain.UserEvent{}), f.count(t, &domain.Item{}),
+			f.count(t, &domain.ItemComment{}), f.count(t, &domain.Request{}))
+	}
+	silent := quiet()
 
 	dry := f.backfill(t, false)
 	if n := f.count(t, &domain.BasecampThread{}); n != 0 {
@@ -179,6 +197,9 @@ func TestABackfillDryRunCountsWhatTheRealOneDoes(t *testing.T) {
 	if got := awaitingIDs(f.awaiting(t)); fmt.Sprint(got) != fmt.Sprint([]int64{bcTodo, bcDocument, bcUpload2}) {
 		t.Fatalf("awaiting after the backfill: %v", got)
 	}
+	if got := quiet(); got != silent {
+		t.Fatalf("the backfill told someone or made something (notices, events, items, comments, requests): %s → %s", silent, got)
+	}
 	if th := f.thread(t, bcMessage); th.AwaitingReply || th.LastTeamReplyByID != "u-ana" {
 		t.Fatalf("the message Ana answered is %+v", th)
 	}
@@ -196,6 +217,45 @@ func TestABackfillDryRunCountsWhatTheRealOneDoes(t *testing.T) {
 	}
 	if n := f.count(t, &domain.BasecampThread{}); n != 5 {
 		t.Fatalf("after two runs there are %d threads", n)
+	}
+	if got := quiet(); got != silent {
+		t.Fatalf("the second backfill told someone or made something: %s → %s", silent, got)
+	}
+}
+
+// El `Link` de la página siguiente sólo se sigue si es de la API de
+// Basecamp: cada petición lleva el token de la org, y un `Link` a otro host
+// se lo daría a ese host.
+//
+// Rotura que atrapa: seguir el `Link` sin mirar a qué host apunta.
+func TestABackfillDoesNotFollowALinkToAnotherHost(t *testing.T) {
+	var mu sync.Mutex
+	hits := 0
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits++
+		mu.Unlock()
+		fmt.Fprint(w, `[]`)
+	}))
+	defer other.Close()
+
+	f := newBasecampFixture(t)
+	f.svc.WithPacer(&countingPacer{})
+	seedHistory(f)
+	f.fake.mu.Lock()
+	f.fake.listNextBase = other.URL
+	f.fake.mu.Unlock()
+
+	rep := f.backfill(t, false)
+	mu.Lock()
+	defer mu.Unlock()
+	if hits != 0 {
+		t.Fatalf("the backfill followed a Link to another host %d times, with the org's token", hits)
+	}
+	// Sin la segunda página: el comentario del 4-nov (8103) y los de antes no
+	// se leen.
+	if rep.Read["Comment"] != 2 {
+		t.Fatalf("report: %+v", rep)
 	}
 }
 
@@ -330,6 +390,30 @@ func TestAwaitingSaysWhetherTheLastWordIsFromOutsideOrTheTeam(t *testing.T) {
 	}
 	if fmt.Sprint(side) != fmt.Sprint(want) {
 		t.Fatalf("sides (external, team): %v, want %v", side, want)
+	}
+
+	// Una mención o un asignado llega sin empresa: la que ya se sabía de
+	// Javier se queda, y sigue siendo de fuera.
+	if _, err := f.svc.repo.UpsertPerson("org-1", domain.BasecampPersonWire{ID: bcJavier.ID, Name: bcJavier.Name}); err != nil {
+		t.Fatal(err)
+	}
+	// Basecamp marca a la cuenta «Dwit» como cliente después de que subiera
+	// su fichero: lo que se sabe hoy de la persona manda sobre lo que se
+	// apuntó al escribir.
+	marked := bcDwit
+	marked.Client = true
+	if _, err := f.svc.repo.UpsertPerson("org-1", marked); err != nil {
+		t.Fatal(err)
+	}
+	side = map[int64][2]bool{}
+	for _, a := range f.awaiting(t) {
+		side[a.RecordingID] = [2]bool{a.LastExternal.External, a.LastExternal.Team}
+	}
+	if got := side[bcDocument]; got != [2]bool{true, false} {
+		t.Fatalf("Javier after a mention without his company: (external, team) %v", got)
+	}
+	if got := side[bcUpload2]; got != [2]bool{true, false} {
+		t.Fatalf("«Dwit» once Basecamp marks it a client: (external, team) %v", got)
 	}
 }
 
