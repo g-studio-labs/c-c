@@ -57,13 +57,15 @@ pub struct MoveTo {
     message: String,
     kind: MoveKind,
     /// La lista ya elegida, si toca elegir pestaña.
-    list: Option<String>,
+    pub(crate) list: Option<String>,
     pub(crate) search: Entity<InputState>,
     /// El foco del selector entero: con él, Esc, Enter y las flechas llegan
     /// también en el paso de pestañas, donde ya no hay campo de búsqueda.
     focus: FocusHandle,
     /// La fila resaltada (la que elige Enter), entre las que se ven.
     pub(crate) highlight: usize,
+    /// Lo que se desliza en el paso de listas, para llevar a la vista la resaltada.
+    pub(crate) scroll: ScrollHandle,
     _on_search: Subscription,
 }
 
@@ -233,13 +235,16 @@ impl ChatView {
             window.focus(&focus, cx);
         }
         self.picking = None;
-        self.moving = Some(MoveTo { message, kind, list: only, search, focus, highlight: 0, _on_search: on_search });
+        self.moving = Some(MoveTo { message, kind, list: only, search, focus, highlight: 0, scroll: ScrollHandle::new(), _on_search: on_search });
         cx.notify();
     }
 
-    pub(crate) fn close_move(&mut self, cx: &mut Context<Self>) -> bool {
+    /// Cierra el selector y devuelve el foco a la caja del mensaje, como
+    /// `cancel_edit`: sin eso el teclado queda sin dueño.
+    pub(crate) fn close_move(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let closed = self.moving.take().is_some();
         if closed {
+            self.composer.field.update(cx, |field, cx| field.focus(window, cx));
             cx.notify();
         }
         closed
@@ -263,6 +268,7 @@ impl ChatView {
             MoveKind::Task => {
                 let message = moving.message.clone();
                 self.moving = None;
+                self.composer.field.update(cx, |field, cx| field.focus(window, cx));
                 self.remember_list(&list_id);
                 self.task_from_message(message, list_id, window, cx);
             }
@@ -272,6 +278,7 @@ impl ChatView {
     pub(crate) fn choose_move_tab(&mut self, tab: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         let Some((message, Some(list_id))) = self.moving.as_ref().map(|moving| (moving.message.clone(), moving.list.clone())) else { return };
         self.moving = None;
+        self.composer.field.update(cx, |field, cx| field.focus(window, cx));
         self.remember_list(&list_id);
         self.save_to_docs(message, list_id, tab, window, cx);
     }
@@ -290,6 +297,7 @@ impl ChatView {
         let rows = if moving.list.is_some() { DOC_TABS_FOR_MESSAGES.len() } else { self.shown_lists(cx).len() };
         let moving = self.moving.as_mut().expect("abierto");
         moving.highlight = (moving.highlight as isize + by).clamp(0, rows.saturating_sub(1) as isize) as usize;
+        moving.scroll.scroll_to_item(moving.highlight);
         cx.notify();
         true
     }
@@ -314,6 +322,7 @@ impl ChatView {
         moving.list = None;
         moving.highlight = 0;
         moving.search.update(cx, |search, cx| search.focus(window, cx));
+        moving.scroll.scroll_to_item(0);
         cx.notify();
     }
 
@@ -349,8 +358,8 @@ impl ChatView {
                         .on_click(cx.listener(|this, _, window, cx| this.back_to_lists(window, cx))),
                 )
             })
-            .child(Button::new("move-close").ghost().xsmall().icon(Icon::new(Lucide::X).size_4()).tooltip(tr(cx, "chat:cancel")).on_click(cx.listener(|this, _, _, cx| {
-                this.close_move(cx);
+            .child(Button::new("move-close").ghost().xsmall().icon(Icon::new(Lucide::X).size_4()).tooltip(tr(cx, "chat:cancel")).on_click(cx.listener(|this, _, window, cx| {
+                this.close_move(window, cx);
             })));
 
         let body = if moving.list.is_some() {
@@ -365,7 +374,7 @@ impl ChatView {
                     .leading_sm()
                     .cursor_pointer()
                     .when(index == moving.highlight, |this| this.bg(soft))
-                    .hover(move |style| style.bg(soft))
+                    .hover(move |style| style.bg(soft.opacity(0.4)))
                     .aria_label(label.clone())
                     .child(label)
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_move_tab(tab, window, cx)))
@@ -391,7 +400,7 @@ impl ChatView {
                         .leading_sm()
                         .cursor_pointer()
                         .when(index == moving.highlight, |this| this.bg(soft))
-                        .hover(move |style| style.bg(soft))
+                        .hover(move |style| style.bg(soft.opacity(0.4)))
                         .aria_label(target.label.clone())
                         .child(target.label)
                         .on_click(cx.listener(move |this, _, window, cx| this.choose_move_list(list_id.clone(), window, cx)))
@@ -407,7 +416,7 @@ impl ChatView {
                 .child(if rows.is_empty() {
                     div().id("move-none").px_2().py_1p5().leading_xs().text_color(muted).aria_label(none.clone()).child(none).test_support().into_any_element()
                 } else {
-                    div().id("move-lists").max_h(px(240.)).overflow_y_scroll().flex().flex_col().children(rows).into_any_element()
+                    div().id("move-lists").max_h(px(240.)).overflow_y_scroll().track_scroll(&moving.scroll).flex().flex_col().children(rows).into_any_element()
                 })
                 .into_any_element()
         };
@@ -429,8 +438,8 @@ impl ChatView {
                 .bg(popover)
                 .shadow_md()
                 .track_focus(&moving.focus)
-                .capture_action(cx.listener(|this, _: &Escape, _, cx| {
-                    if this.close_move(cx) {
+                .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                    if this.close_move(window, cx) {
                         cx.stop_propagation();
                     }
                 }))
@@ -458,7 +467,7 @@ impl ChatView {
                     }
                     match event.keystroke.key.as_str() {
                         "escape" => {
-                            this.close_move(cx);
+                            this.close_move(window, cx);
                         }
                         "enter" => {
                             this.choose_highlighted(window, cx);
@@ -473,8 +482,16 @@ impl ChatView {
                     }
                     cx.stop_propagation();
                 }))
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    this.close_move(cx);
+                .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                    this.close_move(window, cx);
+                }))
+                // Un clic dentro, fuera del campo (el título, un margen), le
+                // quita el foco al campo por `track_focus`: en el paso de
+                // listas se le devuelve, o el teclado queda muerto.
+                .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                    if let Some(moving) = this.moving.as_ref().filter(|moving| moving.list.is_none()) {
+                        moving.search.update(cx, |search, cx| search.focus(window, cx));
+                    }
                 }))
                 .child(head)
                 .child(body)

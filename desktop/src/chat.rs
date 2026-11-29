@@ -2748,6 +2748,158 @@ mod tests {
         stop(cx);
     }
 
+    fn composer_focused(window: AnyWindowHandle, view: &Entity<ChatView>, cx: &mut TestAppContext) -> bool {
+        cx.update_window(window, |_, window, cx| gpui_kit::Focusable::focus_handle(&view.read(cx).composer.field, cx).is_focused(window)).unwrap()
+    }
+
+    fn search_value(view: &Entity<ChatView>, cx: &mut TestAppContext) -> String {
+        cx.update(|cx| view.read(cx).moving.as_ref().expect("el selector está abierto").search.read(cx).value().to_string())
+    }
+
+    /// Un clic dentro del selector pero fuera del campo (el aviso de que
+    /// ninguna lista casa) no deja el teclado muerto: se sigue escribiendo y
+    /// Esc cierra.
+    ///
+    /// Rotura que atrapa: no devolverle el foco al campo tras el clic (el
+    /// selector se lo queda y ni se escribe ni Esc cierra).
+    #[gpui_kit::test]
+    fn a_click_inside_the_picker_keeps_the_keyboard_alive(cx: &mut TestAppContext) {
+        use crate::message_actions::MoveKind;
+        let server = six_lists_server();
+        let (window, view) = open(&server, cx);
+        enter(window, channel("a"), cx);
+        wait_until(cx, "se pinta", |cx| on_screen(window, "thread-line-m7", cx));
+        open_picker(window, &view, MoveKind::Docs, cx);
+        search_picker(window, &view, "zzz", cx);
+        assert!(on_screen(window, "move-none", cx));
+        click(window, "move-none", cx);
+        assert!(on_screen(window, "move-to", cx), "el clic dentro cerró el selector");
+        cx.update_window(window, |_, window, cx| window.input("q", cx)).unwrap();
+        cx.run_until_parked();
+        assert_eq!(search_value(&view, cx), "zzzq", "tras el clic ya no se escribe en el campo");
+        press(window, "escape", cx);
+        assert!(!on_screen(window, "move-to", cx), "Esc no cerró tras un clic dentro");
+        stop(cx);
+    }
+
+    /// Cada cierre del selector (Esc, clic fuera, la equis, elegir una
+    /// tarea y elegir una pestaña) devuelve el foco a la caja del mensaje.
+    ///
+    /// Rotura que atrapa: cerrar sin devolver el foco, en cualquiera de los
+    /// cinco caminos.
+    #[gpui_kit::test]
+    fn closing_the_picker_gives_the_focus_back_to_the_message_box(cx: &mut TestAppContext) {
+        use crate::message_actions::MoveKind;
+        let server = six_lists_server();
+        let task = json!({ "id": "t1", "createdAt": "2026-11-15T10:00:00Z", "updatedAt": "2026-11-15T10:00:00Z", "listId": "l0", "seq": 1, "title": "x", "status": "pending", "priority": "medium" });
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/task-lists/l0/tasks")).respond_with(ok(task)).with_priority(1));
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/docs/list/l0/tabs/overview/append")).respond_with(ok(json!(null))).with_priority(1));
+        let (window, view) = open(&server, cx);
+        enter(window, channel("a"), cx);
+        wait_until(cx, "se pinta", |cx| on_screen(window, "thread-line-m7", cx));
+
+        let cases: [(&str, MoveKind); 5] = [("escape", MoveKind::Docs), ("outside", MoveKind::Docs), ("close", MoveKind::Docs), ("task", MoveKind::Task), ("tab", MoveKind::Docs)];
+        for (how, kind) in cases {
+            open_picker(window, &view, kind, cx);
+            assert!(on_screen(window, "move-to", cx));
+            assert!(!composer_focused(window, &view, cx), "{how}: la caja ya tenía el foco antes de cerrar");
+            match how {
+                "escape" => press(window, "escape", cx),
+                "outside" => click(window, "thread-line-m7", cx),
+                "close" => click(window, "move-close", cx),
+                "task" | "tab" => {
+                    press(window, "enter", cx);
+                    if how == "tab" {
+                        press(window, "enter", cx);
+                    }
+                }
+                _ => unreachable!(),
+            }
+            cx.run_until_parked();
+            assert!(!on_screen(window, "move-to", cx), "{how}: no cerró");
+            assert!(composer_focused(window, &view, cx), "{how}: el foco no volvió a la caja del mensaje");
+            // Para el siguiente caso, el foco se va a otro sitio.
+            cx.update_window(window, |_, window, cx| window.blur(cx)).unwrap();
+        }
+        stop(cx);
+    }
+
+    fn many_lists_server(count: usize) -> FakeServer {
+        let server = server();
+        let mut product = space("a", "Producto", None);
+        product["lists"] = json!((0..count).map(|index| json!({ "id": format!("l{index}"), "name": format!("Lista {index:02}"), "openCount": 1, "taskCount": 1 })).collect::<Vec<_>>());
+        server.mount(get("/api/v1/task-spaces/").respond_with(ok(json!([product, space("b", "Diseño", None), space("g", "General", Some("general"))]))).with_priority(1));
+        mount_history(&server, CHAT_A, &history(vec![line("m7", "u2", "Luis Mora", "anotar esto", 5, 7)]), Duration::ZERO);
+        server
+    }
+
+    /// El resaltado no pasa de la última fila ni de la primera: bajar más
+    /// veces que filas deja la última, y Enter la elige. Con la lista vacía,
+    /// las flechas y Enter no hacen nada.
+    ///
+    /// Roturas que atrapa: un resaltado sin tope de abajo (se va a una fila
+    /// que no existe y Enter no elige nada); sin tope de arriba; Enter con la
+    /// lista vacía que elige o cierra.
+    #[gpui_kit::test]
+    fn the_highlight_stops_at_the_last_row(cx: &mut TestAppContext) {
+        use crate::message_actions::MoveKind;
+        let server = six_lists_server();
+        let (window, view) = open(&server, cx);
+        enter(window, channel("a"), cx);
+        wait_until(cx, "se pinta", |cx| on_screen(window, "thread-line-m7", cx));
+        let highlight = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).moving.as_ref().map(|moving| moving.highlight));
+        open_picker(window, &view, MoveKind::Docs, cx);
+        for _ in 0..10 {
+            press(window, "down", cx);
+        }
+        assert_eq!(highlight(cx), Some(5), "pasó de la última fila");
+        for _ in 0..10 {
+            press(window, "up", cx);
+        }
+        assert_eq!(highlight(cx), Some(0), "pasó de la primera fila");
+        for _ in 0..10 {
+            press(window, "down", cx);
+        }
+        press(window, "enter", cx);
+        assert!(on_screen(window, "move-tab-links", cx), "Enter no eligió la última lista");
+        let chosen = cx.update(|cx| view.read(cx).moving.as_ref().and_then(|moving| moving.list.clone()));
+        assert_eq!(chosen.as_deref(), Some("l5"));
+        press(window, "escape", cx);
+
+        open_picker(window, &view, MoveKind::Docs, cx);
+        search_picker(window, &view, "zzz", cx);
+        press(window, "down", cx);
+        press(window, "up", cx);
+        press(window, "enter", cx);
+        assert_eq!(highlight(cx), Some(0));
+        assert!(on_screen(window, "move-none", cx), "Enter con la lista vacía cerró o cambió de paso");
+        stop(cx);
+    }
+
+    /// Con más listas de las que caben, bajar con las flechas lleva la fila
+    /// resaltada a la vista: la lista se desliza.
+    ///
+    /// Rotura que atrapa: mover el resaltado sin deslizar la lista (la fila
+    /// se queda fuera de la vista).
+    #[gpui_kit::test]
+    fn the_highlighted_row_scrolls_into_view(cx: &mut TestAppContext) {
+        use crate::message_actions::MoveKind;
+        let server = many_lists_server(25);
+        let (window, view) = open(&server, cx);
+        enter(window, channel("a"), cx);
+        wait_until(cx, "se pinta", |cx| on_screen(window, "thread-line-m7", cx));
+        open_picker(window, &view, MoveKind::Docs, cx);
+        assert!(on_screen(window, "move-list-0", cx));
+        let offset = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).moving.as_ref().expect("abierto").scroll.offset().y);
+        assert_eq!(offset(cx), px(0.));
+        for _ in 0..24 {
+            press(window, "down", cx);
+        }
+        on_screen(window, "move-list-0", cx);
+        assert!(offset(cx) < px(0.), "la fila resaltada quedó fuera de la vista");
+        stop(cx);
+    }
+
     /// Cerrar la pregunta sin contestar deja la tarea interna, igual que
     /// «Interno»: lo único que la hace pública es el primer botón.
     ///
