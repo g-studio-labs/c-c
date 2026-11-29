@@ -22,6 +22,7 @@ use crate::dsp::{drain_frames, interleaved_to_mono, peak_permille, resample, Pha
 use crate::error::VoiceError;
 use crate::events::{EngineEvent, EventSink};
 use crate::mixer::Mixer;
+use crate::permission::{self, MicPermission, SystemPermission};
 
 /// Lo que se tarda como mucho en abrir un dispositivo de audio. Abrirlo puede
 /// colgarse (Windows reenumerando); sin plazo, `join` no volvía nunca.
@@ -109,7 +110,7 @@ impl Drop for ThreadGuard {
 /// Sin probar: desenchufar el micrófono a media llamada (el flujo falla, se
 /// apunta en `last_error` y la voz se para; el de Tauri tampoco lo recupera).
 pub(crate) fn start(ctx: CaptureCtx, chosen: Option<String>) -> Result<ThreadGuard, VoiceError> {
-    start_with(ctx, move || {
+    start_with(ctx, SystemPermission, move || {
         let host = cpal::default_host();
         // Lo primero que hace falta para un «no entra» remoto: qué ve el
         // sistema. Sólo nombres de dispositivo.
@@ -119,14 +120,23 @@ pub(crate) fn start(ctx: CaptureCtx, chosen: Option<String>) -> Result<ThreadGua
     })
 }
 
-/// `start` con quien encuentra el micrófono aparte: las pruebas lo cambian
-/// por «no hay ninguno», que es lo que ve un PC sin micrófono.
-pub(crate) fn start_with(ctx: CaptureCtx, find: impl FnOnce() -> Option<cpal::Device> + Send + 'static) -> Result<ThreadGuard, VoiceError> {
+/// `start` con quien contesta por el permiso y quien encuentra el micrófono
+/// aparte: las pruebas los cambian por un «no» del sistema o por «no hay
+/// ninguno», que es lo que ve un PC sin micrófono.
+///
+/// El permiso se pregunta **en el hilo del micrófono**, antes de buscarlo:
+/// así esperar el diálogo de macOS queda dentro de `OPEN_TIMEOUT`, y en
+/// Windows ninguna llamada al sistema sale del hilo que abre el flujo.
+pub(crate) fn start_with(ctx: CaptureCtx, permission: impl MicPermission, find: impl FnOnce() -> Option<cpal::Device> + Send + 'static) -> Result<ThreadGuard, VoiceError> {
     let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), VoiceError>>();
     std::thread::Builder::new()
         .name("cac-voice-mic".into())
         .spawn(move || {
+            if let Err(denied) = permission::ensure(&permission) {
+                let _ = ready_tx.send(Err(denied));
+                return;
+            }
             let Some(device) = find() else {
                 log::warn!("micro: no hay ninguno que abrir");
                 let _ = ready_tx.send(Err(VoiceError::NoMic));
@@ -135,7 +145,7 @@ pub(crate) fn start_with(ctx: CaptureCtx, find: impl FnOnce() -> Option<cpal::De
             let config = match device.default_input_config() {
                 Ok(config) => config,
                 Err(e) => {
-                    let _ = ready_tx.send(Err(VoiceError::MicOpen(format!("el micrófono no dice su formato: {e}"))));
+                    let _ = ready_tx.send(Err(permission::open_failure(format!("el micrófono no dice su formato: {e}"))));
                     return;
                 }
             };
@@ -176,12 +186,12 @@ pub(crate) fn start_with(ctx: CaptureCtx, find: impl FnOnce() -> Option<cpal::De
             let stream = match stream {
                 Ok(stream) => stream,
                 Err(e) => {
-                    let _ = ready_tx.send(Err(VoiceError::MicOpen(format!("no se pudo abrir «{device}»: {e}"))));
+                    let _ = ready_tx.send(Err(permission::open_failure(format!("no se pudo abrir «{device}»: {e}"))));
                     return;
                 }
             };
             if let Err(e) = stream.play() {
-                let _ = ready_tx.send(Err(VoiceError::MicOpen(format!("no se pudo arrancar «{device}»: {e}"))));
+                let _ = ready_tx.send(Err(permission::open_failure(format!("no se pudo arrancar «{device}»: {e}"))));
                 return;
             }
             // El procesado y la publicación, en el runtime: `capture_frame` es
@@ -301,12 +311,53 @@ mod tests {
     #[test]
     fn a_machine_without_a_microphone_says_so_at_once() {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let source = NativeAudioSource::new(livekit::webrtc::audio_source::AudioSourceOptions { echo_cancellation: false, noise_suppression: false, auto_gain_control: false }, SAMPLE_RATE, CHANNELS, 1_000);
-        let ctx = CaptureCtx { source, mic: Arc::new(MicState::new(true)), mixer: Arc::new(Mixer::default()), sink: Arc::new(|_| {}), handle: runtime.handle().clone() };
+        let ctx = ctx(&runtime);
         let started = Instant::now();
-        let result = start_with(ctx, || None);
+        // Con el permiso ya dado: el de verdad, en un runner de macOS,
+        // sacaría un diálogo que nadie contesta.
+        let granted = crate::permission::tests::Fake::new(crate::permission::MicStatus::Authorized, false);
+        let result = start_with(ctx, granted, || None);
         assert!(matches!(result, Err(VoiceError::NoMic)), "sin micrófono no dijo «no hay micrófono»");
         assert!(started.elapsed() < Duration::from_secs(5), "esperó al plazo para decir que no hay");
+    }
+
+    /// Con el permiso negado no se busca ni se abre el micrófono, y se dice
+    /// enseguida; sin decidir, se pregunta primero y la respuesta manda.
+    ///
+    /// Roturas que atrapa: abrir el micrófono con el permiso negado (en macOS
+    /// se publicaría silencio «con micrófono»); abrirlo sin esperar al
+    /// diálogo; contestar con otra etiqueta, que no lleva a los ajustes.
+    #[test]
+    fn a_denied_microphone_is_never_opened() {
+        use crate::permission::{tests::Fake, MicStatus};
+        use std::sync::atomic::AtomicU32;
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        for (status, grant, asks) in [(MicStatus::Denied, true, 0), (MicStatus::Restricted, true, 0), (MicStatus::NotDetermined, false, 1)] {
+            let fake = Fake::new(status, grant);
+            let asked = fake.counter();
+            let looked = Arc::new(AtomicU32::new(0));
+            let seen = looked.clone();
+            let started = Instant::now();
+            let result = start_with(ctx(&runtime), fake, move || {
+                seen.fetch_add(1, Ordering::SeqCst);
+                None
+            });
+            assert!(matches!(result, Err(VoiceError::MicDenied)), "{status:?}: {result:?}", result = result.as_ref().err());
+            assert_eq!(looked.load(Ordering::SeqCst), 0, "{status:?}: buscó el micrófono sin permiso");
+            assert_eq!(asked.load(Ordering::SeqCst), asks, "{status:?}");
+            assert!(started.elapsed() < Duration::from_secs(5), "{status:?}: esperó al plazo para decir que no");
+        }
+        // Con un sí se sigue: aquí no hay micrófono que abrir.
+        let fake = Fake::new(MicStatus::NotDetermined, true);
+        let asked = fake.counter();
+        let result = start_with(ctx(&runtime), fake, || None);
+        assert!(matches!(result, Err(VoiceError::NoMic)), "con el sí no fue a abrirlo");
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+    }
+
+    fn ctx(runtime: &tokio::runtime::Runtime) -> CaptureCtx {
+        let source = NativeAudioSource::new(livekit::webrtc::audio_source::AudioSourceOptions { echo_cancellation: false, noise_suppression: false, auto_gain_control: false }, SAMPLE_RATE, CHANNELS, 1_000);
+        CaptureCtx { source, mic: Arc::new(MicState::new(true)), mixer: Arc::new(Mixer::default()), sink: Arc::new(|_| {}), handle: runtime.handle().clone() }
     }
 
     /// Apagado no toca nada: para mandar música tal cual.

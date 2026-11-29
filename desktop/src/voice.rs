@@ -248,7 +248,7 @@ pub fn voice_bar(space_id: &str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-const MIC_FAILURES: [&str; 4] = ["voice-no-mic", "voice-mic-open", "voice-mic-timeout", "voice-mic-thread-died"];
+const MIC_FAILURES: [&str; 5] = ["voice-no-mic", "voice-mic-open", "voice-mic-denied", "voice-mic-timeout", "voice-mic-thread-died"];
 
 /// La página de los ajustes del micrófono, donde el sistema tiene una:
 /// «Activar micrófono» la abre de un clic, sin explicar dónde está. Un
@@ -271,6 +271,9 @@ pub(crate) fn mic_settings_url(code: &str, os: Os) -> Option<&'static str> {
 pub(crate) fn help_key(code: &str, os: Os) -> Option<&'static str> {
     match code {
         _ if MIC_FAILURES.contains(&code) && os == Os::Linux => Some("common:voice.micHelpLinux"),
+        // La página abre, pero el interruptor que cuenta para cac (las apps
+        // de escritorio) está abajo del todo y se pasa por alto.
+        "voice-mic-denied" if os == Os::Windows => Some("common:voice.micDeniedWindows"),
         "voice-no-mic" => Some("common:voice.plugMic"),
         "voice-not-in-this-app" => Some("common:voice.notInThisAppHelp"),
         _ => None,
@@ -1750,7 +1753,7 @@ mod tests {
     fn each_failure_offers_what_its_system_can_do() {
         use super::{help_key, mic_settings_url};
         use crate::system::Os;
-        for code in ["voice-no-mic", "voice-mic-open", "voice-mic-timeout", "voice-mic-thread-died"] {
+        for code in ["voice-no-mic", "voice-mic-open", "voice-mic-denied", "voice-mic-timeout", "voice-mic-thread-died"] {
             assert_eq!(mic_settings_url(code, Os::Windows), Some("ms-settings:privacy-microphone"), "{code}");
             assert_eq!(mic_settings_url(code, Os::MacOs), Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"), "{code}");
             assert_eq!(mic_settings_url(code, Os::Linux), None, "{code}");
@@ -1758,6 +1761,8 @@ mod tests {
         }
         assert_eq!(help_key("voice-no-mic", Os::Windows), Some("common:voice.plugMic"));
         assert_eq!(help_key("voice-mic-open", Os::Windows), None, "con botón, sin instrucciones");
+        assert_eq!(help_key("voice-mic-denied", Os::Windows), Some("common:voice.micDeniedWindows"), "sin decir qué interruptor, se enciende el de las apps de la tienda");
+        assert_eq!(help_key("voice-mic-denied", Os::MacOs), None, "en macOS la página ya enseña a cac con su interruptor");
         assert_eq!(help_key("voice-not-in-this-app", Os::Windows), Some("common:voice.notInThisAppHelp"));
         assert_eq!((help_key("voice-connect", Os::Windows), mic_settings_url("voice-connect", Os::Windows)), (None, None));
     }

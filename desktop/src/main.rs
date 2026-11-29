@@ -109,12 +109,14 @@ fn main() {
         file_log::FileLog::new(dir.clone(), echo).install();
         logs_folder = Some(dir);
     }
+    let can = cac_voice::capabilities();
     log::info!(
-        "cac-desktop v{} en {} {}; voz: {}",
+        "cac-desktop v{} en {} {}; voz: con motor (cámara: {}, pantalla: {})",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH,
-        if cfg!(target_os = "linux") { "con motor" } else { "sin motor en este sistema (command-and-control-426)" }
+        if can.camera { "sí" } else { "no" },
+        if can.screen { "sí" } else { "no" }
     );
 
     // Antes de arrancar GPUI y sin más hilos: es cuando se puede tocar el
