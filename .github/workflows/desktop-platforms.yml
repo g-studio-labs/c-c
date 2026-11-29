@@ -37,7 +37,12 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: "./desktop -> target"
+          workspaces: "./desktop -> target\n./voice -> target"
 
       - name: Check
         run: cargo check --locked
+
+      # Temporal (command-and-control-586, fase 0): medir que el motor enlaza.
+      - name: Voice engine tests
+        working-directory: voice
+        run: cargo test --locked
