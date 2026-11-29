@@ -12,6 +12,8 @@ on:
     paths:
       - "desktop/Cargo.toml"
       - "desktop/Cargo.lock"
+      # El código de la nativa: lo que arranca el humo `--version`.
+      - "desktop/src/**"
       # Las banderas de enlace de la voz (`-ObjC`, `+crt-static`): compilan
       # igual sin ellas y revientan al arrancar.
       - "desktop/.cargo/**"

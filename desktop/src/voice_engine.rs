@@ -251,10 +251,18 @@ mod tests {
             .find(|section| section.starts_with("dependencies]"))
             .is_some_and(|section| section.lines().any(|line| line.starts_with("cac-voice")));
         assert!(in_dependencies, "cac-voice tiene que estar en [dependencies], no en una sección por sistema");
-        for (name, source) in [("main.rs", include_str!("main.rs")), ("voice_settings.rs", include_str!("voice_settings.rs"))] {
+        let sources = [
+            ("main.rs", include_str!("main.rs")),
+            ("voice_settings.rs", include_str!("voice_settings.rs")),
+            ("voice_engine.rs", include_str!("voice_engine.rs")),
+            ("voice.rs", include_str!("voice.rs")),
+            ("voice_video.rs", include_str!("voice_video.rs")),
+        ];
+        for (name, source) in sources {
             for (number, line) in source.lines().enumerate() {
-                let code = line.split("//").next().unwrap_or("");
-                assert!(!code.contains("target_os = \"linux\""), "{name}:{}: la voz no va tras cfg(target_os = \"linux\")", number + 1);
+                // Sin blancos: `target_os="linux"` es el mismo cfg.
+                let code: String = line.split("//").next().unwrap_or("").split_whitespace().collect();
+                assert!(!code.contains("target_os=\"linux\""), "{name}:{}: la voz no va tras cfg(target_os = \"linux\")", number + 1);
             }
         }
     }
