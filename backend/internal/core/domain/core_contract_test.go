@@ -359,6 +359,7 @@ func TestTheCoreReadsWhatTheServerWrites(t *testing.T) {
 		"task_detail.json":    fullTaskDetail(day),
 		"state_machines.json": stateMachines(),
 		"doc_points.json":     docPointsContract(),
+		"doc_point_wire.json": docPointWireContract(),
 	}
 
 	dir := filepath.Join("..", "..", "..", "..", "core", "tests", "fixtures")

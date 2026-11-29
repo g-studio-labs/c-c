@@ -13,9 +13,27 @@
 //! mayúsculas). En la app de siempre los niveles cuarto a sexto no tienen
 //! estilo propio y casi nadie los escribe.
 
+use crate::doc_points::chip_markers;
+
+/// El texto de un título en mayúsculas, sin tocar la ficha de un punto
+/// (`⟦garrafon-1⟧`): su id es el que se escribió, no un título.
+fn shouted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find("**⟦") {
+        let Some(close) = rest[open..].find("⟧**") else { break };
+        let end = open + close + "⟧**".len();
+        out.push_str(&shouted_links(&rest[..open]));
+        out.push_str(&rest[open..end]);
+        rest = &rest[end..];
+    }
+    out.push_str(&shouted_links(rest));
+    out
+}
+
 /// El texto de un título, en mayúsculas, sin tocar a dónde apuntan sus
 /// enlaces: `[ver](/tasks?doc=list:l1)` sigue llevando a `list:l1`.
-fn shouted(text: &str) -> String {
+fn shouted_links(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find("](") {
@@ -38,8 +56,9 @@ fn shouted(text: &str) -> String {
 }
 
 /// El markdown tal como se le da al pintor: cada título de tercer nivel,
-/// como una etiqueta de sección (ver arriba). Lo de dentro de un bloque de
-/// código no se toca.
+/// como una etiqueta de sección (ver arriba), y cada marcador de punto
+/// (`[[1.1 aprobar]]`) como su ficha (`**⟦1.1⟧**`). Lo de dentro de un bloque
+/// de código no se toca.
 pub fn prose_for_painting(markdown: &str) -> String {
     let mut fence = "";
     let mut out = String::with_capacity(markdown.len() + 16);
@@ -54,12 +73,17 @@ pub fn prose_for_painting(markdown: &str) -> String {
         } else if !fence.is_empty() && marker == fence {
             fence = "";
         }
+        if !fence.is_empty() || !marker.is_empty() {
+            out.push_str(line);
+            continue;
+        }
+        let line = chip_markers(line);
         match line.strip_prefix("### ") {
-            Some(title) if fence.is_empty() && marker.is_empty() => {
+            Some(title) => {
                 out.push_str("###### ");
                 out.push_str(&shouted(title));
             }
-            _ => out.push_str(line),
+            None => out.push_str(&line),
         }
     }
     out
@@ -83,6 +107,20 @@ mod tests {
         assert_eq!(prose_for_painting(text), painted);
         assert_eq!(prose_for_painting(""), "");
         assert_eq!(prose_for_painting("sin títulos"), "sin títulos");
+    }
+
+    /// Los marcadores de punto salen como su ficha, también en un título de
+    /// tercer nivel, y el id de la ficha no se pone en mayúsculas.
+    ///
+    /// Roturas que atrapa: dejar `[[1.1 aprobar]]` crudo en el cuerpo que se
+    /// pinta; poner en mayúsculas el id de la ficha de un `###`; tocar un
+    /// marcador dentro de un bloque de código; que el cambio de fichas rompa
+    /// el de los títulos.
+    #[test]
+    fn a_point_marker_is_painted_as_its_chip() {
+        let text = "| [[garrafon-1 aprobar]] | Inicio |\n\n### Nota [[Ab.2 dato]] aquí\n\n```\n[[1.1]]\n```\n";
+        let painted = "| **⟦garrafon-1⟧** | Inicio |\n\n###### NOTA **⟦Ab.2⟧** AQUÍ\n\n```\n[[1.1]]\n```\n";
+        assert_eq!(prose_for_painting(text), painted);
     }
 
     /// Las mayúsculas son para lo que se lee, no para a dónde lleva un

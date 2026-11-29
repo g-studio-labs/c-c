@@ -9,6 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::doc_responses::{validate_member_reply, MemberPoint, MemberPointMessage, MemberPoints, PointWait, SetPoint, ShareMode, ShareOptions, ShareSees, GENERAL_POINT};
 use crate::docs::kind_segment;
 use crate::error::ApiError;
 use crate::nav::NodeKind;
@@ -35,6 +36,42 @@ pub struct DocShare {
     /// El token del enlace. Sólo lo ve un miembro.
     #[serde(default)]
     pub link: String,
+    /// `read` o `respond`. Un enlace de antes no lo trae: es de leer.
+    #[serde(default)]
+    pub mode: String,
+    /// Los nombres que se le ofrecen a quien responde.
+    #[serde(default)]
+    pub roster: Vec<String>,
+    /// A quién va el enlace.
+    #[serde(default)]
+    pub audience: String,
+    /// `link` (sus respuestas) o `page` (las de todos los enlaces).
+    #[serde(default)]
+    pub sees: String,
+    /// La tarea cuyos seguidores se enteran de cada respuesta.
+    #[serde(default)]
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub response_count: u32,
+    #[serde(default)]
+    pub responder_count: u32,
+    #[serde(default)]
+    pub last_response_at: Option<String>,
+}
+
+impl DocShare {
+    pub fn share_mode(&self) -> ShareMode {
+        ShareMode::parse(&self.mode)
+    }
+
+    pub fn share_sees(&self) -> ShareSees {
+        ShareSees::parse(&self.sees)
+    }
+
+    /// Si quien abre este enlace puede contestar a los puntos.
+    pub fn accepts_answers(&self) -> bool {
+        self.share_mode() == ShareMode::Respond
+    }
 }
 
 /// Un enlace vivo de la organización, con la página y el espacio ya
@@ -66,11 +103,19 @@ pub struct OrgDocShare {
     pub created_by: String,
     #[serde(default)]
     pub created_by_name: String,
-    /// `read` hasta que haya enlaces de responder.
+    /// `read` o `respond`.
     #[serde(default)]
     pub mode: String,
     #[serde(default)]
+    pub audience: String,
+    #[serde(default)]
+    pub sees: String,
+    #[serde(default)]
     pub response_count: u32,
+    #[serde(default)]
+    pub responder_count: u32,
+    #[serde(default)]
+    pub last_response_at: Option<String>,
     /// El token del enlace. Sólo lo ve un miembro.
     #[serde(default)]
     pub link: String,
@@ -81,6 +126,10 @@ impl OrgDocShare {
     /// cuelga su documento.
     pub fn page_route(&self) -> String {
         format!("cac://tasks?doc={}:{}&page={}", self.doc_kind, self.owner_id, self.page_id)
+    }
+
+    pub fn share_mode(&self) -> ShareMode {
+        ShareMode::parse(&self.mode)
     }
 }
 
@@ -113,6 +162,14 @@ fn encoded(value: &str) -> String {
     value.bytes().map(|byte| if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') { (byte as char).to_string() } else { format!("%{byte:02X}") }).collect()
 }
 
+fn points_path(kind: NodeKind, owner_id: &str, page_id: &str) -> String {
+    format!("/api/v1/docs/{}/{owner_id}/pages/{page_id}/points", kind_segment(kind))
+}
+
+/// Lo más que espera el servidor en una petición de esperar respuestas (12 s):
+/// el core pide menos para que la respuesta llegue antes del plazo de la red.
+pub const WAIT_CHUNK_SECONDS: u32 = 10;
+
 /// El enlace web de una página compartida, en este servidor.
 pub fn shared_doc_link(base_url: &str, token: &str) -> String {
     format!("{}/app/shared#{token}", base_url.trim_end_matches('/'))
@@ -138,8 +195,79 @@ impl DocShares {
     /// nombra como en el resto de rutas de páginas: por el nodo del que
     /// cuelga el documento.
     pub async fn create_share(&self, kind: NodeKind, owner_id: &str, page_id: &str, ttl_hours: u32) -> Result<DocShare, ApiError> {
-        let body = serde_json::json!({ "ttlHours": ttl_hours });
-        self.core.call("POST", &shares_path(kind, owner_id, page_id), Some(body)).await
+        self.create_share_with(kind, owner_id, page_id, ttl_hours, &ShareOptions::default()).await
+    }
+
+    /// Lo mismo con su modo, su audiencia, sus nombres, qué respuestas ve y la
+    /// tarea que se entera. Los topes se miran antes del viaje.
+    pub async fn create_share_with(&self, kind: NodeKind, owner_id: &str, page_id: &str, ttl_hours: u32, options: &ShareOptions) -> Result<DocShare, ApiError> {
+        options.validate()?;
+        self.core.call("POST", &shares_path(kind, owner_id, page_id), Some(options.to_json(ttl_hours))).await
+    }
+
+    /// Los puntos de la página con sus hilos. `since` es el `cursor` de la
+    /// lectura anterior (0 para todo); `pending` deja sólo los que esperan una
+    /// decisión; `share` mira sólo lo de un enlace.
+    pub async fn list_points(&self, kind: NodeKind, owner_id: &str, page_id: &str, since: i64, pending: bool, share: Option<&str>) -> Result<MemberPoints, ApiError> {
+        let mut query = vec![format!("since={}", since.max(0))];
+        if pending {
+            query.push("pending=1".into());
+        }
+        if let Some(share) = share.filter(|share| !share.is_empty()) {
+            query.push(format!("share={}", encoded(share)));
+        }
+        self.core.get(&format!("{}?{}", points_path(kind, owner_id, page_id), query.join("&"))).await
+    }
+
+    /// Una espera de hasta `seconds` segundos (el servidor la topa a 12): vuelve
+    /// en cuanto hay algo nuevo desde `since`.
+    pub async fn wait_points_once(&self, kind: NodeKind, owner_id: &str, page_id: &str, since: i64, seconds: u32) -> Result<PointWait, ApiError> {
+        self.core.get(&format!("{}/wait?since={}&timeout={}", points_path(kind, owner_id, page_id), since.max(0), seconds.clamp(1, WAIT_CHUNK_SECONDS))).await
+    }
+
+    /// Espera respuestas hasta `timeout_seconds`, repitiendo esperas cortas
+    /// (la red no aguanta una larga). Vuelve en cuanto algo llega, o con lo
+    /// último que se supo cuando se acaba el tiempo. Se cuenta el tiempo
+    /// pedido, no el del reloj: cada espera descuenta lo que pidió.
+    pub async fn wait_points(&self, kind: NodeKind, owner_id: &str, page_id: &str, since: i64, timeout_seconds: u32) -> Result<PointWait, ApiError> {
+        let mut left = timeout_seconds.max(1);
+        loop {
+            let chunk = left.min(WAIT_CHUNK_SECONDS);
+            let wait = self.wait_points_once(kind, owner_id, page_id, since, chunk).await?;
+            left -= chunk;
+            if wait.new || left == 0 {
+                return Ok(wait);
+            }
+        }
+    }
+
+    /// Contesta en un punto (o en la página entera, con `point_id` vacío). El
+    /// equipo propone, no vota: sólo texto y, si acaso, un fichero.
+    pub async fn reply_point(&self, kind: NodeKind, owner_id: &str, page_id: &str, point_id: &str, body: &str, file: Option<(&str, Vec<u8>)>) -> Result<MemberPointMessage, ApiError> {
+        validate_member_reply(body, file.is_some())?;
+        let point = if point_id.is_empty() { GENERAL_POINT } else { point_id };
+        let path = format!("{}/{}/messages", points_path(kind, owner_id, page_id), encoded(point));
+        match file {
+            None => self.core.call("POST", &path, Some(serde_json::json!({ "body": body }))).await,
+            Some((name, bytes)) => {
+                crate::task::attachment_fits(bytes.len() as u64)?;
+                let (content_type, form) = crate::task::multipart_with_fields(&[("body", body)], name, &bytes);
+                self.core.upload(&path, &content_type, form).await
+            }
+        }
+    }
+
+    /// Marca un punto (aplicado, descartado, de nuevo abierto) o le pone su
+    /// destino. El sha sólo va con `applied`.
+    pub async fn set_point(&self, kind: NodeKind, owner_id: &str, page_id: &str, point_id: &str, change: &SetPoint) -> Result<MemberPoint, ApiError> {
+        change.validate()?;
+        self.core.call("PATCH", &format!("{}/{}", points_path(kind, owner_id, page_id), encoded(point_id)), Some(change.to_json())).await
+    }
+
+    /// Los bytes del fichero de un mensaje. Lo pudo subir alguien sin cuenta:
+    /// quien lo abre lo trata como descarga, nunca lo ejecuta.
+    pub async fn point_message_attachment(&self, message_id: &str) -> Result<Vec<u8>, ApiError> {
+        self.core.download(&format!("/api/v1/doc-point-messages/{}/attachment", encoded(message_id))).await
     }
 
     /// Los enlaces vivos de esa página.

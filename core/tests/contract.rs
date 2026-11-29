@@ -477,3 +477,43 @@ fn voice_entries_and_rings_are_read_whole() {
     // La cancelación sólo se lee por `from`: quien llamaba, o quien rechaza.
     assert!(keys(&fixture("voice_ring_cancel.json")).contains("from"));
 }
+
+/// Lo que el servidor escribe de las respuestas a una página compartida (con
+/// todos los campos puestos) lo lee el core sin dejar ninguno: los puntos con
+/// sus hilos y consenso, la espera, el enlace con su modo y sus cuentas, el de
+/// la lista de la organización y el punto de fuera.
+///
+/// Roturas que atrapa: un campo renombrado o nuevo en Go que el core no lee
+/// (`responderCount`, `lastResponseAt`, `appliedSha`, `baseHashStale`…); un
+/// cambio de tipo; el destino y el sha, que sólo ve un miembro, perdidos.
+#[test]
+fn the_answers_to_a_shared_page_are_read_whole() {
+    use cac_core::{DocShare, MemberPoints, OrgDocShare, PointWait, PublicPoint};
+    let wire = fixture("doc_point_wire.json");
+    let points: MemberPoints = reads_every_field(&wire["points"]);
+    assert_eq!((points.cursor, points.points[0].applied_sha.as_str(), points.points[0].target.as_deref()), (7, "abc123", Some("docs/guide.md#install")));
+    assert_eq!(points.points[0].consensus.counts["B"], 2);
+    assert!(points.points[0].messages[0].author.external && points.points[0].messages[0].base_hash_stale);
+    let wait: PointWait = reads_every_field(&wire["wait"]);
+    assert!(wait.new && wait.points.is_some());
+    let share: DocShare = reads_every_field(&wire["share"]);
+    assert_eq!((share.mode.as_str(), share.roster.len(), share.task_id.as_deref(), share.response_count, share.responder_count), ("respond", 2, Some("t1"), 3, 2));
+    assert!(share.accepts_answers());
+    let org: OrgDocShare = reads_every_field(&wire["orgShare"]);
+    assert_eq!((org.audience.as_str(), org.sees.as_str(), org.responder_count), ("Equipo de ejemplo", "link", 2));
+    let public: PublicPoint = reads_every_field(&wire["publicPoint"]);
+    assert_eq!((public.status.as_str(), public.consensus.state.as_str()), ("answered", "disagreement"));
+}
+
+/// Un enlace de antes (sin ninguno de los campos nuevos) se lee, y es de
+/// leer: no contesta.
+///
+/// Roturas que atrapa: un campo nuevo sin `default` (la lista de enlaces de
+/// un servidor que aún no lo manda no se abriría); que un enlace sin modo deje
+/// contestar.
+#[test]
+fn a_share_from_before_the_answers_is_read_and_only_reads() {
+    let old: cac_core::DocShare = serde_json::from_value(serde_json::json!({ "id": "s1", "pageId": "p1", "expiresAt": "2026-12-24T15:00:00Z", "createdBy": "u1", "createdByName": "Ana Ruiz", "link": "s1.firma" })).unwrap();
+    assert!(!old.accepts_answers());
+    assert_eq!((old.roster.len(), old.response_count, old.task_id), (0, 0, None));
+}

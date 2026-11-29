@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Las cuatro páginas de propuestas SEO del caso real (doctorinigo,
@@ -310,4 +311,54 @@ func docPointsContract() map[string]any {
 		cases = append(cases, tcase{b.name, b.body, points, warnings})
 	}
 	return map[string]any{"cases": cases}
+}
+
+// docPointWireContract: lo que el core lee de las respuestas, con **todos los
+// campos puestos** (command-and-control-577, P6). Valores inventados.
+func docPointWireContract() map[string]any {
+	at := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+	target, verdict, choice, amended, body, status := "docs/guide.md#install", "approve", "B", "Nuevo texto", "Un comentario", "applied"
+	taskID := "t1"
+	consensus := PointConsensus{
+		State:   ConsensusDisagreement,
+		Votes:   []ConsensusVote{{Name: "Ana", Verdict: VerdictApprove}, {Name: "Beto", Choice: "B"}},
+		Counts:  map[string]int{"A": 1, "B": 2, "reject": 1},
+		Amended: []ConsensusAmend{{Name: "Ana", Text: "Nuevo texto"}},
+	}
+	attachment := &PointAttachment{FileName: "foto.png", ContentType: "image/png", Bytes: 2048}
+	member := MemberPointMessage{
+		ID: "m1", Seq: 7, Kind: PointMsgMessage,
+		Author:  PointAuthor{Name: "Ana", External: true, Verified: false, ViaAgent: false, Audience: "Equipo de ejemplo"},
+		Verdict: &verdict, Choice: &choice, AmendedText: &amended, Body: &body, Status: &status,
+		Attachment: attachment, BaseHashStale: true, Stale: true, CreatedAt: at,
+	}
+	points := MemberPoints{
+		Points: []MemberPoint{{
+			ID: "1.1", Kind: PointKindChoose, Options: []string{"A", "B"}, Text: "Título", Target: &target,
+			Status: PointApplied, StatusNote: "hecho", AppliedSHA: "abc123", StatusAt: &at, Retired: true, Stale: true, Pending: true,
+			Consensus: consensus, Messages: []MemberPointMessage{member},
+		}},
+		General: []MemberPointMessage{member},
+		Cursor:  7,
+	}
+	share := DocShareResponse{
+		ID: "s1", PageID: "p1", ExpiresAt: at, CreatedBy: "u1", CreatedByName: "Ana Ruiz", Link: "s1.firma",
+		Mode: DocShareModeRespond, Roster: []string{"Ana", "Beto"}, Audience: "Equipo de ejemplo", Sees: DocShareSeesPage, TaskID: &taskID,
+		DocShareCounts: DocShareCounts{ResponseCount: 3, ResponderCount: 2, LastResponseAt: &at},
+	}
+	return map[string]any{
+		"points": points,
+		"wait":   PointWait{New: true, Points: &points},
+		"share":  share,
+		"orgShare": OrgDocShareResponse{
+			ID: "s1", PageID: "p1", PageTitle: "Propuesta", DocKind: "list", OwnerID: "l1", OwnerName: "App",
+			SpaceID: "e1", SpaceName: "Producto", ExpiresAt: at, CreatedBy: "u1", CreatedByName: "Ana Ruiz",
+			Mode: DocShareModeRespond, Audience: "Equipo de ejemplo", Sees: DocShareSeesLink, Link: "s1.firma",
+			DocShareCounts: DocShareCounts{ResponseCount: 3, ResponderCount: 2, LastResponseAt: &at},
+		},
+		"publicPoint": PublicPoint{
+			ID: "1.1", Kind: PointKindChoose, Options: []string{"A", "B"}, Text: "Título", Status: PointStateAnswered,
+			StatusNote: "nota", StatusAt: &at, Retired: true, Consensus: consensus,
+		},
+	}
 }

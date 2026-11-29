@@ -1,0 +1,281 @@
+{
+  "orgShare": {
+    "id": "s1",
+    "pageId": "p1",
+    "pageTitle": "Propuesta",
+    "docKind": "list",
+    "ownerId": "l1",
+    "ownerName": "App",
+    "spaceId": "e1",
+    "spaceName": "Producto",
+    "expiresAt": "2026-11-20T10:00:00Z",
+    "createdBy": "u1",
+    "createdByName": "Ana Ruiz",
+    "mode": "respond",
+    "audience": "Equipo de ejemplo",
+    "sees": "link",
+    "link": "s1.firma",
+    "responseCount": 3,
+    "responderCount": 2,
+    "lastResponseAt": "2026-11-20T10:00:00Z"
+  },
+  "points": {
+    "points": [
+      {
+        "id": "1.1",
+        "kind": "elegir",
+        "options": [
+          "A",
+          "B"
+        ],
+        "text": "Título",
+        "target": "docs/guide.md#install",
+        "status": "applied",
+        "statusNote": "hecho",
+        "appliedSha": "abc123",
+        "statusAt": "2026-11-20T10:00:00Z",
+        "retired": true,
+        "stale": true,
+        "pending": true,
+        "consensus": {
+          "state": "disagreement",
+          "votes": [
+            {
+              "name": "Ana",
+              "verdict": "approve"
+            },
+            {
+              "name": "Beto",
+              "choice": "B"
+            }
+          ],
+          "counts": {
+            "A": 1,
+            "B": 2,
+            "reject": 1
+          },
+          "amended": [
+            {
+              "name": "Ana",
+              "text": "Nuevo texto"
+            }
+          ]
+        },
+        "messages": [
+          {
+            "id": "m1",
+            "seq": 7,
+            "kind": "message",
+            "author": {
+              "name": "Ana",
+              "external": true,
+              "verified": false,
+              "viaAgent": false,
+              "audience": "Equipo de ejemplo"
+            },
+            "verdict": "approve",
+            "choice": "B",
+            "amendedText": "Nuevo texto",
+            "body": "Un comentario",
+            "status": "applied",
+            "attachment": {
+              "fileName": "foto.png",
+              "contentType": "image/png",
+              "bytes": 2048
+            },
+            "baseHashStale": true,
+            "stale": true,
+            "createdAt": "2026-11-20T10:00:00Z"
+          }
+        ]
+      }
+    ],
+    "general": [
+      {
+        "id": "m1",
+        "seq": 7,
+        "kind": "message",
+        "author": {
+          "name": "Ana",
+          "external": true,
+          "verified": false,
+          "viaAgent": false,
+          "audience": "Equipo de ejemplo"
+        },
+        "verdict": "approve",
+        "choice": "B",
+        "amendedText": "Nuevo texto",
+        "body": "Un comentario",
+        "status": "applied",
+        "attachment": {
+          "fileName": "foto.png",
+          "contentType": "image/png",
+          "bytes": 2048
+        },
+        "baseHashStale": true,
+        "stale": true,
+        "createdAt": "2026-11-20T10:00:00Z"
+      }
+    ],
+    "cursor": 7
+  },
+  "publicPoint": {
+    "id": "1.1",
+    "kind": "elegir",
+    "options": [
+      "A",
+      "B"
+    ],
+    "text": "Título",
+    "status": "answered",
+    "statusNote": "nota",
+    "statusAt": "2026-11-20T10:00:00Z",
+    "retired": true,
+    "consensus": {
+      "state": "disagreement",
+      "votes": [
+        {
+          "name": "Ana",
+          "verdict": "approve"
+        },
+        {
+          "name": "Beto",
+          "choice": "B"
+        }
+      ],
+      "counts": {
+        "A": 1,
+        "B": 2,
+        "reject": 1
+      },
+      "amended": [
+        {
+          "name": "Ana",
+          "text": "Nuevo texto"
+        }
+      ]
+    }
+  },
+  "share": {
+    "id": "s1",
+    "pageId": "p1",
+    "expiresAt": "2026-11-20T10:00:00Z",
+    "createdBy": "u1",
+    "createdByName": "Ana Ruiz",
+    "link": "s1.firma",
+    "mode": "respond",
+    "roster": [
+      "Ana",
+      "Beto"
+    ],
+    "audience": "Equipo de ejemplo",
+    "sees": "page",
+    "taskId": "t1",
+    "responseCount": 3,
+    "responderCount": 2,
+    "lastResponseAt": "2026-11-20T10:00:00Z"
+  },
+  "wait": {
+    "new": true,
+    "points": {
+      "points": [
+        {
+          "id": "1.1",
+          "kind": "elegir",
+          "options": [
+            "A",
+            "B"
+          ],
+          "text": "Título",
+          "target": "docs/guide.md#install",
+          "status": "applied",
+          "statusNote": "hecho",
+          "appliedSha": "abc123",
+          "statusAt": "2026-11-20T10:00:00Z",
+          "retired": true,
+          "stale": true,
+          "pending": true,
+          "consensus": {
+            "state": "disagreement",
+            "votes": [
+              {
+                "name": "Ana",
+                "verdict": "approve"
+              },
+              {
+                "name": "Beto",
+                "choice": "B"
+              }
+            ],
+            "counts": {
+              "A": 1,
+              "B": 2,
+              "reject": 1
+            },
+            "amended": [
+              {
+                "name": "Ana",
+                "text": "Nuevo texto"
+              }
+            ]
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "seq": 7,
+              "kind": "message",
+              "author": {
+                "name": "Ana",
+                "external": true,
+                "verified": false,
+                "viaAgent": false,
+                "audience": "Equipo de ejemplo"
+              },
+              "verdict": "approve",
+              "choice": "B",
+              "amendedText": "Nuevo texto",
+              "body": "Un comentario",
+              "status": "applied",
+              "attachment": {
+                "fileName": "foto.png",
+                "contentType": "image/png",
+                "bytes": 2048
+              },
+              "baseHashStale": true,
+              "stale": true,
+              "createdAt": "2026-11-20T10:00:00Z"
+            }
+          ]
+        }
+      ],
+      "general": [
+        {
+          "id": "m1",
+          "seq": 7,
+          "kind": "message",
+          "author": {
+            "name": "Ana",
+            "external": true,
+            "verified": false,
+            "viaAgent": false,
+            "audience": "Equipo de ejemplo"
+          },
+          "verdict": "approve",
+          "choice": "B",
+          "amendedText": "Nuevo texto",
+          "body": "Un comentario",
+          "status": "applied",
+          "attachment": {
+            "fileName": "foto.png",
+            "contentType": "image/png",
+            "bytes": 2048
+          },
+          "baseHashStale": true,
+          "stale": true,
+          "createdAt": "2026-11-20T10:00:00Z"
+        }
+      ],
+      "cursor": 7
+    }
+  }
+}

@@ -100,3 +100,150 @@ async fn the_org_shares_are_listed_whole_or_by_space() {
     assert_eq!((first.page_title.as_str(), first.doc_kind.as_str(), first.owner_id.as_str(), first.space_name.as_str(), first.mode.as_str()), ("Propuesta SEO", "list", "l1", "Galena", "read"));
     assert_eq!(shares.org_link(first), format!("{}/app/shared#s1.firma", server.uri()));
 }
+
+fn point_json(id: &str) -> Value {
+    json!({
+        "id": id, "kind": "aprobar", "options": [], "text": "Texto", "target": null, "status": "open", "statusNote": "", "appliedSha": "",
+        "statusAt": null, "retired": false, "stale": false, "pending": true,
+        "consensus": { "state": "approved", "votes": [] }, "messages": [],
+    })
+}
+
+fn points_json(cursor: i64) -> Value {
+    json!({ "points": [point_json("1.1")], "general": [], "cursor": cursor })
+}
+
+/// Un enlace de responder manda todo lo que se le puso, con los nombres del
+/// servidor; sin opciones manda lo de siempre; y los topes se miran antes del
+/// viaje (el servidor no recibe nada).
+///
+/// Roturas que atrapa: perder el modo, la audiencia, la lista, qué ve o la
+/// tarea al mandar; mandar un cuerpo distinto en un enlace de leer; no mirar
+/// los topes (un POST de más).
+#[tokio::test]
+async fn a_responding_share_sends_its_options_and_checks_its_caps_first() {
+    let (server, core) = rig().await;
+    let share = json!({ "id": "s1", "pageId": "p1", "expiresAt": "2026-12-24T15:00:00Z", "createdBy": "u1", "createdByName": "Ana Ruiz", "link": "s1.firma", "mode": "respond", "roster": ["Ana"], "audience": "Equipo", "sees": "page", "taskId": "t1" });
+    Mock::given(method("POST"))
+        .and(path("/api/v1/docs/list/l1/pages/p1/shares"))
+        .and(body_json(json!({ "ttlHours": 168, "mode": "respond", "roster": ["Ana"], "audience": "Equipo", "sees": "page", "taskId": "t1" })))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "success": true, "data": share })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let shares = core.doc_shares();
+    let options = cac_core::ShareOptions { mode: cac_core::ShareMode::Respond, roster: vec!["Ana".into()], audience: "Equipo".into(), sees: cac_core::ShareSees::Page, task_id: Some("t1".into()) };
+    let made = shares.create_share_with(NodeKind::List, "l1", "p1", 168, &options).await.unwrap();
+    assert!(made.accepts_answers());
+    assert_eq!((made.audience.as_str(), made.sees.as_str(), made.task_id.as_deref()), ("Equipo", "page", Some("t1")));
+    let too_many = cac_core::ShareOptions { roster: (0..31).map(|n| format!("n{n}")).collect(), ..options };
+    assert!(shares.create_share_with(NodeKind::List, "l1", "p1", 168, &too_many).await.is_err());
+}
+
+/// Leer los puntos manda el cursor, `pending` sólo si se pide, y el enlace
+/// codificado; sin enlace no manda `share`.
+///
+/// Roturas que atrapa: `since` perdido (se relee todo cada vez); `pending=1`
+/// mandado siempre o nunca; el `share` sin codificar o mandado vacío.
+#[tokio::test]
+async fn the_points_are_listed_from_a_cursor_pending_only_when_asked() {
+    let (server, core) = rig().await;
+    Mock::given(method("GET")).and(path("/api/v1/docs/list/l1/pages/p1/points")).and(query_param("since", "5")).and(query_param("pending", "1")).and(query_param("share", "a b"))
+        .respond_with(ok(points_json(9))).expect(1).mount(&server).await;
+    Mock::given(method("GET")).and(path("/api/v1/docs/list/l1/pages/p1/points")).and(query_param("since", "0"))
+        .respond_with(ok(points_json(4))).expect(1).mount(&server).await;
+    let shares = core.doc_shares();
+    let pending = shares.list_points(NodeKind::List, "l1", "p1", 5, true, Some("a b")).await.unwrap();
+    assert_eq!((pending.cursor, pending.unapplied()), (9, 1));
+    let all = shares.list_points(NodeKind::List, "l1", "p1", -3, false, Some("")).await.unwrap();
+    assert_eq!(all.cursor, 4);
+    let requests = server.received_requests().await.unwrap();
+    let plain = requests.iter().find(|r| r.url.query() == Some("since=0")).expect("a plain read with since=0 only");
+    assert_eq!(plain.url.query(), Some("since=0"));
+}
+
+/// Esperar repite esperas cortas hasta que llega algo o se acaba el tiempo
+/// pedido, descontando lo que pidió cada una, y vuelve con lo nuevo.
+///
+/// Roturas que atrapa: una sola espera larga (la red de 12 s la cortaría);
+/// parar tras la primera aunque no haya nada; seguir tras llegar algo; no
+/// parar nunca (cada espera sin descontar); pedir más de 10 s por viaje.
+#[tokio::test]
+async fn waiting_repeats_short_waits_until_something_arrives_or_time_is_up() {
+    let (server, core) = rig().await;
+    let quiet = json!({ "new": false, "points": null });
+    let news = json!({ "new": true, "points": points_json(12) });
+    Mock::given(method("GET")).and(path("/api/v1/docs/list/l1/pages/p1/points/wait")).and(query_param("since", "3")).and(query_param("timeout", "10"))
+        .respond_with(ok(quiet.clone())).up_to_n_times(1).expect(1).mount(&server).await;
+    Mock::given(method("GET")).and(path("/api/v1/docs/list/l1/pages/p1/points/wait")).and(query_param("since", "3")).and(query_param("timeout", "5"))
+        .respond_with(ok(news)).expect(1).mount(&server).await;
+    let shares = core.doc_shares();
+    let wait = shares.wait_points(NodeKind::List, "l1", "p1", 3, 15).await.unwrap();
+    assert!(wait.new);
+    assert_eq!(wait.points.unwrap().cursor, 12);
+    server.reset().await;
+
+    Mock::given(method("GET")).and(path("/api/v1/docs/list/l1/pages/p1/points/wait")).respond_with(ok(quiet)).expect(3).mount(&server).await;
+    let wait = shares.wait_points(NodeKind::List, "l1", "p1", 0, 25).await.unwrap();
+    assert!(!wait.new);
+    let asked: Vec<String> = server.received_requests().await.unwrap().iter().map(|r| r.url.query().unwrap().to_string()).collect();
+    assert_eq!(asked, ["since=0&timeout=10", "since=0&timeout=10", "since=0&timeout=5"]);
+}
+
+/// Contestar manda `{body}` por JSON, a `_` si es la página entera, y con
+/// fichero va como formulario con el `body` y el `file`; una respuesta vacía
+/// no sale.
+///
+/// Roturas que atrapa: el punto sin nombre en la ruta de la página entera;
+/// perder el `body` al mandar con fichero; mandar un `verdict` (el equipo no
+/// vota); un POST con la respuesta vacía.
+#[tokio::test]
+async fn a_member_reply_goes_to_the_point_or_to_the_whole_page_with_or_without_a_file() {
+    let (server, core) = rig().await;
+    let message = json!({ "id": "m1", "seq": 3, "kind": "message", "author": { "name": "Ana Ruiz", "external": false, "verified": true, "viaAgent": false }, "body": "ok", "baseHashStale": false, "stale": false, "createdAt": "2026-11-29T10:00:00Z" });
+    Mock::given(method("POST")).and(path("/api/v1/docs/list/l1/pages/p1/points/1.1/messages")).and(body_json(json!({ "body": "ok" })))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "success": true, "data": message.clone() }))).expect(1).mount(&server).await;
+    Mock::given(method("POST")).and(path("/api/v1/docs/list/l1/pages/p1/points/_/messages")).and(wiremock::matchers::header_regex("content-type", "^multipart/form-data; boundary="))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "success": true, "data": message }))).expect(1).mount(&server).await;
+    let shares = core.doc_shares();
+    let sent = shares.reply_point(NodeKind::List, "l1", "p1", "1.1", "ok", None).await.unwrap();
+    assert!(!sent.author.external && sent.author.verified);
+    shares.reply_point(NodeKind::List, "l1", "p1", "", "mira esto", Some(("captura.png", vec![1, 2, 3]))).await.unwrap();
+    assert!(shares.reply_point(NodeKind::List, "l1", "p1", "1.1", "  ", None).await.is_err());
+    let form = server.received_requests().await.unwrap().into_iter().find(|r| r.url.path().ends_with("/_/messages")).unwrap();
+    let text = String::from_utf8_lossy(&form.body).into_owned();
+    assert!(text.contains("name=\"body\"\r\n\r\nmira esto") && text.contains("name=\"file\"; filename=\"captura.png\""));
+}
+
+/// Marcar un punto es un PATCH a ese punto con sólo lo que se dijo (lo demás,
+/// `null`), y un sha con un estado que no es aplicado no sale.
+///
+/// Roturas que atrapa: otra ruta o verbo; mandar el sha con `discarded`; el
+/// destino perdido; leer el punto devuelto con otros nombres.
+#[tokio::test]
+async fn marking_a_point_patches_it_and_refuses_a_sha_without_applied() {
+    let (server, core) = rig().await;
+    let mut applied = point_json("1.1");
+    applied["status"] = json!("applied");
+    applied["appliedSha"] = json!("abc123");
+    Mock::given(method("PATCH")).and(path("/api/v1/docs/list/l1/pages/p1/points/1.1")).and(body_json(json!({ "status": "applied", "note": "listo", "sha": "abc123", "target": null })))
+        .respond_with(ok(applied)).expect(1).mount(&server).await;
+    let shares = core.doc_shares();
+    let change = cac_core::SetPoint { status: Some("applied".into()), note: Some("listo".into()), sha: Some("abc123".into()), target: None };
+    let point = shares.set_point(NodeKind::List, "l1", "p1", "1.1", &change).await.unwrap();
+    assert_eq!((point.status.as_str(), point.applied_sha.as_str()), ("applied", "abc123"));
+    let bad = cac_core::SetPoint { status: Some("discarded".into()), sha: Some("abc123".into()), ..Default::default() };
+    assert!(shares.set_point(NodeKind::List, "l1", "p1", "1.1", &bad).await.is_err());
+}
+
+/// El fichero de un mensaje se baja de su ruta, con la sesión.
+///
+/// Roturas que atrapa: la ruta de otro adjunto; bajar sin sesión (el servidor
+/// contesta 404).
+#[tokio::test]
+async fn a_message_attachment_is_downloaded_from_its_route() {
+    let (server, core) = rig().await;
+    Mock::given(method("GET")).and(path("/api/v1/doc-point-messages/m1/attachment")).and(wiremock::matchers::header("authorization", "Bearer access"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![7u8, 8, 9])).expect(1).mount(&server).await;
+    assert_eq!(core.doc_shares().point_message_attachment("m1").await.unwrap(), [7, 8, 9]);
+}

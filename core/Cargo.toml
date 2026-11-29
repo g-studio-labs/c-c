@@ -27,6 +27,9 @@ chrono-tz = "0.10"
 iana-time-zone = "0.1"
 # Para buscar sin acentos: «revision» encuentra «Revisión».
 unicode-normalization = "0.1"
+# El hash de un punto de una página compartida: el mismo sha256 que calcula
+# el servidor, y con el que se sabe si una respuesta es del texto de ahora.
+sha2 = "0.10"
 # Los bindings de Kotlin y Swift. Opcional: el escritorio no lo necesita, y
 # sin la feature no se compila. Todavía no se generan bindings; la feature
 # existe para que el CI compruebe que los tipos del core se pueden exportar

@@ -207,9 +207,25 @@ fn boundary_for(bytes: &[u8]) -> String {
 /// manda un navegador: sin eso, un nombre con una comilla corta la cabecera y
 /// uno con un salto de línea escribe otra.
 pub fn multipart(file_name: &str, bytes: &[u8]) -> (String, Vec<u8>) {
-    let boundary = boundary_for(bytes);
+    multipart_with_fields(&[], file_name, bytes)
+}
+
+/// Lo mismo con campos de texto antes del fichero (`body`, por ejemplo). El
+/// valor va tal cual: es texto de quien lo escribe, y la frontera se elige
+/// para que no esté ni en él ni en el fichero.
+pub fn multipart_with_fields(fields: &[(&str, &str)], file_name: &str, bytes: &[u8]) -> (String, Vec<u8>) {
+    let mut taken: Vec<u8> = bytes.to_vec();
+    for (_, value) in fields {
+        taken.extend_from_slice(value.as_bytes());
+    }
+    let boundary = boundary_for(&taken);
     let name = file_name.replace('"', "%22").replace('\r', "%0D").replace('\n', "%0A");
     let mut body = Vec::with_capacity(bytes.len() + 256);
+    for (field, value) in fields {
+        body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"\r\n\r\n").as_bytes());
+        body.extend_from_slice(value.as_bytes());
+        body.extend_from_slice(b"\r\n");
+    }
     body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
     body.extend_from_slice(format!("Content-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n").as_bytes());
     // El tipo lo decide el servidor mirando el fichero; el que se diga aquí
