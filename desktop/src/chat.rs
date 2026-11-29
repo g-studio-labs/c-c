@@ -39,7 +39,7 @@ use gpui_kit::*;
 
 use crate::backend::Backend;
 use crate::composer::Composer;
-use crate::message_actions::Editing;
+use crate::message_actions::{Editing, MoveTo};
 use crate::picture_viewer::PictureViewer;
 use crate::files;
 use crate::lang::{error_text, locale, tr};
@@ -108,6 +108,10 @@ pub struct ChatView {
     pub(crate) picking: Option<String>,
     /// El mensaje que se está corrigiendo.
     pub(crate) editing: Option<Editing>,
+    /// El selector de lista de «Crear una tarea…» / «Guardar en la documentación…».
+    pub(crate) moving: Option<MoveTo>,
+    /// Las últimas listas elegidas en él, la más reciente primero.
+    pub(crate) recent_lists: Vec<String>,
     /// Algo que decir un momento, y cuál de los avisos es (para que el que
     /// lo quita no quite otro posterior).
     notice: Option<(u64, String)>,
@@ -169,6 +173,8 @@ impl ChatView {
             viewer: None,
             picking: None,
             editing: None,
+            moving: None,
+            recent_lists: Vec::new(),
             notice: None,
             notices: 0,
             flash: None,
@@ -214,6 +220,7 @@ impl ChatView {
             self.viewer = None;
             self.picking = None;
             self.editing = None;
+            self.moving = None;
             self.thumbs.clear();
             self.notice = None;
             self.flash = None;
@@ -1059,6 +1066,7 @@ impl Render for ChatView {
                             ),
                         )
                     })
+                    .children(self.render_move(cx))
                     .children(self.notice.clone().map(|(_, said)| {
                         div().absolute().top_2().left_0().right_0().flex().justify_center().child(
                             div()
@@ -2512,6 +2520,131 @@ mod tests {
         wait_until(cx, "se crea sin preguntar", |_| sent(&server, "/api/v1/task-lists/l-b/tasks").len() == 1);
         assert!(!cx.has_pending_prompt(), "preguntó en una lista que no es de cliente");
         assert!(sent(&server, "/api/v1/task-lists/l-b/tasks")[0].get("visibility").is_none());
+        stop(cx);
+    }
+
+    fn six_lists_space() -> Value {
+        let mut product = space("a", "Producto", None);
+        product["lists"] = json!(["Alfa", "Beta", "Gamma", "Delta", "Épsilon", "Zeta"].iter().enumerate().map(|(index, name)| json!({ "id": format!("l{index}"), "name": name, "openCount": 1, "taskCount": 1 })).collect::<Vec<_>>());
+        product
+    }
+
+    fn six_lists_server() -> FakeServer {
+        let server = server();
+        server.mount(get("/api/v1/task-spaces/").respond_with(ok(json!([six_lists_space(), space("b", "Diseño", None), space("g", "General", Some("general"))]))).with_priority(1));
+        mount_history(&server, CHAT_A, &history(vec![line("m7", "u2", "Luis Mora", "anotar esto", 5, 7)]), Duration::ZERO);
+        server
+    }
+
+    fn open_picker(window: AnyWindowHandle, view: &Entity<ChatView>, kind: crate::message_actions::MoveKind, cx: &mut TestAppContext) {
+        cx.update_window(window, |_, window, cx| view.update(cx, |this, cx| this.open_move("m7".into(), kind, window, cx))).unwrap();
+    }
+
+    /// Lo que enseña el selector: el nombre de cada lista, en su orden.
+    fn picker_rows(window: AnyWindowHandle, cx: &mut TestAppContext) -> Vec<String> {
+        let mut rows = Vec::new();
+        for index in 0..6 {
+            if on_screen(window, &format!("move-list-{index}"), cx) {
+                rows.push(label(window, &format!("move-list-{index}"), cx).rsplit(" / ").next().unwrap().to_string());
+            }
+        }
+        rows
+    }
+
+    fn search_picker(window: AnyWindowHandle, view: &Entity<ChatView>, text: &str, cx: &mut TestAppContext) {
+        cx.update_window(window, |_, window, cx| {
+            let search = view.read(cx).moving.as_ref().expect("el selector está abierto").search.clone();
+            search.update(cx, |search, cx| search.set_value(text, window, cx));
+        })
+        .unwrap();
+    }
+
+    /// Con seis listas, el selector de documentación deja elegir la lista y
+    /// después la pestaña, y guarda en esa pestaña de esa lista. La búsqueda
+    /// filtra y la última lista usada sale arriba.
+    ///
+    /// Roturas que atrapa: guardar en otra lista o pestaña que la elegida;
+    /// guardar al elegir la lista, sin esperar la pestaña; una búsqueda que
+    /// no filtra; no subir la última lista usada.
+    #[gpui_kit::test]
+    fn the_docs_picker_saves_in_the_chosen_tab_of_the_chosen_list(cx: &mut TestAppContext) {
+        use crate::message_actions::MoveKind;
+        let server = six_lists_server();
+        for list in ["l3", "l4"] {
+            server.mount(Mock::given(method("POST")).and(path(format!("/api/v1/docs/list/{list}/tabs/runbook/append"))).respond_with(ok(json!(null))).with_priority(1));
+        }
+        let (window, view) = open(&server, cx);
+        enter(window, channel("a"), cx);
+        wait_until(cx, "se pinta", |cx| on_screen(window, "thread-line-m7", cx));
+
+        open_picker(window, &view, MoveKind::Docs, cx);
+        assert_eq!(picker_rows(window, cx), ["Alfa", "Beta", "Gamma", "Delta", "Épsilon", "Zeta"]);
+        search_picker(window, &view, "ta", cx);
+        assert_eq!(picker_rows(window, cx), ["Beta", "Delta", "Zeta"], "la búsqueda no filtra");
+        click(window, "move-list-1", cx);
+        assert!(on_screen(window, "move-tab-runbook", cx), "elegida la lista, toca la pestaña");
+        assert!(sent(&server, "/api/v1/docs/list/l3/tabs/runbook/append").is_empty(), "guardó antes de elegir pestaña");
+        assert!(!on_screen(window, "move-list-1", cx));
+        click(window, "move-tab-runbook", cx);
+        wait_until(cx, "se guarda en esa pestaña de esa lista", |_| sent(&server, "/api/v1/docs/list/l3/tabs/runbook/append").len() == 1);
+        assert!(!on_screen(window, "move-to", cx), "el selector sigue abierto tras guardar");
+
+        open_picker(window, &view, MoveKind::Docs, cx);
+        assert_eq!(picker_rows(window, cx)[0], "Delta", "la última usada no sale arriba");
+        stop(cx);
+    }
+
+    /// Con seis listas, el selector de tarea crea la tarea en la lista que se
+    /// elige, sin pestaña de por medio.
+    ///
+    /// Rotura que atrapa: crear la tarea en otra lista que la elegida.
+    #[gpui_kit::test]
+    fn the_task_picker_creates_the_task_in_the_chosen_list(cx: &mut TestAppContext) {
+        use crate::message_actions::MoveKind;
+        let server = six_lists_server();
+        let task = json!({ "id": "t1", "createdAt": "2026-11-15T10:00:00Z", "updatedAt": "2026-11-15T10:00:00Z", "listId": "l2", "seq": 1, "title": "x", "status": "pending", "priority": "medium" });
+        for list in ["l0", "l2"] {
+            server.mount(Mock::given(method("POST")).and(path(format!("/api/v1/task-lists/{list}/tasks"))).respond_with(ok(task.clone())).with_priority(1));
+        }
+        let (window, view) = open(&server, cx);
+        enter(window, channel("a"), cx);
+        wait_until(cx, "se pinta", |cx| on_screen(window, "thread-line-m7", cx));
+
+        open_picker(window, &view, MoveKind::Task, cx);
+        search_picker(window, &view, "gamma", cx);
+        assert_eq!(picker_rows(window, cx), ["Gamma"]);
+        click(window, "move-list-0", cx);
+        wait_until(cx, "se crea en la elegida", |_| sent(&server, "/api/v1/task-lists/l2/tasks").len() == 1);
+        assert!(sent(&server, "/api/v1/task-lists/l0/tasks").is_empty());
+        assert!(!on_screen(window, "move-to", cx));
+        stop(cx);
+    }
+
+    /// Con una sola lista no hay nada que elegir: la tarea se crea al pulsar
+    /// la entrada, y la documentación abre directo las pestañas.
+    ///
+    /// Roturas que atrapa: pedir lista cuando hay una; no crear la tarea al
+    /// instante; llevar a las pestañas sin saber la lista.
+    #[gpui_kit::test]
+    fn a_single_list_skips_the_list_step(cx: &mut TestAppContext) {
+        use crate::message_actions::MoveKind;
+        let server = server();
+        mount_history(&server, CHAT_A, &history(vec![line("m7", "u2", "Luis Mora", "anotar esto", 5, 7)]), Duration::ZERO);
+        let task = json!({ "id": "t1", "createdAt": "2026-11-15T10:00:00Z", "updatedAt": "2026-11-15T10:00:00Z", "listId": "l-a", "seq": 1, "title": "x", "status": "pending", "priority": "medium" });
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/task-lists/l-a/tasks")).respond_with(ok(task)).with_priority(1));
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/docs/list/l-a/tabs/links/append")).respond_with(ok(json!(null))).with_priority(1));
+        let (window, view) = open(&server, cx);
+        enter(window, channel("a"), cx);
+        wait_until(cx, "se pinta", |cx| on_screen(window, "thread-line-m7", cx));
+
+        open_picker(window, &view, MoveKind::Task, cx);
+        wait_until(cx, "se crea sin elegir", |_| sent(&server, "/api/v1/task-lists/l-a/tasks").len() == 1);
+        assert!(!on_screen(window, "move-to", cx), "abrió el selector con una sola lista");
+
+        open_picker(window, &view, MoveKind::Docs, cx);
+        assert!(on_screen(window, "move-tab-links", cx) && !on_screen(window, "move-list-0", cx), "con una lista va directo a las pestañas");
+        click(window, "move-tab-links", cx);
+        wait_until(cx, "se guarda", |_| sent(&server, "/api/v1/docs/list/l-a/tabs/links/append").len() == 1);
         stop(cx);
     }
 

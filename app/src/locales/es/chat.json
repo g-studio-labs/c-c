@@ -72,5 +72,12 @@
   "taskFromChannel": "del canal #{{where}}",
   "moreActions": "Más acciones",
   "taskCreated": "Tarea creada",
-  "noListInChannel": "Este canal no tiene una lista donde guardarlo"
+  "noListInChannel": "Este canal no tiene una lista donde guardarlo",
+  "createTaskPick": "Crear una tarea…",
+  "saveToDocsPick": "Guardar en la documentación…",
+  "pickList": "Elige una lista",
+  "pickTab": "Elige dónde guardarlo",
+  "searchLists": "Buscar una lista",
+  "noListMatches": "Ninguna lista coincide",
+  "backToLists": "Volver a las listas"
 }

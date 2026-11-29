@@ -51,6 +51,16 @@ pub fn doc_paragraph(body: &str, space_name: &str, locale: Locale) -> String {
     format!("{quoted}\n\n— {}", text_with(locale, "work:docs.fromChannel", &[("where", space_name)]))
 }
 
+/// Las listas que enseña el selector: las que casan con lo escrito (sin
+/// mirar mayúsculas, en cualquier parte del camino) y, entre ellas, primero
+/// las últimas usadas, la más reciente arriba; el resto, en su orden.
+pub fn pick_targets(targets: &[Destination], recent: &[String], query: &str) -> Vec<Destination> {
+    let query = query.trim().to_lowercase();
+    let mut shown: Vec<Destination> = targets.iter().filter(|target| target.label.to_lowercase().contains(&query)).cloned().collect();
+    shown.sort_by_key(|target| recent.iter().position(|id| *id == target.list_id).unwrap_or(usize::MAX));
+    shown
+}
+
 impl Chat {
     /// Las listas donde puede nacer algo de esta conversación: las de su
     /// espacio. Un directo y la sala general no tienen.
@@ -129,6 +139,39 @@ mod tests {
         assert_eq!(title.chars().count(), TITLE_KEPT + 1);
         assert!(title.ends_with('…'));
         assert_eq!(task_title("   \n", Locale::Es), "Mensaje");
+    }
+
+    fn destination(id: &str, label: &str) -> Destination {
+        Destination { list_id: id.into(), label: label.into(), client: false }
+    }
+
+    fn six() -> Vec<Destination> {
+        ["Alfa / Uno", "Alfa / Dos", "Beta / Tres", "Beta / Cuatro", "Gamma / Cinco", "Gamma / Seis"]
+            .iter()
+            .enumerate()
+            .map(|(index, label)| destination(&format!("l{index}"), label))
+            .collect()
+    }
+
+    fn ids(shown: &[Destination]) -> Vec<&str> {
+        shown.iter().map(|target| target.list_id.as_str()).collect()
+    }
+
+    #[test]
+    fn the_picker_puts_the_latest_used_lists_first_and_keeps_the_rest_in_order() {
+        let recent = vec!["l4".to_string(), "l1".to_string()];
+        assert_eq!(ids(&pick_targets(&six(), &recent, "")), ["l4", "l1", "l0", "l2", "l3", "l5"]);
+        assert_eq!(ids(&pick_targets(&six(), &[], "")), ["l0", "l1", "l2", "l3", "l4", "l5"]);
+        // Una usada que ya no está en el espacio no mete nada.
+        assert_eq!(ids(&pick_targets(&six(), &["gone".to_string()], "")), ["l0", "l1", "l2", "l3", "l4", "l5"]);
+    }
+
+    #[test]
+    fn the_picker_search_filters_by_any_part_of_the_path_ignoring_case() {
+        assert_eq!(ids(&pick_targets(&six(), &[], "  beta ")), ["l2", "l3"]);
+        assert_eq!(ids(&pick_targets(&six(), &[], "SEIS")), ["l5"]);
+        assert_eq!(ids(&pick_targets(&six(), &["l5".to_string()], "gamma")), ["l5", "l4"]);
+        assert!(pick_targets(&six(), &[], "zzz").is_empty());
     }
 
     #[test]

@@ -13,13 +13,17 @@
 //!
 //! El botón «más» lleva lo que se hace con lo hablado: una tarea, o un
 //! párrafo en la documentación de la lista (`Chat::task_from_message`,
-//! `Chat::save_message_to_docs`).
+//! `Chat::save_message_to_docs`). Son dos entradas, no una por lista: cada
+//! una abre un selector con búsqueda (`MoveTo`), como `MessageToDoc` en
+//! Tauri, y el menú no crece con las listas del espacio. Guardar en
+//! Decisiones queda fuera: la nativa aún no tiene el formulario de una.
 
-use cac_core::{Conversation, ThreadLine, REACTION_EMOJIS};
+use cac_core::message_to::{pick_targets, DOC_TABS_FOR_MESSAGES};
+use cac_core::{Conversation, Destination, ThreadLine, REACTION_EMOJIS};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Enter, Escape, Textarea, TextareaState};
+use gpui_kit::component::input::{Enter, Escape, Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme, Icon, Selectable as _, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -35,6 +39,43 @@ pub struct Editing {
     field: Entity<TextareaState>,
     /// Lo que salió mal al guardar.
     problem: Option<String>,
+}
+
+/// Cuántas listas se recuerdan para ponerlas arriba del selector.
+const RECENT_LISTS: usize = 5;
+
+/// Qué se hace con el mensaje al elegir lista.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum MoveKind {
+    Task,
+    Docs,
+}
+
+/// El selector abierto de un mensaje: elegir la lista (con búsqueda) y, para
+/// la documentación, después la pestaña.
+pub struct MoveTo {
+    message: String,
+    kind: MoveKind,
+    /// La lista ya elegida, si toca elegir pestaña.
+    list: Option<String>,
+    pub(crate) search: Entity<InputState>,
+    _on_search: Subscription,
+}
+
+/// Las filas del menú «más»: fijas, con las listas que haya.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum MoreEntry {
+    CreateTask,
+    SaveToDocs,
+    Nothing,
+}
+
+pub(crate) fn more_entries(targets: &[Destination]) -> Vec<MoreEntry> {
+    if targets.is_empty() {
+        vec![MoreEntry::Nothing]
+    } else {
+        vec![MoreEntry::CreateTask, MoreEntry::SaveToDocs]
+    }
 }
 
 /// Lo que contestó la pregunta de si el cliente ve la tarea. Sólo «Visible
@@ -155,14 +196,209 @@ impl ChatView {
         .detach();
     }
 
-    /// El botón «más» de un mensaje de un canal: una tarea o un párrafo de
-    /// documentación por cada lista del espacio. Sin ninguna lista, dice por
-    /// qué no hay nada que hacer.
+    /// Abre el selector de lista para pasar un mensaje a tarea o a la
+    /// documentación. Con una sola lista no hay nada que elegir: la tarea se
+    /// crea ya y la documentación pasa directa a la pestaña.
+    pub(crate) fn open_move(&mut self, message: String, kind: MoveKind, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(conversation) = self.conversation() else { return };
+        let targets = Backend::core(cx).chat().work_targets(&conversation);
+        let only = match targets.as_slice() {
+            [] => return,
+            [only] => Some(only.list_id.clone()),
+            _ => None,
+        };
+        if let (Some(list_id), MoveKind::Task) = (&only, kind) {
+            self.remember_list(list_id);
+            self.task_from_message(message, list_id.clone(), window, cx);
+            return;
+        }
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr(cx, "chat:searchLists")));
+        let on_search = cx.subscribe_in(&search, window, |_, _, event: &InputEvent, _, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        if only.is_none() {
+            search.update(cx, |search, cx| search.focus(window, cx));
+        }
+        self.picking = None;
+        self.moving = Some(MoveTo { message, kind, list: only, search, _on_search: on_search });
+        cx.notify();
+    }
+
+    pub(crate) fn close_move(&mut self, cx: &mut Context<Self>) -> bool {
+        let closed = self.moving.take().is_some();
+        if closed {
+            cx.notify();
+        }
+        closed
+    }
+
+    fn remember_list(&mut self, list_id: &str) {
+        self.recent_lists.retain(|id| id != list_id);
+        self.recent_lists.insert(0, list_id.to_string());
+        self.recent_lists.truncate(RECENT_LISTS);
+    }
+
+    pub(crate) fn choose_move_list(&mut self, list_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(moving) = self.moving.as_mut() else { return };
+        match moving.kind {
+            MoveKind::Docs => {
+                moving.list = Some(list_id);
+                cx.notify();
+            }
+            MoveKind::Task => {
+                let message = moving.message.clone();
+                self.moving = None;
+                self.remember_list(&list_id);
+                self.task_from_message(message, list_id, window, cx);
+            }
+        }
+    }
+
+    pub(crate) fn choose_move_tab(&mut self, tab: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((message, Some(list_id))) = self.moving.as_ref().map(|moving| (moving.message.clone(), moving.list.clone())) else { return };
+        self.moving = None;
+        self.remember_list(&list_id);
+        self.save_to_docs(message, list_id, tab, window, cx);
+    }
+
+    /// Vuelve de las pestañas a las listas.
+    fn back_to_lists(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(moving) = self.moving.as_mut() else { return };
+        moving.list = None;
+        moving.search.update(cx, |search, cx| search.focus(window, cx));
+        cx.notify();
+    }
+
+    /// El selector, flotando arriba a la derecha del hilo.
+    pub(crate) fn render_move(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let moving = self.moving.as_ref()?;
+        let conversation = self.conversation()?;
+        let targets = Backend::core(cx).chat().work_targets(&conversation);
+        let theme = cx.theme();
+        let (border, popover, muted, soft) = (theme.border, theme.popover, theme.muted_foreground, theme.muted);
+        let several = targets.len() > 1;
+        let title = tr(cx, if moving.list.is_some() { "chat:pickTab" } else { "chat:pickList" });
+        let head = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_1()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .leading_xs()
+                    .text_color(muted)
+                    .child(title),
+            )
+            .when(moving.list.is_some() && several, |this| {
+                this.child(
+                    Button::new("move-back")
+                        .ghost()
+                        .xsmall()
+                        .icon(Icon::new(Lucide::ChevronLeft).size_4())
+                        .tooltip(tr(cx, "chat:backToLists"))
+                        .on_click(cx.listener(|this, _, window, cx| this.back_to_lists(window, cx))),
+                )
+            })
+            .child(Button::new("move-close").ghost().xsmall().icon(Icon::new(Lucide::X).size_4()).tooltip(tr(cx, "chat:cancel")).on_click(cx.listener(|this, _, _, cx| {
+                this.close_move(cx);
+            })));
+
+        let body = if moving.list.is_some() {
+            let rows = DOC_TABS_FOR_MESSAGES.iter().map(|tab| {
+                let (tab, label) = (*tab, tr(cx, &format!("work:docs.{tab}")));
+                div()
+                    .id(SharedString::from(format!("move-tab-{tab}")))
+                    .w_full()
+                    .rounded(px(8.))
+                    .px_2()
+                    .py_1p5()
+                    .leading_sm()
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(soft))
+                    .aria_label(label.clone())
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, window, cx| this.choose_move_tab(tab, window, cx)))
+                    .test_support()
+                    .into_any_element()
+            });
+            div().flex().flex_col().children(rows).into_any_element()
+        } else {
+            let query = moving.search.read(cx).value().to_string();
+            let shown = pick_targets(&targets, &self.recent_lists, &query);
+            let none = tr(cx, "chat:noListMatches");
+            let rows: Vec<AnyElement> = shown
+                .into_iter()
+                .enumerate()
+                .map(|(index, target)| {
+                    let list_id = target.list_id.clone();
+                    div()
+                        .id(SharedString::from(format!("move-list-{index}")))
+                        .w_full()
+                        .rounded(px(8.))
+                        .px_2()
+                        .py_1p5()
+                        .leading_sm()
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(soft))
+                        .aria_label(target.label.clone())
+                        .child(target.label)
+                        .on_click(cx.listener(move |this, _, window, cx| this.choose_move_list(list_id.clone(), window, cx)))
+                        .test_support()
+                        .into_any_element()
+                })
+                .collect();
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().px_1().text_xs().child(Input::new(&moving.search).id("move-search").appearance(false).cleanable(true).prefix(Icon::new(Lucide::Search).size_3().text_color(muted))))
+                .child(if rows.is_empty() {
+                    div().id("move-none").px_2().py_1p5().leading_xs().text_color(muted).aria_label(none.clone()).child(none).test_support().into_any_element()
+                } else {
+                    div().id("move-lists").max_h(px(240.)).overflow_y_scroll().flex().flex_col().children(rows).into_any_element()
+                })
+                .into_any_element()
+        };
+
+        Some(
+            div()
+                .id("move-to")
+                .absolute()
+                .top_2()
+                .right_2()
+                .w(px(300.))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_1()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(border)
+                .bg(popover)
+                .shadow_md()
+                .capture_action(cx.listener(|this, _: &Escape, _, cx| {
+                    if this.close_move(cx) {
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(head)
+                .child(body)
+                .test_support()
+                .into_any_element(),
+        )
+    }
+
+    /// El botón «más» de un mensaje de un canal: dos entradas, una tarea o un
+    /// párrafo de documentación, que abren el selector de lista. Sin ninguna
+    /// lista, dice por qué no hay nada que hacer.
     fn render_more(&self, id: &str, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let conversation = self.conversation().filter(|conversation| matches!(conversation, Conversation::Channel { .. }))?;
         let targets = Backend::core(cx).chat().work_targets(&conversation);
-        let (create, save, nothing) = (tr(cx, "chat:createTask"), tr(cx, "work:docs.saveToDocs"), tr(cx, "chat:noListInChannel"));
-        let tabs = [("overview", tr(cx, "work:docs.overview")), ("runbook", tr(cx, "work:docs.runbook")), ("links", tr(cx, "work:docs.links"))];
+        let (create, save, nothing) = (tr(cx, "chat:createTaskPick"), tr(cx, "chat:saveToDocsPick"), tr(cx, "chat:noListInChannel"));
         let view = cx.entity().downgrade();
         let message = id.to_string();
         Some(
@@ -172,27 +408,20 @@ impl ChatView {
                 .icon(Icon::new(Lucide::Ellipsis).size_4())
                 .tooltip(tr(cx, "chat:moreActions"))
                 .dropdown_menu(move |mut menu, _, _| {
-                    if targets.is_empty() {
-                        return menu.label(nothing.clone());
-                    }
-                    let several = targets.len() > 1;
-                    for target in targets.clone() {
-                        if several {
-                            menu = menu.label(target.label.clone());
-                        }
-                        let (list_id, message_id) = (target.list_id.clone(), message.clone());
-                        let task_view = view.clone();
-                        menu = menu.item(PopupMenuItem::new(create.clone()).on_click(move |_, window, cx| {
-                            let (list_id, message_id) = (list_id.clone(), message_id.clone());
-                            let _ = task_view.update(cx, |this, cx| this.task_from_message(message_id, list_id, window, cx));
+                    for entry in more_entries(&targets) {
+                        let (label, kind) = match entry {
+                            MoreEntry::Nothing => {
+                                menu = menu.label(nothing.clone());
+                                continue;
+                            }
+                            MoreEntry::CreateTask => (create.clone(), MoveKind::Task),
+                            MoreEntry::SaveToDocs => (save.clone(), MoveKind::Docs),
+                        };
+                        let (view, message) = (view.clone(), message.clone());
+                        menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                            let message = message.clone();
+                            let _ = view.update(cx, |this, cx| this.open_move(message, kind, window, cx));
                         }));
-                        for (tab, label) in tabs.clone() {
-                            let (list_id, message_id, docs_view) = (target.list_id.clone(), message.clone(), view.clone());
-                            menu = menu.item(PopupMenuItem::new(format!("{save} · {label}")).on_click(move |_, window, cx| {
-                                let (list_id, message_id) = (list_id.clone(), message_id.clone());
-                                let _ = docs_view.update(cx, |this, cx| this.save_to_docs(message_id, list_id, tab, window, cx));
-                            }));
-                        }
                     }
                     menu
                 }),
@@ -397,5 +626,28 @@ impl ChatView {
                 .test_support()
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{more_entries, MoreEntry};
+    use cac_core::Destination;
+
+    fn lists(count: usize) -> Vec<Destination> {
+        (0..count).map(|index| Destination { list_id: format!("l{index}"), label: format!("Espacio / Lista {index}"), client: false }).collect()
+    }
+
+    /// Las filas del menú «más» no dependen de cuántas listas tenga el espacio.
+    ///
+    /// Roturas que atrapa: volver a una fila por lista; una entrada de menos
+    /// o de más; dejar un menú vacío cuando no hay listas.
+    #[test]
+    fn the_more_menu_has_a_fixed_number_of_rows() {
+        let two = [MoreEntry::CreateTask, MoreEntry::SaveToDocs];
+        for count in [1, 2, 6, 30] {
+            assert_eq!(more_entries(&lists(count)), two, "{count} listas");
+        }
+        assert_eq!(more_entries(&[]), [MoreEntry::Nothing]);
     }
 }
