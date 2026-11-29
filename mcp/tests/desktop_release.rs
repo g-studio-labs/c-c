@@ -162,7 +162,7 @@ fn the_workflow_the_packagers_and_the_updater_name_the_same_files() {
     assert!(identity.lines().any(|line| line == &format!("APP_BINARY=\"{}\"", desktop::APP_BINARY)), "identity.env nombra otro binario");
 
     // El workflow exige exactamente lo que pide la app en cada sistema.
-    let asked = [("linux", "x86_64"), ("macos", "aarch64"), ("windows", "x86_64")].map(|(os, arch)| desktop::asset_name("$VERSION", os, arch).unwrap().0);
+    let asked = [("linux", "x86_64"), ("macos", "aarch64"), ("macos", "x86_64"), ("windows", "x86_64")].map(|(os, arch)| desktop::asset_name("$VERSION", os, arch).unwrap().0);
     let required: Vec<String> = workflow
         .split('"')
         .filter(|piece| piece.starts_with("cac-desktop-$VERSION-"))
@@ -185,7 +185,64 @@ fn the_workflow_the_packagers_and_the_updater_name_the_same_files() {
     assert!(windows.contains(&format!("$base = \"{}\"", base.replace("x86_64", "$arch"))), "package.ps1 nombra otra base que {base}");
     assert!(windows.contains(&format!("\"$base{setup}\"")), "package.ps1 nombra otro instalador que {setup}");
     assert!(windows.contains("\"x86_64\""), "package.ps1 no llama x86_64 a la arquitectura de Windows");
-    assert!(read("../desktop/packaging/macos/package.sh").contains("ARCH=\"$(uname -m)\""));
+    // Dos .dmg salen del mismo runner arm64: la arquitectura y el binario los
+    // fija el workflow, y sin variables es la de la máquina. Y el nombre del
+    // x86_64 es el que pide el actualizador de un Mac Intel.
+    assert!(macos.contains("ARCH=\"${PACKAGE_ARCH:-$(uname -m)}\""), "package.sh de macOS no deja elegir la arquitectura");
+    assert!(macos.contains("BINARY=\"${PACKAGE_RELEASE_DIR:-$RELEASE_DIR}/$APP_BINARY\""), "package.sh de macOS no deja elegir dónde está el binario");
+    assert_eq!(desktop::asset_name("$VERSION", "macos", "x86_64").unwrap().0, "cac-desktop-$VERSION-macos-x86_64.dmg");
+}
+
+/// El segundo .dmg (Intel) sale de una compilación en cruzado con su propio
+/// empaquetado, y los dos llevan el mismo mínimo de macOS.
+///
+/// Roturas que atrapa: quitar el `--target x86_64-apple-darwin` o el
+/// `PACKAGE_ARCH` (el .dmg de Intel saldría con el binario de arm64, o no
+/// saldría); un `MACOSX_DEPLOYMENT_TARGET` distinto del `LSMinimumSystemVersion`
+/// (la app dice que arranca donde `ScreenCaptureKit` no existe); quitar el humo
+/// `--version`, que es lo único que ve que `-ObjC` o `+crt-static` faltan.
+#[test]
+fn the_intel_dmg_is_cross_built_and_both_share_the_minimum_macos() {
+    let workflow = commands(&read(WORKFLOW));
+    exact(&workflow, "cargo build --release --locked --target x86_64-apple-darwin");
+    exact(&workflow, "PACKAGE_ARCH: x86_64");
+    exact(&workflow, "PACKAGE_RELEASE_DIR: target/x86_64-apple-darwin/release");
+    assert!(workflow.iter().filter(|line| line.contains("bash packaging/macos/package.sh")).count() == 2, "el empaquetado de macOS no corre dos veces");
+    exact(&workflow, "run: ./target/release/cac-desktop --version");
+    assert!(workflow.iter().any(|line| line.contains("arch -x86_64") && line.contains("--version")), "el x86_64 no se arranca con Rosetta");
+
+    let deployment = workflow.iter().find_map(|line| line.strip_prefix("MACOSX_DEPLOYMENT_TARGET: ")).expect("falta MACOSX_DEPLOYMENT_TARGET").trim_matches('"').to_string();
+    let plist = read("../desktop/packaging/macos/Info.plist");
+    let at = plist.find("<key>LSMinimumSystemVersion</key>").expect("falta LSMinimumSystemVersion");
+    let minimum = plist[at..].lines().nth(1).unwrap().trim().trim_start_matches("<string>").trim_end_matches("</string>").to_string();
+    assert_eq!(deployment, minimum, "el workflow y el Info.plist piden otro macOS mínimo");
+    assert_eq!(minimum, "12.3", "ScreenCaptureKit, que libwebrtc enlaza en fuerte, es de macOS 12.3");
+}
+
+/// Las banderas de enlace de la voz están en `desktop/.cargo/config.toml`.
+///
+/// Compilan igual sin ellas y revientan al arrancar: sin `-ObjC` los
+/// inicializadores de libwebrtc (`RTCH264ProfileLevelId.mm`) no encuentran lo
+/// suyo; sin `+crt-static` el binario de Windows pide una DLL que no trae.
+/// `webrtc-sys` pide `-ObjC` con `rustc-link-arg`, que no llega a quien depende
+/// de él.
+///
+/// Roturas que atrapa: quitar `-ObjC` de uno de los dos targets de Apple o
+/// `+crt-static` de uno de los de msvc.
+#[test]
+fn the_desktop_link_flags_the_voice_needs_are_set() {
+    let config = read("../desktop/.cargo/config.toml");
+    let section = |target: &str| -> String {
+        let header = format!("[target.{target}]");
+        let at = config.find(&header).unwrap_or_else(|| panic!("falta {header}"));
+        config[at + header.len()..].lines().take_while(|line| !line.starts_with('[')).filter(|line| !line.trim_start().starts_with('#')).collect::<Vec<_>>().join("\n")
+    };
+    for target in ["x86_64-apple-darwin", "aarch64-apple-darwin"] {
+        assert!(section(target).contains("link-args=-ObjC"), "{target} sin -ObjC: compila y revienta al arrancar");
+    }
+    for target in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
+        assert!(section(target).contains("target-feature=+crt-static"), "{target} sin +crt-static: el binario pide vcruntime140.dll");
+    }
 }
 
 /// La app de macOS se firma con la identidad fija de la casa y declara el

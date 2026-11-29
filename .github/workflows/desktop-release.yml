@@ -46,7 +46,7 @@ on:
         type: boolean
         default: true
       macos:
-        description: "macOS (.dmg, Apple Silicon)"
+        description: "macOS (.dmg, Apple Silicon e Intel)"
         type: boolean
         default: true
       publish:
@@ -156,19 +156,22 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.plan.outputs.os) }}
     runs-on: ${{ matrix.os }}
-    # Compilar GPUI en release desde cero ronda la media hora en Windows; con
-    # esto un paso colgado falla en un tiempo que se puede mirar y relanzar, en
-    # vez de comerse las seis horas por defecto.
-    timeout-minutes: 90
+    # Compilar GPUI y la voz en release desde cero ronda la media hora en
+    # Windows, y macOS compila dos veces (arm64 y x86_64); con esto un paso
+    # colgado falla en un tiempo que se puede mirar y relanzar, en vez de
+    # comerse las seis horas por defecto.
+    timeout-minutes: 120
 
     defaults:
       run:
         working-directory: desktop
 
     env:
-      # La mínima de macOS que admite GPUI, la misma que declara el
-      # `Info.plist`. Fuera de macOS no hace nada.
-      MACOSX_DEPLOYMENT_TARGET: "12.0"
+      # 12.3: libwebrtc (la voz) enlaza `ScreenCaptureKit` en fuerte y ese
+      # framework es de macOS 12.3; GPUI pediría 12.0, pero con ese mínimo la
+      # app no arrancaría en 12.0–12.2. La misma que declara el `Info.plist`
+      # (`LSMinimumSystemVersion`). Fuera de macOS no hace nada.
+      MACOSX_DEPLOYMENT_TARGET: "12.3"
 
     steps:
       - uses: actions/checkout@v4
@@ -181,12 +184,19 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: "./desktop -> target"
+          workspaces: "./desktop -> target\n./voice -> target"
 
       # `--locked`: con las dependencias exactas de `Cargo.lock`, las mismas
       # que pasaron las pruebas.
       - name: Build
         run: cargo build --release --locked
+
+      # Humo: `-ObjC` (macOS) y `+crt-static` (Windows) compilan igual sin
+      # ellas y revientan al arrancar; `--version` sale antes de abrir GPUI,
+      # pero después de los inicializadores estáticos de libwebrtc.
+      - name: Smoke test (Linux, Windows, macOS arm64)
+        shell: bash
+        run: ./target/release/cac-desktop --version
 
       # --- Linux ------------------------------------------------------------
       # Versión exacta: lo que arma el `.deb` no cambia sin que alguien lo
@@ -244,6 +254,39 @@ jobs:
           REQUIRE_SIGNING_IDENTITY: "1"
         run: bash packaging/macos/package.sh
 
+      # El segundo .dmg, el de Intel, compilado en cruzado desde este runner
+      # (arm64): un runner x86_64 doblaría el coste y tendría su propia fila.
+      # Va después de empaquetar el arm64, que lee `target/release`.
+      - name: Build (macOS x86_64, cross-compiled)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          rustup target add x86_64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+
+      # Con Rosetta el binario corre aquí; si el runner no la trae, sólo se
+      # ha comprobado que enlaza (y se dice en el log).
+      - name: Smoke test (macOS x86_64)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          bin=target/x86_64-apple-darwin/release/cac-desktop
+          file "$bin"
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            arch -x86_64 "$bin" --version
+          else
+            echo "::warning::Sin Rosetta en este runner: el binario x86_64 sólo se ha enlazado, no se ha arrancado."
+          fi
+
+      - name: Package (macOS x86_64)
+        if: runner.os == 'macOS'
+        env:
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          REQUIRE_SIGNING_IDENTITY: "1"
+          PACKAGE_ARCH: x86_64
+          PACKAGE_RELEASE_DIR: target/x86_64-apple-darwin/release
+        run: bash packaging/macos/package.sh
+
       # --- Windows ----------------------------------------------------------
       # NSIS suele venir en la imagen, pero no está prometido: si no está, se
       # instala esa versión exacta.
@@ -296,7 +339,7 @@ jobs:
           path: dist
           merge-multiple: true
 
-      # Los tres ficheros que bajan las apps instaladas tienen que estar, con
+      # Los cuatro ficheros que bajan las apps instaladas tienen que estar, con
       # estos nombres (los fabrican los empaquetadores y los pide
       # `desktop_update::asset_name`), y todo lo que se sube lleva su suma.
       - name: Checksums
@@ -305,7 +348,7 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
-          for asset in "cac-desktop-$VERSION-linux-x86_64" "cac-desktop-$VERSION-macos-arm64.dmg" "cac-desktop-$VERSION-windows-x86_64-setup.exe"; do
+          for asset in "cac-desktop-$VERSION-linux-x86_64" "cac-desktop-$VERSION-macos-arm64.dmg" "cac-desktop-$VERSION-macos-x86_64.dmg" "cac-desktop-$VERSION-windows-x86_64-setup.exe"; do
             test -s "$asset" || { echo "falta $asset" >&2; exit 1; }
           done
           find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs sha256sum > SHA256SUMS

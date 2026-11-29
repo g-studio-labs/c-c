@@ -73,6 +73,7 @@ pub fn asset_name(version: &str, os: &str, arch: &str) -> Option<(String, Packag
     let (suffix, package) = match (os, arch) {
         ("linux", "x86_64") => ("linux-x86_64", Package::Binary),
         ("macos", "aarch64") => ("macos-arm64.dmg", Package::Disk),
+        ("macos", "x86_64") => ("macos-x86_64.dmg", Package::Disk),
         ("windows", "x86_64") => ("windows-x86_64-setup.exe", Package::Installer),
         _ => return None,
     };
@@ -477,7 +478,7 @@ mod tests {
         assert_eq!(asset_name("1.2.3", "macos", "aarch64"), Some(("cac-desktop-1.2.3-macos-arm64.dmg".into(), Package::Disk)));
         assert_eq!(asset_name("1.2.3", "linux", "x86_64"), Some(("cac-desktop-1.2.3-linux-x86_64".into(), Package::Binary)));
         assert_eq!(asset_name("1.2.3", "linux", "aarch64"), None);
-        assert_eq!(asset_name("1.2.3", "macos", "x86_64"), None);
+        assert_eq!(asset_name("1.2.3", "macos", "x86_64"), Some(("cac-desktop-1.2.3-macos-x86_64.dmg".into(), Package::Disk)));
     }
 
     /// En Windows y en macOS se baja el instalador o la imagen, comprobados, y

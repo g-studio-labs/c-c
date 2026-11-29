@@ -193,6 +193,22 @@ ese nombre en los dos crates y mirando cada uno las fuentes de los dos (el de
 `mcp/` es el que corre en el CI), y `app/src/lib/platform.test.ts` para los
 enlaces.
 
+**Las banderas de enlace de la voz compilan igual sin ellas y revientan al
+arrancar.** En macOS, sin `-ObjC` (`desktop/.cargo/config.toml`, y
+`voice/.cargo/` para sus pruebas) los inicializadores estáticos de libwebrtc
+(`RTCH264ProfileLevelId.mm`) no encuentran lo suyo; `webrtc-sys` la pide con
+`rustc-link-arg`, que no llega a quien depende de él. En Windows, sin
+`+crt-static` el `.exe` pide `vcruntime140.dll`. Que el build pase no demuestra
+nada: sólo arrancar el binario lo ve, y para eso `cac-desktop --version` sale
+antes de abrir GPUI. Y macOS pide 12.3 y no 12.0 (`ScreenCaptureKit`, que
+libwebrtc enlaza en fuerte): el mismo número en `MACOSX_DEPLOYMENT_TARGET` y en
+`LSMinimumSystemVersion`. Hay dos `.dmg` (arm64 y x86_64, éste compilado en
+cruzado) y Windows sólo x86_64.
+→ Guardianes: `mcp/tests/desktop_release.rs`
+(`the_desktop_link_flags_the_voice_needs_are_set`,
+`the_intel_dmg_is_cross_built_and_both_share_the_minimum_macos`) y el humo
+`--version` de `desktop-platforms.yml` y de `desktop-release.yml`.
+
 **Un esquema propio es otro origen.** `cacmedia://` y `cacvideo://` los sirve
 Rust, y para el webview son **otro origen**: un `<img>` carga igual, pero un
 `fetch` sin `Access-Control-Allow-Origin` falla con «estado 0». pdf.js descarga
@@ -227,6 +243,7 @@ Corren **por delante** de lo que publican, así que rojo no sale:
 | `app.yml` | tipos, eslint, la suite **bajo las tres zonas**, y `cargo test` del core (`core/`) | la release: `app-release.yml` lo llama antes de compilar (#69) |
 | `transcriber.yml` | `pytest` | la imagen del worker |
 | `swarm-manage.yml` | `go test` del agente | su imagen (`:vN` desde `swarm-manage/VERSION`) |
+| `desktop-platforms.yml` | `cargo test` del motor de voz (`voice/`) y la nativa enlazada con él y arrancada (`--version`), en macOS y Windows; sólo al tocar la nativa, la voz o el core | nada: es aviso (la release del escritorio no lo llama) |
 | `mcp.yml` | `cargo test` (incluye el script de instalar, corrido de verdad), el binario `cac-mcp` en release mirando con `ldd` que no enlaza interfaz, y el mismo binario estático con musl | la release del MCP: `mcp-release.yml` lo llama antes de compilar |
 
 Al encender cada una salió algo que llevaba tiempo escondido: una prueba del

@@ -93,6 +93,13 @@ fn device_to_ask_for(var: impl Fn(&str) -> Option<String>) -> Option<String> {
 }
 
 fn main() {
+    // Humo del CI: enlazar no basta (`-ObjC` compila y revienta al arrancar), y
+    // llegar hasta aquí demuestra que los inicializadores estáticos pasaron.
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+
     let mut logs_folder = None;
     // El diario, a su fichero (`file_log.rs`). Con `CAC_LOG=1` también a la
     // salida de errores, y todo desde `Info`: ante una ventana que se pinta
