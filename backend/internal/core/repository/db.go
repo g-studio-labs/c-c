@@ -177,6 +177,8 @@ func DBConnection() {
 		&domain.DocPage{}, &domain.DocPageVersion{}, &domain.DocSection{}, &domain.DecisionLink{},
 		// Los enlaces que comparten una página (ver domain/doc_share.go).
 		&domain.DocShare{},
+		// Lo que se contesta a una página compartida (command-and-control-577).
+		&domain.DocPagePoint{}, &domain.DocPointMessage{}, &domain.DocShareResponder{},
 		// Los pedidos de los agentes a una persona (ver domain/request.go).
 		&domain.Request{}, &domain.RequestVersion{},
 		// Lo que mordió, atado a servidores y áreas (command-and-control-289).

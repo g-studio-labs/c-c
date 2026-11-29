@@ -26,6 +26,8 @@ func pageError(w http.ResponseWriter, err error) {
 		SendErrorResponse(w, http.StatusBadRequest, "That parent page is not in this document", "bad-parent-page")
 	case errors.Is(err, repository.ErrDocPageCycle):
 		SendErrorResponse(w, http.StatusConflict, "A page cannot hang from its own subpages", "page-cycle")
+	case isPointError(err):
+		writePointError(w, err)
 	case errors.Is(err, service.ErrDocBodyTooLong):
 		SendErrorResponse(w, http.StatusRequestEntityTooLarge, "This text is too long for one page", "body-too-large")
 	default:

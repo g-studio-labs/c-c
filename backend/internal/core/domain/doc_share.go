@@ -23,6 +23,22 @@ type DocShare struct {
 	// enlace se puede volver a copiar sin guardar ningún secreto.
 	ExpiresAt time.Time  `gorm:"index;not null" json:"expiresAt"`
 	RevokedAt *time.Time `json:"revokedAt,omitempty"`
+
+	// Lo de responder (command-and-control-577, D9). Un enlace sin modo es de
+	// leer: es lo que eran todos los de antes, y la columna nace con ese valor.
+	Mode string `gorm:"type:varchar(10);not null;default:'read'" json:"mode"`
+	// Roster: los nombres que se le ofrecen a quien responde, para que elija el
+	// suyo. Es una ayuda y no una valla: nadie se identifica de verdad, y toda
+	// respuesta de fuera sale «sin verificar».
+	Roster []string `gorm:"type:jsonb;serializer:json" json:"roster"`
+	// Audience: a quién va el enlace («Equipo Galena», «Dr. Iñigo»). Un enlace
+	// por audiencia: revocar a una no toca a la otra.
+	Audience string `gorm:"type:varchar(40);not null;default:''" json:"audience"`
+	// Sees: qué respuestas ve quien abre el enlace: las suyas (`link`) o las de
+	// todos los enlaces de la página (`page`).
+	Sees string `gorm:"type:varchar(10);not null;default:'link'" json:"sees"`
+	// TaskID: la tarea cuyos seguidores se enteran de cada respuesta.
+	TaskID *string `gorm:"type:varchar(36)" json:"taskId,omitempty"`
 }
 
 func (DocShare) TableName() string { return "doc_shares" }
@@ -46,7 +62,38 @@ func ValidDocShareTTL(hours int) bool {
 // ─── Peticiones y respuestas ─────────────────────────────────────────────────
 
 type CreateDocShareRequest struct {
-	TTLHours int `json:"ttlHours"`
+	TTLHours int      `json:"ttlHours"`
+	Mode     string   `json:"mode"`
+	Roster   []string `json:"roster"`
+	Audience string   `json:"audience"`
+	Sees     string   `json:"sees"`
+	TaskID   *string  `json:"taskId"`
+}
+
+const (
+	// DocShareModeRespond: el enlace deja contestar a los puntos de la página.
+	DocShareModeRespond = "respond"
+
+	DocShareSeesLink = "link"
+	DocShareSeesPage = "page"
+
+	MaxRosterNames    = 30
+	MaxRosterNameLen  = 60
+	MaxShareAudience  = 40
+	MaxResponderName  = 60
+	MaxAmendedText    = 2000
+	MaxPointMsgBody   = 4000
+	MaxPointNote      = 500
+	MaxPointTarget    = 500
+	MaxPointSHA       = 64
+	MaxSharedAnswerKB = 16
+)
+
+// DocShareCounts: lo que lleva contestado un enlace, contado en la base.
+type DocShareCounts struct {
+	ResponseCount  int        `json:"responseCount"`
+	ResponderCount int        `json:"responderCount"`
+	LastResponseAt *time.Time `json:"lastResponseAt"`
 }
 
 // DocShareResponse es el enlace para un miembro.
@@ -57,16 +104,21 @@ type DocShareResponse struct {
 	CreatedBy     string    `json:"createdBy"`
 	CreatedByName string    `json:"createdByName"`
 	// Link es el token, no una URL: dónde se abre lo decide el cliente.
-	Link string `json:"link"`
+	Link     string   `json:"link"`
+	Mode     string   `json:"mode"`
+	Roster   []string `json:"roster"`
+	Audience string   `json:"audience"`
+	Sees     string   `json:"sees"`
+	TaskID   *string  `json:"taskId,omitempty"`
+	DocShareCounts
 }
 
 // OrgDocShareResponse: un enlace vivo en la lista de toda la organización
 // (command-and-control-577), para tenerlos controlados desde un sitio. Lleva
 // lo de la lista por página y, además, de dónde cuelga.
 //
-// `Mode` y `ResponseCount` existen antes que las respuestas a propósito: hasta
-// que lleguen salen `read` y `0`, y así la app nativa no cambia de contrato
-// después.
+// `Mode` y `ResponseCount` existieron antes que las respuestas a propósito
+// (salían `read` y `0`), y así la app nativa no cambió de contrato al llegar.
 type OrgDocShareResponse struct {
 	ID            string       `json:"id"`
 	PageID        string       `json:"pageId"`
@@ -80,12 +132,26 @@ type OrgDocShareResponse struct {
 	CreatedBy     string       `json:"createdBy"`
 	CreatedByName string       `json:"createdByName"`
 	Mode          string       `json:"mode"`
-	ResponseCount int          `json:"responseCount"`
+	Audience      string       `json:"audience"`
+	Sees          string       `json:"sees"`
 	Link          string       `json:"link"`
+	DocShareCounts
 }
 
-// DocShareModeRead: el enlace sólo deja leer, que hoy es lo único que hay.
+// DocShareModeRead: el enlace sólo deja leer. Es el modo de un enlace que no
+// dice otro.
 const DocShareModeRead = "read"
+
+// EffectiveMode: un enlace sin modo (una fila de antes) es de leer.
+func (s DocShare) EffectiveMode() string {
+	if s.Mode == DocShareModeRespond {
+		return DocShareModeRespond
+	}
+	return DocShareModeRead
+}
+
+// SeesPage: si el enlace ve las respuestas de todos los enlaces de la página.
+func (s DocShare) SeesPage() bool { return s.Sees == DocShareSeesPage }
 
 // PublicSharedDoc es lo que ve alguien de fuera.
 //
@@ -96,6 +162,29 @@ type PublicSharedDoc struct {
 	Title     string             `json:"title"`
 	ExpiresAt time.Time          `json:"expiresAt"`
 	Pages     []PublicSharedPage `json:"pages"`
+	// Lo de responder. `Roster` sólo en modo responder; `Messages` según
+	// `Sees`; `Cursor` es el último `seq` visto (ver PublicActivity).
+	Mode     string               `json:"mode"`
+	Audience string               `json:"audience,omitempty"`
+	Roster   []string             `json:"roster,omitempty"`
+	Messages []PublicPointMessage `json:"messages"`
+	Cursor   int64                `json:"cursor"`
+}
+
+// PublicActivity: el sondeo de quien tiene la página abierta (D8). Lo nuevo
+// desde `since`, el estado de cada punto y el hash de cada página, para avisar
+// de que cambió sin mandar los cuerpos.
+type PublicActivity struct {
+	Messages []PublicPointMessage `json:"messages"`
+	Pages    []PublicPageState    `json:"pages"`
+	Cursor   int64                `json:"cursor"`
+}
+
+// PublicPageState: una página del árbol, sin su cuerpo.
+type PublicPageState struct {
+	ID       string        `json:"id"`
+	BodyHash string        `json:"bodyHash"`
+	Points   []PublicPoint `json:"points"`
 }
 
 // PublicSharedPage: una página del árbol compartido. La raíz va con
@@ -106,4 +195,7 @@ type PublicSharedPage struct {
 	ParentID *string `json:"parentId"`
 	Title    string  `json:"title"`
 	Body     string  `json:"body"`
+	BodyHash string  `json:"bodyHash"`
+	// Points: los del registro, vivos y retirados con mensajes visibles.
+	Points []PublicPoint `json:"points"`
 }

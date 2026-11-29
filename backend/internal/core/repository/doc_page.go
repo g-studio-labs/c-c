@@ -212,6 +212,9 @@ func (r *DocRepository) createPageRaw(
 		}
 		if p.Body != "" {
 			(&DocRepository{db: tx}).syncSections(pageOwner(p), p.Body, nil)
+			if err := syncPagePoints(tx, p, p.Body, req.PointTargets); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -247,7 +250,7 @@ func (r *DocRepository) SavePage(p *domain.DocPage, title, body *string, userID 
 // SavePageRenaming es `SavePage` con los renombres de sección que declara
 // quien guarda (ver `SaveTabRenaming`). El cuerpo y sus secciones, en una
 // transacción.
-func (r *DocRepository) savePageRenamingRaw(p *domain.DocPage, title, body *string, userID string, renames map[string]string) error {
+func (r *DocRepository) savePageRenamingRaw(p *domain.DocPage, title, body *string, userID string, renames, targets map[string]string) error {
 	fields := map[string]any{"updated_by": userID}
 	changed := false
 	if title != nil && strings.TrimSpace(*title) != p.Title {
@@ -260,10 +263,14 @@ func (r *DocRepository) savePageRenamingRaw(p *domain.DocPage, title, body *stri
 		fields["body_hash"] = HashBody(*body)
 		changed = true
 	}
-	if !changed {
+	if !changed && len(targets) == 0 {
 		return nil
 	}
 	return r.inTx(func(rt *DocRepository) error {
+		if !changed {
+			// Sólo destinos: el cuerpo es el de siempre.
+			return syncPagePoints(rt.db, p, p.Body, targets)
+		}
 		if bodyChanged {
 			rt.guardarVersionPagina(p, userID)
 		}
@@ -272,6 +279,12 @@ func (r *DocRepository) savePageRenamingRaw(p *domain.DocPage, title, body *stri
 		}
 		if bodyChanged {
 			rt.syncSections(pageOwner(p), *body, renames)
+			// En la misma transacción que el UPDATE, y si falla no se guarda
+			// nada (ver syncPagePoints).
+			return syncPagePoints(rt.db, p, *body, targets)
+		}
+		if len(targets) > 0 {
+			return syncPagePoints(rt.db, p, p.Body, targets)
 		}
 		return nil
 	})
@@ -321,7 +334,7 @@ func (r *DocRepository) appendPageRaw(pageID, texto, userID string) error {
 			return err
 		}
 		rt.syncSections(pageOwner(&p), p.Body, nil)
-		return nil
+		return syncPagePoints(rt.db, &p, p.Body, nil)
 	})
 }
 

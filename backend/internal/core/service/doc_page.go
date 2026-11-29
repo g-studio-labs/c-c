@@ -37,7 +37,63 @@ func (s *DocService) CreatePage(
 	if domain.DocBodyTooLong(req.Body) {
 		return nil, ErrDocBodyTooLong
 	}
-	return s.repo.CreatePage(orgID, kind, ownerID, req, userID)
+	targets, err := pointTargets(req.Body, req.PointTargets)
+	if err != nil {
+		return nil, err
+	}
+	req.PointTargets = targets
+	p, err := s.repo.CreatePage(orgID, kind, ownerID, req, userID)
+	if err != nil {
+		return nil, err
+	}
+	_, p.PointWarnings = domain.ParsePoints(req.Body)
+	return p, nil
+}
+
+// pointTargets: los destinos ocultos limpios, si todos nombran un punto de
+// `body` (D3). Uno que no está es un 422 con la lista de los que sí: así quien
+// escribe se entera en la misma llamada, y no al ir a aplicar.
+func pointTargets(body string, in map[string]string) (map[string]string, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	points, _ := domain.ParsePoints(body)
+	known := map[string]bool{}
+	ids := make([]string, 0, len(points))
+	for _, p := range points {
+		known[p.ID] = true
+		ids = append(ids, p.ID)
+	}
+	out := make(map[string]string, len(in))
+	for id, t := range in {
+		if !known[id] {
+			return nil, &domain.PointError{Code: domain.PointErrUnknown,
+				Reason: "no point " + id + " in the body; the points are: " + strings.Join(ids, ", ")}
+		}
+		t = domain.CleanName(t)
+		if len([]rune(t)) > domain.MaxPointTarget {
+			return nil, &domain.PointError{Code: domain.PointErrTooLong, Reason: "the target of " + id + " is longer than 500 characters"}
+		}
+		out[id] = t
+	}
+	return out, nil
+}
+
+// pointWarnings: lo que el parser no entendió y, además, los ids que vuelven
+// con otro texto cuando ya tenían respuestas: un agente que renumera se entera
+// de que esas respuestas hablan de otra cosa.
+func (s *DocService) pointWarnings(pageID, body string) []domain.PointWarning {
+	points, warnings := domain.ParsePoints(body)
+	answered, err := s.repo.AnsweredPointHashes(pageID)
+	if err != nil {
+		return warnings
+	}
+	for _, p := range points {
+		if h, ok := answered[p.ID]; ok && h != p.Hash {
+			warnings = append(warnings, domain.PointWarning{ID: p.ID, Kind: domain.PointWarnReusedWithAnswers})
+		}
+	}
+	return warnings
 }
 
 // page: una página de este nodo. Que la página exista no basta: tiene que ser
@@ -104,14 +160,30 @@ func (s *DocService) SavePage(
 			return nil, ErrDocPageConflict
 		}
 	}
+	newBody := p.Body
+	if req.Body != nil {
+		newBody = *req.Body
+	}
+	targets, err := pointTargets(newBody, req.PointTargets)
+	if err != nil {
+		return nil, err
+	}
+	// Antes de guardar: después, el registro ya tiene el hash nuevo.
+	var warnings []domain.PointWarning
+	if req.Body != nil {
+		warnings = s.pointWarnings(p.ID, *req.Body)
+	}
 	antes := p.Body
-	if err := s.repo.SavePageRenaming(p, req.Title, req.Body, userID, req.SectionRenames); err != nil {
+	if err := s.repo.SavePageWithTargets(p, req.Title, req.Body, userID, req.SectionRenames, targets); err != nil {
 		return nil, err
 	}
 	if req.Body != nil {
 		s.pruneUncited(doc.ID, antes, *req.Body)
 	}
 	_, out, err := s.page(kind, ownerID, pageID)
+	if out != nil {
+		out.PointWarnings = warnings
+	}
 	return out, err
 }
 
@@ -123,10 +195,14 @@ func (s *DocService) AppendPage(kind domain.DocOwnerKind, ownerID, pageID, text,
 	if domain.DocBodyTooLong(p.Body + "\n\n" + text) {
 		return nil, ErrDocBodyTooLong
 	}
+	warnings := s.pointWarnings(p.ID, p.Body+"\n\n"+text)
 	if err := s.repo.AppendPage(p.ID, text, userID); err != nil {
 		return nil, err
 	}
 	_, out, err := s.page(kind, ownerID, pageID)
+	if out != nil {
+		out.PointWarnings = warnings
+	}
 	return out, err
 }
 

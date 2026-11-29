@@ -46,6 +46,9 @@ type DocPage struct {
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"deletedAt"`
 	// Sections: sus secciones vivas, con su id (ver `DocSection`).
 	Sections []DocSectionView `gorm:"-" json:"sections,omitempty"`
+	// PointWarnings: lo que el guardado no entendió de los marcadores, o un id
+	// que vuelve con otro texto y ya tenía respuestas. Sólo al escribir.
+	PointWarnings []PointWarning `gorm:"-" json:"pointWarnings,omitempty"`
 }
 
 func (DocPage) TableName() string { return "doc_pages" }
@@ -167,6 +170,8 @@ type CreateDocPageRequest struct {
 	Body     string  `json:"body"`
 	// AfterID: la hermana tras la que se coloca. Sin él, al final.
 	AfterID *string `json:"afterId"`
+	// PointTargets: ver SaveDocPageRequest.PointTargets.
+	PointTargets map[string]string `json:"pointTargets" validate:"max=200"`
 }
 
 // SaveDocPageRequest: lo que no venga no se toca. `BaseHash` es el hash del
@@ -178,6 +183,9 @@ type SaveDocPageRequest struct {
 	BaseHash *string `json:"baseHash"`
 	// SectionRenames: ver `SaveDocRequest.SectionRenames`.
 	SectionRenames map[string]string `json:"sectionRenames" validate:"max=100"`
+	// PointTargets: el destino oculto de cada punto del cuerpo
+	// (command-and-control-577, D3). Un id que no está en el cuerpo es un 422.
+	PointTargets map[string]string `json:"pointTargets" validate:"max=200"`
 }
 
 // MoveDocPageRequest: la nueva madre (nil = la portada) y junto a quién.

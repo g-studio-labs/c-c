@@ -236,9 +236,10 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 		r.Patch("/{id}", incH.SetStatus)
 	})
 	// Compartir una página con quien no tiene cuenta (ver domain/doc_share.go).
-	shareH := handler.NewDocShareHandler(
-		service.NewDocShareService(repository.NewDocShareRepository(db), repository.NewDocRepository(db)),
-		docSvc, store)
+	shareH := handler.WithDocShareImages(handler.NewDocShareHandler(
+		service.NewDocShareService(repository.NewDocShareRepository(db), repository.NewDocRepository(db)).
+			WithEvents(hub, inbox),
+		docSvc, store), images)
 	r.Route("/api/v1/docs", func(r chi.Router) {
 		r.Use(middleware.AuthMiddleware)
 		r.Get("/", docH.Index) // ?orgId= — which nodes have a document

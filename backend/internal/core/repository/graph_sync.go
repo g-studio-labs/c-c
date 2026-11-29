@@ -95,7 +95,13 @@ func (r *DocRepository) CreatePage(orgID string, kind domain.DocOwnerKind, owner
 }
 
 func (r *DocRepository) SavePageRenaming(p *domain.DocPage, title, body *string, userID string, renames map[string]string) error {
-	err := r.savePageRenamingRaw(p, title, body, userID, renames)
+	return r.SavePageWithTargets(p, title, body, userID, renames, nil)
+}
+
+// SavePageWithTargets: SavePageRenaming con los destinos ocultos de los puntos
+// (command-and-control-577, D3), escritos en la misma transacción.
+func (r *DocRepository) SavePageWithTargets(p *domain.DocPage, title, body *string, userID string, renames, targets map[string]string) error {
+	err := r.savePageRenamingRaw(p, title, body, userID, renames, targets)
 	if err == nil {
 		syncText(r.db, domain.EntityPage, p.ID)
 		// Si es el registro de reglas de un espacio, sus secciones cambiaron.

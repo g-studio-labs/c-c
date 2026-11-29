@@ -75,7 +75,7 @@ func newRequestFixture(t *testing.T) *requestFixture {
 		// Lo que leen el detalle de la tarea, el tablero y el mapa de contexto.
 		&domain.ItemAssignee{}, &domain.ItemBlock{}, &domain.ItemWatcher{}, &domain.TaskTag{}, &domain.TaskTagLink{},
 		&domain.ItemComment{}, &domain.ItemAttachment{}, &domain.TaskGitLink{},
-		&domain.TaskFolder{}, &domain.Doc{}, &domain.DocTab{}, &domain.DocPage{}, &domain.Decision{},
+		&domain.TaskFolder{}, &domain.Doc{}, &domain.DocTab{}, &domain.DocPage{}, &domain.DocPagePoint{}, &domain.DocPointMessage{}, &domain.DocShareResponder{}, &domain.Decision{},
 		&domain.GitHubRepo{}, &domain.RepoDoc{},
 	); err != nil {
 		t.Fatal(err)

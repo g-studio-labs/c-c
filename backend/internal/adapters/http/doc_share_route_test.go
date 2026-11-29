@@ -30,15 +30,24 @@ func (stubShares) ListForOrg(w http.ResponseWriter, r *http.Request)       { ok(
 func (stubShares) Revoke(w http.ResponseWriter, r *http.Request)           { ok(w, r) }
 func (stubShares) PublicDoc(w http.ResponseWriter, r *http.Request)        { ok(w, r) }
 func (stubShares) PublicAttachment(w http.ResponseWriter, r *http.Request) { ok(w, r) }
+func (stubShares) PublicActivity(w http.ResponseWriter, r *http.Request)   { ok(w, r) }
+func (stubShares) PublicRespond(w http.ResponseWriter, r *http.Request)    { ok(w, r) }
+func (stubShares) PublicMessageAttachment(w http.ResponseWriter, r *http.Request) {
+	ok(w, r)
+}
 
-// Sin JWT sólo entran las dos rutas públicas; revocar y la lista de la
-// organización piden sesión.
-func TestOnlyTheTwoPublicDocShareRoutesSkipAuth(t *testing.T) {
+// Sin JWT sólo entran las cinco rutas públicas, con la lista exacta; revocar
+// y la lista de la organización piden sesión. Colgar una ruta pública más (o
+// dejar una de miembro sin JWT) la rompe.
+func TestOnlyTheFivePublicDocShareRoutesSkipAuth(t *testing.T) {
 	r := chi.NewRouter()
 	mountDocShareRoutes(r, stubShares{})
 	public := map[string]bool{
 		"GET /api/v1/shared-docs":                            true,
 		"GET /api/v1/shared-docs/attachments/{attachmentId}": true,
+		"GET /api/v1/shared-docs/activity":                   true,
+		"POST /api/v1/shared-docs/messages":                  true,
+		"GET /api/v1/shared-docs/messages/{id}/attachment":   true,
 	}
 	seen, open := 0, 0
 	err := chi.Walk(r, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
@@ -62,7 +71,7 @@ func TestOnlyTheTwoPublicDocShareRoutesSkipAuth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if seen != 4 || open != len(public) {
+	if seen != 7 || open != len(public) {
 		t.Fatalf("the walk saw %d routes and %d public ones", seen, open)
 	}
 }
@@ -102,7 +111,7 @@ func docShareDB(t *testing.T) *gorm.DB {
 	if err := db.AutoMigrate(
 		&domain.TaskSpace{}, &domain.TaskFolder{}, &domain.TaskList{}, &domain.User{},
 		&domain.Doc{}, &domain.DocTab{}, &domain.DocVersion{}, &domain.DocAttachment{},
-		&domain.DocPage{}, &domain.DocPageVersion{}, &domain.DocSection{}, &domain.Item{},
+		&domain.DocPage{}, &domain.DocPagePoint{}, &domain.DocPointMessage{}, &domain.DocShareResponder{}, &domain.DocPageVersion{}, &domain.DocSection{}, &domain.Item{},
 		&domain.DocShare{}, &domain.GraphLink{},
 	); err != nil {
 		t.Fatal(err)
@@ -268,5 +277,78 @@ func TestANonMemberGets404ForTheOrgList(t *testing.T) {
 	}
 	if len(got.Data) != 1 || got.Data[0].PageTitle != "Guide" || got.Data[0].SpaceID != sp.ID || got.Data[0].Link == "" {
 		t.Fatalf("the org list: %+v", got.Data)
+	}
+}
+
+func publicCall(r http.Handler, method, path, token, responder, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set(handler.DocShareHeader, token)
+	}
+	if responder != "" {
+		req.Header.Set(handler.DocResponderHeader, responder)
+	}
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	return rec
+}
+
+// Sin token, ninguna de las puertas públicas enseña nada: el mismo 404 sin
+// título, cuerpo ni nombre, sea leer, sondear o contestar. Y con un enlace de
+// responder, la respuesta entra por el enrutado de verdad y sale en el sondeo.
+func TestTheSharedPageWithoutTokenShowsNothing(t *testing.T) {
+	db := docShareDB(t)
+	r := shareRouter(t, db)
+	sp := &domain.TaskSpace{OrgID: "org1", Name: "Proteus"}
+	db.Create(sp)
+	l := &domain.TaskList{SpaceID: sp.ID, Name: "Apps"}
+	db.Create(l)
+	p, err := repository.NewDocRepository(db).CreatePage("org1", domain.DocOwnerList, l.ID,
+		domain.CreateDocPageRequest{Title: "Propuesta secreta", Body: "- [[1 aprobar]] Título nuevo para el blog"}, "u-org1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := call(r, http.MethodPost, "/api/v1/docs/list/"+l.ID+"/pages/"+p.ID+"/shares", "org1_docs:share",
+		`{"ttlHours":168,"mode":"respond","audience":"Equipo","roster":["Ana"]}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("creating a respond link: %d %s", rec.Code, rec.Body)
+	}
+	var created struct {
+		Data domain.DocShareResponse `json:"data"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+	if created.Data.Mode != "respond" || created.Data.Audience != "Equipo" {
+		t.Fatalf("the created link: %+v", created.Data)
+	}
+
+	key := strings.Repeat("k", 43)
+	answer := fmt.Sprintf(`{"pageId":%q,"point":"1","name":"Ana","verdict":"approve","baseHash":%q}`, p.ID, p.BodyHash)
+	for _, c := range []struct{ method, path, body string }{
+		{http.MethodGet, "/api/v1/shared-docs", ""},
+		{http.MethodGet, "/api/v1/shared-docs/activity?since=0", ""},
+		{http.MethodPost, "/api/v1/shared-docs/messages", answer},
+		{http.MethodGet, "/api/v1/shared-docs/messages/" + p.ID + "/attachment", ""},
+	} {
+		for _, tok := range []string{"", created.Data.ID + ".forged"} {
+			rec := publicCall(r, c.method, c.path, tok, key, c.body)
+			if rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "Propuesta") ||
+				strings.Contains(rec.Body.String(), "blog") || strings.Contains(rec.Body.String(), "Ana") {
+				t.Errorf("%s %s with token %q: %d %s", c.method, c.path, tok, rec.Code, rec.Body)
+			}
+		}
+	}
+
+	if rec := publicCall(r, http.MethodPost, "/api/v1/shared-docs/messages", created.Data.Link, key, answer); rec.Code != http.StatusCreated {
+		t.Fatalf("answering through the router: %d %s", rec.Code, rec.Body)
+	}
+	rec = publicCall(r, http.MethodGet, "/api/v1/shared-docs/activity?since=0", created.Data.Link, key, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"mine":true`) || !strings.Contains(rec.Body.String(), `"cursor":1`) {
+		t.Fatalf("the poll after answering: %d %s", rec.Code, rec.Body)
+	}
+	bad := fmt.Sprintf(`{"pageId":%q,"point":"7","name":"Ana","verdict":"approve"}`, p.ID)
+	if rec := publicCall(r, http.MethodPost, "/api/v1/shared-docs/messages", created.Data.Link, key, bad); rec.Code != http.StatusUnprocessableEntity ||
+		!strings.Contains(rec.Body.String(), "point-unknown") || !strings.Contains(rec.Body.String(), "no point 7") {
+		t.Fatalf("an unknown point: %d %s", rec.Code, rec.Body)
 	}
 }

@@ -22,10 +22,12 @@ import (
 type ingestLimiter struct {
 	mu   sync.Mutex
 	hits map[string][]time.Time
+	// now: el reloj; las pruebas lo cambian para simular una hora.
+	now func() time.Time
 }
 
 func newIngestLimiter() *ingestLimiter {
-	return &ingestLimiter{hits: make(map[string][]time.Time)}
+	return &ingestLimiter{hits: make(map[string][]time.Time), now: time.Now}
 }
 
 func (l *ingestLimiter) allow(key string, perHour int) bool {
@@ -34,7 +36,8 @@ func (l *ingestLimiter) allow(key string, perHour int) bool {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	cutoff := time.Now().Add(-time.Hour)
+	now := l.now()
+	cutoff := now.Add(-time.Hour)
 	kept := l.hits[key][:0]
 	for _, t := range l.hits[key] {
 		if t.After(cutoff) {
@@ -45,7 +48,7 @@ func (l *ingestLimiter) allow(key string, perHour int) bool {
 		l.hits[key] = kept
 		return false
 	}
-	l.hits[key] = append(kept, time.Now())
+	l.hits[key] = append(kept, now)
 	l.sweepLocked(cutoff)
 	return true
 }

@@ -56,7 +56,7 @@ func incidentDB(t *testing.T) *gorm.DB {
 	})
 	if err := db.AutoMigrate(&domain.Organization{}, &domain.User{}, &domain.Server{}, &domain.TaskSpace{},
 		&domain.TaskFolder{}, &domain.TaskList{}, &domain.Item{}, &domain.ItemAssignee{}, &domain.ItemBlock{},
-		&domain.Doc{}, &domain.DocTab{}, &domain.DocVersion{}, &domain.DocPage{}, &domain.DocSection{},
+		&domain.Doc{}, &domain.DocTab{}, &domain.DocVersion{}, &domain.DocPage{}, &domain.DocPagePoint{}, &domain.DocPointMessage{}, &domain.DocShareResponder{}, &domain.DocSection{},
 		&domain.Decision{}, &domain.DecisionLink{}, &domain.GitHubRepo{}, &domain.RepoDoc{}, &domain.TaskGitLink{},
 		&domain.ReportProject{},
 		&domain.Incident{}, &domain.IncidentServer{}, &domain.IncidentArea{}, &domain.IncidentCommit{}, &domain.IncidentGuard{},

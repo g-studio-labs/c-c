@@ -46,7 +46,7 @@ func decisionDB(t *testing.T) (*gorm.DB, func()) {
 		t.Fatal(err)
 	}
 	if err := db.AutoMigrate(&domain.Doc{}, &domain.DocTab{}, &domain.DocVersion{}, &domain.Decision{}, &domain.Item{},
-		&domain.DocPage{}, &domain.DocSection{}, &domain.DecisionLink{},
+		&domain.DocPage{}, &domain.DocPagePoint{}, &domain.DocPointMessage{}, &domain.DocShareResponder{}, &domain.DocSection{}, &domain.DecisionLink{},
 		&domain.TaskSpace{}, &domain.TaskFolder{}, &domain.TaskList{}, &domain.ReportProject{}); err != nil {
 		t.Fatal(err)
 	}

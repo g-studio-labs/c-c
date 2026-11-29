@@ -53,7 +53,7 @@ func contextDB(t *testing.T) *gorm.DB {
 		}
 	})
 	if err := db.AutoMigrate(&domain.Organization{}, &domain.User{}, &domain.TaskSpace{}, &domain.TaskFolder{},
-		&domain.TaskList{}, &domain.Item{}, &domain.ItemAssignee{}, &domain.ItemBlock{}, &domain.Doc{}, &domain.DocTab{}, &domain.DocPage{},
+		&domain.TaskList{}, &domain.Item{}, &domain.ItemAssignee{}, &domain.ItemBlock{}, &domain.Doc{}, &domain.DocTab{}, &domain.DocPage{}, &domain.DocPagePoint{}, &domain.DocPointMessage{}, &domain.DocShareResponder{},
 		&domain.Decision{}, &domain.GitHubRepo{}, &domain.RepoDoc{}); err != nil {
 		t.Fatal(err)
 	}

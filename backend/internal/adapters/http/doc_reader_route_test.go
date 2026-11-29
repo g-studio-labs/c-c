@@ -279,7 +279,7 @@ func docReaderDB(t *testing.T) *gorm.DB {
 		&domain.TaskSpace{}, &domain.TaskFolder{}, &domain.TaskList{}, &domain.Item{}, &domain.GraphLink{},
 		&domain.Notification{}, &domain.NotificationPrefs{}, &domain.Server{},
 		&domain.Doc{}, &domain.DocTab{}, &domain.DocVersion{}, &domain.Decision{}, &domain.DecisionLink{},
-		&domain.DocAttachment{}, &domain.DocPage{}, &domain.DocPageVersion{}, &domain.DocSection{},
+		&domain.DocAttachment{}, &domain.DocPage{}, &domain.DocPagePoint{}, &domain.DocPointMessage{}, &domain.DocShareResponder{}, &domain.DocPageVersion{}, &domain.DocSection{},
 		&domain.DocShare{},
 		&domain.Incident{}, &domain.IncidentServer{}, &domain.IncidentArea{}, &domain.IncidentCommit{}, &domain.IncidentGuard{},
 	); err != nil {

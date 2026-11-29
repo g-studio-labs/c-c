@@ -63,8 +63,9 @@ func newShareFixture(t *testing.T) *shareFixture {
 	if err := db.AutoMigrate(
 		&domain.TaskSpace{}, &domain.TaskFolder{}, &domain.TaskList{}, &domain.User{},
 		&domain.Doc{}, &domain.DocTab{}, &domain.DocVersion{}, &domain.DocAttachment{},
-		&domain.DocPage{}, &domain.DocPageVersion{}, &domain.DocSection{}, &domain.Item{},
+		&domain.DocPage{}, &domain.DocPagePoint{}, &domain.DocPointMessage{}, &domain.DocShareResponder{}, &domain.DocPageVersion{}, &domain.DocSection{}, &domain.Item{},
 		&domain.DocShare{}, &domain.GraphLink{},
+		&domain.ItemWatcher{}, &domain.Notification{}, &domain.NotificationPrefs{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +159,7 @@ func TestASharedPageShowsItsLiveSubtreeInRankOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := f.svc.Public(sh.Link)
+	got, err := f.svc.Public(sh.Link, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,26 +187,26 @@ func TestASharedLinkStopsOpeningWhenExpiredRevokedOrDeleted(t *testing.T) {
 	root := f.page(t, f.list, "Root", "", nil)
 	sh := f.share(t, root)
 
-	if _, err := f.svc.Public(sh.Link); err != nil {
+	if _, err := f.svc.Public(sh.Link, ""); err != nil {
 		t.Fatalf("a fresh link does not open: %v", err)
 	}
-	if _, err := f.svc.Public(sh.ID + ".deadbeef"); !errors.Is(err, ErrDocShareInvalid) {
+	if _, err := f.svc.Public(sh.ID+".deadbeef", ""); !errors.Is(err, ErrDocShareInvalid) {
 		t.Errorf("a forged signature: %v", err)
 	}
 
 	f.clock = f.clock.Add(168*time.Hour + time.Second)
-	if _, err := f.svc.Public(sh.Link); !errors.Is(err, ErrDocShareInvalid) {
+	if _, err := f.svc.Public(sh.Link, ""); !errors.Is(err, ErrDocShareInvalid) {
 		t.Errorf("an expired link: %v", err)
 	}
 	f.clock = f.clock.Add(-2 * time.Hour)
-	if _, err := f.svc.Public(sh.Link); err != nil {
+	if _, err := f.svc.Public(sh.Link, ""); err != nil {
 		t.Fatalf("still within its time and does not open: %v", err)
 	}
 
 	if err := f.svc.Revoke(sh.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.Public(sh.Link); !errors.Is(err, ErrDocShareInvalid) {
+	if _, err := f.svc.Public(sh.Link, ""); !errors.Is(err, ErrDocShareInvalid) {
 		t.Errorf("a revoked link: %v", err)
 	}
 	doc, _ := f.docs.FindByID(root.DocID)
@@ -217,7 +218,7 @@ func TestASharedLinkStopsOpeningWhenExpiredRevokedOrDeleted(t *testing.T) {
 	if _, err := f.docs.TrashPage(root.DocID, root.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.Public(other.Link); !errors.Is(err, ErrDocShareInvalid) {
+	if _, err := f.svc.Public(other.Link, ""); !errors.Is(err, ErrDocShareInvalid) {
 		t.Errorf("a link to a deleted page: %v", err)
 	}
 }
@@ -273,7 +274,7 @@ func TestThePublicSharedDocCarriesNoOrgDocOrUserIds(t *testing.T) {
 	f.page(t, f.list, "Child", "world", &root.ID)
 	sh := f.share(t, root)
 
-	got, err := f.svc.Public(sh.Link)
+	got, err := f.svc.Public(sh.Link, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,9 +293,12 @@ func TestThePublicSharedDocCarriesNoOrgDocOrUserIds(t *testing.T) {
 	}
 	_ = json.Unmarshal(raw, &shape)
 	_ = json.Unmarshal(shape.Pages, &keys)
+	allowed := map[string]bool{"id": true, "parentId": true, "title": true, "body": true, "bodyHash": true, "points": true}
 	for _, k := range keys {
-		if len(k) != 4 {
-			t.Errorf("a public page has fields beyond id, parentId, title and body: %v", k)
+		for name := range k {
+			if !allowed[name] {
+				t.Errorf("a public page has a field beyond id, parentId, title, body, bodyHash and points: %q", name)
+			}
 		}
 	}
 }

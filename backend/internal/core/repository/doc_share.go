@@ -17,6 +17,9 @@ func NewDocShareRepository(db *gorm.DB) *DocShareRepository {
 	return &DocShareRepository{db: db}
 }
 
+// Points: el registro de puntos y los hilos, con la misma base.
+func (r *DocShareRepository) Points() *DocPointRepository { return NewDocPointRepository(r.db) }
+
 func (r *DocShareRepository) Create(s *domain.DocShare) error {
 	return r.db.Create(s).Error
 }
@@ -67,7 +70,7 @@ func (r *DocShareRepository) SharedTree(docID, rootID string) ([]domain.DocPage,
 	var rows []domain.DocPage
 	// `rank` es NUMERIC: el ORDER BY es numérico y no depende de la colación.
 	if err := r.db.Raw(sharedTreeCTE+`
-		SELECT p.id, p.parent_id, p.title, p.body, p.rank::text AS rank
+		SELECT p.id, p.doc_id, p.org_id, p.parent_id, p.title, p.body, p.body_hash, p.rank::text AS rank
 		FROM doc_pages p JOIN sub ON sub.id = p.id
 		ORDER BY p.rank ASC, p.created_at ASC`, rootID, docID, docID).Scan(&rows).Error; err != nil {
 		return nil, err
