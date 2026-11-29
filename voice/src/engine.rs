@@ -35,6 +35,7 @@ use crate::output::Playback;
 use crate::publish::{self, Capture};
 use crate::recording::recording_event;
 use crate::release::Releases;
+use crate::Capabilities;
 use crate::screen::{self, ScreenSource, ScreenSources, ShareSlot};
 use crate::video::{self, Feed, TrackChange, VideoFeeds, VideoSource};
 
@@ -67,6 +68,9 @@ pub(crate) struct Shared {
     current: Mutex<Weak<CallInner>>,
     /// Lo que las llamadas que colgaron aún están soltando: entrar lo espera.
     releases: Arc<Releases>,
+    /// Lo que se puede publicar, medido una vez y guardado aquí: en la
+    /// instancia, nunca en un global.
+    capabilities: Mutex<Option<Capabilities>>,
 }
 
 impl Default for Shared {
@@ -78,6 +82,7 @@ impl Default for Shared {
             noise_suppression: AtomicBool::new(true),
             current: Mutex::new(Weak::new()),
             releases: Arc::default(),
+            capabilities: Mutex::new(None),
         }
     }
 }
@@ -121,6 +126,13 @@ pub struct MicLevel {
 impl Engine {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Qué puede publicar este sistema (cámara, y quién elige la pantalla).
+    /// Se mide la primera vez —crear un capturador de escritorio habla con
+    /// el sistema, unos milisegundos— y queda guardado en este motor.
+    pub fn capabilities(&self) -> Capabilities {
+        *self.shared.capabilities.lock().unwrap().get_or_insert_with(|| Capabilities { camera: camera::supported(), screen: screen::chooser() })
     }
 
     /// Los micrófonos, altavoces y cámaras que hay ahora, con el que se usa

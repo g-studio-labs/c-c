@@ -26,12 +26,8 @@
 //!   arranca y lo para; sin ella, habla con uno que ya esté corriendo.
 
 use std::f64::consts::PI;
-use std::fs::File;
-use std::net::TcpStream;
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
@@ -46,7 +42,8 @@ use livekit::webrtc::video_source::native::NativeVideoSource;
 use livekit::webrtc::video_source::RtcVideoSource;
 use livekit::webrtc::video_stream::native::NativeVideoStream;
 use livekit::{Room, RoomEvent, RoomOptions};
-use livekit_api::access_token::{AccessToken, VideoGrants};
+
+mod common;
 
 const SAMPLE_RATE: u32 = 48_000;
 const TONE_HZ: f64 = 440.0;
@@ -67,9 +64,6 @@ const MIN_RMS: f64 = 1_000.0;
 /// Qué parte de la energía tiene que estar en 440 Hz (un seno puro da 1).
 const MIN_TONE_SHARE: f64 = 0.5;
 
-/// Las claves de `livekit-server --dev`.
-const DEV_KEY: &str = "devkey";
-const DEV_SECRET: &str = "secret";
 const ROOM: &str = "loopback";
 const VIDEO_ROOM: &str = "loopback-video";
 /// Fotogramas que tienen que llegar antes de minimizar y otra vez al volver.
@@ -77,25 +71,18 @@ const FRAMES_TO_SEE: u64 = 5;
 /// Minimizar y volver, tantas veces.
 const ROUNDS: usize = 3;
 
-/// `--dev` escucha siempre en el mismo puerto: las llamadas, de una en una.
-static ONE_SERVER: Mutex<()> = Mutex::new(());
-
-fn one_call_at_a_time() -> MutexGuard<'static, ()> {
-    ONE_SERVER.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "necesita livekit-server: el CI la corre con --ignored y CAC_VOICE_SFU_URL"]
 async fn a_tone_published_by_one_peer_reaches_the_other() {
-    let _one = one_call_at_a_time();
-    let url = std::env::var("CAC_VOICE_SFU_URL").expect("CAC_VOICE_SFU_URL no está puesta: esta prueba no se salta, falla");
-    let _server = std::env::var_os("CAC_VOICE_LIVEKIT_SERVER").map(|binary| Server::start(binary.into(), &url));
+    let _one = common::one_call_at_a_time();
+    let url = common::url();
+    let _server = common::start_server(&url);
 
-    let (a, _a_events) = Room::connect(&url, &token("a", ROOM), RoomOptions::default()).await.expect("A no conectó con el servidor");
+    let (a, _a_events) = Room::connect(&url, &common::token(ROOM, "a"), RoomOptions::default()).await.expect("A no conectó con el servidor");
     let tone = publish(&a, TONE_TRACK, TrackSource::Microphone, TONE_HZ).await;
     let decoy = publish(&a, DECOY_TRACK, TrackSource::Unknown, DECOY_HZ).await;
 
-    let (b, mut b_events) = Room::connect(&url, &token("b", ROOM), RoomOptions::default()).await.expect("B no conectó con el servidor");
+    let (b, mut b_events) = Room::connect(&url, &common::token(ROOM, "b"), RoomOptions::default()).await.expect("B no conectó con el servidor");
     let started = Instant::now();
     let deadline = tokio::time::Instant::from_std(started + DEADLINE);
 
@@ -145,14 +132,6 @@ async fn a_tone_published_by_one_peer_reaches_the_other() {
     let _ = tokio::time::timeout(Duration::from_secs(5), a.close()).await;
 }
 
-fn token(identity: &str, room: &str) -> String {
-    AccessToken::with_api_key(DEV_KEY, DEV_SECRET)
-        .with_identity(identity)
-        .with_grants(VideoGrants { room_join: true, room: room.to_owned(), ..Default::default() })
-        .to_jwt()
-        .expect("el pase se firma")
-}
-
 /// Publica una pista que suena a `hz` mientras viva la tarea que devuelve.
 async fn publish(room: &Room, name: &str, source: TrackSource, hz: f64) -> tokio::task::JoinHandle<()> {
     // Cola de 100 ms: `capture_frame` espera cuando está llena, así que el
@@ -193,13 +172,13 @@ async fn publish(room: &Room, name: &str, source: TrackSource, hz: f64) -> tokio
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "necesita livekit-server: el CI la corre con --ignored y CAC_VOICE_SFU_URL"]
 async fn minimizing_with_video_pauses_it_and_the_call_goes_on() {
-    let _one = one_call_at_a_time();
-    let url = std::env::var("CAC_VOICE_SFU_URL").expect("CAC_VOICE_SFU_URL no está puesta: esta prueba no se salta, falla");
-    let _server = std::env::var_os("CAC_VOICE_LIVEKIT_SERVER").map(|binary| Server::start(binary.into(), &url));
+    let _one = common::one_call_at_a_time();
+    let url = common::url();
+    let _server = common::start_server(&url);
 
-    let (a, _a_events) = Room::connect(&url, &token("a", VIDEO_ROOM), RoomOptions::default()).await.expect("A no conectó con el servidor");
+    let (a, _a_events) = Room::connect(&url, &common::token(VIDEO_ROOM, "a"), RoomOptions::default()).await.expect("A no conectó con el servidor");
     let camera = publish_camera(&a).await;
-    let (b, mut b_events) = Room::connect(&url, &token("b", VIDEO_ROOM), RoomOptions::default()).await.expect("B no conectó con el servidor");
+    let (b, mut b_events) = Room::connect(&url, &common::token(VIDEO_ROOM, "b"), RoomOptions::default()).await.expect("B no conectó con el servidor");
     let deadline = || tokio::time::Instant::now() + DEADLINE;
 
     let until = deadline();
@@ -324,49 +303,6 @@ fn share(window: &[f64], energy: f64, hz: f64) -> f64 {
     }
     let power = s1 * s1 + s2 * s2 - coeff * s1 * s2;
     2.0 * power / (window.len() as f64 * energy)
-}
-
-/// `livekit-server --dev`, vivo mientras viva esto.
-struct Server {
-    child: Child,
-}
-
-impl Server {
-    fn start(binary: PathBuf, url: &str) -> Server {
-        let address = url.trim_start_matches("ws://").trim_end_matches('/');
-        // `--dev` escucha en 7880 y no tiene bandera para cambiarlo.
-        assert_eq!(address, "127.0.0.1:7880", "con CAC_VOICE_LIVEKIT_SERVER, CAC_VOICE_SFU_URL tiene que ser ws://127.0.0.1:7880");
-        let log = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("livekit-server.log");
-        let out = File::create(&log).expect("el diario del servidor se crea");
-        println!("livekit-server: {} (diario en {})", binary.display(), log.display());
-        let child = Command::new(&binary)
-            .args(["--dev", "--bind", "127.0.0.1", "--node-ip", "127.0.0.1"])
-            .stdout(out.try_clone().expect("el diario se duplica"))
-            .stderr(out)
-            .stdin(Stdio::null())
-            .spawn()
-            .unwrap_or_else(|e| panic!("{} no arrancó: {e}", binary.display()));
-        let mut server = Server { child };
-        // Esperar a un proceso de fuera: no hay otra señal que preguntarle.
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            if let Some(status) = server.child.try_wait().expect("se puede preguntar por el servidor") {
-                panic!("livekit-server salió con {status} antes de escuchar; mira {}", log.display());
-            }
-            if TcpStream::connect(address).is_ok() {
-                return server;
-            }
-            assert!(Instant::now() < deadline, "livekit-server no escucha en {address} en 30 s; mira {}", log.display());
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
 }
 
 /// El detector, sin red: si mide mal, la llamada no prueba nada.

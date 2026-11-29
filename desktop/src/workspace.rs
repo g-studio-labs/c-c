@@ -2208,6 +2208,11 @@ impl Render for Workspace {
             self.panel_pinned = true;
             self.folded_for_call = false;
         }
+        // Al abrir la sala se mira qué cámaras hay: sin ninguna, su botón sale
+        // apagado con el motivo.
+        if stage_shown && !self.stage_was_shown {
+            self.load_devices(cx);
+        }
         self.stage_was_shown = stage_shown;
         // Lo que cuelga de la sala se cierra con ella.
         let voice = Backend::snapshot(cx).read(cx).voice.clone();

@@ -48,31 +48,55 @@ pub use recording::{recording_from_metadata, RecordingSignal};
 pub use screen::{ScreenSource, ScreenSources};
 pub use video::{FrameWake, VideoFeeds, VideoFrame, VideoSource};
 
-/// Qué puede publicar el motor en este sistema además del micrófono. La
-/// cámara (V4L2) y la pantalla (portal de PipeWire) sólo existen en Linux; en
-/// Windows y macOS el motor tiene voz y ve el vídeo de los demás, y quien lo
-/// pinta no ofrece lo que daría error al pulsarlo.
+/// Quién elige qué pantalla o ventana se comparte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenChooser {
+    /// La app enseña su selector con `screen_sources()` y comparte la elegida.
+    App,
+    /// Elige el sistema (portal de Wayland): `screen_sources()` viene vacía y
+    /// se comparte con `None`.
+    System,
+}
+
+/// Qué puede publicar el motor en este sistema además del micrófono, y se
+/// mide en la máquina (`Engine::capabilities`), no se lee del sistema
+/// operativo en la compilación. Que haya una webcam no es una capacidad: es
+/// la lista de `Engine::devices()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Capabilities {
     pub camera: bool,
-    pub screen: bool,
-}
-
-pub fn capabilities() -> Capabilities {
-    Capabilities { camera: cfg!(target_os = "linux"), screen: cfg!(target_os = "linux") }
+    /// `None`: este sistema no puede compartir pantalla.
+    pub screen: Option<ScreenChooser>,
 }
 
 #[cfg(test)]
 mod tests {
-    /// Linux publica cámara y pantalla; fuera de Linux, ninguna de las dos
-    /// (`camera.rs` contesta `NoCamera` y no hay portal).
+    /// Quien pregunta es el motor de cada quien, no una función suelta: dos
+    /// motores dan lo mismo y lo guardan en su instancia.
     ///
-    /// Roturas que atrapa: apagar la pantalla o la cámara en Linux; encender
-    /// alguna donde el motor no puede.
+    /// Roturas que atrapa: volver a una función libre que lee el sistema en
+    /// la compilación; una cámara encendida donde no hay backend.
     #[test]
-    fn capabilities_follow_what_the_platform_can_publish() {
-        let linux = cfg!(target_os = "linux");
-        assert_eq!(super::capabilities(), super::Capabilities { camera: linux, screen: linux });
+    fn capabilities_are_asked_of_the_engine() {
+        let engine = crate::Engine::new();
+        let first = engine.capabilities();
+        assert_eq!(first, engine.capabilities());
+        assert_eq!(first.camera, cfg!(target_os = "linux"));
+    }
+
+    /// Lo que el motor puede publicar se mide en la máquina: ni `cfg!` ni
+    /// `cfg(` de sistema en lo que decide `Capabilities` (vive en
+    /// `camera.rs` y `screen.rs`, que son quienes saben de su sistema).
+    ///
+    /// Roturas que atrapa: volver a `cfg!(target_os = …)` en `lib.rs` o en
+    /// `Engine::capabilities`.
+    #[test]
+    fn capabilities_are_not_decided_by_the_compiler_in_lib_rs() {
+        let code = include_str!("lib.rs").split("#[cfg(test)]").next().unwrap();
+        assert!(!code.contains(concat!("cfg!(target", "_os")), "lib.rs decide por sistema en la compilación");
+        let engine = include_str!("engine.rs");
+        let body = engine.split("pub fn capabilities").nth(1).and_then(|rest| rest.split("pub fn devices").next()).unwrap();
+        assert!(!body.contains(concat!("target", "_os")), "Engine::capabilities decide por sistema en la compilación");
     }
 
     /// Las fuentes del crate, para leerlas.

@@ -120,13 +120,14 @@ impl Workspace {
 
     /// La lista se vuelve a pedir cada vez que se abre: un micrófono que se
     /// enchufa con la llamada en marcha tiene que salir.
-    fn load_devices(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn load_devices(&mut self, cx: &mut Context<Self>) {
         let Some(engine) = engine(cx) else { return };
         let found = cx.background_executor().spawn(async move { engine.devices() });
         cx.spawn(async move |this, cx| {
             let devices = found.await;
             let _ = this.update(cx, |this, cx| {
                 this.voice_settings.lists = Some(DeviceLists { inputs: rows(&devices.inputs), outputs: rows(&devices.outputs), cameras: rows(&devices.cameras) });
+                cx.set_global(crate::voice::KnownCameras(Some(devices.cameras.len())));
                 cx.notify();
             });
         })
