@@ -17,6 +17,8 @@ on:
       # Las banderas de enlace de la voz (`-ObjC`, `+crt-static`): compilan
       # igual sin ellas y revientan al arrancar.
       - "desktop/.cargo/**"
+      # Lo que empaqueta y mira el binario (`check-weak-frameworks.sh`).
+      - "desktop/packaging/**"
       # El motor de voz y lo que enlaza (el core): sus pruebas corren aquí.
       - "voice/**"
       - "voice/.cargo/**"

@@ -236,6 +236,38 @@ fn macos_binaries_are_checked_for_strong_links_to_newer_frameworks() {
     assert!(platforms.contains("check-weak-frameworks.sh target/debug/cac-desktop"), "desktop-platforms no mira el binario de macOS");
 }
 
+/// El script falla con un framework nuevo enlazado en fuerte por cualquiera
+/// de las tres órdenes que dyld exige, y no con uno en débil. Se corre de
+/// verdad, con un `otool` de mentira que imprime la orden de carga.
+///
+/// Roturas que atrapa: mirar sólo `LC_LOAD_DYLIB` (un `LC_REEXPORT_DYLIB` o
+/// `LC_LOAD_UPWARD_DYLIB` de ScreenCaptureKit pasaría y la app no arrancaría
+/// en 12.0–12.2), o tomar el débil por fuerte.
+#[cfg(unix)]
+#[test]
+fn the_weak_framework_check_sees_every_strong_load_command() {
+    use std::os::unix::fs::PermissionsExt;
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../desktop/packaging/macos/check-weak-frameworks.sh");
+    let run = |command: &str| -> bool {
+        let dir = std::env::temp_dir().join(format!("cac-weak-check-{}-{command}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let otool = dir.join("otool");
+        let listing = format!(
+            "Load command 12\n          cmd {command}\n      cmdsize 88\n         name /System/Library/Frameworks/ScreenCaptureKit.framework/Versions/A/ScreenCaptureKit (offset 24)\nLoad command 13\n          cmd LC_LOAD_DYLIB\n         name /usr/lib/libSystem.B.dylib (offset 24)\n"
+        );
+        std::fs::write(&otool, format!("#!/bin/sh\nprintf '{listing}'\n")).unwrap();
+        std::fs::set_permissions(&otool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap_or_default());
+        let status = std::process::Command::new("bash").arg(&script).arg("cac-desktop").env("PATH", path).output().unwrap().status;
+        let _ = std::fs::remove_dir_all(&dir);
+        status.success()
+    };
+    for strong in ["LC_LOAD_DYLIB", "LC_REEXPORT_DYLIB", "LC_LOAD_UPWARD_DYLIB"] {
+        assert!(!run(strong), "{strong} de ScreenCaptureKit pasó la comprobación");
+    }
+    assert!(run("LC_LOAD_WEAK_DYLIB"), "un framework en débil no impide arrancar");
+}
+
 /// Las banderas de enlace de la voz están en `desktop/.cargo/config.toml`.
 ///
 /// Compilan igual sin ellas y revientan al arrancar: sin `-ObjC` los
