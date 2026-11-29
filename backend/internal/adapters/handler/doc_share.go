@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"mime"
 	"net/http"
 	"strconv"
@@ -55,12 +56,23 @@ type docShareHandler struct {
 	svc     *service.DocShareService
 	docs    *service.DocService
 	store   *mediastore.Store
+	bin     fileDeleter
 	images  *imageservice.Client
 	limiter *ingestLimiter
 }
 
+// fileDeleter: lo único que la respuesta rechazada necesita del almacén.
+// Aparte de `store` para que una prueba vea que el borrado llega.
+type fileDeleter interface {
+	Delete(ctx context.Context, keys ...string) error
+}
+
 func NewDocShareHandler(svc *service.DocShareService, docs *service.DocService, store *mediastore.Store) DocShareHandler {
-	return &docShareHandler{svc: svc, docs: docs, store: store, limiter: newIngestLimiter()}
+	h := &docShareHandler{svc: svc, docs: docs, store: store, limiter: newIngestLimiter()}
+	if store != nil {
+		h.bin = store
+	}
+	return h
 }
 
 // WithImages: el servicio que sube el adjunto de una respuesta. Sin él, una
@@ -442,7 +454,9 @@ func (h *docShareHandler) formFile(w http.ResponseWriter, r *http.Request) (serv
 		return nil, 0, false
 	}
 	upload := func(docID string) (*service.StoredFile, error) {
-		res, err := h.images.UploadFile(r.Context(), header.Filename, header.Header.Get("Content-Type"), data, "docs/"+docID+"/responses")
+		// Sin cancelar con la petición: si quien sube corta cuando
+		// image-service ya guardó, nos quedaríamos sin `Key` que borrar.
+		res, err := h.images.UploadFile(context.WithoutCancel(r.Context()), header.Filename, header.Header.Get("Content-Type"), data, "docs/"+docID+"/responses")
 		if err != nil {
 			return nil, &domain.PointError{Code: "file-rejected", Reason: "that file type is not accepted"}
 		}
@@ -452,8 +466,12 @@ func (h *docShareHandler) formFile(w http.ResponseWriter, r *http.Request) (serv
 			// Sin el contexto de la petición: quien subió puede haberse ido
 			// ya, y el borrado tiene que llegar igual.
 			Discard: func() {
-				if h.store != nil {
-					_ = h.store.Delete(context.Background(), key)
+				if h.bin == nil {
+					return
+				}
+				// Sólo la llave: el error del SDK puede llevar el host del bucket.
+				if err := h.bin.Delete(context.Background(), key); err != nil {
+					log.Printf("doc share: a refused answer left its file in the store: %s", key)
 				}
 			},
 		}, nil

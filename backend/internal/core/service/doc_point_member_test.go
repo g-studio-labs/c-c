@@ -275,3 +275,24 @@ func TestASHAGoesOnlyWithApplied(t *testing.T) {
 		t.Fatalf("reopening: %+v %v", pt, err)
 	}
 }
+
+// Una respuesta de un miembro que la base no guarda no deja su fichero en el
+// almacén.
+//
+// Rotura que atrapa: `Reply` sin borrar lo subido cuando falla la base.
+func TestAMemberReplyTheDatabaseRefusesDeletesItsFile(t *testing.T) {
+	f := newShareFixture(t)
+	p := f.page(t, f.list, "Propuesta", proposal, nil)
+	doc := f.docOf(t, p)
+	discarded := 0
+	_, err := f.svc.Reply(doc, p.ID, "1.1", agent, "va la cotización", func(docID string) (*StoredFile, error) {
+		if err := f.db.Exec(`ALTER TABLE doc_point_messages ADD CONSTRAINT test_refuses_every_message CHECK (false) NOT VALID`).Error; err != nil {
+			t.Fatal(err)
+		}
+		return &StoredFile{Path: "docs/" + docID + "/responses/x.pdf", FileName: "x.pdf", ContentType: "application/pdf",
+			Bytes: 10, Discard: func() { discarded++ }}, nil
+	})
+	if err == nil || discarded != 1 {
+		t.Fatalf("a refused reply: %v (deleted %d times)", err, discarded)
+	}
+}
