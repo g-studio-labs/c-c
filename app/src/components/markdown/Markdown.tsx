@@ -1,7 +1,7 @@
 import { slugify } from "@/lib/headings";
 import { useT } from "@/lib/i18n";
 import { createContext, createElement, useContext, useMemo, useState, type ReactNode } from "react";
-import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import { isPageHref } from "./page-block";
 import MermaidDiagram from "@/components/markdown/MermaidDiagram";
 import remarkGfm from "remark-gfm";
@@ -17,6 +17,7 @@ import PdfCard from "@/components/PdfCard";
 import RepoInclude from "@/components/docs/RepoInclude";
 import { matchRepoBlobUrl } from "@/lib/repo-links";
 import { sectionsByLine } from "@/lib/doc-sections";
+import { remarkPointMarkers } from "@/lib/point-marker";
 import type { DocSection } from "@/types/task";
 
 /**
@@ -103,7 +104,14 @@ export default function Markdown({
   includes = false,
   sections,
   sectionMark,
+  pointChip,
 }: {
+  /**
+   * Qué se pinta donde la página tiene un marcador de punto (`[[1.1 aprobar]]`).
+   * Sin esto, una ficha pequeña con el id: el marcador crudo es ruido en una
+   * tabla, y aquí lo leen también las vistas de miembro.
+   */
+  pointChip?: (id: string) => ReactNode;
   /**
    * Las secciones del documento, con su id (ver `DocSection`). Con ellas,
    * cada título lleva `data-section-id` —a donde salta un enlace a una
@@ -138,11 +146,13 @@ export default function Markdown({
   const { t } = useT();
   const byLine = useMemo(() => sectionsByLine(children, sections), [children, sections]);
   const heading = (level: number) =>
-    function Heading({ children, node }: { children?: ReactNode; node?: { position?: { start: { line: number } } } }) {
+    function Heading({ children, node }: { children?: ReactNode; node?: HastNode }) {
       // Los títulos llevan ancla, con **la misma** función que usa el índice
       // de un documento: si cada uno calculara su slug, el índice apuntaría a
-      // anclas que no existen. Inofensivo donde no se usa.
-      const id = slugify(String(children));
+      // anclas que no existen. Inofensivo donde no se usa. Con la ficha de un
+      // punto dentro, el ancla sale del texto: la ficha no es parte del título.
+      const withChip = node?.children?.some((c) => c.tagName === "point-chip");
+      const id = slugify(withChip ? hastText(node) : String(children));
       const line = node?.position?.start.line;
       const sec = line ? byLine.get(line) : undefined;
       return createElement(
@@ -156,109 +166,151 @@ export default function Markdown({
   const [pdf, setPdf] = useState<{ url: string; fileName: string } | null>(null);
 
   return (
-    <div className={cn("md-body text-sm leading-relaxed", className)}>
-      {zoomed && <Lightbox {...zoomed} onClose={() => setZoomed(null)} />}
-      {pdf && <PdfPreview {...pdf} onClose={() => setPdf(null)} />}
-      <ReactMarkdown
-        urlTransform={urlTransform}
-        remarkPlugins={[remarkGfm]}
-        // Order matters: raw HTML is parsed first, then stripped down to the
-        // allowlist. Skipping the sanitizer would hand every pasted <script> a
-        // home.
-        rehypePlugins={allowHtml ? [rehypeRaw, [rehypeSanitize, noteSchema]] : []}
-        components={{
-          h1: heading(1),
-          h2: heading(2),
-          h3: heading(3),
-          h4: heading(4),
-          h5: heading(5),
-          h6: heading(6),
-          // Links must not navigate the webview away from the app; hand them to
-          // the OS browser instead.
-          a: ({ href, children }) => {
-            // A file reads differently from a link to somewhere: it downloads
-            // and opens in another program. Marking it says so before it's
-            // clicked, instead of leaving a PDF looking like a web address.
-            const isFile = !!href && !!attachmentPath(href);
-            const label = children?.toString() ?? "file";
-            const isPdf = isPdfAttachment(href, label);
-            // Un PDF adjunto se ve como tarjeta con su primera página, como en
-            // Slack, y no como un enlace con su nombre.
-            if (isPdf && href) {
-              return <PdfCard url={href} fileName={label} onOpen={() => setPdf({ url: href, fileName: label })} />;
-            }
-            return (
-              <a
-                href={href}
-                title={isPdf ? t("common:last.preview") : isFile ? t("common:last.openWithSystem") : undefined}
-                onClick={(e) => {
-                  e.preventDefault();
-                  if (!href) return;
-                  if (onInternalLink?.(href)) return;
-                  // A PDF stays in the app; everything else goes out to the OS,
-                  // which knows what to do with it and we don't.
-                  if (isPdf) {
-                    setPdf({ url: href, fileName: label });
-                    return;
-                  }
-                  // Attachments are downloaded by Rust (with the header) and opened
-                  // by the OS; external links go straight to the browser.
-                  openAttachment(href, label).catch(() => {
-                    const target = mediaSrc(href);
-                    if (target) openExternal(target).catch(() => window.open(target, "_blank"));
-                  });
-                }}
-                className="text-primary underline decoration-primary/40 hover:decoration-primary"
-              >
-                {isFile && <Paperclip className="mr-0.5 inline size-3 align-[-0.1em]" />}
-                {children}
-              </a>
-            );
-          },
-          // Un bloque ```mermaid se dibuja (ver `MermaidDiagram`); el resto
-          // de bloques de código siguen como siempre.
-          pre: ({ children, node, ...rest }) => {
-            const codigo = mermaidSource(node);
-            if (codigo !== null) return <MermaidDiagram source={codigo} />;
-            return <pre {...rest}>{children}</pre>;
-          },
-          // Capped at max-h-80 so a screenshot doesn't push the rest of the
-          // comment off the screen; clicking it lifts that cap.
-          p: ({ children, node, ...rest }) => {
-            const href = includes ? loneLink(node) : null;
-            if (href) return <RepoInclude href={href}>{children}</RepoInclude>;
-            // Un enlace a otra página, solo en su línea: bloque de página, como
-            // en el editor (ver `page-block.ts`).
-            if (lonePageLink(node)) return <p {...rest} className="page-block">{children}</p>;
-            // Con lo que traiga (un `<p align="center">` de un README).
-            return <p {...rest}>{children}</p>;
-          },
-          // Una celda dice a sus imágenes que van en una tabla: ahí son
-          // miniaturas (una columna «hoy | propuesta» las pone lado a lado).
-          td: ({ node: _node, ...rest }) => (
-            <InCell.Provider value={true}>
-              <td {...rest} />
-            </InCell.Provider>
-          ),
-          th: ({ node: _node, ...rest }) => (
-            <InCell.Provider value={true}>
-              <th {...rest} />
-            </InCell.Provider>
-          ),
-          img: ({ src, alt, width, height }) => (
-            <Imagen
-              src={mediaSrc(typeof src === "string" ? (imageSrc ? (imageSrc(src) ?? undefined) : src) : undefined)}
-              alt={alt ?? ""}
-              width={width}
-              height={height}
-              onZoom={setZoomed}
-            />
-          ),
-        }}
-      >
-        {children}
-      </ReactMarkdown>
-    </div>
+    <PointChipRender.Provider value={pointChip}>
+      <div className={cn("md-body text-sm leading-relaxed", className)}>
+        {zoomed && <Lightbox {...zoomed} onClose={() => setZoomed(null)} />}
+        {pdf && <PdfPreview {...pdf} onClose={() => setPdf(null)} />}
+        <ReactMarkdown
+          urlTransform={urlTransform}
+          remarkPlugins={[remarkGfm, remarkPointMarkers]}
+          // Order matters: raw HTML is parsed first, then stripped down to the
+          // allowlist. Skipping the sanitizer would hand every pasted <script> a
+          // home.
+          rehypePlugins={allowHtml ? [rehypeRaw, [rehypeSanitize, noteSchema]] : []}
+          components={{
+            ...POINT_CHIP_COMPONENTS,
+            h1: heading(1),
+            h2: heading(2),
+            h3: heading(3),
+            h4: heading(4),
+            h5: heading(5),
+            h6: heading(6),
+            // Links must not navigate the webview away from the app; hand them to
+            // the OS browser instead.
+            a: ({ href, children }) => {
+              // A file reads differently from a link to somewhere: it downloads
+              // and opens in another program. Marking it says so before it's
+              // clicked, instead of leaving a PDF looking like a web address.
+              const isFile = !!href && !!attachmentPath(href);
+              const label = children?.toString() ?? "file";
+              const isPdf = isPdfAttachment(href, label);
+              // Un PDF adjunto se ve como tarjeta con su primera página, como en
+              // Slack, y no como un enlace con su nombre.
+              if (isPdf && href) {
+                return <PdfCard url={href} fileName={label} onOpen={() => setPdf({ url: href, fileName: label })} />;
+              }
+              return (
+                <a
+                  href={href}
+                  title={isPdf ? t("common:last.preview") : isFile ? t("common:last.openWithSystem") : undefined}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    if (!href) return;
+                    if (onInternalLink?.(href)) return;
+                    // A PDF stays in the app; everything else goes out to the OS,
+                    // which knows what to do with it and we don't.
+                    if (isPdf) {
+                      setPdf({ url: href, fileName: label });
+                      return;
+                    }
+                    // Attachments are downloaded by Rust (with the header) and opened
+                    // by the OS; external links go straight to the browser.
+                    openAttachment(href, label).catch(() => {
+                      const target = mediaSrc(href);
+                      if (target) openExternal(target).catch(() => window.open(target, "_blank"));
+                    });
+                  }}
+                  className="text-primary underline decoration-primary/40 hover:decoration-primary"
+                >
+                  {isFile && <Paperclip className="mr-0.5 inline size-3 align-[-0.1em]" />}
+                  {children}
+                </a>
+              );
+            },
+            // Un bloque ```mermaid se dibuja (ver `MermaidDiagram`); el resto
+            // de bloques de código siguen como siempre.
+            pre: ({ children, node, ...rest }) => {
+              const codigo = mermaidSource(node);
+              if (codigo !== null) return <MermaidDiagram source={codigo} />;
+              return <pre {...rest}>{children}</pre>;
+            },
+            // Capped at max-h-80 so a screenshot doesn't push the rest of the
+            // comment off the screen; clicking it lifts that cap.
+            p: ({ children, node, ...rest }) => {
+              const href = includes ? loneLink(node) : null;
+              if (href) return <RepoInclude href={href}>{children}</RepoInclude>;
+              // Un enlace a otra página, solo en su línea: bloque de página, como
+              // en el editor (ver `page-block.ts`).
+              if (lonePageLink(node)) return <p {...rest} className="page-block">{children}</p>;
+              // Con lo que traiga (un `<p align="center">` de un README).
+              return <p {...rest}>{children}</p>;
+            },
+            // Una celda dice a sus imágenes que van en una tabla: ahí son
+            // miniaturas (una columna «hoy | propuesta» las pone lado a lado).
+            td: ({ node: _node, ...rest }) => (
+              <InCell.Provider value={true}>
+                <td {...rest} />
+              </InCell.Provider>
+            ),
+            th: ({ node: _node, ...rest }) => (
+              <InCell.Provider value={true}>
+                <th {...rest} />
+              </InCell.Provider>
+            ),
+            img: ({ src, alt, width, height }) => (
+              <Imagen
+                src={mediaSrc(typeof src === "string" ? (imageSrc ? (imageSrc(src) ?? undefined) : src) : undefined)}
+                alt={alt ?? ""}
+                width={width}
+                height={height}
+                onZoom={setZoomed}
+              />
+            ),
+          }}
+        >
+          {children}
+        </ReactMarkdown>
+      </div>
+    </PointChipRender.Provider>
+  );
+}
+
+interface HastNode {
+  position?: { start: { line: number } };
+  tagName?: string;
+  value?: string;
+  children?: HastNode[];
+}
+
+/** El texto de un nodo del árbol, sin las fichas de punto. */
+function hastText(node?: HastNode): string {
+  if (!node || node.tagName === "point-chip") return "";
+  return node.value ?? (node.children ?? []).map(hastText).join("");
+}
+
+/**
+ * El elemento `point-chip` que deja `remarkPointMarkers`. Es un componente de
+ * **tipo fijo** que lee de un contexto cómo pintar la ficha: si cada
+ * render creara su propio componente, React lo tomaría por otro y volvería a
+ * montar todas las fichas, con un clic en vuelo sobre un botón ya soltado.
+ */
+const PointChipRender = createContext<((id: string) => ReactNode) | undefined>(undefined);
+
+function PointChipSlot({ "data-point-id": id }: { "data-point-id"?: string }) {
+  const render = useContext(PointChipRender);
+  if (!id) return null;
+  return <>{render ? render(id) : <PlainChip id={id} />}</>;
+}
+
+// No es una etiqueta conocida, así que sus tipos no la nombran: de ahí el `unknown`.
+const POINT_CHIP_COMPONENTS = { "point-chip": PointChipSlot } as unknown as Components;
+
+/** La ficha de un punto donde nadie responde: sólo dice cuál es. */
+function PlainChip({ id }: { id: string }) {
+  return (
+    <span className="mx-0.5 inline-flex items-center rounded-md border bg-muted/50 px-1.5 text-xs font-medium text-muted-foreground tabular-nums">
+      {id}
+    </span>
   );
 }
 
