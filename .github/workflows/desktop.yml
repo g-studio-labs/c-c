@@ -66,9 +66,21 @@ jobs:
         shell: bash
         run: bash tests/fetch-livekit-server.sh "$RUNNER_TEMP/livekit"
 
+      # Con audio (`loopback.rs`) y con vídeo (`video_loopback.rs`: un color
+      # plano con un señuelo de otro color).
       - name: Call over loopback
         working-directory: voice
-        run: cargo test --locked --test loopback -- --include-ignored --nocapture
+        run: cargo test --locked --test loopback --test video_loopback -- --include-ignored --nocapture
+
+      # Compartir pantalla de punta a punta (`voice/tests/screen_share.rs`):
+      # en una pantalla virtual (X11, así que elige la app).
+      - name: Share the screen over loopback
+        working-directory: voice
+        env:
+          CAC_VOICE_SCREEN_CI: "1"
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb
+          xvfb-run -a -s "-screen 0 1024x768x24" cargo test --locked --test screen_share -- --include-ignored --nocapture
 
       - name: livekit-server log
         if: failure()

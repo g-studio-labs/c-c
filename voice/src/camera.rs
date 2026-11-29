@@ -91,6 +91,12 @@ impl<H> CameraSlot<H> {
 }
 
 /// Las cámaras que hay. Barato: no abre ninguna.
+/// Si el sistema tiene con qué capturar una cámara (un backend de nokhwa).
+/// Fase 4 de la 594: Windows y macOS.
+pub(crate) fn supported() -> bool {
+    cfg!(target_os = "linux")
+}
+
 pub(crate) fn list(chosen: Option<&str>) -> Vec<Device> {
     as_devices(&native::names(), chosen)
 }

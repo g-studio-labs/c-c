@@ -16,6 +16,7 @@ use serde::Serialize;
 use tokio::runtime::Handle;
 
 use crate::error::VoiceError;
+use crate::ScreenChooser;
 use crate::publish::{self, Capture, Outlet, Publishing, Started};
 use livekit::webrtc::video_source::native::NativeVideoSource;
 
@@ -71,6 +72,56 @@ pub(crate) fn parse_source_id(id: &str) -> Option<(SourceKind, u64)> {
 /// una entrada de relleno, y preguntar en la app sería preguntar dos veces.
 fn the_system_chooses(session_type: Option<&str>, wayland_display: Option<&str>) -> bool {
     session_type == Some("wayland") || wayland_display.is_some_and(|d| !d.is_empty())
+}
+
+/// El sistema operativo, para decidir quién elige la pantalla. Un valor y no
+/// un `cfg!` suelto, para probar las combinaciones desde Linux.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Os {
+    Linux,
+    Windows,
+    MacOs,
+    Other,
+}
+
+impl Os {
+    fn current() -> Self {
+        if cfg!(target_os = "linux") {
+            Os::Linux
+        } else if cfg!(target_os = "windows") {
+            Os::Windows
+        } else if cfg!(target_os = "macos") {
+            Os::MacOs
+        } else {
+            Os::Other
+        }
+    }
+}
+
+/// Quién elige, según el sistema y lo que dejan crear sus capturadores. Los
+/// capturadores van como funciones: sólo se pregunta por el que hace falta
+/// (crear uno habla con el sistema), y en Linux por ninguno.
+///
+/// macOS sigue en `None`: fase 3 de la 594 (el selector del sistema y el
+/// permiso de grabación de pantalla).
+pub(crate) fn choose_screen(os: Os, wayland: bool, screen_ok: impl FnOnce() -> bool, _generic_ok: impl FnOnce() -> bool) -> Option<ScreenChooser> {
+    match os {
+        Os::Linux if wayland => Some(ScreenChooser::System),
+        Os::Linux => Some(ScreenChooser::App),
+        Os::Windows => screen_ok().then_some(ScreenChooser::App),
+        Os::MacOs | Os::Other => None,
+    }
+}
+
+fn can_create(kind: DesktopCaptureSourceType) -> bool {
+    DesktopCapturer::new(DesktopCapturerOptions::new(kind)).is_some()
+}
+
+/// Quién elige en esta máquina. Habla con el sistema: fuera del hilo de la
+/// interfaz si se puede.
+pub(crate) fn chooser() -> Option<ScreenChooser> {
+    let wayland = the_system_chooses(std::env::var("XDG_SESSION_TYPE").ok().as_deref(), std::env::var("WAYLAND_DISPLAY").ok().as_deref());
+    choose_screen(Os::current(), wayland, || can_create(DesktopCaptureSourceType::Screen), || can_create(DesktopCaptureSourceType::Generic))
 }
 
 /// Las dos listas, como se enseñan. Una ventana sin título fuera: en X11 se
@@ -365,6 +416,25 @@ mod tests {
         assert_eq!(parse_source_id("screen:0"), Some((SourceKind::Screen, 0)));
         assert_eq!(parse_source_id("41"), None);
         assert_eq!(parse_source_id("tab:1"), None);
+    }
+
+    /// Quién elige, por sistema. Linux no pregunta a ningún capturador (los
+    /// dos hacen `panic` si se les llama); Windows lo da según pueda crear el de
+    /// pantalla; macOS sigue apagado hasta la fase 3.
+    ///
+    /// Roturas que atrapa: Wayland con el selector de la app (preguntaría
+    /// dos veces); X11 con el del sistema; Windows encendido sin que el
+    /// capturador se cree, o apagado cuando sí; macOS encendido a medias; un
+    /// sistema sin capturadores que ofrezca el botón.
+    #[test]
+    fn who_chooses_the_screen_on_each_system() {
+        let boom = || -> bool { panic!("no debía preguntar al capturador") };
+        assert_eq!(choose_screen(Os::Linux, false, boom, boom), Some(ScreenChooser::App));
+        assert_eq!(choose_screen(Os::Linux, true, boom, boom), Some(ScreenChooser::System));
+        assert_eq!(choose_screen(Os::Windows, false, || true, boom), Some(ScreenChooser::App));
+        assert_eq!(choose_screen(Os::Windows, false, || false, boom), None);
+        assert_eq!(choose_screen(Os::MacOs, false, || true, || true), None, "fase 3");
+        assert_eq!(choose_screen(Os::Other, false, || true, || true), None);
     }
 
     /// En Wayland elige el sistema.

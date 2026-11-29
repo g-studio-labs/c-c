@@ -16,7 +16,7 @@
 //! el `voice_video::Feeds` de la app, y la sala los toma de la llamada viva.
 //!
 //! Los tres sistemas lo ponen (command-and-control-586); la cámara y la
-//! pantalla sólo las publica el de Linux (`cac_voice::capabilities()`).
+//! pantalla las publica donde `Engine::capabilities()` dice que se puede.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -241,7 +241,7 @@ mod tests {
     /// 29-nov-2026 estaba detrás de `cfg(target_os = "linux")` y en Windows
     /// «Entrar a voz» parpadeaba y volvía (command-and-control-585/586).
     ///
-    /// Roturas que atrapa: devolver `cac-voice` a la sección de Linux; cualquier `cfg(` (también `cfg(unix)`) en los atributos de `mod voice_engine`, aunque vaya con otro debajo, o en todo el tramo de la voz de `main.rs`, su bloque `{ … }` incluido; `Publishable` con valores fijos en vez de `capabilities()`; volver
+    /// Roturas que atrapa: devolver `cac-voice` a la sección de Linux; cualquier `cfg(` (también `cfg(unix)`) en los atributos de `mod voice_engine`, aunque vaya con otro debajo, o en todo el tramo de la voz de `main.rs`, su bloque `{ … }` incluido; `Publishable` con valores fijos en vez de lo que dice `Engine::capabilities()`; volver
     /// a atar a Linux el motor de `main.rs` o los ajustes de `voice_settings.rs`.
     #[test]
     fn voice_is_not_tied_to_linux() {
@@ -301,9 +301,10 @@ mod tests {
         }
         // El cableado pregunta al sistema qué se puede publicar, no pone valores fijos.
         let voice = include_str!("voice.rs").split_whitespace().collect::<String>();
-        assert!(voice.contains("resolve_publishable(cx.try_global::<Publishable>().copied(),cac_voice::capabilities())"), "publishable(cx) no usa cac_voice::capabilities()");
+        assert!(voice.contains("devices.0.capabilities()"), "publishable(cx) no le pregunta al motor");
+        assert!(voice.contains("resolve_publishable(cx.try_global::<Publishable>().copied(),system)"), "publishable(cx) no resuelve con lo que dice el motor");
         let main = include_str!("main.rs").split_whitespace().collect::<String>();
-        assert!(main.contains("voice::Publishable::from(cac_voice::capabilities())"), "main.rs no pone Publishable desde cac_voice::capabilities()");
+        assert!(main.contains("voice::Publishable::from(live.engine().capabilities())"), "main.rs no pone Publishable desde el motor");
     }
 
     /// Cada evento del motor llega al core como el mismo evento.

@@ -110,14 +110,18 @@ fn main() {
         file_log::FileLog::new(dir.clone(), echo).install();
         logs_folder = Some(dir);
     }
-    let can = cac_voice::capabilities();
+    let can = cac_voice::Engine::new().capabilities();
     log::info!(
         "cac-desktop v{} en {} {}; voz: con motor (cámara: {}, pantalla: {})",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH,
         if can.camera { "sí" } else { "no" },
-        if can.screen { "sí" } else { "no" }
+        match can.screen {
+            Some(cac_voice::ScreenChooser::App) => "sí, la app elige",
+            Some(cac_voice::ScreenChooser::System) => "sí, elige el sistema",
+            None => "no",
+        }
     );
 
     // Antes de arrancar GPUI y sin más hilos: es cuando se puede tocar el
@@ -202,7 +206,7 @@ fn main() {
             let core = backend::Backend::core(cx);
             let live = Arc::new(voice_engine::LiveVoice::new(core.clone()));
             cx.set_global(voice_engine::Devices(live.engine()));
-            cx.set_global(voice::Publishable::from(cac_voice::capabilities()));
+            cx.set_global(voice::Publishable::from(live.engine().capabilities()));
             cx.set_global(voice_video::VideoFeeds(live.clone()));
             core.set_voice_engine(live);
             voice_settings::restore_choices(cx);

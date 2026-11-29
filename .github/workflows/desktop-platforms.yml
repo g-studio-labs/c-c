@@ -78,9 +78,23 @@ jobs:
         shell: bash
         run: bash tests/fetch-livekit-server.sh "$RUNNER_TEMP/livekit"
 
+      # Con audio (`loopback.rs`) y con vídeo (`video_loopback.rs`: un color
+      # plano con un señuelo de otro color).
       - name: Call over loopback
         working-directory: voice
-        run: cargo test --locked --test loopback -- --include-ignored --nocapture
+        run: cargo test --locked --test loopback --test video_loopback -- --include-ignored --nocapture
+
+      # Compartir pantalla de punta a punta (`voice/tests/screen_share.rs`):
+      # A comparte la primera pantalla del runner —en Windows, por Windows
+      # Graphics Capture— y B tiene que recibir fotogramas. Exige que lleguen:
+      # el runner de Windows tiene escritorio (medido en la 594, fase 0). En
+      # macOS el selector del sistema no se puede pulsar en un runner: fase 3.
+      - name: Share the screen over loopback (Windows)
+        if: runner.os == 'Windows'
+        working-directory: voice
+        env:
+          CAC_VOICE_SCREEN_CI: "1"
+        run: cargo test --locked --test screen_share -- --include-ignored --nocapture
 
       - name: livekit-server log
         if: failure()

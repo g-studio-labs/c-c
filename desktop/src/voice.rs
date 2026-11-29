@@ -667,20 +667,34 @@ pub(crate) struct Publishable {
 
 impl From<cac_voice::Capabilities> for Publishable {
     fn from(capabilities: cac_voice::Capabilities) -> Self {
-        Publishable { camera: capabilities.camera, screen: capabilities.screen }
+        Publishable { camera: capabilities.camera, screen: capabilities.screen.is_some() }
     }
 }
 
 impl gpui_kit::Global for Publishable {}
 
-pub(crate) fn publishable(cx: &App) -> Publishable {
-    resolve_publishable(cx.try_global::<Publishable>().copied(), cac_voice::capabilities())
+/// Cuántas cámaras había la última vez que se miró (al abrir la sala o los
+/// ajustes). `None`: todavía no se sabe, y el botón sale activo.
+pub(crate) struct KnownCameras(pub Option<usize>);
+
+impl gpui_kit::Global for KnownCameras {}
+
+/// El botón de cámara sale desactivado sólo cuando se sabe que no hay
+/// ninguna: sin saberlo, pulsarlo da `voice-no-camera`.
+pub(crate) fn camera_is_missing(known: Option<usize>) -> bool {
+    known == Some(0)
 }
 
-/// Sin lo puesto al arrancar, vale lo que dice el sistema, nunca «todo»: un
+pub(crate) fn publishable(cx: &App) -> Publishable {
+    let system = cx.try_global::<crate::voice_engine::Devices>().map(|devices| devices.0.capabilities());
+    resolve_publishable(cx.try_global::<Publishable>().copied(), system)
+}
+
+/// Sin lo puesto al arrancar, vale lo que dice el motor, nunca «todo»: un
 /// `set_global` olvidado en `main.rs` ofrecería cámara y pantalla en Windows.
-fn resolve_publishable(set: Option<Publishable>, system: cac_voice::Capabilities) -> Publishable {
-    set.unwrap_or_else(|| system.into())
+/// Sin motor tampoco, nada.
+fn resolve_publishable(set: Option<Publishable>, system: Option<cac_voice::Capabilities>) -> Publishable {
+    set.or_else(|| system.map(Publishable::from)).unwrap_or(Publishable { camera: false, screen: false })
 }
 
 /// La barra de mandos: lo tuyo (micrófono, oír, ajustes) y colgar, aparte.
@@ -717,9 +731,23 @@ fn controls(state: &VoiceState, settings: Option<AnyElement>, cx: &App) -> AnyEl
             .test_support(),
         )
         .children(publishable.camera.then(|| {
-            publish_button("voice-camera", state.camera, if state.camera.is_off() { Lucide::VideoOff } else { Lucide::Video }, "common:voice.cameraOn", "common:voice.cameraOff", cx)
-                .on_click(|_, _, cx| Backend::core(cx).voice().toggle_camera())
-                .test_support()
+            // Sin cámara conectada, pulsarla no llevaría a nada: sale
+            // apagada y el consejo dice por qué. Apagar una que ya sale
+            // sigue valiendo.
+            let missing = camera_is_missing(cx.try_global::<KnownCameras>().and_then(|known| known.0)) && state.camera.is_off();
+            let button = publish_button(
+                "voice-camera",
+                state.camera,
+                if state.camera.is_off() { Lucide::VideoOff } else { Lucide::Video },
+                if missing { "common:voice.noCameraConnected" } else { "common:voice.cameraOn" },
+                "common:voice.cameraOff",
+                cx,
+            );
+            if missing {
+                button.opacity(0.45).cursor_default().test_support()
+            } else {
+                button.on_click(|_, _, cx| Backend::core(cx).voice().toggle_camera()).test_support()
+            }
         }))
         .children(publishable.screen.then(|| {
             publish_button("voice-share", state.sharing, Lucide::MonitorUp, "common:voice.share", "common:voice.stopSharing", cx)
@@ -1388,7 +1416,11 @@ mod tests {
     fn open_with_engine(server: &FakeServer, every: Duration, engine: Option<Arc<FakeEngine>>, cx: &mut TestAppContext) -> (AnyWindowHandle, gpui_kit::Entity<Workspace>) {
         server.install_with(cx, move |config| config.voice_presence_every = every);
         if let Some(engine) = engine {
-            cx.update(|cx| Backend::core(cx).set_voice_engine(engine));
+            cx.update(|cx| {
+                Backend::core(cx).set_voice_engine(engine);
+                // Lo que la prueba da por hecho: un sistema que publica todo.
+                cx.set_global(super::Publishable { camera: true, screen: true });
+            });
         }
         sign_in(cx);
         let window = cx.update(|cx| {
@@ -1944,11 +1976,14 @@ mod tests {
     /// que lo puesto no gane al sistema.
     #[test]
     fn without_the_global_the_system_decides() {
-        let none = cac_voice::Capabilities { camera: false, screen: false };
-        assert_eq!(super::resolve_publishable(None, none), super::Publishable { camera: false, screen: false });
-        let all = cac_voice::Capabilities { camera: true, screen: true };
-        assert_eq!(super::resolve_publishable(None, all), super::Publishable { camera: true, screen: true });
-        assert_eq!(super::resolve_publishable(Some(super::Publishable { camera: true, screen: false }), none), super::Publishable { camera: true, screen: false });
+        let none = cac_voice::Capabilities { camera: false, screen: None };
+        assert_eq!(super::resolve_publishable(None, Some(none)), super::Publishable { camera: false, screen: false });
+        let all = cac_voice::Capabilities { camera: true, screen: Some(cac_voice::ScreenChooser::App) };
+        assert_eq!(super::resolve_publishable(None, Some(all)), super::Publishable { camera: true, screen: true });
+        let system = cac_voice::Capabilities { camera: false, screen: Some(cac_voice::ScreenChooser::System) };
+        assert_eq!(super::resolve_publishable(None, Some(system)), super::Publishable { camera: false, screen: true });
+        assert_eq!(super::resolve_publishable(Some(super::Publishable { camera: true, screen: false }), Some(none)), super::Publishable { camera: true, screen: false });
+        assert_eq!(super::resolve_publishable(None, None), super::Publishable { camera: false, screen: false }, "sin motor, nada");
     }
 
     /// Dentro de la sala, con lo que el sistema dice que puede publicar.
@@ -1989,6 +2024,35 @@ mod tests {
 
         let (_server, window) = in_a_room_that_can(super::Publishable { camera: true, screen: true }, cx);
         assert!(on_screen(window, "voice-camera", cx) && on_screen(window, "voice-share", cx));
+        stop(cx);
+    }
+
+    /// Sin webcam conectada (la lista ya se conoce y viene vacía) el botón de
+    /// cámara sale apagado y dice por qué; sin saberlo, o con una cámara,
+    /// está activo y llega al motor.
+    ///
+    /// Roturas que atrapa: ocultarlo; dejarlo activo sin cámara (daría
+    /// `voice-no-camera` al pulsarlo); apagarlo sin saber todavía; apagarlo
+    /// con una cámara.
+    #[gpui_kit::test]
+    fn without_a_webcam_the_camera_button_says_why(cx: &mut TestAppContext) {
+        assert!(super::camera_is_missing(Some(0)));
+        assert!(!super::camera_is_missing(None));
+        assert!(!super::camera_is_missing(Some(1)));
+
+        let (_server, window, engine, _, workspace) = in_a_call_with_video(cx);
+        assert_eq!(label(window, "voice-camera", cx), "Encender tu cámara", "sin saberlo, activo");
+        cx.update(|cx| cx.set_global(super::KnownCameras(Some(0))));
+        workspace.update(cx, |_, cx| cx.notify());
+        wait_until(cx, "apagado con su motivo", |cx| label(window, "voice-camera", cx) == "No hay ninguna cámara conectada");
+        click(window, "voice-camera", cx);
+        cx.run_until_parked();
+        assert_ne!(last_call(&engine), "camera true", "apagado no llega al motor");
+        cx.update(|cx| cx.set_global(super::KnownCameras(Some(1))));
+        workspace.update(cx, |_, cx| cx.notify());
+        wait_until(cx, "activo con una cámara", |cx| label(window, "voice-camera", cx) == "Encender tu cámara");
+        click(window, "voice-camera", cx);
+        wait_until(cx, "llega al motor", |_| last_call(&engine) == "camera true");
         stop(cx);
     }
 

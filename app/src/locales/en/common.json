@@ -43,6 +43,7 @@
     "deafen": "Deafen — stop hearing and being heard",
     "cameraOff": "Turn your camera off",
     "cameraOn": "Turn your camera on",
+    "noCameraConnected": "No camera is connected",
     "stopSharing": "Stop sharing your screen",
     "share": "Share your screen",
     "settings": "Audio and video settings",
