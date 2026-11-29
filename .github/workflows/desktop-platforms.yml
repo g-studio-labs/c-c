@@ -42,6 +42,10 @@ jobs:
       - name: Check
         run: cargo check --locked
 
+      # Temporal (586, fase 1): enlazar la nativa con la voz de verdad.
+      - name: Build
+        run: cargo build --locked
+
       # Temporal (command-and-control-586, fase 0): medir que el motor enlaza.
       - name: Voice engine tests
         working-directory: voice
