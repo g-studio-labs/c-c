@@ -85,20 +85,73 @@ pub(crate) struct CaptureCtx {
     pub(crate) handle: Handle,
 }
 
+/// Lo que se espera, como mucho, a que un hilo de audio suelte su
+/// dispositivo al colgar. Soltar un flujo de WASAPI es parar el hilo de cpal
+/// y esperarlo (`join`): normalmente milisegundos. Si se cuelga, se sale
+/// igual y se apunta.
+pub(crate) const RELEASE_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Un hilo que mantiene vivo un flujo de cpal (que no es `Send`) hasta que se
 /// suelta esto. La forma honesta de guardar un flujo en algo compartido.
-pub(crate) struct ThreadGuard(Option<std::sync::mpsc::Sender<()>>);
+///
+/// Soltarlo sólo avisa al hilo; `release` además espera a que el flujo se
+/// haya soltado. Colgar tiene que esperar: sin eso, volver a entrar abría el
+/// micrófono con el viejo todavía abierto (command-and-control-591).
+pub(crate) struct ThreadGuard {
+    stop: Option<std::sync::mpsc::Sender<()>>,
+    released: std::sync::mpsc::Receiver<()>,
+}
+
+/// La otra mitad, la del hilo: guarda el flujo hasta que le dicen que pare,
+/// lo suelta y lo cuenta. Si el hilo acaba sin llegar a guardar nada (no
+/// abrió), soltar esto también cuenta como suelto.
+pub(crate) struct Holder {
+    stop: std::sync::mpsc::Receiver<()>,
+    released: std::sync::mpsc::Sender<()>,
+}
+
+pub(crate) fn guard_pair() -> (ThreadGuard, Holder) {
+    let (stop_tx, stop_rx) = std::sync::mpsc::channel();
+    let (released_tx, released_rx) = std::sync::mpsc::channel();
+    (ThreadGuard { stop: Some(stop_tx), released: released_rx }, Holder { stop: stop_rx, released: released_tx })
+}
+
+impl Holder {
+    /// Bloquea hasta que se suelta (o se libera) su `ThreadGuard`.
+    pub(crate) fn hold<T>(self, resource: T) {
+        let _ = self.stop.recv();
+        drop(resource);
+        let _ = self.released.send(());
+    }
+}
 
 impl ThreadGuard {
-    pub(crate) fn new(stop: std::sync::mpsc::Sender<()>) -> Self {
-        ThreadGuard(Some(stop))
+    /// Para el hilo y espera a que suelte el dispositivo, como mucho `limit`.
+    /// `false` si no lo soltó a tiempo.
+    pub(crate) fn release(mut self, limit: Duration) -> bool {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        !matches!(self.released.recv_timeout(limit), Err(std::sync::mpsc::RecvTimeoutError::Timeout))
     }
 }
 
 impl Drop for ThreadGuard {
     fn drop(&mut self) {
-        if let Some(stop) = self.0.take() {
+        if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
+        }
+    }
+}
+
+/// Suelta los dispositivos de una llamada y espera, cada uno con su tope.
+/// Bloquea: desde código async, en `spawn_blocking`.
+pub(crate) fn release_all(guards: Vec<(&'static str, ThreadGuard)>, limit: Duration) {
+    for (what, guard) in guards {
+        if guard.release(limit) {
+            log::info!("{what}: soltado");
+        } else {
+            log::warn!("{what}: no se soltó en {} s; se sigue sin esperarlo", limit.as_secs());
         }
     }
 }
@@ -128,7 +181,7 @@ pub(crate) fn start(ctx: CaptureCtx, chosen: Option<String>) -> Result<ThreadGua
 /// así esperar el diálogo de macOS queda dentro de `OPEN_TIMEOUT`, y en
 /// Windows ninguna llamada al sistema sale del hilo que abre el flujo.
 pub(crate) fn start_with(ctx: CaptureCtx, permission: impl MicPermission, find: impl FnOnce() -> Option<cpal::Device> + Send + 'static) -> Result<ThreadGuard, VoiceError> {
-    let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+    let (guard, holder) = guard_pair();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), VoiceError>>();
     std::thread::Builder::new()
         .name("cac-voice-mic".into())
@@ -142,69 +195,28 @@ pub(crate) fn start_with(ctx: CaptureCtx, permission: impl MicPermission, find: 
                 let _ = ready_tx.send(Err(VoiceError::NoMic));
                 return;
             };
-            let config = match device.default_input_config() {
-                Ok(config) => config,
-                Err(e) => {
-                    let _ = ready_tx.send(Err(permission::open_failure(format!("el micrófono no dice su formato: {e}"))));
-                    return;
-                }
-            };
-            let input_rate = config.sample_rate();
-            let input_channels = config.channels() as usize;
-            let format = InputFormat {
-                device: device.to_string(),
-                rate_hz: input_rate,
-                channels: config.channels(),
-                sample_format: format!("{:?}", config.sample_format()),
-                matches_rate: input_rate == SAMPLE_RATE,
-            };
-            log::info!("micro: «{}» a {} Hz, {} canal(es), {}", format.device, format.rate_hz, format.channels, format.sample_format);
-            *ctx.mic.input_format.lock().unwrap() = Some(format);
-
             let (frames_tx, frames_rx) = mpsc::unbounded_channel::<Vec<i16>>();
-            // Muestras ya a 48 kHz: una trama de `SAMPLES_PER_FRAME` son
-            // siempre 10 ms, venga el dispositivo al ritmo que venga.
-            let mut accumulator: Vec<i16> = Vec::with_capacity(SAMPLES_PER_FRAME * 2);
-            let mut phase = Phase::default();
-            let step = input_rate as f32 / SAMPLE_RATE as f32;
-            let (mic, mic_for_errors) = (ctx.mic.clone(), ctx.mic.clone());
-            let stream = device.build_input_stream(
-                config.config(),
-                move |samples: &[f32], _: &cpal::InputCallbackInfo| {
-                    let silent = mic.silent.load(Ordering::Relaxed);
-                    resample(&interleaved_to_mono(samples, input_channels), step, &mut phase, silent, &mut accumulator);
-                    for frame in drain_frames(&mut accumulator) {
-                        let _ = frames_tx.send(frame);
-                    }
-                },
-                move |e| {
-                    log::warn!("micro: el flujo de captura falló: {e}");
-                    *mic_for_errors.last_error.lock().unwrap() = Some(e.to_string());
-                },
-                None,
-            );
-            let stream = match stream {
+            let opened = open_retrying(|| open_input(&device, &ctx.mic, frames_tx.clone()), || std::thread::sleep(BUSY_PAUSE));
+            // Sólo el flujo puede tener `frames_tx`: el bucle de publicar
+            // acaba cuando se suelta.
+            drop(frames_tx);
+            let stream = match opened {
                 Ok(stream) => stream,
                 Err(e) => {
-                    let _ = ready_tx.send(Err(permission::open_failure(format!("no se pudo abrir «{device}»: {e}"))));
+                    let _ = ready_tx.send(Err(e));
                     return;
                 }
             };
-            if let Err(e) = stream.play() {
-                let _ = ready_tx.send(Err(permission::open_failure(format!("no se pudo arrancar «{device}»: {e}"))));
-                return;
-            }
             // El procesado y la publicación, en el runtime: `capture_frame` es
             // asíncrono. Acaba sola cuando este flujo se suelta (se cierra
             // `frames_tx`).
             ctx.handle.spawn(publish(ctx.clone(), frames_rx));
             let _ = ready_tx.send(Ok(()));
-            let _ = stop_rx.recv();
-            drop(stream);
+            holder.hold(stream);
         })
         .map_err(|e| VoiceError::MicOpen(format!("no se pudo lanzar el hilo del micrófono: {e}")))?;
     match ready_rx.recv_timeout(OPEN_TIMEOUT) {
-        Ok(Ok(())) => Ok(ThreadGuard::new(stop_tx)),
+        Ok(Ok(())) => Ok(guard),
         Ok(Err(e)) => Err(e),
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
             log::warn!("micro: quince segundos sin abrir el dispositivo, se abandona");
@@ -212,6 +224,75 @@ pub(crate) fn start_with(ctx: CaptureCtx, permission: impl MicPermission, find: 
         }
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(VoiceError::MicThreadDied),
     }
+}
+
+/// Lo que se espera antes del segundo intento cuando el micrófono está
+/// ocupado. Al colgar y volver a entrar, el sistema puede tardar un momento
+/// en darlo por suelto.
+const BUSY_PAUSE: Duration = Duration::from_millis(700);
+
+/// Abre; si el micrófono está ocupado, espera (`pause`) y lo intenta **una**
+/// vez más. Ningún otro fallo se reintenta: un permiso negado o un
+/// dispositivo roto no cambian por esperar.
+pub(crate) fn open_retrying<T>(mut open: impl FnMut() -> Result<T, VoiceError>, pause: impl FnOnce()) -> Result<T, VoiceError> {
+    match open() {
+        Err(VoiceError::MicBusy(text)) => {
+            log::warn!("micro: ocupado ({text}); se reintenta una vez");
+            pause();
+            open()
+        }
+        other => other,
+    }
+}
+
+/// El texto de un fallo de cpal para el diario, con su clase: el `Display`
+/// de cpal sólo da el mensaje del sistema, y la clase (`DeviceBusy`…) es lo
+/// que dice qué pasó.
+pub(crate) fn cpal_text(e: &cpal::Error) -> String {
+    format!("{:?}: {e}", e.kind())
+}
+
+/// Un intento de abrir el micrófono y arrancarlo.
+fn open_input(device: &cpal::Device, mic: &Arc<MicState>, frames_tx: mpsc::UnboundedSender<Vec<i16>>) -> Result<cpal::Stream, VoiceError> {
+    let config = device.default_input_config().map_err(|e| permission::open_failure(format!("el micrófono no dice su formato: {}", cpal_text(&e))))?;
+    let input_rate = config.sample_rate();
+    let input_channels = config.channels() as usize;
+    let format = InputFormat {
+        device: device.to_string(),
+        rate_hz: input_rate,
+        channels: config.channels(),
+        sample_format: format!("{:?}", config.sample_format()),
+        matches_rate: input_rate == SAMPLE_RATE,
+    };
+    log::info!("micro: «{}» a {} Hz, {} canal(es), {}", format.device, format.rate_hz, format.channels, format.sample_format);
+    *mic.input_format.lock().unwrap() = Some(format);
+
+    // Muestras ya a 48 kHz: una trama de `SAMPLES_PER_FRAME` son siempre
+    // 10 ms, venga el dispositivo al ritmo que venga.
+    let mut accumulator: Vec<i16> = Vec::with_capacity(SAMPLES_PER_FRAME * 2);
+    let mut phase = Phase::default();
+    let step = input_rate as f32 / SAMPLE_RATE as f32;
+    let (mic, mic_for_errors) = (mic.clone(), mic.clone());
+    let stream = device
+        .build_input_stream(
+            config.config(),
+            move |samples: &[f32], _: &cpal::InputCallbackInfo| {
+                let silent = mic.silent.load(Ordering::Relaxed);
+                resample(&interleaved_to_mono(samples, input_channels), step, &mut phase, silent, &mut accumulator);
+                for frame in drain_frames(&mut accumulator) {
+                    let _ = frames_tx.send(frame);
+                }
+            },
+            move |e| {
+                let text = cpal_text(&e);
+                log::warn!("micro: el flujo de captura falló: {text}");
+                *mic_for_errors.last_error.lock().unwrap() = Some(text);
+            },
+            None,
+        )
+        .map_err(|e| permission::open_failure(format!("no se pudo abrir «{device}»: {}", cpal_text(&e))))?;
+    stream.play().map_err(|e| permission::open_failure(format!("no se pudo arrancar «{device}»: {}", cpal_text(&e))))?;
+    Ok(stream)
 }
 
 /// Procesa cada trama, la mide y la publica.
@@ -301,6 +382,35 @@ mod tests {
         assert!(odd.iter().all(|&s| s == 1_000));
         let mut good = vec![0i16; SAMPLES_PER_FRAME];
         assert!(processor.process_frame(true, &mut good, vec![vec![0; SAMPLES_PER_FRAME]]).is_ok());
+    }
+
+    /// Un micrófono ocupado se intenta otra vez tras la pausa, una sola; los
+    /// demás fallos no se reintentan. La pausa es de mentira: se cuenta, no
+    /// se cronometra.
+    ///
+    /// Roturas que atrapa: no reintentar (el «otra app lo está usando» justo
+    /// al volver a entrar); reintentar sin la pausa; reintentar un permiso
+    /// negado o un dispositivo roto; reintentar sin fin.
+    #[test]
+    fn only_a_busy_microphone_is_tried_again_once_after_a_pause() {
+        let attempt = |answers: Vec<Result<u8, VoiceError>>| {
+            let (mut answers, mut tries, mut pauses) = (answers.into_iter(), 0, 0);
+            let result = open_retrying(
+                || {
+                    tries += 1;
+                    answers.next().expect("un intento de más")
+                },
+                || pauses += 1,
+            );
+            (result, tries, pauses)
+        };
+        let busy = || Err(VoiceError::MicBusy("DeviceBusy".into()));
+        assert_eq!(attempt(vec![busy(), Ok(7)]), (Ok(7), 2, 1), "ocupado y luego libre");
+        assert_eq!(attempt(vec![busy(), busy(), Ok(7)]), (busy(), 2, 1), "más de un reintento");
+        assert_eq!(attempt(vec![Ok(7)]), (Ok(7), 1, 0));
+        for other in [VoiceError::MicDenied, VoiceError::MicOpen("DeviceNotAvailable".into()), VoiceError::NoMic] {
+            assert_eq!(attempt(vec![Err(other.clone()), Ok(7)]), (Err(other.clone()), 1, 0), "{other} no cambia por esperar");
+        }
     }
 
     /// Un PC sin micrófono contesta «no hay micrófono» enseguida, sin

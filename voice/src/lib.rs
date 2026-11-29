@@ -35,6 +35,7 @@ mod output;
 mod permission;
 mod publish;
 mod recording;
+mod release;
 mod screen;
 mod video;
 

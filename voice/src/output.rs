@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, StreamTrait};
 
-use crate::capture::{ThreadGuard, OPEN_TIMEOUT};
+use crate::capture::{cpal_text, guard_pair, ThreadGuard, OPEN_TIMEOUT};
 use crate::devices::{self, DeviceKind};
 use crate::error::VoiceError;
 use crate::mixer::{Mixer, OutputCursor};
@@ -18,7 +18,7 @@ use crate::mixer::{Mixer, OutputCursor};
 /// Abre la salida (la elegida, o la del sistema) sobre `mixer`. **Bloquea**
 /// hasta que abre o hasta `OPEN_TIMEOUT`.
 pub(crate) fn open(chosen: Option<String>, mixer: Arc<Mixer>) -> Result<ThreadGuard, VoiceError> {
-    let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+    let (guard, holder) = guard_pair();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), VoiceError>>();
     std::thread::Builder::new()
         .name("cac-voice-out".into())
@@ -31,7 +31,7 @@ pub(crate) fn open(chosen: Option<String>, mixer: Arc<Mixer>) -> Result<ThreadGu
             let config = match device.default_output_config() {
                 Ok(config) => config,
                 Err(e) => {
-                    let _ = ready_tx.send(Err(VoiceError::OutputOpen(format!("el altavoz no dice su formato: {e}"))));
+                    let _ = ready_tx.send(Err(VoiceError::OutputOpen(format!("el altavoz no dice su formato: {}", cpal_text(&e)))));
                     return;
                 }
             };
@@ -42,27 +42,26 @@ pub(crate) fn open(chosen: Option<String>, mixer: Arc<Mixer>) -> Result<ThreadGu
             let stream = device.build_output_stream(
                 config.config(),
                 move |output: &mut [f32], _: &cpal::OutputCallbackInfo| mixer.render(output, channels, &mut cursor),
-                |e| log::warn!("altavoz: error de reproducción: {e}"),
+                |e| log::warn!("altavoz: error de reproducción: {}", cpal_text(&e)),
                 None,
             );
             let stream = match stream {
                 Ok(stream) => stream,
                 Err(e) => {
-                    let _ = ready_tx.send(Err(VoiceError::OutputOpen(format!("no se pudo abrir «{device}»: {e}"))));
+                    let _ = ready_tx.send(Err(VoiceError::OutputOpen(format!("no se pudo abrir «{device}»: {}", cpal_text(&e)))));
                     return;
                 }
             };
             if let Err(e) = stream.play() {
-                let _ = ready_tx.send(Err(VoiceError::OutputOpen(format!("no se pudo arrancar «{device}»: {e}"))));
+                let _ = ready_tx.send(Err(VoiceError::OutputOpen(format!("no se pudo arrancar «{device}»: {}", cpal_text(&e)))));
                 return;
             }
             let _ = ready_tx.send(Ok(()));
-            let _ = stop_rx.recv();
-            drop(stream);
+            holder.hold(stream);
         })
         .map_err(|e| VoiceError::OutputOpen(format!("no se pudo lanzar el hilo del altavoz: {e}")))?;
     match ready_rx.recv_timeout(OPEN_TIMEOUT) {
-        Ok(Ok(())) => Ok(ThreadGuard::new(stop_tx)),
+        Ok(Ok(())) => Ok(guard),
         Ok(Err(e)) => Err(e),
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(VoiceError::OutputTimeout),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(VoiceError::OutputOpen("el hilo del altavoz murió sin decir nada".into())),
@@ -96,8 +95,12 @@ impl Playback {
         let opened = open(chosen, self.mixer.clone());
         self.opening.store(false, Ordering::SeqCst);
         let guard = opened?;
+        // Mirado con el cerrojo puesto: `close` marca y luego lo toma, así
+        // que una salida que acaba de abrir nunca se queda sin que nadie la
+        // suelte.
+        let mut slot = self.output.lock().unwrap();
         if !self.closed.load(Ordering::SeqCst) {
-            *self.output.lock().unwrap() = Some(guard);
+            *slot = Some(guard);
         }
         Ok(())
     }
@@ -112,16 +115,20 @@ impl Playback {
             return Ok(());
         }
         let fresh = open(chosen, self.mixer.clone())?;
+        let mut slot = self.output.lock().unwrap();
         if !self.closed.load(Ordering::SeqCst) {
             // El viejo se suelta aquí, al sustituirlo.
-            *self.output.lock().unwrap() = Some(fresh);
+            *slot = Some(fresh);
         }
         Ok(())
     }
 
-    pub(crate) fn close(&self) {
+    /// Deja de sonar. Devuelve la salida para que quien cuelga espere a
+    /// soltarla.
+    pub(crate) fn close(&self) -> Option<ThreadGuard> {
         self.closed.store(true, Ordering::SeqCst);
-        self.output.lock().unwrap().take();
+        let output = self.output.lock().unwrap().take();
         self.mixer.clear();
+        output
     }
 }

@@ -79,13 +79,22 @@ pub(crate) fn ensure(permission: &dyn MicPermission) -> Result<(), VoiceError> {
 /// diario de la 585 apunta el texto entero.
 const ACCESS_DENIED: [&str; 3] = ["0x80070005", "e_accessdenied", "-2147024891"];
 
+/// Otro programa (o la llamada anterior, aún sin soltar) tiene el
+/// micrófono: el `ErrorKind::DeviceBusy` de cpal, que `capture::cpal_text`
+/// escribe delante, y por si llega sin él, `AUDCLNT_E_DEVICE_IN_USE` de
+/// WASAPI o el `EBUSY` de ALSA.
+const BUSY: [&str; 5] = ["devicebusy", "0x8889000a", "audclnt_e_device_in_use", "-2004287478", "device or resource busy"];
+
 /// Lo que devuelve cpal al no poder abrir el micrófono: si es el sistema
-/// negando el permiso, `MicDenied` (el aviso lleva a sus ajustes); si no,
-/// `MicOpen` con el texto para el diario.
+/// negando el permiso, `MicDenied` (el aviso lleva a sus ajustes); si está
+/// ocupado, `MicBusy` (se reintenta una vez); si no, `MicOpen`. Los dos
+/// últimos llevan el texto entero para el diario.
 pub(crate) fn open_failure(text: String) -> VoiceError {
     if denied_by_the_system(&text) {
         log::warn!("micro: el sistema niega el permiso: {text}");
         VoiceError::MicDenied
+    } else if busy(&text) {
+        VoiceError::MicBusy(text)
     } else {
         VoiceError::MicOpen(text)
     }
@@ -94,6 +103,11 @@ pub(crate) fn open_failure(text: String) -> VoiceError {
 fn denied_by_the_system(text: &str) -> bool {
     let text = text.to_ascii_lowercase();
     ACCESS_DENIED.iter().any(|code| text.contains(code))
+}
+
+fn busy(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    BUSY.iter().any(|code| text.contains(code))
 }
 
 pub(crate) struct SystemPermission;
@@ -191,6 +205,30 @@ pub(crate) mod tests {
             assert_eq!(open_failure(text.into()), VoiceError::MicDenied, "{text}");
         }
         for text in ["no se pudo abrir «Mic»: The requested device is no longer available. (0x88890004)", "dispositivo ocupado", "0x8007000E"] {
+            assert_eq!(open_failure(text.into()), VoiceError::MicOpen(text.into()), "{text}");
+        }
+    }
+
+    /// Un micrófono ocupado se reconoce venga como venga el texto, y nada
+    /// más cuenta como ocupado: es el único fallo que se reintenta.
+    ///
+    /// Roturas que atrapa: no reconocer el `DeviceBusy` que escribe
+    /// `cpal_text` (o el código de WASAPI, o el `EBUSY` de ALSA) y decir «no
+    /// se pudo abrir» sin reintentar; tomar por ocupado un dispositivo que
+    /// ya no está, o un permiso negado (que tiene su aviso con los ajustes).
+    #[test]
+    fn a_busy_microphone_is_told_apart_from_any_other_failure() {
+        for text in [
+            "no se pudo abrir «Micrófono (Realtek)»: DeviceBusy: El dispositivo lo está usando otra aplicación.",
+            "no se pudo arrancar «Mic»: BackendError: Device in use (0x8889000A)",
+            "AUDCLNT_E_DEVICE_IN_USE",
+            "HRESULT -2004287478",
+            "no se pudo abrir «default»: BackendError: ALSA function 'snd_pcm_open' failed: Device or resource busy",
+        ] {
+            assert_eq!(open_failure(text.into()), VoiceError::MicBusy(text.into()), "{text}");
+        }
+        assert_eq!(open_failure("DeviceBusy: Acceso denegado. (0x80070005)".into()), VoiceError::MicDenied, "un permiso negado no se reintenta");
+        for text in ["no se pudo abrir «Mic»: DeviceNotAvailable: The requested device is no longer available. (0x88890004)", "BackendError: 0x8007000E"] {
             assert_eq!(open_failure(text.into()), VoiceError::MicOpen(text.into()), "{text}");
         }
     }
