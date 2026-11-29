@@ -51,4 +51,21 @@ describe("the point markers in Markdown", () => {
     const { container } = render(<Markdown>{"## Portada [[2 elegir:A,B]]"}</Markdown>);
     expect(container.querySelector("h2")?.id).toBe("portada");
   });
+
+  // Atrapa quitar `point-chip` del esquema: con allowHtml (notas y páginas de
+  // docs) el sanitizador se llevaba la ficha y el marcador desaparecía.
+  it("keeps the chip when the body is sanitized (allowHtml)", () => {
+    render(<Markdown allowHtml pointChip={(id) => <button type="button">punto {id}</button>}>{"Un párrafo [[7 aprobar]] con ficha."}</Markdown>);
+    expect(screen.getByRole("button", { name: "punto 7" })).toBeTruthy();
+  });
+
+  // Atrapa abrir el esquema a más que el id: handlers, estilos o un id que no
+  // tiene forma de punto escritos a mano en un <point-chip> del cuerpo.
+  it("lets a hand-written point-chip through with nothing dangerous", () => {
+    const body = '<point-chip data-point-id="7" onclick="alert(1)" style="x:y" class="z" href="javascript:alert(1)"></point-chip>\n\n<point-chip data-point-id="&quot; onmouseover=&quot;x"></point-chip>';
+    const seen: string[] = [];
+    const { container } = render(<Markdown allowHtml pointChip={(id) => { seen.push(id); return <i data-testid="chip">{id}</i>; }}>{body}</Markdown>);
+    expect(seen).toEqual(["7"]);
+    expect(container.innerHTML).not.toMatch(/onclick|onmouseover|javascript:|style=/i);
+  });
 });

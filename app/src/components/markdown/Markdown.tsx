@@ -41,7 +41,13 @@ import type { DocSection } from "@/types/task";
 // trip through the file, so exporting a note to .md keeps them.
 const noteSchema = {
   ...defaultSchema,
-  tagNames: [...(defaultSchema.tagNames ?? []), "details", "summary"],
+  tagNames: [...(defaultSchema.tagNames ?? []), "details", "summary", "point-chip"],
+  // La ficha de un punto (la deja remarkPointMarkers) sólo conserva un id con
+  // forma de punto; un <point-chip> escrito a mano con otra cosa pierde el atributo.
+  attributes: {
+    ...defaultSchema.attributes,
+    "point-chip": [["dataPointId", /^[0-9A-Za-z][0-9A-Za-z.-]{0,19}$/]],
+  },
 };
 /**
  * Deja pasar el esquema `cac:`, y nada más que eso.

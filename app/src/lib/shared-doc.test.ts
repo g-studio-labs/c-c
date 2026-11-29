@@ -59,7 +59,7 @@ const msg = (id: string, seq: number): PublicMessage => ({
   pageId: "p1",
   point: "1",
   kind: "message",
-  name: "Ana",
+  name: "Vera",
   team: false,
   verified: false,
   viaAgent: false,
@@ -76,7 +76,7 @@ describe("what this browser remembers of a link", () => {
   // puerta, y un `localStorage` se lee desde las herramientas del navegador.
   it("never stores the token, in a key or in a value", () => {
     responderKey(TOKEN, true);
-    saveName(TOKEN, "Ana");
+    saveName(TOKEN, "Vera");
     saveDraft(TOKEN, "p1", "1.1", { body: "hola" });
     const all = Object.entries(localStorage).flat().join("\n");
     expect(all).not.toContain("firma-secreta");
@@ -108,7 +108,7 @@ describe("what this browser remembers of a link", () => {
     expect(key).toMatch(/^[A-Za-z0-9_-]{32,128}$/);
     expect(responderKey("share-9.sin-almacen")).toBe(key);
     expect(loadName(TOKEN)).toBeNull();
-    expect(() => saveName(TOKEN, "Ana")).not.toThrow();
+    expect(() => saveName(TOKEN, "Vera")).not.toThrow();
     expect(loadDraft(TOKEN, "p1", "1")).toEqual({});
     expect(() => saveDraft(TOKEN, "p1", "1", { body: "x" })).not.toThrow();
     expect(() => clearDraft(TOKEN, "p1", "1")).not.toThrow();
@@ -142,7 +142,7 @@ describe("sending an answer", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
   const ok = () => new Response(JSON.stringify({ success: true, data: msg("m1", 1) }), { status: 201 });
-  const answer = { pageId: "p1", point: "1.1", baseHash: "h", name: "Ana" };
+  const answer = { pageId: "p1", point: "1.1", baseHash: "h", name: "Vera" };
 
   it("sends JSON with both headers, and the text to amend apart from the comment", async () => {
     fetchMock.mockResolvedValue(ok());

@@ -30,7 +30,7 @@ const message = (id: string, seq: number, pointId: string, extra: Partial<Public
   pageId: "p1",
   point: pointId,
   kind: "message",
-  name: "Ana",
+  name: "Vera",
   team: false,
   verified: false,
   viaAgent: false,
@@ -75,7 +75,7 @@ beforeEach(() => {
   fetchMock.mockReset();
   posts.length = 0;
   localStorage.clear();
-  saveName(TOKEN, "Ana");
+  saveName(TOKEN, "Vera");
   vi.stubGlobal("fetch", fetchMock);
   window.location.hash = "#" + TOKEN;
   docs = [tree()];
@@ -180,7 +180,7 @@ describe("what a point offers", () => {
     fireEvent.change(within(panel).getByLabelText("The text it is a yes for"), { target: { value: "Un título mejor" } });
     fireEvent.click(within(panel).getByRole("button", { name: "Send" }));
     await waitFor(() => expect(posts).toHaveLength(1));
-    expect(sentBody()).toMatchObject({ pageId: "p1", point: "1.2", name: "Ana", verdict: "approve", amendedText: "Un título mejor" });
+    expect(sentBody()).toMatchObject({ pageId: "p1", point: "1.2", name: "Vera", verdict: "approve", amendedText: "Un título mejor" });
     expect(sentBody().body).toBeUndefined();
     expect((posts[0].init.headers as Record<string, string>)["X-Doc-Share"]).toBe(TOKEN);
   });
@@ -212,19 +212,19 @@ describe("what a point offers", () => {
 });
 
 describe("what the others said", () => {
-  // Atrapa pintar «Ana: sí · Pato: no» como aprobado: un desacuerdo se ve
+  // Atrapa pintar «Vera: sí · Lalo: no» como aprobado: un desacuerdo se ve
   // como desacuerdo, con quién dijo qué.
   it("shows a disagreement as a disagreement, not as approved", async () => {
     const disagreeing = point("1.2", "aprobar", {
-      consensus: { state: "disagreement", votes: [{ name: "Ana", verdict: "approve" }, { name: "Pato", verdict: "reject" }] },
+      consensus: { state: "disagreement", votes: [{ name: "Vera", verdict: "approve" }, { name: "Lalo", verdict: "reject" }] },
     });
-    docs = [tree({ messages: [message("a", 1, "1.2", { verdict: "approve" }), message("b", 2, "1.2", { name: "Pato", verdict: "reject" })], cursor: 2 }, BODY, [disagreeing, POINTS[1], POINTS[2]])];
+    docs = [tree({ messages: [message("a", 1, "1.2", { verdict: "approve" }), message("b", 2, "1.2", { name: "Lalo", verdict: "reject" })], cursor: 2 }, BODY, [disagreeing, POINTS[1], POINTS[2]])];
     render(<SharedDoc />);
     expect(await screen.findByText("1.2 · disagreement")).toBeTruthy();
     fireEvent.click(await chip("1.2"));
     const panel = screen.getByRole("dialog");
     expect(within(panel).getByText("Disagreement")).toBeTruthy();
-    expect(within(panel).getByText("Ana: Yes · Pato: No")).toBeTruthy();
+    expect(within(panel).getByText("Vera: Yes · Lalo: No")).toBeTruthy();
     expect(within(panel).queryByText("Everyone says yes")).toBeNull();
   });
 
@@ -232,18 +232,18 @@ describe("what the others said", () => {
   // alguien sin cuenta: un `<img onerror>` tiene que verse como letras.
   it("paints an answer with an <img onerror> as text, not as an element", async () => {
     const evil = '<img src="x" onerror="alert(1)"> **negrita**';
-    docs = [tree({ messages: [message("a", 1, "1.2", { body: evil, name: "<b>Ana</b>" })], cursor: 1 })];
+    docs = [tree({ messages: [message("a", 1, "1.2", { body: evil, name: "<b>Vera</b>" })], cursor: 1 })];
     render(<SharedDoc />);
     fireEvent.click(await chip("1.2"));
     const panel = screen.getByRole("dialog");
     expect(within(panel).getByText(evil)).toBeTruthy();
-    expect(within(panel).getByText("<b>Ana</b>")).toBeTruthy();
+    expect(within(panel).getByText("<b>Vera</b>")).toBeTruthy();
     expect(document.querySelector('img[src="x"]')).toBeNull();
     expect(panel.querySelector("strong, b")).toBeNull();
   });
 
   it("says «unverified» for someone outside, and «team» for the team", async () => {
-    docs = [tree({ messages: [message("a", 1, "1.2", { body: "hola" }), message("b", 2, "1.2", { name: "Pato", team: true, verified: true, body: "ya" })], cursor: 2 })];
+    docs = [tree({ messages: [message("a", 1, "1.2", { body: "hola" }), message("b", 2, "1.2", { name: "Lalo", team: true, verified: true, body: "ya" })], cursor: 2 })];
     render(<SharedDoc />);
     fireEvent.click(await chip("1.2"));
     expect(within(screen.getByRole("dialog")).getByText("unverified")).toBeTruthy();
@@ -282,7 +282,7 @@ describe("polling", () => {
   it("shows what is new from the poll, asking from the cursor it has", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     docs = [tree({ cursor: 4 })];
-    activity = { messages: [message("n", 5, "1.2", { name: "Pato", body: "llegó después" })], pages: [{ id: "p1", bodyHash: "h1", points: POINTS }], cursor: 5 };
+    activity = { messages: [message("n", 5, "1.2", { name: "Lalo", body: "llegó después" })], pages: [{ id: "p1", bodyHash: "h1", points: POINTS }], cursor: 5 };
     render(<SharedDoc />);
     await screen.findByRole("button", { name: "Open point 1.2" });
     await act(async () => {
@@ -321,23 +321,23 @@ describe("polling", () => {
 describe("who answers", () => {
   it("asks for a name before the first answer, and offers only the roster when it has one", async () => {
     localStorage.clear();
-    docs = [tree({ roster: ["Ana", "Beto"] })];
+    docs = [tree({ roster: ["Vera", "Memo"] })];
     render(<SharedDoc />);
     fireEvent.click(await chip("1.2"));
     const panel = screen.getByRole("dialog");
     expect(within(panel).getByText("Who is answering?")).toBeTruthy();
     expect(within(panel).queryByRole("button", { name: "Send" })).toBeNull();
     expect(within(panel).queryByRole("textbox")).toBeNull();
-    fireEvent.click(within(panel).getByRole("button", { name: "Beto" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Memo" }));
     expect(await within(panel).findByRole("button", { name: "Yes" })).toBeTruthy();
-    expect(screen.getByText("Answering as Beto")).toBeTruthy();
+    expect(screen.getByText("Answering as Memo")).toBeTruthy();
   });
 
   // Atrapa aceptar un nombre guardado que ya no es de la lista del enlace: la
   // lista es quién puede contestar, y se guardó con otra lista.
   it("asks again for a name that is no longer in the roster", async () => {
     saveName(TOKEN, "Mallory");
-    docs = [tree({ roster: ["Ana", "Beto"] })];
+    docs = [tree({ roster: ["Vera", "Memo"] })];
     render(<SharedDoc />);
     fireEvent.click(await chip("1.2"));
     expect(within(screen.getByRole("dialog")).getByText("Who is answering?")).toBeTruthy();
