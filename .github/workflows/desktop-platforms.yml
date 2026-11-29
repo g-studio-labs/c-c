@@ -1,6 +1,7 @@
 name: desktop-platforms
 
-# Que la app de escritorio nativa compile en macOS y en Windows.
+# Que la app de escritorio nativa, con su motor de voz, compile, enlace y
+# arranque en macOS y en Windows.
 #
 # Aparte de `desktop.yml`, y sólo cuando cambian sus dependencias: es donde
 # puede dejar de compilar en un sistema que no es el de quien escribe (GPUI
@@ -11,6 +12,13 @@ on:
     paths:
       - "desktop/Cargo.toml"
       - "desktop/Cargo.lock"
+      # Las banderas de enlace de la voz (`-ObjC`, `+crt-static`): compilan
+      # igual sin ellas y revientan al arrancar.
+      - "desktop/.cargo/**"
+      # El motor de voz y lo que enlaza (el core): sus pruebas corren aquí.
+      - "voice/**"
+      - "voice/.cargo/**"
+      - "core/**"
       # El crate de los diagramas lo enlaza la nativa: un cambio sólo ahí
       # (sus features, `merman-export`) también puede dejar de compilar.
       - "diagram/**"
@@ -24,7 +32,7 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 75
 
     defaults:
       run:
@@ -42,11 +50,17 @@ jobs:
       - name: Check
         run: cargo check --locked
 
-      # Temporal (586, fase 1): enlazar la nativa con la voz de verdad.
-      - name: Build
-        run: cargo build --locked
-
-      # Temporal (command-and-control-586, fase 0): medir que el motor enlaza.
+      # Las pruebas del motor que no necesitan hardware: compilan y enlazan
+      # libwebrtc con las banderas de `voice/.cargo/config.toml`.
       - name: Voice engine tests
         working-directory: voice
         run: cargo test --locked
+
+      # Enlazar la nativa con la voz y arrancarla hasta `main`: `--version`
+      # sale antes de abrir GPUI, pero después de los inicializadores
+      # estáticos de libwebrtc, que es donde revienta una bandera que falta.
+      - name: Build and smoke test
+        shell: bash
+        run: |
+          cargo build --locked
+          ./target/debug/cac-desktop --version

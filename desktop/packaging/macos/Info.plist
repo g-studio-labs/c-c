@@ -43,11 +43,12 @@
     </array>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.productivity</string>
-    <!-- La mínima con la que compila GPUI (su `build.rs` pide
-         `-mmacosx-version-min=12.0`). El workflow compila con el mismo
-         `MACOSX_DEPLOYMENT_TARGET`. -->
+    <!-- 12.3 y no 12.0 (la que pide GPUI): libwebrtc (la voz) enlaza
+         `ScreenCaptureKit` en fuerte, y ese framework es de macOS 12.3; con
+         un mínimo menor la app no arrancaría en 12.0–12.2. El workflow
+         compila con el mismo `MACOSX_DEPLOYMENT_TARGET`. -->
     <key>LSMinimumSystemVersion</key>
-    <string>12.0</string>
+    <string>12.3</string>
     <!-- Sin estas dos, macOS cierra la app o deniega la captura al primer
          intento de abrir el micrófono o la cámara en una llamada. El mismo
          texto que la app de Tauri. -->
