@@ -37,6 +37,11 @@ type DocShareHandler interface {
 	PublicActivity(http.ResponseWriter, *http.Request)
 	PublicRespond(http.ResponseWriter, *http.Request)
 	PublicMessageAttachment(http.ResponseWriter, *http.Request)
+	Points(http.ResponseWriter, *http.Request)
+	WaitPoints(http.ResponseWriter, *http.Request)
+	ReplyPoint(http.ResponseWriter, *http.Request)
+	SetPoint(http.ResponseWriter, *http.Request)
+	MemberMessageAttachment(http.ResponseWriter, *http.Request)
 }
 
 // DocShareHeader: la cabecera que lleva el token.
@@ -362,6 +367,7 @@ func (h *docShareHandler) PublicRespond(w http.ResponseWriter, r *http.Request) 
 		ans    domain.PointAnswer
 		upload service.Uploader
 		size   int64
+		ok     bool
 	)
 	if withFile {
 		// Antes de leer hasta 30 MB: un enlace malo o de leer no gasta la subida.
@@ -369,38 +375,15 @@ func (h *docShareHandler) PublicRespond(w http.ResponseWriter, r *http.Request) 
 			publicShareError(w, err)
 			return
 		}
-		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(attachmentReadWindow))
-		r.Body = http.MaxBytesReader(w, r.Body, maxAttachmentBytes+maxAnswerJSON)
-		if err := r.ParseMultipartForm(maxAttachmentBytes); err != nil {
-			SendErrorResponse(w, http.StatusRequestEntityTooLarge, "The file is larger than 30 MB or the form is broken", "too-large")
+		if !h.readForm(w, r) {
 			return
 		}
 		ans = domain.PointAnswer{
 			PageID: r.FormValue("pageId"), Point: r.FormValue("point"), BaseHash: r.FormValue("baseHash"),
 			Name: r.FormValue("name"), Body: optionalForm(r, "body"),
 		}
-		file, header, err := r.FormFile("file")
-		if err != nil {
-			SendErrorResponse(w, http.StatusBadRequest, "The form has no file", "missing-file")
+		if upload, size, ok = h.formFile(w, r); !ok {
 			return
-		}
-		defer file.Close()
-		data, err := io.ReadAll(io.LimitReader(file, maxAttachmentBytes+1))
-		if err != nil || int64(len(data)) > maxAttachmentBytes {
-			SendErrorResponse(w, http.StatusRequestEntityTooLarge, "The file is larger than 30 MB", "too-large")
-			return
-		}
-		size = int64(len(data))
-		if h.images == nil || !h.images.Enabled() {
-			SendErrorResponse(w, http.StatusServiceUnavailable, "Files cannot be received right now", "image-service-not-configured")
-			return
-		}
-		upload = func(docID string) (*service.StoredFile, error) {
-			res, err := h.images.UploadFile(r.Context(), header.Filename, header.Header.Get("Content-Type"), data, "docs/"+docID+"/responses")
-			if err != nil {
-				return nil, &domain.PointError{Code: "file-rejected", Reason: "that file type is not accepted"}
-			}
-			return &service.StoredFile{Path: res.Key, FileName: header.Filename, ContentType: res.ContentType, Bytes: res.Bytes}, nil
 		}
 	} else {
 		raw, err := io.ReadAll(io.LimitReader(r.Body, maxAnswerJSON+1))
@@ -426,6 +409,45 @@ func (h *docShareHandler) PublicRespond(w http.ResponseWriter, r *http.Request) 
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	SendResult(w, http.StatusCreated, domain.APIResponse[*domain.PublicPointMessage]{Success: true, Data: out})
+}
+
+// readForm lee un formulario con fichero, con el tope de un adjunto.
+func (h *docShareHandler) readForm(w http.ResponseWriter, r *http.Request) bool {
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(attachmentReadWindow))
+	r.Body = http.MaxBytesReader(w, r.Body, maxAttachmentBytes+maxAnswerJSON)
+	if err := r.ParseMultipartForm(maxAttachmentBytes); err != nil {
+		SendErrorResponse(w, http.StatusRequestEntityTooLarge, "The file is larger than 30 MB or the form is broken", "too-large")
+		return false
+	}
+	return true
+}
+
+// formFile: el `file` del formulario, listo para subir a
+// `docs/<docID>/responses/` cuando el servicio haya dicho que sí.
+func (h *docShareHandler) formFile(w http.ResponseWriter, r *http.Request) (service.Uploader, int64, bool) {
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		SendErrorResponse(w, http.StatusBadRequest, "The form has no file", "missing-file")
+		return nil, 0, false
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxAttachmentBytes+1))
+	if err != nil || int64(len(data)) > maxAttachmentBytes {
+		SendErrorResponse(w, http.StatusRequestEntityTooLarge, "The file is larger than 30 MB", "too-large")
+		return nil, 0, false
+	}
+	if h.images == nil || !h.images.Enabled() {
+		SendErrorResponse(w, http.StatusServiceUnavailable, "Files cannot be received right now", "image-service-not-configured")
+		return nil, 0, false
+	}
+	upload := func(docID string) (*service.StoredFile, error) {
+		res, err := h.images.UploadFile(r.Context(), header.Filename, header.Header.Get("Content-Type"), data, "docs/"+docID+"/responses")
+		if err != nil {
+			return nil, &domain.PointError{Code: "file-rejected", Reason: "that file type is not accepted"}
+		}
+		return &service.StoredFile{Path: res.Key, FileName: header.Filename, ContentType: res.ContentType, Bytes: res.Bytes}, nil
+	}
+	return upload, int64(len(data)), true
 }
 
 func optionalForm(r *http.Request, name string) *string {

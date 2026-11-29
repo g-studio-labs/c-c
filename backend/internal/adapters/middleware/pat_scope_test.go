@@ -20,6 +20,10 @@ func TestEachEndpointAsksForTheRightScope(t *testing.T) {
 		method, path, want string
 	}{
 		{http.MethodPost, "/api/v1/task-lists/abc-123/tasks", domain.ScopeTasksWrite},
+		// Contestar en un punto y marcarlo (command-and-control-577).
+		{http.MethodPost, "/api/v1/docs/list/abc/pages/p1/points/1.1/messages", domain.ScopeDocsWrite},
+		{http.MethodPost, "/api/v1/docs/list/abc/pages/p1/points/_/messages", domain.ScopeDocsWrite},
+		{http.MethodPatch, "/api/v1/docs/list/abc/pages/p1/points/1.1", domain.ScopeDocsWrite},
 		// The tree a task lives in. Adding to it is append-only; removing from
 		// it is not on the allowlist at all.
 		{http.MethodPost, "/api/v1/task-spaces/", domain.ScopeTasksWrite},

@@ -12,6 +12,11 @@ import (
 func mountDocShareMemberRoutes(r chi.Router, h handler.DocShareHandler) {
 	r.Post("/{kind}/{ownerId}/pages/{pageId}/shares", h.Create)
 	r.Get("/{kind}/{ownerId}/pages/{pageId}/shares", h.List)
+	// Lo que contestan a una página compartida (command-and-control-577, P4).
+	r.Get("/{kind}/{ownerId}/pages/{pageId}/points", h.Points)
+	r.Get("/{kind}/{ownerId}/pages/{pageId}/points/wait", h.WaitPoints)
+	r.Post("/{kind}/{ownerId}/pages/{pageId}/points/{pointId}/messages", h.ReplyPoint)
+	r.Patch("/{kind}/{ownerId}/pages/{pageId}/points/{pointId}", h.SetPoint)
 }
 
 // mountDocShareRoutes: revocar y la puerta pública. Aparte para que la prueba
@@ -20,6 +25,8 @@ func mountDocShareRoutes(r chi.Router, h handler.DocShareHandler) {
 	r.With(middleware.AuthMiddleware).Delete("/api/v1/doc-shares/{id}", h.Revoke)
 	// Todos los enlaces vivos de la organización (command-and-control-577).
 	r.With(middleware.AuthMiddleware).Get("/api/v1/organizations/{orgId}/doc-shares", h.ListForOrg)
+	// El fichero de un mensaje de un punto, para los miembros.
+	r.With(middleware.AuthMiddleware).Get("/api/v1/doc-point-messages/{id}/attachment", h.MemberMessageAttachment)
 
 	// La puerta de quien no tiene cuenta. **Sin JWT, a propósito, y sólo estas
 	// cinco**: las abre el token de `X-Doc-Share`. Leer el árbol, sus adjuntos

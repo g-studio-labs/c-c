@@ -552,6 +552,14 @@ var patWritable = []struct {
 	// puede leer los documentos.
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/docs/[^/]+/[^/]+/pages/[^/]+/shares/?$`), domain.ScopeDocsShare},
 	{http.MethodDelete, regexp.MustCompile(`^/api/v1/doc-shares/[^/]+$`), domain.ScopeDocsShare},
+	// Contestar dentro de un punto de una página compartida, y marcarlo
+	// aplicado o descartado o ponerle su destino oculto
+	// (command-and-control-577, P4). Las dos con el permiso de escribir
+	// documentación: contestar sólo añade al hilo, y marcar deja su línea en
+	// él, sin tocar el cuerpo de la página. Es lo que el agente hace al
+	// terminar de aplicar. Leer los hilos y esperar respuestas son GET.
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/docs/[^/]+/[^/]+/pages/[^/]+/points/[^/]+/messages/?$`), domain.ScopeDocsWrite},
+	{http.MethodPatch, regexp.MustCompile(`^/api/v1/docs/[^/]+/[^/]+/pages/[^/]+/points/[^/]+$`), domain.ScopeDocsWrite},
 }
 
 // patScopeFor reports the scope this request needs, and whether it's reachable

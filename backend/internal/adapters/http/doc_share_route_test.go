@@ -35,6 +35,13 @@ func (stubShares) PublicRespond(w http.ResponseWriter, r *http.Request)    { ok(
 func (stubShares) PublicMessageAttachment(w http.ResponseWriter, r *http.Request) {
 	ok(w, r)
 }
+func (stubShares) Points(w http.ResponseWriter, r *http.Request)     { ok(w, r) }
+func (stubShares) WaitPoints(w http.ResponseWriter, r *http.Request) { ok(w, r) }
+func (stubShares) ReplyPoint(w http.ResponseWriter, r *http.Request) { ok(w, r) }
+func (stubShares) SetPoint(w http.ResponseWriter, r *http.Request)   { ok(w, r) }
+func (stubShares) MemberMessageAttachment(w http.ResponseWriter, r *http.Request) {
+	ok(w, r)
+}
 
 // Sin JWT sólo entran las cinco rutas públicas, con la lista exacta; revocar
 // y la lista de la organización piden sesión. Colgar una ruta pública más (o
@@ -71,7 +78,7 @@ func TestOnlyTheFivePublicDocShareRoutesSkipAuth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if seen != 7 || open != len(public) {
+	if seen != 8 || open != len(public) {
 		t.Fatalf("the walk saw %d routes and %d public ones", seen, open)
 	}
 }
@@ -350,5 +357,79 @@ func TestTheSharedPageWithoutTokenShowsNothing(t *testing.T) {
 	if rec := publicCall(r, http.MethodPost, "/api/v1/shared-docs/messages", created.Data.Link, key, bad); rec.Code != http.StatusUnprocessableEntity ||
 		!strings.Contains(rec.Body.String(), "point-unknown") || !strings.Contains(rec.Body.String(), "no point 7") {
 		t.Fatalf("an unknown point: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// El equipo propone, no vota: un mensaje de un miembro con `verdict` o
+// `choice` se rechaza diciendo el campo, y uno con texto entra como del
+// equipo, verificado y sin contar en el consenso. Por el enrutado de verdad,
+// con un token de `docs:write` (lo que usa el agente).
+//
+// Roturas que atrapa: aceptar campos de más en la puerta de miembros (un voto
+// colado como texto que nadie ve); contar el mensaje de un miembro como voto.
+func TestAMemberMessageCannotVote(t *testing.T) {
+	db := docShareDB(t)
+	r := shareRouter(t, db)
+	sp := &domain.TaskSpace{OrgID: "org1", Name: "Proteus"}
+	db.Create(sp)
+	l := &domain.TaskList{SpaceID: sp.ID, Name: "Apps"}
+	db.Create(l)
+	p, err := repository.NewDocRepository(db).CreatePage("org1", domain.DocOwnerList, l.ID,
+		domain.CreateDocPageRequest{Title: "Propuesta", Body: "- [[1 aprobar]] Título nuevo\n- [[2 elegir:A,B]] Portada"}, "u-org1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	points := "/api/v1/docs/list/" + l.ID + "/pages/" + p.ID + "/points"
+	for _, body := range []string{`{"body":"sí","verdict":"approve"}`, `{"body":"la A","choice":"A"}`} {
+		rec := call(r, http.MethodPost, points+"/1/messages", "org1_docs:write", body)
+		if rec.Code != http.StatusBadRequest || (!strings.Contains(rec.Body.String(), "verdict") && !strings.Contains(rec.Body.String(), "choice")) {
+			t.Errorf("a member votes with %s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	if rec := call(r, http.MethodPost, points+"/1/messages", "org1_", `{"body":"de acuerdo"}`); rec.Code != http.StatusForbidden {
+		t.Errorf("a token without docs:write replies: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call(r, http.MethodPost, points+"/1/messages", "org2_docs:write", `{"body":"de acuerdo"}`); rec.Code != http.StatusNotFound {
+		t.Errorf("an outsider replies: %d %s", rec.Code, rec.Body)
+	}
+	rec := call(r, http.MethodPost, points+"/1/messages", "org1_docs:write", `{"body":"de acuerdo"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("a member replies: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call(r, http.MethodPost, points+"/_/messages", "org1_docs:write", `{"body":"en general, bien"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("a member comments on the page: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call(r, http.MethodPost, points+"/9/messages", "org1_docs:write", `{"body":"x"}`); rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("a reply to an unknown point: %d %s", rec.Code, rec.Body)
+	}
+
+	rec = call(r, http.MethodGet, points+"?since=0", "org1_", "")
+	var got struct {
+		Data domain.MemberPoints `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("reading the points: %d %s", rec.Code, rec.Body)
+	}
+	if len(got.Data.Points) != 2 || got.Data.Points[0].ID != "1" || len(got.Data.General) != 1 || got.Data.Cursor != 2 {
+		t.Fatalf("the points: %+v", got.Data)
+	}
+	pt := got.Data.Points[0]
+	if pt.Consensus.State != domain.ConsensusNone || len(pt.Consensus.Votes) != 0 || pt.Pending {
+		t.Fatalf("a member message counted as a vote or as pending: %+v", pt)
+	}
+	if m := pt.Messages[0]; m.Author.External || !m.Author.Verified || !m.Author.ViaAgent || m.Verdict != nil {
+		t.Fatalf("the member message: %+v", m)
+	}
+
+	// Marcar también pide docs:write, y un campo de más se rechaza.
+	if rec := call(r, http.MethodPatch, points+"/1", "org1_", `{"status":"applied"}`); rec.Code != http.StatusForbidden {
+		t.Errorf("a token without docs:write marks: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call(r, http.MethodPatch, points+"/1", "org1_docs:write", `{"status":"applied","verdict":"approve"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("an unknown field when marking: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call(r, http.MethodPatch, points+"/1", "org1_docs:write", `{"status":"applied","sha":"a1b2c3d"}`); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), `"appliedSha":"a1b2c3d"`) {
+		t.Errorf("marking applied: %d %s", rec.Code, rec.Body)
 	}
 }

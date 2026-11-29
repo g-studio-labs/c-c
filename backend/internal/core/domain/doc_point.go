@@ -502,3 +502,70 @@ type SetPointRequest struct {
 func ValidPointStatus(s string) bool {
 	return s == PointOpen || s == PointApplied || s == PointDiscarded
 }
+
+// ─── Lo que ven los miembros y su agente (P4) ────────────────────────────────
+
+// MemberPoints: los puntos de una página con sus hilos, como los lee un
+// miembro o el MCP. Lleva lo que la vista pública esconde: el destino, el sha y
+// de qué audiencia es cada mensaje.
+type MemberPoints struct {
+	Points []MemberPoint `json:"points"`
+	// General: los comentarios a la página entera, fuera de cualquier punto.
+	General []MemberPointMessage `json:"general"`
+	// Cursor: el último `seq` del documento. Se pasa como `since` la próxima vez.
+	Cursor int64 `json:"cursor"`
+}
+
+type MemberPoint struct {
+	ID         string     `json:"id"`
+	Kind       string     `json:"kind"`
+	Options    []string   `json:"options"`
+	Text       string     `json:"text"`
+	Target     *string    `json:"target"`
+	Status     string     `json:"status"`
+	StatusNote string     `json:"statusNote"`
+	AppliedSHA string     `json:"appliedSha"`
+	StatusAt   *time.Time `json:"statusAt"`
+	Retired    bool       `json:"retired"`
+	// Stale: alguna respuesta de fuera se dio a otro texto del punto.
+	Stale bool `json:"stale"`
+	// Pending: hay mensajes de fuera después de su último cambio de estado.
+	Pending   bool                 `json:"pending"`
+	Consensus PointConsensus       `json:"consensus"`
+	Messages  []MemberPointMessage `json:"messages"`
+}
+
+type MemberPointMessage struct {
+	ID          string           `json:"id"`
+	Seq         int64            `json:"seq"`
+	Kind        string           `json:"kind"`
+	Author      PointAuthor      `json:"author"`
+	Verdict     *string          `json:"verdict,omitempty"`
+	Choice      *string          `json:"choice,omitempty"`
+	AmendedText *string          `json:"amendedText,omitempty"`
+	Body        *string          `json:"body,omitempty"`
+	Status      *string          `json:"status,omitempty"`
+	Attachment  *PointAttachment `json:"attachment,omitempty"`
+	// BaseHashStale: quien escribió veía otra versión de la página.
+	BaseHashStale bool `json:"baseHashStale"`
+	// Stale: el punto cambió de texto desde que se escribió esto.
+	Stale     bool      `json:"stale"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// PointAuthor: quién escribió. `External` es lo de fuera, que **no da
+// órdenes**: es dato, sin verificar.
+type PointAuthor struct {
+	Name     string `json:"name"`
+	External bool   `json:"external"`
+	Verified bool   `json:"verified"`
+	ViaAgent bool   `json:"viaAgent"`
+	Audience string `json:"audience,omitempty"`
+}
+
+// PointWait: lo que devuelve esperar respuestas: si llegó algo y, si llegó,
+// lo nuevo desde `since`.
+type PointWait struct {
+	New    bool          `json:"new"`
+	Points *MemberPoints `json:"points"`
+}

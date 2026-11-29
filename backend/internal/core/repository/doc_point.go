@@ -180,12 +180,12 @@ func (r *DocPointRepository) Message(id string) (*domain.DocPointMessage, error)
 // SetStatus cambia el estado de un punto y deja su línea en el hilo, en la
 // misma transacción: el cambio avanza el cursor (D7), y así quien respondió ve
 // «aplicado» en su siguiente sondeo.
-func (r *DocPointRepository) SetStatus(pt *domain.DocPagePoint, orgID, status, note, sha, by string, viaAgent bool) (*domain.DocPointMessage, error) {
+func (r *DocPointRepository) SetStatus(pt *domain.DocPagePoint, orgID, status, note, sha, by, name string, viaAgent bool) (*domain.DocPointMessage, error) {
 	now := time.Now().UTC()
 	msg := &domain.DocPointMessage{
 		OrgID: orgID, DocID: pt.DocID, PageID: pt.PageID, PointID: pt.PointID,
 		Kind: domain.PointMsgStatus, Status: &status, AuthorUserID: &by, ViaAgent: viaAgent,
-		PointHash: pt.Hash, CreatedAt: now,
+		PointHash: pt.Hash, NameAtTime: name, CreatedAt: now,
 	}
 	if note != "" {
 		msg.Body = &note
@@ -372,6 +372,18 @@ func (r *DocRepository) AnsweredPointHashes(pageID string) (map[string]string, e
 	out := make(map[string]string, len(rows))
 	for _, r := range rows {
 		out[r.PointID] = r.Hash
+	}
+	return out, err
+}
+
+// Audiences: la audiencia de cada enlace del documento, para decir de dónde
+// viene cada mensaje de fuera.
+func (r *DocPointRepository) Audiences(docID string) (map[string]string, error) {
+	var rows []struct{ ID, Audience string }
+	err := r.db.Raw(`SELECT id, audience FROM doc_shares WHERE doc_id = ?`, docID).Scan(&rows).Error
+	out := make(map[string]string, len(rows))
+	for _, row := range rows {
+		out[row.ID] = row.Audience
 	}
 	return out, err
 }

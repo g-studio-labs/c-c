@@ -54,6 +54,10 @@ type DocShareService struct {
 	// waitCap y afterCheck: como en RequestService.Wait.
 	waitCap    time.Duration
 	afterCheck func()
+	// waitChecked: justo tras la primera mirada a la base de WaitPoints, si no
+	// había nada. Es donde una prueba deja caer una respuesta para comprobar
+	// que la suscripción ya estaba puesta.
+	waitChecked func()
 }
 
 func NewDocShareService(repo *repository.DocShareRepository, docs *repository.DocRepository) *DocShareService {
@@ -617,4 +621,5 @@ func (s *DocShareService) PublicAttachment(token, attachmentID string) (*domain.
 // afterMessage: lo que pasa cuando un hilo crece (despertar y avisar). Ver
 // doc_point_notify.go.
 func (s *DocShareService) afterMessage(sh *domain.DocShare, page *domain.DocPage, m *domain.DocPointMessage) {
+	s.publishPointEvent(m)
 }
