@@ -66,3 +66,7 @@ jobs:
         run: |
           cargo build --locked
           ./target/debug/cac-desktop --version
+
+      - name: Weak-link check (macOS)
+        if: runner.os == 'macOS'
+        run: bash packaging/macos/check-weak-frameworks.sh target/debug/cac-desktop

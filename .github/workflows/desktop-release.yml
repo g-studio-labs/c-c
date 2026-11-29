@@ -167,11 +167,12 @@ jobs:
         working-directory: desktop
 
     env:
-      # 12.3: libwebrtc (la voz) enlaza `ScreenCaptureKit` en fuerte y ese
-      # framework es de macOS 12.3; GPUI pediría 12.0, pero con ese mínimo la
-      # app no arrancaría en 12.0–12.2. La misma que declara el `Info.plist`
-      # (`LSMinimumSystemVersion`). Fuera de macOS no hace nada.
-      MACOSX_DEPLOYMENT_TARGET: "12.3"
+      # 12.0, lo que pide GPUI. libwebrtc enlaza `ScreenCaptureKit` (12.3) en
+      # débil (medido con `otool -l`), así que no impide arrancar en 12.0; el
+      # paso «Weak-link check» vigila que ningún framework posterior pase a
+      # fuerte. La misma que declara el `Info.plist` (`LSMinimumSystemVersion`).
+      # Fuera de macOS no hace nada.
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
 
     steps:
       - uses: actions/checkout@v4
@@ -191,9 +192,11 @@ jobs:
       - name: Build
         run: cargo build --release --locked
 
-      # Humo: `-ObjC` (macOS) y `+crt-static` (Windows) compilan igual sin
-      # ellas y revientan al arrancar; `--version` sale antes de abrir GPUI,
-      # pero después de los inicializadores estáticos de libwebrtc.
+      # Humo: `-ObjC` (macOS) compila igual sin ella y revienta al arrancar;
+      # `--version` sale antes de abrir GPUI, pero después de los
+      # inicializadores estáticos de libwebrtc. `+crt-static` no lo ve este
+      # humo (el runner de Windows trae el redistribuible de VC++; quitarla
+      # rompe al enlazar): la guarda `the_desktop_link_flags_the_voice_needs_are_set`.
       - name: Smoke test (Linux, Windows, macOS arm64)
         shell: bash
         run: ./target/release/cac-desktop --version
@@ -277,6 +280,13 @@ jobs:
           else
             echo "::warning::Sin Rosetta en este runner: el binario x86_64 sólo se ha enlazado, no se ha arrancado."
           fi
+
+      - name: Weak-link check (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          bash packaging/macos/check-weak-frameworks.sh \
+            target/release/cac-desktop \
+            target/x86_64-apple-darwin/release/cac-desktop
 
       - name: Package (macOS x86_64)
         if: runner.os == 'macOS'

@@ -234,7 +234,7 @@ mod tests {
     /// 29-nov-2026 estaba detrás de `cfg(target_os = "linux")` y en Windows
     /// «Entrar a voz» parpadeaba y volvía (command-and-control-585/586).
     ///
-    /// Roturas que atrapa: devolver `cac-voice` a la sección de Linux; volver
+    /// Roturas que atrapa: devolver `cac-voice` a la sección de Linux; cualquier `cfg(` (también `cfg(unix)`) sobre `mod voice_engine` o `LiveVoice`; `Publishable` con valores fijos en vez de `capabilities()`; volver
     /// a atar a Linux el motor de `main.rs` o los ajustes de `voice_settings.rs`.
     #[test]
     fn voice_is_not_tied_to_linux() {
@@ -258,6 +258,21 @@ mod tests {
                 assert!(!code.contains("target_os=\"linux\""), "{name}:{}: la voz no va tras cfg(target_os = \"linux\")", number + 1);
             }
         }
+        // Ningún `cfg(` (tampoco `cfg(unix)`) sobre el módulo del motor ni sobre
+        // lo que instala `LiveVoice` en `main.rs`: ni en su línea ni en la anterior.
+        let code_of = |line: &str| -> String { line.split("//").next().unwrap_or("").split_whitespace().collect() };
+        let main_lines: Vec<String> = include_str!("main.rs").lines().map(code_of).collect();
+        for (number, code) in main_lines.iter().enumerate() {
+            if code.contains("modvoice_engine") || code.contains("LiveVoice") {
+                let previous = number.checked_sub(1).map(|n| main_lines[n].as_str()).unwrap_or("");
+                assert!(!code.contains("cfg(") && !previous.contains("cfg("), "main.rs:{}: la voz no va tras ningún cfg(", number + 1);
+            }
+        }
+        // El cableado pregunta al sistema qué se puede publicar, no pone valores fijos.
+        let voice = include_str!("voice.rs").split_whitespace().collect::<String>();
+        assert!(voice.contains("resolve_publishable(cx.try_global::<Publishable>().copied(),cac_voice::capabilities())"), "publishable(cx) no usa cac_voice::capabilities()");
+        let main = include_str!("main.rs").split_whitespace().collect::<String>();
+        assert!(main.contains("voice::Publishable::from(cac_voice::capabilities())"), "main.rs no pone Publishable desde cac_voice::capabilities()");
     }
 
     /// Cada evento del motor llega al core como el mismo evento.
