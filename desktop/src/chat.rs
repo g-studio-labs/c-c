@@ -433,12 +433,19 @@ impl ChatView {
         let svg = cx.svg_renderer();
         let answer = Backend::ask(cx, move |core| async move { core.chat().picture(&path).await });
         cx.spawn_in(window, async move |this, cx| {
-            let png = match answer.await {
-                Ok(Ok(picture)) => cx.background_spawn(async move { crate::clipboard_image::png_of(picture, svg) }).await,
+            let clip = match answer.await {
+                Ok(Ok(picture)) => cx.background_spawn(async move { crate::clipboard_image::prepare(picture, svg) }).await,
                 _ => None,
             };
+            let copied = match clip {
+                Some(clip) => match this.update(cx, |_, cx| crate::clipboard_image::put(cx, clip)) {
+                    Ok(task) => task.await,
+                    Err(_) => return,
+                },
+                None => false,
+            };
             this.update(cx, |this, cx| {
-                if png.is_some_and(|png| crate::clipboard_image::put_image(cx, &png)) {
+                if copied {
                     this.say(tr(cx, "chat:pictureCopied"), cx);
                 } else {
                     cx.write_to_clipboard(ClipboardItem::new_string(link));
@@ -1925,6 +1932,27 @@ mod tests {
         press(window, "c", cx);
         cx.run_until_parked();
         assert_eq!(clipboard_now(cx), (None, Some("sin copiar".into())));
+        stop(cx);
+    }
+
+    /// Si el sistema rechaza la imagen que sí se bajó, se copia su enlace y
+    /// se dice.
+    ///
+    /// Roturas que atrapa: no mirar si el sistema la aceptó (diría «Imagen
+    /// copiada» sin haber copiado nada); no caer al enlace.
+    #[gpui_kit::test]
+    fn when_the_system_rejects_the_picture_its_link_is_copied(cx: &mut TestAppContext) {
+        let server = server();
+        let png = include_bytes!("../../core/tests/fixtures/gray_600x200.png").to_vec();
+        let window = viewer_on_the_second(&server, &png, true, cx);
+        cx.update(|cx| cx.set_global(crate::clipboard_image::Rejecting));
+        click(window, "picture-viewer-copy", cx);
+        wait_until(cx, "se copia el enlace", |cx| clipboard_now(cx).1.is_some());
+        let (image, text) = clipboard_now(cx);
+        assert_eq!(image, None);
+        assert!(text.unwrap().ends_with("/api/v1/task-spaces/a/chat/attachments/p2/raw"));
+        wait_until(cx, "se avisa", |cx| on_screen(window, "picture-viewer-notice", cx));
+        assert_eq!(label(window, "picture-viewer-notice", cx), "No se pudo copiar la imagen: se copió su enlace");
         stop(cx);
     }
 
