@@ -65,6 +65,13 @@ libc = "0.2"
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1.34"
 
+# Copiar una imagen (command-and-control-592): el portapapeles de GPUI en Linux,
+# en X11 y en Wayland, sólo escribe texto (lo medimos leyendo gpui-pre-linux),
+# así que la imagen sale al sistema por aquí. Versión exacta; en macOS y
+# Windows lo hace GPUI y no entra.
+[target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "=3.6.1", default-features = false, features = ["image-data", "wayland-data-control"] }
+
 # El `.deb`, con `cargo deb` (cargo-deb): lee esto y no necesita ni `dpkg` ni
 # ser root, así que sale igual en el CI que en una máquina que no es Debian.
 # El nombre del lanzador y de los iconos es el identificador de la app
