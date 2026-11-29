@@ -31,6 +31,7 @@ use std::time::Duration;
 use cac_core::{BodyFile, CallCard, Conversation, MessageBody, ThreadLine, ThreadLink, ThreadMessage};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
@@ -114,7 +115,7 @@ pub struct ChatView {
     pub(crate) recent_lists: Vec<String>,
     /// Algo que decir un momento, y cuál de los avisos es (para que el que
     /// lo quita no quite otro posterior).
-    notice: Option<(u64, String)>,
+    pub(crate) notice: Option<(u64, String)>,
     notices: u64,
     /// El mensaje al que acaba de llevar una cita.
     flash: Option<String>,
@@ -423,6 +424,32 @@ impl ChatView {
         .detach();
     }
 
+    /// Copia una imagen de un mensaje al portapapeles: la imagen, en PNG. Si
+    /// no se puede (no se baja, o esta app no sabe leerla, o el sistema no
+    /// la admite) se copia su enlace y se dice.
+    pub(crate) fn copy_picture(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        let base = Backend::core(cx).base_url().trim_end_matches('/').to_string();
+        let link = format!("{base}{path}");
+        let svg = cx.svg_renderer();
+        let answer = Backend::ask(cx, move |core| async move { core.chat().picture(&path).await });
+        cx.spawn_in(window, async move |this, cx| {
+            let png = match answer.await {
+                Ok(Ok(picture)) => cx.background_spawn(async move { crate::clipboard_image::png_of(picture, svg) }).await,
+                _ => None,
+            };
+            this.update(cx, |this, cx| {
+                if png.is_some_and(|png| crate::clipboard_image::put_image(cx, &png)) {
+                    this.say(tr(cx, "chat:pictureCopied"), cx);
+                } else {
+                    cx.write_to_clipboard(ClipboardItem::new_string(link));
+                    this.say(tr(cx, "chat:pictureCopiedAsLink"), cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// El mensaje de esa fila, partido. Se parte una vez y se guarda hasta
     /// que su texto cambie.
     fn body_of(&mut self, index: usize, cx: &App) -> Rc<Body> {
@@ -636,7 +663,9 @@ impl ChatView {
                     .into_any_element()
             }
         };
+        let (view, copy_path, copy_label) = (cx.entity().downgrade(), picture.path.clone(), tr(cx, "chat:copyPicture"));
         div()
+            .id(SharedString::from(format!("thread-picture-box-{}", picture.path)))
             .group(group.clone())
             .relative()
             .flex_none()
@@ -664,6 +693,15 @@ impl ChatView {
                         .on_click(cx.listener(move |this, _, window, cx| this.save_file(save.path.clone(), save_name.clone(), window, cx))),
                 ),
             )
+            .test_support()
+            // El clic derecho de una imagen: copiarla.
+            .context_menu(move |menu, _, _| {
+                let (view, path) = (view.clone(), copy_path.clone());
+                menu.item(PopupMenuItem::new(copy_label.clone()).on_click(move |_, window, cx| {
+                    let path = path.clone();
+                    let _ = view.update(cx, |this, cx| this.copy_picture(path, window, cx));
+                }))
+            })
     }
 
     /// Un fichero de un mensaje que no es una imagen: el clip y su nombre,
@@ -1819,6 +1857,129 @@ mod tests {
         for path in &opened {
             let _ = std::fs::remove_dir_all(path.parent().unwrap());
         }
+        stop(cx);
+    }
+
+    /// Lo que hay en el portapapeles: los bytes de la imagen, o el texto.
+    fn clipboard_now(cx: &mut TestAppContext) -> (Option<Vec<u8>>, Option<String>) {
+        let item = cx.update(|cx| cx.read_from_clipboard());
+        let Some(item) = item else { return (None, None) };
+        let image = item.entries().iter().find_map(|entry| match entry {
+            gpui_kit::ClipboardEntry::Image(image) => Some(image.bytes().to_vec()),
+            _ => None,
+        });
+        (image, item.text())
+    }
+
+    /// Un chat con dos imágenes del servidor, y el visor abierto en la
+    /// segunda. Con `second_is_an_image` falso, lo que el servidor da para
+    /// ella no es una imagen.
+    fn viewer_on_the_second(server: &FakeServer, png: &[u8], second_is_an_image: bool, cx: &mut TestAppContext) -> AnyWindowHandle {
+        let raw = |id: &str| format!("/api/v1/task-spaces/a/chat/attachments/{id}/raw");
+        server.mount(get(&raw("p1")).and(header("Authorization", "Bearer access")).respond_with(ResponseTemplate::new(200).set_body_raw(png.to_vec(), "image/png")));
+        let second = if second_is_an_image { ResponseTemplate::new(200).set_body_raw(png.to_vec(), "image/png") } else { ResponseTemplate::new(200).set_body_raw(b"no soy una imagen".to_vec(), "text/plain") };
+        server.mount(get(&raw("p2")).and(header("Authorization", "Bearer access")).respond_with(second));
+        let messages = vec![
+            line("m1", "u2", "Luis Mora", &format!("![uno.png]({})", raw("p1")), 5, 1),
+            line("m2", "u2", "Luis Mora", &format!("![dos.png]({})", raw("p2")), 5, 2),
+        ];
+        mount_history(server, CHAT_A, &history(messages), Duration::ZERO);
+        let (window, _) = open(server, cx);
+        enter(window, channel("a"), cx);
+        wait_until(cx, "se pintan las miniaturas", |cx| on_screen(window, &format!("thread-thumb-{}", raw("p1")), cx) && (on_screen(window, &format!("thread-thumb-{}", raw("p2")), cx) || on_screen(window, &format!("thread-thumb-missing-{}", raw("p2")), cx)));
+        click(window, &format!("thread-picture-{}", raw("p2")), cx);
+        wait_until(cx, "se abre el visor", |cx| on_screen(window, "picture-viewer", cx));
+        window
+    }
+
+    /// El botón «Copiar» del visor y Ctrl+C ponen en el portapapeles la
+    /// imagen que se ve (no su enlace) y lo dicen.
+    ///
+    /// Roturas que atrapa: copiar la dirección en vez de la imagen; un botón
+    /// que no hace nada; Ctrl+C sin efecto; copiar la imagen de al lado en
+    /// vez de la que se ve; no avisar de que se copió.
+    #[gpui_kit::test]
+    fn the_viewer_copies_the_picture_and_not_its_link(cx: &mut TestAppContext) {
+        let server = server();
+        let png = include_bytes!("../../core/tests/fixtures/gray_600x200.png").to_vec();
+        let window = viewer_on_the_second(&server, &png, true, cx);
+        cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("antes".into())));
+
+        click(window, "picture-viewer-copy", cx);
+        wait_until(cx, "se copia la imagen", |cx| clipboard_now(cx).0.is_some());
+        let (image, text) = clipboard_now(cx);
+        assert_eq!(image.unwrap(), png);
+        assert_eq!(text, None, "con la imagen se copió también un texto");
+        wait_until(cx, "se avisa", |cx| on_screen(window, "picture-viewer-notice", cx));
+        assert_eq!(label(window, "picture-viewer-notice", cx), "Imagen copiada");
+        // Y sólo se pidió la que se ve (más las de al lado, que ya estaban).
+        assert!(server.requests().iter().filter(|request| request.url.path().ends_with("p1/raw")).count() <= 2);
+
+        // Ctrl+C, también.
+        cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("otra vez".into())));
+        press(window, "secondary-c", cx);
+        wait_until(cx, "se copia con el teclado", |cx| clipboard_now(cx).0.is_some());
+        assert_eq!(clipboard_now(cx).0.unwrap(), png);
+        // Una «c» sola no copia.
+        cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("sin copiar".into())));
+        press(window, "c", cx);
+        cx.run_until_parked();
+        assert_eq!(clipboard_now(cx), (None, Some("sin copiar".into())));
+        stop(cx);
+    }
+
+    /// Si la imagen no se puede copiar, se copia su enlace y se dice.
+    ///
+    /// Roturas que atrapa: quedarse sin copiar nada y sin decirlo; copiar el
+    /// enlace sin avisar de que no es la imagen.
+    #[gpui_kit::test]
+    fn when_the_picture_cannot_be_copied_its_link_is_and_it_says_so(cx: &mut TestAppContext) {
+        let server = server();
+        let png = include_bytes!("../../core/tests/fixtures/gray_600x200.png").to_vec();
+        // Lo que hay en el servidor no es una imagen: no hay qué copiar.
+        let window = viewer_on_the_second(&server, &png, false, cx);
+        click(window, "picture-viewer-copy", cx);
+        wait_until(cx, "se copia el enlace", |cx| clipboard_now(cx).1.is_some());
+        let (image, text) = clipboard_now(cx);
+        assert_eq!(image, None);
+        assert!(text.unwrap().ends_with("/api/v1/task-spaces/a/chat/attachments/p2/raw"));
+        wait_until(cx, "se avisa", |cx| on_screen(window, "picture-viewer-notice", cx));
+        assert_eq!(label(window, "picture-viewer-notice", cx), "No se pudo copiar la imagen: se copió su enlace");
+        stop(cx);
+    }
+
+    /// El clic derecho de una imagen del chat ofrece «Copiar imagen», y
+    /// copia esa imagen.
+    ///
+    /// Roturas que atrapa: una imagen sin menú; un menú sin «Copiar imagen»;
+    /// que copie otra imagen o el enlace.
+    #[gpui_kit::test]
+    fn right_clicking_a_picture_offers_to_copy_it(cx: &mut TestAppContext) {
+        let server = server();
+        let png = include_bytes!("../../core/tests/fixtures/gray_600x200.png").to_vec();
+        let raw = |id: &str| format!("/api/v1/task-spaces/a/chat/attachments/{id}/raw");
+        server.mount(get(&raw("p1")).and(header("Authorization", "Bearer access")).respond_with(ResponseTemplate::new(200).set_body_raw(png.clone(), "image/png")));
+        mount_history(&server, CHAT_A, &history(vec![line("m1", "u2", "Luis Mora", &format!("![uno.png]({})", raw("p1")), 5, 1)]), Duration::ZERO);
+        let (window, _) = open(&server, cx);
+        enter(window, channel("a"), cx);
+        wait_until(cx, "se pinta la miniatura", |cx| on_screen(window, &format!("thread-thumb-{}", raw("p1")), cx));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.right_click(gpui_kit::SharedString::from(format!("thread-picture-box-{}", raw("p1"))), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        // La primera (y única) fila del menú.
+        let entry = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find(gpui_kit::ElementId::Integer(0)).and_then(|found| found.label().map(str::to_string))
+            })
+            .unwrap();
+        assert_eq!(entry.as_deref(), Some("Copiar imagen"), "el menú no ofrece copiar la imagen");
+        cx.update_window(window, |_, window, cx| window.click(gpui_kit::ElementId::Integer(0), cx)).unwrap();
+        wait_until(cx, "se copia la imagen", |cx| clipboard_now(cx).0.is_some());
+        assert_eq!(clipboard_now(cx).0.unwrap(), png);
         stop(cx);
     }
 

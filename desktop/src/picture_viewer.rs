@@ -56,6 +56,13 @@ impl ChatView {
         }
     }
 
+    /// Copia la imagen que se está viendo.
+    fn copy_viewed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(path) = self.viewer.as_ref().map(|viewer| viewer.path.clone()) {
+            self.copy_picture(path, window, cx);
+        }
+    }
+
     fn close_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.viewer = None;
         // Se vuelve a escribir donde se estaba.
@@ -122,6 +129,21 @@ impl ChatView {
         };
 
         let (save_path, save_name, open_path, open_name) = (picture.path.clone(), name.clone(), picture.path.clone(), name.clone());
+        let notice = self.notice.clone().map(|(_, said)| {
+            div().absolute().bottom_6().left_0().right_0().flex().justify_center().child(
+                div()
+                    .id("picture-viewer-notice")
+                    .rounded(px(8.))
+                    .bg(white.opacity(0.16))
+                    .px_3()
+                    .py_1()
+                    .leading_xs()
+                    .text_color(white)
+                    .aria_label(said.clone())
+                    .child(said)
+                    .test_support(),
+            )
+        });
         let bar = div()
             .absolute()
             .top_0()
@@ -145,6 +167,14 @@ impl ChatView {
                     .child(div().truncate().text_color(white.opacity(0.7)).child(picture.author.clone())),
             )
             .child(div().id("picture-viewer-count").flex_none().text_color(white.opacity(0.7)).aria_label(count.clone()).child(count).test_support())
+            .child(
+                Button::new("picture-viewer-copy")
+                    .ghost()
+                    .small()
+                    .icon(Icon::new(Lucide::Copy))
+                    .tooltip(tr(cx, "common:admin.copy"))
+                    .on_click(cx.listener(|this, _, window, cx| this.copy_viewed(window, cx))),
+            )
             .child(
                 Button::new("picture-viewer-save")
                     .ghost()
@@ -204,6 +234,11 @@ impl ChatView {
                                 this.step_viewer(1, cx);
                                 cx.stop_propagation();
                             }
+                            // Ctrl+C, o ⌘C en macOS.
+                            "c" if event.keystroke.modifiers.secondary(cx) => {
+                                this.copy_viewed(window, cx);
+                                cx.stop_propagation();
+                            }
                             "escape" => {
                                 this.close_viewer(window, cx);
                                 cx.stop_propagation();
@@ -214,6 +249,7 @@ impl ChatView {
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.close_viewer(window, cx)))
                         .child(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(shown))
                         .child(bar)
+                        .children(notice)
                         .children(previous.map(|this| this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())))
                         .children(next.map(|this| this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())))
                         .test_support(),

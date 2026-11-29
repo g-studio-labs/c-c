@@ -21,6 +21,7 @@ mod brand;
 mod calendar;
 mod channel_tabs;
 mod chat;
+mod clipboard_image;
 mod composer;
 mod comms;
 mod crash_log;
