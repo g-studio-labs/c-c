@@ -250,6 +250,14 @@ fn the_detector_hears_440_and_nothing_else() {
     let sine = |hz: f64| -> Vec<f64> { (0..WINDOW).map(|n| (2.0 * PI * hz * n as f64 / SAMPLE_RATE as f64).sin() * 8_000.0).collect() };
     assert!(Measure::of(&sine(TONE_HZ)).is_the_tone(), "{:?}", Measure::of(&sine(TONE_HZ)));
     assert!(!Measure::of(&sine(DECOY_HZ)).is_the_tone(), "el señuelo pasa por el tono");
+    let mixed: Vec<f64> = sine(TONE_HZ).iter().zip(sine(DECOY_HZ)).map(|(a, b)| a + b).collect();
+    assert!(!Measure::of(&mixed).is_the_tone(), "una mezcla de 440 Hz y el señuelo al mismo nivel pasa por el tono");
+    // Con el tono tres veces más fuerte pasa de la mitad de la energía (90 %
+    // contra 10 %): sólo el cociente con el señuelo lo rechaza.
+    let dominant: Vec<f64> = sine(TONE_HZ).iter().zip(sine(DECOY_HZ)).map(|(a, b)| a + b / 3.0).collect();
+    let m = Measure::of(&dominant);
+    assert!(m.tone_share >= MIN_TONE_SHARE && m.rms >= MIN_RMS, "la mezcla dominante tiene que pasar los otros umbrales: {m:?}");
+    assert!(!m.is_the_tone(), "un tono con el señuelo colado (10 % de la energía) pasa por el tono: {m:?}");
     assert!(!Measure::of(&vec![0.0; WINDOW]).is_the_tone(), "el silencio pasa por el tono");
     let quiet: Vec<f64> = sine(TONE_HZ).iter().map(|s| s / 100.0).collect();
     assert!(!Measure::of(&quiet).is_the_tone(), "un tono por debajo del ruido pasa por el tono");
