@@ -177,6 +177,70 @@
       "warnings": []
     },
     {
+      "name": "saved_by_the_web_editor",
+      "body": "## Títulos\n\n| \\# | Página | Hoy |\n| --- | --- | --- |\n| \\[\\[1.1 aprobar\\]\\] | Inicio | Dra. Demo |\n| \\[\\[1.2 elegir:A,B\\]\\] | Otra | X |\n\n- \\[\\[4.1 dato\\]\\] ¿La foto es el doctor?\n- \\[\\[4.2\\]\\] ¿El logo es oficial?\n\n## 3. Título \\[\\[3\\]\\]\n\nTexto del punto.\n\nUn párrafo \\[\\[5 aprobar\\]\\] suelto con `[[9]]` en código.",
+      "points": [
+        {
+          "id": "1.1",
+          "kind": "aprobar",
+          "options": [],
+          "text": "Inicio | Dra. Demo",
+          "hash": "f170f68398d5fdfc65f92683a1be680f69250009af4df9e11cd0469ffbd5c5c4",
+          "block": "row"
+        },
+        {
+          "id": "1.2",
+          "kind": "elegir",
+          "options": [
+            "A",
+            "B"
+          ],
+          "text": "Otra | X",
+          "hash": "2e7bff35e2e03d29ea2746d1f6df1530b6589eb136bb55b6b84fdb877d975df9",
+          "block": "row"
+        },
+        {
+          "id": "4.1",
+          "kind": "dato",
+          "options": [],
+          "text": "¿La foto es el doctor?",
+          "hash": "589d8545dca56f21a586372f4b45fa256e0aef90ca51a7170d85ecb877b68b05",
+          "block": "item"
+        },
+        {
+          "id": "4.2",
+          "kind": "aprobar",
+          "options": [],
+          "text": "¿El logo es oficial?",
+          "hash": "273b73338e1c6d48e3abf65bd8de8380f027b075f7cb8a3fe097210f0c5cddfa",
+          "block": "item"
+        },
+        {
+          "id": "3",
+          "kind": "aprobar",
+          "options": [],
+          "text": "3. Título Texto del punto. Un párrafo suelto con `[[9]]` en código.",
+          "hash": "45ba3fe98b5009355dcbb4604eb1c48ba64ab4b6ee97f43d7d534df5b1a33229",
+          "block": "heading"
+        },
+        {
+          "id": "5",
+          "kind": "aprobar",
+          "options": [],
+          "text": "Un párrafo suelto con `[[9]]` en código.",
+          "hash": "cd5493672eb7c7daffe3ecac4572033e55f7f8f10af49e99789e4f450d5cb918",
+          "block": "paragraph"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "non_breaking_space_is_not_a_separator",
+      "body": "- [[1 aprobar]] texto",
+      "points": [],
+      "warnings": []
+    },
+    {
       "name": "crlf_body",
       "body": "- [[1]] uno\r\n- [[2 aprobar]] dos\r\n\r\n| [[3]] | celda |\r\n",
       "points": [

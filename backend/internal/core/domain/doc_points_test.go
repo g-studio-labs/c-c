@@ -290,6 +290,14 @@ func docPointsContract() map[string]any {
 		{"house", pageHouse},
 		{"syrup", pageSyrup},
 		{"escaped", `| \[\[1.1 elegir:A,B\]\] | Inicio |` + "\n" + `- \[\[4.1 dato\]\] Pregunta`},
+		// Lo que el editor web (tiptap-markdown) guarda de verdad al abrir y
+		// guardar una página con puntos: escapa los corchetes y el `#` de la
+		// cabecera. Lo saca `saved-by-the-editor.test.ts` de la app, que lo
+		// compara con este cuerpo.
+		{"saved_by_the_web_editor", "## Títulos\n\n| \\# | Página | Hoy |\n| --- | --- | --- |\n| \\[\\[1.1 aprobar\\]\\] | Inicio | Dra. Demo |\n| \\[\\[1.2 elegir:A,B\\]\\] | Otra | X |\n\n- \\[\\[4.1 dato\\]\\] ¿La foto es el doctor?\n- \\[\\[4.2\\]\\] ¿El logo es oficial?\n\n## 3. Título \\[\\[3\\]\\]\n\nTexto del punto.\n\nUn párrafo \\[\\[5 aprobar\\]\\] suelto con `[[9]]` en código."},
+		// El `\s` de Go es sólo ASCII: un espacio de no separar es parte del id,
+		// que entonces no vale, y no hay punto ni aviso.
+		{"non_breaking_space_is_not_a_separator", "- [[1\u00a0aprobar]] texto"},
 		{"crlf_body", "- [[1]] uno\r\n- [[2 aprobar]] dos\r\n\r\n| [[3]] | celda |\r\n"},
 		{"form_feed_separates_id_and_kind", "- [[1\faprobar]] texto"},
 		{"carriage_return_separates_id_and_kind", "- [[2\raprobar]] texto"},
