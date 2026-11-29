@@ -315,6 +315,35 @@ func (r *BasecampRepository) MatchPerson(orgID string, personID int64, userID st
 	return &p, err
 }
 
+// SetNoReplyExpected: un admin marca (o desmarca) que lo de una persona no
+// espera respuesta. Al marcarla, los hilos que esperaban por algo suyo dejan
+// de esperar; al quitarla no se reabre ninguno, la siguiente carga lo hace.
+func (r *BasecampRepository) SetNoReplyExpected(orgID string, personID int64, on bool) (*domain.BasecampPerson, error) {
+	var p domain.BasecampPerson
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&domain.BasecampPerson{}).Where("org_id = ? AND person_id = ?", orgID, personID).
+			Updates(map[string]any{"no_reply_expected": on, "updated_at": time.Now().UTC()})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		if on {
+			if err := tx.Model(&domain.BasecampThread{}).
+				Where("org_id = ? AND last_external_person_id = ? AND awaiting_reply", orgID, personID).
+				Updates(map[string]any{"awaiting_reply": false, "awaiting_since": nil}).Error; err != nil {
+				return err
+			}
+		}
+		return tx.First(&p, "org_id = ? AND person_id = ?", orgID, personID).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
 // PersonForMention: a quién nombra una mención, por su sgid o por el id que
 // el sgid deja leer.
 func (r *BasecampRepository) PersonForMention(orgID string, m domain.BasecampMention) (*domain.BasecampPerson, error) {

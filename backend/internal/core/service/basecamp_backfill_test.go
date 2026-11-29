@@ -636,3 +636,94 @@ func TestTheEventOfACompletedTodoSaysItIsNotAwaiting(t *testing.T) {
 		t.Fatalf("the event of a completed to-do says awaitingReply %v", got)
 	}
 }
+
+// Un hilo cuyo último es de una persona marcada «no espera respuesta» no
+// cuenta como esperando: ni por webhook, ni en la carga (ensayo y real), ni
+// en la lista. Marcarla saca de la lista lo que ya esperaba por algo suyo, y
+// quitarla vuelve a contarlo con lo siguiente que diga.
+//
+// Roturas que atrapa: que Apply no mire la marca; que el webhook no la
+// pase; que la carga (real o el ensayo, que lee la persona sin escribirla)
+// no la pase; que marcar no limpie lo que ya esperaba; que desmarcar no
+// vuelva a contar.
+func TestAThreadWhoseLastWordIsFromAMarkedPersonDoesNotAwait(t *testing.T) {
+	sample := domain.BasecampPersonWire{ID: 400, Name: "Sample Person", EmailAddress: "sample@example.org",
+		AttachableSGID: "sgid-sample"}
+	const sampleDoc = int64(7700)
+
+	// Por webhook.
+	f := newBasecampFixture(t)
+	f.deliver(t, commentAt(9001, 8001, sample, "<div>Aviso</div>", "2026-11-10T09:00:00Z"))
+	if th := f.thread(t, bcTodo); !th.AwaitingReply {
+		t.Fatalf("an unmarked outsider did not leave the thread awaiting: %+v", th)
+	}
+	if _, err := f.svc.SetNoReplyExpected("org-1", sample.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.awaiting(t); len(got) != 0 {
+		t.Fatalf("marking the person left what they said awaiting: %v", awaitingIDs(got))
+	}
+	f.deliver(t, commentAt(9002, 8002, sample, "<div>Otro</div>", "2026-11-10T10:00:00Z"))
+	if got := f.awaiting(t); len(got) != 0 {
+		t.Fatalf("a marked person's new comment made the thread await: %v", awaitingIDs(got))
+	}
+	f.deliver(t, commentAt(9003, 8003, bcClient, "<div>¿Y esto?</div>", "2026-11-10T11:00:00Z"))
+	if got := awaitingIDs(f.awaiting(t)); fmt.Sprint(got) != fmt.Sprint([]int64{bcTodo}) {
+		t.Fatalf("a client's comment after theirs: %v", got)
+	}
+	f.deliver(t, commentAt(9004, 8004, sample, "<div>Más</div>", "2026-11-10T12:00:00Z"))
+	if got := f.awaiting(t); len(got) != 0 {
+		t.Fatalf("the marked person spoke last and it still awaits: %v", awaitingIDs(got))
+	}
+	if _, err := f.svc.SetNoReplyExpected("org-1", sample.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	f.deliver(t, commentAt(9005, 8005, sample, "<div>Y otro</div>", "2026-11-10T13:00:00Z"))
+	if got := awaitingIDs(f.awaiting(t)); fmt.Sprint(got) != fmt.Sprint([]int64{bcTodo}) {
+		t.Fatalf("after unmarking, their comment does not count again: %v", got)
+	}
+	if _, err := f.svc.SetNoReplyExpected("org-1", 99999, true); err == nil {
+		t.Fatal("marking a person nobody knows did not fail")
+	}
+
+}
+
+// Lo mismo por la carga (ensayo y real): la marca se lee de la persona.
+//
+// Roturas que atrapa: que la carga real o el ensayo (que lee la persona sin
+// escribirla) no pasen la marca.
+func TestABackfillDoesNotCountAMarkedPersonsThread(t *testing.T) {
+	sample := domain.BasecampPersonWire{ID: 400, Name: "Sample Person", EmailAddress: "sample@example.org",
+		AttachableSGID: "sgid-sample"}
+	const sampleDoc = int64(7700)
+	f := newBasecampFixture(t)
+	f.svc.WithPacer(&countingPacer{})
+	seedHistory(f)
+	f.fake.mu.Lock()
+	f.fake.listed["Document"] = append([]map[string]any{
+		bcItem("Document", sampleDoc, "2026-11-09T10:00:00Z", sample, "Aviso", "<div>Va</div>", nil),
+	}, f.fake.listed["Document"]...)
+	f.fake.mu.Unlock()
+	if rep := f.backfill(t, true); rep.AwaitingAfter != 4 {
+		t.Fatalf("first load: %+v", rep)
+	}
+	if _, err := f.svc.SetNoReplyExpected("org-1", sample.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, apply := range []bool{false, true} {
+		rep := f.backfill(t, apply)
+		if rep.AwaitingAfter != 3 || rep.NowAwaiting != 0 {
+			t.Fatalf("apply=%v: a marked person's document awaits: %+v", apply, rep)
+		}
+		for _, a := range rep.Awaiting {
+			if a.RecordingID == sampleDoc {
+				t.Fatalf("apply=%v: the report lists the marked person's document", apply)
+			}
+		}
+	}
+	for _, id := range awaitingIDs(f.awaiting(t)) {
+		if id == sampleDoc {
+			t.Fatal("the list has the marked person's document")
+		}
+	}
+}

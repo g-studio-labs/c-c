@@ -129,6 +129,10 @@ type BasecampPerson struct {
 	CompanyID   int64  `gorm:"not null;default:0" json:"companyId"`
 	CompanyName string `gorm:"type:varchar(200);not null;default:''" json:"companyName"`
 	UserID      string `gorm:"type:varchar(36);index" json:"userId"`
+	// NoReplyExpected: lo que esta persona dice no espera respuesta (alguien
+	// que ya no está, una cuenta que sólo publica). Un hilo cuyo último es
+	// suyo no cuenta como esperando (command-and-control-581).
+	NoReplyExpected bool `gorm:"not null;default:false" json:"noReplyExpected"`
 	// MatchedBy: `email` (automático) o `manual` (un admin). Uno manual no lo
 	// pisa una sincronización.
 	MatchedBy string `gorm:"type:varchar(10)" json:"matchedBy,omitempty"`
@@ -510,10 +514,13 @@ type LinkBasecampProjectRequest struct {
 	SpaceID string `json:"spaceId" validate:"required,max=36"`
 }
 
-// MatchBasecampPersonRequest: `PUT …/basecamp/people/{personId}`. UserID
-// vacío suelta la persona.
+// MatchBasecampPersonRequest: `PUT …/basecamp/people/{personId}`. Lleva uno
+// de los dos, o los dos: UserID casa a la persona (vacío la suelta; ausente,
+// no toca el casado) y NoReplyExpected pone o quita la marca de que lo suyo
+// no espera respuesta.
 type MatchBasecampPersonRequest struct {
-	UserID string `json:"userId" validate:"max=36"`
+	UserID          *string `json:"userId" validate:"omitempty,max=36"`
+	NoReplyExpected *bool   `json:"noReplyExpected"`
 }
 
 // LinkBasecampRecordingRequest: `POST /api/v1/tasks/{id}/basecamp`.

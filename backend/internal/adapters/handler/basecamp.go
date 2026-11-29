@@ -219,7 +219,7 @@ func (h *BasecampHandler) People(w http.ResponseWriter, r *http.Request) {
 	SendResult(w, http.StatusOK, domain.APIResponse[[]domain.BasecampPerson]{Success: true, Data: out})
 }
 
-// MatchPerson: `PUT …/basecamp/people/{personId}` con `{userId}`, admin.
+// MatchPerson: `PUT …/basecamp/people/{personId}` con `{userId}` y/o `{noReplyExpected}`, admin.
 func (h *BasecampHandler) MatchPerson(w http.ResponseWriter, r *http.Request) {
 	orgID, ok := scopeOrg(w, r, domain.OrgRoleAdmin)
 	if !ok {
@@ -230,10 +230,23 @@ func (h *BasecampHandler) MatchPerson(w http.ResponseWriter, r *http.Request) {
 		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
 		return
 	}
-	p, err := h.svc.MatchPerson(orgID, int64Param(r, "personId"), req.UserID)
-	if err != nil {
-		basecampError(w, err)
+	if req.UserID == nil && req.NoReplyExpected == nil {
+		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", "userId or noReplyExpected is required")
 		return
+	}
+	personID := int64Param(r, "personId")
+	var p *domain.BasecampPerson
+	if req.UserID != nil {
+		if p, err = h.svc.MatchPerson(orgID, personID, *req.UserID); err != nil {
+			basecampError(w, err)
+			return
+		}
+	}
+	if req.NoReplyExpected != nil {
+		if p, err = h.svc.SetNoReplyExpected(orgID, personID, *req.NoReplyExpected); err != nil {
+			basecampError(w, err)
+			return
+		}
 	}
 	SendResult(w, http.StatusOK, domain.APIResponse[*domain.BasecampPerson]{Success: true, Data: p})
 }

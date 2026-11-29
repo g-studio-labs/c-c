@@ -124,6 +124,7 @@ func (s *BasecampService) trackThread(proj *domain.BasecampProject, ev domain.Ba
 		Said: said, At: at.UTC(), External: !author.team, AuthorName: strings.TrimSpace(author.wire.Name),
 		AuthorClient: author.wire.Client || (author.person != nil && author.person.Client),
 		AuthorUserID: author.userID(), AuthorPersonID: author.wire.ID, AuthorMatched: author.matched,
+		NoReply: author.person != nil && author.person.NoReplyExpected,
 		Excerpt: domain.BasecampPlainText(ev.Recording.Content, basecampExcerpt)}
 	switch ev.Kind {
 	case domain.BasecampTodoCompleted, domain.BasecampTodoUncompleted:

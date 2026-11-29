@@ -737,6 +737,11 @@ func (s *BasecampService) MatchPerson(orgID string, personID int64, userID strin
 	return s.repo.MatchPerson(orgID, personID, userID)
 }
 
+// SetNoReplyExpected: un admin marca que lo de una persona no espera respuesta.
+func (s *BasecampService) SetNoReplyExpected(orgID string, personID int64, on bool) (*domain.BasecampPerson, error) {
+	return s.repo.SetNoReplyExpected(orgID, personID, on)
+}
+
 // ─── Enlazar una tarea a un recording ────────────────────────────────────────
 
 // LinkTask enlaza la tarea al recording de la URL pegada. La URL tiene que ser

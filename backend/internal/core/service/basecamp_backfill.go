@@ -395,6 +395,7 @@ func (s *BasecampService) saidWrite(orgID string, x bcSaid, apply bool) (domain.
 		Said: true, At: x.item.CreatedAt.UTC(), External: !author.team, AuthorName: strings.TrimSpace(creator.Name),
 		AuthorClient: creator.Client || (person != nil && person.Client),
 		AuthorUserID: author.userID(), AuthorPersonID: creator.ID, AuthorMatched: author.matched,
+		NoReply: person != nil && person.NoReplyExpected,
 		Excerpt: domain.BasecampPlainText(x.item.Text(), basecampExcerpt)}, companyID, nil
 }
 

@@ -87,6 +87,8 @@ type BasecampThreadWrite struct {
 	// AuthorMatched: casado con un miembro de la org (aunque sea cliente).
 	AuthorMatched bool
 	Excerpt       string
+	// NoReply: la persona está marcada como «no espera respuesta».
+	NoReply bool
 	// Closed: el to-do se cerró (true) o se reabrió (false) a la hora At;
 	// nil, el evento no dice nada de eso.
 	Closed *bool
@@ -125,6 +127,10 @@ func (t *BasecampThread) Apply(w BasecampThreadWrite) {
 		if w.AuthorClient {
 			t.LastClientAt = &at
 			t.LastClientName, t.LastClientPersonID, t.LastClientExcerpt = w.AuthorName, w.AuthorPersonID, w.Excerpt
+		}
+		if w.NoReply {
+			t.AwaitingReply, t.AwaitingSince = false, nil
+			return
 		}
 		if !t.AwaitingReply {
 			t.AwaitingReply, t.AwaitingSince = true, &at

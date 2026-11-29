@@ -150,3 +150,60 @@ func TestOnlyMembersSeeWhatAwaitsAReply(t *testing.T) {
 		t.Fatalf("an admin without the Basecamp app: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// `PUT …/basecamp/people/{id}` con sólo `noReplyExpected` pone la marca sin
+// soltar a la persona de su miembro, la lee quien sea de la org y la cambia
+// sólo un admin; sin nada que cambiar es un 400.
+//
+// Roturas que atrapa: que ausente `userId` suelte el casado; que un
+// espectador marque; aceptar un cuerpo vacío; no guardar la marca.
+func TestMarkingAPersonAsNoReplyExpectedKeepsTheirMatch(t *testing.T) {
+	db, cleanup := githubDB(t)
+	defer cleanup()
+	if err := db.AutoMigrate(&domain.BasecampConnection{}, &domain.BasecampProject{}, &domain.BasecampPerson{},
+		&domain.BasecampLink{}, &domain.BasecampEvent{}, &domain.BasecampThread{}, &domain.OrgMembership{}); err != nil {
+		t.Fatal(err)
+	}
+	person := domain.BasecampPerson{OrgID: "org-1", PersonID: 700, Name: "Sample Person", UserID: "u-sample", MatchedBy: "manual"}
+	person.ID = "bp-700"
+	if err := db.Create(&person).Error; err != nil {
+		t.Fatal(err)
+	}
+	r := chi.NewRouter()
+	InitBasecampRoutesWith(r, service.NewBasecampService(repository.NewBasecampRepository(db), service.BasecampConfig{}, nil, nil, nil))
+	put := func(role domain.OrgRole, body string) *httptest.ResponseRecorder {
+		pair, err := repository.GenerateTokens("u-1", "ana", false, []domain.OrgMembershipClaim{{OrgID: "org-1", Role: role}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/organizations/org-1/basecamp/people/700", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+pair.AccessToken)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := put(domain.OrgRoleViewer, `{"noReplyExpected":true}`); rec.Code == http.StatusOK {
+		t.Fatalf("a viewer marked a person: %s", rec.Body.String())
+	}
+	if rec := put(domain.OrgRoleAdmin, `{}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("an empty body: %d %s", rec.Code, rec.Body.String())
+	}
+	rec := put(domain.OrgRoleAdmin, `{"noReplyExpected":true}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"noReplyExpected":true`) {
+		t.Fatalf("an admin marking a person: %d %s", rec.Code, rec.Body.String())
+	}
+	var got domain.BasecampPerson
+	if err := db.First(&got, "org_id = ? AND person_id = ?", "org-1", 700).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !got.NoReplyExpected || got.UserID != "u-sample" || got.MatchedBy != "manual" {
+		t.Fatalf("after marking only the flag changes: %+v", got)
+	}
+	if rec := put(domain.OrgRoleAdmin, `{"noReplyExpected":false}`); rec.Code != http.StatusOK {
+		t.Fatalf("unmarking: %d %s", rec.Code, rec.Body.String())
+	}
+	if err := db.First(&got, "org_id = ? AND person_id = ?", "org-1", 700).Error; err != nil || got.NoReplyExpected {
+		t.Fatalf("the flag stayed on: %+v %v", got, err)
+	}
+}
