@@ -31,6 +31,7 @@ use gpui_kit::*;
 use crate::backend::Backend;
 use crate::lang::{error_text, locale, tr};
 use crate::theme::Leading as _;
+use crate::thumbs::{Thumb, Thumbs};
 use crate::workspace::Workspace;
 
 /// Lo que el panel recuerda mientras está abierto.
@@ -56,6 +57,10 @@ pub(crate) struct InboxPanelState {
     quick_serials: u64,
     /// La vista rápida de una conversación, si se pulsó una.
     pub(crate) quick: Option<QuickView>,
+    /// Las imágenes de la vista rápida, por su ruta. Se sueltan al cerrarla.
+    pub(crate) quick_thumbs: Thumbs,
+    /// La imagen abierta en grande, por su ruta.
+    pub(crate) quick_viewer: Option<String>,
 }
 
 /// La vista rápida: los últimos mensajes de una conversación y una caja
@@ -65,6 +70,9 @@ pub(crate) struct QuickView {
     title: String,
     link: String,
     org_id: String,
+    /// Cuándo es el aviso pulsado, para saber de qué mensaje es. Vacío en un
+    /// grupo: entonces es el último de otra persona.
+    at: String,
     /// `None` mientras llegan.
     messages: Option<Vec<ThreadMessage>>,
     failed: bool,
@@ -153,7 +161,7 @@ impl Workspace {
     /// esta bandeja no sabe abrir (la organización, un aviso de Basecamp, un
     /// sitio que esta app no tiene) va por `links::open`: a su pantalla, o a
     /// la web en el navegador; el panel se queda.
-    fn open_from_inbox(&mut self, read: InboxRead, link: String, org_id: String, title: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_from_inbox(&mut self, read: InboxRead, link: String, org_id: String, title: String, at: String, window: &mut Window, cx: &mut Context<Self>) {
         let target = cac_core::link_target(&link);
         let here = target != InboxTarget::NotHere;
         let quick = matches!(target, InboxTarget::Conversation { .. });
@@ -168,7 +176,7 @@ impl Workspace {
             }
         });
         if let InboxTarget::Conversation { conversation } = target {
-            self.open_quick_view(conversation, title, link, org_id, window, cx);
+            self.open_quick_view(conversation, title, link, org_id, at, window, cx);
         } else if here {
             self.close_inbox(window, cx);
         } else {
@@ -178,7 +186,7 @@ impl Workspace {
 
     /// Abre la vista rápida de esa conversación: pide sus últimos mensajes y
     /// trae a la caja lo que hubiera escrito para ella.
-    fn open_quick_view(&mut self, conversation: Conversation, title: String, link: String, org_id: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_quick_view(&mut self, conversation: Conversation, title: String, link: String, org_id: String, at: String, window: &mut Window, cx: &mut Context<Self>) {
         self.close_quick_view(window, cx);
         self.inbox.said = None;
         let draft = self.chat.update(cx, |chat, cx| chat.take_draft(&conversation, window, cx));
@@ -194,24 +202,25 @@ impl Workspace {
         field.update(cx, |field, cx| field.focus(window, cx));
         self.inbox.quick_serials += 1;
         let serial = self.inbox.quick_serials;
-        self.inbox.quick = Some(QuickView { conversation: conversation.clone(), title, link, org_id, messages: None, failed: false, field, sending: false, error: None, serial });
-        self.load_quick_view(conversation, serial, cx);
+        self.inbox.quick = Some(QuickView { conversation: conversation.clone(), title, link, org_id, at, messages: None, failed: false, field, sending: false, error: None, serial });
+        self.load_quick_view(conversation, serial, window, cx);
         cx.notify();
     }
 
-    fn load_quick_view(&mut self, conversation: Conversation, serial: u64, cx: &mut Context<Self>) {
+    fn load_quick_view(&mut self, conversation: Conversation, serial: u64, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(quick) = self.inbox.quick.as_mut() {
             quick.failed = false;
         }
         let answer = Backend::ask(cx, move |core| async move { core.inbox().quick_view(&conversation).await });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let Ok(result) = answer.await else { return };
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 let Some(quick) = this.inbox.quick.as_mut().filter(|quick| quick.serial == serial) else { return };
                 match result {
                     Ok(messages) => quick.messages = Some(messages),
                     Err(_) => quick.failed = quick.messages.is_none(),
                 }
+                this.request_quick_pictures(window, cx);
                 cx.notify();
             })
             .ok();
@@ -219,8 +228,28 @@ impl Workspace {
         .detach();
     }
 
+    /// Pide las imágenes de los mensajes que se ven, por el mismo camino que
+    /// las del chat (`Chat::picture`). Cada una se baja una vez.
+    fn request_quick_pictures(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(messages) = self.inbox.quick.as_ref().and_then(|quick| quick.messages.as_ref()) else { return };
+        let paths: Vec<String> = cac_core::thread_pictures(messages, Backend::core(cx).base_url()).into_iter().map(|picture| picture.path).collect();
+        for path in paths {
+            let fetch = path.clone();
+            self.inbox.quick_thumbs.request(
+                path,
+                move |core| async move { core.chat().picture(&fetch).await },
+                |this: &mut Self| &mut this.inbox.quick_thumbs,
+                |_, _, _| {},
+                window,
+                cx,
+            );
+        }
+    }
+
     /// Cierra la vista rápida y devuelve lo escrito a su conversación.
     fn close_quick_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.inbox.quick_viewer = None;
+        self.inbox.quick_thumbs.clear();
         let Some(quick) = self.inbox.quick.take() else { return };
         let content: InputContent = quick.field.read(cx).content();
         let conversation = quick.conversation;
@@ -228,12 +257,19 @@ impl Workspace {
         cx.notify();
     }
 
-    /// «Abrir la conversación»: a ella, como antes de la vista rápida, con lo
-    /// escrito esperándola en su caja.
+    /// «Ir al chat»: a la conversación, con la vista en el mensaje del aviso
+    /// y lo escrito esperándola en su caja. Abrir la vista rápida ya marcó
+    /// leído el aviso y la conversación.
     fn open_quick_conversation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((link, org_id)) = self.inbox.quick.as_ref().map(|quick| (quick.link.clone(), quick.org_id.clone())) else { return };
+        let me = Backend::snapshot(cx).read(cx).session.as_ref().map(|session| session.id.clone());
+        let Some((link, org_id, message_id)) = self.inbox.quick.as_ref().map(|quick| {
+            let message_id = quick.messages.as_ref().and_then(|messages| cac_core::notice_message(&quick.at, messages, me.as_deref()));
+            (quick.link.clone(), quick.org_id.clone(), message_id)
+        }) else {
+            return;
+        };
         Backend::run(cx, move |core| async move {
-            core.inbox().open(&link, &org_id).await;
+            core.inbox().open_at(&link, &org_id, message_id).await;
         });
         self.close_inbox(window, cx);
     }
@@ -273,6 +309,7 @@ impl Workspace {
                         }
                         if let Some(fresh) = fresh {
                             quick.messages = Some(fresh);
+                            this.request_quick_pictures(window, cx);
                         }
                     }
                     Err(ApiError::Server { ref code, .. }) if code == "already-sending" => {}
@@ -310,7 +347,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn render_inbox(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.inbox.open {
             return None;
         }
@@ -322,7 +359,7 @@ impl Workspace {
         let hide = Backend::core(cx).hide_direct_previews();
         self.ask_previews(cac_core::previews_wanted(&panel, hide), cx);
         let panel = cac_core::with_previews(panel, &self.inbox.previews, me.as_deref(), hide);
-        if let Some(quick) = self.render_quick_view(me.as_deref(), cx) {
+        if let Some(quick) = self.render_quick_view(me.as_deref(), window, cx) {
             return Some(self.render_inbox_frame(quick, cx));
         }
         let sound = Backend::core(cx).notify_sound();
@@ -550,7 +587,7 @@ impl Workspace {
 
     /// La vista rápida, si hay una abierta: quién, los últimos mensajes, la
     /// caja para contestar y «Abrir la conversación».
-    fn render_quick_view(&self, me: Option<&str>, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_quick_view(&self, me: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let quick = self.inbox.quick.as_ref()?;
         let language = locale(cx);
         let theme = cx.theme();
@@ -587,7 +624,7 @@ impl Workspace {
                 list = list.child(div().id("inbox-quick-empty").py_3().text_center().text_color(muted).aria_label(said.clone()).child(said).test_support());
             }
             Some(messages) => {
-                for line in cac_core::quick_lines(&quick.conversation, messages, me, language, &chrono::Local::now()) {
+                for line in cac_core::quick_lines(&quick.conversation, messages, me, language, Backend::core(cx).base_url(), &chrono::Local::now()) {
                     let label = format!("{}: {}", line.author, line.text);
                     list = list.child(
                         div()
@@ -605,7 +642,8 @@ impl Workspace {
                                     .child(div().font_weight(FontWeight::MEDIUM).text_color(if line.mine { primary } else { foreground }).child(line.author.clone()))
                                     .child(line.time.clone()),
                             )
-                            .child(div().leading_xs().child(line.text.clone()))
+                            .when(!line.text.is_empty(), |this| this.child(div().leading_xs().child(line.text.clone())))
+                            .when(!line.pictures.is_empty(), |this| this.child(div().id(SharedString::from(format!("inbox-quick-pictures-{}", line.id))).mt_1().flex().flex_wrap().gap_1().children(line.pictures.iter().map(|picture| self.render_quick_picture(picture, cx))).test_support()))
                             .test_support(),
                     );
                 }
@@ -624,7 +662,7 @@ impl Workspace {
                         .text_color(muted)
                         .aria_label(said.clone())
                         .child(said)
-                        .child(Button::new("inbox-quick-retry").outline().small().label(tr(cx, "chat:retry")).on_click(cx.listener(move |this, _, _, cx| this.load_quick_view(conversation.clone(), serial, cx))))
+                        .child(Button::new("inbox-quick-retry").outline().small().label(tr(cx, "chat:retry")).on_click(cx.listener(move |this, _, window, cx| this.load_quick_view(conversation.clone(), serial, window, cx))))
                         .test_support(),
                 );
             }
@@ -676,6 +714,7 @@ impl Workspace {
                     .tooltip(tr(cx, "chat:send"))
                     .on_click(cx.listener(|this, _, window, cx| this.send_quick(window, cx))),
             );
+        let viewer = self.render_quick_viewer(window, cx);
         Some(
             div()
                 .id("inbox-quick")
@@ -688,9 +727,118 @@ impl Workspace {
                 .child(list)
                 .children(error)
                 .child(composer)
+                .children(viewer)
                 .test_support()
                 .into_any_element(),
         )
+    }
+
+    /// Una imagen de un mensaje de la vista rápida, en miniatura como en el
+    /// chat; pulsarla la abre en grande. Mientras llega, o si no se pudo
+    /// pintar, su hueco con su nombre, que la abre igual.
+    fn render_quick_picture(&self, picture: &cac_core::BodyFile, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (muted, border) = (theme.muted_foreground, theme.border);
+        let path = picture.path.clone();
+        let name = if picture.name.trim().is_empty() { tr(cx, "chat:picture") } else { picture.name.clone() };
+        let body = match self.inbox.quick_thumbs.get(&picture.path) {
+            Some(Thumb::Ready(image)) => {
+                let natural = image.size(0);
+                let (width, height) = cac_core::thumbnail_size(natural.width.0.max(0) as u32, natural.height.0.max(0) as u32);
+                div().child(img(image.clone()).w(px(width as f32)).h(px(height as f32)).object_fit(ObjectFit::Contain)).into_any_element()
+            }
+            other => {
+                let state = if matches!(other, Some(Thumb::Failed)) { "missing" } else { "wait" };
+                div()
+                    .id(SharedString::from(format!("inbox-quick-thumb-{state}-{}", picture.path)))
+                    .w(px(160.))
+                    .h(px(96.))
+                    .p_2()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_1()
+                    .child(Icon::new(Lucide::Image).text_color(muted))
+                    .child(div().w_full().overflow_hidden().text_ellipsis().whitespace_nowrap().leading_xs().text_color(muted).child(name.clone()))
+                    .test_support()
+                    .into_any_element()
+            }
+        };
+        div()
+            .id(SharedString::from(format!("inbox-quick-picture-{}", picture.path)))
+            .flex_none()
+            .rounded_md()
+            .border_1()
+            .border_color(border)
+            .overflow_hidden()
+            .cursor_pointer()
+            .aria_label(name)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.inbox.quick_viewer = Some(path.clone());
+                cx.notify();
+            }))
+            .child(body)
+            .test_support()
+            .into_any_element()
+    }
+
+    /// La imagen abierta en grande, sobre toda la ventana. Pulsar fuera o la
+    /// equis la cierra; Escape también (lo oye `workspace.rs`).
+    fn render_quick_viewer(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let path = self.inbox.quick_viewer.clone()?;
+        let white = gpui_kit::white();
+        let size = window.viewport_size();
+        let (max_width, max_height) = ((size.width - px(192.)).max(px(64.)), (size.height - px(144.)).max(px(64.)));
+        let shown: AnyElement = match self.inbox.quick_thumbs.get(&path) {
+            Some(Thumb::Ready(image)) => {
+                let natural = image.size(0);
+                let (width, height) = (px(natural.width.0.max(1) as f32), px(natural.height.0.max(1) as f32));
+                let scale = (max_width / width).min(max_height / height).min(1.);
+                div()
+                    .id("inbox-quick-viewer-image")
+                    .child(img(image.clone()).w(width * scale).h(height * scale).object_fit(ObjectFit::Contain))
+                    .test_support()
+                    .into_any_element()
+            }
+            Some(Thumb::Failed) => div().id("inbox-quick-viewer-missing").text_color(white.opacity(0.7)).child(Icon::new(Lucide::Image).size_8()).test_support().into_any_element(),
+            _ => div().id("inbox-quick-viewer-loading").child(Spinner::new().color(white)).test_support().into_any_element(),
+        };
+        Some(
+            deferred(
+                anchored().position(Point::default()).child(
+                    div()
+                        .id("inbox-quick-viewer")
+                        .w(size.width)
+                        .h(size.height)
+                        .occlude()
+                        .bg(gpui_kit::black().opacity(0.96))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_quick_viewer(cx)))
+                        .child(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(shown))
+                        .child(
+                            div().absolute().top_3().right_3().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(
+                                Button::new("inbox-quick-viewer-close")
+                                    .ghost()
+                                    .small()
+                                    .icon(Icon::new(Lucide::X).text_color(white))
+                                    .tooltip(tr(cx, "common:action.close"))
+                                    .on_click(cx.listener(|this, _, _, cx| this.close_quick_viewer(cx))),
+                            ),
+                        )
+                        .test_support(),
+                ),
+            )
+            .with_priority(2)
+            .into_any_element(),
+        )
+    }
+
+    pub(crate) fn close_quick_viewer(&mut self, cx: &mut Context<Self>) {
+        self.inbox.quick_viewer = None;
+        cx.notify();
     }
 
     fn render_inbox_group(&self, group: &InboxGroup, read: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -741,7 +889,7 @@ impl Workspace {
                 .pr_2()
                 .cursor_pointer()
                 .aria_label(format!("{} · {}", group.title, group.detail))
-                .on_click(cx.listener(move |this, _, window, cx| this.open_from_inbox(InboxRead::Group(key.clone()), link.clone(), org.clone(), title.clone(), window, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| this.open_from_inbox(InboxRead::Group(key.clone()), link.clone(), org.clone(), title.clone(), String::new(), window, cx)))
                 .child(Icon::new(icon_of(group.icon)).size_4().mt_0p5().flex_none().text_color(color_of(group.tone, cx)))
                 .child(
                     div()
@@ -813,7 +961,7 @@ impl Workspace {
     fn render_inbox_row(&self, row: &InboxRow, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (muted, primary, accent, border) = (theme.muted_foreground, theme.primary, theme.accent, theme.border);
-        let (id, link, org, title) = (row.id.clone(), row.link.clone(), row.org_id.clone(), row.title.clone());
+        let (id, link, org, title, at) = (row.id.clone(), row.link.clone(), row.org_id.clone(), row.title.clone(), row.created_at.clone());
         let unread = row.unread;
         div()
             .id(SharedString::from(format!("inbox-row-{}", row.id)))
@@ -828,7 +976,7 @@ impl Workspace {
             .when(!unread, |this| this.opacity(0.55))
             .aria_label(row.title.clone())
             .aria_selected(unread)
-            .on_click(cx.listener(move |this, _, window, cx| this.open_from_inbox(InboxRead::One(id.clone()), link.clone(), org.clone(), title.clone(), window, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| this.open_from_inbox(InboxRead::One(id.clone()), link.clone(), org.clone(), title.clone(), at.clone(), window, cx)))
             .child(
                 div()
                     .size(px(26.))
@@ -1329,6 +1477,100 @@ mod tests {
         wait_until(cx, "vuelve a la bandeja", |cx| on_screen(window, "inbox-group-dm:c1", cx));
         click(window, "inbox-group-dm:c1", cx);
         wait_until(cx, "con lo escrito", |cx| cx.update(|cx| workspace.read(cx).inbox.quick.as_ref().is_some_and(|quick| quick.field.read(cx).value().as_ref() == "a medias")));
+        stop(cx);
+    }
+
+    const SHOT: &str = "/api/v1/task-spaces/a/chat/attachments/a1/raw";
+
+    /// El canal `a` con tres mensajes —uno de texto a las 10, uno que es sólo
+    /// una imagen a las 10:30 y uno de texto a las 11— y un aviso por el
+    /// primero y otro por el último.
+    fn server_with_pictures() -> FakeServer {
+        let items = json!([
+            notice("n1", "chat:message", "/chat?space=a", "2026-11-18T10:00:00Z", Some("chat:a")),
+            notice("n2", "chat:message", "/chat?space=a", "2026-11-18T11:00:00Z", Some("chat:a")),
+        ]);
+        let server = server(items);
+        let line = |id: &str, at: &str, body: &str| {
+            json!({ "id": id, "spaceId": "a", "authorUserId": "u2", "authorName": "Bea", "kind": "user", "body": body, "createdAt": at, "updatedAt": at })
+        };
+        let messages = json!([
+            line("k2", "2026-11-18T10:00:00Z", "primero"),
+            line("k3", "2026-11-18T10:30:00Z", &format!("![foto.png]({SHOT})")),
+            line("k1", "2026-11-18T11:00:00Z", "hola canal"),
+        ]);
+        server.mount(get("/api/v1/task-spaces/a/chat").respond_with(ok(messages)).with_priority(1));
+        let png = include_bytes!("../../core/tests/fixtures/gray_600x200.png").to_vec();
+        server.mount(get(SHOT).respond_with(wiremock::ResponseTemplate::new(200).set_body_raw(png, "image/png")));
+        server
+    }
+
+    /// La vista rápida enseña la imagen de un mensaje como miniatura, abre
+    /// en grande al pulsarla, y dice «📷 Imagen» si el mensaje es sólo eso. Un
+    /// mensaje sin imagen no lleva hueco ni pide nada.
+    ///
+    /// Roturas que atrapa: no pintar la imagen (queda sólo el texto); pedirla
+    /// sin la sesión; una miniatura que no abre el visor, o un visor que no
+    /// cierra (ni con Escape); el nombre del fichero como texto de un mensaje
+    /// que es sólo imagen; un hueco de imagen en un mensaje que no la tiene.
+    #[gpui_kit::test]
+    fn the_quick_view_paints_the_pictures_of_a_message(cx: &mut TestAppContext) {
+        let server = server_with_pictures();
+        server.install(cx);
+        let (window, workspace) = open_with_workspace(cx);
+        open_panel(window, cx);
+
+        click(window, "inbox-group-chat:a", cx);
+        wait_until(cx, "enseña los mensajes", |cx| label(window, "inbox-quick-line-k3", cx) == "Bea: 📷 Imagen");
+        assert_eq!(label(window, "inbox-quick-line-k1", cx), "Bea: hola canal");
+        wait_until(cx, "la imagen llega", |cx| cx.update(|cx| matches!(workspace.read(cx).inbox.quick_thumbs.get(SHOT), Some(crate::thumbs::Thumb::Ready(_)))));
+        assert!(on_screen(window, &format!("inbox-quick-picture-{SHOT}"), cx), "la miniatura se pinta");
+        assert!(!on_screen(window, &format!("inbox-quick-thumb-wait-{SHOT}"), cx) && !on_screen(window, &format!("inbox-quick-thumb-missing-{SHOT}"), cx));
+        assert_eq!(server.hits(SHOT), 1, "una sola vez, y sólo por la imagen que hay");
+        assert!(server.requests().iter().filter(|request| request.url.path() == SHOT).all(|request| request.headers.get("Authorization").is_some()), "se pidió sin la sesión");
+
+        let height = |id: &str, cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                f32::from(window.try_find(gpui_kit::SharedString::from(id.to_string())).map(|found| found.bounds().size.height).unwrap_or_default())
+            })
+            .unwrap()
+        };
+        assert!(height("inbox-quick-line-k3", cx) > height("inbox-quick-line-k1", cx) + 40., "la de la imagen es más alta");
+        assert!(on_screen(window, "inbox-quick-pictures-k3", cx));
+        assert!(!on_screen(window, "inbox-quick-pictures-k1", cx) && !on_screen(window, "inbox-quick-pictures-k2", cx), "sin imagen no hay hueco");
+
+        click(window, &format!("inbox-quick-picture-{SHOT}"), cx);
+        assert!(on_screen(window, "inbox-quick-viewer-image", cx), "se abre en grande");
+        cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+        assert!(!on_screen(window, "inbox-quick-viewer", cx), "Escape cierra el visor");
+        assert!(on_screen(window, "inbox-quick", cx), "y no la vista rápida");
+        click(window, &format!("inbox-quick-picture-{SHOT}"), cx);
+        click(window, "inbox-quick-viewer-close", cx);
+        assert!(!on_screen(window, "inbox-quick-viewer", cx));
+        stop(cx);
+    }
+
+    /// «Ir al chat» lleva a la conversación **en el mensaje del aviso**
+    /// pulsado, y el aviso queda leído.
+    ///
+    /// Roturas que atrapa: llevar al último mensaje en vez de al del aviso;
+    /// no llevar la vista a ninguno; no marcar leído el aviso.
+    #[gpui_kit::test]
+    fn go_to_chat_lands_on_the_notices_message_and_marks_it_read(cx: &mut TestAppContext) {
+        let server = server_with_pictures();
+        server.install(cx);
+        let (window, workspace) = open_with_workspace(cx);
+        open_panel(window, cx);
+
+        click(window, "inbox-toggle-chat:a", cx);
+        click(window, "inbox-row-n1", cx);
+        wait_until(cx, "la vista rápida", |cx| on_screen(window, "inbox-quick-line-k2", cx));
+        click(window, "inbox-quick-open", cx);
+        wait_until(cx, "la vista va al mensaje del aviso (el de las 10), no al último", |cx| {
+            cx.update(|cx| workspace.read(cx).chat.read(cx).flashed().map(str::to_string)).as_deref() == Some("k2")
+        });
+        assert!(posted(&server, "/api/v1/notifications/read").iter().any(|(_, body)| *body == json!({ "ids": ["n1"] })), "el aviso, leído");
         stop(cx);
     }
 }

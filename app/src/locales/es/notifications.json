@@ -71,7 +71,7 @@
   },
   "quick": {
     "back": "Volver a los avisos",
-    "open": "Abrir la conversación",
+    "open": "Ir al chat",
     "reply": "Contestar aquí…",
     "empty": "Todavía no hay mensajes.",
     "failed": "No se pudieron leer los últimos mensajes."

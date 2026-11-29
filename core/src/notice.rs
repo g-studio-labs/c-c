@@ -85,6 +85,10 @@ pub struct NoticeTarget {
     /// La organización de esa conversación, si se sabe: el aviso puede ser de
     /// otra que la que se mira.
     pub org_id: Option<String>,
+    /// El mensaje del que avisa, si se sabe: al llegar a la conversación se
+    /// lleva la vista a él.
+    #[serde(default)]
+    pub message_id: Option<String>,
 }
 
 /// Un aviso del sistema, listo para enseñar.
@@ -223,6 +227,9 @@ pub(crate) struct NoticeData {
     /// Los que ya salieron de `waiting` como nuevos y aún no se han dado a
     /// quien pinta (se le dan fuera del candado).
     announcing: usize,
+    /// El mensaje al que llevar la vista cuando esa conversación se pinte:
+    /// lo que dejó pulsar un aviso. Lo recoge quien pinta, una vez.
+    focus: Option<(Conversation, String)>,
 }
 
 impl NoticeData {
@@ -302,7 +309,7 @@ impl Notices {
                 let announcement = Announcement {
                     kind,
                     tag: format!("chat:{}", said.space_id),
-                    target: NoticeTarget { conversation: Conversation::Channel { space_id: said.space_id.clone() }, org_id },
+                    target: NoticeTarget { conversation: Conversation::Channel { space_id: said.space_id.clone() }, org_id, message_id: Some(said.message_id.clone()) },
                     place,
                     author: said.author_name.clone(),
                     preview: said.preview.clone(),
@@ -319,7 +326,7 @@ impl Notices {
                     kind,
                     tag: format!("dm:{}", said.conversation_id),
                     // La organización se sabe al llegar la lista: es suya.
-                    target: NoticeTarget { conversation: Conversation::Direct { conversation_id: said.conversation_id.clone() }, org_id: None },
+                    target: NoticeTarget { conversation: Conversation::Direct { conversation_id: said.conversation_id.clone() }, org_id: None, message_id: Some(said.message_id.clone()) },
                     place: String::new(),
                     author: said.author_name.clone(),
                     preview: String::new(),
@@ -433,9 +440,22 @@ impl Notices {
             return false;
         }
         let comms = self.core.comms();
+        let focus = target.message_id.map(|id| (target.conversation.clone(), id));
         let chosen = comms.select(target.conversation);
+        self.data().focus = if chosen { focus } else { None };
         comms.enter();
         chosen
+    }
+
+    /// El mensaje al que un aviso pulsado pidió llevar esa conversación, si
+    /// lo hay. No lo quita: llega a pintarse en la página que lo trae, y
+    /// quien lo lleva ahí lo suelta con `clear_focus`.
+    pub fn pending_focus(&self, conversation: &Conversation) -> Option<String> {
+        self.data().focus.as_ref().filter(|(of, _)| of == conversation).map(|(_, id)| id.clone())
+    }
+
+    pub fn clear_focus(&self) {
+        self.data().focus = None;
     }
 
     /// Al salir: lo visto y lo que esperaba es de esa persona.
@@ -513,7 +533,7 @@ mod tests {
         Announcement {
             kind,
             tag: "chat:a".into(),
-            target: NoticeTarget { conversation: Conversation::Channel { space_id: "a".into() }, org_id: None },
+            target: NoticeTarget { conversation: Conversation::Channel { space_id: "a".into() }, org_id: None, message_id: None },
             place: place.into(),
             author: author.into(),
             preview: preview.into(),

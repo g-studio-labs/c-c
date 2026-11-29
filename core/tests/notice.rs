@@ -476,6 +476,12 @@ async fn opening_a_notice_goes_to_its_organization_and_its_conversation() {
     let comms = rig.core.comms().state();
     assert!(comms.on_screen, "en comunicación");
     assert_eq!(comms.selected, Some(Conversation::Channel { space_id: "z".into() }));
+    // Y la vista queda pedida en el mensaje del aviso, y se suelta.
+    let channel = Conversation::Channel { space_id: "z".into() };
+    assert_eq!(rig.core.notices().pending_focus(&channel).as_deref(), Some("m5"));
+    assert_eq!(rig.core.notices().pending_focus(&Conversation::Direct { conversation_id: "c1".into() }), None, "sólo de su conversación");
+    rig.core.notices().clear_focus();
+    assert_eq!(rig.core.notices().pending_focus(&channel), None);
 
     // Y de vuelta, por un directo de la primera.
     rig.core.comms().leave();

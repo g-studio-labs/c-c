@@ -24,13 +24,13 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, TimeZone};
 
-use crate::chat::{read_path, thread_lines, ThreadMessage, ThreadState};
+use crate::chat::{message_body, read_path, thread_lines, BodyFile, ThreadMessage, ThreadState};
 use crate::comms::Conversation;
 use crate::comms_text::{instant, quote_text};
 use crate::comms_wire::{ChatMessage, DmMessage};
 use crate::error::ApiError;
 use crate::inbox::{link_target, Inbox, InboxPanel, InboxTarget};
-use crate::texts::Locale;
+use crate::texts::{text, Locale};
 use crate::Core;
 
 /// Cuántos mensajes trae la vista rápida: los últimos, lo que cabe en un
@@ -130,18 +130,47 @@ pub struct QuickLine {
     pub author: String,
     pub mine: bool,
     pub time: String,
-    /// Lo que dice, sin markdown y en una línea: es un vistazo.
+    /// Lo que dice, sin markdown y en una línea: es un vistazo. Un mensaje
+    /// que sólo trae imágenes dice «📷 Imagen».
     pub text: String,
+    /// Sus imágenes, para las miniaturas. Las de fuera de este servidor no
+    /// están (`message_body`).
+    pub pictures: Vec<BodyFile>,
+}
+
+/// El mensaje al que lleva «Ir al chat»: el del aviso si se encuentra por la
+/// hora (`row_preview`), y si no —un grupo, o ya no está entre los últimos—
+/// el último de otra persona, y el último a secas si todos son de quien
+/// mira.
+pub fn notice_message(notice_at: &str, messages: &[ThreadMessage], me: Option<&str>) -> Option<String> {
+    let by_others = |message: &&ThreadMessage| me != Some(message.author_user_id.as_str());
+    let matched = instant(notice_at).and_then(|at| {
+        messages
+            .iter()
+            .filter(by_others)
+            .filter_map(|message| instant(&message.created_at).map(|written| (written, message)))
+            .filter(|(written, _)| (0..=MATCH_WINDOW_MS).contains(&(at - *written).num_milliseconds()))
+            .max_by_key(|(written, _)| *written)
+            .map(|(_, message)| message)
+    });
+    matched.or_else(|| messages.iter().rev().find(by_others)).or_else(|| messages.last()).map(|message| message.id.clone())
 }
 
 /// Las líneas de la vista rápida, de la más vieja a la más nueva. Quién firma
 /// y la hora salen de lo mismo que la conversación (`thread_lines`).
-pub fn quick_lines<Viewer: TimeZone>(conversation: &Conversation, messages: &[ThreadMessage], me: Option<&str>, locale: Locale, now: &DateTime<Viewer>) -> Vec<QuickLine> {
+pub fn quick_lines<Viewer: TimeZone>(conversation: &Conversation, messages: &[ThreadMessage], me: Option<&str>, locale: Locale, base_url: &str, now: &DateTime<Viewer>) -> Vec<QuickLine> {
     let state = ThreadState { conversation: Some(conversation.clone()), messages: messages.to_vec(), ..ThreadState::default() };
     thread_lines(&state, me, locale, now)
         .into_iter()
         .zip(messages)
-        .map(|(line, message)| QuickLine { id: line.id, author: line.author, mine: line.mine, time: line.time, text: quote_text(&message.body) })
+        .map(|(line, message)| {
+            let body = message_body(&message.body, base_url);
+            let mut said = quote_text(&body.text);
+            if said.is_empty() && !body.pictures.is_empty() {
+                said = format!("📷 {}", text(locale, "chat:picture"));
+            }
+            QuickLine { id: line.id, author: line.author, mine: line.mine, time: line.time, text: said, pictures: body.pictures }
+        })
         .collect()
 }
 
@@ -323,8 +352,52 @@ mod tests {
     #[test]
     fn quick_lines_say_who_and_what() {
         let messages = vec![message("m1", "diego", "2026-11-26T11:00:00Z", "**hola**"), message("m2", "u1", "2026-11-26T11:01:00Z", "dime")];
-        let lines = quick_lines(&direct("c1"), &messages, Some("u1"), Locale::Es, &now());
+        let lines = quick_lines(&direct("c1"), &messages, Some("u1"), Locale::Es, BASE, &now());
         let said: Vec<(&str, &str, bool)> = lines.iter().map(|line| (line.author.as_str(), line.text.as_str(), line.mine)).collect();
         assert_eq!(said, [("diego nombre", "hola", false), ("Tú", "dime", true)]);
+    }
+
+    const BASE: &str = "https://cac.example";
+    const SHOT: &str = "/api/v1/dm/c1/attachments/a1/raw";
+
+    /// Una imagen suelta dice «📷 Imagen» y lleva su miniatura; con texto, el
+    /// texto manda y las imágenes siguen; una de fuera no se baja; sin
+    /// imágenes, la lista va vacía (nada de hueco).
+    /// Roturas que atrapa: perder las imágenes de la línea, dejar el nombre
+    /// del fichero como texto, bajar una imagen de otro servidor, o inventar
+    /// «Imagen» en un mensaje con texto.
+    #[test]
+    fn quick_lines_carry_their_pictures() {
+        let messages = vec![
+            message("m1", "diego", "2026-11-26T11:00:00Z", &format!("![captura.png]({SHOT})")),
+            message("m2", "diego", "2026-11-26T11:01:00Z", &format!("mira\n\n![otra.png]({SHOT})")),
+            message("m3", "diego", "2026-11-26T11:02:00Z", "![fuera.png](https://otro.example/x.png)"),
+            message("m4", "diego", "2026-11-26T11:03:00Z", "sólo texto"),
+        ];
+        let lines = quick_lines(&direct("c1"), &messages, Some("u1"), Locale::Es, BASE, &now());
+        assert_eq!(lines[0].text, "📷 Imagen");
+        assert_eq!(lines[0].pictures, [BodyFile { path: SHOT.into(), name: "captura.png".into() }]);
+        assert_eq!(lines[1].text, "mira");
+        assert_eq!(lines[1].pictures.len(), 1);
+        assert!(lines[2].pictures.is_empty(), "la de fuera no se baja");
+        assert_eq!(lines[3].text, "sólo texto");
+        assert!(lines[3].pictures.is_empty());
+    }
+
+    /// A qué mensaje lleva «Ir al chat». Roturas que atrapa: llevar al
+    /// último a secas aunque el aviso fuera de uno anterior, o a un mensaje
+    /// propio.
+    #[test]
+    fn go_to_chat_picks_the_notices_message() {
+        let messages = vec![
+            message("m1", "diego", "2026-11-26T11:00:00Z", "uno"),
+            message("m2", "diego", "2026-11-26T11:10:00Z", "dos"),
+            message("mine", "u1", "2026-11-26T11:20:00Z", "mío"),
+        ];
+        let me = Some("u1");
+        assert_eq!(notice_message("2026-11-26T11:00:30Z", &messages, me).as_deref(), Some("m1"), "el de la hora del aviso");
+        assert_eq!(notice_message("", &messages, me).as_deref(), Some("m2"), "sin hora, el último de otra persona");
+        assert_eq!(notice_message("", &messages[2..], me).as_deref(), Some("mine"), "si todos son míos, el último");
+        assert_eq!(notice_message("", &[], me), None);
     }
 }

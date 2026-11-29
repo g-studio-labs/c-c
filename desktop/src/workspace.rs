@@ -2318,7 +2318,7 @@ impl Render for Workspace {
         let task = snapshot.task.task_id.is_some().then(|| self.task.clone());
         let pinned = self.panel_pinned;
         let peeking = !pinned && (self.over_rail || self.over_panel || !self.panel_menus_open.is_empty());
-        let inbox = self.render_inbox(cx);
+        let inbox = self.render_inbox(window, cx);
         div()
             .id("open")
             .test_support()
@@ -2333,7 +2333,12 @@ impl Render for Workspace {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 // Escape cierra el panel de la campana, que no tiene el foco.
                 if this.inbox.open && event.keystroke.key == "escape" {
-                    this.close_inbox(window, cx);
+                    // Con una imagen en grande, Escape sólo la cierra.
+                    if this.inbox.quick_viewer.is_some() {
+                        this.close_quick_viewer(cx);
+                    } else {
+                        this.close_inbox(window, cx);
+                    }
                     cx.stop_propagation();
                     return;
                 }

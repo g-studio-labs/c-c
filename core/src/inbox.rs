@@ -637,6 +637,11 @@ impl Inbox {
     /// conversación, su tarea o su documentación. Devuelve si había a dónde
     /// ir en esta app.
     pub async fn open(&self, link: &str, org_id: &str) -> bool {
+        self.open_at(link, org_id, None).await
+    }
+
+    /// Lo mismo, y si es una conversación, con la vista en ese mensaje.
+    pub async fn open_at(&self, link: &str, org_id: &str, message_id: Option<String>) -> bool {
         let target = link_target(link);
         if target == InboxTarget::NotHere {
             return false;
@@ -654,7 +659,7 @@ impl Inbox {
             return self.core.wall().open_from_link(&post_id).await;
         }
         if let InboxTarget::Conversation { conversation } = target {
-            return self.core.notices().open(NoticeTarget { conversation, org_id: Some(org_id.to_string()) }).await;
+            return self.core.notices().open(NoticeTarget { conversation, org_id: Some(org_id.to_string()), message_id }).await;
         }
         if self.core.orgs().state().current_org_id.as_deref() != Some(org_id) && !self.core.switch_org(org_id).await {
             return false;

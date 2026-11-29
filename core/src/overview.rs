@@ -236,7 +236,7 @@ impl Overview {
     /// Abre una conversación sin leer, en la organización que se mira.
     pub async fn open_conversation(&self, conversation: Conversation) -> bool {
         let org_id = self.core.orgs().state().current_org_id;
-        self.core.notices().open(NoticeTarget { conversation, org_id }).await
+        self.core.notices().open(NoticeTarget { conversation, org_id, message_id: None }).await
     }
 }
 

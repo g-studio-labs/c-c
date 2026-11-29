@@ -263,7 +263,26 @@ impl ChatView {
         });
         let pictured = &self.pictured_in;
         self.thumbs.retain(|path| pictured.contains_key(path));
+        self.apply_notice_focus(cx);
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn flashed(&self) -> Option<&str> {
+        self.flash.as_deref()
+    }
+
+    /// Un aviso pulsado pidió esta conversación en un mensaje: cuando ya
+    /// está cargado, se va a él. Si no llega a estarlo (ya no está entre los
+    /// últimos), se queda en el final, que es donde abre el core.
+    fn apply_notice_focus(&mut self, cx: &mut Context<Self>) {
+        let Some(conversation) = self.of.clone() else { return };
+        let notices = Backend::core(cx).notices();
+        let Some(id) = notices.pending_focus(&conversation) else { return };
+        if self.shown.iter().any(|shown| *shown == id) {
+            notices.clear_focus();
+            self.jump_to(&id, cx);
+        }
     }
 
     /// Se deslizó la lista.

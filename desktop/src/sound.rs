@@ -244,7 +244,7 @@ pub mod tests {
         Announcement {
             kind,
             tag: "chat:a".into(),
-            target: NoticeTarget { conversation: Conversation::Channel { space_id: "a".into() }, org_id: Some("o1".into()) },
+            target: NoticeTarget { conversation: Conversation::Channel { space_id: "a".into() }, org_id: Some("o1".into()), message_id: None },
             place: "Producto".into(),
             author: "Luis Mora".into(),
             preview: "¿sale hoy?".into(),

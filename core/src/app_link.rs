@@ -288,16 +288,16 @@ impl Core {
             AppLink::Doc { kind, id, .. } => self.open_linked_doc(kind, &id, href).await,
             AppLink::Channel { space_id, .. } => {
                 let conversation = Conversation::Channel { space_id };
-                self.open_conversation(NoticeTarget { conversation, org_id: None }).await
+                self.open_conversation(NoticeTarget { conversation, org_id: None, message_id: None }).await
             }
             AppLink::Direct { conversation_id } => {
                 let org_id = self.direct_org(&conversation_id).await;
-                org_id.is_some() && self.open_conversation(NoticeTarget { conversation: Conversation::Direct { conversation_id }, org_id }).await
+                org_id.is_some() && self.open_conversation(NoticeTarget { conversation: Conversation::Direct { conversation_id }, org_id, message_id: None }).await
             }
             AppLink::DirectWith { user_id } => match self.comms().open_with(&user_id).await {
                 Ok(conversation_id) => {
                     let org_id = self.orgs().state().current_org_id;
-                    self.open_conversation(NoticeTarget { conversation: Conversation::Direct { conversation_id }, org_id }).await
+                    self.open_conversation(NoticeTarget { conversation: Conversation::Direct { conversation_id }, org_id, message_id: None }).await
                 }
                 Err(_) => false,
             },
