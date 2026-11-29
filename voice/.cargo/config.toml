@@ -1,0 +1,25 @@
+# Banderas de enlazado que exige el SDK de LiveKit, para las pruebas del motor.
+#
+# Están copiadas de `app/src-tauri/.cargo/config.toml` (y ésta, de
+# `livekit/rust-sdks/.cargo/config.toml`). Un `.cargo/config.toml` sólo vale
+# para el paquete desde cuya carpeta se compila, así que `desktop/` tiene las
+# suyas y estas son las de `cargo test` dentro de `voice/`.
+
+# libwebrtc viene compilado contra el runtime de C++ **estático** (`/MT`) y Rust
+# enlaza el dinámico por defecto. Mezclarlos da un centenar de `LNK2005: already
+# defined` entre `libcpmt.lib` y `msvcprt.lib`.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+# `-ObjC` carga las categorías de Objective-C que libwebrtc trae en su
+# biblioteca estática. Sin él **compila igual** y revienta al arrancar, cuando
+# los inicializadores estáticos de `RTCH264ProfileLevelId.mm` no encuentran lo
+# suyo. Que el build de macOS pase no demuestra nada sobre esto.
+[target.x86_64-apple-darwin]
+rustflags = ["-C", "link-args=-ObjC"]
+
+[target.aarch64-apple-darwin]
+rustflags = ["-C", "link-args=-ObjC"]

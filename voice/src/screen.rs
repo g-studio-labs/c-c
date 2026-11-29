@@ -279,8 +279,10 @@ fn to_i420(frame: &DesktopFrame) -> Option<I420Buffer> {
 /// «todavía no» para siempre. Y no la característica `glib-main-loop` de
 /// LiveKit, que itera el contexto global desde un hilo suelto (ver
 /// `app/src-tauri/Cargo.toml`). En X11 no hace nada, pero no estorba.
+#[cfg(target_os = "linux")]
 struct GlibContext(*mut std::ffi::c_void);
 
+#[cfg(target_os = "linux")]
 extern "C" {
     fn g_main_context_new() -> *mut std::ffi::c_void;
     fn g_main_context_push_thread_default(context: *mut std::ffi::c_void);
@@ -289,6 +291,7 @@ extern "C" {
     fn g_main_context_unref(context: *mut std::ffi::c_void);
 }
 
+#[cfg(target_os = "linux")]
 impl GlibContext {
     fn fresh_one() -> Self {
         // SAFETY: un contexto recién creado, empujado en este hilo y soltado
@@ -313,6 +316,7 @@ impl GlibContext {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl Drop for GlibContext {
     fn drop(&mut self) {
         // SAFETY: el mismo hilo que lo empujó en `fresh_one`.
@@ -321,6 +325,20 @@ impl Drop for GlibContext {
             g_main_context_unref(self.0);
         }
     }
+}
+
+/// Sin GLib (Windows, macOS) no hay portal que iterar: el mismo contexto, vacío,
+/// para que `capture()` no cambie.
+#[cfg(not(target_os = "linux"))]
+struct GlibContext;
+
+#[cfg(not(target_os = "linux"))]
+impl GlibContext {
+    fn fresh_one() -> Self {
+        Self
+    }
+
+    fn pump(&self) {}
 }
 
 #[cfg(test)]
