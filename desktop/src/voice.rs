@@ -652,11 +652,34 @@ fn publish_button(id: &'static str, publishing: Publishing, icon: Lucide, turn_o
     round_with(id, content, label, publishing == Publishing::On, Tone::Primary, cx)
 }
 
+/// Qué de lo que se publica ofrece este sistema (`cac_voice::capabilities()`),
+/// puesto al arrancar. Va inyectado y no leído con `cfg!` desde la vista, para
+/// probar las dos formas en Linux. Sin él (las pruebas que no lo ponen) se
+/// ofrece todo, como antes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Publishable {
+    pub camera: bool,
+    pub screen: bool,
+}
+
+impl From<cac_voice::Capabilities> for Publishable {
+    fn from(capabilities: cac_voice::Capabilities) -> Self {
+        Publishable { camera: capabilities.camera, screen: capabilities.screen }
+    }
+}
+
+impl gpui_kit::Global for Publishable {}
+
+pub(crate) fn publishable(cx: &App) -> Publishable {
+    cx.try_global::<Publishable>().copied().unwrap_or(Publishable { camera: true, screen: true })
+}
+
 /// La barra de mandos: lo tuyo (micrófono, oír, ajustes) y colgar, aparte.
 fn controls(state: &VoiceState, settings: Option<AnyElement>, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let (border, sidebar, danger, background) = (theme.border, theme.sidebar, theme.danger, theme.background);
     let (mic, deaf) = (state.mic, state.deaf);
+    let publishable = publishable(cx);
     div()
         .id("voice-controls")
         .h(px(CONTROLS_HEIGHT))
@@ -684,16 +707,16 @@ fn controls(state: &VoiceState, settings: Option<AnyElement>, cx: &App) -> AnyEl
             .on_click(|_, _, cx| Backend::core(cx).voice().toggle_deaf())
             .test_support(),
         )
-        .child(
+        .children(publishable.camera.then(|| {
             publish_button("voice-camera", state.camera, if state.camera.is_off() { Lucide::VideoOff } else { Lucide::Video }, "common:voice.cameraOn", "common:voice.cameraOff", cx)
                 .on_click(|_, _, cx| Backend::core(cx).voice().toggle_camera())
-                .test_support(),
-        )
-        .child(
+                .test_support()
+        }))
+        .children(publishable.screen.then(|| {
             publish_button("voice-share", state.sharing, Lucide::MonitorUp, "common:voice.share", "common:voice.stopSharing", cx)
                 .on_click(|_, _, cx| Backend::core(cx).voice().toggle_share())
-                .test_support(),
-        )
+                .test_support()
+        }))
         .children(settings)
         .child(div().mx_1p5().h_7().w(px(1.)).bg(border))
         .child(
@@ -1900,6 +1923,47 @@ mod tests {
         wait_until(cx, "minimizada", |cx| on_screen(window, "voice-mini", cx));
         assert_eq!(*engine.video.lock().unwrap(), [true, false]);
         assert!(picture(&workspace, "u2", VideoSource::Screen, cx).is_none(), "sin sala a la vista, ningún vídeo pintándose");
+        stop(cx);
+    }
+
+    /// Dentro de la sala, con lo que el sistema dice que puede publicar.
+    fn in_a_room_that_can(publishable: super::Publishable, cx: &mut TestAppContext) -> (FakeServer, AnyWindowHandle) {
+        let server = server();
+        let (window, _engine, _) = open_polling_every(&server, Duration::from_secs(3600), cx);
+        cx.update(|cx| cx.set_global(publishable));
+        to_product(window, cx);
+        click(window, "voice-join", cx);
+        wait_until(cx, "dentro de la sala", |cx| on_screen(window, "voice-tile-u1", cx));
+        (server, window)
+    }
+
+    /// Los botones de cámara y pantalla salen según lo que el sistema pueda
+    /// publicar: sin cámara ni pantalla (Windows, macOS) la sala sólo tiene
+    /// micrófono, oír y colgar; con ellas, todo.
+    ///
+    /// Roturas que atrapa: pintarlos siempre (en Windows darían un error al
+    /// pulsarlos); apagar uno por el otro; ignorar lo inyectado y mirar el
+    /// sistema donde corre la prueba.
+    #[gpui_kit::test]
+    fn the_room_offers_only_what_the_system_can_publish(cx: &mut TestAppContext) {
+        let (_server, window) = in_a_room_that_can(super::Publishable { camera: false, screen: false }, cx);
+        assert!(on_screen(window, "voice-mic", cx) && on_screen(window, "voice-deaf", cx) && on_screen(window, "voice-leave", cx));
+        assert!(!on_screen(window, "voice-camera", cx), "sin cámara, sin su botón");
+        assert!(!on_screen(window, "voice-share", cx), "sin pantalla, sin su botón");
+        stop(cx);
+
+        let (_server, window) = in_a_room_that_can(super::Publishable { camera: true, screen: false }, cx);
+        assert!(on_screen(window, "voice-camera", cx));
+        assert!(!on_screen(window, "voice-share", cx));
+        stop(cx);
+
+        let (_server, window) = in_a_room_that_can(super::Publishable { camera: false, screen: true }, cx);
+        assert!(!on_screen(window, "voice-camera", cx));
+        assert!(on_screen(window, "voice-share", cx));
+        stop(cx);
+
+        let (_server, window) = in_a_room_that_can(super::Publishable { camera: true, screen: true }, cx);
+        assert!(on_screen(window, "voice-camera", cx) && on_screen(window, "voice-share", cx));
         stop(cx);
     }
 

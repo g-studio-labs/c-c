@@ -8,6 +8,12 @@ publish = false
 build = "build.rs"
 
 [dependencies]
+# El motor de voz (LiveKit 0.12 y cpal), en los tres sistemas
+# (command-and-control-586). Trae libwebrtc precompilada, que se descarga al
+# compilar; en macOS pide `-ObjC` (ver `.cargo/config.toml`). La cámara y la
+# pantalla sólo las publica en Linux (`cac_voice::capabilities()`).
+cac-voice = { path = "../voice" }
+
 # La lógica. Aquí no se decide nada: toda regla va al core con su prueba.
 cac-core = { path = "../core" }
 # Sólo `cac_mcp::update`: instalar y actualizar el binario `cac-mcp` con la
@@ -51,13 +57,6 @@ chrono = { version = "0.4", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 # El icono y los datos del `.exe` (ver `build.rs`). Sólo existe en Windows.
-# El motor de voz (LiveKit 0.12 y cpal), sólo en Linux por ahora: macOS y
-# Windows se abren en la fase de empaquetar las llamadas
-# (command-and-control-426). Allí el core contesta que esta app todavía no
-# tiene llamadas. Trae libwebrtc precompilada, que se descarga al compilar.
-[target.'cfg(target_os = "linux")'.dependencies]
-cac-voice = { path = "../voice" }
-
 # La instancia única (`single_instance.rs`): quién está al otro lado de su
 # socket (`SO_PEERCRED`, `getpeereid`). Ya estaba en el `Cargo.lock`.
 [target.'cfg(unix)'.dependencies]
