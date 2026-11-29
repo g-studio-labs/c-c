@@ -206,6 +206,8 @@ fn main() {
             cx.set_global(voice_engine::Devices(live.engine()));
             cx.set_global(voice::Publishable::from(cac_voice::capabilities()));
             cx.set_global(voice_video::VideoFeeds(live.clone()));
+            let voice = live.clone();
+            voice_engine::hang_up_on_exit(std::rc::Rc::new(move || voice.hang_up_now(voice_engine::EXIT_HANG_UP)), cx);
             core.set_voice_engine(live);
             voice_settings::restore_choices(cx);
         }
@@ -262,6 +264,13 @@ fn main() {
             }
         }
     });
+    // Con el bucle acabado ya se colgó y se soltó todo (`hang_up_on_exit`).
+    // Lo que queda es soltar la `App`, y con ella el runtime del core, que
+    // espera **sin tope** a sus tareas de bloqueo: un proceso que se queda
+    // ahí sigue vivo, sin ventana, con lo que tuviera abierto
+    // (command-and-control-591). No hay nada más que guardar.
+    log::logger().flush();
+    std::process::exit(0);
 }
 
 #[cfg(test)]

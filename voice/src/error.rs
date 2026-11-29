@@ -16,6 +16,9 @@ pub enum VoiceError {
     Publish(String),
     NoMic,
     MicOpen(String),
+    /// Otro programa lo tiene, o la llamada anterior todavía no lo soltó.
+    /// Sólo después del segundo intento.
+    MicBusy(String),
     /// El sistema no da permiso: en macOS, el de Privacidad (o el «no» del
     /// diálogo); en Windows, `E_ACCESSDENIED` con las apps de escritorio
     /// apagadas en «Privacidad → Micrófono».
@@ -57,6 +60,7 @@ impl VoiceError {
             VoiceError::Publish(_) => "voice-publish",
             VoiceError::NoMic => "voice-no-mic",
             VoiceError::MicOpen(_) => "voice-mic-open",
+            VoiceError::MicBusy(_) => "voice-mic-busy",
             VoiceError::MicDenied => "voice-mic-denied",
             VoiceError::MicTimeout => "voice-mic-timeout",
             VoiceError::MicThreadDied => "voice-mic-thread-died",
@@ -80,12 +84,12 @@ impl VoiceError {
     /// dentro, sólo a escuchar. Quien no tiene micrófono (o Windows se lo
     /// niega a las apps de escritorio) también tiene que poder oír.
     pub fn is_mic_failure(&self) -> bool {
-        matches!(self, VoiceError::NoMic | VoiceError::MicOpen(_) | VoiceError::MicDenied | VoiceError::MicTimeout | VoiceError::MicThreadDied)
+        matches!(self, VoiceError::NoMic | VoiceError::MicOpen(_) | VoiceError::MicBusy(_) | VoiceError::MicDenied | VoiceError::MicTimeout | VoiceError::MicThreadDied)
     }
 
     pub fn detail(&self) -> Option<&str> {
         match self {
-            VoiceError::Connect(d) | VoiceError::Publish(d) | VoiceError::MicOpen(d) | VoiceError::OutputOpen(d) | VoiceError::CameraFailed(d) | VoiceError::ScreenFailed(d) => Some(d),
+            VoiceError::Connect(d) | VoiceError::Publish(d) | VoiceError::MicOpen(d) | VoiceError::MicBusy(d) | VoiceError::OutputOpen(d) | VoiceError::CameraFailed(d) | VoiceError::ScreenFailed(d) => Some(d),
             _ => None,
         }
     }
@@ -130,7 +134,7 @@ mod tests {
     /// de una sala a la que no se conectó o que no aceptó la pista.
     #[test]
     fn only_a_microphone_failure_lets_you_listen() {
-        for mic in [VoiceError::NoMic, VoiceError::MicOpen("dispositivo ocupado".into()), VoiceError::MicDenied, VoiceError::MicTimeout, VoiceError::MicThreadDied] {
+        for mic in [VoiceError::NoMic, VoiceError::MicOpen("no abre".into()), VoiceError::MicBusy("DeviceBusy".into()), VoiceError::MicDenied, VoiceError::MicTimeout, VoiceError::MicThreadDied] {
             assert!(mic.is_mic_failure(), "{mic} deja fuera a quien sólo quiere oír");
         }
         for room in [VoiceError::NoRuntime, VoiceError::Connect("x".into()), VoiceError::Publish("x".into()), VoiceError::NoOutput, VoiceError::OutputTimeout, VoiceError::NoCamera] {

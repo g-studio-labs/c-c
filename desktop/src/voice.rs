@@ -248,7 +248,7 @@ pub fn voice_bar(space_id: &str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-const MIC_FAILURES: [&str; 5] = ["voice-no-mic", "voice-mic-open", "voice-mic-denied", "voice-mic-timeout", "voice-mic-thread-died"];
+const MIC_FAILURES: [&str; 6] = ["voice-no-mic", "voice-mic-open", "voice-mic-busy", "voice-mic-denied", "voice-mic-timeout", "voice-mic-thread-died"];
 
 /// La página de los ajustes del micrófono, donde el sistema tiene una:
 /// «Activar micrófono» la abre de un clic, sin explicar dónde está. Un
@@ -1794,7 +1794,7 @@ mod tests {
     fn each_failure_offers_what_its_system_can_do() {
         use super::{help_key, mic_settings_url};
         use crate::system::Os;
-        for code in ["voice-no-mic", "voice-mic-open", "voice-mic-denied", "voice-mic-timeout", "voice-mic-thread-died"] {
+        for code in ["voice-no-mic", "voice-mic-open", "voice-mic-busy", "voice-mic-denied", "voice-mic-timeout", "voice-mic-thread-died"] {
             assert_eq!(mic_settings_url(code, Os::Windows), Some("ms-settings:privacy-microphone"), "{code}");
             assert_eq!(mic_settings_url(code, Os::MacOs), Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"), "{code}");
             assert_eq!(mic_settings_url(code, Os::Linux), None, "{code}");

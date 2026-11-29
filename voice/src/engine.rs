@@ -25,7 +25,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::camera::{self, CameraSlot};
-use crate::capture::{self, CaptureCtx, InputFormat, MicState, ThreadGuard};
+use crate::capture::{self, CaptureCtx, InputFormat, MicState, ThreadGuard, RELEASE_TIMEOUT};
 use crate::devices::{self, DeviceKind, Devices};
 use crate::dsp::{to_mono, CHANNELS, SAMPLE_RATE};
 use crate::error::{redact, JoinError, VoiceError};
@@ -34,6 +34,7 @@ use crate::mixer::TrackQueue;
 use crate::output::Playback;
 use crate::publish::{self, Capture};
 use crate::recording::recording_event;
+use crate::release::Releases;
 use crate::screen::{self, ScreenSource, ScreenSources, ShareSlot};
 use crate::video::{self, Feed, TrackChange, VideoFeeds, VideoSource};
 
@@ -64,6 +65,8 @@ pub(crate) struct Shared {
     /// La llamada en curso, débil: el motor no la mantiene viva, y cambiar de
     /// dispositivo la encuentra para aplicarlo en caliente.
     current: Mutex<Weak<CallInner>>,
+    /// Lo que las llamadas que colgaron aún están soltando: entrar lo espera.
+    releases: Arc<Releases>,
 }
 
 impl Default for Shared {
@@ -74,6 +77,7 @@ impl Default for Shared {
             chosen_camera: Mutex::new(None),
             noise_suppression: AtomicBool::new(true),
             current: Mutex::new(Weak::new()),
+            releases: Arc::default(),
         }
     }
 }
@@ -177,6 +181,11 @@ impl Engine {
         if let Some(previous) = self.current_call() {
             previous.leave().await;
         }
+        // El core da la salida por hecha antes de que el motor termine de
+        // colgar: lo de la llamada anterior puede seguir soltándose.
+        if !self.shared.releases.settled(RELEASE_TIMEOUT * 2).await {
+            log::warn!("micro: la llamada anterior no terminó de soltar sus dispositivos; se entra igual");
+        }
         // Sólo el servidor: la dirección del SFU no lleva el pase, pero nada
         // que salga de aquí al diario tiene por qué arriesgarse.
         log::info!("sala: conectando a {}", server_of(url));
@@ -236,6 +245,7 @@ impl Engine {
             mic_wanted: AtomicBool::new(no_mic.is_none()),
             deaf: AtomicBool::new(false),
             left: AtomicBool::new(false),
+            leaving: Mutex::new(()),
             tasks: Mutex::new(Vec::new()),
             video: video.clone(),
             sink: sink.clone(),
@@ -319,6 +329,9 @@ struct CallInner {
     mic_wanted: AtomicBool,
     deaf: AtomicBool,
     left: AtomicBool,
+    /// Marcar `left` y apartar lo de esta máquina van juntos: quien llega
+    /// después a colgar ya encuentra lo que se suelta contado en `releases`.
+    leaving: Mutex<()>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
     /// El vídeo de los demás (`video.rs`) y tu vista previa.
     video: VideoFeeds,
@@ -475,15 +488,46 @@ impl Call {
     /// Colgar. Idempotente: colgar dos veces no es un error (pasa de verdad,
     /// la ventana se cierra mientras alguien pulsa el botón). No emite
     /// `Disconnected`.
+    ///
+    /// Vuelve cuando el micrófono y el altavoz se han soltado (cada uno con
+    /// su tope), no cuando se les ha avisado.
     pub async fn leave(&self) {
-        if self.inner.left.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        self.inner.stop_local();
-        match tokio::time::timeout(CLOSE_TIMEOUT, self.inner.room.close()).await {
+        let Some(releasing) = self.inner.hang_up_locally() else { return };
+        let (_, closed) = tokio::join!(
+            async {
+                if let Some(releasing) = releasing {
+                    let _ = releasing.await;
+                }
+            },
+            tokio::time::timeout(CLOSE_TIMEOUT, self.inner.room.close())
+        );
+        match closed {
             Ok(Ok(())) => log::info!("sala: fuera"),
             Ok(Err(e)) => log::warn!("sala: no cerró limpia: {e}"),
             Err(_) => log::warn!("sala: no contestó en cinco segundos; se sale igual"),
+        }
+    }
+
+    /// Colgar sin runtime alrededor, al cerrar la app: suelta los
+    /// dispositivos aquí mismo, esperando cada uno como mucho `limit`, y le
+    /// da a la sala otro tanto para enterarse. **Bloquea**: sólo desde un
+    /// hilo que no sea del runtime (el de la interfaz, al salir).
+    pub fn hang_up_blocking(&self, limit: Duration) {
+        let guards = {
+            let _leaving = self.inner.leaving.lock().unwrap();
+            if self.inner.left.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            self.inner.stop_local()
+        };
+        log::info!("sala: se cuelga al cerrar la app");
+        capture::release_all(guards, limit);
+        let (handle, room) = (self.inner.handle.clone(), self.inner.room.clone());
+        // En un hilo aparte: `block_on` no se puede desde dentro de un
+        // runtime, y quien llama no tiene por qué saber si lo está.
+        let closing = std::thread::spawn(move || handle.block_on(async move { tokio::time::timeout(limit, room.close()).await.is_ok() }));
+        if !closing.join().unwrap_or(false) {
+            log::warn!("sala: no contestó al cerrar la app; se sale igual");
         }
     }
 
@@ -492,6 +536,10 @@ impl Call {
     /// soltar la vieja: si fallara, la llamada no se queda muda.
     async fn restart_capture(&self, chosen: Option<String>) -> Result<(), VoiceError> {
         let fresh = start_capture(self.inner.ctx.clone(), chosen).await?;
+        // Mirado con el cerrojo de colgar puesto: si no, un colgar entre
+        // mirar y guardar dejaba este micrófono abierto en una llamada ya
+        // colgada.
+        let _leaving = self.inner.leaving.lock().unwrap();
         if !self.inner.left.load(Ordering::SeqCst) {
             *self.inner.capture.lock().unwrap() = Some(fresh);
         }
@@ -511,23 +559,43 @@ impl CallInner {
         }
     }
 
-    /// Suelta todo lo de esta máquina: el micrófono, la salida y las tareas.
-    fn stop_local(&self) {
+    /// Marca la llamada como colgada y empieza a soltar lo de esta máquina.
+    /// `None` si ya estaba colgada; si no, la tarea que suelta el micrófono
+    /// y el altavoz, si había alguno.
+    fn hang_up_locally(&self) -> Option<Option<JoinHandle<()>>> {
+        let _leaving = self.leaving.lock().unwrap();
+        if self.left.swap(true, Ordering::SeqCst) {
+            return None;
+        }
+        let guards = self.stop_local();
+        Some(self.engine.releases.release(&self.handle, guards, RELEASE_TIMEOUT))
+    }
+
+    /// Para todo lo de esta máquina: las tareas, la cámara, la pantalla y la
+    /// mezcla. Devuelve el micrófono y la salida para que quien cuelga
+    /// espere a que se suelten.
+    fn stop_local(&self) -> Vec<(&'static str, ThreadGuard)> {
         // Primero las tareas: la escucha deja de reproducir y de contar cosas
         // de una sala que ya se cuelga.
         for task in self.tasks.lock().unwrap().drain(..) {
             task.abort();
         }
-        self.capture.lock().unwrap().take();
+        let mut guards = Vec::new();
+        if let Some(mic) = self.capture.lock().unwrap().take() {
+            guards.push(("micro", mic));
+        }
         self.camera.lock().unwrap().stop();
         self.screen.lock().unwrap().stop();
-        self.playback.close();
+        if let Some(output) = self.playback.close() {
+            guards.push(("altavoz", output));
+        }
         // La última cara de esta sala no se enseña en la siguiente.
         self.video.clear();
         let mut current = self.engine.current.lock().unwrap();
         if std::ptr::eq(current.as_ptr(), self) {
             *current = Weak::new();
         }
+        guards
     }
 }
 
@@ -535,10 +603,9 @@ impl Drop for CallInner {
     /// Soltar la última `Call` sin colgar no deja la sala abierta: se cierra
     /// en el runtime, sin esperar.
     fn drop(&mut self) {
-        if self.left.swap(true, Ordering::SeqCst) {
+        if self.hang_up_locally().is_none() {
             return;
         }
-        self.stop_local();
         let room = self.room.clone();
         self.handle.spawn(async move {
             let _ = tokio::time::timeout(CLOSE_TIMEOUT, room.close()).await;

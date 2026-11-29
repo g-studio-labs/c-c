@@ -66,6 +66,32 @@ fn to_core_sources(sources: cac_voice::ScreenSources) -> ScreenSources {
     ScreenSources { screens: convert(sources.screens), windows: convert(sources.windows) }
 }
 
+/// Lo que se espera a cada dispositivo (y a la sala) al colgar porque se
+/// cierra la app: lo justo para soltarlos, sin que cerrar se note colgado.
+pub const EXIT_HANG_UP: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Cuelga al cerrar la última ventana y al salir de la app.
+///
+/// En Windows y Linux GPUI sale solo al cerrar la última ventana; en macOS
+/// la app sigue sin ventana, y la llamada seguiría con el micrófono abierto
+/// sin nada que la enseñe. Salir no colgaba: el micrófono quedaba a merced
+/// de que el proceso terminara, y uno que se quedaba colgado al salir seguía
+/// con él (command-and-control-591).
+pub fn hang_up_on_exit(hang_up: std::rc::Rc<dyn Fn()>, cx: &mut gpui_kit::App) {
+    let on_close = hang_up.clone();
+    cx.on_window_closed(move |cx, _| {
+        if cx.windows().is_empty() {
+            on_close();
+        }
+    })
+    .detach();
+    cx.on_app_quit(move |_| {
+        hang_up();
+        async {}
+    })
+    .detach();
+}
+
 /// Una orden de publicar, ya con su llamada dentro.
 type Order = Pin<Box<dyn Future<Output = ()> + Send>>;
 
@@ -113,6 +139,18 @@ impl LiveVoice {
     /// El motor, para lo que no pasa por el core: los dispositivos.
     pub fn engine(&self) -> cac_voice::Engine {
         self.engine.clone()
+    }
+
+    /// Cuelga ya, sin pasar por el core ni esperar a ningún runtime: al
+    /// cerrar la última ventana o salir de la app. Suelta el micrófono y el
+    /// altavoz esperando cada uno como mucho `limit`, y le da a la sala otro
+    /// tanto. **Bloquea**: es lo que hace que el proceso no se vaya (o se
+    /// quede) con el micrófono abierto (command-and-control-591).
+    pub fn hang_up_now(&self, limit: std::time::Duration) {
+        let live = self.live.lock().expect("voice call lock").take();
+        if let Some(live) = live {
+            live.call.hang_up_blocking(limit);
+        }
     }
 
     fn live(&self) -> Option<Live> {
@@ -340,6 +378,33 @@ mod tests {
         for (from, to) in cases {
             assert_eq!(to_core(from), to);
         }
+    }
+
+    /// Cerrar la última ventana cuelga, cerrar otra no, y salir de la app
+    /// también cuelga.
+    ///
+    /// Roturas que atrapa: no colgar al cerrar la última ventana (en macOS
+    /// la llamada seguiría sin ventana; en Windows dependía de que el proceso
+    /// muriera); colgar al cerrar una ventana con otra abierta; no colgar al
+    /// salir (el actualizador, Cmd-Q).
+    #[gpui_kit::test]
+    fn closing_the_last_window_or_quitting_hangs_up(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{AppContext, EmptyView, WindowOptions};
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let hung = Rc::new(Cell::new(0));
+        let counter = hung.clone();
+        cx.update(|cx| hang_up_on_exit(Rc::new(move || counter.set(counter.get() + 1)), cx));
+        let open = |cx: &mut gpui_kit::TestAppContext| cx.update(|cx| cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| EmptyView)).expect("open test window"));
+        let (first, second) = (open(cx), open(cx));
+        cx.update_window(first.into(), |_, window, _| window.remove_window()).unwrap();
+        cx.run_until_parked();
+        assert_eq!(hung.get(), 0, "colgó con otra ventana abierta");
+        cx.update_window(second.into(), |_, window, _| window.remove_window()).unwrap();
+        cx.run_until_parked();
+        assert_eq!(hung.get(), 1, "cerrar la última ventana no colgó");
+        cx.quit();
+        assert_eq!(hung.get(), 2, "salir de la app no colgó");
     }
 
     /// Una orden empieza después de la anterior aunque la anterior tarde en
