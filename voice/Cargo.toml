@@ -33,11 +33,12 @@ serde = { version = "1", features = ["derive"] }
 # El metadata de la sala (el aviso de grabación) es JSON que escribe el backend.
 serde_json = "1"
 
-# La cámara, por V4L2: la misma que el spike de llamadas. Sólo Linux, como el
-# resto de la voz nativa (macOS y Windows, fuera de esta fase). En el CI pide
+# La cámara: V4L2 en Linux, Media Foundation en Windows y AVFoundation en
+# macOS (`input-native` trae las tres; cada sistema compila sólo la suya). La
+# misma que el spike de llamadas y que la app de Tauri. En Linux el CI pide
 # las cabeceras de V4L2 y libclang para `bindgen`.
-[target.'cfg(target_os = "linux")'.dependencies]
-nokhwa = { version = "0.10.11", features = ["input-native"] }
+[target.'cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))'.dependencies]
+nokhwa = { version = "=0.10.11", features = ["input-native"] }
 
 # El permiso del micrófono (`permission.rs`): sin preguntarlo, CoreAudio
 # entrega silencio con el permiso denegado. Las mismas versiones que la app

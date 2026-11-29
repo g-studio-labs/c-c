@@ -187,6 +187,7 @@
   "voice-no-camera": "No se encontró ninguna cámara.",
   "voice-mic-busy": "Otro programa está usando el micrófono.",
   "voice-camera-busy": "Otro programa está usando la cámara.",
+  "voice-camera-denied": "El sistema no le da permiso a cac para usar la cámara. Actívalo en los ajustes de privacidad de la cámara (en Windows, también «Permitir que las aplicaciones de escritorio accedan a la cámara»; en macOS, Ajustes del Sistema → Privacidad y seguridad → Cámara) y vuelve a encenderla.",
   "invite-invalid": "Este enlace no abre ninguna llamada.",
   "bad-ttl": "Un enlace dura 1, 7 o 30 días.",
   "share-invalid": "Este enlace no abre nada: caducó, lo revocaron o la página ya no existe.",

@@ -250,18 +250,31 @@ pub fn voice_bar(space_id: &str, cx: &App) -> AnyElement {
 
 const MIC_FAILURES: [&str; 6] = ["voice-no-mic", "voice-mic-open", "voice-mic-busy", "voice-mic-denied", "voice-mic-timeout", "voice-mic-thread-died"];
 
-/// La página de los ajustes del micrófono, donde el sistema tiene una:
-/// «Activar micrófono» la abre de un clic, sin explicar dónde está. Un
-/// micrófono que no aparece cuenta también: con el permiso quitado, Windows
-/// puede no enseñar ninguno.
-pub(crate) fn mic_settings_url(code: &str, os: Os) -> Option<&'static str> {
-    if !MIC_FAILURES.contains(&code) {
+/// La página de los ajustes de privacidad que arregla un fallo, donde el
+/// sistema tiene una: «Activar micrófono» o «Activar cámara» la abre de un
+/// clic, sin explicar dónde está. Un micrófono que no aparece cuenta
+/// también: con el permiso quitado, Windows puede no enseñar ninguno. De la
+/// cámara sólo el permiso negado: sin webcam, su botón ya sale apagado.
+pub(crate) fn settings_url(code: &str, os: Os) -> Option<&'static str> {
+    let camera = code == "voice-camera-denied";
+    if !camera && !MIC_FAILURES.contains(&code) {
         return None;
     }
-    match os {
-        Os::Windows => Some("ms-settings:privacy-microphone"),
-        Os::MacOs => Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"),
-        Os::Linux => None,
+    match (os, camera) {
+        (Os::Windows, false) => Some("ms-settings:privacy-microphone"),
+        (Os::MacOs, false) => Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"),
+        (Os::Windows, true) => Some("ms-settings:privacy-webcam"),
+        (Os::MacOs, true) => Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Camera"),
+        (Os::Linux, _) => None,
+    }
+}
+
+/// Cómo se llama el botón que abre esa página.
+fn settings_label(code: &str) -> &'static str {
+    if code == "voice-camera-denied" {
+        "common:voice.enableCamera"
+    } else {
+        "common:voice.enableMic"
     }
 }
 
@@ -305,7 +318,7 @@ fn open_settings(url: &'static str, cx: &mut App) {
     cx.background_executor()
         .spawn(async move {
             if let Err(error) = cac_mcp::host::open_settings_page(url) {
-                log::warn!("voz: no se abrieron los ajustes del micrófono: {error}");
+                log::warn!("voz: no se abrieron los ajustes de privacidad: {error}");
             }
         })
         .detach();
@@ -316,14 +329,19 @@ fn open_settings(url: &'static str, cx: &mut App) {
 fn voice_notice(id: &'static str, tint: Hsla, phrase: String, code: &str, dismiss: Option<&'static str>, cx: &App) -> Stateful<Div> {
     let os = this_os(cx);
     let help = help_key(code, os).map(|key| tr(cx, key));
-    let settings = mic_settings_url(code, os).map(|url| {
-        let label = tr(cx, "common:voice.enableMic");
-        div()
-            .id(SharedString::from(format!("{id}-settings")))
-            .mt_1()
+    let settings = settings_button(id, tint, code, |button| button.mt_1().self_start(), cx);
+    notice(id, tint, phrase, help, settings, dismiss, cx)
+}
+
+/// El botón que abre los ajustes de privacidad de un fallo, si su sistema
+/// los tiene (`settings_url`). `place` lo coloca en quien lo lleva.
+fn settings_button(id: &'static str, tint: Hsla, code: &str, place: impl FnOnce(Stateful<Div>) -> Stateful<Div>, cx: &App) -> Option<AnyElement> {
+    let url = settings_url(code, this_os(cx))?;
+    let label = tr(cx, settings_label(code));
+    Some(
+        place(div().id(SharedString::from(format!("{id}-settings"))))
             .flex_none()
             .w_auto()
-            .self_start()
             .px_2()
             .py_1()
             .rounded(px(6.))
@@ -335,9 +353,8 @@ fn voice_notice(id: &'static str, tint: Hsla, phrase: String, code: &str, dismis
             .aria_label(label.clone())
             .child(label)
             .test_support()
-            .into_any_element()
-    });
-    notice(id, tint, phrase, help, settings, dismiss, cx)
+            .into_any_element(),
+    )
 }
 
 /// Un aviso de la voz con su qué hacer debajo. El color del botón solo no
@@ -902,7 +919,10 @@ pub fn stage(extras: StageExtras, cx: &App) -> AnyElement {
             .text_color(danger)
             .aria_label(phrase.clone())
             .child(Icon::new(Lucide::CircleAlert).size_3p5().flex_none())
-            .child(phrase)
+            // La frase se parte en líneas: larga (la de la cámara negada), sin
+            // esto echaba de la franja el botón de los ajustes.
+            .child(div().min_w_0().child(phrase))
+            .children(settings_button("voice-error", danger, &error.code, |button| button, cx))
             .child(
                 div()
                     .id("voice-error-dismiss")
@@ -1819,17 +1839,19 @@ mod tests {
     /// Qué se ofrece ante cada fallo, en cada sistema.
     ///
     /// Roturas que atrapa: perder el botón para un fallo del micrófono
-    /// («no hay» incluido: sin permiso, Windows puede no enseñar ninguno);
-    /// ofrecerlo para un fallo que no es del micrófono; quedarse sin qué
+    /// («no hay» incluido: sin permiso, Windows puede no enseñar ninguno) o
+    /// para la cámara negada; llevar la cámara a los ajustes del micrófono;
+    /// ofrecerlo para un fallo que no arreglan esos ajustes; quedarse sin qué
     /// hacer cuando no hay micrófono o no hay motor.
     #[test]
     fn each_failure_offers_what_its_system_can_do() {
-        use super::{help_key, mic_settings_url};
+        use super::{help_key, settings_label, settings_url};
         use crate::system::Os;
         for code in ["voice-no-mic", "voice-mic-open", "voice-mic-busy", "voice-mic-denied", "voice-mic-timeout", "voice-mic-thread-died"] {
-            assert_eq!(mic_settings_url(code, Os::Windows), Some("ms-settings:privacy-microphone"), "{code}");
-            assert_eq!(mic_settings_url(code, Os::MacOs), Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"), "{code}");
-            assert_eq!(mic_settings_url(code, Os::Linux), None, "{code}");
+            assert_eq!(settings_url(code, Os::Windows), Some("ms-settings:privacy-microphone"), "{code}");
+            assert_eq!(settings_url(code, Os::MacOs), Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"), "{code}");
+            assert_eq!(settings_url(code, Os::Linux), None, "{code}");
+            assert_eq!(settings_label(code), "common:voice.enableMic", "{code}");
             assert_eq!(help_key(code, Os::Linux), Some("common:voice.micHelpLinux"), "{code}");
         }
         assert_eq!(help_key("voice-no-mic", Os::Windows), Some("common:voice.plugMic"));
@@ -1837,7 +1859,14 @@ mod tests {
         assert_eq!(help_key("voice-mic-denied", Os::Windows), Some("common:voice.micDeniedWindows"), "sin decir qué interruptor, se enciende el de las apps de la tienda");
         assert_eq!(help_key("voice-mic-denied", Os::MacOs), None, "en macOS la página ya enseña a cac con su interruptor");
         assert_eq!(help_key("voice-not-in-this-app", Os::Windows), Some("common:voice.notInThisAppHelp"));
-        assert_eq!((help_key("voice-connect", Os::Windows), mic_settings_url("voice-connect", Os::Windows)), (None, None));
+        assert_eq!((help_key("voice-connect", Os::Windows), settings_url("voice-connect", Os::Windows)), (None, None));
+        assert_eq!(settings_url("voice-camera-denied", Os::Windows), Some("ms-settings:privacy-webcam"));
+        assert_eq!(settings_url("voice-camera-denied", Os::MacOs), Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Camera"));
+        assert_eq!(settings_url("voice-camera-denied", Os::Linux), None);
+        assert_eq!(settings_label("voice-camera-denied"), "common:voice.enableCamera", "el botón de la cámara no dice «micrófono»");
+        for code in ["voice-no-camera", "voice-camera-busy", "voice-camera-thread-died"] {
+            assert_eq!(settings_url(code, Os::Windows), None, "{code}: no lo arreglan los ajustes de privacidad");
+        }
     }
 
     /// Entra a «Producto» con Luis y Eva dentro y vídeo de mentira.
@@ -2136,6 +2165,32 @@ mod tests {
         stop(cx);
     }
 
+    /// Al abrir la sala se mira qué cámaras hay, sin abrir antes los
+    /// ajustes: en una máquina sin webcam (el Windows 10 del 29-nov) el
+    /// botón de cámara ya sale apagado y dice por qué; con una, activo.
+    ///
+    /// Roturas que atrapa: no listar al abrir la sala (el botón sale activo
+    /// y pulsarlo da `voice-no-camera`); listar sin contar las cámaras que
+    /// vinieron.
+    #[gpui_kit::test]
+    fn opening_the_room_finds_out_there_is_no_webcam(cx: &mut TestAppContext) {
+        for (cameras, expected) in [(Vec::new(), "No hay ninguna cámara conectada"), (vec!["Integrated"], "Encender tu cámara")] {
+            let cameras: Vec<cac_voice::Device> = cameras.into_iter().map(|name| cac_voice::Device { id: name.into(), name: name.into(), current: true }).collect();
+            let server = server();
+            let (window, _engine, _) = open_polling_every(&server, Duration::from_secs(3600), cx);
+            cx.update(|cx| {
+                cx.set_global(super::Publishable { camera: true, screen: false });
+                cx.set_global(crate::voice_settings::DeviceLister(Arc::new(move || cac_voice::Devices { cameras: cameras.clone(), ..Default::default() })));
+            });
+            to_product(window, cx);
+            click(window, "voice-join", cx);
+            wait_until(cx, "dentro de la sala", |cx| on_screen(window, "voice-tile-u1", cx));
+            wait_until(cx, expected, |cx| label(window, "voice-camera", cx) == expected);
+            assert!(!on_screen(window, "voice-settings-cameras", cx), "lo supo sin abrir los ajustes");
+            stop(cx);
+        }
+    }
+
     fn source(id: &str, title: &str) -> ScreenSource {
         ScreenSource { id: id.into(), title: title.into() }
     }
@@ -2187,6 +2242,48 @@ mod tests {
         wait_until(cx, "la frase", |cx| label(window, "voice-error", cx) == "Otro programa está usando la cámara.");
         assert!(!on_screen(window, "voice-camera-starting", cx));
         assert_eq!(label(window, "voice-camera", cx), "Encender tu cámara");
+        stop(cx);
+    }
+
+    /// Con la cámara negada por el sistema, la sala lo dice y «Activar
+    /// cámara» abre la página de privacidad de la cámara de su sistema; en
+    /// Linux no hay página, y un fallo que no es de permiso no la ofrece.
+    ///
+    /// Roturas que atrapa: el aviso dentro de la sala sin el botón; un botón
+    /// que abre los ajustes del micrófono, o los de otro sistema; ofrecerlo
+    /// en Linux, o para una cámara ocupada.
+    #[gpui_kit::test]
+    fn a_denied_camera_opens_the_camera_privacy_page(cx: &mut TestAppContext) {
+        use crate::system::Os;
+        let (_server, window, _, _, _) = in_a_call_with_video(cx);
+        let opened = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = opened.clone();
+        cx.update(|cx| {
+            cx.set_global(super::ThisOs(Os::Windows));
+            cx.set_global(super::SettingsOpener(Arc::new(move |url| seen.lock().unwrap().push(url.to_string()))));
+        });
+        click(window, "voice-camera", cx);
+        wait_until(cx, "arrancando", |cx| on_screen(window, "voice-camera-starting", cx));
+        tell(cx, VoiceEvent::VideoFailed { source: VideoSource::Camera, code: "voice-camera-denied".into() });
+        wait_until(cx, "el botón", |cx| on_screen(window, "voice-error-settings", cx));
+        assert_eq!(label(window, "voice-error", cx), cac_core::text(cac_core::Locale::Es, "errors:voice-camera-denied"));
+        assert_eq!(label(window, "voice-error-settings", cx), "Activar cámara");
+        click(window, "voice-error-settings", cx);
+        assert_eq!(*opened.lock().unwrap(), ["ms-settings:privacy-webcam"]);
+
+        cx.update(|cx| cx.set_global(super::ThisOs(Os::MacOs)));
+        click(window, "voice-error-settings", cx);
+        assert_eq!(opened.lock().unwrap().last().map(String::as_str), Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Camera"));
+
+        cx.update(|cx| cx.set_global(super::ThisOs(Os::Linux)));
+        assert!(!on_screen(window, "voice-error-settings", cx), "en Linux ofrece una página que no existe");
+
+        cx.update(|cx| cx.set_global(super::ThisOs(Os::Windows)));
+        click(window, "voice-camera", cx);
+        wait_until(cx, "arrancando otra vez", |cx| on_screen(window, "voice-camera-starting", cx));
+        tell(cx, VoiceEvent::VideoFailed { source: VideoSource::Camera, code: "voice-camera-busy".into() });
+        wait_until(cx, "ocupada", |cx| label(window, "voice-error", cx) == "Otro programa está usando la cámara.");
+        assert!(!on_screen(window, "voice-error-settings", cx), "una cámara ocupada no se arregla en los ajustes de privacidad");
         stop(cx);
     }
 

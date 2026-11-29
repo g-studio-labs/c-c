@@ -75,13 +75,14 @@ mod tests {
     /// motores dan lo mismo y lo guardan en su instancia.
     ///
     /// Roturas que atrapa: volver a una función libre que lee el sistema en
-    /// la compilación; una cámara encendida donde no hay backend.
+    /// la compilación; una cámara encendida donde no hay backend, o apagada
+    /// en Windows o macOS, que ya lo tienen.
     #[test]
     fn capabilities_are_asked_of_the_engine() {
         let engine = crate::Engine::new();
         let first = engine.capabilities();
         assert_eq!(first, engine.capabilities());
-        assert_eq!(first.camera, cfg!(target_os = "linux"));
+        assert_eq!(first.camera, cfg!(any(target_os = "linux", target_os = "windows", target_os = "macos")), "la cámara, en los tres");
     }
 
     /// Lo que el motor puede publicar se mide en la máquina: ni `cfg!` ni

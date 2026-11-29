@@ -22,7 +22,7 @@ use crate::dsp::{drain_frames, interleaved_to_mono, peak_permille, resample, Pha
 use crate::error::VoiceError;
 use crate::events::{EngineEvent, EventSink};
 use crate::mixer::Mixer;
-use crate::permission::{self, MicPermission, SystemPermission};
+use crate::permission::{self, MediaKind, MediaPermission, SystemPermission};
 
 /// Lo que se tarda como mucho en abrir un dispositivo de audio. Abrirlo puede
 /// colgarse (Windows reenumerando); sin plazo, `join` no volvía nunca.
@@ -180,13 +180,13 @@ pub(crate) fn start(ctx: CaptureCtx, chosen: Option<String>) -> Result<ThreadGua
 /// El permiso se pregunta **en el hilo del micrófono**, antes de buscarlo:
 /// así esperar el diálogo de macOS queda dentro de `OPEN_TIMEOUT`, y en
 /// Windows ninguna llamada al sistema sale del hilo que abre el flujo.
-pub(crate) fn start_with(ctx: CaptureCtx, permission: impl MicPermission, find: impl FnOnce() -> Option<cpal::Device> + Send + 'static) -> Result<ThreadGuard, VoiceError> {
+pub(crate) fn start_with(ctx: CaptureCtx, permission: impl MediaPermission, find: impl FnOnce() -> Option<cpal::Device> + Send + 'static) -> Result<ThreadGuard, VoiceError> {
     let (guard, holder) = guard_pair();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), VoiceError>>();
     std::thread::Builder::new()
         .name("cac-voice-mic".into())
         .spawn(move || {
-            if let Err(denied) = permission::ensure(&permission) {
+            if let Err(denied) = permission::ensure(&permission, MediaKind::Audio) {
                 let _ = ready_tx.send(Err(denied));
                 return;
             }
@@ -425,7 +425,7 @@ mod tests {
         let started = Instant::now();
         // Con el permiso ya dado: el de verdad, en un runner de macOS,
         // sacaría un diálogo que nadie contesta.
-        let granted = crate::permission::tests::Fake::new(crate::permission::MicStatus::Authorized, false);
+        let granted = crate::permission::tests::Fake::new(crate::permission::MediaStatus::Authorized, false);
         let result = start_with(ctx, granted, || None);
         assert!(matches!(result, Err(VoiceError::NoMic)), "sin micrófono no dijo «no hay micrófono»");
         assert!(started.elapsed() < Duration::from_secs(5), "esperó al plazo para decir que no hay");
@@ -439,10 +439,10 @@ mod tests {
     /// diálogo; contestar con otra etiqueta, que no lleva a los ajustes.
     #[test]
     fn a_denied_microphone_is_never_opened() {
-        use crate::permission::{tests::Fake, MicStatus};
+        use crate::permission::{tests::Fake, MediaStatus};
         use std::sync::atomic::AtomicU32;
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        for (status, grant, asks) in [(MicStatus::Denied, true, 0), (MicStatus::Restricted, true, 0), (MicStatus::NotDetermined, false, 1)] {
+        for (status, grant, asks) in [(MediaStatus::Denied, true, 0), (MediaStatus::Restricted, true, 0), (MediaStatus::NotDetermined, false, 1)] {
             let fake = Fake::new(status, grant);
             let asked = fake.counter();
             let looked = Arc::new(AtomicU32::new(0));
@@ -458,7 +458,7 @@ mod tests {
             assert!(started.elapsed() < Duration::from_secs(5), "{status:?}: esperó al plazo para decir que no");
         }
         // Con un sí se sigue: aquí no hay micrófono que abrir.
-        let fake = Fake::new(MicStatus::NotDetermined, true);
+        let fake = Fake::new(MediaStatus::NotDetermined, true);
         let asked = fake.counter();
         let result = start_with(ctx(&runtime), fake, || None);
         assert!(matches!(result, Err(VoiceError::NoMic)), "con el sí no fue a abrirlo");

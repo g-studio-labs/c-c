@@ -187,6 +187,7 @@
   "voice-no-camera": "No camera was found.",
   "voice-mic-busy": "Another program is using the microphone.",
   "voice-camera-busy": "Another program is using the camera.",
+  "voice-camera-denied": "The system doesn't let cac use the camera. Turn it on in the camera privacy settings (on Windows, also “Let desktop apps access your camera”; on macOS, System Settings → Privacy & Security → Camera) and turn it on again.",
   "invite-invalid": "This link doesn't open any call.",
   "bad-ttl": "A link lasts 1, 7 or 30 days.",
   "share-invalid": "This link doesn't open anything: it expired, was revoked, or the page is gone.",

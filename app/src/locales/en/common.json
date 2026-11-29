@@ -76,6 +76,7 @@
     "isMuted": "{{name}} is muted",
     "listenOnly": "You're only listening: {{reason}}",
     "enableMic": "Turn on microphone",
+    "enableCamera": "Turn on camera",
     "plugMic": "Plug in a microphone and join again.",
     "micDeniedWindows": "On that page, also turn on “Let desktop apps access your microphone”.",
     "micHelpLinux": "Check that a microphone is plugged in and that the sound system sees it and hasn't muted it (in pavucontrol, for instance). Then join again.",
