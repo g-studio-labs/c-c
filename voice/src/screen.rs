@@ -98,13 +98,13 @@ impl Os {
     }
 }
 
-/// Quién elige, según el sistema y lo que dejan crear sus capturadores. Los
-/// capturadores van como funciones: sólo se pregunta por el que hace falta
+/// Quién elige, según el sistema y lo que deja crear su capturador. El
+/// capturador va como función: sólo se pregunta por el que hace falta
 /// (crear uno habla con el sistema), y en Linux por ninguno.
 ///
 /// macOS sigue en `None`: fase 3 de la 594 (el selector del sistema y el
 /// permiso de grabación de pantalla).
-pub(crate) fn choose_screen(os: Os, wayland: bool, screen_ok: impl FnOnce() -> bool, _generic_ok: impl FnOnce() -> bool) -> Option<ScreenChooser> {
+pub(crate) fn choose_screen(os: Os, wayland: bool, screen_ok: impl FnOnce() -> bool) -> Option<ScreenChooser> {
     match os {
         Os::Linux if wayland => Some(ScreenChooser::System),
         Os::Linux => Some(ScreenChooser::App),
@@ -113,15 +113,15 @@ pub(crate) fn choose_screen(os: Os, wayland: bool, screen_ok: impl FnOnce() -> b
     }
 }
 
-fn can_create(kind: DesktopCaptureSourceType) -> bool {
-    DesktopCapturer::new(DesktopCapturerOptions::new(kind)).is_some()
+fn can_create_screen() -> bool {
+    DesktopCapturer::new(DesktopCapturerOptions::new(DesktopCaptureSourceType::Screen)).is_some()
 }
 
 /// Quién elige en esta máquina. Habla con el sistema: fuera del hilo de la
 /// interfaz si se puede.
 pub(crate) fn chooser() -> Option<ScreenChooser> {
     let wayland = the_system_chooses(std::env::var("XDG_SESSION_TYPE").ok().as_deref(), std::env::var("WAYLAND_DISPLAY").ok().as_deref());
-    choose_screen(Os::current(), wayland, || can_create(DesktopCaptureSourceType::Screen), || can_create(DesktopCaptureSourceType::Generic))
+    choose_screen(Os::current(), wayland, can_create_screen)
 }
 
 /// Las dos listas, como se enseñan. Una ventana sin título fuera: en X11 se
@@ -429,12 +429,12 @@ mod tests {
     #[test]
     fn who_chooses_the_screen_on_each_system() {
         let boom = || -> bool { panic!("no debía preguntar al capturador") };
-        assert_eq!(choose_screen(Os::Linux, false, boom, boom), Some(ScreenChooser::App));
-        assert_eq!(choose_screen(Os::Linux, true, boom, boom), Some(ScreenChooser::System));
-        assert_eq!(choose_screen(Os::Windows, false, || true, boom), Some(ScreenChooser::App));
-        assert_eq!(choose_screen(Os::Windows, false, || false, boom), None);
-        assert_eq!(choose_screen(Os::MacOs, false, || true, || true), None, "fase 3");
-        assert_eq!(choose_screen(Os::Other, false, || true, || true), None);
+        assert_eq!(choose_screen(Os::Linux, false, boom), Some(ScreenChooser::App));
+        assert_eq!(choose_screen(Os::Linux, true, boom), Some(ScreenChooser::System));
+        assert_eq!(choose_screen(Os::Windows, false, || true), Some(ScreenChooser::App));
+        assert_eq!(choose_screen(Os::Windows, false, || false), None);
+        assert_eq!(choose_screen(Os::MacOs, false, || true), None, "fase 3");
+        assert_eq!(choose_screen(Os::Other, false, || true), None);
     }
 
     /// En Wayland elige el sistema.
