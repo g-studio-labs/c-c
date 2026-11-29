@@ -61,7 +61,6 @@ mod updater;
 mod ui_rules;
 mod thumbs;
 mod voice;
-#[cfg(target_os = "linux")]
 mod voice_engine;
 mod voice_ring;
 mod voice_screen_picker;
@@ -188,13 +187,13 @@ fn main() {
         // Los diagramas mermaid ya dibujados se guardan en la caché del
         // sistema: se ven sin red y no se vuelven a dibujar.
         diagrams::Diagrams::install(system::cache_dir(system::Os::current(), var), cx);
-        // La voz, donde ya hay motor (Linux). En los demás, el core dice que
-        // esta app todavía no tiene llamadas.
-        #[cfg(target_os = "linux")]
+        // La voz, en los tres sistemas; la cámara y la pantalla, sólo donde el
+        // motor las publica.
         {
             let core = backend::Backend::core(cx);
             let live = Arc::new(voice_engine::LiveVoice::new(core.clone()));
             cx.set_global(voice_engine::Devices(live.engine()));
+            cx.set_global(voice::Publishable::from(cac_voice::capabilities()));
             cx.set_global(voice_video::VideoFeeds(live.clone()));
             core.set_voice_engine(live);
             voice_settings::restore_choices(cx);

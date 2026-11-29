@@ -4,8 +4,8 @@
 //! Como `DeviceSettings.tsx` y `MicLevel.tsx`, con una cosa más: aquí se
 //! elige también el altavoz, que en Tauri no se podía. Qué se elige se
 //! recuerda en el core (`Voice::choose_device`); quién lo abre es el motor
-//! (`voice_engine.rs`), que sólo hay en Linux por ahora. Sin motor no hay
-//! botón de ajustes.
+//! (`voice_engine.rs`). Sin motor no hay botón de ajustes, y sin cámara
+//! (`voice::Publishable`) no hay lista de cámaras.
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::spinner::Spinner;
@@ -55,7 +55,6 @@ impl DeviceGroup {
         }
     }
 
-    #[cfg(target_os = "linux")]
     fn kind(self) -> cac_voice::DeviceKind {
         match self {
             DeviceGroup::Input => cac_voice::DeviceKind::Input,
@@ -82,32 +81,21 @@ pub(crate) struct SettingsState {
     pub turn: u64,
 }
 
-/// Si esta app tiene motor de voz (hoy, sólo en Linux).
+/// Si esta app tiene motor de voz.
 pub(crate) fn available(cx: &App) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        cx.has_global::<crate::voice_engine::Devices>()
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = cx;
-        false
-    }
+    cx.has_global::<crate::voice_engine::Devices>()
 }
 
-#[cfg(target_os = "linux")]
 fn engine(cx: &App) -> Option<cac_voice::Engine> {
     cx.try_global::<crate::voice_engine::Devices>().map(|devices| devices.0.clone())
 }
 
-#[cfg(target_os = "linux")]
 fn rows(devices: &[cac_voice::Device]) -> Vec<DeviceRow> {
     devices.iter().map(|device| DeviceRow { id: device.id.clone(), name: device.name.clone(), current: device.current }).collect()
 }
 
 /// Lo que se eligió en esta máquina, al motor: al arrancar, antes de entrar
 /// a ninguna sala.
-#[cfg(target_os = "linux")]
 pub(crate) fn restore_choices(cx: &App) {
     let Some(engine) = engine(cx) else { return };
     Backend::run(cx, move |core| async move {
@@ -133,56 +121,46 @@ impl Workspace {
     /// La lista se vuelve a pedir cada vez que se abre: un micrófono que se
     /// enchufa con la llamada en marcha tiene que salir.
     fn load_devices(&mut self, cx: &mut Context<Self>) {
-        #[cfg(target_os = "linux")]
-        {
-            let Some(engine) = engine(cx) else { return };
-            let found = cx.background_executor().spawn(async move { engine.devices() });
-            cx.spawn(async move |this, cx| {
-                let devices = found.await;
-                let _ = this.update(cx, |this, cx| {
-                    this.voice_settings.lists = Some(DeviceLists { inputs: rows(&devices.inputs), outputs: rows(&devices.outputs), cameras: rows(&devices.cameras) });
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
-        #[cfg(not(target_os = "linux"))]
-        let _ = cx;
+        let Some(engine) = engine(cx) else { return };
+        let found = cx.background_executor().spawn(async move { engine.devices() });
+        cx.spawn(async move |this, cx| {
+            let devices = found.await;
+            let _ = this.update(cx, |this, cx| {
+                this.voice_settings.lists = Some(DeviceLists { inputs: rows(&devices.inputs), outputs: rows(&devices.outputs), cameras: rows(&devices.cameras) });
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// El medidor, mientras el panel está abierto.
     fn watch_level(&mut self, cx: &mut Context<Self>) {
-        #[cfg(target_os = "linux")]
-        {
-            let Some(engine) = engine(cx) else { return };
-            let turn = self.voice_settings.turn;
-            cx.spawn(async move |this, cx| loop {
-                let level = engine.current_call().map(|call| call.mic_level());
-                let still = this
-                    .update(cx, |this, cx| {
-                        let settings = &mut this.voice_settings;
-                        if !settings.open || settings.turn != turn {
-                            return false;
-                        }
-                        if let Some(level) = &level {
-                            let now = level.peak_permille as f32 / 1000.0;
-                            settings.level = now.max(settings.level * 0.82);
-                            settings.input = level.input.as_ref().map(|input| format!("{} · {} Hz · {}", input.device, input.rate_hz, if input.channels == 1 { "mono".to_string() } else { format!("{} ch", input.channels) }));
-                            settings.mic_error = level.error.clone();
-                        }
-                        cx.notify();
-                        true
-                    })
-                    .unwrap_or(false);
-                if !still {
-                    break;
-                }
-                cx.background_executor().timer(LEVEL_EVERY).await;
-            })
-            .detach();
-        }
-        #[cfg(not(target_os = "linux"))]
-        let _ = cx;
+        let Some(engine) = engine(cx) else { return };
+        let turn = self.voice_settings.turn;
+        cx.spawn(async move |this, cx| loop {
+            let level = engine.current_call().map(|call| call.mic_level());
+            let still = this
+                .update(cx, |this, cx| {
+                    let settings = &mut this.voice_settings;
+                    if !settings.open || settings.turn != turn {
+                        return false;
+                    }
+                    if let Some(level) = &level {
+                        let now = level.peak_permille as f32 / 1000.0;
+                        settings.level = now.max(settings.level * 0.82);
+                        settings.input = level.input.as_ref().map(|input| format!("{} · {} Hz · {}", input.device, input.rate_hz, if input.channels == 1 { "mono".to_string() } else { format!("{} ch", input.channels) }));
+                        settings.mic_error = level.error.clone();
+                    }
+                    cx.notify();
+                    true
+                })
+                .unwrap_or(false);
+            if !still {
+                break;
+            }
+            cx.background_executor().timer(LEVEL_EVERY).await;
+        })
+        .detach();
     }
 
     /// Elige uno: se recuerda, y el motor lo abre (en caliente si hay
@@ -194,26 +172,23 @@ impl Workspace {
             DeviceGroup::Output => voice.choose_device(true, Some(id.clone())),
             DeviceGroup::Camera => voice.choose_camera(Some(id.clone())),
         }
-        #[cfg(target_os = "linux")]
-        {
-            let Some(engine) = engine(cx) else { return };
-            self.voice_settings.busy = Some(id.clone());
-            cx.notify();
-            let kind = group.kind();
-            let answer = Backend::ask(cx, move |_| async move { engine.set_device(kind, Some(id)).await.map_err(|error| error.label().to_string()) });
-            cx.spawn(async move |this, cx| {
-                let result = answer.await.unwrap_or(Ok(()));
-                let _ = this.update(cx, |this, cx| {
-                    this.voice_settings.busy = None;
-                    if let Err(code) = result {
-                        this.voice_settings.error = Some(cac_core::voice_error_phrase(&cac_core::VoiceError { message: code.clone(), code, space_id: None }, crate::lang::locale(cx)));
-                    }
-                    this.load_devices(cx);
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
+        let Some(engine) = engine(cx) else { return };
+        self.voice_settings.busy = Some(id.clone());
+        cx.notify();
+        let kind = group.kind();
+        let answer = Backend::ask(cx, move |_| async move { engine.set_device(kind, Some(id)).await.map_err(|error| error.label().to_string()) });
+        cx.spawn(async move |this, cx| {
+            let result = answer.await.unwrap_or(Ok(()));
+            let _ = this.update(cx, |this, cx| {
+                this.voice_settings.busy = None;
+                if let Err(code) = result {
+                    this.voice_settings.error = Some(cac_core::voice_error_phrase(&cac_core::VoiceError { message: code.clone(), code, space_id: None }, crate::lang::locale(cx)));
+                }
+                this.load_devices(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// El panel, encima de la barra de mandos.
@@ -225,6 +200,7 @@ impl Workspace {
         let (popover, border, muted, danger, success, foreground, primary, background) =
             (theme.popover, theme.border, theme.muted_foreground, theme.danger, theme.success, theme.foreground, theme.primary, theme.background);
         let settings = &self.voice_settings;
+        let show_cameras = crate::voice::publishable(cx).camera;
         let noise = Backend::snapshot(cx).read(cx).voice.noise_suppression;
         let group_title = |icon: Lucide, title: String| {
             div().flex().items_center().gap_1p5().px_3().pb_1().text_size(px(11.)).text_color(muted).child(Icon::new(icon).size_3()).child(title.to_uppercase())
@@ -354,13 +330,15 @@ impl Workspace {
                             .when(outputs.is_empty(), |this| this.child(empty("common:last.noSpeaker", cx)))
                             .children(outputs),
                     )
-                    .child(
+                    .children(show_cameras.then(|| {
                         div()
+                            .id("voice-settings-cameras")
                             .py_1()
                             .child(group_title(Lucide::Video, tr(cx, "common:last.camera")))
                             .when(cameras.is_empty(), |this| this.child(empty("common:last.noCamera", cx)))
-                            .children(cameras),
-                    )
+                            .children(cameras)
+                            .test_support()
+                    }))
                     .into_any_element()
             }
         };

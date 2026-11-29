@@ -15,8 +15,8 @@
 //! Los fotogramas de vídeo tampoco pasan por el core: `LiveVoice` es también
 //! el `voice_video::Feeds` de la app, y la sala los toma de la llamada viva.
 //!
-//! Sólo en Linux por ahora (ver `Cargo.toml`). En macOS y Windows no se pone
-//! ninguno y el core dice que esta app todavía no tiene llamadas.
+//! Los tres sistemas lo ponen (command-and-control-586); la cámara y la
+//! pantalla sólo las publica el de Linux (`cac_voice::capabilities()`).
 
 use std::future::Future;
 use std::pin::Pin;
@@ -228,6 +228,29 @@ impl Feeds for LiveVoice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// La voz es de los tres sistemas: `cac-voice` va en `[dependencies]` y
+    /// ni `main.rs` ni `voice_settings.rs` la atan a Linux. Hasta el
+    /// 29-nov-2026 estaba detrás de `cfg(target_os = "linux")` y en Windows
+    /// «Entrar a voz» parpadeaba y volvía (command-and-control-585/586).
+    ///
+    /// Roturas que atrapa: devolver `cac-voice` a la sección de Linux; volver
+    /// a atar a Linux el motor de `main.rs` o los ajustes de `voice_settings.rs`.
+    #[test]
+    fn voice_is_not_tied_to_linux() {
+        let manifest = include_str!("../Cargo.toml");
+        let in_dependencies = manifest
+            .split("\n[")
+            .find(|section| section.starts_with("dependencies]"))
+            .is_some_and(|section| section.lines().any(|line| line.starts_with("cac-voice")));
+        assert!(in_dependencies, "cac-voice tiene que estar en [dependencies], no en una sección por sistema");
+        for (name, source) in [("main.rs", include_str!("main.rs")), ("voice_settings.rs", include_str!("voice_settings.rs"))] {
+            for (number, line) in source.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("");
+                assert!(!code.contains("target_os = \"linux\""), "{name}:{}: la voz no va tras cfg(target_os = \"linux\")", number + 1);
+            }
+        }
+    }
 
     /// Cada evento del motor llega al core como el mismo evento.
     /// Rotura que atrapa: cruzar dos (un silencio que se lee como que se fue).
