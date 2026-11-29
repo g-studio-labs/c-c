@@ -241,7 +241,7 @@ mod tests {
     /// 29-nov-2026 estaba detrás de `cfg(target_os = "linux")` y en Windows
     /// «Entrar a voz» parpadeaba y volvía (command-and-control-585/586).
     ///
-    /// Roturas que atrapa: devolver `cac-voice` a la sección de Linux; cualquier `cfg(` (también `cfg(unix)`) sobre `mod voice_engine` o `LiveVoice`; `Publishable` con valores fijos en vez de `capabilities()`; volver
+    /// Roturas que atrapa: devolver `cac-voice` a la sección de Linux; cualquier `cfg(` (también `cfg(unix)`) en los atributos de `mod voice_engine`, aunque vaya con otro debajo, o en todo el tramo de la voz de `main.rs`, su bloque `{ … }` incluido; `Publishable` con valores fijos en vez de `capabilities()`; volver
     /// a atar a Linux el motor de `main.rs` o los ajustes de `voice_settings.rs`.
     #[test]
     fn voice_is_not_tied_to_linux() {
@@ -265,14 +265,27 @@ mod tests {
                 assert!(!code.contains("target_os=\"linux\""), "{name}:{}: la voz no va tras cfg(target_os = \"linux\")", number + 1);
             }
         }
-        // Ningún `cfg(` (tampoco `cfg(unix)`) sobre el módulo del motor ni sobre
-        // lo que instala `LiveVoice` en `main.rs`: ni en su línea ni en la anterior.
+        // Ningún `cfg(` (tampoco `cfg(unix)`) sobre el módulo del motor —en
+        // ninguno de los atributos que lleve encima, seguidos— ni en todo el
+        // tramo que instala la voz en `main.rs`: un `cfg` sobre su bloque
+        // `{ … }` ata igual que sobre una línea, y así estaba atada antes.
         let code_of = |line: &str| -> String { line.split("//").next().unwrap_or("").split_whitespace().collect() };
         let main_lines: Vec<String> = include_str!("main.rs").lines().map(code_of).collect();
+        let module = main_lines.iter().position(|code| code == "modvoice_engine;").expect("main.rs declara mod voice_engine");
+        for (number, code) in main_lines[..module].iter().enumerate().rev().take_while(|(_, code)| code.starts_with("#[") || code.starts_with("#![")) {
+            assert!(!code.contains("cfg("), "main.rs:{}: mod voice_engine va tras un cfg(", number + 1);
+        }
+        let raw: Vec<&str> = include_str!("main.rs").lines().collect();
+        let start = raw.iter().position(|line| line.contains("La voz, en los tres sistemas")).expect("main.rs marca el tramo de la voz");
+        let end = start + raw[start..].iter().position(|line| line.contains("core.set_voice_engine(live)")).expect("el tramo de la voz acaba en set_voice_engine");
+        assert!(main_lines[start..=end].iter().any(|code| code.contains("LiveVoice")), "el tramo de la voz ya no crea LiveVoice: la prueba miraría otra cosa");
+        for (number, code) in main_lines.iter().enumerate().take(end + 1).skip(start) {
+            assert!(!code.contains("cfg("), "main.rs:{}: la voz no va tras ningún cfg(", number + 1);
+        }
+        // Y nada fuera del tramo crea otra voz que sí vaya atada.
         for (number, code) in main_lines.iter().enumerate() {
-            if code.contains("modvoice_engine") || code.contains("LiveVoice") {
-                let previous = number.checked_sub(1).map(|n| main_lines[n].as_str()).unwrap_or("");
-                assert!(!code.contains("cfg(") && !previous.contains("cfg("), "main.rs:{}: la voz no va tras ningún cfg(", number + 1);
+            if code.contains("LiveVoice") {
+                assert!((start..=end).contains(&number), "main.rs:{}: LiveVoice fuera del tramo de la voz", number + 1);
             }
         }
         // El cableado pregunta al sistema qué se puede publicar, no pone valores fijos.
