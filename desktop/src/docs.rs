@@ -354,6 +354,24 @@ pub struct DocsView {
     responses: Option<(Entity<PointsPanel>, Subscription)>,
 }
 
+/// Qué hacer con el panel de respuestas cuando la página que se lee es
+/// `wanted` y el panel es de `current`.
+#[derive(Debug, PartialEq, Eq)]
+enum PanelChange {
+    Keep,
+    Replace,
+    Drop,
+}
+
+fn panel_change(wanted: Option<&str>, current: Option<&str>) -> PanelChange {
+    match (wanted, current) {
+        (Some(page), Some(have)) if page == have => PanelChange::Keep,
+        (Some(_), _) => PanelChange::Replace,
+        (None, Some(_)) => PanelChange::Drop,
+        (None, None) => PanelChange::Keep,
+    }
+}
+
 /// Cuánto se queda a la vista el aviso de un enlace que no se pudo abrir:
 /// lo que dura un aviso de la app de siempre (sonner, 4 s).
 const FAILURE_SHOWN_FOR: std::time::Duration = std::time::Duration::from_secs(4);
@@ -451,15 +469,15 @@ impl DocsView {
     fn sync_responses(&mut self, docs: &DocsState, window: &mut Window, cx: &mut Context<Self>) {
         let wanted = docs.target.as_ref().zip(docs.page.as_ref()).map(|(target, page)| (target.kind, target.id.clone(), page.page.id.clone()));
         let current = self.responses.as_ref().map(|(panel, _)| panel.read(cx).page_id().to_string());
-        match (wanted, current) {
-            (Some((_, _, page)), Some(have)) if page == have => {}
-            (Some((kind, owner, page)), _) => {
+        match panel_change(wanted.as_ref().map(|(_, _, page)| page.as_str()), current.as_deref()) {
+            PanelChange::Keep => {}
+            PanelChange::Replace => {
+                let Some((kind, owner, page)) = wanted else { return };
                 let panel = cx.new(|cx| PointsPanel::new(kind, owner, page, window, cx));
                 let watching = cx.observe(&panel, |_, _, cx| cx.notify());
                 self.responses = Some((panel, watching));
             }
-            (None, Some(_)) => self.responses = None,
-            (None, None) => {}
+            PanelChange::Drop => self.responses = None,
         }
     }
 
@@ -2330,6 +2348,9 @@ mod tests {
                 "messages": [
                     { "id": "m7", "seq": 7, "kind": "message", "author": ana, "choice": "A", "body": "<b>hola</b>", "createdAt": "2026-11-20T10:00:00Z" },
                     { "id": "m8", "seq": 8, "kind": "message", "author": { "name": "Luis Gil" }, "body": "lo veo", "createdAt": "2026-11-20T11:00:00Z" },
+                    { "id": "m11", "seq": 11, "kind": "status", "author": { "name": "Luis Gil" }, "status": "open", "createdAt": "2026-11-20T11:30:00Z" },
+                    { "id": "m12", "seq": 12, "kind": "message", "author": ana, "verdict": "approve", "amendedText": "Otro título", "createdAt": "2026-11-20T11:40:00Z" },
+                    { "id": "m13", "seq": 13, "kind": "message", "author": ana, "verdict": "reject", "createdAt": "2026-11-20T11:50:00Z" },
                 ],
             }),
             json!({ "id": "1.3", "kind": "dato", "text": "Tercero", "status": "applied", "pending": false, "consensus": { "state": "none" } }),
@@ -2388,6 +2409,125 @@ mod tests {
         click(window, "doc-point-1.1", cx);
         let target = cx.update(|cx| view.read(cx).responses.as_ref().unwrap().0.read(cx).target_value(cx));
         assert_eq!(target, "docs/uno.md", "el equipo no ve el destino");
+        stop(cx);
+    }
+
+    /// Cada mensaje del hilo dice lo que significa: una reapertura es una
+    /// línea de estado con su nombre (no una clave), «sí, con este texto» se
+    /// ve con el texto, y rechazar en un `elegir` es «ninguna».
+    ///
+    /// Roturas que atrapa: pintar la línea de estado como un mensaje; la
+    /// clave del estado «reabierto» sin su texto; ignorar el texto con el
+    /// que se aprobó; decir «no» donde se rechazaron todas las opciones.
+    #[gpui_kit::test]
+    fn the_thread_says_what_each_message_means(cx: &mut TestAppContext) {
+        let (server, _) = server("member");
+        server.mount(Mock::given(method("GET")).and(path(POINTS)).respond_with(ok(points_json(false))));
+        server.mount(Mock::given(method("GET")).and(path(format!("{POINTS}/wait"))).respond_with(ok(json!({ "new": false }))));
+        let (window, _) = open_responses(&server, cx);
+        click(window, "doc-point-1.2", cx);
+        assert_eq!(label_of(window, "doc-point-msg-1.2-11", cx), "Luis Gil lo marcó reabierto");
+        assert_eq!(label_of(window, "doc-point-msg-1.2-12", cx), "sí · Propone: Otro título");
+        assert_eq!(label_of(window, "doc-point-msg-1.2-13", cx), "ninguna");
+        stop(cx);
+    }
+
+    /// Tras lo que llega, la siguiente espera lleva el cursor de lo que se
+    /// acaba de leer, no el de antes (con el viejo volvería al momento con
+    /// lo mismo).
+    ///
+    /// Roturas que atrapa: volver a esperar sin esperar a la lectura.
+    #[gpui_kit::test]
+    fn after_something_arrives_the_next_wait_carries_the_new_cursor(cx: &mut TestAppContext) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (server, _) = server("member");
+        let arrived = Arc::new(AtomicBool::new(false));
+        let (read, heard) = (arrived.clone(), arrived.clone());
+        server.mount(Mock::given(method("GET")).and(path(POINTS)).respond_with(move |_: &Request| {
+            let mut points = points_json(read.load(Ordering::SeqCst));
+            if read.load(Ordering::SeqCst) {
+                points["cursor"] = json!(12);
+            }
+            ok(points)
+        }));
+        server.mount(Mock::given(method("GET")).and(path(format!("{POINTS}/wait"))).respond_with(move |_: &Request| ok(json!({ "new": !heard.swap(true, Ordering::SeqCst) }))));
+        let (_, _) = open_responses(&server, cx);
+        let sinces = || {
+            server.requests().iter().filter(|request| request.url.path().ends_with("/points/wait")).map(|request| request.url.query_pairs().find(|(key, _)| key == "since").map(|(_, value)| value.to_string()).unwrap_or_default()).collect::<Vec<_>>()
+        };
+        wait_until(cx, "hay una segunda espera", |_| sinces().len() >= 2);
+        assert_eq!(sinces()[1], "12", "esperó con el cursor de antes de leer: {:?}", sinces());
+        stop(cx);
+    }
+
+    /// El panel es de la página que se lee: el de otra se cambia, el de
+    /// ninguna se quita y el de la misma se queda.
+    ///
+    /// Roturas que atrapa: conservar el panel de la página anterior;
+    /// reemplazar el de la misma página (y perder lo abierto); dejar el
+    /// panel cuando ya no hay página.
+    #[test]
+    fn the_panel_follows_the_page_that_is_read() {
+        assert_eq!(super::panel_change(Some("p1"), Some("p1")), super::PanelChange::Keep);
+        assert_eq!(super::panel_change(Some("p2"), Some("p1")), super::PanelChange::Replace);
+        assert_eq!(super::panel_change(Some("p1"), None), super::PanelChange::Replace);
+        assert_eq!(super::panel_change(None, Some("p1")), super::PanelChange::Drop);
+        assert_eq!(super::panel_change(None, None), super::PanelChange::Keep);
+    }
+
+    /// Cerrar el panel para la escucha: la espera que estaba en camino, al
+    /// volver, no es seguida de otra.
+    ///
+    /// Roturas que atrapa: seguir esperando con el panel cerrado (y con
+    /// ello dejar una tarea viva por cada página que se abrió).
+    #[gpui_kit::test]
+    fn closing_the_panel_stops_listening(cx: &mut TestAppContext) {
+        use crate::testing::Gate;
+        let (server, _) = server("member");
+        server.mount(Mock::given(method("GET")).and(path(POINTS)).respond_with(ok(points_json(false))));
+        let wait = Gate::default();
+        server.mount(Mock::given(method("GET")).and(path(format!("{POINTS}/wait"))).respond_with(wait.hold(ok(json!({ "new": true })))));
+        let (window, view) = open_responses(&server, cx);
+        let panel = cx.update(|cx| view.read(cx).responses.as_ref().unwrap().0.clone());
+        let listening = |cx: &mut TestAppContext| cx.update(|cx| panel.read(cx).is_listening());
+        wait_until(cx, "la espera está en camino", |_| wait.held() == 1);
+        assert!(listening(cx));
+
+        click(window, "doc-responses-close", cx);
+        wait.open();
+        wait_until(cx, "deja de escuchar", |cx| !listening(cx));
+        let waits = || server.requests().iter().filter(|request| request.url.path().ends_with("/points/wait")).count();
+        assert_eq!(waits(), 1, "esperó otra vez con el panel cerrado");
+        stop(cx);
+    }
+
+    /// Al cambiar de página el panel es el de la nueva: sus puntos, y lo que
+    /// se marca va a ella.
+    ///
+    /// Roturas que atrapa: conservar el panel de la página anterior (que
+    /// enseña sus puntos y manda el cambio a su ruta).
+    #[gpui_kit::test]
+    fn changing_page_changes_the_panel_and_where_a_mark_goes(cx: &mut TestAppContext) {
+        let (server, _) = server("member");
+        let other = "/api/v1/docs/space/a/pages/p2/points";
+        server.mount(Mock::given(method("GET")).and(path(POINTS)).respond_with(ok(points_json(false))));
+        let second = json!({ "points": [{ "id": "9.1", "kind": "aprobar", "text": "De la otra", "status": "open", "pending": false, "consensus": { "state": "none" } }], "general": [], "cursor": 1 });
+        server.mount(Mock::given(method("GET")).and(path(other)).respond_with(ok(second)));
+        server.mount(Mock::given(method("GET")).and(path(format!("{POINTS}/wait"))).respond_with(ok(json!({ "new": false }))));
+        server.mount(Mock::given(method("GET")).and(path(format!("{other}/wait"))).respond_with(ok(json!({ "new": false }))));
+        server.mount(Mock::given(method("PATCH")).and(path_regex("^/api/v1/docs/space/a/pages/")).respond_with(ok(json!({ "id": "9.1", "kind": "aprobar", "text": "x", "status": "applied", "consensus": { "state": "none" } }))));
+        let (window, _) = open_responses(&server, cx);
+
+        cx.update(|cx| Backend::run(cx, |core| async move { core.docs().open_page("p2").await }));
+        wait_until(cx, "el panel de la otra página tiene su botón", |cx| on_screen(window, "doc-responses", cx) && !on_screen(window, "doc-point-1.2", cx));
+        click(window, "doc-responses", cx);
+        wait_until(cx, "salen los puntos de la otra página", |cx| on_screen(window, "doc-point-9.1", cx));
+        assert!(!on_screen(window, "doc-point-1.2", cx), "enseña los puntos de la página anterior");
+        click(window, "doc-point-9.1", cx);
+        click(window, "doc-point-apply", cx);
+        wait_until(cx, "sale el cambio", |_| writes(&server).iter().any(|(verb, _, _)| verb == "PATCH"));
+        let patch = writes(&server).into_iter().find(|(verb, _, _)| verb == "PATCH").unwrap();
+        assert_eq!(patch.1, format!("{other}/9.1"), "marcó en la página equivocada");
         stop(cx);
     }
 

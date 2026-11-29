@@ -92,6 +92,16 @@ pub fn target_change(target: &str) -> SetPoint {
     SetPoint { target: Some(target.trim().to_string()), ..SetPoint::default() }
 }
 
+/// Qué se dice de un veredicto: en un `elegir`, rechazar es no querer ninguna.
+fn verdict_key(kind: &str, verdict: &str) -> Option<&'static str> {
+    match verdict {
+        "approve" => Some("work:docPoints.yes"),
+        "reject" if kind == "elegir" => Some("work:docPoints.noOption"),
+        "reject" => Some("work:docPoints.no"),
+        _ => None,
+    }
+}
+
 /// Lo que votó cada quien, en una línea: «Ana: sí · Pato: no», o la opción
 /// que eligió. Un desacuerdo se tiene que **ver** como desacuerdo.
 fn votes_line(point: &MemberPoint, here: cac_core::Locale) -> String {
@@ -103,12 +113,8 @@ fn votes_line(point: &MemberPoint, here: cac_core::Locale) -> String {
         .map(|vote| {
             let answer = if !vote.choice.is_empty() {
                 vote.choice.clone()
-            } else if vote.verdict == "approve" {
-                said("work:docPoints.yes")
-            } else if vote.verdict == "reject" {
-                said("work:docPoints.no")
             } else {
-                String::new()
+                verdict_key(&point.kind, &vote.verdict).map(said).unwrap_or_default()
             };
             if answer.is_empty() {
                 vote.name.clone()
@@ -189,7 +195,7 @@ impl PointsPanel {
             target,
             focus: cx.focus_handle(),
         };
-        panel.load(cx);
+        panel.load(cx).detach();
         panel
     }
 
@@ -200,6 +206,11 @@ impl PointsPanel {
     #[cfg(test)]
     pub fn target_value(&self, cx: &App) -> String {
         self.target.read(cx).value().to_string()
+    }
+
+    #[cfg(test)]
+    pub fn is_listening(&self) -> bool {
+        self.watching
     }
 
     pub fn is_shown(&self) -> bool {
@@ -216,7 +227,7 @@ impl PointsPanel {
         self.shown = shown;
         if shown {
             self.focus.focus(window, cx);
-            self.load(cx);
+            self.load(cx).detach();
             self.watch(cx);
         }
         cx.notify();
@@ -225,7 +236,7 @@ impl PointsPanel {
     /// Lee los puntos enteros. Una lectura entera y no con `since`: los puntos
     /// y sus hilos son pocos, y así un cambio de estado o un punto retirado
     /// nunca queda a medias.
-    fn load(&mut self, cx: &mut Context<Self>) {
+    fn load(&mut self, cx: &mut Context<Self>) -> Task<()> {
         let (kind, owner, page) = (self.kind, self.owner_id.clone(), self.page_id.clone());
         let read = Backend::ask(cx, move |core| async move { core.doc_shares().list_points(kind, &owner, &page, 0, false, None).await });
         cx.spawn(async move |this, cx| {
@@ -245,7 +256,6 @@ impl PointsPanel {
             })
             .ok();
         })
-        .detach();
     }
 
     /// Mientras el panel está abierto, espera a que llegue algo y lo trae. El
@@ -273,8 +283,12 @@ impl PointsPanel {
                 Ok(wait) if !wait.new && started.elapsed() < MIN_TURN => Some(MIN_TURN),
                 Ok(_) => None,
             };
+            // Se espera a la lectura: el cursor de la siguiente espera es el
+            // de lo leído, y con el viejo volvería al momento.
             if matches!(&waited, Ok(wait) if wait.new) {
-                this.update(cx, |this, cx| this.load(cx)).ok();
+                if let Ok(read) = this.update(cx, |this, cx| this.load(cx)) {
+                    read.await;
+                }
             }
             if let Some(pause) = pause {
                 cx.background_executor().timer(pause).await;
@@ -321,7 +335,7 @@ impl PointsPanel {
                 match sent {
                     Ok(_) => {
                         this.reply.update(cx, |input, cx| input.set_value("", window, cx));
-                        this.load(cx);
+                        this.load(cx).detach();
                     }
                     Err(error) => this.problem = Some(error_text(cx, &error, "work:docPoints.errReply")),
                 }
@@ -347,7 +361,7 @@ impl PointsPanel {
             this.update(cx, |this, cx| {
                 this.busy = false;
                 match set {
-                    Ok(_) => this.load(cx),
+                    Ok(_) => this.load(cx).detach(),
                     Err(error) => this.problem = Some(error_text(cx, &error, "work:docPoints.errSet")),
                 }
                 cx.notify();
@@ -386,7 +400,7 @@ impl PointsPanel {
         .detach();
     }
 
-    fn render_message(&self, scope: &str, message: &MemberPointMessage, cx: &mut Context<Self>) -> AnyElement {
+    fn render_message(&self, scope: &str, kind: &str, message: &MemberPointMessage, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (muted, border, chip) = (theme.muted_foreground, theme.border, theme.muted);
         let here = locale(cx);
@@ -403,7 +417,9 @@ impl PointsPanel {
         if let Some(choice) = message.choice.as_deref().filter(|choice| !choice.is_empty()) {
             lines.push(choice.to_string());
         } else if let Some(verdict) = message.verdict.as_deref() {
-            lines.push(tr(cx, if verdict == "approve" { "work:docPoints.yes" } else { "work:docPoints.no" }));
+            if let Some(key) = verdict_key(kind, verdict) {
+                lines.push(tr(cx, key));
+            }
         }
         if let Some(text) = message.amended_text.as_deref().filter(|text| !text.is_empty()) {
             lines.push(cac_core::text_with(here, "work:docPoints.proposes", &[("text", text)]));
@@ -411,6 +427,7 @@ impl PointsPanel {
         if let Some(body) = message.body.as_deref().filter(|body| !body.is_empty()) {
             lines.push(body.to_string());
         }
+        let said = lines.join(" · ");
         let seq = message.seq;
         let attach = message.attachment.clone().map(|file| {
             let label = cac_core::text_with(here, "work:docPoints.attachment", &[("name", &file.file_name)]);
@@ -424,6 +441,7 @@ impl PointsPanel {
         });
         div()
             .id(id)
+            .aria_label(said)
             .flex()
             .flex_col()
             .gap_1()
@@ -465,8 +483,8 @@ impl PointsPanel {
             .into_any_element()
     }
 
-    fn render_thread(&self, scope: &str, messages: &[MemberPointMessage], cx: &mut Context<Self>) -> Vec<AnyElement> {
-        messages.iter().map(|message| self.render_message(scope, message, cx)).collect()
+    fn render_thread(&self, scope: &str, kind: &str, messages: &[MemberPointMessage], cx: &mut Context<Self>) -> Vec<AnyElement> {
+        messages.iter().map(|message| self.render_message(scope, kind, message, cx)).collect()
     }
 
     /// Lo que se hace con el punto abierto: contestar y marcarlo.
@@ -628,7 +646,7 @@ impl PointsPanel {
                 if !point.applied_sha.is_empty() {
                     notes.push(cac_core::text_with(here, "work:docPoints.shaIs", &[("sha", &point.applied_sha)]));
                 }
-                let thread = self.render_thread(&point.id, &point.messages, cx);
+                let thread = self.render_thread(&point.id, &point.kind, &point.messages, cx);
                 this.child(
                     div()
                         .flex()
@@ -657,7 +675,7 @@ impl Render for PointsPanel {
         let none = points.as_ref().is_some_and(|points| points.points.is_empty());
         let general_open = self.open == Some(Open::General);
         let general_messages = points.as_ref().map(|points| points.general.clone()).unwrap_or_default();
-        let general_thread = if general_open { self.render_thread("general", &general_messages, cx) } else { Vec::new() };
+        let general_thread = if general_open { self.render_thread("general", "", &general_messages, cx) } else { Vec::new() };
         let counted = cac_core::text_with(locale(cx), "work:docPoints.unapplied", &[("count", &count.to_string())]);
         let general = div()
             .id("doc-point-box-general")

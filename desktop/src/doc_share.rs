@@ -71,7 +71,11 @@ pub fn share_meta(share: &DocShare, here: cac_core::Locale) -> String {
     if !share.audience.trim().is_empty() {
         parts.push(share.audience.trim().to_string());
     }
-    parts.push(cac_core::text_with(here, "work:docPoints.lineCounts", &[("responses", &share.response_count.to_string()), ("people", &share.responder_count.to_string())]));
+    parts.push(format!(
+        "{} {}",
+        cac_core::text_count(here, "work:docPoints.lineResponses", i64::from(share.response_count)),
+        cac_core::text_count(here, "work:docPoints.linePeople", i64::from(share.responder_count))
+    ));
     if share.share_sees() == ShareSees::Page {
         parts.push(cac_core::text(here, "work:docPoints.linePage"));
     }
@@ -509,7 +513,7 @@ impl Render for PageShare {
 #[cfg(test)]
 mod tests {
     // Sin `use super::*`: el glob de `gpui_kit` trae su macro `test`.
-    use super::{add_name, share_options};
+    use super::{add_name, share_meta, share_options};
     use cac_core::{ShareMode, ShareOptions, ShareSees};
 
     /// Un enlace de leer es el de siempre aunque se haya tecleado algo de
@@ -544,5 +548,25 @@ mod tests {
         }
         assert_eq!(roster.len(), cac_core::doc_responses::MAX_ROSTER_NAMES);
         assert_eq!(roster[0], "Ana");
+    }
+
+    /// Las cuentas de un enlace concuerdan con su número: «1 respuesta de 1
+    /// persona» y «2 respuestas de 3 personas».
+    ///
+    /// Roturas que atrapa: el plural fijo en cualquiera de las dos cuentas;
+    /// el singular fijo; las dos cuentas cambiadas de sitio.
+    #[test]
+    fn the_counts_of_a_link_agree_with_their_number() {
+        let share = |responses: u32, people: u32| -> cac_core::DocShare {
+            serde_json::from_value(serde_json::json!({
+                "id": "s1", "pageId": "p1", "expiresAt": "2026-12-24T15:00:00Z", "createdBy": "u2", "createdByName": "Ana Ruiz", "link": "s1.firma",
+                "mode": "respond", "responseCount": responses, "responderCount": people,
+            }))
+            .unwrap()
+        };
+        let here = cac_core::Locale::Es;
+        assert_eq!(share_meta(&share(1, 1), here), "Responder · 1 respuesta de 1 persona");
+        assert_eq!(share_meta(&share(2, 3), here), "Responder · 2 respuestas de 3 personas");
+        assert_eq!(share_meta(&share(0, 0), here), "Responder · 0 respuestas de 0 personas");
     }
 }
