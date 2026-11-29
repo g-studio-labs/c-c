@@ -921,7 +921,7 @@ pub fn stage(extras: StageExtras, cx: &App) -> AnyElement {
                             let label = tr(cx, "common:last.backToChannel");
                             move |window, cx| Tooltip::new(label.clone()).build(window, cx)
                         })
-                        .on_click(|_, _, cx| Backend::core(cx).voice().close_stage())
+                        .on_click(|_, _, cx| minimize_stage(Minimize::Button, cx))
                         .test_support(),
                 )
                 .test_support(),
@@ -1077,9 +1077,49 @@ fn stage_main(on_stage: &StageItem, strip: &[VoiceTile], faces_out: bool, by_han
         .into_any_element()
 }
 
+/// Por qué se minimiza la sala. Va al diario: en Windows 10 minimizar
+/// cerraba la app (command-and-control-589), y lo que se lee de lejos es el
+/// `cac-desktop.log`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Minimize {
+    /// «Minimizar», arriba a la derecha de la sala.
+    Button,
+    /// Se eligió una conversación del panel con la sala abierta.
+    Conversation,
+    /// Se abrió el muro de feedback con la sala abierta.
+    Wall,
+}
+
+impl Minimize {
+    fn reason(self) -> &'static str {
+        match self {
+            Minimize::Button => "botón Minimizar",
+            Minimize::Conversation => "se eligió una conversación",
+            Minimize::Wall => "se abrió el muro",
+        }
+    }
+}
+
+/// La línea del diario de un minimizar.
+fn minimize_line(why: Minimize) -> String {
+    format!("voz: minimizar la sala ({}); la ventana y la llamada siguen", why.reason())
+}
+
+/// Minimizar es plegar la **sala** a la mini, dentro de la misma ventana: ni
+/// la ventana se minimiza, cierra u oculta, ni la llamada cuelga. Sólo se
+/// deja de recibir el vídeo, que no se ve.
+pub fn minimize_stage(why: Minimize, cx: &App) {
+    let state = voice(cx);
+    if state.stage_open && state.phase != VoicePhase::Out {
+        log::info!("{}", minimize_line(why));
+    }
+    Backend::core(cx).voice().close_stage();
+}
+
 /// Vuelve a la sala desde donde se esté: a comunicación, con la sala
 /// delante.
 fn back_to_call(cx: &App) {
+    log::info!("voz: de vuelta a la sala");
     let core = Backend::core(cx);
     core.comms().enter();
     core.voice().open_stage();
@@ -1243,11 +1283,12 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
+    use super::{minimize_line, voice, Minimize};
     use crate::backend::Backend;
     use crate::testing::{ok, sign_in, wait_until, FakeServer};
     use crate::workspace::Workspace;
     use crate::voice_video::{Feeds, Frame, VideoFeeds, Wake};
-    use cac_core::{ScreenSource, ScreenSources, VideoSource, VoiceEngine, VoiceEvent, VoiceFuture};
+    use cac_core::{ScreenSource, ScreenSources, VideoSource, VoiceEngine, VoiceEvent, VoiceFuture, VoicePhase};
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{px, size, AnyWindowHandle, AppContext, Bounds, Point, TestAppContext, WindowBounds, WindowOptions};
     use serde_json::{json, Value};
@@ -1935,6 +1976,45 @@ mod tests {
         assert_eq!(*engine.video.lock().unwrap(), [true, false]);
         assert!(picture(&workspace, "u2", VideoSource::Screen, cx).is_none(), "sin sala a la vista, ningún vídeo pintándose");
         stop(cx);
+    }
+
+    /// «Minimizar» pliega la sala dentro de la misma ventana: la ventana
+    /// sigue abierta y es la misma, la llamada sigue dentro y sin colgar, y
+    /// sólo se deja de recibir el vídeo. Igual en los tres sistemas: no hay
+    /// rama por sistema en este camino (command-and-control-589).
+    ///
+    /// Roturas que atrapa: el botón que cierra u oculta la ventana
+    /// (`remove_window`) en lugar de plegar la sala; minimizar que cuelga o
+    /// sale de la llamada; minimizar que no pliega la sala.
+    #[gpui_kit::test]
+    fn minimizing_folds_the_stage_and_keeps_the_window_and_the_call(cx: &mut TestAppContext) {
+        let (_server, window, engine, _, _workspace) = in_a_call_with_video(cx);
+        let windows_before = cx.update(|cx| cx.windows().len());
+
+        click(window, "voice-minimize", cx);
+        wait_until(cx, "la mini", |cx| on_screen(window, "voice-mini", cx));
+        assert_eq!(cx.update(|cx| cx.windows().len()), windows_before, "minimizar la sala no cierra ninguna ventana");
+        assert!(cx.update(|cx| cx.windows().contains(&window)), "la ventana es la misma");
+        assert!(!on_screen(window, "voice-stage", cx), "la sala, plegada");
+        let state = cx.update(|cx| voice(cx).clone());
+        assert!(state.phase != VoicePhase::Out && !state.stage_open, "la llamada sigue, con la sala plegada");
+        assert!(!engine.calls.lock().unwrap().contains(&"leave".to_string()), "minimizar no cuelga");
+        assert_eq!(engine.video.lock().unwrap().last(), Some(&false), "sólo deja de recibir el vídeo");
+        stop(cx);
+    }
+
+    /// El diario dice que se minimizó y por qué, y que la ventana y la llamada
+    /// siguen: es lo que se lee en el `cac-desktop.log` de quien está lejos.
+    ///
+    /// Rotura que atrapa: una línea sin el motivo, o dos motivos que se leen
+    /// igual.
+    #[test]
+    fn the_log_says_why_the_stage_was_minimized() {
+        let lines: Vec<String> = [Minimize::Button, Minimize::Conversation, Minimize::Wall].into_iter().map(minimize_line).collect();
+        assert!(lines[0].contains("minimizar la sala") && lines[0].contains("botón Minimizar"), "{}", lines[0]);
+        assert!(lines[1].contains("conversación") && lines[2].contains("muro"), "{lines:?}");
+        assert!(lines.iter().all(|line| line.contains("la ventana y la llamada siguen")), "{lines:?}");
+        assert!(lines[0] != lines[1] && lines[1] != lines[2] && lines[0] != lines[2], "{lines:?}");
     }
 
     /// Sin el global puesto al arrancar manda el sistema, no «todo».

@@ -229,9 +229,8 @@ impl CommsView {
             .on_click(move |_, _, cx| {
                 // Con la sala abierta, elegir una conversación es ir a
                 // leerla: la sala se minimiza y la llamada sigue.
-                let core = Backend::core(cx);
-                core.voice().close_stage();
-                core.comms().select(conversation.clone());
+                crate::voice::minimize_stage(crate::voice::Minimize::Conversation, cx);
+                Backend::core(cx).comms().select(conversation.clone());
             })
             .aria_label(row.name.clone())
             .aria_selected(row.active)
@@ -264,7 +263,7 @@ impl CommsView {
             .on_click(|_, _, cx| {
                 // Con la sala abierta, el muro se pone delante de ella: la
                 // sala se minimiza y la llamada sigue.
-                Backend::core(cx).voice().close_stage();
+                crate::voice::minimize_stage(crate::voice::Minimize::Wall, cx);
                 Backend::core(cx).wall().show();
                 Backend::run(cx, |core| async move { core.wall().opened().await });
             })
