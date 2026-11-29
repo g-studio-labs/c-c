@@ -8,6 +8,7 @@ import (
 
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	"github.com/guz-studio/cac/backend/internal/core/events"
+	lg "github.com/guz-studio/cac/backend/internal/core/logger"
 )
 
 // ErrRingOutsider: llamar a alguien que no está en esta organización.
@@ -53,6 +54,11 @@ func (s *TaskService) Timbrar(sp *domain.TaskSpace, de domain.VoiceCaller, aUser
 		From:      de,
 		ExpiresAt: time.Now().UTC().Add(TimbreTTL),
 	}
+	if s.rings != nil {
+		if err := s.rings.Ring(RoomFor(sp.ID), aUserID, de.ID, time.Now().UTC(), timbre.ExpiresAt); err != nil {
+			lg.Warn("voice ring: noting the open ring: " + err.Error())
+		}
+	}
 	if s.hub != nil {
 		s.hub.Publish(events.Event{
 			Type:   "voice.ring",
@@ -84,6 +90,9 @@ func (s *TaskService) CancelarTimbre(sp *domain.TaskSpace, deUserID, aUserID str
 	if _, err := s.orgs.GetMembership(sp.OrgID, aUserID); err != nil {
 		return ErrRingOutsider
 	}
+	if s.rings != nil {
+		_ = s.rings.HangUp(RoomFor(sp.ID), deUserID, aUserID)
+	}
 	if s.hub != nil {
 		s.hub.Publish(events.Event{
 			Type:   "voice.ring.cancel",
@@ -98,6 +107,35 @@ func (s *TaskService) CancelarTimbre(sp *domain.TaskSpace, deUserID, aUserID str
 		Kind: "voice.ring.cancel", Tag: ringTag(sp.ID, deUserID), OrgID: sp.OrgID,
 	}, PushOptions{TTL: TimbreTTL, High: true})
 	return nil
+}
+
+// EnteredRoom: la persona va a entrar a la sala de este canal (pidió el pase:
+// no hay webhook de LiveKit, y es el único momento que el servidor ve). Contesta
+// los timbres que le sonaban a esa sala, entrara como entrara: se lo dice a
+// quien llamaba y a todos sus dispositivos, que callan la tarjeta y el
+// teléfono (command-and-control-588).
+func (s *TaskService) EnteredRoom(sp *domain.TaskSpace, userID string) {
+	if userID == "" {
+		return
+	}
+	var callers []string
+	if s.rings != nil {
+		var err error
+		if callers, err = s.rings.Answered(RoomFor(sp.ID), userID, time.Now().UTC()); err != nil {
+			lg.Warn("voice ring: answering the open rings: " + err.Error())
+		}
+	}
+	if s.hub == nil {
+		return
+	}
+	answered := &domain.VoiceRingAnswered{SpaceID: sp.ID, UserID: userID}
+	s.hub.Publish(events.Event{Type: "voice.ring.answered", OrgID: sp.OrgID, UserID: userID, Data: answered})
+	for _, caller := range callers {
+		s.hub.Publish(events.Event{Type: "voice.ring.answered", OrgID: sp.OrgID, UserID: caller, Data: answered})
+		PushToPhone(userID, domain.PushMessage{
+			Kind: "voice.ring.cancel", Tag: ringTag(sp.ID, caller), OrgID: sp.OrgID,
+		}, PushOptions{TTL: TimbreTTL, High: true})
+	}
 }
 
 // ringTag: la etiqueta de un timbre en el teléfono. Por sala y por quién llama

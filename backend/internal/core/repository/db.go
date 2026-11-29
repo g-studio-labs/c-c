@@ -173,6 +173,9 @@ func DBConnection() {
 		&domain.CallInvite{}, &domain.CallGuest{},
 		// Las llamadas, guardadas (ver domain/call_session.go).
 		&domain.CallSession{}, &domain.CallSessionParticipant{}, &domain.CallMessage{},
+		// Los timbres que suenan, para decir a quien llama que contestaron
+		// (command-and-control-588). Ver domain/voice_ring_open.go.
+		&domain.OpenRing{},
 		// Las páginas de documentación (ver domain/doc_page.go).
 		&domain.DocPage{}, &domain.DocPageVersion{}, &domain.DocSection{}, &domain.DecisionLink{},
 		// Los enlaces que comparten una página (ver domain/doc_share.go).

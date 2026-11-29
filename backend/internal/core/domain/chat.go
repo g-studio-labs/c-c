@@ -332,6 +332,22 @@ type VoiceRingCancel struct {
 	InviteID *string `json:"inviteId,omitempty"`
 }
 
+// VoiceRingAnswered: la persona entró a esta sala desde uno de sus
+// dispositivos. Va sólo a ella, a todas sus conexiones, y cada una quita la
+// tarjeta de un timbre a esa sala: aceptar en un escritorio calla los demás.
+// Se manda al dar la entrada, no al pulsar «Contestar», porque la regla es
+// estar en la sala, se entre como se entre (command-and-control-588). Sin
+// timbre que callar no pasa nada: el servidor no sabe si sonaba alguno.
+//
+// Y va también a cada persona que la estaba llamando a esa sala: así se
+// entera quien llama, sin esperar a ver entrar a nadie. `UserID` es quien
+// entró, y es lo que mira quien llama.
+type VoiceRingAnswered struct {
+	SpaceID  string  `json:"spaceId"`
+	InviteID *string `json:"inviteId,omitempty"`
+	UserID   string  `json:"userId"`
+}
+
 // BeforeCreate fija CreatedVia con la marca con la que nace el mensaje, por
 // cualquier camino que lo cree.
 func (m *ChatMessage) BeforeCreate(tx *gorm.DB) error {

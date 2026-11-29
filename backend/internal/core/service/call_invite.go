@@ -54,6 +54,8 @@ type CallInviteService struct {
 	// hub es por donde suena el timbre. Opcional: sin él no se llama a nadie.
 	hub *events.Hub
 	now func() time.Time
+	// rings: los timbres a reuniones que siguen sonando (ver domain.OpenRing).
+	rings *repository.RingRepository
 }
 
 // WithHub engancha el stream de eventos, para el timbre.
@@ -64,8 +66,12 @@ func (s *CallInviteService) WithHub(hub *events.Hub) *CallInviteService {
 
 func NewCallInviteService(repo *repository.CallInviteRepository, voice *VoiceService,
 	lk lkclient.Client, rec *RecordingService) *CallInviteService {
-	return &CallInviteService{repo: repo, voice: voice, lk: lk, rec: rec,
+	s := &CallInviteService{repo: repo, voice: voice, lk: lk, rec: rec,
 		now: func() time.Time { return time.Now().UTC() }}
+	if repo != nil {
+		s.rings = repository.NewRingRepository(repo.DB())
+	}
+	return s
 }
 
 // ─── Lo que hace un miembro ──────────────────────────────────────────────────
@@ -220,6 +226,7 @@ func (s *CallInviteService) MemberToken(inv *domain.CallInvite, userID, fallback
 	}
 	id := inv.ID
 	session := s.voice.OpenSession(inv.OrgID, inv.SpaceID, inv.Room(), &id, userID)
+	s.enteredMeeting(inv, userID)
 	return &domain.MeetTokenResponse{
 		URL: s.voice.URL(), Token: tok, Room: inv.Room(), OrgID: inv.OrgID,
 		SpaceID: inv.SpaceID, InviteID: inv.ID, Title: inv.Title, SessionID: session,
@@ -270,6 +277,11 @@ func (s *CallInviteService) Ring(inv *domain.CallInvite, de domain.VoiceCaller, 
 			timbre.SpaceName = name
 		}
 	}
+	if s.rings != nil {
+		if err := s.rings.Ring(inv.Room(), aUserID, de.ID, s.now(), timbre.ExpiresAt); err != nil {
+			lg.Warn("voice ring: noting the open ring: " + err.Error())
+		}
+	}
 	if s.hub != nil {
 		s.hub.Publish(events.Event{Type: "voice.ring", OrgID: inv.OrgID, UserID: aUserID, Data: timbre})
 	}
@@ -286,6 +298,9 @@ func (s *CallInviteService) CancelRing(inv *domain.CallInvite, deUserID, aUserID
 		return ErrRingOutsider
 	}
 	id := inv.ID
+	if s.rings != nil {
+		_ = s.rings.HangUp(inv.Room(), deUserID, aUserID)
+	}
 	if s.hub != nil {
 		s.hub.Publish(events.Event{
 			Type: "voice.ring.cancel", OrgID: inv.OrgID, UserID: aUserID,
@@ -296,6 +311,34 @@ func (s *CallInviteService) CancelRing(inv *domain.CallInvite, deUserID, aUserID
 		Kind: "voice.ring.cancel", Tag: meetRingTag(inv.ID, deUserID), OrgID: inv.OrgID,
 	}, PushOptions{TTL: TimbreTTL, High: true})
 	return nil
+}
+
+// enteredMeeting: alguien va a entrar a la reunión. Contesta los timbres que
+// le sonaban a ella: se lo dice a quien llamaba y a todos sus dispositivos,
+// que callan la tarjeta y el teléfono (ver domain.VoiceRingAnswered).
+func (s *CallInviteService) enteredMeeting(inv *domain.CallInvite, userID string) {
+	var callers []string
+	if s.rings != nil {
+		var err error
+		if callers, err = s.rings.Answered(inv.Room(), userID, s.now()); err != nil {
+			lg.Warn("voice ring: answering the open rings: " + err.Error())
+		}
+	}
+	if s.hub == nil {
+		return
+	}
+	id := inv.ID
+	answered := &domain.VoiceRingAnswered{InviteID: &id, UserID: userID}
+	if inv.SpaceID != nil {
+		answered.SpaceID = *inv.SpaceID
+	}
+	s.hub.Publish(events.Event{Type: "voice.ring.answered", OrgID: inv.OrgID, UserID: userID, Data: answered})
+	for _, caller := range callers {
+		s.hub.Publish(events.Event{Type: "voice.ring.answered", OrgID: inv.OrgID, UserID: caller, Data: answered})
+		PushToPhone(userID, domain.PushMessage{
+			Kind: "voice.ring.cancel", Tag: meetRingTag(inv.ID, caller), OrgID: inv.OrgID,
+		}, PushOptions{TTL: TimbreTTL, High: true})
+	}
 }
 
 func meetRingTag(inviteID, fromID string) string { return "ring:meet:" + inviteID + ":" + fromID }

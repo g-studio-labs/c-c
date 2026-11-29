@@ -95,6 +95,8 @@ type TaskService struct {
 	// links enlaza la tarea a lo que su descripción cita de un tracker
 	// (Basecamp, command-and-control-557). Opcional, como el hub.
 	links DescriptionLinker
+	// rings: los timbres de canal que siguen sonando (ver domain.OpenRing).
+	rings *repository.RingRepository
 }
 
 // DescriptionLinker: quien enlaza una tarea con lo que cita su descripción.
@@ -125,7 +127,11 @@ func NewTaskService(
 	orgs *repository.OrganizationRepository,
 	hub *events.Hub,
 ) *TaskService {
-	return &TaskService{repo: repo, reports: reports, orgs: orgs, hub: hub}
+	s := &TaskService{repo: repo, reports: reports, orgs: orgs, hub: hub}
+	if repo != nil {
+		s.rings = repository.NewRingRepository(repo.DB())
+	}
+	return s
 }
 
 // publish fans a board change out to the task's organization. Payloads stay

@@ -41,6 +41,9 @@ type TaskRepository struct {
 	db *gorm.DB
 }
 
+// DB: la misma base, para los repositorios que cuelgan de este servicio.
+func (r *TaskRepository) DB() *gorm.DB { return r.db }
+
 func NewTaskRepository(db *gorm.DB) *TaskRepository {
 	return &TaskRepository{db: db}
 }

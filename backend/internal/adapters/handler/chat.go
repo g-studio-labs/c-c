@@ -498,6 +498,7 @@ func (h *taskHandler) VoiceToken(w http.ResponseWriter, r *http.Request) {
 		SendErrorResponse(w, http.StatusInternalServerError, "Failed to mint a voice token", err.Error())
 		return
 	}
+	h.svc.EnteredRoom(sp, user.UserID)
 	moved := h.voice.MovedCall(sp.ID)
 	// Quien va a la reunión porque la llamada se mudó no abre la del canal.
 	session := ""

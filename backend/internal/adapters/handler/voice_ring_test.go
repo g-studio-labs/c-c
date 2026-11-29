@@ -267,7 +267,7 @@ func ringDB(t *testing.T) (*gorm.DB, func()) {
 	if err := db.AutoMigrate(
 		&domain.Organization{}, &domain.TaskSpace{}, &domain.OrgMembership{},
 		&domain.PushSubscription{}, &domain.Notification{}, &domain.NotificationPrefs{},
-		&domain.User{},
+		&domain.User{}, &domain.OpenRing{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -294,5 +294,99 @@ func ringDB(t *testing.T) (*gorm.DB, func()) {
 		if inner, _ := db.DB(); inner != nil {
 			inner.Close()
 		}
+	}
+}
+
+// Entrar a la sala de un canal contesta el timbre: se lo dice a quien llamaba
+// y a todos tus dispositivos, entres pulsando «Contestar» o por el canal
+// (command-and-control-588). Si no te llamaba nadie, sólo a ti.
+//
+// Roturas que atrapa: no contestar al dar la entrada (quien llama sigue con el
+// tono y acaba en «no contestó» con la persona dentro); no avisar a tus otros
+// dispositivos; avisar sin decir qué canal ni quién entró; avisar a toda la
+// organización; avisar a quien ya colgó.
+func TestEnteringAChannelRoomAnswersTheRing(t *testing.T) {
+	db, cleanup := ringDB(t)
+	defer cleanup()
+	hub := events.NewHub()
+	h := ringHandler(db, hub)
+	h.voice = service.NewVoiceService("wss://rtc.example", "key", "a-secret-long-enough-for-livekit-tokens")
+	deAna, _ := hub.Subscribe("u-ana", []string{"org-1"})
+	deBea, _ := hub.Subscribe("u-bea", []string{"org-1"})
+	deDani, _ := hub.Subscribe("u-dani", []string{"org-1"})
+	bea := &domain.ClaimsJWT{UserID: "u-bea", Username: "bea",
+		Orgs: []domain.OrgMembershipClaim{{OrgID: "org-1", Role: domain.OrgRoleMember}}}
+	enter := func(claims *domain.ClaimsJWT) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/task-spaces/esp-1/voice/token", nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", "esp-1")
+		ctx := context.WithValue(r.Context(), chi.RouteCtxKey, rctx)
+		ctx = context.WithValue(ctx, repository.UserContextKey, claims)
+		rec := httptest.NewRecorder()
+		h.VoiceToken(rec, r.WithContext(ctx))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("la entrada → %d: %s", rec.Code, rec.Body.String())
+		}
+	}
+	answered := func(e *events.Event, who string) {
+		t.Helper()
+		if e == nil || e.Type != "voice.ring.answered" {
+			t.Fatalf("%s no se enteró de que contestó: %+v", who, e)
+		}
+		if a, ok := e.Data.(*domain.VoiceRingAnswered); !ok || a.SpaceID != "esp-1" || a.InviteID != nil || a.UserID != "u-bea" {
+			t.Fatalf("el aviso tiene que decir a qué canal entró y quién: %+v", e.Data)
+		}
+	}
+
+	h.VoiceRing(httptest.NewRecorder(), ringReq("esp-1", `{"userId":"u-bea"}`, ana()))
+	espera(t, deBea) // el timbre
+	enter(bea)
+	answered(espera(t, deBea), "sus dispositivos")
+	answered(espera(t, deAna), "quien llamaba")
+	if otro := espera(t, deDani); otro != nil {
+		t.Errorf("le llegó a otra persona de la organización (%s)", otro.Type)
+	}
+
+	// Colgó antes de que entrara: entrar ya no le dice nada a quien llamaba.
+	h.VoiceRing(httptest.NewRecorder(), ringReq("esp-1", `{"userId":"u-bea"}`, ana()))
+	espera(t, deBea)
+	h.VoiceRingCancel(httptest.NewRecorder(), cancelReq("esp-1", "u-bea", ana()))
+	espera(t, deBea) // la cancelación
+	enter(bea)
+	answered(espera(t, deBea), "sus dispositivos")
+	if e := espera(t, deAna); e != nil {
+		t.Errorf("colgó antes: no hay timbre que contestar (%s)", e.Type)
+	}
+}
+
+// Con dos réplicas, el timbre entra por una y el pase se pide en la otra: la
+// segunda tiene que saber igual a quién decirle que contestó. Cada réplica
+// tiene su hub (los une el bus de Redis); aquí se mira el de la segunda, que
+// es por donde sale el aviso.
+//
+// Rotura que atrapa: apuntar los timbres abiertos en la memoria del proceso
+// (la primera versión de este arreglo): la réplica que da el pase no los ve y
+// quien llama acaba en «no contestó».
+func TestTheAnswerReachesTheCallerFromTheOtherReplica(t *testing.T) {
+	db, cleanup := ringDB(t)
+	defer cleanup()
+	podA, podB := ringHandler(db, events.NewHub()), events.NewHub()
+	h := ringHandler(db, podB)
+	h.voice = service.NewVoiceService("wss://rtc.example", "key", "a-secret-long-enough-for-livekit-tokens")
+	deAna, _ := podB.Subscribe("u-ana", []string{"org-1"})
+
+	podA.VoiceRing(httptest.NewRecorder(), ringReq("esp-1", `{"userId":"u-bea"}`, ana()))
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/task-spaces/esp-1/voice/token", nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", "esp-1")
+	ctx := context.WithValue(r.Context(), chi.RouteCtxKey, rctx)
+	ctx = context.WithValue(ctx, repository.UserContextKey, &domain.ClaimsJWT{UserID: "u-bea", Username: "bea",
+		Orgs: []domain.OrgMembershipClaim{{OrgID: "org-1", Role: domain.OrgRoleMember}}})
+	h.VoiceToken(httptest.NewRecorder(), r.WithContext(ctx))
+
+	e := espera(t, deAna)
+	if e == nil || e.Type != "voice.ring.answered" {
+		t.Fatalf("la otra réplica no avisó a quien llamaba: %+v", e)
 	}
 }
