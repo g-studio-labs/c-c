@@ -1691,8 +1691,7 @@ mod tests {
         }));
         // Con la lectura retenida quien pinta ve lo viejo, y el foco no puede
         // soltarse sobre ello.
-        wait_until(cx, "la lectura nueva está pedida", |cx| cx.update(|cx| Backend::core(cx).notices().pending_focus(&Conversation::Channel { space_id: "a".into() })).is_none());
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        wait_until(cx, "la lectura nueva está retenida", |_| held.held() == 1);
         cx.run_until_parked();
         held.open();
         wait_until(cx, "va al mensaje del aviso, llegado mientras estaba oculta", |cx| flashed(cx).as_deref() == Some("k4"));
