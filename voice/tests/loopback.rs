@@ -11,6 +11,11 @@
 //! A publica además una pista señuelo a 1000 Hz. Así «llega audio» no basta:
 //! B tiene que oír la pista que pidió y en su frecuencia.
 //!
+//! La segunda llamada es la de minimizar la sala (command-and-control-589):
+//! B recibe la cámara de A, la deja de recibir como hace `set_watching(false)`
+//! y la vuelve a pedir, tres veces, y la llamada sigue y el vídeo vuelve. En
+//! Windows 10 minimizar cerraba la app entera; esto mide si es el motor.
+//!
 //! Va con `#[ignore]` porque necesita el servidor. El CI lo baja (versión
 //! exacta y suma comprobada) y la corre con `--ignored`:
 //!
@@ -25,15 +30,21 @@ use std::fs::File;
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use livekit::options::TrackPublishOptions;
-use livekit::track::{LocalAudioTrack, LocalTrack, RemoteTrack, TrackSource};
+use livekit::track::{LocalAudioTrack, LocalTrack, LocalVideoTrack, RemoteTrack, TrackSource};
 use livekit::webrtc::audio_source::native::NativeAudioSource;
 use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
 use livekit::webrtc::audio_stream::native::NativeAudioStream;
-use livekit::webrtc::prelude::AudioFrame;
+use livekit::webrtc::prelude::{AudioFrame, I420Buffer, VideoFrame, VideoResolution, VideoRotation};
+use livekit::webrtc::video_frame::{VideoBuffer, VideoFormatType};
+use livekit::webrtc::video_source::native::NativeVideoSource;
+use livekit::webrtc::video_source::RtcVideoSource;
+use livekit::webrtc::video_stream::native::NativeVideoStream;
 use livekit::{Room, RoomEvent, RoomOptions};
 use livekit_api::access_token::{AccessToken, VideoGrants};
 
@@ -60,18 +71,31 @@ const MIN_TONE_SHARE: f64 = 0.5;
 const DEV_KEY: &str = "devkey";
 const DEV_SECRET: &str = "secret";
 const ROOM: &str = "loopback";
+const VIDEO_ROOM: &str = "loopback-video";
+/// Fotogramas que tienen que llegar antes de minimizar y otra vez al volver.
+const FRAMES_TO_SEE: u64 = 5;
+/// Minimizar y volver, tantas veces.
+const ROUNDS: usize = 3;
+
+/// `--dev` escucha siempre en el mismo puerto: las llamadas, de una en una.
+static ONE_SERVER: Mutex<()> = Mutex::new(());
+
+fn one_call_at_a_time() -> MutexGuard<'static, ()> {
+    ONE_SERVER.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "necesita livekit-server: el CI la corre con --ignored y CAC_VOICE_SFU_URL"]
 async fn a_tone_published_by_one_peer_reaches_the_other() {
+    let _one = one_call_at_a_time();
     let url = std::env::var("CAC_VOICE_SFU_URL").expect("CAC_VOICE_SFU_URL no está puesta: esta prueba no se salta, falla");
     let _server = std::env::var_os("CAC_VOICE_LIVEKIT_SERVER").map(|binary| Server::start(binary.into(), &url));
 
-    let (a, _a_events) = Room::connect(&url, &token("a"), RoomOptions::default()).await.expect("A no conectó con el servidor");
+    let (a, _a_events) = Room::connect(&url, &token("a", ROOM), RoomOptions::default()).await.expect("A no conectó con el servidor");
     let tone = publish(&a, TONE_TRACK, TrackSource::Microphone, TONE_HZ).await;
     let decoy = publish(&a, DECOY_TRACK, TrackSource::Unknown, DECOY_HZ).await;
 
-    let (b, mut b_events) = Room::connect(&url, &token("b"), RoomOptions::default()).await.expect("B no conectó con el servidor");
+    let (b, mut b_events) = Room::connect(&url, &token("b", ROOM), RoomOptions::default()).await.expect("B no conectó con el servidor");
     let started = Instant::now();
     let deadline = tokio::time::Instant::from_std(started + DEADLINE);
 
@@ -121,10 +145,10 @@ async fn a_tone_published_by_one_peer_reaches_the_other() {
     let _ = tokio::time::timeout(Duration::from_secs(5), a.close()).await;
 }
 
-fn token(identity: &str) -> String {
+fn token(identity: &str, room: &str) -> String {
     AccessToken::with_api_key(DEV_KEY, DEV_SECRET)
         .with_identity(identity)
-        .with_grants(VideoGrants { room_join: true, room: ROOM.to_owned(), ..Default::default() })
+        .with_grants(VideoGrants { room_join: true, room: room.to_owned(), ..Default::default() })
         .to_jwt()
         .expect("el pase se firma")
 }
@@ -154,6 +178,107 @@ async fn publish(room: &Room, name: &str, source: TrackSource, hz: f64) -> tokio
             if audio.capture_frame(&frame).await.is_err() {
                 return;
             }
+        }
+    })
+}
+
+/// Minimizar la sala con vídeo de otro delante: B deja de recibirlo (lo
+/// mismo que `VideoFeeds::set_watching(false)`: `set_enabled(false)` en la
+/// publicación, con la pista suscrita y su `NativeVideoStream` vivo) y lo
+/// vuelve a pedir. La llamada sigue conectada y el vídeo vuelve, cada vez.
+///
+/// Roturas que atrapa: un motor que en este sistema revienta al pausar o al
+/// reanudar una pista de vídeo (el proceso entero se cae y la prueba con él);
+/// pausar que deja la pista muerta y el vídeo no vuelve.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "necesita livekit-server: el CI la corre con --ignored y CAC_VOICE_SFU_URL"]
+async fn minimizing_with_video_pauses_it_and_the_call_goes_on() {
+    let _one = one_call_at_a_time();
+    let url = std::env::var("CAC_VOICE_SFU_URL").expect("CAC_VOICE_SFU_URL no está puesta: esta prueba no se salta, falla");
+    let _server = std::env::var_os("CAC_VOICE_LIVEKIT_SERVER").map(|binary| Server::start(binary.into(), &url));
+
+    let (a, _a_events) = Room::connect(&url, &token("a", VIDEO_ROOM), RoomOptions::default()).await.expect("A no conectó con el servidor");
+    let camera = publish_camera(&a).await;
+    let (b, mut b_events) = Room::connect(&url, &token("b", VIDEO_ROOM), RoomOptions::default()).await.expect("B no conectó con el servidor");
+    let deadline = || tokio::time::Instant::now() + DEADLINE;
+
+    let until = deadline();
+    let (track, publication) = loop {
+        let event = tokio::time::timeout_at(until, b_events.recv())
+            .await
+            .unwrap_or_else(|_| panic!("B no se suscribió a la cámara de A en {DEADLINE:?}"))
+            .expect("la sala de B se cerró antes de suscribirse");
+        if let RoomEvent::TrackSubscribed { track: RemoteTrack::Video(video), publication, .. } = event {
+            break (video, publication);
+        }
+    };
+
+    // Lo que hace `receive_video` con cada fotograma mientras se mira:
+    // reducirlo con libyuv y pasarlo a BGRA.
+    let seen = Arc::new(AtomicU64::new(0));
+    let counter = seen.clone();
+    let mut incoming = NativeVideoStream::new(track.rtc_track());
+    let reader = tokio::spawn(async move {
+        while let Some(frame) = incoming.next().await {
+            let small = frame.buffer.to_i420().scale(160, 120);
+            let mut bgra = vec![0u8; 160 * 120 * 4];
+            (&small as &dyn VideoBuffer).to_argb(VideoFormatType::ARGB, &mut bgra, 160 * 4, 160, 120);
+            counter.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let frames_after = |from: u64, what: &str| {
+        let (seen, what) = (seen.clone(), what.to_string());
+        async move {
+            let until = deadline();
+            while seen.load(Ordering::SeqCst) < from + FRAMES_TO_SEE {
+                assert!(tokio::time::Instant::now() < until, "{what}: no llegaron {FRAMES_TO_SEE} fotogramas en {DEADLINE:?}");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    };
+    frames_after(0, "antes de minimizar").await;
+
+    for round in 1..=ROUNDS {
+        publication.set_enabled(false);
+        assert!(!publication.is_enabled(), "vuelta {round}: la publicación sigue pedida tras minimizar");
+        // Que el SFU lo reciba y la pista pase un rato en pausa, como con la
+        // sala minimizada; no se mide nada aquí.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(b.connection_state(), livekit::ConnectionState::Connected, "vuelta {round}: B se desconectó al minimizar");
+        publication.set_enabled(true);
+        frames_after(seen.load(Ordering::SeqCst), &format!("vuelta {round}, al volver a la sala")).await;
+        println!("vuelta {round}: minimizar y volver, el vídeo sigue ({} fotogramas)", seen.load(Ordering::SeqCst));
+    }
+
+    reader.abort();
+    camera.abort();
+    let _ = tokio::time::timeout(Duration::from_secs(5), b.close()).await;
+    let _ = tokio::time::timeout(Duration::from_secs(5), a.close()).await;
+}
+
+/// Una cámara de mentira: un gris que cambia, a unos 30 fotogramas por
+/// segundo, mientras viva la tarea.
+async fn publish_camera(room: &Room) -> tokio::task::JoinHandle<()> {
+    let (width, height) = (320, 240);
+    let source = NativeVideoSource::new(VideoResolution { width, height }, false);
+    let track = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source.clone()));
+    room.local_participant()
+        .publish_track(LocalTrack::Video(track), TrackPublishOptions { source: TrackSource::Camera, ..Default::default() })
+        .await
+        .unwrap_or_else(|e| panic!("A no publicó la cámara: {e}"));
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_millis(33));
+        let mut n: u8 = 0;
+        loop {
+            tick.tick().await;
+            let mut buffer = I420Buffer::new(width, height);
+            let (y, u, v) = buffer.data_mut();
+            y.fill(n);
+            u.fill(128);
+            v.fill(128);
+            n = n.wrapping_add(3);
+            let frame = VideoFrame { rotation: VideoRotation::VideoRotation0, timestamp_us: 0, frame_metadata: None, buffer };
+            source.capture_frame(&frame);
         }
     })
 }
