@@ -16,6 +16,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const LOG_NAME: &str = "cac-desktop.log";
 const MAX_BYTES: u64 = 1024 * 1024;
 const KEEP: usize = 3;
+/// Lo que se le pone a una línea que no cabe en un fichero entero.
+const CLIPPED: &str = " …[cortada]";
+
+type Rename = fn(&Path, &Path) -> std::io::Result<()>;
 
 /// Lo que se escribe desde `Info`: el resto, desde `Warn`.
 const CHATTY_OK: [&str; 3] = ["cac", "livekit", "gpui"];
@@ -33,11 +37,12 @@ pub struct FileLog {
     /// `Info`: es para medir.
     echo: bool,
     file: Mutex<Option<(File, u64)>>,
+    rename: Rename,
 }
 
 impl FileLog {
     pub fn new(dir: PathBuf, echo: bool) -> Self {
-        FileLog { dir, max_bytes: MAX_BYTES, echo, file: Mutex::new(None) }
+        FileLog { dir, max_bytes: MAX_BYTES, echo, file: Mutex::new(None), rename: |from, to| std::fs::rename(from, to) }
     }
 
     /// Lo instala como el diario del proceso, y con él lo que revienta: un
@@ -55,11 +60,22 @@ impl FileLog {
     }
 
     fn write_line(&self, line: &str) {
+        let clipped;
+        let line = if line.len() as u64 + 1 > self.max_bytes {
+            let mut end = (self.max_bytes as usize).saturating_sub(1 + CLIPPED.len());
+            while !line.is_char_boundary(end) {
+                end -= 1;
+            }
+            clipped = format!("{}{CLIPPED}", &line[..end]);
+            clipped.as_str()
+        } else {
+            line
+        };
         let mut slot = self.file.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let bytes = line.len() as u64 + 1;
         if slot.as_ref().is_some_and(|(_, size)| size + bytes > self.max_bytes) {
             *slot = None;
-            rotate(&self.dir);
+            rotate(&self.dir, self.rename);
         }
         if slot.is_none() {
             *slot = open(&self.dir);
@@ -80,11 +96,17 @@ fn open(dir: &Path) -> Option<(File, u64)> {
 }
 
 /// `.log` pasa a `.log.1`, éste a `.log.2`…; el más viejo se va.
-fn rotate(dir: &Path) {
+fn rotate(dir: &Path, rename: Rename) {
     let named = |n: usize| if n == 0 { dir.join(LOG_NAME) } else { dir.join(format!("{LOG_NAME}.{n}")) };
     let _ = std::fs::remove_file(named(KEEP));
-    for n in (0..KEEP).rev() {
-        let _ = std::fs::rename(named(n), named(n + 1));
+    for n in (1..KEEP).rev() {
+        let _ = rename(&named(n), &named(n + 1));
+    }
+    // Si el de ahora no se aparta (en Windows, otro programa que lo tenga
+    // abierto sin compartir), se vacía: si no, cada escritura lo reabriría
+    // lleno y crecería sin tope.
+    if rename(&named(0), &named(1)).is_err() {
+        let _ = OpenOptions::new().write(true).truncate(true).open(named(0));
     }
 }
 
@@ -113,15 +135,26 @@ impl log::Log for FileLog {
 
 /// Las claves cuyo valor nunca se escribe, venga como `clave=valor` (una
 /// URL), `clave: valor` o `"clave":"valor"` (JSON). También como final de
-/// otro nombre (`refreshToken`, `room_password`).
-const SECRET_KEYS: [&str; 8] = ["access_token", "refresh_token", "token", "password", "secret", "api_key", "apikey", "authorization"];
+/// otro nombre (`refreshToken`, `room_password`, `x-api-key`), y sin
+/// distinguir `-` de `_`.
+const SECRET_KEYS: [&str; 9] = ["access_token", "refresh_token", "token", "password", "secret", "api_key", "apikey", "authorization", "cookie"];
 
-/// Quita de una línea lo que puede ser un secreto: los valores de
-/// `SECRET_KEYS`, lo que va detrás de `Bearer` y cualquier JWT suelto (el
-/// pase de una sala de voz lo es).
+/// Las de una cabecera cuyo valor tiene blancos (`Basic …`, `a=1; b=2`): se
+/// tapa hasta el final de la línea o la comilla de cierre, no la primera
+/// palabra. Cubren `proxy-authorization` y `set-cookie` por ser final.
+const WHOLE_VALUE_KEYS: [&str; 2] = ["authorization", "cookie"];
+
+const MASK: &str = "<secreto>";
+
+/// Quita de una línea lo que puede ser un secreto: el `usuario:clave@` de
+/// una URL, los valores de `SECRET_KEYS`, lo que va detrás de `Bearer` y
+/// cualquier JWT (el pase de una sala de voz lo es), también dentro de otra
+/// palabra o escrito en una URL (`%3D`, `%3A`, `%2E`).
 pub fn scrub(line: &str) -> String {
-    let line = scrub_after(line, "Bearer ");
+    let line = decode_separators(line);
+    let line = scrub_userinfo(&line);
     let line = scrub_keys(&line);
+    let line = scrub_bearer(&line);
     scrub_jwts(&line)
 }
 
@@ -133,36 +166,85 @@ fn ends_value(c: char) -> bool {
     c.is_whitespace() || matches!(c, '&' | '"' | '\'' | ',' | ';' | ')' | ']' | '}' | '>')
 }
 
+fn end_of_line(text: &str) -> usize {
+    text.find(['\n', '\r']).unwrap_or(text.len())
+}
+
+/// `access_token%3D…` es `access_token=…` para quien lo lea: se decodifica
+/// lo que separa una clave de su valor o las partes de un JWT, y así lo ven
+/// los demás filtros.
+fn decode_separators(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find('%') {
+        out.push_str(&rest[..at]);
+        let decoded = match rest.get(at + 1..at + 3).map(str::to_ascii_uppercase).as_deref() {
+            Some("3D") => Some('='),
+            Some("3A") => Some(':'),
+            Some("2E") => Some('.'),
+            _ => None,
+        };
+        match decoded {
+            Some(c) => {
+                out.push(c);
+                rest = &rest[at + 3..];
+            }
+            None => {
+                out.push('%');
+                rest = &rest[at + 1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `https://ana:clave@host/` → `https://<secreto>@host/`. Con `rfind`: una
+/// clave mal escrita puede llevar su propia `@`.
+fn scrub_userinfo(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(found) = rest.find("://") {
+        let authority_at = found + 3;
+        out.push_str(&rest[..authority_at]);
+        let authority = &rest[authority_at..];
+        let end = authority.find(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#' | '"' | '\'' | '<' | '>')).unwrap_or(authority.len());
+        match authority[..end].rfind('@') {
+            Some(at) if at > 0 => {
+                out.push_str(MASK);
+                rest = &authority[at..];
+            }
+            _ => rest = authority,
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn scrub_keys(line: &str) -> String {
-    let lower = line.to_ascii_lowercase();
+    // Mismo largo en bytes que `line`: los índices valen para las dos.
+    let folded: String = line.chars().map(|c| if c == '-' { '_' } else { c.to_ascii_lowercase() }).collect();
     let mut out = String::with_capacity(line.len());
     let mut at = 0;
     while at < line.len() {
         let found = SECRET_KEYS.iter().find_map(|key| {
-            if !lower[at..].starts_with(key) {
+            if !folded[at..].starts_with(key) {
                 return None;
             }
             let after = at + key.len();
-            if line[after..].chars().next().is_some_and(is_word) {
-                return None;
-            }
-            // `"clave" : "valor"`, `clave=valor`, `clave: valor`.
-            let rest = &line[after..];
-            let skipped = rest.len() - rest.trim_start_matches(['"', '\'']).trim_start().len();
-            let rest = &rest[skipped..];
-            let separator = rest.chars().next().filter(|c| *c == '=' || *c == ':')?;
-            let rest = &rest[separator.len_utf8()..];
-            let quote = rest.len() - rest.trim_start().trim_start_matches(['"', '\'']).len();
-            Some(after + skipped + separator.len_utf8() + quote)
+            // `"clave" : "valor"`, `clave=valor`, `clave: valor`. Sin
+            // separador detrás no es una clave: `tokenizer`, `sin_token y`.
+            let rest = line[after..].trim_start_matches(['"', '\'']).trim_start_matches([' ', '\t']);
+            rest.chars().next().filter(|c| *c == '=' || *c == ':')?;
+            let value = rest[1..].trim_start_matches([' ', '\t']);
+            Some((line.len() - value.len(), WHOLE_VALUE_KEYS.contains(key)))
         });
         match found {
-            Some(value_at) => {
+            Some((value_at, whole)) => {
                 out.push_str(&line[at..value_at]);
-                let value_len = line[value_at..].find(ends_value).unwrap_or(line.len() - value_at);
-                if value_len > 0 {
-                    out.push_str("<secreto>");
-                }
-                at = value_at + value_len;
+                let (masked, consumed) = mask_value(&line[value_at..], whole);
+                out.push_str(&masked);
+                at = value_at + consumed;
             }
             None => {
                 let c = line[at..].chars().next().expect("dentro de la línea");
@@ -174,44 +256,75 @@ fn scrub_keys(line: &str) -> String {
     out
 }
 
-fn scrub_after(line: &str, marker: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut rest = line;
-    while let Some(found) = rest.find(marker) {
-        let value_at = found + marker.len();
-        out.push_str(&rest[..value_at]);
-        let value_len = rest[value_at..].find(ends_value).unwrap_or(rest.len() - value_at);
-        if value_len > 0 {
-            out.push_str("<secreto>");
-        }
-        rest = &rest[value_at + value_len..];
+/// Tapa el valor que empieza en `value` y dice cuántos bytes se comió. Uno
+/// entre comillas, hasta su comilla de cierre (`"mi frase larga"` lleva
+/// blancos); sin cierre, hasta el final de la línea.
+fn mask_value(value: &str, whole: bool) -> (String, usize) {
+    let mask = |inner: &str| if inner.is_empty() { String::new() } else { MASK.to_string() };
+    if let Some(quote) = value.chars().next().filter(|c| *c == '"' || *c == '\'') {
+        let inner = &value[1..];
+        let mut escaped = false;
+        let close = inner.char_indices().find_map(|(i, c)| {
+            let hit = !escaped && c == quote;
+            escaped = !escaped && c == '\\';
+            hit.then_some(i)
+        });
+        return match close {
+            Some(i) => (format!("{quote}{}{quote}", mask(&inner[..i])), i + 2),
+            None => {
+                let len = end_of_line(inner);
+                (format!("{quote}{}", mask(&inner[..len])), len + 1)
+            }
+        };
     }
-    out.push_str(rest);
+    let len = if whole { end_of_line(value) } else { value.find(ends_value).unwrap_or(value.len()) };
+    (mask(&value[..len]), len)
+}
+
+/// `Bearer x`, en mayúsculas o no y con cualquier blanco detrás.
+fn scrub_bearer(line: &str) -> String {
+    let lower = line.to_ascii_lowercase();
+    let mut out = String::with_capacity(line.len());
+    let mut at = 0;
+    while let Some(found) = lower[at..].find("bearer") {
+        let start = at + found;
+        let after = start + "bearer".len();
+        let blank = line[after..].len() - line[after..].trim_start().len();
+        let alone = !line[..start].chars().next_back().is_some_and(is_word);
+        if !alone || blank == 0 {
+            out.push_str(&line[at..after]);
+            at = after;
+            continue;
+        }
+        let value_at = after + blank;
+        out.push_str(&line[at..value_at]);
+        let len = line[value_at..].find(ends_value).unwrap_or(line.len() - value_at);
+        if len > 0 {
+            out.push_str(MASK);
+        }
+        at = value_at + len;
+    }
+    out.push_str(&line[at..]);
     out
 }
 
 /// Un JWT es `eyJ…` (`{"` en base64) con dos puntos: se reconoce sin saber
-/// de dónde salió.
+/// de dónde salió, aunque vaya pegado a otra cosa (`tok_eyJ…`).
 fn scrub_jwts(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
-    let mut word = String::new();
-    let flush = |word: &mut String, out: &mut String| {
-        if word.starts_with("eyJ") && word.matches('.').count() >= 2 {
-            out.push_str("<secreto>");
+    let mut rest = line;
+    while let Some(found) = rest.find("eyJ") {
+        out.push_str(&rest[..found]);
+        let tail = &rest[found..];
+        let run = tail.find(|c: char| !(is_word(c) || c == '.')).unwrap_or(tail.len());
+        if tail[..run].matches('.').count() >= 2 {
+            out.push_str(MASK);
         } else {
-            out.push_str(word);
+            out.push_str(&tail[..run]);
         }
-        word.clear();
-    };
-    for c in line.chars() {
-        if is_word(c) || c == '.' {
-            word.push(c);
-        } else {
-            flush(&mut word, &mut out);
-            out.push(c);
-        }
+        rest = &tail[run..];
     }
-    flush(&mut word, &mut out);
+    out.push_str(rest);
     out
 }
 
@@ -248,26 +361,68 @@ mod tests {
         dir
     }
 
-    /// Ningún secreto llega al disco, venga como venga, y lo demás se queda
-    /// como estaba.
+    /// Ningún secreto llega al disco, venga como venga, y lo de alrededor se
+    /// queda como estaba. Cada fila dice la salida exacta y, aparte, qué
+    /// trozos no pueden aparecer: un tapado a medias (la primera palabra de
+    /// `Basic …`) no pasa por bueno.
     ///
-    /// Roturas que atrapa: escribir el pase de la sala de una URL de LiveKit,
-    /// el `Authorization` de una petición, un campo de JSON o un JWT suelto
-    /// en un error del SDK; o comerse el resto de la línea al tapar.
+    /// Roturas que atrapa (una por fila): el pase de una URL de LiveKit; una
+    /// cabecera `Authorization`, `Proxy-Authorization`, `Cookie` o
+    /// `Set-Cookie` tapada sólo hasta el primer blanco; `bearer` en
+    /// minúsculas o con tabulador; un valor entre comillas cortado en su
+    /// primer blanco o en una comilla escapada; un JWT pegado a otra palabra
+    /// o con los puntos en `%2E`; una clave con `%3D` o `%3A`; el
+    /// `usuario:clave@` de una URL; `x-api-key` con guiones; o comerse el
+    /// resto de la línea al tapar.
     #[test]
     fn no_secret_reaches_the_file() {
         let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1MSJ9.c2lnbmF0dXJh";
-        let cases = [
-            (format!("wss://sfu/rtc?access_token={jwt}&auto_subscribe=1 falló"), "wss://sfu/rtc?access_token=<secreto>&auto_subscribe=1 falló"),
-            ("Authorization: Bearer abc.def-123 ok".to_string(), "Authorization: <secreto> <secreto> ok"),
-            ("enviando Bearer abc.def-123".to_string(), "enviando Bearer <secreto>"),
-            (r#"{"refreshToken":"x","password": "hunter2", "name":"Ana"}"#.to_string(), r#"{"refreshToken":"<secreto>","password": "<secreto>", "name":"Ana"}"#),
-            (format!("sdk: signal error {jwt}: closed"), "sdk: signal error <secreto>: closed"),
-            ("token=t-1 TOKEN: t-2".to_string(), "token=<secreto> TOKEN: <secreto>"),
-            ("micro: «Micrófono (Realtek)» a 48000 Hz; tokenizer y sin_token quedan".to_string(), "micro: «Micrófono (Realtek)» a 48000 Hz; tokenizer y sin_token quedan"),
+        let encoded_jwt = jwt.replace('.', "%2E");
+        let cases: Vec<(String, &str, &[&str])> = vec![
+            (format!("wss://sfu/rtc?access_token={jwt}&auto_subscribe=1 falló"), "wss://sfu/rtc?access_token=<secreto>&auto_subscribe=1 falló", &["eyJ"]),
+            ("Authorization: Bearer abc.def-123".to_string(), "Authorization: <secreto>", &["abc.def-123"]),
+            ("Authorization: Basic dXNlcjpmYWtl==".to_string(), "Authorization: <secreto>", &["dXNlcjpmYWtl"]),
+            ("proxy-authorization: Digest user=\"x\", nonce=\"n-1\"".to_string(), "proxy-authorization: <secreto>", &["nonce", "n-1"]),
+            (r#"headers: {"authorization": "Basic Zm9v YmFy", "accept": "*/*"}"#.to_string(), r#"headers: {"authorization": "<secreto>", "accept": "*/*"}"#, &["Zm9v", "YmFy"]),
+            ("Cookie: session=s-abc; theme=dark".to_string(), "Cookie: <secreto>", &["s-abc", "dark"]),
+            ("set-cookie: sid=s-2; Path=/; HttpOnly".to_string(), "set-cookie: <secreto>", &["s-2"]),
+            ("enviando Bearer abc.def-123".to_string(), "enviando Bearer <secreto>", &["abc.def-123"]),
+            ("enviando bearer\tzz-tok-1 listo".to_string(), "enviando bearer\t<secreto> listo", &["zz-tok-1"]),
+            (r#"{"refreshToken":"x-1","password": "mi frase larga", "name":"Ana"}"#.to_string(), r#"{"refreshToken":"<secreto>","password": "<secreto>", "name":"Ana"}"#, &["x-1", "frase", "larga"]),
+            (r#"{"secret":"a\"b c","n":1}"#.to_string(), r#"{"secret":"<secreto>","n":1}"#, &["b c"]),
+            (format!("sdk: signal error {jwt}: closed"), "sdk: signal error <secreto>: closed", &["eyJ"]),
+            (format!("pase tok_{jwt} caducado"), "pase tok_<secreto> caducado", &["eyJ"]),
+            (format!("jwt={encoded_jwt} roto"), "jwt=<secreto> roto", &["eyJ"]),
+            ("GET /rtc%3Faccess_token%3Dabc-777 404".to_string(), "GET /rtc%3Faccess_token=<secreto> 404", &["abc-777"]),
+            ("token%3Aabc-9 fin".to_string(), "token:<secreto> fin", &["abc-9"]),
+            ("clonando https://ana:clave-falsa@git.example.dev/repo.git".to_string(), "clonando https://<secreto>@git.example.dev/repo.git", &["ana", "clave-falsa"]),
+            ("x-api-key: k-1 listo".to_string(), "x-api-key: <secreto> listo", &["k-1"]),
+            ("token=t-1 TOKEN: t-2".to_string(), "token=<secreto> TOKEN: <secreto>", &["t-1", "t-2"]),
         ];
-        for (raw, clean) in cases {
-            assert_eq!(scrub(&raw), clean, "en «{raw}»");
+        for (raw, clean, secrets) in cases {
+            let out = scrub(&raw);
+            for secret in secrets {
+                assert!(!out.contains(secret), "«{secret}» llega al fichero desde «{raw}»: {out}");
+            }
+            assert_eq!(out, clean, "en «{raw}»");
+        }
+    }
+
+    /// Lo que no es secreto sale igual: un diario tapado de más no sirve
+    /// para diagnosticar.
+    ///
+    /// Roturas que atrapa: tomar por `usuario@` un correo en la consulta de
+    /// una URL; tapar lo que sigue a una palabra que sólo contiene `token`,
+    /// sin `=` ni `:`; o decodificar lo que no separa una clave (`%2F`).
+    #[test]
+    fn an_ordinary_line_comes_out_the_same() {
+        let lines = [
+            "micro: «Micrófono (Realtek)» a 48000 Hz; tokenizer y sin_token quedan",
+            "conectado a https://sfu.example.dev:7880/rtc?by=ana@example.dev en 120 ms (50% de pérdida, 3%2F)",
+            "versión 0.1.6 en windows 10.0.19045; correo ana@example.dev",
+        ];
+        for line in lines {
+            assert_eq!(scrub(line), line);
         }
     }
 
@@ -298,6 +453,41 @@ mod tests {
         assert!(!dir.join(format!("{LOG_NAME}.{}", KEEP + 1)).exists(), "guarda más de {KEEP} anteriores");
         let newest = std::fs::read_to_string(dir.join(LOG_NAME)).unwrap();
         assert!(newest.contains("línea 39"), "lo último no está en el fichero de ahora");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Si el de ahora no se puede apartar (en Windows, otro programa que lo
+    /// tenga abierto), se vacía en vez de crecer.
+    ///
+    /// Rotura que atrapa: dejarlo como está cuando el `rename` falla.
+    #[test]
+    fn a_log_that_cannot_rotate_is_emptied_instead_of_growing() {
+        let dir = scratch("stuck");
+        let mut log = FileLog::new(dir.clone(), false);
+        log.max_bytes = 400;
+        log.rename = |_, _| Err(std::io::Error::other("en uso"));
+        for n in 0..40 {
+            log.write_line(&format!("línea {n} con algo de relleno para llenar el fichero"));
+        }
+        let current = std::fs::metadata(dir.join(LOG_NAME)).unwrap().len();
+        assert!(current <= 400, "creció sin tope: {current} bytes");
+        assert!(std::fs::read_to_string(dir.join(LOG_NAME)).unwrap().contains("línea 39"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Una línea más grande que un fichero entero se corta, y por un sitio
+    /// donde no parte una letra.
+    ///
+    /// Rotura que atrapa: escribirla entera.
+    #[test]
+    fn a_line_bigger_than_the_file_is_clipped() {
+        let dir = scratch("clip");
+        let mut log = FileLog::new(dir.clone(), false);
+        log.max_bytes = 400;
+        log.write_line(&"ñ".repeat(1_000));
+        let written = std::fs::read_to_string(dir.join(LOG_NAME)).unwrap();
+        assert!(written.len() <= 400, "{} bytes", written.len());
+        assert!(written.ends_with("[cortada]\n"), "{written}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
