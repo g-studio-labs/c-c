@@ -23,7 +23,7 @@ use cac_core::{Conversation, Destination, ThreadLine, REACTION_EMOJIS};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Enter, Escape, Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveUp, Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme, Icon, Selectable as _, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -59,6 +59,11 @@ pub struct MoveTo {
     /// La lista ya elegida, si toca elegir pestaña.
     list: Option<String>,
     pub(crate) search: Entity<InputState>,
+    /// El foco del selector entero: con él, Esc, Enter y las flechas llegan
+    /// también en el paso de pestañas, donde ya no hay campo de búsqueda.
+    focus: FocusHandle,
+    /// La fila resaltada (la que elige Enter), entre las que se ven.
+    pub(crate) highlight: usize,
     _on_search: Subscription,
 }
 
@@ -213,16 +218,22 @@ impl ChatView {
             return;
         }
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr(cx, "chat:searchLists")));
-        let on_search = cx.subscribe_in(&search, window, |_, _, event: &InputEvent, _, cx| {
+        let on_search = cx.subscribe_in(&search, window, |this, _, event: &InputEvent, _, cx| {
             if matches!(event, InputEvent::Change) {
+                if let Some(moving) = this.moving.as_mut() {
+                    moving.highlight = 0;
+                }
                 cx.notify();
             }
         });
+        let focus = cx.focus_handle();
         if only.is_none() {
             search.update(cx, |search, cx| search.focus(window, cx));
+        } else {
+            window.focus(&focus, cx);
         }
         self.picking = None;
-        self.moving = Some(MoveTo { message, kind, list: only, search, _on_search: on_search });
+        self.moving = Some(MoveTo { message, kind, list: only, search, focus, highlight: 0, _on_search: on_search });
         cx.notify();
     }
 
@@ -245,6 +256,8 @@ impl ChatView {
         match moving.kind {
             MoveKind::Docs => {
                 moving.list = Some(list_id);
+                moving.highlight = 0;
+                window.focus(&moving.focus, cx);
                 cx.notify();
             }
             MoveKind::Task => {
@@ -263,10 +276,43 @@ impl ChatView {
         self.save_to_docs(message, list_id, tab, window, cx);
     }
 
+    /// Las listas que enseña el paso de listas, con lo escrito.
+    fn shown_lists(&self, cx: &mut Context<Self>) -> Vec<Destination> {
+        let (Some(moving), Some(conversation)) = (self.moving.as_ref(), self.conversation()) else { return Vec::new() };
+        let targets = Backend::core(cx).chat().work_targets(&conversation);
+        pick_targets(&targets, &self.recent_lists, moving.search.read(cx).value().as_ref())
+    }
+
+    /// Mueve el resaltado, sin salirse de las filas que hay. Dice si el
+    /// selector estaba abierto, para que quien llama deje de propagar la tecla.
+    pub(crate) fn move_highlight(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
+        let Some(moving) = self.moving.as_ref() else { return false };
+        let rows = if moving.list.is_some() { DOC_TABS_FOR_MESSAGES.len() } else { self.shown_lists(cx).len() };
+        let moving = self.moving.as_mut().expect("abierto");
+        moving.highlight = (moving.highlight as isize + by).clamp(0, rows.saturating_sub(1) as isize) as usize;
+        cx.notify();
+        true
+    }
+
+    /// Elige la fila resaltada: la primera que casa, si no se movió.
+    pub(crate) fn choose_highlighted(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(moving) = self.moving.as_ref() else { return false };
+        let highlight = moving.highlight;
+        if moving.list.is_some() {
+            if let Some(tab) = DOC_TABS_FOR_MESSAGES.get(highlight) {
+                self.choose_move_tab(tab, window, cx);
+            }
+        } else if let Some(target) = self.shown_lists(cx).get(highlight).cloned() {
+            self.choose_move_list(target.list_id, window, cx);
+        }
+        true
+    }
+
     /// Vuelve de las pestañas a las listas.
     fn back_to_lists(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(moving) = self.moving.as_mut() else { return };
         moving.list = None;
+        moving.highlight = 0;
         moving.search.update(cx, |search, cx| search.focus(window, cx));
         cx.notify();
     }
@@ -308,7 +354,7 @@ impl ChatView {
             })));
 
         let body = if moving.list.is_some() {
-            let rows = DOC_TABS_FOR_MESSAGES.iter().map(|tab| {
+            let rows = DOC_TABS_FOR_MESSAGES.iter().enumerate().map(|(index, tab)| {
                 let (tab, label) = (*tab, tr(cx, &format!("work:docs.{tab}")));
                 div()
                     .id(SharedString::from(format!("move-tab-{tab}")))
@@ -318,6 +364,7 @@ impl ChatView {
                     .py_1p5()
                     .leading_sm()
                     .cursor_pointer()
+                    .when(index == moving.highlight, |this| this.bg(soft))
                     .hover(move |style| style.bg(soft))
                     .aria_label(label.clone())
                     .child(label)
@@ -343,6 +390,7 @@ impl ChatView {
                         .py_1p5()
                         .leading_sm()
                         .cursor_pointer()
+                        .when(index == moving.highlight, |this| this.bg(soft))
                         .hover(move |style| style.bg(soft))
                         .aria_label(target.label.clone())
                         .child(target.label)
@@ -380,10 +428,53 @@ impl ChatView {
                 .border_color(border)
                 .bg(popover)
                 .shadow_md()
+                .track_focus(&moving.focus)
                 .capture_action(cx.listener(|this, _: &Escape, _, cx| {
                     if this.close_move(cx) {
                         cx.stop_propagation();
                     }
+                }))
+                .capture_action(cx.listener(|this, _: &Enter, window, cx| {
+                    if this.choose_highlighted(window, cx) {
+                        cx.stop_propagation();
+                    }
+                }))
+                .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
+                    if this.move_highlight(1, cx) {
+                        cx.stop_propagation();
+                    }
+                }))
+                .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
+                    if this.move_highlight(-1, cx) {
+                        cx.stop_propagation();
+                    }
+                }))
+                // Sin campo de búsqueda (el paso de pestañas) las teclas no
+                // son acciones del campo, y llegan como teclas.
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    let searching = this.moving.as_ref().is_some_and(|moving| moving.list.is_none());
+                    if searching {
+                        return;
+                    }
+                    match event.keystroke.key.as_str() {
+                        "escape" => {
+                            this.close_move(cx);
+                        }
+                        "enter" => {
+                            this.choose_highlighted(window, cx);
+                        }
+                        "down" => {
+                            this.move_highlight(1, cx);
+                        }
+                        "up" => {
+                            this.move_highlight(-1, cx);
+                        }
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                }))
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.close_move(cx);
                 }))
                 .child(head)
                 .child(body)

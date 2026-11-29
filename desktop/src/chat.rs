@@ -2648,6 +2648,106 @@ mod tests {
         stop(cx);
     }
 
+    /// En el selector, escribir y Enter elige la primera fila que casa; con
+    /// flecha abajo, la siguiente. Vale en el paso de listas y en el de
+    /// pestañas.
+    ///
+    /// Roturas que atrapa: Enter que no elige; Enter que elige otra fila que
+    /// la primera que casa; flechas que no mueven el resaltado; no volver al
+    /// primero al cambiar lo escrito; teclado sólo en un paso.
+    #[gpui_kit::test]
+    fn the_picker_is_driven_with_the_keyboard(cx: &mut TestAppContext) {
+        use crate::message_actions::MoveKind;
+        let server = six_lists_server();
+        let task = json!({ "id": "t1", "createdAt": "2026-11-15T10:00:00Z", "updatedAt": "2026-11-15T10:00:00Z", "listId": "l1", "seq": 1, "title": "x", "status": "pending", "priority": "medium" });
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/task-lists/l1/tasks")).respond_with(ok(task)).with_priority(1));
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/docs/list/l3/tabs/runbook/append")).respond_with(ok(json!(null))).with_priority(1));
+        let (window, view) = open(&server, cx);
+        enter(window, channel("a"), cx);
+        wait_until(cx, "se pinta", |cx| on_screen(window, "thread-line-m7", cx));
+
+        // Escribir y Enter: la primera que casa («Beta»), no la primera de todas.
+        open_picker(window, &view, MoveKind::Task, cx);
+        search_picker(window, &view, "ta", cx);
+        press(window, "enter", cx);
+        wait_until(cx, "se crea en la primera que casa", |_| sent(&server, "/api/v1/task-lists/l1/tasks").len() == 1);
+
+        // Flecha abajo y Enter, en las listas y en las pestañas: «Delta», «Runbook».
+        open_picker(window, &view, MoveKind::Docs, cx);
+        search_picker(window, &view, "ta", cx);
+        press(window, "down", cx);
+        press(window, "enter", cx);
+        assert!(on_screen(window, "move-tab-runbook", cx), "Enter no pasó a las pestañas");
+        press(window, "down", cx);
+        press(window, "enter", cx);
+        wait_until(cx, "se guarda en la pestaña resaltada de la lista resaltada", |_| sent(&server, "/api/v1/docs/list/l3/tabs/runbook/append").len() == 1);
+
+        // Cambiar lo escrito devuelve el resaltado a la primera fila.
+        open_picker(window, &view, MoveKind::Docs, cx);
+        search_picker(window, &view, "ta", cx);
+        press(window, "down", cx);
+        cx.update_window(window, |_, window, cx| window.input("a", cx)).unwrap();
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| view.read(cx).moving.as_ref().map(|moving| moving.highlight)), Some(0));
+        stop(cx);
+    }
+
+    /// Esc cierra el selector en el paso de listas, en el de pestañas, y en
+    /// el de pestañas de un espacio con una sola lista (donde nunca hubo
+    /// campo de búsqueda con el foco).
+    ///
+    /// Roturas que atrapa: Esc que sólo cierra mientras está el campo; un
+    /// selector sin foco propio al pasar a pestañas o al abrirse sin campo.
+    #[gpui_kit::test]
+    fn escape_closes_the_picker_in_both_steps(cx: &mut TestAppContext) {
+        use crate::message_actions::MoveKind;
+        let six = six_lists_server();
+        let (window, view) = open(&six, cx);
+        enter(window, channel("a"), cx);
+        wait_until(cx, "se pinta", |cx| on_screen(window, "thread-line-m7", cx));
+
+        open_picker(window, &view, MoveKind::Docs, cx);
+        press(window, "escape", cx);
+        assert!(!on_screen(window, "move-to", cx), "Esc no cerró el paso de listas");
+
+        // Se llega a las pestañas con el teclado: el foco estaba en el campo,
+        // que desaparece (con un clic, el selector ya recibía el foco solo).
+        open_picker(window, &view, MoveKind::Docs, cx);
+        press(window, "enter", cx);
+        assert!(on_screen(window, "move-tab-runbook", cx));
+        press(window, "escape", cx);
+        assert!(!on_screen(window, "move-to", cx), "Esc no cerró el paso de pestañas");
+        stop(cx);
+
+        let server = server();
+        mount_history(&server, CHAT_A, &history(vec![line("m7", "u2", "Luis Mora", "anotar esto", 5, 7)]), Duration::ZERO);
+        let (window, view) = open(&server, cx);
+        enter(window, channel("a"), cx);
+        wait_until(cx, "se pinta", |cx| on_screen(window, "thread-line-m7", cx));
+        open_picker(window, &view, MoveKind::Docs, cx);
+        assert!(on_screen(window, "move-tab-links", cx));
+        press(window, "escape", cx);
+        assert!(!on_screen(window, "move-to", cx), "Esc no cerró las pestañas de la lista única");
+        stop(cx);
+    }
+
+    /// Un clic fuera del selector lo cierra, como un popover.
+    ///
+    /// Rotura que atrapa: un selector que sólo se cierra con su equis o con Esc.
+    #[gpui_kit::test]
+    fn a_click_outside_closes_the_picker(cx: &mut TestAppContext) {
+        use crate::message_actions::MoveKind;
+        let server = six_lists_server();
+        let (window, view) = open(&server, cx);
+        enter(window, channel("a"), cx);
+        wait_until(cx, "se pinta", |cx| on_screen(window, "thread-line-m7", cx));
+        open_picker(window, &view, MoveKind::Docs, cx);
+        assert!(on_screen(window, "move-to", cx));
+        click(window, "thread-line-m7", cx);
+        assert!(!on_screen(window, "move-to", cx), "un clic fuera no cerró el selector");
+        stop(cx);
+    }
+
     /// Cerrar la pregunta sin contestar deja la tarea interna, igual que
     /// «Interno»: lo único que la hace pública es el primer botón.
     ///

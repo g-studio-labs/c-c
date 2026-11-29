@@ -9,6 +9,7 @@
 use crate::chat::Chat;
 use crate::comms::Conversation;
 use crate::error::ApiError;
+use crate::mywork::filter::fold;
 use crate::mywork::{ScopeKind, WorkScope};
 use crate::task::{destinations, Destination, NewTask};
 use crate::texts::{text, text_with, Locale};
@@ -52,11 +53,11 @@ pub fn doc_paragraph(body: &str, space_name: &str, locale: Locale) -> String {
 }
 
 /// Las listas que enseña el selector: las que casan con lo escrito (sin
-/// mirar mayúsculas, en cualquier parte del camino) y, entre ellas, primero
+/// mirar mayúsculas ni acentos, en cualquier parte del camino) y, entre ellas, primero
 /// las últimas usadas, la más reciente arriba; el resto, en su orden.
 pub fn pick_targets(targets: &[Destination], recent: &[String], query: &str) -> Vec<Destination> {
-    let query = query.trim().to_lowercase();
-    let mut shown: Vec<Destination> = targets.iter().filter(|target| target.label.to_lowercase().contains(&query)).cloned().collect();
+    let query = fold(query.trim());
+    let mut shown: Vec<Destination> = targets.iter().filter(|target| fold(&target.label).contains(&query)).cloned().collect();
     shown.sort_by_key(|target| recent.iter().position(|id| *id == target.list_id).unwrap_or(usize::MAX));
     shown
 }
@@ -167,11 +168,15 @@ mod tests {
     }
 
     #[test]
-    fn the_picker_search_filters_by_any_part_of_the_path_ignoring_case() {
+    fn the_picker_search_filters_by_any_part_of_the_path_ignoring_case_and_accents() {
         assert_eq!(ids(&pick_targets(&six(), &[], "  beta ")), ["l2", "l3"]);
         assert_eq!(ids(&pick_targets(&six(), &[], "SEIS")), ["l5"]);
         assert_eq!(ids(&pick_targets(&six(), &["l5".to_string()], "gamma")), ["l5", "l4"]);
         assert!(pick_targets(&six(), &[], "zzz").is_empty());
+        let accented = vec![destination("p", "Espacio / Producción"), destination("d", "Espacio / Diseño")];
+        assert_eq!(ids(&pick_targets(&accented, &[], "produccion")), ["p"]);
+        assert_eq!(ids(&pick_targets(&accented, &[], "DISEÑO")), ["d"]);
+        assert_eq!(ids(&pick_targets(&accented, &[], "diseno")), ["d"]);
     }
 
     #[test]
