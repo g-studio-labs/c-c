@@ -50,7 +50,7 @@ describe("los eventos de la actividad llegan a su store", () => {
   it("y el navegador se suscribe a los tres", () => {
     const src = fuente();
     for (const kind of ['"ci:run"', '"deploy:status"', '"deploy:log"', '"chat:message"', '"dm:message"']) {
-      expect(src.indexOf(kind, src.indexOf("es.addEventListener") - 900)).toBeGreaterThan(0);
+      expect(src.indexOf(kind, src.indexOf("es.addEventListener") - 1500)).toBeGreaterThan(0);
     }
   });
 });

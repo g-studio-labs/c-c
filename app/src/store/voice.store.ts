@@ -319,6 +319,8 @@ interface VoiceState {
   alTimbrar: (t: TimbreEntrante) => void;
   /** El que llamaba colgó, o rechazaste tú y el eco vuelve. */
   alColgarTimbre: (de: string) => void;
+  /** Entraste a esa sala desde otro dispositivo tuyo (`voice.ring.answered`). */
+  onRingAnsweredElsewhere: (room: { spaceId?: string; inviteId?: string; userId?: string }) => void;
   aceptarEntrante: () => Promise<void>;
   rechazarEntrante: () => Promise<void>;
 }
@@ -673,6 +675,9 @@ export const useVoice = create<VoiceState>((set, get) => {
   timbrar: async (userId, nombre) => {
     const ruta = rutaDelTimbre(get());
     if (!ruta) return;
+    // Ya está dentro (entró con la lista de a quién llamar abierta): ni suena
+    // ni sale «no contestó» veinte segundos después (command-and-control-588).
+    if (get().gente.some((p) => p.identity === userId)) return;
     pararReloj("saliente");
     set({ llamando: { identity: userId, name: nombre, desde: Date.now(), sinRespuesta: false } });
     try {
@@ -742,6 +747,28 @@ export const useVoice = create<VoiceState>((set, get) => {
         cambios.llamando = { ...s.llamando, sinRespuesta: true };
       }
       return cambios;
+    });
+  },
+
+  onRingAnsweredElsewhere: (room) => {
+    // Quien entró es a quien llamas tú, a tu sala: el servidor dice que
+    // contestó, se le vea ya en la sala o no.
+    const s0 = get();
+    const mine = room.inviteId ? s0.meetId === room.inviteId : !s0.meetId && !!room.spaceId && s0.spaceId === room.spaceId;
+    if (mine && room.userId && s0.llamando?.identity === room.userId) {
+      pararReloj("saliente");
+      set({ llamando: null });
+    }
+    set((s) => {
+      const t = s.entrante;
+      if (!t) return s;
+      // A una reunión se entra por la reunión, aunque cuelgue del mismo canal.
+      const same = t.inviteId
+        ? room.inviteId === t.inviteId
+        : !room.inviteId && !!room.spaceId && room.spaceId === t.spaceId;
+      if (!same) return s;
+      pararReloj("entrante");
+      return { entrante: null };
     });
   },
 
@@ -841,11 +868,21 @@ export const useVoice = create<VoiceState>((set, get) => {
         set({ yo: ev.identity, estado: "dentro" });
         break;
       case "joined":
-        set((s) =>
-          s.gente.some((p) => p.identity === ev.identity)
-            ? s
-            : { gente: [...s.gente, { identity: ev.identity, name: ev.name }] },
-        );
+        // Si entra a quien llamabas, contestó, entrara como entrara: el
+        // servidor no tiene un «contestado» que mandar, porque el timbre no
+        // se guarda. Sin esto seguía el tono y a los veinte segundos salía
+        // «no contestó» con la persona dentro (command-and-control-588).
+        // Parar el reloj es higiene, como en `cancelarTimbre`: con `llamando`
+        // en null su callback no hace nada, y otro `timbrar` lo para antes de
+        // poner el suyo. Ninguna prueba puede ver que falte (mutante
+        // equivalente, comprobado).
+        if (get().llamando?.identity === ev.identity) pararReloj("saliente");
+        set((s) => ({
+          ...(s.llamando?.identity === ev.identity ? { llamando: null } : {}),
+          gente: s.gente.some((p) => p.identity === ev.identity)
+            ? s.gente
+            : [...s.gente, { identity: ev.identity, name: ev.name }],
+        }));
         break;
       case "left":
         set((s) => {

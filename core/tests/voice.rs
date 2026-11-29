@@ -420,6 +420,96 @@ async fn ringing_someone_gives_up_and_hangs_up() {
     assert!(state(&rig).outgoing.is_none());
 }
 
+/// Si la persona a quien llamas aparece en la sala, contestó: entre como
+/// entre, y aunque el servidor no diga nada (no tiene un «contestado» que
+/// mandar). Si no entra, sigue diciendo «no contestó» a su hora.
+///
+/// Roturas que atrapa: que el `Joined` de quien llamabas no cierre el timbre
+/// (el tono sigue y a los 20 s sale «no contestó» con la persona dentro, la
+/// captura de command-and-control-588); que lo cierre el de cualquiera; que
+/// un «no contestó» ya puesto se quede aunque entre después.
+#[tokio::test]
+async fn whoever_you_ring_answers_by_showing_up_in_the_room() {
+    let rig = rig().await;
+    let voice = rig.core.voice();
+    voice.join_channel("a", None, None).await;
+
+    voice.ring("u2", "Luis").await;
+    voice.engine_event(VoiceEvent::Joined { identity: "u3".into(), name: "Eva".into() });
+    assert!(state(&rig).outgoing.is_some(), "entró otra persona: sigue llamando");
+    voice.engine_event(VoiceEvent::Joined { identity: "u2".into(), name: "Luis".into() });
+    let now = state(&rig);
+    assert!(now.outgoing.is_none(), "entró a quien llamabas: contestó");
+    assert_eq!(cac_core::ring_tone_now(&now), None, "y el tono calla");
+    assert!(now.people.iter().any(|peer| peer.identity == "u2"), "y está en la sala");
+
+    // Llamar de nuevo y que el reloj se rinda: si entra tarde, también contestó.
+    voice.engine_event(VoiceEvent::Left { identity: "u2".into() });
+    voice.ring("u2", "Luis").await;
+    wait_until("no contestó, sin entrar", || state(&rig).outgoing.is_some_and(|ring| ring.unanswered)).await;
+    voice.engine_event(VoiceEvent::Joined { identity: "u2".into(), name: "Luis".into() });
+    assert!(state(&rig).outgoing.is_none(), "entró tarde: ya no es «no contestó»");
+
+    // Llamar a quien ya está dentro (la lista se abrió antes de que entrara):
+    // ni suena ni sale «no contestó».
+    voice.ring("u2", "Luis").await;
+    assert!(state(&rig).outgoing.is_none(), "ya está en la sala");
+    assert!(requests(&rig.server, "POST", "/api/v1/task-spaces/a/voice/ring").await.len() == 2, "y no se le llama");
+}
+
+/// El servidor dice que contestó (pidió el pase para entrar) antes de que se
+/// le vea en la sala, o aunque el `Joined` no llegue nunca.
+///
+/// Roturas que atrapa: no escuchar el «contestado» del servidor; que cierre el
+/// timbre el «contestado» de otra persona, o de otra sala (un canal distinto,
+/// o una reunión que cuelga del mismo canal).
+#[tokio::test]
+async fn the_server_saying_answered_stops_the_ring() {
+    let rig = rig().await;
+    let voice = rig.core.voice();
+    voice.join_channel("a", None, None).await;
+    voice.ring("u2", "Luis").await;
+    let answered = |data: Value| rig.core.stream().deliver(event("voice.ring.answered", data));
+    answered(json!({ "spaceId": "a", "userId": "u3" }));
+    assert!(state(&rig).outgoing.is_some(), "entró otra persona");
+    answered(json!({ "spaceId": "b", "userId": "u2" }));
+    assert!(state(&rig).outgoing.is_some(), "entró a otro canal");
+    answered(json!({ "spaceId": "a", "inviteId": "m1", "userId": "u2" }));
+    assert!(state(&rig).outgoing.is_some(), "entró a una reunión del canal, no a esta sala");
+    answered(json!({ "spaceId": "a", "userId": "u2" }));
+    let now = state(&rig);
+    assert!(now.outgoing.is_none(), "contestó, aunque aún no se le vea en la sala");
+    assert_eq!(cac_core::ring_tone_now(&now), None);
+}
+
+/// Entraste a la sala desde otro dispositivo tuyo: la tarjeta de te llaman se
+/// quita aquí también, sin esperar a que caduque. Sólo la de esa sala.
+///
+/// Roturas que atrapa: no escuchar `voice.ring.answered` (el escritorio de al
+/// lado sigue sonando los 20 s); que entrar a un canal calle el timbre de una
+/// reunión que cuelga de él, o al revés; que calle el de otro canal.
+#[tokio::test]
+async fn entering_on_another_device_silences_this_one() {
+    let rig = rig().await;
+    let expires = (chrono::Utc::now() + chrono::Duration::seconds(30)).to_rfc3339();
+    let channel = event("voice.ring", json!({ "ringId": "r-a", "spaceId": "a", "orgId": "o1", "spaceName": "Canal", "from": { "id": "u2", "name": "Luis" }, "expiresAt": expires }));
+    let meeting = event("voice.ring", json!({ "ringId": "r-m", "spaceId": "a", "orgId": "o1", "spaceName": "Canal", "from": { "id": "u2", "name": "Luis" }, "expiresAt": expires, "inviteId": "m1", "title": "Con el cliente" }));
+
+    rig.core.stream().deliver(channel);
+    rig.core.stream().deliver(event("voice.ring.answered", json!({ "spaceId": "b" })));
+    assert!(state(&rig).incoming.is_some(), "entraste a otro canal");
+    rig.core.stream().deliver(event("voice.ring.answered", json!({ "spaceId": "a", "inviteId": "m1" })));
+    assert!(state(&rig).incoming.is_some(), "entraste a la reunión, no al canal");
+    rig.core.stream().deliver(event("voice.ring.answered", json!({ "spaceId": "a" })));
+    assert!(state(&rig).incoming.is_none(), "entraste a ese canal en otro dispositivo");
+
+    rig.core.stream().deliver(meeting);
+    rig.core.stream().deliver(event("voice.ring.answered", json!({ "spaceId": "a" })));
+    assert!(state(&rig).incoming.is_some(), "entraste al canal, no a la reunión");
+    rig.core.stream().deliver(event("voice.ring.answered", json!({ "spaceId": "a", "inviteId": "m1" })));
+    assert!(state(&rig).incoming.is_none(), "entraste a esa reunión en otro dispositivo");
+}
+
 /// Te llaman: la tarjeta sale, se va sola a su hora, y no sale si ya estás en
 /// esa sala. Aceptar entra (aunque sea otra organización); rechazar se lo
 /// dice a quien llamaba.

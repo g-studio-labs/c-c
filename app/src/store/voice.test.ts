@@ -383,6 +383,93 @@ describe("llamar a alguien", () => {
   });
 });
 
+describe("contestar es aparecer en la sala (command-and-control-588)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    post.mockResolvedValue({ success: true, data: { ringId: "r-1" } });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  // Rotura que atrapa: que el `joined` de quien llamabas no cierre el timbre.
+  // Seguía el tono y a los veinte segundos salía «no contestó» con la persona
+  // dentro, aunque nadie mandara nada desde el servidor.
+  it("si entra a quien llamas, contestó: sin «no contestó» al acabar el tiempo", async () => {
+    useVoice.setState({ spaceId: "esp-1", estado: "dentro" });
+    await useVoice.getState().timbrar("u-bea", "bea");
+    useVoice.getState().alRecibir({ kind: "joined", identity: "u-bea", name: "Bea" });
+    expect(useVoice.getState().llamando).toBeNull();
+    expect(useVoice.getState().gente.map((p) => p.identity)).toContain("u-bea");
+    vi.advanceTimersByTime(30_000);
+    expect(useVoice.getState().llamando).toBeNull();
+  });
+
+  // Rotura que atrapa: que lo cierre la entrada de cualquiera.
+  it("si entra otra persona, sigue llamando y al acabar el tiempo no contestó", async () => {
+    useVoice.setState({ spaceId: "esp-1", estado: "dentro" });
+    await useVoice.getState().timbrar("u-bea", "bea");
+    useVoice.getState().alRecibir({ kind: "joined", identity: "u-dani", name: "Dani" });
+    expect(useVoice.getState().llamando?.sinRespuesta).toBe(false);
+    vi.advanceTimersByTime(20_000);
+    expect(useVoice.getState().llamando?.sinRespuesta).toBe(true);
+  });
+
+  // Rotura que atrapa: que un «no contestó» ya puesto se quede con la persona
+  // dentro, si entra tarde.
+  it("si entra tarde, también contestó", async () => {
+    useVoice.setState({ spaceId: "esp-1", estado: "dentro" });
+    await useVoice.getState().timbrar("u-bea", "bea");
+    vi.advanceTimersByTime(20_000);
+    useVoice.getState().alRecibir({ kind: "joined", identity: "u-bea", name: "Bea" });
+    expect(useVoice.getState().llamando).toBeNull();
+  });
+
+  // Rotura que atrapa: llamar a quien ya está dentro (la lista se abrió antes
+  // de que entrara) y que salga «no contestó» con la persona en la sala.
+  it("a quien ya está en la sala no se le llama", async () => {
+    useVoice.setState({ spaceId: "esp-1", estado: "dentro", gente: [{ identity: "u-bea", name: "Bea" }] });
+    await useVoice.getState().timbrar("u-bea", "bea");
+    expect(useVoice.getState().llamando).toBeNull();
+    expect(post).not.toHaveBeenCalledWith(expect.stringContaining("/ring"), expect.anything(), true);
+  });
+
+  // Roturas que atrapa: no escuchar el «contestado» del servidor (si el
+  // `joined` se pierde, «no contestó»); que lo cierre el de otra persona, el
+  // de otro canal o el de una reunión que cuelga del mismo canal.
+  it("el servidor dice que contestó: para, aunque aún no se le vea dentro", async () => {
+    useVoice.setState({ spaceId: "esp-1", estado: "dentro" });
+    await useVoice.getState().timbrar("u-bea", "bea");
+    useVoice.getState().onRingAnsweredElsewhere({ spaceId: "esp-1", userId: "u-dani" });
+    expect(useVoice.getState().llamando).not.toBeNull();
+    useVoice.getState().onRingAnsweredElsewhere({ spaceId: "esp-2", userId: "u-bea" });
+    expect(useVoice.getState().llamando).not.toBeNull();
+    useVoice.getState().onRingAnsweredElsewhere({ spaceId: "esp-1", inviteId: "m-1", userId: "u-bea" });
+    expect(useVoice.getState().llamando).not.toBeNull();
+    useVoice.getState().onRingAnsweredElsewhere({ spaceId: "esp-1", userId: "u-bea" });
+    expect(useVoice.getState().llamando).toBeNull();
+    vi.advanceTimersByTime(30_000);
+    expect(useVoice.getState().llamando).toBeNull();
+  });
+
+  // Roturas que atrapa: que entrar en otro dispositivo no calle este; que
+  // entrar al canal calle el timbre de su reunión, o al revés; que calle el de
+  // otro canal.
+  it("entrar desde otro dispositivo tuyo quita la tarjeta, sólo la de esa sala", () => {
+    useVoice.getState().alTimbrar(timbre() as never);
+    useVoice.getState().onRingAnsweredElsewhere({ spaceId: "esp-otro" });
+    expect(useVoice.getState().entrante).not.toBeNull();
+    useVoice.getState().onRingAnsweredElsewhere({ spaceId: "esp-9", inviteId: "m-1" });
+    expect(useVoice.getState().entrante).not.toBeNull();
+    useVoice.getState().onRingAnsweredElsewhere({ spaceId: "esp-9" });
+    expect(useVoice.getState().entrante).toBeNull();
+
+    useVoice.getState().alTimbrar(timbre({ ringId: "r-2", inviteId: "m-1" }) as never);
+    useVoice.getState().onRingAnsweredElsewhere({ spaceId: "esp-9" });
+    expect(useVoice.getState().entrante).not.toBeNull();
+    useVoice.getState().onRingAnsweredElsewhere({ spaceId: "esp-9", inviteId: "m-1" });
+    expect(useVoice.getState().entrante).toBeNull();
+  });
+});
+
 describe("que te llamen", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());

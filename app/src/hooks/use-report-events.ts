@@ -833,6 +833,12 @@ export function useReportEvents() {
           useVoice.getState().alColgarTimbre(c.from);
           break;
         }
+        case "voice.ring.answered": {
+          const a = parse(data) as unknown as { spaceId?: string; inviteId?: string } | null;
+          if (!a) break;
+          useVoice.getState().onRingAnsweredElsewhere(a);
+          break;
+        }
         default:
           break; // `ping` and anything new: proof of life, nothing to do
       }
@@ -966,6 +972,7 @@ export function useReportEvents() {
         // mientras la web no tenía voz (W3).
         "voice.ring",
         "voice.ring.cancel",
+        "voice.ring.answered",
         "voice.moved",
         "call:knock",
         "deploy:status",

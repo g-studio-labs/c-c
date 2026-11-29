@@ -9,9 +9,10 @@
 //! reloj y se rinde por su cuenta, y por eso un timbre deja de sonar aunque la
 //! app de quien llamaba se cierre de golpe y nadie mande la cancelación.
 //!
-//! Suena en todos los dispositivos de la persona y aceptar en uno no calla los
-//! demás: es como lo hace Tauri, y jose decidió copiarlo tal cual (19-nov). El
-//! arreglo es del backend: command-and-control-435.
+//! Suena en todos los dispositivos de la persona. Al entrar a la sala desde
+//! uno, el servidor se lo dice a los demás (`voice.ring.answered`) y se
+//! callan (command-and-control-588, que cierra la 435). Y quien llama da el
+//! timbre por contestado en cuanto ve entrar a la persona (`answered_by`).
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -27,6 +28,35 @@ use crate::voice::{IncomingRing, OutgoingRing, Voice, VoiceError, VoicePhase, Vo
 #[serde(rename_all = "camelCase", default)]
 struct RingCancel {
     from: String,
+}
+
+/// `voice.ring.answered` (`domain.VoiceRingAnswered`): entraste a esta sala
+/// desde uno de tus dispositivos, y la tarjeta de los demás sobra.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct RingAnswered {
+    space_id: String,
+    invite_id: Option<String>,
+    /// Quien entró. Si es a quien llamas tú a esta sala, contestó.
+    user_id: String,
+}
+
+/// Si el aviso es de la sala en la que estás tú, que es a la que llamas.
+fn is_my_room(state: &VoiceState, answered: &RingAnswered) -> bool {
+    match &answered.invite_id {
+        Some(invite) => state.meet_id.as_deref() == Some(invite.as_str()),
+        None => state.meet_id.is_none() && state.space_id.as_deref() == Some(answered.space_id.as_str()),
+    }
+}
+
+/// Si la tarjeta de te llaman es a la sala en la que acabas de entrar. A una
+/// reunión se entra por la reunión, aunque cuelgue del mismo canal.
+fn rings_to(ring: &IncomingRing, answered: &RingAnswered) -> bool {
+    match (&ring.invite_id, &answered.invite_id) {
+        (Some(ring), Some(entered)) => ring == entered,
+        (None, None) => !answered.space_id.is_empty() && ring.space_id == answered.space_id,
+        _ => false,
+    }
 }
 
 /// `voice.moved`: un mapa suelto en el servidor (`service/call_invite.go`).
@@ -92,7 +122,14 @@ impl Voice {
     /// Hace sonar el escritorio de alguien de la organización para que entre
     /// a esta sala.
     pub async fn ring(&self, user_id: &str, name: &str) {
-        let Some(route) = ring_route(&self.state()) else { return };
+        let state = self.state();
+        let Some(route) = ring_route(&state) else { return };
+        // Ya está dentro (entró mientras la lista de a quién llamar estaba
+        // abierta): no hay nada que contestar, y el «no contestó» de veinte
+        // segundos después sería mentira (command-and-control-588).
+        if state.people.iter().any(|peer| peer.identity == user_id) {
+            return;
+        }
         let turn = self.next_ring_turn();
         self.change(|state| {
             state.outgoing = Some(OutgoingRing { user_id: user_id.into(), name: name.into(), started_at: Utc::now().to_rfc3339(), unanswered: false });
@@ -208,6 +245,41 @@ impl Voice {
         }
     }
 
+    /// Alguien entró a la sala. Si es a quien llamabas, contestó: da igual
+    /// cómo entrara (con «Contestar», por el canal o desde otro dispositivo),
+    /// porque el servidor no tiene un «contestado» que mandar — el timbre no
+    /// se guarda. Se quita la fila, calla el tono y el reloj ya no puede
+    /// decir «no contestó» (command-and-control-588). Vale también para un
+    /// «no contestó» ya puesto: si al final entró, contestó.
+    pub(crate) fn answered_by(&self, identity: &str) {
+        // Sin pasar de turno: con la fila en `None`, el reloj de esta llamada
+        // no tiene nada que rendir, y otra llamada ya pasa de turno al sonar.
+        if !self.state().outgoing.as_ref().is_some_and(|ring| ring.user_id == identity) {
+            return;
+        }
+        self.change(|state| {
+            if state.outgoing.as_ref().is_some_and(|ring| ring.user_id == identity) {
+                state.outgoing = None;
+            }
+        });
+    }
+
+    /// El servidor dice que alguien entró a una sala: si es a quien llamas a
+    /// la tuya, contestó; si eres tú, entraste desde otro dispositivo y aquí
+    /// ya no suena.
+    fn answered_elsewhere(&self, answered: RingAnswered) {
+        if !answered.user_id.is_empty() && is_my_room(&self.state(), &answered) {
+            self.answered_by(&answered.user_id);
+        }
+        if self.state().incoming.as_ref().is_some_and(|ring| rings_to(ring, &answered)) {
+            self.change(|state| {
+                if state.incoming.as_ref().is_some_and(|ring| rings_to(ring, &answered)) {
+                    state.incoming = None;
+                }
+            });
+        }
+    }
+
     /// La llamada de un canal se mudó a una reunión. Si estás en ella (o
     /// entrando), te vas detrás; quien la mudó ya va por su cuenta.
     async fn follow_move(&self, moved: Moved) {
@@ -238,6 +310,11 @@ impl Voice {
                     if !cancel.from.is_empty() {
                         self.hung_up(&cancel.from);
                     }
+                }
+            }
+            "voice.ring.answered" => {
+                if let Ok(answered) = serde_json::from_str::<RingAnswered>(&event.data) {
+                    self.answered_elsewhere(answered);
                 }
             }
             "voice.moved" => {

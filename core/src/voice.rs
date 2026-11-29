@@ -1153,11 +1153,14 @@ impl Voice {
                 state.me = Some(identity);
                 state.phase = VoicePhase::In;
             }),
-            VoiceEvent::Joined { identity, name } => self.change(|state| {
-                if !state.people.iter().any(|peer| peer.identity == identity) {
-                    state.people.push(VoicePeer { identity, name });
-                }
-            }),
+            VoiceEvent::Joined { identity, name } => {
+                self.answered_by(&identity);
+                self.change(|state| {
+                    if !state.people.iter().any(|peer| peer.identity == identity) {
+                        state.people.push(VoicePeer { identity, name });
+                    }
+                })
+            }
             VoiceEvent::Left { identity } => self.change(|state| {
                 state.people.retain(|peer| peer.identity != identity);
                 // Fuera de los que hablan: quien se va hablando dejaría su
