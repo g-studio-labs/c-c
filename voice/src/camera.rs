@@ -1,8 +1,18 @@
 //! Tu cámara: listarla, abrirla y capturarla en su propio hilo
 //! (command-and-control-445). Portado de `usable_cameras` y `start_camera`
-//! de `spikes/calls-native/src/call.rs`.
+//! de `spikes/calls-native/src/call.rs`. Por nokhwa: V4L2 en Linux, Media
+//! Foundation en Windows y AVFoundation en macOS (command-and-control-594).
 //!
-//! Se elige **por nombre**: el índice de V4L2 se mueve al enchufar otra.
+//! Se elige **por nombre**: el índice se mueve al enchufar otra.
+//!
+//! **COM en Windows.** nokhwa inicializa COM (STA) y Media Foundation una
+//! sola vez por proceso, en el hilo que lo llame primero, y lo suelta cuando
+//! se cierra la última cámara. Listar (en el hilo de `Engine::devices`) y
+//! abrir (en el de la cámara) son hilos distintos, y no se añade
+//! `CoInitializeEx` en el de la cámara: la fase 0 de la 594 midió que listar
+//! da `Ok` desde un hilo nuevo sin COM, también siendo la primera llamada del
+//! proceso. Si abrir una cámara de verdad lo necesitara (sin medir: los
+//! runners no tienen webcam), el diario apunta el error entero de nokhwa.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -13,6 +23,7 @@ use tokio::runtime::Handle;
 
 use crate::devices::Device;
 use crate::error::VoiceError;
+use crate::permission::{self, MediaKind, MediaPermission, SystemPermission};
 use crate::publish::{self, Capture, Outlet, Publishing, Started};
 
 /// Fallos seguidos de la cámara antes de rendirse.
@@ -90,15 +101,26 @@ impl<H> CameraSlot<H> {
     }
 }
 
-/// Las cámaras que hay. Barato: no abre ninguna.
 /// Si el sistema tiene con qué capturar una cámara (un backend de nokhwa).
-/// Fase 4 de la 594: Windows y macOS.
+/// Que haya una webcam no es esto: es la lista.
 pub(crate) fn supported() -> bool {
-    cfg!(target_os = "linux")
+    native::SUPPORTED
 }
 
+/// Los nombres de las cámaras que hay, o por qué no se pudieron listar.
+/// Barato: no abre ninguna, y en macOS no pregunta el permiso.
+pub(crate) fn probe() -> Result<Vec<String>, String> {
+    native::probe()
+}
+
+/// Las cámaras que hay. Un fallo al listar va al diario y cuenta como «no
+/// hay ninguna»: la interfaz sólo distingue si hay o no.
 pub(crate) fn list(chosen: Option<&str>) -> Vec<Device> {
-    as_devices(&native::names(), chosen)
+    let names = probe().unwrap_or_else(|e| {
+        log::warn!("cámara: no se pudieron listar: {e}");
+        Vec::new()
+    });
+    as_devices(&names, chosen)
 }
 
 /// Abre la cámara elegida en su hilo y empieza a entregar.
@@ -106,8 +128,31 @@ pub(crate) fn start(handle: Handle, chosen: Option<String>, publishing: Publishi
     publish::spawn_capture("cámara", handle, publishing, move |outlet, stop| capture(chosen, outlet, stop))
 }
 
+/// Antes de abrir, el permiso del sistema (en macOS; en los demás siempre
+/// sí): sin él, AVFoundation no da ninguna cámara o da una en negro. Se
+/// pregunta en el hilo de la cámara, que no es el de la interfaz, porque
+/// preguntar bloquea hasta que la persona contesta.
+pub(crate) fn open_with<T>(permission: &dyn MediaPermission, open: impl FnOnce() -> Result<T, VoiceError>) -> Result<T, VoiceError> {
+    permission::ensure(permission, MediaKind::Video)?;
+    open()
+}
+
+/// Por qué no abrió ninguna, con lo que dijo nokhwa de cada intento: lo
+/// único que se distingue es lo que la persona puede arreglar. Ocupada
+/// (EBUSY en Linux) y el permiso negado por el sistema (`E_ACCESSDENIED` en
+/// Windows con «Privacidad → Cámara» apagado), que lleva a sus ajustes.
+pub(crate) fn open_failure(mut reasons: Vec<String>) -> VoiceError {
+    if reasons.iter().any(|r| r.to_lowercase().contains("busy")) {
+        return VoiceError::CameraBusy;
+    }
+    if reasons.iter().any(|r| permission::is_access_denied(r)) {
+        return VoiceError::CameraDenied;
+    }
+    VoiceError::CameraFailed(reasons.pop().unwrap_or_default())
+}
+
 fn capture(chosen: Option<String>, mut outlet: Outlet<NativeVideoSource>, stop: &AtomicBool) {
-    let mut camera = match native::open(chosen.as_deref()) {
+    let mut camera = match open_with(&SystemPermission, || native::open(chosen.as_deref())) {
         Ok(camera) => camera,
         Err(e) => return outlet.fail(e),
     };
@@ -142,26 +187,25 @@ fn rgba_to_i420(rgba: &[u8], width: u32, height: u32) -> I420Buffer {
     buffer
 }
 
-/// Lo que habla con V4L2 por `nokhwa`. Aparte, para que las reglas de arriba
-/// se prueben sin cámara.
-#[cfg(target_os = "linux")]
+/// Lo que habla con la cámara por `nokhwa`. Aparte, para que las reglas de
+/// arriba se prueben sin cámara.
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 mod native {
     use nokhwa::pixel_format::RgbAFormat;
     use nokhwa::utils::{ApiBackend, CameraInfo, RequestedFormat, RequestedFormatType, Resolution};
     use nokhwa::Camera;
 
-    use super::candidates;
+    use super::{candidates, open_failure};
     use crate::error::VoiceError;
 
-    fn query() -> Vec<CameraInfo> {
-        nokhwa::query(ApiBackend::Auto).unwrap_or_else(|e| {
-            log::warn!("cámara: no se pudieron listar: {e}");
-            Vec::new()
-        })
+    pub(super) const SUPPORTED: bool = true;
+
+    fn query() -> Result<Vec<CameraInfo>, String> {
+        nokhwa::query(ApiBackend::Auto).map_err(|e| e.to_string())
     }
 
-    pub(super) fn names() -> Vec<String> {
-        query().iter().map(CameraInfo::human_name).collect()
+    pub(super) fn probe() -> Result<Vec<String>, String> {
+        Ok(query()?.iter().map(CameraInfo::human_name).collect())
     }
 
     pub(super) struct OpenCamera(Camera);
@@ -187,7 +231,10 @@ mod native {
     /// medida exacta, y pedir sólo 720p dejaba sin cámara a quien no la
     /// ofrecía (voice.rs de Tauri).
     pub(super) fn open(chosen: Option<&str>) -> Result<OpenCamera, VoiceError> {
-        let cameras = query();
+        let cameras = query().unwrap_or_else(|e| {
+            log::warn!("cámara: no se pudieron listar: {e}");
+            Vec::new()
+        });
         let names: Vec<String> = cameras.iter().map(CameraInfo::human_name).collect();
         if cameras.is_empty() {
             return Err(VoiceError::NoCamera);
@@ -211,23 +258,22 @@ mod native {
                 }
             }
         }
+        // Entero: lo que diga Media Foundation o AVFoundation al fallar con
+        // una cámara de verdad sólo se sabe por aquí.
         log::warn!("cámara: ninguna abrió: {}", reasons.join("; "));
-        // EBUSY: la tiene otro programa. Lo único que se distingue y que la
-        // persona puede arreglar.
-        if reasons.iter().any(|r| r.to_lowercase().contains("busy")) {
-            return Err(VoiceError::CameraBusy);
-        }
-        Err(VoiceError::CameraFailed(reasons.pop().unwrap_or_default()))
+        Err(open_failure(reasons))
     }
 }
 
-/// Fuera de Linux no hay cámara todavía (macOS y Windows, fuera de esta fase).
-#[cfg(not(target_os = "linux"))]
+/// Donde nokhwa no tiene backend no hay cámara.
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 mod native {
     use crate::error::VoiceError;
 
-    pub(super) fn names() -> Vec<String> {
-        Vec::new()
+    pub(super) const SUPPORTED: bool = false;
+
+    pub(super) fn probe() -> Result<Vec<String>, String> {
+        Ok(Vec::new())
     }
 
     pub(super) struct OpenCamera;
@@ -291,6 +337,65 @@ mod tests {
         slot.attach(again, "otra vez").unwrap();
         assert_eq!(slot.stop(), Some("otra vez"));
         assert_eq!(slot.attach(again, "tarde"), Err("tarde"), "colgar también deja viejo el turno");
+    }
+
+    /// La cámara mira el permiso de vídeo antes de abrir, y con un «no»
+    /// no llega a abrir: el aviso dice `voice-camera-denied`, que lleva a
+    /// los ajustes de la cámara.
+    ///
+    /// Roturas que atrapa: abrir sin preguntar (AVFoundation daría una
+    /// cámara en negro, o ninguna); preguntar por el micrófono; abrir con
+    /// el permiso negado; decir `MicDenied`.
+    #[test]
+    fn the_camera_asks_for_its_permission_before_opening() {
+        use crate::permission::{tests::Fake, MediaKind, MediaStatus};
+        let opened = std::cell::Cell::new(0);
+        let open = || {
+            opened.set(opened.get() + 1);
+            Ok("cámara")
+        };
+
+        let unasked = Fake::new(MediaStatus::NotDetermined, true);
+        assert_eq!(open_with(&unasked, open), Ok("cámara"));
+        assert_eq!((unasked.asked(), unasked.kinds(), opened.get()), (1, vec![MediaKind::Video], 1), "preguntó por el vídeo y luego abrió");
+
+        for (status, grant) in [(MediaStatus::Denied, true), (MediaStatus::Restricted, true), (MediaStatus::NotDetermined, false)] {
+            assert_eq!(open_with(&Fake::new(status, grant), open), Err(VoiceError::CameraDenied), "{status:?}");
+        }
+        assert_eq!(opened.get(), 1, "abrió sin permiso");
+    }
+
+    /// Roturas que atrapa: tomar el `E_ACCESSDENIED` de Windows por un
+    /// fallo cualquiera (el aviso no llevaría a «Privacidad → Cámara»);
+    /// perder la cámara ocupada; tomar cualquier fallo por un permiso.
+    #[test]
+    fn why_no_camera_opened() {
+        let reasons = |list: &[&str]| list.iter().map(|r| r.to_string()).collect::<Vec<_>>();
+        assert_eq!(open_failure(reasons(&["Could not open device: Device or resource busy"])), VoiceError::CameraBusy);
+        assert_eq!(
+            open_failure(reasons(&["Could not get format", "Failed to activate device: Acceso denegado. (0x80070005)"])),
+            VoiceError::CameraDenied
+        );
+        assert_eq!(open_failure(reasons(&["primero", "Could not open device 0: 0x8007000E"])), VoiceError::CameraFailed("Could not open device 0: 0x8007000E".into()));
+        assert_eq!(open_failure(Vec::new()), VoiceError::CameraFailed(String::new()));
+    }
+
+    /// Listar las cámaras funciona desde cualquier hilo, también uno nuevo
+    /// después de que cpal listara los micrófonos (en Windows, nokhwa
+    /// inicializa COM una sola vez por proceso, en el primer hilo que lo
+    /// llama). En el CI no hay webcam: la lista viene vacía, pero sin error.
+    ///
+    /// Roturas que atrapa: un backend de nokhwa que no está en este sistema
+    /// (o un `Err(InitializeError)` del COM perdido), que dejaría el botón
+    /// «sin cámara» en una máquina que sí tiene; dejar la cámara apagada
+    /// en Windows o macOS.
+    #[test]
+    fn cameras_are_listed_from_any_thread() {
+        assert_eq!(supported(), cfg!(any(target_os = "linux", target_os = "windows", target_os = "macos")));
+        let _ = crate::devices::list(None, None);
+        let probed = std::thread::spawn(probe).join().unwrap();
+        assert!(probed.is_ok(), "listar desde un hilo nuevo falló: {probed:?}");
+        assert!(probe().is_ok(), "listar otra vez falló");
     }
 
     #[test]

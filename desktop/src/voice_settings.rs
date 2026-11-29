@@ -90,6 +90,20 @@ fn engine(cx: &App) -> Option<cac_voice::Engine> {
     cx.try_global::<crate::voice_engine::Devices>().map(|devices| devices.0.clone())
 }
 
+/// Quién lista los dispositivos, si no es el motor. Existe para las pruebas:
+/// el motor de verdad lista lo que tenga la máquina donde corren.
+pub struct DeviceLister(pub std::sync::Arc<dyn Fn() -> cac_voice::Devices + Send + Sync>);
+
+impl gpui_kit::Global for DeviceLister {}
+
+fn device_lister(cx: &App) -> Option<std::sync::Arc<dyn Fn() -> cac_voice::Devices + Send + Sync>> {
+    if let Some(lister) = cx.try_global::<DeviceLister>() {
+        return Some(lister.0.clone());
+    }
+    let engine = engine(cx)?;
+    Some(std::sync::Arc::new(move || engine.devices()))
+}
+
 fn rows(devices: &[cac_voice::Device]) -> Vec<DeviceRow> {
     devices.iter().map(|device| DeviceRow { id: device.id.clone(), name: device.name.clone(), current: device.current }).collect()
 }
@@ -121,8 +135,8 @@ impl Workspace {
     /// La lista se vuelve a pedir cada vez que se abre: un micrófono que se
     /// enchufa con la llamada en marcha tiene que salir.
     pub(crate) fn load_devices(&mut self, cx: &mut Context<Self>) {
-        let Some(engine) = engine(cx) else { return };
-        let found = cx.background_executor().spawn(async move { engine.devices() });
+        let Some(list) = device_lister(cx) else { return };
+        let found = cx.background_executor().spawn(async move { list() });
         cx.spawn(async move |this, cx| {
             let devices = found.await;
             let _ = this.update(cx, |this, cx| {

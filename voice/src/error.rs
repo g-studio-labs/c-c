@@ -30,6 +30,10 @@ pub enum VoiceError {
     NoCamera,
     /// La tiene otro programa (EBUSY).
     CameraBusy,
+    /// El sistema no da permiso: en macOS, el de Privacidad (o el «no» del
+    /// diálogo); en Windows, `E_ACCESSDENIED` con las apps de escritorio
+    /// apagadas en «Privacidad → Cámara».
+    CameraDenied,
     /// Abrió pero no entrega imagen, o dejó de entregarla.
     CameraNoFrames,
     CameraFailed(String),
@@ -65,6 +69,7 @@ impl VoiceError {
             VoiceError::OutputTimeout => "voice-output-timeout",
             VoiceError::NoCamera => "voice-no-camera",
             VoiceError::CameraBusy => "voice-camera-busy",
+            VoiceError::CameraDenied => "voice-camera-denied",
             VoiceError::CameraNoFrames => "voice-camera-no-frames",
             VoiceError::CameraFailed(_) => "voice-camera-thread-died",
             VoiceError::NoScreenCapture => "voice-no-screen-capture",
@@ -121,6 +126,7 @@ mod tests {
         assert_eq!(err.to_string(), "voice-connect: wss://sfu/rtc?access_token=<token> falló");
         assert_eq!(VoiceError::NoMic.to_string(), "voice-no-mic");
         assert_eq!(VoiceError::MicDenied.to_string(), "voice-mic-denied", "la etiqueta que traducen los catálogos");
+        assert_eq!(VoiceError::CameraDenied.to_string(), "voice-camera-denied", "la que abre los ajustes de la cámara");
     }
 
     /// Sólo un fallo del micrófono deja entrar a escuchar; uno de la sala no.
@@ -133,7 +139,7 @@ mod tests {
         for mic in [VoiceError::NoMic, VoiceError::MicOpen("dispositivo ocupado".into()), VoiceError::MicDenied, VoiceError::MicTimeout, VoiceError::MicThreadDied] {
             assert!(mic.is_mic_failure(), "{mic} deja fuera a quien sólo quiere oír");
         }
-        for room in [VoiceError::NoRuntime, VoiceError::Connect("x".into()), VoiceError::Publish("x".into()), VoiceError::NoOutput, VoiceError::OutputTimeout, VoiceError::NoCamera] {
+        for room in [VoiceError::NoRuntime, VoiceError::Connect("x".into()), VoiceError::Publish("x".into()), VoiceError::NoOutput, VoiceError::OutputTimeout, VoiceError::NoCamera, VoiceError::CameraDenied] {
             assert!(!room.is_mic_failure(), "{room} no es del micrófono");
         }
     }

@@ -110,19 +110,6 @@ fn main() {
         file_log::FileLog::new(dir.clone(), echo).install();
         logs_folder = Some(dir);
     }
-    let can = cac_voice::Engine::new().capabilities();
-    log::info!(
-        "cac-desktop v{} en {} {}; voz: con motor (cámara: {}, pantalla: {})",
-        env!("CARGO_PKG_VERSION"),
-        std::env::consts::OS,
-        std::env::consts::ARCH,
-        if can.camera { "sí" } else { "no" },
-        match can.screen {
-            Some(cac_voice::ScreenChooser::App) => "sí, la app elige",
-            Some(cac_voice::ScreenChooser::System) => "sí, elige el sistema",
-            None => "no",
-        }
-    );
 
     // Antes de arrancar GPUI y sin más hilos: es cuando se puede tocar el
     // entorno sin que nadie lo esté leyendo.
@@ -175,6 +162,31 @@ fn main() {
     // también a la app ya abierta). Llega sin contexto: va por un canal al
     // mismo camino que lo que entrega otra instancia.
     let (opened_urls, mut urls_to_open) = tokio::sync::mpsc::unbounded_channel::<String>();
+    // Un solo motor de voz para toda la app. Lo que puede publicar se mide en
+    // su propio hilo mientras arranca GPUI (`Measuring`): en Windows es crear
+    // un capturador de pantalla, y no en el hilo de la interfaz. Después de
+    // tocar el entorno, porque medir lo lee (Wayland o X11).
+    let engine = cac_voice::Engine::new();
+    let measuring = {
+        let engine = engine.clone();
+        voice_engine::Measuring::start(move || {
+            let can = engine.capabilities();
+            log::info!(
+                "cac-desktop v{} en {} {}; voz: con motor (cámara: {}, pantalla: {})",
+                env!("CARGO_PKG_VERSION"),
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+                if can.camera { "sí" } else { "no" },
+                match can.screen {
+                    Some(cac_voice::ScreenChooser::App) => "sí, la app elige",
+                    Some(cac_voice::ScreenChooser::System) => "sí, elige el sistema",
+                    None => "no",
+                }
+            );
+            can
+        })
+    };
+
     let application = gpui_kit::application().with_assets(assets::Assets);
     application.on_open_urls(move |urls| {
         for link in urls.iter().filter_map(|url| links::launch_link(url)) {
@@ -204,9 +216,9 @@ fn main() {
         // motor las publica.
         {
             let core = backend::Backend::core(cx);
-            let live = Arc::new(voice_engine::LiveVoice::new(core.clone()));
+            let live = Arc::new(voice_engine::LiveVoice::new(core.clone(), engine));
             cx.set_global(voice_engine::Devices(live.engine()));
-            cx.set_global(voice::Publishable::from(live.engine().capabilities()));
+            cx.set_global(voice::Publishable::from(measuring.capabilities()));
             cx.set_global(voice_video::VideoFeeds(live.clone()));
             core.set_voice_engine(live);
             voice_settings::restore_choices(cx);

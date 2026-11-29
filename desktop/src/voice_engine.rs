@@ -96,6 +96,34 @@ pub struct Devices(pub cac_voice::Engine);
 
 impl gpui_kit::Global for Devices {}
 
+/// Lo que el motor puede publicar, medido en su propio hilo mientras arranca
+/// la app: en Windows medir es crear un capturador de pantalla, y eso no va
+/// en el hilo de GPUI (que es el de OLE y el de pintar). Se espera al
+/// instalar la voz, y para entonces casi siempre ya acabó.
+pub struct Measuring(Option<std::thread::JoinHandle<cac_voice::Capabilities>>);
+
+/// Sin medida (el hilo no arrancó o reventó), nada que publicar además del
+/// micrófono: mejor sin botón que con uno que falla.
+const NOTHING: cac_voice::Capabilities = cac_voice::Capabilities { camera: false, screen: None };
+
+impl Measuring {
+    pub fn start(measure: impl FnOnce() -> cac_voice::Capabilities + Send + 'static) -> Self {
+        let thread = std::thread::Builder::new().name("voz: capacidades".into()).spawn(measure);
+        Measuring(thread.map_err(|e| log::warn!("voz: no arrancó el hilo que mide lo que se publica: {e}")).ok())
+    }
+
+    pub fn capabilities(self) -> cac_voice::Capabilities {
+        match self.0.map(std::thread::JoinHandle::join) {
+            Some(Ok(capabilities)) => capabilities,
+            Some(Err(_)) => {
+                log::warn!("voz: medir lo que se publica reventó; sin cámara ni pantalla");
+                NOTHING
+            }
+            None => NOTHING,
+        }
+    }
+}
+
 /// El motor de verdad, con la llamada en curso.
 pub struct LiveVoice {
     engine: cac_voice::Engine,
@@ -106,8 +134,10 @@ pub struct LiveVoice {
 }
 
 impl LiveVoice {
-    pub fn new(core: Core) -> Self {
-        LiveVoice { engine: cac_voice::Engine::new(), live: Arc::default(), core, wake: Arc::default() }
+    /// Con el motor que ya midió lo que puede publicar (`Measuring`): uno
+    /// solo para toda la app.
+    pub fn new(core: Core, engine: cac_voice::Engine) -> Self {
+        LiveVoice { engine, live: Arc::default(), core, wake: Arc::default() }
     }
 
     /// El motor, para lo que no pasa por el core: los dispositivos.
@@ -241,7 +271,7 @@ mod tests {
     /// 29-nov-2026 estaba detrás de `cfg(target_os = "linux")` y en Windows
     /// «Entrar a voz» parpadeaba y volvía (command-and-control-585/586).
     ///
-    /// Roturas que atrapa: devolver `cac-voice` a la sección de Linux; cualquier `cfg(` (también `cfg(unix)`) en los atributos de `mod voice_engine`, aunque vaya con otro debajo, o en todo el tramo de la voz de `main.rs`, su bloque `{ … }` incluido; `Publishable` con valores fijos en vez de lo que dice `Engine::capabilities()`; volver
+    /// Roturas que atrapa: devolver `cac-voice` a la sección de Linux; cualquier `cfg(` (también `cfg(unix)`) en los atributos de `mod voice_engine`, aunque vaya con otro debajo, o en todo el tramo de la voz de `main.rs`, su bloque `{ … }` incluido; `Publishable` con valores fijos en vez de lo que midió `Engine::capabilities()`, o medido con otro motor que el de la llamada; volver
     /// a atar a Linux el motor de `main.rs` o los ajustes de `voice_settings.rs`.
     #[test]
     fn voice_is_not_tied_to_linux() {
@@ -304,7 +334,33 @@ mod tests {
         assert!(voice.contains("devices.0.capabilities()"), "publishable(cx) no le pregunta al motor");
         assert!(voice.contains("resolve_publishable(cx.try_global::<Publishable>().copied(),system)"), "publishable(cx) no resuelve con lo que dice el motor");
         let main = include_str!("main.rs").split_whitespace().collect::<String>();
-        assert!(main.contains("voice::Publishable::from(live.engine().capabilities())"), "main.rs no pone Publishable desde el motor");
+        assert!(main.contains("voice::Publishable::from(measuring.capabilities())"), "main.rs no pone Publishable desde lo que midió el motor");
+        assert!(main.contains("Measuring::start(move||{letcan=engine.capabilities();"), "main.rs no mide con el motor");
+        assert!(main.contains("LiveVoice::new(core.clone(),engine)"), "la llamada no usa el motor que midió");
+        assert_eq!(main.matches("Engine::new()").count(), 1, "main.rs crea más de un motor: se mediría uno y llamaría otro");
+    }
+
+    /// Medir lo que se publica no pasa en el hilo que lo pide (en la app, el
+    /// de GPUI), y si reventara no se ofrece nada.
+    ///
+    /// Roturas que atrapa: medir en el acto, en el hilo de quien llama (en
+    /// Windows, crear un capturador en el de la interfaz); ofrecer cámara o
+    /// pantalla tras un fallo al medir.
+    #[test]
+    fn capabilities_are_measured_off_the_callers_thread() {
+        let caller = std::thread::current().id();
+        let measured_on = Arc::new(Mutex::new(None));
+        let seen = measured_on.clone();
+        let all = cac_voice::Capabilities { camera: true, screen: Some(cac_voice::ScreenChooser::App) };
+        let measuring = Measuring::start(move || {
+            *seen.lock().unwrap() = Some(std::thread::current().id());
+            all
+        });
+        assert_eq!(measuring.capabilities(), all);
+        let on = measured_on.lock().unwrap().expect("se midió");
+        assert_ne!(on, caller, "se midió en el hilo de quien lo pide");
+
+        assert_eq!(Measuring::start(|| panic!("medir reventó")).capabilities(), NOTHING);
     }
 
     /// Cada evento del motor llega al core como el mismo evento.
