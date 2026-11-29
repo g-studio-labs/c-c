@@ -466,7 +466,9 @@ func (h *docShareHandler) formFile(w http.ResponseWriter, r *http.Request) (serv
 			// Sin el contexto de la petición: quien subió puede haberse ido
 			// ya, y el borrado tiene que llegar igual.
 			Discard: func() {
+				// Sin almacén no hay forma de borrar: que se vea, no que calle.
 				if h.bin == nil {
+					log.Printf("doc share: a refused answer left its file in the store (no store to delete from): %s", key)
 					return
 				}
 				// Sólo la llave: el error del SDK puede llevar el host del bucket.
