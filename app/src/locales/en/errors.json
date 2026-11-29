@@ -298,5 +298,12 @@
   "no-journal": "This cac server doesn't have the event journal on.",
   "bad-last-event-id": "The last received event isn't a valid number.",
   "bad-after": "The event cursor isn't a valid number.",
-  "journal-read": "Couldn't read the event journal. Try again in a moment."
+  "journal-read": "Couldn't read the event journal. Try again in a moment.",
+  "basecamp-backfill-bad-since": "The backfill start must be a day (2026-11-01), not in the future and at most 120 days back.",
+  "basecamp-backfill-running": "A Basecamp backfill is already running for this organization; wait for it to finish.",
+  "points-failed": "The answers could not be read. Try again.",
+  "bad-request": "The request could not be read.",
+  "share-read-only": "This link is read-only: it does not take answers.",
+  "share-full": "This link takes no more answers; ask for a new one.",
+  "missing-file": "The form has no file."
 }

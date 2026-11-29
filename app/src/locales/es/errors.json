@@ -298,5 +298,12 @@
   "no-journal": "Este servidor de cac no tiene el diario de eventos activo.",
   "bad-last-event-id": "El último evento recibido no es un número válido.",
   "bad-after": "El cursor de eventos no es un número válido.",
-  "journal-read": "No se pudo leer el diario de eventos. Prueba de nuevo en un momento."
+  "journal-read": "No se pudo leer el diario de eventos. Prueba de nuevo en un momento.",
+  "basecamp-backfill-bad-since": "La fecha de inicio de la carga tiene que ser un día (2026-11-01) que no esté en el futuro ni más de 120 días atrás.",
+  "basecamp-backfill-running": "Ya hay una carga de Basecamp en marcha para esta organización; espera a que termine.",
+  "points-failed": "No se pudieron leer las respuestas. Vuelve a intentarlo.",
+  "bad-request": "No se pudo leer la petición.",
+  "share-read-only": "Este enlace es sólo de lectura: no admite respuestas.",
+  "share-full": "Este enlace ya no admite más respuestas; pide uno nuevo.",
+  "missing-file": "Falta el fichero en el formulario."
 }
