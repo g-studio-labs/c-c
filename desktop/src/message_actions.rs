@@ -61,7 +61,7 @@ pub struct MoveTo {
     pub(crate) search: Entity<InputState>,
     /// El foco del selector entero: con él, Esc, Enter y las flechas llegan
     /// también en el paso de pestañas, donde ya no hay campo de búsqueda.
-    focus: FocusHandle,
+    pub(crate) focus: FocusHandle,
     /// La fila resaltada (la que elige Enter), entre las que se ven.
     pub(crate) highlight: usize,
     /// Lo que se desliza en el paso de listas, para llevar a la vista la resaltada.
@@ -224,6 +224,7 @@ impl ChatView {
             if matches!(event, InputEvent::Change) {
                 if let Some(moving) = this.moving.as_mut() {
                     moving.highlight = 0;
+                    moving.scroll.scroll_to_item(0);
                 }
                 cx.notify();
             }
@@ -314,6 +315,12 @@ impl ChatView {
             self.choose_move_list(target.list_id, window, cx);
         }
         true
+    }
+
+    fn refocus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(moving) = self.moving.as_ref().filter(|moving| moving.list.is_none()) {
+            moving.search.update(cx, |search, cx| search.focus(window, cx));
+        }
     }
 
     /// Vuelve de las pestañas a las listas.
@@ -461,8 +468,11 @@ impl ChatView {
                 // Sin campo de búsqueda (el paso de pestañas) las teclas no
                 // son acciones del campo, y llegan como teclas.
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                    let searching = this.moving.as_ref().is_some_and(|moving| moving.list.is_none());
-                    if searching {
+                    // Decide el foco, no el paso: con el foco en el campo (paso de
+                    // listas) las teclas son acciones del campo; con el foco en el
+                    // propio selector (pestañas, o un clic que se lo llevó) llegan
+                    // como teclas.
+                    if !this.moving.as_ref().is_some_and(|moving| moving.focus.is_focused(window)) {
                         return;
                     }
                     match event.keystroke.key.as_str() {
@@ -487,12 +497,14 @@ impl ChatView {
                 }))
                 // Un clic dentro, fuera del campo (el título, un margen), le
                 // quita el foco al campo por `track_focus`: en el paso de
-                // listas se le devuelve, o el teclado queda muerto.
-                .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| {
-                    if let Some(moving) = this.moving.as_ref().filter(|moving| moving.list.is_none()) {
-                        moving.search.update(cx, |search, cx| search.focus(window, cx));
-                    }
-                }))
+                // listas se le devuelve, o el teclado queda muerto. Con
+                // cualquier botón, y también si se suelta fuera.
+                .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| this.refocus_search(window, cx)))
+                .on_mouse_up(MouseButton::Right, cx.listener(|this, _, window, cx| this.refocus_search(window, cx)))
+                .on_mouse_up(MouseButton::Middle, cx.listener(|this, _, window, cx| this.refocus_search(window, cx)))
+                .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, window, cx| this.refocus_search(window, cx)))
+                .on_mouse_up_out(MouseButton::Right, cx.listener(|this, _, window, cx| this.refocus_search(window, cx)))
+                .on_mouse_up_out(MouseButton::Middle, cx.listener(|this, _, window, cx| this.refocus_search(window, cx)))
                 .child(head)
                 .child(body)
                 .test_support()

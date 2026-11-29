@@ -2782,6 +2782,78 @@ mod tests {
         stop(cx);
     }
 
+    /// El teclado sigue vivo tras un clic derecho dentro del selector, y tras
+    /// pulsar dentro y soltar fuera: se escribe en el campo y Esc cierra.
+    ///
+    /// Roturas que atrapa: devolverle el foco al campo sólo con el botón
+    /// izquierdo; sólo si se suelta dentro; un teclado que decide por el paso
+    /// y no por el foco.
+    #[gpui_kit::test]
+    fn the_keyboard_survives_a_right_click_and_a_release_outside(cx: &mut TestAppContext) {
+        use crate::message_actions::MoveKind;
+        let server = six_lists_server();
+        let (window, view) = open(&server, cx);
+        enter(window, channel("a"), cx);
+        wait_until(cx, "se pinta", |cx| on_screen(window, "thread-line-m7", cx));
+        let type_one = |text: &str, cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| window.input(text, cx)).unwrap();
+            cx.run_until_parked();
+        };
+
+        open_picker(window, &view, MoveKind::Docs, cx);
+        search_picker(window, &view, "zzz", cx);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.right_click("move-none", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(on_screen(window, "move-to", cx), "el clic derecho cerró el selector");
+        type_one("q", cx);
+        assert_eq!(search_value(&view, cx), "zzzq", "tras el clic derecho ya no se escribe en el campo");
+        press(window, "escape", cx);
+        assert!(!on_screen(window, "move-to", cx), "Esc no cerró tras el clic derecho");
+
+        open_picker(window, &view, MoveKind::Docs, cx);
+        search_picker(window, &view, "zzz", cx);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.drag_to("move-none", "thread-line-m7", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(on_screen(window, "move-to", cx), "pulsar dentro y soltar fuera cerró el selector");
+        type_one("q", cx);
+        assert_eq!(search_value(&view, cx), "zzzq", "tras soltar fuera ya no se escribe en el campo");
+        press(window, "escape", cx);
+        assert!(!on_screen(window, "move-to", cx), "Esc no cerró tras soltar fuera");
+        stop(cx);
+    }
+
+    /// Con el foco en el propio selector (no en el campo), las flechas, Enter
+    /// y Esc funcionan igual, sea cual sea el paso.
+    ///
+    /// Rotura que atrapa: decidir las teclas por el paso y no por el foco.
+    #[gpui_kit::test]
+    fn the_keys_follow_the_focus_not_the_step(cx: &mut TestAppContext) {
+        use crate::message_actions::MoveKind;
+        let server = six_lists_server();
+        let (window, view) = open(&server, cx);
+        enter(window, channel("a"), cx);
+        wait_until(cx, "se pinta", |cx| on_screen(window, "thread-line-m7", cx));
+        open_picker(window, &view, MoveKind::Docs, cx);
+        cx.update_window(window, |_, window, cx| {
+            let focus = view.read(cx).moving.as_ref().expect("abierto").focus.clone();
+            window.focus(&focus, cx);
+        })
+        .unwrap();
+        press(window, "down", cx);
+        assert_eq!(cx.update(|cx| view.read(cx).moving.as_ref().map(|moving| moving.highlight)), Some(1), "la flecha no movió con el foco en el selector");
+        press(window, "escape", cx);
+        assert!(!on_screen(window, "move-to", cx), "Esc no cerró con el foco en el selector");
+        stop(cx);
+    }
+
     /// Cada cierre del selector (Esc, clic fuera, la equis, elegir una
     /// tarea y elegir una pestaña) devuelve el foco a la caja del mensaje.
     ///
@@ -2897,6 +2969,44 @@ mod tests {
         }
         on_screen(window, "move-list-0", cx);
         assert!(offset(cx) < px(0.), "la fila resaltada quedó fuera de la vista");
+        stop(cx);
+    }
+
+    /// Escribir devuelve la lista al principio: con la fila resaltada abajo,
+    /// lo escrito deja el resaltado en 0 y la lista se desliza a la vista.
+    /// Y volver de las pestañas a las listas también la deja arriba.
+    ///
+    /// Roturas que atrapa: resaltar la primera fila sin deslizar la lista al
+    /// escribir; no deslizarla al volver de las pestañas.
+    #[gpui_kit::test]
+    fn typing_and_going_back_scroll_the_list_to_the_top(cx: &mut TestAppContext) {
+        use crate::message_actions::MoveKind;
+        let server = many_lists_server(25);
+        let (window, view) = open(&server, cx);
+        enter(window, channel("a"), cx);
+        wait_until(cx, "se pinta", |cx| on_screen(window, "thread-line-m7", cx));
+        open_picker(window, &view, MoveKind::Docs, cx);
+        let offset = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).moving.as_ref().expect("abierto").scroll.offset().y);
+        for _ in 0..24 {
+            press(window, "down", cx);
+        }
+        on_screen(window, "move-list-0", cx);
+        assert!(offset(cx) < px(0.), "no se deslizó al bajar");
+        cx.update_window(window, |_, window, cx| window.input("a", cx)).unwrap();
+        cx.run_until_parked();
+        on_screen(window, "move-list-0", cx);
+        assert_eq!(offset(cx), px(0.), "al escribir la lista no volvió arriba");
+
+        for _ in 0..24 {
+            press(window, "down", cx);
+        }
+        on_screen(window, "move-list-0", cx);
+        assert!(offset(cx) < px(0.), "no se deslizó al bajar de nuevo");
+        press(window, "enter", cx);
+        assert!(on_screen(window, "move-tab-links", cx));
+        click(window, "move-back", cx);
+        on_screen(window, "move-list-0", cx);
+        assert_eq!(offset(cx), px(0.), "al volver de las pestañas la lista no volvió arriba");
         stop(cx);
     }
 
