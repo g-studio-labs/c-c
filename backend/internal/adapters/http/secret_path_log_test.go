@@ -138,6 +138,7 @@ var publicPathParams = map[string]bool{
 	"kind":           true,
 	"ownerId":        true,
 	"pageId":         true,
+	"pointId":        true,
 	"tab":            true,
 	"versionId":      true,
 	"linkId":         true,

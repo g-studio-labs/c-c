@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -83,5 +84,47 @@ func TestAnOutsideFileIsServedAsAnAttachmentInASandbox(t *testing.T) {
 			strings.Contains(h.Get("Content-Disposition"), `a"b`) {
 			t.Errorf("%s: %v", ct, h)
 		}
+	}
+}
+
+// Una llave la inventa el navegador, así que rotarla no puede saltarse el tope
+// de escribir: lo frena el de (enlace, IP), con fichero y sin él. Y muchas IPs
+// con llaves nuevas chocan con el del enlace entero.
+func TestRotatingTheKeyDoesNotDodgeTheAnswerCaps(t *testing.T) {
+	newHandler := func() *docShareHandler {
+		h := &docShareHandler{limiter: newIngestLimiter()}
+		clock := time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC)
+		h.limiter.now = func() time.Time { return clock }
+		return h
+	}
+	key := func(n int) string { return fmt.Sprintf("%064d", n) }
+	const ip = "203.0.113.7"
+
+	for _, c := range []struct {
+		withFile bool
+		cap      int
+	}{{false, answerPerShareIPPerHour}, {true, fileAnswerPerShareIPPerHour}} {
+		h := newHandler()
+		for n := 0; n < c.cap; n++ {
+			if !h.limitAnswer("share-1", key(n), ip, c.withFile) {
+				t.Fatalf("file=%v: answer %d of one IP throttled before its cap", c.withFile, n)
+			}
+		}
+		if h.limitAnswer("share-1", key(c.cap), ip, c.withFile) {
+			t.Errorf("file=%v: a fresh key from the same IP got past the (link, IP) cap", c.withFile)
+		}
+		if !h.limitAnswer("share-2", key(c.cap), ip, c.withFile) {
+			t.Errorf("file=%v: the cap of one link closed another", c.withFile)
+		}
+	}
+
+	h := newHandler()
+	for n := 0; n < answerPerSharePerHour; n++ {
+		if !h.limitAnswer("share-1", key(n), fmt.Sprintf("198.51.100.%d", n%250), false) {
+			t.Fatalf("answer %d of the link throttled before its cap", n)
+		}
+	}
+	if h.limitAnswer("share-1", key(answerPerSharePerHour), "192.0.2.1", false) {
+		t.Error("a new key from a new IP got past the cap of the whole link")
 	}
 }

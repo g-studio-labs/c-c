@@ -1,6 +1,8 @@
 package service
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -565,5 +567,127 @@ func TestEveryOutsideAnswerIsUnverified(t *testing.T) {
 	pub, _ := f.svc.Public(sh.Link, respondKey(0))
 	if out.Verified || out.Team || pub.Messages[0].Verified || pub.Messages[0].Team {
 		t.Fatalf("an outside answer is verified: %+v %+v", out, pub.Messages[0])
+	}
+}
+
+// Un enlace lleno no gasta almacén: con los mensajes agotados, una respuesta
+// con fichero da `share-full` sin subir nada. Lo mismo con las personas y con
+// lo que lleva quien responde.
+//
+// Rotura que atrapa: mirar antes de subir sólo los topes de adjuntos; cada
+// POST dejaría 30 MB huérfanos que no cuentan en `attachment_bytes`.
+func TestAFullLinkDoesNotUploadTheFile(t *testing.T) {
+	f := newShareFixture(t)
+	p := f.page(t, f.list, "Propuesta", proposal, nil)
+	sh := f.respondShare(t, p, domain.DocShareSeesLink, "")
+	defer func(m, r, rm int64) { shareMaxMessages, shareMaxResponders, responderMaxMessages = m, r, rm }(
+		shareMaxMessages, shareMaxResponders, responderMaxMessages)
+	a := domain.PointAnswer{PageID: p.ID, Point: "1.1", Name: "Ana", Verdict: strp("approve")}
+	f.answer(t, sh.Link, 0, a)
+	f.answer(t, sh.Link, 1, a)
+	data := domain.PointAnswer{PageID: p.ID, Point: "3", Name: "Ana"}
+	for _, c := range []struct {
+		what      string
+		key       int
+		msgs, ppl int64
+		perPerson int64
+	}{
+		{"the link's messages", 0, 2, 100, 400},
+		{"the link's people", 2, 100, 2, 400},
+		{"this person's messages", 0, 100, 100, 1},
+	} {
+		shareMaxMessages, shareMaxResponders, responderMaxMessages = c.msgs, c.ppl, c.perPerson
+		uploaded := false
+		_, err := f.svc.Respond(sh.Link, respondKey(c.key), data, 10, func(string) (*StoredFile, error) {
+			uploaded = true
+			return &StoredFile{Path: "docs/x/responses/y.jpg", FileName: "y.jpg", ContentType: "image/jpeg", Bytes: 10}, nil
+		})
+		if !errors.Is(err, ErrDocShareFull) || uploaded {
+			t.Errorf("%s full: %v (uploaded %v)", c.what, err, uploaded)
+		}
+	}
+}
+
+// Dos respuestas a la vez pueden pasar las dos la mirada previa; la que llega
+// tarde a la transacción ya no cabe, y su fichero se borra.
+//
+// Rotura que atrapa: no borrar lo subido cuando el mensaje no se guarda.
+func TestAFileWhoseMessageIsRefusedIsDeleted(t *testing.T) {
+	f := newShareFixture(t)
+	p := f.page(t, f.list, "Propuesta", proposal, nil)
+	sh := f.respondShare(t, p, domain.DocShareSeesLink, "")
+	defer func(m int64) { shareMaxMessages = m }(shareMaxMessages)
+	shareMaxMessages = 1
+	discarded := 0
+	_, err := f.svc.Respond(sh.Link, respondKey(0), domain.PointAnswer{PageID: p.ID, Point: "3", Name: "Ana"}, 10,
+		func(docID string) (*StoredFile, error) {
+			// La otra petición gana la carrera mientras ésta sube.
+			f.answer(t, sh.Link, 1, domain.PointAnswer{PageID: p.ID, Point: "1.1", Name: "Pato", Verdict: strp("approve")})
+			return &StoredFile{Path: "docs/" + docID + "/responses/y.jpg", FileName: "y.jpg", ContentType: "image/jpeg",
+				Bytes: 10, Discard: func() { discarded++ }}, nil
+		})
+	if !errors.Is(err, ErrDocShareFull) || discarded != 1 {
+		t.Fatalf("lost the race: %v (deleted %d times)", err, discarded)
+	}
+	ok := 0
+	_, err = f.svc.Respond(sh.Link, respondKey(1), domain.PointAnswer{PageID: p.ID, Point: "3", Name: "Pato"}, 10,
+		func(docID string) (*StoredFile, error) {
+			return &StoredFile{Path: "docs/" + docID + "/responses/z.jpg", FileName: "z.jpg", ContentType: "image/jpeg",
+				Bytes: 10, Discard: func() { ok++ }}, nil
+		})
+	if !errors.Is(err, ErrDocShareFull) {
+		t.Fatalf("a full link: %v", err)
+	}
+	shareMaxMessages = 10
+	if _, err = f.svc.Respond(sh.Link, respondKey(1), domain.PointAnswer{PageID: p.ID, Point: "3", Name: "Pato"}, 10,
+		func(docID string) (*StoredFile, error) {
+			return &StoredFile{Path: "docs/" + docID + "/responses/z.jpg", FileName: "z.jpg", ContentType: "image/jpeg",
+				Bytes: 10, Discard: func() { ok++ }}, nil
+		}); err != nil || ok != 0 {
+		t.Fatalf("a stored answer lost its file: %v (deleted %d times)", err, ok)
+	}
+}
+
+// La base guarda el sha256 de la llave de quien responde, nunca la llave: con
+// una copia de la base no se contesta en nombre de nadie.
+func TestTheResponderKeyIsStoredOnlyAsItsHash(t *testing.T) {
+	f := newShareFixture(t)
+	p := f.page(t, f.list, "Propuesta", proposal, nil)
+	sh := f.respondShare(t, p, domain.DocShareSeesLink, "")
+	f.answer(t, sh.Link, 0, domain.PointAnswer{PageID: p.ID, Point: "1.1", Name: "Ana", Verdict: strp("approve")})
+	var rows []domain.DocShareResponder
+	if err := f.db.Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(respondKey(0)))
+	if len(rows) != 1 || rows[0].KeyHash != hex.EncodeToString(sum[:]) {
+		t.Fatalf("stored %+v, want the sha256 of the key", rows)
+	}
+	var leaked int64
+	f.db.Raw(`SELECT count(*) FROM doc_share_responders WHERE key_hash LIKE ?`, "%"+respondKey(0)+"%").Scan(&leaked)
+	if leaked != 0 {
+		t.Fatal("the key itself is in the database")
+	}
+}
+
+// Un enlace no se ata a una tarea de otra organización: los avisos irían a
+// quien la sigue allí.
+func TestALinkCannotNameATaskOfAnotherOrganization(t *testing.T) {
+	f := newShareFixture(t)
+	foreign := &domain.Item{OrgID: "another-org", SpaceID: f.list.SpaceID, ListID: f.list.ID, Seq: 9, Title: "Ajena", Status: domain.ReportInProgress}
+	if err := f.db.Create(foreign).Error; err != nil {
+		t.Fatal(err)
+	}
+	p := f.page(t, f.list, "Propuesta", proposal, nil)
+	doc := f.docOf(t, p)
+	_, err := f.svc.CreateWith(doc, p.ID, "u-host", domain.CreateDocShareRequest{
+		TTLHours: 168, Mode: domain.DocShareModeRespond, TaskID: &foreign.ID})
+	if pointErrCode(err) != "bad-share" {
+		t.Fatalf("a task of another organization: %v", err)
+	}
+	var n int64
+	f.db.Model(&domain.DocShare{}).Where("task_id = ?", foreign.ID).Count(&n)
+	if n != 0 {
+		t.Fatal("the link was stored with the foreign task")
 	}
 }

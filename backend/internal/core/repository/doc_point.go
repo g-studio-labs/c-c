@@ -285,14 +285,9 @@ func (r *DocPointRepository) AddOutsideMessage(
 			if err != nil {
 				return err
 			}
-			var existing domain.DocShareResponder
-			newResponder := tx.Where("share_id = ? AND key_hash = ?", shareID, keyHash).
-				First(&existing).Error != nil
-			var n int64
-			if !newResponder {
-				if n, err = responderMessagesTx(tx, existing.ID); err != nil {
-					return err
-				}
+			n, newResponder, err := responderUsageTx(tx, shareID, keyHash)
+			if err != nil {
+				return err
 			}
 			if err := caps(u, n, newResponder); err != nil {
 				return err
@@ -307,10 +302,25 @@ func (r *DocPointRepository) AddOutsideMessage(
 	})
 }
 
-// ShareUsage fuera de una transacción: para comprobar el tope de adjuntos
-// antes de subir el fichero.
-func (r *DocPointRepository) ShareUsage(shareID string) (ShareUsage, error) {
-	return shareUsageTx(r.db, shareID)
+func responderUsageTx(tx *gorm.DB, shareID, keyHash string) (msgs int64, newResponder bool, err error) {
+	var existing domain.DocShareResponder
+	if tx.Where("share_id = ? AND key_hash = ?", shareID, keyHash).First(&existing).Error != nil {
+		return 0, true, nil
+	}
+	msgs, err = responderMessagesTx(tx, existing.ID)
+	return msgs, false, err
+}
+
+// ShareUsage fuera de una transacción, con lo que lleva quien responde: para
+// comprobar todos los topes antes de subir un fichero. La transacción de
+// AddOutsideMessage los vuelve a contar con el documento bloqueado.
+func (r *DocPointRepository) ShareUsage(shareID, keyHash string) (ShareUsage, int64, bool, error) {
+	u, err := shareUsageTx(r.db, shareID)
+	if err != nil {
+		return u, 0, false, err
+	}
+	n, newResponder, err := responderUsageTx(r.db, shareID, keyHash)
+	return u, n, newResponder, err
 }
 
 // CountsForShare: cuántos mensajes y cuántas personas lleva un enlace, y

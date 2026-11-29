@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -445,7 +446,17 @@ func (h *docShareHandler) formFile(w http.ResponseWriter, r *http.Request) (serv
 		if err != nil {
 			return nil, &domain.PointError{Code: "file-rejected", Reason: "that file type is not accepted"}
 		}
-		return &service.StoredFile{Path: res.Key, FileName: header.Filename, ContentType: res.ContentType, Bytes: res.Bytes}, nil
+		key := res.Key
+		return &service.StoredFile{
+			Path: key, FileName: header.Filename, ContentType: res.ContentType, Bytes: res.Bytes,
+			// Sin el contexto de la petición: quien subió puede haberse ido
+			// ya, y el borrado tiene que llegar igual.
+			Discard: func() {
+				if h.store != nil {
+					_ = h.store.Delete(context.Background(), key)
+				}
+			},
+		}, nil
 	}
 	return upload, int64(len(data)), true
 }

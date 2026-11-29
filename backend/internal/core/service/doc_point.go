@@ -190,15 +190,16 @@ func (s *DocShareService) Reply(doc *domain.Doc, pageID, pointID string, who Mem
 	if pt != nil {
 		msg.PointHash = pt.Hash
 	}
+	var stored *StoredFile
 	if upload != nil {
-		f, err := upload(doc.ID)
-		if err != nil {
+		if stored, err = upload(doc.ID); err != nil {
 			return nil, err
 		}
-		msg.AttachmentPath, msg.AttachmentName, msg.AttachmentContentType = &f.Path, &f.FileName, &f.ContentType
-		msg.AttachmentBytes = f.Bytes
+		msg.AttachmentPath, msg.AttachmentName, msg.AttachmentContentType = &stored.Path, &stored.FileName, &stored.ContentType
+		msg.AttachmentBytes = stored.Bytes
 	}
 	if err := s.points.AddMessage(msg, nil); err != nil {
+		stored.discard()
 		return nil, err
 	}
 	s.publishPointEvent(msg)

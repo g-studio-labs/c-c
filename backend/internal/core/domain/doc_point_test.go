@@ -127,3 +127,23 @@ func TestTheConsensusIsTheLastVoteOfEachAndNeverHidesADisagreement(t *testing.T)
 		t.Errorf("a member's text does not answer a data point: %+v", c)
 	}
 }
+
+// Un nombre de fuera no se disfraza de otro con caracteres de formato: el
+// U+202E da la vuelta a lo que sigue y el U+200B no se ve. En el cuerpo el
+// U+200D se queda, porque une los emoji compuestos.
+func TestANameLosesFormatCharacters(t *testing.T) {
+	for in, want := range map[string]string{
+		"Ana‮":           "Ana",
+		"A​na":           "Ana",
+		"⁦Pato⁩":    "Pato",
+		"Dr.​ ​Ana": "Dr. Ana",
+	} {
+		if got := CleanName(in); got != want {
+			t.Errorf("CleanName(%q) = %q, want %q", in, got, want)
+		}
+	}
+	family := "👨‍👩‍👧"
+	if got := CleanText(family); got != family {
+		t.Errorf("CleanText broke a joined emoji: %q", got)
+	}
+}

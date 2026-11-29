@@ -468,15 +468,25 @@ func (s *DocShareService) CanAnswer(token string) error {
 	return nil
 }
 
-// StoredFile: un adjunto ya subido al almacén.
+// StoredFile: un adjunto ya subido al almacén. `Discard` lo borra; quien
+// sube lo pone, y puede faltar.
 type StoredFile struct {
 	Path, FileName, ContentType string
 	Bytes                       int64
+	Discard                     func()
+}
+
+func (f *StoredFile) discard() {
+	if f != nil && f.Discard != nil {
+		f.Discard()
+	}
 }
 
 // Uploader sube el adjunto de una respuesta a `docs/<docID>/responses/`. Se
-// llama **después** de validar todo y de mirar los topes: un «no» no deja un
-// fichero huérfano.
+// llama **después** de validar todo y de mirar todos los topes. Dos peticiones
+// a la vez pueden pasar las dos esa mirada, así que si el mensaje no se guarda
+// el fichero se borra: un fichero que no cita ningún mensaje no cuenta en
+// `attachment_bytes`, y por la puerta pública llenaría el almacén sin tope.
 type Uploader func(docID string) (*StoredFile, error)
 
 // Respond: alguien de fuera contesta a un punto (o a la página, con `point`
@@ -525,13 +535,23 @@ func (s *DocShareService) Respond(token, responderKey string, ans domain.PointAn
 	if err != nil {
 		return nil, err
 	}
+	fits := func(u repository.ShareUsage, mine int64, newResponder bool, bytes int64) error {
+		switch {
+		case u.Messages >= shareMaxMessages,
+			newResponder && u.Responders >= shareMaxResponders,
+			mine >= responderMaxMessages,
+			withFile && (u.Attachments >= shareMaxAttachments || u.AttachmentBytes+bytes > shareMaxAttachmentBytes):
+			return ErrDocShareFull
+		}
+		return nil
+	}
 	if withFile {
-		u, err := s.points.ShareUsage(sh.ID)
+		u, mine, newResponder, err := s.points.ShareUsage(sh.ID, keyHash)
 		if err != nil {
 			return nil, err
 		}
-		if u.Attachments >= shareMaxAttachments || u.AttachmentBytes+fileBytes > shareMaxAttachmentBytes {
-			return nil, ErrDocShareFull
+		if err := fits(u, mine, newResponder, fileBytes); err != nil {
+			return nil, err
 		}
 	}
 	msg := &domain.DocPointMessage{
@@ -543,26 +563,20 @@ func (s *DocShareService) Respond(token, responderKey string, ans domain.PointAn
 	if pt != nil {
 		msg.PointHash = pt.Hash
 	}
+	var stored *StoredFile
 	if withFile {
-		f, err := upload(sh.DocID)
-		if err != nil {
+		if stored, err = upload(sh.DocID); err != nil {
 			return nil, err
 		}
-		msg.AttachmentPath, msg.AttachmentName, msg.AttachmentContentType = &f.Path, &f.FileName, &f.ContentType
-		msg.AttachmentBytes = f.Bytes
+		msg.AttachmentPath, msg.AttachmentName, msg.AttachmentContentType = &stored.Path, &stored.FileName, &stored.ContentType
+		msg.AttachmentBytes = stored.Bytes
 	}
 	err = s.points.AddOutsideMessage(msg, sh.ID, keyHash,
 		func(u repository.ShareUsage, mine int64, newResponder bool) error {
-			switch {
-			case u.Messages >= shareMaxMessages,
-				newResponder && u.Responders >= shareMaxResponders,
-				mine >= responderMaxMessages,
-				withFile && (u.Attachments >= shareMaxAttachments || u.AttachmentBytes+msg.AttachmentBytes > shareMaxAttachmentBytes):
-				return ErrDocShareFull
-			}
-			return nil
+			return fits(u, mine, newResponder, msg.AttachmentBytes)
 		})
 	if err != nil {
+		stored.discard()
 		return nil, err
 	}
 	s.afterMessage(sh, page, msg)

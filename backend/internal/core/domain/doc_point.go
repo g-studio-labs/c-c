@@ -378,9 +378,18 @@ func CleanText(s string) string {
 	return strings.TrimSpace(s)
 }
 
-// CleanName: un nombre en una sola línea.
+// CleanName: un nombre en una sola línea y sin caracteres de formato (Cf): un
+// U+202E da la vuelta a lo que sigue y un U+200B no se ve, y con ellos un
+// nombre de fuera se hace pasar por otro de la lista. En el cuerpo se dejan,
+// porque el U+200D une los emoji compuestos.
 func CleanName(s string) string {
-	return strings.Join(strings.Fields(CleanText(s)), " ")
+	s = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, CleanText(s))
+	return strings.Join(strings.Fields(s), " ")
 }
 
 func runes(s string) int { return len([]rune(s)) }
