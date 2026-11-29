@@ -60,6 +60,34 @@ jobs:
         working-directory: voice
         run: cargo test --locked
 
+      # Una llamada de verdad entre dos pares por 127.0.0.1, sin micrófono ni
+      # altavoz (`voice/tests/loopback.rs`): que WebRTC conecte, negocie y
+      # lleve audio en este sistema. El script baja `livekit-server` en su
+      # versión exacta, comprueba la suma (en macOS, que no tiene binario en
+      # la release, el commit de la etiqueta y lo compila) y pone
+      # CAC_VOICE_SFU_URL.
+      - name: Go for livekit-server (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: false
+
+      - name: Fetch livekit-server
+        working-directory: voice
+        shell: bash
+        run: bash tests/fetch-livekit-server.sh "$RUNNER_TEMP/livekit"
+
+      - name: Call over loopback
+        working-directory: voice
+        run: cargo test --locked --test loopback -- --include-ignored --nocapture
+
+      - name: livekit-server log
+        if: failure()
+        working-directory: voice
+        shell: bash
+        run: tail -n 200 target/tmp/livekit-server.log || true
+
       # Enlazar la nativa con la voz y arrancarla hasta `main`: `--version`
       # sale antes de abrir GPUI, pero después de los inicializadores
       # estáticos de libwebrtc, que es donde revienta una bandera que falta.

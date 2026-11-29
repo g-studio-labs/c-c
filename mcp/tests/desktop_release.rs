@@ -420,3 +420,94 @@ fn every_package_registers_the_cac_scheme_and_passes_the_link() {
     let uninstall_at = position(&installer, "Section \"Uninstall\"");
     assert!(installer[uninstall_at..].iter().any(|l| l == "DeleteRegKey HKCU \"${SCHEME_KEY}\""), "el desinstalador no quita cac://");
 }
+
+const FETCH_LIVEKIT: &str = "../voice/tests/fetch-livekit-server.sh";
+
+/// La llamada de verdad del CI (`voice/tests/loopback.rs`) corre en los tres
+/// sistemas, y el `livekit-server` que arranca es una versión exacta y
+/// comprobada antes de ejecutarse.
+///
+/// Roturas que atrapa: que un workflow deje de bajar el servidor o de correr
+/// la llamada (sin `CAC_VOICE_SFU_URL` la prueba está `#[ignore]` y el verde
+/// no diría nada); correrla antes de bajarlo; pedir «la última» release en
+/// vez de una versión fija; quitar o aflojar las sumas, o comprobarlas contra
+/// algo bajado junto al binario; en macOS, compilar sin mirar el commit.
+#[test]
+fn the_ci_call_runs_on_every_system_against_a_checked_livekit_server() {
+    for workflow in ["../.github/workflows/desktop.yml", "../.github/workflows/desktop-platforms.yml"] {
+        let commands = commands(&read(workflow));
+        let fetch = exact(&commands, "run: bash tests/fetch-livekit-server.sh \"$RUNNER_TEMP/livekit\"");
+        let call = exact(&commands, "run: cargo test --locked --test loopback -- --include-ignored --nocapture");
+        assert!(fetch < call, "{workflow}: la llamada corre antes de bajar el servidor");
+    }
+    let platforms = commands(&read("../.github/workflows/desktop-platforms.yml")).join("\n");
+    assert!(platforms.contains("os: [macos-latest, windows-latest]"), "desktop-platforms ya no corre en macOS y Windows");
+    assert!(platforms.contains("uses: actions/setup-go@"), "macOS compila livekit-server y no tiene Go");
+
+    let script = read(FETCH_LIVEKIT);
+    let value = |name: &str| -> String {
+        script
+            .lines()
+            .find_map(|line| line.strip_prefix(&format!("{name}=")))
+            .unwrap_or_else(|| panic!("fetch-livekit-server.sh sin {name}="))
+            .to_owned()
+    };
+    let version = value("VERSION");
+    assert!(version.split('.').count() == 3 && version.split('.').all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit())), "VERSION no es exacta: {version}");
+    let hex = |s: &str, len: usize| s.len() == len && s.chars().all(|c| c.is_ascii_hexdigit());
+    for name in ["SHA256_LINUX_AMD64", "SHA256_WINDOWS_AMD64"] {
+        assert!(hex(&value(name), 64), "{name} no es una suma SHA-256");
+        assert!(script.contains(&format!("verify \"$work/$asset\" \"${name}\"")), "la descarga no se comprueba contra {name}");
+    }
+    assert!(hex(&value("COMMIT"), 40), "COMMIT no es un commit");
+    assert!(script.contains("\"$got\" != \"$COMMIT\""), "macOS compila sin comprobar el commit de la etiqueta");
+    assert!(!script.contains("releases/latest") && !script.contains("checksums.txt\""), "el script pide la última release o baja las sumas junto al binario");
+    assert!(script.contains("releases/download/v$VERSION"), "el script no baja la versión fijada");
+}
+
+/// El script se niega a dejar un binario cuya suma no casa, y entonces no
+/// pone `CAC_VOICE_SFU_URL`. Se corre de verdad, con un `curl` de mentira que
+/// entrega otro tarball (válido) y un `uname` que dice Linux.
+///
+/// Roturas que atrapa: quitar la llamada a `verify` o su comparación, o que
+/// un fallo de la suma no corte el script.
+#[cfg(unix)]
+#[test]
+fn a_livekit_server_whose_sum_does_not_match_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(FETCH_LIVEKIT);
+    let dir = std::env::temp_dir().join(format!("cac-fetch-livekit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let fake = |name: &str, body: &str| {
+        let path = bin.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    // Un tarball que se abre bien y trae «otro» livekit-server: con uno roto,
+    // el script moriría al abrirlo aunque no comprobase nada.
+    let payload = dir.join("payload");
+    std::fs::create_dir_all(&payload).unwrap();
+    std::fs::write(payload.join("livekit-server"), "#!/bin/sh\necho cambiado\n").unwrap();
+    std::fs::set_permissions(payload.join("livekit-server"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let tarball = dir.join("other.tar.gz");
+    assert!(std::process::Command::new("tar").arg("-czf").arg(&tarball).arg("-C").arg(&payload).arg("livekit-server").status().unwrap().success());
+    fake("uname", "echo Linux");
+    fake("curl", &format!("while [ $# -gt 0 ]; do if [ \"$1\" = -o ]; then shift; cp '{}' \"$1\"; fi; shift; done", tarball.display()));
+    let env_file = dir.join("github_env");
+    std::fs::write(&env_file, "").unwrap();
+    let out = std::process::Command::new("bash")
+        .arg(&script)
+        .arg(dir.join("dest"))
+        .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
+        .env("GITHUB_ENV", &env_file)
+        .output()
+        .expect("bash corre el script");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "una descarga cambiada pasó: {stderr}");
+    assert!(stderr.contains("la suma no casa"), "falló por otra cosa: {stderr}");
+    assert!(!dir.join("dest/livekit-server").exists(), "dejó el binario cambiado");
+    assert_eq!(std::fs::read_to_string(&env_file).unwrap(), "", "puso CAC_VOICE_SFU_URL con una descarga mala");
+    let _ = std::fs::remove_dir_all(&dir);
+}

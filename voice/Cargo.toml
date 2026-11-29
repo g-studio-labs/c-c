@@ -46,3 +46,9 @@ nokhwa = { version = "0.10.11", features = ["input-native"] }
 objc2 = "=0.6.4"
 block2 = "=0.6.2"
 objc2-av-foundation = { version = "=0.3.2", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"] }
+
+# Para `tests/loopback.rs`: los pases de la llamada de prueba, firmados con las
+# claves de `livekit-server --dev`. La que usa el mismo `livekit-protocol`
+# (0.9) que `livekit 0.12`; sólo el pase, sin cliente HTTP.
+[dev-dependencies]
+livekit-api = { version = "=0.11.0", default-features = false, features = ["access-token"] }
