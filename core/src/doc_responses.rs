@@ -548,6 +548,7 @@ mod tests {
         assert_eq!(consensus("rejected", &[("reject", 2)]).agreed_option(), None);
         assert_eq!(consensus("agreement", &[("A", 1), ("B", 1)]).agreed_option(), None);
         assert_eq!(consensus("approved", &[]).agreed_option(), None);
+        assert_eq!(consensus("disagreement", &[("B", 2)]).agreed_option(), None);
     }
 
     /// Marcar un punto sigue las reglas del servidor: hace falta estado o

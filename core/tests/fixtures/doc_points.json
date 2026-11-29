@@ -261,6 +261,51 @@
           "kind": "bad-kind"
         }
       ]
+    },
+    {
+      "name": "pipe_at_the_edge_of_a_cell",
+      "body": "| [[1]] | a \\| | b |",
+      "points": [
+        {
+          "id": "1",
+          "kind": "aprobar",
+          "options": [],
+          "text": "a | | b",
+          "hash": "3d74cccf72def06aaa36a8baccd4097c17bbc4d82643e26b652493e3ae280ada",
+          "block": "row"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "long_text_is_clipped",
+      "body": "- [[1]] abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc ",
+      "points": [
+        {
+          "id": "1",
+          "kind": "aprobar",
+          "options": [],
+          "text": "abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc",
+          "hash": "9f8d5e9785e2e4f4fb7cee6a941aa4de1ecca034bfdbe8c1319fea39d1eafa39",
+          "block": "item"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "ten_digit_number_is_not_a_list",
+      "body": "1234567890. [[2]] texto",
+      "points": [
+        {
+          "id": "2",
+          "kind": "aprobar",
+          "options": [],
+          "text": "1234567890. texto",
+          "hash": "d472515203781e59f67750b0d9dd524aa5679acc4bc65b65808bf62a318cfb91",
+          "block": "paragraph"
+        }
+      ],
+      "warnings": []
     }
   ]
 }

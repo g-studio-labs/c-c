@@ -138,6 +138,7 @@ async fn a_responding_share_sends_its_options_and_checks_its_caps_first() {
     assert_eq!((made.audience.as_str(), made.sees.as_str(), made.task_id.as_deref()), ("Equipo", "page", Some("t1")));
     let too_many = cac_core::ShareOptions { roster: (0..31).map(|n| format!("n{n}")).collect(), ..options };
     assert!(shares.create_share_with(NodeKind::List, "l1", "p1", 168, &too_many).await.is_err());
+    assert_eq!(server.received_requests().await.unwrap().len(), 1, "the refused share never left");
 }
 
 /// Leer los puntos manda el cursor, `pending` sólo si se pide, y el enlace
@@ -188,6 +189,12 @@ async fn waiting_repeats_short_waits_until_something_arrives_or_time_is_up() {
     assert!(!wait.new);
     let asked: Vec<String> = server.received_requests().await.unwrap().iter().map(|r| r.url.query().unwrap().to_string()).collect();
     assert_eq!(asked, ["since=0&timeout=10", "since=0&timeout=10", "since=0&timeout=5"]);
+    server.reset().await;
+
+    let news = json!({ "new": true, "points": points_json(8) });
+    Mock::given(method("GET")).and(path("/api/v1/docs/list/l1/pages/p1/points/wait")).respond_with(ok(news)).expect(1).mount(&server).await;
+    assert!(shares.wait_points(NodeKind::List, "l1", "p1", 0, 25).await.unwrap().new);
+    assert_eq!(server.received_requests().await.unwrap().len(), 1, "it stopped at the first news");
 }
 
 /// Contestar manda `{body}` por JSON, a `_` si es la página entera, y con
@@ -210,6 +217,7 @@ async fn a_member_reply_goes_to_the_point_or_to_the_whole_page_with_or_without_a
     assert!(!sent.author.external && sent.author.verified);
     shares.reply_point(NodeKind::List, "l1", "p1", "", "mira esto", Some(("captura.png", vec![1, 2, 3]))).await.unwrap();
     assert!(shares.reply_point(NodeKind::List, "l1", "p1", "1.1", "  ", None).await.is_err());
+    assert_eq!(server.received_requests().await.unwrap().len(), 2, "the empty reply never left");
     let form = server.received_requests().await.unwrap().into_iter().find(|r| r.url.path().ends_with("/_/messages")).unwrap();
     let text = String::from_utf8_lossy(&form.body).into_owned();
     assert!(text.contains("name=\"body\"\r\n\r\nmira esto") && text.contains("name=\"file\"; filename=\"captura.png\""));
@@ -234,6 +242,7 @@ async fn marking_a_point_patches_it_and_refuses_a_sha_without_applied() {
     assert_eq!((point.status.as_str(), point.applied_sha.as_str()), ("applied", "abc123"));
     let bad = cac_core::SetPoint { status: Some("discarded".into()), sha: Some("abc123".into()), ..Default::default() };
     assert!(shares.set_point(NodeKind::List, "l1", "p1", "1.1", &bad).await.is_err());
+    assert_eq!(server.received_requests().await.unwrap().len(), 1, "the refused change never left");
 }
 
 /// El fichero de un mensaje se baja de su ruta, con la sesión.

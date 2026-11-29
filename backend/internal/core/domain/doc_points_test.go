@@ -298,6 +298,9 @@ func docPointsContract() map[string]any {
 		{"nine_options", "- [[1 " + nine + "]] texto"},
 		{"id_with_underscore", "- [[a_b]] texto"},
 		{"bad_kind", "- [[1 aprobado]] texto"},
+		{"pipe_at_the_edge_of_a_cell", `| [[1]] | a \| | b |`},
+		{"long_text_is_clipped", "- [[1]] " + strings.Repeat("abc ", 400)},
+		{"ten_digit_number_is_not_a_list", "1234567890. [[2]] texto"},
 	}
 	type tcase struct {
 		Name     string         `json:"name"`
