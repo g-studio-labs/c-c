@@ -151,6 +151,9 @@ func (p NotificationPrefs) Allows(kind string) bool {
 		return p.Comments
 	case "task:comment":
 		return p.Comments
+	// Lo que contestan a una página que compartiste: comentarios a algo tuyo.
+	case DocResponseKind:
+		return p.Comments
 	case "report:new":
 		return p.Reports
 	case "dm:message", MessageEditedDM:

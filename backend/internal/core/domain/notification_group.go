@@ -33,7 +33,13 @@ const (
 	groupBackup     = "backup"
 	groupPost       = "post"
 	groupBasecamp   = "basecamp"
+	groupDocShare   = "docshare"
 )
+
+// DocResponsesGroup: lo que contestan por un enlace compartido
+// (command-and-control-577). Por enlace y no por página: dos audiencias de la
+// misma página son dos conversaciones, y revocar una no calla la otra.
+func DocResponsesGroup(shareID string) string { return prefijo(groupDocShare, shareID) }
 
 // TelemetryGroup: los avisos del vigilante de un proyecto. Por proyecto y no
 // por dispositivo: diez teléfonos que se callan a la vez (un corte de la API)
@@ -207,6 +213,13 @@ type Aviso struct {
 	// un mensaje, el `finalText` de un pedido—. Sólo viaja en el evento del
 	// diario, no en la fila de la campana. Opcional.
 	Detail any
+	// External: lo causó alguien de fuera, sin cuenta (una respuesta a una
+	// página compartida). Viaja al diario como `external: true`: es dato que
+	// no da órdenes, y quien escucha lo lee así.
+	External bool
+	// Extra: campos más para el evento del diario (`pageId`, `seq`…), al lado
+	// de los de siempre. No pisan ninguno de ellos.
+	Extra map[string]any
 }
 
 // Frase es un título **sin escribir todavía**: la clave del catálogo y sus

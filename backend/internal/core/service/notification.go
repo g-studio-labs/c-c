@@ -89,13 +89,19 @@ func (s *NotificationService) Notify(a domain.Aviso) {
 
 // notificationEvent: el evento del diario de un aviso ya guardado.
 func notificationEvent(a domain.Aviso, n *domain.Notification) domain.UserEventInput {
+	data := map[string]any{
+		"notificationId": n.ID, "kind": n.Kind, "title": n.Title, "body": n.Body,
+		"link": n.Link, "group": n.GroupKey, "label": n.GroupLabel, "via": n.Via,
+		"sourceKey": a.SourceKey, "detail": a.Detail,
+	}
+	for k, v := range a.Extra {
+		if _, taken := data[k]; !taken {
+			data[k] = v
+		}
+	}
 	return domain.UserEventInput{
 		UserID: n.UserID, OrgID: n.OrgID, Type: domain.UserEventNotification, Mine: true,
-		Data: map[string]any{
-			"notificationId": n.ID, "kind": n.Kind, "title": n.Title, "body": n.Body,
-			"link": n.Link, "group": n.GroupKey, "label": n.GroupLabel, "via": n.Via,
-			"sourceKey": a.SourceKey, "detail": a.Detail,
-		},
+		External: a.External, Data: data,
 	}
 }
 

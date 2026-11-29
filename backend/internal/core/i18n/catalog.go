@@ -45,6 +45,11 @@ var catalogo = map[string]map[Locale]string{
 		EN: "Review requested · {{doc}}",
 		ES: "Revisión pedida · {{doc}}",
 	},
+	// Alguien de fuera contestó a una página compartida (command-and-control-577).
+	"notify.doc.response": {
+		EN: "New answers · {{page}}",
+		ES: "Respuestas nuevas · {{page}}",
+	},
 	// Un agente dejó un pedido para esta persona (domain/request.go).
 	"notify.request.new": {
 		EN: "Waiting on you · {{task}}",

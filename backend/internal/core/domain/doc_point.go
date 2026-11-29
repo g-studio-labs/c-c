@@ -34,6 +34,10 @@ const (
 	PointMsgMessage = "message"
 	PointMsgStatus  = "status"
 
+	// DocResponseKind: la clase del aviso de una respuesta de fuera, y el
+	// `data.kind` de su evento en el diario.
+	DocResponseKind = "doc_response"
+
 	// Avisos de la sincronización que no son del parser.
 	PointWarnReusedWithAnswers = "reused-with-answers"
 )

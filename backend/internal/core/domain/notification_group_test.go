@@ -91,3 +91,18 @@ func TestCadaFamiliaTieneSuPropioEspacioDeNombres(t *testing.T) {
 		t.Errorf("las cuatro familias tienen que dar claves distintas: %v", claves)
 	}
 }
+
+// Lo que contestan por un enlace tiene su grupo, distinto del de un documento
+// o una tarea con el mismo id, y su clase se calla con los comentarios.
+func TestDocResponsesHaveTheirOwnGroup(t *testing.T) {
+	const id = "d0d0"
+	g := DocResponsesGroup(id)
+	if g == "" || g == ItemGroup(id) || g == DocGroup("list", id) || DocResponsesGroup("") != "" {
+		t.Fatalf("the group of a link's answers: %q", g)
+	}
+	p := DefaultPrefs("u")
+	p.Comments = false
+	if p.Allows(DocResponseKind) {
+		t.Fatal("silencing comments does not silence the answers to a shared page")
+	}
+}

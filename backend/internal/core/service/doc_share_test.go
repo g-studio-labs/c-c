@@ -66,6 +66,7 @@ func newShareFixture(t *testing.T) *shareFixture {
 		&domain.DocPage{}, &domain.DocPagePoint{}, &domain.DocPointMessage{}, &domain.DocShareResponder{}, &domain.DocPageVersion{}, &domain.DocSection{}, &domain.Item{},
 		&domain.DocShare{}, &domain.GraphLink{},
 		&domain.ItemWatcher{}, &domain.Notification{}, &domain.NotificationPrefs{},
+		&domain.UserEvent{}, &domain.UserEventHead{},
 	); err != nil {
 		t.Fatal(err)
 	}

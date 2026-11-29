@@ -622,4 +622,54 @@ func (s *DocShareService) PublicAttachment(token, attachmentID string) (*domain.
 // doc_point_notify.go.
 func (s *DocShareService) afterMessage(sh *domain.DocShare, page *domain.DocPage, m *domain.DocPointMessage) {
 	s.publishPointEvent(m)
+	s.notifyResponse(sh, page, m)
+}
+
+// notifyResponse: un aviso a quien abrió el enlace y a quien sigue su tarea,
+// **uno por enlace y persona mientras siga el anterior sin leer**: una tarde
+// de respuestas es una fila, no cuarenta. Va marcado `External`, que llega al
+// diario como `external: true`: quien escucha lo lee como dato de fuera.
+//
+// Sólo lo causa una respuesta de fuera. Lo que escribe un miembro no avisa a
+// nadie (las menciones `@usuario` ya avisan por su lado).
+func (s *DocShareService) notifyResponse(sh *domain.DocShare, page *domain.DocPage, m *domain.DocPointMessage) {
+	if s.inbox == nil || !m.Outside() {
+		return
+	}
+	who := []string{sh.CreatedBy}
+	if sh.TaskID != nil {
+		if watchers, err := s.points.TaskWatchers(sh.OrgID, *sh.TaskID); err == nil {
+			who = append(who, watchers...)
+		}
+	}
+	link := "/tasks?page=" + page.ID
+	if doc, err := s.docs.FindByID(sh.DocID); err == nil && doc != nil {
+		link = "/tasks?doc=" + string(doc.OwnerKind) + ":" + doc.OwnerID + "&page=" + page.ID
+	}
+	group := domain.DocResponsesGroup(sh.ID)
+	label := page.Title
+	if sh.Audience != "" {
+		label += " · " + sh.Audience
+	}
+	body := m.NameAtTime
+	if m.PointID != "" {
+		body += " · " + m.PointID
+	}
+	seen := map[string]bool{}
+	for _, userID := range who {
+		if userID == "" || seen[userID] {
+			continue
+		}
+		seen[userID] = true
+		if s.points.HasUnread(userID, group) {
+			continue
+		}
+		s.inbox.Notify(domain.Aviso{
+			UserID: userID, OrgID: sh.OrgID, Kind: domain.DocResponseKind,
+			Title: page.Title, TitleKey: "notify.doc.response", TitleArgs: map[string]string{"page": page.Title},
+			Body: body, Link: link, Group: group, Label: label,
+			External: true,
+			Extra:    map[string]any{"pageId": page.ID, "seq": m.Seq, "point": m.PointID},
+		})
+	}
 }
