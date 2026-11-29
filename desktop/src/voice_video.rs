@@ -141,7 +141,7 @@ impl Render for VideoTile {
                 .left(px(-BACKDROP_BLEED))
                 .right(px(-BACKDROP_BLEED))
                 .bottom(px(-BACKDROP_BLEED))
-                .child(img(image).absolute().inset_0().size_full().object_fit(ObjectFit::Cover))
+                .child(img(image).absolute().inset_0().size_full().rounded(px(VIDEO_CORNER + BACKDROP_BLEED)).object_fit(ObjectFit::Cover))
                 .child(div().absolute().inset_0().bg(hsla(0., 0., 0., 0.45)))
         });
         div()
@@ -162,6 +162,7 @@ impl Render for VideoTile {
                     .absolute()
                     .inset_0()
                     .size_full()
+                    .rounded(px(VIDEO_CORNER))
                     .object_fit(video_fit())
                     .test_support()
             }))
@@ -179,6 +180,12 @@ pub(crate) fn video_fit() -> ObjectFit {
 const BACKDROP_SIDE: u32 = 48;
 /// Cuánto sobresale el fondo de su recuadro por cada lado.
 const BACKDROP_BLEED: f32 = 64.;
+
+/// Radio de las esquinas del vídeo: el del recuadro (12) menos su borde (2).
+/// El recorte de `overflow_hidden` es un rectángulo y no redondea, así que
+/// el redondeo va en la propia imagen; el fondo, que sobresale `BACKDROP_BLEED`,
+/// lleva ese margen de más para que su curva sea concéntrica con la del borde.
+const VIDEO_CORNER: f32 = 10.;
 
 /// El fondo de una cámara: el fotograma en pequeño (lado largo de
 /// `BACKDROP_SIDE` como mucho) y suavizado. `None` si el fotograma no cuadra
