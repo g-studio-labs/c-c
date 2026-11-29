@@ -58,6 +58,24 @@ jobs:
         working-directory: voice
         run: cargo test --locked
 
+      # Una llamada de verdad entre dos pares por 127.0.0.1, sin micrófono ni
+      # altavoz (`voice/tests/loopback.rs`). El script baja `livekit-server`
+      # en su versión exacta, comprueba la suma y pone CAC_VOICE_SFU_URL.
+      - name: Fetch livekit-server
+        working-directory: voice
+        shell: bash
+        run: bash tests/fetch-livekit-server.sh "$RUNNER_TEMP/livekit"
+
+      - name: Call over loopback
+        working-directory: voice
+        run: cargo test --locked --test loopback -- --include-ignored --nocapture
+
+      - name: livekit-server log
+        if: failure()
+        working-directory: voice
+        shell: bash
+        run: tail -n 200 target/tmp/livekit-server.log || true
+
       # Los diagramas, aparte: sin pantalla ni red, con la Inter de la app.
       - name: Test the diagrams
         working-directory: diagram

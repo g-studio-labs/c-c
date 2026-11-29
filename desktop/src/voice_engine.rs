@@ -272,7 +272,8 @@ mod tests {
         let code_of = |line: &str| -> String { line.split("//").next().unwrap_or("").split_whitespace().collect() };
         let main_lines: Vec<String> = include_str!("main.rs").lines().map(code_of).collect();
         let module = main_lines.iter().position(|code| code == "modvoice_engine;").expect("main.rs declara mod voice_engine");
-        for (number, code) in main_lines[..module].iter().enumerate().rev().take_while(|(_, code)| code.starts_with("#[") || code.starts_with("#![")) {
+        // Una línea en blanco no corta un atributo de lo que tiene debajo.
+        for (number, code) in main_lines[..module].iter().enumerate().rev().take_while(|(_, code)| code.is_empty() || code.starts_with("#[") || code.starts_with("#![")) {
             assert!(!code.contains("cfg("), "main.rs:{}: mod voice_engine va tras un cfg(", number + 1);
         }
         let raw: Vec<&str> = include_str!("main.rs").lines().collect();
@@ -280,10 +281,11 @@ mod tests {
         let end = start + raw[start..].iter().position(|line| line.contains("core.set_voice_engine(live)")).expect("el tramo de la voz acaba en set_voice_engine");
         assert!(main_lines[start..=end].iter().any(|code| code.contains("LiveVoice")), "el tramo de la voz ya no crea LiveVoice: la prueba miraría otra cosa");
         // Para el compilador los comentarios no cuentan: un `#[cfg(...)]` sobre
-        // el comentario que abre el tramo cae sobre su bloque igual.
+        // el comentario que abre el tramo cae sobre su bloque igual, y las
+        // líneas en blanco tampoco.
         for (number, line) in raw[..start].iter().enumerate().rev().take_while(|(_, line)| {
             let line = line.trim_start();
-            line.starts_with("#[") || line.starts_with("#![") || line.starts_with("//")
+            line.is_empty() || line.starts_with("#[") || line.starts_with("#![") || line.starts_with("//")
         }) {
             let code: String = line.split_whitespace().collect();
             assert!(!(code.starts_with("#[") || code.starts_with("#![")) || !code.contains("cfg("), "main.rs:{}: la voz no va tras ningún cfg(", number + 1);
