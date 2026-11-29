@@ -658,3 +658,23 @@ func TestAMarkedPersonDoesNotMoveTheClockOfTheThread(t *testing.T) {
 		t.Fatalf("a late client comment after a marked person's did not count: %+v", th)
 	}
 }
+
+// La marca sólo neutraliza a quien es de fuera: alguien del equipo marcado
+// sigue cerrando los hilos que contesta (lo promete basecamp_awaiting).
+//
+// Rotura que atrapa: que el guard mire sólo la marca (`if w.NoReply`) y el
+// equipo marcado deje la pregunta del cliente esperando para siempre.
+func TestAMarkedTeamMemberStillClosesTheThreadsTheyAnswer(t *testing.T) {
+	f := newBasecampFixture(t)
+	f.deliver(t, commentAt(9100, 8100, bcClient, "<div>¿Y esto?</div>", "2026-11-10T10:00:00Z"))
+	if th := f.thread(t, bcTodo); !th.AwaitingReply {
+		t.Fatalf("the client's question should await a reply: %+v", th)
+	}
+	if _, err := f.svc.SetNoReplyExpected("org-1", bcAna.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	f.deliver(t, commentAt(9101, 8101, bcAna, "<div>Listo</div>", "2026-11-10T11:00:00Z"))
+	if th := f.thread(t, bcTodo); th.AwaitingReply {
+		t.Fatalf("a marked team member's answer did not close the thread: %+v", th)
+	}
+}
