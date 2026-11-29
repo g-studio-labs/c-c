@@ -141,7 +141,7 @@
   "viewer-read-only": "Aquí puedes mirar, pero no cambiar nada.",
   "voice-camera-no-frames": "La cámara no entregó ninguna imagen.",
   "voice-camera-thread-died": "Falló la cámara. Mira el diario del motor en el laboratorio de voz.",
-  "voice-mic-denied": "cac no tiene permiso para usar el micrófono. Actívalo en Ajustes del Sistema → Privacidad y seguridad → Micrófono y vuelve a entrar.",
+  "voice-mic-denied": "El sistema no le da permiso a cac para usar el micrófono. Actívalo en los ajustes de privacidad del micrófono y vuelve a entrar.",
   "voice-mic-thread-died": "El micrófono no arrancó.",
   "voice-mic-timeout": "El micrófono no abrió en quince segundos.",
   "voice-mic-open": "El micrófono no se pudo abrir: el sistema no lo deja usar o lo tiene otro programa.",

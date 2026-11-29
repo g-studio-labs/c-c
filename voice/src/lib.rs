@@ -32,6 +32,7 @@ mod error;
 mod events;
 mod mixer;
 mod output;
+mod permission;
 mod publish;
 mod recording;
 mod screen;

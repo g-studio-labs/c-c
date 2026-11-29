@@ -16,6 +16,10 @@ pub enum VoiceError {
     Publish(String),
     NoMic,
     MicOpen(String),
+    /// El sistema no da permiso: en macOS, el de Privacidad (o el «no» del
+    /// diálogo); en Windows, `E_ACCESSDENIED` con las apps de escritorio
+    /// apagadas en «Privacidad → Micrófono».
+    MicDenied,
     /// Abrir un dispositivo de audio puede colgarse (Windows reenumerando):
     /// se abandona a los quince segundos.
     MicTimeout,
@@ -53,6 +57,7 @@ impl VoiceError {
             VoiceError::Publish(_) => "voice-publish",
             VoiceError::NoMic => "voice-no-mic",
             VoiceError::MicOpen(_) => "voice-mic-open",
+            VoiceError::MicDenied => "voice-mic-denied",
             VoiceError::MicTimeout => "voice-mic-timeout",
             VoiceError::MicThreadDied => "voice-mic-thread-died",
             VoiceError::NoOutput => "voice-no-output",
@@ -75,7 +80,7 @@ impl VoiceError {
     /// dentro, sólo a escuchar. Quien no tiene micrófono (o Windows se lo
     /// niega a las apps de escritorio) también tiene que poder oír.
     pub fn is_mic_failure(&self) -> bool {
-        matches!(self, VoiceError::NoMic | VoiceError::MicOpen(_) | VoiceError::MicTimeout | VoiceError::MicThreadDied)
+        matches!(self, VoiceError::NoMic | VoiceError::MicOpen(_) | VoiceError::MicDenied | VoiceError::MicTimeout | VoiceError::MicThreadDied)
     }
 
     pub fn detail(&self) -> Option<&str> {
@@ -115,6 +120,7 @@ mod tests {
         let err = VoiceError::Connect(redact("wss://sfu/rtc?access_token=eyJ.abc.def falló".into(), "eyJ.abc.def"));
         assert_eq!(err.to_string(), "voice-connect: wss://sfu/rtc?access_token=<token> falló");
         assert_eq!(VoiceError::NoMic.to_string(), "voice-no-mic");
+        assert_eq!(VoiceError::MicDenied.to_string(), "voice-mic-denied", "la etiqueta que traducen los catálogos");
     }
 
     /// Sólo un fallo del micrófono deja entrar a escuchar; uno de la sala no.
@@ -124,7 +130,7 @@ mod tests {
     /// de una sala a la que no se conectó o que no aceptó la pista.
     #[test]
     fn only_a_microphone_failure_lets_you_listen() {
-        for mic in [VoiceError::NoMic, VoiceError::MicOpen("E_ACCESSDENIED".into()), VoiceError::MicTimeout, VoiceError::MicThreadDied] {
+        for mic in [VoiceError::NoMic, VoiceError::MicOpen("dispositivo ocupado".into()), VoiceError::MicDenied, VoiceError::MicTimeout, VoiceError::MicThreadDied] {
             assert!(mic.is_mic_failure(), "{mic} deja fuera a quien sólo quiere oír");
         }
         for room in [VoiceError::NoRuntime, VoiceError::Connect("x".into()), VoiceError::Publish("x".into()), VoiceError::NoOutput, VoiceError::OutputTimeout, VoiceError::NoCamera] {
