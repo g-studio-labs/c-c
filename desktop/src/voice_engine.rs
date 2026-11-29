@@ -360,7 +360,7 @@ mod tests {
         let on = measured_on.lock().unwrap().expect("se midió");
         assert_ne!(on, caller, "se midió en el hilo de quien lo pide");
 
-        assert_eq!(Measuring::start(|| panic!("medir reventó")).capabilities(), NOTHING);
+        assert_eq!(Measuring::start(|| panic!("medir reventó")).capabilities(), cac_voice::Capabilities { camera: false, screen: None });
     }
 
     /// Cada evento del motor llega al core como el mismo evento.
