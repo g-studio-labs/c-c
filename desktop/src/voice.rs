@@ -508,7 +508,7 @@ fn publish_button(id: &'static str, publishing: Publishing, icon: Lucide, turn_o
 /// Qué de lo que se publica ofrece este sistema (`cac_voice::capabilities()`),
 /// puesto al arrancar. Va inyectado y no leído con `cfg!` desde la vista, para
 /// probar las dos formas en Linux. Sin él (las pruebas que no lo ponen) se
-/// ofrece todo, como antes.
+/// vale lo que dice el sistema.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Publishable {
     pub camera: bool,
@@ -524,7 +524,13 @@ impl From<cac_voice::Capabilities> for Publishable {
 impl gpui_kit::Global for Publishable {}
 
 pub(crate) fn publishable(cx: &App) -> Publishable {
-    cx.try_global::<Publishable>().copied().unwrap_or(Publishable { camera: true, screen: true })
+    resolve_publishable(cx.try_global::<Publishable>().copied(), cac_voice::capabilities())
+}
+
+/// Sin lo puesto al arrancar, vale lo que dice el sistema, nunca «todo»: un
+/// `set_global` olvidado en `main.rs` ofrecería cámara y pantalla en Windows.
+fn resolve_publishable(set: Option<Publishable>, system: cac_voice::Capabilities) -> Publishable {
+    set.unwrap_or_else(|| system.into())
 }
 
 /// La barra de mandos: lo tuyo (micrófono, oír, ajustes) y colgar, aparte.
@@ -1657,6 +1663,20 @@ mod tests {
         assert_eq!(*engine.video.lock().unwrap(), [true, false]);
         assert!(picture(&workspace, "u2", VideoSource::Screen, cx).is_none(), "sin sala a la vista, ningún vídeo pintándose");
         stop(cx);
+    }
+
+    /// Sin el global puesto al arrancar manda el sistema, no «todo».
+    ///
+    /// Rotura que atrapa: volver al respaldo «todo a `true`» (un `set_global`
+    /// olvidado en `main.rs` ofrecería cámara y pantalla en Windows y macOS), o
+    /// que lo puesto no gane al sistema.
+    #[test]
+    fn without_the_global_the_system_decides() {
+        let none = cac_voice::Capabilities { camera: false, screen: false };
+        assert_eq!(super::resolve_publishable(None, none), super::Publishable { camera: false, screen: false });
+        let all = cac_voice::Capabilities { camera: true, screen: true };
+        assert_eq!(super::resolve_publishable(None, all), super::Publishable { camera: true, screen: true });
+        assert_eq!(super::resolve_publishable(Some(super::Publishable { camera: true, screen: false }), none), super::Publishable { camera: true, screen: false });
     }
 
     /// Dentro de la sala, con lo que el sistema dice que puede publicar.
