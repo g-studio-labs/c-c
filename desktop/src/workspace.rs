@@ -358,6 +358,21 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Abre la carpeta del diario (`file_log.rs`) en el gestor de ficheros,
+    /// por `cac_mcp::host` como todo lo que se lanza. Si no se pudo, lo dice
+    /// junto a la cuenta.
+    fn open_logs(&mut self, cx: &mut Context<Self>) {
+        self.account_menu_open = false;
+        cx.notify();
+        let Some(dir) = cx.try_global::<crate::file_log::LogsFolder>().map(|folder| folder.0.clone()) else {
+            self.say(AccountNotice { key: "nav:account.logsUnavailable", fades: false, line: None }, cx);
+            return;
+        };
+        // Recién instalada puede no haber escrito aún: la carpeta existe igual.
+        let _ = std::fs::create_dir_all(&dir);
+        crate::files::open_with_system(&dir, cx, |this, line, cx| this.say(AccountNotice::line(line), cx));
+    }
+
     /// Pone el perfil delante, en el sitio de la vista, y cierra el menú.
     fn open_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.account_menu_open = false;
@@ -941,6 +956,15 @@ impl Workspace {
                         .test_support(),
                 )
                 .child({
+                    let opener = inbox_opener.clone();
+                    Self::account_row("account-logs", Lucide::FolderOpen, tr(cx, "nav:account.openLogs"), false, cx)
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| {
+                            opener.update(cx, |this, cx| this.open_logs(cx)).ok();
+                        })
+                        .test_support()
+                })
+                .child({
                     // El mismo panel que la campana.
                     let opener = inbox_opener.clone();
                     Self::account_row("account-notifications", Lucide::Bell, tr(cx, "nav:account.notifications"), false, cx)
@@ -1065,7 +1089,7 @@ impl Workspace {
                 .shadow_lg()
                 .leading_sm()
                 .child(Icon::new(icon).size_4().flex_none().mt(px(2.)).text_color(tint))
-                .child(div().flex_1().child(tr(cx, notice.key)))
+                .child(div().flex_1().child(notice.line.clone().unwrap_or_else(|| tr(cx, notice.key))))
                 .child(
                     Button::new("account-notice-close")
                         .ghost()
@@ -4122,6 +4146,37 @@ mod tests {
         cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
     }
 
+    /// «Abrir la carpeta de logs» abre la del diario (creándola si aún no
+    /// existe), por el abridor de la app y no por GPUI, y cierra el menú.
+    ///
+    /// Roturas que atrapa: un botón que no abre nada, o que abre otra
+    /// carpeta (la de la sesión, que lleva el refresh); abrir una carpeta que
+    /// no existe (el gestor diría que no la encuentra); dejar el menú abierto.
+    #[gpui_kit::test]
+    fn the_account_menu_opens_the_logs_folder(cx: &mut TestAppContext) {
+        let server = server();
+        server.install(cx);
+        let (window, _workspace) = open_with_view(1100., cx);
+        wait_until(cx, "el árbol llega", |cx| on_screen(window, "tree-a", cx));
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let folder = std::env::temp_dir().join(format!("cac-logs-test-{}-{nanos}", std::process::id())).join("logs");
+        let opened = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = opened.clone();
+        cx.update(|cx| {
+            cx.set_global(crate::file_log::LogsFolder(folder.clone()));
+            cx.set_global(crate::files::Opener(std::sync::Arc::new(move |path| seen.lock().unwrap().push(path.to_path_buf()))));
+        });
+
+        click(window, "account-menu", cx);
+        wait_until(cx, "el menú se abre", |cx| on_screen(window, "account-logs", cx));
+        click(window, "account-logs", cx);
+        assert_eq!(*opened.lock().unwrap(), [folder.clone()], "no abrió la carpeta de logs");
+        assert!(folder.is_dir(), "abrió una carpeta que no existe");
+        assert!(!on_screen(window, "account-logs", cx), "el menú se quedó abierto");
+        let _ = std::fs::remove_dir_all(folder.parent().unwrap());
+        cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+    }
+
     /// El menú de la cuenta ofrece los tres temas y los tres idiomas a la
     /// vez, y elegir uno lo cambia sin cerrar el menú; «Salir» saca.
     ///
@@ -4140,7 +4195,7 @@ mod tests {
         click(window, "account-menu", cx);
         assert!(on_screen(window, "account-live", cx), "el avatar no lleva el punto del flujo en vivo");
         wait_until(cx, "el menú se abre", |cx| on_screen(window, "account-theme-1", cx));
-        for row in ["account-profile", "account-password", "account-connect", "account-notifications", "account-check"] {
+        for row in ["account-profile", "account-password", "account-connect", "account-logs", "account-notifications", "account-check"] {
             assert!(on_screen(window, row, cx), "falta {row} en el menú de la cuenta");
         }
         // Sin actualizador (como con `CAC_DESKTOP_NO_UPDATE_CHECK`), «Comprobar»

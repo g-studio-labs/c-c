@@ -72,7 +72,12 @@
     "windows": "Ventanas",
     "more": "Más opciones",
     "leaveShort": "Salir",
-    "isMuted": "{{name}} tiene el micrófono silenciado"
+    "isMuted": "{{name}} tiene el micrófono silenciado",
+    "listenOnly": "Estás sólo escuchando: {{reason}}",
+    "enableMic": "Activar micrófono",
+    "plugMic": "Conecta un micrófono y vuelve a entrar.",
+    "micHelpLinux": "Comprueba que hay un micrófono conectado y que el sistema de sonido lo ve y no lo tiene silenciado (por ejemplo, en pavucontrol). Luego vuelve a entrar.",
+    "notInThisAppHelp": "Por ahora la voz de esta app sólo funciona en Linux. Mientras, entra a la llamada desde la app anterior de cac o desde la web."
   },
   "count": {
     "members_one": "{{count}} miembro",

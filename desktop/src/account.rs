@@ -29,14 +29,21 @@ pub struct AccountNotice {
     pub key: &'static str,
     /// Si se va sola. Lo que pide hacer algo se queda hasta que se quita.
     pub fades: bool,
+    /// Una línea ya hecha, en vez de la clave: el porqué de algo que no se
+    /// pudo abrir (`files::failure_line`).
+    pub line: Option<String>,
 }
 
 impl AccountNotice {
     pub fn password(outcome: PasswordChanged) -> Self {
         match outcome {
-            PasswordChanged::Done => Self { key: "common:admin.passwordChanged", fades: true },
-            PasswordChanged::NotStored => Self { key: "common:admin.passwordChangedNotStored", fades: false },
+            PasswordChanged::Done => Self { key: "common:admin.passwordChanged", fades: true, line: None },
+            PasswordChanged::NotStored => Self { key: "common:admin.passwordChangedNotStored", fades: false, line: None },
         }
+    }
+
+    pub fn line(line: String) -> Self {
+        Self { key: "", fades: false, line: Some(line) }
     }
 }
 

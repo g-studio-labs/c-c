@@ -72,6 +72,18 @@ mod tests {
         value.split_once("</string>").expect("el valor se cierra").0
     }
 
+    /// En macOS el `Info.plist` dice para qué quiere la app el micrófono y
+    /// la cámara.
+    ///
+    /// Rotura que atrapa: quitarlos. Sin ellos macOS no pregunta: cierra la
+    /// app al abrir el micrófono en una llamada (command-and-control-585).
+    #[test]
+    fn macos_is_told_why_the_app_wants_the_microphone_and_the_camera() {
+        for key in ["NSMicrophoneUsageDescription", "NSCameraUsageDescription"] {
+            assert!(!plist(key).trim().is_empty(), "{key} va vacío");
+        }
+    }
+
     /// Esta app no es la de Tauri: ni se llama igual ni se identifica igual.
     ///
     /// Rotura que atrapa: darle el identificador o el nombre de la app de

@@ -57,6 +57,7 @@ fn to_core(event: EngineEvent) -> VoiceEvent {
         EngineEvent::Disconnected { reason } => VoiceEvent::Disconnected { reason },
         EngineEvent::Video { identity, source, enabled } => VoiceEvent::Video { identity, source: to_core_source(source), enabled },
         EngineEvent::VideoFailed { source, error } => VoiceEvent::VideoFailed { source: to_core_source(source), code: error },
+        EngineEvent::MicUnavailable { error } => VoiceEvent::MicUnavailable { code: error },
     }
 }
 
@@ -145,8 +146,14 @@ impl VoiceEngine for LiveVoice {
             // Se llama desde las tareas del motor: el core sólo apunta y
             // avisa, no bloquea.
             let sink: EventSink = Arc::new(move |event| core.voice().engine_event(to_core(event)));
-            let call = engine.join(&url, &token, sink).await.map_err(|error| error.label().to_string())?;
+            // Al diario, con su detalle (el motor ya le quitó el pase): la
+            // etiqueta sola no dice por qué no abrió el micrófono de alguien.
+            let call = engine.join(&url, &token, sink).await.map_err(|error| {
+                log::warn!("voz: no se pudo entrar: {error}");
+                error.label().to_string()
+            })?;
             let identity = call.identity().to_string();
+            log::info!("voz: dentro");
             if let Some(wake) = wake.lock().expect("voice wake lock").clone() {
                 call.video().on_frame(wake);
             }
@@ -258,6 +265,7 @@ mod tests {
                 EngineEvent::VideoFailed { source: cac_voice::VideoSource::Camera, error: "voice-camera-no-frames".into() },
                 VoiceEvent::VideoFailed { source: VideoSource::Camera, code: "voice-camera-no-frames".into() },
             ),
+            (EngineEvent::MicUnavailable { error: "voice-no-mic".into() }, VoiceEvent::MicUnavailable { code: "voice-no-mic".into() }),
         ];
         for (from, to) in cases {
             assert_eq!(to_core(from), to);

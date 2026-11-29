@@ -65,7 +65,9 @@
     "changePassword": "Change password",
     "connectMcp": "Connect Claude Code",
     "notifications": "Notifications",
-    "logOut": "Log out"
+    "logOut": "Log out",
+    "openLogs": "Open the logs folder",
+    "logsUnavailable": "This machine doesn't say where to keep the logs."
   },
   "profile": {
     "title": "Profile",

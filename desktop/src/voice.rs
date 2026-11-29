@@ -21,6 +21,7 @@ use gpui_kit::*;
 
 use crate::backend::Backend;
 use crate::lang::{locale, tr};
+use crate::system::Os;
 use crate::theme::Leading as _;
 use crate::voice_video::{VideoTile, VideoWall};
 
@@ -247,10 +248,156 @@ pub fn voice_bar(space_id: &str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+const MIC_FAILURES: [&str; 4] = ["voice-no-mic", "voice-mic-open", "voice-mic-timeout", "voice-mic-thread-died"];
+
+/// La página de los ajustes del micrófono, donde el sistema tiene una:
+/// «Activar micrófono» la abre de un clic, sin explicar dónde está. Un
+/// micrófono que no aparece cuenta también: con el permiso quitado, Windows
+/// puede no enseñar ninguno.
+pub(crate) fn mic_settings_url(code: &str, os: Os) -> Option<&'static str> {
+    if !MIC_FAILURES.contains(&code) {
+        return None;
+    }
+    match os {
+        Os::Windows => Some("ms-settings:privacy-microphone"),
+        Os::MacOs => Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"),
+        Os::Linux => None,
+    }
+}
+
+/// Qué hacer ante un fallo de la voz, cuando no basta el botón de los
+/// ajustes: en Linux, qué revisar; sin micrófono, conectar uno; sin motor,
+/// con qué sí se puede llamar.
+pub(crate) fn help_key(code: &str, os: Os) -> Option<&'static str> {
+    match code {
+        _ if MIC_FAILURES.contains(&code) && os == Os::Linux => Some("common:voice.micHelpLinux"),
+        "voice-no-mic" => Some("common:voice.plugMic"),
+        "voice-not-in-this-app" => Some("common:voice.notInThisAppHelp"),
+        _ => None,
+    }
+}
+
+/// En qué sistema se pinta: el de verdad, salvo en las pruebas, que miran
+/// los botones de los otros.
+pub struct ThisOs(pub Os);
+
+impl Global for ThisOs {}
+
+fn this_os(cx: &App) -> Os {
+    cx.try_global::<ThisOs>().map_or_else(Os::current, |os| os.0)
+}
+
+/// Con qué se abre una página de ajustes. Existe para las pruebas: sin él se
+/// abre de verdad, por `cac_mcp::host` (nunca por GPUI: ver
+/// `files::open_with_system`).
+pub struct SettingsOpener(pub std::sync::Arc<dyn Fn(&str) + Send + Sync>);
+
+impl Global for SettingsOpener {}
+
+fn open_settings(url: &'static str, cx: &mut App) {
+    if let Some(opener) = cx.try_global::<SettingsOpener>().map(|opener| opener.0.clone()) {
+        opener(url);
+        return;
+    }
+    cx.background_executor()
+        .spawn(async move {
+            if let Err(error) = cac_mcp::host::open_settings_page(url) {
+                log::warn!("voz: no se abrieron los ajustes del micrófono: {error}");
+            }
+        })
+        .detach();
+}
+
+/// El aviso de un fallo de voz: qué pasó, qué hacer, y el botón de los
+/// ajustes si su sistema lo tiene.
+fn voice_notice(id: &'static str, tint: Hsla, phrase: String, code: &str, dismiss: Option<&'static str>, cx: &App) -> Stateful<Div> {
+    let os = this_os(cx);
+    let help = help_key(code, os).map(|key| tr(cx, key));
+    let settings = mic_settings_url(code, os).map(|url| {
+        let label = tr(cx, "common:voice.enableMic");
+        div()
+            .id(SharedString::from(format!("{id}-settings")))
+            .mt_1()
+            .flex_none()
+            .w_auto()
+            .self_start()
+            .px_2()
+            .py_1()
+            .rounded(px(6.))
+            .bg(tint)
+            .text_color(cx.theme().primary_foreground)
+            .font_weight(FontWeight::SEMIBOLD)
+            .cursor_pointer()
+            .on_click(move |_, _, cx| open_settings(url, cx))
+            .aria_label(label.clone())
+            .child(label)
+            .test_support()
+            .into_any_element()
+    });
+    notice(id, tint, phrase, help, settings, dismiss, cx)
+}
+
+/// Un aviso de la voz con su qué hacer debajo. El color del botón solo no
+/// se lee (así llegó la foto de Windows de la 585).
+fn notice(id: &'static str, tint: Hsla, phrase: String, help: Option<String>, action: Option<AnyElement>, dismiss: Option<&'static str>, cx: &App) -> Stateful<Div> {
+    let foreground = cx.theme().foreground;
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_start()
+        .gap_2()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(tint.opacity(0.4))
+        .bg(tint.opacity(0.08))
+        .px_3()
+        .py(px(10.))
+        .text_size(px(13.))
+        .leading_sm()
+        .child(Icon::new(Lucide::CircleAlert).size(px(15.)).flex_none().mt(px(2.)).text_color(tint))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().id(SharedString::from(format!("{id}-text"))).font_weight(FontWeight::SEMIBOLD).text_color(tint).aria_label(phrase.clone()).child(phrase).test_support())
+                .children(help.map(|help| div().id(SharedString::from(format!("{id}-help"))).text_color(foreground).aria_label(help.clone()).child(help).test_support()))
+                .children(action),
+        )
+        .children(dismiss.map(|dismiss| {
+            div()
+                .id(dismiss)
+                .flex_none()
+                .rounded(px(4.))
+                .p(px(2.))
+                .text_color(tint)
+                .cursor_pointer()
+                .on_click(|_, _, cx| Backend::core(cx).voice().clear_error())
+                .aria_label(tr(cx, "common:last.dismiss"))
+                .child(Icon::new(Lucide::X).size_3p5())
+                .test_support()
+        }))
+}
+
+/// El fallo de entrar a la voz de este canal, dicho con su qué hacer, encima
+/// de lo que se escribe; hasta que se quita o se vuelve a intentar.
+fn failure_banner(space_id: &str, cx: &App) -> Option<AnyElement> {
+    let state = voice(cx);
+    let error = state.error.as_ref().filter(|error| state.phase == VoicePhase::Out && error.space_id.as_deref() == Some(space_id))?;
+    let phrase = voice_error_phrase(error, locale(cx));
+    Some(voice_notice("voice-failure", cx.theme().danger, phrase, &error.code, Some("voice-failure-dismiss"), cx).mx_3().mb_2().test_support().into_any_element())
+}
+
 /// Encima de lo que se escribe, en un canal donde se está hablando y tú no:
 /// sin esto te enteras de la conversación en curso media hora tarde. Se va
-/// en cuanto entras.
+/// en cuanto entras. Si entrar acaba de fallar, en su sitio va el porqué.
 pub fn in_call_banner(space_id: &str, cx: &App) -> Option<AnyElement> {
+    if let Some(failure) = failure_banner(space_id, cx) {
+        return Some(failure);
+    }
     let peers = occupants(space_id, cx);
     if peers.is_empty() || voice(cx).in_channel(space_id) {
         return None;
@@ -671,6 +818,12 @@ pub fn stage(extras: StageExtras, cx: &App) -> AnyElement {
             }
         }
     };
+    // Dentro sin micrófono: se dice por qué y qué hacer, sin cerrar nada.
+    let listening = state.listen_only.as_ref().map(|code| {
+        let reason = voice_error_phrase(&cac_core::VoiceError { code: code.clone(), message: String::new(), space_id: None }, lang);
+        let phrase = cac_core::text_with(lang, "common:voice.listenOnly", &[("reason", &reason)]);
+        voice_notice("voice-listen-only", theme.warning, phrase, code, None, cx).mx_4().mb_2().test_support()
+    });
     let error = state.error.as_ref().map(|error| {
         let phrase = voice_error_phrase(error, lang);
         div()
@@ -742,6 +895,7 @@ pub fn stage(extras: StageExtras, cx: &App) -> AnyElement {
                 .test_support(),
         )
         .child(div().relative().flex_1().min_h_0().p_5().child(body))
+        .children(listening)
         .children(error)
         .children(extras.ring_row)
         .child(controls(&state, extras.settings_button, cx))
@@ -1193,9 +1347,17 @@ mod tests {
     }
 
     fn open_polling_every(server: &FakeServer, every: Duration, cx: &mut TestAppContext) -> (AnyWindowHandle, Arc<FakeEngine>, gpui_kit::Entity<Workspace>) {
-        server.install_with(cx, move |config| config.voice_presence_every = every);
         let engine = Arc::new(FakeEngine::default());
-        cx.update(|cx| Backend::core(cx).set_voice_engine(engine.clone()));
+        let (window, workspace) = open_with_engine(server, every, Some(engine.clone()), cx);
+        (window, engine, workspace)
+    }
+
+    /// Sin motor es como abre la nativa en macOS y Windows, hoy.
+    fn open_with_engine(server: &FakeServer, every: Duration, engine: Option<Arc<FakeEngine>>, cx: &mut TestAppContext) -> (AnyWindowHandle, gpui_kit::Entity<Workspace>) {
+        server.install_with(cx, move |config| config.voice_presence_every = every);
+        if let Some(engine) = engine {
+            cx.update(|cx| Backend::core(cx).set_voice_engine(engine));
+        }
         sign_in(cx);
         let window = cx.update(|cx| {
             let options = WindowOptions {
@@ -1204,7 +1366,7 @@ mod tests {
             };
             gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Workspace::new(window, cx))).expect("open test window")
         });
-        (window.0, engine, window.1)
+        (window.0, window.1)
     }
 
     fn on_screen(window: AnyWindowHandle, id: &str, cx: &mut TestAppContext) -> bool {
@@ -1463,7 +1625,112 @@ mod tests {
         click(window, "voice-join", cx);
         wait_until(cx, "el fallo", |cx| label(window, "voice-join", cx) == "No se encontró ningún micrófono.");
         assert!(on_screen(window, "conversation", cx), "la sala se cierra");
+        // Y en un aviso que se lee, con qué hacer, hasta que se quita.
+        assert_eq!(label(window, "voice-failure-text", cx), "No se encontró ningún micrófono.");
+        let help = super::help_key("voice-no-mic", crate::system::Os::current()).expect("sin micrófono hay algo que hacer");
+        assert_eq!(label(window, "voice-failure-help", cx), cac_core::text(cac_core::Locale::Es, help));
+        click(window, "voice-failure-dismiss", cx);
+        wait_until(cx, "el aviso se quita", |cx| !on_screen(window, "voice-failure", cx));
+        assert_eq!(label(window, "voice-join", cx), "Entrar al canal de voz", "quitar el aviso deja el botón en rojo");
         stop(cx);
+    }
+
+    /// Sin motor (la nativa en Windows, hoy) el botón lo dice en el acto y
+    /// sin abrir la sala; el aviso dice con qué sí se puede llamar.
+    ///
+    /// Roturas que atrapa: el parpadeo de la 585 (la sala se abre y se
+    /// cierra sola); un aviso sin qué hacer.
+    #[gpui_kit::test]
+    fn without_an_engine_the_door_says_so_without_a_flicker(cx: &mut TestAppContext) {
+        let server = server();
+        let (window, _) = open_with_engine(&server, Duration::from_millis(100), None, cx);
+        to_product(window, cx);
+        click(window, "voice-join", cx);
+        wait_until(cx, "el fallo", |cx| on_screen(window, "voice-failure", cx));
+        assert!(!on_screen(window, "voice-stage", cx), "la sala se abrió sin motor");
+        assert_eq!(label(window, "voice-failure-text", cx), "Las llamadas todavía no están en esta app.");
+        assert_eq!(label(window, "voice-failure-help", cx), cac_core::text(cac_core::Locale::Es, "common:voice.notInThisAppHelp"));
+        assert_eq!(requests(&server, "POST", "/api/v1/task-spaces/a/voice/token"), 0, "pidió el pase sin motor con el que entrar");
+        stop(cx);
+    }
+
+    /// Sin micrófono se entra a escuchar, y la sala dice por qué y qué hacer.
+    ///
+    /// Roturas que atrapa: quedarse dentro sin saber que nadie te oye; un
+    /// aviso que no dice el motivo o no dice qué hacer.
+    #[gpui_kit::test]
+    fn without_a_microphone_the_stage_says_you_only_listen(cx: &mut TestAppContext) {
+        let server = server();
+        let (window, _engine) = open(&server, cx);
+        to_product(window, cx);
+        click(window, "voice-join", cx);
+        wait_until(cx, "dentro de la sala", |cx| on_screen(window, "voice-tile-u1", cx));
+        assert!(!on_screen(window, "voice-listen-only", cx), "con micrófono dice que sólo escuchas");
+        tell(cx, VoiceEvent::MicUnavailable { code: "voice-mic-open".into() });
+        wait_until(cx, "el aviso", |cx| on_screen(window, "voice-listen-only", cx));
+        let reason = cac_core::text(cac_core::Locale::Es, "errors:voice-mic-open");
+        assert_eq!(label(window, "voice-listen-only-text", cx), format!("Estás sólo escuchando: {reason}"));
+        let help = super::help_key("voice-mic-open", crate::system::Os::current()).expect("sin permiso hay algo que hacer");
+        assert_eq!(label(window, "voice-listen-only-help", cx), cac_core::text(cac_core::Locale::Es, help));
+        stop(cx);
+    }
+
+    /// «Activar micrófono» abre de un clic la página de los ajustes del
+    /// micrófono de su sistema; en Linux, que no la tiene, se dice qué
+    /// revisar.
+    ///
+    /// Roturas que atrapa: un botón que abre la página de otro sistema, o
+    /// ninguna; ofrecerlo en Linux, donde no hay página que abrir; quitar en
+    /// Linux el qué revisar.
+    #[gpui_kit::test]
+    fn the_enable_microphone_button_opens_the_systems_page(cx: &mut TestAppContext) {
+        use crate::system::Os;
+        let server = server();
+        let (window, engine) = open(&server, cx);
+        let opened = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = opened.clone();
+        cx.update(|cx| {
+            cx.set_global(super::ThisOs(Os::Windows));
+            cx.set_global(super::SettingsOpener(Arc::new(move |url| seen.lock().unwrap().push(url.to_string()))));
+        });
+        *engine.fail.lock().unwrap() = Some("voice-mic-open".into());
+        to_product(window, cx);
+        click(window, "voice-join", cx);
+        wait_until(cx, "el aviso", |cx| on_screen(window, "voice-failure-settings", cx));
+        assert_eq!(label(window, "voice-failure-settings", cx), "Activar micrófono");
+        click(window, "voice-failure-settings", cx);
+        assert_eq!(*opened.lock().unwrap(), ["ms-settings:privacy-microphone"]);
+
+        cx.update(|cx| cx.set_global(super::ThisOs(Os::MacOs)));
+        click(window, "voice-failure-settings", cx);
+        assert_eq!(opened.lock().unwrap().last().map(String::as_str), Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"));
+
+        cx.update(|cx| cx.set_global(super::ThisOs(Os::Linux)));
+        assert!(!on_screen(window, "voice-failure-settings", cx), "en Linux ofrece una página que no existe");
+        assert_eq!(label(window, "voice-failure-help", cx), cac_core::text(cac_core::Locale::Es, "common:voice.micHelpLinux"));
+        stop(cx);
+    }
+
+    /// Qué se ofrece ante cada fallo, en cada sistema.
+    ///
+    /// Roturas que atrapa: perder el botón para un fallo del micrófono
+    /// («no hay» incluido: sin permiso, Windows puede no enseñar ninguno);
+    /// ofrecerlo para un fallo que no es del micrófono; quedarse sin qué
+    /// hacer cuando no hay micrófono o no hay motor.
+    #[test]
+    fn each_failure_offers_what_its_system_can_do() {
+        use super::{help_key, mic_settings_url};
+        use crate::system::Os;
+        for code in ["voice-no-mic", "voice-mic-open", "voice-mic-timeout", "voice-mic-thread-died"] {
+            assert_eq!(mic_settings_url(code, Os::Windows), Some("ms-settings:privacy-microphone"), "{code}");
+            assert_eq!(mic_settings_url(code, Os::MacOs), Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"), "{code}");
+            assert_eq!(mic_settings_url(code, Os::Linux), None, "{code}");
+            assert_eq!(help_key(code, Os::Linux), Some("common:voice.micHelpLinux"), "{code}");
+        }
+        assert_eq!(help_key("voice-no-mic", Os::Windows), Some("common:voice.plugMic"));
+        assert_eq!(help_key("voice-mic-open", Os::Windows), None, "con botón, sin instrucciones");
+        assert_eq!(help_key("voice-not-in-this-app", Os::Windows), Some("common:voice.notInThisAppHelp"));
+        assert_eq!((help_key("voice-connect", Os::Windows), mic_settings_url("voice-connect", Os::Windows)), (None, None));
     }
 
     /// Entra a «Producto» con Luis y Eva dentro y vídeo de mentira.

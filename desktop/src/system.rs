@@ -71,6 +71,23 @@ pub fn cache_dir(os: Os, var: impl Fn(&str) -> Option<String>) -> Option<PathBuf
     Some(base.join(APP_DIR))
 }
 
+/// Dónde deja la app su diario (`file_log.rs`), donde cada sistema guarda
+/// los logs de sus apps: lo que se le pide a quien está lejos que mande.
+/// `None` si la máquina no dice dónde vive su usuario.
+pub fn logs_dir(os: Os, var: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    match os {
+        Os::Linux => {
+            let state = match set(&var, "XDG_STATE_HOME") {
+                Some(state) => PathBuf::from(state),
+                None => PathBuf::from(set(&var, "HOME")?).join(".local").join("state"),
+            };
+            Some(state.join(APP_DIR).join("logs"))
+        }
+        Os::MacOs => Some(PathBuf::from(set(&var, "HOME")?).join("Library").join("Logs").join(APP_DIR)),
+        Os::Windows => Some(PathBuf::from(set(&var, "LOCALAPPDATA")?).join(APP_DIR).join("logs")),
+    }
+}
+
 /// Con qué servidor habla.
 pub fn server_url(var: impl Fn(&str) -> Option<String>) -> String {
     set(&var, SERVER_VAR).unwrap_or_else(|| DEFAULT_SERVER.to_string())
@@ -115,7 +132,7 @@ pub fn preferred_languages() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{cache_dir, data_dir, server_url, system_language, Os, DEFAULT_SERVER};
+    use super::{cache_dir, data_dir, logs_dir, server_url, system_language, Os, DEFAULT_SERVER};
     use std::path::PathBuf;
 
     fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
@@ -177,6 +194,28 @@ mod tests {
         );
         assert_eq!(cache_dir(Os::Linux, env(&[("HOME", " ")])), None);
         assert_eq!(cache_dir(Os::Windows, env(&home)), None);
+    }
+
+    /// El diario va donde cada sistema guarda los logs, aparte de la sesión.
+    ///
+    /// Roturas que atrapa: escribirlo junto a la sesión (quien manda la
+    /// carpeta de logs mandaría su refresh); en Windows, en `APPDATA`, que
+    /// viaja con el perfil; escribir en una ruta relativa sin `HOME`.
+    #[test]
+    fn the_logs_live_where_each_system_keeps_logs() {
+        let home = [("HOME", "/home/ana")];
+        assert_eq!(logs_dir(Os::Linux, env(&home)), Some(PathBuf::from("/home/ana/.local/state/cac-desktop/logs")));
+        assert_eq!(logs_dir(Os::Linux, env(&[("HOME", "/home/ana"), ("XDG_STATE_HOME", "/estado")])), Some(PathBuf::from("/estado/cac-desktop/logs")));
+        assert_eq!(logs_dir(Os::MacOs, env(&home)), Some(PathBuf::from("/home/ana/Library/Logs/cac-desktop")));
+        assert_eq!(
+            logs_dir(Os::Windows, env(&[("APPDATA", "C:/Users/ana/AppData/Roaming"), ("LOCALAPPDATA", "C:/Users/ana/AppData/Local")])),
+            Some(PathBuf::from("C:/Users/ana/AppData/Local").join("cac-desktop").join("logs"))
+        );
+        assert_eq!(logs_dir(Os::Linux, env(&[("HOME", " ")])), None);
+        assert_eq!(logs_dir(Os::Windows, env(&home)), None);
+        for os in [Os::Linux, Os::MacOs] {
+            assert_ne!(logs_dir(os, env(&home)), data_dir(os, env(&home)), "{os:?}: los logs junto a la sesión");
+        }
     }
 
     /// Habla con el servidor de cac, salvo que se le diga otro.

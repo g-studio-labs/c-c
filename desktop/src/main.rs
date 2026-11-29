@@ -30,6 +30,7 @@ mod drop_wake;
 mod docs;
 mod docs_module;
 mod editor;
+mod file_log;
 mod files;
 mod identity;
 mod inbox;
@@ -77,24 +78,6 @@ use std::sync::Arc;
 use cac_core::{Config, FileStorage};
 use gpui_kit::*;
 
-/// Lo que GPUI cuenta de sí mismo, a la salida de errores.
-///
-/// Sólo con `CAC_LOG=1`. Está para medir: ante una ventana que se pinta mal,
-/// lo primero es saber qué tarjeta y qué modo eligió GPUI, no suponerlo.
-struct StderrLog;
-
-impl log::Log for StderrLog {
-    fn enabled(&self, metadata: &log::Metadata) -> bool {
-        metadata.level() <= log::Level::Info
-    }
-    fn log(&self, record: &log::Record) {
-        if self.enabled(record.metadata()) {
-            eprintln!("[{}] {}: {}", record.level(), record.target(), record.args());
-        }
-    }
-    fn flush(&self) {}
-}
-
 /// La variable con la que GPUI deja fijar la gráfica. El nombre es de Zed.
 const GPUI_DEVICE_VAR: &str = "ZED_DEVICE_ID";
 /// La de cac, para quien de verdad quiera fijarla en esta app.
@@ -111,9 +94,22 @@ fn device_to_ask_for(var: impl Fn(&str) -> Option<String>) -> Option<String> {
 }
 
 fn main() {
-    if std::env::var_os("CAC_LOG").is_some() {
-        let _ = log::set_logger(&StderrLog).map(|()| log::set_max_level(log::LevelFilter::Info));
+    let mut logs_folder = None;
+    // El diario, a su fichero (`file_log.rs`). Con `CAC_LOG=1` también a la
+    // salida de errores, y todo desde `Info`: ante una ventana que se pinta
+    // mal, lo primero es saber qué tarjeta y qué modo eligió GPUI.
+    let echo = std::env::var_os("CAC_LOG").is_some();
+    if let Some(dir) = system::logs_dir(system::Os::current(), |name| std::env::var(name).ok()) {
+        file_log::FileLog::new(dir.clone(), echo).install();
+        logs_folder = Some(dir);
     }
+    log::info!(
+        "cac-desktop v{} en {} {}; voz: {}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        if cfg!(target_os = "linux") { "con motor" } else { "sin motor en este sistema (command-and-control-426)" }
+    );
 
     // Antes de arrancar GPUI y sin más hilos: es cuando se puede tocar el
     // entorno sin que nadie lo esté leyendo.
@@ -185,6 +181,9 @@ fn main() {
             std::process::exit(1);
         }
         sound::install(Arc::new(sound::Speaker::new()), cx);
+        if let Some(dir) = logs_folder.clone() {
+            cx.set_global(file_log::LogsFolder(dir));
+        }
         // Los diagramas mermaid ya dibujados se guardan en la caché del
         // sistema: se ven sin red y no se vuelven a dibujar.
         diagrams::Diagrams::install(system::cache_dir(system::Os::current(), var), cx);
