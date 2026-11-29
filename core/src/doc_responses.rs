@@ -243,6 +243,7 @@ impl MemberPoints {
                             messages.push(message);
                         }
                     }
+                    // El orden por `seq` ya lo manda el servidor: sin esta línea nada cambia mientras siga haciéndolo (equivalente a propósito; es la red de seguridad).
                     messages.sort_by_key(|message| message.seq);
                     incoming.messages = messages;
                     *known = incoming;
@@ -412,7 +413,7 @@ pub struct ShareOptions {
     /// Los nombres que se le ofrecen a quien responde. Una ayuda y no una
     /// valla: nadie se identifica de verdad.
     pub roster: Vec<String>,
-    /// A quién va el enlace («Equipo Galena»): un enlace por audiencia.
+    /// A quién va el enlace («Equipo de ejemplo»): un enlace por audiencia.
     pub audience: String,
     pub sees: ShareSees,
     /// La tarea cuyos seguidores se enteran de cada respuesta.

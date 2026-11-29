@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use cac_core::{Config, Core, NodeKind, Session, Storage};
+use cac_core::{Config, Core, NodeKind, Session, Storage, MAX_ATTACHMENT_BYTES};
 use serde_json::{json, Value};
 use wiremock::matchers::{body_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -221,6 +221,43 @@ async fn a_member_reply_goes_to_the_point_or_to_the_whole_page_with_or_without_a
     let form = server.received_requests().await.unwrap().into_iter().find(|r| r.url.path().ends_with("/_/messages")).unwrap();
     let text = String::from_utf8_lossy(&form.body).into_owned();
     assert!(text.contains("name=\"body\"\r\n\r\nmira esto") && text.contains("name=\"file\"; filename=\"captura.png\""));
+}
+
+/// Un fichero mayor que el tope no sale: se rechaza antes del viaje.
+///
+/// Roturas que atrapa: quitar la comprobación de `reply_point` y mandar al
+/// servidor un fichero de más para que sea él quien diga que no.
+#[tokio::test]
+async fn a_reply_file_over_the_cap_is_refused_before_any_request() {
+    let (server, core) = rig().await;
+    let huge = vec![0u8; MAX_ATTACHMENT_BYTES + 1];
+    let error = core.doc_shares().reply_point(NodeKind::List, "l1", "p1", "1.1", "mira", Some(("enorme.bin", huge))).await.unwrap_err();
+    assert!(matches!(&error, cac_core::ApiError::Server { code, .. } if code == "too-large"), "{error:?}");
+    assert!(server.received_requests().await.unwrap().is_empty(), "el fichero salió al servidor");
+}
+
+/// Un `body` que contiene la frontera que se usaría de entrada no corta el
+/// formulario: la frontera elegida es otra y el cuerpo se lee entero.
+///
+/// Roturas que atrapa: elegir la frontera mirando sólo el fichero, de modo que
+/// el texto de quien contesta (un agente que cita un multipart) parta el
+/// formulario antes de tiempo.
+#[tokio::test]
+async fn a_body_that_contains_the_boundary_does_not_cut_the_form() {
+    let (server, core) = rig().await;
+    let message = json!({ "id": "m1", "seq": 3, "kind": "message", "author": { "name": "Ana Ruiz", "external": false, "verified": true, "viaAgent": false }, "body": "x", "baseHashStale": false, "stale": false, "createdAt": "2026-11-29T10:00:00Z" });
+    Mock::given(method("POST")).and(path("/api/v1/docs/list/l1/pages/p1/points/1.1/messages"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "success": true, "data": message }))).expect(1).mount(&server).await;
+    let body = "cito un formulario:\r\n------cac-file-00000000\r\nContent-Disposition: form-data; name=\"x\"";
+    core.doc_shares().reply_point(NodeKind::List, "l1", "p1", "1.1", body, Some(("a.png", vec![1, 2, 3]))).await.unwrap();
+    let request = server.received_requests().await.unwrap().remove(0);
+    let content_type = request.headers.get("content-type").unwrap().to_str().unwrap().to_string();
+    let boundary = content_type.strip_prefix("multipart/form-data; boundary=").expect("dice su frontera");
+    assert_ne!(boundary, "----cac-file-00000000", "la frontera está dentro del body");
+    let text = String::from_utf8_lossy(&request.body).into_owned();
+    assert_eq!(text.matches(&format!("--{boundary}\r\n")).count(), 2, "{text}");
+    assert!(text.contains(&format!("name=\"body\"\r\n\r\n{body}\r\n--{boundary}\r\n")), "{text}");
+    assert!(text.ends_with(&format!("\r\n--{boundary}--\r\n")));
 }
 
 /// Marcar un punto es un PATCH a ese punto con sólo lo que se dijo (lo demás,

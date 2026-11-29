@@ -1,23 +1,23 @@
 {
   "cases": [
     {
-      "name": "doctorinigo",
-      "body": "# Propuestas SEO · doctorinigo.com\n\n## 1. Títulos\n\n| # | Página | Hoy | Propuesta |\n|---|---|---|---|\n| [[1.1 aprobar]] | Inicio | Dr. Iñigo | Dr. Iñigo · Cirujano plástico en CDMX |\n| [[1.2]] | Rinoplastia | Rinoplastia | Rinoplastia en CDMX \\| Dr. Iñigo |\n\n## 3. Imágenes\n\n| # | Página | Hoy | Propuesta |\n|---|---|---|---|\n| [[3.1 aprobar]] | Portada | ![hoy](/api/v1/docs/d/attachments/a1/raw) | ![propuesta](/api/v1/docs/d/attachments/a2/raw) |\n\n## 4. Preguntas para el doctor\n\n- [[4.1 dato]] ¿La foto es el doctor? Si no, ¿cuál ponemos?\n- [[4.2 aprobar]] ¿El logo es el oficial y se puede usar?\n  Lo tomamos de la página de contacto.\n",
+      "name": "clinic",
+      "body": "# Propuestas SEO · clinic-demo.example\n\n## 1. Títulos\n\n| # | Página | Hoy | Propuesta |\n|---|---|---|---|\n| [[1.1 aprobar]] | Inicio | Dra. Demo | Dra. Demo · Cirujano plástico en CDMX |\n| [[1.2]] | Rinoplastia | Rinoplastia | Rinoplastia en CDMX \\| Dra. Demo |\n\n## 3. Imágenes\n\n| # | Página | Hoy | Propuesta |\n|---|---|---|---|\n| [[3.1 aprobar]] | Portada | ![hoy](/api/v1/docs/d/attachments/a1/raw) | ![propuesta](/api/v1/docs/d/attachments/a2/raw) |\n\n## 4. Preguntas para el doctor\n\n- [[4.1 dato]] ¿La foto es el doctor? Si no, ¿cuál ponemos?\n- [[4.2 aprobar]] ¿El logo es el oficial y se puede usar?\n  Lo tomamos de la página de contacto.\n",
       "points": [
         {
           "id": "1.1",
           "kind": "aprobar",
           "options": [],
-          "text": "Inicio | Dr. Iñigo | Dr. Iñigo · Cirujano plástico en CDMX",
-          "hash": "3965346e9b576c2fa5a0cb10b7a26337864b248af1d2ccbdfbf05ff30b823737",
+          "text": "Inicio | Dra. Demo | Dra. Demo · Cirujano plástico en CDMX",
+          "hash": "d24162a598f8a95315cb0d7c82dd52a2abc5b2a85adcb3d1d774672e28986f2a",
           "block": "row"
         },
         {
           "id": "1.2",
           "kind": "aprobar",
           "options": [],
-          "text": "Rinoplastia | Rinoplastia | Rinoplastia en CDMX | Dr. Iñigo",
-          "hash": "5ab59315ad8ab40bce9c2393692a9b72cd7526bc471b6cc946782dbf018e02aa",
+          "text": "Rinoplastia | Rinoplastia | Rinoplastia en CDMX | Dra. Demo",
+          "hash": "fa46745335c426a4b6ccfaf7894a6b5e77fbdddbd7152f1faa90818937d54399",
           "block": "row"
         },
         {
@@ -48,8 +48,8 @@
       "warnings": []
     },
     {
-      "name": "spectank",
-      "body": "# Oferta Spectank\n\n## 1. Título de la portada [[1 elegir:A,B]]\n\nA: Instala tu spectank en un día\nB: Spectank, agua limpia en tu casa\n\n## 2. Descripción [[2 elegir:A,B,C]]\n\nA: Primera\nB: Segunda\nC: Tercera\n\n### Notas del punto 2\n\nTexto que cuelga del 2.\n\n## 3. Garantía [[3 aprobar]]\n\nCinco años de garantía.\n",
+      "name": "filter",
+      "body": "# Oferta Filtro Demo\n\n## 1. Título de la portada [[1 elegir:A,B]]\n\nA: Instala tu filtro en un día\nB: Filtro Demo, agua limpia en tu casa\n\n## 2. Descripción [[2 elegir:A,B,C]]\n\nA: Primera\nB: Segunda\nC: Tercera\n\n### Notas del punto 2\n\nTexto que cuelga del 2.\n\n## 3. Garantía [[3 aprobar]]\n\nCinco años de garantía.\n",
       "points": [
         {
           "id": "1",
@@ -58,8 +58,8 @@
             "A",
             "B"
           ],
-          "text": "1. Título de la portada A: Instala tu spectank en un día B: Spectank, agua limpia en tu casa",
-          "hash": "6cf422dda278267e139d00a4857f1997e122735bed7834556a7f469a9b5e9d8c",
+          "text": "1. Título de la portada A: Instala tu filtro en un día B: Filtro Demo, agua limpia en tu casa",
+          "hash": "7ec1cacfd2a9ba542283aa76d4df632f5132633efffdbd791c0bea49b712af1b",
           "block": "heading"
         },
         {
@@ -86,8 +86,8 @@
       "warnings": []
     },
     {
-      "name": "casayaax",
-      "body": "# Casa Yaax\n\n**Garrafón en portada** [[garrafon-portada]] Cambiar la foto del garrafón por la de la casa.\n\nTexto suelto sin punto.\n\n[[casa-1 dato]] Qué nombre de colonia usamos en la descripción.\n",
+      "name": "house",
+      "body": "# Casa Demo\n\n**Garrafón en portada** [[garrafon-portada]] Cambiar la foto del garrafón por la de la casa.\n\nTexto suelto sin punto.\n\n[[casa-1 dato]] Qué nombre de colonia usamos en la descripción.\n",
       "points": [
         {
           "id": "garrafon-portada",
@@ -109,15 +109,15 @@
       "warnings": []
     },
     {
-      "name": "desiflu",
-      "body": "# Desiflu\n\n## Títulos\n\n1. [[t1 aprobar]] Desiflu · jarabe para la gripa\n2. [[t2 elegir:hoy,nuevo]] Desiflu D · antigripal\n\n| Imagen | Estado |\n|--|--|\n| [[i1 aprobar]] | Pendiente |\n\n\u003e [[q1 dato]] ¿Cuál es el precio vigente?\n",
+      "name": "syrup",
+      "body": "# Jarabe Demo\n\n## Títulos\n\n1. [[t1 aprobar]] Jarabe Demo · jarabe para la gripa\n2. [[t2 elegir:hoy,nuevo]] Jarabe D · antigripal\n\n| Imagen | Estado |\n|--|--|\n| [[i1 aprobar]] | Pendiente |\n\n\u003e [[q1 dato]] ¿Cuál es el precio vigente?\n",
       "points": [
         {
           "id": "t1",
           "kind": "aprobar",
           "options": [],
-          "text": "Desiflu · jarabe para la gripa",
-          "hash": "690b6192397327babf65daf6b10c7e68051c8417df98496c44c7c1831737d50b",
+          "text": "Jarabe Demo · jarabe para la gripa",
+          "hash": "c9141f20a7a67ae4697d67b15cb63b111fe969d44aac150a0587ba35f5114834",
           "block": "item"
         },
         {
@@ -127,8 +127,8 @@
             "hoy",
             "nuevo"
           ],
-          "text": "Desiflu D · antigripal",
-          "hash": "95e285e2792ed90224e8aa928b8a529612e53be9d951045ed760b7c21b2b1e81",
+          "text": "Jarabe D · antigripal",
+          "hash": "65400660d9ae31d19079f942e005bb87fcba63521c8407651b1fd4da75e39341",
           "block": "item"
         },
         {
@@ -171,6 +171,218 @@
           "options": [],
           "text": "Pregunta",
           "hash": "afe75b7047aff63fc0333f10e763aeeb655f8dc02b211eada92b8d307972486f",
+          "block": "item"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "crlf_body",
+      "body": "- [[1]] uno\r\n- [[2 aprobar]] dos\r\n\r\n| [[3]] | celda |\r\n",
+      "points": [
+        {
+          "id": "1",
+          "kind": "aprobar",
+          "options": [],
+          "text": "uno",
+          "hash": "bf0ec3694e122e067d9964a38ec7d8415781df4b24f442ad767b4621fb98f8c5",
+          "block": "item"
+        },
+        {
+          "id": "2",
+          "kind": "aprobar",
+          "options": [],
+          "text": "dos",
+          "hash": "c1299854f2b209632ab22aeb848c24c2b02da4b37ecf93a830ee9c7f6f809924",
+          "block": "item"
+        },
+        {
+          "id": "3",
+          "kind": "aprobar",
+          "options": [],
+          "text": "celda",
+          "hash": "7c726d58c5007ccaae9f9a20b55c9c4f11f0045c5d36b7575268eac12cd6cd62",
+          "block": "row"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "form_feed_separates_id_and_kind",
+      "body": "- [[1\faprobar]] texto",
+      "points": [
+        {
+          "id": "1",
+          "kind": "aprobar",
+          "options": [],
+          "text": "texto",
+          "hash": "f46e3b17a6b639e5efddc3d1498ad73491599c22220f7ef6e14772f4ee25b913",
+          "block": "item"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "carriage_return_separates_id_and_kind",
+      "body": "- [[2\raprobar]] texto",
+      "points": [
+        {
+          "id": "2",
+          "kind": "aprobar",
+          "options": [],
+          "text": "texto",
+          "hash": "f46e3b17a6b639e5efddc3d1498ad73491599c22220f7ef6e14772f4ee25b913",
+          "block": "item"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "form_feed_after_the_bullet",
+      "body": "-\f[[3]] texto",
+      "points": [
+        {
+          "id": "3",
+          "kind": "aprobar",
+          "options": [],
+          "text": "texto",
+          "hash": "f46e3b17a6b639e5efddc3d1498ad73491599c22220f7ef6e14772f4ee25b913",
+          "block": "item"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "carriage_return_after_the_bullet",
+      "body": "1.\r[[4]] texto",
+      "points": [
+        {
+          "id": "4",
+          "kind": "aprobar",
+          "options": [],
+          "text": "texto",
+          "hash": "f46e3b17a6b639e5efddc3d1498ad73491599c22220f7ef6e14772f4ee25b913",
+          "block": "item"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "plus_bullet",
+      "body": "+ [[1]] texto con más",
+      "points": [
+        {
+          "id": "1",
+          "kind": "aprobar",
+          "options": [],
+          "text": "texto con más",
+          "hash": "e0b8650e4ef3b78856b0612e2708976a42313160fdc5db3411ae79f1ebbcd00b",
+          "block": "item"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "seven_hashes_is_not_a_heading",
+      "body": "####### [[2]] no es título\n\n###### [[3]] sí lo es",
+      "points": [
+        {
+          "id": "2",
+          "kind": "aprobar",
+          "options": [],
+          "text": "####### no es título",
+          "hash": "3889667451cdb88eb7ac1f323da4d798aa0579ca89b6a98eafef8822a906997b",
+          "block": "paragraph"
+        },
+        {
+          "id": "3",
+          "kind": "aprobar",
+          "options": [],
+          "text": "sí lo es",
+          "hash": "111ba15b1e0793b38c284172e879fb1281cb519e933ead36c4f06d2e8e50b40c",
+          "block": "heading"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "tilde_fence",
+      "body": "~~~\n[[1]] dentro de la valla\n~~~\n\n- [[2]] fuera",
+      "points": [
+        {
+          "id": "2",
+          "kind": "aprobar",
+          "options": [],
+          "text": "fuera",
+          "hash": "3b57c8ad922f4dc6203079a85fa8dfc93dca8e92ac862bfd300a7b966d111644",
+          "block": "item"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "separator_without_dashes",
+      "body": "| a | b |\n|:|:|\n| [[1]] | celda |",
+      "points": [
+        {
+          "id": "1",
+          "kind": "aprobar",
+          "options": [],
+          "text": "celda",
+          "hash": "7c726d58c5007ccaae9f9a20b55c9c4f11f0045c5d36b7575268eac12cd6cd62",
+          "block": "row"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "tab_continuation",
+      "body": "- [[1]] primera línea\n\tcontinúa con tabulador\n- [[2]] otra",
+      "points": [
+        {
+          "id": "1",
+          "kind": "aprobar",
+          "options": [],
+          "text": "primera línea continúa con tabulador",
+          "hash": "77754cb243fbddc9e7f479ca33e6a8c20f81f87d0639daec8df4db0135c452a4",
+          "block": "item"
+        },
+        {
+          "id": "2",
+          "kind": "aprobar",
+          "options": [],
+          "text": "otra",
+          "hash": "a138a1bc2fcb7314e0bb69dff5ff32c32851554476e3f65742649f2b7ae8beff",
+          "block": "item"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "fence_inside_a_heading_section",
+      "body": "## Título [[3]]\n\nTexto\n\n```\ncódigo\n# no es título\n```\n\nDespués",
+      "points": [
+        {
+          "id": "3",
+          "kind": "aprobar",
+          "options": [],
+          "text": "Título Texto Después",
+          "hash": "8626e147f007d96590e810c064ae1ede424ec25c0254f0780310473d09f99152",
+          "block": "heading"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "kind_with_trailing_blanks",
+      "body": "- [[4 dato ]] texto",
+      "points": [
+        {
+          "id": "4",
+          "kind": "dato",
+          "options": [],
+          "text": "texto",
+          "hash": "f46e3b17a6b639e5efddc3d1498ad73491599c22220f7ef6e14772f4ee25b913",
           "block": "item"
         }
       ],

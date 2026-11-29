@@ -8,19 +8,17 @@ import (
 	"time"
 )
 
-// Las cuatro páginas de propuestas SEO del caso real (doctorinigo,
-// spectankoferta, casayaax, desiflu), reducidas a su forma y marcadas como las
-// marcaría el agente: una por cada manera de poner un punto. No son copia
-// literal de las páginas de Galena, que son del cliente.
+// Cuatro páginas de propuestas, con valores inventados, reducidas a su forma y
+// marcadas como las marcaría el agente: una por cada manera de poner un punto.
 const (
-	pageDoctorInigo = `# Propuestas SEO · doctorinigo.com
+	pageClinic = `# Propuestas SEO · clinic-demo.example
 
 ## 1. Títulos
 
 | # | Página | Hoy | Propuesta |
 |---|---|---|---|
-| [[1.1 aprobar]] | Inicio | Dr. Iñigo | Dr. Iñigo · Cirujano plástico en CDMX |
-| [[1.2]] | Rinoplastia | Rinoplastia | Rinoplastia en CDMX \| Dr. Iñigo |
+| [[1.1 aprobar]] | Inicio | Dra. Demo | Dra. Demo · Cirujano plástico en CDMX |
+| [[1.2]] | Rinoplastia | Rinoplastia | Rinoplastia en CDMX \| Dra. Demo |
 
 ## 3. Imágenes
 
@@ -35,12 +33,12 @@ const (
   Lo tomamos de la página de contacto.
 `
 
-	pageSpectank = `# Oferta Spectank
+	pageFilter = `# Oferta Filtro Demo
 
 ## 1. Título de la portada [[1 elegir:A,B]]
 
-A: Instala tu spectank en un día
-B: Spectank, agua limpia en tu casa
+A: Instala tu filtro en un día
+B: Filtro Demo, agua limpia en tu casa
 
 ## 2. Descripción [[2 elegir:A,B,C]]
 
@@ -57,7 +55,7 @@ Texto que cuelga del 2.
 Cinco años de garantía.
 `
 
-	pageCasaYaax = `# Casa Yaax
+	pageHouse = `# Casa Demo
 
 **Garrafón en portada** [[garrafon-portada]] Cambiar la foto del garrafón por la de la casa.
 
@@ -66,12 +64,12 @@ Texto suelto sin punto.
 [[casa-1 dato]] Qué nombre de colonia usamos en la descripción.
 `
 
-	pageDesiflu = `# Desiflu
+	pageSyrup = `# Jarabe Demo
 
 ## Títulos
 
-1. [[t1 aprobar]] Desiflu · jarabe para la gripa
-2. [[t2 elegir:hoy,nuevo]] Desiflu D · antigripal
+1. [[t1 aprobar]] Jarabe Demo · jarabe para la gripa
+2. [[t2 elegir:hoy,nuevo]] Jarabe D · antigripal
 
 | Imagen | Estado |
 |--|--|
@@ -95,16 +93,16 @@ func TestEveryMarkerOfTheFourRealPagesIsFound(t *testing.T) {
 		body string
 		want []string
 	}{
-		{"doctorinigo", pageDoctorInigo, []string{
+		{"clinic", pageClinic, []string{
 			"1.1:row", "1.2:row", "3.1:row", "4.1:item", "4.2:item",
 		}},
-		{"spectank", pageSpectank, []string{
+		{"filter", pageFilter, []string{
 			"1:heading", "2:heading", "3:heading",
 		}},
-		{"casayaax", pageCasaYaax, []string{
+		{"house", pageHouse, []string{
 			"garrafon-portada:paragraph", "casa-1:paragraph",
 		}},
-		{"desiflu", pageDesiflu, []string{
+		{"syrup", pageSyrup, []string{
 			"t1:item", "t2:item", "i1:row", "q1:paragraph",
 		}},
 	}
@@ -122,15 +120,15 @@ func TestEveryMarkerOfTheFourRealPagesIsFound(t *testing.T) {
 }
 
 func TestEachBlockGivesItsTextWithoutTheMarker(t *testing.T) {
-	points, _ := ParsePoints(pageDoctorInigo + "\n" + pageSpectank)
+	points, _ := ParsePoints(pageClinic + "\n" + pageFilter)
 	text := map[string]string{}
 	for _, p := range points {
 		text[p.ID] = p.Text
 	}
 	checks := map[string]string{
-		"1.2": "Rinoplastia | Rinoplastia | Rinoplastia en CDMX | Dr. Iñigo",
+		"1.2": "Rinoplastia | Rinoplastia | Rinoplastia en CDMX | Dra. Demo",
 		"4.2": "¿El logo es el oficial y se puede usar? Lo tomamos de la página de contacto.",
-		"1":   "1. Título de la portada A: Instala tu spectank en un día B: Spectank, agua limpia en tu casa",
+		"1":   "1. Título de la portada A: Instala tu filtro en un día B: Filtro Demo, agua limpia en tu casa",
 	}
 	for id, w := range checks {
 		if text[id] != w {
@@ -287,11 +285,23 @@ func TestTheTextOfAPointIsOneLineAndClipped(t *testing.T) {
 func docPointsContract() map[string]any {
 	nine := "elegir:" + strings.Join(strings.Fields("a b c d e f g h i"), ",")
 	bodies := []struct{ name, body string }{
-		{"doctorinigo", pageDoctorInigo},
-		{"spectank", pageSpectank},
-		{"casayaax", pageCasaYaax},
-		{"desiflu", pageDesiflu},
+		{"clinic", pageClinic},
+		{"filter", pageFilter},
+		{"house", pageHouse},
+		{"syrup", pageSyrup},
 		{"escaped", `| \[\[1.1 elegir:A,B\]\] | Inicio |` + "\n" + `- \[\[4.1 dato\]\] Pregunta`},
+		{"crlf_body", "- [[1]] uno\r\n- [[2 aprobar]] dos\r\n\r\n| [[3]] | celda |\r\n"},
+		{"form_feed_separates_id_and_kind", "- [[1\faprobar]] texto"},
+		{"carriage_return_separates_id_and_kind", "- [[2\raprobar]] texto"},
+		{"form_feed_after_the_bullet", "-\f[[3]] texto"},
+		{"carriage_return_after_the_bullet", "1.\r[[4]] texto"},
+		{"plus_bullet", "+ [[1]] texto con más"},
+		{"seven_hashes_is_not_a_heading", "####### [[2]] no es título\n\n###### [[3]] sí lo es"},
+		{"tilde_fence", "~~~\n[[1]] dentro de la valla\n~~~\n\n- [[2]] fuera"},
+		{"separator_without_dashes", "| a | b |\n|:|:|\n| [[1]] | celda |"},
+		{"tab_continuation", "- [[1]] primera línea\n\tcontinúa con tabulador\n- [[2]] otra"},
+		{"fence_inside_a_heading_section", "## Título [[3]]\n\nTexto\n\n```\ncódigo\n# no es título\n```\n\nDespués"},
+		{"kind_with_trailing_blanks", "- [[4 dato ]] texto"},
 		{"inside_code", "```\n[[1.1]] valla\n```\n\nUsa `[[1.2]]` así y [[1.3]]."},
 		{"two_in_one_block", "| [[2]] [[3]] | celda |\n\n- [[4]] uno\n- [[4 dato]] repetido"},
 		{"one_option", "- [[1 elegir:A]] texto"},

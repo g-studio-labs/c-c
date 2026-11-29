@@ -221,7 +221,7 @@ impl DocShares {
 
     /// Una espera de hasta `seconds` segundos (el servidor la topa a 12): vuelve
     /// en cuanto hay algo nuevo desde `since`.
-    pub async fn wait_points_once(&self, kind: NodeKind, owner_id: &str, page_id: &str, since: i64, seconds: u32) -> Result<PointWait, ApiError> {
+    async fn wait_points_once(&self, kind: NodeKind, owner_id: &str, page_id: &str, since: i64, seconds: u32) -> Result<PointWait, ApiError> {
         self.core.get(&format!("{}/wait?since={}&timeout={}", points_path(kind, owner_id, page_id), since.max(0), seconds.clamp(1, WAIT_CHUNK_SECONDS))).await
     }
 
