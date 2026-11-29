@@ -194,6 +194,10 @@ pub enum VoiceEvent {
     /// No se pudo publicar tu cámara o tu pantalla. `code` es la etiqueta
     /// (`voice-camera-busy`, `voice-screen-denied`…).
     VideoFailed { source: VideoSource, code: String },
+    /// Dentro, pero sin micrófono: no hay ninguno, el sistema lo niega o no
+    /// abre. Se entra sólo a escuchar en vez de quedarse fuera; `code` es la
+    /// etiqueta del motivo (`voice-no-mic`, `voice-mic-open`…).
+    MicUnavailable { code: String },
 }
 
 /// En qué punto está la llamada.
@@ -323,6 +327,9 @@ pub struct VoiceState {
     /// Tu identidad en la sala.
     pub me: Option<String>,
     pub mic: bool,
+    /// Dentro sólo a escuchar, y por qué (la etiqueta del fallo del
+    /// micrófono). Mientras dura, el micrófono no se abre.
+    pub listen_only: Option<String>,
     pub deaf: bool,
     pub recording: Option<VoiceRecording>,
     pub error: Option<VoiceError>,
@@ -378,6 +385,7 @@ impl Default for VoiceState {
             latency_ms: None,
             me: None,
             mic: true,
+            listen_only: None,
             deaf: false,
             recording: None,
             error: None,
@@ -799,6 +807,10 @@ impl Voice {
         if state.phase != VoicePhase::Out {
             self.leave().await;
         }
+        if self.engine().is_none() {
+            self.say_no_engine(Some(space_id.into()));
+            return;
+        }
         let turn = self.next_turn();
         let org_id = org_id.or_else(|| self.core.orgs().state().current_org_id);
         let space_name = space_name.or_else(|| self.core.comms().state().channels.into_iter().find(|channel| channel.space_id == space_id).map(|channel| channel.name));
@@ -847,6 +859,10 @@ impl Voice {
         if state.phase != VoicePhase::Out {
             self.leave().await;
         }
+        if self.engine().is_none() {
+            self.say_no_engine(None);
+            return;
+        }
         let turn = self.next_turn();
         self.change(|state| *state = VoiceState { meet_id: Some(invite_id.into()), phase: VoicePhase::Joining, stage_open: true, ..state.outside() });
         let entry = self.core.call::<MeetToken>("POST", &format!("/api/v1/call-invites/{invite_id}/voice/token"), Some(serde_json::json!({}))).await;
@@ -869,12 +885,19 @@ impl Voice {
         self.connect(entry.url, entry.token, turn, None).await;
     }
 
+    /// Sin motor (la app nativa en macOS y Windows, hoy) se dice en el acto:
+    /// abrir la sala y pedir el pase para cerrarla al segundo era el
+    /// parpadeo de «Entrar a voz» en Windows (command-and-control-585).
+    fn say_no_engine(&self, space_id: Option<String>) {
+        self.change(|state| {
+            *state = VoiceState { error: Some(VoiceError { code: "voice-not-in-this-app".into(), message: String::new(), space_id }), ..state.outside() }
+        });
+    }
+
     /// Conecta con un pase ya pedido. Común a canal y reunión.
     async fn connect(&self, url: String, token: String, turn: u64, space_id: Option<String>) {
         let Some(engine) = self.engine() else {
-            self.change(|state| {
-                *state = VoiceState { error: Some(VoiceError { code: "voice-not-in-this-app".into(), message: String::new(), space_id }), ..state.outside() }
-            });
+            self.say_no_engine(space_id);
             return;
         };
         let noise = self.state().noise_suppression;
@@ -885,10 +908,15 @@ impl Voice {
         }
         match joined {
             Ok(identity) => {
+                // Sin micrófono (`MicUnavailable` llegó mientras entraba) se
+                // queda cerrado: abrirlo aquí diría «se te oye» sin nada.
                 self.change(|state| {
                     state.phase = VoicePhase::In;
+                    state.mic = state.listen_only.is_none();
+                    if !state.mic {
+                        state.muted.insert(identity.clone(), true);
+                    }
                     state.me = Some(identity);
-                    state.mic = true;
                 });
                 engine.watch_video(self.state().stage_open);
                 self.occupancy_soon();
@@ -961,6 +989,10 @@ impl Voice {
     /// instantáneo, y el motor no puede fallar en apagar algo que ya tiene
     /// abierto. Tu recuadro sale del mismo mapa que el de los demás.
     pub fn toggle_mic(&self) {
+        // Sólo a escuchar no hay micrófono que abrir: el aviso ya dice por qué.
+        if self.state().listen_only.is_some() {
+            return;
+        }
         let next = !self.state().mic;
         self.change(|state| {
             state.mic = next;
@@ -1145,6 +1177,13 @@ impl Voice {
                 apply_video(state, identity, source, enabled)
             }),
             VoiceEvent::VideoFailed { source, code } => self.change(|state| apply_own_failure(state, source, code)),
+            VoiceEvent::MicUnavailable { code } => self.change(|state| {
+                state.listen_only = Some(code);
+                state.mic = false;
+                if let Some(me) = state.me.clone() {
+                    state.muted.insert(me, true);
+                }
+            }),
             VoiceEvent::Speaking { identities } => self.change(|state| state.speaking = identities),
             VoiceEvent::SelfSpeaking { speaking } => self.change(|state| state.self_speaking = speaking),
             VoiceEvent::Muted { identity, muted } => self.change(|state| {

@@ -42,6 +42,9 @@ struct FakeEngine {
     video: Mutex<Vec<bool>>,
     /// Lo que contesta a `screen_sources`.
     sources: Mutex<ScreenSources>,
+    /// Entra sin micrófono: mientras entra le cuenta al core este motivo,
+    /// como el motor de verdad por su `EventSink`.
+    no_mic: Mutex<Option<(Core, String)>>,
 }
 
 impl FakeEngine {
@@ -58,8 +61,12 @@ impl VoiceEngine for FakeEngine {
         self.log(format!("join {url} {token} noise={noise}"));
         let delay = *self.delay.lock().unwrap();
         let fail = self.fail.lock().unwrap().clone();
+        let no_mic = self.no_mic.lock().unwrap().clone();
         Box::pin(async move {
             tokio::time::sleep(delay).await;
+            if let Some((core, code)) = no_mic {
+                core.voice().engine_event(VoiceEvent::MicUnavailable { code });
+            }
             match fail {
                 Some(code) => Err(code),
                 None => Ok("u1".to_string()),
@@ -491,19 +498,72 @@ async fn noise_suppression_is_remembered() {
     assert_eq!(rig.engine.calls().last().unwrap(), "noise true");
 }
 
-/// Sin motor (macOS y Windows, hoy) entrar lo dice en vez de quedarse
-/// conectando para siempre.
+/// Apunta si la sala se abrió alguna vez, aunque fuera un instante.
+#[derive(Default)]
+struct Watcher(std::sync::atomic::AtomicBool);
+
+impl cac_core::Listener for Watcher {
+    fn session_changed(&self, _session: Option<Session>) {}
+    fn voice_changed(&self, state: VoiceState) {
+        if state.stage_open || state.phase != VoicePhase::Out {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+/// Sin motor (la nativa en macOS y Windows, hoy) entrar lo dice en el acto:
+/// ni abre la sala ni pide el pase.
+///
+/// Roturas que atrapa: quedarse conectando para siempre; abrir la sala y
+/// pedir el pase para cerrarla al segundo, que era el parpadeo de «Entrar a
+/// voz» en Windows (command-and-control-585); perder de qué canal es.
 #[tokio::test]
-async fn without_an_engine_it_says_so() {
+async fn without_an_engine_it_says_so_without_opening_the_room() {
     let server = MockServer::start().await;
-    Mock::given(method("POST")).and(path("/api/v1/task-spaces/a/voice/token")).respond_with(ok(token("a"))).mount(&server).await;
-    let core = Core::new(Config::new(server.uri()), Arc::new(MemoryStorage::default()), Arc::new(Quiet)).unwrap();
+    Mock::given(method("POST")).and(path_regex(r"/voice/token$")).respond_with(ok(token("a"))).expect(0).mount(&server).await;
+    let opened = Arc::new(Watcher::default());
+    let core = Core::new(Config::new(server.uri()), Arc::new(MemoryStorage::default()), opened.clone()).unwrap();
     let ana = serde_json::from_value(json!({ "id": "u1", "username": "ana" })).unwrap();
     core.sign_in(ana, "access".into(), "refresh".into()).unwrap();
-    core.voice().join_channel("a", None, None).await;
-    let now = core.voice().state();
+    let voice = core.voice();
+    voice.join_channel("a", None, None).await;
+    let now = voice.state();
     assert_eq!(now.phase, VoicePhase::Out);
-    assert_eq!(now.error.unwrap().code, "voice-not-in-this-app");
+    let error = now.error.unwrap();
+    assert_eq!((error.code.as_str(), error.space_id.as_deref()), ("voice-not-in-this-app", Some("a")));
+    voice.join_meeting("m1").await;
+    assert_eq!(voice.state().error.unwrap().code, "voice-not-in-this-app");
+    assert!(!opened.0.load(std::sync::atomic::Ordering::SeqCst), "abrió la sala sin motor con el que entrar");
+    server.verify().await;
+}
+
+/// Sin micrófono (no hay, el sistema lo niega o no abre) se entra a
+/// escuchar: dentro, con el micrófono cerrado y el motivo a la vista, y
+/// pulsar el micrófono no finge abrirlo.
+///
+/// Roturas que atrapa: abrir el micrófono al terminar de entrar aunque el
+/// motor dijo que no hay (la sala enseñaría «se te oye»); perder el motivo;
+/// dejar que el botón lo «abra»; arrastrar «sólo escuchar» a la siguiente
+/// llamada.
+#[tokio::test]
+async fn without_a_microphone_you_join_to_listen() {
+    let rig = rig().await;
+    *rig.engine.no_mic.lock().unwrap() = Some((rig.core.clone(), "voice-no-mic".into()));
+    rig.core.voice().join_channel("a", None, None).await;
+    let now = state(&rig);
+    assert_eq!(now.phase, VoicePhase::In);
+    assert!(now.error.is_none(), "entrar a escuchar no es un fallo");
+    assert_eq!(now.listen_only.as_deref(), Some("voice-no-mic"));
+    assert!(!now.mic, "sin micrófono la sala dice que se te oye");
+    assert_eq!(now.muted.get("u1"), Some(&true), "tu recuadro no sale silenciado");
+    rig.core.voice().toggle_mic();
+    assert!(!state(&rig).mic, "el botón abrió un micrófono que no hay");
+    assert!(!rig.engine.calls().iter().any(|call| call == "mic true"), "se le pidió al motor abrir el micrófono");
+
+    *rig.engine.no_mic.lock().unwrap() = None;
+    rig.core.voice().join_channel("b", None, None).await;
+    let now = state(&rig);
+    assert!(now.listen_only.is_none() && now.mic, "la siguiente llamada sigue sólo a escuchar");
 }
 
 /// Al entrar o salir uno mismo se vuelve a preguntar quién hay, sin esperar
