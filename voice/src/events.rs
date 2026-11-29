@@ -43,6 +43,10 @@ pub enum EngineEvent {
     /// que falla al encender no llega por aquí: es la respuesta de quien lo
     /// pidió (`Call::set_camera`).
     VideoFailed { source: VideoSource, error: String },
+    /// Dentro, pero sin micrófono (`error` es la etiqueta: no hay, el sistema
+    /// lo niega, no abre): se entró sólo a escuchar. Llega justo después de
+    /// `Connected`.
+    MicUnavailable { error: String },
     /// La sala te soltó. El micrófono sigue abierto hasta que quien lo
     /// recibe llama a `Call::leave` (como en Tauri: decide la interfaz).
     /// Colgar con `Call::leave` **no** lo emite.

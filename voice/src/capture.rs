@@ -109,13 +109,26 @@ impl Drop for ThreadGuard {
 /// Sin probar: desenchufar el micrófono a media llamada (el flujo falla, se
 /// apunta en `last_error` y la voz se para; el de Tauri tampoco lo recupera).
 pub(crate) fn start(ctx: CaptureCtx, chosen: Option<String>) -> Result<ThreadGuard, VoiceError> {
+    start_with(ctx, move || {
+        let host = cpal::default_host();
+        // Lo primero que hace falta para un «no entra» remoto: qué ve el
+        // sistema. Sólo nombres de dispositivo.
+        let found = devices::list(chosen.as_deref(), None).inputs;
+        log::info!("micro: el sistema ({:?}) ve {}: {:?}; elegido: {}", host.id(), found.len(), found.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), chosen.as_deref().unwrap_or("el del sistema"));
+        devices::find(&host, DeviceKind::Input, chosen.as_deref())
+    })
+}
+
+/// `start` con quien encuentra el micrófono aparte: las pruebas lo cambian
+/// por «no hay ninguno», que es lo que ve un PC sin micrófono.
+pub(crate) fn start_with(ctx: CaptureCtx, find: impl FnOnce() -> Option<cpal::Device> + Send + 'static) -> Result<ThreadGuard, VoiceError> {
     let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), VoiceError>>();
     std::thread::Builder::new()
         .name("cac-voice-mic".into())
         .spawn(move || {
-            let host = cpal::default_host();
-            let Some(device) = devices::find(&host, DeviceKind::Input, chosen.as_deref()) else {
+            let Some(device) = find() else {
+                log::warn!("micro: no hay ninguno que abrir");
                 let _ = ready_tx.send(Err(VoiceError::NoMic));
                 return;
             };
@@ -278,6 +291,22 @@ mod tests {
         assert!(odd.iter().all(|&s| s == 1_000));
         let mut good = vec![0i16; SAMPLES_PER_FRAME];
         assert!(processor.process_frame(true, &mut good, vec![vec![0; SAMPLES_PER_FRAME]]).is_ok());
+    }
+
+    /// Un PC sin micrófono contesta «no hay micrófono» enseguida, sin
+    /// colgarse ni reventar: es la etiqueta con la que se entra a escuchar.
+    ///
+    /// Roturas que atrapa: tratar «no hay ninguno» como un fallo al abrir (el
+    /// aviso diría otra cosa) o esperar los quince segundos del plazo.
+    #[test]
+    fn a_machine_without_a_microphone_says_so_at_once() {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let source = NativeAudioSource::new(livekit::webrtc::audio_source::AudioSourceOptions { echo_cancellation: false, noise_suppression: false, auto_gain_control: false }, SAMPLE_RATE, CHANNELS, 1_000);
+        let ctx = CaptureCtx { source, mic: Arc::new(MicState::new(true)), mixer: Arc::new(Mixer::default()), sink: Arc::new(|_| {}), handle: runtime.handle().clone() };
+        let started = Instant::now();
+        let result = start_with(ctx, || None);
+        assert!(matches!(result, Err(VoiceError::NoMic)), "sin micrófono no dijo «no hay micrófono»");
+        assert!(started.elapsed() < Duration::from_secs(5), "esperó al plazo para decir que no hay");
     }
 
     /// Apagado no toca nada: para mandar música tal cual.

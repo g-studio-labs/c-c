@@ -177,7 +177,14 @@ impl Engine {
         if let Some(previous) = self.current_call() {
             previous.leave().await;
         }
-        let (room, events) = Room::connect(url, token, RoomOptions::default()).await.map_err(|e| VoiceError::Connect(redact(e.to_string(), token)))?;
+        // Sólo el servidor: la dirección del SFU no lleva el pase, pero nada
+        // que salga de aquí al diario tiene por qué arriesgarse.
+        log::info!("sala: conectando a {}", server_of(url));
+        let (room, events) = Room::connect(url, token, RoomOptions::default()).await.map_err(|e| {
+            let error = VoiceError::Connect(redact(e.to_string(), token));
+            log::warn!("sala: no conectó: {error}");
+            error
+        })?;
         let room = Arc::new(room);
         let identity = room.local_participant().identity().to_string();
         log::info!("sala: dentro como {identity}");
@@ -196,11 +203,11 @@ impl Engine {
                 .publish_track(LocalTrack::Audio(track.clone()), TrackPublishOptions { source: TrackSource::Microphone, ..Default::default() })
                 .await
                 .map_err(|e| VoiceError::Publish(redact(e.to_string(), token)))?;
-            start_capture(ctx.clone(), self.shared.chosen(DeviceKind::Input)).await
+            keep_listening(start_capture(ctx.clone(), self.shared.chosen(DeviceKind::Input)).await)
         }
         .await;
-        let capture = match armed {
-            Ok(capture) => capture,
+        let (capture, no_mic) = match armed {
+            Ok(armed) => armed,
             Err(e) => {
                 log::warn!("sala: entrada a medias, se cierra la sala: {e}");
                 let _ = tokio::time::timeout(CLOSE_TIMEOUT, room.close()).await;
@@ -208,6 +215,12 @@ impl Engine {
             }
         };
 
+        if let Some(e) = &no_mic {
+            log::warn!("micro: {e}; se entra sólo a escuchar");
+            // La pista sigue publicada pero muda: a los demás les sale
+            // silenciado, que es la verdad.
+            track.mute();
+        }
         let playback = Arc::new(Playback::new(mixer));
         let video = VideoFeeds::default();
         let inner = Arc::new(CallInner {
@@ -217,10 +230,10 @@ impl Engine {
             identity: identity.clone(),
             track,
             ctx,
-            capture: Mutex::new(Some(capture)),
+            capture: Mutex::new(capture),
             playback: playback.clone(),
             mic,
-            mic_wanted: AtomicBool::new(true),
+            mic_wanted: AtomicBool::new(no_mic.is_none()),
             deaf: AtomicBool::new(false),
             left: AtomicBool::new(false),
             tasks: Mutex::new(Vec::new()),
@@ -232,6 +245,9 @@ impl Engine {
         *self.shared.current.lock().unwrap() = Arc::downgrade(&inner);
 
         sink(EngineEvent::Connected { identity });
+        if let Some(e) = no_mic {
+            sink(EngineEvent::MicUnavailable { error: e.label().to_string() });
+        }
         let listening = handle.spawn(listen(events, Arc::downgrade(&room), playback, video, self.shared.clone(), sink.clone(), handle.clone()));
         let latency = handle.spawn(measure_latency(Arc::downgrade(&room), sink));
         inner.tasks.lock().unwrap().extend([listening, latency]);
@@ -249,6 +265,23 @@ async fn wait_released(alive: &AtomicBool) -> Result<(), VoiceError> {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     Ok(())
+}
+
+/// Lo que deja de la captura entrar a la sala: con micrófono, su hilo; sin
+/// él por un fallo del micrófono, nada y el motivo (se entra a escuchar).
+/// Cualquier otro fallo no deja entrar.
+fn keep_listening<T>(captured: Result<T, VoiceError>) -> Result<(Option<T>, Option<VoiceError>), VoiceError> {
+    match captured {
+        Ok(capture) => Ok((Some(capture), None)),
+        Err(e) if e.is_mic_failure() => Ok((None, Some(e))),
+        Err(e) => Err(e),
+    }
+}
+
+/// El servidor de una dirección, sin ruta ni consulta.
+fn server_of(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.split(['/', '?', '#']).next().unwrap_or(rest)
 }
 
 /// Abre el micrófono fuera del runtime: abrir un dispositivo bloquea.
@@ -730,6 +763,26 @@ mod tests {
         assert_eq!(b.shared.chosen(DeviceKind::Input), None);
         assert_eq!(b.shared.chosen(DeviceKind::Output), None);
         assert!(a.current_call().is_none() && b.current_call().is_none());
+    }
+
+    /// Sin micrófono se entra a escuchar, con el motivo; con él, se publica;
+    /// un fallo que no es del micrófono no deja entrar.
+    ///
+    /// Roturas que atrapa: dejar fuera a quien no tiene micrófono; entrar a
+    /// escuchar sin decir por qué; tragarse un fallo de la sala.
+    #[test]
+    fn no_microphone_still_lets_you_in_to_listen() {
+        assert_eq!(keep_listening(Err::<(), _>(VoiceError::NoMic)), Ok((None, Some(VoiceError::NoMic))));
+        assert_eq!(keep_listening(Ok::<_, VoiceError>(7)), Ok((Some(7), None)));
+        assert_eq!(keep_listening(Err::<(), _>(VoiceError::Publish("x".into()))), Err(VoiceError::Publish("x".into())));
+    }
+
+    /// Al diario va el servidor, nunca la ruta ni la consulta.
+    #[test]
+    fn the_log_names_the_server_and_nothing_after_it() {
+        assert_eq!(server_of("wss://sfu.example.dev/rtc?access_token=abc"), "sfu.example.dev");
+        assert_eq!(server_of("wss://sfu.example.dev"), "sfu.example.dev");
+        assert_eq!(server_of("sfu:7880?t=1"), "sfu:7880");
     }
 
     /// Sin runtime, `join` lo dice en vez de reventar.

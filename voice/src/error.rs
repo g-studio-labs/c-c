@@ -71,6 +71,13 @@ impl VoiceError {
         }
     }
 
+    /// Un fallo del micrófono, y no de la sala: con él se puede seguir
+    /// dentro, sólo a escuchar. Quien no tiene micrófono (o Windows se lo
+    /// niega a las apps de escritorio) también tiene que poder oír.
+    pub fn is_mic_failure(&self) -> bool {
+        matches!(self, VoiceError::NoMic | VoiceError::MicOpen(_) | VoiceError::MicTimeout | VoiceError::MicThreadDied)
+    }
+
     pub fn detail(&self) -> Option<&str> {
         match self {
             VoiceError::Connect(d) | VoiceError::Publish(d) | VoiceError::MicOpen(d) | VoiceError::OutputOpen(d) | VoiceError::CameraFailed(d) | VoiceError::ScreenFailed(d) => Some(d),
@@ -108,5 +115,20 @@ mod tests {
         let err = VoiceError::Connect(redact("wss://sfu/rtc?access_token=eyJ.abc.def falló".into(), "eyJ.abc.def"));
         assert_eq!(err.to_string(), "voice-connect: wss://sfu/rtc?access_token=<token> falló");
         assert_eq!(VoiceError::NoMic.to_string(), "voice-no-mic");
+    }
+
+    /// Sólo un fallo del micrófono deja entrar a escuchar; uno de la sala no.
+    ///
+    /// Roturas que atrapa: quedarse fuera porque no hay micrófono, o porque
+    /// el sistema lo niega o no abre (lo que pedía la 585); quedarse «dentro»
+    /// de una sala a la que no se conectó o que no aceptó la pista.
+    #[test]
+    fn only_a_microphone_failure_lets_you_listen() {
+        for mic in [VoiceError::NoMic, VoiceError::MicOpen("E_ACCESSDENIED".into()), VoiceError::MicTimeout, VoiceError::MicThreadDied] {
+            assert!(mic.is_mic_failure(), "{mic} deja fuera a quien sólo quiere oír");
+        }
+        for room in [VoiceError::NoRuntime, VoiceError::Connect("x".into()), VoiceError::Publish("x".into()), VoiceError::NoOutput, VoiceError::OutputTimeout, VoiceError::NoCamera] {
+            assert!(!room.is_mic_failure(), "{room} no es del micrófono");
+        }
     }
 }
