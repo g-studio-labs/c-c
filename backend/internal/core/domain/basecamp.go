@@ -130,8 +130,9 @@ type BasecampPerson struct {
 	CompanyName string `gorm:"type:varchar(200);not null;default:''" json:"companyName"`
 	UserID      string `gorm:"type:varchar(36);index" json:"userId"`
 	// NoReplyExpected: lo que esta persona dice no espera respuesta (alguien
-	// que ya no está, una cuenta que sólo publica). Un hilo cuyo último es
-	// suyo no cuenta como esperando (command-and-control-581).
+	// que ya no está, una cuenta que sólo publica). Es neutra: lo que dice no
+	// abre ni apaga un hilo, como si no hubiera hablado; marcarla cierra los
+	// que esperaban porque lo último de fuera era suyo (command-and-control-581).
 	NoReplyExpected bool `gorm:"not null;default:false" json:"noReplyExpected"`
 	// MatchedBy: `email` (automático) o `manual` (un admin). Uno manual no lo
 	// pisa una sincronización.

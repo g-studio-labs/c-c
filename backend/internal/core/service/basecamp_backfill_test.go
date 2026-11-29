@@ -672,8 +672,8 @@ func TestAThreadWhoseLastWordIsFromAMarkedPersonDoesNotAwait(t *testing.T) {
 		t.Fatalf("a client's comment after theirs: %v", got)
 	}
 	f.deliver(t, commentAt(9004, 8004, sample, "<div>Más</div>", "2026-11-10T12:00:00Z"))
-	if got := f.awaiting(t); len(got) != 0 {
-		t.Fatalf("the marked person spoke last and it still awaits: %v", awaitingIDs(got))
+	if got := awaitingIDs(f.awaiting(t)); fmt.Sprint(got) != fmt.Sprint([]int64{bcTodo}) {
+		t.Fatalf("a marked person's comment turned off what the client left awaiting: %v", got)
 	}
 	if _, err := f.svc.SetNoReplyExpected("org-1", sample.ID, false); err != nil {
 		t.Fatal(err)
@@ -725,5 +725,78 @@ func TestABackfillDoesNotCountAMarkedPersonsThread(t *testing.T) {
 		if id == sampleDoc {
 			t.Fatal("the list has the marked person's document")
 		}
+	}
+}
+
+// La marca es neutra: lo que dice una persona marcada no abre ni apaga un
+// hilo. Si un cliente pregunta y luego comenta alguien marcado, el hilo sigue
+// esperando por el cliente, que sigue siendo lo último de fuera.
+//
+// Rotura que atrapa: que la marca apague el hilo (en Apply, por webhook o
+// por carga) o que pise lo último de fuera con la persona marcada.
+func TestAMarkedPersonCommentingAfterAClientLeavesTheThreadAwaiting(t *testing.T) {
+	sample := domain.BasecampPersonWire{ID: 400, Name: "Sample Person", EmailAddress: "sample@example.org",
+		AttachableSGID: "sgid-sample"}
+	assertClientStillLast := func(t *testing.T, how string, f *bcFixture) {
+		t.Helper()
+		found := false
+		for _, a := range f.awaiting(t) {
+			if a.RecordingID != bcTodo {
+				continue
+			}
+			found = true
+			if a.LastExternal.PersonID != bcClient.ID {
+				t.Fatalf("%s: the last outsider is not the client: %+v", how, a.LastExternal)
+			}
+		}
+		if !found {
+			t.Fatalf("%s: a marked person's comment turned off the client's question", how)
+		}
+	}
+
+	f := newBasecampFixture(t)
+	f.deliver(t, commentAt(9000, 8000, sample, "<div>Hola</div>", "2026-11-10T08:00:00Z"))
+	if _, err := f.svc.SetNoReplyExpected("org-1", sample.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	f.deliver(t, commentAt(9001, 8001, bcClient, "<div>¿Y el login?</div>", "2026-11-10T09:00:00Z"))
+	f.deliver(t, commentAt(9003, 8003, sample, "<div>Otra nota</div>", "2026-11-10T11:00:00Z"))
+	assertClientStillLast(t, "webhook", f)
+}
+
+// Lo mismo por la carga, ensayo y real.
+func TestAMarkedPersonCommentingAfterAClientLeavesTheBackfilledThreadAwaiting(t *testing.T) {
+	sample := domain.BasecampPersonWire{ID: 400, Name: "Sample Person", EmailAddress: "sample@example.org",
+		AttachableSGID: "sgid-sample"}
+	b := newBasecampFixture(t)
+	b.svc.WithPacer(&countingPacer{})
+	seedHistory(b)
+	b.fake.mu.Lock()
+	b.fake.peopleJSON = strings.Replace(bcPeopleWithCompanies, "[", `[{"id":400,"name":"Sample Person","email_address":"sample@example.org","attachable_sgid":"sgid-sample","company":{"id":3,"name":"XTC"}},`, 1)
+	b.fake.mu.Unlock()
+	b.backfill(t, true)
+	if _, err := b.svc.SetNoReplyExpected("org-1", sample.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	todo := map[string]any{"id": bcTodo, "title": "Arreglar el login", "type": "Todo", "app_url": bcURL("todos", bcTodo)}
+	b.fake.mu.Lock()
+	b.fake.listed["Comment"] = append([]map[string]any{
+		bcItem("Comment", 8106, "2026-11-06T10:00:00Z", sample, "Re: Arreglar el login", "<div>Nota</div>", todo),
+	}, b.fake.listed["Comment"]...)
+	b.fake.mu.Unlock()
+	for _, apply := range []bool{false, true} {
+		b.backfill(t, apply)
+	}
+	found := false
+	for _, a := range b.awaiting(t) {
+		if a.RecordingID == bcTodo {
+			found = true
+			if a.LastExternal.PersonID != bcClient.ID {
+				t.Fatalf("backfill: the last outsider is not the client: %+v", a.LastExternal)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("backfill: a marked person's comment turned off the client's question")
 	}
 }

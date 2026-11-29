@@ -118,6 +118,12 @@ func (t *BasecampThread) Apply(w BasecampThreadWrite) {
 	if !w.Said || (t.LastEventAt != nil && w.At.Before(*t.LastEventAt)) {
 		return
 	}
+	// Una persona marcada «no espera respuesta» es neutra: es como si no
+	// hubiera hablado, ni abre el hilo ni lo apaga (si un cliente preguntó y
+	// luego comenta ella, sigue esperando por el cliente).
+	if w.External && w.NoReply {
+		return
+	}
 	at := w.At
 	t.LastEventAt = &at
 	if w.External {
@@ -127,10 +133,6 @@ func (t *BasecampThread) Apply(w BasecampThreadWrite) {
 		if w.AuthorClient {
 			t.LastClientAt = &at
 			t.LastClientName, t.LastClientPersonID, t.LastClientExcerpt = w.AuthorName, w.AuthorPersonID, w.Excerpt
-		}
-		if w.NoReply {
-			t.AwaitingReply, t.AwaitingSince = false, nil
-			return
 		}
 		if !t.AwaitingReply {
 			t.AwaitingReply, t.AwaitingSince = true, &at
