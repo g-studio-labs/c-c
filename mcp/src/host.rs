@@ -253,6 +253,31 @@ pub fn open_command(os: Os, target: &Path) -> (&'static str, Vec<String>) {
     }
 }
 
+/// Una página de los ajustes del sistema (`ms-settings:privacy-microphone`,
+/// `x-apple.systempreferences:…`), abierta con lo que el sistema asocia a su
+/// esquema. Sólo esas: un esquema de ajustes no es una ruta ni una web, y
+/// cualquier otra cosa se niega.
+pub fn open_settings_page(url: &str) -> Result<(), String> {
+    let (program, args) = settings_page_command(THIS_OS, url)?;
+    run(program, &args, false)
+}
+
+/// El programa que abre una página de ajustes en cada sistema.
+pub fn settings_page_command(os: Os, url: &str) -> Result<(&'static str, Vec<String>), String> {
+    let allowed = match os {
+        Os::Windows => url.starts_with("ms-settings:"),
+        Os::Mac => url.starts_with("x-apple.systempreferences:"),
+        Os::Linux => false,
+    };
+    if !allowed || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(format!("no es una página de ajustes de este sistema: {url}"));
+    }
+    Ok(match os {
+        Os::Windows => ("explorer", vec![url.to_string()]),
+        Os::Mac | Os::Linux => ("open", vec![url.to_string()]),
+    })
+}
+
 /// Qué hizo pulsar una ruta.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Opened {
@@ -487,6 +512,38 @@ mod tests {
 
     fn launched() -> Vec<(String, Vec<String>)> {
         LAUNCHED.with(|l| l.borrow().clone())
+    }
+
+    /// Una página de ajustes se abre con el programa de su sistema, y sólo
+    /// una de ajustes de ese sistema.
+    ///
+    /// Roturas que detecta: lanzar en Windows con otro programa que no sabe
+    /// de `ms-settings:`; dejar que por aquí pase una ruta o una web (sería
+    /// un `open` sin las reglas de `open_path`); colar un argumento con un
+    /// espacio.
+    #[test]
+    fn a_settings_page_opens_with_its_systems_program_and_only_that() {
+        assert_eq!(settings_page_command(Os::Windows, "ms-settings:privacy-microphone"), Ok(("explorer", vec!["ms-settings:privacy-microphone".to_string()])));
+        let mac = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
+        assert_eq!(settings_page_command(Os::Mac, mac), Ok(("open", vec![mac.to_string()])));
+        for (os, url) in [
+            (Os::Windows, "x-apple.systempreferences:x"),
+            (Os::Mac, "ms-settings:privacy-microphone"),
+            (Os::Linux, "ms-settings:privacy-microphone"),
+            (Os::Windows, "https://example.com"),
+            (Os::Mac, "/Applications/Calculator.app"),
+            (Os::Windows, "ms-settings:privacy-microphone C:\\x.exe"),
+        ] {
+            assert!(settings_page_command(os, url).is_err(), "{os:?} abriría {url}");
+        }
+        reset();
+        let opened = open_settings_page("ms-settings:privacy-microphone");
+        if THIS_OS == Os::Windows {
+            assert_eq!(opened, Ok(()));
+            assert_eq!(launched(), [("explorer".to_string(), vec!["ms-settings:privacy-microphone".to_string()])]);
+        } else {
+            assert!(opened.is_err() && launched().is_empty(), "lanzó una página de ajustes de otro sistema");
+        }
     }
 
     /// Un enlace simbólico a un ejecutable se muestra, no se abre: lo que se
