@@ -279,7 +279,7 @@ func (s *BasecampService) Backfill(ctx context.Context, orgID string, since time
 			return rep, err
 		}
 		projectOf[x.threadID] = x.project
-		if w.External {
+		if w.External && !w.NoReply {
 			// Van del más viejo al más nuevo: se queda la del último.
 			company[x.threadID] = companyID
 		}

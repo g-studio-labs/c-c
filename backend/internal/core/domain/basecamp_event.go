@@ -87,7 +87,9 @@ type BasecampThreadWrite struct {
 	// AuthorMatched: casado con un miembro de la org (aunque sea cliente).
 	AuthorMatched bool
 	Excerpt       string
-	// NoReply: la persona está marcada como «no espera respuesta».
+	// NoReply: la persona está marcada como «no espera respuesta». Sólo
+	// neutraliza a quien es de fuera: una persona del equipo marcada sigue
+	// cerrando el hilo, porque contestar es justo lo que hace el equipo.
 	NoReply bool
 	// Closed: el to-do se cerró (true) o se reabrió (false) a la hora At;
 	// nil, el evento no dice nada de eso.

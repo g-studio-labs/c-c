@@ -634,3 +634,27 @@ func TestWhatYouWroteIsNotMine(t *testing.T) {
 		t.Fatalf("mine: Ana (who wrote it) %v, Bob %v", ana.Mine, bob.Mine)
 	}
 }
+
+// La marca no mueve la hora de lo último dicho: si una persona marcada
+// comenta después que un cliente cuya entrega llega tarde, el cliente sigue
+// contando.
+//
+// Rotura que atrapa: que la persona marcada adelante LastEventAt antes de
+// salir (el comentario del cliente, anterior, se descartaría por viejo).
+func TestAMarkedPersonDoesNotMoveTheClockOfTheThread(t *testing.T) {
+	sample := domain.BasecampPersonWire{ID: 400, Name: "Sample Person", EmailAddress: "sample@example.org",
+		AttachableSGID: "sgid-sample"}
+	f := newBasecampFixture(t)
+	f.deliver(t, commentAt(9000, 8000, sample, "<div>Hola</div>", "2026-11-10T08:00:00Z"))
+	if _, err := f.svc.SetNoReplyExpected("org-1", sample.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	f.deliver(t, commentAt(9001, 8001, bcAna, "<div>Listo</div>", "2026-11-10T10:00:00Z"))
+	f.deliver(t, commentAt(9003, 8003, sample, "<div>Nota</div>", "2026-11-10T12:00:00Z"))
+	f.deliver(t, commentAt(9002, 8002, bcClient, "<div>¿Y esto?</div>", "2026-11-10T11:00:00Z"))
+	th := f.thread(t, bcTodo)
+	want := time.Date(2026, 11, 10, 11, 0, 0, 0, time.UTC)
+	if !th.AwaitingReply || th.AwaitingSince == nil || !th.AwaitingSince.Equal(want) {
+		t.Fatalf("a late client comment after a marked person's did not count: %+v", th)
+	}
+}

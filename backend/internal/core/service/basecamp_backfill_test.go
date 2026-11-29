@@ -800,3 +800,55 @@ func TestAMarkedPersonCommentingAfterAClientLeavesTheBackfilledThreadAwaiting(t 
 		t.Fatal("backfill: a marked person's comment turned off the client's question")
 	}
 }
+
+// El lado de la fila del ensayo sale de quien dijo lo último que cuenta: una
+// persona marcada (neutra) de otra empresa, que comenta después de alguien
+// sin empresa, no le presta su empresa a la fila.
+//
+// Rotura que atrapa: que la empresa se apunte también con la persona marcada
+// (la fila saldría «de fuera» por la empresa de quien no cuenta).
+func TestADryRunRowDoesNotTakeItsSideFromAMarkedPerson(t *testing.T) {
+	marked := domain.BasecampPersonWire{ID: 400, Name: "Sample Person", EmailAddress: "sample@example.org",
+		AttachableSGID: "sgid-sample", Company: &domain.BasecampCompany{ID: 3, Name: "XTC"}}
+	const thread = bcMessage + 5
+	f := newBasecampFixture(t)
+	f.svc.WithPacer(&countingPacer{})
+	seedHistory(f)
+	if _, err := f.svc.repo.UpsertPerson("org-1", marked); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.SetNoReplyExpected("org-1", marked.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	// Con alguien del equipo casado hay empresa del equipo, y sólo entonces
+	// la empresa de una fila decide su lado.
+	ana := bcAna
+	ana.Company = &domain.BasecampCompany{ID: 1, Name: "DWIT"}
+	if _, err := f.svc.repo.UpsertPerson("org-1", ana); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.MatchPerson("org-1", bcAna.ID, "u-ana"); err != nil {
+		t.Fatal(err)
+	}
+	msg := map[string]any{"id": thread, "title": "Aparte", "type": "Message", "app_url": bcURL("messages", thread)}
+	f.fake.mu.Lock()
+	f.fake.listed["Comment"] = append([]map[string]any{
+		bcItem("Comment", 8201, "2026-11-06T12:00:00Z", marked, "Re: Aparte", "<div>Nota</div>", msg),
+		bcItem("Comment", 8200, "2026-11-06T10:00:00Z", bcStranger, "Re: Aparte", "<div>¿Hola?</div>", msg),
+	}, f.fake.listed["Comment"]...)
+	f.fake.mu.Unlock()
+	rep := f.backfill(t, false)
+	found := false
+	for _, a := range rep.Awaiting {
+		if a.RecordingID != thread {
+			continue
+		}
+		found = true
+		if a.External || a.Team || a.LastName != bcStranger.Name {
+			t.Fatalf("the row took its side from the marked person: %+v", a)
+		}
+	}
+	if !found {
+		t.Fatal("the stranger's thread is not in the dry run")
+	}
+}
