@@ -13,10 +13,13 @@
 
 source "$(dirname "${BASH_SOURCE[0]}")/../common.sh"
 
-BINARY="$RELEASE_DIR/$APP_BINARY"
+# Dos .dmg salen del mismo runner (arm64): el x86_64 se compila en cruzado, así
+# que ni la arquitectura ni dónde queda el binario son las de esta máquina.
+# Sin variables, lo de siempre: el binario de `target/release` de esta máquina.
+BINARY="${PACKAGE_RELEASE_DIR:-$RELEASE_DIR}/$APP_BINARY"
 require_binary "$BINARY"
 
-ARCH="$(uname -m)"
+ARCH="${PACKAGE_ARCH:-$(uname -m)}"
 DMG_ROOT="$STAGE_DIR/dmg"
 APP="$DMG_ROOT/$APP_NAME.app"
 rm -rf "$DMG_ROOT"

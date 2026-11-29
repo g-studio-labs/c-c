@@ -110,6 +110,13 @@ fn device_to_ask_for(var: impl Fn(&str) -> Option<String>) -> Option<String> {
 }
 
 fn main() {
+    // Humo del CI: enlazar no basta (`-ObjC` compila y revienta al arrancar), y
+    // llegar hasta aquí demuestra que los inicializadores estáticos pasaron.
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+
     if std::env::var_os("CAC_LOG").is_some() {
         let _ = log::set_logger(&StderrLog).map(|()| log::set_max_level(log::LevelFilter::Info));
     }
