@@ -61,6 +61,11 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# Apuntar en el diario un cierre nativo (`crash_log.rs`). Ya estaba en el
+# `Cargo.lock`, de la mano de otras dependencias.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader"] }
+
 # El icono y los datos del `.exe` (ver `build.rs`). Sólo existe en Windows.
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1.34"

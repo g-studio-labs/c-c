@@ -23,6 +23,7 @@ mod channel_tabs;
 mod chat;
 mod composer;
 mod comms;
+mod crash_log;
 mod connect;
 mod diagrams;
 mod doc_points;
@@ -108,6 +109,7 @@ fn main() {
     let echo = std::env::var_os("CAC_LOG").is_some();
     if let Some(dir) = system::logs_dir(system::Os::current(), |name| std::env::var(name).ok()) {
         file_log::FileLog::new(dir.clone(), echo).install();
+        crash_log::install();
         logs_folder = Some(dir);
     }
     let can = cac_voice::capabilities();

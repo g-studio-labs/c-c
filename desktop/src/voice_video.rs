@@ -280,7 +280,11 @@ impl VideoWall {
             wanted.extend(state.cameras.iter().map(|id| (id.clone(), VideoSource::Camera)));
             wanted.extend(state.screens.iter().map(|id| (id.clone(), VideoSource::Screen)));
         }
+        let before = self.tiles.len();
         self.tiles.retain(|key, _| wanted.contains(key));
+        if self.tiles.len() < before {
+            log::info!("vídeo: la sala suelta {} recuadro(s){}", before - self.tiles.len(), if shown { "" } else { " (sala cerrada)" });
+        }
         for (identity, source) in wanted {
             self.tiles.entry((identity.clone(), source)).or_insert_with(|| cx.new(|cx| VideoTile::new(identity, source, cx)));
         }

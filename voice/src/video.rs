@@ -213,9 +213,17 @@ impl VideoFeeds {
     /// vídeo: no se gasta red ni CPU en lo que no se ve.
     pub fn set_watching(&self, on: bool) {
         self.inner.watching.store(on, Ordering::SeqCst);
-        for publication in self.inner.publications.lock().unwrap().values() {
+        // Una línea antes y otra después de cada pista: si el proceso se cae
+        // a mitad (minimizar cerraba la app en Windows 10,
+        // command-and-control-589), el diario dice en cuál.
+        let publications = self.inner.publications.lock().unwrap();
+        log::info!("vídeo: {} {} pista(s)", if on { "se vuelven a pedir" } else { "se pausan" }, publications.len());
+        for ((identity, source), publication) in publications.iter() {
+            log::info!("vídeo: {} la {source:?} de {identity}", if on { "pido" } else { "pauso" });
             publication.set_enabled(on);
         }
+        drop(publications);
+        log::info!("vídeo: {}", if on { "pedido" } else { "pausado" });
         if !on {
             // Lo que quedó sin pintar ya es viejo al volver.
             for feed in self.inner.feeds.lock().unwrap().values() {
