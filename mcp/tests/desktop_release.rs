@@ -199,8 +199,8 @@ fn the_workflow_the_packagers_and_the_updater_name_the_same_files() {
 /// Roturas que atrapa: quitar el `--target x86_64-apple-darwin` o el
 /// `PACKAGE_ARCH` (el .dmg de Intel saldría con el binario de arm64, o no
 /// saldría); un `MACOSX_DEPLOYMENT_TARGET` distinto del `LSMinimumSystemVersion`
-/// (la app dice que arranca donde `ScreenCaptureKit` no existe); quitar el humo
-/// `--version`, que es lo único que ve que `-ObjC` o `+crt-static` faltan.
+/// (la app dice que arranca donde no es); quitar el humo `--version`, que es lo
+/// que ve que `-ObjC` falta (`+crt-static` lo guarda el test de las banderas).
 #[test]
 fn the_intel_dmg_is_cross_built_and_both_share_the_minimum_macos() {
     let workflow = commands(&read(WORKFLOW));
@@ -216,14 +216,32 @@ fn the_intel_dmg_is_cross_built_and_both_share_the_minimum_macos() {
     let at = plist.find("<key>LSMinimumSystemVersion</key>").expect("falta LSMinimumSystemVersion");
     let minimum = plist[at..].lines().nth(1).unwrap().trim().trim_start_matches("<string>").trim_end_matches("</string>").to_string();
     assert_eq!(deployment, minimum, "el workflow y el Info.plist piden otro macOS mínimo");
-    assert_eq!(minimum, "12.3", "ScreenCaptureKit, que libwebrtc enlaza en fuerte, es de macOS 12.3");
+    assert_eq!(minimum, "12.0", "GPUI pide 12.0; ScreenCaptureKit (12.3) va en débil y lo vigila check-weak-frameworks.sh");
+}
+
+/// Ningún binario de macOS enlaza en fuerte un framework posterior a 12.0.
+///
+/// Roturas que atrapa: quitar el paso del workflow de la release o del de
+/// plataformas, que el paso no mire el binario de x86_64, o que el script deje
+/// de mirar `LC_LOAD_DYLIB` o de nombrar ScreenCaptureKit.
+#[test]
+fn macos_binaries_are_checked_for_strong_links_to_newer_frameworks() {
+    let script = read("../desktop/packaging/macos/check-weak-frameworks.sh");
+    for needle in ["LC_LOAD_DYLIB", "ScreenCaptureKit", "exit 1", "otool -l"] {
+        assert!(script.contains(needle), "check-weak-frameworks.sh sin `{needle}`");
+    }
+    let release = commands(&read(WORKFLOW)).join("\n");
+    assert!(release.contains("check-weak-frameworks.sh target/release/cac-desktop target/x86_64-apple-darwin/release/cac-desktop"), "la release no mira los dos binarios de macOS");
+    let platforms = commands(&read("../.github/workflows/desktop-platforms.yml")).join("\n");
+    assert!(platforms.contains("check-weak-frameworks.sh target/debug/cac-desktop"), "desktop-platforms no mira el binario de macOS");
 }
 
 /// Las banderas de enlace de la voz están en `desktop/.cargo/config.toml`.
 ///
 /// Compilan igual sin ellas y revientan al arrancar: sin `-ObjC` los
 /// inicializadores de libwebrtc (`RTCH264ProfileLevelId.mm`) no encuentran lo
-/// suyo; sin `+crt-static` el binario de Windows pide una DLL que no trae.
+/// suyo; sin `+crt-static` libwebrtc (`/MT`) rompe al enlazar con `LNK2005`
+/// (el humo en Windows no lo ve: el runner trae el redistribuible).
 /// `webrtc-sys` pide `-ObjC` con `rustc-link-arg`, que no llega a quien depende
 /// de él.
 ///
@@ -241,7 +259,7 @@ fn the_desktop_link_flags_the_voice_needs_are_set() {
         assert!(section(target).contains("link-args=-ObjC"), "{target} sin -ObjC: compila y revienta al arrancar");
     }
     for target in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
-        assert!(section(target).contains("target-feature=+crt-static"), "{target} sin +crt-static: el binario pide vcruntime140.dll");
+        assert!(section(target).contains("target-feature=+crt-static"), "{target} sin +crt-static: LNK2005 al enlazar (y el .exe pediría vcruntime140.dll)");
     }
 }
 
