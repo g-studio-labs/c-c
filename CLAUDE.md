@@ -198,15 +198,20 @@ arrancar.** En macOS, sin `-ObjC` (`desktop/.cargo/config.toml`, y
 `voice/.cargo/` para sus pruebas) los inicializadores estáticos de libwebrtc
 (`RTCH264ProfileLevelId.mm`) no encuentran lo suyo; `webrtc-sys` la pide con
 `rustc-link-arg`, que no llega a quien depende de él. En Windows, sin
-`+crt-static` el `.exe` pide `vcruntime140.dll`. Que el build pase no demuestra
-nada: sólo arrancar el binario lo ve, y para eso `cac-desktop --version` sale
-antes de abrir GPUI. Y macOS pide 12.3 y no 12.0 (`ScreenCaptureKit`, que
-libwebrtc enlaza en fuerte): el mismo número en `MACOSX_DEPLOYMENT_TARGET` y en
-`LSMinimumSystemVersion`. Hay dos `.dmg` (arm64 y x86_64, éste compilado en
+`+crt-static` el `.exe` pide `vcruntime140.dll` (y con libwebrtc `/MT`, quitarla
+rompe al enlazar con `LNK2005`). Que el build pase no demuestra nada de `-ObjC`:
+sólo arrancar el binario lo ve, y para eso `cac-desktop --version` sale antes de
+abrir GPUI; ese humo **no** ve `+crt-static` (el runner de Windows trae el
+redistribuible), que guarda `the_desktop_link_flags_the_voice_needs_are_set`.
+macOS pide 12.0 (lo de GPUI): libwebrtc enlaza `ScreenCaptureKit` (12.3) en
+**débil** (`LC_LOAD_WEAK_DYLIB`, medido con `otool -l`), y
+`check-weak-frameworks.sh` falla si un framework posterior pasa a fuerte; el
+mismo número en `MACOSX_DEPLOYMENT_TARGET` y en `LSMinimumSystemVersion`. Hay dos `.dmg` (arm64 y x86_64, éste compilado en
 cruzado) y Windows sólo x86_64.
 → Guardianes: `mcp/tests/desktop_release.rs`
 (`the_desktop_link_flags_the_voice_needs_are_set`,
-`the_intel_dmg_is_cross_built_and_both_share_the_minimum_macos`) y el humo
+`the_intel_dmg_is_cross_built_and_both_share_the_minimum_macos`,
+`macos_binaries_are_checked_for_strong_links_to_newer_frameworks`) y el humo
 `--version` de `desktop-platforms.yml` y de `desktop-release.yml`.
 
 **Un esquema propio es otro origen.** `cacmedia://` y `cacvideo://` los sirve
