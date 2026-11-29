@@ -137,7 +137,23 @@ impl log::Log for FileLog {
 /// URL), `clave: valor` o `"clave":"valor"` (JSON). También como final de
 /// otro nombre (`refreshToken`, `room_password`, `x-api-key`), y sin
 /// distinguir `-` de `_`.
-const SECRET_KEYS: [&str; 9] = ["access_token", "refresh_token", "token", "password", "secret", "api_key", "apikey", "authorization", "cookie"];
+const SECRET_KEYS: [&str; 15] = [
+    "access_token",
+    "refresh_token",
+    "token",
+    "password",
+    "passwd",
+    "pwd",
+    "secret",
+    "private_key",
+    "api_key",
+    "apikey",
+    "authorization",
+    "cookie",
+    "sig",
+    "x_amz_signature",
+    "x_amz_credential",
+];
 
 /// Las de una cabecera cuyo valor tiene blancos (`Basic …`, `a=1; b=2`): se
 /// tapa hasta el final de la línea o la comilla de cierre, no la primera
@@ -172,22 +188,28 @@ fn end_of_line(text: &str) -> usize {
 
 /// `access_token%3D…` es `access_token=…` para quien lo lea: se decodifica
 /// lo que separa una clave de su valor o las partes de un JWT, y así lo ven
-/// los demás filtros.
+/// los demás filtros. También codificado dos veces (`%253D`): pasa con una
+/// URL dentro de otra (`redirect_uri`).
 fn decode_separators(line: &str) -> String {
+    let separator = |code: Option<&str>| match code.map(str::to_ascii_uppercase).as_deref() {
+        Some("3D") => Some('='),
+        Some("3A") => Some(':'),
+        Some("2E") => Some('.'),
+        _ => None,
+    };
     let mut out = String::with_capacity(line.len());
     let mut rest = line;
     while let Some(at) = rest.find('%') {
         out.push_str(&rest[..at]);
-        let decoded = match rest.get(at + 1..at + 3).map(str::to_ascii_uppercase).as_deref() {
-            Some("3D") => Some('='),
-            Some("3A") => Some(':'),
-            Some("2E") => Some('.'),
-            _ => None,
+        let twice = rest.get(at + 1..at + 3).is_some_and(|code| code == "25");
+        let decoded = match separator(rest.get(at + 3..at + 5)) {
+            Some(c) if twice => Some((c, 5)),
+            _ => separator(rest.get(at + 1..at + 3)).map(|c| (c, 3)),
         };
         match decoded {
-            Some(c) => {
+            Some((c, len)) => {
                 out.push(c);
-                rest = &rest[at + 3..];
+                rest = &rest[at + len..];
             }
             None => {
                 out.push('%');
@@ -258,8 +280,14 @@ fn scrub_keys(line: &str) -> String {
 
 /// Tapa el valor que empieza en `value` y dice cuántos bytes se comió. Uno
 /// entre comillas, hasta su comilla de cierre (`"mi frase larga"` lleva
-/// blancos); sin cierre, hasta el final de la línea.
+/// blancos); sin cierre, hasta el final de la línea. El `Debug` de Rust
+/// envuelve la comilla (`Some("…")`, `Secret("…")`): se deja el envoltorio
+/// y se tapa lo de dentro igual.
 fn mask_value(value: &str, whole: bool) -> (String, usize) {
+    if let Some(quote_at) = quote_after_wrappers(value).filter(|at| *at > 0) {
+        let (masked, consumed) = mask_value(&value[quote_at..], whole);
+        return (format!("{}{masked}", &value[..quote_at]), quote_at + consumed);
+    }
     let mask = |inner: &str| if inner.is_empty() { String::new() } else { MASK.to_string() };
     if let Some(quote) = value.chars().next().filter(|c| *c == '"' || *c == '\'') {
         let inner = &value[1..];
@@ -281,6 +309,24 @@ fn mask_value(value: &str, whole: bool) -> (String, usize) {
     (mask(&value[..len]), len)
 }
 
+/// Dónde empieza la comilla tras uno o más `Nombre(` (`Some(Secret("…`).
+fn quote_after_wrappers(value: &str) -> Option<usize> {
+    if value.starts_with(['"', '\'']) {
+        return Some(0);
+    }
+    let name = value.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == ':')).unwrap_or(value.len());
+    if name == 0 || !value[name..].starts_with('(') {
+        return None;
+    }
+    quote_after_wrappers(&value[name + 1..]).map(|at| name + 1 + at)
+}
+
+/// Una palabra corta en minúsculas no es un pase: es prosa
+/// («the bearer of bad news»).
+fn is_prose(word: &str) -> bool {
+    word.len() <= 4 && word.chars().all(|c| c.is_ascii_lowercase())
+}
+
 /// `Bearer x`, en mayúsculas o no y con cualquier blanco detrás.
 fn scrub_bearer(line: &str) -> String {
     let lower = line.to_ascii_lowercase();
@@ -299,7 +345,10 @@ fn scrub_bearer(line: &str) -> String {
         let value_at = after + blank;
         out.push_str(&line[at..value_at]);
         let len = line[value_at..].find(ends_value).unwrap_or(line.len() - value_at);
-        if len > 0 {
+        let value = &line[value_at..value_at + len];
+        if is_prose(value) {
+            out.push_str(value);
+        } else {
             out.push_str(MASK);
         }
         at = value_at + len;
@@ -308,8 +357,9 @@ fn scrub_bearer(line: &str) -> String {
     out
 }
 
-/// Un JWT es `eyJ…` (`{"` en base64) con dos puntos: se reconoce sin saber
-/// de dónde salió, aunque vaya pegado a otra cosa (`tok_eyJ…`).
+/// Un JWT es `eyJ…` (`{"` en base64) con dos puntos, o con uno si no lleva
+/// firma (`eyJ….eyJ…`): se reconoce sin saber de dónde salió, aunque vaya
+/// pegado a otra cosa (`tok_eyJ…`).
 fn scrub_jwts(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut rest = line;
@@ -317,7 +367,9 @@ fn scrub_jwts(line: &str) -> String {
         out.push_str(&rest[..found]);
         let tail = &rest[found..];
         let run = tail.find(|c: char| !(is_word(c) || c == '.')).unwrap_or(tail.len());
-        if tail[..run].matches('.').count() >= 2 {
+        let token = &tail[..run];
+        let unsigned = token.split_once('.').is_some_and(|(_, payload)| payload.starts_with("eyJ"));
+        if token.matches('.').count() >= 2 || unsigned {
             out.push_str(MASK);
         } else {
             out.push_str(&tail[..run]);
@@ -372,8 +424,11 @@ mod tests {
     /// minúsculas o con tabulador; un valor entre comillas cortado en su
     /// primer blanco o en una comilla escapada; un JWT pegado a otra palabra
     /// o con los puntos en `%2E`; una clave con `%3D` o `%3A`; el
-    /// `usuario:clave@` de una URL; `x-api-key` con guiones; o comerse el
-    /// resto de la línea al tapar.
+    /// `usuario:clave@` de una URL; `x-api-key` con guiones; comerse el
+    /// resto de la línea al tapar; el `Debug` de Rust (`Some("…")`, también
+    /// anidado) tapado sólo hasta su comilla; decodificar una sola vez
+    /// (`%253D`, `%252E`); un JWT sin firma; o `sig`, `x-amz-*`,
+    /// `private_key`, `passwd` y `pwd` fuera de la lista.
     #[test]
     fn no_secret_reaches_the_file() {
         let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1MSJ9.c2lnbmF0dXJh";
@@ -398,6 +453,15 @@ mod tests {
             ("clonando https://ana:clave-falsa@git.example.dev/repo.git".to_string(), "clonando https://<secreto>@git.example.dev/repo.git", &["ana", "clave-falsa"]),
             ("x-api-key: k-1 listo".to_string(), "x-api-key: <secreto> listo", &["k-1"]),
             ("token=t-1 TOKEN: t-2".to_string(), "token=<secreto> TOKEN: <secreto>", &["t-1", "t-2"]),
+            (r#"Config { password: Some("frase con blancos"), user: "ana" }"#.to_string(), r#"Config { password: Some("<secreto>"), user: "ana" }"#, &["frase", "blancos"]),
+            (r#"Credentials { secret: Some("s-1") }"#.to_string(), r#"Credentials { secret: Some("<secreto>") }"#, &["s-1"]),
+            (r#"Keys { private_key: Some(Secret("pk-9")) }"#.to_string(), r#"Keys { private_key: Some(Secret("<secreto>")) }"#, &["pk-9"]),
+            ("redirect_uri=https%3A%2F%2Fapp%2Fcb%3Faccess_token%253Dabc-88 fin".to_string(), "redirect_uri=https:%2F%2Fapp%2Fcb%3Faccess_token=<secreto> fin", &["abc-88"]),
+            (format!("jwt={} roto", jwt.replace('.', "%252E")), "jwt=<secreto> roto", &["eyJ"]),
+            ("pase eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1MiJ9 sin firma".to_string(), "pase <secreto> sin firma", &["eyJ"]),
+            ("GET /blob?sv=2024&sig=s1g-f4ke&se=x".to_string(), "GET /blob?sv=2024&sig=<secreto>&se=x", &["s1g-f4ke"]),
+            ("s3?X-Amz-Credential=AK-FAKE%2F2026&X-Amz-Signature=f00d".to_string(), "s3?X-Amz-Credential=<secreto>&X-Amz-Signature=<secreto>", &["AK-FAKE", "f00d"]),
+            ("db passwd=p-1 pwd: p-2".to_string(), "db passwd=<secreto> pwd: <secreto>", &["p-1", "p-2"]),
         ];
         for (raw, clean, secrets) in cases {
             let out = scrub(&raw);
@@ -413,13 +477,19 @@ mod tests {
     ///
     /// Roturas que atrapa: tomar por `usuario@` un correo en la consulta de
     /// una URL; tapar lo que sigue a una palabra que sólo contiene `token`,
-    /// sin `=` ni `:`; o decodificar lo que no separa una clave (`%2F`).
+    /// sin `=` ni `:`; decodificar lo que no separa una clave (`%2F`); tapar
+    /// tras un `bearer` pegado a otra palabra o seguido de prosa; tomar por
+    /// JWT un `eyJ…` con un solo punto que no sigue con otro `eyJ`; o que el
+    /// usuario de una URL no pare en `?`.
     #[test]
     fn an_ordinary_line_comes_out_the_same() {
         let lines = [
             "micro: «Micrófono (Realtek)» a 48000 Hz; tokenizer y sin_token quedan",
             "conectado a https://sfu.example.dev:7880/rtc?by=ana@example.dev en 120 ms (50% de pérdida, 3%2F)",
             "versión 0.1.6 en windows 10.0.19045; correo ana@example.dev",
+            "esquema no_bearer activo y the bearer of bad news",
+            "caché guardada en eyJ2IjoxfQ.json",
+            "redirigido a https://sfu.example.dev?by=ana@example.dev",
         ];
         for line in lines {
             assert_eq!(scrub(line), line);
