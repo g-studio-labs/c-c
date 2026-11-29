@@ -68,7 +68,10 @@ type fakeBasecamp struct {
 	listed      map[string][]map[string]any
 	listPage    int
 	listTooMany int
-	listCalls   []url.Values
+	// recordingTooMany: cuántas veces contesta 429 la lectura de un recording
+	// (un to-do) antes de servirlo.
+	recordingTooMany int
+	listCalls        []url.Values
 	// listNextBase: si no es "", el `Link` de la página siguiente apunta a
 	// este host y no al de la API.
 	listNextBase string
@@ -196,6 +199,10 @@ func newFakeBasecamp(t *testing.T) *fakeBasecamp {
 	recording := func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.recordingReads++
+		tooMany := f.recordingTooMany > 0
+		if tooMany {
+			f.recordingTooMany--
+		}
 		down, status, hang := f.recordingsDown, f.recordingsStatus, f.recordingsHang
 		body, ok := f.recordings[strings.TrimSuffix(r.PathValue("rest"), ".json")]
 		f.mu.Unlock()
@@ -207,6 +214,9 @@ func newFakeBasecamp(t *testing.T) *fakeBasecamp {
 			}
 		}
 		switch {
+		case tooMany:
+			w.Header().Set("Retry-After", "2")
+			w.WriteHeader(http.StatusTooManyRequests)
 		case down:
 			w.WriteHeader(http.StatusServiceUnavailable)
 		case status != 0:

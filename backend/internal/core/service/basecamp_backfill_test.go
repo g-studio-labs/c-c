@@ -274,6 +274,9 @@ func TestABackfillPagesUntilTheDateAndWaitsOutA429(t *testing.T) {
 	seedHistory(f)
 	f.fake.mu.Lock()
 	f.fake.listTooMany = 1
+	// Y un 429 también en la pregunta por el to-do: son dos llamadas, y las dos
+	// cuentan.
+	f.fake.recordingTooMany = 1
 	f.fake.mu.Unlock()
 
 	rep := f.backfill(t, false)
@@ -296,12 +299,13 @@ func TestABackfillPagesUntilTheDateAndWaitsOutA429(t *testing.T) {
 	if comments != 2 {
 		t.Fatalf("comment pages read: %d (%v)", comments, calls)
 	}
-	// Más una: la pregunta de si el to-do que queda esperando está hecho.
-	if p.waits != len(calls)+1 || p.waits != rep.Requests {
+	// Más dos: la pregunta de si el to-do que queda esperando está hecho, y su
+	// reintento tras el 429.
+	if p.waits != len(calls)+2 || p.waits != rep.Requests {
 		t.Fatalf("pacer waits %d, calls %d, reported %d", p.waits, len(calls), rep.Requests)
 	}
-	if len(p.sleeps) != 1 || p.sleeps[0] != 2*time.Second {
-		t.Fatalf("after a 429 it slept %v", p.sleeps)
+	if len(p.sleeps) != 2 || p.sleeps[0] != 2*time.Second || p.sleeps[1] != 2*time.Second {
+		t.Fatalf("after two 429s it slept %v", p.sleeps)
 	}
 }
 
@@ -548,5 +552,87 @@ func TestAClosedTodoDoesNotAwaitAReply(t *testing.T) {
 	f.deliver(t, todoCompleted(92, "2099-01-02T10:00:00Z"))
 	if got := awaitingIDs(f.awaiting(t)); fmt.Sprint(got) != fmt.Sprint([]int64{bcDocument, bcUpload2}) {
 		t.Fatalf("awaiting after completing it again: %v", got)
+	}
+}
+
+// Un hilo que la base tiene cerrado (completado por webhook, o archivado en
+// una carga anterior) vuelve a esperar si la API dice que el to-do está
+// activo y sin completar: es el único camino que devuelve a la lista un
+// to-do restaurado de la papelera o desarchivado (no hay webhook para eso), y
+// el que arregla un `todo_uncompleted` perdido. En el ensayo y en la real.
+//
+// Roturas que atrapa: que la carga sólo cierre y nunca reabra
+// (`closed && !t.Closed`); que el ensayo no cuente lo que reabriría la real.
+func TestABackfillReopensAThreadTheDatabaseHasClosed(t *testing.T) {
+	f := newBasecampFixture(t)
+	f.svc.WithPacer(&countingPacer{})
+	seedHistory(f)
+	f.backfill(t, true)
+	if !f.thread(t, bcTodo).AwaitingReply {
+		t.Fatal("the to-do did not start out awaiting")
+	}
+
+	check := func(step string) {
+		t.Helper()
+		if th := f.thread(t, bcTodo); !th.Closed {
+			t.Fatalf("%s: the database does not have the to-do closed: %+v", step, th)
+		}
+		if got := awaitingIDs(f.awaiting(t)); fmt.Sprint(got) != fmt.Sprint([]int64{bcDocument, bcUpload2}) {
+			t.Fatalf("%s: awaiting before the backfill: %v", step, got)
+		}
+		dry := f.backfill(t, false)
+		if dry.NowAwaiting != 1 || dry.AwaitingAfter != 3 {
+			t.Fatalf("%s: the dry run does not reopen it: now %d, awaiting %d → %d", step, dry.NowAwaiting,
+				dry.AwaitingBefore, dry.AwaitingAfter)
+		}
+		if th := f.thread(t, bcTodo); !th.Closed {
+			t.Fatalf("%s: the dry run wrote the reopening", step)
+		}
+		real := f.backfill(t, true)
+		if real.AwaitingAfter != 3 {
+			t.Fatalf("%s: the real run: %+v", step, real)
+		}
+		if got := awaitingIDs(f.awaiting(t)); fmt.Sprint(got) != fmt.Sprint([]int64{bcTodo, bcDocument, bcUpload2}) {
+			t.Fatalf("%s: awaiting after the real backfill: %v", step, got)
+		}
+		if th := f.thread(t, bcTodo); th.Closed {
+			t.Fatalf("%s: still closed in the database after the real backfill", step)
+		}
+	}
+
+	// Cerrado por webhook; la API lo dice abierto (se perdió el reabierto).
+	f.deliver(t, todoCompleted(90, "2026-11-10T10:00:00Z"))
+	check("completed by webhook")
+
+	// Archivado en una carga anterior; luego lo desarchivan.
+	f.closedTodo(bcTodo, false, "archived")
+	f.backfill(t, true)
+	f.setTodo(bcTodo, "Arreglar el login", "")
+	check("archived in an earlier backfill")
+}
+
+// El evento `basecamp:event` de un to-do completado dice, en `thread`, que ya
+// no espera respuesta aunque lo último que se dijo sea del cliente: es lo que
+// lee la sesión que escucha.
+//
+// Roturas que atrapa: que el evento mire `AwaitingReply` y no el cierre
+// (`Waiting()`), y diga `awaitingReply: true` de un hilo cerrado.
+func TestTheEventOfACompletedTodoSaysItIsNotAwaiting(t *testing.T) {
+	f := newBasecampFixture(t)
+	j := f.withJournal(t)
+	f.linkTodo(t)
+	f.deliver(t, commentAt(9001, 8001, bcClient, "<div>¿Ya quedó?</div>", "2026-11-10T09:00:00Z"))
+	evs := bcEvents(t, j, "u-bob")
+	if len(evs) != 1 || eventData(t, evs[0])["thread"].(map[string]any)["awaitingReply"] != true {
+		t.Fatalf("the client's comment did not leave the thread awaiting in its event: %+v", evs)
+	}
+
+	f.deliver(t, todoCompleted(90, "2026-11-10T10:00:00Z"))
+	evs = bcEvents(t, j, "u-bob")
+	if len(evs) != 2 {
+		t.Fatalf("events after completing the to-do: %d", len(evs))
+	}
+	if got := eventData(t, evs[1])["thread"].(map[string]any)["awaitingReply"]; got != false {
+		t.Fatalf("the event of a completed to-do says awaitingReply %v", got)
 	}
 }

@@ -292,8 +292,8 @@ func (s *BasecampService) Backfill(ctx context.Context, orgID string, since time
 		if !t.AwaitingReply || t.Type != "Todo" {
 			continue
 		}
-		closed, err := s.todoClosed(ctx, conn, t.ProjectID, id)
-		rep.Requests++
+		closed, calls, err := s.todoClosed(ctx, conn, t.ProjectID, id)
+		rep.Requests += calls
 		if err != nil {
 			if ctx.Err() != nil {
 				return rep, ctx.Err()
@@ -359,16 +359,16 @@ func (s *BasecampService) Backfill(ctx context.Context, orgID string, since time
 
 // todoClosed: si el to-do está completado, archivado o en la papelera. Uno
 // que ya no existe (404) tampoco espera a nadie.
-func (s *BasecampService) todoClosed(ctx context.Context, conn *domain.BasecampConnection, projectID, todoID int64) (bool, error) {
+func (s *BasecampService) todoClosed(ctx context.Context, conn *domain.BasecampConnection, projectID, todoID int64) (bool, int, error) {
 	var rec domain.BasecampAssignable
-	_, _, err := s.pacedGet(ctx, conn.OrgID, s.accountURL(conn, fmt.Sprintf("/buckets/%d/todos/%d.json", projectID, todoID)), &rec)
+	_, calls, err := s.pacedGet(ctx, conn.OrgID, s.accountURL(conn, fmt.Sprintf("/buckets/%d/todos/%d.json", projectID, todoID)), &rec)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return true, nil
+		return true, calls, nil
 	}
 	if err != nil {
-		return false, err
+		return false, calls, err
 	}
-	return rec.Completed || (rec.Status != "" && rec.Status != "active"), nil
+	return rec.Completed || (rec.Status != "" && rec.Status != "active"), calls, nil
 }
 
 // saidWrite: lo que algo leído de la API le cuenta a su hilo, con el mismo
