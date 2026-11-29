@@ -141,7 +141,7 @@
   "viewer-read-only": "You can look, but not change anything here.",
   "voice-camera-no-frames": "The camera delivered no image.",
   "voice-camera-thread-died": "The camera failed. Check the voice lab's engine log.",
-  "voice-mic-denied": "The system isn't letting cac use the microphone. Turn it on in the microphone privacy settings, then join again.",
+  "voice-mic-denied": "The system isn't letting cac use the microphone. Turn it on in the microphone privacy settings (on macOS, System Settings → Privacy & Security → Microphone), then join again.",
   "voice-mic-thread-died": "The microphone failed to start.",
   "voice-mic-timeout": "The microphone didn't open in fifteen seconds.",
   "voice-mic-open": "The microphone couldn't be opened: the system won't let the app use it, or another program has it.",
