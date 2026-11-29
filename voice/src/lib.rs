@@ -46,8 +46,33 @@ pub use recording::{recording_from_metadata, RecordingSignal};
 pub use screen::{ScreenSource, ScreenSources};
 pub use video::{FrameWake, VideoFeeds, VideoFrame, VideoSource};
 
+/// Qué puede publicar el motor en este sistema además del micrófono. La
+/// cámara (V4L2) y la pantalla (portal de PipeWire) sólo existen en Linux; en
+/// Windows y macOS el motor tiene voz y ve el vídeo de los demás, y quien lo
+/// pinta no ofrece lo que daría error al pulsarlo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capabilities {
+    pub camera: bool,
+    pub screen: bool,
+}
+
+pub fn capabilities() -> Capabilities {
+    Capabilities { camera: cfg!(target_os = "linux"), screen: cfg!(target_os = "linux") }
+}
+
 #[cfg(test)]
 mod tests {
+    /// Linux publica cámara y pantalla; fuera de Linux, ninguna de las dos
+    /// (`camera.rs` contesta `NoCamera` y no hay portal).
+    ///
+    /// Roturas que atrapa: apagar la pantalla o la cámara en Linux; encender
+    /// alguna donde el motor no puede.
+    #[test]
+    fn capabilities_follow_what_the_platform_can_publish() {
+        let linux = cfg!(target_os = "linux");
+        assert_eq!(super::capabilities(), super::Capabilities { camera: linux, screen: linux });
+    }
+
     /// Las fuentes del crate, para leerlas.
     const SOURCES: [(&str, &str); 14] = [
         ("lib.rs", include_str!("lib.rs")),

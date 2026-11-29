@@ -8,3 +8,15 @@ rustflags = ["-C", "target-feature=+crt-static"]
 
 [target.aarch64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# `-ObjC` carga las categorías de Objective-C que libwebrtc (la voz) trae en su
+# biblioteca estática. `webrtc-sys` la emite como `rustc-link-arg`, que sólo
+# vale para los binarios de su propio paquete, no para quien depende de él.
+# Sin ella **compila igual** y revienta al arrancar, cuando los inicializadores
+# estáticos de `RTCH264ProfileLevelId.mm` no encuentran lo suyo. Que el build
+# de macOS pase no demuestra nada sobre esto.
+[target.x86_64-apple-darwin]
+rustflags = ["-C", "link-args=-ObjC"]
+
+[target.aarch64-apple-darwin]
+rustflags = ["-C", "link-args=-ObjC"]
