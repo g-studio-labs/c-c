@@ -25,6 +25,7 @@ mod composer;
 mod comms;
 mod connect;
 mod diagrams;
+mod doc_points;
 mod doc_share;
 mod drop_wake;
 mod docs;

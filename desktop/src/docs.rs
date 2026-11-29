@@ -37,6 +37,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::backend::Backend;
+use crate::doc_points::PointsPanel;
 use crate::doc_share::{PageShare, PageShareClosed};
 use crate::editor::MarkdownEditor;
 use crate::theme::Leading as _;
@@ -349,6 +350,8 @@ pub struct DocsView {
     active_entry: Option<u32>,
     /// «Compartir con enlace» de la página que se lee, mientras está abierto.
     share_link: Option<(Entity<PageShare>, Subscription)>,
+    /// El panel de respuestas de la página que se lee.
+    responses: Option<(Entity<PointsPanel>, Subscription)>,
 }
 
 /// Cuánto se queda a la vista el aviso de un enlace que no se pudo abrir:
@@ -420,20 +423,44 @@ impl DocsView {
             readings_of: String::new(),
             active_entry: None,
             share_link: None,
+            responses: None,
         }
     }
 
     /// Abre «Compartir con enlace» para la página que se lee.
     fn open_share_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let docs = Backend::snapshot(cx).read(cx).docs.clone();
+        // La tarea que cita la página, si es una sola: a su gente se le avisa.
+        let backlinks = docs.page_backlinks(locale(cx));
         let (Some(target), Some(page)) = (docs.target, docs.page) else { return };
-        let share = cx.new(|cx| PageShare::new(target.kind, target.id, page.page.id, window, cx));
+        let task = crate::doc_points::only_task(backlinks.iter().map(|row| (row.from_task, row.link.clone()))).and_then(|id| {
+            let title = backlinks.iter().find(|row| row.from_task && matches!(cac_core::doc_link(&row.link), cac_core::DocLink::Task { id: ref found } if *found == id)).map(|row| row.title.clone())?;
+            Some((id, title))
+        });
+        let share = cx.new(|cx| PageShare::new(target.kind, target.id, page.page.id, task, window, cx));
         let closed = cx.subscribe(&share, |this, _, _: &PageShareClosed, cx| {
             this.share_link = None;
             cx.notify();
         });
         self.share_link = Some((share, closed));
         cx.notify();
+    }
+
+    /// El panel de respuestas es de una página: al cambiar de página se
+    /// cambia, y sin página no hay.
+    fn sync_responses(&mut self, docs: &DocsState, window: &mut Window, cx: &mut Context<Self>) {
+        let wanted = docs.target.as_ref().zip(docs.page.as_ref()).map(|(target, page)| (target.kind, target.id.clone(), page.page.id.clone()));
+        let current = self.responses.as_ref().map(|(panel, _)| panel.read(cx).page_id().to_string());
+        match (wanted, current) {
+            (Some((_, _, page)), Some(have)) if page == have => {}
+            (Some((kind, owner, page)), _) => {
+                let panel = cx.new(|cx| PointsPanel::new(kind, owner, page, window, cx));
+                let watching = cx.observe(&panel, |_, _, cx| cx.notify());
+                self.responses = Some((panel, watching));
+            }
+            (None, Some(_)) => self.responses = None,
+            (None, None) => {}
+        }
     }
 
     fn answer(yes: bool, cx: &App) {
@@ -1578,6 +1605,7 @@ impl Render for DocsView {
         let docs = Backend::snapshot(cx).read(cx).docs.clone();
         let here = locale(cx);
         let on_page = docs.on_page();
+        self.sync_responses(&docs, window, cx);
         let name = docs.target.as_ref().map(|target| target.name.clone()).unwrap_or_default();
         let node = docs.target.as_ref().map(|target| target.id.clone()).unwrap_or_default();
         let empty = docs.empty_reason();
@@ -1612,6 +1640,29 @@ impl Render for DocsView {
                 .hover(move |style| style.bg(hover))
                 .child(Icon::new(icon).size_3p5())
         };
+        let responses_button = on_page.then(|| self.responses.as_ref().map(|(panel, _)| (panel.clone(), panel.read(cx).unapplied(), panel.read(cx).is_shown()))).flatten().and_then(|(panel, count, shown)| {
+            // Sin puntos no hay botón (y quien no puede verlos tampoco lo ve),
+            // salvo que el panel ya esté abierto.
+            if count.is_none() && !shown {
+                return None;
+            }
+            let count = count.unwrap_or(0);
+            let label = if count > 0 { cac_core::text_with(here, "work:docPoints.openCount", &[("count", &count.to_string())]) } else { tr(cx, "work:docPoints.open") };
+            Some(
+                ghost_button("doc-responses", Lucide::MessagesSquare, label.clone(), cx)
+                    .h_6()
+                    .gap_1p5()
+                    .cursor_pointer()
+                    .aria_label(label)
+                    .on_click(cx.listener(move |_, _, window, cx| {
+                        panel.update(cx, |panel, cx| {
+                            let shown = !panel.is_shown();
+                            panel.show(shown, window, cx);
+                        });
+                    }))
+                    .test_support(),
+            )
+        });
         let header = div()
             .flex()
             .flex_none()
@@ -1642,6 +1693,8 @@ impl Render for DocsView {
                             .tooltip(move |window, cx| Tooltip::new(pages_hint.clone()).build(window, cx))
                             .test_support(),
                     )
+                    // Las respuestas de la página, si pide alguna.
+                    .children(responses_button)
                     // Compartir, cuando hay documento que compartir.
                     .when(!docs.tabs.is_empty(), |this| {
                         this.child(ghost_button("doc-share", Lucide::Share2, tr(cx, "work:docs.share"), cx).h_6().gap_1p5().tooltip(not_yet(cx)).test_support())
@@ -1863,6 +1916,7 @@ impl Render for DocsView {
             self.share_link = None;
         }
         let share_link = self.share_link.as_ref().map(|(share, _)| div().id("doc-share-link-over").absolute().inset_0().child(share.clone()));
+        let responses_panel = self.responses.as_ref().filter(|(panel, _)| panel.read(cx).is_shown()).map(|(panel, _)| panel.clone());
         // Un enlace que no se pudo abrir lo dice, abajo a la derecha.
         let link_failure = docs.link_failed.as_ref().map(|failure| self.render_link_failure(failure, cx));
         if link_failure.is_none() {
@@ -1917,6 +1971,7 @@ impl Render for DocsView {
             })
             .children(link_failure)
             .children(sheet)
+            .children(responses_panel)
             .children(question)
             .children(share_link)
     }
@@ -2174,6 +2229,8 @@ mod tests {
         let (window, _) = open(&server, 1400., cx);
         cx.update(|cx| Backend::run(cx, |core| async move { core.docs().open_page("p1").await }));
         wait_until(cx, "llega la página", |cx| on_screen(window, "doc-page-share-link", cx));
+        // Una página sin puntos no ofrece respuestas.
+        assert!(!on_screen(window, "doc-responses", cx), "ofrece respuestas una página sin puntos");
 
         click(window, "doc-page-share-link", cx);
         wait_until(cx, "sale el diálogo con el enlace vivo", |cx| on_screen(window, "doc-share-link-s0", cx));
@@ -2203,6 +2260,196 @@ mod tests {
         wait_until(cx, "se va de la lista", |cx| !on_screen(window, "doc-share-link-s1", cx));
         assert_eq!(server.hits("/api/v1/doc-shares/s1"), 1);
         assert!(on_screen(window, "doc-share-link-s0", cx), "se llevó también el otro enlace");
+        stop(cx);
+    }
+
+    /// Un enlace para **responder** lleva su audiencia, sus nombres (sin
+    /// repetir), qué respuestas ve y la tarea que cita la página; uno de
+    /// leer no pinta nada de eso. El enlace vivo dice su modo y sus cuentas.
+    ///
+    /// Roturas que atrapa: mandar `mode: respond` sin que se elija; no mandar
+    /// la audiencia, los nombres o `sees`; un nombre repetido (otra
+    /// mayúscula) que entra dos veces; no preelegir la tarea que cita la
+    /// página, o seguir mandándola tras quitarla; pintar los controles de
+    /// responder en el modo de leer; que el enlace vivo no diga que responde,
+    /// para quién es ni cuántas respuestas lleva.
+    #[gpui_kit::test]
+    fn a_link_to_reply_carries_who_it_is_for_the_names_and_what_it_sees(cx: &mut TestAppContext) {
+        let (server, _) = server("member");
+        let shares = "/api/v1/docs/space/a/pages/p1/shares";
+        server.mount(Mock::given(method("GET")).and(path(shares)).respond_with(ok(json!([]))));
+        let made = json!({
+            "id": "s1", "pageId": "p1", "expiresAt": "2026-12-24T15:00:00Z", "createdBy": "u2", "createdByName": "Ana Ruiz", "link": "s1.firma",
+            "mode": "respond", "audience": "Equipo de ejemplo", "sees": "page", "responseCount": 3, "responderCount": 2,
+        });
+        server.mount(Mock::given(method("POST")).and(path(shares)).respond_with(ResponseTemplate::new(201).set_body_json(json!({ "success": true, "data": made }))));
+        let (window, _) = open(&server, 1400., cx);
+        cx.update(|cx| Backend::run(cx, |core| async move { core.docs().open_page("p1").await }));
+        wait_until(cx, "llega la página", |cx| on_screen(window, "doc-page-share-link", cx));
+        click(window, "doc-page-share-link", cx);
+        wait_until(cx, "sale el diálogo", |cx| on_screen(window, "doc-share-mode-respond", cx));
+        assert!(!on_screen(window, "doc-share-answers", cx), "el modo de leer pinta los controles de responder");
+
+        click(window, "doc-share-mode-respond", cx);
+        assert!(on_screen(window, "doc-share-answers", cx));
+        type_in(window, "doc-share-audience", "Equipo de ejemplo", cx);
+        for name in ["Ana", "Pato", "ana"] {
+            type_in(window, "doc-share-roster-input", name, cx);
+            click(window, "doc-share-roster-add", cx);
+        }
+        assert!(on_screen(window, "doc-share-name-1", cx) && !on_screen(window, "doc-share-name-2", cx), "un nombre repetido entró dos veces");
+        click(window, "doc-share-sees-page", cx);
+        click(window, "doc-share-create", cx);
+        wait_until(cx, "el enlace nuevo sale en la lista", |cx| on_screen(window, "doc-share-link-s1", cx));
+        let posts = || writes(&server).into_iter().filter(|(verb, route, _)| verb == "POST" && route == shares).map(|(_, _, body)| body).collect::<Vec<_>>();
+        assert_eq!(
+            posts().last().unwrap(),
+            &json!({ "ttlHours": 24, "mode": "respond", "roster": ["Ana", "Pato"], "audience": "Equipo de ejemplo", "sees": "page", "taskId": TASK })
+        );
+        assert_eq!(label_of(window, "doc-share-meta-s1", cx), "Responder · Equipo de ejemplo · 3 respuestas de 2 personas · ve las de toda la página");
+
+        click(window, "doc-share-task", cx);
+        click(window, "doc-share-create", cx);
+        wait_until(cx, "se manda el segundo", |_| posts().len() == 2);
+        assert_eq!(posts().last().unwrap()["taskId"], Value::Null, "mandó la tarea tras quitarla");
+        click(window, "doc-share-mode-read", cx);
+        click(window, "doc-share-create", cx);
+        wait_until(cx, "se manda el tercero", |_| posts().len() == 3);
+        assert_eq!(posts().last().unwrap(), &json!({ "ttlHours": 24 }), "un enlace de leer lleva algo más que la duración");
+        stop(cx);
+    }
+
+    /// Los puntos de una página: lo que pide el equipo.
+    fn points_json(extra: bool) -> Value {
+        let ana = json!({ "name": "Ana", "external": true, "audience": "Equipo de ejemplo" });
+        let mut points = vec![
+            json!({ "id": "1.1", "kind": "aprobar", "text": "Primer título", "target": "docs/uno.md", "status": "open", "pending": false, "consensus": { "state": "none" } }),
+            json!({
+                "id": "1.2", "kind": "elegir", "options": ["A", "B"], "text": "Segundo título", "status": "open", "pending": true,
+                "consensus": { "state": "disagreement", "votes": [{ "name": "Ana", "choice": "A" }, { "name": "Pato", "choice": "B" }], "counts": { "A": 1, "B": 1 } },
+                "messages": [
+                    { "id": "m7", "seq": 7, "kind": "message", "author": ana, "choice": "A", "body": "<b>hola</b>", "createdAt": "2026-11-20T10:00:00Z" },
+                    { "id": "m8", "seq": 8, "kind": "message", "author": { "name": "Luis Gil" }, "body": "lo veo", "createdAt": "2026-11-20T11:00:00Z" },
+                ],
+            }),
+            json!({ "id": "1.3", "kind": "dato", "text": "Tercero", "status": "applied", "pending": false, "consensus": { "state": "none" } }),
+            json!({ "id": "0.9", "kind": "aprobar", "text": "Quitado", "status": "open", "retired": true, "consensus": { "state": "none" } }),
+        ];
+        if extra {
+            points.push(json!({ "id": "2.1", "kind": "dato", "text": "Nuevo", "status": "open", "pending": true, "consensus": { "state": "answered" },
+                "messages": [{ "id": "m9", "seq": 9, "kind": "message", "author": ana, "body": "dato", "createdAt": "2026-11-20T12:00:00Z" }] }));
+        }
+        json!({ "points": points, "general": [], "cursor": 9 })
+    }
+
+    const POINTS: &str = "/api/v1/docs/space/a/pages/p1/points";
+
+    /// La página `p1` abierta con su panel de respuestas a la vista.
+    fn open_responses(server: &FakeServer, cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<DocsView>) {
+        let (window, view) = open(server, 1400., cx);
+        cx.update(|cx| Backend::run(cx, |core| async move { core.docs().open_page("p1").await }));
+        wait_until(cx, "llega el botón de respuestas", |cx| on_screen(window, "doc-responses", cx));
+        click(window, "doc-responses", cx);
+        wait_until(cx, "sale el panel", |cx| on_screen(window, "doc-point-1.2", cx));
+        (window, view)
+    }
+
+    /// El panel enseña los puntos con los que esperan respuesta primero y los
+    /// retirados al final, dice cuántos faltan por aplicar, pinta el
+    /// desacuerdo como desacuerdo, y marca «sin verificar» lo de fuera y
+    /// sólo eso.
+    ///
+    /// Roturas que atrapa: el orden de la página en vez del de «qué
+    /// atender»; contar los ya aplicados o los retirados; un desacuerdo que
+    /// se lee como acuerdo; quitar «sin verificar» de lo de fuera o ponérselo
+    /// al equipo; el botón sin la cuenta; el destino oculto sin enseñar al
+    /// equipo.
+    #[gpui_kit::test]
+    fn the_replies_panel_puts_what_waits_first_and_says_what_is_unverified(cx: &mut TestAppContext) {
+        let (server, _) = server("member");
+        server.mount(Mock::given(method("GET")).and(path(POINTS)).respond_with(ok(points_json(false))));
+        server.mount(Mock::given(method("GET")).and(path(format!("{POINTS}/wait"))).respond_with(ok(json!({ "new": false }))));
+        let (window, view) = open_responses(&server, cx);
+
+        assert_eq!(label_of(window, "doc-responses", cx), "Respuestas · 1 sin aplicar");
+        assert_eq!(label_of(window, "doc-responses-count", cx), "1 sin aplicar");
+        let tops: Vec<f32> = ["1.2", "1.1", "1.3", "0.9"].iter().map(|id| top_of(window, &format!("doc-point-{id}"), cx)).collect();
+        assert!(tops.windows(2).all(|pair| pair[0] < pair[1]), "orden equivocado: {tops:?}");
+        assert_eq!(label_of(window, "doc-point-state-1.2", cx), "con respuesta");
+        assert_eq!(label_of(window, "doc-point-state-1.3", cx), "aplicado");
+        assert_eq!(label_of(window, "doc-point-consensus-1.2", cx), "Sin acuerdo — Ana: A · Pato: B");
+
+        assert!(!on_screen(window, "doc-point-msg-1.2-7", cx), "el hilo está abierto sin pedirlo");
+        click(window, "doc-point-1.2", cx);
+        assert!(on_screen(window, "doc-point-msg-1.2-7", cx) && on_screen(window, "doc-point-msg-1.2-8", cx));
+        assert!(on_screen(window, "doc-point-unverified-1.2-7", cx), "lo de fuera sin «sin verificar»");
+        assert!(!on_screen(window, "doc-point-unverified-1.2-8", cx), "lo del equipo dice «sin verificar»");
+
+        click(window, "doc-point-1.1", cx);
+        let target = cx.update(|cx| view.read(cx).responses.as_ref().unwrap().0.read(cx).target_value(cx));
+        assert_eq!(target, "docs/uno.md", "el equipo no ve el destino");
+        stop(cx);
+    }
+
+    /// Contestar manda sólo texto (el equipo propone, no vota) y aplicar vale
+    /// sin commit y con commit lo guarda.
+    ///
+    /// Roturas que atrapa: una respuesta de un miembro con voto; un commit
+    /// en blanco mandado como si fuera uno; perder el commit que se escribió;
+    /// aplicar otro punto que el abierto; que descartar no lleve su motivo.
+    #[gpui_kit::test]
+    fn a_member_replies_without_voting_and_marks_a_point_applied_with_or_without_a_commit(cx: &mut TestAppContext) {
+        let (server, _) = server("member");
+        server.mount(Mock::given(method("GET")).and(path(POINTS)).respond_with(ok(points_json(false))));
+        server.mount(Mock::given(method("GET")).and(path(format!("{POINTS}/wait"))).respond_with(ok(json!({ "new": false }))));
+        let said = json!({ "id": "m10", "seq": 10, "kind": "message", "author": { "name": "Luis Gil" }, "body": "gracias", "createdAt": "2026-11-20T12:00:00Z" });
+        server.mount(Mock::given(method("POST")).and(path(format!("{POINTS}/1.2/messages"))).respond_with(ResponseTemplate::new(201).set_body_json(json!({ "success": true, "data": said }))));
+        server.mount(Mock::given(method("PATCH")).and(path_regex(format!("^{POINTS}/"))).respond_with(ok(json!({ "id": "1.1", "kind": "aprobar", "text": "x", "status": "applied", "consensus": { "state": "none" } }))));
+        let (window, _) = open_responses(&server, cx);
+        let sent = |verb: &str| writes(&server).into_iter().filter(|(v, route, _)| v == verb && route.starts_with(POINTS)).collect::<Vec<_>>();
+
+        click(window, "doc-point-1.2", cx);
+        type_in(window, "doc-point-reply-1.2", "gracias", cx);
+        click(window, "doc-point-send", cx);
+        wait_until(cx, "sale la respuesta", |_| sent("POST").len() == 1);
+        assert_eq!(sent("POST")[0].2, json!({ "body": "gracias" }));
+
+        click(window, "doc-point-1.1", cx);
+        click(window, "doc-point-apply", cx);
+        wait_until(cx, "sale el aplicado sin commit", |_| sent("PATCH").len() == 1);
+        assert_eq!((sent("PATCH")[0].1.as_str(), &sent("PATCH")[0].2), (format!("{POINTS}/1.1").as_str(), &json!({ "status": "applied", "note": null, "sha": null, "target": null })));
+
+        type_in(window, "doc-point-sha-input", "abc123", cx);
+        click(window, "doc-point-apply", cx);
+        wait_until(cx, "sale el aplicado con commit", |_| sent("PATCH").len() == 2);
+        assert_eq!(sent("PATCH")[1].2["sha"], json!("abc123"));
+
+        type_in(window, "doc-point-note-input", "ya no aplica", cx);
+        click(window, "doc-point-discard", cx);
+        wait_until(cx, "sale el descartado", |_| sent("PATCH").len() == 3);
+        assert_eq!(sent("PATCH")[2].2, json!({ "status": "discarded", "note": "ya no aplica", "sha": null, "target": null }));
+        stop(cx);
+    }
+
+    /// Con el panel abierto, lo que llega se ve sin pedirlo.
+    ///
+    /// Roturas que atrapa: no escuchar mientras el panel está abierto; oír
+    /// que llegó algo y no volver a leer; que la cuenta se quede en la de
+    /// antes.
+    #[gpui_kit::test]
+    fn a_reply_that_arrives_while_the_panel_is_open_shows_up(cx: &mut TestAppContext) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (server, _) = server("member");
+        let arrived = Arc::new(AtomicBool::new(false));
+        let (read, heard) = (arrived.clone(), arrived.clone());
+        server.mount(Mock::given(method("GET")).and(path(POINTS)).respond_with(move |_: &Request| ok(points_json(read.load(Ordering::SeqCst)))));
+        server.mount(Mock::given(method("GET")).and(path(format!("{POINTS}/wait"))).respond_with(move |_: &Request| {
+            let first = !heard.swap(true, Ordering::SeqCst);
+            ok(json!({ "new": first }))
+        }));
+        let (window, _) = open_responses(&server, cx);
+        wait_until(cx, "la cuenta sube sola", |cx| label_of(window, "doc-responses-count", cx) == "2 sin aplicar");
+        assert!(on_screen(window, "doc-point-2.1", cx));
         stop(cx);
     }
 
