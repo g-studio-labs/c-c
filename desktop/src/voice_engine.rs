@@ -279,6 +279,15 @@ mod tests {
         let start = raw.iter().position(|line| line.contains("La voz, en los tres sistemas")).expect("main.rs marca el tramo de la voz");
         let end = start + raw[start..].iter().position(|line| line.contains("core.set_voice_engine(live)")).expect("el tramo de la voz acaba en set_voice_engine");
         assert!(main_lines[start..=end].iter().any(|code| code.contains("LiveVoice")), "el tramo de la voz ya no crea LiveVoice: la prueba miraría otra cosa");
+        // Para el compilador los comentarios no cuentan: un `#[cfg(...)]` sobre
+        // el comentario que abre el tramo cae sobre su bloque igual.
+        for (number, line) in raw[..start].iter().enumerate().rev().take_while(|(_, line)| {
+            let line = line.trim_start();
+            line.starts_with("#[") || line.starts_with("#![") || line.starts_with("//")
+        }) {
+            let code: String = line.split_whitespace().collect();
+            assert!(!(code.starts_with("#[") || code.starts_with("#![")) || !code.contains("cfg("), "main.rs:{}: la voz no va tras ningún cfg(", number + 1);
+        }
         for (number, code) in main_lines.iter().enumerate().take(end + 1).skip(start) {
             assert!(!code.contains("cfg("), "main.rs:{}: la voz no va tras ningún cfg(", number + 1);
         }
