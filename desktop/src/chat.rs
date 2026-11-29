@@ -94,6 +94,8 @@ pub struct ChatView {
     revision: u64,
     /// Cuántas llegadas se han visto: una más, leyendo arriba, es «nuevos».
     arrivals: u64,
+    /// Se está trayendo la primera página de la conversación.
+    loading: bool,
     /// Llegó algo mientras se leía hacia arriba.
     new_below: bool,
     /// Lo último que se le dijo al core de si se ve el final: lo que llega
@@ -167,6 +169,7 @@ impl ChatView {
             calls: HashMap::new(),
             revision: 0,
             arrivals: 0,
+            loading: false,
             new_below: false,
             at_tail: true,
             front: None,
@@ -198,6 +201,9 @@ impl ChatView {
             Backend::run(cx, |core| async move { core.chat().follow().await });
         }
         if revision == self.revision {
+            // Un aviso pulsado con esta conversación ya delante no cambia el
+            // hilo: sólo deja el foco.
+            self.apply_notice_focus(cx);
             return;
         }
         self.revision = revision;
@@ -250,6 +256,7 @@ impl ChatView {
             }
         }
         self.arrivals = thread.arrivals;
+        self.loading = thread.loading;
         self.shown = ids;
         self.lines = lines;
         self.messages = thread.messages;
@@ -277,10 +284,16 @@ impl ChatView {
     /// últimos), se queda en el final, que es donde abre el core.
     fn apply_notice_focus(&mut self, cx: &mut Context<Self>) {
         let Some(conversation) = self.of.clone() else { return };
+        if self.loading {
+            return;
+        }
         let notices = Backend::core(cx).notices();
         let Some(id) = notices.pending_focus(&conversation) else { return };
+        // Tras la primera puesta al día de esta conversación el foco se
+        // aplica o se suelta: no queda armado para saltar al llegar un
+        // mensaje o cargar historia.
+        notices.clear_focus();
         if self.shown.iter().any(|shown| *shown == id) {
-            notices.clear_focus();
             self.jump_to(&id, cx);
         }
     }

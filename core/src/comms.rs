@@ -254,6 +254,12 @@ impl Comms {
     /// Vuelve a armar la lista y avisa si cambió. Lo llama todo lo que pueda
     /// moverla: lo de aquí, y también `counters` (lo sin leer, los directos),
     /// el árbol (los canales) y el cambio de organización.
+    /// Vuelve a publicar lo mismo: para quien debe mirar algo que no vive en
+    /// el estado (el foco de un aviso).
+    pub(crate) fn republish(&self) {
+        self.core.inner.listener.comms_changed(self.state());
+    }
+
     pub(crate) fn publish(&self) {
         let state = self.state();
         {

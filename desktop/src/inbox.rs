@@ -1053,7 +1053,7 @@ mod tests {
     use crate::backend::Backend;
     use crate::testing::{ok, server_with_tasks, sign_in, wait_until, FakeServer};
     use crate::workspace::Workspace;
-    use cac_core::Conversation;
+    use cac_core::{Conversation, NoticeTarget};
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{px, size, AnyWindowHandle, AppContext, Bounds, Point, TestAppContext, WindowBounds, WindowOptions};
     use serde_json::{json, Value};
@@ -1571,6 +1571,73 @@ mod tests {
             cx.update(|cx| workspace.read(cx).chat.read(cx).flashed().map(str::to_string)).as_deref() == Some("k2")
         });
         assert!(posted(&server, "/api/v1/notifications/read").iter().any(|(_, body)| *body == json!({ "ids": ["n1"] })), "el aviso, leído");
+        stop(cx);
+    }
+
+    /// «Ir al chat» desde un aviso lleva al mensaje de **ese** aviso aunque
+    /// esa conversación ya esté en pantalla, y cada vez: el segundo aviso no
+    /// hereda el foco del primero ni se queda sin él.
+    ///
+    /// Roturas que atrapa: un foco que no avisa a quien pinta cuando la
+    /// conversación ya estaba delante (la vista no se mueve); un foco que se
+    /// queda del aviso anterior.
+    #[gpui_kit::test]
+    fn go_to_chat_with_the_conversation_already_on_screen_still_lands(cx: &mut TestAppContext) {
+        let server = server_with_pictures();
+        server.install(cx);
+        let (window, workspace) = open_with_workspace(cx);
+        open_panel(window, cx);
+        let flashed = |cx: &mut TestAppContext| cx.update(|cx| workspace.read(cx).chat.read(cx).flashed().map(str::to_string));
+
+        click(window, "inbox-toggle-chat:a", cx);
+        click(window, "inbox-row-n2", cx);
+        wait_until(cx, "la vista rápida", |cx| on_screen(window, "inbox-quick-line-k1", cx));
+        click(window, "inbox-quick-open", cx);
+        wait_until(cx, "va al último", |cx| flashed(cx).as_deref() == Some("k1"));
+
+        click(window, "notifications-bell", cx);
+        wait_until(cx, "el panel enseña la bandeja", |cx| on_screen(window, "inbox-group-chat:a", cx));
+        if !on_screen(window, "inbox-row-n1", cx) {
+            click(window, "inbox-toggle-chat:a", cx);
+        }
+        wait_until(cx, "se despliega", |cx| on_screen(window, "inbox-row-n1", cx));
+        click(window, "inbox-row-n1", cx);
+        wait_until(cx, "la vista rápida", |cx| on_screen(window, "inbox-quick-line-k2", cx));
+        click(window, "inbox-quick-open", cx);
+        wait_until(cx, "va al del segundo aviso, con la conversación ya delante", |cx| flashed(cx).as_deref() == Some("k2"));
+        stop(cx);
+    }
+
+    /// Un foco que no se encuentra en lo cargado se suelta en la primera
+    /// puesta al día: no queda armado para saltar cuando llegue algo después.
+    ///
+    /// Roturas que atrapa: dejar el foco pendiente si el mensaje no estaba.
+    #[gpui_kit::test]
+    fn a_focus_that_was_not_found_is_dropped_not_kept_for_later(cx: &mut TestAppContext) {
+        let server = server_with_pictures();
+        server.install(cx);
+        let (window, workspace) = open_with_workspace(cx);
+        open_panel(window, cx);
+        click(window, "inbox-toggle-chat:a", cx);
+        click(window, "inbox-row-n1", cx);
+        wait_until(cx, "la vista rápida", |cx| on_screen(window, "inbox-quick-line-k2", cx));
+        click(window, "inbox-quick-open", cx);
+        wait_until(cx, "ya está delante", |cx| cx.update(|cx| workspace.read(cx).chat.read(cx).flashed().is_some()));
+
+        let channel = Conversation::Channel { space_id: "a".into() };
+        let target = NoticeTarget { conversation: channel.clone(), org_id: None, message_id: Some("nope".into()) };
+        let opened = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let done = opened.clone();
+        cx.update(|cx| {
+            Backend::run(cx, |core| async move {
+                core.notices().open(target).await;
+                done.store(true, std::sync::atomic::Ordering::SeqCst);
+            })
+        });
+        wait_until(cx, "el foco que no está se suelta", |cx| {
+            let seen = cx.update(|cx| Backend::core(cx).notices().pending_focus(&channel));
+            opened.load(std::sync::atomic::Ordering::SeqCst) && seen.is_none() && cx.update(|cx| workspace.read(cx).chat.read(cx).flashed().as_deref() != Some("nope"))
+        });
         stop(cx);
     }
 }

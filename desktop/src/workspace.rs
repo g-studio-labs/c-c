@@ -1411,29 +1411,6 @@ impl Workspace {
             .test_support()
     }
 
-    pub(crate) fn pending_panel_row(id: &'static str, icon: Lucide, label_key: &str, cx: &App) -> impl IntoElement {
-        let theme = cx.theme();
-        let (muted, hover, foreground) = (theme.muted_foreground, theme.sidebar_accent.opacity(0.5), theme.sidebar_foreground);
-        let not_yet = tr(cx, "common:misc.notInThisApp");
-        div()
-            .id(id)
-            .h(px(PANEL_ROW_HEIGHT))
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_2()
-            .px_1()
-            .mx_1()
-            .rounded(px(8.))
-            .leading_sm()
-            .text_color(muted)
-            .hover(move |style| style.bg(hover).text_color(foreground))
-            .child(Icon::new(icon).size_4())
-            .child(tr(cx, label_key))
-            .tooltip(move |window, cx| Tooltip::new(not_yet.clone()).build(window, cx))
-            .test_support()
-    }
-
     /// Un botón pequeño de cabecera que todavía no hace nada aquí: dice qué
     /// es y que aún no está.
     fn pending_tool(id: &'static str, icon: Lucide, label_key: &str, cx: &App) -> impl IntoElement {

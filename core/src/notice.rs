@@ -444,6 +444,9 @@ impl Notices {
         let chosen = comms.select(target.conversation);
         self.data().focus = if chosen { focus } else { None };
         comms.enter();
+        // Con esa conversación ya delante nada cambia en lo publicado, y
+        // quien pinta no se enteraría del foco.
+        comms.republish();
         chosen
     }
 
