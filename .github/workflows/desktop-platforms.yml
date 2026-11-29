@@ -30,7 +30,38 @@ on:
   workflow_dispatch:
 
 jobs:
+  # Sólo en la rama de medición (command-and-control-594, fase 0): imprime qué
+  # hace libwebrtc al capturar pantalla y nokhwa al listar cámaras. Sin
+  # `--locked`: la rama añade nokhwa a las dev-dependencies de la voz.
+  probe:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: voice
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./voice -> target"
+      - name: Probe screen capturers
+        run: cargo test --test capture_probe screen_capturer_table -- --ignored --nocapture
+      - name: Probe camera query after cpal
+        if: always()
+        run: cargo test --test capture_probe camera_query_after_cpal -- --ignored --nocapture
+      - name: Probe camera query on a fresh thread
+        if: always()
+        run: cargo test --test capture_probe camera_query_fresh_thread_first -- --ignored --nocapture
+
   check:
+    if: github.event_name == 'push'
     strategy:
       fail-fast: false
       matrix:

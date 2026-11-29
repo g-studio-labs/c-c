@@ -52,3 +52,8 @@ objc2-av-foundation = { version = "=0.3.2", default-features = false, features =
 # (0.9) que `livekit 0.12`; sólo el pase, sin cliente HTTP.
 [dev-dependencies]
 livekit-api = { version = "=0.11.0", default-features = false, features = ["access-token"] }
+
+# Sólo para `tests/capture_probe.rs` (command-and-control-594, fase 0): la
+# lista de cámaras que ve nokhwa en Windows y macOS.
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dev-dependencies]
+nokhwa = { version = "=0.10.11", features = ["input-native"] }
