@@ -86,7 +86,7 @@ async fn the_org_shares_are_listed_whole_or_by_space() {
     let (server, core) = rig().await;
     let share = json!({
         "id": "s1", "pageId": "p1", "pageTitle": "Propuesta SEO", "docKind": "list", "ownerId": "l1", "ownerName": "Sitio",
-        "spaceId": "sp1", "spaceName": "Galena", "expiresAt": "2026-12-28T15:00:00Z", "createdBy": "u1", "createdByName": "Ana Ruiz",
+        "spaceId": "sp1", "spaceName": "Demo", "expiresAt": "2026-12-28T15:00:00Z", "createdBy": "u1", "createdByName": "Ana Ruiz",
         "mode": "read", "responseCount": 0, "link": "s1.firma",
     });
     Mock::given(method("GET")).and(path("/api/v1/organizations/o1/doc-shares")).and(query_param("space", "sp1")).respond_with(ok(json!([share.clone()]))).expect(1).mount(&server).await;
@@ -94,10 +94,10 @@ async fn the_org_shares_are_listed_whole_or_by_space() {
 
     let shares = core.doc_shares();
     let all = shares.list_org_shares("o1", None).await.unwrap();
-    let galena = shares.list_org_shares("o1", Some("sp1")).await.unwrap();
-    assert_eq!(all, galena);
+    let demo = shares.list_org_shares("o1", Some("sp1")).await.unwrap();
+    assert_eq!(all, demo);
     let first = &all[0];
-    assert_eq!((first.page_title.as_str(), first.doc_kind.as_str(), first.owner_id.as_str(), first.space_name.as_str(), first.mode.as_str()), ("Propuesta SEO", "list", "l1", "Galena", "read"));
+    assert_eq!((first.page_title.as_str(), first.doc_kind.as_str(), first.owner_id.as_str(), first.space_name.as_str(), first.mode.as_str()), ("Propuesta SEO", "list", "l1", "Demo", "read"));
     assert_eq!(shares.org_link(first), format!("{}/app/shared#s1.firma", server.uri()));
 }
 

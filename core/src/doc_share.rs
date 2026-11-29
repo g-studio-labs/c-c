@@ -335,8 +335,8 @@ mod tests {
     /// que, sin espacio elegido, quita los enlaces sin espacio.
     #[test]
     fn the_space_chips_are_each_space_once_and_the_filter_keeps_only_that_space() {
-        let shares = [share("a", "s1", "Producto"), share("b", "s2", "Galena"), share("c", "s1", "Producto"), share("d", "", "")];
-        assert_eq!(share_spaces(&shares), [("s1".to_string(), "Producto".to_string()), ("s2".to_string(), "Galena".to_string())]);
+        let shares = [share("a", "s1", "Producto"), share("b", "s2", "Demo"), share("c", "s1", "Producto"), share("d", "", "")];
+        assert_eq!(share_spaces(&shares), [("s1".to_string(), "Producto".to_string()), ("s2".to_string(), "Demo".to_string())]);
         let ids = |space| shares_in_space(&shares, space).iter().map(|share| share.id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(Some("s1")), ["a", "c"]);
         assert_eq!(ids(None), ["a", "b", "c", "d"]);

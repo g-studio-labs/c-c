@@ -193,9 +193,8 @@ def incidents(cfg, org_id):
     """Los incidentes vigentes de la org del repo, cacheados por org. Sin cuerpo.
 
     Sólo los de **esa** org: hasta el 11-nov-2026 se pedían los de todas las
-    del token, y trabajando en cac salían los de Galena, QuickBooks o
-    Hospitable por palabras como «agente» o «sql» (incidente 60919704,
-    command-and-control-347). Sin org —un repo que no está atado— no hay
+    del token, y trabajando en cac salían los de otras organizaciones por palabras como «agente» o «sql»
+    (incidente 60919704, command-and-control-347). Sin org —un repo que no está atado— no hay
     nada que enseñar."""
     if not org_id:
         return []

@@ -375,10 +375,10 @@ func TestPublicAnswersCarryNoInternalIds(t *testing.T) {
 func TestALinkThatSeesItsOwnDoesNotSeeTheOtherAudience(t *testing.T) {
 	f := newShareFixture(t)
 	p := f.page(t, f.list, "Propuesta", proposal, nil)
-	team := f.respondShare(t, p, domain.DocShareSeesPage, "Equipo Galena")
-	client := f.respondShare(t, p, domain.DocShareSeesLink, "Dr. Iñigo")
+	team := f.respondShare(t, p, domain.DocShareSeesPage, "Equipo Demo")
+	client := f.respondShare(t, p, domain.DocShareSeesLink, "Dra. Demo")
 	f.answer(t, team.Link, 0, domain.PointAnswer{PageID: p.ID, Point: "1.1", Name: "Pato", Verdict: strp("reject"), Body: strp("debate interno")})
-	f.answer(t, client.Link, 1, domain.PointAnswer{PageID: p.ID, Point: "1.1", Name: "Dr. Iñigo", Verdict: strp("approve")})
+	f.answer(t, client.Link, 1, domain.PointAnswer{PageID: p.ID, Point: "1.1", Name: "Dra. Demo", Verdict: strp("approve")})
 	member := "u-member-1"
 	f.db.Create(&domain.DocPointMessage{ID: "00000000-0000-0000-0000-00000000bbbb", OrgID: shareOrg, DocID: p.DocID,
 		PageID: p.ID, PointID: "1.1", Seq: 50, AuthorUserID: &member, Body: strp("lo vemos"), NameAtTime: "Jose"})
@@ -409,10 +409,10 @@ func TestALinkThatSeesItsOwnDoesNotSeeTheOtherAudience(t *testing.T) {
 func TestALinkThatSeesThePageSeesAllAudiences(t *testing.T) {
 	f := newShareFixture(t)
 	p := f.page(t, f.list, "Propuesta", proposal, nil)
-	team := f.respondShare(t, p, domain.DocShareSeesPage, "Equipo Galena")
-	client := f.respondShare(t, p, domain.DocShareSeesLink, "Dr. Iñigo")
+	team := f.respondShare(t, p, domain.DocShareSeesPage, "Equipo Demo")
+	client := f.respondShare(t, p, domain.DocShareSeesLink, "Dra. Demo")
 	f.answer(t, team.Link, 0, domain.PointAnswer{PageID: p.ID, Point: "1.1", Name: "Pato", Verdict: strp("reject")})
-	f.answer(t, client.Link, 1, domain.PointAnswer{PageID: p.ID, Point: "1.1", Name: "Dr. Iñigo", Verdict: strp("approve")})
+	f.answer(t, client.Link, 1, domain.PointAnswer{PageID: p.ID, Point: "1.1", Name: "Dra. Demo", Verdict: strp("approve")})
 	got, _ := f.svc.Public(team.Link, respondKey(0))
 	if len(got.Messages) != 2 {
 		t.Fatalf("the team link does not see the client: %+v", got.Messages)

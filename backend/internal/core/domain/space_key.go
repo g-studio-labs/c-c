@@ -32,7 +32,7 @@ const MaxSpaceKey = 60
 
 // SpaceKeyFrom: la clave que propone el nombre de un espacio: minúsculas, sin
 // acentos, kebab-case, y cada trozo empezando por letra. «Dwit México» →
-// `dwit-mexico`, «dr_iñigo» → `dr-inigo`, «Proyecto 2026» → `proyecto`.
+// `dwit-mexico`, «dr_muñoz» → `dr-munoz`, «Proyecto 2026» → `proyecto`.
 // `space` si no queda nada.
 func SpaceKeyFrom(name string) string {
 	var words []string

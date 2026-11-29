@@ -87,7 +87,7 @@ func pointShape(points []DocPoint) []string {
 	return out
 }
 
-func TestEveryMarkerOfTheFourRealPagesIsFound(t *testing.T) {
+func TestEveryMarkerOfTheFourDemoPagesIsFound(t *testing.T) {
 	cases := []struct {
 		name string
 		body string

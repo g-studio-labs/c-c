@@ -31,7 +31,7 @@ type DocShare struct {
 	// suyo. Es una ayuda y no una valla: nadie se identifica de verdad, y toda
 	// respuesta de fuera sale «sin verificar».
 	Roster []string `gorm:"type:jsonb;serializer:json" json:"roster"`
-	// Audience: a quién va el enlace («Equipo Galena», «Dr. Iñigo»). Un enlace
+	// Audience: a quién va el enlace («Equipo Demo», «Dra. Demo»). Un enlace
 	// por audiencia: revocar a una no toca a la otra.
 	Audience string `gorm:"type:varchar(40);not null;default:''" json:"audience"`
 	// Sees: qué respuestas ve quien abre el enlace: las suyas (`link`) o las de

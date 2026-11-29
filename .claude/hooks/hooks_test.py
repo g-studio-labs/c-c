@@ -229,7 +229,7 @@ class Hooks(unittest.TestCase):
         self.fresh_vocabulary(self.INCIDENTS)
         # Lo que contestaría cac si se le pidieran los de todas las orgs del token.
         ANSWERS["/api/v1/incidents/?limit"] = (200, {"incidents": [
-            {"id": "ajeno", "title": "Galena agendó encima", "status": "open", "servers": [], "areas": ["pixel-vps"]}]})
+            {"id": "ajeno", "title": "Otro cliente agendó encima", "status": "open", "servers": [], "areas": ["pixel-vps"]}]})
         out = self.prompt("actualiza pixel-vps", session="o-1")
         self.assertIn("inc-1", out)
         self.assertNotIn("ajeno", out, "trae incidentes de otra org")

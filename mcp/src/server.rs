@@ -13295,115 +13295,27 @@ mod tests {
         assert_eq!(put.2["pointTargets"], json!({ "1": "a" }), "{put:?}");
     }
 
-    /// Un analizador del marcador (D1 del plan), mínimo, para comprobar lo que
-    /// la descripción de `write_doc_page` enseña. No es el del servidor: se
-    /// ata a él pasándole el mismo fichero de casos que usan Go, la web y el
-    /// core, así que si deja de coincidir, esta prueba y no la descripción es
-    /// la que se queda atrás.
-    fn proposal_points(body: &str) -> Vec<(String, String, &'static str)> {
-        fn kind(t: &str) -> Option<&'static str> {
-            let valid = |o: &str| !o.is_empty() && o.len() <= 20 && o.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
-            match t {
-                "" | "aprobar" => Some("aprobar"),
-                "dato" => Some("dato"),
-                _ => {
-                    let opts: Vec<&str> = t.strip_prefix("elegir:")?.split(',').collect();
-                    ((2..=8).contains(&opts.len()) && opts.iter().all(|o| valid(o))).then_some("elegir")
-                }
-            }
-        }
-        let mut out: Vec<(String, String, &'static str)> = vec![];
-        let mut fenced = false;
-        for line in body.lines() {
-            if line.trim_start().starts_with("```") {
-                fenced = !fenced;
-                continue;
-            }
-            if fenced {
-                continue;
-            }
-            let plain: String = line.split('`').enumerate().filter(|(i, _)| i % 2 == 0).map(|(_, s)| s).collect::<Vec<_>>().join(" ");
-            let flat = plain.replace("\\[", "[").replace("\\]", "]");
-            let t = flat.trim_start();
-            let is_item = t.starts_with("- ") || t.starts_with("* ") || t.split_once(". ").is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
-            let block = if t.starts_with('|') {
-                "row"
-            } else if t.starts_with('#') {
-                "heading"
-            } else if is_item {
-                "item"
-            } else {
-                "paragraph"
-            };
-            let mut rest = flat.as_str();
-            while let Some(start) = rest.find("[[") {
-                let Some(end) = rest[start..].find("]]") else { break };
-                let inner = &rest[start + 2..start + end];
-                rest = &rest[start + end + 2..];
-                let (id, ty) = inner.split_once(' ').unwrap_or((inner, ""));
-                let id_ok = id.len() <= 20 && id.chars().next().is_some_and(|c| c.is_ascii_alphanumeric()) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
-                if let (true, Some(k)) = (id_ok, kind(ty)) {
-                    if !out.iter().any(|(seen, _, _)| seen == id) {
-                        out.push((id.to_string(), k.to_string(), block));
-                    }
-                    break;
-                }
-            }
-        }
-        out
-    }
-
     /// El ejemplo de la descripción de `write_doc_page` pasa por el analizador
-    /// y da los puntos que la descripción dice, y el analizador coincide con
-    /// los casos compartidos con el servidor. Atrapa que la documentación y el
+    /// del core (el mismo que usan el servidor, la web y la nativa) y da los
+    /// puntos que la descripción dice. Atrapa que la documentación y el
     /// analizador se separen.
     ///
     /// Roturas que atrapa: cambiar la sintaxis del ejemplo (`aprueba`, un id
     /// con `_`, una sola opción) sin cambiar lo que se espera; que la
     /// descripción deje de llevar el ejemplo o de decir que no se renumere y
-    /// que el cuerpo es público; que el analizador de aquí se aparte de los
-    /// casos compartidos.
+    /// que el cuerpo es público.
     #[test]
     fn the_proposal_syntax_in_the_description_parses() {
-        let fixture: Value = serde_json::from_str(include_str!("../../core/tests/fixtures/doc_points.json")).unwrap();
-        for case in fixture["cases"].as_array().unwrap() {
-            let want: Vec<(String, String, String)> = case["points"].as_array().unwrap().iter().map(|p| (p["id"].as_str().unwrap().into(), p["kind"].as_str().unwrap().into(), p["block"].as_str().unwrap().into())).collect();
-            let got: Vec<(String, String, String)> = proposal_points(case["body"].as_str().unwrap()).into_iter().map(|(a, b, c)| (a, b, c.to_string())).collect();
-            assert_eq!(got, want, "el analizador del test se apartó del caso {}", case["name"]);
-        }
-
         let defs = tool_defs();
         let said = tool(&defs, "write_doc_page")["description"].as_str().unwrap();
         assert!(said.contains(PROPOSAL_EXAMPLE), "{said}");
         for needle in ["NEVER RENUMBER", "BODY IS PUBLIC", "pointTargets", "pointWarnings", "`aprobar`", "`elegir:A,B`", "`dato`"] {
             assert!(said.contains(needle), "la descripción ya no dice {needle}");
         }
-        let got = proposal_points(PROPOSAL_EXAMPLE);
-        let want: Vec<(String, String, &str)> = vec![("1".into(), "aprobar".into(), "heading"), ("1.1".into(), "aprobar".into(), "row"), ("2.1".into(), "elegir".into(), "item"), ("2.2".into(), "dato".into(), "item")];
-        assert_eq!(got, want);
-    }
-
-    /// Las acciones del core que P6 todavía no trae: cada una tiene ya su
-    /// herramienta. Cuando el core las gane (`pub async fn` en
-    /// `core/src/doc_share.rs`), esta prueba obliga a pasarlas a
-    /// `SHARE_ACTIONS`, donde el guardián de arriba las vigila.
-    ///
-    /// Roturas que atrapa: que falte una de las cinco herramientas; que el
-    /// core gane una acción y su fila se quede aquí, sin vigilar.
-    #[test]
-    fn the_point_tools_wait_for_their_core_actions() {
-        const PENDING: &[(&str, &str)] = &[
-            ("list_points", "list_doc_page_responses"),
-            ("reply_point", "reply_doc_point"),
-            ("set_point", "set_doc_point"),
-            ("wait_points", "wait_doc_responses"),
-        ];
-        let names = catalog_names();
-        let actions = core_share_actions(include_str!("../../core/src/doc_share.rs"));
-        for (action, tool) in PENDING {
-            assert!(names.iter().any(|n| n == tool), "falta la herramienta {tool}");
-            assert!(!actions.iter().any(|a| a == action), "el core ya tiene `{action}`: pasa la fila a SHARE_ACTIONS");
-        }
+        let (points, warnings) = cac_core::parse_points(PROPOSAL_EXAMPLE);
+        assert_eq!(warnings, vec![], "el ejemplo de la descripción trae avisos");
+        let got: Vec<(&str, &str, &str)> = points.iter().map(|p| (p.id.as_str(), p.kind.as_str(), p.block.as_str())).collect();
+        assert_eq!(got, [("1", "aprobar", "heading"), ("1.1", "aprobar", "row"), ("2.1", "elegir", "item"), ("2.2", "dato", "item")]);
     }
 
     /// Lo que la nativa y la web hacen con los enlaces es lo que el core sabe
@@ -13415,6 +13327,12 @@ mod tests {
         ("list_shares", "list_doc_page_shares"),
         ("list_org_shares", "list_doc_shares"),
         ("revoke_share", "revoke_doc_share"),
+        ("create_share_with", "share_doc_page"),
+        ("list_points", "list_doc_page_responses"),
+        ("wait_points", "wait_doc_responses"),
+        ("reply_point", "reply_doc_point"),
+        ("set_point", "set_doc_point"),
+        ("point_message_attachment", "get_attachment"),
     ];
 
     /// Las acciones del core: cada `pub async fn`, que es lo que llama al

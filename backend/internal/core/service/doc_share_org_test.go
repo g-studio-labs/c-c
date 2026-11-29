@@ -94,7 +94,7 @@ func TestTheOrgListFiltersBySpaceThroughFoldersAndLists(t *testing.T) {
 	f.db.Create(inner)
 	nested := &domain.TaskList{SpaceID: spaceID, Name: "Acme web", FolderID: &inner.ID}
 	f.db.Create(nested)
-	second := &domain.TaskSpace{OrgID: shareOrg, Name: "Galena"}
+	second := &domain.TaskSpace{OrgID: shareOrg, Name: "Other"}
 	f.db.Create(second)
 
 	mk := func(kind domain.DocOwnerKind, owner, title string) {
@@ -107,7 +107,7 @@ func TestTheOrgListFiltersBySpaceThroughFoldersAndLists(t *testing.T) {
 	mk(domain.DocOwnerSpace, spaceID, "OnSpace")
 	mk(domain.DocOwnerFolder, inner.ID, "OnFolder")
 	mk(domain.DocOwnerList, nested.ID, "OnList")
-	mk(domain.DocOwnerSpace, second.ID, "OnGalena")
+	mk(domain.DocOwnerSpace, second.ID, "OnOther")
 
 	got, err := f.svc.ListForOrg(shareOrg, spaceID)
 	if err != nil {
@@ -127,7 +127,7 @@ func TestTheOrgListFiltersBySpaceThroughFoldersAndLists(t *testing.T) {
 			t.Errorf("%s: space %q %q, owner %q", title, r.SpaceID, r.SpaceName, r.OwnerName)
 		}
 	}
-	if _, ok := names["OnGalena"]; ok || len(got) != 3 {
+	if _, ok := names["OnOther"]; ok || len(got) != 3 {
 		t.Errorf("the space filter lets in %q", orgShareIDs(got))
 	}
 

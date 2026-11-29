@@ -14,7 +14,7 @@ func TestASpaceKeyComesFromItsName(t *testing.T) {
 		"Proteus":                     "proteus",
 		"Command and control":         "command-and-control",
 		"Dwit México":                 "dwit-mexico",
-		"dr_iñigo":                    "dr-inigo",
+		"dr_muñoz":                   "dr-munoz",
 		"multi tenant frond end":      "multi-tenant-frond-end",
 		"Proyecto 2026":               "proyecto",
 		"App móvil (tds-geolocation)": "app-movil-tds-geolocation",

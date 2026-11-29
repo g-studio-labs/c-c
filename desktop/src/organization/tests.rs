@@ -1164,9 +1164,9 @@ fn a_share(id: &str, title: &str, space: &str, space_name: &str) -> serde_json::
 fn shares_server(role: &str) -> FakeServer {
     let server = org_server(role);
     server.mount(Mock::given(method("GET")).and(path(SHARES)).respond_with(ok(json!([
-        a_share("s1", "Guía de Galena", "a", "Galena"),
-        a_share("s2", "Propuesta SEO", "b", "Doctor Iñigo"),
-        a_share("s3", "Otra guía", "a", "Galena"),
+        a_share("s1", "Guía de Demo", "a", "Demo"),
+        a_share("s2", "Propuesta SEO", "b", "Doctor Demo"),
+        a_share("s3", "Otra guía", "a", "Demo"),
     ]))));
     server.mount(Mock::given(method("DELETE")).and(path("/api/v1/doc-shares/s1")).respond_with(ok(json!(null))));
     server
@@ -1186,8 +1186,8 @@ fn the_shared_links_tab_lists_filters_by_space_and_copies_the_web_link(cx: &mut 
     let (server, window) = open_org_with(shares_server("member"), cx);
     click(window, "org-tab-shares", cx);
     wait_until(cx, "salen los enlaces", |cx| on_screen(window, "org-share-s1", cx));
-    assert_eq!(label(window, "org-share-page-s1", cx), "Guía de Galena");
-    assert_eq!(label(window, "org-share-place-s1", cx), "Galena · Sitio");
+    assert_eq!(label(window, "org-share-page-s1", cx), "Guía de Demo");
+    assert_eq!(label(window, "org-share-place-s1", cx), "Demo · Sitio");
     assert!(label(window, "org-share-line-s1", cx).contains("Ana Ruiz"), "{}", label(window, "org-share-line-s1", cx));
     assert_eq!(label(window, "org-share-mode-s1", cx), "Leer · Respuestas: 0");
 
@@ -1218,7 +1218,7 @@ fn revoking_a_shared_link_asks_first_and_then_reloads(cx: &mut TestAppContext) {
 
     click(window, "org-share-revoke-s1", cx);
     let (title, _) = cx.pending_prompt().expect("revocó sin preguntar");
-    assert_eq!(title, "¿Revocar el enlace a Guía de Galena?");
+    assert_eq!(title, "¿Revocar el enlace a Guía de Demo?");
     cx.simulate_prompt_answer("Cancelar");
     cx.run_until_parked();
     assert_eq!(count_of(&server, "DELETE", "/api/v1/doc-shares/s1"), 0, "revocó al cancelar");
