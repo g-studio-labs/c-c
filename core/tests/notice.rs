@@ -476,7 +476,12 @@ async fn opening_a_notice_goes_to_its_organization_and_its_conversation() {
     let comms = rig.core.comms().state();
     assert!(comms.on_screen, "en comunicación");
     assert_eq!(comms.selected, Some(Conversation::Channel { space_id: "z".into() }));
-    // Y la vista queda pedida en el mensaje del aviso, y se suelta.
+    // Y la vista queda pedida en el mensaje del aviso, y se suelta. Quien
+    // pinta pone delante la conversación (`follow`) y con su primera lectura
+    // el foco ya puede aplicarse.
+    get("/api/v1/task-spaces/z/chat").respond_with(ok(json!([{ "id": "m5", "spaceId": "z", "authorUserId": "u2", "authorName": "Luis Mora", "kind": "user", "body": "…", "createdAt": T1, "updatedAt": T1 }]))).mount(&rig.server).await;
+    Mock::given(method("POST")).and(path("/api/v1/task-spaces/z/chat/read")).respond_with(ok(json!(null))).mount(&rig.server).await;
+    rig.core.chat().follow().await;
     let channel = Conversation::Channel { space_id: "z".into() };
     assert_eq!(rig.core.notices().pending_focus(&channel).as_deref(), Some("m5"));
     assert_eq!(rig.core.notices().pending_focus(&Conversation::Direct { conversation_id: "c1".into() }), None, "sólo de su conversación");

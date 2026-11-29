@@ -287,8 +287,12 @@ impl ChatView {
         if self.loading {
             return;
         }
+        let thread = &Backend::snapshot(cx).read(cx).thread;
+        if thread.conversation.as_ref() != Some(&conversation) {
+            return;
+        }
+        let Some(id) = thread.focus.clone() else { return };
         let notices = Backend::core(cx).notices();
-        let Some(id) = notices.pending_focus(&conversation) else { return };
         // Tras la primera puesta al día de esta conversación el foco se
         // aplica o se suelta: no queda armado para saltar al llegar un
         // mensaje o cargar historia.

@@ -147,6 +147,11 @@ pub struct ThreadState {
     pub mentions_allowed: bool,
     /// Lo escrito en esta conversación está de camino al servidor.
     pub sending: bool,
+    /// El mensaje al que un aviso pulsado pidió llevar esta conversación,
+    /// ya con la lectura que lo trae puesta. Viaja con los mensajes para que
+    /// quien pinta nunca lo vea antes que ellos; lo suelta con
+    /// `Notices::clear_focus`.
+    pub focus: Option<String>,
 }
 
 /// La conversación abierta, por dentro.
@@ -328,6 +333,7 @@ impl Chat {
         };
         let can_write = self.can_write(&selected);
         let mentions_allowed = matches!(selected, Conversation::Channel { .. });
+        let focus = self.core.notices().pending_focus(&selected);
         let data = self.data();
         let sending = data.sending.contains(&selected);
         // Lo marcado es siempre de la organización que se mira (lo dice la
@@ -346,6 +352,7 @@ impl Chat {
                 can_write,
                 mentions_allowed,
                 sending,
+                focus,
             },
             None => ThreadState {
                 conversation: Some(selected),
@@ -418,6 +425,9 @@ impl Chat {
     pub async fn follow(&self) {
         let comms = self.core.comms().state();
         let target = comms.selected.clone().filter(|_| comms.on_screen && !comms.on_wall);
+        if let Some(conversation) = &target {
+            self.core.notices().focus_elsewhere(conversation);
+        }
         enum Step {
             Nothing,
             Hidden,
@@ -460,6 +470,12 @@ impl Chat {
         }
     }
 
+    /// Esa conversación está abierta, a la vista y con su primera página ya
+    /// puesta: no hay lectura pendiente que esperar.
+    pub(crate) fn is_settled(&self, conversation: &Conversation) -> bool {
+        self.data().open.as_ref().is_some_and(|open| &open.conversation == conversation && open.on_screen && !open.loading && !open.failed)
+    }
+
     /// Abre una conversación: vacía lo que hubiera —la anterior no puede
     /// quedarse pintada bajo el nombre de ésta— y trae su primera página.
     async fn open(&self, conversation: Conversation) {
@@ -500,6 +516,9 @@ impl Chat {
                 }
             }
         };
+        if loaded {
+            self.core.notices().focus_read(&conversation, None);
+        }
         self.publish();
         // Abrir es leer; pero sólo si se llegó a ver algo.
         if loaded {
@@ -616,6 +635,7 @@ impl Chat {
             }
             open.at_tail && open.marked != Some(open.arrivals)
         };
+        self.core.notices().focus_read(&conversation, Some(serial));
         self.publish();
         if mark {
             self.mark_read(turn).await;

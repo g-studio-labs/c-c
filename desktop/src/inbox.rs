@@ -1640,4 +1640,62 @@ mod tests {
         });
         stop(cx);
     }
+
+    /// Volver por un aviso a la conversación que se dejó abierta y oculta:
+    /// mientras estuvo oculta no se releyó y llegaron mensajes. El foco espera
+    /// a la lectura que trae el del aviso, no se suelta sobre lo viejo.
+    ///
+    /// Roturas que atrapa: aplicar o soltar el foco con lo cargado antes de la
+    /// lectura posterior a pulsar el aviso (el chat se queda en el primero).
+    #[gpui_kit::test]
+    fn go_to_chat_on_a_hidden_conversation_waits_for_the_fresh_read(cx: &mut TestAppContext) {
+        let server = server(full_inbox());
+        let line = |id: &str, at: &str| {
+            json!({ "id": id, "spaceId": "a", "authorUserId": "u2", "authorName": "Bea", "kind": "user", "body": format!("texto {id}"), "createdAt": at, "updatedAt": at })
+        };
+        let later = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let switch = later.clone();
+        let held = crate::testing::Gate::default();
+        let hold = held.clone();
+        let (old, new) = (
+            json!([line("k1", "2026-11-18T11:00:00Z")]),
+            json!([line("k1", "2026-11-18T11:00:00Z"), line("k4", "2026-11-18T12:00:00Z"), line("k5", "2026-11-18T12:30:00Z")]),
+        );
+        server.mount(
+            get("/api/v1/task-spaces/a/chat")
+                .respond_with(move |_: &wiremock::Request| {
+                    if switch.load(std::sync::atomic::Ordering::SeqCst) {
+                        hold.hold(ok(new.clone()))
+                    } else {
+                        ok(old.clone())
+                    }
+                })
+                .with_priority(1),
+        );
+        server.install(cx);
+        let (window, workspace) = open_with_workspace(cx);
+        open_panel(window, cx);
+        let flashed = |cx: &mut TestAppContext| cx.update(|cx| workspace.read(cx).chat.read(cx).flashed().map(str::to_string));
+
+        click(window, "inbox-toggle-chat:a", cx);
+        click(window, "inbox-row-n2", cx);
+        wait_until(cx, "la vista rápida", |cx| on_screen(window, "inbox-quick-line-k1", cx));
+        click(window, "inbox-quick-open", cx);
+        wait_until(cx, "va al último", |cx| flashed(cx).as_deref() == Some("k1"));
+
+        cx.update(|cx| Backend::core(cx).comms().leave());
+        later.store(true, std::sync::atomic::Ordering::SeqCst);
+        let target = NoticeTarget { conversation: Conversation::Channel { space_id: "a".into() }, org_id: None, message_id: Some("k4".into()) };
+        cx.update(|cx| Backend::run(cx, |core| async move {
+            core.notices().open(target).await;
+        }));
+        // Con la lectura retenida quien pinta ve lo viejo, y el foco no puede
+        // soltarse sobre ello.
+        wait_until(cx, "la lectura nueva está pedida", |cx| cx.update(|cx| Backend::core(cx).notices().pending_focus(&Conversation::Channel { space_id: "a".into() })).is_none());
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+        held.open();
+        wait_until(cx, "va al mensaje del aviso, llegado mientras estaba oculta", |cx| flashed(cx).as_deref() == Some("k4"));
+        stop(cx);
+    }
 }

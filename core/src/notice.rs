@@ -213,6 +213,15 @@ struct Waiting {
     queued_at: Instant,
 }
 
+/// El mensaje al que un aviso pulsado lleva, y si ya se puede ir a él.
+struct Focus {
+    conversation: Conversation,
+    id: String,
+    /// `chat_reads` al pedirlo: sólo cuenta una lectura posterior.
+    after: u64,
+    ready: bool,
+}
+
 /// Lo que hay detrás de los avisos.
 #[derive(Default)]
 pub(crate) struct NoticeData {
@@ -229,7 +238,7 @@ pub(crate) struct NoticeData {
     announcing: usize,
     /// El mensaje al que llevar la vista cuando esa conversación se pinte:
     /// lo que dejó pulsar un aviso. Lo recoge quien pinta, una vez.
-    focus: Option<(Conversation, String)>,
+    focus: Option<Focus>,
 }
 
 impl NoticeData {
@@ -440,25 +449,57 @@ impl Notices {
             return false;
         }
         let comms = self.core.comms();
-        let focus = target.message_id.map(|id| (target.conversation.clone(), id));
+        // Lo cargado vale si esa conversación ya está delante y al día; si
+        // no, el foco espera a la primera lectura posterior a este punto.
+        // Quien pinta puede no haber dicho aún que se salió de comunicación.
+        self.core.chat().follow().await;
+        let settled = self.core.chat().is_settled(&target.conversation);
+        let after = self.core.inner.chat_reads.load(std::sync::atomic::Ordering::SeqCst);
+        let focus = target.message_id.map(|id| Focus { conversation: target.conversation.clone(), id, after, ready: settled });
+        self.data().focus = focus;
         let chosen = comms.select(target.conversation);
-        self.data().focus = if chosen { focus } else { None };
+        if !chosen {
+            self.data().focus = None;
+        }
         comms.enter();
-        // Con esa conversación ya delante nada cambia en lo publicado, y
-        // quien pinta no se enteraría del foco.
-        comms.republish();
+        // Con esa conversación ya delante nada más cambia, y quien pinta no
+        // se enteraría del foco.
+        self.core.chat().publish();
         chosen
     }
 
     /// El mensaje al que un aviso pulsado pidió llevar esa conversación, si
-    /// lo hay. No lo quita: llega a pintarse en la página que lo trae, y
+    /// lo hay y su lectura ya llegó. No lo quita: viaja en `ThreadState`, y
     /// quien lo lleva ahí lo suelta con `clear_focus`.
     pub fn pending_focus(&self, conversation: &Conversation) -> Option<String> {
-        self.data().focus.as_ref().filter(|(of, _)| of == conversation).map(|(_, id)| id.clone())
+        self.data().focus.as_ref().filter(|focus| focus.ready && &focus.conversation == conversation).map(|focus| focus.id.clone())
+    }
+
+    /// Una lectura de la conversación llegó: si era posterior a pedir el
+    /// foco (`serial`; una apertura, `None`, siempre lo es), ya puede
+    /// aplicarse.
+    pub(crate) fn focus_read(&self, conversation: &Conversation, serial: Option<u64>) {
+        let mut data = self.data();
+        match data.focus.as_mut() {
+            Some(focus) if !focus.ready && &focus.conversation == conversation && serial.is_none_or(|serial| serial > focus.after) => {
+                focus.ready = true;
+            }
+            _ => {}
+        }
+    }
+
+    /// Una conversación distinta de la del foco se puso delante: el foco ya
+    /// no es de nadie.
+    pub(crate) fn focus_elsewhere(&self, conversation: &Conversation) {
+        let mut data = self.data();
+        if data.focus.as_ref().is_some_and(|focus| &focus.conversation != conversation) {
+            data.focus = None;
+        }
     }
 
     pub fn clear_focus(&self) {
         self.data().focus = None;
+        self.core.chat().publish();
     }
 
     /// Al salir: lo visto y lo que esperaba es de esa persona.
