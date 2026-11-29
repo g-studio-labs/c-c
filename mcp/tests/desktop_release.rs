@@ -443,6 +443,8 @@ fn the_ci_call_runs_on_every_system_against_a_checked_livekit_server() {
     let platforms = commands(&read("../.github/workflows/desktop-platforms.yml")).join("\n");
     assert!(platforms.contains("os: [macos-latest, windows-latest]"), "desktop-platforms ya no corre en macOS y Windows");
     assert!(platforms.contains("uses: actions/setup-go@"), "macOS compila livekit-server y no tiene Go");
+    let go = platforms.lines().find_map(|l| l.trim().strip_prefix("go-version:")).expect("setup-go sin go-version").trim().trim_matches('"').to_owned();
+    assert!(go.split('.').count() == 3 && go.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())), "go-version no es una versión exacta de parche: {go}");
 
     let script = read(FETCH_LIVEKIT);
     let value = |name: &str| -> String {
@@ -466,17 +468,27 @@ fn the_ci_call_runs_on_every_system_against_a_checked_livekit_server() {
 }
 
 /// El script se niega a dejar un binario cuya suma no casa, y entonces no
-/// pone `CAC_VOICE_SFU_URL`. Se corre de verdad, con un `curl` de mentira que
-/// entrega otro tarball (válido) y un `uname` que dice Linux.
+/// pone `CAC_VOICE_SFU_URL`. Se corre de verdad, en cada rama que descarga
+/// (Linux y Windows), con un `curl` de mentira que entrega otro paquete
+/// (válido) y un `uname` que dice el sistema; en Windows, `unzip` y `cygpath`
+/// de mentira.
 ///
-/// Roturas que atrapa: quitar la llamada a `verify` o su comparación, o que
-/// un fallo de la suma no corte el script.
+/// Roturas que atrapa: quitar la llamada a `verify` o su comparación, que un
+/// fallo de la suma no corte el script, o (en cualquiera de las dos ramas)
+/// extraer o copiar el binario antes de comprobar la suma.
 #[cfg(unix)]
 #[test]
 fn a_livekit_server_whose_sum_does_not_match_is_refused() {
+    for (uname, asset_binary) in [("Linux", "livekit-server"), ("MINGW64_NT-10.0", "livekit-server.exe")] {
+        a_changed_download_is_refused_on(uname, asset_binary);
+    }
+}
+
+#[cfg(unix)]
+fn a_changed_download_is_refused_on(uname: &str, asset_binary: &str) {
     use std::os::unix::fs::PermissionsExt;
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(FETCH_LIVEKIT);
-    let dir = std::env::temp_dir().join(format!("cac-fetch-livekit-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("cac-fetch-livekit-{}-{}", std::process::id(), asset_binary));
     let _ = std::fs::remove_dir_all(&dir);
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -485,16 +497,23 @@ fn a_livekit_server_whose_sum_does_not_match_is_refused() {
         std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     };
-    // Un tarball que se abre bien y trae «otro» livekit-server: con uno roto,
+    // Un paquete que se abre bien y trae «otro» livekit-server: con uno roto,
     // el script moriría al abrirlo aunque no comprobase nada.
     let payload = dir.join("payload");
     std::fs::create_dir_all(&payload).unwrap();
-    std::fs::write(payload.join("livekit-server"), "#!/bin/sh\necho cambiado\n").unwrap();
-    std::fs::set_permissions(payload.join("livekit-server"), std::fs::Permissions::from_mode(0o755)).unwrap();
-    let tarball = dir.join("other.tar.gz");
-    assert!(std::process::Command::new("tar").arg("-czf").arg(&tarball).arg("-C").arg(&payload).arg("livekit-server").status().unwrap().success());
-    fake("uname", "echo Linux");
-    fake("curl", &format!("while [ $# -gt 0 ]; do if [ \"$1\" = -o ]; then shift; cp '{}' \"$1\"; fi; shift; done", tarball.display()));
+    std::fs::write(payload.join(asset_binary), "#!/bin/sh\necho cambiado\n").unwrap();
+    std::fs::set_permissions(payload.join(asset_binary), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let package = dir.join("other.pkg");
+    if uname == "Linux" {
+        assert!(std::process::Command::new("tar").arg("-czf").arg(&package).arg("-C").arg(&payload).arg(asset_binary).status().unwrap().success());
+    } else {
+        std::fs::write(&package, "no es un zip de verdad").unwrap();
+        // `unzip` de mentira: «abre» el paquete dejando el binario en `-d`.
+        fake("unzip", &format!("while [ $# -gt 0 ]; do if [ \"$1\" = -d ]; then shift; cp '{}/{asset_binary}' \"$1/\"; fi; shift; done", payload.display()));
+        fake("cygpath", "shift; echo \"$1\"");
+    }
+    fake("uname", &format!("echo {uname}"));
+    fake("curl", &format!("while [ $# -gt 0 ]; do if [ \"$1\" = -o ]; then shift; cp '{}' \"$1\"; fi; shift; done", package.display()));
     let env_file = dir.join("github_env");
     std::fs::write(&env_file, "").unwrap();
     let out = std::process::Command::new("bash")
@@ -505,9 +524,9 @@ fn a_livekit_server_whose_sum_does_not_match_is_refused() {
         .output()
         .expect("bash corre el script");
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success(), "una descarga cambiada pasó: {stderr}");
-    assert!(stderr.contains("la suma no casa"), "falló por otra cosa: {stderr}");
-    assert!(!dir.join("dest/livekit-server").exists(), "dejó el binario cambiado");
-    assert_eq!(std::fs::read_to_string(&env_file).unwrap(), "", "puso CAC_VOICE_SFU_URL con una descarga mala");
+    assert!(!out.status.success(), "{uname}: una descarga cambiada pasó: {stderr}");
+    assert!(stderr.contains("la suma no casa"), "{uname}: falló por otra cosa: {stderr}");
+    assert!(!dir.join("dest").join(asset_binary).exists(), "{uname}: dejó el binario cambiado");
+    assert_eq!(std::fs::read_to_string(&env_file).unwrap(), "", "{uname}: puso CAC_VOICE_SFU_URL con una descarga mala");
     let _ = std::fs::remove_dir_all(&dir);
 }
