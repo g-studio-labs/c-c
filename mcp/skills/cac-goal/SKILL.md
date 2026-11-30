@@ -86,9 +86,13 @@ Lees la meta (`get_goal`), y no escribes código.
 1. Abres la pieza **sin el resumen del trabajador**: el diff, la rama, las
    pruebas que corres tú. Su informe lo lees después, para contrastar.
 2. **Nunca verificas lo que reclamó tu sesión.** `record_verdict` lo rechaza
-   antes de escribir si tu `agent.session` es la del reclamo; y aunque pudieras
-   falsearlo con el mismo token, la protección de verdad es que **fusiona una
-   persona que no lanzó al agente**, y eso se mide.
+   antes de escribir si tu `agent.session` reclamó la pieza, escribió su
+   «dónde quedó» o dejó en ella cualquier comentario que no sea un veredicto,
+   aunque el reclamo ya no esté vivo (soltado, caducado o la pieza fuera de en
+   curso). Es lo que el MCP puede comprobar con lo que cac contesta; la puerta
+   del servidor lo hará allí más adelante. Aun así, un token puede inventar una
+   sesión: la protección de verdad es que **fusiona una persona que no lanzó
+   al agente**, y eso se mide.
 3. `record_verdict` con `PASA` o `FALLA`, los hallazgos (`archivo:línea` — qué) y
    la evidencia: el comando y su salida real. Deja el informe en la pieza y la
    entrada `verdict` en el registro de la meta.

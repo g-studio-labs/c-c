@@ -12,9 +12,11 @@ import json
 import os
 import re
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cac_hooks import (  # noqa: E402
+    TIMEOUT,
     api,
     cac_config,
     git,
@@ -28,7 +30,24 @@ from cac_hooks import (  # noqa: E402
 REF = re.compile(r"\(([a-z][a-z0-9-]*-\d+)\)\s*$")
 WINDOW = "12 hours ago"
 MAX_REFS = 3
-MAX_CLAIM_CHECKS = 12
+# Tope de detalles que se abren buscando un reclamo, y de tiempo en total: el
+# Stop corre con `timeout: 20`, y el aviso de los commits (lo primero) no puede
+# perderse porque lo de después se alargó. Peor caso: 3 de los commits + 2 del
+# mapa + 3 detalles = 8 peticiones, y cada una se corta cuando se acaba el
+# presupuesto.
+MAX_CLAIM_CHECKS = 3
+# El entorno sólo lo usa la prueba, para agotar el presupuesto sin esperar.
+BUDGET = float(os.environ.get("CAC_HANDOFF_BUDGET", "14"))
+DEADLINE = [0.0]
+
+
+def call(cfg, path):
+    """Una lectura a cac que respeta lo que queda del presupuesto: `None` si
+    ya no queda."""
+    left = DEADLINE[0] - time.monotonic()
+    if left < 0.5:
+        return None
+    return api(cfg, path, timeout=min(TIMEOUT, left))
 
 
 def recent_refs(root):
@@ -57,7 +76,7 @@ def pending(cfg, refs):
     hook corrió de verdad pidió handoff a dos ya publicadas (22-oct-2026)."""
     out = []
     for ref, (sha, when, subject) in refs.items():
-        detail = api(cfg, "/api/v1/tasks/by-ref/" + ref)
+        detail = call(cfg, "/api/v1/tasks/by-ref/" + ref)
         if not detail:
             continue
         task = detail.get("task") or {}
@@ -69,18 +88,24 @@ def pending(cfg, refs):
     return out
 
 
-def touched_without_handoff(cfg, repo, started, skip):
-    """Las tareas en curso del espacio, de quien trabaja, tocadas desde
-    `started` y con el «dónde quedó» de antes (o sin él). Sin caché: al parar
-    hace falta lo de ahora."""
-    me = (api(cfg, "/api/v1/auth/me") or {}).get("username") or ""
-    data = api(cfg, "/api/v1/context?repo=" + repo.replace("/", "%2F") + "&only=inProgress")
+def my_open_tasks(cfg, repo):
+    """Las tareas en curso del espacio de quien trabaja (el mapa y quién es:
+    dos peticiones, las mismas para los dos avisos de abajo). Sin caché: al
+    parar hace falta lo de ahora."""
+    me = (call(cfg, "/api/v1/auth/me") or {}).get("username") or ""
+    data = call(cfg, "/api/v1/context?repo=" + repo.replace("/", "%2F") + "&only=inProgress")
     if not me or not data:
         return []
+    return [t for t in data.get("inProgress") or [] if me in (t.get("assignees") or [])]
+
+
+def touched_without_handoff(mine, started, skip):
+    """Las suyas tocadas desde `started` y con el «dónde quedó» de antes (o
+    sin él)."""
     out = []
-    for t in data.get("inProgress") or []:
+    for t in mine:
         ref = t.get("ref") or ""
-        if ref in skip or me not in (t.get("assignees") or []):
+        if ref in skip:
             continue
         updated = parse_instant(t.get("updatedAt"))
         handoff = parse_instant(t.get("handoffAt"))
@@ -93,24 +118,26 @@ def touched_without_handoff(cfg, repo, started, skip):
     return out
 
 
-def claimed_without_handoff(cfg, repo, session_id, skip):
-    """Las tareas que **esta sesión** tiene reclamadas (una pieza de una meta,
-    por `claim_next`, o un `update_task claim`) sin un «dónde quedó» posterior
-    al reclamo. Un reclamo vivo sin handoff deja la pieza ocupada y a oscuras
+def claimed_without_handoff(cfg, mine, started, session_id, skip):
+    """Las que **esta sesión** tiene reclamadas (una pieza de una meta, por
+    `claim_next`, o un `update_task claim`) sin un «dónde quedó» posterior al
+    reclamo: un reclamo vivo sin handoff deja la pieza ocupada y a oscuras
     hasta que caduque el plazo (command-and-control-606). El reclamo no viaja
-    en el mapa: se abre cada tarea en curso de quien trabaja."""
-    if not session_id:
-        return []
-    me = (api(cfg, "/api/v1/auth/me") or {}).get("username") or ""
-    data = api(cfg, "/api/v1/context?repo=" + repo.replace("/", "%2F") + "&only=inProgress")
-    if not me or not data:
+    en el mapa y abrir cada tarea costaría una petición por tarea: sólo se abre
+    el detalle de las suyas tocadas desde que empezó la sesión (reclamar
+    escribe la tarea), y el corte de `MAX_CLAIM_CHECKS` se hace después de
+    filtrar, no antes."""
+    if not session_id or started is None:
         return []
     out = []
-    for t in (data.get("inProgress") or [])[:MAX_CLAIM_CHECKS]:
-        ref = t.get("ref") or ""
-        if not ref or ref in skip or me not in (t.get("assignees") or []):
-            continue
-        detail = api(cfg, "/api/v1/tasks/by-ref/" + ref) or {}
+    candidates = []
+    for t in mine:
+        updated = parse_instant(t.get("updatedAt"))
+        if t.get("ref") and t["ref"] not in skip and updated is not None and updated >= started:
+            candidates.append(t)
+    for t in candidates[:MAX_CLAIM_CHECKS]:
+        ref = t["ref"]
+        detail = call(cfg, "/api/v1/tasks/by-ref/" + ref) or {}
         claim = detail.get("claim") or {}
         if claim.get("session") != session_id:
             continue
@@ -131,23 +158,22 @@ def main():
     refs = recent_refs(root)
     started = session_start(inp.get("session_id") or "")
     session_id = inp.get("session_id") or ""
-    if not refs and not repo:
-        return
-    if not refs and started is None and not session_id:
+    if not refs and (started is None or not repo):
         return
     cfg = cac_config()
     if not cfg:
         return
+    DEADLINE[0] = time.monotonic() + BUDGET
     missing = pending(cfg, refs) if refs else []
     parts = [f"{ref} (último commit {sha}: {subject[:60]})" for ref, sha, subject in missing]
     seen = set(refs)
-    if started is not None and repo:
-        touched = touched_without_handoff(cfg, repo, started, seen)
+    mine = my_open_tasks(cfg, repo) if repo and started is not None else []
+    if started is not None:
+        touched = touched_without_handoff(mine, started, seen)
         parts += [f"{ref} («{title[:60]}», tocada en esta sesión)" for ref, title in touched]
         seen |= {ref for ref, _ in touched}
-    if repo:
-        claimed = claimed_without_handoff(cfg, repo, session_id, seen)
-        parts += [f"{ref} («{title[:60]}», reclamada por esta sesión: suéltala con update_task release o deja el handoff)" for ref, title in claimed]
+    claimed = claimed_without_handoff(cfg, mine, started, session_id, seen)
+    parts += [f"{ref} («{title[:60]}», reclamada por esta sesión: suéltala con update_task release o deja el handoff)" for ref, title in claimed]
     if not parts:
         return
     what = "; ".join(parts)
