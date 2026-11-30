@@ -399,9 +399,10 @@ impl AgentRequest {
 
     /// Una clase 4 hacia fuera (TCG o un cliente): se contesta en persona,
     /// con el botón, no desde la terminal. El servidor lo exige sólo en
-    /// `enforce`, pero el aviso se enseña siempre que aplique.
-    pub fn answers_in_person(&self) -> bool {
-        self.effective_class() == CLASS_HUMAN && (self.surface.starts_with("tcg:") || self.surface.starts_with("client:"))
+    /// `enforce`; en sombra el aviso sería mentira (la terminal sigue
+    /// pudiendo), así que sólo sale con el mapa mandando.
+    pub fn answers_in_person(&self, mode: PolicyMode) -> bool {
+        mode == PolicyMode::Enforce && self.effective_class() == CLASS_HUMAN && (self.surface.starts_with("tcg:") || self.surface.starts_with("client:"))
     }
 
     /// «command-and-control-12 · Título», o sólo el título.
@@ -571,6 +572,13 @@ pub struct RequestsState {
     /// Cómo está la organización que se mira con el mapa de autoridad. Sin
     /// saberlo (`off`) no se promete que la clase filtre nada.
     pub policy_mode: PolicyMode,
+    /// Si el modo se leyó de verdad. Sin leerlo (el GET falló o aún no llegó)
+    /// el chip no enseña la clase: una clase sin «sombra» da a entender que
+    /// ya filtra, y la organización podría estar en sombra.
+    pub policy_known: bool,
+    /// Quién mira (el id de la sesión): de él depende «No debió llegarme», que
+    /// el servidor acepta de a quien se le pidió en cualquier estado.
+    pub me: String,
     /// Las reglas vigentes de esa organización: de ellas sale «Te llega
     /// porque…» y la pantalla «Mapa de autoridad».
     pub rules: Vec<AuthorityRule>,
@@ -579,6 +587,16 @@ pub struct RequestsState {
 }
 
 impl RequestsState {
+    /// «No debió llegarme» es de a quien se le pidió, también ya contestado.
+    pub fn can_mark_misrouted(&self, request: &AgentRequest) -> bool {
+        !self.me.is_empty() && request.requested_of.id == self.me
+    }
+
+    /// Si el chip de clase se pinta: con clase y con el modo conocido.
+    pub fn shows_class(&self, request: &AgentRequest) -> bool {
+        self.policy_known && request.has_class()
+    }
+
     /// La regla que decidió la clase de un pedido, si se conoce.
     pub fn rule_of(&self, request: &AgentRequest) -> Option<&AuthorityRule> {
         (!request.rule_id.is_empty()).then(|| self.rules.iter().find(|rule| rule.id == request.rule_id)).flatten()
@@ -780,6 +798,7 @@ pub(crate) struct RequestsData {
 #[derive(Default, Clone)]
 struct OrgPolicy {
     mode: PolicyMode,
+    known: bool,
     rules: Vec<AuthorityRule>,
     actions: Vec<ActionRecord>,
 }
@@ -839,9 +858,11 @@ impl Requests {
         // La organización se lee antes de coger el candado: así no hay dos
         // candados anidados en ningún orden.
         let orgs = self.core.orgs().state();
+        let me = self.core.session().map(|session| session.id).unwrap_or_default();
         let (state, out) = {
             let mut data = self.data();
             let out = edit(&mut data);
+            data.state.me = me;
             Self::project(&mut data, &orgs);
             (data.state.clone(), out)
         };
@@ -898,6 +919,7 @@ impl Requests {
         data.state.closed = closed;
         data.state.mine_count = data.team_open.iter().filter(mine_here).filter(|request| request.can_answer).filter(|request| !enforced || request.needs_a_person()).count() as i64;
         data.state.policy_mode = policy.mode;
+        data.state.policy_known = policy.known;
         data.state.rules = policy.rules;
         data.state.actions = policy.actions;
         let mut elsewhere: Vec<RequestsElsewhere> = Vec::new();
@@ -1245,6 +1267,7 @@ impl Requests {
             let entry = data.policy.entry(org.clone()).or_default();
             if let Ok(mode) = mode {
                 entry.mode = mode.mode;
+                entry.known = true;
             }
             if let Ok(rules) = rules {
                 entry.rules = rules;
@@ -1593,7 +1616,7 @@ mod tests {
     fn project_with(mode: PolicyMode, scope: RequestScope, open: Vec<AgentRequest>) -> RequestsData {
         let mut data = RequestsData { all_open: open.clone(), team_open: open, ..Default::default() };
         data.state.scope = scope;
-        data.policy.insert("org-1".into(), OrgPolicy { mode, ..Default::default() });
+        data.policy.insert("org-1".into(), OrgPolicy { mode, known: true, ..Default::default() });
         for request in data.all_open.iter_mut().chain(data.team_open.iter_mut()) {
             request.org_id = "org-1".into();
             request.can_answer = true;
@@ -1688,15 +1711,19 @@ mod tests {
         assert_eq!(because_line(&classed("req-0", 0), None, Locale::Es), None);
     }
 
-    /// Una clase 4 hacia TCG o un cliente se contesta en persona; la interna,
-    /// o una clase 3, no.
+    /// Una clase 4 hacia TCG o un cliente se contesta en persona sólo en
+    /// `enforce`; la interna, o una clase 3, no.
     #[test]
     fn an_outward_class_four_is_answered_in_person() {
         let outward = |class, surface: &str| AgentRequest { class, surface: surface.into(), ..Default::default() };
-        assert!(outward(4, "tcg:basecamp").answers_in_person());
-        assert!(outward(4, "client:acme").answers_in_person());
-        assert!(!outward(4, "dwit:prod").answers_in_person());
-        assert!(!outward(3, "tcg:basecamp").answers_in_person());
+        let enforce = PolicyMode::Enforce;
+        assert!(outward(4, "tcg:basecamp").answers_in_person(enforce));
+        assert!(outward(4, "client:acme").answers_in_person(enforce));
+        assert!(!outward(4, "dwit:prod").answers_in_person(enforce));
+        assert!(!outward(3, "tcg:basecamp").answers_in_person(enforce));
+        for mode in [PolicyMode::Shadow, PolicyMode::Off] {
+            assert!(!outward(4, "tcg:basecamp").answers_in_person(mode), "{mode:?}: la terminal todavía puede contestar");
+        }
     }
 
     /// El chip dice «sombra» sólo mientras la organización esté en sombra y
@@ -1707,6 +1734,37 @@ mod tests {
         assert!(!class_is_shadow(PolicyMode::Enforce, &classed("a", 4)));
         assert!(!class_is_shadow(PolicyMode::Off, &classed("a", 4)));
         assert!(!class_is_shadow(PolicyMode::Shadow, &classed("a", 0)));
+    }
+
+    /// «No debió llegarme» es de a quien se le pidió, abierto o ya contestado.
+    ///
+    /// Roturas que atrapa: pedirlo sólo con el pedido abierto; dejarlo a
+    /// quien no es el destinatario.
+    #[test]
+    fn marking_a_request_as_misrouted_is_for_whoever_it_was_asked_of() {
+        let state = RequestsState { me: "ana".into(), ..Default::default() };
+        let mut request = AgentRequest { requested_of: RequestPerson { id: "ana".into(), name: "Ana".into() }, ..Default::default() };
+        assert!(state.can_mark_misrouted(&request));
+        request.status = RequestStatus::Answered;
+        assert!(state.can_mark_misrouted(&request), "ya contestado también");
+        request.requested_of.id = "luis".into();
+        assert!(!state.can_mark_misrouted(&request));
+        assert!(!RequestsState::default().can_mark_misrouted(&AgentRequest::default()), "sin saber quién mira, no");
+    }
+
+    /// Sin leer el modo (el GET falló, o aún no llegó) el chip no enseña la
+    /// clase: sin «sombra» daría a entender que ya filtra.
+    ///
+    /// Roturas que atrapa: `shows_class` sin mirar `policy_known`; la
+    /// proyección que da el modo por sabido sin haberlo leído.
+    #[test]
+    fn the_class_chip_waits_for_a_mode_that_was_really_read() {
+        let mut data = project_with(PolicyMode::Shadow, RequestScope::Mine, vec![classed("req-4", 4)]);
+        assert!(data.state.policy_known && data.state.shows_class(&classed("req-4", 4)));
+        assert!(!data.state.shows_class(&classed("req-0", 0)), "sin clase no hay chip");
+        data.policy.insert("org-1".into(), OrgPolicy::default());
+        Requests::project(&mut data, &crate::orgs::OrgsState { current_org_id: Some("org-1".into()), ..Default::default() });
+        assert!(!data.state.policy_known && !data.state.shows_class(&classed("req-4", 4)), "el modo no se leyó: sin chip");
     }
 
     /// La respuesta del servidor se lee con sus nombres de cable.

@@ -360,7 +360,7 @@ func TestATokenConfiguresButNeverDeploys(t *testing.T) {
 //
 // Roturas que atrapa: una ruta de pedidos que el MCP no puede usar
 // (endpoint-not-scoped); pedir otro permiso; dejar que un token conteste «lo
-// abrí».
+// abrí»; sacar «No debió llegarme» de la lista.
 func TestRequestsAreWrittenWithTasksWrite(t *testing.T) {
 	for _, r := range []*http.Request{
 		req(http.MethodPost, "/api/v1/requests"),
@@ -370,6 +370,7 @@ func TestRequestsAreWrittenWithTasksWrite(t *testing.T) {
 		req(http.MethodPost, "/api/v1/requests/req-7k2m9x/withdraw"),
 		req(http.MethodPost, "/api/v1/requests/req-7k2m9x/published"),
 		req(http.MethodPost, "/api/v1/requests/req-7k2m9x/open"),
+		req(http.MethodPost, "/api/v1/requests/req-7k2m9x/misrouted"),
 	} {
 		if got, ok := patScopeFor(r); !ok || got != domain.ScopeTasksWrite {
 			t.Errorf("%s %s → %q %v, want tasks:write", r.Method, r.URL.Path, got, ok)

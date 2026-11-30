@@ -94,6 +94,9 @@ struct Card {
     mode: Mode,
     text: Entity<TextareaState>,
     note: Entity<TextareaState>,
+    /// La nota de «No debió llegarme»: propia, para que marcar no se lleve ni
+    /// llene la de la respuesta.
+    misroute_note: Entity<TextareaState>,
     reason: Entity<TextareaState>,
     output: Entity<TextareaState>,
     /// La razón elegida de «No debió llegarme»; sin elegir no se puede marcar.
@@ -315,9 +318,10 @@ impl RequestsView {
         let field = |placeholder: String, window: &mut Window, cx: &mut Context<Self>| cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder).auto_grow(2, 10));
         let text = field(tr(cx, "work:requests.finalText"), window, cx);
         let note = field(tr(cx, "work:requests.noteOptional"), window, cx);
+        let misroute_note = field(tr(cx, "work:requests.noteOptional"), window, cx);
         let reason = field(tr(cx, "work:requests.rejectReason"), window, cx);
         let output = field(tr(cx, "work:requests.output"), window, cx);
-        for input in [&text, &note, &reason, &output] {
+        for input in [&text, &note, &misroute_note, &reason, &output] {
             // Los botones que piden texto se encienden al escribirlo.
             self._subscriptions.push(cx.subscribe(input, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -325,7 +329,7 @@ impl RequestsView {
                 }
             }));
         }
-        self.cards.insert(code.to_string(), Card { mode: Mode::Idle, text, note, reason, output, misroute: None });
+        self.cards.insert(code.to_string(), Card { mode: Mode::Idle, text, note, misroute_note, reason, output, misroute: None });
     }
 
     fn value(field: &Entity<TextareaState>, cx: &App) -> String {
@@ -381,11 +385,10 @@ impl RequestsView {
         .detach();
     }
 
-    /// «Marcar»: dice por qué no debió llegarle. La nota es la misma de la
-    /// tarjeta (opcional). Sale bien → el pedido sigue donde estaba, con su marca.
+    /// «Marcar»: dice por qué no debió llegarle. Con su propia nota (opcional). Sale bien → el pedido sigue donde estaba, con su marca.
     fn mark_misrouted(&mut self, code: String, cx: &mut Context<Self>) {
         let Some(card) = self.cards.get(&code) else { return };
-        let (Some(reason), note) = (card.misroute, Self::value(&card.note, cx)) else { return };
+        let (Some(reason), note) = (card.misroute, Self::value(&card.misroute_note, cx)) else { return };
         if !self.busy.insert(code.clone()) {
             return;
         }
@@ -774,16 +777,17 @@ impl RequestsView {
 
     fn render_card(&mut self, request: &AgentRequest, highlighted: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let open = request.status == RequestStatus::Open;
-        if open && request.can_answer {
+        let can_mark = Backend::snapshot(cx).read(cx).requests.can_mark_misrouted(request);
+        if (open && request.can_answer) || can_mark {
             self.card(&request.code, window, cx);
         }
         let language = locale(cx);
         let theme = cx.theme().clone();
         let (border, muted, primary, mono) = (theme.border, theme.muted_foreground, theme.primary, theme.mono_font_family.clone());
         let code = request.code.clone();
-        let (policy_mode, because) = {
+        let (policy_mode, shows_class, because) = {
             let state = &Backend::snapshot(cx).read(cx).requests;
-            (state.policy_mode, because_line(request, state.rule_of(request), language))
+            (state.policy_mode, state.shows_class(request), because_line(request, state.rule_of(request), language))
         };
         let copied = self.copied.as_deref() == Some(code.as_str());
         let task_request = request.clone();
@@ -814,7 +818,7 @@ impl RequestsView {
                     .child(request.kind.label(language))
                     .test_support(),
             )
-            .children(request.has_class().then(|| {
+            .children(shows_class.then(|| {
                 let shadow = class_is_shadow(policy_mode, request);
                 let label = format!("{} · {}", request.class, class_label(request.class, language));
                 div()
@@ -947,7 +951,7 @@ impl RequestsView {
         column = if open {
             if request.can_answer {
                 column
-                    .when(request.answers_in_person(), |this| {
+                    .when(request.answers_in_person(policy_mode), |this| {
                         this.child(
                             div()
                                 .id(SharedString::from(format!("request-in-person-{code}")))
@@ -976,6 +980,9 @@ impl RequestsView {
         } else {
             column.child(self.render_outcome(request, cx))
         };
+        if can_mark && !(open && request.can_answer) {
+            column = column.child(self.render_misrouted(request, cx));
+        }
         if let Some(problem) = self.problems.get(&code) {
             column = column.child(div().id(SharedString::from(format!("request-problem-{code}"))).leading_xs().text_color(theme.danger).child(problem.clone()).test_support());
         }
@@ -1034,7 +1041,7 @@ impl RequestsView {
             return div().id(SharedString::from(format!("request-misrouted-{code}"))).leading_xs().text_color(muted).aria_label(line.clone()).child(line).test_support().into_any_element();
         }
         let Some(card) = self.cards.get(&code) else { return div().into_any_element() };
-        let (mode, chosen, note, busy) = (card.mode, card.misroute, card.note.clone(), self.busy.contains(&code));
+        let (mode, chosen, note, busy) = (card.mode, card.misroute, card.misroute_note.clone(), self.busy.contains(&code));
         if mode != Mode::Misrouted {
             let open_code = code.clone();
             return div()
@@ -1647,8 +1654,8 @@ impl Render for RequestsView {
         } else if state.highlight.is_none() {
             self.shown_highlight = None;
         }
-        // Lo escrito en un pedido que ya no está abierto no tiene a dónde ir.
-        self.cards.retain(|code, _| state.open.iter().any(|request| &request.code == code));
+        // Lo escrito en un pedido que ya no está en ninguna lista no tiene a dónde ir.
+        self.cards.retain(|code, _| state.open.iter().chain(state.closed.iter()).any(|request| &request.code == code));
 
         let highlight = state.highlight.clone();
         // Con «Todos», los de abajo van plegados en «Resueltos»; filtrando por
@@ -2813,6 +2820,11 @@ mod tests {
     /// clase 4 hacia fuera con contexto, `req-a2` no trae clase (de antes del
     /// mapa). Hay una regla, una acción de clase 2 y una de clase 3.
     fn classed_server(mode: &str) -> FakeServer {
+        classed_server_reading(Some(mode))
+    }
+
+    /// Lo mismo, y con `None` el servidor no contesta el modo (error 500).
+    fn classed_server_reading(mode: Option<&str>) -> FakeServer {
         let mut first = request("req-a1", "approve_message", "t1", ("u1", "Ana Ruiz"), true, json!({ "draft": "Hola equipo", "destination": "Basecamp" }));
         first["action"] = json!("message.tcg");
         first["surface"] = json!("tcg:basecamp");
@@ -2822,7 +2834,11 @@ mod tests {
         let mut list = mine();
         list[0] = first;
         let server = server_listing(list);
-        server.mount(Mock::given(method("GET")).and(path("/api/v1/authority/mode")).respond_with(ok(json!({ "mode": mode }))));
+        let mode_answer = match mode {
+            Some(mode) => ok(json!({ "mode": mode })),
+            None => ResponseTemplate::new(500),
+        };
+        server.mount(Mock::given(method("GET")).and(path("/api/v1/authority/mode")).respond_with(mode_answer));
         server.mount(Mock::given(method("GET")).and(path("/api/v1/authority/rules")).respond_with(ok(json!([
             { "id": "r1", "action": "message.tcg", "surface": "tcg:*", "class": 4, "locked": true, "promotable": true, "ownerKind": "users", "fallbackAfterMinutes": 0, "source": "R-739" }
         ]))));
@@ -2834,14 +2850,15 @@ mod tests {
     }
 
     /// Una clase 4 hacia fuera enseña su clase con «sombra» mientras la
-    /// organización esté en sombra, por qué le llega, su contexto y que se
-    /// contesta aquí; en `enforce` desaparece sólo la «sombra»; uno sin clase
-    /// no enseña nada de eso.
+    /// organización esté en sombra, por qué le llega y su contexto; «se contesta
+    /// aquí» sólo sale en `enforce` (en sombra la terminal sigue pudiendo) y
+    /// ahí desaparece la «sombra»; uno sin clase no enseña nada de eso.
     ///
     /// Roturas que atrapa: el chip sin «sombra» (alguien creería que ya
     /// filtra) o con ella en `enforce`; un chip en un pedido que no declaró su
-    /// acción; «Te llega porque…» sin la fuente de la regla; el contexto o
-    /// el aviso de clase 4 hacia fuera que no salen; el aviso en uno interno.
+    /// acción; «Te llega porque…» sin la fuente de la regla; el contexto que
+    /// no sale; el aviso de «se contesta aquí» en sombra, o que falte en
+    /// `enforce`; el aviso en uno interno.
     #[gpui_kit::test]
     fn a_class_four_says_its_class_why_it_arrives_its_context_and_where_to_answer(cx: &mut TestAppContext) {
         let server = classed_server("shadow");
@@ -2854,7 +2871,7 @@ mod tests {
         for field in ["why", "checked", "ifYes", "ifNo"] {
             assert!(on_screen(window, &format!("request-context-{field}-req-a1"), cx), "falta {field}");
         }
-        assert!(on_screen(window, "request-in-person-req-a1", cx));
+        assert!(!on_screen(window, "request-in-person-req-a1", cx), "en sombra la terminal todavía puede contestar: el aviso sería mentira");
         assert!(!on_screen(window, "request-class-req-a2", cx) && !on_screen(window, "request-because-req-a2", cx) && !on_screen(window, "request-in-person-req-a2", cx), "uno sin clase no enseña nada de esto");
         stop(cx);
 
@@ -2863,6 +2880,82 @@ mod tests {
         show_requests(window, cx);
         wait_until(cx, "el chip de clase", |cx| on_screen(window, "request-class-req-a1", cx));
         assert!(!on_screen(window, "request-shadow-req-a1", cx), "en enforce la clase ya filtra: sin «sombra»");
+        assert!(on_screen(window, "request-in-person-req-a1", cx), "en enforce se contesta aquí");
+        stop(cx);
+    }
+
+    /// Si el modo no se pudo leer, el pedido se enseña pero sin chip de clase:
+    /// una clase sin «sombra» daría a entender que ya filtra.
+    ///
+    /// Rotura que atrapa: pintar la clase sin saber el modo.
+    #[gpui_kit::test]
+    fn without_the_mode_the_class_chip_is_not_drawn(cx: &mut TestAppContext) {
+        let server = classed_server_reading(None);
+        let window = open(&server, cx);
+        show_requests(window, cx);
+        wait_until(cx, "el pedido", |cx| on_screen(window, "request-req-a1", cx));
+        wait_until(cx, "se preguntó el modo", |_| server.hits("/api/v1/authority/mode") >= 1);
+        cx.run_until_parked();
+        assert!(!on_screen(window, "request-class-req-a1", cx) && !on_screen(window, "request-shadow-req-a1", cx), "sin el modo no hay chip");
+        stop(cx);
+    }
+
+    /// «No debió llegarme» lleva su propia nota: marcar no usa ni llena la de
+    /// la respuesta.
+    ///
+    /// Rotura que atrapa: las dos notas son la misma caja (marcar deja el
+    /// texto en la respuesta, y un «no funciona» saldría con él).
+    #[gpui_kit::test]
+    fn the_misrouted_note_is_not_the_answer_note(cx: &mut TestAppContext) {
+        let server = server();
+        let mut marked = mine()[1].clone();
+        marked["misrouted"] = json!({ "reason": "out_of_scope", "note": "otra", "at": "2026-11-30T00:00:00Z" });
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/requests/req-a2/misrouted")).respond_with(ok(marked)));
+        let window = open(&server, cx);
+        show_requests(window, cx);
+        click(window, "request-misroute-req-a2", cx);
+        wait_until(cx, "las razones", |cx| on_screen(window, "request-misroute-out_of_scope-req-a2", cx));
+        click(window, "request-misroute-out_of_scope-req-a2", cx);
+        type_in(window, "request-misroute-note-req-a2", "otra", cx);
+        click(window, "request-misroute-send-req-a2", cx);
+        wait_until(cx, "la marca", |cx| on_screen(window, "request-misrouted-req-a2", cx));
+        let body: Vec<Value> = server.requests().iter().filter(|request| request.url.path() == "/api/v1/requests/req-a2/misrouted").map(|request| serde_json::from_slice(&request.body).unwrap()).collect();
+        assert_eq!(body, vec![json!({ "reason": "out_of_scope", "note": "otra" })]);
+
+        click(window, "request-fails-req-a2", cx);
+        cx.run_until_parked();
+        assert!(answers(&server, "req-a2").is_empty(), "el «no funciona» salió con la nota de «No debió llegarme»");
+        assert!(on_screen(window, "request-note-required-req-a2", cx), "la nota de la respuesta debía seguir vacía");
+        stop(cx);
+    }
+
+    /// Un pedido ya contestado también se marca como «No debió llegarme»: el
+    /// servidor lo acepta, y de a quien se le pidió.
+    ///
+    /// Roturas que atrapa: el botón sólo con el pedido abierto; el botón en un
+    /// pedido contestado de otra persona.
+    #[gpui_kit::test]
+    fn an_answered_request_can_still_be_marked_as_misrouted(cx: &mut TestAppContext) {
+        let server = server();
+        let mut mine_done = resolved("req-c1");
+        mine_done["class"] = json!(3);
+        let mut theirs = resolved("req-c2");
+        theirs["requestedOf"] = json!({ "id": "u2", "name": "Luis" });
+        closed_page(&server, "", page(vec![mine_done, theirs], ""));
+        let mut marked = resolved("req-c1");
+        marked["misrouted"] = json!({ "reason": "lower_class", "at": "2026-11-30T00:00:00Z" });
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/requests/req-c1/misrouted")).respond_with(ok(marked)));
+        let window = open_sized(&server, 2400., cx);
+        show_requests(window, cx);
+        click(window, "requests-resolved", cx);
+        wait_until(cx, "los resueltos", |cx| on_screen(window, "request-req-c1", cx));
+        assert!(on_screen(window, "request-misroute-req-c1", cx), "uno contestado también se marca");
+        assert!(!on_screen(window, "request-misroute-req-c2", cx), "el de otra persona no");
+        click(window, "request-misroute-req-c1", cx);
+        wait_until(cx, "las razones", |cx| on_screen(window, "request-misroute-lower_class-req-c1", cx));
+        click(window, "request-misroute-lower_class-req-c1", cx);
+        click(window, "request-misroute-send-req-c1", cx);
+        wait_until(cx, "la marca", |cx| on_screen(window, "request-misrouted-req-c1", cx));
         stop(cx);
     }
 
