@@ -49,23 +49,38 @@ func TestACleanVerdictIsAPassFromSomeoneElseAfterTheClaim(t *testing.T) {
 }
 
 // La puerta, sola. Roturas que atrapa: pedírselo a una tarea que no es pieza
-// o a una pieza limpia; vigilar sólo «hecho» y dejar cerrar; impedir reabrir
-// o quedarse donde se está; no entender `done`.
+// o a una pieza limpia; vigilar sólo «hecho» y dejar cerrar; dejar cerrar sin
+// veredicto a un token, o no dejar descartar a una persona en persona; dejar
+// que una persona en persona la dé por hecha sin veredicto; impedir reabrir o
+// quedarse donde se está; no entender `done`.
 func TestOnlyAPieceWithoutACleanVerdictIsKeptFromFinishing(t *testing.T) {
 	all := []ReportStatus{ReportPending, ReportInProgress, ReportResolved, ReportClosed}
 	for _, from := range all {
 		for _, to := range all {
-			want := from != to && (to == ReportResolved || to == ReportClosed)
-			if got := CleanVerdictBlock(from, to, true, false); got != want {
-				t.Errorf("pieza sin veredicto %s → %s: %v, quería %v", from, to, got, want)
+			moves := from != to
+			if got, want := CleanVerdictBlock(from, to, true, false, false), moves && (to == ReportResolved || to == ReportClosed); got != want {
+				t.Errorf("pieza sin veredicto, con token, %s → %s: %v, quería %v", from, to, got, want)
 			}
-			if CleanVerdictBlock(from, to, false, false) || CleanVerdictBlock(from, to, true, true) {
-				t.Errorf("%s → %s: una tarea suelta o una pieza limpia no se paran", from, to)
+			if got, want := CleanVerdictBlock(from, to, true, false, true), moves && to == ReportResolved; got != want {
+				t.Errorf("pieza sin veredicto, en persona, %s → %s: %v, quería %v", from, to, got, want)
+			}
+			for _, person := range []bool{false, true} {
+				if CleanVerdictBlock(from, to, false, false, person) || CleanVerdictBlock(from, to, true, true, person) {
+					t.Errorf("%s → %s: una tarea suelta o una pieza limpia no se paran", from, to)
+				}
 			}
 		}
 	}
-	if !CleanVerdictBlock("in_progress", "done", true, false) {
+	if !CleanVerdictBlock("in_progress", "done", true, false, true) {
 		t.Error("`done` es hecha")
+	}
+	unclean := PieceVerdict{IsPiece: true, ClaimSession: "s1"}
+	if !DiscardsPiece(ReportInProgress, ReportClosed, unclean, true) ||
+		DiscardsPiece(ReportInProgress, ReportClosed, unclean, false) ||
+		DiscardsPiece(ReportInProgress, ReportResolved, unclean, true) ||
+		DiscardsPiece(ReportClosed, ReportClosed, unclean, true) ||
+		DiscardsPiece(ReportInProgress, ReportClosed, PieceVerdict{}, true) {
+		t.Error("descartar es cerrar en persona una pieza sin veredicto limpio, y nada más")
 	}
 }
 
@@ -99,7 +114,7 @@ func TestTheRefusalSaysWhyThePieceIsNotClean(t *testing.T) {
 		want string
 	}{
 		{nil, ReportResolved, "cannot mark this piece done: it has no verdict yet — it needs a PASA from a session other than the one that claimed it"},
-		{&VerdictFacts{Value: VerdictFail, Session: "s2"}, ReportClosed, "cannot close this piece: its last verdict is FALLA — it needs a PASA from a session other than the one that claimed it"},
+		{&VerdictFacts{Value: VerdictFail, Session: "s2"}, ReportClosed, "cannot close this piece: its last verdict is FALLA — it needs a PASA from a session other than the one that claimed it (only a person, in person, discards it without one)"},
 		{&VerdictFacts{Value: VerdictPass, Session: "s1"}, ReportResolved, "cannot mark this piece done: its PASA came from the same session that claimed it — it needs a PASA from a session other than the one that claimed it"},
 	}
 	for _, c := range cases {

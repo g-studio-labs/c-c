@@ -19,6 +19,25 @@ func (r *ReportRepository) PieceVerdict(id string) (domain.PieceVerdict, error) 
 	return pieceVerdict(r.db, id)
 }
 
+func (r *TaskRepository) RecordDiscard(goalID, itemID, authorID, reason string) error {
+	return recordDiscard(r.db, goalID, itemID, authorID, reason)
+}
+
+func (r *ReportRepository) RecordDiscard(goalID, itemID, authorID, reason string) error {
+	return recordDiscard(r.db, goalID, itemID, authorID, reason)
+}
+
+// recordDiscard: la línea del registro de la meta cuando una persona, en
+// persona, cierra una pieza sin veredicto limpio. Sin motivo dicho, lo dice.
+func recordDiscard(db *gorm.DB, goalID, itemID, authorID, reason string) error {
+	body := strings.TrimSpace(reason)
+	if body == "" {
+		body = "closed in person without a clean verdict; no reason given"
+	}
+	return db.Create(&domain.GoalEntry{GoalID: goalID, Kind: domain.GoalEntryDiscard, Body: body,
+		ItemID: &itemID, AuthorID: authorID, Via: domain.ViaApp}).Error
+}
+
 // pieceVerdict: si la tarea es pieza de una meta, quién la reclamó la última
 // vez y su último veredicto. Una sola función para las dos puertas.
 func pieceVerdict(db *gorm.DB, id string) (domain.PieceVerdict, error) {
@@ -36,6 +55,7 @@ func pieceVerdict(db *gorm.DB, id string) (domain.PieceVerdict, error) {
 	if !out.IsPiece {
 		return out, nil
 	}
+	out.GoalID = *row.GoalID
 	if row.LastClaimUserID != nil {
 		out.ClaimUserID = *row.LastClaimUserID
 	}
@@ -61,24 +81,32 @@ func pieceVerdict(db *gorm.DB, id string) (domain.PieceVerdict, error) {
 	return out, nil
 }
 
-// openReviewPRsSQL: las PR abiertas (o en borrador: también están en vuelo)
-// enlazadas a piezas de metas activas cuyo revisor es `%REVIEWER%`. Una PR que
-// nombra dos piezas cuenta una vez.
-const openReviewPRsSQL = `(SELECT COUNT(DISTINCT (l.repo_id, l.key)) FROM task_git_links l
+// inFlightSQL: lo que un revisor tiene en vuelo en piezas de metas activas:
+// sus PR abiertas (o en borrador: también están en vuelo) más sus piezas en
+// curso que todavía no tienen una. Una pieza con su PR cuenta una vez, por la
+// PR; una PR que nombra dos piezas, también una (decisión del orquestador en
+// la 606: sin las piezas en curso, un agente que aún no abrió su PR no pesa).
+const inFlightSQL = `((SELECT COUNT(DISTINCT (l.repo_id, l.key)) FROM task_git_links l
 		JOIN items rp ON rp.id = l.item_id AND rp.deleted_at IS NULL
 		JOIN goals rg ON rg.id = rp.goal_id AND rg.status = 'active'
 		WHERE l.kind = 'pr' AND l.state IN ('open', 'draft')
-			AND rp.reviewer_user_id = %REVIEWER%)`
+			AND rp.reviewer_user_id = %REVIEWER%)
+	+ (SELECT COUNT(*) FROM items rp
+		JOIN goals rg ON rg.id = rp.goal_id AND rg.status = 'active'
+		WHERE rp.deleted_at IS NULL AND rp.status = 'in_progress'
+			AND rp.reviewer_user_id = %REVIEWER%
+			AND NOT EXISTS (SELECT 1 FROM task_git_links l WHERE l.item_id = rp.id
+				AND l.kind = 'pr' AND l.state IN ('open', 'draft'))))`
 
-func openReviewPRs(reviewer string) string {
-	return strings.ReplaceAll(openReviewPRsSQL, "%REVIEWER%", reviewer)
+func inFlight(reviewer string) string {
+	return strings.ReplaceAll(inFlightSQL, "%REVIEWER%", reviewer)
 }
 
-// ReviewerLoads: la carga de cada revisor que tiene alguna pieza libre para un
+// ReviewerLoads: lo que tiene en vuelo cada revisor que tiene alguna pieza libre para un
 // agente detenida por el tope, en el alcance.
 func (r *GoalRepository) ReviewerLoads(scope ClaimScope) ([]domain.ReviewerLoad, error) {
 	var rows []domain.ReviewerLoad
-	err := r.db.Raw(scoped(`SELECT i.reviewer_user_id AS user_id, `+openReviewPRs("i.reviewer_user_id")+` AS open,
+	err := r.db.Raw(scoped(`SELECT i.reviewer_user_id AS user_id, `+inFlight("i.reviewer_user_id")+` AS open,
 			MIN(g.wip_per_reviewer) AS cap
 		FROM items i JOIN goals g ON g.id = i.goal_id
 		WHERE %SCOPE% AND g.status = 'active' AND `+freePieceSQL+` AND g.spent_usd < g.budget_usd AND `+atCapacitySQL+`
@@ -134,4 +162,11 @@ func (r *TaskRepository) GoalOwner(goalID string) (string, error) {
 	var owner string
 	err := r.db.Raw(`SELECT owner_user_id FROM goals WHERE id = ?`, goalID).Scan(&owner).Error
 	return owner, err
+}
+
+// UserLocale: en qué idioma lee cac esa persona; vacío si no lo eligió.
+func (r *TaskRepository) UserLocale(userID string) string {
+	var locale string
+	r.db.Raw(`SELECT locale FROM users WHERE id = ?`, userID).Scan(&locale)
+	return locale
 }

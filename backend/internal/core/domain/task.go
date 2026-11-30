@@ -948,6 +948,9 @@ type MoveTaskRequest struct {
 	// Agent: qué agente mueve. No firma nada; con su sesión renueva el plazo
 	// de su reclamo (command-and-control-606).
 	Agent *AgentStamp `json:"agent" validate:"omitempty"`
+	// Reason: por qué se descarta una pieza de meta sin veredicto limpio
+	// (cerrarla en persona). Va al registro de la meta (command-and-control-606).
+	Reason string `json:"reason" validate:"max=2000"`
 }
 
 // MoveNodeRequest reorders a space/folder/list among its siblings.

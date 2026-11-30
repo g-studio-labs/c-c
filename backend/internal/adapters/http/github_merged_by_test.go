@@ -2,6 +2,7 @@ package http
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -34,7 +35,8 @@ func mergedPR(number int, head, mergedBy, updated string) string {
 // Roturas que atrapa: no leer `merged_by`; que el relleno (que no lo trae)
 // borre el que dejó el webhook; comparar el login sin pasarlo a minúsculas;
 // marcar cuando fusionó otra persona, o una tarea que no es pieza; acusar con
-// un login que tienen dos; avisar dos veces; y avisarle a otro que al dueño.
+// un login que tienen dos; avisar dos veces; avisarle a otro que al dueño; y
+// escribirle en otro idioma que el suyo.
 //
 // Mutante equivalente: quitar `item.GoalID == nil` en launcherMerged no lo
 // atrapa nada, porque MarkMergedByLauncher vuelve a exigir `goal_id IS NOT
@@ -61,6 +63,8 @@ func TestMergedByIsRecordedFromTheWebhook(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// La dueña lee cac en castellano; quien fusiona, en lo que sea.
+	db.Model(&domain.User{}).Where("id = ?", "u-bea").Update("locale", "es")
 	goal := &domain.Goal{OrgID: "org-1", SpaceID: "sp-1", Seq: 1, Title: "Meta", OwnerUserID: "u-bea", Status: domain.GoalActive}
 	goal.ID = "g-1"
 	if err := db.Create(goal).Error; err != nil {
@@ -123,5 +127,10 @@ func TestMergedByIsRecordedFromTheWebhook(t *testing.T) {
 	if q.TaskID != "by-launcher" || q.RequestedOfID != "u-bea" || q.RequestedByID != "u-ana" ||
 		q.Kind != domain.RequestDecide || q.Status != domain.RequestOpen {
 		t.Fatalf("el pedido es al dueño de la meta, sobre la pieza: %+v", q)
+	}
+	if q.Summary != "La PR #21 la fusionó quien lanzó al agente: https://github.com/dwit/api/pull/21" ||
+		!strings.Contains(string(q.Body), "la fusionó @ANA-gh, la misma persona que lanzó al agente") ||
+		!strings.Contains(string(q.Body), "Que la revise otra persona") {
+		t.Fatalf("el pedido va en el idioma de la dueña: %q %s", q.Summary, q.Body)
 	}
 }

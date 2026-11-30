@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -159,7 +160,7 @@ func TestAVerdictSaysWhichWhoseAndOnWhat(t *testing.T) {
 		return f.goals.AddEntry(ctx, c, g, req)
 	}
 	for what, req := range map[string]domain.AddGoalEntryRequest{
-		"sin veredicto": {ItemID: "p-1", Body: "todo bien"},
+		"sin veredicto":  {ItemID: "p-1", Body: "todo bien"},
 		"otro veredicto": {ItemID: "p-1", Verdict: "listo"},
 		"sin pieza":      {Verdict: "PASA"},
 	} {
@@ -202,15 +203,16 @@ func (f *goalFixture) reviewedBy(t *testing.T, piece, reviewer string) {
 	}
 }
 
-// claim-next no da una pieza si su revisor ya tiene el tope de PR abiertas en
-// piezas de metas activas; lo dice con la cuenta, y en cuanto se fusiona una
-// vuelve a dar.
+// claim-next no da una pieza si su revisor ya tiene el tope en vuelo: sus PR
+// abiertas más sus piezas en curso, en metas activas, sin contar dos veces una
+// pieza con su PR. Lo dice con la cuenta, y en cuanto baja vuelve a dar.
 //
-// Roturas que atrapa: no mirar el tope; contar las PR fusionadas o cerradas;
-// contar las de metas que no están activas; contar dos veces una PR que
-// nombra dos piezas; contar las de otro revisor; dar la pieza de quien llegó
-// al tope (o no dar la que no tiene revisor); y contestar `nothing-ready` (o
-// `all-taken`) en vez de `reviewer-at-capacity` con su cuenta.
+// Roturas que atrapa: no mirar el tope; contar las PR fusionadas o cerradas,
+// o no contar los borradores; contar las de metas que no están activas;
+// contar dos veces una PR que nombra dos piezas, o una pieza en curso y su
+// PR; contar las de otro revisor; pasarse del tope por uno; dar la pieza de
+// quien llegó al tope (o no dar la que no tiene revisor); y contestar
+// `nothing-ready` en vez de `reviewer-at-capacity` con su cuenta.
 func TestClaimNextStopsAtTheReviewersCap(t *testing.T) {
 	f, cleanup := goalDB(t)
 	defer cleanup()
@@ -218,8 +220,9 @@ func TestClaimNextStopsAtTheReviewersCap(t *testing.T) {
 	f.db.Model(g).Update("wip_per_reviewer", 3)
 	old := f.goal(t, "g-old", "space-1", domain.GoalDone)
 
-	// En vuelo para Bea: #1 (en dos piezas) y #2. Lo que no cuenta: #3
-	// fusionada, #4 cerrada, #9 de una meta hecha, #7 de otro revisor.
+	// En vuelo para Bea: #1 (en dos piezas) y #2, en piezas en curso que por
+	// tener su PR no cuentan aparte. Lo que no cuenta: #3 fusionada, #4
+	// cerrada, #9 de una meta hecha, y lo de Ana.
 	for _, p := range []string{"busy-1", "busy-2", "busy-3"} {
 		f.piece(t, p, g.ID, "0.01", domain.AutonomyAuto, domain.ReportInProgress)
 		f.reviewedBy(t, p, "u-bea")
@@ -234,12 +237,24 @@ func TestClaimNextStopsAtTheReviewersCap(t *testing.T) {
 	f.prOn(t, "old-1", "9", domain.PRStateOpen)
 	f.piece(t, "ana-1", g.ID, "0.01", domain.AutonomyAuto, domain.ReportInProgress)
 	f.reviewedBy(t, "ana-1", "u-ana")
-	f.prOn(t, "ana-1", "7", domain.PRStateOpen)
-	f.prOn(t, "ana-1", "8", domain.PRStateOpen)
-	f.prOn(t, "ana-1", "10", domain.PRStateOpen)
+	for _, n := range []string{"7", "8", "10"} {
+		f.prOn(t, "ana-1", n, domain.PRStateOpen)
+	}
 
 	claim := func(session string) (*domain.ClaimNextResponse, error) {
 		return f.goals.ClaimNext(asAgent(session), "u-ana", repository.ClaimScope{GoalID: g.ID})
+	}
+	atCap := func(what string, open int64) {
+		t.Helper()
+		_, err := claim("s9")
+		var capErr *domain.ReviewerAtCapacityError
+		if !errors.As(err, &capErr) {
+			t.Fatalf("%s: quería reviewer-at-capacity y fue %v", what, err)
+		}
+		if capErr.Pieces != 1 || len(capErr.Reviewers) != 1 ||
+			capErr.Reviewers[0] != (domain.ReviewerLoad{UserID: "u-bea", Open: open, Cap: 3}) {
+			t.Fatalf("%s: la cuenta: %+v", what, capErr)
+		}
 	}
 	f.piece(t, "p-a", g.ID, "0.2", domain.AutonomyAuto, domain.ReportPending)
 	f.reviewedBy(t, "p-a", "u-bea")
@@ -248,7 +263,7 @@ func TestClaimNextStopsAtTheReviewersCap(t *testing.T) {
 		t.Fatalf("Bea tiene 2 de 3 en vuelo: se da (%v)", err)
 	}
 
-	f.prOn(t, "busy-2", "5", domain.PRStateOpen)
+	// p-a, en curso y sin PR, ya pesa: 3 de 3.
 	f.piece(t, "p-b", g.ID, "0.3", domain.AutonomyAuto, domain.ReportPending)
 	f.reviewedBy(t, "p-b", "u-bea")
 	f.piece(t, "p-c", g.ID, "0.4", domain.AutonomyAuto, domain.ReportPending)
@@ -256,19 +271,54 @@ func TestClaimNextStopsAtTheReviewersCap(t *testing.T) {
 	if err != nil || got.Task.Task.ID != "p-c" {
 		t.Fatalf("con Bea en 3 de 3 se salta su pieza y da la que no tiene revisor: %+v, %v", got, err)
 	}
-	_, err = claim("s3")
-	var capErr *domain.ReviewerAtCapacityError
-	if !errors.As(err, &capErr) {
-		t.Fatalf("quería reviewer-at-capacity y fue %v", err)
-	}
-	if capErr.Pieces != 1 || len(capErr.Reviewers) != 1 ||
-		capErr.Reviewers[0] != (domain.ReviewerLoad{UserID: "u-bea", Open: 3, Cap: 3}) {
-		t.Fatalf("la cuenta: %+v", capErr)
-	}
+	atCap("p-a en curso, sin PR", 3)
+	// Abre su PR: la pieza y su PR son una sola cosa en vuelo.
+	f.prOn(t, "p-a", "5", domain.PRStateOpen)
+	atCap("p-a con su PR", 3)
 
-	f.db.Model(&domain.TaskGitLink{}).Where("key = '5'").Update("state", domain.PRStateMerged)
+	setStatus(t, f.db, "busy-2", domain.ReportResolved)
+	f.db.Model(&domain.TaskGitLink{}).Where("key = '2'").Update("state", domain.PRStateMerged)
 	if got, err = claim("s3"); err != nil || got.Task.Task.ID != "p-b" {
 		t.Fatalf("fusionada una, se vuelve a dar: %v", err)
+	}
+}
+
+// Las piezas en curso de un revisor pesan aunque aún no tengan PR: N en
+// curso frenan claim-next al llegar al tope (decisión del orquestador en la
+// 606). Roturas que atrapa: contar sólo las PR; contar las piezas pendientes,
+// las de otro revisor o las de una meta que no está activa.
+func TestPiecesInProgressWithoutAPullRequestFillTheCap(t *testing.T) {
+	f, cleanup := goalDB(t)
+	defer cleanup()
+	g := f.goal(t, "g-1", "space-1", domain.GoalActive)
+	f.db.Model(g).Update("wip_per_reviewer", 2)
+	old := f.goal(t, "g-old", "space-1", domain.GoalDone)
+	for _, p := range []struct {
+		id, goal, reviewer string
+		autonomy           domain.TaskAutonomy
+		status             domain.ReportStatus
+	}{
+		{"w-1", g.ID, "u-bea", domain.AutonomyAuto, domain.ReportInProgress},
+		{"w-old", old.ID, "u-bea", domain.AutonomyAuto, domain.ReportInProgress},
+		{"w-ana", g.ID, "u-ana", domain.AutonomyAuto, domain.ReportInProgress},
+		{"w-wait", g.ID, "u-bea", domain.AutonomyManual, domain.ReportPending},
+		{"p-x", g.ID, "u-bea", domain.AutonomyAuto, domain.ReportPending},
+		{"p-y", g.ID, "u-bea", domain.AutonomyAuto, domain.ReportPending},
+	} {
+		f.piece(t, p.id, p.goal, "0.5", p.autonomy, p.status)
+		f.reviewedBy(t, p.id, p.reviewer)
+	}
+	f.db.Model(&domain.Item{}).Where("id = ?", "p-y").Update("rank", "0.9")
+	claim := func() (*domain.ClaimNextResponse, error) {
+		return f.goals.ClaimNext(asAgent("s1"), "u-ana", repository.ClaimScope{GoalID: g.ID})
+	}
+	if got, err := claim(); err != nil || got.Task.Task.ID != "p-x" {
+		t.Fatalf("Bea tiene 1 de 2 en curso: se da (%v)", err)
+	}
+	_, err := claim()
+	var capErr *domain.ReviewerAtCapacityError
+	if !errors.As(err, &capErr) || capErr.Reviewers[0].Open != 2 {
+		t.Fatalf("2 piezas en curso sin PR llenan el tope de 2: %v %+v", err, capErr)
 	}
 }
 
@@ -342,5 +392,71 @@ func TestClaimNextStopsWhenTheBudgetIsSpent(t *testing.T) {
 	spent("gastado otra vez")
 	if len(bell.avisos) != 2 {
 		t.Fatalf("gastado otra vez, otro aviso: %d", len(bell.avisos))
+	}
+}
+
+// Descartar una pieza (cerrarla sin PASA) lo hace sólo una persona en
+// persona, por las dos puertas, y queda en el registro con su motivo; darla
+// por hecha sigue pidiendo el veredicto también en persona, y con un token
+// cerrar sin veredicto es el 409 de siempre.
+//
+// Roturas que atrapa: dejar descartar a un token (también de superadmin);
+// no dejar descartar a una persona en persona; dejar que una persona en
+// persona la dé por hecha sin veredicto; no apuntar el descarte, o sin su
+// motivo, o apuntarlo por una sola puerta; y apuntarlo cuando la pieza tenía
+// su PASA (eso no es descartar).
+func TestOnlyAPersonInPersonDiscardsAPiece(t *testing.T) {
+	f, cleanup := goalDB(t)
+	defer cleanup()
+	reports := reportSvcDePrueba(f.db, &notificadorEspia{})
+	g := f.goal(t, "g-1", "space-1", domain.GoalActive)
+	for _, id := range []string{"p-board", "p-screen", "p-clean"} {
+		f.piece(t, id, g.ID, "0.5", domain.AutonomyAuto, domain.ReportInProgress)
+	}
+	// La pantalla de reportes contesta con el detalle de una ficha del cliente.
+	if err := f.db.Create(&domain.ReportProject{BaseModel: domain.BaseModel{ID: "proj-1"}, OrgID: "org-1",
+		Name: "Acme", Slug: "acme", IngestKeyHash: []byte{1}}).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.db.Model(&domain.Item{}).Where("id = ?", "p-screen").
+		Updates(map[string]any{"project_id": "proj-1", "visibility": domain.VisibilityPublic})
+	superToken := &domain.ClaimsJWT{UserID: "u-ana", ViaToken: true, Superadmin: true}
+	board := func(c *domain.ClaimsJWT, id string, to domain.ReportStatus, reason string) error {
+		return f.tasks.MoveTask(inCtx(c), id, c.UserID, domain.MoveTaskRequest{
+			StatusID: domain.SyntheticStatusID("list-1", to), Reason: reason})
+	}
+	screen := func(c *domain.ClaimsJWT, id string, to domain.ReportStatus, reason string) error {
+		_, err := reports.Update(inCtx(c), "team", c.UserID, id, domain.UpdateReportRequest{Status: &to, Reason: reason})
+		return err
+	}
+	for _, c := range []*domain.ClaimsJWT{anaToken, superToken} {
+		wantNeedsCleanVerdict(t, board(c, "p-board", domain.ReportClosed, "x"), "token, tablero")
+		wantNeedsCleanVerdict(t, screen(c, "p-screen", domain.ReportClosed, "x"), "token, reportes")
+	}
+	wantNeedsCleanVerdict(t, board(anaInPerson, "p-board", domain.ReportResolved, ""), "hecha en persona, tablero")
+	wantNeedsCleanVerdict(t, screen(anaInPerson, "p-screen", domain.ReportResolved, ""), "hecha en persona, reportes")
+
+	if err := board(anaInPerson, "p-board", domain.ReportClosed, "duplicada de otra pieza"); err != nil {
+		t.Fatalf("una persona en persona la descarta por el tablero: %v", err)
+	}
+	if err := screen(anaInPerson, "p-screen", domain.ReportClosed, ""); err != nil {
+		t.Fatalf("una persona en persona la descarta por reportes: %v", err)
+	}
+	f.verdict(t, g, "p-clean", "s2", "PASA", time.Now().Add(-time.Minute))
+	if err := board(anaInPerson, "p-clean", domain.ReportClosed, "no cuenta"); err != nil {
+		t.Fatal(err)
+	}
+	var entries []domain.GoalEntry
+	f.db.Where("kind = ?", domain.GoalEntryDiscard).Order("body").Find(&entries)
+	got := map[string]string{}
+	for _, e := range entries {
+		if e.AuthorID != "u-ana" || e.GoalID != g.ID {
+			t.Fatalf("el descarte es de quien lo hizo, en su meta: %+v", e)
+		}
+		got[*e.ItemID] = e.Body
+	}
+	want := map[string]string{"p-board": "duplicada de otra pieza", "p-screen": "closed in person without a clean verdict; no reason given"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("el registro: %v, quería %v", got, want)
 	}
 }

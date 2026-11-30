@@ -168,6 +168,9 @@ const (
 	GoalEntryNote      GoalEntryKind = "note"
 	// GoalEntryStatus lo escribe el servidor al cambiar el estado de la meta.
 	GoalEntryStatus GoalEntryKind = "status"
+	// GoalEntryDiscard lo escribe el servidor cuando una persona, en persona,
+	// cierra una pieza sin veredicto limpio: con su motivo (fase 3).
+	GoalEntryDiscard GoalEntryKind = "discard"
 )
 
 func (k GoalEntryKind) Writable() bool {

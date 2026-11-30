@@ -49,8 +49,10 @@ func VerdictOf(explicit, body string) string {
 // PieceVerdict: lo que hace falta saber de una tarea para decidir si se puede
 // cerrar. Lo lee `pieceVerdict` del repositorio, igual por las dos puertas.
 type PieceVerdict struct {
-	// IsPiece: es pieza de una meta. Las demás tareas no pasan por aquí.
+	// IsPiece: es pieza de una meta (GoalID). Las demás tareas no pasan por
+	// aquí.
 	IsPiece bool
+	GoalID  string
 	// Quién la reclamó la última vez (`items.last_claim_*`).
 	ClaimUserID  string
 	ClaimSession string
@@ -112,23 +114,38 @@ func (p PieceVerdict) Clean() bool {
 	return p.ClaimedAt == nil || v.At.After(*p.ClaimedAt)
 }
 
-// CleanVerdictBlock: una pieza de meta no pasa a hecha ni a cerrada sin un
-// veredicto limpio. En las dos máquinas, como las subtareas abiertas; reabrir
-// y quedarse donde se está no se impiden nunca. Pura para que la copie el
-// core (`clean_verdict_block`), atada por `verdictBlocks` de
-// `state_machines.json`.
-func CleanVerdictBlock(from, to ReportStatus, piece, clean bool) bool {
+// CleanVerdictBlock: una pieza de meta no pasa a hecha sin un veredicto
+// limpio, y a cerrada tampoco salvo que la descarte una persona en persona
+// (`inPerson`: sin token; queda su motivo en el registro). Un agente no
+// descarta trabajo que no pasó la revisión: eso sería cerrarlo sin verificar.
+// En las dos máquinas, como las subtareas abiertas; reabrir y quedarse donde
+// se está no se impiden nunca. Pura para que la copie el core
+// (`clean_verdict_block`), atada por `verdictBlocks` de `state_machines.json`.
+func CleanVerdictBlock(from, to ReportStatus, piece, clean, inPerson bool) bool {
 	if !piece || clean || from.Canonical() == to.Canonical() {
 		return false
 	}
-	return IsFinished(to.Canonical())
+	switch to.Canonical() {
+	case ReportResolved:
+		return true
+	case ReportClosed:
+		return !inPerson
+	}
+	return false
+}
+
+// DiscardsPiece: el cambio es el descarte en persona de una pieza sin
+// veredicto limpio, que la puerta deja pasar y apunta en el registro.
+func DiscardsPiece(from, to ReportStatus, p PieceVerdict, inPerson bool) bool {
+	return p.IsPiece && inPerson && !p.Clean() && from.Canonical() != to.Canonical() &&
+		to.Canonical() == ReportClosed
 }
 
 // NeedsCleanVerdictReason: la frase, en inglés, del 409 `needs-clean-verdict`.
 func NeedsCleanVerdictReason(to ReportStatus, p PieceVerdict) string {
-	act := "mark this piece done"
+	act, only := "mark this piece done", ""
 	if to.Canonical() == ReportClosed {
-		act = "close this piece"
+		act, only = "close this piece", " (only a person, in person, discards it without one)"
 	}
 	why := "it has no verdict yet"
 	if v := p.Verdict; v != nil {
@@ -141,13 +158,13 @@ func NeedsCleanVerdictReason(to ReportStatus, p PieceVerdict) string {
 			why = "its PASA is older than its last claim"
 		}
 	}
-	return fmt.Sprintf("cannot %s: %s — it needs a PASA from a session other than the one that claimed it", act, why)
+	return fmt.Sprintf("cannot %s: %s — it needs a PASA from a session other than the one that claimed it%s", act, why, only)
 }
 
 // ─── El tope en vuelo y el presupuesto ────────────────────────────────────────
 
-// ReviewerLoad: cuántas PR abiertas tiene un revisor en piezas de metas
-// activas, contra el tope de la meta.
+// ReviewerLoad: lo que tiene en vuelo un revisor en piezas de metas activas
+// (PR abiertas más piezas en curso sin PR), contra el tope de la meta.
 type ReviewerLoad struct {
 	UserID string `json:"userId"`
 	Open   int64  `json:"open"`
@@ -167,7 +184,7 @@ func (e *ReviewerAtCapacityError) Error() string {
 	for _, r := range e.Reviewers {
 		parts = append(parts, fmt.Sprintf("%d of %d", r.Open, r.Cap))
 	}
-	return fmt.Sprintf("reviewer at capacity: %d pieces wait for a reviewer who already has open pull requests (%s) — merge or close some first",
+	return fmt.Sprintf("reviewer at capacity: %d pieces wait for a reviewer who already has their cap of pull requests and pieces in flight (%s) — merge or close some first",
 		e.Pieces, strings.Join(parts, ", "))
 }
 
@@ -193,9 +210,6 @@ func (e *BudgetSpentError) Error() string {
 	return fmt.Sprintf("budget spent: %d pieces belong to goals that spent their budget (%s) — only the owner, in person, raises it",
 		e.Pieces, strings.Join(parts, ", "))
 }
-
-// BudgetSpent: lo declarado llegó al presupuesto.
-func (g *Goal) BudgetSpent() bool { return g.SpentUSD >= g.BudgetUSD }
 
 // GateFor: si lo que queda libre para un agente está todo detrás del
 // presupuesto o del tope, cuál de las dos puertas lo dice. El presupuesto va

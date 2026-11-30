@@ -2,9 +2,10 @@ package service
 
 import (
 	"encoding/json"
-	"fmt"
+	"strconv"
 
 	"github.com/guz-studio/cac/backend/internal/core/domain"
+	"github.com/guz-studio/cac/backend/internal/core/i18n"
 )
 
 // WithRequests: dónde dejar el aviso al dueño de una meta cuando fusiona quien
@@ -47,13 +48,16 @@ func (s *RequestService) launcherMerged(item *domain.Item, mergerID string, numb
 	if err != nil || owner == "" {
 		return err
 	}
+	// Lo escribe el servidor y lo lee el dueño: en su idioma, no en el de
+	// quien fusionó ni en el del servidor.
+	l := i18n.Resolve(s.tasks.UserLocale(owner))
+	args := map[string]string{"number": strconv.Itoa(number), "piece": item.Title, "login": login, "url": url}
+	t := func(key string) string { return i18n.T(l, "request.launcherMerged."+key, args) }
 	body, err := json.Marshal(domain.RequestBody{
-		Question: fmt.Sprintf("Pull request #%d of “%s” was merged by @%s, the same person who launched the agent that wrote it. Should someone else review it?",
-			number, item.Title, login),
+		Question: t("question"),
 		Options: []domain.RequestOption{
-			{Label: "Someone else reviews it", Recommended: true,
-				Consequence: "Someone who did not launch the agent reviews the merged pull request, and it is reverted if it fails."},
-			{Label: "Leave it", Consequence: "The piece stays marked as merged by whoever launched it, and it is counted."},
+			{Label: t("review"), Recommended: true, Consequence: t("reviewConsequence")},
+			{Label: t("leave"), Consequence: t("leaveConsequence")},
 		},
 	})
 	if err != nil {
@@ -61,7 +65,7 @@ func (s *RequestService) launcherMerged(item *domain.Item, mergerID string, numb
 	}
 	q := &domain.Request{
 		OrgID: item.OrgID, TaskID: item.ID, Kind: domain.RequestDecide, Version: 1,
-		Summary:       fmt.Sprintf("Pull request #%d was merged by whoever launched the agent: %s", number, url),
+		Summary:       t("summary"),
 		Body:          body,
 		RequestedOfID: owner, RequestedByID: mergerID, Via: domain.ViaApp, Status: domain.RequestOpen,
 	}
