@@ -84,6 +84,20 @@ type Request struct {
 	// aprobado queda congelado en la respuesta; esto dice dónde acabó.
 	PublishedURL string     `gorm:"type:text" json:"publishedUrl,omitempty"`
 	WithdrawnAt  *time.Time `json:"withdrawnAt,omitempty"`
+
+	// La clase (command-and-control-605, ver authority.go). Todo nullable y
+	// nuevo: los pedidos de antes no se tocan. `AskedClass` es lo que pidió el
+	// agente; `ActionClass`, lo que calculó el servidor.
+	Action       string     `gorm:"type:varchar(80)" json:"-"`
+	Surface      string     `gorm:"type:varchar(120)" json:"-"`
+	ActionClass  *int16     `json:"-"`
+	AskedClass   *int16     `json:"-"`
+	RuleID       string     `gorm:"type:varchar(36)" json:"-"`
+	Context      []byte     `gorm:"type:jsonb" json:"-"`
+	RoutedReason string     `gorm:"type:varchar(40)" json:"-"`
+	RoutedAt     *time.Time `json:"-"`
+	// Misrouted: la marca «no debió llegarme» (fase 3).
+	Misrouted []byte `gorm:"type:jsonb" json:"-"`
 }
 
 func (Request) TableName() string { return "requests" }
@@ -454,6 +468,12 @@ type CreateRequestRequest struct {
 	Body    json.RawMessage `json:"body"`
 	// RequestedOf: usuario, nombre o id de un miembro. Vacío: quien llama.
 	RequestedOf string `json:"requestedOf"`
+	// La acción que el agente va a hacer y sobre qué (command-and-control-605).
+	// La clase la calcula el servidor; MinClass sólo la sube.
+	Action   string          `json:"action" validate:"max=80"`
+	Surface  string          `json:"surface" validate:"max=120"`
+	MinClass int             `json:"minClass"`
+	Context  *RequestContext `json:"context"`
 }
 
 // UpdateRequestRequest rehace un pedido abierto; lo que no se manda se queda.
@@ -462,6 +482,10 @@ type UpdateRequestRequest struct {
 	Summary     *string         `json:"summary" validate:"omitempty,max=1000"`
 	Body        json.RawMessage `json:"body"`
 	RequestedOf *string         `json:"requestedOf"`
+	Action      *string         `json:"action" validate:"omitempty,max=80"`
+	Surface     *string         `json:"surface" validate:"omitempty,max=120"`
+	MinClass    *int            `json:"minClass"`
+	Context     *RequestContext `json:"context"`
 }
 
 type PublishedRequest struct {
@@ -510,6 +534,18 @@ type RequestView struct {
 	// «Equipo» se ven los de los demás sin poder contestarlos por ellos.
 	CanAnswer bool   `json:"canAnswer"`
 	Link      string `json:"link"`
+	// La clase, cuando el pedido declaró su acción (command-and-control-605).
+	Action       string          `json:"action,omitempty"`
+	Surface      string          `json:"surface,omitempty"`
+	Class        int             `json:"class,omitempty"`
+	AskedClass   int             `json:"askedClass,omitempty"`
+	RuleID       string          `json:"ruleId,omitempty"`
+	Context      *RequestContext `json:"context,omitempty"`
+	RoutedReason string          `json:"routedReason,omitempty"`
+	// Sólo en la respuesta de crear y rehacer: lo que calculó el mapa y, en
+	// sombra, a quién iría. Warnings: `action-missing` en `enforce`.
+	Classification *RequestClassification `json:"classification,omitempty"`
+	Warnings       []string               `json:"warnings,omitempty"`
 	// Sólo en el detalle (GET /requests/{id}): lo que una sesión necesita para
 	// seguir desde la terminal.
 	History []RequestVersionView `json:"history,omitempty"`

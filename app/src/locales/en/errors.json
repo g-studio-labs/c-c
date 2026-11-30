@@ -306,5 +306,15 @@
   "bad-request": "The request could not be read.",
   "share-read-only": "This link is read-only: it does not take answers.",
   "share-full": "This link takes no more answers; ask for a new one.",
-  "missing-file": "The form has no file."
+  "missing-file": "The form has no file.",
+  "request-not-needed": "The authority map makes this class 1 or 2: nobody needs to be asked. Do it and log it.",
+  "request-context-missing": "A class 4 request carries why, and what happens on yes and on no.",
+  "answer-in-person": "This request goes towards TCG or a client: it is answered in person, with the button in the app or the web, not from a session.",
+  "action-forbidden": "That action is not done: the authority map forbids it.",
+  "authority-in-person": "The authority map is changed by an admin in person, never with a personal token.",
+  "authority-locked": "A locked rule is never lowered nor unlocked.",
+  "authority-rule-replaced": "Someone already replaced that rule. Read the map again.",
+  "authority-rule-invalid": "The rule is not valid: check its class, owner, action, surface and why.",
+  "action-record-incomplete": "A class 2 action carries its backup, how to revert it and the check made afterwards.",
+  "action-needs-request": "The authority map makes this class 3 or 4: ask for it instead of logging it as done."
 }
