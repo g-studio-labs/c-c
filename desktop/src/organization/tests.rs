@@ -1256,3 +1256,82 @@ fn the_authority_tab_lists_the_rules_with_class_and_source_and_says_the_mode(cx:
     assert!(server.requests().iter().any(|request| request.url.path() == "/api/v1/authority/rules" && request.url.query().unwrap_or_default().contains("orgId=o1")));
     stop_stream(cx);
 }
+
+fn authority_server(role: &str) -> FakeServer {
+    let server = org_server(role);
+    server.mount(Mock::given(method("GET")).and(path("/api/v1/authority/mode")).respond_with(ok(json!({ "mode": "shadow" }))));
+    server.mount(Mock::given(method("GET")).and(path("/api/v1/authority/rules")).respond_with(ok(json!([
+        { "id": "r1", "action": "message.team", "surface": "team:*", "class": 3, "locked": false, "promotable": true, "ownerKind": "users", "ownerUserIds": ["u2"], "fallbackAfterMinutes": 60, "source": "una fuente" },
+        { "id": "r2", "action": "deploy.prod", "surface": "*", "class": 4, "locked": true, "ownerKind": "none", "source": "fija" }
+    ]))));
+    server.mount(Mock::given(method("GET")).and(path("/api/v1/actions")).respond_with(ok(json!([]))));
+    server
+}
+
+fn rule_writes(server: &FakeServer) -> Vec<serde_json::Value> {
+    server.requests().iter().filter(|request| request.method.as_str() == "POST" && request.url.path() == "/api/v1/authority/rules").map(|request| serde_json::from_slice(&request.body).unwrap()).collect()
+}
+
+/// «Cambiar regla» es de quien administra: un miembro no tiene el botón, un
+/// admin sí, y la regla fija sale apagada con su motivo a la vista.
+///
+/// Roturas que atrapa: el botón a un miembro; el botón que falta a un admin;
+/// una regla fija con el botón vivo; la fija apagada sin decir por qué; que
+/// apagada igual abra el diálogo.
+#[gpui_kit::test]
+fn changing_a_rule_is_offered_only_to_an_admin_and_a_locked_rule_says_why_it_is_off(cx: &mut TestAppContext) {
+    let (_, window) = open_org_with(authority_server("member"), cx);
+    click(window, "org-tab-authority", cx);
+    wait_until(cx, "salen las reglas", |cx| on_screen(window, "org-authority-rule-r1", cx));
+    assert!(!on_screen(window, "org-authority-change-r1", cx), "un miembro tiene el botón");
+    assert!(!on_screen(window, "org-authority-change-r2", cx));
+    stop_stream(cx);
+
+    let (_, window) = open_org_with(authority_server("admin"), cx);
+    click(window, "org-tab-authority", cx);
+    wait_until(cx, "salen las reglas", |cx| on_screen(window, "org-authority-rule-r1", cx));
+    assert!(on_screen(window, "org-authority-change-r1", cx), "el admin no tiene el botón");
+    assert!(!on_screen(window, "org-authority-locked-why-r1", cx));
+    assert_eq!(label(window, "org-authority-locked-why-r2", cx), "Fija: no se baja ni se suelta.");
+    click(window, "org-authority-change-r2", cx);
+    cx.run_until_parked();
+    assert!(!on_screen(window, "org-authority-dialog", cx), "la fija abrió el diálogo");
+    stop_stream(cx);
+}
+
+/// Cambiar una regla enseña la de hoy junto a la nueva, pide el porqué, y lo
+/// que se manda lleva `supersedes`, el porqué y lo demás de la regla.
+///
+/// Roturas que atrapa: guardar sin porqué; perder `supersedes`; mandar la
+/// clase de antes; soltar los dueños o el relevo; el diálogo que no enseña
+/// qué cambia; que guardar no relea el mapa.
+#[gpui_kit::test]
+fn a_changed_rule_replaces_the_old_one_with_its_why(cx: &mut TestAppContext) {
+    let server = authority_server("admin");
+    server.mount(Mock::given(method("POST")).and(path("/api/v1/authority/rules")).respond_with(ok(json!({ "id": "r3", "supersedesId": "r1" }))));
+    let (server, window) = open_org_with(server, cx);
+    click(window, "org-tab-authority", cx);
+    wait_until(cx, "salen las reglas", |cx| on_screen(window, "org-authority-rule-r1", cx));
+    click(window, "org-authority-change-r1", cx);
+    wait_until(cx, "se abre el diálogo", |cx| on_screen(window, "org-authority-dialog", cx));
+    click(window, "org-authority-pick-2", cx);
+    assert_eq!(label(window, "org-authority-diff", cx), "3 · Pregunta al dueño → 2 · Actúa y avisa");
+    click(window, "org-authority-save", cx);
+    cx.run_until_parked();
+    assert!(rule_writes(&server).is_empty(), "guardó sin el porqué");
+
+    type_into(window, "org-authority-why", "lo hacen solos", cx);
+    let reads = server.hits("/api/v1/authority/rules");
+    click(window, "org-authority-save", cx);
+    wait_until(cx, "lo manda", |_| rule_writes(&server).len() == 1);
+    let body = rule_writes(&server).remove(0);
+    assert_eq!(body["supersedes"], "r1");
+    assert_eq!(body["why"], "lo hacen solos");
+    assert_eq!(body["class"], 2);
+    assert_eq!(body["orgId"], "o1");
+    assert_eq!(body["ownerUserIds"], json!(["u2"]));
+    assert_eq!(body["fallbackAfterMinutes"], 60);
+    wait_until(cx, "relee el mapa", |_| server.hits("/api/v1/authority/rules") > reads);
+    wait_until(cx, "cierra el diálogo", |cx| !on_screen(window, "org-authority-dialog", cx));
+    stop_stream(cx);
+}

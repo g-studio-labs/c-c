@@ -506,9 +506,9 @@ impl Render for OrgView {
             OrgTab::Basecamp => self.render_basecamp(manage, cx),
             OrgTab::Meetings => self.render_meetings(manage, cx),
             OrgTab::Shares => self.render_shares(cx),
-            OrgTab::Authority => self.render_authority(cx),
+            OrgTab::Authority => self.render_authority(manage, cx),
         };
-        let dialog = self.render_delete_dialog(&org, window, cx);
+        let dialog = self.render_delete_dialog(&org, window, cx).or_else(|| self.render_rule_dialog(window, cx));
         let account_link = self.render_account_link(window, cx);
         div()
             .relative()

@@ -291,6 +291,52 @@ pub struct AuthorityRule {
     pub fallback_after_minutes: i64,
     pub source: String,
     pub why: String,
+    pub owner_user_ids: Vec<String>,
+}
+
+/// Qué se le ofrece a quien mira una regla del mapa.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum RuleChange {
+    /// No es admin: el botón no existe.
+    Hidden,
+    /// Fija: ni se baja ni se suelta, el botón sale apagado y dice por qué.
+    Locked,
+    Open,
+}
+
+/// Quién puede cambiar una regla. El servidor lo vuelve a exigir (admin y en
+/// persona); esto sólo decide qué se pinta.
+pub fn rule_change(rule: &AuthorityRule, can_manage: bool) -> RuleChange {
+    match (can_manage, rule.locked) {
+        (false, _) => RuleChange::Hidden,
+        (true, true) => RuleChange::Locked,
+        (true, false) => RuleChange::Open,
+    }
+}
+
+/// Lo que se manda para reemplazar una regla por otra de otra clase: todo lo
+/// demás se queda igual, `supersedes` dice cuál reemplaza y el porqué es
+/// obligatorio. Sin clase válida, sin cambio o sin porqué, no hay nada que mandar.
+pub fn rule_replacement(org_id: &str, rule: &AuthorityRule, class: i64, why: &str) -> Option<serde_json::Value> {
+    let why = why.trim();
+    if !(1..=4).contains(&class) || class == rule.class || why.is_empty() || rule.locked {
+        return None;
+    }
+    Some(serde_json::json!({
+        "orgId": org_id,
+        "action": rule.action,
+        "surface": rule.surface,
+        "class": class,
+        "locked": rule.locked,
+        "promotable": rule.promotable,
+        "ownerKind": rule.owner_kind,
+        "ownerUserIds": rule.owner_user_ids,
+        "fallbackAfterMinutes": rule.fallback_after_minutes,
+        "source": rule.source,
+        "why": why,
+        "supersedes": rule.id,
+    }))
 }
 
 /// Lo que se hizo sin pedir permiso (`domain.ActionRecordView`).
@@ -1293,6 +1339,19 @@ impl Requests {
         Ok(done)
     }
 
+    /// Cambiar una regla del mapa: escribe la nueva con `supersedes` y vuelve a
+    /// leer el mapa. Lo mira el servidor (admin, en persona, regla no fija);
+    /// aquí sólo se niega lo que no tiene nada que mandar.
+    pub async fn replace_rule(&self, rule: &AuthorityRule, class: i64, why: &str) -> Result<(), ApiError> {
+        let org = self.core.orgs().state().current_org_id.unwrap_or_default();
+        let Some(body) = rule_replacement(&org, rule, class, why) else {
+            return Err(ApiError::Storage("nothing to replace".into()));
+        };
+        let _: serde_json::Value = self.core.call("POST", "/api/v1/authority/rules", Some(body)).await?;
+        self.refresh_policy().await;
+        Ok(())
+    }
+
     /// Si un pedido cerrado entra en la lista de abajo tal como se mira.
     fn closed_admits(&self, data: &RequestsData, request: &AgentRequest) -> bool {
         let mine = self.core.session().map(|session| session.id).unwrap_or_default();
@@ -1669,6 +1728,40 @@ mod tests {
         let kept = project_with(PolicyMode::Enforce, RequestScope::Mine, vec![classed("req-1", 0)]);
         assert_eq!(codes(&kept.state.open), ["req-1"]);
         assert!(classed("req-2", 2).has_class() && !classed("req-2", 2).needs_a_person());
+    }
+
+    fn a_rule(locked: bool) -> AuthorityRule {
+        AuthorityRule { id: "r1".into(), action: "message.team".into(), surface: "team:*".into(), class: 3, locked, promotable: true, owner_kind: "users".into(), owner_user_ids: vec!["u1".into()], fallback_after_minutes: 60, source: "fuente".into(), ..Default::default() }
+    }
+
+    /// Roturas que atrapa: el botón a quien no es admin; una regla fija que se
+    /// ofrece abierta; una abierta que sale apagada.
+    #[test]
+    fn only_an_admin_is_offered_the_change_and_a_locked_rule_is_not_open() {
+        assert_eq!(rule_change(&a_rule(false), false), RuleChange::Hidden);
+        assert_eq!(rule_change(&a_rule(true), false), RuleChange::Hidden);
+        assert_eq!(rule_change(&a_rule(true), true), RuleChange::Locked);
+        assert_eq!(rule_change(&a_rule(false), true), RuleChange::Open);
+    }
+
+    /// Roturas que atrapa: perder `supersedes`; mandar sin porqué; mandar
+    /// una clase fuera de 1 a 4 o la misma; tocar una fija; soltar los demás
+    /// campos (dueños, relevo, fuente) al reemplazar.
+    #[test]
+    fn a_replacement_carries_supersedes_and_the_why_and_keeps_the_rest() {
+        let body = rule_replacement("o1", &a_rule(false), 2, "  porque sí  ").unwrap();
+        assert_eq!(body["supersedes"], "r1");
+        assert_eq!(body["why"], "porque sí");
+        assert_eq!(body["class"], 2);
+        assert_eq!(body["orgId"], "o1");
+        assert_eq!(body["ownerUserIds"], serde_json::json!(["u1"]));
+        assert_eq!(body["fallbackAfterMinutes"], 60);
+        assert_eq!((body["action"].as_str(), body["surface"].as_str(), body["source"].as_str(), body["promotable"].as_bool()), (Some("message.team"), Some("team:*"), Some("fuente"), Some(true)));
+        assert!(rule_replacement("o1", &a_rule(false), 2, "   ").is_none());
+        assert!(rule_replacement("o1", &a_rule(false), 3, "igual").is_none());
+        assert!(rule_replacement("o1", &a_rule(false), 5, "fuera").is_none());
+        assert!(rule_replacement("o1", &a_rule(false), 0, "fuera").is_none());
+        assert!(rule_replacement("o1", &a_rule(true), 4, "fija").is_none());
     }
 
     /// Las cinco razones son el conjunto cerrado de la línea base y cada una

@@ -271,7 +271,7 @@
   },
   "authority": {
     "title": "Mapa de autoridad",
-    "lead": "Qué decide cada agente solo y qué le pregunta a una persona. Es de sólo lectura: lo cambia un administrador, en persona.",
+    "lead": "Qué decide cada agente solo y qué le pregunta a una persona. Lo cambia un administrador, en persona.",
     "mode": {
       "off": "Apagado: todavía no clasifica nada.",
       "shadow": "En sombra: calcula la clase de cada pedido y la guarda, pero no cambia a quién le llega nada.",
@@ -293,6 +293,18 @@
       "token_owner": "Quien firma el token",
       "forbidden": "Prohibido"
     },
-    "loading": "Leyendo el mapa…"
+    "loading": "Leyendo el mapa…",
+    "change": {
+      "button": "Cambiar regla",
+      "lockedWhy": "Fija: no se baja ni se suelta.",
+      "title": "Cambiar la regla de {{action}} · {{surface}}",
+      "before": "Antes:",
+      "after": "Después:",
+      "why": "¿Por qué cambia? (queda con la regla)",
+      "whyPlaceholder": "El porqué",
+      "save": "Guardar regla",
+      "done": "Regla cambiada: la nueva reemplaza a la anterior.",
+      "err": "No se pudo cambiar la regla."
+    }
   }
 }
