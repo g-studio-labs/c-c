@@ -136,7 +136,7 @@ pub use org_github::{
 pub use org_basecamp::{assignable_members, ordered_projects, unmatched_people, BasecampAvailable, BasecampLinked, BasecampPerson, BasecampStatus};
 pub use org_integrations::{inbox_lists, list_path, lists_by_space, ListPath, ProjectForm, ProjectPatch};
 pub use goals::{
-    budget_line, budget_percent, can_offer_activate, holder, holder_line, is_live, lease_line, ordered, piece_state, piece_state_phrase, pr_line, progress_line, status_phrase, usd, verdict_failed, verdict_line, Goal,
+    budget_line, budget_percent, can_offer_activate, holder, not_ready_phrase, holder_line, is_live, lease_line, ordered, piece_state, piece_state_phrase, pr_line, progress_line, status_phrase, usd, verdict_failed, verdict_line, Goal,
     GoalDetail, GoalEntry, GoalPiece, GoalProgress, Goals, Holder, PieceBlocker, PieceClaim, PiecePr, PieceState, SpaceGoals,
 };
 pub use org_meetings::{

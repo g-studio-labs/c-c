@@ -6075,13 +6075,15 @@ mod tests {
         let server = server();
         server.mount(Mock::given(method("GET")).and(path("/api/v1/goals/goal1")).respond_with(ok(json!({
             "id": "goal1", "ref": "a-g1", "title": "Cerrar las brechas", "status": "active", "progress": { "total": 1 },
+            "pieces": [], "entries": [],
         }))));
         let window = open(&server, cx);
         open_first_task(window, cx);
-        wait_until(cx, "el chip dice la meta", |cx| on_screen(window, "task-goal-chip", cx) && label_of(window, "task-goal-chip", cx) == "Meta: Cerrar las brechas");
+        wait_until(cx, "el chip dice la meta", |cx| on_screen(window, "task-goal-chip", cx) && label_of(window, "task-goal-chip", cx) == "Cerrar las brechas");
 
         click(window, "task-goal-chip", cx);
         wait_until(cx, "la tarea se cierra", |cx| open_task_id(cx).is_none());
+        wait_until(cx, "se abre la meta", |cx| on_screen(window, "goal-detail", cx) && label_of(window, "goal-title", cx) == "Cerrar las brechas");
         stop(cx);
     }
 

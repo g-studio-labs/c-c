@@ -967,7 +967,6 @@
       "abandoned": "Abandonada"
     },
     "progress": "{{done}} de {{total}} hechas",
-    "progressClosed": "{{count}} cerradas",
     "budget": "{{spent}} de {{budget}}",
     "budgetNone": "{{spent}} gastados · sin presupuesto",
     "objective": "Objetivo",
@@ -1025,9 +1024,18 @@
     "activateNo": "Cancelar",
     "activating": "Activando…",
     "errActivate": "No se pudo activar la meta.",
-    "chip": "Meta: {{title}}",
+    "chip": "{{title}}",
     "railLabel": "Meta",
-    "chipLoading": "Meta: …",
-    "chipHint": "Abrir la meta"
+    "chipLoading": "…",
+    "chipHint": "Abrir la meta",
+    "progressClosed_one": "{{count}} cerrada",
+    "progressClosed_other": "{{count}} cerradas",
+    "notReady": "Todavía no se puede activar. Falta: {{missing}}",
+    "missing": {
+      "criterion": "el criterio de terminado",
+      "spec": "la página de especificación",
+      "budget": "un presupuesto mayor que 0",
+      "piece": "al menos una pieza abierta"
+    }
   }
 }
