@@ -707,15 +707,17 @@ pub(crate) fn camera_is_missing(known: Option<usize>) -> bool {
 }
 
 pub(crate) fn publishable(cx: &App) -> Publishable {
-    let system = cx.try_global::<crate::voice_engine::Devices>().map(|devices| devices.0.capabilities());
-    resolve_publishable(cx.try_global::<Publishable>().copied(), system)
+    resolve_publishable(cx.try_global::<Publishable>().copied(), || {
+        cx.try_global::<crate::voice_engine::Devices>().map(|devices| devices.0.capabilities())
+    })
 }
 
 /// Sin lo puesto al arrancar, vale lo que dice el motor, nunca «todo»: un
 /// `set_global` olvidado en `main.rs` ofrecería cámara y pantalla en Windows.
-/// Sin motor tampoco, nada.
-fn resolve_publishable(set: Option<Publishable>, system: Option<cac_voice::Capabilities>) -> Publishable {
-    set.or_else(|| system.map(Publishable::from)).unwrap_or(Publishable { camera: false, screen: false })
+/// Sin motor tampoco, nada. El sistema va como cierre porque medirlo toma el
+/// mutex del motor (y en macOS crea capturadores): con lo puesto no se toca.
+fn resolve_publishable(set: Option<Publishable>, system: impl FnOnce() -> Option<cac_voice::Capabilities>) -> Publishable {
+    set.or_else(|| system().map(Publishable::from)).unwrap_or(Publishable { camera: false, screen: false })
 }
 
 /// La barra de mandos: lo tuyo (micrófono, oír, ajustes) y colgar, aparte.
@@ -2096,13 +2098,32 @@ mod tests {
     #[test]
     fn without_the_global_the_system_decides() {
         let none = cac_voice::Capabilities { camera: false, screen: None };
-        assert_eq!(super::resolve_publishable(None, Some(none)), super::Publishable { camera: false, screen: false });
+        assert_eq!(super::resolve_publishable(None, || Some(none)), super::Publishable { camera: false, screen: false });
         let all = cac_voice::Capabilities { camera: true, screen: Some(cac_voice::ScreenChooser::App) };
-        assert_eq!(super::resolve_publishable(None, Some(all)), super::Publishable { camera: true, screen: true });
+        assert_eq!(super::resolve_publishable(None, || Some(all)), super::Publishable { camera: true, screen: true });
         let system = cac_voice::Capabilities { camera: false, screen: Some(cac_voice::ScreenChooser::System) };
-        assert_eq!(super::resolve_publishable(None, Some(system)), super::Publishable { camera: false, screen: true });
-        assert_eq!(super::resolve_publishable(Some(super::Publishable { camera: true, screen: false }), Some(none)), super::Publishable { camera: true, screen: false });
-        assert_eq!(super::resolve_publishable(None, None), super::Publishable { camera: false, screen: false }, "sin motor, nada");
+        assert_eq!(super::resolve_publishable(None, || Some(system)), super::Publishable { camera: false, screen: true });
+        assert_eq!(super::resolve_publishable(Some(super::Publishable { camera: true, screen: false }), || Some(none)), super::Publishable { camera: true, screen: false });
+        assert_eq!(super::resolve_publishable(None, || None), super::Publishable { camera: false, screen: false }, "sin motor, nada");
+    }
+
+    /// Con lo puesto al arrancar no se mide: medir toma el mutex del motor y,
+    /// en macOS, crea capturadores desde el hilo de GPUI.
+    ///
+    /// Rotura que atrapa: volver a medir el sistema en cada pintado aunque el
+    /// global ya esté puesto.
+    #[test]
+    fn a_set_global_is_never_measured_again() {
+        let calls = std::cell::Cell::new(0);
+        let measure = || {
+            calls.set(calls.get() + 1);
+            None
+        };
+        let set = super::Publishable { camera: true, screen: false };
+        assert_eq!(super::resolve_publishable(Some(set), measure), set);
+        assert_eq!(calls.get(), 0, "con el global puesto no se mide");
+        super::resolve_publishable(None, measure);
+        assert_eq!(calls.get(), 1, "sin global sí se pregunta, una vez");
     }
 
     /// Dentro de la sala, con lo que el sistema dice que puede publicar.
