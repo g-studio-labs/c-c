@@ -169,6 +169,13 @@ func (s *AuthService) UpdateProfile(userID string, req domain.UpdateProfileReque
 	if req.Email != nil {
 		fields["email"] = *req.Email
 	}
+	if req.GitHubLogin != nil {
+		login, err := domain.NormalizeGitHubLogin(*req.GitHubLogin)
+		if err != nil {
+			return err
+		}
+		fields["github_login"] = login
+	}
 	if len(fields) == 0 {
 		return nil
 	}
@@ -231,6 +238,7 @@ func toUserResponse(u domain.User) domain.UserResponse {
 		Email:        u.Email,
 		Name:         u.Name,
 		IsSuperadmin: u.IsSuperadmin,
+		GitHubLogin:  u.GitHubLogin,
 		CreatedAt:    u.CreatedAt,
 	}
 }

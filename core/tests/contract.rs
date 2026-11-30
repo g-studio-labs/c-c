@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 use cac_core::{
     ChatLatest, ChatMessage, ChatUnread, DmMessage, DmReadEvent, DmSummary, InboxFeed, Person,
     IncomingRing, MeetToken, VoiceToken,
-    can_transition, canonical_priority, flow_for, open_subtasks_block, DocDecision, DocInfo, DocMark, DocPageView, DocTab, Flow, OpenTask, Organization, Session, SpaceTree, TaskDetail,
+    can_transition, canonical_priority, clean_verdict_block, flow_for, open_subtasks_block, DocDecision, DocInfo, DocMark, DocPageView, DocTab, Flow, OpenTask, Organization, Session, SpaceTree, TaskDetail,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
@@ -231,6 +231,41 @@ fn open_subtasks_block_what_the_server_blocks() {
 
     for b in blocks {
         assert_eq!(open_subtasks_block(&b.from, &b.to, b.open), b.blocked, "{} → {} con {} abiertas", b.from, b.to, b.open);
+    }
+}
+
+#[derive(Deserialize)]
+struct VerdictBlock {
+    from: String,
+    to: String,
+    piece: bool,
+    clean: bool,
+    blocked: bool,
+}
+
+/// La puerta del veredicto limpio es la del servidor, caso por caso
+/// (command-and-control-606, fase 3).
+///
+/// Roturas que atrapa: dejar terminar o cerrar una pieza sin veredicto
+/// limpio; pedírselo a una tarea que no es pieza, o a una que ya lo tiene;
+/// impedir reabrir, o quedarse donde se está; no entender `open` y `done`.
+#[test]
+fn open_pieces_need_a_clean_verdict() {
+    let written = fixture("state_machines.json");
+    let blocks: Vec<VerdictBlock> = serde_json::from_value(written["verdictBlocks"].clone()).unwrap();
+    assert_eq!(blocks.len(), 144, "seis nombres de estado por seis, pieza o no, limpio o no");
+    assert!(blocks.iter().any(|b| b.blocked) && blocks.iter().any(|b| !b.blocked && b.piece && !b.clean));
+
+    for b in blocks {
+        assert_eq!(
+            clean_verdict_block(&b.from, &b.to, b.piece, b.clean),
+            b.blocked,
+            "{} → {}, pieza {}, limpio {}",
+            b.from,
+            b.to,
+            b.piece,
+            b.clean
+        );
     }
 }
 

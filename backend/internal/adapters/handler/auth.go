@@ -261,6 +261,10 @@ func (h *authHandler) UpdateMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.authService.UpdateProfile(claims.UserID, req); err != nil {
+		if errors.Is(err, domain.ErrGitHubLoginInvalid) {
+			SendErrorResponse(w, http.StatusBadRequest, "That is not a GitHub username", "github-login-invalid")
+			return
+		}
 		SendErrorResponse(w, http.StatusInternalServerError, "Could not save your profile", "profile-not-saved")
 		return
 	}

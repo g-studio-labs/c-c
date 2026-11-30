@@ -62,8 +62,10 @@ type GitHubService struct {
 	now  func() time.Time
 
 	// Para escribir en GitHub (R6). Ver github_app.go.
-	app        GitHubAppKey
-	deploys    *DeployService
+	app     GitHubAppKey
+	deploys *DeployService
+	// requests: el aviso al dueño de una meta (fase 3 de la 606).
+	requests   *RequestService
 	deployRepo *repository.DeployRepository
 	// Los runs del CI de los repos de la org (R9). nil = no se apuntan.
 	runs *repository.ActivityRepository
@@ -370,6 +372,10 @@ type ghPR struct {
 	User      struct {
 		Login string `json:"login"`
 	} `json:"user"`
+	// MergedBy: quien la fusionó; nulo mientras no está fusionada.
+	MergedBy *struct {
+		Login string `json:"login"`
+	} `json:"merged_by"`
 	Head struct {
 		Ref string `json:"ref"`
 		Sha string `json:"sha"`
@@ -377,6 +383,13 @@ type ghPR struct {
 	Base struct {
 		Ref string `json:"ref"`
 	} `json:"base"`
+}
+
+func (pr ghPR) mergedBy() string {
+	if pr.MergedBy == nil {
+		return ""
+	}
+	return pr.MergedBy.Login
 }
 
 type ghPayload struct {
@@ -753,11 +766,14 @@ func (s *GitHubService) onPullRequest(p *ghPayload) error {
 			Kind: domain.GitLinkPR, Key: strconv.Itoa(p.Number), Title: firstLine(pr.Title),
 			HTMLURL: safeURL(pr.HTMLURL), AuthorLogin: pr.User.Login, State: state,
 			HeadBranch: pr.Head.Ref, BaseBranch: pr.Base.Ref, HeadSha: pr.Head.Sha,
-			Via: targets[item.ID], MergedAt: pr.MergedAt, GitHubUpdatedAt: pr.UpdatedAt,
-			OccurredAt: occurred,
+			Via: targets[item.ID], MergedAt: pr.MergedAt, MergedByLogin: pr.mergedBy(),
+			GitHubUpdatedAt: pr.UpdatedAt, OccurredAt: occurred,
 		})
 		if err != nil {
 			return err
+		}
+		if state == domain.PRStateMerged && changed {
+			s.launcherMerged(item, p.Number, pr)
 		}
 		// Una línea al enlazarse —la clave `:opened` hace que sea una sola,
 		// llegue por la acción que llegue— y otra al fusionarse.

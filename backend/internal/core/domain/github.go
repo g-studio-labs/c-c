@@ -116,6 +116,9 @@ type TaskGitLink struct {
 	// el cuerpo) o `branch` (por el nombre de la rama). La pantalla lo dice.
 	Via      string     `gorm:"type:varchar(10)" json:"via"`
 	MergedAt *time.Time `json:"mergedAt,omitempty"`
+	// MergedByLogin: en una PR fusionada, quién la fusionó en GitHub
+	// (`merged_by.login`). Con él se mide si fusionó quien lanzó al agente.
+	MergedByLogin string `gorm:"type:varchar(120)" json:"mergedByLogin,omitempty"`
 	// GitHubUpdatedAt: el `updated_at` de la PR en GitHub. Es la guarda contra
 	// las entregas tardías: GitHub no garantiza el orden, y una `synchronize`
 	// vieja que llegara después del merge devolvería la PR a «abierta».

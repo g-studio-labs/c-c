@@ -27,6 +27,8 @@ func mapGoalError(w http.ResponseWriter, err error) bool {
 	var piecesOpen *domain.GoalPiecesOpenError
 	var overlap *domain.PiecesOverlapError
 	var nothing *domain.NothingReadyError
+	var budget *domain.BudgetSpentError
+	var capacity *domain.ReviewerAtCapacityError
 	switch {
 	case errors.Is(err, repository.ErrGoalNotFound):
 		SendErrorResponse(w, http.StatusNotFound, "Not found", "goal-not-found")
@@ -53,6 +55,16 @@ func mapGoalError(w http.ResponseWriter, err error) bool {
 		// avisa a una persona o se va.
 		SendResult(w, http.StatusConflict, domain.APIResponse[any]{
 			Success: false, Message: err.Error(), Error: "nothing-ready", Data: nothing})
+	// Las dos puertas de la fase 3, con su cuenta. 409: lo que impide dar una
+	// pieza es el estado de la meta, no la petición.
+	case errors.As(err, &budget):
+		SendResult(w, http.StatusConflict, domain.APIResponse[any]{
+			Success: false, Message: err.Error(), Error: "budget-spent", Data: budget})
+	case errors.As(err, &capacity):
+		SendResult(w, http.StatusConflict, domain.APIResponse[any]{
+			Success: false, Message: err.Error(), Error: "reviewer-at-capacity", Data: capacity})
+	case errors.Is(err, domain.ErrVerdictInvalid):
+		SendErrorResponse(w, http.StatusBadRequest, err.Error(), "verdict-invalid")
 	case errors.Is(err, service.ErrGoalStatusChanged):
 		SendErrorResponse(w, http.StatusConflict, err.Error(), "goal-status-changed")
 	case errors.Is(err, service.ErrGoalClosed):

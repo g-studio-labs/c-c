@@ -402,6 +402,9 @@ pub struct TaskGitLink {
     pub via: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_at: Option<String>,
+    /// En una PR fusionada, el login de GitHub de quien la fusionó.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged_by_login: Option<String>,
     #[serde(default)]
     pub occurred_at: String,
     /// En un commit, la release en la que salió.

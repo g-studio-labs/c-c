@@ -629,3 +629,18 @@ async fn a_server_refusal_without_a_count_still_says_the_reason() {
     assert_eq!(cac_core::status_refusal_phrase(Locale::Es, "subtasks-open", "closed", 0), Some(phrase));
     assert_eq!(cac_core::status_refusal_phrase(Locale::Es, "task-status-changed", "closed", 2), None);
 }
+
+/// Una pieza de meta que el servidor no deja terminar sin un veredicto limpio
+/// también dice por qué, en vez de «no se pudo guardar»
+/// (command-and-control-606, fase 3).
+///
+/// Rotura que atrapa: que `needs-clean-verdict` no tenga frase de cambio de
+/// estado.
+#[tokio::test]
+async fn a_piece_without_a_clean_verdict_says_why() {
+    let rig = rig(vec![raw("t1", "in_progress", "l1")]).await;
+    let refused = ApiError::Server { status: 409, code: "needs-clean-verdict".into(), message: "cannot mark this piece done".into() };
+    let phrase = rig.core.my_work().drop_error_phrase(Locale::Es, &refused, "t1", BoardStatus::Done, "common:misc.errSave");
+    assert_eq!(phrase, "Una pieza de meta no se termina ni se cierra sin un veredicto PASA de otra sesión que la que la reclamó.");
+    assert_eq!(cac_core::status_refusal_phrase(Locale::Es, cac_core::NEEDS_CLEAN_VERDICT, "resolved", 0), Some(phrase));
+}

@@ -21,12 +21,25 @@ var (
 	ErrGoalListOtherOrg    = errors.New("that list belongs to another organization than the goal")
 )
 
+// VerdictInvalidError: el 400 `verdict-invalid`, con qué le falta.
+type VerdictInvalidError struct{ Msg string }
+
+func (e *VerdictInvalidError) Error() string        { return "invalid verdict: " + e.Msg }
+func (e *VerdictInvalidError) Is(target error) bool { return target == domain.ErrVerdictInvalid }
+
 // GoalService: las metas (command-and-control-606, fase 1). Las piezas son
 // tareas normales, así que crear y reclamar pasa por TaskService: la misma
 // numeración, la misma línea en el hilo, el mismo reclamo de la fase 0.
 type GoalService struct {
 	goals *repository.GoalRepository
 	tasks *TaskService
+	// inbox: la campana del dueño (presupuesto gastado). Opcional.
+	inbox Notifier
+}
+
+func (s *GoalService) WithNotifier(inbox Notifier) *GoalService {
+	s.inbox = inbox
+	return s
 }
 
 func NewGoalService(goals *repository.GoalRepository, tasks *TaskService) *GoalService {
@@ -113,6 +126,8 @@ func (s *GoalService) Update(ctx context.Context, c *domain.ClaimsJWT, g *domain
 	}
 	if req.BudgetUSD != nil {
 		fields["budget_usd"] = *req.BudgetUSD
+		// Con presupuesto nuevo, si se vuelve a gastar se vuelve a avisar.
+		fields["budget_notified_at"] = nil
 	}
 	if req.Title != nil {
 		fields["title"] = strings.TrimSpace(*req.Title)
@@ -353,6 +368,19 @@ func (s *GoalService) AddEntry(ctx context.Context, c *domain.ClaimsJWT, g *doma
 	if req.DecisionID != "" {
 		e.DecisionID = &req.DecisionID
 	}
+	if req.Kind == domain.GoalEntryVerdict {
+		// El veredicto es lo que abre la puerta de cerrar una pieza: tiene que
+		// decir cuál es, de qué pieza, y con un token, de qué sesión.
+		e.Verdict = domain.VerdictOf(req.Verdict, req.Body)
+		switch {
+		case e.Verdict == "":
+			return nil, &VerdictInvalidError{Msg: "a verdict says PASA or FALLA"}
+		case e.ItemID == nil:
+			return nil, &VerdictInvalidError{Msg: "a verdict names the piece it judges (itemId)"}
+		case c.ViaToken && agent.Session == "":
+			return nil, &VerdictInvalidError{Msg: "a verdict written with a token says its session (agent.session)"}
+		}
+	}
 	if err := s.goals.AddEntry(e); err != nil {
 		return nil, err
 	}
@@ -398,8 +426,50 @@ func (s *GoalService) ClaimNext(ctx context.Context, actorID string, scope repos
 	if err != nil {
 		return nil, err
 	}
+	switch domain.GateFor(counts) {
+	case domain.GateBudgetSpent:
+		goals, err := s.goals.SpentGoals(scope)
+		if err != nil {
+			return nil, err
+		}
+		for _, g := range goals {
+			s.budgetSpent(g.GoalID)
+		}
+		return nil, &domain.BudgetSpentError{Pieces: counts.BudgetSpent, Goals: goals}
+	case domain.GateReviewerAtCapacity:
+		loads, err := s.goals.ReviewerLoads(scope)
+		if err != nil {
+			return nil, err
+		}
+		return nil, &domain.ReviewerAtCapacityError{Pieces: counts.AtCapacity, Reviewers: loads}
+	}
 	return nil, &domain.NothingReadyError{Reason: domain.NothingReadyFor(counts), Counts: counts}
 }
+
+// budgetSpent: el aviso al dueño de que su meta gastó el presupuesto, una vez
+// hasta que lo cambie (MarkBudgetNotified). Sólo él, en persona, lo sube.
+func (s *GoalService) budgetSpent(goalID string) {
+	first, err := s.goals.MarkBudgetNotified(goalID, s.tasks.clock())
+	if err != nil || !first || s.inbox == nil {
+		return
+	}
+	g, err := s.goals.FindGoal(goalID)
+	if err != nil {
+		return
+	}
+	s.inbox.Notify(domain.Aviso{
+		UserID: g.OwnerUserID, OrgID: g.OrgID, Kind: GoalBudgetSpentKind,
+		TitleKey:  "notify.goal.budgetSpent",
+		TitleArgs: map[string]string{"goal": g.Title},
+		Body:      fmt.Sprintf("%.2f / %.2f USD", g.SpentUSD, g.BudgetUSD),
+		Link:      "/tasks?goal=" + g.ID, Via: domain.ViaApp,
+		Group: "goal:" + g.ID, Label: g.Title,
+	})
+}
+
+// GoalBudgetSpentKind: la clase del aviso de presupuesto gastado: la de un
+// aviso de agente, que las apps ya pintan.
+const GoalBudgetSpentKind = "agent:notice"
 
 func (s *GoalService) summaries(goals []domain.Goal) ([]domain.GoalSummary, error) {
 	ids := make([]string, len(goals))
@@ -463,7 +533,7 @@ func (s *GoalService) Detail(g *domain.Goal) (*domain.GoalDetail, error) {
 		gp := domain.GoalPiece{
 			ID: p.ID, Title: p.Title, Status: p.Status, Autonomy: p.Autonomy,
 			Touches: p.Touches, BlockedBy: []domain.TaskBlocker{}, PullRequests: []domain.GoalPiecePR{},
-			SpentUSD: spent[p.ID],
+			SpentUSD: spent[p.ID], MergedByLauncher: p.MergedByLauncher,
 		}
 		if gp.Touches == nil {
 			gp.Touches = []string{}
@@ -491,7 +561,7 @@ func (s *GoalService) Detail(g *domain.Goal) (*domain.GoalDetail, error) {
 		if git, err := s.tasks.repo.GitLinks(p.ID); err == nil && git != nil {
 			for _, pr := range git.PRs {
 				gp.PullRequests = append(gp.PullRequests, domain.GoalPiecePR{
-					Number: pr.Key, Repo: pr.RepoFullName, URL: pr.HTMLURL, State: pr.State})
+					Number: pr.Key, Repo: pr.RepoFullName, URL: pr.HTMLURL, State: pr.State, MergedBy: pr.MergedByLogin})
 			}
 		}
 		if v, ok := verdicts[p.ID]; ok {

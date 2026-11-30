@@ -247,6 +247,10 @@ func mapTaskError(w http.ResponseWriter, err error) bool {
 		// La frase es la del propio error: dice qué se quiso hacer y cuántas
 		// quedan (`domain.OpenSubtasksReason`).
 		SendErrorResponse(w, http.StatusConflict, err.Error(), "subtasks-open")
+	// Una pieza de meta sin un PASA de otra sesión (fase 3 de la 606). La
+	// frase dice por qué: sin veredicto, FALLA, o de la misma sesión.
+	case errors.Is(err, domain.ErrNeedsCleanVerdict):
+		SendErrorResponse(w, http.StatusConflict, err.Error(), "needs-clean-verdict")
 	// 400 y no 409: aquí no hay conflicto con ningún estado, es que el id de
 	// columna no nombra nada. Petición malformada.
 	case errors.Is(err, service.ErrBadStatus):
