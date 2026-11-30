@@ -129,6 +129,35 @@ class Hooks(unittest.TestCase):
         self.assertIn("- cc-7 Claves — ana · dónde quedó: Falta la release. (Ana, 2026-10-22)", r.stdout)
         self.assertNotIn("t-prueba", r.stdout, "el token nunca se imprime")
 
+    def test_session_tells_the_session_its_own_id_for_cac(self):
+        """El arranque imprime el id de la sesión para `agent.session`
+        (command-and-control-606): sin él, el reclamo de una pieza es de la
+        persona. Roturas que atrapa: imprimir otro id (o uno fijo); imprimirlo
+        sin que llegue; que sin id salga una línea vacía de sentido; perder la
+        advertencia de que cada sesión de fondo manda el suyo."""
+        ANSWERS["/api/v1/context?repo=guz-studio%2Fcac"] = (200, {"space": {"name": "cac", "key": "cc", "orgName": "G Studio"}, "inProgress": []})
+        r = run_hook("cac-session", {"cwd": self.repo, "session_id": "sess-abc-123", "source": "startup"}, self.env)
+        line = next((l for l in r.stdout.splitlines() if l.startswith("Tu sesión en cac:")), "")
+        self.assertIn("Tu sesión en cac: sess-abc-123 —", line)
+        self.assertIn("agent.session", line)
+        self.assertIn("nunca el del orquestador", line)
+        other = run_hook("cac-session", {"cwd": self.repo, "session_id": "otra-9", "source": "startup"}, self.env)
+        self.assertIn("Tu sesión en cac: otra-9 —", other.stdout)
+        self.assertNotIn("sess-abc-123", other.stdout)
+        mute = run_hook("cac-session", {"cwd": self.repo, "source": "startup"}, self.env)
+        self.assertNotIn("Tu sesión en cac", mute.stdout, "sin id no hay línea")
+        self.assertIn("cac (cc)", mute.stdout, "el resto del arranque sigue")
+
+    def test_the_skills_and_agents_say_where_the_session_id_comes_from(self):
+        """Las skills y los agentes dicen de dónde sale `agent.session` y que
+        cada sesión manda el suyo. Rotura que atrapa: quitarlo de cualquiera."""
+        root = os.path.join(HERE, "..", "..")
+        for rel in (".claude/skills/task/SKILL.md", ".claude/agents/builder.md", ".claude/agents/reviewer.md",
+                    "mcp/skills/cac-work/SKILL.md", "mcp/skills/cac-goal/SKILL.md"):
+            text = open(os.path.join(root, rel), encoding="utf-8").read()
+            self.assertIn("Tu sesión en cac", text, rel)
+            self.assertRegex(text, r"(?i)nunca el del\s+orquestador|never the orchestrator", rel)
+
     def test_session_says_nothing_when_the_repo_is_not_linked_or_there_is_no_repo(self):
         ANSWERS["/api/v1/context"] = (404, {"error": "context-repo-not-linked"})
         r = run_hook("cac-session", {"cwd": self.repo}, self.env)
@@ -546,7 +575,7 @@ class Hooks(unittest.TestCase):
         la sección o alguna de sus reglas."""
         text = open(os.path.join(HERE, "..", "skills", "task", "SKILL.md"), encoding="utf-8").read()
         for needle in ("## 0. Si la ref es una meta", "tú eres el coordinador", "los builders no reciben una tarea: piden `claim_next`",
-                       "Tú no reclamas piezas por ellos", "Nunca verifica lo que reclamó su propia sesión", "`record_verdict`"):
+                       "El orquestador parte y no reclama piezas", "Nunca verifica lo que reclamó su propia sesión", "`record_verdict`"):
             self.assertIn(needle, text)
 
     def test_a_global_copy_is_quiet_in_a_repo_that_brings_its_own(self):

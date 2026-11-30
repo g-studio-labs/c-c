@@ -195,7 +195,9 @@ miente, y la siguiente sesión cree que hay trabajo pendiente donde no lo hay.
    Si el trabajo tiene pasos, pásalos en `subtasks`: se crean en la misma
    llamada como su checklist.
 3. **Reclámala** con `update_task`, `claim: true` y tu `agent` (con
-   `session`): te pone de responsable (sin quitar a nadie) y la mueve a en
+   `session`: tu id es la línea «Tu sesión en cac: …» que imprime el arranque;
+   cada sesión de fondo manda el suyo, nunca el del orquestador que la
+   lanzó): te pone de responsable (sin quitar a nadie) y la mueve a en
    curso de una vez. El reclamo es de tu sesión, no de la persona: otra sesión
    del mismo dueño tampoco la toma. Dura 2 h y lo renueva cada escritura tuya
    en la tarea, así que manda `agent` siempre; si dejas de escribir, caduca y
@@ -545,4 +547,4 @@ de 2026, a partir de lo que fue fallando al trabajar con cac. Cada regla tiene
 detrás algo que pasó de verdad; si cambias una, mira antes en el registro de
 decisiones del espacio Command and control por qué está._
 
-<!-- cac-work v30 -->
+<!-- cac-work v31 -->

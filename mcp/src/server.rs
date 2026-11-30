@@ -13652,6 +13652,8 @@ mod tests {
             "**Toda escritura lleva `agent`",
             "fusiona una\n   persona que no lanzó al agente",
             "no tiene `visibility`",
+            "**Tu id sale de\n  la línea «Tu sesión en cac: …» que imprime el arranque**",
+            "**Cada sesión de\n  fondo manda el suyo, nunca el del orquestador que la lanzó**",
             "<!-- cac-goal v1 -->",
         ] {
             assert!(GOAL_SKILL.contains(needle), "la skill de metas ya no dice {needle}");
