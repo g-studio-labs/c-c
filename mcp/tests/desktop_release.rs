@@ -423,12 +423,13 @@ fn every_package_registers_the_cac_scheme_and_passes_the_link() {
 
 const FETCH_LIVEKIT: &str = "../voice/tests/fetch-livekit-server.sh";
 
-/// La llamada de verdad del CI (`voice/tests/loopback.rs`) corre en los tres
+/// La llamada de verdad del CI (`voice/tests/loopback.rs`, con vídeo en
+/// `video_loopback.rs` y la pantalla en `screen_share.rs`) corre en los tres
 /// sistemas, y el `livekit-server` que arranca es una versión exacta y
 /// comprobada antes de ejecutarse.
 ///
 /// Roturas que atrapa: que un workflow deje de bajar el servidor o de correr
-/// la llamada (sin `CAC_VOICE_SFU_URL` la prueba está `#[ignore]` y el verde
+/// la llamada, el vídeo o la pantalla (sin `CAC_VOICE_SFU_URL` la prueba está `#[ignore]` y el verde
 /// no diría nada); correrla antes de bajarlo; pedir «la última» release en
 /// vez de una versión fija; quitar o aflojar las sumas, o comprobarlas contra
 /// algo bajado junto al binario; en macOS, compilar sin mirar el commit.
@@ -437,8 +438,10 @@ fn the_ci_call_runs_on_every_system_against_a_checked_livekit_server() {
     for workflow in ["../.github/workflows/desktop.yml", "../.github/workflows/desktop-platforms.yml"] {
         let commands = commands(&read(workflow));
         let fetch = exact(&commands, "run: bash tests/fetch-livekit-server.sh \"$RUNNER_TEMP/livekit\"");
-        let call = exact(&commands, "run: cargo test --locked --test loopback -- --include-ignored --nocapture");
+        let call = exact(&commands, "run: cargo test --locked --test loopback --test video_loopback -- --include-ignored --nocapture");
         assert!(fetch < call, "{workflow}: la llamada corre antes de bajar el servidor");
+        let screen = position(&commands, "cargo test --locked --test screen_share -- --include-ignored --nocapture");
+        assert!(fetch < screen, "{workflow}: la pantalla compartida corre antes de bajar el servidor");
     }
     let platforms = commands(&read("../.github/workflows/desktop-platforms.yml")).join("\n");
     assert!(platforms.contains("os: [macos-latest, windows-latest]"), "desktop-platforms ya no corre en macOS y Windows");
