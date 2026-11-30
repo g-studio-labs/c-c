@@ -254,8 +254,12 @@ const MIC_FAILURES: [&str; 6] = ["voice-no-mic", "voice-mic-open", "voice-mic-bu
 /// sistema tiene una: «Activar micrófono» o «Activar cámara» la abre de un
 /// clic, sin explicar dónde está. Un micrófono que no aparece cuenta
 /// también: con el permiso quitado, Windows puede no enseñar ninguno. De la
-/// cámara sólo el permiso negado: sin webcam, su botón ya sale apagado.
+/// cámara sólo el permiso negado: sin webcam, su botón ya sale apagado. La
+/// «Grabación de pantalla» sólo existe en macOS.
 pub(crate) fn settings_url(code: &str, os: Os) -> Option<&'static str> {
+    if code == "voice-screen-permission" {
+        return (os == Os::MacOs).then_some("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture");
+    }
     let camera = code == "voice-camera-denied";
     if !camera && !MIC_FAILURES.contains(&code) {
         return None;
@@ -271,10 +275,10 @@ pub(crate) fn settings_url(code: &str, os: Os) -> Option<&'static str> {
 
 /// Cómo se llama el botón que abre esa página.
 fn settings_label(code: &str) -> &'static str {
-    if code == "voice-camera-denied" {
-        "common:voice.enableCamera"
-    } else {
-        "common:voice.enableMic"
+    match code {
+        "voice-camera-denied" => "common:voice.enableCamera",
+        "voice-screen-permission" => "common:voice.enableScreenRecording",
+        _ => "common:voice.enableMic",
     }
 }
 
@@ -1840,7 +1844,8 @@ mod tests {
     ///
     /// Roturas que atrapa: perder el botón para un fallo del micrófono
     /// («no hay» incluido: sin permiso, Windows puede no enseñar ninguno) o
-    /// para la cámara negada; llevar la cámara a los ajustes del micrófono;
+    /// para la cámara negada o la grabación de pantalla de macOS; llevar la
+    /// cámara o la pantalla a los ajustes del micrófono;
     /// ofrecerlo para un fallo que no arreglan esos ajustes; quedarse sin qué
     /// hacer cuando no hay micrófono o no hay motor.
     #[test]
@@ -1864,6 +1869,11 @@ mod tests {
         assert_eq!(settings_url("voice-camera-denied", Os::MacOs), Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Camera"));
         assert_eq!(settings_url("voice-camera-denied", Os::Linux), None);
         assert_eq!(settings_label("voice-camera-denied"), "common:voice.enableCamera", "el botón de la cámara no dice «micrófono»");
+        assert_eq!(settings_url("voice-screen-permission", Os::MacOs), Some("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"));
+        assert_eq!(settings_url("voice-screen-permission", Os::Windows), None, "sólo macOS tiene «Grabación de pantalla»");
+        assert_eq!(settings_url("voice-screen-permission", Os::Linux), None);
+        assert_eq!(settings_label("voice-screen-permission"), "common:voice.enableScreenRecording", "el botón de la pantalla no dice «micrófono»");
+        assert_eq!(settings_url("voice-screen-denied", Os::MacOs), None, "el portal o el sistema negándola no se arregla en Ajustes");
         for code in ["voice-no-camera", "voice-camera-busy", "voice-camera-thread-died"] {
             assert_eq!(settings_url(code, Os::Windows), None, "{code}: no lo arreglan los ajustes de privacidad");
         }
@@ -2284,6 +2294,42 @@ mod tests {
         tell(cx, VoiceEvent::VideoFailed { source: VideoSource::Camera, code: "voice-camera-busy".into() });
         wait_until(cx, "ocupada", |cx| label(window, "voice-error", cx) == "Otro programa está usando la cámara.");
         assert!(!on_screen(window, "voice-error-settings", cx), "una cámara ocupada no se arregla en los ajustes de privacidad");
+        stop(cx);
+    }
+
+    /// macOS sin «Grabación de pantalla» (12 y 13, sin el selector de
+    /// Apple): la sala lo dice y «Activar grabación de pantalla» abre esa
+    /// página de Ajustes. Cerrar el selector de Apple sin elegir apaga el
+    /// botón sin aviso.
+    ///
+    /// Roturas que atrapa: el aviso sin el botón, o con uno que abre los
+    /// ajustes del micrófono o dice «micrófono»; quedarse girando tras
+    /// cancelar el selector, o enseñar un fallo a quien sólo cambió de idea.
+    #[gpui_kit::test]
+    fn macos_screen_recording_and_closing_apples_picker(cx: &mut TestAppContext) {
+        use crate::system::Os;
+        let (_server, window, engine, _, _) = in_a_call_with_video(cx);
+        let opened = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = opened.clone();
+        cx.update(|cx| {
+            cx.set_global(super::ThisOs(Os::MacOs));
+            cx.set_global(super::SettingsOpener(Arc::new(move |url| seen.lock().unwrap().push(url.to_string()))));
+        });
+        click(window, "voice-share", cx);
+        wait_until(cx, "pidiendo", |cx| on_screen(window, "voice-share-starting", cx));
+        assert_eq!(last_call(&engine), "share system", "sin dónde elegir, elige el sistema");
+        tell(cx, VoiceEvent::VideoFailed { source: VideoSource::Screen, code: "voice-screen-permission".into() });
+        wait_until(cx, "el botón", |cx| on_screen(window, "voice-error-settings", cx));
+        assert_eq!(label(window, "voice-error", cx), cac_core::text(cac_core::Locale::Es, "errors:voice-screen-permission"));
+        assert_eq!(label(window, "voice-error-settings", cx), "Activar grabación de pantalla");
+        click(window, "voice-error-settings", cx);
+        assert_eq!(*opened.lock().unwrap(), ["x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"]);
+
+        click(window, "voice-share", cx);
+        wait_until(cx, "pidiendo otra vez", |cx| on_screen(window, "voice-share-starting", cx));
+        tell(cx, VoiceEvent::VideoFailed { source: VideoSource::Screen, code: cac_core::voice::SHARE_CANCELLED.into() });
+        wait_until(cx, "apagado", |cx| !on_screen(window, "voice-share-starting", cx));
+        assert!(!on_screen(window, "voice-error", cx), "cancelar no es un fallo");
         stop(cx);
     }
 

@@ -87,10 +87,11 @@ jobs:
       # Compartir pantalla de punta a punta (`voice/tests/screen_share.rs`):
       # A comparte la primera pantalla del runner —en Windows, por Windows
       # Graphics Capture— y B tiene que recibir fotogramas. Exige que lleguen:
-      # el runner de Windows tiene escritorio (medido en la 594, fase 0). En
-      # macOS el selector del sistema no se puede pulsar en un runner: fase 3.
-      - name: Share the screen over loopback (Windows)
-        if: runner.os == 'Windows'
+      # los dos runners tienen escritorio (medido en la 594, fase 0). En macOS
+      # el selector de Apple no se puede pulsar en un runner: comparte la
+      # pantalla principal con el permiso de «Grabación de pantalla», que el
+      # runner tiene concedido.
+      - name: Share the screen over loopback
         working-directory: voice
         env:
           CAC_VOICE_SCREEN_CI: "1"

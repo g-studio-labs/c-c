@@ -44,7 +44,11 @@ class FakeCac(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b'{"success": true, "data": {"recorded": true}}')
 
+    hold = None
+
     def do_GET(self):
+        if self.hold is not None and self.path.startswith("/api/v1/authority/classify"):
+            self.hold.wait(10)
         for prefix, (code, body) in ANSWERS.items():
             if self.path.startswith(prefix):
                 self.send_response(code)
@@ -140,6 +144,70 @@ class Hooks(unittest.TestCase):
         r = run_hook("cac-session", {"cwd": self.repo}, self.env)
         self.assertIn("Trampas abiertas (1):", r.stdout)
         self.assertIn("- pixel-vps, cert-manager · pixel-vps corre cert-manager 1.14 (inc-1)", r.stdout)
+
+    def test_session_says_the_policy_mode_of_the_organization(self):
+        ANSWERS["/api/v1/context?repo=guz-studio%2Fcac"] = (200, {"space": {"name": "cac"}, "inProgress": [
+            {"id": "t-1", "ref": "cc-7", "title": "Una"}, {"id": "t-2", "ref": "cc-8", "title": "Otra"},
+        ]})
+        for mode, word in (("shadow", "en sombra"), ("enforce", "aplicada")):
+            ANSWERS["/api/v1/authority/classify?action=sandbox.run&taskId=t-1"] = (200, {"mode": mode, "class": 1})
+            r = run_hook("cac-session", {"cwd": self.repo}, self.env)
+            self.assertIn("Autoridad de los pedidos: " + word, r.stdout, mode)
+            self.assertIn("classify_action", r.stdout, mode)
+        ANSWERS["/api/v1/authority/classify?action=sandbox.run&taskId=t-1"] = (200, {"mode": "off", "class": 1})
+        r = run_hook("cac-session", {"cwd": self.repo}, self.env)
+        self.assertIn("cc-7", r.stdout)
+        self.assertNotIn("Autoridad", r.stdout, "en off el hook calla")
+
+    def test_session_summary_is_out_before_the_mode_is_asked(self):
+        """Si la consulta del modo tarda, el resumen ya salió y el hook termina
+        en el plazo corto. Rotura que atrapa: imprimir todo al final (el
+        resumen esperaría al modo) o quitar el plazo de la consulta."""
+        import time
+        ANSWERS["/api/v1/context?repo=guz-studio%2Fcac"] = (200, {"space": {"name": "cac"}, "inProgress": [{"id": "t-1", "ref": "cc-7", "title": "Una"}]})
+        ANSWERS["/api/v1/authority/classify"] = (200, {"mode": "shadow"})
+        release = threading.Event()
+        FakeCac.hold = release
+        proc = subprocess.Popen([sys.executable, os.path.join(HERE, "cac-session")], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, text=True, env=self.env)
+        try:
+            proc.stdin.write(json.dumps({"cwd": self.repo}))
+            proc.stdin.close()
+            first = []
+            reader = threading.Thread(target=lambda: first.append(proc.stdout.readline()), daemon=True)
+            reader.start()
+            reader.join(1.5)
+            self.assertTrue(first and "cac" in first[0], "el resumen sale mientras el modo sigue sin contestar")
+            started = time.time()
+            rest = proc.communicate(timeout=8)[0]
+            self.assertLess(time.time() - started, 4, "la consulta del modo tiene plazo corto")
+            self.assertNotIn("Autoridad", first[0] + rest, "sin modo no hay línea")
+            self.assertEqual(proc.returncode, 0)
+        finally:
+            release.set()
+            FakeCac.hold = None
+            proc.kill()
+
+    def test_session_summary_survives_a_failing_mode_query(self):
+        ANSWERS["/api/v1/context?repo=guz-studio%2Fcac"] = (200, {"space": {"name": "cac"}, "inProgress": [{"id": "t-1", "ref": "cc-7", "title": "Una"}]})
+        ANSWERS["/api/v1/authority/classify"] = (500, {"error": "boom"})
+        r = run_hook("cac-session", {"cwd": self.repo}, self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("- cc-7 Una", r.stdout)
+
+    def test_session_policy_line_is_quiet_without_a_task_or_when_cac_does_not_say(self):
+        ANSWERS["/api/v1/context?repo=guz-studio%2Fcac"] = (200, {"space": {"name": "cac"}, "inProgress": [{"ref": "cc-7", "title": "Sin id"}]})
+        ANSWERS["/api/v1/authority/classify"] = (200, {"mode": "shadow"})
+        r = run_hook("cac-session", {"cwd": self.repo}, self.env)
+        self.assertNotIn("Autoridad", r.stdout, "sin id de tarea no hay a quién preguntar")
+        ANSWERS["/api/v1/context?repo=guz-studio%2Fcac"] = (200, {"space": {"name": "cac"}, "inProgress": [{"id": "t-1", "ref": "cc-7", "title": "Una"}]})
+        ANSWERS["/api/v1/authority/classify"] = (404, {"error": "not-found"})
+        r = run_hook("cac-session", {"cwd": self.repo}, self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("cc-7", r.stdout)
+        self.assertNotIn("Autoridad", r.stdout)
+        ANSWERS["/api/v1/authority/classify"] = (200, {"mode": "invented"})
+        self.assertNotIn("Autoridad", run_hook("cac-session", {"cwd": self.repo}, self.env).stdout)
 
     def test_session_lists_the_tasks_whose_commits_already_shipped(self):
         ANSWERS["/api/v1/context?repo=guz-studio%2Fcac"] = (200, {"space": {"name": "cac", "key": "cc"}, "inProgress": [

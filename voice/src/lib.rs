@@ -53,9 +53,14 @@ pub use video::{FrameWake, VideoFeeds, VideoFrame, VideoSource};
 pub enum ScreenChooser {
     /// La app enseña su selector con `screen_sources()` y comparte la elegida.
     App,
-    /// Elige el sistema (portal de Wayland): `screen_sources()` viene vacía y
-    /// se comparte con `None`.
+    /// Elige el sistema (el portal de Wayland, o el selector de Apple en
+    /// macOS 14 o superior): `screen_sources()` viene vacía y se comparte con
+    /// `None`.
     System,
+    /// No elige nadie: se comparte la pantalla principal (macOS 12 y 13, sin
+    /// el selector de Apple, con el permiso de «Grabación de pantalla»).
+    /// `screen_sources()` viene vacía y se comparte con `None`.
+    Main,
 }
 
 /// Qué puede publicar el motor en este sistema además del micrófono, y se

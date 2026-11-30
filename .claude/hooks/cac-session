@@ -14,6 +14,31 @@ MAX_TASKS = 12
 MAX_TRAPS = 8
 
 
+# Lo que se espera al modo: es un extra, y el resumen ya salió.
+MODE_TIMEOUT = 2
+
+POLICY_LINES = {
+    "shadow": (
+        "Autoridad de los pedidos: en sombra. Antes de create_request, classify_action; la clase se guarda "
+        "y nada se rechaza todavía. Clases 1 y 2: se hacen y se registran (record_action), no se piden."
+    ),
+    "enforce": (
+        "Autoridad de los pedidos: aplicada. Antes de create_request, classify_action; un pedido de clase 1 o 2 "
+        "se rechaza (422 request-not-needed): se hace y se registra con record_action. La clase 4 lleva context."
+    ),
+}
+
+
+def policy_line(cfg, tasks):
+    """La línea del modo de la organización, o vacía. El modo sólo sale de
+    clasificar algo, y eso pide una tarea: se usa la primera en curso."""
+    task = next((t.get("id") for t in tasks if t.get("id")), "")
+    if not task:
+        return ""
+    res = api(cfg, f"/api/v1/authority/classify?action=sandbox.run&taskId={task}", timeout=MODE_TIMEOUT)
+    return POLICY_LINES.get((res or {}).get("mode"), "")
+
+
 def summary(data, repo):
     sp = data.get("space") or {}
     head = f"cac · {sp.get('name', '?')}" + (f" ({sp.get('key')})" if sp.get("key") else "")
@@ -79,7 +104,10 @@ def main():
         inc = api(cfg, f"/api/v1/incidents/?spaceId={sp}&status=open&limit={MAX_TRAPS + 1}")
         if inc:
             data["openIncidents"] = inc.get("incidents") or []
-    print(summary(data, repo))
+    print(summary(data, repo), flush=True)
+    line = policy_line(cfg, data.get("inProgress") or [])
+    if line:
+        print(line, flush=True)
 
 
 if __name__ == "__main__":

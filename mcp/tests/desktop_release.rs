@@ -232,6 +232,11 @@ fn macos_binaries_are_checked_for_strong_links_to_newer_frameworks() {
     }
     let release = commands(&read(WORKFLOW)).join("\n");
     assert!(release.contains("check-weak-frameworks.sh target/release/cac-desktop target/x86_64-apple-darwin/release/cac-desktop"), "la release no mira los dos binarios de macOS");
+    // La pantalla corre en los dos runners: en macOS comparte la principal
+    // (la 594, fase 3), así que el paso no va atado a un sistema.
+    let raw = read("../.github/workflows/desktop-platforms.yml");
+    let step = raw.split("- name: ").find(|step| step.contains("--test screen_share")).expect("desktop-platforms sin el paso de la pantalla");
+    assert!(!step.lines().any(|line| line.trim_start().starts_with("if:")), "desktop-platforms comparte la pantalla sólo en un sistema: {step}");
     let platforms = commands(&read("../.github/workflows/desktop-platforms.yml")).join("\n");
     assert!(platforms.contains("check-weak-frameworks.sh target/debug/cac-desktop"), "desktop-platforms no mira el binario de macOS");
 }
@@ -430,7 +435,8 @@ const FETCH_LIVEKIT: &str = "../voice/tests/fetch-livekit-server.sh";
 ///
 /// Roturas que atrapa: que un workflow deje de bajar el servidor o de correr
 /// la llamada, el vídeo o la pantalla (sin `CAC_VOICE_SFU_URL` la prueba está `#[ignore]` y el verde
-/// no diría nada); correrla antes de bajarlo; pedir «la última» release en
+/// no diría nada); compartir la pantalla sólo en Windows y no en macOS;
+/// correrla antes de bajarlo; pedir «la última» release en
 /// vez de una versión fija; quitar o aflojar las sumas, o comprobarlas contra
 /// algo bajado junto al binario; en macOS, compilar sin mirar el commit.
 #[test]
@@ -443,6 +449,11 @@ fn the_ci_call_runs_on_every_system_against_a_checked_livekit_server() {
         let screen = position(&commands, "cargo test --locked --test screen_share -- --include-ignored --nocapture");
         assert!(fetch < screen, "{workflow}: la pantalla compartida corre antes de bajar el servidor");
     }
+    // La pantalla corre en los dos runners: en macOS comparte la principal
+    // (la 594, fase 3), así que el paso no va atado a un sistema.
+    let raw = read("../.github/workflows/desktop-platforms.yml");
+    let step = raw.split("- name: ").find(|step| step.contains("--test screen_share")).expect("desktop-platforms sin el paso de la pantalla");
+    assert!(!step.lines().any(|line| line.trim_start().starts_with("if:")), "desktop-platforms comparte la pantalla sólo en un sistema: {step}");
     let platforms = commands(&read("../.github/workflows/desktop-platforms.yml")).join("\n");
     assert!(platforms.contains("os: [macos-latest, windows-latest]"), "desktop-platforms ya no corre en macOS y Windows");
     assert!(platforms.contains("uses: actions/setup-go@"), "macOS compila livekit-server y no tiene Go");

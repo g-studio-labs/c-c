@@ -196,7 +196,8 @@ func TestShadowModeStoresTheClassAndChangesNothing(t *testing.T) {
 // registrar una acción.
 //
 // Roturas que atrapa: clasificar en `off` (request_policy.go); sembrar el
-// mapa fuera de `shadow` y `enforce` (authority.go).
+// mapa fuera de `shadow` y `enforce` (authority.go), también al leer con `all`
+// (Rules, authority.go:191).
 func TestOffClassifiesNothingAndSeedsNothing(t *testing.T) {
 	f := newAuthorityFixture(t, domain.PolicyOff)
 	v, err := f.declare(t, "u-ana", "bea", domain.RequestObtain, obtainBody, "message.tcg", "tcg:basecamp", nil)
@@ -216,6 +217,10 @@ func TestOffClassifiesNothingAndSeedsNothing(t *testing.T) {
 	if _, err := auth.RecordAction(f.task(t, "it-0"), "u-ana", domain.ViaMCP, domain.RecordActionRequest{TaskID: "it-0",
 		Action: "sandbox.run", Surface: "dwit:internal", Summary: "Un script"}); err != nil {
 		t.Fatal(err)
+	}
+	// Leer el mapa entero, con las reemplazadas, tampoco lo siembra en off.
+	if got, err := auth.Rules("org-1", true); err != nil || len(got) != 0 {
+		t.Fatalf("off listed %d rules (%v)", len(got), err)
 	}
 	var rules int64
 	f.db.Model(&domain.AuthorityRule{}).Count(&rules)

@@ -21,7 +21,7 @@ repos. En un repo que trae los suyos (éste), la copia global calla
 La versión de abajo se sube a mano al cambiar cualquier hook: es lo que hace
 que el MCP ofrezca actualizar la copia global.
 """
-# cac-hooks v3
+# cac-hooks v5
 import json
 import os
 import re
@@ -69,12 +69,12 @@ def cac_config():
     return None
 
 
-def api(cfg, path):
+def api(cfg, path, timeout=None):
     """GET a cac; `None` si no contesta o no es un 200."""
     url, token = cfg
     req = urllib.request.Request(url + path, headers={"Authorization": "Bearer " + token})
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        with urllib.request.urlopen(req, timeout=timeout or TIMEOUT) as r:
             return json.load(r).get("data")
     except (urllib.error.URLError, ValueError, OSError):
         return None

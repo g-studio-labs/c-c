@@ -35,7 +35,7 @@ use crate::output::Playback;
 use crate::publish::{self, Capture};
 use crate::recording::recording_event;
 use crate::release::Releases;
-use crate::Capabilities;
+use crate::{Capabilities, ScreenChooser};
 use crate::screen::{self, ScreenSource, ScreenSources, ShareSlot};
 use crate::video::{self, Feed, TrackChange, VideoFeeds, VideoSource};
 
@@ -96,6 +96,11 @@ impl Shared {
         }
     }
 
+    /// Lo que se puede publicar: se mide la primera vez y queda guardado.
+    fn capabilities(&self) -> Capabilities {
+        *self.capabilities.lock().unwrap().get_or_insert_with(|| Capabilities { camera: camera::supported(), screen: screen::chooser() })
+    }
+
     pub(crate) fn chosen(&self, kind: DeviceKind) -> Option<String> {
         self.slot(kind).lock().unwrap().clone()
     }
@@ -132,7 +137,18 @@ impl Engine {
     /// Se mide la primera vez —crear un capturador de escritorio habla con
     /// el sistema, unos milisegundos— y queda guardado en este motor.
     pub fn capabilities(&self) -> Capabilities {
-        *self.shared.capabilities.lock().unwrap().get_or_insert_with(|| Capabilities { camera: camera::supported(), screen: screen::chooser() })
+        self.shared.capabilities()
+    }
+
+    /// Cambia quién elige la pantalla, para el CI: en un runner de macOS el
+    /// selector de Apple no lo puede pulsar nadie, y la prueba de punta a
+    /// punta comparte la pantalla principal (`ScreenChooser::Main`). La app
+    /// no lo llama nunca.
+    #[doc(hidden)]
+    pub fn set_screen_chooser_for_tests(&self, chooser: Option<ScreenChooser>) {
+        let mut capabilities = self.capabilities();
+        capabilities.screen = chooser;
+        *self.shared.capabilities.lock().unwrap() = Some(capabilities);
     }
 
     /// Los micrófonos, altavoces y cámaras que hay ahora, con el que se usa
@@ -446,9 +462,10 @@ impl Call {
     }
 
     /// Las pantallas y ventanas que se pueden compartir. Vacía cuando elige
-    /// el sistema (Wayland): entonces `share(None)`.
+    /// el sistema (Wayland, el selector de Apple) o se comparte la pantalla
+    /// principal (macOS 12 y 13): entonces `share(None)`.
     pub fn screen_sources(&self) -> ScreenSources {
-        screen::sources()
+        screen::sources(self.inner.engine.capabilities().screen)
     }
 
     /// Comparte esa pantalla o ventana (`None`: la que elija el sistema).
@@ -467,9 +484,10 @@ impl Call {
         if inner.left.load(Ordering::SeqCst) {
             return Ok(());
         }
+        let Some(chooser) = inner.engine.capabilities().screen else { return Err(VoiceError::NoScreenCapture) };
         let ticket = inner.screen.lock().unwrap().begin()?;
         let publishing = publish::spawn(&inner.handle, Arc::downgrade(&inner.room), inner.identity.clone(), VideoSource::Screen, inner.video.clone(), inner.sink.clone());
-        let (capture, started) = match screen::start(inner.handle.clone(), requested, publishing) {
+        let (capture, started) = match screen::start(inner.handle.clone(), chooser, requested, publishing) {
             Ok(started) => started,
             Err(e) => {
                 inner.screen.lock().unwrap().settle(ticket, false);
