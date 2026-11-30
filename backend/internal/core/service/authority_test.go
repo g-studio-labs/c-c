@@ -57,8 +57,14 @@ func (f *requestFixture) task(t *testing.T, id string) *domain.Task {
 func (f *requestFixture) declare(t *testing.T, by, of string, kind domain.RequestKind, body, action, surface string,
 	ctx *domain.RequestContext) (*domain.RequestView, error) {
 	t.Helper()
-	return f.svc.Create(f.task(t, "it-0"), by, domain.ViaMCP, domain.CreateRequestRequest{
-		TaskID: "it-0", Kind: kind, Summary: "Algo que pedir", Body: json.RawMessage(body), RequestedOf: of,
+	return f.declareOn(t, "it-0", by, of, kind, body, action, surface, ctx)
+}
+
+func (f *requestFixture) declareOn(t *testing.T, task, by, of string, kind domain.RequestKind, body, action, surface string,
+	ctx *domain.RequestContext) (*domain.RequestView, error) {
+	t.Helper()
+	return f.svc.Create(f.task(t, task), by, domain.ViaMCP, domain.CreateRequestRequest{
+		TaskID: task, Kind: kind, Summary: "Algo que pedir", Body: json.RawMessage(body), RequestedOf: of,
 		Action: action, Surface: surface, Context: ctx,
 	})
 }
@@ -160,6 +166,62 @@ func TestShadowModeStoresTheClassAndChangesNothing(t *testing.T) {
 	if plain.Class != 0 || plain.Classification != nil || len(plain.Warnings) != 0 {
 		t.Fatalf("a request without action got %+v", plain)
 	}
+	// Un mensaje a TCG sigue contestándose desde la terminal y desde Basecamp:
+	// «contestar en persona» es de `enforce`. Cada uno en su tarea, para que
+	// el comentario de Basecamp tenga un solo pedido que contestar.
+	for _, by := range []string{"session", "basecamp"} {
+		task := map[string]string{"session": "it-1", "basecamp": "it-2"}[by]
+		m, err := f.declareOn(t, task, "u-ana", "ana", domain.RequestObtain, obtainBody, "message.tcg", "tcg:basecamp", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Classification == nil || m.Classification.Class != 4 {
+			t.Fatalf("message.tcg in shadow: %+v", m.Classification)
+		}
+		if by == "session" {
+			if _, err := f.svc.Answer(f.find(t, m.Code), "u-ana", true, domain.RequestAnswer{Note: "sí"}); err != nil {
+				t.Fatalf("shadow stopped a session from answering a message to TCG: %v", err)
+			}
+		} else if answered, _, err := f.svc.AnswerFromBasecamp("org-1", task, "u-ana", "sí, adelante"); err != nil || !answered {
+			t.Fatalf("shadow stopped Basecamp from answering a message to TCG: %v, %v", answered, err)
+		}
+		if f.find(t, m.Code).Status == domain.RequestOpen {
+			t.Fatalf("answered from %s, the request stayed open", by)
+		}
+	}
+}
+
+// Con la organización en `off` —todas menos la de cac— el mapa no existe:
+// ni se clasifica un pedido, ni se siembra el catálogo al preguntar o al
+// registrar una acción.
+//
+// Roturas que atrapa: clasificar en `off` (request_policy.go); sembrar el
+// mapa fuera de `shadow` y `enforce` (authority.go).
+func TestOffClassifiesNothingAndSeedsNothing(t *testing.T) {
+	f := newAuthorityFixture(t, domain.PolicyOff)
+	v, err := f.declare(t, "u-ana", "bea", domain.RequestObtain, obtainBody, "message.tcg", "tcg:basecamp", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Classification != nil || v.Class != 0 || len(v.Warnings) != 0 || v.RequestedOf.ID != "u-bea" {
+		t.Fatalf("off classified a request: %+v", v)
+	}
+	if q := f.find(t, v.Code); q.ActionClass != nil || q.RuleID != "" {
+		t.Fatalf("off stored class %v rule %q", q.ActionClass, q.RuleID)
+	}
+	auth := f.svc.Authority()
+	if _, err := auth.ClassifyView(f.task(t, "it-0"), "u-ana", "message.tcg", "tcg:basecamp"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := auth.RecordAction(f.task(t, "it-0"), "u-ana", domain.ViaMCP, domain.RecordActionRequest{TaskID: "it-0",
+		Action: "sandbox.run", Surface: "dwit:internal", Summary: "Un script"}); err != nil {
+		t.Fatal(err)
+	}
+	var rules int64
+	f.db.Model(&domain.AuthorityRule{}).Count(&rules)
+	if rules != 0 {
+		t.Fatalf("off seeded %d authority rules", rules)
+	}
 }
 
 // En `enforce` lo que no necesitaba a una persona no se pide, una clase 4
@@ -235,6 +297,29 @@ func TestAClientQuestionThatChangesNothingStaysInside(t *testing.T) {
 	if v.Class != 4 || v.RequestedOf.ID != "u-ana" || v.RoutedReason != "" {
 		t.Fatalf("a question that changes what the client pays: class %d to %s (%q)", v.Class, v.RequestedOf.ID, v.RoutedReason)
 	}
+	// Una regla fija de clase 4 no se baja a 3 aunque la pregunta no cambie
+	// nada: la fija un admin justo para que no se decida dentro.
+	auth := f.svc.Authority()
+	rules, _ := auth.Rules("org-1", false)
+	var question domain.AuthorityRuleView
+	for _, r := range rules {
+		if r.Action == domain.ActionQuestionClient {
+			question = r
+		}
+	}
+	if _, err := auth.WriteRule(AuthorityAuthor{UserID: "u-ana", Admin: true}, domain.WriteAuthorityRuleRequest{
+		OrgID: "org-1", Action: question.Action, Surface: question.Surface, Class: 4, Locked: true,
+		OwnerKind: domain.OwnerTokenOwner, Why: "toda pregunta a este cliente pasa por quien firma", Supersedes: question.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fixed, err := f.declare(t, "u-ana", "", domain.RequestObtain, obtainBody, "question.client", "tcg:basecamp", fullContext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fixed.Class != 4 || fixed.RoutedReason != "" || fixed.RequestedOf.ID != "u-ana" {
+		t.Fatalf("a locked client question was decided inside: class %d, %q, to %s", fixed.Class, fixed.RoutedReason, fixed.RequestedOf.ID)
+	}
 }
 
 // Una clase 4 hacia TCG o un cliente se contesta en persona: ni una sesión
@@ -308,8 +393,16 @@ func TestAnUnansweredOwnerQuestionMovesToTheNext(t *testing.T) {
 	if n, err := f.svc.Reroute(t0.Add(59 * time.Minute)); err != nil || n != 0 {
 		t.Fatalf("before the deadline: moved %d, %v", n, err)
 	}
+	// Dos réplicas: la otra leyó la misma foto antes de que ésta lo moviera.
+	stale, err := f.svc.authority.repo.OpenOwnerQuestions([]string{"org-1"})
+	if err != nil || len(stale) != 1 {
+		t.Fatalf("open owner questions: %d, %v", len(stale), err)
+	}
 	if n, err := f.svc.Reroute(t0.Add(60 * time.Minute)); err != nil || n != 1 {
 		t.Fatalf("on the deadline: moved %d, %v", n, err)
+	}
+	if ok, err := f.svc.rerouteOne(&stale[0], t0.Add(60*time.Minute)); err != nil || ok {
+		t.Fatalf("a second replica with the old snapshot moved it again: %v, %v", ok, err)
 	}
 	q := f.find(t, v.Code)
 	if q.RequestedOfID != "u-bea" || q.RoutedReason != domain.ReasonFallback || q.Version != 2 {

@@ -189,32 +189,44 @@ func (s *RequestService) Reroute(now time.Time) (int, error) {
 	}
 	moved := 0
 	for i := range open {
-		q := &open[i]
-		task, err := s.tasks.FindTask(q.TaskID)
-		if err != nil {
-			continue
-		}
-		next := s.authority.relayStep(q, task, now)
-		if next == "" {
-			continue
-		}
-		err = s.repo.Reissue(*q, map[string]any{
-			"requested_of_id": next, "routed_reason": domain.ReasonFallback, "routed_at": now,
-			"requested_by_id": q.RequestedByID, "via": q.Via,
-		})
-		if errors.Is(err, repository.ErrRequestNotOpen) {
-			continue // lo contestaron o lo rehicieron entretanto
-		}
+		ok, err := s.rerouteOne(&open[i], now)
 		if err != nil {
 			return moved, err
 		}
-		fresh, err := s.repo.Find(q.ID)
-		if err != nil {
-			return moved, err
+		if ok {
+			moved++
 		}
-		s.announce(domain.RequestUpdatedEvent, fresh)
-		s.notify(fresh, task, "", fresh.Via)
-		moved++
 	}
 	return moved, nil
+}
+
+// rerouteOne: mueve un pedido de la foto que leyó Reroute. La foto puede ser
+// vieja —otra réplica lo movió entretanto—, y entonces la versión no casa y no
+// se mueve ni se avisa dos veces.
+func (s *RequestService) rerouteOne(q *domain.Request, now time.Time) (bool, error) {
+	task, err := s.tasks.FindTask(q.TaskID)
+	if err != nil {
+		return false, nil
+	}
+	next := s.authority.relayStep(q, task, now)
+	if next == "" {
+		return false, nil
+	}
+	err = s.repo.Reissue(*q, map[string]any{
+		"requested_of_id": next, "routed_reason": domain.ReasonFallback, "routed_at": now,
+		"requested_by_id": q.RequestedByID, "via": q.Via,
+	})
+	if errors.Is(err, repository.ErrRequestNotOpen) {
+		return false, nil // lo contestaron, lo rehicieron o lo movió otra réplica
+	}
+	if err != nil {
+		return false, err
+	}
+	fresh, err := s.repo.Find(q.ID)
+	if err != nil {
+		return false, err
+	}
+	s.announce(domain.RequestUpdatedEvent, fresh)
+	s.notify(fresh, task, "", fresh.Via)
+	return true, nil
 }
