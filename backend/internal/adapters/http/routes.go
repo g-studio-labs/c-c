@@ -62,7 +62,10 @@ func InitRoutes(db *gorm.DB) *chi.Mux {
 	// Y apunta cada run del CI de los repos de la org (R9, la Actividad).
 	gh := service.NewGitHubService(repository.NewGitHubRepository(db), GitHubConfigFromEnv(), hub).
 		WithApp(GitHubAppKeyFromEnv()).
-		WithActivity(repository.NewActivityRepository(db))
+		WithActivity(repository.NewActivityRepository(db)).
+		// «Por atender» del dueño de una meta cuando fusiona quien lanzó (606).
+		WithRequests(service.NewRequestService(repository.NewRequestRepository(db), repository.NewTaskRepository(db),
+			repository.NewDocRepository(db), hub, service.NewNotificationService(repository.NewNotificationRepository(db))))
 	InitServerRoutesWith(db, r, hub, gh)
 	// Las carpetas de los commits ya enlazados, para saber con qué etiqueta
 	// salen (command-and-control-526).

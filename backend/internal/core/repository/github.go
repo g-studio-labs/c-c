@@ -254,10 +254,13 @@ func (r *GitHubRepository) UpsertGitLink(l *domain.TaskGitLink) (bool, error) {
 	}
 	res := r.db.Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "item_id"}, {Name: "repo_id"}, {Name: "kind"}, {Name: "key"}},
-		DoUpdates: clause.AssignmentColumns([]string{
+		// merged_by_login no se pisa con vacío: el listado de PRs (el relleno
+		// al vincular un repo) no trae `merged_by`, sólo el webhook.
+		DoUpdates: append(clause.AssignmentColumns([]string{
 			"title", "html_url", "author_login", "state", "head_branch", "base_branch",
 			"head_sha", "merged_at", "github_updated_at", "updated_at",
-		}),
+		}), clause.Assignment{Column: clause.Column{Name: "merged_by_login"},
+			Value: gorm.Expr("COALESCE(NULLIF(EXCLUDED.merged_by_login, ''), task_git_links.merged_by_login)")}),
 		Where: clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: `EXCLUDED.github_updated_at IS NULL
 			OR task_git_links.github_updated_at IS NULL
 			OR EXCLUDED.github_updated_at >= task_git_links.github_updated_at`}}},

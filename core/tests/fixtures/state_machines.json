@@ -1136,5 +1136,1015 @@
       "to": "done",
       "allowed": true
     }
+  ],
+  "verdictBlocks": [
+    {
+      "from": "pending",
+      "to": "pending",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "pending",
+      "to": "pending",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "pending",
+      "to": "pending",
+      "piece": true,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "pending",
+      "to": "pending",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "pending",
+      "to": "in_progress",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "pending",
+      "to": "in_progress",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "pending",
+      "to": "in_progress",
+      "piece": true,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "pending",
+      "to": "in_progress",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "pending",
+      "to": "resolved",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "pending",
+      "to": "resolved",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "pending",
+      "to": "resolved",
+      "piece": true,
+      "clean": false,
+      "blocked": true
+    },
+    {
+      "from": "pending",
+      "to": "resolved",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "pending",
+      "to": "closed",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "pending",
+      "to": "closed",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "pending",
+      "to": "closed",
+      "piece": true,
+      "clean": false,
+      "blocked": true
+    },
+    {
+      "from": "pending",
+      "to": "closed",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "pending",
+      "to": "open",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "pending",
+      "to": "open",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "pending",
+      "to": "open",
+      "piece": true,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "pending",
+      "to": "open",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "pending",
+      "to": "done",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "pending",
+      "to": "done",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "pending",
+      "to": "done",
+      "piece": true,
+      "clean": false,
+      "blocked": true
+    },
+    {
+      "from": "pending",
+      "to": "done",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "in_progress",
+      "to": "pending",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "in_progress",
+      "to": "pending",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "in_progress",
+      "to": "pending",
+      "piece": true,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "in_progress",
+      "to": "pending",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "in_progress",
+      "to": "in_progress",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "in_progress",
+      "to": "in_progress",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "in_progress",
+      "to": "in_progress",
+      "piece": true,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "in_progress",
+      "to": "in_progress",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "in_progress",
+      "to": "resolved",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "in_progress",
+      "to": "resolved",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "in_progress",
+      "to": "resolved",
+      "piece": true,
+      "clean": false,
+      "blocked": true
+    },
+    {
+      "from": "in_progress",
+      "to": "resolved",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "in_progress",
+      "to": "closed",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "in_progress",
+      "to": "closed",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "in_progress",
+      "to": "closed",
+      "piece": true,
+      "clean": false,
+      "blocked": true
+    },
+    {
+      "from": "in_progress",
+      "to": "closed",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "in_progress",
+      "to": "open",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "in_progress",
+      "to": "open",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "in_progress",
+      "to": "open",
+      "piece": true,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "in_progress",
+      "to": "open",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "in_progress",
+      "to": "done",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "in_progress",
+      "to": "done",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "in_progress",
+      "to": "done",
+      "piece": true,
+      "clean": false,
+      "blocked": true
+    },
+    {
+      "from": "in_progress",
+      "to": "done",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "resolved",
+      "to": "pending",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "resolved",
+      "to": "pending",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "resolved",
+      "to": "pending",
+      "piece": true,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "resolved",
+      "to": "pending",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "resolved",
+      "to": "in_progress",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "resolved",
+      "to": "in_progress",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "resolved",
+      "to": "in_progress",
+      "piece": true,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "resolved",
+      "to": "in_progress",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "resolved",
+      "to": "resolved",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "resolved",
+      "to": "resolved",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "resolved",
+      "to": "resolved",
+      "piece": true,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "resolved",
+      "to": "resolved",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "resolved",
+      "to": "closed",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "resolved",
+      "to": "closed",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "resolved",
+      "to": "closed",
+      "piece": true,
+      "clean": false,
+      "blocked": true
+    },
+    {
+      "from": "resolved",
+      "to": "closed",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "resolved",
+      "to": "open",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "resolved",
+      "to": "open",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "resolved",
+      "to": "open",
+      "piece": true,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "resolved",
+      "to": "open",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "resolved",
+      "to": "done",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "resolved",
+      "to": "done",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "resolved",
+      "to": "done",
+      "piece": true,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "resolved",
+      "to": "done",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "closed",
+      "to": "pending",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "closed",
+      "to": "pending",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "closed",
+      "to": "pending",
+      "piece": true,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "closed",
+      "to": "pending",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "closed",
+      "to": "in_progress",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "closed",
+      "to": "in_progress",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "closed",
+      "to": "in_progress",
+      "piece": true,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "closed",
+      "to": "in_progress",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "closed",
+      "to": "resolved",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "closed",
+      "to": "resolved",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "closed",
+      "to": "resolved",
+      "piece": true,
+      "clean": false,
+      "blocked": true
+    },
+    {
+      "from": "closed",
+      "to": "resolved",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "closed",
+      "to": "closed",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "closed",
+      "to": "closed",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "closed",
+      "to": "closed",
+      "piece": true,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "closed",
+      "to": "closed",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "closed",
+      "to": "open",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "closed",
+      "to": "open",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "closed",
+      "to": "open",
+      "piece": true,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "closed",
+      "to": "open",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "closed",
+      "to": "done",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "closed",
+      "to": "done",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "closed",
+      "to": "done",
+      "piece": true,
+      "clean": false,
+      "blocked": true
+    },
+    {
+      "from": "closed",
+      "to": "done",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "open",
+      "to": "pending",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "open",
+      "to": "pending",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "open",
+      "to": "pending",
+      "piece": true,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "open",
+      "to": "pending",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "open",
+      "to": "in_progress",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "open",
+      "to": "in_progress",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "open",
+      "to": "in_progress",
+      "piece": true,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "open",
+      "to": "in_progress",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "open",
+      "to": "resolved",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "open",
+      "to": "resolved",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "open",
+      "to": "resolved",
+      "piece": true,
+      "clean": false,
+      "blocked": true
+    },
+    {
+      "from": "open",
+      "to": "resolved",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "open",
+      "to": "closed",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "open",
+      "to": "closed",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "open",
+      "to": "closed",
+      "piece": true,
+      "clean": false,
+      "blocked": true
+    },
+    {
+      "from": "open",
+      "to": "closed",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "open",
+      "to": "open",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "open",
+      "to": "open",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "open",
+      "to": "open",
+      "piece": true,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "open",
+      "to": "open",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "open",
+      "to": "done",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "open",
+      "to": "done",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "open",
+      "to": "done",
+      "piece": true,
+      "clean": false,
+      "blocked": true
+    },
+    {
+      "from": "open",
+      "to": "done",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "done",
+      "to": "pending",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "done",
+      "to": "pending",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "done",
+      "to": "pending",
+      "piece": true,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "done",
+      "to": "pending",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "done",
+      "to": "in_progress",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "done",
+      "to": "in_progress",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "done",
+      "to": "in_progress",
+      "piece": true,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "done",
+      "to": "in_progress",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "done",
+      "to": "resolved",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "done",
+      "to": "resolved",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "done",
+      "to": "resolved",
+      "piece": true,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "done",
+      "to": "resolved",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "done",
+      "to": "closed",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "done",
+      "to": "closed",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "done",
+      "to": "closed",
+      "piece": true,
+      "clean": false,
+      "blocked": true
+    },
+    {
+      "from": "done",
+      "to": "closed",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "done",
+      "to": "open",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "done",
+      "to": "open",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "done",
+      "to": "open",
+      "piece": true,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "done",
+      "to": "open",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "done",
+      "to": "done",
+      "piece": false,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "done",
+      "to": "done",
+      "piece": false,
+      "clean": true,
+      "blocked": false
+    },
+    {
+      "from": "done",
+      "to": "done",
+      "piece": true,
+      "clean": false,
+      "blocked": false
+    },
+    {
+      "from": "done",
+      "to": "done",
+      "piece": true,
+      "clean": true,
+      "blocked": false
+    }
   ]
 }

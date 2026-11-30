@@ -241,6 +241,15 @@ type Item struct {
 	ClaimRole       *string    `gorm:"type:varchar(40)" json:"-"`
 	ClaimedAt       *time.Time `json:"-"`
 	ClaimLeaseUntil *time.Time `json:"-"`
+	// LastClaim*: quién la reclamó la última vez, y que no se borra al salir de
+	// en curso. Es contra quien se mide el veredicto limpio y la fusión de quien
+	// lanzó (fase 3): para entonces el reclamo vivo ya no existe.
+	LastClaimUserID  *string    `gorm:"type:varchar(36)" json:"-"`
+	LastClaimSession *string    `gorm:"type:varchar(80)" json:"-"`
+	LastClaimedAt    *time.Time `json:"-"`
+	// MergedByLauncher: una PR de la pieza la fusionó la misma persona que la
+	// reclamó. Mide y avisa al dueño de la meta; no bloquea (decisión 84ba1cb1).
+	MergedByLauncher bool `gorm:"not null;default:false" json:"-"`
 	// ── Autonomía (command-and-control-501) y meta (606) ──
 	// Autonomy: `manual` por omisión, también en las filas viejas (la columna
 	// nace con su default). Sólo `auto` y `approve` las ofrece claim-next.

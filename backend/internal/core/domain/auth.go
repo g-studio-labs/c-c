@@ -20,6 +20,10 @@ type User struct {
 	// the cost of a write per call.
 	LastSeenAt *time.Time `gorm:"index" json:"lastSeenAt,omitempty"`
 	Name       string     `gorm:"type:varchar(120)"              json:"name"`
+	// GitHubLogin: su usuario de GitHub, en minúsculas. Con él se sabe quién
+	// fusionó una PR (command-and-control-606). Lo pone cada uno en su perfil;
+	// es declarado, como `Via`: mide, no autoriza.
+	GitHubLogin string `gorm:"column:github_login;type:varchar(100);index" json:"githubLogin,omitempty"`
 	// IsSuperadmin: platform-level admin that sees/manages ALL organizations
 	// (bypasses per-org membership scoping).
 	IsSuperadmin bool `gorm:"default:false" json:"isSuperadmin"`
@@ -309,6 +313,8 @@ type UpdateProfileRequest struct {
 	Name *string `json:"name"  validate:"omitempty,max=120"`
 	// Vacío es «bórralo», igual que en el de administración. Ver `nuevoValidador`.
 	Email *string `json:"email" validate:"omitempty,emailorblank,max=255"`
+	// GitHubLogin: vacío es «bórralo». Sin la @.
+	GitHubLogin *string `json:"githubLogin" validate:"omitempty,max=100"`
 }
 
 type UpdateUserRequest struct {
@@ -325,5 +331,6 @@ type UserResponse struct {
 	Email        string    `json:"email"`
 	Name         string    `json:"name"`
 	IsSuperadmin bool      `json:"isSuperadmin"`
+	GitHubLogin  string    `json:"githubLogin,omitempty"`
 	CreatedAt    time.Time `json:"createdAt"`
 }

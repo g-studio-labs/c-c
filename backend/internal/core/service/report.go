@@ -626,6 +626,9 @@ func (s *ReportService) Update(ctx context.Context, actor, actorUserID, reportID
 		if err := refuseWithOpenSubtasks(s.repo, reportID, report.Status, *req.Status); err != nil {
 			return nil, err
 		}
+		if err := refuseWithoutCleanVerdict(s.repo, reportID, report.Status, *req.Status); err != nil {
+			return nil, err
+		}
 		old := report.Status
 		report.Status = *req.Status
 		// La misma regla que repository.MoveTask: fuera de en curso no hay

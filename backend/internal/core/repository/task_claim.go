@@ -101,6 +101,12 @@ func (r *TaskRepository) claimIn(tx *gorm.DB, a ClaimAttempt) (bool, error) {
 	if len(ids) == 0 {
 		return false, nil
 	}
+	// Quién la reclamó, aparte del reclamo vivo: éste se borra al salir de en
+	// curso y el veredicto limpio se mide contra él después (fase 3).
+	if err := tx.Exec(`UPDATE items SET last_claim_user_id = claim_user_id,
+			last_claim_session = claim_session, last_claimed_at = claimed_at WHERE id = ?`, a.TaskID).Error; err != nil {
+		return false, err
+	}
 	if r.claimHook != nil {
 		r.claimHook(a.TaskID)
 	}

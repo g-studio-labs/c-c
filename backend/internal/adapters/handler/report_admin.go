@@ -67,6 +67,10 @@ func mapReportError(w http.ResponseWriter, err error) bool {
 	// misma etiqueta.
 	case errors.Is(err, service.ErrSubtasksOpen):
 		SendErrorResponse(w, http.StatusConflict, err.Error(), "subtasks-open")
+	// Una pieza de meta sin un PASA de otra sesión (fase 3 de la 606). La
+	// frase dice por qué: sin veredicto, FALLA, o de la misma sesión.
+	case errors.Is(err, domain.ErrNeedsCleanVerdict):
+		SendErrorResponse(w, http.StatusConflict, err.Error(), "needs-clean-verdict")
 	case errors.Is(err, service.ErrAssigneeNotMember):
 		SendErrorResponse(w, http.StatusBadRequest, "Assignee is not a member of the organization", err.Error())
 	case errors.Is(err, service.ErrCommentImmutable):

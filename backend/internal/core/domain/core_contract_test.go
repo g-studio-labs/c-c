@@ -418,7 +418,7 @@ func fullTaskDetail(day time.Time) TaskDetail {
 		BaseModel: base("g1"), ItemID: "t1", RepoID: 7, RepoFullName: "g-studio-labs/c-c",
 		Kind: "commit", Key: "0fbe389", Title: "feat(core): …", HTMLURL: "https://github.com/x/y/commit/0fbe389",
 		AuthorLogin: "ana", State: "open", HeadBranch: "rama", BaseBranch: "main", HeadSha: "0fbe389",
-		Via: "text", MergedAt: &at, OccurredAt: at,
+		Via: "text", MergedAt: &at, MergedByLogin: "bea", OccurredAt: at,
 		ReleasedIn: &ReleaseRef{Tag: "v1.33.0", At: at, URL: "https://github.com/x/y/releases/v1.33.0"},
 	}
 	return TaskDetail{
@@ -531,5 +531,25 @@ func stateMachines() map[string]any {
 			}
 		}
 	}
-	return map[string]any{"transitions": pairs, "flows": owners, "priorities": priorities, "subtaskBlocks": blocks}
+	// La del veredicto limpio (fase 3 de la 606): el core la copia
+	// (`clean_verdict_block`) con la misma tabla.
+	type verdictBlock struct {
+		From    ReportStatus `json:"from"`
+		To      ReportStatus `json:"to"`
+		Piece   bool         `json:"piece"`
+		Clean   bool         `json:"clean"`
+		Blocked bool         `json:"blocked"`
+	}
+	verdicts := []verdictBlock{}
+	for _, from := range statuses {
+		for _, to := range statuses {
+			for _, piece := range []bool{false, true} {
+				for _, clean := range []bool{false, true} {
+					verdicts = append(verdicts, verdictBlock{from, to, piece, clean, CleanVerdictBlock(from, to, piece, clean)})
+				}
+			}
+		}
+	}
+	return map[string]any{"transitions": pairs, "flows": owners, "priorities": priorities,
+		"subtaskBlocks": blocks, "verdictBlocks": verdicts}
 }

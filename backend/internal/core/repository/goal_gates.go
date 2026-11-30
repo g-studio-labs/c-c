@@ -1,0 +1,137 @@
+package repository
+
+import (
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+
+	"github.com/guz-studio/cac/backend/internal/core/domain"
+)
+
+// Las lecturas de las puertas de una meta (command-and-control-606, fase 3).
+
+func (r *TaskRepository) PieceVerdict(id string) (domain.PieceVerdict, error) {
+	return pieceVerdict(r.db, id)
+}
+
+func (r *ReportRepository) PieceVerdict(id string) (domain.PieceVerdict, error) {
+	return pieceVerdict(r.db, id)
+}
+
+// pieceVerdict: si la tarea es pieza de una meta, quién la reclamó la última
+// vez y su último veredicto. Una sola función para las dos puertas.
+func pieceVerdict(db *gorm.DB, id string) (domain.PieceVerdict, error) {
+	var row struct {
+		GoalID           *string
+		LastClaimUserID  *string
+		LastClaimSession *string
+		LastClaimedAt    *time.Time
+	}
+	if err := db.Raw(`SELECT goal_id, last_claim_user_id, last_claim_session, last_claimed_at
+		FROM items WHERE id = ?`, id).Scan(&row).Error; err != nil {
+		return domain.PieceVerdict{}, err
+	}
+	out := domain.PieceVerdict{IsPiece: row.GoalID != nil && *row.GoalID != "", ClaimedAt: row.LastClaimedAt}
+	if !out.IsPiece {
+		return out, nil
+	}
+	if row.LastClaimUserID != nil {
+		out.ClaimUserID = *row.LastClaimUserID
+	}
+	if row.LastClaimSession != nil {
+		out.ClaimSession = *row.LastClaimSession
+	}
+	var v []struct {
+		Verdict      string
+		AuthorID     string
+		AgentSession string
+		CreatedAt    time.Time
+	}
+	if err := db.Raw(`SELECT verdict, author_id, agent_session, created_at FROM goal_entries
+		WHERE item_id = ? AND goal_id = ? AND kind = ?
+		ORDER BY created_at DESC, id DESC LIMIT 1`, id, *row.GoalID, domain.GoalEntryVerdict).
+		Scan(&v).Error; err != nil {
+		return out, err
+	}
+	if len(v) == 1 {
+		out.Verdict = &domain.VerdictFacts{Value: v[0].Verdict, AuthorID: v[0].AuthorID,
+			Session: v[0].AgentSession, At: v[0].CreatedAt}
+	}
+	return out, nil
+}
+
+// openReviewPRsSQL: las PR abiertas (o en borrador: también están en vuelo)
+// enlazadas a piezas de metas activas cuyo revisor es `%REVIEWER%`. Una PR que
+// nombra dos piezas cuenta una vez.
+const openReviewPRsSQL = `(SELECT COUNT(DISTINCT (l.repo_id, l.key)) FROM task_git_links l
+		JOIN items rp ON rp.id = l.item_id AND rp.deleted_at IS NULL
+		JOIN goals rg ON rg.id = rp.goal_id AND rg.status = 'active'
+		WHERE l.kind = 'pr' AND l.state IN ('open', 'draft')
+			AND rp.reviewer_user_id = %REVIEWER%)`
+
+func openReviewPRs(reviewer string) string {
+	return strings.ReplaceAll(openReviewPRsSQL, "%REVIEWER%", reviewer)
+}
+
+// ReviewerLoads: la carga de cada revisor que tiene alguna pieza libre para un
+// agente detenida por el tope, en el alcance.
+func (r *GoalRepository) ReviewerLoads(scope ClaimScope) ([]domain.ReviewerLoad, error) {
+	var rows []domain.ReviewerLoad
+	err := r.db.Raw(scoped(`SELECT i.reviewer_user_id AS user_id, `+openReviewPRs("i.reviewer_user_id")+` AS open,
+			MIN(g.wip_per_reviewer) AS cap
+		FROM items i JOIN goals g ON g.id = i.goal_id
+		WHERE %SCOPE% AND g.status = 'active' AND `+freePieceSQL+` AND g.spent_usd < g.budget_usd AND `+atCapacitySQL+`
+		GROUP BY i.reviewer_user_id ORDER BY i.reviewer_user_id`, scope),
+		map[string]any{"goal": scope.GoalID, "space": scope.SpaceID}).Scan(&rows).Error
+	return rows, err
+}
+
+// SpentGoals: las metas del alcance que gastaron su presupuesto y tienen
+// alguna pieza libre para un agente.
+func (r *GoalRepository) SpentGoals(scope ClaimScope) ([]domain.GoalSpend, error) {
+	var rows []domain.GoalSpend
+	err := r.db.Raw(scoped(`SELECT g.id AS goal_id, g.budget_usd, g.spent_usd FROM goals g
+		WHERE %SCOPE% AND g.status = 'active' AND g.spent_usd >= g.budget_usd
+			AND EXISTS (SELECT 1 FROM items i WHERE i.goal_id = g.id AND `+freePieceSQL+`)
+		ORDER BY g.id`, scope),
+		map[string]any{"goal": scope.GoalID, "space": scope.SpaceID}).Scan(&rows).Error
+	return rows, err
+}
+
+// MarkBudgetNotified: la primera vez que claim-next encuentra la meta sin
+// presupuesto. Devuelve si fue ésta: así el dueño recibe un aviso y no uno por
+// cada agente que pregunta.
+func (r *GoalRepository) MarkBudgetNotified(goalID string, now time.Time) (bool, error) {
+	res := r.db.Exec(`UPDATE goals SET budget_notified_at = ?
+		WHERE id = ? AND budget_notified_at IS NULL AND spent_usd >= budget_usd`, now, goalID)
+	return res.RowsAffected == 1, res.Error
+}
+
+// MemberByGitHubLogin: el miembro de la organización con ese login de GitHub.
+// Falso si no es de nadie o lo dicen dos: un login ambiguo no acusa a nadie.
+func (r *GitHubRepository) MemberByGitHubLogin(orgID, login string) (string, bool, error) {
+	var ids []string
+	err := r.db.Raw(`SELECT u.id FROM users u JOIN org_memberships m ON m.user_id = u.id
+		WHERE m.org_id = ? AND u.github_login = ? ORDER BY u.id LIMIT 2`,
+		orgID, strings.ToLower(strings.TrimSpace(login))).Scan(&ids).Error
+	if err != nil || len(ids) != 1 {
+		return "", false, err
+	}
+	return ids[0], true, nil
+}
+
+// MarkMergedByLauncher: marca la pieza. Devuelve si fue ésta la que la marcó,
+// que es lo que hace que el aviso salga una sola vez.
+func (r *GitHubRepository) MarkMergedByLauncher(itemID string) (bool, error) {
+	res := r.db.Exec(`UPDATE items SET merged_by_launcher = true
+		WHERE id = ? AND goal_id IS NOT NULL AND NOT merged_by_launcher`, itemID)
+	return res.RowsAffected == 1, res.Error
+}
+
+// GoalOwner: la persona dueña de la meta.
+func (r *TaskRepository) GoalOwner(goalID string) (string, error) {
+	var owner string
+	err := r.db.Raw(`SELECT owner_user_id FROM goals WHERE id = ?`, goalID).Scan(&owner).Error
+	return owner, err
+}

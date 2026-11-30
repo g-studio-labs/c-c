@@ -55,6 +55,11 @@ var catalogo = map[string]map[Locale]string{
 		EN: "Waiting on you · {{task}}",
 		ES: "Te espera · {{task}}",
 	},
+	// Una meta gastó su presupuesto declarado (command-and-control-606).
+	"notify.goal.budgetSpent": {
+		EN: "Budget spent · {{goal}}",
+		ES: "Presupuesto gastado · {{goal}}",
+	},
 	"notify.report.new": {
 		EN: "New report · {{folio}}",
 		ES: "Reporte nuevo · {{folio}}",

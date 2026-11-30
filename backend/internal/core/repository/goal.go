@@ -295,6 +295,21 @@ func (s ClaimScope) where() string {
 	return "g.space_id = @space"
 }
 
+// freePieceSQL: una pieza viva, sin archivar, pendiente, para un agente y sin
+// esperar a nada. `g` es su meta.
+const freePieceSQL = `i.deleted_at IS NULL
+		AND i.archived_at IS NULL
+		AND i.status = 'pending'
+		AND i.autonomy IN ('auto', 'approve')
+		AND NOT EXISTS (SELECT 1 FROM item_blocks b JOIN items x ON x.id = b.blocked_by_id
+			WHERE b.item_id = i.id AND x.deleted_at IS NULL AND x.status IN ('pending', 'in_progress'))
+		AND NOT EXISTS (SELECT 1 FROM requests q WHERE q.task_id = i.id AND q.status = 'open')`
+
+// atCapacitySQL: el revisor de la pieza ya tiene el tope de PR abiertas de su
+// meta (fase 3). Una pieza sin revisor no tiene tope: su cuenta sale cero,
+// porque `= NULL` no casa con nada.
+var atCapacitySQL = `(` + openReviewPRs("i.reviewer_user_id") + ` >= g.wip_per_reviewer)`
+
 // readyPieceSQL: la siguiente pieza que un agente puede tomar, cada condición
 // por algo:
 //
@@ -303,7 +318,9 @@ func (s ClaimScope) where() string {
 //   - pendiente (en curso ya es de alguien; hecha o cerrada, de nadie);
 //   - para un agente (`auto` o `approve`; `manual` es de una persona);
 //   - sin esperar a otra tarea abierta (`blockedBy`);
-//   - sin un pedido abierto a una persona.
+//   - sin un pedido abierto a una persona;
+//   - de una meta que no gastó su presupuesto declarado (fase 3);
+//   - cuyo revisor no tiene ya su tope de PR abiertas (fase 3).
 //
 // Una pieza pendiente no tiene reclamo: salir de en curso lo borra por las dos
 // puertas (TestLeavingInProgressDropsTheClaimThroughBothDoors), y el reclamo lo
@@ -312,17 +329,13 @@ func (s ClaimScope) where() string {
 // `FOR UPDATE OF i SKIP LOCKED`: dos agentes a la vez se llevan dos piezas
 // distintas, sin esperarse; `OF i` bloquea sólo la pieza y no la meta, que si
 // no dejaría a todos los demás sin ninguna de sus piezas.
-const readyPieceSQL = `SELECT i.id, i.goal_id FROM items i
+var readyPieceSQL = `SELECT i.id, i.goal_id FROM items i
 	JOIN goals g ON g.id = i.goal_id
 	WHERE %SCOPE%
 		AND g.status = 'active'
-		AND i.deleted_at IS NULL
-		AND i.archived_at IS NULL
-		AND i.status = 'pending'
-		AND i.autonomy IN ('auto', 'approve')
-		AND NOT EXISTS (SELECT 1 FROM item_blocks b JOIN items x ON x.id = b.blocked_by_id
-			WHERE b.item_id = i.id AND x.deleted_at IS NULL AND x.status IN ('pending', 'in_progress'))
-		AND NOT EXISTS (SELECT 1 FROM requests q WHERE q.task_id = i.id AND q.status = 'open')
+		AND ` + freePieceSQL + `
+		AND g.spent_usd < g.budget_usd
+		AND NOT ` + atCapacitySQL + `
 	ORDER BY i.rank, i.created_at, i.id
 	LIMIT 1
 	FOR UPDATE OF i SKIP LOCKED`
@@ -385,7 +398,9 @@ func (r *GoalRepository) PieceCounts(scope ClaimScope) (domain.PieceCounts, erro
 			COUNT(*) FILTER (WHERE i.status = 'in_progress') AS in_progress,
 			COUNT(*) FILTER (WHERE i.status = 'pending' AND `+waiting+`) AS waiting,
 			COUNT(*) FILTER (WHERE i.status = 'pending' AND NOT `+waiting+`
-				AND i.autonomy NOT IN ('auto', 'approve')) AS manual
+				AND i.autonomy NOT IN ('auto', 'approve')) AS manual,
+			COUNT(*) FILTER (WHERE `+freePieceSQL+` AND g.spent_usd >= g.budget_usd) AS budget_spent,
+			COUNT(*) FILTER (WHERE `+freePieceSQL+` AND g.spent_usd < g.budget_usd AND `+atCapacitySQL+`) AS at_capacity
 		FROM items i JOIN goals g ON g.id = i.goal_id
 		WHERE %SCOPE% AND g.status = 'active' AND i.deleted_at IS NULL AND i.archived_at IS NULL`, scope), args).
 		Scan(&n).Error

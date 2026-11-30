@@ -1,0 +1,346 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/guz-studio/cac/backend/internal/core/domain"
+	"github.com/guz-studio/cac/backend/internal/core/repository"
+)
+
+// Las puertas de una meta (command-and-control-606, fase 3), con Postgres de
+// verdad: sin DB_HOST se saltan y un verde no dice nada.
+
+// verdict deja un veredicto en el registro, por el servicio, y lo pone a la
+// hora que diga la prueba: así «después del reclamo» no depende de cuánto
+// tarde la máquina.
+func (f *goalFixture) verdict(t *testing.T, g *domain.Goal, piece, session, value string, at time.Time) {
+	t.Helper()
+	c, ctx := anaToken, asAgent(session)
+	if session == "" {
+		c, ctx = anaInPerson, context.Background()
+	}
+	e, err := f.goals.AddEntry(ctx, c, g, domain.AddGoalEntryRequest{
+		Kind: domain.GoalEntryVerdict, ItemID: piece, Verdict: value, Body: "informe"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Model(&domain.GoalEntry{}).Where("id = ?", e.ID).Update("created_at", at).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func wantNeedsCleanVerdict(t *testing.T, err error, what string) {
+	t.Helper()
+	var refusal *NeedsCleanVerdictError
+	if !errors.Is(err, domain.ErrNeedsCleanVerdict) || !errors.As(err, &refusal) {
+		t.Fatalf("%s: se esperaba needs-clean-verdict y vino %v", what, err)
+	}
+}
+
+// Una pieza no pasa a hecha ni a cerrada sin un PASA de otra sesión, por las
+// dos puertas y en las dos máquinas; con él, sí.
+//
+// Roturas que atrapa: que una de las dos puertas no pregunte; que se vigile
+// sólo «hecha»; que valga el PASA de la misma sesión que la reclamó, o un
+// FALLA, o un PASA anterior al último reclamo; medir contra el reclamo vivo
+// (se borra al salir de en curso, y la pieza que vuelve a pendiente quedaría
+// sin nadie contra quien medir); no guardar quién la reclamó al reclamar; y
+// pedírselo a una tarea que no es pieza.
+func TestAPieceIsNotDoneWithoutAVerdictFromAnotherSession(t *testing.T) {
+	f, cleanup := goalDB(t)
+	defer cleanup()
+	reports := reportSvcDePrueba(f.db, &notificadorEspia{})
+	ctx := context.Background()
+	t0 := time.Now().Add(-3 * time.Hour)
+	clock := t0
+	f.tasks.WithClock(func() time.Time { return clock })
+
+	g := f.goal(t, "g-1", "space-1", domain.GoalActive)
+	f.piece(t, "p-int", g.ID, "0.1", domain.AutonomyAuto, domain.ReportPending)
+	// La del cliente: una pieza que el cliente ve. Por construcción nacen
+	// internas, pero la regla es de la pieza, no de su máquina.
+	proj := &domain.ReportProject{BaseModel: domain.BaseModel{ID: "proj-1"}, OrgID: "org-1", Name: "Acme", Slug: "acme", IngestKeyHash: []byte{1}}
+	if err := f.db.Create(proj).Error; err != nil {
+		t.Fatal(err)
+	}
+	cli := f.piece(t, "p-cli", g.ID, "0.9", domain.AutonomyManual, domain.ReportPending)
+	f.db.Model(cli).Updates(map[string]any{"project_id": "proj-1", "visibility": domain.VisibilityPublic})
+	if got, _ := f.tasks.FindTask("p-cli"); got.Flow() != domain.FlowClient {
+		t.Fatal("la fixture no es del cliente: hay que rehacer esta prueba")
+	}
+
+	if _, err := f.goals.ClaimNext(asAgent("s1"), "u-ana", repository.ClaimScope{GoalID: g.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.tasks.ClaimTask(asAgent("s1"), "p-cli", "u-ana", ""); err != nil {
+		t.Fatal(err)
+	}
+	board := func(id string, to domain.ReportStatus) error {
+		return f.tasks.MoveTask(ctx, id, "u-ana", domain.MoveTaskRequest{StatusID: domain.SyntheticStatusID("list-1", to)})
+	}
+	screen := func(id string, to domain.ReportStatus) error {
+		_, err := reports.Update(ctx, "team", "u-ana", id, domain.UpdateReportRequest{Status: &to})
+		return err
+	}
+	refusedEverywhere := func(what string) {
+		t.Helper()
+		for _, id := range []string{"p-int", "p-cli"} {
+			for _, to := range []domain.ReportStatus{domain.ReportResolved, domain.ReportClosed} {
+				wantNeedsCleanVerdict(t, board(id, to), what+", tablero, "+id+" → "+string(to))
+				wantNeedsCleanVerdict(t, screen(id, to), what+", reportes, "+id+" → "+string(to))
+			}
+			if got := statusOf(t, f.db, id); got != domain.ReportInProgress {
+				t.Fatalf("%s: rechazada y aun así quedó en %s", what, got)
+			}
+		}
+	}
+
+	refusedEverywhere("sin veredicto")
+	f.verdict(t, g, "p-int", "s1", "PASA", t0.Add(time.Minute))
+	f.verdict(t, g, "p-cli", "s1", "PASA", t0.Add(time.Minute))
+	refusedEverywhere("PASA de la sesión que la reclamó")
+	f.verdict(t, g, "p-int", "s2", "FALLA", t0.Add(2*time.Minute))
+	f.verdict(t, g, "p-cli", "s2", "FALLA", t0.Add(2*time.Minute))
+	refusedEverywhere("FALLA de otra sesión")
+
+	f.verdict(t, g, "p-int", "s2", "PASA", t0.Add(3*time.Minute))
+	f.verdict(t, g, "p-cli", "s2", "PASA", t0.Add(3*time.Minute))
+	if err := board("p-int", domain.ReportResolved); err != nil {
+		t.Fatalf("con un PASA de otra sesión el tablero la termina: %v", err)
+	}
+	if err := screen("p-cli", domain.ReportResolved); err != nil {
+		t.Fatalf("con un PASA de otra sesión la pantalla de reportes la resuelve: %v", err)
+	}
+
+	// Reabierta, vuelve a pendiente y la reclama otra sesión: el PASA de antes
+	// es de un trabajo que ya no es el que hay. Para entonces el reclamo vivo
+	// ya no existe; quien la reclamó sí.
+	if err := board("p-int", domain.ReportPending); err != nil {
+		t.Fatal(err)
+	}
+	clock = t0.Add(time.Hour)
+	if _, err := f.goals.ClaimNext(asAgent("s3"), "u-ana", repository.ClaimScope{GoalID: g.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := board("p-int", domain.ReportPending); err != nil {
+		t.Fatal(err)
+	}
+	wantNeedsCleanVerdict(t, board("p-int", domain.ReportResolved), "un PASA anterior al último reclamo, desde pendiente")
+	f.verdict(t, g, "p-int", "s3", "PASA", t0.Add(time.Hour+time.Minute))
+	wantNeedsCleanVerdict(t, board("p-int", domain.ReportClosed), "el PASA de quien la reclamó la última vez")
+	f.verdict(t, g, "p-int", "s1", "PASA", t0.Add(time.Hour+2*time.Minute))
+	if err := board("p-int", domain.ReportClosed); err != nil {
+		t.Fatalf("s1 ya no es quien la reclamó: su PASA vale: %v", err)
+	}
+
+	// Una tarea que no es pieza no pasa por aquí.
+	setStatus(t, f.db, "it-ajena", domain.ReportInProgress)
+	if err := board("it-ajena", domain.ReportResolved); err != nil {
+		t.Fatalf("una tarea suelta se termina sin veredicto: %v", err)
+	}
+}
+
+// Un veredicto dice cuál es, de qué pieza, y con un token de qué sesión.
+//
+// Roturas que atrapa: guardar un veredicto sin PASA ni FALLA; no leerlo del
+// informe cuando no viene en el campo; aceptar uno de un token sin sesión (no
+// habría con qué compararlo, y sin sesión contaría como la persona); y uno
+// que no nombra pieza.
+func TestAVerdictSaysWhichWhoseAndOnWhat(t *testing.T) {
+	f, cleanup := goalDB(t)
+	defer cleanup()
+	g := f.goal(t, "g-1", "space-1", domain.GoalActive)
+	f.piece(t, "p-1", g.ID, "0.5", domain.AutonomyAuto, domain.ReportInProgress)
+	add := func(ctx context.Context, c *domain.ClaimsJWT, req domain.AddGoalEntryRequest) (*domain.GoalEntry, error) {
+		req.Kind = domain.GoalEntryVerdict
+		return f.goals.AddEntry(ctx, c, g, req)
+	}
+	for what, req := range map[string]domain.AddGoalEntryRequest{
+		"sin veredicto": {ItemID: "p-1", Body: "todo bien"},
+		"otro veredicto": {ItemID: "p-1", Verdict: "listo"},
+		"sin pieza":      {Verdict: "PASA"},
+	} {
+		if _, err := add(asAgent("s2"), anaToken, req); !errors.Is(err, domain.ErrVerdictInvalid) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	if _, err := add(context.Background(), anaToken, domain.AddGoalEntryRequest{ItemID: "p-1", Verdict: "PASA"}); !errors.Is(err, domain.ErrVerdictInvalid) {
+		t.Errorf("un token sin sesión: %v", err)
+	}
+	e, err := add(asAgent("s2"), anaToken, domain.AddGoalEntryRequest{ItemID: "p-1", Body: "**Veredicto: PASA**\n\nverde"})
+	if err != nil || e.Verdict != domain.VerdictPass {
+		t.Fatalf("del informe: %+v, %v", e, err)
+	}
+	e, err = add(context.Background(), anaInPerson, domain.AddGoalEntryRequest{ItemID: "p-1", Verdict: "falla"})
+	if err != nil || e.Verdict != domain.VerdictFail {
+		t.Fatalf("en persona, del campo: %+v, %v", e, err)
+	}
+	var stored []string
+	f.db.Raw(`SELECT verdict FROM goal_entries WHERE kind = 'verdict' ORDER BY verdict DESC`).Scan(&stored)
+	if len(stored) != 2 || stored[0] != "PASA" || stored[1] != "FALLA" {
+		t.Fatalf("lo guardado: %v", stored)
+	}
+}
+
+// prOn enlaza una PR a una pieza, en el estado que diga.
+func (f *goalFixture) prOn(t *testing.T, piece string, number, state string) {
+	t.Helper()
+	l := &domain.TaskGitLink{OrgID: "org-1", ItemID: piece, RepoID: 100, RepoFullName: "dwit/api",
+		Kind: domain.GitLinkPR, Key: number, State: state, OccurredAt: time.Now()}
+	if err := f.db.Create(l).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *goalFixture) reviewedBy(t *testing.T, piece, reviewer string) {
+	t.Helper()
+	if err := f.db.Model(&domain.Item{}).Where("id = ?", piece).Update("reviewer_user_id", reviewer).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// claim-next no da una pieza si su revisor ya tiene el tope de PR abiertas en
+// piezas de metas activas; lo dice con la cuenta, y en cuanto se fusiona una
+// vuelve a dar.
+//
+// Roturas que atrapa: no mirar el tope; contar las PR fusionadas o cerradas;
+// contar las de metas que no están activas; contar dos veces una PR que
+// nombra dos piezas; contar las de otro revisor; dar la pieza de quien llegó
+// al tope (o no dar la que no tiene revisor); y contestar `nothing-ready` (o
+// `all-taken`) en vez de `reviewer-at-capacity` con su cuenta.
+func TestClaimNextStopsAtTheReviewersCap(t *testing.T) {
+	f, cleanup := goalDB(t)
+	defer cleanup()
+	g := f.goal(t, "g-1", "space-1", domain.GoalActive)
+	f.db.Model(g).Update("wip_per_reviewer", 3)
+	old := f.goal(t, "g-old", "space-1", domain.GoalDone)
+
+	// En vuelo para Bea: #1 (en dos piezas) y #2. Lo que no cuenta: #3
+	// fusionada, #4 cerrada, #9 de una meta hecha, #7 de otro revisor.
+	for _, p := range []string{"busy-1", "busy-2", "busy-3"} {
+		f.piece(t, p, g.ID, "0.01", domain.AutonomyAuto, domain.ReportInProgress)
+		f.reviewedBy(t, p, "u-bea")
+	}
+	f.prOn(t, "busy-1", "1", domain.PRStateOpen)
+	f.prOn(t, "busy-3", "1", domain.PRStateOpen)
+	f.prOn(t, "busy-2", "2", domain.PRStateDraft)
+	f.prOn(t, "busy-1", "3", domain.PRStateMerged)
+	f.prOn(t, "busy-2", "4", domain.PRStateClosed)
+	f.piece(t, "old-1", old.ID, "0.01", domain.AutonomyAuto, domain.ReportInProgress)
+	f.reviewedBy(t, "old-1", "u-bea")
+	f.prOn(t, "old-1", "9", domain.PRStateOpen)
+	f.piece(t, "ana-1", g.ID, "0.01", domain.AutonomyAuto, domain.ReportInProgress)
+	f.reviewedBy(t, "ana-1", "u-ana")
+	f.prOn(t, "ana-1", "7", domain.PRStateOpen)
+	f.prOn(t, "ana-1", "8", domain.PRStateOpen)
+	f.prOn(t, "ana-1", "10", domain.PRStateOpen)
+
+	claim := func(session string) (*domain.ClaimNextResponse, error) {
+		return f.goals.ClaimNext(asAgent(session), "u-ana", repository.ClaimScope{GoalID: g.ID})
+	}
+	f.piece(t, "p-a", g.ID, "0.2", domain.AutonomyAuto, domain.ReportPending)
+	f.reviewedBy(t, "p-a", "u-bea")
+	got, err := claim("s1")
+	if err != nil || got.Task.Task.ID != "p-a" {
+		t.Fatalf("Bea tiene 2 de 3 en vuelo: se da (%v)", err)
+	}
+
+	f.prOn(t, "busy-2", "5", domain.PRStateOpen)
+	f.piece(t, "p-b", g.ID, "0.3", domain.AutonomyAuto, domain.ReportPending)
+	f.reviewedBy(t, "p-b", "u-bea")
+	f.piece(t, "p-c", g.ID, "0.4", domain.AutonomyAuto, domain.ReportPending)
+	got, err = claim("s2")
+	if err != nil || got.Task.Task.ID != "p-c" {
+		t.Fatalf("con Bea en 3 de 3 se salta su pieza y da la que no tiene revisor: %+v, %v", got, err)
+	}
+	_, err = claim("s3")
+	var capErr *domain.ReviewerAtCapacityError
+	if !errors.As(err, &capErr) {
+		t.Fatalf("quería reviewer-at-capacity y fue %v", err)
+	}
+	if capErr.Pieces != 1 || len(capErr.Reviewers) != 1 ||
+		capErr.Reviewers[0] != (domain.ReviewerLoad{UserID: "u-bea", Open: 3, Cap: 3}) {
+		t.Fatalf("la cuenta: %+v", capErr)
+	}
+
+	f.db.Model(&domain.TaskGitLink{}).Where("key = '5'").Update("state", domain.PRStateMerged)
+	if got, err = claim("s3"); err != nil || got.Task.Task.ID != "p-b" {
+		t.Fatalf("fusionada una, se vuelve a dar: %v", err)
+	}
+}
+
+// claim-next no da piezas de una meta que gastó su presupuesto declarado, lo
+// dice con lo gastado, avisa al dueño una vez, y en cuanto el dueño lo sube
+// vuelve a dar.
+//
+// Roturas que atrapa: no mirar el presupuesto; parar antes de gastarlo
+// entero o dejar seguir al llegar justo a él; contestar otra cosa que
+// `budget-spent`; no avisar al dueño, avisarle a otro, o avisarle cada vez que
+// un agente pregunta; y no volver a avisar cuando el dueño lo sube y se gasta
+// otra vez.
+func TestClaimNextStopsWhenTheBudgetIsSpent(t *testing.T) {
+	f, cleanup := goalDB(t)
+	defer cleanup()
+	bell := &notificadorEspia{}
+	f.goals.WithNotifier(bell)
+	g := f.goal(t, "g-1", "space-1", domain.GoalActive)
+	for _, p := range []string{"p-1", "p-2", "p-3"} {
+		f.piece(t, p, g.ID, "0."+p[2:], domain.AutonomyAuto, domain.ReportPending)
+	}
+	spend := func(usd float64) {
+		t.Helper()
+		if _, err := f.goals.AddEntry(asAgent("s1"), anaToken, g, domain.AddGoalEntryRequest{
+			Kind: domain.GoalEntrySpend, ItemID: "p-1", USD: &usd}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claim := func() (*domain.ClaimNextResponse, error) {
+		return f.goals.ClaimNext(asAgent("s1"), "u-bea", repository.ClaimScope{SpaceID: "space-1"})
+	}
+	spent := func(what string) *domain.BudgetSpentError {
+		t.Helper()
+		_, err := claim()
+		var b *domain.BudgetSpentError
+		if !errors.As(err, &b) {
+			t.Fatalf("%s: quería budget-spent y fue %v", what, err)
+		}
+		return b
+	}
+
+	spend(9.99)
+	if got, err := claim(); err != nil || got.Task.Task.ID != "p-1" {
+		t.Fatalf("con 9.99 de 10 se sigue dando: %v", err)
+	}
+	spend(0.01)
+	b := spent("10 de 10")
+	if b.Pieces != 2 || len(b.Goals) != 1 || b.Goals[0] != (domain.GoalSpend{GoalID: "g-1", BudgetUSD: 10, SpentUSD: 10}) {
+		t.Fatalf("lo que dice: %+v", b)
+	}
+	spent("otro agente pregunta")
+	owner := 0
+	for _, a := range bell.avisos {
+		if a.userID != "u-ana" {
+			t.Fatalf("el aviso es del dueño, no de %s", a.userID)
+		}
+		owner++
+	}
+	if owner != 1 {
+		t.Fatalf("un aviso al dueño, no uno por pregunta: %d", owner)
+	}
+
+	budget := 20.0
+	if err := f.goals.Update(context.Background(), anaInPerson, g, domain.UpdateGoalRequest{BudgetUSD: &budget}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := claim(); err != nil || got.Task.Task.ID != "p-2" {
+		t.Fatalf("con presupuesto nuevo se vuelve a dar: %v", err)
+	}
+	spend(10)
+	spent("gastado otra vez")
+	if len(bell.avisos) != 2 {
+		t.Fatalf("gastado otra vez, otro aviso: %d", len(bell.avisos))
+	}
+}

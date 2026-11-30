@@ -117,9 +117,12 @@ type Goal struct {
 	WipPerReviewer int        `gorm:"not null;default:5" json:"wipPerReviewer"`
 	ActivatedAt    *time.Time `json:"activatedAt,omitempty"`
 	ClosedAt       *time.Time `json:"closedAt,omitempty"`
-	CreatedByID    string     `gorm:"type:varchar(36)" json:"createdById"`
-	CreatedVia     string     `gorm:"type:varchar(20)" json:"-"`
-	Agent          AgentStamp `gorm:"embedded;embeddedPrefix:agent_" json:"-"`
+	// BudgetNotifiedAt: cuándo se avisó al dueño de que se gastó el
+	// presupuesto. Uno por vez: se vuelve a avisar sólo si él lo cambia.
+	BudgetNotifiedAt *time.Time `json:"-"`
+	CreatedByID      string     `gorm:"type:varchar(36)" json:"createdById"`
+	CreatedVia       string     `gorm:"type:varchar(20)" json:"-"`
+	Agent            AgentStamp `gorm:"embedded;embeddedPrefix:agent_" json:"-"`
 }
 
 func (Goal) TableName() string { return "goals" }
@@ -186,9 +189,11 @@ type GoalEntry struct {
 	ItemID     *string       `gorm:"type:varchar(36);index" json:"itemId,omitempty"`
 	DecisionID *string       `gorm:"type:varchar(36)" json:"decisionId,omitempty"`
 	USD        *float64      `gorm:"column:usd;type:numeric(12,2)" json:"usd,omitempty"`
-	AuthorID   string        `gorm:"type:varchar(36)" json:"authorId"`
-	Via        string        `gorm:"type:varchar(20)" json:"-"`
-	Agent      AgentStamp    `gorm:"embedded;embeddedPrefix:agent_" json:"-"`
+	// Verdict: PASA o FALLA, sólo en una entrada `verdict` (ver VerdictOf).
+	Verdict  string     `gorm:"type:varchar(8)" json:"verdict,omitempty"`
+	AuthorID string     `gorm:"type:varchar(36)" json:"authorId"`
+	Via      string     `gorm:"type:varchar(20)" json:"-"`
+	Agent    AgentStamp `gorm:"embedded;embeddedPrefix:agent_" json:"-"`
 }
 
 func (GoalEntry) TableName() string { return "goal_entries" }
@@ -408,6 +413,11 @@ type PieceCounts struct {
 	Waiting int64 `json:"waiting"`
 	// Manual: pendientes, libres, pero que no son para un agente.
 	Manual int64 `json:"manual"`
+	// BudgetSpent: libres y para un agente, pero de una meta que gastó su
+	// presupuesto. AtCapacity: igual, con presupuesto, pero su revisor ya
+	// tiene su tope de PR abiertas (fase 3).
+	BudgetSpent int64 `json:"budgetSpent"`
+	AtCapacity  int64 `json:"atCapacity"`
 }
 
 // NothingReadyFor: el motivo, en el orden en que se le dice a quien pide.
@@ -525,7 +535,10 @@ type AddGoalEntryRequest struct {
 	ItemID     string        `json:"itemId"     validate:"omitempty,max=60"`
 	DecisionID string        `json:"decisionId" validate:"omitempty,max=36"`
 	USD        *float64      `json:"usd"        validate:"omitempty,gte=0"`
-	Agent      *AgentStamp   `json:"agent"`
+	// Verdict: en una entrada `verdict`, PASA o FALLA. Sin él se lee de la
+	// primera línea del informe (`**Veredicto: PASA**`).
+	Verdict string      `json:"verdict"    validate:"omitempty,max=8"`
+	Agent   *AgentStamp `json:"agent"`
 }
 
 type ClaimNextRequest struct {
@@ -547,6 +560,8 @@ type GoalPiece struct {
 	PullRequests   []GoalPiecePR `json:"pullRequests"`
 	LastVerdict    *GoalEntry    `json:"lastVerdict,omitempty"`
 	SpentUSD       float64       `json:"spentUsd"`
+	// MergedByLauncher: una PR suya la fusionó quien la reclamó (fase 3).
+	MergedByLauncher bool `json:"mergedByLauncher"`
 }
 
 type GoalPiecePR struct {
@@ -554,6 +569,8 @@ type GoalPiecePR struct {
 	Repo   string `json:"repo,omitempty"`
 	URL    string `json:"url,omitempty"`
 	State  string `json:"state"`
+	// MergedBy: el login de GitHub de quien la fusionó.
+	MergedBy string `json:"mergedBy,omitempty"`
 }
 
 type GoalProgress struct {

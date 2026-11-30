@@ -91,6 +91,42 @@ func refuseWithOpenSubtasks(repo openSubtaskCounter, id string, from, to domain.
 	return nil
 }
 
+// NeedsCleanVerdictError: el rechazo de `domain.CleanVerdictBlock`, con lo
+// que hace falta para decir por qué.
+type NeedsCleanVerdictError struct {
+	To    domain.ReportStatus
+	Facts domain.PieceVerdict
+}
+
+func (e *NeedsCleanVerdictError) Error() string {
+	return domain.NeedsCleanVerdictReason(e.To, e.Facts)
+}
+
+func (e *NeedsCleanVerdictError) Is(target error) bool { return target == domain.ErrNeedsCleanVerdict }
+
+// pieceVerdictReader: lo que la puerta del veredicto le pide a un repositorio.
+type pieceVerdictReader interface {
+	PieceVerdict(id string) (domain.PieceVerdict, error)
+}
+
+// refuseWithoutCleanVerdict: una pieza de meta no se termina ni se cierra sin
+// un PASA de otra sesión. La misma función por las dos puertas, como
+// refuseWithOpenSubtasks, y después de ella: es el orden en que lo dice el
+// core (`status_refusal`).
+func refuseWithoutCleanVerdict(repo pieceVerdictReader, id string, from, to domain.ReportStatus) error {
+	if !domain.CleanVerdictBlock(from, to, true, false) {
+		return nil
+	}
+	facts, err := repo.PieceVerdict(id)
+	if err != nil {
+		return err
+	}
+	if domain.CleanVerdictBlock(from, to, facts.IsPiece, facts.Clean()) {
+		return &NeedsCleanVerdictError{To: to, Facts: facts}
+	}
+	return nil
+}
+
 type TaskService struct {
 	repo *repository.TaskRepository
 	// reports resolves who to notify when work lands on a client's board. A list
@@ -1080,6 +1116,9 @@ func (s *TaskService) MoveTask(ctx context.Context, id, userID string, req domai
 	// puerta: el MCP mueve tarjetas, y un tenant también. Una regla que sólo
 	// vigila la interfaz es una regla que no está.
 	if err := refuseWithOpenSubtasks(s.repo, id, task.Status, next); err != nil {
+		return err
+	}
+	if err := refuseWithoutCleanVerdict(s.repo, id, task.Status, next); err != nil {
 		return err
 	}
 
