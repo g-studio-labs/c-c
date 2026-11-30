@@ -76,7 +76,8 @@
         "usd": 1.5,
         "authorId": "u2"
       },
-      "spentUsd": 1.5
+      "spentUsd": 1.5,
+      "mergedByLauncher": false
     }
   ],
   "entries": [
