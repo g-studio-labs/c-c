@@ -92,6 +92,15 @@ impl Aside {
     }
 }
 
+#[derive(Default, PartialEq, Debug)]
+struct PanelEntries {
+    my_work: bool,
+    requests: bool,
+    overview: bool,
+    notes: bool,
+    goals: bool,
+}
+
 /// Lo abierto, para notar que se abrió algo nuevo (ver `aside_seen`).
 #[derive(Default, PartialEq)]
 struct Opened {
@@ -1428,8 +1437,16 @@ impl Workspace {
             .test_support()
     }
 
-    fn aside_is_goals(&self) -> bool {
-        matches!(self.aside, Some(Aside::Goals))
+    /// Qué entradas de «Trabajo» se marcan: salen de la pantalla actual. Con
+    /// un aside abierto (organización, invitaciones, perfil) ninguna, y con
+    /// las metas sólo «Metas»; el módulo de debajo sigue siendo el mismo pero
+    /// no es lo que se mira.
+    fn panel_entries_lit(aside: Option<&Aside>, no_doc: bool, requests: bool, overview: bool, notes: bool) -> PanelEntries {
+        match aside {
+            Some(Aside::Goals) => PanelEntries { goals: true, ..PanelEntries::default() },
+            Some(_) => PanelEntries::default(),
+            None => PanelEntries { my_work: no_doc && !requests && !overview && !notes, requests, overview, notes, goals: false },
+        }
     }
 
     /// «Metas», en el panel de Trabajo: las metas de la organización.
@@ -1982,10 +1999,8 @@ impl Workspace {
         let snapshot = Backend::snapshot(cx).read(cx);
         // «Mi trabajo» es la pantalla, esté acotada o no: a qué, lo dice el
         // árbol. Leyendo documentación o en «Por atender» ya no se está en ella.
-        let on_requests = snapshot.requests.on_screen;
-        let on_overview = snapshot.overview.on_screen;
-        let on_notes = snapshot.notes.on_screen;
-        let on_my_work = snapshot.docs.target.is_none() && !on_requests && !on_overview && !on_notes;
+        let lit = Self::panel_entries_lit(self.aside.as_ref(), snapshot.docs.target.is_none(), snapshot.requests.on_screen, snapshot.overview.on_screen, snapshot.notes.on_screen);
+        let (on_requests, on_overview, on_notes, on_my_work) = (lit.requests, lit.overview, lit.notes, lit.my_work);
         let waiting = snapshot.requests.mine_count;
         // En comunicación el panel es su lista, y en Plataforma sus filas:
         // misma cabecera, otro cuerpo.
@@ -2146,7 +2161,7 @@ impl Workspace {
             .child(self.requests_row(on_requests, waiting, cx))
             .child(self.overview_row(on_overview, cx))
             .child(self.notes_row(on_notes, cx))
-            .child(self.goals_row(self.aside_is_goals(), cx))
+            .child(self.goals_row(lit.goals, cx))
             // Filtra lo que ya está en el panel; no es el buscador.
             .child(
                 div().mt_1().px_2().py_1().child(
@@ -2491,6 +2506,31 @@ mod tests {
     mod organization {
         use super::*;
         include!("organization/tests.rs");
+    }
+
+    /// La marca de la barra lateral sale de la pantalla actual (command-and-control-614).
+    mod panel_marks {
+        use crate::workspace::{Aside, PanelEntries, Workspace};
+
+        #[test]
+        fn an_open_organization_lights_no_work_entry() {
+            for aside in [Aside::Organization, Aside::Invitations] {
+                assert_eq!(Workspace::panel_entries_lit(Some(&aside), true, false, false, false), PanelEntries::default());
+            }
+        }
+
+        #[test]
+        fn open_goals_light_only_goals() {
+            let lit = Workspace::panel_entries_lit(Some(&Aside::Goals), true, false, false, false);
+            assert_eq!(lit, PanelEntries { goals: true, ..PanelEntries::default() });
+        }
+
+        #[test]
+        fn without_an_aside_the_screen_decides() {
+            assert!(Workspace::panel_entries_lit(None, true, false, false, false).my_work);
+            let notes = Workspace::panel_entries_lit(None, true, false, false, true);
+            assert!(notes.notes && !notes.my_work && !notes.goals);
+        }
     }
 
     /// Las metas, en el panel de Trabajo y en su pantalla.
