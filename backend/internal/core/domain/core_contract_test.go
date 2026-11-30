@@ -358,6 +358,8 @@ func TestTheCoreReadsWhatTheServerWrites(t *testing.T) {
 			UploadedBy:     "u1",
 		},
 		"task_detail.json":    fullTaskDetail(day),
+		"goal_detail.json":    fullGoalDetail(),
+		"goal_list.json":      []GoalSummary{fullGoalDetail().GoalSummary},
 		"state_machines.json": stateMachines(),
 		"doc_points.json":     docPointsContract(),
 		"doc_point_wire.json": docPointWireContract(),
@@ -389,6 +391,40 @@ func TestTheCoreReadsWhatTheServerWrites(t *testing.T) {
 				"regenera con UPDATE_CORE_FIXTURES=1 y pasa `cargo test` en `core/`.\n"+
 				"ahora:\n%s\nfichero:\n%s", name, got, want)
 		}
+	}
+}
+
+// fullGoalDetail es una meta con una pieza y una línea de registro, con todos
+// los campos puestos (command-and-control-606).
+func fullGoalDetail() GoalDetail {
+	at := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	later := at.Add(95 * time.Minute)
+	str := func(s string) *string { return &s }
+	usd := 1.5
+	goal := Goal{
+		BaseModel: BaseModel{ID: "g1", CreatedAt: at, UpdatedAt: at},
+		OrgID:     "o1", SpaceID: "sp1", Seq: 3, Title: "Cerrar las brechas", Objective: "Cubrir cada brecha",
+		SourceKind: GoalSourceDoc, SourceURL: "https://example.com/brechas", DoneCriterion: "Todas cerradas",
+		OwnerUserID: "u1", SpecPageID: "pg1", Status: GoalActive, BudgetUSD: 40, SpentUSD: 12.5, WipPerReviewer: 5,
+		ActivatedAt: &later, ClosedAt: &later, CreatedByID: "u1",
+	}
+	entry := GoalEntry{
+		BaseModel: BaseModel{ID: "e1", CreatedAt: at, UpdatedAt: at}, GoalID: "g1", Kind: GoalEntryVerdict,
+		Body: "PASA", ItemID: str("t1"), DecisionID: str("d1"), USD: &usd, AuthorID: "u2",
+	}
+	piece := GoalPiece{
+		ID: "t1", Ref: "sp1-7", Title: "Una brecha", Status: ReportInProgress, Autonomy: AutonomyAuto,
+		Touches: []string{"core/"}, ReviewerUserID: "u1",
+		Claim:        &TaskClaim{UserID: "u2", Name: "Diego", Session: "s-1", Role: "builder", ClaimedAt: &at, LeaseUntil: &later},
+		BlockedBy:    []TaskBlocker{{ID: "t0", Ref: "sp1-6", Title: "Antes", Status: ReportPending, Open: true}},
+		PullRequests: []GoalPiecePR{{Number: "12", Repo: "g-studio-labs/c-c", URL: "https://github.com/g-studio-labs/c-c/pull/12", State: "open"}},
+		LastVerdict:  &entry, SpentUSD: 1.5,
+	}
+	return GoalDetail{
+		GoalSummary: GoalSummary{Goal: goal, Ref: "sp1-g3", OwnerName: "Ana Pérez",
+			Progress: GoalProgress{Total: 3, Pending: 1, InProgress: 1, Resolved: 1, Closed: 0}},
+		Pieces:  []GoalPiece{piece},
+		Entries: []GoalEntry{entry},
 	}
 }
 
