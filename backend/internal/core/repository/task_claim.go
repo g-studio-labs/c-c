@@ -65,17 +65,27 @@ const sameHolderSQL = `(claim_user_id = @user AND claim_session IS NOT DISTINCT 
 func (r *TaskRepository) Claim(a ClaimAttempt) (bool, error) {
 	won := false
 	err := r.db.Transaction(func(tx *gorm.DB) error {
-		var lease *time.Time
-		if a.Session != "" {
-			l := a.Now.Add(a.Lease)
-			lease = &l
-		}
-		args := map[string]any{
-			"id": a.TaskID, "user": a.UserID, "session": a.Session, "role": a.Role,
-			"from": string(a.From), "rank": a.Rank, "now": a.Now, "lease": lease,
-		}
-		var ids []string
-		if err := tx.Raw(`UPDATE items SET
+		var err error
+		won, err = r.claimIn(tx, a)
+		return err
+	})
+	return won && err == nil, err
+}
+
+// claimIn: el reclamo dentro de una transacción ajena, la de Claim o la de
+// claim-next (GoalRepository.ClaimNext), que ya tiene la fila bloqueada.
+func (r *TaskRepository) claimIn(tx *gorm.DB, a ClaimAttempt) (bool, error) {
+	var lease *time.Time
+	if a.Session != "" {
+		l := a.Now.Add(a.Lease)
+		lease = &l
+	}
+	args := map[string]any{
+		"id": a.TaskID, "user": a.UserID, "session": a.Session, "role": a.Role,
+		"from": string(a.From), "rank": a.Rank, "now": a.Now, "lease": lease,
+	}
+	var ids []string
+	if err := tx.Raw(`UPDATE items SET
 				status = 'in_progress',
 				rank = COALESCE(CAST(NULLIF(@rank, '') AS numeric), rank),
 				claim_user_id     = CASE WHEN `+keepSQL+` THEN claim_user_id     ELSE @user END,
@@ -86,18 +96,18 @@ func (r *TaskRepository) Claim(a ClaimAttempt) (bool, error) {
 				updated_at = @now
 			WHERE id = @id AND deleted_at IS NULL AND status = @from AND `+claimableSQL+`
 			RETURNING id`, args).Scan(&ids).Error; err != nil {
-			return err
-		}
-		if len(ids) == 0 {
-			return nil
-		}
-		won = true
-		if r.claimHook != nil {
-			r.claimHook(a.TaskID)
-		}
-		return addAssignee(tx, a.TaskID, a.UserID)
-	})
-	return won && err == nil, err
+		return false, err
+	}
+	if len(ids) == 0 {
+		return false, nil
+	}
+	if r.claimHook != nil {
+		r.claimHook(a.TaskID)
+	}
+	if err := addAssignee(tx, a.TaskID, a.UserID); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // ReleaseClaim: soltar la tarea quien la tiene. Quita el reclamo y a quien

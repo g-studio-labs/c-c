@@ -708,7 +708,7 @@ func (r *TaskRepository) ListOpen(orgIDs []string, superadmin bool, orgID string
 	// our dashboard.
 	q := r.db.Table("items t").
 		Select(`t.id, t.seq, t.title, t.priority, t.due_at, t.updated_at, t.status,
-			t.project_id, t.visibility,
+			t.project_id, t.visibility, t.autonomy,
 			l.id AS list_id, l.name AS list_name,
 			sp.id AS space_id, sp.name AS space_name,
 			coalesce(p.seq, 0) AS parent_seq, coalesce(p.title, '') AS parent_title`).
@@ -756,6 +756,9 @@ func (r *TaskRepository) ListOpen(orgIDs []string, superadmin bool, orgID string
 	}
 	if f.DueTo != nil {
 		q = q.Where("t.due_at <= ?", *f.DueTo)
+	}
+	if len(f.Autonomy) > 0 {
+		q = q.Where("t.autonomy IN ?", f.Autonomy)
 	}
 
 	if !superadmin {

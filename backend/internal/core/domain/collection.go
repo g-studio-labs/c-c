@@ -39,6 +39,38 @@ func (k KeyValueList) Value() (driver.Value, error) {
 	return json.Marshal(k)
 }
 
+// StringList: una lista de cadenas guardada como JSON en una columna de texto.
+// Nula o vacía se lee como lista vacía.
+type StringList []string
+
+func (l *StringList) Scan(v any) error {
+	var raw []byte
+	switch s := v.(type) {
+	case nil:
+		*l = nil
+		return nil
+	case []byte:
+		raw = s
+	case string:
+		raw = []byte(s)
+	default:
+		return fmt.Errorf("StringList: unsupported scan type %T", v)
+	}
+	if len(raw) == 0 {
+		*l = nil
+		return nil
+	}
+	return json.Unmarshal(raw, l)
+}
+
+func (l StringList) Value() (driver.Value, error) {
+	if len(l) == 0 {
+		return nil, nil
+	}
+	b, err := json.Marshal([]string(l))
+	return string(b), err
+}
+
 // ─── Models ───────────────────────────────────────────────────────────────────
 
 type Collection struct {

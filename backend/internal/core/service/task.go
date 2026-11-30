@@ -589,6 +589,17 @@ func (s *TaskService) CreateTask(ctx context.Context, list *domain.TaskList, org
 		Priority:       priority,
 		CreatedByID:    userID,
 		DueAt:          req.DueAt,
+		Autonomy:       domain.AutonomyManual,
+	}
+	if req.Autonomy != "" {
+		t.Autonomy = req.Autonomy
+	}
+	if p := req.Piece; p != nil {
+		t.GoalID = &p.GoalID
+		t.Touches = p.Touches
+		if p.ReviewerUserID != "" {
+			t.ReviewerUserID = &p.ReviewerUserID
+		}
 	}
 	// A subtask of a client-visible item stays internal: inheriting the channel
 	// would spend one of their folio numbers on a checklist line and put it on
@@ -735,6 +746,9 @@ func (s *TaskService) UpdateTask(ctx context.Context, id, actorID string, req do
 	}
 	if req.StartAt != nil {
 		fields["start_at"] = req.StartAt
+	}
+	if req.Autonomy != nil {
+		fields["autonomy"] = *req.Autonomy
 	}
 	if req.ClearDueAt {
 		fields["due_at"] = nil

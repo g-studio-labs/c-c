@@ -880,6 +880,11 @@ type CreateTaskRequest struct {
 	// on it and no date — visible to everyone watching, and wrong.
 	DueAt       *time.Time `json:"dueAt"`
 	AssigneeIDs []string   `json:"assigneeIds"`
+	// Autonomy: cuánto puede hacer un agente solo (command-and-control-501).
+	// Vacío es `manual`.
+	Autonomy TaskAutonomy `json:"autonomy" validate:"omitempty,oneof=manual approve auto"`
+	// Piece: ver PieceFields.
+	Piece *PieceFields `json:"-"`
 }
 
 // UpdateTaskRequest patches a task; nil fields are left untouched so the client
@@ -930,6 +935,8 @@ type UpdateTaskRequest struct {
 	// haste. Both lists must belong to the same organization: a card crossing that
 	// line would become visible to people who cannot see where it came from.
 	ListID *string `json:"listId" validate:"omitempty,max=36"`
+	// Autonomy: ver CreateTaskRequest.Autonomy.
+	Autonomy *TaskAutonomy `json:"autonomy" validate:"omitempty,oneof=manual approve auto"`
 }
 
 // MoveTaskRequest places a task between two neighbours in a column. The server
@@ -1134,6 +1141,9 @@ type OpenTaskFilter struct {
 	Origin  OpenTaskOrigin
 	DueFrom *time.Time
 	DueTo   *time.Time
+	// Autonomy: sólo las de estos niveles (`?autonomy=auto,approve`): «lo que
+	// un agente puede tomar solo» (command-and-control-501). Vacío, todas.
+	Autonomy []TaskAutonomy
 }
 
 // OpenTaskOrigin: work raised inside cac, work that came from a client, or
@@ -1168,6 +1178,7 @@ type OpenTask struct {
 	SpaceID    string         `json:"spaceId"`
 	SpaceName  string         `json:"spaceName"`
 	UpdatedAt  time.Time      `json:"updatedAt"`
+	Autonomy   TaskAutonomy   `json:"autonomy"`
 	// Subtasks, as done/total. A card that says 1/3 is telling you the thing
 	// you would otherwise have to open it to find out.
 	SubtasksDone  int64 `json:"subtasksDone"`

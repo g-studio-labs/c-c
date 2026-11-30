@@ -35,6 +35,9 @@ pub struct OpenTask {
     pub space_id: String,
     pub space_name: String,
     pub updated_at: String,
+    /// `manual`, `approve` o `auto` (command-and-control-501).
+    #[serde(default)]
+    pub autonomy: String,
     #[serde(default)]
     pub subtasks_done: i64,
     #[serde(default)]

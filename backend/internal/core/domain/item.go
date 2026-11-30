@@ -241,7 +241,17 @@ type Item struct {
 	ClaimRole       *string    `gorm:"type:varchar(40)" json:"-"`
 	ClaimedAt       *time.Time `json:"-"`
 	ClaimLeaseUntil *time.Time `json:"-"`
-	CreatedByID     string     `gorm:"type:varchar(36)" json:"createdById,omitempty"`
+	// ── Autonomía (command-and-control-501) y meta (606) ──
+	// Autonomy: `manual` por omisión, también en las filas viejas (la columna
+	// nace con su default). Sólo `auto` y `approve` las ofrece claim-next.
+	Autonomy TaskAutonomy `gorm:"type:varchar(10);not null;default:'manual'" json:"autonomy"`
+	// GoalID: la meta de la que es pieza. Touches: las rutas o módulos que
+	// declara tocar, con lo que se mide si dos piezas son independientes.
+	// ReviewerUserID: la persona que fusionará su PR.
+	GoalID         *string    `gorm:"type:varchar(36);index" json:"goalId,omitempty"`
+	Touches        StringList `gorm:"type:text" json:"touches,omitempty"`
+	ReviewerUserID *string    `gorm:"type:varchar(36)" json:"reviewerUserId,omitempty"`
+	CreatedByID    string     `gorm:"type:varchar(36)" json:"createdById,omitempty"`
 	// ArchivedAt hides an item from the internal board without deleting it. The
 	// report-facing API ignores it: a tenant watching its own report must not see
 	// it vanish because we tidied up, and no event would explain it.

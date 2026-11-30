@@ -317,5 +317,18 @@
   "authority-rule-invalid": "La regla no es válida: revisa la clase, el dueño, la acción, la superficie y el porqué.",
   "action-record-incomplete": "Una acción de clase 2 lleva el respaldo, cómo volver atrás y la comprobación de después.",
   "action-needs-request": "Según el mapa de autoridad esto es clase 3 o 4: se pide, no se registra como hecho.",
-  "voice-screen-permission": "macOS no deja grabar la pantalla. Actívalo en Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla y vuelve a abrir cac."
+  "voice-screen-permission": "macOS no deja grabar la pantalla. Actívalo en Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla y vuelve a abrir cac.",
+  "goal-not-found": "Esa meta no existe o no es de tus organizaciones.",
+  "goal-owner-in-person": "Sólo el dueño de la meta, en persona y no con un token, la activa, le fija el presupuesto o se la pasa a otro.",
+  "goal-bad-transition": "Ese cambio de estado de la meta no se puede: borrador → especificada → activa → hecha o abandonada, y hecha y abandonada son finales.",
+  "goal-not-ready": "La meta todavía no se puede activar: le falta el criterio de terminado, la especificación, el presupuesto o alguna pieza abierta.",
+  "goal-pieces-open": "La meta tiene piezas abiertas: termínalas o ciérralas antes de darla por hecha.",
+  "pieces-overlap": "Hay piezas que tocan las mismas rutas y ninguna espera a la otra: haz que una dependa de la otra o pártelas de otra forma.",
+  "nothing-ready": "No hay ninguna pieza lista para tomar ahora.",
+  "goal-status-changed": "La meta cambió de estado mientras tanto. Vuelve a leerla.",
+  "goal-closed": "La meta está hecha o abandonada: no admite cambios ni piezas nuevas.",
+  "piece-not-in-goal": "Esa tarea no es una pieza de esta meta.",
+  "piece-bad-after": "Una pieza sólo puede esperar a otra del mismo lote, por su posición.",
+  "goal-person-not-member": "El dueño de la meta y el revisor de una pieza tienen que ser de su organización.",
+  "goal-list-other-org": "Esa lista es de otra organización que la meta."
 }

@@ -317,5 +317,18 @@
   "authority-rule-invalid": "The rule is not valid: check its class, owner, action, surface and why.",
   "action-record-incomplete": "A class 2 action carries its backup, how to revert it and the check made afterwards.",
   "action-needs-request": "The authority map makes this class 3 or 4: ask for it instead of logging it as done.",
-  "voice-screen-permission": "macOS does not allow recording the screen. Turn it on in System Settings → Privacy & Security → Screen Recording, then reopen cac."
+  "voice-screen-permission": "macOS does not allow recording the screen. Turn it on in System Settings → Privacy & Security → Screen Recording, then reopen cac.",
+  "goal-not-found": "That goal does not exist or is not in your organizations.",
+  "goal-owner-in-person": "Only the goal's owner, in person and not through a token, can activate it, set its budget or hand it over.",
+  "goal-bad-transition": "That goal state change is not allowed: draft → specified → active → done or abandoned, and done and abandoned are final.",
+  "goal-not-ready": "The goal cannot be activated yet: it is missing its done criterion, its spec, its budget or an open piece.",
+  "goal-pieces-open": "The goal still has open pieces: finish or close them before marking it done.",
+  "pieces-overlap": "Some pieces touch the same paths and neither waits for the other: make one depend on the other or split them differently.",
+  "nothing-ready": "No piece is ready to take right now.",
+  "goal-status-changed": "The goal changed state meanwhile. Read it again.",
+  "goal-closed": "The goal is done or abandoned: it takes no changes or new pieces.",
+  "piece-not-in-goal": "That task is not a piece of this goal.",
+  "piece-bad-after": "A piece can only wait for another piece of the same batch, by its position.",
+  "goal-person-not-member": "The goal's owner and a piece's reviewer must be members of its organization.",
+  "goal-list-other-org": "That list belongs to another organization than the goal."
 }

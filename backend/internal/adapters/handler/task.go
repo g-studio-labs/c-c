@@ -447,6 +447,11 @@ func openTaskFilter(r *http.Request, callerID string) domain.OpenTaskFilter {
 		IncludeClosed: q.Get("status") == "all",
 		Origin:        domain.OpenTaskOrigin(q.Get("origin")),
 	}
+	for _, a := range strings.Split(q.Get("autonomy"), ",") {
+		if a := domain.TaskAutonomy(strings.TrimSpace(a)); a.IsValid() {
+			f.Autonomy = append(f.Autonomy, a)
+		}
+	}
 	if v := q.Get("dueFrom"); v != "" {
 		if t, err := time.Parse(time.RFC3339, v); err == nil {
 			f.DueFrom = &t
