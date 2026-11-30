@@ -107,24 +107,50 @@ func (e *NeedsCleanVerdictError) Is(target error) bool { return target == domain
 // pieceVerdictReader: lo que la puerta del veredicto le pide a un repositorio.
 type pieceVerdictReader interface {
 	PieceVerdict(id string) (domain.PieceVerdict, error)
+	RecordDiscard(goalID, itemID, authorID, reason string) error
 }
 
-// refuseWithoutCleanVerdict: una pieza de meta no se termina ni se cierra sin
-// un PASA de otra sesión. La misma función por las dos puertas, como
-// refuseWithOpenSubtasks, y después de ella: es el orden en que lo dice el
-// core (`status_refusal`).
-func refuseWithoutCleanVerdict(repo pieceVerdictReader, id string, from, to domain.ReportStatus) error {
-	if !domain.CleanVerdictBlock(from, to, true, false) {
-		return nil
+// inPerson: quien llama es una persona con su sesión, no un token ni la llave
+// de un proyecto. Lo que se decide en persona (descartar una pieza) lo mira
+// aquí, en los claims que dejó el middleware, como `GoalOwnerInPerson`.
+func inPerson(ctx context.Context) bool {
+	c, ok := ctx.Value(repository.UserContextKey).(*domain.ClaimsJWT)
+	return ok && c != nil && c.UserID != "" && !c.ViaToken && !c.IsProjectScoped()
+}
+
+// pieceDiscard: un descarte en persona que la puerta dejó pasar, para
+// apuntarlo en el registro de la meta una vez hecho el cambio.
+type pieceDiscard struct{ goalID string }
+
+// refuseWithoutCleanVerdict: una pieza de meta no se termina sin un PASA de
+// otra sesión, ni se cierra salvo que la descarte una persona en persona. La
+// misma función por las dos puertas, como refuseWithOpenSubtasks, y después
+// de ella: es el orden en que lo dice el core (`status_refusal`). Devuelve el
+// descarte que hay que apuntar, si lo es.
+func refuseWithoutCleanVerdict(ctx context.Context, repo pieceVerdictReader, id string, from, to domain.ReportStatus) (*pieceDiscard, error) {
+	if !domain.CleanVerdictBlock(from, to, true, false, false) {
+		return nil, nil
 	}
 	facts, err := repo.PieceVerdict(id)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if domain.CleanVerdictBlock(from, to, facts.IsPiece, facts.Clean()) {
-		return &NeedsCleanVerdictError{To: to, Facts: facts}
+	person := inPerson(ctx)
+	if domain.CleanVerdictBlock(from, to, facts.IsPiece, facts.Clean(), person) {
+		return nil, &NeedsCleanVerdictError{To: to, Facts: facts}
 	}
-	return nil
+	if domain.DiscardsPiece(from, to, facts, person) {
+		return &pieceDiscard{goalID: facts.GoalID}, nil
+	}
+	return nil, nil
+}
+
+// record: el descarte en el registro de la meta, con su motivo.
+func (d *pieceDiscard) record(repo pieceVerdictReader, itemID, authorID, reason string) error {
+	if d == nil {
+		return nil
+	}
+	return repo.RecordDiscard(d.goalID, itemID, authorID, reason)
 }
 
 type TaskService struct {
@@ -1118,7 +1144,8 @@ func (s *TaskService) MoveTask(ctx context.Context, id, userID string, req domai
 	if err := refuseWithOpenSubtasks(s.repo, id, task.Status, next); err != nil {
 		return err
 	}
-	if err := refuseWithoutCleanVerdict(s.repo, id, task.Status, next); err != nil {
+	discard, err := refuseWithoutCleanVerdict(ctx, s.repo, id, task.Status, next)
+	if err != nil {
 		return err
 	}
 
@@ -1134,6 +1161,9 @@ func (s *TaskService) MoveTask(ctx context.Context, id, userID string, req domai
 
 	newRank := s.rankBetween("items", req.AfterID, req.BeforeID)
 	if err := s.repo.MoveTask(id, next, newRank, resolvedAt); err != nil {
+		return err
+	}
+	if err := discard.record(s.repo, id, userID, req.Reason); err != nil {
 		return err
 	}
 	s.renewClaim(ctx, id, userID)

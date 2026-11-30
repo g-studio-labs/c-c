@@ -235,11 +235,13 @@ fn open_subtasks_block_what_the_server_blocks() {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct VerdictBlock {
     from: String,
     to: String,
     piece: bool,
     clean: bool,
+    in_person: bool,
     blocked: bool,
 }
 
@@ -247,24 +249,28 @@ struct VerdictBlock {
 /// (command-and-control-606, fase 3).
 ///
 /// Roturas que atrapa: dejar terminar o cerrar una pieza sin veredicto
-/// limpio; pedírselo a una tarea que no es pieza, o a una que ya lo tiene;
-/// impedir reabrir, o quedarse donde se está; no entender `open` y `done`.
+/// limpio; no dejar que una persona en persona la descarte (cerrar), o
+/// dejarla darla por hecha; pedírselo a una tarea que no es pieza, o a una que
+/// ya lo tiene; impedir reabrir, o quedarse donde se está; no entender `open`
+/// y `done`.
 #[test]
 fn open_pieces_need_a_clean_verdict() {
     let written = fixture("state_machines.json");
     let blocks: Vec<VerdictBlock> = serde_json::from_value(written["verdictBlocks"].clone()).unwrap();
-    assert_eq!(blocks.len(), 144, "seis nombres de estado por seis, pieza o no, limpio o no");
+    assert_eq!(blocks.len(), 288, "seis nombres de estado por seis, pieza o no, limpio o no, en persona o no");
     assert!(blocks.iter().any(|b| b.blocked) && blocks.iter().any(|b| !b.blocked && b.piece && !b.clean));
+    assert!(blocks.iter().any(|b| b.blocked && b.in_person), "en persona también se para algo: dar por hecha sin veredicto");
 
     for b in blocks {
         assert_eq!(
-            clean_verdict_block(&b.from, &b.to, b.piece, b.clean),
+            clean_verdict_block(&b.from, &b.to, b.piece, b.clean, b.in_person),
             b.blocked,
-            "{} → {}, pieza {}, limpio {}",
+            "{} → {}, pieza {}, limpio {}, en persona {}",
             b.from,
             b.to,
             b.piece,
-            b.clean
+            b.clean,
+            b.in_person
         );
     }
 }

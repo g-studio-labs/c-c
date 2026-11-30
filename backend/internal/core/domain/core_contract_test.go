@@ -536,16 +536,20 @@ func stateMachines() map[string]any {
 	type verdictBlock struct {
 		From    ReportStatus `json:"from"`
 		To      ReportStatus `json:"to"`
-		Piece   bool         `json:"piece"`
-		Clean   bool         `json:"clean"`
-		Blocked bool         `json:"blocked"`
+		Piece    bool         `json:"piece"`
+		Clean    bool         `json:"clean"`
+		InPerson bool         `json:"inPerson"`
+		Blocked  bool         `json:"blocked"`
 	}
 	verdicts := []verdictBlock{}
 	for _, from := range statuses {
 		for _, to := range statuses {
 			for _, piece := range []bool{false, true} {
 				for _, clean := range []bool{false, true} {
-					verdicts = append(verdicts, verdictBlock{from, to, piece, clean, CleanVerdictBlock(from, to, piece, clean)})
+					for _, person := range []bool{false, true} {
+						verdicts = append(verdicts, verdictBlock{from, to, piece, clean, person,
+							CleanVerdictBlock(from, to, piece, clean, person)})
+					}
 				}
 			}
 		}

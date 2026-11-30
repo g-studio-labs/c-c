@@ -55,6 +55,32 @@ var catalogo = map[string]map[Locale]string{
 		EN: "Waiting on you · {{task}}",
 		ES: "Te espera · {{task}}",
 	},
+	// Fusionó una PR de una pieza quien lanzó al agente (command-and-control-606):
+	// el pedido `decide` al dueño de la meta, en su idioma.
+	"request.launcherMerged.summary": {
+		EN: "Pull request #{{number}} was merged by whoever launched the agent: {{url}}",
+		ES: "La PR #{{number}} la fusionó quien lanzó al agente: {{url}}",
+	},
+	"request.launcherMerged.question": {
+		EN: "Pull request #{{number}} of “{{piece}}” was merged by @{{login}}, the same person who launched the agent that wrote it. Should someone else review it?",
+		ES: "La PR #{{number}} de «{{piece}}» la fusionó @{{login}}, la misma persona que lanzó al agente que la hizo. ¿La revisa otra persona?",
+	},
+	"request.launcherMerged.review": {
+		EN: "Someone else reviews it",
+		ES: "Que la revise otra persona",
+	},
+	"request.launcherMerged.reviewConsequence": {
+		EN: "Someone who did not launch the agent reviews the merged pull request, and it is reverted if it fails.",
+		ES: "Alguien que no lanzó al agente revisa la PR ya fusionada; si falla, se revierte.",
+	},
+	"request.launcherMerged.leave": {
+		EN: "Leave it",
+		ES: "Dejarla así",
+	},
+	"request.launcherMerged.leaveConsequence": {
+		EN: "The piece stays marked as merged by whoever launched it, and it is counted.",
+		ES: "La pieza queda marcada como fusionada por quien la lanzó, y se cuenta.",
+	},
 	// Una meta gastó su presupuesto declarado (command-and-control-606).
 	"notify.goal.budgetSpent": {
 		EN: "Budget spent · {{goal}}",

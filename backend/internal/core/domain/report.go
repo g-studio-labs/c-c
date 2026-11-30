@@ -563,6 +563,8 @@ type UpdateReportRequest struct {
 	// to know two names for the same state.
 	Status         *ReportStatus `json:"status" validate:"omitempty,oneof=pending in_progress resolved closed open done"`
 	AssigneeUserID *string       `json:"assigneeUserId"` // "" unassigns
+	// Reason: como en MoveTaskRequest, el motivo de descartar una pieza.
+	Reason string `json:"reason" validate:"max=2000"`
 	// Triage fields. Unlike status they have no state machine — any value in
 	// the set is reachable from any other.
 	Category *ReportCategory `json:"category" validate:"omitempty,oneof=bug ui performance data other"`

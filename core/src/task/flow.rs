@@ -96,14 +96,23 @@ pub const NEEDS_CLEAN_VERDICT: &str = "needs-clean-verdict";
 
 /// ¿Impide la falta de un veredicto limpio que la tarea pase a ese estado?
 ///
-/// Espejo de `domain.CleanVerdictBlock`: sólo a las piezas de una meta, sólo
-/// al ir a hecha o a cerrada, en las dos máquinas. Reabrir y quedarse donde se
-/// está no se impiden nunca. Lo ata al servidor la tabla `verdictBlocks` de
+/// Espejo de `domain.CleanVerdictBlock`: sólo a las piezas de una meta. A
+/// hecha nunca sin veredicto limpio; a cerrada sólo si la descarta una
+/// persona en persona (`in_person`: sin token), y el servidor apunta su
+/// motivo. En las dos máquinas. Reabrir y quedarse donde se está no se
+/// impiden nunca. Lo ata al servidor la tabla `verdictBlocks` de
 /// `state_machines.json`. Si el veredicto es limpio lo sabe el servidor (quién
 /// reclamó y quién juzgó); quien pinta lo pregunta con lo que sepa.
-pub fn clean_verdict_block(from: &str, to: &str, piece: bool, clean: bool) -> bool {
+pub fn clean_verdict_block(from: &str, to: &str, piece: bool, clean: bool, in_person: bool) -> bool {
     let (from, to) = (canonical_status(from), canonical_status(to));
-    piece && !clean && from != to && matches!(to, "resolved" | "closed")
+    if !piece || clean || from == to {
+        return false;
+    }
+    match to {
+        "resolved" => true,
+        "closed" => !in_person,
+        _ => false,
+    }
 }
 
 /// ¿Impiden sus subtareas abiertas que la tarea pase a ese estado?

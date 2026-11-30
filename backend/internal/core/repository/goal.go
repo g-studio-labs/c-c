@@ -305,10 +305,10 @@ const freePieceSQL = `i.deleted_at IS NULL
 			WHERE b.item_id = i.id AND x.deleted_at IS NULL AND x.status IN ('pending', 'in_progress'))
 		AND NOT EXISTS (SELECT 1 FROM requests q WHERE q.task_id = i.id AND q.status = 'open')`
 
-// atCapacitySQL: el revisor de la pieza ya tiene el tope de PR abiertas de su
-// meta (fase 3). Una pieza sin revisor no tiene tope: su cuenta sale cero,
+// atCapacitySQL: el revisor de la pieza ya tiene el tope en vuelo de su meta
+// (fase 3: PR abiertas más piezas en curso, ver inFlightSQL). Una pieza sin revisor no tiene tope: su cuenta sale cero,
 // porque `= NULL` no casa con nada.
-var atCapacitySQL = `(` + openReviewPRs("i.reviewer_user_id") + ` >= g.wip_per_reviewer)`
+var atCapacitySQL = `(` + inFlight("i.reviewer_user_id") + ` >= g.wip_per_reviewer)`
 
 // readyPieceSQL: la siguiente pieza que un agente puede tomar, cada condición
 // por algo:
@@ -320,7 +320,7 @@ var atCapacitySQL = `(` + openReviewPRs("i.reviewer_user_id") + ` >= g.wip_per_r
 //   - sin esperar a otra tarea abierta (`blockedBy`);
 //   - sin un pedido abierto a una persona;
 //   - de una meta que no gastó su presupuesto declarado (fase 3);
-//   - cuyo revisor no tiene ya su tope de PR abiertas (fase 3).
+//   - cuyo revisor no tiene ya su tope en vuelo (fase 3).
 //
 // Una pieza pendiente no tiene reclamo: salir de en curso lo borra por las dos
 // puertas (TestLeavingInProgressDropsTheClaimThroughBothDoors), y el reclamo lo

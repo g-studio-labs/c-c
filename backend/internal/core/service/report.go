@@ -614,6 +614,7 @@ func (s *ReportService) Update(ctx context.Context, actor, actorUserID, reportID
 		return nil, err
 	}
 
+	var discarded *pieceDiscard
 	if req.Status != nil && *req.Status != report.Status {
 		// Por el flujo de la ficha: esta ruta la usan tanto la pantalla de
 		// reportes como un tenant por su API, y por ella pasan las dos clases.
@@ -626,9 +627,11 @@ func (s *ReportService) Update(ctx context.Context, actor, actorUserID, reportID
 		if err := refuseWithOpenSubtasks(s.repo, reportID, report.Status, *req.Status); err != nil {
 			return nil, err
 		}
-		if err := refuseWithoutCleanVerdict(s.repo, reportID, report.Status, *req.Status); err != nil {
+		discard, err := refuseWithoutCleanVerdict(ctx, s.repo, reportID, report.Status, *req.Status)
+		if err != nil {
 			return nil, err
 		}
+		discarded = discard
 		old := report.Status
 		report.Status = *req.Status
 		// La misma regla que repository.MoveTask: fuera de en curso no hay
@@ -706,6 +709,9 @@ func (s *ReportService) Update(ctx context.Context, actor, actorUserID, reportID
 	}
 
 	if err := s.repo.Save(report); err != nil {
+		return nil, err
+	}
+	if err := discarded.record(s.repo, reportID, actorUserID, req.Reason); err != nil {
 		return nil, err
 	}
 	if req.Status != nil {
