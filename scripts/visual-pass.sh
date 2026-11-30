@@ -84,11 +84,15 @@ for _ in $(seq 50); do
 done
 grep -q listening "$work/server.log" || { cat "$work/server.log" >&2; echo "visual-pass: the fake backend did not start" >&2; exit 1; }
 
-# The window the size of the screen and at its corner, so the capture is the app and nothing else.
-fit_window() {
-  local wid
-  wid="$(DISPLAY="$display" xdotool search --pid "$1" 2>/dev/null | head -1)" || true
-  [[ -z "$wid" ]] || DISPLAY="$display" xdotool windowmove "$wid" 0 0 windowsize "$wid" 1400 900 2>/dev/null || true
+# The app's window is the biggest one it owns: the capture is that rectangle, so the black of the screen around it is not in the picture.
+window_of() {
+  local wid best="" area top=0 w h
+  for wid in $(DISPLAY="$display" xdotool search --pid "$1" 2>/dev/null); do
+    read -r w h < <(DISPLAY="$display" xdotool getwindowgeometry --shell "$wid" 2>/dev/null | sed -n 's/^WIDTH=//p;s/^HEIGHT=//p' | paste -sd' ') || continue
+    area=$(( ${w:-0} * ${h:-0} ))
+    if (( area > top )); then top=$area; best=$wid; fi
+  done
+  printf '%s' "$best"
 }
 
 capture() {
@@ -106,13 +110,13 @@ capture() {
     "$target/debug/cac-desktop" "${args[@]}" >"$work/app-$1.log" 2>&1 &
   local app=$!
   pids+=("$app")
-  local png="$out/$screen.png" tries=0
+  local png="$out/$screen.png" tries=0 wid
   # Time for the data to arrive and for lavapipe to stop presenting black.
   sleep 8
   while :; do
     kill -0 "$app" 2>/dev/null || { tail -20 "$work/app-$screen.log" >&2; echo "visual-pass: cac-desktop died before «$screen» was captured" >&2; return 1; }
-    fit_window "$app"
-    DISPLAY="$display" maim -u "$png" && python3 -I "$here/visual_pass_check.py" "$png" && break
+    wid="$(window_of "$app")"
+    DISPLAY="$display" maim -u ${wid:+-i "$wid"} "$png" && python3 -I "$here/visual_pass_check.py" "$png" && break
     tries=$((tries + 1))
     if [[ $tries -ge 10 ]]; then
       echo "visual-pass: «$screen» is still black after $((8 + tries * 3)) s" >&2
