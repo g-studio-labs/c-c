@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 use cac_core::{
     ChatLatest, ChatMessage, ChatUnread, DmMessage, DmReadEvent, DmSummary, InboxFeed, Person,
     IncomingRing, MeetToken, VoiceToken,
-    can_transition, canonical_priority, flow_for, open_subtasks_block, DocDecision, DocInfo, DocMark, DocPageView, DocTab, Flow, OpenTask, Organization, Session, SpaceTree, TaskDetail,
+    can_transition, canonical_priority, flow_for, open_subtasks_block, DocDecision, DocInfo, DocMark, DocPageView, DocTab, Flow, Goal, GoalDetail, OpenTask, Organization, Session, SpaceTree, TaskDetail,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
@@ -69,6 +69,29 @@ fn reads_every_field_but<T: DeserializeOwned + Serialize>(written: &Value, skipp
 
 fn reads_every_field<T: DeserializeOwned + Serialize>(written: &Value) -> T {
     reads_every_field_but(written, &[])
+}
+
+/// Una meta con su pieza y su registro, como la escribe el servidor.
+///
+/// Roturas que atrapa: un campo de la meta, de la pieza, del reclamo, de un PR
+/// o de una línea del registro que Go renombra o añade y el core no lee.
+#[test]
+fn a_goal_with_its_pieces_is_read_whole() {
+    let detail: GoalDetail = reads_every_field(&fixture("goal_detail.json"));
+    assert_eq!((detail.goal.reference.as_str(), detail.goal.owner_name.as_str()), ("sp1-g3", "Ana Pérez"));
+    assert_eq!(detail.goal.progress.total, 3);
+    let piece = &detail.pieces[0];
+    assert_eq!(piece.claim.as_ref().map(|claim| claim.session.as_str()), Some("s-1"));
+    assert_eq!((piece.pull_requests[0].number.as_str(), piece.blocked_by[0].open), ("12", true));
+    assert_eq!(piece.last_verdict.as_ref().and_then(|entry| entry.usd), Some(1.5));
+    assert_eq!(detail.entries[0].decision_id, "d1");
+}
+
+#[test]
+fn the_goal_list_is_read_whole() {
+    let goals: Vec<Goal> = fixture("goal_list.json").as_array().unwrap().iter().map(|goal| reads_every_field(goal)).collect();
+    assert_eq!(goals.len(), 1);
+    assert_eq!(goals[0].status, "active");
 }
 
 #[test]

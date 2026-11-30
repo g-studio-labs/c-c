@@ -1,0 +1,33 @@
+[
+  {
+    "id": "g1",
+    "createdAt": "2026-11-30T10:00:00Z",
+    "updatedAt": "2026-11-30T10:00:00Z",
+    "orgId": "o1",
+    "spaceId": "sp1",
+    "seq": 3,
+    "title": "Cerrar las brechas",
+    "objective": "Cubrir cada brecha",
+    "sourceKind": "doc",
+    "sourceUrl": "https://example.com/brechas",
+    "doneCriterion": "Todas cerradas",
+    "ownerUserId": "u1",
+    "specPageId": "pg1",
+    "status": "active",
+    "budgetUsd": 40,
+    "spentUsd": 12.5,
+    "wipPerReviewer": 5,
+    "activatedAt": "2026-11-30T11:35:00Z",
+    "closedAt": "2026-11-30T11:35:00Z",
+    "createdById": "u1",
+    "ref": "sp1-g3",
+    "ownerName": "Ana Pérez",
+    "progress": {
+      "total": 3,
+      "pending": 1,
+      "inProgress": 1,
+      "resolved": 1,
+      "closed": 0
+    }
+  }
+]
