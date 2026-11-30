@@ -2806,7 +2806,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "update_task",
-            "description": "Change an existing task: title, markdown description, priority, tags, assignees, due date, its `handoff` (where it was left), what it waits for (`blockedBy`), which column it sits in (status by name: open, in_progress, done, closed), or which list it lives in (`listId`, to tidy up a task filed in the wrong place). To take a task, pass `claim: true`: you become an assignee (nobody is removed) and it moves to in progress in one step; if it is already in progress with someone else the answer says so (`claimed: false`, with who and their handoff) and you comment instead of taking it. `ifStatus` makes any change conditional on the task still being in that state. A task with open subtasks cannot be moved to done or closed: cac answers 409 `subtasks-open` saying how many are open, so finish or close them first. Needs a token with the `tasks:manage` scope — separate from creating, because this overwrites work someone else may have written. Only the fields you send are touched.",
+            "description": "Change an existing task: title, markdown description, priority, tags, assignees, due date, its `handoff` (where it was left), what it waits for (`blockedBy`), which column it sits in (status by name: open, in_progress, done, closed), or which list it lives in (`listId`, to tidy up a task filed in the wrong place). To take a task, pass `claim: true` with `agent.session`: you become an assignee (nobody is removed) and it moves to in progress in one step, atomically. The claim belongs to your session, not to the person: another session of the same token's owner is refused too. It lasts 2 h, and every write of your session on the task (update_task, a comment, a move) renews it; a session that stops writing loses it and another can take the task. If it is already in progress with someone else the answer says so (`claimed: false`, with who, which session and their handoff) and you comment instead of taking it. `release: true` gives it back (you stop being an assignee and, if nobody is left, it returns to open). Send `agent` with every write so it counts as yours. `ifStatus` makes any change conditional on the task still being in that state. A task with open subtasks cannot be moved to done or closed: cac answers 409 `subtasks-open` saying how many are open, so finish or close them first. Needs a token with the `tasks:manage` scope — separate from creating, because this overwrites work someone else may have written. Only the fields you send are touched.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2831,7 +2831,8 @@ fn tool_defs() -> Value {
                     "agent": agent_schema(),
                     "comment": { "type": "string", "description": "Optional. A markdown comment added to the thread after the other changes, in the same call: closing a task is handoff + status + comment at once. Append-only, like add_task_comment (needs `tasks:write`), and like it an internal note unless commentVisibility says public." },
                     "commentVisibility": { "type": "string", "enum": ["internal", "public"], "description": "Who reads `comment`. internal (default): the team. public: the client too, on a task they can see; only when the user asked for it." },
-                    "claim": { "type": "boolean", "description": "Take the task: you become an assignee (the current ones stay) and it moves to in progress, atomically. Refused with `claimed: false` when it is already in progress with someone else." },
+                    "claim": { "type": "boolean", "description": "Take the task: you become an assignee (the current ones stay) and it moves to in progress, atomically. Per session (send `agent.session`), with a 2 h lease that every write of your session on the task renews. Refused with `claimed: false`, saying who and which session, when it is already in progress with someone else or another session." },
+                    "release": { "type": "boolean", "description": "Give back a task you claimed: you stop being an assignee and, if nobody else has it, it returns to open so another can take it. Refused with `released: false` when the claim belongs to another session." },
                     "ifStatus": { "type": "string", "enum": ["pending", "in_progress", "resolved", "closed"], "description": "Only if the task is still in this state; otherwise nothing changes and the answer carries `conflict` with the real state and handoff. Use it when you read the task a while ago." },
                     "blockedBy": { "type": "array", "items": { "type": "string" }, "description": "The tasks this one waits for, by ref (`proteus-12`) or id. Replaces the list; an empty list clears it. get_context then shows it in `blockedBy` and leaves the task out of `ready` while any of them is open." },
                     "status": { "type": "string", "enum": ["open", "in_progress", "done", "closed"], "description": "Move the task to the column of this state in its own list — no get_board needed. This is also how a subtask is ticked off (done)." },
@@ -5988,11 +5989,21 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             }
             // Reclamar va antes que nada: es una operación del servidor (responsable
             // + en curso, de una vez), y si la tarea ya es de otro no se toca nada.
+            // Qué agente escribe: va en cada escritura de la tarea, no sólo en
+            // la que firma. Con su sesión, el servidor sabe de quién es el
+            // reclamo y le renueva el plazo (command-and-control-606).
+            let agent = agent_arg(args)?;
+            if arg_bool(args, "claim") && arg_bool(args, "release") {
+                return Err("Send claim or release, not both".into());
+            }
             let mut claimed = false;
             if arg_bool(args, "claim") {
                 let mut claim = json!({});
                 if let Some(st) = arg_str(args, "ifStatus") {
                     claim["ifStatus"] = json!(st);
+                }
+                if let Some(a) = &agent {
+                    claim["agent"] = a.clone();
                 }
                 match api_post(cfg, &format!("/api/v1/tasks/{}/claim", urlencode(&id)), claim) {
                     Ok(_) => claimed = true,
@@ -6017,11 +6028,6 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             // rellenar, así que no pasa por `arg_str`, que tira lo vacío.
             if let Some(h) = args.get("handoff").and_then(|v| v.as_str()) {
                 body["handoff"] = json!(h);
-                // Qué agente lo escribe: sólo viaja con el handoff, que es lo
-                // único de este PATCH que se firma.
-                if let Some(a) = agent_arg(args)? {
-                    body["agent"] = a;
-                }
             }
             if let Some(l) = &list_id {
                 body["listId"] = json!(l);
@@ -6046,11 +6052,15 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             // `ifStatus` solo no es un cambio: acompaña a otro.
             let only_guard = body.as_object().map(|o| o.keys().all(|k| k == "ifStatus")).unwrap_or(true);
             let comment = arg_str(args, "comment");
-            if only_guard && status_id.is_none() && !claimed && comment.is_none() {
+            let release = arg_bool(args, "release");
+            if only_guard && status_id.is_none() && !claimed && !release && comment.is_none() {
                 return Err(
-                    "Nothing to change: send at least one of title, description, priority, visibility, tags, assignees, dueAt, handoff, blockedBy, listId, claim, status, statusId or comment"
+                    "Nothing to change: send at least one of title, description, priority, visibility, tags, assignees, dueAt, handoff, blockedBy, listId, claim, release, status, statusId or comment"
                         .into(),
                 );
+            }
+            if let Some(a) = &agent {
+                body["agent"] = a.clone();
             }
 
             let mut changed: Vec<&str> = vec![];
@@ -6069,10 +6079,23 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 if let Some(st) = arg_str(args, "ifStatus") {
                     mv["ifStatus"] = json!(st);
                 }
+                if let Some(a) = &agent {
+                    mv["agent"] = a.clone();
+                }
                 if let Err(e) = api_post(cfg, &format!("/api/v1/tasks/{}/move", urlencode(&id)), mv) {
                     return task_conflict(cfg, &id, &e, "moved").ok_or(e).map(Ok)?;
                 }
                 changed.push("statusId");
+            }
+            if release {
+                let mut rel = json!({});
+                if let Some(a) = &agent {
+                    rel["agent"] = a.clone();
+                }
+                if let Err(e) = api_post(cfg, &format!("/api/v1/tasks/{}/release", urlencode(&id)), rel) {
+                    return task_conflict(cfg, &id, &e, "released").ok_or(e).map(Ok)?;
+                }
+                changed.push("release");
             }
             // El comentario, al final: dice lo que ya quedó hecho.
             if let Some(c) = comment {
@@ -8722,7 +8745,7 @@ fn task_conflict(cfg: &Cfg, id: &str, err: &str, verb: &str) -> Option<Value> {
         verb: false,
         "conflict": code,
         "why": if code == "task-claimed-by-other" {
-            "The task is already in progress with someone else: comment on it instead of taking it."
+            "The task is already in progress with someone else, or with another session (`claim` says who and which): comment on it instead of taking it."
         } else {
             "The task is no longer in the state you expected: read it again before changing it."
         },
@@ -8730,6 +8753,9 @@ fn task_conflict(cfg: &Cfg, id: &str, err: &str, verb: &str) -> Option<Value> {
         "assignees": who,
         "handoff": d.get("task").and_then(|t| t.get("handoff")),
         "handoffBy": d.get("handoffBy"),
+        // Quién la tiene de verdad: persona, sesión, rol y hasta cuándo
+        // (command-and-control-606). Puede ser otra sesión del mismo dueño.
+        "claim": d.get("claim"),
     }))
 }
 
@@ -8919,8 +8945,9 @@ fn instructions(state: Option<SkillState>) -> String {
          tasks left in progress by earlier sessions whose work has since been published (released, deployed) are \
          moved to done with a comment saying how you checked; what depends on a person, ask.\n\
          3. THE TASK AND ITS COMMITS. Find or create your task and claim it (update_task claim: true: you become an \
-         assignee and it moves to in progress in one step; if it is already in progress with someone else, comment \
-         instead of taking it). What it waits for goes in blockedBy, not in a comment. End every commit message with its ref, e.g. (proteus-12), so cac links the commit to it; in \
+         assignee and it moves to in progress in one step; the claim is your session's, so send `agent` with its \
+         session on every write: each one renews its 2 h lease; if it is already in progress with someone else, \
+         comment instead of taking it). What it waits for goes in blockedBy, not in a comment. End every commit message with its ref, e.g. (proteus-12), so cac links the commit to it; in \
          a repository cac is not connected to, such as a client's own GitHub organization, leave the commit clean \
          and note the repo and sha in the task instead. Record findings as task comments and decisions with \
          record_decision (a decision that changes supersedes the old one; it is not rewritten); what bit you and \
@@ -11545,7 +11572,7 @@ mod tests {
             if m == "POST" && p.ends_with("/claim") {
                 json!({ "__status": 409, "error": "task-claimed-by-other" })
             } else {
-                json!({ "task": { "id": "t1", "status": "in_progress", "handoff": "Falta la release" }, "handoffBy": "Ana", "assignees": [{ "username": "ana" }], "comments": [] })
+                json!({ "task": { "id": "t1", "status": "in_progress", "handoff": "Falta la release" }, "handoffBy": "Ana", "assignees": [{ "username": "ana" }], "claim": { "userId": "u1", "session": "s-1" }, "comments": [] })
             }
         });
         let out = call_tool(&cfg, "update_task", &json!({ "id": "t1", "claim": true })).unwrap();
@@ -11553,6 +11580,44 @@ mod tests {
         assert_eq!(out["conflict"], "task-claimed-by-other");
         assert_eq!(out["assignees"], json!(["ana"]));
         assert_eq!(out["handoff"], "Falta la release");
+        assert_eq!(out["claim"]["session"], "s-1", "dice qué sesión la tiene");
+    }
+
+    /// El reclamo es de la sesión (command-and-control-606): cada escritura de
+    /// la tarea por `update_task` lleva `agent`, para que el servidor sepa de
+    /// quién es y le renueve el plazo; y `release` la suelta con la misma
+    /// sesión. Roturas que detecta: reclamar, mover o soltar sin `agent`;
+    /// soltar por otra ruta; aceptar claim y release a la vez; o que un rechazo
+    /// al soltar salga como error en vez de `released: false`.
+    #[test]
+    fn every_task_write_sends_the_agent_session() {
+        let (cfg, log) = fake_cac(|_, _, _| json!({ "task": { "id": "t1", "seq": 5, "status": "in_progress" }, "assignees": [], "comments": [] }));
+        let agent = json!({ "role": "builder", "model": "opus", "session": "s-7" });
+        call_tool(&cfg, "update_task", &json!({ "id": "t1", "claim": true, "status": "in_progress", "comment": "voy", "agent": agent })).unwrap();
+        call_tool(&cfg, "update_task", &json!({ "id": "t1", "release": true, "handoff": "a medias", "agent": agent })).unwrap();
+        let calls: Vec<(String, String, Value)> = log.lock().unwrap().clone();
+        let writes: Vec<&(String, String, Value)> = calls.iter().filter(|(m, _, _)| m != "GET").collect();
+        let paths: Vec<&str> = writes.iter().map(|(_, p, _)| p.as_str()).collect();
+        assert_eq!(
+            paths,
+            ["/api/v1/tasks/t1/claim", "/api/v1/tasks/t1/move", "/api/v1/tasks/t1/comments", "/api/v1/tasks/t1", "/api/v1/tasks/t1/release"],
+            "{calls:?}"
+        );
+        for (_, p, b) in &writes {
+            assert_eq!(b["agent"]["session"], "s-7", "{p} sin la sesión: {b}");
+        }
+        assert!(call_tool(&cfg, "update_task", &json!({ "id": "t1", "claim": true, "release": true })).unwrap_err().contains("not both"));
+
+        let (cfg, _) = fake_cac(|m, p, _| {
+            if m == "POST" && p.ends_with("/release") {
+                json!({ "__status": 409, "error": "task-claimed-by-other" })
+            } else {
+                json!({ "task": { "id": "t1", "status": "in_progress" }, "claim": { "userId": "u1", "session": "otra" }, "assignees": [], "comments": [] })
+            }
+        });
+        let out = call_tool(&cfg, "update_task", &json!({ "id": "t1", "release": true, "agent": agent })).unwrap();
+        assert_eq!(out["released"], false);
+        assert_eq!(out["claim"]["session"], "otra");
     }
 
     /// Cerrar o terminar por el MCP una tarea con subtareas abiertas le dice al
@@ -13451,10 +13516,10 @@ mod tests {
     }
 
     /// Lo que escribe un agente dice cuál es: `agent` viaja con el comentario
-    /// y con el handoff, limpio, y no con un PATCH que no firma nada
-    /// (command-and-control-522). Roturas que detecta: no mandar `agent` en
-    /// un comentario (también el de `update_task`) o con el handoff; mandarlo
-    /// en un PATCH sin handoff; dejar pasar un rol que no es texto.
+    /// y con todo PATCH, limpio (command-and-control-522; desde la 606 también
+    /// sin handoff, porque su sesión renueva el reclamo). Roturas que detecta:
+    /// no mandar `agent` en un comentario (también el de `update_task`), con el
+    /// handoff o sin él; dejar pasar un rol que no es texto.
     #[test]
     fn an_agent_says_which_one_it_is_when_it_writes() {
         let (cfg, log) = fake_cac(|_, _, _| json!({ "task": { "id": "t1", "seq": 5 }, "comments": [] }));
@@ -13469,7 +13534,9 @@ mod tests {
         assert!(comments.iter().all(|b| b["agent"] == clean), "{comments:?}");
         let patches: Vec<&Value> = calls.iter().filter(|(m, _, _)| m == "PATCH").map(|(_, _, b)| b).collect();
         assert_eq!(patches[0]["agent"], clean, "con el handoff");
-        assert!(patches[1].get("agent").is_none(), "sin handoff no hay nada que firmar: {}", patches[1]);
+        // Sin handoff no firma nada, pero su sesión renueva el reclamo
+        // (command-and-control-606).
+        assert_eq!(patches[1]["agent"], clean, "sin handoff también: {}", patches[1]);
         let bad = call_tool(&cfg, "add_task_comment", &json!({ "id": "t1", "body": "x", "agent": { "role": 7 } })).unwrap_err();
         assert!(bad.contains("agent.role"), "{bad}");
     }
