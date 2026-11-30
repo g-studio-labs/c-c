@@ -396,7 +396,7 @@ mod tests {
         // El cableado pregunta al sistema qué se puede publicar, no pone valores fijos.
         let voice = include_str!("voice.rs").split_whitespace().collect::<String>();
         assert!(voice.contains("devices.0.capabilities()"), "publishable(cx) no le pregunta al motor");
-        assert!(voice.contains("resolve_publishable(cx.try_global::<Publishable>().copied(),system)"), "publishable(cx) no resuelve con lo que dice el motor");
+        assert!(voice.contains("resolve_publishable(cx.try_global::<Publishable>().copied(),||{"), "publishable(cx) no resuelve con lo que dice el motor");
         let main = include_str!("main.rs").split_whitespace().collect::<String>();
         assert!(main.contains("measuring.install(cx);"), "main.rs no pone Publishable desde lo que midió el motor");
         assert!(main.contains("Measuring::start(move||{letcan=engine.capabilities();"), "main.rs no mide con el motor");
