@@ -71,6 +71,9 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 	// documento, y las tarjetas lo necesitan para `/decision`.
 	docSvc := service.NewDocService(repository.NewDocRepository(db)).WithNotifier(inbox)
 	h := handler.NewTaskHandler(svc, channels, chat, dms, taskRepo, images, store, voice, docSvc)
+	// Las metas (command-and-control-606): sus piezas son tareas, así que
+	// comparten el servicio y el repositorio de tareas.
+	goals := handler.NewGoalHandler(service.NewGoalService(repository.NewGoalRepository(db, taskRepo), svc), h)
 	sources := handler.NewSpaceSourceHandler(service.NewSpaceSourceService(repository.NewSpaceSourceRepository(db)), taskRepo)
 
 	// The navigator: spaces → folders → lists.
@@ -87,6 +90,8 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 		r.Post("/{id}/lists", h.CreateList)
 		r.Post("/{id}/move", h.MoveSpace)
 		r.Post("/{id}/sort", h.SortSpace)
+		// La siguiente pieza lista de cualquier meta activa del espacio.
+		r.Post("/{id}/claim-next", goals.ClaimNextInSpace)
 		// Las fuentes del espacio: lo de fuera que hay que traer y su registro
 		// de reglas (command-and-control-354).
 		r.Get("/{id}/sources", sources.List)
@@ -204,6 +209,18 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 		r.Delete("/{id}/comments/{commentId}", h.DeleteComment)
 		r.Post("/{id}/attachments", h.UploadAttachment)
 		r.Delete("/{id}/attachments/{attachmentId}", h.DeleteAttachment)
+	})
+
+	r.Route("/api/v1/goals", func(r chi.Router) {
+		r.Use(middleware.AuthMiddleware)
+		r.Get("/", goals.List) // ?space=
+		r.Post("/", goals.Create)
+		r.Get("/{id}", goals.Get)
+		r.Patch("/{id}", goals.Update)
+		r.Post("/{id}/status", goals.SetStatus)
+		r.Post("/{id}/pieces", goals.AddPieces)
+		r.Post("/{id}/entries", goals.AddEntry)
+		r.Post("/{id}/claim-next", goals.ClaimNext)
 	})
 
 	// Outside the JWT group: a webview <img> can't send an Authorization header,

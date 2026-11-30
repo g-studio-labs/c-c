@@ -366,6 +366,18 @@ var patWritable = []struct {
 	// agrega. Escribir el mapa de autoridad (/authority/rules) **no** está: lo
 	// cambia una persona en persona, y el handler lo vuelve a mirar.
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/actions/?$`), domain.ScopeTasksWrite},
+	// Las metas (command-and-control-606): crearla, partirla en piezas y
+	// escribir en su registro sólo agregan. Cambiarla, moverla de estado y
+	// reclamar la siguiente pieza cambian lo que hay, como reclamar una tarea.
+	// Activarla y fijarle el presupuesto pasan por aquí con manage, pero el
+	// servicio las niega a cualquier token (domain.GoalOwnerInPerson).
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/goals/?$`), domain.ScopeTasksWrite},
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/goals/[^/]+/pieces/?$`), domain.ScopeTasksWrite},
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/goals/[^/]+/entries/?$`), domain.ScopeTasksWrite},
+	{http.MethodPatch, regexp.MustCompile(`^/api/v1/goals/[^/]+$`), domain.ScopeTasksManage},
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/goals/[^/]+/status/?$`), domain.ScopeTasksManage},
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/goals/[^/]+/claim-next/?$`), domain.ScopeTasksManage},
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/task-spaces/[^/]+/claim-next/?$`), domain.ScopeTasksManage},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/agents/shown$`), scopeSelfReport},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/notes/?$`), domain.ScopeNotesWrite},
 	// Attaching a file to a page is adding, not overwriting — the same append

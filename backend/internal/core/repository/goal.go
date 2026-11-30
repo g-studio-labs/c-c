@@ -1,0 +1,329 @@
+package repository
+
+import (
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/guz-studio/cac/backend/internal/core/domain"
+	"gorm.io/gorm"
+)
+
+var ErrGoalNotFound = errors.New("goal not found")
+
+// GoalRepository: las metas, su registro y claim-next (command-and-control-606).
+type GoalRepository struct {
+	db    *gorm.DB
+	tasks *TaskRepository
+}
+
+func NewGoalRepository(db *gorm.DB, tasks *TaskRepository) *GoalRepository {
+	return &GoalRepository{db: db, tasks: tasks}
+}
+
+func (r *GoalRepository) DB() *gorm.DB { return r.db }
+
+// CreateGoal: el número es el siguiente del espacio, con la fila del espacio
+// bloqueada para que dos metas creadas a la vez no saquen el mismo.
+func (r *GoalRepository) CreateGoal(g *domain.Goal) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`SELECT id FROM task_spaces WHERE id = ? FOR UPDATE`, g.SpaceID).Error; err != nil {
+			return err
+		}
+		var maxSeq int
+		if err := tx.Raw(`SELECT COALESCE(MAX(seq), 0) FROM goals WHERE space_id = ?`, g.SpaceID).
+			Scan(&maxSeq).Error; err != nil {
+			return err
+		}
+		g.Seq = maxSeq + 1
+		return tx.Create(g).Error
+	})
+}
+
+func (r *GoalRepository) FindGoal(id string) (*domain.Goal, error) {
+	var g domain.Goal
+	err := r.db.Where("id = ?", id).First(&g).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrGoalNotFound
+	}
+	return &g, err
+}
+
+// FindGoalByRef: `cac-g3`, entre las organizaciones de quien pregunta.
+func (r *GoalRepository) FindGoalByRef(orgIDs []string, spaceKey string, seq int) (*domain.Goal, error) {
+	var g domain.Goal
+	err := r.db.Table("goals g").Select("g.*").
+		Joins("JOIN task_spaces sp ON sp.id = g.space_id").
+		Where("sp.key = ? AND g.seq = ? AND g.org_id IN ?", spaceKey, seq, orgIDs).
+		Take(&g).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrGoalNotFound
+	}
+	return &g, err
+}
+
+func (r *GoalRepository) ListGoals(spaceID string) ([]domain.Goal, error) {
+	var out []domain.Goal
+	err := r.db.Where("space_id = ?", spaceID).Order("seq DESC").Find(&out).Error
+	return out, err
+}
+
+func (r *GoalRepository) UpdateGoal(id string, fields map[string]any) error {
+	if len(fields) == 0 {
+		return nil
+	}
+	return r.db.Model(&domain.Goal{}).Where("id = ?", id).Updates(fields).Error
+}
+
+// SetGoalStatus: el cambio de estado sólo si sigue en el que se leyó, y su
+// línea en el registro, en una transacción. Falso si otro lo cambió antes.
+func (r *GoalRepository) SetGoalStatus(id string, from, to domain.GoalStatus, fields map[string]any, entry *domain.GoalEntry) (bool, error) {
+	changed := false
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		if fields == nil {
+			fields = map[string]any{}
+		}
+		fields["status"] = to
+		res := tx.Model(&domain.Goal{}).Where("id = ? AND status = ?", id, from).Updates(fields)
+		if res.Error != nil || res.RowsAffected == 0 {
+			return res.Error
+		}
+		changed = true
+		if entry != nil {
+			return tx.Create(entry).Error
+		}
+		return nil
+	})
+	return changed, err
+}
+
+// AddEntry: una línea más del registro. Un gasto declarado suma al de la meta
+// en la misma transacción.
+func (r *GoalRepository) AddEntry(e *domain.GoalEntry) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(e).Error; err != nil {
+			return err
+		}
+		if e.Kind == domain.GoalEntrySpend && e.USD != nil && *e.USD > 0 {
+			return tx.Exec(`UPDATE goals SET spent_usd = spent_usd + ?, updated_at = ? WHERE id = ?`,
+				*e.USD, time.Now(), e.GoalID).Error
+		}
+		return nil
+	})
+}
+
+func (r *GoalRepository) Entries(goalID string, limit int) ([]domain.GoalEntry, error) {
+	var out []domain.GoalEntry
+	err := r.db.Where("goal_id = ?", goalID).Order("created_at DESC").Limit(limit).Find(&out).Error
+	return out, err
+}
+
+// LastVerdicts: el último veredicto de cada pieza de la meta.
+func (r *GoalRepository) LastVerdicts(goalID string) (map[string]domain.GoalEntry, error) {
+	var rows []domain.GoalEntry
+	err := r.db.Raw(`SELECT DISTINCT ON (item_id) * FROM goal_entries
+		WHERE goal_id = ? AND kind = ? AND item_id IS NOT NULL
+		ORDER BY item_id, created_at DESC`, goalID, domain.GoalEntryVerdict).Scan(&rows).Error
+	out := map[string]domain.GoalEntry{}
+	for _, e := range rows {
+		out[*e.ItemID] = e
+	}
+	return out, err
+}
+
+// SpentByPiece: el gasto declarado de cada pieza de la meta.
+func (r *GoalRepository) SpentByPiece(goalID string) (map[string]float64, error) {
+	type row struct {
+		ItemID string
+		USD    float64
+	}
+	var rows []row
+	err := r.db.Raw(`SELECT item_id, COALESCE(SUM(usd), 0) AS usd FROM goal_entries
+		WHERE goal_id = ? AND kind = ? AND item_id IS NOT NULL GROUP BY item_id`,
+		goalID, domain.GoalEntrySpend).Scan(&rows).Error
+	out := map[string]float64{}
+	for _, x := range rows {
+		out[x.ItemID] = x.USD
+	}
+	return out, err
+}
+
+// Pieces: las piezas de una meta, por su rango.
+func (r *GoalRepository) Pieces(goalID string) ([]domain.Item, error) {
+	var out []domain.Item
+	err := r.db.Where("goal_id = ?", goalID).Order("rank, created_at, id").Find(&out).Error
+	return out, err
+}
+
+// OpenPieces: las piezas que no están ni hechas ni cerradas.
+func (r *GoalRepository) OpenPieces(goalID string) ([]domain.Item, error) {
+	var out []domain.Item
+	err := r.db.Where("goal_id = ? AND status IN ?", goalID,
+		[]domain.ReportStatus{domain.ReportPending, domain.ReportInProgress}).
+		Order("rank, created_at, id").Find(&out).Error
+	return out, err
+}
+
+// BlocksAmong: de cada una de esas tareas, de cuáles depende directamente.
+func (r *GoalRepository) BlocksAmong(itemIDs []string) (map[string][]string, error) {
+	out := map[string][]string{}
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	var rows []domain.ItemBlock
+	if err := r.db.Where("item_id IN ?", itemIDs).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, b := range rows {
+		out[b.ItemID] = append(out[b.ItemID], b.BlockedByID)
+	}
+	return out, nil
+}
+
+// Progress: piezas por estado de cada meta.
+func (r *GoalRepository) Progress(goalIDs []string) (map[string]domain.GoalProgress, error) {
+	out := map[string]domain.GoalProgress{}
+	if len(goalIDs) == 0 {
+		return out, nil
+	}
+	type row struct {
+		GoalID string
+		Status domain.ReportStatus
+		N      int64
+	}
+	var rows []row
+	if err := r.db.Raw(`SELECT goal_id, status, COUNT(*) AS n FROM items
+		WHERE goal_id IN ? AND deleted_at IS NULL GROUP BY goal_id, status`, goalIDs).
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, x := range rows {
+		p := out[x.GoalID]
+		p.Total += x.N
+		switch x.Status.Canonical() {
+		case domain.ReportPending:
+			p.Pending += x.N
+		case domain.ReportInProgress:
+			p.InProgress += x.N
+		case domain.ReportResolved:
+			p.Resolved += x.N
+		case domain.ReportClosed:
+			p.Closed += x.N
+		}
+		out[x.GoalID] = p
+	}
+	return out, nil
+}
+
+// ─── claim-next ───────────────────────────────────────────────────────────────
+
+// ClaimScope: dónde se busca: una meta, o todas las activas de un espacio.
+type ClaimScope struct {
+	GoalID  string
+	SpaceID string
+}
+
+func (s ClaimScope) where() string {
+	if s.GoalID != "" {
+		return "g.id = @goal"
+	}
+	return "g.space_id = @space"
+}
+
+// readyPieceSQL: la siguiente pieza que un agente puede tomar, cada condición
+// por algo:
+//
+//   - de una meta activa (una en borrador o pausada no reparte);
+//   - viva y no archivada;
+//   - pendiente (en curso ya es de alguien; hecha o cerrada, de nadie);
+//   - para un agente (`auto` o `approve`; `manual` es de una persona);
+//   - sin esperar a otra tarea abierta (`blockedBy`);
+//   - sin un pedido abierto a una persona.
+//
+// Una pieza pendiente no tiene reclamo: salir de en curso lo borra por las dos
+// puertas (TestLeavingInProgressDropsTheClaimThroughBothDoors), y el reclamo lo
+// decide de todos modos el UPDATE de la fase 0, en la misma transacción.
+//
+// `FOR UPDATE OF i SKIP LOCKED`: dos agentes a la vez se llevan dos piezas
+// distintas, sin esperarse; `OF i` bloquea sólo la pieza y no la meta, que si
+// no dejaría a todos los demás sin ninguna de sus piezas.
+const readyPieceSQL = `SELECT i.id, i.goal_id FROM items i
+	JOIN goals g ON g.id = i.goal_id
+	WHERE %SCOPE%
+		AND g.status = 'active'
+		AND i.deleted_at IS NULL
+		AND i.archived_at IS NULL
+		AND i.status = 'pending'
+		AND i.autonomy IN ('auto', 'approve')
+		AND NOT EXISTS (SELECT 1 FROM item_blocks b JOIN items x ON x.id = b.blocked_by_id
+			WHERE b.item_id = i.id AND x.deleted_at IS NULL AND x.status IN ('pending', 'in_progress'))
+		AND NOT EXISTS (SELECT 1 FROM requests q WHERE q.task_id = i.id AND q.status = 'open')
+	ORDER BY i.rank, i.created_at, i.id
+	LIMIT 1
+	FOR UPDATE OF i SKIP LOCKED`
+
+func scoped(sql string, s ClaimScope) string {
+	return strings.ReplaceAll(sql, "%SCOPE%", s.where())
+}
+
+// ClaimedPiece: la pieza que se llevó claim-next.
+type ClaimedPiece struct {
+	TaskID string
+	GoalID string
+}
+
+// ClaimNext: elige y reclama la siguiente pieza en una sola transacción: el
+// SELECT la bloquea y el UPDATE de Claim (fase 0) la pasa a en curso con quien
+// pide de responsable. Nil sin error: no había ninguna lista (o la que había la
+// estaba tomando otro).
+func (r *GoalRepository) ClaimNext(scope ClaimScope, a ClaimAttempt) (*ClaimedPiece, error) {
+	var out *ClaimedPiece
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		var rows []struct {
+			ID     string
+			GoalID string
+		}
+		if err := tx.Raw(scoped(readyPieceSQL, scope), map[string]any{
+			"goal": scope.GoalID, "space": scope.SpaceID,
+		}).Scan(&rows).Error; err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		a.TaskID, a.From = rows[0].ID, domain.ReportPending
+		won, err := r.tasks.claimIn(tx, a)
+		if err != nil || !won {
+			return err
+		}
+		out = &ClaimedPiece{TaskID: rows[0].ID, GoalID: rows[0].GoalID}
+		return nil
+	})
+	return out, err
+}
+
+// PieceCounts: cómo están las piezas abiertas de las metas activas del
+// alcance, para decir por qué no había ninguna.
+func (r *GoalRepository) PieceCounts(scope ClaimScope) (domain.PieceCounts, error) {
+	var c domain.PieceCounts
+	args := map[string]any{"goal": scope.GoalID, "space": scope.SpaceID}
+	if err := r.db.Raw(scoped(`SELECT COUNT(*) FROM goals g WHERE %SCOPE% AND g.status = 'active'`, scope), args).
+		Scan(&c.ActiveGoals).Error; err != nil {
+		return c, err
+	}
+	const waiting = `(EXISTS (SELECT 1 FROM item_blocks b JOIN items x ON x.id = b.blocked_by_id
+			WHERE b.item_id = i.id AND x.deleted_at IS NULL AND x.status IN ('pending', 'in_progress'))
+		OR EXISTS (SELECT 1 FROM requests q WHERE q.task_id = i.id AND q.status = 'open'))`
+	var n domain.PieceCounts
+	err := r.db.Raw(scoped(`SELECT
+			COUNT(*) FILTER (WHERE i.status = 'pending') AS pending,
+			COUNT(*) FILTER (WHERE i.status = 'in_progress') AS in_progress,
+			COUNT(*) FILTER (WHERE i.status = 'pending' AND `+waiting+`) AS waiting,
+			COUNT(*) FILTER (WHERE i.status = 'pending' AND NOT `+waiting+`
+				AND i.autonomy NOT IN ('auto', 'approve')) AS manual
+		FROM items i JOIN goals g ON g.id = i.goal_id
+		WHERE %SCOPE% AND g.status = 'active' AND i.deleted_at IS NULL AND i.archived_at IS NULL`, scope), args).
+		Scan(&n).Error
+	n.ActiveGoals = c.ActiveGoals
+	return n, err
+}

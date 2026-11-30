@@ -84,6 +84,19 @@ pub struct Task {
     pub handoff_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff_by_id: Option<String>,
+    /// Cuánto puede hacer un agente solo: `manual`, `approve` o `auto`
+    /// (command-and-control-501). El servidor la manda siempre.
+    #[serde(default)]
+    pub autonomy: String,
+    /// La meta de la que es pieza, si lo es (command-and-control-606).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal_id: Option<String>,
+    /// Las rutas o módulos que la pieza declara tocar.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub touches: Vec<String>,
+    /// Quién fusionará su PR.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewer_user_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_by_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

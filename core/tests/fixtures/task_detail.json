@@ -31,6 +31,12 @@
     "handoff": "Dónde quedó.",
     "handoffAt": "2026-11-14T20:17:40Z",
     "handoffById": "u1",
+    "autonomy": "auto",
+    "goalId": "goal1",
+    "touches": [
+      "backend/internal/core"
+    ],
+    "reviewerUserId": "u2",
     "createdById": "u1",
     "archivedAt": "2026-11-14T20:17:40Z"
   },

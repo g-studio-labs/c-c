@@ -187,6 +187,8 @@ func DBConnection() {
 		// El mapa de autoridad y lo que los agentes hicieron solos
 		// (command-and-control-605). Ver domain/authority.go.
 		&domain.AuthorityRule{}, &domain.ActionRecord{},
+		// Las metas y su registro de sólo agregar (command-and-control-606).
+		&domain.Goal{}, &domain.GoalEntry{},
 		// Lo que mordió, atado a servidores y áreas (command-and-control-289).
 		&domain.Incident{}, &domain.IncidentServer{}, &domain.IncidentArea{}, &domain.IncidentCommit{}, &domain.IncidentGuard{},
 		// Lo que GitHub tiene enlazado a cada tarea (ver domain/github.go).

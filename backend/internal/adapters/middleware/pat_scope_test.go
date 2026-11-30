@@ -46,6 +46,15 @@ func TestEachEndpointAsksForTheRightScope(t *testing.T) {
 		{http.MethodPost, "/api/v1/tasks/abc/claim", domain.ScopeTasksManage},
 		// Y soltarla (update_task release), con el mismo permiso.
 		{http.MethodPost, "/api/v1/tasks/abc/release", domain.ScopeTasksManage},
+		// Las metas (command-and-control-606): crear, partir y anotar agregan;
+		// cambiarla, su estado y reclamar la siguiente pieza cambian.
+		{http.MethodPost, "/api/v1/goals", domain.ScopeTasksWrite},
+		{http.MethodPost, "/api/v1/goals/abc/pieces", domain.ScopeTasksWrite},
+		{http.MethodPost, "/api/v1/goals/abc/entries", domain.ScopeTasksWrite},
+		{http.MethodPatch, "/api/v1/goals/abc", domain.ScopeTasksManage},
+		{http.MethodPost, "/api/v1/goals/abc/status", domain.ScopeTasksManage},
+		{http.MethodPost, "/api/v1/goals/abc/claim-next", domain.ScopeTasksManage},
+		{http.MethodPost, "/api/v1/task-spaces/abc/claim-next", domain.ScopeTasksManage},
 		{http.MethodPost, "/api/v1/notes/", domain.ScopeNotesWrite},
 		// Append-only, like creating the page it hangs off.
 		{http.MethodPost, "/api/v1/notes/abc/attachments", domain.ScopeNotesWrite},

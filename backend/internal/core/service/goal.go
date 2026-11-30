@@ -1,0 +1,494 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/guz-studio/cac/backend/internal/core/domain"
+	"github.com/guz-studio/cac/backend/internal/core/repository"
+)
+
+var (
+	ErrGoalStatusChanged   = errors.New("the goal changed state meanwhile; read it again")
+	ErrGoalClosed          = errors.New("the goal is done or abandoned: it takes no new pieces")
+	ErrPieceNotInGoal      = errors.New("that task is not a piece of this goal")
+	ErrPieceBadAfter       = errors.New("a piece can only wait for another piece of the same batch, by its position")
+	ErrGoalPersonNotMember = errors.New("the goal's owner and a piece's reviewer must be members of its organization")
+	ErrGoalListOtherOrg    = errors.New("that list belongs to another organization than the goal")
+)
+
+// GoalService: las metas (command-and-control-606, fase 1). Las piezas son
+// tareas normales, así que crear y reclamar pasa por TaskService: la misma
+// numeración, la misma línea en el hilo, el mismo reclamo de la fase 0.
+type GoalService struct {
+	goals *repository.GoalRepository
+	tasks *TaskService
+}
+
+func NewGoalService(goals *repository.GoalRepository, tasks *TaskService) *GoalService {
+	return &GoalService{goals: goals, tasks: tasks}
+}
+
+func (s *GoalService) FindGoal(id string) (*domain.Goal, error) { return s.goals.FindGoal(id) }
+
+// FindGoalByIDOrRef: por su id o por su ref (`cac-g3`).
+func (s *GoalService) FindGoalByIDOrRef(orgIDs []string, key string) (*domain.Goal, error) {
+	if space, seq, ok := domain.ParseGoalRef(key); ok {
+		return s.goals.FindGoalByRef(orgIDs, space, seq)
+	}
+	return s.goals.FindGoal(key)
+}
+
+func (s *GoalService) member(orgID, userID string) bool {
+	_, err := s.tasks.orgs.GetMembership(orgID, userID)
+	return err == nil
+}
+
+// signed: quién y por dónde escribe, para la meta y su registro.
+func signed(ctx context.Context) (string, domain.AgentStamp) {
+	if a := domain.AgentFrom(ctx); a != nil {
+		return domain.ViaMCP, *a
+	}
+	return domain.ViaApp, domain.AgentStamp{}
+}
+
+// Create: una meta nueva, en borrador. Con un token el dueño es la persona del
+// token salvo que diga otra; el presupuesto sólo lo pone el dueño en persona.
+func (s *GoalService) Create(ctx context.Context, c *domain.ClaimsJWT, space *domain.TaskSpace, req domain.CreateGoalRequest) (*domain.Goal, error) {
+	owner := strings.TrimSpace(req.OwnerUserID)
+	if owner == "" {
+		owner = c.UserID
+	}
+	if !s.member(space.OrgID, owner) {
+		return nil, ErrGoalPersonNotMember
+	}
+	via, agent := signed(ctx)
+	g := &domain.Goal{
+		OrgID: space.OrgID, SpaceID: space.ID, Title: strings.TrimSpace(req.Title),
+		Objective: req.Objective, SourceKind: req.SourceKind, SourceURL: req.SourceURL,
+		DoneCriterion: req.DoneCriterion, OwnerUserID: owner, SpecPageID: req.SpecPageID,
+		Status: domain.GoalDraft, WipPerReviewer: 5,
+		CreatedByID: c.UserID, CreatedVia: via, Agent: agent,
+	}
+	if g.SourceKind == "" {
+		g.SourceKind = domain.GoalSourceManual
+	}
+	if req.WipPerReviewer != nil {
+		g.WipPerReviewer = *req.WipPerReviewer
+	}
+	if req.BudgetUSD != nil && *req.BudgetUSD > 0 {
+		if err := domain.GoalOwnerInPerson(c, g); err != nil {
+			return nil, err
+		}
+		g.BudgetUSD = *req.BudgetUSD
+	}
+	if err := s.goals.CreateGoal(g); err != nil {
+		return nil, err
+	}
+	return g, nil
+}
+
+// Update: cambia lo que se dice de la meta. El presupuesto y el dueño, sólo
+// su dueño en persona; una meta cerrada no se edita.
+func (s *GoalService) Update(ctx context.Context, c *domain.ClaimsJWT, g *domain.Goal, req domain.UpdateGoalRequest) error {
+	if g.Status == domain.GoalDone || g.Status == domain.GoalAbandoned {
+		return ErrGoalClosed
+	}
+	fields := map[string]any{}
+	if req.BudgetUSD != nil || req.OwnerUserID != nil {
+		if err := domain.GoalOwnerInPerson(c, g); err != nil {
+			return err
+		}
+	}
+	if req.OwnerUserID != nil {
+		owner := strings.TrimSpace(*req.OwnerUserID)
+		if !s.member(g.OrgID, owner) {
+			return ErrGoalPersonNotMember
+		}
+		fields["owner_user_id"] = owner
+	}
+	if req.BudgetUSD != nil {
+		fields["budget_usd"] = *req.BudgetUSD
+	}
+	if req.Title != nil {
+		fields["title"] = strings.TrimSpace(*req.Title)
+	}
+	if req.Objective != nil {
+		fields["objective"] = *req.Objective
+	}
+	if req.SourceKind != nil {
+		fields["source_kind"] = *req.SourceKind
+	}
+	if req.SourceURL != nil {
+		fields["source_url"] = *req.SourceURL
+	}
+	if req.DoneCriterion != nil {
+		fields["done_criterion"] = *req.DoneCriterion
+	}
+	if req.SpecPageID != nil {
+		fields["spec_page_id"] = strings.TrimSpace(*req.SpecPageID)
+	}
+	if req.WipPerReviewer != nil {
+		fields["wip_per_reviewer"] = *req.WipPerReviewer
+	}
+	return s.goals.UpdateGoal(g.ID, fields)
+}
+
+// piecesOf: las piezas abiertas de la meta con sus dependencias directas,
+// como las pide la regla de `touches`.
+func (s *GoalService) piecesOf(goalID string) ([]domain.PieceTouches, error) {
+	open, err := s.goals.OpenPieces(goalID)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, len(open))
+	for i, p := range open {
+		ids[i] = p.ID
+	}
+	blocks, err := s.goals.BlocksAmong(ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.PieceTouches, len(open))
+	for i, p := range open {
+		out[i] = domain.PieceTouches{ID: p.ID, Title: p.Title, Touches: p.Touches, WaitsFor: blocks[p.ID]}
+	}
+	return out, nil
+}
+
+// SetStatus: la máquina de la meta (domain.GoalTransitionCheck), y al activar
+// también que las piezas abiertas sean independientes.
+func (s *GoalService) SetStatus(ctx context.Context, c *domain.ClaimsJWT, g *domain.Goal, req domain.GoalStatusRequest) error {
+	pieces, err := s.piecesOf(g.ID)
+	if err != nil {
+		return err
+	}
+	if err := domain.GoalTransitionCheck(c, g, req.Status, int64(len(pieces))); err != nil {
+		return err
+	}
+	if req.Status == domain.GoalActive {
+		if pairs := domain.OverlappingPieces(pieces); len(pairs) > 0 {
+			return &domain.PiecesOverlapError{Pairs: pairs}
+		}
+	}
+	now := s.tasks.clock()
+	fields := map[string]any{"updated_at": now}
+	switch req.Status {
+	case domain.GoalActive:
+		fields["activated_at"] = now
+	case domain.GoalDone, domain.GoalAbandoned:
+		fields["closed_at"] = now
+	}
+	via, agent := signed(ctx)
+	body := fmt.Sprintf("%s → %s", g.Status, req.Status)
+	if note := strings.TrimSpace(req.Note); note != "" {
+		body += "\n\n" + note
+	}
+	entry := &domain.GoalEntry{GoalID: g.ID, Kind: domain.GoalEntryStatus, Body: body,
+		AuthorID: c.UserID, Via: via, Agent: agent}
+	changed, err := s.goals.SetGoalStatus(g.ID, g.Status, req.Status, fields, entry)
+	if err != nil {
+		return err
+	}
+	if !changed {
+		return ErrGoalStatusChanged
+	}
+	return nil
+}
+
+// AddPieces: parte la meta en piezas, en lote. Antes de crear nada comprueba
+// que las nuevas y las abiertas que ya había no se solapen sin esperar unas a
+// otras (`pieces-overlap`); si no, no crea ninguna. Las piezas nacen
+// internas, aunque la lista sea de un cliente: un agente que parte una meta no
+// gasta folios ni publica en el tablero de nadie.
+func (s *GoalService) AddPieces(ctx context.Context, c *domain.ClaimsJWT, g *domain.Goal, req domain.AddPiecesRequest) ([]*domain.TaskDetail, error) {
+	if g.Status == domain.GoalDone || g.Status == domain.GoalAbandoned {
+		return nil, ErrGoalClosed
+	}
+	lists := map[string]*domain.TaskList{}
+	listOf := func(id string) (*domain.TaskList, error) {
+		if l, ok := lists[id]; ok {
+			return l, nil
+		}
+		l, err := s.tasks.FindList(id)
+		if err != nil {
+			return nil, err
+		}
+		sp, err := s.tasks.FindSpace(l.SpaceID)
+		if err != nil {
+			return nil, err
+		}
+		if sp.OrgID != g.OrgID {
+			return nil, ErrGoalListOtherOrg
+		}
+		lists[id] = l
+		return l, nil
+	}
+	anchor := &domain.Task{OrgID: g.OrgID}
+	existing, err := s.piecesOf(g.ID)
+	if err != nil {
+		return nil, err
+	}
+	all := append([]domain.PieceTouches{}, existing...)
+	blockers := make([][]string, len(req.Pieces))
+	for i, p := range req.Pieces {
+		listID := req.ListID
+		if p.ListID != "" {
+			listID = p.ListID
+		}
+		if _, err := listOf(listID); err != nil {
+			return nil, err
+		}
+		if p.ReviewerUserID != "" && !s.member(g.OrgID, p.ReviewerUserID) {
+			return nil, ErrGoalPersonNotMember
+		}
+		ids, err := s.tasks.resolveBlockers(anchor, p.BlockedBy)
+		if err != nil {
+			return nil, err
+		}
+		blockers[i] = ids
+		waits := append([]string{}, ids...)
+		for _, a := range p.After {
+			if a < 0 || a >= len(req.Pieces) || a == i {
+				return nil, ErrPieceBadAfter
+			}
+			waits = append(waits, fmt.Sprintf("new:%d", a))
+		}
+		all = append(all, domain.PieceTouches{ID: fmt.Sprintf("new:%d", i), Title: p.Title,
+			Touches: p.Touches, WaitsFor: waits})
+	}
+	if pairs := domain.OverlappingPieces(all); len(pairs) > 0 {
+		return nil, &domain.PiecesOverlapError{Pairs: pairs}
+	}
+
+	created := make([]*domain.Task, len(req.Pieces))
+	for i, p := range req.Pieces {
+		listID := req.ListID
+		if p.ListID != "" {
+			listID = p.ListID
+		}
+		l, _ := listOf(listID)
+		autonomy := p.Autonomy
+		if autonomy == "" {
+			autonomy = domain.AutonomyManual
+		}
+		touches := make([]string, 0, len(p.Touches))
+		for _, t := range p.Touches {
+			touches = append(touches, domain.NormalizeTouch(t))
+		}
+		t, err := s.tasks.CreateTask(ctx, l, g.OrgID, c.UserID, domain.CreateTaskRequest{
+			Title: strings.TrimSpace(p.Title), Description: p.Brief,
+			Visibility: domain.VisibilityInternal, Autonomy: autonomy,
+			Piece: &domain.PieceFields{GoalID: g.ID, Touches: touches, ReviewerUserID: p.ReviewerUserID},
+		})
+		if err != nil {
+			return nil, err
+		}
+		created[i] = t
+	}
+	for i, p := range req.Pieces {
+		ids := blockers[i]
+		for _, a := range p.After {
+			ids = append(ids, created[a].ID)
+		}
+		if len(ids) > 0 {
+			if err := s.tasks.repo.SetBlockers(created[i].ID, ids); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	out := make([]*domain.TaskDetail, 0, len(created))
+	refs := make([]string, 0, len(created))
+	for _, t := range created {
+		d, err := s.tasks.Detail(t.ID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+		refs = append(refs, fmt.Sprintf("- %s «%s»", d.Ref, t.Title))
+	}
+	via, agent := signed(ctx)
+	body := strings.TrimSpace(req.Note)
+	if body != "" {
+		body += "\n\n"
+	}
+	body += strings.Join(refs, "\n")
+	if err := s.goals.AddEntry(&domain.GoalEntry{GoalID: g.ID, Kind: domain.GoalEntrySplit, Body: body,
+		AuthorID: c.UserID, Via: via, Agent: agent}); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+// AddEntry: una línea en el registro de la meta. Si nombra una pieza, tiene
+// que ser de esta meta.
+func (s *GoalService) AddEntry(ctx context.Context, c *domain.ClaimsJWT, g *domain.Goal, req domain.AddGoalEntryRequest) (*domain.GoalEntry, error) {
+	via, agent := signed(ctx)
+	e := &domain.GoalEntry{GoalID: g.ID, Kind: req.Kind, Body: req.Body, USD: req.USD,
+		AuthorID: c.UserID, Via: via, Agent: agent}
+	if req.ItemID != "" {
+		ids, err := s.tasks.resolveBlockers(&domain.Task{OrgID: g.OrgID}, []string{req.ItemID})
+		if err != nil || len(ids) != 1 {
+			return nil, ErrPieceNotInGoal
+		}
+		t, err := s.tasks.FindTask(ids[0])
+		if err != nil || t.GoalID == nil || *t.GoalID != g.ID {
+			return nil, ErrPieceNotInGoal
+		}
+		e.ItemID = &t.ID
+	}
+	if req.DecisionID != "" {
+		e.DecisionID = &req.DecisionID
+	}
+	if err := s.goals.AddEntry(e); err != nil {
+		return nil, err
+	}
+	if e.ItemID != nil {
+		s.tasks.renewClaim(ctx, *e.ItemID, c.UserID)
+	}
+	return e, nil
+}
+
+// ClaimNext: la siguiente pieza lista para un agente, reclamada por su sesión
+// en la misma transacción que la elige (GoalRepository.ClaimNext). Sin
+// ninguna, NothingReadyError con el motivo.
+func (s *GoalService) ClaimNext(ctx context.Context, actorID string, scope repository.ClaimScope) (*domain.ClaimNextResponse, error) {
+	session, role := "", ""
+	if a := domain.AgentFrom(ctx); a != nil {
+		session, role = a.Session, a.Role
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		piece, err := s.goals.ClaimNext(scope, repository.ClaimAttempt{
+			UserID: actorID, Session: session, Role: role,
+			Rank: s.tasks.rankBetween("items", "", ""), Now: s.tasks.clock(), Lease: domain.ClaimLease,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if piece == nil {
+			break
+		}
+		task, err := s.tasks.FindTask(piece.TaskID)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.tasks.afterStatusChange(ctx, task, actorID, domain.ReportPending, domain.ReportInProgress); err != nil {
+			return nil, err
+		}
+		d, err := s.tasks.Detail(piece.TaskID)
+		if err != nil {
+			return nil, err
+		}
+		return &domain.ClaimNextResponse{GoalID: piece.GoalID, Task: d}, nil
+	}
+	counts, err := s.goals.PieceCounts(scope)
+	if err != nil {
+		return nil, err
+	}
+	return nil, &domain.NothingReadyError{Reason: domain.NothingReadyFor(counts), Counts: counts}
+}
+
+func (s *GoalService) summaries(goals []domain.Goal) ([]domain.GoalSummary, error) {
+	ids := make([]string, len(goals))
+	for i, g := range goals {
+		ids[i] = g.ID
+	}
+	progress, err := s.goals.Progress(ids)
+	if err != nil {
+		return nil, err
+	}
+	keys := map[string]string{}
+	out := make([]domain.GoalSummary, len(goals))
+	for i, g := range goals {
+		key, ok := keys[g.SpaceID]
+		if !ok {
+			if sp, err := s.tasks.FindSpace(g.SpaceID); err == nil {
+				key = sp.Key
+			}
+			keys[g.SpaceID] = key
+		}
+		out[i] = domain.GoalSummary{Goal: g, Ref: domain.GoalRef(key, g.Seq),
+			OwnerName: s.tasks.repo.DisplayName(g.OwnerUserID), Progress: progress[g.ID]}
+	}
+	return out, nil
+}
+
+func (s *GoalService) List(spaceID string) ([]domain.GoalSummary, error) {
+	goals, err := s.goals.ListGoals(spaceID)
+	if err != nil {
+		return nil, err
+	}
+	return s.summaries(goals)
+}
+
+// Detail: la meta con cada pieza (quién la tiene, su PR, su último veredicto y
+// su gasto) y las últimas entradas de su registro.
+func (s *GoalService) Detail(g *domain.Goal) (*domain.GoalDetail, error) {
+	sums, err := s.summaries([]domain.Goal{*g})
+	if err != nil {
+		return nil, err
+	}
+	pieces, err := s.goals.Pieces(g.ID)
+	if err != nil {
+		return nil, err
+	}
+	verdicts, err := s.goals.LastVerdicts(g.ID)
+	if err != nil {
+		return nil, err
+	}
+	spent, err := s.goals.SpentByPiece(g.ID)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := s.goals.Entries(g.ID, 50)
+	if err != nil {
+		return nil, err
+	}
+	now := s.tasks.clock()
+	out := &domain.GoalDetail{GoalSummary: sums[0], Pieces: []domain.GoalPiece{}, Entries: entries}
+	for _, p := range pieces {
+		gp := domain.GoalPiece{
+			ID: p.ID, Title: p.Title, Status: p.Status, Autonomy: p.Autonomy,
+			Touches: p.Touches, BlockedBy: []domain.TaskBlocker{}, PullRequests: []domain.GoalPiecePR{},
+			SpentUSD: spent[p.ID],
+		}
+		if gp.Touches == nil {
+			gp.Touches = []string{}
+		}
+		if p.ReviewerUserID != nil {
+			gp.ReviewerUserID = *p.ReviewerUserID
+		}
+		if p.ProjectID == "" {
+			if sp, err := s.tasks.FindSpace(p.SpaceID); err == nil {
+				gp.Ref = domain.SpaceTaskRef(sp.Key, p.Seq)
+			}
+		}
+		if c := p.LiveClaim(now); c != nil {
+			c.Name = s.tasks.repo.DisplayName(c.UserID)
+			gp.Claim = c
+		}
+		if bs, err := s.tasks.repo.BlockersOf(p.ID); err == nil {
+			for _, b := range bs {
+				gp.BlockedBy = append(gp.BlockedBy, domain.TaskBlocker{
+					ID: b.ID, Ref: s.tasks.blockerRef(b), Title: b.Title, Status: b.Status,
+					Open: b.Status == domain.ReportPending || b.Status == domain.ReportInProgress,
+				})
+			}
+		}
+		if git, err := s.tasks.repo.GitLinks(p.ID); err == nil && git != nil {
+			for _, pr := range git.PRs {
+				gp.PullRequests = append(gp.PullRequests, domain.GoalPiecePR{
+					Number: pr.Key, Repo: pr.RepoFullName, URL: pr.HTMLURL, State: pr.State})
+			}
+		}
+		if v, ok := verdicts[p.ID]; ok {
+			v := v
+			gp.LastVerdict = &v
+		}
+		out.Pieces = append(out.Pieces, gp)
+	}
+	return out, nil
+}
