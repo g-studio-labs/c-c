@@ -21,7 +21,7 @@ declare -A LINKS=(
   [my-work]="-"
   [requests]="cac://requests"
   [organization]="cac://organization"
-  [task]="cac://tasks?task=t1"
+  [task]="cac://tasks?task=7b1f3c2e-5a4d-4e8b-9c6a-1d2e3f4a5b6c"
 )
 
 if [[ "${1:-}" == --list ]]; then
@@ -40,7 +40,8 @@ for screen in "$@"; do
 done
 
 # The native app is never built on jose's machine (CLAUDE.md): only in the box.
-if [[ "$PWD" != /work/* ]]; then
+# remote.sh says it: where the box runs this, CAC_BOX=1. Where the path is /work is not a fact about the box.
+if [[ "${CAC_BOX:-}" != 1 ]]; then
   echo "visual-pass: run it in the build box: scripts/remote.sh --out captures -- scripts/visual-pass.sh <screens>" >&2
   exit 2
 fi
@@ -83,11 +84,20 @@ for _ in $(seq 50); do
 done
 grep -q listening "$work/server.log" || { cat "$work/server.log" >&2; echo "visual-pass: the fake backend did not start" >&2; exit 1; }
 
+# The window the size of the screen and at its corner, so the capture is the app and nothing else.
+fit_window() {
+  local wid
+  wid="$(DISPLAY="$display" xdotool search --pid "$1" 2>/dev/null | head -1)" || true
+  [[ -z "$wid" ]] || DISPLAY="$display" xdotool windowmove "$wid" 0 0 windowsize "$wid" 1400 900 2>/dev/null || true
+}
+
 capture() {
   local screen="$1" link="${LINKS[$1]}" data="$work/data-$1"
   mkdir -p "$data/cac-desktop" "$work/run-$1"
   chmod 700 "$work/run-$1"
   printf '%s' '{"session":{"id":"u1","username":"ana","name":"Ana Ruiz"},"accessToken":"access","refreshToken":"refresh"}' >"$data/cac-desktop/session.json"
+  local mark
+  mark="$(wc -l <"$work/server.log")"
   local args=()
   [[ "$link" == "-" ]] || args=("$link")
   env -u WAYLAND_DISPLAY DISPLAY="$display" VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
@@ -101,7 +111,8 @@ capture() {
   sleep 8
   while :; do
     kill -0 "$app" 2>/dev/null || { tail -20 "$work/app-$screen.log" >&2; echo "visual-pass: cac-desktop died before «$screen» was captured" >&2; return 1; }
-    DISPLAY="$display" maim "$png" && python3 -I "$here/visual_pass_check.py" "$png" && break
+    fit_window "$app"
+    DISPLAY="$display" maim -u "$png" && python3 -I "$here/visual_pass_check.py" "$png" && break
     tries=$((tries + 1))
     if [[ $tries -ge 10 ]]; then
       echo "visual-pass: «$screen» is still black after $((8 + tries * 3)) s" >&2
@@ -110,6 +121,12 @@ capture() {
     sleep 3
   done
   echo "visual-pass: $png"
+  local unmatched
+  unmatched="$(tail -n +"$((mark + 1))" "$work/server.log" | grep '^unmatched ' | sort -u || true)"
+  if [[ -n "$unmatched" ]]; then
+    echo "visual-pass: «$screen» asked for what the fake backend does not serve:" >&2
+    sed 's/^unmatched /  /' <<<"$unmatched" >&2
+  fi
   kill "$app" 2>/dev/null || true
   wait "$app" 2>/dev/null || true
 }
@@ -118,4 +135,10 @@ failed=0
 for screen in "$@"; do
   capture "$screen" || failed=1
 done
+# Two screens that came out the same picture is a screen that did not open.
+if [[ $# -gt 1 && "$failed" -eq 0 ]]; then
+  pngs=()
+  for screen in "$@"; do pngs+=("$out/$screen.png"); done
+  python3 -I "$here/visual_pass_check.py" --distinct "${pngs[@]}" || failed=1
+fi
 exit "$failed"

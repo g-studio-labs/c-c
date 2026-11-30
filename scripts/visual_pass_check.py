@@ -69,7 +69,28 @@ def lit_share(data):
     return lit / total if total else 0.0
 
 
+def distinct(paths):
+    """Paths whose bytes equal an earlier one's: two screens that look the same."""
+    seen, twins = {}, []
+    for path in paths:
+        with open(path, "rb") as handle:
+            body = handle.read()
+        if body in seen:
+            twins.append((seen[body], path))
+        seen.setdefault(body, path)
+    return twins
+
+
 def main(argv):
+    if len(argv) > 2 and argv[1] == "--distinct":
+        try:
+            twins = distinct(argv[2:])
+        except OSError as error:
+            print(f"visual-pass: cannot read: {error}", file=sys.stderr)
+            return 2
+        for first, second in twins:
+            print(f"visual-pass: {first} and {second} are the same picture: one of them did not open", file=sys.stderr)
+        return 1 if twins else 0
     if len(argv) != 2:
         print("usage: visual_pass_check.py <png>", file=sys.stderr)
         return 2

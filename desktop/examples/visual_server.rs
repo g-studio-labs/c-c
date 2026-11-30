@@ -13,6 +13,9 @@ use serde_json::{json, Value};
 use wiremock::matchers::{method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+/// A uuid, like the real ones: the app takes anything else for a ref and asks `tasks/by-ref/…`.
+const TASK_ID: &str = "7b1f3c2e-5a4d-4e8b-9c6a-1d2e3f4a5b6c";
+
 fn ok(data: Value) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
 }
@@ -25,7 +28,7 @@ fn request(code: &str, kind: &str, class: Option<u8>, to: (&str, &str), mine: bo
     let mut item = json!({
         "id": format!("id-{code}"), "code": code, "orgId": "o1", "kind": kind, "summary": format!("Summary of {code}"), "body": body,
         "version": 1, "status": "open", "requestedOf": { "id": to.0, "name": to.1 }, "requestedBy": { "id": "bot", "name": "Agente" }, "via": "mcp",
-        "task": { "id": "t1", "ref": "demo-1", "title": "Ship the backend", "priority": "high", "status": "in_progress", "link": "/tasks?task=t1" },
+        "task": { "id": TASK_ID, "ref": "demo-1", "title": "Ship the backend", "priority": "high", "status": "in_progress", "link": format!("/tasks?task={TASK_ID}") },
         "createdAt": "2026-11-24T10:00:00Z", "updatedAt": "2026-11-24T10:00:00Z", "canAnswer": mine, "link": format!("/requests?open={code}"),
     });
     if let Some(class) = class {
@@ -54,12 +57,12 @@ async fn run() {
         "lists": [{ "id": "l-a", "name": "Pending", "openCount": 3, "taskCount": 5 }], "people": [],
     });
     let mut task: Value = serde_json::from_str(include_str!("../../core/tests/fixtures/open_task.json")).unwrap();
-    task["id"] = json!("t1");
+    task["id"] = json!(TASK_ID);
     task["spaceId"] = json!("a");
     task["spaceName"] = json!("Product");
     task["listId"] = json!("l-a");
     let mut detail: Value = serde_json::from_str(include_str!("../../core/tests/fixtures/task_detail.json")).unwrap();
-    detail["task"]["id"] = json!("t1");
+    detail["task"]["id"] = json!(TASK_ID);
     let mut column = detail["status"].clone();
     column["listId"] = detail["task"]["listId"].clone();
 
@@ -87,7 +90,7 @@ async fn run() {
         get("/api/v1/task-spaces/").respond_with(ok(json!([space]))),
         get("/api/v1/docs/").respond_with(ok(json!({}))),
         get("/api/v1/tasks/").respond_with(ok(json!([task]))),
-        get("/api/v1/tasks/t1").respond_with(ok(detail)),
+        get(&format!("/api/v1/tasks/{TASK_ID}")).respond_with(ok(detail)),
         Mock::given(method("GET")).and(path_regex("^/api/v1/task-lists/[^/]+/statuses$")).respond_with(ok(json!([column]))),
         list("team", "open").respond_with(ok(Value::Array(team))),
         list("mine", "open").respond_with(ok(Value::Array(mine))),
@@ -107,6 +110,15 @@ async fn run() {
     for mock in mocks {
         mock.mount(&server).await;
     }
+    // What nothing above answers is said out loud: a screen that asks for something the fake does not serve would otherwise draw empty and look fine.
+    Mock::given(wiremock::matchers::any())
+        .respond_with(|request: &wiremock::Request| {
+            println!("unmatched {} {}", request.method, request.url.path());
+            ResponseTemplate::new(404)
+        })
+        .with_priority(255)
+        .mount(&server)
+        .await;
     println!("visual_server listening on {}", server.uri());
     std::future::pending::<()>().await;
 }
