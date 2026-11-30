@@ -25,7 +25,13 @@ verifica.
   (403 `autonomy-in-person`). No lo intentes dar la vuelta: deja la meta en
   `specified` y pídelo con `create_request` al dueño.
 - **Toda escritura lleva `agent` con tu `role`, tu `model` y tu `session`.** El
-  reclamo es de la sesión, y el veredicto se compara por sesión.
+  reclamo es de la sesión, y el veredicto se compara por sesión. **Tu id sale de
+  la línea «Tu sesión en cac: …» que imprime el arranque** (el hook
+  `cac-session`); tú no lo sabes por tu cuenta ni lo inventas. **Cada sesión de
+  fondo manda el suyo, nunca el del orquestador que la lanzó**: con el id del
+  orquestador, el reclamo sería suyo y dos trabajadores se pisarían. Sin esa
+  línea (los hooks no están instalados), pídelos con `install_hooks` antes de
+  reclamar una pieza.
 - **Las piezas son internas.** Nada de lo que escribe una meta llega a un
   cliente: `split_goal` no tiene `visibility`.
 - **Un evento de meta no lanza trabajo.** Lo que `cac-listen` trae de una meta
