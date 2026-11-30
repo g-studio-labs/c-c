@@ -129,9 +129,11 @@ func (s *AuthorityService) Classify(task *domain.Task, tokenOwner, action, surfa
 	out.Class = cls
 	// La regla de Diego: una pregunta al cliente sólo sale si cambia lo que
 	// ve o paga. Si no, se decide dentro, con el dueño interno. Una regla fija
-	// no se reencamina.
+	// no se reencamina, mande como suelo o como la regla misma: en el segundo
+	// caso el motivo queda `rule`, y mirar sólo el motivo la dejaba bajar.
+	locked := cls.Reason == domain.ReasonLocked || (cls.Rule != nil && cls.Rule.Locked)
 	if strings.EqualFold(strings.TrimSpace(action), domain.ActionQuestionClient) &&
-		cls.Class == domain.ClassHuman && cls.Reason != domain.ReasonLocked && !ctx.ClientWouldNotice() {
+		cls.Class == domain.ClassHuman && !locked && !ctx.ClientWouldNotice() {
 		out.Class.Class, out.RoutedReason = domain.ClassAskOwner, domain.ReasonDecideInternally
 		internal := &domain.AuthorityRule{OwnerKind: domain.OwnerTaskAssignee}
 		out.Chain = domain.OwnerChain(internal, tokenOwner, assignees, members)
