@@ -12,7 +12,7 @@
 //! fusionó quien la reclamó) es opcional: se pinta si viene y no estorba si no.
 
 use chrono::{DateTime, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
 use crate::texts::{text, text_count, text_with, Locale};
@@ -20,7 +20,7 @@ use crate::tree::SpaceTree;
 use crate::Core;
 
 /// Dónde está cada pieza, contada por estado. Espejo de `domain.GoalProgress`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct GoalProgress {
@@ -54,15 +54,21 @@ impl GoalProgress {
 }
 
 /// Una meta, como la lista. Espejo de `domain.GoalSummary`.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct Goal {
     pub id: String,
     #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(default)]
     pub org_id: String,
     #[serde(default)]
     pub space_id: String,
+    #[serde(default)]
+    pub seq: i64,
     /// `<espacio>-g<N>`.
     #[serde(default, rename = "ref")]
     pub reference: String,
@@ -91,11 +97,17 @@ pub struct Goal {
     #[serde(default)]
     pub wip_per_reviewer: i64,
     #[serde(default)]
+    pub activated_at: Option<String>,
+    #[serde(default)]
+    pub closed_at: Option<String>,
+    #[serde(default)]
+    pub created_by_id: String,
+    #[serde(default)]
     pub progress: GoalProgress,
 }
 
 /// Quién tiene una pieza y hasta cuándo. Espejo de `domain.TaskClaim`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct PieceClaim {
@@ -109,11 +121,13 @@ pub struct PieceClaim {
     #[serde(default)]
     pub role: String,
     #[serde(default)]
+    pub claimed_at: Option<String>,
+    #[serde(default)]
     pub lease_until: Option<String>,
 }
 
 /// Algo que impide empezar una pieza. Espejo de `domain.TaskBlocker`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct PieceBlocker {
@@ -122,11 +136,13 @@ pub struct PieceBlocker {
     pub reference: String,
     pub title: String,
     #[serde(default)]
+    pub status: String,
+    #[serde(default)]
     pub open: bool,
 }
 
 /// Un PR de una pieza. Espejo de `domain.GoalPiecePR`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct PiecePr {
@@ -143,7 +159,7 @@ pub struct PiecePr {
 }
 
 /// Una línea del registro de la meta. Espejo de `domain.GoalEntry`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct GoalEntry {
@@ -151,6 +167,10 @@ pub struct GoalEntry {
     pub id: String,
     #[serde(default)]
     pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(default)]
+    pub goal_id: String,
     pub kind: String,
     #[serde(default)]
     pub body: String,
@@ -160,11 +180,15 @@ pub struct GoalEntry {
     #[serde(default)]
     pub item_id: String,
     #[serde(default)]
+    pub decision_id: String,
+    #[serde(default)]
+    pub usd: Option<f64>,
+    #[serde(default)]
     pub author_id: String,
 }
 
 /// Una pieza como la enseña la meta. Espejo de `domain.GoalPiece`.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct GoalPiece {
@@ -198,7 +222,7 @@ pub struct GoalPiece {
 
 /// La meta entera, con sus piezas y las últimas líneas de su registro.
 /// Espejo de `domain.GoalDetail`.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct GoalDetail {
@@ -221,11 +245,12 @@ pub struct SpaceGoals {
 
 // ─── Qué se le ofrece a quién ────────────────────────────────────────────────
 
-/// Se ofrece «Activar»: es la persona dueña y la meta todavía no está en
-/// marcha ni cerrada. Un superadmin que no es el dueño no la activa (el
+/// Se ofrece «Activar»: es la persona dueña y la meta está `specified`, que es
+/// de donde el servidor la deja pasar a `active` (una en borrador primero se
+/// especifica). Un superadmin que no es el dueño no la activa (el
 /// servidor tampoco lo deja): la meta es de una persona.
 pub fn can_offer_activate(goal: &Goal, user_id: &str) -> bool {
-    !user_id.is_empty() && goal.owner_user_id == user_id && matches!(goal.status.as_str(), "draft" | "specified")
+    !user_id.is_empty() && goal.owner_user_id == user_id && goal.status == "specified"
 }
 
 /// Una meta en marcha o por empezar: lo que se enseña primero.
@@ -263,7 +288,7 @@ pub fn progress_line(progress: &GoalProgress, locale: Locale) -> String {
     let mut line = text_with(locale, "work:goals.progress", &[("done", &progress.resolved.to_string()), ("total", &progress.total.to_string())]);
     if progress.closed > 0 {
         line.push_str(" · ");
-        line.push_str(&text_with(locale, "work:goals.progressClosed", &[("count", &progress.closed.to_string())]));
+        line.push_str(&text_count(locale, "work:goals.progressClosed", progress.closed));
     }
     line
 }
@@ -400,6 +425,30 @@ pub fn verdict_failed(entry: &GoalEntry) -> bool {
     entry.verdict == "FALLA"
 }
 
+/// Lo que le falta a una meta para activarse, dicho: el servidor contesta
+/// `goal-not-ready` con la lista en su mensaje («it is missing: a, b»). Otro
+/// error no es de esto.
+pub fn not_ready_phrase(error: &ApiError, locale: Locale) -> Option<String> {
+    let ApiError::Server { code, message, .. } = error else { return None };
+    if code != "goal-not-ready" {
+        return None;
+    }
+    let (_, list) = message.split_once("missing:")?;
+    let said: Vec<String> = list
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(|item| match item {
+            "done criterion" => text(locale, "work:goals.missing.criterion"),
+            "spec page" => text(locale, "work:goals.missing.spec"),
+            "budget above 0" => text(locale, "work:goals.missing.budget"),
+            "at least one open piece" => text(locale, "work:goals.missing.piece"),
+            other => other.to_string(),
+        })
+        .collect();
+    (!said.is_empty()).then(|| text_with(locale, "work:goals.notReady", &[("missing", &said.join(", "))]))
+}
+
 // ─── El servidor ─────────────────────────────────────────────────────────────
 
 pub struct Goals {
@@ -484,22 +533,23 @@ mod tests {
         assert_eq!(GoalProgress::default().percent(), 0);
         assert_eq!(GoalProgress { total: 3, resolved: 2, pending: 1, ..Default::default() }.percent(), 66);
         assert_eq!(progress_line(&p, Locale::En), "3 of 8 done · 1 closed");
+        assert_eq!(progress_line(&GoalProgress { closed: 2, ..p }, Locale::Es), "3 de 8 hechas · 2 cerradas");
+        assert_eq!(progress_line(&p, Locale::Es), "3 de 8 hechas · 1 cerrada");
         assert_eq!(progress_line(&GoalProgress { total: 2, resolved: 2, ..Default::default() }, Locale::En), "2 of 2 done");
     }
 
     /// Roturas que atrapa: ofrecerle «Activar» a quien no es el dueño (el
-    /// servidor contestaría 403 y el botón diría que sí), a una meta ya en
-    /// marcha o cerrada, o a quien aún no se sabe quién es (id vacío casaría con
+    /// servidor contestaría 403 y el botón diría que sí), a una meta en
+    /// borrador (el servidor sólo deja `specified → active`), ya en marcha o cerrada, o a quien aún no se sabe quién es (id vacío casaría con
     /// una meta sin dueño).
     #[test]
-    fn activate_is_offered_only_to_the_owner_of_a_goal_not_yet_running() {
-        assert!(can_offer_activate(&goal("draft", "ana"), "ana"));
+    fn activate_is_offered_only_to_the_owner_of_a_specified_goal() {
         assert!(can_offer_activate(&goal("specified", "ana"), "ana"));
-        assert!(!can_offer_activate(&goal("draft", "ana"), "beto"));
-        for status in ["active", "done", "abandoned"] {
+        assert!(!can_offer_activate(&goal("specified", "ana"), "beto"));
+        for status in ["draft", "active", "done", "abandoned"] {
             assert!(!can_offer_activate(&goal(status, "ana"), "ana"), "{status}");
         }
-        assert!(!can_offer_activate(&goal("draft", ""), ""));
+        assert!(!can_offer_activate(&goal("specified", ""), ""));
     }
 
     /// Roturas que atrapa: una frase por estado que cae a la clave del
@@ -560,6 +610,18 @@ mod tests {
         assert_eq!(lease_line(&held("2026-11-30T11:59:00Z"), now, Locale::En).unwrap(), "Lease ended");
         assert_eq!(lease_line(&piece(serde_json::json!({ "status": "in_progress", "claim": { "userId": "u", "name": "P" } })), now, Locale::En), None);
         assert_eq!(lease_line(&piece(serde_json::json!({})), now, Locale::En), None);
+    }
+
+    /// Roturas que atrapa: perder la lista de lo que falta; dejar una pieza sin
+    /// traducir en inglés; tomar otro error por «no está lista».
+    #[test]
+    fn a_goal_that_is_not_ready_says_what_it_lacks() {
+        let refused = |code: &str, message: &str| ApiError::Server { status: 409, code: code.into(), message: message.into() };
+        let error = refused("goal-not-ready", "the goal cannot be activated yet; it is missing: done criterion, spec page, budget above 0, at least one open piece");
+        assert_eq!(not_ready_phrase(&error, Locale::En).unwrap(), "It cannot be activated yet. Missing: a done criterion, a specification page, a budget above 0, at least one open piece");
+        assert_eq!(not_ready_phrase(&error, Locale::Es).unwrap(), "Todavía no se puede activar. Falta: el criterio de terminado, la página de especificación, un presupuesto mayor que 0, al menos una pieza abierta");
+        assert_eq!(not_ready_phrase(&refused("goal-owner-in-person", "x missing: a"), Locale::En), None);
+        assert_eq!(not_ready_phrase(&ApiError::SessionExpired, Locale::En), None);
     }
 
     /// Roturas que atrapa: el gasto sin tope dicho como «de $0.00»; perder el

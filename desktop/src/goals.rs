@@ -84,7 +84,10 @@ impl GoalsView {
             this.update(cx, |this, cx| {
                 this.spaces = Some(found);
                 this.members = members;
-                this.problem = failure.map(|error| error_text(cx, &error, "work:goals.errLoad"));
+                // Si ningún espacio se leyó es un fallo de cargar; si sólo faltan
+                // algunos, se dice que faltan (lo demás se ve).
+                let some_found = this.spaces.as_ref().is_some_and(|spaces| !spaces.is_empty());
+                this.problem = failure.map(|error| if some_found { tr(cx, "work:goals.someFailed") } else { error_text(cx, &error, "work:goals.errLoad") });
                 cx.notify();
             })
             .ok();
@@ -150,7 +153,10 @@ impl GoalsView {
                         this.confirming = false;
                         this.detail = Some(detail);
                     }
-                    Err(error) => this.activate_problem = Some(error_text(cx, &error, "work:goals.errActivate")),
+                    // `goal-not-ready` dice qué falta; otro fallo, su frase.
+                    Err(error) => {
+                        this.activate_problem = Some(cac_core::not_ready_phrase(&error, locale(cx)).unwrap_or_else(|| error_text(cx, &error, "work:goals.errActivate")))
+                    }
                 }
                 cx.notify();
             })

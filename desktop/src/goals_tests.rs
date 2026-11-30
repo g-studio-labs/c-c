@@ -59,17 +59,19 @@ fn open_one_goal(window: AnyWindowHandle, id: &str, cx: &mut TestAppContext) {
     wait_until(cx, "sale la meta", |cx| on_screen(window, "goal-detail", cx) && label(window, "goal-title", cx) == format!("Meta {id}"));
 }
 
-/// «Activar» es sólo de su dueña, y sólo mientras la meta no está en marcha.
+/// «Activar» es sólo de su dueña, y sólo en una meta `specified`: el servidor
+/// no deja pasar de borrador a en marcha.
 ///
 /// Roturas que atrapa: el botón para quien no es dueño (el servidor contestaría
-/// 403 y el botón diría que sí), o para una meta ya activa; que dejara de
-/// salirle a la dueña.
+/// 403 y el botón diría que sí), para una meta ya activa o en borrador (409);
+/// que dejara de salirle a la dueña.
 #[gpui_kit::test]
 fn the_activate_button_is_only_for_the_owner(cx: &mut TestAppContext) {
     let server = goals_server(vec![
-        (goal_json("1", "u1", "draft"), vec![]),
-        (goal_json("2", "u2", "draft"), vec![]),
+        (goal_json("1", "u1", "specified"), vec![]),
+        (goal_json("2", "u2", "specified"), vec![]),
         (goal_json("3", "u1", "active"), vec![]),
+        (goal_json("4", "u1", "draft"), vec![]),
     ]);
     let window = open_goals_list(&server, "1", cx);
 
@@ -85,6 +87,11 @@ fn the_activate_button_is_only_for_the_owner(cx: &mut TestAppContext) {
 
     open_one_goal(window, "3", cx);
     assert!(!on_screen(window, "goal-activate", cx), "una meta en marcha ofrece «Activar»");
+    click(window, "goal-back", cx);
+    wait_until(cx, "vuelve la lista", |cx| on_screen(window, "goals-goal-4", cx));
+
+    open_one_goal(window, "4", cx);
+    assert!(!on_screen(window, "goal-activate", cx), "una meta en borrador ofrece «Activar»");
     stop_stream(cx);
 }
 

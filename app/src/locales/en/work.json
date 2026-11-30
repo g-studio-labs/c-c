@@ -967,7 +967,6 @@
       "abandoned": "Abandoned"
     },
     "progress": "{{done}} of {{total}} done",
-    "progressClosed": "{{count}} closed",
     "budget": "{{spent}} of {{budget}}",
     "budgetNone": "{{spent}} spent · no budget set",
     "objective": "Objective",
@@ -1025,9 +1024,18 @@
     "activateNo": "Cancel",
     "activating": "Activating…",
     "errActivate": "The goal could not be activated.",
-    "chip": "Goal: {{title}}",
+    "chip": "{{title}}",
     "railLabel": "Goal",
-    "chipLoading": "Goal: …",
-    "chipHint": "Open the goal"
+    "chipLoading": "…",
+    "chipHint": "Open the goal",
+    "progressClosed_one": "{{count}} closed",
+    "progressClosed_other": "{{count}} closed",
+    "notReady": "It cannot be activated yet. Missing: {{missing}}",
+    "missing": {
+      "criterion": "a done criterion",
+      "spec": "a specification page",
+      "budget": "a budget above 0",
+      "piece": "at least one open piece"
+    }
   }
 }
