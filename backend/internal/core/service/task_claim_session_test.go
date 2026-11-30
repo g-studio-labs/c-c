@@ -102,8 +102,8 @@ func TestTwoSessionsOfOnePersonCannotBothClaim(t *testing.T) {
 // después sin condición (ganan los dos y quedan dos responsables).
 func TestAClaimRaceHasOneWinner(t *testing.T) {
 	for _, c := range []struct {
-		name           string
-		first, second  context.Context
+		name            string
+		first, second   context.Context
 		firstU, secondU string
 	}{
 		{"dos sesiones de la misma persona", asSession("s1"), asSession("s2"), "u-ana", "u-ana"},

@@ -241,7 +241,7 @@ type Item struct {
 	ClaimRole       *string    `gorm:"type:varchar(40)" json:"-"`
 	ClaimedAt       *time.Time `json:"-"`
 	ClaimLeaseUntil *time.Time `json:"-"`
-	CreatedByID  string     `gorm:"type:varchar(36)" json:"createdById,omitempty"`
+	CreatedByID     string     `gorm:"type:varchar(36)" json:"createdById,omitempty"`
 	// ArchivedAt hides an item from the internal board without deleting it. The
 	// report-facing API ignores it: a tenant watching its own report must not see
 	// it vanish because we tidied up, and no event would explain it.

@@ -39,6 +39,8 @@ var (
 
 type TaskRepository struct {
 	db *gorm.DB
+	// claimHook: sólo para pruebas (ver SetClaimHook).
+	claimHook func(taskID string)
 }
 
 // DB: la misma base, para los repositorios que cuelgan de este servicio.

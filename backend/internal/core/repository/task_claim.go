@@ -92,6 +92,9 @@ func (r *TaskRepository) Claim(a ClaimAttempt) (bool, error) {
 			return nil
 		}
 		won = true
+		if r.claimHook != nil {
+			r.claimHook(a.TaskID)
+		}
 		return addAssignee(tx, a.TaskID, a.UserID)
 	})
 	return won && err == nil, err
@@ -125,11 +128,19 @@ func (r *TaskRepository) ReleaseClaim(taskID, userID, session string, now time.T
 	return released && err == nil, err
 }
 
-// RenewClaim: la sesión que escribe en la tarea que tiene alarga su plazo.
-func (r *TaskRepository) RenewClaim(taskID, session string, until time.Time) error {
+// RenewClaim: la sesión que escribe en la tarea que tiene alarga su plazo. La
+// sesión es declarada, así que también tiene que ser la misma persona: otra que
+// diga el mismo id no alarga un reclamo ajeno.
+func (r *TaskRepository) RenewClaim(taskID, userID, session string, until time.Time) error {
 	return r.db.Exec(`UPDATE items SET claim_lease_until = ?
-		WHERE id = ? AND status = 'in_progress' AND claim_session = ?`, until, taskID, session).Error
+		WHERE id = ? AND status = 'in_progress' AND claim_session = ? AND claim_user_id = ?`,
+		until, taskID, session, userID).Error
 }
+
+// SetClaimHook: sólo para pruebas. El gancho se llama dentro de Claim, después
+// del UPDATE que ganó y antes del commit: con la fila bloqueada, que es donde
+// una prueba retiene al primero mientras el segundo espera su candado.
+func (r *TaskRepository) SetClaimHook(hook func(taskID string)) { r.claimHook = hook }
 
 // addAssignee: responsable sin duplicar. Un INSERT condicional en vez de contar
 // y luego insertar, que es la carrera que dejaba dos filas iguales; el índice
