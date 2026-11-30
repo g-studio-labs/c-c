@@ -12,6 +12,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod account;
+mod app_menu;
 mod ask;
 mod assets;
 mod auth;
@@ -251,6 +252,9 @@ fn main() {
             })
             .detach();
         }
+        // Cmd+Q (Ctrl+Q fuera de macOS) y el menú de la app.
+        let menu_labels = app_menu::Labels::read(cx);
+        app_menu::install(system::Os::current(), &menu_labels, cx);
         // Nada sigue tocando un servidor sin nadie mirando.
         cx.on_app_quit(|_| {
             platform::provision_engine::stop_all();
