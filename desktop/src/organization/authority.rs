@@ -69,6 +69,12 @@ impl OrgView {
     /// de mañana, y el porqué, que el servidor exige.
     pub(super) fn render_rule_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let draft = self.authority.changing.as_ref()?;
+        // Otra persona la reemplazó y el mapa ya se releyó: ahí está la nueva, y el diálogo era de la vieja.
+        let state = Backend::snapshot(cx).read(cx).requests.clone();
+        if !state.rules.is_empty() && !state.rules.iter().any(|rule| rule.id == draft.rule.id) {
+            self.authority.changing = None;
+            return None;
+        }
         let (rule, chosen, why) = (draft.rule.clone(), draft.class, draft.why.clone());
         let theme = cx.theme();
         let (background, foreground, muted, danger) = (theme.background, theme.foreground, theme.muted_foreground, theme.danger);
@@ -116,7 +122,7 @@ impl OrgView {
             .child(div().flex().flex_wrap().gap_1p5().children(chips))
             .child(div().id("org-authority-diff").leading_xs().text_color(muted).aria_label(format!("{before} → {after}")).child(format!("{} {before} → {} {after}", tr(cx, "org:authority.change.before"), tr(cx, "org:authority.change.after"))).test_support())
             .child(div().flex().flex_col().gap_1p5().child(div().leading_xs().text_color(muted).child(tr(cx, "org:authority.change.why"))).child(Input::new(&why).id("org-authority-why")))
-            .children(problem.map(|problem| div().id("org-authority-problem").leading_xs().text_color(danger).child(problem).test_support()))
+            .children(problem.map(|problem| div().id("org-authority-problem").leading_xs().text_color(danger).aria_label(problem.clone()).child(problem).test_support()))
             .child(
                 div()
                     .flex()

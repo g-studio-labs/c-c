@@ -24,6 +24,26 @@ struct OrganizationOpener(Rc<dyn Fn(&mut App)>);
 
 impl Global for OrganizationOpener {}
 
+/// La pestaña de la organización que pidió el enlace (`cac://organization?tab=authority`), hasta que la pantalla la toma.
+#[derive(Default)]
+struct RequestedOrgTab(Option<String>);
+
+impl Global for RequestedOrgTab {}
+
+/// El `tab` de un enlace a la organización.
+fn org_tab_of(href: &str) -> Option<String> {
+    let query = href.split_once('?')?.1.split('#').next()?;
+    query.split('&').find_map(|pair| pair.strip_prefix("tab=")).filter(|tab| !tab.is_empty()).map(str::to_string)
+}
+
+/// La pestaña pedida por el último enlace, una sola vez.
+pub(crate) fn take_org_tab(cx: &mut App) -> Option<String> {
+    if !cx.has_global::<RequestedOrgTab>() {
+        return None;
+    }
+    cx.global_mut::<RequestedOrgTab>().0.take()
+}
+
 /// La etiqueta del aviso que dice que un enlace no se pudo abrir. Una sola:
 /// el siguiente sustituye al anterior.
 const FAILED_TAG: &str = "link:failed";
@@ -46,7 +66,10 @@ pub(crate) fn open_organization(cx: &mut App) {
 fn settle(opened: LinkOpened, href: &str, cx: &mut App) {
     match opened {
         LinkOpened::Opened => {}
-        LinkOpened::Organization => open_organization(cx),
+        LinkOpened::Organization => {
+            cx.set_global(RequestedOrgTab(org_tab_of(href)));
+            open_organization(cx)
+        }
         LinkOpened::Browser { url } => cx.open_url(&url),
         LinkOpened::Failed => cx.show_system_notification(SystemNotification {
             tag: SharedString::from(FAILED_TAG),
@@ -323,6 +346,10 @@ mod tests {
         cx.update(|cx| on_open_organization(cx, move |_| counted.set(counted.get() + 1)));
         cx.update(|cx| open_from_outside("cac://organization".into(), cx));
         wait_until(cx, "abre la organización", |_| asked.get() == 1);
+        cx.update(|cx| open_from_outside("cac://organization?tab=authority".into(), cx));
+        wait_until(cx, "abre la organización con su pestaña", |_| asked.get() == 2);
+        assert_eq!(cx.update(take_org_tab).as_deref(), Some("authority"));
+        assert_eq!(cx.update(take_org_tab), None, "la pestaña se pide una sola vez");
         stop(cx);
     }
 }

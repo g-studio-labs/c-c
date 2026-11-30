@@ -21,6 +21,7 @@ declare -A LINKS=(
   [my-work]="-"
   [requests]="cac://requests"
   [organization]="cac://organization"
+  [authority]="cac://organization?tab=authority"
   [task]="cac://tasks?task=7b1f3c2e-5a4d-4e8b-9c6a-1d2e3f4a5b6c"
 )
 

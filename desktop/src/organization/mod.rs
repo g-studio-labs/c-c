@@ -496,6 +496,11 @@ impl Render for OrgView {
         if self.loaded_for.as_deref() != Some(org.id.as_str()) {
             self.load(&org, manage, window, cx);
         }
+        if let Some(slug) = crate::links::take_org_tab(cx) {
+            if let Some(tab) = cac_core::org_tabs(manage).into_iter().find(|tab| tab.as_str() == slug) {
+                self.tab = tab;
+            }
+        }
         let body = match self.tab {
             OrgTab::Members => self.render_members(&org, manage, cx),
             OrgTab::Invites => self.render_invites(&org, manage, cx),
