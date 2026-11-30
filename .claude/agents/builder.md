@@ -29,6 +29,8 @@ You implement one task of the cac repo. You start with no memory of the conversa
 
 ## Hard stops — return a request instead
 
+Before any request, `classify_action` (skill `cac-work`, «Antes de pedir: clasifica»): class 1 or 2 is done and logged with `record_action`, not asked for.
+
 - anything sent to a person or channel → `aprobar mensaje`;
 - production data, deploys, deleting, spending → `ejecutar` or `decidir`;
 - secrets: never print one, not even filtered or parsed; only key names, lengths and booleans.

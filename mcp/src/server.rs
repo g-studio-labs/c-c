@@ -3834,7 +3834,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "create_request",
-            "description": "Leave a request for a person on a task, when you need them and cannot go on alone: it waits in their «Por atender» inbox in the app (with a notification) and survives this session. Returns its short `code` (req-…): tell the user, who can answer with a button or here. Kinds and their `body`: approve_message {draft: the exact text, destination, destinationUrl?} — you may only publish the approved `finalText`; test {url?, steps[], expected}; decide {question?, options: 2-4 of {label, consequence, recommended?}} — the recommended one goes first; run {command, where, expected, undo?}; obtain {what, from}. One request goes to ONE person; for two people, make two. FILES: when the person has to paste or run a file you wrote (apply.sql, restore.sql), ATTACH it with `files` instead of writing «paste all of /path/apply.sql»: its content travels with the request and the app shows it with a «Copy apply.sql» button next to the command (role apply) or under undo (role undo). Never name a file by its bare name (apply.sql): write its ABSOLUTE path or attach it. Links are clickable in the app: write full URLs (https://…), ABSOLUTE file paths (/home/…, ~/…, C:\\…) and cac links (/app/tasks?task=…) in any text field; never relative paths, one path per mention, no wrapping quotes needed. Then park the task and follow it with wait_request or get_request. Needs `tasks:write`.",
+            "description": "BEFORE ASKING, classify_action: classes 1 and 2 are not asked for, you do them and log them with record_action; only class 3 (an internal owner) and class 4 (a person's approval, with `context`) are requests, and the server, not you, picks the class and who gets it (`action`, `surface`, `minClass` and `context` say what and why). Leave a request for a person on a task, when you need them and cannot go on alone: it waits in their «Por atender» inbox in the app (with a notification) and survives this session. Returns its short `code` (req-…): tell the user, who can answer with a button or here. Kinds and their `body`: approve_message {draft: the exact text, destination, destinationUrl?} — you may only publish the approved `finalText`; test {url?, steps[], expected}; decide {question?, options: 2-4 of {label, consequence, recommended?}} — the recommended one goes first; run {command, where, expected, undo?}; obtain {what, from}. One request goes to ONE person; for two people, make two. FILES: when the person has to paste or run a file you wrote (apply.sql, restore.sql), ATTACH it with `files` instead of writing «paste all of /path/apply.sql»: its content travels with the request and the app shows it with a «Copy apply.sql» button next to the command (role apply) or under undo (role undo). Never name a file by its bare name (apply.sql): write its ABSOLUTE path or attach it. Links are clickable in the app: write full URLs (https://…), ABSOLUTE file paths (/home/…, ~/…, C:\\…) and cac links (/app/tasks?task=…) in any text field; never relative paths, one path per mention, no wrapping quotes needed. Then park the task and follow it with wait_request or get_request. Needs `tasks:write`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -3843,7 +3843,11 @@ fn tool_defs() -> Value {
                     "summary": { "type": "string", "description": "2-3 lines: what you need and why." },
                     "body": { "type": "object", "description": "The kind's fields, as above." },
                     "files": { "type": "array", "description": "Text files to attach, read from THIS machine: absolute paths (\"/home/…/apply.sql\" or \"~/…\") or {path, role} with role apply (shown next to the command) or undo (shown under undo). Up to 5, 256 KB each, UTF-8 text; symbolic links that leave their folder and secrets (.env, keys, credentials) are refused with the reason.", "items": { "anyOf": [ { "type": "string" }, { "type": "object", "properties": { "path": { "type": "string" }, "role": { "type": "string", "enum": ["apply", "undo"] } }, "required": ["path"] } ] } },
-                    "requestedOf": { "type": "string", "description": "Username or name of a member. Default: the token's owner." }
+                    "requestedOf": { "type": "string", "description": "Username or name of a member. Default: the token's owner." },
+                    "action": { "type": "string", "description": "What you want allowed, as the authority map names it (message.tcg, prod.data_change, merge…). Run classify_action first." },
+                    "surface": { "type": "string", "description": "Where it happens (dwit:cac, tcg:basecamp, client:final…)." },
+                    "minClass": { "type": "integer", "minimum": 1, "maximum": 4, "description": "Raises the class, never lowers it: the server decides the class and who gets it." },
+                    "context": { "type": "object", "description": "What the person needs to answer without asking back: why, checked (what you already looked up and where), ifYes, ifNo, changesWhatClientSeesOrPays (boolean, for question.client), whyNotAgent (kind run), links. A class 4 request needs why, ifYes and ifNo." }
                 },
                 "required": ["taskId", "kind", "summary", "body"]
             }
@@ -3871,7 +3875,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "update_request",
-            "description": "Re-issue an open request after talking it over with the user: new summary, body, kind or person; the previous version stays in its history and the person is notified again. Also, once you published an approved message, `publishedUrl` records where it went. Needs `tasks:write`. Files go attached with `files` (absolute paths, read from this machine) and replace the ones it had; never name a file by its bare name. In the new text, links are clickable in the app: write full URLs (https://…), ABSOLUTE file paths (/home/…, ~/…, C:\\…) and cac links (/app/tasks?task=…) in any text field; never relative paths, one path per mention, no wrapping quotes needed.",
+            "description": "Re-issue an open request after talking it over with the user: new summary, body, kind, person, `action`, `surface`, `minClass` or `context`; the previous version stays in its history and the person is notified again. Also, once you published an approved message, `publishedUrl` records where it went. Needs `tasks:write`. Files go attached with `files` (absolute paths, read from this machine) and replace the ones it had; never name a file by its bare name. In the new text, links are clickable in the app: write full URLs (https://…), ABSOLUTE file paths (/home/…, ~/…, C:\\…) and cac links (/app/tasks?task=…) in any text field; never relative paths, one path per mention, no wrapping quotes needed.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -3881,6 +3885,10 @@ fn tool_defs() -> Value {
                     "body": { "type": "object", "description": "The whole new body of its kind (needed when the kind changes)." },
                     "files": { "type": "array", "description": "Text files to attach, read from THIS machine: absolute paths (\"/home/…/apply.sql\" or \"~/…\") or {path, role} with role apply (shown next to the command) or undo (shown under undo). Up to 5, 256 KB each, UTF-8 text; symbolic links that leave their folder and secrets (.env, keys, credentials) are refused with the reason.", "items": { "anyOf": [ { "type": "string" }, { "type": "object", "properties": { "path": { "type": "string" }, "role": { "type": "string", "enum": ["apply", "undo"] } }, "required": ["path"] } ] } },
                     "requestedOf": { "type": "string" },
+                    "action": { "type": "string", "description": "What you want allowed, as the authority map names it. Run classify_action first." },
+                    "surface": { "type": "string", "description": "Where it happens (dwit:cac, tcg:basecamp, client:final…)." },
+                    "minClass": { "type": "integer", "minimum": 1, "maximum": 4, "description": "Raises the class, never lowers it." },
+                    "context": { "type": "object", "description": "why, checked, ifYes, ifNo, changesWhatClientSeesOrPays, whyNotAgent, links: what the person needs to answer without asking back." },
                     "publishedUrl": { "type": "string", "description": "Only this, on an approved message: where you published it." }
                 },
                 "required": ["id"]
@@ -3888,7 +3896,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "answer_request",
-            "description": "Record the answer the person gave HERE in the terminal (it is marked as answered from a session, not by their button). Only for a request made to the token's owner, and only with what they said: approve_message {approved, finalText? (edited text), reason (when rejected)}; test {works, note (required when it does not work)}; decide {option: the label}; run {output?}; obtain {}; `note` on any. Needs `tasks:write`.",
+            "description": "Record the answer the person gave HERE in the terminal (it is marked as answered from a session, not by their button). A class 4 request towards TCG or a client is never answered from a session (403 answer-in-person): the person answers it with the button in the app or the web, and you give them the link. Only for a request made to the token's owner, and only with what they said: approve_message {approved, finalText? (edited text), reason (when rejected)}; test {works, note (required when it does not work)}; decide {option: the label}; run {output?}; obtain {}; `note` on any. Needs `tasks:write`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -3920,6 +3928,63 @@ fn tool_defs() -> Value {
                 "type": "object",
                 "properties": { "id": { "type": "string", "description": "req-… code." } },
                 "required": ["id"]
+            }
+        },
+        {
+            "name": "classify_action",
+            "description": "Ask the authority map what an action is BEFORE you ask a person for it: its class (1 act alone, 2 act and tell, 3 ask the internal owner, 4 a person's approval), who it goes to, the rule and why. Classes 1 and 2 are not requested: do them and log them with record_action. Class 3 and 4 go with create_request (class 4 with `context`: why, ifYes, ifNo). An action the map does not know is class 4 for the token's owner. `mode` says whether the organization only measures (shadow) or applies the map (enforce). Read-only; it needs no scope beyond being a member. The map itself is changed by a person in the app, never from here.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "taskId": { "type": "string", "description": "The task's id or ref (proteus-12): its organization's map and its owners." },
+                    "action": { "type": "string", "description": "As the map names it: sandbox.run, code.branch, prod.data_change, prod.deploy, merge, message.internal, message.tcg, question.client, credential.use, money.spend… (get_authority_map lists them)." },
+                    "surface": { "type": "string", "description": "Where it happens: dwit:cac, dwit:prod:…, tcg:basecamp, client:final…" }
+                },
+                "required": ["taskId", "action"]
+            }
+        },
+        {
+            "name": "record_action",
+            "description": "Log something you did alone (class 1) or did and tell (class 2), so nobody has to ask and everybody can see it. A class 2 action needs `backup` (what was saved before and where), `revert` (how to undo it) and `verified` (the read that checked it afterwards); without them it is refused. Put the way back in a script and attach it with `files` (absolute paths, read from THIS machine, up to 5, 256 KB each): their content is added to `revert` under each name, as with create_request. If the map makes the action class 3 or 4 you cannot log it as done: ask with create_request. Needs `tasks:write`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "taskId": { "type": "string", "description": "The task's id or ref (proteus-12)." },
+                    "action": { "type": "string", "description": "As the map names it (classify_action)." },
+                    "surface": { "type": "string" },
+                    "summary": { "type": "string", "description": "What you did, in a line or two." },
+                    "backup": { "type": "string", "description": "Class 2: the sample saved before the change and where it is (table, file, commit)." },
+                    "revert": { "type": "string", "description": "Class 2: how to undo it, in words or as the commands." },
+                    "verified": { "type": "string", "description": "Class 2: the read you did afterwards and what it showed." },
+                    "files": { "type": "array", "description": "Text files with the way back (restore.sql…): absolute paths; their content is added to `revert`. Secrets are refused.", "items": { "type": "string" } },
+                    "links": { "type": "array", "items": { "type": "string" }, "description": "Full URLs: PR, commit, run." }
+                },
+                "required": ["taskId", "action", "surface", "summary"]
+            }
+        },
+        {
+            "name": "list_actions",
+            "description": "The actions logged with record_action: what agents did alone or did and told, newest first. `taskId` narrows to one task (and its organization); `since` is an RFC 3339 time. Read-only.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "taskId": { "type": "string", "description": "A task's id or ref." },
+                    "orgId": { "type": "string", "description": "An organization's id, when there is no task." },
+                    "since": { "type": "string", "description": "RFC 3339, e.g. 2026-11-29T00:00:00Z." },
+                    "limit": { "type": "integer" }
+                }
+            }
+        },
+        {
+            "name": "get_authority_map",
+            "description": "The authority map of an organization, as data: every action and surface with its class, owner, whether it is locked, and where the rule comes from. Pass `taskId` (its organization) or `orgId`. `all: true` also brings the rules that were replaced. Read-only. There is no tool to change it: an admin edits it in the app, in person.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "taskId": { "type": "string", "description": "A task's id or ref: the map of its organization." },
+                    "orgId": { "type": "string" },
+                    "all": { "type": "boolean" }
+                }
             }
         },
         {
@@ -4134,6 +4199,59 @@ fn attach_request_files(args: &Value, body: &mut Value) -> Result<(), String> {
     }
     body["files"] = Value::Array(out);
     Ok(())
+}
+
+/// `action`, `surface`, `minClass` y `context` de un pedido (command-and-control-605):
+/// el agente dice qué quiere y por qué; la clase la calcula el servidor.
+fn push_authority_fields(args: &Value, body: &mut Value) -> Result<(), String> {
+    for key in ["action", "surface"] {
+        if let Some(v) = arg_str(args, key) {
+            body[key] = json!(v);
+        }
+    }
+    if let Some(v) = args.get("minClass").filter(|v| !v.is_null()) {
+        match v.as_i64() {
+            Some(n) if (1..=4).contains(&n) => body["minClass"] = json!(n),
+            _ => return Err("minClass is a whole number from 1 to 4".into()),
+        }
+    }
+    if let Some(c) = args.get("context").filter(|v| !v.is_null()) {
+        if !c.is_object() {
+            return Err("context is an object: why, checked, ifYes, ifNo…".into());
+        }
+        body["context"] = c.clone();
+    }
+    Ok(())
+}
+
+/// La vuelta atrás de `record_action`: lo que dice `revert` y, debajo, el
+/// contenido de cada fichero de `files` con su nombre (el mismo lector que los
+/// pedidos: ruta absoluta, sin secretos, sin enlaces que salgan de su carpeta).
+fn revert_with_files(args: &Value) -> Result<String, String> {
+    let mut out = arg_str(args, "revert").unwrap_or_default().trim().to_string();
+    let Some(list) = args.get("files") else { return Ok(out) };
+    let list = list.as_array().ok_or("files is a list of absolute paths")?;
+    for (i, item) in list.iter().enumerate() {
+        let path = item.as_str().ok_or(format!("files[{i}] is an absolute path"))?;
+        let file = crate::text_file::read(path).map_err(|why| format!("files[{i}] {path}: {why}"))?;
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        out.push_str(&format!("# {}\n{}", file.name, file.content.trim_end()));
+    }
+    Ok(out)
+}
+
+/// El 403 `answer-in-person` dicho para quien lo recibe: no es un permiso que
+/// falte, es que ese pedido lo contesta la persona con el botón, y con qué liga.
+fn explain_answer_in_person(cfg: &Cfg, id: &str, err: String) -> String {
+    if !err.contains("answer-in-person") {
+        return err;
+    }
+    format!(
+        "answer-in-person: a class 4 request towards TCG or a client is answered by the person with the button, in the app or the web, never from a session, because «the agent writes that they said yes» cannot be checked. Do not retry: give them this link and wait with wait_request: {}",
+        app_url(&cfg.base, &format!("/requests?open={id}"))
+    )
 }
 
 /// Lo que se contesta al crear o rehacer un pedido: el agente ya tiene los
@@ -4770,7 +4888,7 @@ fn task_id_fields(tool: &str) -> &'static [&'static str] {
         "update_task" | "add_task_comment" | "edit_task_comment" | "delete_task_comment"
         | "add_task_attachment" | "link_pull_request" | "link_basecamp" | "report_to_task" => &["id"],
         "create_task" => &["parentId"],
-        "create_request" | "list_requests" => &["taskId"],
+        "create_request" | "list_requests" | "classify_action" | "record_action" | "list_actions" | "get_authority_map" => &["taskId"],
         "record_decision" | "record_incident" => &["originTaskId"],
         _ => &[],
     }
@@ -7042,6 +7160,7 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             }
             body["body"] = args.get("body").cloned().unwrap_or(json!({}));
             attach_request_files(args, &mut body["body"])?;
+            push_authority_fields(args, &mut body)?;
             let out = api_post(cfg, "/api/v1/requests", body)?;
             Ok(request_written(&out))
         }
@@ -7090,6 +7209,7 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 }
                 attach_request_files(args, &mut body["body"])?;
             }
+            push_authority_fields(args, &mut body)?;
             let out = api_patch(cfg, &format!("/api/v1/requests/{}", urlencode(&id)), body)?;
             Ok(request_written(&out))
         }
@@ -7107,8 +7227,85 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                     body[key] = json!(v);
                 }
             }
-            let out = api_post(cfg, &format!("/api/v1/requests/{}/answer", urlencode(&id)), body)?;
+            let out = api_post(cfg, &format!("/api/v1/requests/{}/answer", urlencode(&id)), body)
+                .map_err(|e| explain_answer_in_person(cfg, &id, e))?;
             Ok(request_view(&out))
+        }
+
+        "classify_action" => {
+            let task = arg_str(args, "taskId").ok_or("taskId is required")?;
+            let action = arg_str(args, "action").ok_or("action is required: as the authority map names it (get_authority_map lists them)")?;
+            let mut parts = vec![];
+            push_q(&mut parts, "action", Some(action));
+            push_q(&mut parts, "surface", arg_str(args, "surface"));
+            push_q(&mut parts, "taskId", Some(task));
+            api_get(cfg, &format!("/api/v1/authority/classify?{}", parts.join("&")))
+        }
+
+        "record_action" => {
+            let task = arg_str(args, "taskId").ok_or("taskId is required")?;
+            let mut body = json!({ "taskId": task });
+            for key in ["action", "surface", "summary"] {
+                body[key] = json!(arg_str(args, key).ok_or(format!("{key} is required"))?);
+            }
+            for key in ["backup", "verified"] {
+                if let Some(v) = arg_str(args, key) {
+                    body[key] = json!(v);
+                }
+            }
+            let revert = revert_with_files(args)?;
+            if !revert.is_empty() {
+                body["revert"] = json!(revert);
+            }
+            if let Some(links) = args.get("links") {
+                body["links"] = links.clone();
+            }
+            // Una clase 2 sin vuelta atrás se rechaza aquí, con lo que falta, antes
+            // de gastar una escritura; el servidor lo vuelve a exigir.
+            let mut q = vec![];
+            push_q(&mut q, "action", arg_str(args, "action"));
+            push_q(&mut q, "surface", arg_str(args, "surface"));
+            push_q(&mut q, "taskId", arg_str(args, "taskId"));
+            let class = api_get(cfg, &format!("/api/v1/authority/classify?{}", q.join("&")))?;
+            if class.get("class").and_then(|c| c.as_i64()) == Some(2) {
+                let missing: Vec<&str> = ["backup", "revert", "verified"].into_iter()
+                    .filter(|k| body.get(*k).and_then(|v| v.as_str()).is_none_or(|v| v.trim().is_empty()))
+                    .collect();
+                if !missing.is_empty() {
+                    return Err(format!(
+                        "this action is class 2 (act and tell): it needs {} before it is logged. Save a sample first, write the way back (attach it with `files`) and read it again afterwards",
+                        missing.join(", ")
+                    ));
+                }
+            }
+            api_post(cfg, "/api/v1/actions", body)
+        }
+
+        "list_actions" => {
+            let mut parts = vec![];
+            push_q(&mut parts, "taskId", arg_str(args, "taskId"));
+            push_q(&mut parts, "orgId", arg_str(args, "orgId"));
+            push_q(&mut parts, "since", arg_str(args, "since"));
+            push_q(&mut parts, "limit", args.get("limit").and_then(|v| v.as_i64()).map(|n| n.to_string()));
+            let path = if parts.is_empty() { "/api/v1/actions".to_string() } else { format!("/api/v1/actions?{}", parts.join("&")) };
+            Ok(json!({ "actions": list_or_empty(api_get(cfg, &path)?) }))
+        }
+
+        "get_authority_map" => {
+            let org = match (arg_str(args, "orgId"), arg_str(args, "taskId")) {
+                (Some(o), _) => o,
+                (None, Some(t)) => api_get(cfg, &format!("/api/v1/tasks/{}", urlencode(&t)))?
+                    .get("task").and_then(|t| t.get("orgId")).and_then(|v| v.as_str())
+                    .ok_or("cac did not say which organization that task belongs to")?
+                    .to_string(),
+                (None, None) => return Err("taskId or orgId is required".into()),
+            };
+            let mut parts = vec![];
+            push_q(&mut parts, "orgId", Some(org));
+            if args.get("all").and_then(|v| v.as_bool()) == Some(true) {
+                parts.push("all=1".to_string());
+            }
+            Ok(json!({ "rules": list_or_empty(api_get(cfg, &format!("/api/v1/authority/rules?{}", parts.join("&")))?) }))
         }
 
         "withdraw_request" => {
@@ -8014,7 +8211,7 @@ fn basecamp_recording_id(url: &str) -> Option<u64> {
 
 fn is_read_only(name: &str) -> bool {
     name != "get_attachment"
-        && (name.starts_with("get_") || name.starts_with("list_") || name.starts_with("search") || matches!(name, "read_messages" | "find_person" | "wait_request" | "wait_doc_responses" | "basecamp_awaiting" | "basecamp_people"))
+        && (name.starts_with("get_") || name.starts_with("list_") || name.starts_with("search") || matches!(name, "read_messages" | "find_person" | "wait_request" | "classify_action" | "wait_doc_responses" | "basecamp_awaiting" | "basecamp_people"))
 }
 
 /// Lo que borra o reemplaza entero algo que otra persona pudo escribir.
@@ -10144,6 +10341,188 @@ mod tests {
         let log = seen.lock().unwrap();
         assert_eq!(*log, [("POST".to_string(), "/api/v1/requests/req-7k2m9x/answer".to_string(),
             json!({ "works": false, "note": "sale 07:00" }))]);
+    }
+
+    // ── Autoridad de los pedidos (command-and-control-605) ──────────────────
+
+    /// El catálogo anuncia las cuatro herramientas nuevas con lo que piden,
+    /// los pedidos aceptan `action`, `surface`, `minClass` y `context`, y
+    /// ninguna herramienta escribe reglas del mapa.
+    ///
+    /// Roturas que atrapa: una herramienta sin anunciar o sin su requerido;
+    /// `classify_action` marcada como escritura; un campo nuevo que
+    /// desaparece del esquema de crear o rehacer; una descripción que no manda
+    /// clasificar antes ni explica `answer-in-person`; una herramienta que
+    /// pueda escribir reglas.
+    #[test]
+    fn the_authority_tools_are_declared_and_none_writes_rules() {
+        let defs = annotate(tool_defs());
+        let req = |n: &str| tool(&defs, n)["inputSchema"]["required"].clone();
+        assert_eq!(req("classify_action"), json!(["taskId", "action"]));
+        assert_eq!(req("record_action"), json!(["taskId", "action", "surface", "summary"]));
+        assert!(tool(&defs, "list_actions").is_object());
+        assert!(tool(&defs, "get_authority_map").is_object());
+        assert_eq!(tool(&defs, "classify_action")["annotations"]["readOnlyHint"], true);
+        assert_eq!(tool(&defs, "list_actions")["annotations"]["readOnlyHint"], true);
+        assert_eq!(tool(&defs, "get_authority_map")["annotations"]["readOnlyHint"], true);
+        assert_eq!(tool(&defs, "record_action")["annotations"]["readOnlyHint"], false);
+        for name in ["create_request", "update_request"] {
+            for field in ["action", "surface", "minClass", "context"] {
+                assert!(tool(&defs, name)["inputSchema"]["properties"][field].is_object(), "{name} {field}");
+            }
+        }
+        let said = tool(&defs, "create_request")["description"].as_str().unwrap();
+        assert!(said.contains("classify_action") && said.contains("record_action"), "{said}");
+        let said = tool(&defs, "answer_request")["description"].as_str().unwrap();
+        assert!(said.contains("answer-in-person"), "{said}");
+        for t in defs.as_array().unwrap() {
+            let name = t["name"].as_str().unwrap();
+            assert!(!(name.contains("rule") || name.contains("authority") && !name.starts_with("get_")), "{name} escribiría el mapa");
+        }
+    }
+
+    /// Un pedido manda `action`, `surface`, `minClass` y `context` tal cual, y
+    /// un `minClass` fuera de 1 a 4 no sale.
+    ///
+    /// Roturas que atrapa: perder cualquiera de los cuatro campos en crear o en
+    /// rehacer; dejar pasar un `minClass` de 0 o de 9.
+    #[test]
+    fn a_request_carries_its_action_surface_min_class_and_context() {
+        let (cfg, seen) = fake_cac(|m, p, _| if m == "GET" && p.starts_with("/api/v1/tasks/by-ref/") { json!({ "task": { "id": "t1" } }) } else { a_request("open") });
+        let context = json!({ "why": "porque sí", "ifYes": "sale", "ifNo": "no sale", "checked": ["el hilo"] });
+        call(&cfg, "create_request", json!({ "taskId": "cac-10", "kind": "approve_message", "summary": "Mira", "body": { "draft": "hola" },
+            "action": "message.tcg", "surface": "tcg:basecamp", "minClass": 4, "context": context }));
+        call(&cfg, "update_request", json!({ "id": "req-7k2m9x", "action": "message.tcg", "surface": "tcg:basecamp", "minClass": 3, "context": context }));
+        let log = seen.lock().unwrap();
+        let posts: Vec<_> = log.iter().filter(|(m, ..)| m == "POST" || m == "PATCH").collect();
+        for (_, _, b) in &posts {
+            assert_eq!((&b["action"], &b["surface"], &b["context"]), (&json!("message.tcg"), &json!("tcg:basecamp"), &context), "{b}");
+        }
+        assert_eq!((posts[0].2["minClass"].clone(), posts[1].2["minClass"].clone()), (json!(4), json!(3)));
+        drop(log);
+        for bad in [json!(0), json!(9)] {
+            let out = call(&cfg, "create_request", json!({ "taskId": "cac-10", "kind": "test", "summary": "x", "body": {}, "minClass": bad }));
+            assert!(out["error"].as_str().unwrap_or_default().contains("minClass"), "{out}");
+        }
+    }
+
+    /// Clasificar sólo lee: un GET a `/authority/classify`, con la acción, la
+    /// superficie y la tarea, y nada más.
+    ///
+    /// Roturas que atrapa: que clasificar escriba (POST) o toque otra ruta;
+    /// perder la superficie o la tarea de la consulta.
+    #[test]
+    fn classify_action_only_reads() {
+        let (cfg, seen) = fake_cac(|m, p, _| {
+            if m == "GET" && p.starts_with("/api/v1/tasks/by-ref/") { json!({ "task": { "id": "t1" } }) }
+            else { json!({ "mode": "shadow", "class": 4, "reason": "rule", "relay": [] }) }
+        });
+        let out = call(&cfg, "classify_action", json!({ "taskId": "cac-10", "action": "message.tcg", "surface": "tcg:basecamp" }));
+        assert_eq!(out["class"], 4, "{out}");
+        let log = seen.lock().unwrap();
+        assert!(log.iter().all(|(m, ..)| m == "GET"), "{log:?}");
+        let (_, p, _) = log.last().unwrap();
+        assert_eq!(p, "/api/v1/authority/classify?action=message.tcg&surface=tcg%3Abasecamp&taskId=t1");
+    }
+
+    /// Una clase 2 sin respaldo, vuelta atrás o lectura de después no se
+    /// registra: el error dice qué falta y no sale ninguna escritura.
+    ///
+    /// Roturas que atrapa: registrar la clase 2 igual; no decir qué falta;
+    /// exigirlo también a una clase 1.
+    #[test]
+    fn record_action_refuses_class_two_without_revert() {
+        let (cfg, seen) = fake_cac(|m, p, _| {
+            if m == "GET" && p.starts_with("/api/v1/tasks/by-ref/") { json!({ "task": { "id": "t1" } }) }
+            else if p.starts_with("/api/v1/authority/classify") && p.contains("prod.data_change") { json!({ "mode": "enforce", "class": 2 }) }
+            else if p.starts_with("/api/v1/authority/classify") { json!({ "mode": "enforce", "class": 1 }) }
+            else { json!({ "id": "a1" }) }
+        });
+        let out = call(&cfg, "record_action", json!({ "taskId": "cac-10", "action": "prod.data_change", "surface": "dwit:prod:db",
+            "summary": "Cambié filas", "backup": "dwit_backup.t_29nov" }));
+        let said = out["error"].as_str().unwrap_or_default();
+        assert!(said.contains("revert") && said.contains("verified") && !said.contains("backup,"), "{out}");
+        assert!(!seen.lock().unwrap().iter().any(|(m, p, _)| m == "POST" && p == "/api/v1/actions"), "no sale la escritura");
+        let ok = call(&cfg, "record_action", json!({ "taskId": "cac-10", "action": "sandbox.run", "surface": "dwit:cac", "summary": "Corrí las pruebas" }));
+        assert_eq!(ok["id"], "a1", "{ok}");
+    }
+
+    /// Registrar manda al servidor la vuelta atrás: `revert` y el contenido de
+    /// cada fichero de `files`, con su nombre, además del respaldo y la lectura.
+    ///
+    /// Roturas que atrapa: no mandar `revert`; ignorar `files`; perder el
+    /// respaldo, la lectura o los enlaces; subir un fichero secreto.
+    #[test]
+    fn record_action_sends_the_way_back_with_its_files() {
+        let dir = std::env::temp_dir().join(format!("cac-act-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("restore.sql"), "update pagos set moneda = 'MXN';\n").unwrap();
+        std::fs::write(dir.join(".env"), "TOKEN=x").unwrap();
+        let (cfg, seen) = fake_cac(|m, p, _| {
+            if m == "GET" && p.starts_with("/api/v1/tasks/by-ref/") { json!({ "task": { "id": "t1" } }) }
+            else if p.starts_with("/api/v1/authority/classify") { json!({ "mode": "shadow", "class": 2 }) }
+            else { json!({ "id": "a1" }) }
+        });
+        let out = call(&cfg, "record_action", json!({ "taskId": "cac-10", "action": "prod.data_change", "surface": "dwit:prod:db",
+            "summary": "Cambié filas", "backup": "dwit_backup.t_29nov", "revert": "Correr restore.sql", "verified": "select count(*) dio 3",
+            "files": [dir.join("restore.sql").to_string_lossy()], "links": ["https://example.com/pr/1"] }));
+        assert_eq!(out["id"], "a1", "{out}");
+        {
+            let log = seen.lock().unwrap();
+            let (_, _, b) = log.iter().find(|(m, p, _)| m == "POST" && p == "/api/v1/actions").expect("no registró");
+            assert_eq!((b["taskId"].clone(), b["backup"].clone(), b["verified"].clone(), b["links"].clone()),
+                (json!("t1"), json!("dwit_backup.t_29nov"), json!("select count(*) dio 3"), json!(["https://example.com/pr/1"])), "{b}");
+            let revert = b["revert"].as_str().unwrap_or_default();
+            assert!(revert.starts_with("Correr restore.sql") && revert.contains("# restore.sql") && revert.contains("moneda = 'MXN'"), "{b}");
+        }
+        let n = seen.lock().unwrap().len();
+        let bad = call(&cfg, "record_action", json!({ "taskId": "cac-10", "action": "prod.data_change", "surface": "dwit:prod:db",
+            "summary": "x", "files": [dir.join(".env").to_string_lossy()] }));
+        assert!(bad["error"].as_str().unwrap_or_default().contains("secret"), "{bad}");
+        assert!(seen.lock().unwrap()[n..].iter().all(|(_, p, _)| p.starts_with("/api/v1/tasks/by-ref/")), "un fichero rechazado no clasifica ni escribe");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// El mapa se lee por organización, o por la de una tarea; listar las
+    /// acciones lleva el filtro.
+    ///
+    /// Roturas que atrapa: pedir el mapa sin organización; no resolver la de la
+    /// tarea; perder `all` o `since`.
+    #[test]
+    fn the_map_and_the_log_are_read_by_organization_and_task() {
+        let (cfg, seen) = fake_cac(|m, p, _| {
+            if m == "GET" && p.starts_with("/api/v1/tasks/by-ref/") { json!({ "task": { "id": "t1" } }) }
+            else if p == "/api/v1/tasks/t1" { json!({ "task": { "id": "t1", "orgId": "org-9" } }) }
+            else if p.starts_with("/api/v1/authority/rules") { json!([{ "action": "merge", "class": 4 }]) }
+            else { json!([{ "action": "sandbox.run", "class": 1 }]) }
+        });
+        let map = call(&cfg, "get_authority_map", json!({ "taskId": "cac-10", "all": true }));
+        assert_eq!(map["rules"][0]["action"], "merge", "{map}");
+        let acts = call(&cfg, "list_actions", json!({ "taskId": "cac-10", "since": "2026-11-29T00:00:00Z" }));
+        assert_eq!(acts["actions"][0]["action"], "sandbox.run", "{acts}");
+        let log = seen.lock().unwrap();
+        assert!(log.iter().all(|(m, ..)| m == "GET"));
+        assert!(log.iter().any(|(_, p, _)| p == "/api/v1/authority/rules?orgId=org-9&all=1"), "{log:?}");
+        assert!(log.iter().any(|(_, p, _)| p.starts_with("/api/v1/actions?taskId=t1&since=2026-11-29T00%3A00%3A00Z")), "{log:?}");
+        drop(log);
+        assert!(call(&cfg, "get_authority_map", json!({}))["error"].is_string());
+    }
+
+    /// Un 403 `answer-in-person` se explica: no es un permiso que falte, lo
+    /// contesta la persona con el botón, y se da la liga del pedido.
+    ///
+    /// Roturas que atrapa: devolver «cac refused the write» a secas; no dar la
+    /// liga; explicar así cualquier otro 403.
+    #[test]
+    fn answering_in_person_is_explained_with_the_link() {
+        let (cfg, _) = fake_cac(|_, _, _| json!({ "__status": 403, "error": "answer-in-person", "message": "A class 4 request…" }));
+        let out = call(&cfg, "answer_request", json!({ "id": "req-7k2m9x", "approved": true }));
+        let said = out["error"].as_str().unwrap_or_default();
+        assert!(said.contains("answer-in-person") && said.contains("button") && said.contains(&format!("{}/app/requests?open=req-7k2m9x", cfg.base)), "{out}");
+        let (cfg, _) = fake_cac(|_, _, _| json!({ "__status": 403, "error": "request-not-yours" }));
+        let out = call(&cfg, "answer_request", json!({ "id": "req-7k2m9x", "approved": true }));
+        assert!(!out["error"].as_str().unwrap_or_default().contains("button"), "{out}");
     }
 
     /// Abrir en la app dice la verdad: si ninguna app lo enseñó, lo dice y da
@@ -12743,6 +13122,38 @@ mod tests {
         for t in ["basecamp_awaiting", "get_task", "get_request", "read_messages", "create_request", "list_requests", "install_listener", "list_doc_page_responses", "wait_doc_responses", "reply_doc_point", "set_doc_point"] {
             assert!(LISTEN_SKILL.contains(&format!("`{t}`")), "la skill ya no nombra {t}");
             assert!(defs.as_array().unwrap().iter().any(|d| d["name"] == t), "la skill nombra {t}, que no existe");
+        }
+    }
+
+    /// cac-work enseña a clasificar antes de pedir (command-and-control-605):
+    /// las cuatro clases, que 1 y 2 no se piden, el contexto de la 4, la regla
+    /// de TCG y el 403 en persona; y las herramientas que nombra existen.
+    ///
+    /// Roturas que atrapa: quitar la sección o cualquiera de sus reglas; decir
+    /// que el mapa se edita desde la sesión; nombrar una herramienta que no
+    /// está.
+    #[test]
+    fn the_work_skill_teaches_to_classify_before_asking() {
+        for needle in [
+            "## Antes de pedir: clasifica",
+            "**Las clases 1 y 2 no se piden.**",
+            "`request-not-needed`",
+            "`context`",
+            "`request-context-missing`",
+            "changesWhatClientSeesOrPays: true`",
+            "`decide-internally`",
+            "`answer-in-person`",
+            "**El mapa no se edita desde aquí.**",
+            "`backup`",
+            "`revert`",
+            "`verified`",
+        ] {
+            assert!(WORK_SKILL.contains(needle), "cac-work ya no dice {needle}");
+        }
+        let defs = tool_defs();
+        for t in ["classify_action", "record_action", "list_actions", "get_authority_map", "create_request", "answer_request", "wait_request"] {
+            assert!(WORK_SKILL.contains(&format!("`{t}`")), "cac-work ya no nombra {t}");
+            assert!(defs.as_array().unwrap().iter().any(|d| d["name"] == t), "cac-work nombra {t}, que no existe");
         }
     }
 

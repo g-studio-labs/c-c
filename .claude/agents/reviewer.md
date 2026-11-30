@@ -25,6 +25,7 @@ You did not write this change. You review it and you fix nothing. You receive th
 - a data change without backup or restore path; a secret anywhere;
 - a commit unsigned, with a body or trailer, or without the task ref at the end;
 - new identifiers or file names not in English;
+- a request of class 1 or 2 (run `classify_action` yourself) or a class 4 without `context`, or a class 2 action logged without backup, revert and check (skill `task`, «Antes de pedir: clasifica»);
 - the builder's evidence (in its task comment) does not match what you get.
 
 Also report real bugs you see in the touched code even if no rule names them (an edge case, a race, a swallowed error, a "no" that does not say why).
