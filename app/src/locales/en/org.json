@@ -271,7 +271,7 @@
   },
   "authority": {
     "title": "Authority map",
-    "lead": "What each agent decides alone and what it asks a person. Read only: an admin changes it, in person.",
+    "lead": "What each agent decides alone and what it asks a person. An admin changes it, in person.",
     "mode": {
       "off": "Off: nothing is classified yet.",
       "shadow": "Shadow: the class of each request is computed and stored, but who gets what does not change.",
@@ -293,6 +293,18 @@
       "token_owner": "Whoever signs the token",
       "forbidden": "Forbidden"
     },
-    "loading": "Reading the map…"
+    "loading": "Reading the map…",
+    "change": {
+      "button": "Change rule",
+      "lockedWhy": "Locked: it is never lowered nor released.",
+      "title": "Change the rule for {{action}} · {{surface}}",
+      "before": "Before:",
+      "after": "After:",
+      "why": "Why does it change? (kept with the rule)",
+      "whyPlaceholder": "The reason",
+      "save": "Save rule",
+      "done": "Rule changed: the new one replaces the old one.",
+      "err": "The rule could not be changed."
+    }
   }
 }
