@@ -180,6 +180,7 @@ kube exec -i "$POD" -- setsid --wait bash -c "
   trap 'rm -f /work/tmp/$run.pid' EXIT
   rm -rf $(printf %q "$remote_out") && mkdir -p $(printf %q "$remote_out")
   export CAC_OUT=$(printf %q "$remote_out")
+  export CAC_BOX=1
   # Cada worktree compila con su propio envoltorio de rustc: ver la cabecera.
   mkdir -p /work/tmp/rustc-wrap
   ln -sfn /usr/bin/env $(printf %q "/work/tmp/rustc-wrap/$name")

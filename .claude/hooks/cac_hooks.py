@@ -21,7 +21,7 @@ repos. En un repo que trae los suyos (éste), la copia global calla
 La versión de abajo se sube a mano al cambiar cualquier hook: es lo que hace
 que el MCP ofrezca actualizar la copia global.
 """
-# cac-hooks v5
+# cac-hooks v8
 import json
 import os
 import re

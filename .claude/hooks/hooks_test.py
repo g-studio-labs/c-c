@@ -33,6 +33,7 @@ from cac_hooks import go_test_index, guards_for  # noqa: E402
 ANSWERS = {}
 # Lo que los hooks mandan a cac (path, cuerpo), en orden.
 POSTS = []
+GETS = []
 
 
 class FakeCac(BaseHTTPRequestHandler):
@@ -47,6 +48,7 @@ class FakeCac(BaseHTTPRequestHandler):
     hold = None
 
     def do_GET(self):
+        GETS.append(self.path)
         if self.hold is not None and self.path.startswith("/api/v1/authority/classify"):
             self.hold.wait(10)
         for prefix, (code, body) in ANSWERS.items():
@@ -112,6 +114,7 @@ class Hooks(unittest.TestCase):
     def setUp(self):
         ANSWERS.clear()
         POSTS.clear()
+        GETS.clear()
 
     # ── cac-session ──
 
@@ -128,6 +131,35 @@ class Hooks(unittest.TestCase):
         self.assertIn("cac (cc)", r.stdout)
         self.assertIn("- cc-7 Claves — ana · dónde quedó: Falta la release. (Ana, 2026-10-22)", r.stdout)
         self.assertNotIn("t-prueba", r.stdout, "el token nunca se imprime")
+
+    def test_session_tells_the_session_its_own_id_for_cac(self):
+        """El arranque imprime el id de la sesión para `agent.session`
+        (command-and-control-606): sin él, el reclamo de una pieza es de la
+        persona. Roturas que atrapa: imprimir otro id (o uno fijo); imprimirlo
+        sin que llegue; que sin id salga una línea vacía de sentido; perder la
+        advertencia de que cada sesión de fondo manda el suyo."""
+        ANSWERS["/api/v1/context?repo=guz-studio%2Fcac"] = (200, {"space": {"name": "cac", "key": "cc", "orgName": "G Studio"}, "inProgress": []})
+        r = run_hook("cac-session", {"cwd": self.repo, "session_id": "sess-abc-123", "source": "startup"}, self.env)
+        line = next((l for l in r.stdout.splitlines() if l.startswith("Tu sesión en cac:")), "")
+        self.assertIn("Tu sesión en cac: sess-abc-123 —", line)
+        self.assertIn("agent.session", line)
+        self.assertIn("nunca el del orquestador", line)
+        other = run_hook("cac-session", {"cwd": self.repo, "session_id": "otra-9", "source": "startup"}, self.env)
+        self.assertIn("Tu sesión en cac: otra-9 —", other.stdout)
+        self.assertNotIn("sess-abc-123", other.stdout)
+        mute = run_hook("cac-session", {"cwd": self.repo, "source": "startup"}, self.env)
+        self.assertNotIn("Tu sesión en cac", mute.stdout, "sin id no hay línea")
+        self.assertIn("cac (cc)", mute.stdout, "el resto del arranque sigue")
+
+    def test_the_skills_and_agents_say_where_the_session_id_comes_from(self):
+        """Las skills y los agentes dicen de dónde sale `agent.session` y que
+        cada sesión manda el suyo. Rotura que atrapa: quitarlo de cualquiera."""
+        root = os.path.join(HERE, "..", "..")
+        for rel in (".claude/skills/task/SKILL.md", ".claude/agents/builder.md", ".claude/agents/reviewer.md",
+                    "mcp/skills/cac-work/SKILL.md", "mcp/skills/cac-goal/SKILL.md"):
+            text = open(os.path.join(root, rel), encoding="utf-8").read()
+            self.assertIn("Tu sesión en cac", text, rel)
+            self.assertRegex(text, r"(?i)nunca el del\s+orquestador|never the orchestrator", rel)
 
     def test_session_says_nothing_when_the_repo_is_not_linked_or_there_is_no_repo(self):
         ANSWERS["/api/v1/context"] = (404, {"error": "context-repo-not-linked"})
@@ -504,6 +536,109 @@ class Hooks(unittest.TestCase):
         # La de otra persona, o una que no se tocó en esta sesión, no la pide.
         self.assertEqual(self.stop_in_a_client_repo(dict(task, assignees=["beto"]), "h-3"), "")
         self.assertEqual(self.stop_in_a_client_repo(dict(task, updatedAt=before), "h-4"), "")
+
+    def claim_stop(self, mine, others=(), session="s-claim", detail=None, session_arg=None):
+        """Para en un repo de cliente (sin refs en los commits) con `mine`
+        (las tareas de ana que cac dice en curso) y el detalle de cada una."""
+        ANSWERS["/api/v1/auth/me"] = (200, {"username": "ana"})
+        ANSWERS["/api/v1/context?repo=guz-studio%2Fcac&only=inProgress"] = (200, {"inProgress": list(others) + list(mine)})
+        for ref, d in (detail or {}).items():
+            ANSWERS["/api/v1/tasks/by-ref/" + ref] = (200, d)
+        repo = os.path.join(self.tmp.name, "cliente-" + session)
+        if not os.path.isdir(repo):
+            git_repo(repo, "chore: sin referencia")
+        run_hook("cac-session", {"cwd": repo, "session_id": session}, self.env)
+        GETS.clear()
+        r = run_hook("cac-handoff", {"cwd": repo, "session_id": session_arg if session_arg is not None else session, "stop_hook_active": False}, self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def test_stop_does_not_leave_with_a_live_claim_and_no_handoff(self):
+        """Una pieza de una meta reclamada por esta sesión sin un «dónde quedó»
+        posterior al reclamo (command-and-control-606). Roturas que atrapa: no
+        mirar el reclamo; mirar el de otra sesión; contar un handoff anterior
+        al reclamo como bueno; pedirlo cuando ya se escribió o no es de quien
+        para; atribuirle a una sesión sin id un reclamo sin sesión."""
+        import datetime
+        now = datetime.datetime.now(datetime.timezone.utc)
+        iso = lambda d: d.isoformat().replace("+00:00", "Z")
+        before, claimed, after, later = iso(now - datetime.timedelta(days=1)), iso(now - datetime.timedelta(minutes=30)), iso(now - datetime.timedelta(minutes=5)), iso(now + datetime.timedelta(minutes=5))
+        # Tocada en esta sesión (reclamar escribe la tarea) y con el handoff del
+        # mapa al día: lo único que la delata es el reclamo del detalle.
+        task = {"ref": "cc-9", "title": "Pieza", "assignees": ["ana"], "updatedAt": later, "handoffAt": later}
+        mine = {"userId": "u1", "session": "s-claim", "claimedAt": claimed}
+
+        def stop(session, claim, handoff_at):
+            return self.claim_stop([task], session=session, detail={"cc-9": {"task": {"handoffAt": handoff_at}, "claim": claim}})
+
+        out = json.loads(stop("s-claim", mine, before))
+        self.assertEqual(out["decision"], "block")
+        self.assertIn("cc-9", out["reason"])
+        self.assertIn("release", out["reason"])
+        self.assertEqual(stop("s-claim-2", dict(mine, session="s-claim-2"), after), "", "con el handoff posterior al reclamo, para")
+        self.assertEqual(json.loads(stop("s-claim-3", dict(mine, session="s-claim-3"), None))["decision"], "block", "sin handoff, se pide")
+        self.assertEqual(stop("s-claim-4", dict(mine, session="otra"), before), "", "el reclamo de otra sesión no es de ésta")
+        self.assertEqual(stop("s-claim-5", None, before), "", "sin reclamo no hay nada que soltar")
+        # Sin id de sesión no hay a quién atribuirle un reclamo sin sesión.
+        self.assertEqual(self.claim_stop([task], session="s-claim-6", session_arg="", detail={"cc-9": {"task": {}, "claim": {"userId": "u1", "session": ""}}}), "")
+
+    def test_stop_asks_cac_a_bounded_number_of_times_looking_for_claims(self):
+        """El Stop corre con `timeout: 20`: lo que cuesta se mide en peticiones,
+        no en reloj (command-and-control-606). Con 40 tareas en curso, sólo se
+        abren las suyas tocadas desde que empezó la sesión, hasta tres, y el
+        corte llega **después** de filtrar por responsable. Roturas que atrapa:
+        abrir el detalle de todas; abrir las de otros o las no tocadas; cortar
+        antes de filtrar (la suya, detrás de las de otros, no se ve); pasarse
+        del tope; no pedir el mapa una sola vez."""
+        import datetime
+        now = datetime.datetime.now(datetime.timezone.utc)
+        iso = lambda d: d.isoformat().replace("+00:00", "Z")
+        later, before, claimed = iso(now + datetime.timedelta(minutes=5)), iso(now - datetime.timedelta(days=1)), iso(now - datetime.timedelta(minutes=30))
+        fresh = lambda ref, who, upd: {"ref": ref, "title": ref, "assignees": [who], "updatedAt": upd, "handoffAt": later}
+        others = [fresh(f"cc-{100 + i}", "beto", later) for i in range(10)]
+        untouched = [fresh(f"cc-{200 + i}", "ana", before) for i in range(10)]
+        wanted = fresh("cc-300", "ana", later)
+        detail = {"cc-300": {"task": {}, "claim": {"userId": "u1", "session": "s-many", "claimedAt": claimed}}}
+        out = json.loads(self.claim_stop(untouched + [wanted], others=others, session="s-many", detail=detail))
+        self.assertIn("cc-300", out["reason"], "la suya, detrás de diez de otros y de diez sin tocar, se encuentra")
+        opened = [g for g in GETS if g.startswith("/api/v1/tasks/by-ref/")]
+        self.assertEqual(opened, ["/api/v1/tasks/by-ref/cc-300"], "sólo abre la suya tocada en la sesión")
+        self.assertEqual(sum(g.startswith("/api/v1/context") for g in GETS), 1)
+        self.assertEqual(sum(g.startswith("/api/v1/auth/me") for g in GETS), 1)
+        # Con muchas suyas y tocadas, abre hasta el tope y no más.
+        many = [fresh(f"cc-{400 + i}", "ana", later) for i in range(15)]
+        self.claim_stop(many, session="s-many-2")
+        opened = [g for g in GETS if g.startswith("/api/v1/tasks/by-ref/")]
+        self.assertEqual(len(opened), 3, opened)
+        self.assertLessEqual(len(GETS), 5, GETS)
+
+    def test_stop_stops_asking_when_its_budget_is_spent(self):
+        """Con el presupuesto de tiempo agotado no pregunta más (el Stop tiene
+        20 s): se prueba con un presupuesto menor que el mínimo, sin esperar. Rotura que atrapa:
+        que las lecturas ignoren el presupuesto."""
+        ANSWERS["/api/v1/tasks/by-ref/cc-7"] = (200, {"task": {"handoffAt": "2020-01-01T00:00:00Z"}})
+        GETS.clear()
+        r = run_hook("cac-handoff", {"cwd": self.repo, "session_id": "s-0", "stop_hook_active": False}, dict(self.env, CAC_HANDOFF_BUDGET="0.2"))
+        self.assertEqual((r.returncode, r.stdout, GETS), (0, "", []))
+
+    def test_stop_keeps_the_commit_warning_when_cac_does_not_answer_the_rest(self):
+        """El aviso de los commits (lo primero) no se pierde si el mapa, quién
+        eres o el detalle no contestan. Rotura que atrapa: que una lectura que
+        falla tire también el aviso de los commits."""
+        ANSWERS["/api/v1/tasks/by-ref/cc-7"] = (200, {"task": {"handoffAt": "2020-01-01T00:00:00Z"}})
+        r = run_hook("cac-handoff", {"cwd": self.repo, "session_id": "s-mute", "stop_hook_active": False}, self.env)
+        out = json.loads(r.stdout)
+        self.assertEqual(out["decision"], "block")
+        self.assertIn("cc-7", out["reason"])
+
+    def test_task_skill_takes_a_goal_ref_and_workers_pull(self):
+        """`/task` con una ref de meta: el orquestador coordina y los builders
+        piden `claim_next` (command-and-control-606). Rotura que atrapa: quitar
+        la sección o alguna de sus reglas."""
+        text = open(os.path.join(HERE, "..", "skills", "task", "SKILL.md"), encoding="utf-8").read()
+        for needle in ("## 0. Si la ref es una meta", "tú eres el coordinador", "los builders no reciben una tarea: piden `claim_next`",
+                       "El orquestador parte y no reclama piezas", "Nunca verifica lo que reclamó su propia sesión", "`record_verdict`"):
+            self.assertIn(needle, text)
 
     def test_a_global_copy_is_quiet_in_a_repo_that_brings_its_own(self):
         import shutil

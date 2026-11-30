@@ -27,6 +27,8 @@ You implement one task of the cac repo. You start with no memory of the conversa
 - Commits: one line, conventional prefix (`fix(core): …`, `feat(desktop): …`), message in Spanish like the history, ending with ` (<task ref>)`. No body, no trailers, no `Co-Authored-By`. Signed: if signing fails, retry once; if it still fails, stop and return an `ejecutar` request (the approval is in the 1Password icon of the polybar).
 - Never merge into `main`, push, deploy or cut a release: the orchestrator does that after the reviewer says PASA.
 
+**Your session id.** Every write to cac carries `agent: {role, model, session}`. Your id is the line «Tu sesión en cac: …» that your session start printed (hook `cac-session`): use that one, never the orchestrator's that launched you. Without it, a claim belongs to the person and not to your session.
+
 ## Hard stops — return a request instead
 
 Before any request, `classify_action` (skill `cac-work`, «Antes de pedir: clasifica»): class 1 or 2 is done and logged with `record_action`, not asked for.

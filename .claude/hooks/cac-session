@@ -39,6 +39,19 @@ def policy_line(cfg, tasks):
     return POLICY_LINES.get((res or {}).get("mode"), "")
 
 
+def session_line(session_id):
+    """Quién eres para cac: el id de esta sesión, para `agent.session`. La
+    sesión no lo sabe por sí misma, y sin él el reclamo de una pieza es de la
+    persona y no de la sesión (command-and-control-606). Sin id, calla."""
+    if not session_id:
+        return ""
+    return (
+        f"Tu sesión en cac: {session_id} — pásala como agent.session en claim_next, update_task "
+        "(claim, release, move, handoff), los comentarios y los informes. Cada sesión de fondo manda "
+        "el suyo, nunca el del orquestador que la lanzó."
+    )
+
+
 def summary(data, repo):
     sp = data.get("space") or {}
     head = f"cac · {sp.get('name', '?')}" + (f" ({sp.get('key')})" if sp.get("key") else "")
@@ -105,6 +118,9 @@ def main():
         if inc:
             data["openIncidents"] = inc.get("incidents") or []
     print(summary(data, repo), flush=True)
+    line = session_line(inp.get("session_id") or "")
+    if line:
+        print(line, flush=True)
     line = policy_line(cfg, data.get("inProgress") or [])
     if line:
         print(line, flush=True)

@@ -415,6 +415,7 @@ scripts/remote.sh --out capturas -- ./pasada.sh  # trae lo que deje en $CAC_OUT
 scripts/remote.sh --off                          # la apaga; si no, sola a las 2 h
 ```
 
+- **Mirar la nativa a ojo**: `scripts/remote.sh --out capturas -- scripts/visual-pass.sh requests organization` deja un PNG por pantalla en `capturas/` (Xvfb, un backend de mentira con datos en `desktop/examples/visual_server.rs` y el `cac-desktop` de este árbol; `--list` dice qué pantallas hay; falla si una no existe o si la captura sale en negro; prueba: `python3 -I scripts/visual_pass_test.py`; command-and-control-612).
 - Mientras se trabaja, `test-changed.sh`: en la caja, las pruebas de los
   módulos tocados y compila lo que depende de ellos (minuto y medio en vez de
   diez); aquí, las suites de app, Tauri, backend y hooks que toque el cambio.
