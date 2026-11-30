@@ -43,6 +43,17 @@ func agentRequestError(w http.ResponseWriter, err error) {
 	case errors.Is(err, repository.ErrRequestNotOpen):
 		SendErrorResponse(w, http.StatusConflict,
 			"The request is no longer open: it was answered, withdrawn or re-issued meanwhile. Read it again.", "request-not-open")
+	case errors.Is(err, service.ErrRequestNotNeeded):
+		SendErrorResponse(w, http.StatusUnprocessableEntity,
+			"The authority map makes this class 1 or 2: it needs no person. Do it and log it with record_action.", "request-not-needed")
+	case errors.Is(err, service.ErrRequestContextMissing):
+		SendErrorResponse(w, http.StatusBadRequest,
+			"A class 4 request carries context.why, context.ifYes and context.ifNo, so it can be answered without asking back.", "request-context-missing")
+	case errors.Is(err, service.ErrAnswerInPerson):
+		SendErrorResponse(w, http.StatusForbidden,
+			"A class 4 request towards TCG or a client is answered in person, with the button in the app or the web, not from a session.", "answer-in-person")
+	case errors.Is(err, domain.ErrActionForbidden):
+		SendErrorResponse(w, http.StatusUnprocessableEntity, err.Error(), "action-forbidden")
 	case errors.Is(err, service.ErrRequestNotPublishable):
 		SendErrorResponse(w, http.StatusConflict, "Only an approved message is published.", "request-not-publishable")
 	default:

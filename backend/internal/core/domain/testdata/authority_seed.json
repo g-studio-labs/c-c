@@ -1,0 +1,29 @@
+{
+  "batch": "605-seed-1",
+  "note": "Catálogo v1 de command-and-control-605. Lo leen el seed del backend (domain/authority_seed.go) y la línea base (scripts/request_class_baseline.py). Sin datos de clientes: sólo acciones, superficies y las R- de referencia. Los dueños con nombre (owners) quedan vacíos hasta el mapa de dueños acordado con Diego; mientras, la regla cae en quien firma el token.",
+  "rules": [
+    {"action": "sandbox.run", "surface": "*", "class": 1, "ownerKind": "none", "source": "mapa de autoridad: acciones reversibles"},
+    {"action": "code.branch", "surface": "dwit:*", "class": 1, "ownerKind": "none", "source": "mapa de autoridad: acciones reversibles"},
+    {"action": "code.draft_pr", "surface": "dwit:*", "class": 1, "ownerKind": "none", "source": "mapa de autoridad: acciones reversibles"},
+    {"action": "comment.internal", "surface": "dwit:*", "class": 1, "ownerKind": "none", "source": "mapa de autoridad: acciones reversibles"},
+    {"action": "doc.draft", "surface": "dwit:*", "class": 1, "ownerKind": "none", "source": "mapa de autoridad: acciones reversibles"},
+    {"action": "decision.technical", "surface": "dwit:*", "class": 1, "ownerKind": "none", "source": "R-410, R-627"},
+    {"action": "decision.technical.uncertain", "surface": "dwit:*", "class": 3, "ownerKind": "task_assignee", "fallbackAfterMinutes": 240, "source": "mapa de autoridad: preguntas técnicas internas"},
+    {"action": "prod.data_change", "surface": "dwit:prod:*", "class": 2, "ownerKind": "none", "source": "guardrail global de producción"},
+    {"action": "prod.data_change.irreversible", "surface": "dwit:prod:*", "class": 4, "ownerKind": "users", "source": "guardrail global de producción"},
+    {"action": "prod.deploy", "surface": "dwit:cac", "class": 2, "ownerKind": "none", "source": "CLAUDE.md de cac: push a main con el CI en verde"},
+    {"action": "prod.deploy", "surface": "tcg:*", "class": 4, "locked": true, "ownerKind": "token_owner", "source": "R-104"},
+    {"action": "merge", "surface": "tcg:*", "class": 4, "locked": true, "ownerKind": "users", "source": "R-690, R-692"},
+    {"action": "message.internal", "surface": "dwit:*", "class": 4, "ownerKind": "token_owner", "source": "regla global de mensajes"},
+    {"action": "message.tcg", "surface": "tcg:basecamp", "class": 4, "promotable": true, "ownerKind": "token_owner", "source": "R-739"},
+    {"action": "message.client_final", "surface": "client:final", "class": 4, "locked": true, "ownerKind": "forbidden", "source": "R-064, R-100, R-101"},
+    {"action": "question.client", "surface": "tcg:*", "class": 4, "ownerKind": "token_owner", "source": "etapa 4: regla de Diego"},
+    {"action": "credential.use", "surface": "*", "class": 4, "locked": true, "ownerKind": "token_owner", "source": "R-570, R-085"},
+    {"action": "secret.obtain", "surface": "*", "class": 4, "locked": true, "ownerKind": "token_owner", "source": "R-570, R-085"},
+    {"action": "human.step", "surface": "*", "class": 4, "ownerKind": "token_owner", "source": "R-570, R-085"},
+    {"action": "money.spend", "surface": "*", "class": 4, "locked": true, "ownerKind": "users", "source": "R-578"},
+    {"action": "provisioning.apply", "surface": "server:*", "class": 4, "ownerKind": "token_owner", "source": "el flujo de request_provisioning"},
+    {"action": "scope.change", "surface": "tcg:*", "class": 4, "ownerKind": "token_owner", "source": "R-409, R-563"},
+    {"action": "product.behavior", "surface": "tcg:*", "class": 4, "ownerKind": "token_owner", "source": "R-409, R-563"}
+  ]
+}

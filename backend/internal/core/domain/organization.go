@@ -67,6 +67,11 @@ type Organization struct {
 	// tiene que significar lo mismo para todos, y cada uno lo ve convertido a
 	// su hora. Vacía = sin decidir, y la app usa la zona de quien crea.
 	Timezone string `gorm:"type:varchar(64)" json:"timezone"`
+
+	// ActionPolicyMode: off, shadow o enforce (command-and-control-605, ver
+	// authority.go). Vacío vale off. No se cambia por la API de la
+	// organización: es un UPDATE con su respaldo, al desplegar.
+	ActionPolicyMode string `gorm:"type:varchar(10);not null;default:'off'" json:"actionPolicyMode"`
 }
 
 // OrgMembership joins a user to an organization with a role. Composite PK

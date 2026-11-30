@@ -46,17 +46,24 @@ type RequestService struct {
 	// escuchar (tras mirar la base, y tras cada evento que no era el suyo).
 	// Nil fuera de ellas.
 	afterCheck func()
+	// authority: el mapa de autoridad (command-and-control-605). Sale del mismo
+	// repositorio, así que nadie que construye el servicio cambia.
+	authority *AuthorityService
 }
 
 func NewRequestService(repo *repository.RequestRepository, tasks *repository.TaskRepository,
 	docs *repository.DocRepository, hub *events.Hub, inbox Notifier) *RequestService {
 	return &RequestService{
 		repo: repo, tasks: tasks, docs: docs, hub: hub, inbox: inbox,
-		now:     func() time.Time { return time.Now().UTC() },
-		openAck: 4 * time.Second,
-		waitCap: 12 * time.Second,
+		now:       func() time.Time { return time.Now().UTC() },
+		openAck:   4 * time.Second,
+		waitCap:   12 * time.Second,
+		authority: NewAuthorityService(repo.Authority(), repo.DisplayName),
 	}
 }
+
+// Authority: el mapa, para las rutas de /authority y /actions.
+func (s *RequestService) Authority() *AuthorityService { return s.authority }
 
 // ResolveTask: la tarea por su id o por su ref (`proteus-12`), entre las
 // organizaciones dadas. La autorización la hace quien llama, con la org de la
@@ -135,17 +142,23 @@ func (s *RequestService) Create(task *domain.Task, callerID, via string, req dom
 	if err != nil {
 		return nil, err
 	}
+	pol, err := s.classifyRequest(task, callerID, of, req.Action, req.Surface, domain.ActionClass(req.MinClass), req.Context)
+	if err != nil {
+		return nil, err
+	}
 	q := &domain.Request{
 		OrgID: task.OrgID, TaskID: task.ID, Kind: req.Kind, Summary: summary, Body: body,
-		Version: 1, RequestedOfID: of, RequestedByID: callerID, Via: domain.NormalizeVia(via),
+		Version: 1, RequestedOfID: pol.requestedOf, RequestedByID: callerID, Via: domain.NormalizeVia(via),
 		Status: domain.RequestOpen,
 	}
+	pol.apply(q)
 	if err := s.repo.Create(q); err != nil {
 		return nil, err
 	}
 	s.announce(domain.RequestCreatedEvent, q)
 	s.notify(q, task, callerID, via)
 	v := s.View(q, callerID, false)
+	pol.annotate(&v)
 	return &v, nil
 }
 
@@ -218,8 +231,42 @@ func (s *RequestService) Update(q *domain.Request, callerID, via string, req dom
 		}
 		fields["requested_of_id"] = of
 	}
-	if len(fields) == 3 && kind == q.Kind {
-		return nil, &domain.RequestBodyError{Msg: "nothing to change: send summary, body, kind or requestedOf"}
+	declares := req.Action != nil || req.Surface != nil || req.MinClass != nil || req.Context != nil
+	if len(fields) == 3 && kind == q.Kind && !declares {
+		return nil, &domain.RequestBodyError{Msg: "nothing to change: send summary, body, kind, requestedOf, action, surface, minClass or context"}
+	}
+	var pol *requestPolicy
+	if declares || q.Action != "" {
+		task, err := s.tasks.FindTask(q.TaskID)
+		if err != nil {
+			return nil, ErrRequestTask
+		}
+		action, surface, ctx := q.Action, q.Surface, storedContext(q.Context)
+		minClass := domain.ActionClass(0)
+		if q.AskedClass != nil {
+			minClass = domain.ActionClass(*q.AskedClass)
+		}
+		if req.Action != nil {
+			action = *req.Action
+		}
+		if req.Surface != nil {
+			surface = *req.Surface
+		}
+		if req.MinClass != nil {
+			minClass = domain.ActionClass(*req.MinClass)
+		}
+		if req.Context != nil {
+			ctx = req.Context
+		}
+		of := q.RequestedOfID
+		if v, ok := fields["requested_of_id"].(string); ok {
+			of = v
+		}
+		pol, err = s.classifyRequest(task, callerID, of, action, surface, minClass, ctx)
+		if err != nil {
+			return nil, err
+		}
+		pol.fields(fields)
 	}
 	if err := s.repo.Reissue(*q, fields); err != nil {
 		return nil, err
@@ -233,6 +280,9 @@ func (s *RequestService) Update(q *domain.Request, callerID, via string, req dom
 		s.notify(fresh, task, callerID, via)
 	}
 	v := s.View(fresh, callerID, true)
+	if pol != nil {
+		pol.annotate(&v)
+	}
 	return &v, nil
 }
 
@@ -244,6 +294,9 @@ func (s *RequestService) Answer(q *domain.Request, callerID string, viaSession b
 	}
 	if q.Status != domain.RequestOpen {
 		return nil, repository.ErrRequestNotOpen
+	}
+	if viaSession && s.answeredInPerson(q) {
+		return nil, ErrAnswerInPerson
 	}
 	answeredVia := domain.AnsweredViaApp
 	if viaSession {
@@ -321,6 +374,10 @@ func (s *RequestService) AnswerFromBasecamp(orgID, taskID, userID, text string) 
 	}
 	var textual []*domain.Request
 	for i := range list {
+		// Un comentario en Basecamp no es contestar en persona.
+		if s.answeredInPerson(&list[i]) {
+			continue
+		}
 		if list[i].Kind == domain.RequestObtain || list[i].Kind == domain.RequestRun {
 			textual = append(textual, &list[i])
 		}
@@ -452,6 +509,14 @@ func (s *RequestService) view(q *domain.Request, viewerID string, detail bool,
 		AnsweredAt:  q.AnsweredAt, AnsweredVia: q.AnsweredVia, Published: q.PublishedURL, WithdrawnAt: q.WithdrawnAt,
 		CanAnswer: q.Status == domain.RequestOpen && q.RequestedOfID == viewerID,
 		Link:      domain.RequestLink(q.Code),
+		Action:    q.Action, Surface: q.Surface, RuleID: q.RuleID, RoutedReason: q.RoutedReason,
+		Context: storedContext(q.Context),
+	}
+	if q.ActionClass != nil {
+		v.Class = int(*q.ActionClass)
+	}
+	if q.AskedClass != nil {
+		v.AskedClass = int(*q.AskedClass)
 	}
 	if len(q.Answer) > 0 {
 		var a domain.RequestAnswer

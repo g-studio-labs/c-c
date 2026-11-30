@@ -184,6 +184,9 @@ func DBConnection() {
 		&domain.DocPagePoint{}, &domain.DocPointMessage{}, &domain.DocShareResponder{},
 		// Los pedidos de los agentes a una persona (ver domain/request.go).
 		&domain.Request{}, &domain.RequestVersion{},
+		// El mapa de autoridad y lo que los agentes hicieron solos
+		// (command-and-control-605). Ver domain/authority.go.
+		&domain.AuthorityRule{}, &domain.ActionRecord{},
 		// Lo que mordió, atado a servidores y áreas (command-and-control-289).
 		&domain.Incident{}, &domain.IncidentServer{}, &domain.IncidentArea{}, &domain.IncidentCommit{}, &domain.IncidentGuard{},
 		// Lo que GitHub tiene enlazado a cada tarea (ver domain/github.go).
@@ -233,6 +236,10 @@ func DBConnection() {
 	// Los resueltos de «Por atender» se paginan por fecha de cierre. Ver request.go.
 	if err := EnsureRequestIndexes(db); err != nil {
 		lg.Error("request indexes: " + err.Error())
+	}
+	// La semilla del mapa no duplica, y una regla la reemplaza una sola.
+	if err := EnsureAuthorityIndexes(db); err != nil {
+		lg.Error("authority indexes: " + err.Error())
 	}
 	// Un solo backup vivo por base. Ver backup.go.
 	if err := EnsureBackupIndexes(db); err != nil {
