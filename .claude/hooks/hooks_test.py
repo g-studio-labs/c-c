@@ -505,6 +505,50 @@ class Hooks(unittest.TestCase):
         self.assertEqual(self.stop_in_a_client_repo(dict(task, assignees=["beto"]), "h-3"), "")
         self.assertEqual(self.stop_in_a_client_repo(dict(task, updatedAt=before), "h-4"), "")
 
+    def test_stop_does_not_leave_with_a_live_claim_and_no_handoff(self):
+        """Una pieza de una meta reclamada por esta sesión sin un «dónde quedó»
+        posterior al reclamo (command-and-control-606). Roturas que atrapa: no
+        mirar el reclamo; mirar el de otra sesión; contar un handoff anterior
+        al reclamo como bueno; pedirlo cuando ya se escribió o no es de quien
+        para."""
+        import datetime
+        now = datetime.datetime.now(datetime.timezone.utc)
+        iso = lambda d: d.isoformat().replace("+00:00", "Z")
+        before, claimed, after = iso(now - datetime.timedelta(days=1)), iso(now - datetime.timedelta(minutes=30)), iso(now - datetime.timedelta(minutes=5))
+        # En el mapa no se tocó en esta sesión: lo único que la delata es el reclamo.
+        task = {"ref": "cc-9", "title": "Pieza", "assignees": ["ana"], "updatedAt": before}
+
+        def stop(session, claim, handoff_at):
+            ANSWERS["/api/v1/tasks/by-ref/cc-9"] = (200, {"task": {"handoffAt": handoff_at}, "claim": claim})
+            return self.stop_in_a_client_repo(task, session)
+
+        mine = {"userId": "u1", "session": "s-claim", "claimedAt": claimed}
+        out = json.loads(stop("s-claim", mine, before))
+        self.assertEqual(out["decision"], "block")
+        self.assertIn("cc-9", out["reason"])
+        self.assertIn("release", out["reason"])
+        self.assertEqual(stop("s-claim-2", dict(mine, session="s-claim-2"), after), "", "con el handoff posterior al reclamo, para")
+        self.assertEqual(json.loads(stop("s-claim-3", dict(mine, session="s-claim-3"), None))["decision"], "block", "sin handoff, se pide")
+        self.assertEqual(stop("s-claim-4", dict(mine, session="otra"), before), "", "el reclamo de otra sesión no es de ésta")
+        self.assertEqual(stop("s-claim-5", None, before), "", "sin reclamo no hay nada que soltar")
+
+        # Sin id de sesión no hay a quién atribuirle un reclamo sin sesión.
+        ANSWERS["/api/v1/tasks/by-ref/cc-7"] = (200, {"task": {"status": "done"}})
+        ANSWERS["/api/v1/auth/me"] = (200, {"username": "ana"})
+        ANSWERS["/api/v1/context?repo=guz-studio%2Fcac&only=inProgress"] = (200, {"inProgress": [task]})
+        ANSWERS["/api/v1/tasks/by-ref/cc-9"] = (200, {"task": {}, "claim": {"userId": "u1", "session": ""}})
+        r = run_hook("cac-handoff", {"cwd": self.repo, "stop_hook_active": False}, self.env)
+        self.assertEqual((r.returncode, r.stdout), (0, ""), "un reclamo sin sesión no es de una sesión sin id")
+
+    def test_task_skill_takes_a_goal_ref_and_workers_pull(self):
+        """`/task` con una ref de meta: el orquestador coordina y los builders
+        piden `claim_next` (command-and-control-606). Rotura que atrapa: quitar
+        la sección o alguna de sus reglas."""
+        text = open(os.path.join(HERE, "..", "skills", "task", "SKILL.md"), encoding="utf-8").read()
+        for needle in ("## 0. Si la ref es una meta", "tú eres el coordinador", "los builders no reciben una tarea: piden `claim_next`",
+                       "Tú no reclamas piezas por ellos", "Nunca verifica lo que reclamó su propia sesión", "`record_verdict`"):
+            self.assertIn(needle, text)
+
     def test_a_global_copy_is_quiet_in_a_repo_that_brings_its_own(self):
         import shutil
         glob = os.path.join(self.tmp.name, "global-hooks")
