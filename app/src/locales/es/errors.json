@@ -338,5 +338,8 @@
   "reviewer-at-capacity": "Lo que queda para un agente es de revisores que ya tienen su tope de PR abiertas: fusiona o cierra alguna antes.",
   "budget-spent": "La meta gastó su presupuesto declarado: sólo su dueño, en persona, lo sube.",
   "github-login-invalid": "Eso no es un usuario de GitHub.",
-  "reason-required": "Para descartar una pieza sin veredicto hace falta decir por qué: el motivo queda en el registro de la meta."
+  "reason-required": "Para descartar una pieza sin veredicto hace falta decir por qué: el motivo queda en el registro de la meta.",
+  "changes-needs-a-person": "Los cambios los pide una persona, desde la app. Un token no puede pedirlos.",
+  "changes-needs-superadmin": "Sólo un superadministrador puede pedir cambios en un documento.",
+  "changes-need-a-note": "Para pedir cambios hay que decir qué corregir."
 }

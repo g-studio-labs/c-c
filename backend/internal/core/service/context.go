@@ -415,6 +415,7 @@ func (s *ContextService) attachDocs(orgID string, out *domain.ContextMap, docs [
 		}
 		if m, ok := marks[key]; ok {
 			d.Maintainer, d.ReviewedAt, d.Stale = m.MaintainerName, m.ReviewedAt, m.Stale
+			d.ChangesRequested = m.ChangesRequested
 		}
 		n.Doc = d
 	}

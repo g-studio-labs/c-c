@@ -317,6 +317,18 @@ type Doc struct {
 	ReviewRequestedByName string     `gorm:"-"                 json:"reviewRequestedByName,omitempty"`
 	ReviewRequestNote     string     `gorm:"type:varchar(280)" json:"reviewRequestNote,omitempty"`
 
+	// Cambios pedidos: el otro veredicto de una revisión (command-and-control-616).
+	//
+	// «Lo he leído y no está bien todavía; corrige esto.» Lo da una persona en
+	// su sesión, como la firma (ver DocChangesRequester), y siempre con nota:
+	// un «no» sin qué corregir no le dice nada a quien tiene que corregir. Se
+	// queda a la vista hasta que alguien vuelve a pedir revisión —«ya está,
+	// míralo otra vez»— o lo marca revisado.
+	ChangesRequestedAt     *time.Time `json:"changesRequestedAt,omitempty"`
+	ChangesRequestedBy     string     `gorm:"type:varchar(36)"   json:"changesRequestedBy,omitempty"`
+	ChangesRequestedByName string     `gorm:"-"                  json:"changesRequestedByName,omitempty"`
+	ChangesRequestNote     string     `gorm:"type:varchar(2000)" json:"changesRequestNote,omitempty"`
+
 	// Calculado, no guardado: depende de qué día es hoy. Guardarlo obligaría a
 	// una tarea que recorriera la tabla cada noche para poner al día algo que se
 	// deduce de una resta.
@@ -328,6 +340,28 @@ type ReviewRequest struct {
 	// Qué ha cambiado y qué mirar. Opcional, pero es lo que hace que quien lo
 	// reciba sepa por dónde empezar en vez de releerlo entero.
 	Note string `json:"note" validate:"max=280"`
+}
+
+// ChangesRequest es lo que manda quien pide cambios en un documento. La nota
+// es obligatoria: es lo único que le dice a quien corrige qué corregir.
+type ChangesRequest struct {
+	Note string `json:"note" validate:"required,max=2000"`
+}
+
+// DocChangesRequested: los cambios pedidos de un documento, dichos para quien
+// lee sin el documento delante (el mapa de contexto, una página suelta).
+type DocChangesRequested struct {
+	At     time.Time `json:"at"`
+	ByName string    `json:"byName,omitempty"`
+	Note   string    `json:"note"`
+}
+
+// ChangesRequestedOf: los cambios pedidos del documento, o nada si no los hay.
+func ChangesRequestedOf(d *Doc) *DocChangesRequested {
+	if d == nil || d.ChangesRequestedAt == nil {
+		return nil
+	}
+	return &DocChangesRequested{At: *d.ChangesRequestedAt, ByName: d.ChangesRequestedByName, Note: d.ChangesRequestNote}
 }
 
 // DocMark es lo que el navegador necesita saber de un documento sin cargarlo.
@@ -353,6 +387,10 @@ type DocMark struct {
 	MaintainerID   string     `json:"maintainerId,omitempty"`
 	MaintainerName string     `json:"maintainerName,omitempty"`
 	ReviewedAt     *time.Time `json:"reviewedAt,omitempty"`
+	// ChangesRequested: si alguien pidió cambios y no se ha vuelto a pedir
+	// revisión. Aquí porque el mapa de contexto lee de esto, y es lo que un
+	// agente tiene que saber antes de tocar el documento.
+	ChangesRequested *DocChangesRequested `json:"changesRequested,omitempty"`
 	// Pages: cuántas páginas cuelgan del doc, fuera de la papelera. El índice
 	// las cuenta y el navegador marca el doc como escrito aunque la portada esté
 	// vacía: un doc que sólo tiene páginas es un doc.
@@ -705,6 +743,30 @@ func DocReviewSigner(c *ClaimsJWT) error {
 	}
 	if !c.Superadmin {
 		return ErrReviewNeedsSuperadmin
+	}
+	return nil
+}
+
+// ErrChangesNeedAPerson y ErrChangesNeedSuperadmin: los motivos de no dejar
+// pedir cambios, con su propio nombre para que el aviso no hable de firmar.
+var (
+	ErrChangesNeedAPerson    = errors.New("changes are requested by a person, not by a token")
+	ErrChangesNeedSuperadmin = errors.New("only a superadmin can request changes on a document")
+)
+
+// DocChangesRequester dice si quien llama puede pedir cambios en un documento.
+//
+// La misma regla que la firma, y por el mismo motivo: «esto no está bien,
+// corrige esto» es el otro veredicto de una revisión, y vale porque lo dice una
+// persona que lo leyó. Un agente con el token de un superadmin no puede darlo
+// (los claims de un token copian `Superadmin`; lo distingue `ViaToken`). Si se
+// pudiera, un agente podría tumbar la revisión de otro sin que nadie lo leyera.
+func DocChangesRequester(c *ClaimsJWT) error {
+	switch err := DocReviewSigner(c); {
+	case errors.Is(err, ErrReviewNeedsAPerson):
+		return ErrChangesNeedAPerson
+	case err != nil:
+		return ErrChangesNeedSuperadmin
 	}
 	return nil
 }

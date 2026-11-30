@@ -502,6 +502,11 @@ var patWritable = []struct {
 	// superadmin lo es (#84).
 	{http.MethodPut, regexp.MustCompile(`^/api/v1/docs/[^/]+/[^/]+/tabs/[^/]+$`), domain.ScopeDocsManage},
 	{http.MethodPatch, regexp.MustCompile(`^/api/v1/docs/[^/]+/[^/]+$`), domain.ScopeDocsManage},
+	// Pedir cambios: el otro veredicto de una revisión. Está aquí para que el
+	// token llegue al handler y oiga por qué no (`changes-needs-a-person`,
+	// DocChangesRequester), igual que la firma por el PATCH; un
+	// `endpoint-not-scoped` no le diría nada (command-and-control-616).
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/docs/[^/]+/[^/]+/changes-request/?$`), domain.ScopeDocsManage},
 	// Pisar, mover, mandar a la papelera y restaurar una página: todo cambia lo
 	// que ya hay, así que es Manage. La papelera entra porque se recupera desde
 	// la app y un agente que creó una página equivocada tiene que poder

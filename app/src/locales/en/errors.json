@@ -338,5 +338,8 @@
   "reviewer-at-capacity": "What is left for an agent belongs to reviewers who already have their cap of open pull requests: merge or close some first.",
   "budget-spent": "The goal spent its declared budget: only its owner, in person, raises it.",
   "github-login-invalid": "That is not a GitHub username.",
-  "reason-required": "Discarding a piece without a verdict needs a reason: it stays in the goal's registry."
+  "reason-required": "Discarding a piece without a verdict needs a reason: it stays in the goal's registry.",
+  "changes-needs-a-person": "Changes are requested by a person, in the app. A token cannot request them.",
+  "changes-needs-superadmin": "Only a superadmin can request changes on a document.",
+  "changes-need-a-note": "To request changes, say what to fix."
 }

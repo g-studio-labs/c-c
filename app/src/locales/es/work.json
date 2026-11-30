@@ -561,7 +561,20 @@
     "unchangedLines_other": "··· {{count}} líneas sin cambios",
     "restoreThis": "Restaurar esta versión",
     "diff": "Cambios",
-    "close": "Cerrar"
+    "close": "Cerrar",
+    "changesRequested": "Cambios pedidos por {{who}}: {{note}}",
+    "requestChanges": "Pedir cambios",
+    "requestChangesTitle": "Pedir cambios",
+    "requestChangesWhy": "Di qué hay que corregir. Le llega a quien pidió la revisión.",
+    "requestChangesLabel": "Qué corregir",
+    "requestReview": "Pedir revisión",
+    "requestReviewTitle": "Pedir revisión",
+    "requestReviewWhy": "Qué cambió y qué mirar (opcional).",
+    "requestReviewLabel": "Nota",
+    "changesNoteRequired": "Hace falta decir qué corregir.",
+    "send": "Enviar",
+    "cancelAction": "Cancelar",
+    "changesRequestedOn": "Cambios pedidos por {{who}} · {{date}}"
   },
   "docTemplates": {
     "title": "Aquí no hay nada escrito todavía",

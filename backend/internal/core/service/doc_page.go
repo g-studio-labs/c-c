@@ -136,8 +136,12 @@ func (s *DocService) GetPage(kind domain.DocOwnerKind, ownerID, pageID string) (
 	if refs == nil {
 		refs = []domain.DocBacklink{}
 	}
+	if doc.ChangesRequestedBy != "" {
+		doc.ChangesRequestedByName = s.repo.AuthorName(doc.ChangesRequestedBy)
+	}
 	return &domain.DocPageView{
 		Page: p, Breadcrumb: crumbs, Children: kids, OrgID: doc.OrgID, ReferencedFrom: refs,
+		ChangesRequested: domain.ChangesRequestedOf(doc),
 	}, nil
 }
 

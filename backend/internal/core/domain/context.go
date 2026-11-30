@@ -149,12 +149,16 @@ type ContextNode struct {
 // ContextDoc: el índice del documento de un nodo. Sin cuerpos: para leer, el
 // agente pide la sección con `get_doc(tab, section)`.
 type ContextDoc struct {
-	Maintainer string            `json:"maintainer,omitempty"`
-	ReviewedAt *time.Time        `json:"reviewedAt,omitempty"`
-	Stale      bool              `json:"stale,omitempty"`
-	Tabs       []ContextTab      `json:"tabs"`
-	Pages      []ContextPage     `json:"pages,omitempty"`
-	Decisions  []ContextDecision `json:"decisions,omitempty"`
+	Maintainer string     `json:"maintainer,omitempty"`
+	ReviewedAt *time.Time `json:"reviewedAt,omitempty"`
+	Stale      bool       `json:"stale,omitempty"`
+	// ChangesRequested: lo que una persona pidió corregir y sigue sin
+	// volver a revisión. Es lo primero que tiene que leer un agente que va a
+	// tocar este documento (command-and-control-616).
+	ChangesRequested *DocChangesRequested `json:"changesRequested,omitempty"`
+	Tabs             []ContextTab         `json:"tabs"`
+	Pages            []ContextPage        `json:"pages,omitempty"`
+	Decisions        []ContextDecision    `json:"decisions,omitempty"`
 	// Incidents: lo que mordió aquí y sigue abierto. Sin cuerpo: se lee con
 	// `get_incident`. Los arreglados no se listan, se cuentan en
 	// FixedIncidents: el agente los encuentra con `list_incidents` por

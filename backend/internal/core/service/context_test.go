@@ -103,7 +103,9 @@ func contextFixture(t *testing.T) *gorm.DB {
 	back.ID = "l-back"
 	mustCreate(t, db, back)
 
-	doc := &domain.Doc{OrgID: "org-1", OwnerKind: domain.DocOwnerList, OwnerID: "l-app"}
+	pedidos := time.Now()
+	doc := &domain.Doc{OrgID: "org-1", OwnerKind: domain.DocOwnerList, OwnerID: "l-app",
+		ChangesRequestedAt: &pedidos, ChangesRequestedBy: "u-ana", ChangesRequestNote: "Falta el paso del DNS"}
 	doc.ID = "doc-app"
 	mustCreate(t, db, doc)
 	runbook := "## Despliegue\n\nCon el CI.\n\n```bash\n# no es un título\n```\n\n### Variables\n\n#### Demasiado hondo\n"
@@ -225,6 +227,11 @@ func TestTheContextMapIsTheSpaceWithoutBodies(t *testing.T) {
 	}
 	if app.Doc.Pages[0].MirrorOf != "rd-1" {
 		t.Fatalf("una página con el mismo texto que un .md atado es un espejo, y el mapa tiene que decirlo: %+v", app.Doc.Pages[0])
+	}
+	// Lo que una persona pidió corregir es lo primero que tiene que ver un
+	// agente que va a tocar el documento (command-and-control-616).
+	if c := app.Doc.ChangesRequested; c == nil || c.Note != "Falta el paso del DNS" || c.ByName == "" {
+		t.Fatalf("los cambios pedidos no llegan al mapa: %+v", c)
 	}
 	if m.Nodes[0].Doc != nil || m.Nodes[1].Doc != nil {
 		t.Fatal("un nodo sin documento trae uno")

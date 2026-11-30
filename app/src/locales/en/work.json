@@ -561,7 +561,20 @@
     "unchangedLines_other": "··· {{count}} unchanged lines",
     "restoreThis": "Restore this version",
     "diff": "Changes",
-    "close": "Close"
+    "close": "Close",
+    "changesRequested": "Changes requested by {{who}}: {{note}}",
+    "requestChanges": "Request changes",
+    "requestChangesTitle": "Request changes",
+    "requestChangesWhy": "Say what needs fixing. Whoever asked for the review gets it.",
+    "requestChangesLabel": "What to fix",
+    "requestReview": "Request review",
+    "requestReviewTitle": "Request review",
+    "requestReviewWhy": "What changed and what to look at (optional).",
+    "requestReviewLabel": "Note",
+    "changesNoteRequired": "Say what needs fixing.",
+    "send": "Send",
+    "cancelAction": "Cancel",
+    "changesRequestedOn": "Changes requested by {{who}} · {{date}}"
   },
   "docTemplates": {
     "title": "Nothing written here yet",
