@@ -5,5 +5,10 @@
   "maintainerId": "u1",
   "maintainerName": "Ana Pérez",
   "reviewedAt": "2026-09-30T00:00:00Z",
+  "changesRequested": {
+    "at": "2026-09-30T00:00:00Z",
+    "byName": "Luis Gil",
+    "note": "Falta el paso del DNS"
+  },
   "pages": 3
 }

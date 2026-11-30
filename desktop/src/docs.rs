@@ -38,6 +38,7 @@ use gpui_kit::*;
 
 use crate::backend::Backend;
 use crate::doc_points::PointsPanel;
+use crate::doc_review::DocReview;
 use crate::doc_share::{PageShare, PageShareClosed};
 use crate::editor::MarkdownEditor;
 use crate::theme::Leading as _;
@@ -352,6 +353,9 @@ pub struct DocsView {
     share_link: Option<(Entity<PageShare>, Subscription)>,
     /// El panel de respuestas de la página que se lee.
     responses: Option<(Entity<PointsPanel>, Subscription)>,
+    /// Los gestos de la revisión, bajo la cabecera. Se crea la primera vez
+    /// que hay cabecera: su caja de la nota necesita la ventana.
+    review: Option<Entity<DocReview>>,
 }
 
 /// Qué hacer con el panel de respuestas cuando la página que se lee es
@@ -442,6 +446,7 @@ impl DocsView {
             active_entry: None,
             share_link: None,
             responses: None,
+            review: None,
         }
     }
 
@@ -1398,14 +1403,14 @@ impl DocsView {
 
     /// La cabecera del documento (`DocHeader.tsx`: `border-b px-4 py-2`, y
     /// dentro una fila a `text-xs gap-2`): quién responde de él, cuándo se
-    /// confirmó por última vez, si hay una revisión pedida y la línea
-    /// fijada sobre el tablero; y, si lleva demasiado sin revisar, el aviso
-    /// de por qué. Aquí se lee: cambiar de responsable, fijar la línea y
-    /// firmar la revisión están pintados en su sitio y dicen que todavía no
-    /// están en esta app.
-    fn render_header(header: cac_core::DocHeader, cx: &App) -> impl IntoElement {
+    /// confirmó por última vez, si hay una revisión pedida o cambios
+    /// pedidos y la línea fijada sobre el tablero; y, si lleva demasiado sin
+    /// revisar, el aviso de por qué. Debajo, los gestos de la revisión
+    /// (`DocReview`). Cambiar de responsable y fijar la línea están pintados
+    /// en su sitio y dicen que todavía no están en esta app.
+    fn render_header(header: cac_core::DocHeader, review: Option<Entity<DocReview>>, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
-        let (muted, foreground, border, primary) = (theme.muted_foreground, theme.foreground, theme.border, theme.primary);
+        let (muted, foreground, border, primary, danger) = (theme.muted_foreground, theme.foreground, theme.border, theme.primary, theme.danger);
         let hover = crate::theme::ghost_hover(cx);
         // `amber-500` y `emerald-500` de Tailwind 4.
         let amber = Hsla::from(rgb(0xfe9a00));
@@ -1436,6 +1441,32 @@ impl DocsView {
                 .child(Icon::new(Lucide::BellRing).size_3())
                 .child(said)
                 .when_some(note, |this, note| this.tooltip(move |window, cx| Tooltip::new(note.clone()).build(window, cx)))
+                .test_support()
+        });
+        // Cambios pedidos: quién y cuándo en el chip, y qué corregir debajo,
+        // a la vista y no al pasar el ratón: es lo que hay que hacer.
+        let changes = header.changes_requested.clone().map(|said| {
+            chip("doc-changes-requested", &said)
+                .bg(danger.opacity(0.1))
+                .text_color(danger)
+                .child(Icon::new(Lucide::MessageSquare).size_3())
+                .child(said)
+                .test_support()
+        });
+        let changes_note = header.changes_note.clone().map(|note| {
+            div()
+                .id("doc-changes-note")
+                .aria_label(note.clone())
+                .mt_2()
+                .px_3()
+                .py_2()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(danger.opacity(0.3))
+                .bg(danger.opacity(0.07))
+                .leading_xs()
+                .text_color(foreground)
+                .child(note)
                 .test_support()
         });
         let pinned = div()
@@ -1475,11 +1506,7 @@ impl DocsView {
                         .mt_2()
                         .flex()
                         .gap_2()
-                        // Firmar dice que una persona confirmó que sigue
-                        // siendo verdad: sólo se le ofrece a quien puede.
-                        .when(header.can_sign, |this| {
-                            this.child(small("doc-mark-reviewed", tr(cx, "work:docs.markReviewed")).border_1().border_color(border).tooltip(not_yet(cx)).test_support())
-                        })
+                        // Firmar está en los gestos de la revisión, debajo.
                         .child(small("doc-reassign-owner", tr(cx, "work:docs.reassignOwner")).tooltip(not_yet(cx)).test_support()),
                 )
                 .test_support()
@@ -1491,8 +1518,10 @@ impl DocsView {
             .py_2()
             .border_b_1()
             .border_color(border)
-            .child(div().flex().flex_wrap().items_center().gap_2().leading_xs().child(owner).child(reviewed).children(requested).child(pinned))
+            .child(div().flex().flex_wrap().items_center().gap_2().leading_xs().child(owner).child(reviewed).children(requested).children(changes).child(pinned))
+            .children(changes_note)
             .children(notice)
+            .children(review)
             .test_support()
     }
 
@@ -1639,7 +1668,12 @@ impl Render for DocsView {
         // Quién responde del documento y cuándo se revisó, sobre las
         // pestañas: es del documento entero, no de lo que se esté mirando.
         let superadmin = Backend::snapshot(cx).read(cx).session.as_ref().is_some_and(|session| session.superadmin);
-        let doc_header = docs.header(here, superadmin).map(|header| Self::render_header(header, cx));
+        let header = docs.header(here, superadmin);
+        if header.is_some() && self.review.is_none() {
+            self.review = Some(cx.new(|cx| DocReview::new(window, cx)));
+        }
+        let review = self.review.clone();
+        let doc_header = header.map(|header| Self::render_header(header, review, cx));
         let contents = if wide && editing.is_none() { docs.contents() } else { Vec::new() };
 
         // La cabecera (`h-12 gap-2 px-4`): el icono, el nombre del nodo, su
@@ -2971,6 +3005,81 @@ mod tests {
         cx.update(|cx| Backend::run(cx, |core| async move { core.docs().open_page("p1").await }));
         wait_until(cx, "llega la página", |cx| on_screen(window, "doc-page-children", cx));
         assert!(!on_screen(window, "doc-header", cx), "la cabecera del documento sigue sobre una página");
+        stop(cx);
+    }
+
+    /// Los gestos de la revisión (command-and-control-616): pedirla, a
+    /// quien puede escribir; firmarla y pedir cambios, sólo a quien puede
+    /// dar un veredicto. «Pedir cambios» no sale sin nota; lo que contesta
+    /// el servidor se pinta (los cambios pedidos, con su nota a la vista); y
+    /// un rechazo se dice.
+    ///
+    /// Roturas que atrapa: los veredictos ofrecidos a quien no puede darlos;
+    /// «Pedir cambios» que se manda sin nota (o con sólo espacios); la nota
+    /// que no viaja; la cabecera que no se pone al día con la respuesta; un
+    /// rechazo del servidor mudo; pedir revisión que no manda su nota.
+    #[gpui_kit::test]
+    fn the_review_is_asked_signed_or_sent_back_with_a_note(cx: &mut TestAppContext) {
+        let (server, kept) = server("member");
+        kept.lock().unwrap().head = json!({ "id": "d1", "updatedAt": "2026-11-01T12:00:00Z", "maintainerId": "u1", "maintainerName": "Ana Ruiz" });
+        let refuse = Arc::new(Mutex::new(false));
+        let refusing = refuse.clone();
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/docs/space/a/changes-request")).respond_with(move |request: &Request| {
+            if *refusing.lock().unwrap() {
+                return ResponseTemplate::new(403).set_body_json(json!({ "success": false, "error": "changes-needs-a-person", "message": "x" }));
+            }
+            let sent: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+            ok(json!({ "id": "d1", "updatedAt": "2026-11-01T12:00:00Z", "maintainerId": "u1", "maintainerName": "Ana Ruiz",
+                "changesRequestedAt": "2026-11-30T12:00:00Z", "changesRequestedByName": "Jose Guzman", "changesRequestNote": sent["note"] }))
+        }));
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/docs/space/a/review-request")).respond_with(ok(json!({ "id": "d1", "updatedAt": "2026-11-01T12:00:00Z" }))));
+        let (window, _) = open(&server, 1400., cx);
+        cx.update(|cx| Backend::run(cx, |core| async move { core.docs().open("a").await }));
+        wait_until(cx, "llega la cabecera", |cx| on_screen(window, "doc-header", cx));
+
+        // Un miembro pide revisión; los veredictos no son suyos.
+        assert!(on_screen(window, "doc-request-review", cx));
+        assert!(!on_screen(window, "doc-mark-reviewed", cx), "se le ofrece firmar a quien no puede");
+        assert!(!on_screen(window, "doc-request-changes", cx), "se le ofrece pedir cambios a quien no puede");
+        click(window, "doc-request-review", cx);
+        type_in(window, "doc-review-note", "Cambié el DNS", cx);
+        click(window, "doc-review-send", cx);
+        wait_until(cx, "sale la petición", |_| server.hits("/api/v1/docs/space/a/review-request") == 1);
+        let asked: Value = server.requests().iter().find(|request| request.url.path() == "/api/v1/docs/space/a/review-request").map(|request| serde_json::from_slice(&request.body).unwrap()).unwrap();
+        assert_eq!(asked["note"], "Cambié el DNS");
+
+        // Un superadmin, en su sesión, puede dar los dos veredictos.
+        cx.update(|cx| {
+            let jose = serde_json::from_value(json!({ "id": "u9", "username": "jose", "superadmin": true })).unwrap();
+            Backend::core(cx).sign_in(jose, "access".into(), "refresh".into()).unwrap();
+        });
+        wait_until(cx, "se pintan los veredictos", |cx| on_screen(window, "doc-request-changes", cx));
+        assert!(on_screen(window, "doc-mark-reviewed", cx));
+
+        // Sin nota no sale: ni vacía ni con espacios.
+        click(window, "doc-request-changes", cx);
+        wait_until(cx, "se abre la nota", |cx| on_screen(window, "doc-review-form", cx));
+        click(window, "doc-review-send", cx);
+        type_in(window, "doc-review-note", "   ", cx);
+        click(window, "doc-review-send", cx);
+        cx.run_until_parked();
+        assert_eq!(server.hits("/api/v1/docs/space/a/changes-request"), 0, "salió sin decir qué corregir");
+
+        // Con nota sale, y la cabecera dice quién y qué corregir.
+        type_in(window, "doc-review-note", "Falta el paso del DNS", cx);
+        click(window, "doc-review-send", cx);
+        wait_until(cx, "se pintan los cambios pedidos", |cx| on_screen(window, "doc-changes-requested", cx));
+        assert_eq!(label_of(window, "doc-changes-requested", cx), "Cambios pedidos por Jose Guzman · 30/11/26");
+        assert_eq!(label_of(window, "doc-changes-note", cx), "Falta el paso del DNS");
+        assert!(!on_screen(window, "doc-review-form", cx), "la nota sigue abierta tras salir bien");
+
+        // Un rechazo se dice, con su motivo.
+        *refuse.lock().unwrap() = true;
+        click(window, "doc-request-changes", cx);
+        type_in(window, "doc-review-note", "Otra vez", cx);
+        click(window, "doc-review-send", cx);
+        wait_until(cx, "se dice el rechazo", |cx| on_screen(window, "doc-review-problem", cx));
+        assert_eq!(label_of(window, "doc-review-problem", cx), cac_core::text(cac_core::Locale::Es, "errors:changes-needs-a-person"));
         stop(cx);
     }
 

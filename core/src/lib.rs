@@ -94,7 +94,7 @@ pub use comms_wire::{
 pub use counters::{count_badge, counted_label, rings_bell, Counters, CountersState, BELL_CAP, RAIL_CAP};
 pub use dates::{date_and_time, due_day, due_state, short_date, today_in, zone_hint, DueState};
 pub use doc_edit::{close_window_question, doc_editor_side_by_side, DocAsk, DocConflict, DocEdit, DocEditError, DocEditWhat, DocLeave, SIDE_BY_SIDE_FROM};
-pub use doc_header::{DocHeader, DocInfo};
+pub use doc_header::{changes_note_is_said, DocChangesRequested, DocHeader, DocInfo};
 pub use notes::{note_link_target, note_rows, Note, NoteAsk, NoteAttachment, NoteConflict, NoteDetail, NoteEdit, NoteLeave, NoteLink, NoteProblem, NoteRow, NoteSearch, NoteTrash, NoteTrashItem, NoteTreeItem, Notes, NotesState};
 pub use doc_points::{parse_points, point_chip, point_hash, DocPoint, PointWarning};
 pub use doc_responses::{

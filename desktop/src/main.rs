@@ -28,6 +28,7 @@ mod crash_log;
 mod connect;
 mod diagrams;
 mod doc_points;
+mod doc_review;
 mod doc_share;
 mod drop_wake;
 mod docs;

@@ -18,5 +18,9 @@
   "reviewRequestedBy": "u2",
   "reviewRequestedByName": "Luis Gil",
   "reviewRequestNote": "Cambié el runbook",
+  "changesRequestedAt": "2026-09-30T00:00:00Z",
+  "changesRequestedBy": "u2",
+  "changesRequestedByName": "Luis Gil",
+  "changesRequestNote": "Falta el paso del DNS",
   "stale": true
 }

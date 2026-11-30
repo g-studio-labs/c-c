@@ -111,6 +111,9 @@ pub struct DocMark {
     pub maintainer_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviewed_at: Option<String>,
+    /// Si alguien pidió cambios y no se ha vuelto a pedir revisión.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes_requested: Option<crate::doc_header::DocChangesRequested>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pages: Option<i64>,
 }

@@ -383,12 +383,14 @@ fn a_doc_tab_and_a_decision_are_read_for_reading() {
 fn a_doc_is_read_for_its_header() {
     let doc: DocInfo = reads_every_field_but(
         &fixture("doc.json"),
-        &["createdAt", "orgId", "ownerKind", "ownerId", "body", "updatedBy", "updatedByName", "reviewedBy", "reviewRequestedBy"],
+        &["createdAt", "orgId", "ownerKind", "ownerId", "body", "updatedBy", "updatedByName", "reviewedBy", "reviewRequestedBy", "changesRequestedBy"],
     );
     assert_eq!((doc.maintainer_id.as_deref(), doc.maintainer_name.as_deref()), (Some("u1"), Some("Ana Pérez")));
     assert_eq!(doc.reviewed_at.as_deref(), Some("2026-09-30T00:00:00Z"));
     assert_eq!(doc.review_requested_by_name.as_deref(), Some("Luis Gil"));
     assert_eq!(doc.review_request_note.as_deref(), Some("Cambié el runbook"));
+    assert_eq!(doc.changes_requested_by_name.as_deref(), Some("Luis Gil"));
+    assert_eq!(doc.changes_request_note.as_deref(), Some("Falta el paso del DNS"));
     assert!(doc.stale);
 }
 
@@ -418,6 +420,7 @@ fn a_doc_page_is_read_with_its_trail_its_children_and_what_links_to_it() {
     assert_eq!((child.id.as_str(), child.parent_id.as_deref(), child.has_body, child.subpages), ("p3", Some("p2"), true, 2));
     assert_eq!(view.referenced_from[0].place.as_deref(), Some("runbook"));
     assert!(view.referenced_from[0].link.ends_with("tab=runbook"));
+    assert_eq!(view.changes_requested.as_ref().map(|asked| asked.note.as_str()), Some("Falta el paso del DNS"));
 }
 
 /// Rotura que atrapa: un campo que el servidor manda y el core no lee (la
@@ -427,6 +430,7 @@ fn a_doc_mark_is_read_whole() {
     let mark: DocMark = reads_every_field(&fixture("doc_mark.json"));
     assert!(mark.written);
     assert_eq!(mark.pages, Some(3));
+    assert_eq!(mark.changes_requested.as_ref().and_then(|asked| asked.by_name.as_deref()), Some("Luis Gil"));
 }
 
 /// Una línea de un canal y una de un directo se leen enteras, con su cita y
