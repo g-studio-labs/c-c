@@ -282,6 +282,11 @@ func DBConnection() {
 		lg.Error("general space index: " + err.Error())
 	}
 
+	// Una persona es responsable de una tarea una vez. Ver task_claim.go.
+	if err := EnsureAssigneeUniqueIndex(db); err != nil {
+		lg.Error("item_assignees unique index (repeated rows must be removed first, see command-and-control-606): " + err.Error())
+	}
+
 	// Una sala se graba una vez a la vez. Ver recording_unique.go.
 	if err := EnsureRecordingIndexes(db); err != nil {
 		lg.Error("active recording index: " + err.Error())

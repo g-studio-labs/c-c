@@ -87,6 +87,7 @@ type TaskHandler interface {
 	GetTask(w http.ResponseWriter, r *http.Request)
 	GetTaskByRef(w http.ResponseWriter, r *http.Request)
 	ClaimTask(w http.ResponseWriter, r *http.Request)
+	ReleaseTask(w http.ResponseWriter, r *http.Request)
 	TaskGit(w http.ResponseWriter, r *http.Request)
 	UpdateTask(w http.ResponseWriter, r *http.Request)
 	MoveTask(w http.ResponseWriter, r *http.Request)
@@ -166,8 +167,16 @@ func mapTaskError(w http.ResponseWriter, err error) bool {
 		SendErrorResponse(w, http.StatusConflict,
 			"The task is no longer in the state you expected; read it again before changing it.", "task-status-changed")
 	case errors.Is(err, service.ErrTaskClaimedByOther):
-		SendErrorResponse(w, http.StatusConflict,
-			"The task is already in progress with someone else; comment instead of taking it.", "task-claimed-by-other")
+		// Con quién la tiene (persona y sesión) y su «dónde quedó»: es lo que el
+		// agente necesita para comentar en vez de pisar.
+		var who *service.ClaimedByOtherError
+		errors.As(err, &who)
+		SendResult(w, http.StatusConflict, domain.APIResponse[any]{
+			Success: false,
+			Message: "The task is already in progress with someone else (another person, or another session); comment instead of taking it.",
+			Error:   "task-claimed-by-other",
+			Data:    who,
+		})
 	case errors.Is(err, service.ErrBlockerNotFound):
 		SendErrorResponse(w, http.StatusBadRequest, err.Error(), "blocker-not-found")
 	case errors.Is(err, service.ErrBlockerIsSelf):
@@ -1125,22 +1134,59 @@ func (h *taskHandler) taskByExternalKey(w http.ResponseWriter, orgIDs []string, 
 }
 
 // ClaimTask: reclamar la tarea (responsable + en curso, de una vez). Ver
-// TaskService.ClaimTask. Body opcional: `{"ifStatus": "pending"}`.
+// TaskService.ClaimTask. Body opcional: `{"ifStatus": "pending", "agent":
+// {"session": "…"}}`; con un token personal, la sesión es quien reclama.
 func (h *taskHandler) ClaimTask(w http.ResponseWriter, r *http.Request) {
 	t, ok := h.resolveTask(w, r, chi.URLParam(r, "id"), true)
 	if !ok {
 		return
 	}
 	var req struct {
-		IfStatus string `json:"ifStatus"`
+		IfStatus string             `json:"ifStatus"`
+		Agent    *domain.AgentStamp `json:"agent"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
+	if err := validate.Struct(req); err != nil {
+		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
+		return
+	}
 	actor, _ := currentUser(r)
-	if err := h.svc.ClaimTask(r.Context(), t.ID, actor.UserID, req.IfStatus); err != nil {
+	if err := h.svc.ClaimTask(agentWriting(r, req.Agent), t.ID, actor.UserID, req.IfStatus); err != nil {
 		if mapTaskError(w, err) {
 			return
 		}
 		SendErrorResponse(w, http.StatusInternalServerError, "Failed to claim task", err.Error())
+		return
+	}
+	detail, err := h.svc.Detail(t.ID)
+	if err != nil {
+		SendErrorResponse(w, http.StatusInternalServerError, "Failed to reload task", err.Error())
+		return
+	}
+	SendResult(w, http.StatusOK, domain.APIResponse[*domain.TaskDetail]{Success: true, Data: detail})
+}
+
+// ReleaseTask: soltar la tarea que se reclamó. Ver TaskService.ReleaseTask.
+// Body opcional: `{"agent": {"session": "…"}}`.
+func (h *taskHandler) ReleaseTask(w http.ResponseWriter, r *http.Request) {
+	t, ok := h.resolveTask(w, r, chi.URLParam(r, "id"), true)
+	if !ok {
+		return
+	}
+	var req struct {
+		Agent *domain.AgentStamp `json:"agent"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	if err := validate.Struct(req); err != nil {
+		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
+		return
+	}
+	actor, _ := currentUser(r)
+	if err := h.svc.ReleaseTask(agentWriting(r, req.Agent), t.ID, actor.UserID); err != nil {
+		if mapTaskError(w, err) {
+			return
+		}
+		SendErrorResponse(w, http.StatusInternalServerError, "Failed to release task", err.Error())
 		return
 	}
 	detail, err := h.svc.Detail(t.ID)
@@ -1212,7 +1258,7 @@ func (h *taskHandler) MoveTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mover, _ := currentUser(r)
-	if err := h.svc.MoveTask(r.Context(), t.ID, mover.UserID, req); err != nil {
+	if err := h.svc.MoveTask(agentWriting(r, req.Agent), t.ID, mover.UserID, req); err != nil {
 		if mapTaskError(w, err) {
 			return
 		}

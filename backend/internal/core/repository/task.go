@@ -615,6 +615,11 @@ func (r *TaskRepository) updateTaskRaw(id string, fields map[string]any) error {
 
 func (r *TaskRepository) MoveTask(id string, status domain.ReportStatus, newRank string, resolvedAt *time.Time) error {
 	fields := map[string]any{"status": status, "rank": newRank, "resolved_at": resolvedAt}
+	// Fuera de en curso no hay reclamo: si vuelve, se reclama otra vez.
+	if status != domain.ReportInProgress {
+		fields["claim_user_id"], fields["claim_session"], fields["claim_role"] = nil, nil, nil
+		fields["claimed_at"], fields["claim_lease_until"] = nil, nil
+	}
 	return r.db.Model(&domain.Item{}).Where("id = ?", id).Updates(fields).Error
 }
 
@@ -1525,14 +1530,7 @@ func (r *TaskRepository) FindByRef(orgIDs []string, ref domain.TaskRef) (*domain
 // (reclamar una tarea no se la quita a su dueño). Si no había ninguno, queda
 // como principal.
 func (r *TaskRepository) AddAssignee(taskID, userID string) error {
-	var n int64
-	r.db.Model(&domain.ItemAssignee{}).Where("item_id = ?", taskID).Count(&n)
-	var ya int64
-	r.db.Model(&domain.ItemAssignee{}).Where("item_id = ? AND user_id = ?", taskID, userID).Count(&ya)
-	if ya > 0 {
-		return nil
-	}
-	return r.db.Create(&domain.ItemAssignee{ItemID: taskID, UserID: userID, Primary: n == 0}).Error
+	return addAssignee(r.db, taskID, userID)
 }
 
 // SetBlockers reemplaza las tareas de las que depende `taskID`.

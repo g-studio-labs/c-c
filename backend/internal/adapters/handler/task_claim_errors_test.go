@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/guz-studio/cac/backend/internal/core/domain"
 	"github.com/guz-studio/cac/backend/internal/core/service"
 )
 
@@ -29,6 +30,26 @@ func TestClaimAndBlockerErrorsHaveTheirOwnCodes(t *testing.T) {
 		}
 		if rec.Code != c.code || !strings.Contains(rec.Body.String(), c.tag) {
 			t.Fatalf("%v → %d %s; quería %d %s", c.err, rec.Code, rec.Body.String(), c.code, c.tag)
+		}
+	}
+}
+
+// Una tarea que tiene otra sesión dice quién y cuál, con su «dónde quedó»: el
+// agente que se la encuentra comenta en vez de pisar (command-and-control-606).
+// Rotura que atrapa: mapear el rechazo sin su `data`.
+func TestAClaimedTaskSaysWhoAndWhichSession(t *testing.T) {
+	rec := httptest.NewRecorder()
+	err := &service.ClaimedByOtherError{
+		Holder:  &domain.TaskClaim{UserID: "u-ana", Name: "Ana", Session: "s-uno", Role: "builder"},
+		Handoff: "falta la prueba",
+	}
+	if !mapTaskError(rec, err) {
+		t.Fatal("no está mapeado")
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"task-claimed-by-other", `"session":"s-uno"`, `"name":"Ana"`, "falta la prueba"} {
+		if rec.Code != http.StatusConflict || !strings.Contains(body, want) {
+			t.Fatalf("falta %q: %d %s", want, rec.Code, body)
 		}
 	}
 }
