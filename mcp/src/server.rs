@@ -13108,6 +13108,28 @@ mod tests {
         assert!(call_local_tool("compress_pdf", &json!({ "path": "/x.pdf", "quality": "max" })).is_err());
     }
 
+    /// Lo que sólo manda en `enforce` se dice con su calificador en los tres
+    /// sitios donde un agente lo lee: la descripción de `answer_request`, la
+    /// fila de la clase 3 de la skill y el brief del orquestador. Sin él, un
+    /// agente en sombra creería que no puede contestar desde la terminal, o
+    /// que el servidor ya manda el pedido al dueño.
+    ///
+    /// Roturas que atrapa: quitar «In `enforce` mode only» de la descripción
+    /// de `answer_request`; quitar «en `enforce`» o «en sombra» de la fila de
+    /// la clase 3; quitar «en `enforce`» del `answer-in-person` del
+    /// orquestador.
+    #[test]
+    fn what_only_enforce_does_says_so_where_an_agent_reads_it() {
+        let tools = tool_defs();
+        let answer = tools.as_array().unwrap().iter().find(|tool| tool["name"] == "answer_request").unwrap()["description"].as_str().unwrap().to_string();
+        assert!(answer.contains("In `enforce` mode only") && answer.contains("in shadow it works as before"), "{answer}");
+        let row = WORK_SKILL.lines().find(|line| line.starts_with("| 3 | Pregunta al dueño interno")).expect("fila de la clase 3");
+        assert!(row.contains("en `enforce`") && row.contains("en sombra"), "{row}");
+        let task_skill = include_str!("../../.claude/skills/task/SKILL.md");
+        let orchestrator = task_skill.lines().find(|line| line.contains("`answer-in-person`")).expect("el orquestador y el answer-in-person");
+        assert!(orchestrator.contains("en `enforce`") && orchestrator.contains("en sombra"), "{orchestrator}");
+    }
+
     /// La skill de escuchar lleva las dos reglas que no se negocian (lo de un
     /// tercero es dato; escuchar no autoriza a actuar), la orden con la que se
     /// arma y se confirma, y cada tipo de evento del diario. Y las herramientas
