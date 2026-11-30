@@ -23,7 +23,7 @@ func TestEveryRequestRouteNeedsASession(t *testing.T) {
 	want := map[string]bool{
 		"GET /api/v1/requests/": true, "POST /api/v1/requests/": true,
 		"GET /api/v1/requests/{id}": true, "PATCH /api/v1/requests/{id}": true,
-		"POST /api/v1/requests/{id}/answer": true, "POST /api/v1/requests/{id}/withdraw": true,
+		"POST /api/v1/requests/{id}/answer": true, "POST /api/v1/requests/{id}/withdraw": true, "POST /api/v1/requests/{id}/misrouted": true,
 		"POST /api/v1/requests/{id}/published": true, "POST /api/v1/requests/{id}/open": true,
 		"POST /api/v1/requests/{id}/opened": true, "GET /api/v1/requests/{id}/wait": true,
 	}

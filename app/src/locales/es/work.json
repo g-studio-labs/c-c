@@ -897,6 +897,56 @@
       "by": "{{name}} · {{when}}",
       "viaSession": "desde una sesión",
       "published": "Ver dónde se publicó"
+    },
+    "class": {
+      "1": "Actúa solo",
+      "2": "Actúa y avisa",
+      "3": "Pregunta al dueño",
+      "4": "Aprobación humana",
+      "shadow": "sombra",
+      "shadowHint": "Todavía no filtra: la clase se calcula y se guarda, y los pedidos te llegan como siempre."
+    },
+    "because": {
+      "title": "Te llega porque…",
+      "rule": "la regla «{{action}}» dice que lo decide una persona ({{source}}).",
+      "ruleNoSource": "la regla «{{action}}» dice que lo decide una persona.",
+      "noRule": "el mapa de autoridad no tiene regla para esta acción, y sin regla decide una persona."
+    },
+    "context": {
+      "title": "Contexto",
+      "why": "Por qué",
+      "checked": "Qué se buscó",
+      "ifYes": "Si dices que sí",
+      "ifNo": "Si dices que no",
+      "whyNotAgent": "Por qué no lo decide el agente",
+      "links": "Enlaces"
+    },
+    "inPerson": "Esta aprobación va hacia fuera: se contesta aquí, con el botón, no desde la terminal.",
+    "misrouted": {
+      "button": "No debió llegarme",
+      "title": "¿Por qué no debió llegarte?",
+      "note": "Algo más (opcional)",
+      "send": "Marcar",
+      "marked": "Marcado: {{reason}}",
+      "errMark": "No se pudo marcar. Prueba otra vez.",
+      "reason": {
+        "ours_to_decide": "Es decisión nuestra, no del cliente",
+        "already_answered": "Ya estaba contestado",
+        "out_of_scope": "No es de mi competencia",
+        "lower_class": "Lo podía hacer el agente solo",
+        "wrong_person": "Era para otra persona"
+      }
+    },
+    "autoActions": {
+      "title": "Lo que hicieron solos",
+      "count_one": "{{count}} acción en los últimos 7 días",
+      "count_other": "{{count}} acciones en los últimos 7 días",
+      "empty": "Los agentes no han hecho nada solos esta semana.",
+      "by": "{{name}} · {{when}}",
+      "backup": "Respaldo",
+      "revert": "Para deshacer",
+      "verified": "Comprobado",
+      "copy": "Copiar"
     }
   }
 }

@@ -11,13 +11,13 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use cac_core::{AgentRequest, AnswerDraft, InboxTarget, LinkSegment, RequestFile, RequestFileSlot, RequestFilter, RequestKind, RequestScope, RequestStatus, RequestStatusFilter};
+use cac_core::{because_line, class_is_shadow, class_label, AgentRequest, AnswerDraft, InboxTarget, LinkSegment, MisroutedReason, RequestFile, RequestFileSlot, RequestFilter, RequestKind, RequestScope, RequestStatus, RequestStatusFilter};
 use cac_mcp::host::Opened;
 use cac_mcp::text_file::Refusal;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable as _, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -59,6 +59,8 @@ enum Mode {
     Reject,
     /// «No funciona» se pulsó sin nota: ahora la nota es obligatoria.
     Fails,
+    /// «No debió llegarme»: se elige la razón y se marca.
+    Misrouted,
 }
 
 /// Lo que se sabe de una ruta de esta máquina que nombra un pedido: si se
@@ -94,6 +96,8 @@ struct Card {
     note: Entity<TextareaState>,
     reason: Entity<TextareaState>,
     output: Entity<TextareaState>,
+    /// La razón elegida de «No debió llegarme»; sin elegir no se puede marcar.
+    misroute: Option<MisroutedReason>,
 }
 
 pub struct RequestsView {
@@ -111,6 +115,8 @@ pub struct RequestsView {
     /// la primera vez que hace falta, por `file_key` (rehacer el pedido sube
     /// la versión y lo vuelve a pedir).
     file_contents: HashMap<String, String>,
+    /// «Lo que hicieron solos», desplegado.
+    solos_open: bool,
     /// Lo que se dice tras pulsar algo que esta app todavía no tiene.
     said: Option<String>,
     /// La búsqueda: se manda un rato después de dejar de escribir, no con
@@ -153,6 +159,7 @@ impl RequestsView {
             local_files: HashMap::new(),
             unfolded: HashSet::new(),
             file_contents: HashMap::new(),
+            solos_open: false,
             said: None,
             search,
             search_turn: 0,
@@ -318,7 +325,7 @@ impl RequestsView {
                 }
             }));
         }
-        self.cards.insert(code.to_string(), Card { mode: Mode::Idle, text, note, reason, output });
+        self.cards.insert(code.to_string(), Card { mode: Mode::Idle, text, note, reason, output, misroute: None });
     }
 
     fn value(field: &Entity<TextareaState>, cx: &App) -> String {
@@ -364,6 +371,41 @@ impl RequestsView {
                     }
                     Err(error) => {
                         let said = error_text(cx, &error, "work:requests.errAnswer");
+                        this.problems.insert(code, said);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// «Marcar»: dice por qué no debió llegarle. La nota es la misma de la
+    /// tarjeta (opcional). Sale bien → el pedido sigue donde estaba, con su marca.
+    fn mark_misrouted(&mut self, code: String, cx: &mut Context<Self>) {
+        let Some(card) = self.cards.get(&code) else { return };
+        let (Some(reason), note) = (card.misroute, Self::value(&card.note, cx)) else { return };
+        if !self.busy.insert(code.clone()) {
+            return;
+        }
+        self.problems.remove(&code);
+        cx.notify();
+        let asked = code.clone();
+        let done = Backend::ask(cx, move |core| async move { core.requests().mark_misrouted(&asked, reason, &note).await });
+        cx.spawn(async move |this, cx| {
+            let Ok(result) = done.await else { return };
+            this.update(cx, |this, cx| {
+                this.busy.remove(&code);
+                match result {
+                    Ok(_) => {
+                        if let Some(card) = this.cards.get_mut(&code) {
+                            card.mode = Mode::Idle;
+                            card.misroute = None;
+                        }
+                    }
+                    Err(error) => {
+                        let said = error_text(cx, &error, "work:requests.misrouted.errMark");
                         this.problems.insert(code, said);
                     }
                 }
@@ -739,6 +781,10 @@ impl RequestsView {
         let theme = cx.theme().clone();
         let (border, muted, primary, mono) = (theme.border, theme.muted_foreground, theme.primary, theme.mono_font_family.clone());
         let code = request.code.clone();
+        let (policy_mode, because) = {
+            let state = &Backend::snapshot(cx).read(cx).requests;
+            (state.policy_mode, because_line(request, state.rule_of(request), language))
+        };
         let copied = self.copied.as_deref() == Some(code.as_str());
         let task_request = request.clone();
         let age = cac_core::time_ago(&request.created_at, &chrono::Utc::now(), language);
@@ -768,6 +814,45 @@ impl RequestsView {
                     .child(request.kind.label(language))
                     .test_support(),
             )
+            .children(request.has_class().then(|| {
+                let shadow = class_is_shadow(policy_mode, request);
+                let label = format!("{} · {}", request.class, class_label(request.class, language));
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("request-class-{code}")))
+                            .px_2()
+                            .py_0p5()
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(border)
+                            .leading_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .aria_label(label.clone())
+                            .child(label)
+                            .test_support(),
+                    )
+                    .when(shadow, |this| {
+                        let hint = tr(cx, "work:requests.class.shadowHint");
+                        this.child(
+                            div()
+                                .id(SharedString::from(format!("request-shadow-{code}")))
+                                .px_2()
+                                .py_0p5()
+                                .rounded(px(6.))
+                                .bg(theme.warning.opacity(0.15))
+                                .text_color(theme.warning)
+                                .leading_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(hint.clone()).build(window, cx))
+                                .child(tr(cx, "work:requests.class.shadow"))
+                                .test_support(),
+                        )
+                    })
+            }))
             .child(
                 div()
                     .id(SharedString::from(format!("request-task-{code}")))
@@ -847,10 +932,37 @@ impl RequestsView {
             .child(div().whitespace_normal().child(summary))
             .children(summary_paths)
             .child(div().leading_xs().text_color(muted).child(asked))
+            .children(because.map(|line| {
+                let text = format!("{} {line}", tr(cx, "work:requests.because.title"));
+                div()
+                    .id(SharedString::from(format!("request-because-{code}")))
+                    .leading_xs()
+                    .text_color(muted)
+                    .aria_label(text.clone())
+                    .child(Self::selectable(format!("request-because-text-{code}"), text))
+                    .test_support()
+            }))
+            .children(self.render_context(request, cx))
             .child(self.render_body(request, cx));
         column = if open {
             if request.can_answer {
-                column.child(self.render_controls(request, cx))
+                column
+                    .when(request.answers_in_person(), |this| {
+                        this.child(
+                            div()
+                                .id(SharedString::from(format!("request-in-person-{code}")))
+                                .px_3()
+                                .py_2()
+                                .rounded(px(6.))
+                                .bg(theme.warning.opacity(0.15))
+                                .text_color(theme.warning)
+                                .leading_xs()
+                                .child(tr(cx, "work:requests.inPerson"))
+                                .test_support(),
+                        )
+                    })
+                    .child(self.render_controls(request, cx))
+                    .child(self.render_misrouted(request, cx))
             } else {
                 column.child(
                     div()
@@ -868,6 +980,210 @@ impl RequestsView {
             column = column.child(div().id(SharedString::from(format!("request-problem-{code}"))).leading_xs().text_color(theme.danger).child(problem.clone()).test_support());
         }
         column.test_support().into_any_element()
+    }
+
+    /// El contexto de una clase 4: por qué, qué se buscó y qué pasa con el sí y
+    /// con el no. Sin nada que decir no se pinta.
+    fn render_context(&mut self, request: &AgentRequest, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let context = request.context.as_ref().filter(|context| !context.is_empty())?;
+        let code = &request.code;
+        let rows = [
+            ("why", "work:requests.context.why", context.why.clone()),
+            ("checked", "work:requests.context.checked", context.checked.clone()),
+            ("ifYes", "work:requests.context.ifYes", context.if_yes.clone()),
+            ("ifNo", "work:requests.context.ifNo", context.if_no.clone()),
+            ("whyNotAgent", "work:requests.context.whyNotAgent", context.why_not_agent.clone()),
+            ("links", "work:requests.context.links", context.links.join("\n")),
+        ];
+        let fields: Vec<AnyElement> = rows
+            .into_iter()
+            .filter(|(_, _, text)| !text.is_empty())
+            .map(|(key, label, text)| {
+                let org = request.org_id.clone();
+                let block = self.block(format!("request-context-{key}-{code}"), text, false, Some(&org), cx).test_support();
+                Self::field(tr(cx, label), block, Vec::new(), cx).into_any_element()
+            })
+            .collect();
+        let theme = cx.theme();
+        Some(
+            div()
+                .id(SharedString::from(format!("request-context-{code}")))
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(theme.border)
+                .child(div().font_weight(FontWeight::MEDIUM).child(tr(cx, "work:requests.context.title")))
+                .children(fields)
+                .test_support()
+                .into_any_element(),
+        )
+    }
+
+    /// «No debió llegarme»: la marca, o el botón que la pide con sus cinco
+    /// razones. Un pedido ya marcado dice por qué, y no se marca dos veces.
+    fn render_misrouted(&mut self, request: &AgentRequest, cx: &mut Context<Self>) -> AnyElement {
+        let language = locale(cx);
+        let code = request.code.clone();
+        let muted = cx.theme().muted_foreground;
+        if let Some(marked) = &request.misrouted {
+            let reason = MisroutedReason::from_wire(&marked.reason).map(|reason| reason.label(language)).unwrap_or_else(|| marked.reason.clone());
+            let line = cac_core::text_with(language, "work:requests.misrouted.marked", &[("reason", &reason)]);
+            return div().id(SharedString::from(format!("request-misrouted-{code}"))).leading_xs().text_color(muted).aria_label(line.clone()).child(line).test_support().into_any_element();
+        }
+        let Some(card) = self.cards.get(&code) else { return div().into_any_element() };
+        let (mode, chosen, note, busy) = (card.mode, card.misroute, card.note.clone(), self.busy.contains(&code));
+        if mode != Mode::Misrouted {
+            let open_code = code.clone();
+            return div()
+                .flex()
+                .child(
+                    Button::new(SharedString::from(format!("request-misroute-{code}")))
+                        .ghost()
+                        .small()
+                        .label(tr(cx, "work:requests.misrouted.button"))
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_mode(&open_code, Mode::Misrouted, cx))),
+                )
+                .into_any_element();
+        }
+        let reasons = MisroutedReason::ALL.into_iter().map(|reason| {
+            let pick_code = code.clone();
+            Button::new(SharedString::from(format!("request-misroute-{}-{code}", reason.wire())))
+                .outline()
+                .small()
+                .selected(chosen == Some(reason))
+                .label(reason.label(language))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(card) = this.cards.get_mut(&pick_code) {
+                        card.misroute = Some(reason);
+                    }
+                    cx.notify();
+                }))
+        });
+        let (send_code, cancel_code) = (code.clone(), code.clone());
+        div()
+            .id(SharedString::from(format!("request-misroute-box-{code}")))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(Self::field_label(tr(cx, "work:requests.misrouted.title"), cx))
+            .child(div().flex().flex_wrap().gap_1p5().children(reasons))
+            .child(Self::textarea(format!("request-misroute-note-{code}"), &note, false, cx).test_support())
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        Button::new(SharedString::from(format!("request-misroute-send-{code}")))
+                            .primary()
+                            .small()
+                            .label(tr(cx, "work:requests.misrouted.send"))
+                            .disabled(busy || chosen.is_none())
+                            .on_click(cx.listener(move |this, _, _, cx| this.mark_misrouted(send_code.clone(), cx))),
+                    )
+                    .child(Button::new(SharedString::from(format!("request-misroute-cancel-{code}"))).ghost().small().label(tr(cx, "work:requests.cancel")).on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(card) = this.cards.get_mut(&cancel_code) {
+                            card.misroute = None;
+                        }
+                        this.set_mode(&cancel_code, Mode::Idle, cx)
+                    }))),
+            )
+            .test_support()
+            .into_any_element()
+    }
+
+    /// «Lo que hicieron solos»: lo que los agentes hicieron sin preguntar (clase
+    /// 2) estos días, con su respaldo y cómo deshacerlo a la vista y el mismo
+    /// botón de copiar que tienen los ficheros de un pedido. Plegado.
+    fn render_solos(&mut self, state: &cac_core::RequestsState, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if state.policy_mode == cac_core::PolicyMode::Off {
+            return None;
+        }
+        let language = locale(cx);
+        let theme = cx.theme().clone();
+        let (muted, border, foreground, open) = (theme.muted_foreground, theme.border, theme.foreground, self.solos_open);
+        let count = cac_core::text_count(language, "work:requests.autoActions.count", state.actions.len() as i64);
+        let toggle = div()
+            .id("requests-solos-toggle")
+            .flex()
+            .items_center()
+            .gap_2()
+            .leading_sm()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(muted)
+            .cursor_pointer()
+            .hover(move |style| style.text_color(foreground))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.solos_open = !this.solos_open;
+                cx.notify();
+            }))
+            .child(Icon::new(if open { Lucide::ChevronDown } else { Lucide::ChevronRight }).size_4())
+            .aria_label(format!("{} · {count}", tr(cx, "work:requests.autoActions.title")))
+            .child(format!("{} · {count}", tr(cx, "work:requests.autoActions.title")))
+            .test_support();
+        let items: Vec<AnyElement> = if !open {
+            Vec::new()
+        } else if state.actions.is_empty() {
+            vec![div().id("requests-solos-empty").leading_xs().text_color(muted).child(tr(cx, "work:requests.autoActions.empty")).test_support().into_any_element()]
+        } else {
+            state
+                .actions
+                .iter()
+                .map(|action| {
+                    let id = &action.id;
+                    let when = cac_core::time_ago(&action.created_at, &chrono::Utc::now(), language);
+                    let by = cac_core::text_with(language, "work:requests.autoActions.by", &[("name", &action.by.name), ("when", &when)]);
+                    let mut proofs = Vec::new();
+                    for (key, label, text) in [("backup", "work:requests.autoActions.backup", &action.backup), ("revert", "work:requests.autoActions.revert", &action.revert), ("verified", "work:requests.autoActions.verified", &action.verified)] {
+                        if text.is_empty() {
+                            continue;
+                        }
+                        let copy = text.clone();
+                        proofs.push(
+                            div()
+                                .flex()
+                                .items_start()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(Self::field(tr(cx, label), Self::selectable(format!("request-solo-{key}-{id}"), text.clone()), Vec::new(), cx)),
+                                )
+                                .child(
+                                    Button::new(SharedString::from(format!("request-solo-copy-{key}-{id}")))
+                                        .outline()
+                                        .xsmall()
+                                        .icon(Icon::new(Lucide::Copy))
+                                        .tooltip(tr(cx, "work:requests.autoActions.copy"))
+                                        .on_click(cx.listener(move |this, _, _, cx| this.copy(copy.clone(), None, cx))),
+                                )
+                                .into_any_element(),
+                        );
+                    }
+                    div()
+                        .id(SharedString::from(format!("request-solo-{id}")))
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .p_3()
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(border)
+                        .leading_sm()
+                        .child(Self::selectable(format!("request-solo-summary-{id}"), action.summary.clone()))
+                        .child(div().leading_xs().text_color(muted).child(format!("{} · {}", action.action, action.surface)))
+                        .child(div().leading_xs().text_color(muted).child(by))
+                        .children(proofs)
+                        .test_support()
+                        .into_any_element()
+                })
+                .collect()
+        };
+        Some(div().id("requests-solos").flex().flex_col().gap_2().child(toggle).children(items).test_support().into_any_element())
     }
 
     fn field_label(label: String, cx: &App) -> Div {
@@ -1466,6 +1782,7 @@ impl Render for RequestsView {
             })
             .collect();
         let said = self.said.clone();
+        let solos = self.render_solos(&state, cx);
         let filters = self.render_filters(&state.filter, cx);
         let open_end = self.render_end("requests-open-end", state.open_paging, shows_open, cx);
         let closed_end = self.render_end("requests-closed-end", state.closed_paging, resolved_open, cx);
@@ -1502,6 +1819,7 @@ impl Render for RequestsView {
                     .children(toggle)
                     .children(closed)
                     .child(closed_end)
+                    .children(solos)
                     .children(said.map(|said| {
                         div()
                             .id("requests-said")
@@ -1585,6 +1903,10 @@ mod tests {
 
     /// Ana tiene dos pedidos en `t1`; Luis, uno en `t2`.
     fn server() -> FakeServer {
+        server_listing(mine())
+    }
+
+    fn server_listing(mine_list: Vec<Value>) -> FakeServer {
         let server = server_with_tasks(vec![
             contract_task("t1", "a", |task| task["title"] = json!("Subir el backend")),
             contract_task("t2", "a", |task| task["title"] = json!("Revisar el diseño")),
@@ -1592,10 +1914,10 @@ mod tests {
         let list = |scope: &str, status: &str| {
             Mock::given(method("GET")).and(path("/api/v1/requests")).and(query_param("scope", scope.to_string())).and(query_param("status", status.to_string()))
         };
-        let mut team = mine();
+        let mut team = mine_list.clone();
         team.push(request("req-l1", "decide", "t2", ("u2", "Luis"), false, json!({ "question": "¿Cuál?", "options": [{ "label": "A", "consequence": "rápido" }] })));
         server.mount(list("team", "open").respond_with(ok(Value::Array(team))));
-        server.mount(list("mine", "open").respond_with(ok(Value::Array(mine()))));
+        server.mount(list("mine", "open").respond_with(ok(Value::Array(mine_list))));
         server.mount(list("mine", "closed").respond_with(ok(json!([]))));
         server.mount(list("team", "closed").respond_with(ok(json!([]))));
         server
@@ -2357,7 +2679,7 @@ mod tests {
                 .respond_with(page(vec![resolved("req-c15"), resolved("req-c16")], ""))
                 .with_priority(2),
         );
-        let window = open_sized(&server, 1000., cx);
+        let window = open_sized(&server, 1200., cx);
         show_requests(window, cx);
         assert!(asked(&server, "closed").is_empty(), "plegado no se pide");
         assert_eq!(label(window, "requests-resolved", cx), "Resueltos");
@@ -2484,6 +2806,132 @@ mod tests {
         cx.run_until_parked();
         let searches: Vec<String> = asked(&server, "open").iter().filter_map(|query| query.get("q").cloned()).collect();
         assert_eq!(searches, vec!["req-abc".to_string()], "una sola petición, con el texto final");
+        stop(cx);
+    }
+
+    /// El servidor de Ana con el mapa de autoridad en `mode`: `req-a1` es una
+    /// clase 4 hacia fuera con contexto, `req-a2` no trae clase (de antes del
+    /// mapa). Hay una regla, una acción de clase 2 y una de clase 3.
+    fn classed_server(mode: &str) -> FakeServer {
+        let mut first = request("req-a1", "approve_message", "t1", ("u1", "Ana Ruiz"), true, json!({ "draft": "Hola equipo", "destination": "Basecamp" }));
+        first["action"] = json!("message.tcg");
+        first["surface"] = json!("tcg:basecamp");
+        first["class"] = json!(4);
+        first["ruleId"] = json!("r1");
+        first["context"] = json!({ "why": "Sale al cliente", "checked": "El hilo de ayer", "ifYes": "Se publica hoy", "ifNo": "Se queda en borrador" });
+        let mut list = mine();
+        list[0] = first;
+        let server = server_listing(list);
+        server.mount(Mock::given(method("GET")).and(path("/api/v1/authority/mode")).respond_with(ok(json!({ "mode": mode }))));
+        server.mount(Mock::given(method("GET")).and(path("/api/v1/authority/rules")).respond_with(ok(json!([
+            { "id": "r1", "action": "message.tcg", "surface": "tcg:*", "class": 4, "locked": true, "promotable": true, "ownerKind": "users", "fallbackAfterMinutes": 0, "source": "R-739" }
+        ]))));
+        server.mount(Mock::given(method("GET")).and(path("/api/v1/actions")).respond_with(ok(json!([
+            { "id": "ac1", "orgId": "o1", "action": "prod.data_change", "surface": "dwit:prod:db", "class": 2, "summary": "Corrigió una fila de prueba", "backup": "tabla_bk_0", "revert": "restore.sql", "verified": "una lectura", "links": [], "by": { "id": "bot", "name": "Agente" }, "createdAt": "2026-11-29T10:00:00Z" },
+            { "id": "ac2", "orgId": "o1", "action": "merge", "surface": "dwit:main", "class": 3, "summary": "Esto pedía al dueño", "links": [], "by": { "id": "bot", "name": "Agente" }, "createdAt": "2026-11-29T10:00:00Z" }
+        ]))));
+        server
+    }
+
+    /// Una clase 4 hacia fuera enseña su clase con «sombra» mientras la
+    /// organización esté en sombra, por qué le llega, su contexto y que se
+    /// contesta aquí; en `enforce` desaparece sólo la «sombra»; uno sin clase
+    /// no enseña nada de eso.
+    ///
+    /// Roturas que atrapa: el chip sin «sombra» (alguien creería que ya
+    /// filtra) o con ella en `enforce`; un chip en un pedido que no declaró su
+    /// acción; «Te llega porque…» sin la fuente de la regla; el contexto o
+    /// el aviso de clase 4 hacia fuera que no salen; el aviso en uno interno.
+    #[gpui_kit::test]
+    fn a_class_four_says_its_class_why_it_arrives_its_context_and_where_to_answer(cx: &mut TestAppContext) {
+        let server = classed_server("shadow");
+        let window = open(&server, cx);
+        show_requests(window, cx);
+        wait_until(cx, "el chip de sombra", |cx| on_screen(window, "request-shadow-req-a1", cx));
+        assert_eq!(label(window, "request-class-req-a1", cx), "4 · Aprobación humana");
+        let because = label(window, "request-because-req-a1", cx);
+        assert!(because.contains("R-739") && because.contains("message.tcg"), "{because}");
+        for field in ["why", "checked", "ifYes", "ifNo"] {
+            assert!(on_screen(window, &format!("request-context-{field}-req-a1"), cx), "falta {field}");
+        }
+        assert!(on_screen(window, "request-in-person-req-a1", cx));
+        assert!(!on_screen(window, "request-class-req-a2", cx) && !on_screen(window, "request-because-req-a2", cx) && !on_screen(window, "request-in-person-req-a2", cx), "uno sin clase no enseña nada de esto");
+        stop(cx);
+
+        let server = classed_server("enforce");
+        let window = open(&server, cx);
+        show_requests(window, cx);
+        wait_until(cx, "el chip de clase", |cx| on_screen(window, "request-class-req-a1", cx));
+        assert!(!on_screen(window, "request-shadow-req-a1", cx), "en enforce la clase ya filtra: sin «sombra»");
+        stop(cx);
+    }
+
+    /// «No debió llegarme»: sin razón no manda nada; con ella manda la razón y
+    /// la nota que se escribió, y el pedido se queda con su marca.
+    ///
+    /// Roturas que atrapa: marcar sin elegir razón; mandar otra razón o
+    /// perder la nota; que tras marcar el botón siga ahí (se podría marcar
+    /// dos veces) o la marca no diga la razón.
+    #[gpui_kit::test]
+    fn marking_a_request_as_misrouted_needs_a_reason_and_sends_it_with_the_note(cx: &mut TestAppContext) {
+        let server = classed_server("shadow");
+        let mut marked = request("req-a1", "approve_message", "t1", ("u1", "Ana Ruiz"), true, json!({ "draft": "Hola equipo", "destination": "Basecamp" }));
+        marked["class"] = json!(4);
+        marked["misrouted"] = json!({ "reason": "lower_class", "note": "lo hacía solo", "at": "2026-11-30T00:00:00Z" });
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/requests/req-a1/misrouted")).respond_with(ok(marked)));
+        let window = open(&server, cx);
+        show_requests(window, cx);
+        let sent = |server: &FakeServer| -> Vec<Value> {
+            server.requests().iter().filter(|request| request.method.as_str() == "POST" && request.url.path() == "/api/v1/requests/req-a1/misrouted").map(|request| serde_json::from_slice(&request.body).unwrap()).collect()
+        };
+
+        click(window, "request-misroute-req-a1", cx);
+        wait_until(cx, "las razones", |cx| on_screen(window, "request-misroute-lower_class-req-a1", cx));
+        for reason in ["ours_to_decide", "already_answered", "out_of_scope", "lower_class", "wrong_person"] {
+            assert!(on_screen(window, &format!("request-misroute-{reason}-req-a1"), cx), "falta la razón {reason}");
+        }
+        click(window, "request-misroute-send-req-a1", cx);
+        cx.run_until_parked();
+        assert!(sent(&server).is_empty(), "marcó sin elegir razón");
+
+        click(window, "request-misroute-lower_class-req-a1", cx);
+        type_in(window, "request-misroute-note-req-a1", "lo hacía solo", cx);
+        click(window, "request-misroute-send-req-a1", cx);
+        wait_until(cx, "la marca", |cx| on_screen(window, "request-misrouted-req-a1", cx));
+        assert_eq!(sent(&server), vec![json!({ "reason": "lower_class", "note": "lo hacía solo" })]);
+        assert!(label(window, "request-misrouted-req-a1", cx).contains("Lo podía hacer el agente solo"), "{}", label(window, "request-misrouted-req-a1", cx));
+        assert!(!on_screen(window, "request-misroute-req-a1", cx), "ya marcado, no se marca dos veces");
+        stop(cx);
+    }
+
+    /// «Lo que hicieron solos» sale plegado con la cuenta, al desplegarlo
+    /// enseña sólo lo de clase 2 con su respaldo y cómo deshacerlo, y cada
+    /// uno se copia; apagado el mapa, no sale.
+    ///
+    /// Roturas que atrapa: enseñar una acción de clase 3; desplegado de
+    /// salida; copiar otro texto que el que dice «Para deshacer»; la sección
+    /// con el mapa apagado.
+    #[gpui_kit::test]
+    fn what_agents_did_alone_is_folded_shows_class_two_and_copies_the_undo(cx: &mut TestAppContext) {
+        let server = classed_server("shadow");
+        let window = open_sized(&server, 2400., cx);
+        show_requests(window, cx);
+        wait_until(cx, "la sección", |cx| on_screen(window, "requests-solos-toggle", cx));
+        assert!(label(window, "requests-solos-toggle", cx).contains("1 acción"), "{}", label(window, "requests-solos-toggle", cx));
+        assert!(!on_screen(window, "request-solo-ac1", cx), "debía salir plegado");
+        click(window, "requests-solos-toggle", cx);
+        wait_until(cx, "la acción", |cx| on_screen(window, "request-solo-ac1", cx));
+        assert!(!on_screen(window, "request-solo-ac2", cx), "una de clase 3 no es de las que hicieron solos");
+        assert!(on_screen(window, "request-solo-backup-ac1", cx) && on_screen(window, "request-solo-verified-ac1", cx));
+        click(window, "request-solo-copy-revert-ac1", cx);
+        assert_eq!(clipboard(cx).as_deref(), Some("restore.sql"));
+        stop(cx);
+
+        let server = classed_server("off");
+        let window = open(&server, cx);
+        show_requests(window, cx);
+        cx.run_until_parked();
+        assert!(!on_screen(window, "requests-solos-toggle", cx), "con el mapa apagado no hay nada que enseñar");
         stop(cx);
     }
 }

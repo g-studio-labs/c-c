@@ -520,3 +520,38 @@ func SortRulesForReading(rules []AuthorityRule) {
 		return rules[i].Surface < rules[j].Surface
 	})
 }
+
+// ─── «No debió llegarme» ─────────────────────────────────────────────────────
+
+// Las razones de la marca. Son las categorías de la línea base de la 605:
+// la 603 y la 602 las cuentan, así que el conjunto es cerrado.
+var MisroutedReasons = []string{"ours_to_decide", "already_answered", "out_of_scope", "lower_class", "wrong_person"}
+
+func ValidMisroutedReason(reason string) bool {
+	for _, r := range MisroutedReasons {
+		if r == reason {
+			return true
+		}
+	}
+	return false
+}
+
+// MarkMisroutedRequest: POST /requests/{id}/misrouted.
+type MarkMisroutedRequest struct {
+	Reason string `json:"reason" validate:"required,max=40"`
+	Note   string `json:"note" validate:"max=1000"`
+}
+
+// RequestMisrouted: lo guardado de la marca, y lo que enseña el pedido.
+type RequestMisrouted struct {
+	Reason string    `json:"reason"`
+	Note   string    `json:"note,omitempty"`
+	ByID   string    `json:"byId,omitempty"`
+	At     time.Time `json:"at"`
+}
+
+// AuthorityModeView: GET /authority/mode. La app lo necesita para decir
+// «sombra» en el chip mientras la clase todavía no manda.
+type AuthorityModeView struct {
+	Mode string `json:"mode"`
+}

@@ -197,6 +197,122 @@ pub struct RequestPerson {
     pub name: String,
 }
 
+/// Lo que una clase 4 trae para contestarse sin preguntar «¿qué dice?»
+/// (`domain.RequestContext`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase", default)]
+pub struct RequestContext {
+    pub why: String,
+    pub checked: String,
+    pub if_yes: String,
+    pub if_no: String,
+    pub why_not_agent: String,
+    pub links: Vec<String>,
+}
+
+impl RequestContext {
+    pub fn is_empty(&self) -> bool {
+        self.why.is_empty() && self.checked.is_empty() && self.if_yes.is_empty() && self.if_no.is_empty() && self.why_not_agent.is_empty() && self.links.is_empty()
+    }
+}
+
+/// La marca «no debió llegarme» de un pedido.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase", default)]
+pub struct RequestMisrouted {
+    pub reason: String,
+    pub note: String,
+    pub at: String,
+}
+
+/// Por qué un pedido no debió llegarle a quien lo recibió. Es un conjunto
+/// **cerrado** y son las categorías de la línea base de la 605: la 603 y la
+/// 602 las cuentan, así que no se añade una sin cambiar también el servidor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum MisroutedReason {
+    OursToDecide,
+    AlreadyAnswered,
+    OutOfScope,
+    LowerClass,
+    WrongPerson,
+}
+
+impl MisroutedReason {
+    pub const ALL: [MisroutedReason; 5] =
+        [MisroutedReason::OursToDecide, MisroutedReason::AlreadyAnswered, MisroutedReason::OutOfScope, MisroutedReason::LowerClass, MisroutedReason::WrongPerson];
+
+    pub fn wire(self) -> &'static str {
+        match self {
+            MisroutedReason::OursToDecide => "ours_to_decide",
+            MisroutedReason::AlreadyAnswered => "already_answered",
+            MisroutedReason::OutOfScope => "out_of_scope",
+            MisroutedReason::LowerClass => "lower_class",
+            MisroutedReason::WrongPerson => "wrong_person",
+        }
+    }
+
+    pub fn from_wire(wire: &str) -> Option<MisroutedReason> {
+        Self::ALL.into_iter().find(|reason| reason.wire() == wire)
+    }
+
+    pub fn label(self, locale: Locale) -> String {
+        text(locale, &format!("work:requests.misrouted.reason.{}", self.wire()))
+    }
+}
+
+/// Cómo está la organización con el mapa de autoridad: `off` no calcula nada,
+/// `shadow` calcula y guarda la clase sin cambiar lo que le llega a nadie, y
+/// `enforce` aplica.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+#[serde(rename_all = "lowercase")]
+pub enum PolicyMode {
+    #[default]
+    Off,
+    Shadow,
+    Enforce,
+}
+
+/// Una regla del mapa de autoridad (`domain.AuthorityRuleView`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase", default)]
+pub struct AuthorityRule {
+    pub id: String,
+    pub action: String,
+    pub surface: String,
+    pub class: i64,
+    pub locked: bool,
+    pub promotable: bool,
+    pub owner_kind: String,
+    pub fallback_after_minutes: i64,
+    pub source: String,
+    pub why: String,
+}
+
+/// Lo que se hizo sin pedir permiso (`domain.ActionRecordView`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase", default)]
+pub struct ActionRecord {
+    pub id: String,
+    pub org_id: String,
+    pub task_id: String,
+    pub action: String,
+    pub surface: String,
+    pub class: i64,
+    pub summary: String,
+    pub backup: String,
+    pub revert: String,
+    pub verified: String,
+    pub links: Vec<String>,
+    pub by: RequestPerson,
+    pub created_at: String,
+}
+
 /// La tarea de la que cuelga.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
@@ -243,9 +359,51 @@ pub struct AgentRequest {
     /// Quien mira es a quien se le pidió y sigue abierto. En «Equipo» se ven
     /// los de los demás sin poder contestarlos por ellos.
     pub can_answer: bool,
+    /// Lo que declaró el pedido y lo que calculó el mapa de autoridad
+    /// (command-and-control-605). Un pedido de antes no trae nada de esto, y
+    /// `class` en 0 quiere decir «sin clase».
+    pub action: String,
+    pub surface: String,
+    pub class: i64,
+    pub rule_id: String,
+    pub context: Option<RequestContext>,
+    pub routed_reason: String,
+    pub misrouted: Option<RequestMisrouted>,
 }
 
+/// Las clases de acción: 1 actúa solo, 2 actúa y avisa, 3 pregunta al dueño
+/// interno, 4 aprobación humana.
+pub const CLASS_OWNER: i64 = 3;
+pub const CLASS_HUMAN: i64 = 4;
+
 impl AgentRequest {
+    /// La clase para quien lo recibe. **Sin clase cuenta como 4**: los pedidos
+    /// de antes del mapa, y los que traen un número que esta versión no
+    /// conoce, siguen siendo de una persona; esconderlos sería perderlos.
+    pub fn effective_class(&self) -> i64 {
+        match self.class {
+            1..=4 => self.class,
+            _ => CLASS_HUMAN,
+        }
+    }
+
+    /// Si hace falta una persona: las clases 3 y 4. Es lo que enseña «Míos».
+    pub fn needs_a_person(&self) -> bool {
+        self.effective_class() >= CLASS_OWNER
+    }
+
+    /// Si el pedido declaró su acción y por eso lleva clase de verdad.
+    pub fn has_class(&self) -> bool {
+        (1..=4).contains(&self.class)
+    }
+
+    /// Una clase 4 hacia fuera (TCG o un cliente): se contesta en persona,
+    /// con el botón, no desde la terminal. El servidor lo exige sólo en
+    /// `enforce`, pero el aviso se enseña siempre que aplique.
+    pub fn answers_in_person(&self) -> bool {
+        self.effective_class() == CLASS_HUMAN && (self.surface.starts_with("tcg:") || self.surface.starts_with("client:"))
+    }
+
     /// «command-and-control-12 · Título», o sólo el título.
     pub fn task_line(&self) -> String {
         [self.task.r#ref.as_str(), self.task.title.as_str()].iter().filter(|part| !part.is_empty()).copied().collect::<Vec<_>>().join(" · ")
@@ -410,6 +568,44 @@ pub struct RequestsState {
     pub on_screen: bool,
     /// El pedido que hay que resaltar: al que llevó un agente o un aviso.
     pub highlight: Option<String>,
+    /// Cómo está la organización que se mira con el mapa de autoridad. Sin
+    /// saberlo (`off`) no se promete que la clase filtre nada.
+    pub policy_mode: PolicyMode,
+    /// Las reglas vigentes de esa organización: de ellas sale «Te llega
+    /// porque…» y la pantalla «Mapa de autoridad».
+    pub rules: Vec<AuthorityRule>,
+    /// Lo que los agentes hicieron solos (clase 2) en los últimos días.
+    pub actions: Vec<ActionRecord>,
+}
+
+impl RequestsState {
+    /// La regla que decidió la clase de un pedido, si se conoce.
+    pub fn rule_of(&self, request: &AgentRequest) -> Option<&AuthorityRule> {
+        (!request.rule_id.is_empty()).then(|| self.rules.iter().find(|rule| rule.id == request.rule_id)).flatten()
+    }
+}
+
+/// La clase en una palabra, para el chip.
+pub fn class_label(class: i64, locale: Locale) -> String {
+    text(locale, &format!("work:requests.class.{}", class.clamp(1, 4)))
+}
+
+/// «Te llega porque…»: la regla y de dónde sale. Sin regla, lo que se sabe:
+/// que llegó por el camino de antes (sin clase) o que el mapa no tenía fila.
+pub fn because_line(request: &AgentRequest, rule: Option<&AuthorityRule>, locale: Locale) -> Option<String> {
+    if !request.has_class() {
+        return None;
+    }
+    Some(match rule {
+        Some(rule) if !rule.source.is_empty() => text_with(locale, "work:requests.because.rule", &[("action", &rule.action), ("source", &rule.source)]),
+        Some(rule) => text_with(locale, "work:requests.because.ruleNoSource", &[("action", &rule.action)]),
+        None => text(locale, "work:requests.because.noRule"),
+    })
+}
+
+/// La sombra se dice en el chip: la clase se calcula pero todavía no filtra.
+pub fn class_is_shadow(mode: PolicyMode, request: &AgentRequest) -> bool {
+    mode == PolicyMode::Shadow && request.has_class()
 }
 
 /// Lo que se pulsó, antes de volverlo respuesta.
@@ -575,7 +771,27 @@ pub(crate) struct RequestsData {
     marks_turn: u64,
     /// El resaltado que ya se buscó: se busca (y abre «Resueltos») una vez.
     revealed: Option<String>,
+    /// Lo del mapa de autoridad, por organización: se reparte como lo demás.
+    policy: HashMap<String, OrgPolicy>,
+    policy_turn: u64,
 }
+
+/// Lo que se sabe del mapa de autoridad de una organización.
+#[derive(Default, Clone)]
+struct OrgPolicy {
+    mode: PolicyMode,
+    rules: Vec<AuthorityRule>,
+    actions: Vec<ActionRecord>,
+}
+
+#[derive(Deserialize)]
+struct ModeWire {
+    #[serde(default)]
+    mode: PolicyMode,
+}
+
+/// Cuántos días atrás llega «Lo que hicieron solos».
+const ACTIONS_DAYS: i64 = 7;
 
 impl RequestsData {
     /// Si la lista de abajo se tiene que pedir: plegada, no.
@@ -650,6 +866,11 @@ impl Requests {
             let requests = self.core.requests();
             tokio::spawn(async move { requests.closed_page(true).await });
         }
+        let unknown = here.as_ref().is_some_and(|org| !self.data().policy.contains_key(org));
+        if unknown {
+            let requests = self.core.requests();
+            tokio::spawn(async move { requests.refresh_policy().await });
+        }
     }
 
     /// Reparte lo guardado según la organización que se mira.
@@ -657,8 +878,16 @@ impl Requests {
         let here = orgs.current_org_id.as_deref();
         let mine_here = |request: &&AgentRequest| Some(request.org_id.as_str()) == here;
         let (linked_open, linked_closed): (Vec<&AgentRequest>, Vec<&AgentRequest>) = data.linked.iter().filter(mine_here).partition(|request| request.status == RequestStatus::Open);
-        let mut open: Vec<AgentRequest> = data.all_open.iter().filter(mine_here).cloned().collect();
+        let policy = here.and_then(|org| data.policy.get(org)).cloned().unwrap_or_default();
+        // «Míos» enseña sólo lo que necesita a una persona (clases 3 y 4), pero
+        // sólo cuando el mapa manda. En sombra la clase se calcula y nada más
+        // cambia: esconder un pedido de clase 1 ó 2 que el servidor sigue
+        // pidiendo sería perderlo.
+        let enforced = policy.mode == PolicyMode::Enforce;
+        let wanted = |request: &&AgentRequest| !(enforced && data.state.scope == RequestScope::Mine) || request.needs_a_person();
+        let mut open: Vec<AgentRequest> = data.all_open.iter().filter(mine_here).filter(wanted).cloned().collect();
         for request in linked_open {
+            // Un enlace se enseña aunque el filtro no lo deje pasar: es lo que se pidió ver.
             if !open.iter().any(|listed| listed.code == request.code) {
                 open.push(request.clone());
             }
@@ -667,7 +896,10 @@ impl Requests {
         closed.extend(data.all_closed.iter().filter(mine_here).cloned());
         data.state.open = open;
         data.state.closed = closed;
-        data.state.mine_count = data.team_open.iter().filter(mine_here).filter(|request| request.can_answer).count() as i64;
+        data.state.mine_count = data.team_open.iter().filter(mine_here).filter(|request| request.can_answer).filter(|request| !enforced || request.needs_a_person()).count() as i64;
+        data.state.policy_mode = policy.mode;
+        data.state.rules = policy.rules;
+        data.state.actions = policy.actions;
         let mut elsewhere: Vec<RequestsElsewhere> = Vec::new();
         for request in data.team_open.iter().filter(|request| request.can_answer && Some(request.org_id.as_str()) != here) {
             match elsewhere.iter_mut().find(|entry| entry.org_id == request.org_id) {
@@ -828,6 +1060,7 @@ impl Requests {
             self.closed_page(true).await;
         }
         self.reveal().await;
+        self.refresh_policy().await;
     }
 
     /// La página siguiente de lo que se está leyendo: de los abiertos si les
@@ -988,6 +1221,53 @@ impl Requests {
             }
             data.team_open = open;
         });
+    }
+
+    /// El modo, las reglas y lo que los agentes hicieron solos en la
+    /// organización que se mira. Un fallo deja lo de antes: es un extra, y
+    /// sin él los pedidos se enseñan como siempre.
+    pub async fn refresh_policy(&self) {
+        let Some(org) = self.core.orgs().state().current_org_id else { return };
+        let turn = {
+            let mut data = self.data();
+            data.policy_turn += 1;
+            data.policy_turn
+        };
+        let escaped = crate::chat::query_escaped(&org);
+        let since = (chrono::Utc::now() - chrono::Duration::days(ACTIONS_DAYS)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let mode = self.core.get::<ModeWire>(&format!("/api/v1/authority/mode?orgId={escaped}")).await;
+        let rules = self.core.get_list::<AuthorityRule>(&format!("/api/v1/authority/rules?orgId={escaped}")).await;
+        let actions = self.core.get_list::<ActionRecord>(&format!("/api/v1/actions?orgId={escaped}&since={}&limit=50", crate::chat::query_escaped(&since))).await;
+        self.change(|data| {
+            if data.policy_turn != turn {
+                return;
+            }
+            let entry = data.policy.entry(org.clone()).or_default();
+            if let Ok(mode) = mode {
+                entry.mode = mode.mode;
+            }
+            if let Ok(rules) = rules {
+                entry.rules = rules;
+            }
+            if let Ok(actions) = actions {
+                entry.actions = actions.into_iter().filter(|action| action.class == 2).collect();
+            }
+        });
+    }
+
+    /// «No debió llegarme»: la marca la guarda el servidor (sólo la persona
+    /// a quien se le pidió) y el pedido se queda donde estaba, con la marca.
+    pub async fn mark_misrouted(&self, code: &str, reason: MisroutedReason, note: &str) -> Result<AgentRequest, ApiError> {
+        let body = serde_json::json!({ "reason": reason.wire(), "note": note.trim() });
+        let done: AgentRequest = self.core.call("POST", &format!("/api/v1/requests/{code}/misrouted"), Some(body)).await?;
+        self.change(|data| {
+            for list in [&mut data.all_open, &mut data.all_closed, &mut data.linked, &mut data.team_open] {
+                for listed in list.iter_mut().filter(|listed| listed.code == done.code) {
+                    *listed = done.clone();
+                }
+            }
+        });
+        Ok(done)
     }
 
     /// Si un pedido cerrado entra en la lista de abajo tal como se mira.
@@ -1304,5 +1584,145 @@ mod tests {
         let mut other = raw;
         other["kind"] = serde_json::json!("sign");
         assert_eq!(serde_json::from_value::<AgentRequest>(other).unwrap().kind, RequestKind::Unknown);
+    }
+
+    fn classed(code: &str, class: i64) -> AgentRequest {
+        AgentRequest { class, ..request(code, "t1", "Ana") }
+    }
+
+    fn project_with(mode: PolicyMode, scope: RequestScope, open: Vec<AgentRequest>) -> RequestsData {
+        let mut data = RequestsData { all_open: open.clone(), team_open: open, ..Default::default() };
+        data.state.scope = scope;
+        data.policy.insert("org-1".into(), OrgPolicy { mode, ..Default::default() });
+        for request in data.all_open.iter_mut().chain(data.team_open.iter_mut()) {
+            request.org_id = "org-1".into();
+            request.can_answer = true;
+        }
+        let orgs = crate::orgs::OrgsState { current_org_id: Some("org-1".into()), ..Default::default() };
+        Requests::project(&mut data, &orgs);
+        data
+    }
+
+    fn codes(requests: &[AgentRequest]) -> Vec<&str> {
+        requests.iter().map(|request| request.code.as_str()).collect()
+    }
+
+    /// «Míos» enseña sólo las clases 3 y 4 cuando el mapa manda, y el número
+    /// del panel cuenta lo mismo; «Equipo» lo enseña todo, y en sombra o
+    /// apagado nada se esconde (el servidor sigue pidiendo esos pedidos).
+    ///
+    /// Roturas que atrapa: dejar pasar las clases 1 y 2 en `enforce`; contar
+    /// en el número lo que la lista esconde; filtrar también «Equipo»;
+    /// filtrar en sombra (un pedido que el servidor sigue esperando
+    /// desaparecería).
+    #[test]
+    fn mine_shows_only_classes_three_and_four() {
+        let all = vec![classed("req-1", 1), classed("req-2", 2), classed("req-3", 3), classed("req-4", 4)];
+        let enforce = project_with(PolicyMode::Enforce, RequestScope::Mine, all.clone());
+        assert_eq!(codes(&enforce.state.open), ["req-3", "req-4"]);
+        assert_eq!(enforce.state.mine_count, 2, "el número cuenta lo mismo que la lista");
+        assert_eq!(codes(&project_with(PolicyMode::Enforce, RequestScope::Team, all.clone()).state.open), ["req-1", "req-2", "req-3", "req-4"]);
+        for mode in [PolicyMode::Shadow, PolicyMode::Off] {
+            let kept = project_with(mode, RequestScope::Mine, all.clone());
+            assert_eq!(kept.state.open.len(), 4, "{mode:?} no esconde nada");
+            assert_eq!(kept.state.mine_count, 4);
+        }
+    }
+
+    /// Un pedido sin clase (de antes del mapa, o con un número que esta
+    /// versión no conoce) cuenta como 4: sigue siendo de una persona.
+    ///
+    /// Roturas que atrapa: tratar el 0 como clase baja (los viejos
+    /// desaparecerían de «Míos» al encender `enforce`); aceptar un 7 como
+    /// clase; dar clase de verdad (y chip) a uno que no la declaró.
+    #[test]
+    fn a_request_without_class_counts_as_four() {
+        for class in [0, 5, 7, -1] {
+            let request = classed("req-1", class);
+            assert_eq!(request.effective_class(), CLASS_HUMAN, "clase {class}");
+            assert!(request.needs_a_person());
+            assert!(!request.has_class(), "no declaró su acción: sin chip");
+        }
+        let kept = project_with(PolicyMode::Enforce, RequestScope::Mine, vec![classed("req-1", 0)]);
+        assert_eq!(codes(&kept.state.open), ["req-1"]);
+        assert!(classed("req-2", 2).has_class() && !classed("req-2", 2).needs_a_person());
+    }
+
+    /// Las cinco razones son el conjunto cerrado de la línea base y cada una
+    /// viaja con el nombre que el servidor espera.
+    ///
+    /// Roturas que atrapa: añadir o quitar una razón sin tocar el servidor; un
+    /// nombre distinto en el cable; una razón sin frase en el catálogo; que
+    /// una desconocida se pueda mandar.
+    #[test]
+    fn misrouted_reasons_are_the_closed_set() {
+        let wires: Vec<&str> = MisroutedReason::ALL.iter().map(|reason| reason.wire()).collect();
+        assert_eq!(wires, ["ours_to_decide", "already_answered", "out_of_scope", "lower_class", "wrong_person"]);
+        for reason in MisroutedReason::ALL {
+            assert_eq!(MisroutedReason::from_wire(reason.wire()), Some(reason));
+            for locale in [Locale::Es, Locale::En] {
+                let label = reason.label(locale);
+                assert!(!label.is_empty() && !label.contains("requests.misrouted"), "{reason:?} sin frase en {locale:?}: {label}");
+            }
+        }
+        assert_eq!(MisroutedReason::from_wire("because"), None);
+    }
+
+    /// «Te llega porque…» nombra la regla y su fuente; sin regla lo dice; un
+    /// pedido sin clase no inventa un porqué.
+    ///
+    /// Roturas que atrapa: esconder la fuente; dar un porqué a un pedido que
+    /// no pasó por el mapa; buscar la regla por otra cosa que su id.
+    #[test]
+    fn the_because_line_names_the_rule_and_its_source() {
+        let rule = AuthorityRule { id: "r1".into(), action: "message.tcg".into(), class: 4, source: "R-739".into(), ..Default::default() };
+        let other = AuthorityRule { id: "r2".into(), action: "merge".into(), source: "otra".into(), ..Default::default() };
+        let state = RequestsState { rules: vec![other, rule], ..Default::default() };
+        let request = AgentRequest { class: 4, rule_id: "r1".into(), ..Default::default() };
+        let line = because_line(&request, state.rule_of(&request), Locale::Es).unwrap();
+        assert!(line.contains("message.tcg") && line.contains("R-739"), "{line}");
+        assert!(!line.contains("otra"));
+        let lost = AgentRequest { class: 4, rule_id: "gone".into(), ..Default::default() };
+        assert!(state.rule_of(&lost).is_none());
+        assert!(because_line(&lost, None, Locale::Es).unwrap().contains("no tiene regla"));
+        assert_eq!(because_line(&classed("req-0", 0), None, Locale::Es), None);
+    }
+
+    /// Una clase 4 hacia TCG o un cliente se contesta en persona; la interna,
+    /// o una clase 3, no.
+    #[test]
+    fn an_outward_class_four_is_answered_in_person() {
+        let outward = |class, surface: &str| AgentRequest { class, surface: surface.into(), ..Default::default() };
+        assert!(outward(4, "tcg:basecamp").answers_in_person());
+        assert!(outward(4, "client:acme").answers_in_person());
+        assert!(!outward(4, "dwit:prod").answers_in_person());
+        assert!(!outward(3, "tcg:basecamp").answers_in_person());
+    }
+
+    /// El chip dice «sombra» sólo mientras la organización esté en sombra y
+    /// el pedido tenga clase.
+    #[test]
+    fn the_class_says_shadow_only_while_the_organization_is_in_shadow() {
+        assert!(class_is_shadow(PolicyMode::Shadow, &classed("a", 4)));
+        assert!(!class_is_shadow(PolicyMode::Enforce, &classed("a", 4)));
+        assert!(!class_is_shadow(PolicyMode::Off, &classed("a", 4)));
+        assert!(!class_is_shadow(PolicyMode::Shadow, &classed("a", 0)));
+    }
+
+    /// La respuesta del servidor se lee con sus nombres de cable.
+    #[test]
+    fn the_class_fields_read_from_the_wire() {
+        let request: AgentRequest = serde_json::from_value(serde_json::json!({
+            "code": "req-1", "action": "message.tcg", "surface": "tcg:basecamp", "class": 4, "ruleId": "r1", "routedReason": "relay",
+            "context": { "why": "p", "ifYes": "y", "ifNo": "n", "links": ["/tasks"] },
+            "misrouted": { "reason": "lower_class", "at": "2026-11-30T00:00:00Z" }
+        }))
+        .unwrap();
+        assert_eq!((request.class, request.rule_id.as_str(), request.routed_reason.as_str()), (4, "r1", "relay"));
+        let context = request.context.unwrap();
+        assert_eq!((context.if_yes.as_str(), context.if_no.as_str(), context.links.len()), ("y", "n", 1));
+        assert_eq!(request.misrouted.unwrap().reason, "lower_class");
+        let bare: AgentRequest = serde_json::from_value(serde_json::json!({ "code": "req-2" })).unwrap();
+        assert!(bare.context.is_none() && bare.misrouted.is_none() && !bare.has_class());
     }
 }

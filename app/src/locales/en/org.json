@@ -8,7 +8,8 @@
     "general": "General",
     "github": "GitHub",
     "basecamp": "Basecamp",
-    "shares": "Shared links"
+    "shares": "Shared links",
+    "authority": "Authority map"
   },
   "errLoad": "Failed to load organization",
   "none": "none",
@@ -267,5 +268,31 @@
     "revokeTitle": "Revoke the link to {{page}}?",
     "revokeBody": "It stops opening the page right away, for everyone, including whoever already has it. It cannot be undone: to share the page again, create another link.",
     "errRevoke": "Could not revoke the link."
+  },
+  "authority": {
+    "title": "Authority map",
+    "lead": "What each agent decides alone and what it asks a person. Read only: an admin changes it, in person.",
+    "mode": {
+      "off": "Off: nothing is classified yet.",
+      "shadow": "Shadow: the class of each request is computed and stored, but who gets what does not change.",
+      "enforce": "Enforced: each person only gets their own classes 3 and 4."
+    },
+    "none": "This organization has no rules yet.",
+    "action": "Action",
+    "surface": "Surface",
+    "class": "Class",
+    "owner": "Owner",
+    "source": "Where it comes from",
+    "locked": "Locked",
+    "promotable": "Can earn autonomy",
+    "relay": "Moves to the next one after {{min}} min",
+    "owners": {
+      "none": "Nobody",
+      "users": "People on the map",
+      "task_assignee": "The task’s assignee",
+      "token_owner": "Whoever signs the token",
+      "forbidden": "Forbidden"
+    },
+    "loading": "Reading the map…"
   }
 }

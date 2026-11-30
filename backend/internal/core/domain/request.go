@@ -542,6 +542,8 @@ type RequestView struct {
 	RuleID       string          `json:"ruleId,omitempty"`
 	Context      *RequestContext `json:"context,omitempty"`
 	RoutedReason string          `json:"routedReason,omitempty"`
+	// La marca «no debió llegarme» de quien lo recibió.
+	Misrouted *RequestMisrouted `json:"misrouted,omitempty"`
 	// Sólo en la respuesta de crear y rehacer: lo que calculó el mapa y, en
 	// sombra, a quién iría. Warnings: `action-missing` en `enforce`.
 	Classification *RequestClassification `json:"classification,omitempty"`

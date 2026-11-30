@@ -8,7 +8,8 @@
     "general": "General",
     "github": "GitHub",
     "basecamp": "Basecamp",
-    "shares": "Enlaces compartidos"
+    "shares": "Enlaces compartidos",
+    "authority": "Mapa de autoridad"
   },
   "errLoad": "No se pudo cargar la organización",
   "none": "ninguno",
@@ -267,5 +268,31 @@
     "revokeTitle": "¿Revocar el enlace a {{page}}?",
     "revokeBody": "Deja de abrir la página al momento, para todos, también para quien ya lo tenga. No se puede deshacer: para volver a compartirla, crea otro.",
     "errRevoke": "No se pudo revocar el enlace."
+  },
+  "authority": {
+    "title": "Mapa de autoridad",
+    "lead": "Qué decide cada agente solo y qué le pregunta a una persona. Es de sólo lectura: lo cambia un administrador, en persona.",
+    "mode": {
+      "off": "Apagado: todavía no clasifica nada.",
+      "shadow": "En sombra: calcula la clase de cada pedido y la guarda, pero no cambia a quién le llega nada.",
+      "enforce": "Aplicado: a cada persona le llegan sólo las clases 3 y 4 suyas."
+    },
+    "none": "Esta organización todavía no tiene reglas.",
+    "action": "Acción",
+    "surface": "Superficie",
+    "class": "Clase",
+    "owner": "Dueño",
+    "source": "De dónde sale",
+    "locked": "Fija",
+    "promotable": "Puede ganar autonomía",
+    "relay": "Pasa al siguiente a los {{min}} min",
+    "owners": {
+      "none": "Nadie",
+      "users": "Personas del mapa",
+      "task_assignee": "Responsable de la tarea",
+      "token_owner": "Quien firma el token",
+      "forbidden": "Prohibido"
+    },
+    "loading": "Leyendo el mapa…"
   }
 }

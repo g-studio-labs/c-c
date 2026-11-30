@@ -89,6 +89,19 @@ func (h *AuthorityHandler) Classify(w http.ResponseWriter, r *http.Request) {
 	SendResult(w, http.StatusOK, domain.APIResponse[domain.AuthorityClassifyView]{Success: true, Data: v})
 }
 
+// Mode: GET /api/v1/authority/mode?orgId=
+func (h *AuthorityHandler) Mode(w http.ResponseWriter, r *http.Request) {
+	org := strings.TrimSpace(r.URL.Query().Get("orgId"))
+	if org == "" {
+		SendErrorResponse(w, http.StatusBadRequest, "orgId is required", "authority-rule-invalid")
+		return
+	}
+	if _, ok := authorizeOrg(w, r, org, false); !ok {
+		return
+	}
+	SendResult(w, http.StatusOK, domain.APIResponse[domain.AuthorityModeView]{Success: true, Data: domain.AuthorityModeView{Mode: h.requests.Authority().Mode(org)}})
+}
+
 // Rules: GET /api/v1/authority/rules?orgId=&all=1
 func (h *AuthorityHandler) Rules(w http.ResponseWriter, r *http.Request) {
 	org := strings.TrimSpace(r.URL.Query().Get("orgId"))
