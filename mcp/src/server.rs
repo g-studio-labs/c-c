@@ -508,7 +508,12 @@ fn api_write(cfg: &Cfg, method: &str, path: &str, body: Value) -> Result<Value, 
             }
             // «Nada listo» de claim_next: no es un fallo, es la respuesta, y
             // con su motivo el agente sabe si espera, avisa o se va.
-            if status.as_u16() == 409 && body.get("error").and_then(|v| v.as_str()) == Some("nothing-ready") {
+            if status.as_u16() == 409
+                && matches!(
+                    body.get("error").and_then(|v| v.as_str()),
+                    Some("nothing-ready") | Some("budget-spent") | Some("reviewer-at-capacity")
+                )
+            {
                 return Ok(nothing_ready(&body));
             }
             // «¿En cuál?» de notify_me: la respuesta trae las organizaciones,
@@ -3019,10 +3024,10 @@ fn tool_defs() -> Value {
                                 "blockedBy": { "type": "array", "items": { "type": "string" }, "description": "Tasks that already exist (ref or id) this piece waits for." },
                                 "after": { "type": "array", "items": { "type": "integer" }, "description": "Positions (from 0) of other pieces of this batch this one waits for." },
                                 "autonomy": { "type": "string", "enum": ["manual", "approve", "auto"], "description": "What you would like; with a token it is born manual anyway." },
-                                "reviewerUserId": { "type": "string", "description": "The person who will merge it (a member of the organization)." },
+                                "reviewerUserId": { "type": "string", "description": "The person who will merge it (a member of the organization), not whoever launches the agent. Required: claim_next stops giving pieces of a reviewer who has their cap of pull requests and pieces in flight." },
                                 "listId": { "type": "string", "description": "A list for this piece alone." }
                             },
-                            "required": ["title", "touches"]
+                            "required": ["title", "touches", "reviewerUserId"]
                         }
                     },
                     "note": { "type": "string", "description": "Why it is split like this, for the registry." },
@@ -6630,6 +6635,9 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 if piece["touches"].as_array().is_none_or(|t| t.is_empty()) {
                     return Err(format!("pieces[{i}] needs `touches`: the paths it will change, so cac can tell whether two pieces are independent"));
                 }
+                if piece["reviewerUserId"].as_str().is_none_or(|r| r.trim().is_empty()) {
+                    return Err(format!("pieces[{i}] needs `reviewerUserId`: the person who will merge it, who is not the one who launches the agent — it is what caps the work in flight"));
+                }
                 pieces.push(piece);
             }
             let mut body = json!({ "listId": list_id, "pieces": pieces });
@@ -8748,23 +8756,35 @@ fn nothing_ready_advice(reason: &str) -> &'static str {
         "all-taken" => "Every piece an agent may take is already held by another session. Do not take them over: wait for a lease to expire or stop.",
         "all-waiting" => "The free pieces wait for another task or for an answer. Look at get_goal to see what each waits for; do not keep asking in a loop.",
         "all-manual" => "The free pieces are manual: for a person. Only a person in person raises them to approve or auto. Ask the goal's owner (create_request); you cannot raise it yourself.",
+        "budget-spent" => "The goal spent its declared budget. Only its owner, in person, raises it, and cac already told them. Stop: do not declare less spend or look for work elsewhere in this goal.",
+        "reviewer-at-capacity" => "The reviewers of the free pieces already have their cap of pull requests and pieces in flight. The ceiling is human review: stop, or help get those merged or closed. Do not ask again in a loop.",
         _ => "Some free pieces wait for another task or an answer and the rest are manual (for a person). Look at get_goal; do not keep asking in a loop.",
     }
 }
 
 /// El 409 `nothing-ready` de `claim-next`, contado: no es un fallo, es una
-/// respuesta, y trae su motivo y su cuenta.
+/// respuesta, y trae su motivo y su cuenta. Las dos puertas de la fase 3
+/// (`budget-spent`, `reviewer-at-capacity`) llegan con su propio código y su
+/// `data` (las metas sin presupuesto; los revisores con su carga), y se dicen
+/// igual: el código es el motivo.
 fn nothing_ready(body: &Value) -> Value {
     let data = body.get("data").cloned().unwrap_or(Value::Null);
-    let reason = data.get("reason").and_then(|r| r.as_str()).unwrap_or("");
-    json!({
+    let code = body.get("error").and_then(|v| v.as_str()).unwrap_or("nothing-ready");
+    let reason = if code == "nothing-ready" { data.get("reason").and_then(|r| r.as_str()).unwrap_or("") } else { code };
+    let mut out = json!({
         "claimed": false,
         "nothingReady": true,
         "reason": reason,
         "counts": data.get("counts"),
         "message": body.get("message"),
         "whatToDo": nothing_ready_advice(reason),
-    })
+    });
+    for key in ["pieces", "goals", "reviewers"] {
+        if let Some(v) = data.get(key) {
+            out[key] = v.clone();
+        }
+    }
+    out
 }
 
 /// La respuesta de `split_goal`, con lo que el agente tiene que saber: las
@@ -13685,7 +13705,10 @@ mod tests {
             "no tiene `visibility`",
             "**Tu id sale de\n  la línea «Tu sesión en cac: …» que imprime el arranque**",
             "**Cada sesión de\n  fondo manda el suyo, nunca el del orquestador que la lanzó**",
-            "<!-- cac-goal v1 -->",
+            "**`reviewerUserId`**",
+            "`budget-spent`",
+            "`reviewer-at-capacity`",
+            "<!-- cac-goal v2 -->",
         ] {
             assert!(GOAL_SKILL.contains(needle), "la skill de metas ya no dice {needle}");
         }
@@ -13710,7 +13733,7 @@ mod tests {
         let props = |n: &str| tool(&defs, n)["inputSchema"]["properties"].clone();
         assert!(props("split_goal").get("visibility").is_none());
         assert!(props("split_goal")["pieces"]["items"]["properties"].get("visibility").is_none());
-        assert_eq!(props("split_goal")["pieces"]["items"]["required"], json!(["title", "touches"]));
+        assert_eq!(props("split_goal")["pieces"]["items"]["required"], json!(["title", "touches", "reviewerUserId"]));
         assert_eq!(tool(&defs, "claim_next")["inputSchema"]["required"], json!(["agent"]));
         assert_eq!(props("record_verdict")["verdict"]["enum"], json!(["PASA", "FALLA"]));
         assert_eq!(props("goal_note")["kind"]["enum"], json!(GOAL_NOTE_KINDS));
@@ -13772,6 +13795,17 @@ mod tests {
         assert!(nothing_ready_advice("all-manual").contains("cannot raise it yourself"));
         assert!(nothing_ready_advice("all-taken").contains("Do not take them over"));
         assert!(nothing_ready_advice("all-waiting").contains("in a loop"));
+        // Las puertas de la fase 3: su código es el motivo, con su `data`.
+        let (cfg, _) = fake_cac(|_, _, _| json!({ "__status": 409, "error": "budget-spent", "message": "budget spent: 2 pieces", "__data": { "pieces": 2, "goals": [{ "goalId": "g1", "budgetUsd": 10, "spentUsd": 10 }] } }));
+        let out = call_tool(&cfg, "claim_next", &json!({ "goalId": "g1", "agent": { "session": "s" } })).unwrap();
+        assert_eq!((out["claimed"].clone(), out["reason"].clone(), out["pieces"].clone()), (json!(false), json!("budget-spent"), json!(2)), "{out}");
+        assert_eq!(out["goals"][0]["spentUsd"], 10);
+        assert!(out["whatToDo"].as_str().unwrap().contains("owner, in person"));
+        let (cfg, _) = fake_cac(|_, _, _| json!({ "__status": 409, "error": "reviewer-at-capacity", "message": "reviewer at capacity", "__data": { "pieces": 1, "reviewers": [{ "userId": "u-bea", "open": 5, "cap": 5 }] } }));
+        let out = call_tool(&cfg, "claim_next", &json!({ "goalId": "g1", "agent": { "session": "s" } })).unwrap();
+        assert_eq!((out["claimed"].clone(), out["reason"].clone()), (json!(false), json!("reviewer-at-capacity")), "{out}");
+        assert_eq!(out["reviewers"][0]["open"], 5);
+        assert!(out["whatToDo"].as_str().unwrap().contains("human review"));
         // Otro 409 sigue siendo un error con su código.
         let (cfg, _) = fake_cac(|_, _, _| json!({ "__status": 409, "error": "goal-closed", "message": "closed" }));
         assert!(call_tool(&cfg, "claim_next", &json!({ "goalId": "g1", "agent": { "session": "s" } })).unwrap_err().contains("goal-closed"));
@@ -13792,7 +13826,7 @@ mod tests {
             "autonomyLowered": [1]
         }));
         let agent = json!({ "role": "builder", "session": "s-1" });
-        let piece = |title: &str| json!({ "title": title, "touches": ["backend/x"], "autonomy": "auto", "secret": 1 });
+        let piece = |title: &str| json!({ "title": title, "touches": ["backend/x"], "autonomy": "auto", "reviewerUserId": "u-bea", "secret": 1 });
         let args = json!({ "id": "cac-g1", "listId": "l1", "pieces": [piece("Uno"), piece("Dos")], "agent": agent });
         let out = call_tool(&cfg, "split_goal", &args).unwrap();
         assert_eq!(out["created"][0]["ref"], "cac-1");
@@ -13816,6 +13850,10 @@ mod tests {
         let mut no_title = args.clone();
         no_title["pieces"][0]["title"] = json!("  ");
         call_tool(&cfg, "split_goal", &no_title).unwrap_err();
+        let mut no_reviewer = args.clone();
+        no_reviewer["pieces"][1].as_object_mut().unwrap().remove("reviewerUserId");
+        assert!(call_tool(&cfg, "split_goal", &no_reviewer).unwrap_err().contains("reviewerUserId"));
+        assert_eq!(sent.2["pieces"][0]["reviewerUserId"], "u-bea");
         assert_eq!(log.lock().unwrap().len(), before, "escribió con una llamada inválida");
         // Sin ninguna bajada, la nota no habla de esperar.
         let (cfg, _) = fake_cac(|_, _, _| json!({ "pieces": [{ "task": { "id": "t1", "title": "Uno" }, "ref": "cac-1" }], "autonomyLowered": [] }));
