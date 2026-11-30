@@ -506,6 +506,11 @@ fn api_write(cfg: &Cfg, method: &str, path: &str, body: Value) -> Result<Value, 
                     "doc": body.get("data").cloned().unwrap_or(Value::Null),
                 }));
             }
+            // «Nada listo» de claim_next: no es un fallo, es la respuesta, y
+            // con su motivo el agente sabe si espera, avisa o se va.
+            if status.as_u16() == 409 && body.get("error").and_then(|v| v.as_str()) == Some("nothing-ready") {
+                return Ok(nothing_ready(&body));
+            }
             // «¿En cuál?» de notify_me: la respuesta trae las organizaciones,
             // y con ellas el agente lo arregla sin otra consulta.
             if status.as_u16() == 409 && body.get("error").and_then(|v| v.as_str()) == Some("pick-an-org") {
@@ -2934,6 +2939,150 @@ fn tool_defs() -> Value {
             }
         },
         {
+            "name": "create_goal",
+            "description": "Create a goal in a task space: a piece of work too big for one task that a coordinator splits into independent pieces, workers take one by one (claim_next) and a clean verifier closes. It is born `draft` and its owner is the person of the token: you never pick your own budget or authorize yourself. Fill the objective and the done criterion; the owner, IN PERSON in the app, sets the budget and activates it (an agent, even with the owner's token, cannot: 403 `goal-owner-in-person`). Needs `tasks:write`. The cac-goal skill says how the three roles work.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "spaceId": { "type": "string", "description": "The task space (get_context or list_task_spaces)." },
+                    "title": { "type": "string" },
+                    "objective": { "type": "string", "description": "Markdown: what must be true when it is done." },
+                    "doneCriterion": { "type": "string", "description": "Markdown: how anyone can check it is done. Required to activate." },
+                    "sourceKind": { "type": "string", "enum": ["todo", "comment", "doc", "task", "manual"], "description": "Where the goal came from." },
+                    "sourceUrl": { "type": "string" },
+                    "specPageId": { "type": "string", "description": "The doc page with the specification. Required to activate." },
+                    "wipPerReviewer": { "type": "integer", "description": "Open PRs one reviewer takes before claim_next stops giving them pieces (default 5)." },
+                    "agent": agent_schema()
+                },
+                "required": ["spaceId", "title"]
+            }
+        },
+        {
+            "name": "get_goal",
+            "description": "One goal by id or ref (`proteus-g3`): its objective, done criterion, owner, status, budget and declared spend, every piece with who holds it (user, role, session, lease), what blocks it, its pull requests and their state, its last verdict and its spend, and the latest registry entries. Read it before claim_next to know what is going on, and before closing a piece.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "id": { "type": "string", "description": "The goal id or its ref (`proteus-g3`)." } },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "list_goals",
+            "description": "The goals of a task space, with owner, status, progress (pieces by state) and budget. `status` keeps only those (draft, specified, active, done, abandoned).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "spaceId": { "type": "string" },
+                    "status": { "type": "string", "enum": ["draft", "specified", "active", "done", "abandoned"] }
+                },
+                "required": ["spaceId"]
+            }
+        },
+        {
+            "name": "update_goal",
+            "description": "Edit a goal (title, objective, done criterion, source, spec page) and/or move its status: draft → specified → active → done | abandoned (done and abandoned are final; an active goal can go back to specified). An agent leaves the goal `specified` and asks its owner (create_request); ONLY its owner IN PERSON activates it, sets the budget or hands it to someone else, with no token: with a token cac answers 403 `goal-owner-in-person`, even for the owner's own token or a superadmin's. Activating needs the done criterion, the spec page, a budget above 0 and one open piece (409 `goal-not-ready` says which is missing); closing as `done` needs every piece done or closed (409 `goal-pieces-open`). Needs `tasks:manage`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "The goal id or its ref." },
+                    "title": { "type": "string" },
+                    "objective": { "type": "string" },
+                    "doneCriterion": { "type": "string" },
+                    "sourceKind": { "type": "string", "enum": ["todo", "comment", "doc", "task", "manual"] },
+                    "sourceUrl": { "type": "string" },
+                    "specPageId": { "type": "string" },
+                    "wipPerReviewer": { "type": "integer" },
+                    "status": { "type": "string", "enum": ["draft", "specified", "active", "done", "abandoned"] },
+                    "note": { "type": "string", "description": "Why, for the registry, when you change the status." },
+                    "agent": agent_schema()
+                },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "split_goal",
+            "description": "Split a goal into pieces: a batch of tasks that are born INTERNAL in `listId` (never a client's folio or board: there is no `visibility`), each with the paths it will touch. Two pieces whose `touches` overlap (one path equal to or inside the other; empty or `.` is the whole repository) must be tied by `blockedBy` or `after`, or nothing is created and cac answers 409 `pieces-overlap` naming the pairs. The whole batch is written or none of it. A piece is born `manual` whatever `autonomy` you ask for: only a person in person raises it to `approve` or `auto`, and the answer says which pieces were lowered (`autonomyLowered`): those WAIT for a person, claim_next will not give them to anyone. Needs `tasks:write`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "The goal id or its ref." },
+                    "listId": { "type": "string", "description": "The list where the pieces go (same organization as the goal)." },
+                    "pieces": {
+                        "type": "array",
+                        "description": "1 to 50 pieces.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": { "type": "string" },
+                                "brief": { "type": "string", "description": "Markdown: what to do and how to know it is done. A worker takes it without more context." },
+                                "touches": { "type": "array", "items": { "type": "string" }, "description": "Paths or modules this piece will change. At least one." },
+                                "blockedBy": { "type": "array", "items": { "type": "string" }, "description": "Tasks that already exist (ref or id) this piece waits for." },
+                                "after": { "type": "array", "items": { "type": "integer" }, "description": "Positions (from 0) of other pieces of this batch this one waits for." },
+                                "autonomy": { "type": "string", "enum": ["manual", "approve", "auto"], "description": "What you would like; with a token it is born manual anyway." },
+                                "reviewerUserId": { "type": "string", "description": "The person who will merge it (a member of the organization)." },
+                                "listId": { "type": "string", "description": "A list for this piece alone." }
+                            },
+                            "required": ["title", "touches"]
+                        }
+                    },
+                    "note": { "type": "string", "description": "Why it is split like this, for the registry." },
+                    "agent": agent_schema()
+                },
+                "required": ["id", "listId", "pieces"]
+            }
+        },
+        {
+            "name": "claim_next",
+            "description": "Take the next piece nobody has: the highest-ranked `pending` piece of an ACTIVE goal that is `auto` or `approve`, with no open blocker or request, claimed for YOUR SESSION in one step (a lease of 2 h that every write of yours to the task renews; release it with update_task release: true). Give `goalId` for one goal or `spaceId` for any active goal of the space. `agent.session` is required: the claim is the session's. When there is nothing, it does not fail: it answers `claimed: false` with the `reason` (no-active-goal, no-open-pieces, all-taken, all-waiting, all-manual, waiting-or-manual), the `counts` and what to do: do not keep asking in a loop. Pull, never push: cac never starts anyone for you. Needs `tasks:manage`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "goalId": { "type": "string", "description": "The goal id or ref. Exactly one of goalId or spaceId." },
+                    "spaceId": { "type": "string", "description": "Any active goal of this task space." },
+                    "agent": agent_schema()
+                },
+                "required": ["agent"]
+            }
+        },
+        {
+            "name": "goal_note",
+            "description": "Append one entry to the goal's registry, which is append-only (nothing is edited: a correction is a new entry): `spec`, `contract`, `replan`, `piece_done`, `spend` (the cost you declare, in USD: it adds to the goal's spend; it stops and counts, it is not security) or `note`. A split is written by split_goal and a verdict by record_verdict. Needs `tasks:write`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "The goal id or its ref." },
+                    "kind": { "type": "string", "enum": GOAL_NOTE_KINDS },
+                    "body": { "type": "string", "description": "Markdown." },
+                    "itemId": { "type": "string", "description": "The piece it is about (its task id)." },
+                    "decisionId": { "type": "string", "description": "The decision it records (a contract)." },
+                    "usd": { "type": "number", "description": "For `spend`: what this piece cost, in USD." },
+                    "agent": agent_schema()
+                },
+                "required": ["id", "kind"]
+            }
+        },
+        {
+            "name": "record_verdict",
+            "description": "The verifier's verdict on a piece of a goal: PASA or FALLA, with findings and evidence. It is `report_to_task` (the same structured internal comment on the piece) PLUS a `verdict` entry in the goal's registry, which is what the goal shows as the piece's last verdict. `agent.session` is required and must NOT be the session that claimed the piece: a verifier never verifies what its own session took (refused here before writing). Open the piece without the worker's summary: read the diff and run the checks yourself. Needs `tasks:write`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "The piece: its task id or ref." },
+                    "verdict": { "type": "string", "enum": ["PASA", "FALLA"] },
+                    "findings": {
+                        "type": "array",
+                        "description": "One per item (`file:line` — what). An empty list says there was nothing.",
+                        "items": { "type": "object", "properties": { "where": { "type": "string" }, "what": { "type": "string" } }, "required": ["what"] }
+                    },
+                    "evidence": { "type": "string", "description": "The command you ran and its real output, trimmed." },
+                    "branch": { "type": "string" },
+                    "commits": { "type": "array", "items": { "type": "string" } },
+                    "agent": agent_schema()
+                },
+                "required": ["id", "verdict", "findings", "evidence", "agent"]
+            }
+        },
+        {
             "name": "link_pull_request",
             "description": "Link a GitHub pull request to a task by its URL, for a PR that doesn't name the task (`cac#12`, a client folio) nor comes from a branch named after it — those link themselves. The repository must be connected to the task's organization through the cac GitHub App. Adds the PR to the task's Development panel (see get_task `git`) and one line to the thread; it changes nothing else (a merged PR does not close the task). Needs `tasks:write`.",
             "inputSchema": {
@@ -3065,7 +3214,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "install_skill",
-            "description": "Install (or update) the cac skills for Claude Code on this machine: cac-work (how to find a repository's place in cac, read its docs before starting, register the work as a task, record decisions and keep it all up to date), cac-consolidar (the weekly pass that proposes what to promote, record or retire), cac-catch-up (the catch-up that brings into a space what happened outside, in Jira and Notion, since the last time), and cac-listen (how to listen to cac without losing events and what to do with each one). Writes four fixed files, skills/cac-work/SKILL.md, skills/cac-consolidar/SKILL.md, skills/cac-catch-up/SKILL.md and skills/cac-listen/SKILL.md in the Claude Code config folder, with the text shipped inside this MCP server — nothing is downloaded. ASK THE USER FIRST; call it only when they agreed. It takes effect in the next session. Needs no scope; it never touches cac.",
+            "description": "Install (or update) the cac skills for Claude Code on this machine: cac-work (how to find a repository's place in cac, read its docs before starting, register the work as a task, record decisions and keep it all up to date), cac-consolidar (the weekly pass that proposes what to promote, record or retire), cac-catch-up (the catch-up that brings into a space what happened outside, in Jira and Notion, since the last time), cac-listen (how to listen to cac without losing events and what to do with each one) and cac-goal (the three roles of a goal: coordinator, worker, verifier). Writes five fixed files, skills/cac-work/SKILL.md, skills/cac-consolidar/SKILL.md, skills/cac-catch-up/SKILL.md, skills/cac-listen/SKILL.md and skills/cac-goal/SKILL.md in the Claude Code config folder, with the text shipped inside this MCP server — nothing is downloaded. ASK THE USER FIRST; call it only when they agreed. It takes effect in the next session. Needs no scope; it never touches cac.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -4892,7 +5041,7 @@ fn merge_secret_refs(current: &[Value], set: &[Value], remove: &[String], replac
 fn task_id_fields(tool: &str) -> &'static [&'static str] {
     match tool {
         "update_task" | "add_task_comment" | "edit_task_comment" | "delete_task_comment"
-        | "add_task_attachment" | "link_pull_request" | "link_basecamp" | "report_to_task" => &["id"],
+        | "add_task_attachment" | "link_pull_request" | "link_basecamp" | "report_to_task" | "record_verdict" => &["id"],
         "create_task" => &["parentId"],
         "create_request" | "list_requests" | "classify_action" | "record_action" | "list_actions" | "get_authority_map" => &["taskId"],
         "record_decision" | "record_incident" => &["originTaskId"],
@@ -5618,6 +5767,7 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             sign_handoff(&mut d);
             hoist_handoff(&mut d);
             tracker_hint(&mut d);
+            attach_goal(cfg, &mut d);
             Ok(d)
         }
 
@@ -6384,6 +6534,193 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             }))
         }
 
+        "create_goal" => {
+            let mut body = json!({});
+            for key in ["spaceId", "title", "objective", "doneCriterion", "sourceKind", "sourceUrl", "specPageId"] {
+                if let Some(v) = arg_str(args, key) {
+                    body[key] = json!(v);
+                }
+            }
+            for key in ["spaceId", "title"] {
+                if body.get(key).is_none() {
+                    return Err(format!("{key} is required"));
+                }
+            }
+            if let Some(n) = arg_i64(args, "wipPerReviewer") {
+                body["wipPerReviewer"] = json!(n);
+            }
+            if let Some(a) = agent_arg(args)? {
+                body["agent"] = a;
+            }
+            let g = api_post(cfg, "/api/v1/goals", body)?;
+            Ok(goal_view(&g, "created as a draft: its owner, in person, sets the budget and activates it"))
+        }
+
+        "get_goal" => {
+            let id = arg_str(args, "id").ok_or("id is required")?;
+            api_get(cfg, &format!("/api/v1/goals/{}", urlencode(&id)))
+        }
+
+        "list_goals" => {
+            let space = arg_str(args, "spaceId").ok_or("spaceId is required")?;
+            let mut goals = api_get(cfg, &format!("/api/v1/goals?space={}", urlencode(&space)))?;
+            if let (Some(want), Some(list)) = (arg_str(args, "status"), goals.as_array_mut()) {
+                list.retain(|g| g["status"].as_str() == Some(want.as_str()));
+            }
+            Ok(json!({ "goals": goals }))
+        }
+
+        "update_goal" => {
+            let id = arg_str(args, "id").ok_or("id is required")?;
+            let agent = agent_arg(args)?;
+            let mut patch = json!({});
+            for key in ["title", "objective", "doneCriterion", "sourceKind", "sourceUrl", "specPageId"] {
+                if let Some(v) = arg_str(args, key) {
+                    patch[key] = json!(v);
+                }
+            }
+            if let Some(n) = arg_i64(args, "wipPerReviewer") {
+                patch["wipPerReviewer"] = json!(n);
+            }
+            let status = arg_str(args, "status");
+            if patch.as_object().map(|o| o.is_empty()).unwrap_or(true) && status.is_none() {
+                return Err("Nothing to change: send a field and/or status".into());
+            }
+            let path = format!("/api/v1/goals/{}", urlencode(&id));
+            let mut out = Value::Null;
+            if !patch.as_object().map(|o| o.is_empty()).unwrap_or(true) {
+                if let Some(a) = &agent {
+                    patch["agent"] = a.clone();
+                }
+                out = api_patch(cfg, &path, patch)?;
+            }
+            if let Some(st) = status {
+                let mut body = json!({ "status": st });
+                if let Some(n) = arg_str(args, "note") {
+                    body["note"] = json!(n);
+                }
+                if let Some(a) = &agent {
+                    body["agent"] = a.clone();
+                }
+                out = api_post(cfg, &format!("{path}/status"), body)?;
+            }
+            Ok(goal_view(&out, "updated"))
+        }
+
+        "split_goal" => {
+            let id = arg_str(args, "id").ok_or("id is required")?;
+            // Una pieza nunca llega a un cliente: ni `visibility` en la
+            // herramienta ni se lo dejamos pasar por el cuerpo.
+            if args.get("visibility").is_some() || args["pieces"].as_array().is_some_and(|p| p.iter().any(|x| x.get("visibility").is_some())) {
+                return Err("split_goal takes no `visibility`: pieces are always internal, a client never sees them".into());
+            }
+            let list_id = arg_str(args, "listId").ok_or("listId is required")?;
+            let raw = args.get("pieces").and_then(|v| v.as_array()).filter(|p| !p.is_empty()).ok_or("pieces is required: 1 to 50")?;
+            let mut pieces = vec![];
+            for (i, p) in raw.iter().enumerate() {
+                let mut piece = json!({});
+                for key in ["title", "brief", "touches", "blockedBy", "after", "autonomy", "reviewerUserId", "listId"] {
+                    if let Some(v) = p.get(key).filter(|v| !v.is_null()) {
+                        piece[key] = v.clone();
+                    }
+                }
+                if piece["title"].as_str().is_none_or(|t| t.trim().is_empty()) {
+                    return Err(format!("pieces[{i}] needs a title"));
+                }
+                if piece["touches"].as_array().is_none_or(|t| t.is_empty()) {
+                    return Err(format!("pieces[{i}] needs `touches`: the paths it will change, so cac can tell whether two pieces are independent"));
+                }
+                pieces.push(piece);
+            }
+            let mut body = json!({ "listId": list_id, "pieces": pieces });
+            if let Some(n) = arg_str(args, "note") {
+                body["note"] = json!(n);
+            }
+            if let Some(a) = agent_arg(args)? {
+                body["agent"] = a;
+            }
+            let out = api_post(cfg, &format!("/api/v1/goals/{}/pieces", urlencode(&id)), body)?;
+            Ok(split_view(&out, raw))
+        }
+
+        "claim_next" => {
+            let agent = agent_arg(args)?.filter(|a| a.get("session").is_some()).ok_or(
+                "agent.session is required: the claim belongs to your session, and without it cac cannot tell you from another agent of the same person",
+            )?;
+            let path = match (arg_str(args, "goalId"), arg_str(args, "spaceId")) {
+                (Some(g), None) => format!("/api/v1/goals/{}/claim-next", urlencode(&g)),
+                (None, Some(s)) => format!("/api/v1/task-spaces/{}/claim-next", urlencode(&s)),
+                _ => return Err("Send exactly one of goalId or spaceId".into()),
+            };
+            let out = api_post(cfg, &path, json!({ "agent": agent }))?;
+            if out.get("nothingReady").is_some() {
+                return Ok(out);
+            }
+            Ok(json!({
+                "claimed": true,
+                "goalId": out.get("goalId"),
+                "task": out.get("task"),
+                "next": "It is yours for 2 h and every write of yours to the task renews it. Work in your own worktree, put its ref in the branch and the PR, leave the handoff and declare the spend (goal_note spend); if you stop, release it (update_task release: true). Do not verify it yourself.",
+            }))
+        }
+
+        "goal_note" => {
+            let id = arg_str(args, "id").ok_or("id is required")?;
+            let kind = arg_str(args, "kind").ok_or("kind is required")?;
+            if !GOAL_NOTE_KINDS.contains(&kind.as_str()) {
+                return Err(format!("unknown kind `{kind}`: use {} (split_goal writes the splits and record_verdict the verdicts)", GOAL_NOTE_KINDS.join(", ")));
+            }
+            let mut body = json!({ "kind": kind });
+            for key in ["body", "itemId", "decisionId"] {
+                if let Some(v) = arg_str(args, key) {
+                    body[key] = json!(v);
+                }
+            }
+            if let Some(u) = args.get("usd").and_then(|v| v.as_f64()) {
+                body["usd"] = json!(u);
+            } else if kind == "spend" {
+                return Err("a `spend` entry needs `usd`".into());
+            }
+            if let Some(a) = agent_arg(args)? {
+                body["agent"] = a;
+            }
+            let e = api_post(cfg, &format!("/api/v1/goals/{}/entries", urlencode(&id)), body)?;
+            Ok(json!({ "goalId": id, "entry": e }))
+        }
+
+        "record_verdict" => {
+            let id = arg_str(args, "id").ok_or("id is required")?;
+            let mut report_in = args.clone();
+            // Aquí sólo hay dos veredictos: el del que verifica.
+            match arg_str(args, "verdict").as_deref() {
+                Some("PASA") | Some("FALLA") => {}
+                _ => return Err("verdict must be PASA or FALLA".into()),
+            }
+            report_in["id"] = json!(id);
+            let report = report_args(&report_in)?;
+            let session = report.agent.get("session").and_then(|s| s.as_str()).ok_or(
+                "agent.session is required: cac checks that the verifier is not the session that took the piece",
+            )?;
+            let detail = api_get(cfg, &format!("/api/v1/tasks/{}", urlencode(&id)))?;
+            let goal_id = detail.pointer("/task/goalId").and_then(|v| v.as_str()).ok_or(
+                "this task is not a piece of a goal: for a plain task use report_to_task",
+            )?;
+            let task_id = detail.pointer("/task/id").and_then(|v| v.as_str()).unwrap_or(&id).to_string();
+            if detail.pointer("/claim/session").and_then(|v| v.as_str()) == Some(session) {
+                return Err("your session took this piece: a verifier never verifies what its own session claimed. Ask another session to verify it".into());
+            }
+            let text = report_markdown(&report);
+            let mut comment = json!({ "body": text, "visibility": "internal" });
+            comment["agent"] = report.agent.clone();
+            api_post(cfg, &format!("/api/v1/tasks/{}/comments", urlencode(&id)), comment)?;
+            let entry = api_post(
+                cfg,
+                &format!("/api/v1/goals/{}/entries", urlencode(goal_id)),
+                json!({ "kind": "verdict", "body": text, "itemId": task_id, "agent": report.agent }),
+            )?;
+            Ok(json!({ "taskId": task_id, "goalId": goal_id, "verdict": report.verdict, "entry": entry }))
+        }
+
         "report_to_task" => {
             let id = arg_str(args, "id").ok_or("id is required")?;
             let report = report_args(args)?;
@@ -6895,12 +7232,14 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                     parts.push(format!("only={}", urlencode(&names.join(","))));
                 }
             }
+            let only_names: Vec<String> = args.get("only").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|v| v.as_str()).map(str::to_string).collect()).unwrap_or_default();
             let mut map = api_get(cfg, &format!("/api/v1/context?{}", parts.join("&")))?;
             for pointer in ["/inProgress", "/ready", "/changes/tasks"] {
                 if let Some(tasks) = map.pointer_mut(pointer).and_then(|v| v.as_array_mut()) {
                     tasks.iter_mut().for_each(sign_handoff);
                 }
             }
+            attach_active_goals(cfg, &mut map, &only_names);
             Ok(map)
         }
 
@@ -8343,6 +8682,109 @@ fn agent_arg(args: &Value) -> Result<Option<Value>, String> {
     Ok(Some(Value::Object(out)))
 }
 
+/// Lo que `goal_note` deja escribir. El partir lo escribe `split_goal` y el
+/// veredicto `record_verdict`: así ni uno ni otro se fingen con una nota.
+const GOAL_NOTE_KINDS: [&str; 6] = ["spec", "contract", "replan", "piece_done", "spend", "note"];
+
+/// Una meta, corta: lo que el agente necesita saber tras escribirla.
+fn goal_view(g: &Value, what: &str) -> Value {
+    json!({
+        "goal": {
+            "id": g.get("id"), "ref": g.get("ref"), "title": g.get("title"), "status": g.get("status"),
+            "ownerName": g.get("ownerName"), "budgetUsd": g.get("budgetUsd"), "spentUsd": g.get("spentUsd"),
+            "progress": g.get("progress"),
+        },
+        "note": what,
+    })
+}
+
+/// La meta de una tarea, en una línea: lo que `get_task` y `get_context`
+/// enseñan sin traer las piezas ni el registro.
+fn goal_line(g: &Value) -> Value {
+    json!({
+        "id": g.get("id"), "ref": g.get("ref"), "title": g.get("title"), "status": g.get("status"),
+        "ownerName": g.get("ownerName"), "progress": g.get("progress"),
+        "budgetUsd": g.get("budgetUsd"), "spentUsd": g.get("spentUsd"),
+    })
+}
+
+/// Qué hacer con cada motivo de «nada listo». Un agente que sólo oye «no hay»
+/// vuelve a preguntar en bucle o se inventa trabajo; con el motivo sabe si
+/// espera, avisa a una persona o se va.
+fn nothing_ready_advice(reason: &str) -> &'static str {
+    match reason {
+        "no-active-goal" => "No goal is active here. Only its owner, in person, activates one: do not activate it yourself or invent work. Stop, or ask the owner (create_request).",
+        "no-open-pieces" => "Every piece is done or closed: the goal is finished. Tell the coordinator or the owner and stop.",
+        "all-taken" => "Every piece an agent may take is already held by another session. Do not take them over: wait for a lease to expire or stop.",
+        "all-waiting" => "The free pieces wait for another task or for an answer. Look at get_goal to see what each waits for; do not keep asking in a loop.",
+        "all-manual" => "The free pieces are manual: for a person. Only a person in person raises them to approve or auto. Ask the goal's owner (create_request); you cannot raise it yourself.",
+        _ => "Some free pieces wait for another task or an answer and the rest are manual (for a person). Look at get_goal; do not keep asking in a loop.",
+    }
+}
+
+/// El 409 `nothing-ready` de `claim-next`, contado: no es un fallo, es una
+/// respuesta, y trae su motivo y su cuenta.
+fn nothing_ready(body: &Value) -> Value {
+    let data = body.get("data").cloned().unwrap_or(Value::Null);
+    let reason = data.get("reason").and_then(|r| r.as_str()).unwrap_or("");
+    json!({
+        "claimed": false,
+        "nothingReady": true,
+        "reason": reason,
+        "counts": data.get("counts"),
+        "message": body.get("message"),
+        "whatToDo": nothing_ready_advice(reason),
+    })
+}
+
+/// La respuesta de `split_goal`, con lo que el agente tiene que saber: las
+/// piezas con su ref y cuáles esperan a una persona.
+fn split_view(out: &Value, asked: &[Value]) -> Value {
+    let pieces = out.get("pieces").and_then(|p| p.as_array()).cloned().unwrap_or_default();
+    let created: Vec<Value> = pieces
+        .iter()
+        .map(|p| json!({ "id": p.pointer("/task/id"), "ref": task_ref(p), "title": p.pointer("/task/title"), "autonomy": p.pointer("/task/autonomy") }))
+        .collect();
+    let lowered: Vec<i64> = out.get("autonomyLowered").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|v| v.as_i64()).collect()).unwrap_or_default();
+    let waiting: Vec<Value> = lowered
+        .iter()
+        .map(|i| {
+            let i = *i as usize;
+            json!({ "position": i, "ref": created.get(i).and_then(|c| c.get("ref")), "title": asked.get(i).and_then(|p| p.get("title")) })
+        })
+        .collect();
+    let mut v = json!({ "created": created, "autonomyLowered": waiting });
+    v["note"] = json!(if waiting.is_empty() {
+        "Pieces are internal and wait in the goal. claim_next gives them out once the goal is active."
+    } else {
+        "Pieces are internal. The ones in `autonomyLowered` asked for more autonomy than a token may give and were born `manual`: they WAIT for a person in person to raise them to approve or auto; claim_next will not give them to anyone until then. Tell the owner."
+    });
+    v
+}
+
+/// `get_task`: la meta de la que la tarea es pieza, si lo es.
+fn attach_goal(cfg: &Cfg, d: &mut Value) {
+    let Some(goal_id) = d.pointer("/task/goalId").and_then(|v| v.as_str()).map(str::to_string) else { return };
+    // Una lectura que falla (otro permiso, una meta borrada) no tumba la tarea.
+    if let Ok(g) = api_get(cfg, &format!("/api/v1/goals/{}", urlencode(&goal_id))) {
+        d["goal"] = goal_line(&g);
+    }
+}
+
+/// `get_context`: las metas activas del espacio con su avance.
+fn attach_active_goals(cfg: &Cfg, map: &mut Value, only: &[String]) {
+    // Con `only` se pidió un recorte del mapa: las metas no son de ese recorte.
+    if !only.is_empty() {
+        return;
+    }
+    let Some(space) = map.pointer("/space/id").and_then(|v| v.as_str()).map(str::to_string) else { return };
+    let Ok(list) = api_get(cfg, &format!("/api/v1/goals?space={}", urlencode(&space))) else { return };
+    let active: Vec<Value> = list.as_array().map(|a| a.iter().filter(|g| g["status"] == "active").map(goal_line).collect()).unwrap_or_default();
+    if !active.is_empty() {
+        map["goals"] = json!(active);
+    }
+}
+
 /// Los veredictos de un informe: los del revisor y los del builder.
 const REPORT_VERDICTS: [&str; 5] = ["PASA", "FALLA", "listo", "espera", "falla"];
 
@@ -9062,6 +9504,9 @@ const CATCH_UP_SKILL_NAME: &str = "cac-catch-up";
 /// Y la cuarta: escuchar a cac sin perder eventos (command-and-control-558).
 const LISTEN_SKILL: &str = include_str!("../skills/cac-listen/SKILL.md");
 const LISTEN_SKILL_NAME: &str = "cac-listen";
+/// Y la quinta: trabajar con una meta, en sus tres papeles (command-and-control-606).
+const GOAL_SKILL: &str = include_str!("../skills/cac-goal/SKILL.md");
+const GOAL_SKILL_NAME: &str = "cac-goal";
 
 /// La versión de una copia de la skill, de su marca final `<!-- cac-work vN -->`.
 /// Se sube a mano al cambiar la skill: es lo que hace que se ofrezca actualizar.
@@ -9218,7 +9663,7 @@ fn install_skill(dir: &std::path::Path, dry_run: bool) -> Result<Value, String> 
         .map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
     std::fs::write(&path, WORK_SKILL).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
     let mut also = vec![];
-    for (name, text) in [(CONSOLIDATE_SKILL_NAME, CONSOLIDATE_SKILL), (CATCH_UP_SKILL_NAME, CATCH_UP_SKILL), (LISTEN_SKILL_NAME, LISTEN_SKILL)] {
+    for (name, text) in [(CONSOLIDATE_SKILL_NAME, CONSOLIDATE_SKILL), (CATCH_UP_SKILL_NAME, CATCH_UP_SKILL), (LISTEN_SKILL_NAME, LISTEN_SKILL), (GOAL_SKILL_NAME, GOAL_SKILL)] {
         let other = dir.join(name).join("SKILL.md");
         std::fs::create_dir_all(other.parent().unwrap_or(dir))
             .map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
@@ -12527,7 +12972,7 @@ mod tests {
                 let out = if status == 200 {
                     json!({ "success": true, "data": data }).to_string()
                 } else {
-                    json!({ "success": false, "error": data.get("error"), "message": data.get("message") }).to_string()
+                    json!({ "success": false, "error": data.get("error"), "message": data.get("message"), "data": data.get("__data") }).to_string()
                 };
                 let _ = write!(
                     stream,
@@ -13054,10 +13499,11 @@ mod tests {
         // Y la de ponerse al día (command-and-control-356).
         assert_eq!(std::fs::read_to_string(d.join(CATCH_UP_SKILL_NAME).join("SKILL.md")).unwrap(), CATCH_UP_SKILL);
         assert!(CATCH_UP_SKILL.starts_with("---\nname: cac-catch-up\n"));
-        // Y la de escuchar a cac (command-and-control-558): son cuatro con la de trabajar.
+        // Y la de escuchar a cac (command-and-control-558): son cinco con la de trabajar y la de metas (command-and-control-606).
         assert_eq!(std::fs::read_to_string(d.join(LISTEN_SKILL_NAME).join("SKILL.md")).unwrap(), LISTEN_SKILL);
+        assert_eq!(std::fs::read_to_string(d.join(GOAL_SKILL_NAME).join("SKILL.md")).unwrap(), GOAL_SKILL);
         assert!(LISTEN_SKILL.starts_with("---\nname: cac-listen\n"));
-        assert_eq!(out["also"].as_array().map(|a| a.len()), Some(3), "{out}");
+        assert_eq!(out["also"].as_array().map(|a| a.len()), Some(4), "{out}");
         // Lo que la skill promete es lo que el MCP sabe hacer: las
         // herramientas que nombra existen, y los papeles son los del esquema.
         let defs = tool_defs();
@@ -13179,6 +13625,319 @@ mod tests {
             assert!(LISTEN_SKILL.contains(&format!("`{t}`")), "la skill ya no nombra {t}");
             assert!(defs.as_array().unwrap().iter().any(|d| d["name"] == t), "la skill nombra {t}, que no existe");
         }
+    }
+
+    /// cac-goal enseña los tres papeles y sus reglas, y lo que nombra existe
+    /// (command-and-control-606). Roturas que atrapa: quitar un papel o una de
+    /// las reglas (el coordinador no lanza trabajadores, el verificador no
+    /// verifica lo que reclamó su sesión, sólo una persona en persona activa o
+    /// sube la autonomía); nombrar una herramienta que no está; que cac-listen
+    /// deje de decir que un evento de meta no lanza trabajo.
+    #[test]
+    fn the_goal_skill_keeps_its_rules_and_names_real_tools() {
+        for needle in [
+            "## Coordinador",
+            "## Trabajador",
+            "## Verificador",
+            "**Nunca lanzas trabajadores.**",
+            "**Nunca verificas lo que reclamó tu sesión.**",
+            "**Una persona, en persona, activa la meta y sube la autonomía de una pieza.**",
+            "`goal-owner-in-person`",
+            "`autonomy-in-person`",
+            "`autonomyLowered`",
+            "`pieces-overlap`",
+            "**Un evento de meta no lanza trabajo.**",
+            "**Si paras, suéltala**",
+            "`update_task release: true`",
+            "**Toda escritura lleva `agent`",
+            "fusiona una\n   persona que no lanzó al agente",
+            "no tiene `visibility`",
+            "<!-- cac-goal v1 -->",
+        ] {
+            assert!(GOAL_SKILL.contains(needle), "la skill de metas ya no dice {needle}");
+        }
+        assert!(GOAL_SKILL.starts_with("---\nname: cac-goal\n"));
+        let defs = tool_defs();
+        for t in ["create_goal", "get_goal", "list_goals", "update_goal", "split_goal", "claim_next", "goal_note", "record_verdict", "get_context", "get_task", "update_task", "report_to_task", "record_decision", "create_request"] {
+            assert!(GOAL_SKILL.contains(&format!("`{t}`")), "la skill ya no nombra {t}");
+            assert!(defs.as_array().unwrap().iter().any(|d| d["name"] == t), "la skill nombra {t}, que no existe");
+        }
+        for needle in ["**Un evento de meta no lanza trabajo.**", "no reclamas una pieza con\n  `claim_next`"] {
+            assert!(LISTEN_SKILL.contains(needle), "cac-listen ya no dice {needle}");
+        }
+    }
+
+    /// Las herramientas de metas piden lo que necesitan y no ofrecen lo que no
+    /// deben. Roturas que atrapa: `split_goal` con `visibility`; `claim_next`
+    /// sin pedir `agent`; `record_verdict` con un veredicto de builder;
+    /// leer como escritura (o al revés).
+    #[test]
+    fn the_goal_tools_are_declared_with_what_they_need() {
+        let defs = annotate(tool_defs());
+        let props = |n: &str| tool(&defs, n)["inputSchema"]["properties"].clone();
+        assert!(props("split_goal").get("visibility").is_none());
+        assert!(props("split_goal")["pieces"]["items"]["properties"].get("visibility").is_none());
+        assert_eq!(props("split_goal")["pieces"]["items"]["required"], json!(["title", "touches"]));
+        assert_eq!(tool(&defs, "claim_next")["inputSchema"]["required"], json!(["agent"]));
+        assert_eq!(props("record_verdict")["verdict"]["enum"], json!(["PASA", "FALLA"]));
+        assert_eq!(props("goal_note")["kind"]["enum"], json!(GOAL_NOTE_KINDS));
+        for n in ["get_goal", "list_goals"] {
+            assert_eq!(tool(&defs, n)["annotations"]["readOnlyHint"], true, "{n}");
+        }
+        for n in ["create_goal", "update_goal", "split_goal", "claim_next", "goal_note", "record_verdict"] {
+            assert_eq!(tool(&defs, n)["annotations"]["readOnlyHint"], false, "{n}");
+        }
+        let said = tool(&defs, "update_goal")["description"].as_str().unwrap();
+        assert!(said.contains("IN PERSON") && said.contains("goal-owner-in-person"), "{said}");
+        let said = tool(&defs, "split_goal")["description"].as_str().unwrap();
+        assert!(said.contains("autonomyLowered") && said.contains("INTERNAL"), "{said}");
+    }
+
+    /// `claim_next` reclama para la sesión: la manda, la exige, y va por la
+    /// ruta de la meta o la del espacio (`task-spaces`, no `spaces`). Roturas
+    /// que atrapa: no mandar `agent.session`; aceptar la llamada sin sesión;
+    /// aceptar meta y espacio a la vez, o ninguno; la ruta equivocada.
+    #[test]
+    fn claim_next_sends_the_agent_session() {
+        let (cfg, log) = fake_cac(|_, _, _| json!({ "goalId": "g1", "task": { "task": { "id": "t1" } } }));
+        let agent = json!({ "role": "builder", "model": "sonnet", "session": "s-9" });
+        let out = call_tool(&cfg, "claim_next", &json!({ "goalId": "g1", "agent": agent })).unwrap();
+        assert_eq!(out["claimed"], true);
+        assert_eq!(out["task"]["task"]["id"], "t1");
+        call_tool(&cfg, "claim_next", &json!({ "spaceId": "sp1", "agent": agent })).unwrap();
+        let posts: Vec<(String, Value)> = log.lock().unwrap().iter().filter(|(m, _, _)| m == "POST").map(|(_, p, b)| (p.clone(), b.clone())).collect();
+        assert_eq!(posts[0].0, "/api/v1/goals/g1/claim-next");
+        assert_eq!(posts[1].0, "/api/v1/task-spaces/sp1/claim-next");
+        for (p, b) in &posts {
+            assert_eq!(b["agent"]["session"], "s-9", "{p} sin la sesión: {b}");
+        }
+        let before = log.lock().unwrap().len();
+        for bad in [json!({ "goalId": "g1" }), json!({ "goalId": "g1", "agent": { "role": "builder" } }), json!({ "goalId": "g1", "spaceId": "sp1", "agent": agent }), json!({ "agent": agent })] {
+            call_tool(&cfg, "claim_next", &bad).unwrap_err();
+        }
+        assert_eq!(log.lock().unwrap().len(), before, "pidió algo con una llamada inválida");
+    }
+
+    /// «Nada listo» no es un error: es la respuesta, con su motivo y qué hacer.
+    /// Roturas que atrapa: dejarlo pasar como un fallo sin motivo; perder la
+    /// cuenta; decir lo mismo de todos los motivos; sugerir que el agente suba
+    /// la autonomía de una pieza manual o se quede preguntando en bucle.
+    #[test]
+    fn claim_next_explains_nothing_ready_and_why() {
+        let reasons = ["no-active-goal", "no-open-pieces", "all-taken", "all-waiting", "all-manual", "waiting-or-manual"];
+        let mut said = std::collections::BTreeSet::new();
+        for reason in reasons {
+            let (cfg, _) = fake_cac(move |_, _, _| json!({ "__status": 409, "error": "nothing-ready", "message": "nothing ready: x", "__data": { "reason": reason, "counts": { "manual": 3, "waiting": 1 } } }));
+            let out = call_tool(&cfg, "claim_next", &json!({ "goalId": "g1", "agent": { "session": "s" } })).unwrap();
+            assert_eq!(out["claimed"], false, "{reason}: {out}");
+            assert_eq!(out["reason"], reason);
+            assert_eq!(out["counts"]["manual"], 3);
+            assert_eq!(out["message"], "nothing ready: x");
+            said.insert(out["whatToDo"].as_str().unwrap().to_string());
+        }
+        assert_eq!(said.len(), reasons.len(), "cada motivo dice lo suyo: {said:?}");
+        assert!(nothing_ready_advice("all-manual").contains("cannot raise it yourself"));
+        assert!(nothing_ready_advice("all-taken").contains("Do not take them over"));
+        assert!(nothing_ready_advice("all-waiting").contains("in a loop"));
+        // Otro 409 sigue siendo un error con su código.
+        let (cfg, _) = fake_cac(|_, _, _| json!({ "__status": 409, "error": "goal-closed", "message": "closed" }));
+        assert!(call_tool(&cfg, "claim_next", &json!({ "goalId": "g1", "agent": { "session": "s" } })).unwrap_err().contains("goal-closed"));
+    }
+
+    /// Partir: ni `visibility` ni una pieza sin `touches`, el cuerpo sólo lleva
+    /// lo declarado, y la respuesta dice cuáles esperan a una persona. Roturas
+    /// que atrapa: dejar pasar `visibility` (arriba o en una pieza); mandar
+    /// campos no declarados; no avisar de `autonomyLowered`; crear con una
+    /// pieza sin título o sin `touches`.
+    #[test]
+    fn split_goal_is_internal_and_says_which_pieces_wait_for_a_person() {
+        let (cfg, log) = fake_cac(|_, _, _| json!({
+            "pieces": [
+                { "task": { "id": "t1", "title": "Uno", "autonomy": "manual" }, "ref": "cac-1" },
+                { "task": { "id": "t2", "title": "Dos", "autonomy": "manual" }, "ref": "cac-2" }
+            ],
+            "autonomyLowered": [1]
+        }));
+        let agent = json!({ "role": "builder", "session": "s-1" });
+        let piece = |title: &str| json!({ "title": title, "touches": ["backend/x"], "autonomy": "auto", "secret": 1 });
+        let args = json!({ "id": "cac-g1", "listId": "l1", "pieces": [piece("Uno"), piece("Dos")], "agent": agent });
+        let out = call_tool(&cfg, "split_goal", &args).unwrap();
+        assert_eq!(out["created"][0]["ref"], "cac-1");
+        assert_eq!(out["autonomyLowered"], json!([{ "position": 1, "ref": "cac-2", "title": "Dos" }]));
+        assert!(out["note"].as_str().unwrap().contains("WAIT for a person"), "{out}");
+        let sent = log.lock().unwrap().iter().find(|(m, _, _)| m == "POST").unwrap().clone();
+        assert_eq!(sent.1, "/api/v1/goals/cac-g1/pieces");
+        assert_eq!(sent.2["agent"]["session"], "s-1");
+        assert!(sent.2["pieces"][0].get("secret").is_none(), "mandó un campo que no declara: {}", sent.2);
+        assert!(sent.2["pieces"][0].get("visibility").is_none());
+        let before = log.lock().unwrap().len();
+        let mut with_visibility = args.clone();
+        with_visibility["pieces"][0]["visibility"] = json!("public");
+        assert!(call_tool(&cfg, "split_goal", &with_visibility).unwrap_err().contains("visibility"));
+        let mut top = args.clone();
+        top["visibility"] = json!("public");
+        assert!(call_tool(&cfg, "split_goal", &top).unwrap_err().contains("visibility"));
+        let mut no_touches = args.clone();
+        no_touches["pieces"][1]["touches"] = json!([]);
+        assert!(call_tool(&cfg, "split_goal", &no_touches).unwrap_err().contains("touches"));
+        let mut no_title = args.clone();
+        no_title["pieces"][0]["title"] = json!("  ");
+        call_tool(&cfg, "split_goal", &no_title).unwrap_err();
+        assert_eq!(log.lock().unwrap().len(), before, "escribió con una llamada inválida");
+        // Sin ninguna bajada, la nota no habla de esperar.
+        let (cfg, _) = fake_cac(|_, _, _| json!({ "pieces": [{ "task": { "id": "t1", "title": "Uno" }, "ref": "cac-1" }], "autonomyLowered": [] }));
+        let out = call_tool(&cfg, "split_goal", &json!({ "id": "g", "listId": "l", "pieces": [piece("Uno")] })).unwrap();
+        assert_eq!(out["autonomyLowered"], json!([]));
+        assert!(!out["note"].as_str().unwrap().contains("WAIT"), "{out}");
+    }
+
+    /// El veredicto es del que verifica: va como informe en la pieza y como
+    /// entrada `verdict` del registro, con la sesión; y se niega antes de
+    /// escribir si es la sesión que la reclamó, si no hay sesión o si la tarea
+    /// no es de una meta. Roturas que atrapa: escribir sólo el comentario o
+    /// sólo la entrada; dejar verificar a quien la reclamó; aceptar un
+    /// veredicto de builder.
+    #[test]
+    fn a_verifier_never_verifies_what_its_own_session_claimed() {
+        let detail = |claim: Value, goal: Option<&str>| {
+            let mut d = json!({ "task": { "id": "t1", "status": "in_progress" }, "claim": claim });
+            if let Some(g) = goal {
+                d["task"]["goalId"] = json!(g);
+            }
+            d
+        };
+        let args = |session: &str| json!({ "id": "t1", "verdict": "PASA", "findings": [], "evidence": "$ cargo test\nok", "agent": { "role": "reviewer", "model": "opus", "session": session } });
+
+        let (cfg, log) = fake_cac(move |m, _, _| if m == "GET" { detail(json!({ "userId": "u1", "session": "worker" }), Some("g1")) } else { json!({ "id": "e1" }) });
+        let out = call_tool(&cfg, "record_verdict", &args("verifier")).unwrap();
+        assert_eq!((out["goalId"].as_str(), out["verdict"].as_str()), (Some("g1"), Some("PASA")));
+        let writes: Vec<(String, String, Value)> = log.lock().unwrap().iter().filter(|(m, _, _)| m != "GET").cloned().collect();
+        assert_eq!(writes.iter().map(|(_, p, _)| p.as_str()).collect::<Vec<_>>(), ["/api/v1/tasks/t1/comments", "/api/v1/goals/g1/entries"]);
+        assert_eq!(writes[0].2["visibility"], "internal");
+        assert!(writes[0].2["body"].as_str().unwrap().starts_with("**Veredicto: PASA**"));
+        assert_eq!((writes[1].2["kind"].as_str(), writes[1].2["itemId"].as_str()), (Some("verdict"), Some("t1")));
+        assert_eq!(writes[1].2["body"], writes[0].2["body"], "el registro y la pieza cuentan lo mismo");
+        for (_, p, b) in &writes {
+            assert_eq!(b["agent"]["session"], "verifier", "{p}");
+        }
+
+        let (cfg, log) = fake_cac(move |_, _, _| detail(json!({ "userId": "u1", "session": "same" }), Some("g1")));
+        assert!(call_tool(&cfg, "record_verdict", &args("same")).unwrap_err().contains("never verifies what its own session"));
+        let mut no_session = args("x");
+        no_session["agent"].as_object_mut().unwrap().remove("session");
+        assert!(call_tool(&cfg, "record_verdict", &no_session).unwrap_err().contains("session"));
+        let mut builder = args("verifier");
+        builder["verdict"] = json!("listo");
+        assert!(call_tool(&cfg, "record_verdict", &builder).unwrap_err().contains("PASA or FALLA"));
+        assert!(log.lock().unwrap().iter().all(|(m, _, _)| m == "GET"), "escribió algo que debía negar");
+
+        let (cfg, _) = fake_cac(move |_, _, _| detail(Value::Null, None));
+        assert!(call_tool(&cfg, "record_verdict", &args("verifier")).unwrap_err().contains("not a piece of a goal"));
+    }
+
+    /// Las demás herramientas: crear, editar (campos y estado), la nota del
+    /// registro y la lectura. Roturas que atrapa: no mandar `agent`; mandar el
+    /// estado antes que los campos; que un 403 de «en persona» se trague; una
+    /// nota `spend` sin importe; los tipos que escriben otras herramientas.
+    #[test]
+    fn the_goal_tools_talk_to_the_goal_routes() {
+        let (cfg, log) = fake_cac(|_, p, _| {
+            if p.ends_with("/entries") {
+                json!({ "id": "e1" })
+            } else {
+                json!({ "id": "g1", "ref": "cac-g1", "title": "Meta", "status": "specified", "progress": { "total": 3 } })
+            }
+        });
+        let agent = json!({ "role": "orchestrator", "session": "s-0" });
+        let out = call_tool(&cfg, "create_goal", &json!({ "spaceId": "sp1", "title": "Meta", "doneCriterion": "x", "agent": agent })).unwrap();
+        assert_eq!(out["goal"]["ref"], "cac-g1");
+        assert!(out["note"].as_str().unwrap().contains("in person"));
+        call_tool(&cfg, "update_goal", &json!({ "id": "cac-g1", "title": "Otra", "status": "specified", "note": "listo para el dueño", "agent": agent })).unwrap();
+        call_tool(&cfg, "goal_note", &json!({ "id": "cac-g1", "kind": "spend", "usd": 1.5, "itemId": "t1", "agent": agent })).unwrap();
+        let writes: Vec<(String, String, Value)> = log.lock().unwrap().iter().filter(|(m, _, _)| m != "GET").cloned().collect();
+        let seen: Vec<String> = writes.iter().map(|(m, p, _)| format!("{m} {p}")).collect();
+        assert_eq!(seen, ["POST /api/v1/goals", "PATCH /api/v1/goals/cac-g1", "POST /api/v1/goals/cac-g1/status", "POST /api/v1/goals/cac-g1/entries"]);
+        for (m, p, b) in &writes {
+            assert_eq!(b["agent"]["session"], "s-0", "{m} {p}");
+        }
+        assert_eq!(writes[2].2["status"], "specified");
+        assert_eq!(writes[2].2["note"], "listo para el dueño");
+        assert_eq!(writes[3].2["usd"], 1.5);
+
+        for bad in [json!({ "id": "g", "kind": "spend" }), json!({ "id": "g", "kind": "split" }), json!({ "id": "g", "kind": "verdict" })] {
+            call_tool(&cfg, "goal_note", &bad).unwrap_err();
+        }
+        call_tool(&cfg, "update_goal", &json!({ "id": "g" })).unwrap_err();
+
+        let (cfg, _) = fake_cac(|_, _, _| json!({ "__status": 403, "error": "goal-owner-in-person", "message": "only its owner in person" }));
+        let err = call_tool(&cfg, "update_goal", &json!({ "id": "g1", "status": "active" })).unwrap_err();
+        assert!(err.contains("goal-owner-in-person"), "{err}");
+
+        let (cfg, log) = fake_cac(|_, _, _| json!([{ "id": "a", "status": "active" }, { "id": "b", "status": "draft" }]));
+        let all = call_tool(&cfg, "list_goals", &json!({ "spaceId": "sp1" })).unwrap();
+        assert_eq!(all["goals"].as_array().unwrap().len(), 2);
+        let active = call_tool(&cfg, "list_goals", &json!({ "spaceId": "sp1", "status": "active" })).unwrap();
+        assert_eq!(active["goals"], json!([{ "id": "a", "status": "active" }]));
+        assert_eq!(log.lock().unwrap()[0].1, "/api/v1/goals?space=sp1");
+    }
+
+    /// `get_task` trae la meta de una pieza y `get_context` las metas activas
+    /// con su avance. Roturas que atrapa: no traerla; traer una meta que no es
+    /// de la pieza; mostrar en el mapa metas en borrador o hechas; que un fallo
+    /// de la lectura de metas tumbe la tarea o el mapa.
+    #[test]
+    fn a_task_brings_its_goal_and_the_map_the_active_ones() {
+        let goals = json!([
+            { "id": "g1", "ref": "cac-g1", "title": "Activa", "status": "active", "ownerName": "Ana", "progress": { "total": 4, "resolved": 1 }, "budgetUsd": 50, "spentUsd": 3, "objective": "largo" },
+            { "id": "g2", "ref": "cac-g2", "title": "Borrador", "status": "draft", "progress": { "total": 1 } },
+            { "id": "g3", "ref": "cac-g3", "title": "Hecha", "status": "done", "progress": { "total": 2 } }
+        ]);
+        let g = goals.clone();
+        let (cfg, _) = fake_cac(move |_, p, _| {
+            if p == "/api/v1/goals/g1" {
+                g[0].clone()
+            } else if p.starts_with("/api/v1/goals?space=sp1") {
+                g.clone()
+            } else if p.starts_with("/api/v1/context") {
+                json!({ "space": { "id": "sp1" }, "inProgress": [] })
+            } else {
+                json!({ "task": { "id": "t1", "seq": 5, "goalId": "g1" }, "comments": [] })
+            }
+        });
+        let task = call_tool(&cfg, "get_task", &json!({ "id": "t1" })).unwrap();
+        assert_eq!(task["goal"]["ref"], "cac-g1");
+        assert_eq!(task["goal"]["progress"]["resolved"], 1);
+        assert!(task["goal"].get("objective").is_none(), "la meta va en una línea");
+        let map = call_tool(&cfg, "get_context", &json!({ "spaceId": "sp1" })).unwrap();
+        assert_eq!(map["goals"].as_array().unwrap().len(), 1, "{map}");
+        assert_eq!(map["goals"][0]["title"], "Activa");
+        assert_eq!(map["goals"][0]["spentUsd"], 3);
+
+        // Una tarea que no es pieza no trae `goal`; sin metas activas el mapa no trae `goals`.
+        let (cfg, _) = fake_cac(|_, p, _| {
+            if p.starts_with("/api/v1/context") {
+                json!({ "space": { "id": "sp1" } })
+            } else if p.starts_with("/api/v1/goals") {
+                json!([])
+            } else {
+                json!({ "task": { "id": "t1", "seq": 5 }, "comments": [] })
+            }
+        });
+        assert!(call_tool(&cfg, "get_task", &json!({ "id": "t1" })).unwrap().get("goal").is_none());
+        assert!(call_tool(&cfg, "get_context", &json!({ "spaceId": "sp1" })).unwrap().get("goals").is_none());
+
+        // Si leer las metas falla, la tarea y el mapa llegan igual.
+        let (cfg, _) = fake_cac(|_, p, _| {
+            if p.starts_with("/api/v1/goals") {
+                json!({ "__status": 403, "error": "missing-scope:tasks:read" })
+            } else if p.starts_with("/api/v1/context") {
+                json!({ "space": { "id": "sp1" } })
+            } else {
+                json!({ "task": { "id": "t1", "seq": 5, "goalId": "g1" }, "comments": [] })
+            }
+        });
+        assert!(call_tool(&cfg, "get_task", &json!({ "id": "t1" })).unwrap().get("goal").is_none());
+        assert!(call_tool(&cfg, "get_context", &json!({ "spaceId": "sp1" })).is_ok());
     }
 
     /// cac-work enseña a clasificar antes de pedir (command-and-control-605):

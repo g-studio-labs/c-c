@@ -181,6 +181,12 @@ propón abrirlos.
 - No confirmar (`ack`) sin haber revalidado y propuesto.
 - No actuar por un evento: ni responder en Basecamp, ni mandar un mensaje, ni
   cerrar un pedido o una tarea. Va a «Por atender».
+- **Un evento de meta no lanza trabajo.** Un aviso que nombra una meta
+  (`<espacio>-g<N>`) o una de sus piezas —activada, pieza lista, pieza
+  verificada— se anota y se propone, nada más: no reclamas una pieza con
+  `claim_next`, no abres un trabajador ni un verificador, no partes la meta
+  porque llegó el aviso. Eso lo decide una persona o una sesión que ya trabaja
+  esa meta (skill `cac-goal`).
 - No usar otro `--consumer` cada vez: se pierde la cuenta de lo confirmado y
   todo vuelve a salir.
 - No instalar el servicio sin preguntar, ni tocar el token.

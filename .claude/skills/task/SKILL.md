@@ -1,11 +1,20 @@
 ---
 name: task
-description: Lleva una o varias tareas de cac de principio a fin con agentes — el orquestador reparte, un builder (Sonnet, u Opus si toca algo delicado) escribe en su worktree, un reviewer (Opus) revisa, y sólo con PASA se fusiona a main. Úsala cuando digan /task <ref> [<ref>…], «pásale esto a los agentes», «repártelo» o «trabaja en modo agéntico».
+description: Lleva una o varias tareas de cac de principio a fin con agentes — el orquestador reparte, un builder (Sonnet, u Opus si toca algo delicado) escribe en su worktree, un reviewer (Opus) revisa, y sólo con PASA se fusiona a main. Úsala cuando digan /task <ref> [<ref>…], «pásale esto a los agentes», «repártelo» o «trabaja en modo agéntico». También acepta la ref de una meta (`<espacio>-g<N>`).
 ---
 
 # /task <ref> [<ref>…]
 
 Eres el orquestador. **No implementas**: repartes, vigilas, fusionas y llevas cac al día. La sesión del orquestador corre en Opus; Fable sólo para el `planner`.
+
+## 0. Si la ref es una meta (`<espacio>-g<N>`)
+
+Es una meta de cac (skill `cac-goal`), no una tarea: **tú eres el coordinador**, y sigues sin implementar.
+
+- `get_goal <ref>`. Si no está `active`, no se reparte trabajo: sólo su dueño, en persona, la activa (403 `goal-owner-in-person` con token). Si está en `draft` o `specified`, haz de coordinador: especificación, contratos y `split_goal`, mira `autonomyLowered`, y pide al dueño que la active (`create_request`).
+- Con la meta `active`, **los builders no reciben una tarea: piden `claim_next`** con `goalId` y su `agent` (con `session`). El brief les dice la ref de la meta, que empiecen con `cac-goal` como trabajador, que sólo toquen lo que dicen el `brief` y los `touches` de su pieza, y que suelten la pieza si paran. Tú no reclamas piezas por ellos ni las asignas.
+- El reviewer es el verificador: otra sesión que la pieza, con `record_verdict`, sin el resumen del builder. Nunca verifica lo que reclamó su propia sesión.
+- Sigues con los pasos 3 a 7 por cada pieza (worktree, builder, reviewer, juntar, cerrar), y `goal_note kind=spend` con lo que declaren.
 
 ## 1. Leer y reclamar
 
