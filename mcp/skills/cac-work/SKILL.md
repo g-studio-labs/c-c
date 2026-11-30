@@ -194,10 +194,15 @@ miente, y la siguiente sesión cree que hay trabajo pendiente donde no lo hay.
      protege de nada.
    Si el trabajo tiene pasos, pásalos en `subtasks`: se crean en la misma
    llamada como su checklist.
-3. **Reclámala** con `update_task` y `claim: true`: te pone de responsable
-   (sin quitar a nadie) y la mueve a en curso de una vez. Si ya está en curso
-   con otra persona, la respuesta lo dice (`claimed: false`, con quién y su
-   «dónde quedó»): no es tuya, comenta en ella en vez de tomarla. Para mover
+3. **Reclámala** con `update_task`, `claim: true` y tu `agent` (con
+   `session`): te pone de responsable (sin quitar a nadie) y la mueve a en
+   curso de una vez. El reclamo es de tu sesión, no de la persona: otra sesión
+   del mismo dueño tampoco la toma. Dura 2 h y lo renueva cada escritura tuya
+   en la tarea, así que manda `agent` siempre; si dejas de escribir, caduca y
+   la puede tomar otro. Si ya está en curso con otra persona u otra sesión, la
+   respuesta lo dice (`claimed: false`, con quién, qué sesión y su «dónde
+   quedó»): no es tuya, comenta en ella en vez de tomarla. Si la dejas sin
+   terminar, suéltala con `release: true` y su handoff. Para mover
    sin reclamar, `status: "in_progress"`; y si leíste la tarea hace rato,
    `ifStatus` con el estado que viste, para no pisar a nadie.
 
