@@ -3,14 +3,16 @@
 //!
 //! Son las dos preguntas que un markdown suelto no sabe contestar, y las que
 //! deciden si alguien se fía de lo que lee (`DocHeader.tsx`). Aquí se dice
-//! qué se pinta; cambiar de responsable, fijar una línea o firmar la
-//! revisión siguen en la app de siempre.
+//! qué se pinta y, de la revisión, sus tres gestos: pedirla, firmarla y
+//! pedir cambios (command-and-control-616). Cambiar de responsable o fijar
+//! una línea siguen en la app de siempre.
 
 use chrono::{DateTime, Local, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::dates::short_date;
-use crate::docs::DocsState;
+use crate::docs::{kind_segment, Docs, DocsState};
+use crate::error::ApiError;
 use crate::texts::{text, text_with, Locale};
 
 /// El documento en sí, sin sus pestañas. Espejo de `domain.Doc`, con lo que
@@ -40,12 +42,34 @@ pub struct DocInfo {
     pub review_requested_by_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_request_note: Option<String>,
+    /// Cambios pedidos: el otro veredicto de una revisión, siempre con
+    /// nota. Se quitan al volver a pedir revisión o al firmar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes_requested_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes_requested_by_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes_request_note: Option<String>,
     /// Una línea sobre el tablero.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_line: Option<String>,
     /// Lo calcula el servidor: la regla de los 90 días vive en un solo sitio.
     #[serde(default)]
     pub stale: bool,
+}
+
+/// Los cambios pedidos de un documento, como los dice el servidor fuera de
+/// él: en su marca del índice y en una de sus páginas. Espejo de
+/// `domain.DocChangesRequested`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct DocChangesRequested {
+    pub at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_name: Option<String>,
+    #[serde(default)]
+    pub note: String,
 }
 
 /// La cabecera, dicha.
@@ -64,14 +88,23 @@ pub struct DocHeader {
     pub review_requested: Option<String>,
     /// Qué cambió y qué mirar, si quien la pidió lo dijo.
     pub review_note: Option<String>,
+    /// «Cambios pedidos por Ana · 30/11/26», hasta que se vuelva a pedir
+    /// revisión o se firme.
+    pub changes_requested: Option<String>,
+    /// Qué corregir: la nota, que siempre la hay.
+    pub changes_note: Option<String>,
     /// La línea fijada sobre el tablero, o la invitación a fijar una.
     pub pinned: String,
     pub has_pinned: bool,
     /// Por qué está sin revisar, no sólo cuántos días lleva: un número no
     /// le pide nada a nadie.
     pub stale_notice: Option<String>,
-    /// Si a quien mira le toca firmar la revisión: hoy, un superadmin.
+    /// Si a quien mira le toca dar un veredicto —firmar la revisión o pedir
+    /// cambios—: hoy, un superadmin. El servidor se lo niega además a un
+    /// token, pero esta app es siempre una persona en su sesión.
     pub can_sign: bool,
+    /// Si puede pedir una revisión: quien puede escribir en el documento.
+    pub can_request_review: bool,
 }
 
 fn filled(value: &Option<String>) -> Option<&str> {
@@ -107,6 +140,11 @@ impl DocInfo {
                 text_with(locale, "work:docs.reviewRequested", &[("who", &who), ("date", &day(at))])
             }),
             review_note: filled(&self.review_request_note).map(str::to_string),
+            changes_requested: instant(&self.changes_requested_at).map(|at| {
+                let who = filled(&self.changes_requested_by_name).map(str::to_string).unwrap_or_else(|| text(locale, "work:docs.someone"));
+                text_with(locale, "work:docs.changesRequestedOn", &[("who", &who), ("date", &day(at))])
+            }),
+            changes_note: instant(&self.changes_requested_at).and(filled(&self.changes_request_note)).map(str::to_string),
             pinned: pinned.map(str::to_string).unwrap_or_else(|| text(locale, "work:docs.pinEmpty")),
             has_pinned: pinned.is_some(),
             stale_notice: self.stale.then(|| {
@@ -114,6 +152,7 @@ impl DocInfo {
                 text_with(locale, key, &[("days", &days)])
             }),
             can_sign: superadmin,
+            can_request_review: false,
         }
     }
 }
@@ -126,7 +165,54 @@ impl DocsState {
         if self.on_page() {
             return None;
         }
-        Some(self.info.as_ref()?.header_at(locale, superadmin, Utc::now(), &Local))
+        let mut header = self.info.as_ref()?.header_at(locale, superadmin, Utc::now(), &Local);
+        header.can_request_review = self.can_edit;
+        Some(header)
+    }
+}
+
+/// Si una nota de «pedir cambios» dice algo. Sin nota no hay veredicto: un
+/// «no» sin qué corregir no le sirve a quien corrige.
+pub fn changes_note_is_said(note: &str) -> bool {
+    !note.trim().is_empty()
+}
+
+impl Docs {
+    /// Pide que se revise el documento que se lee, con una nota opcional.
+    /// Deja dichos como contestados los cambios pedidos.
+    pub async fn request_review(&self, note: &str) -> Result<(), ApiError> {
+        self.verdict("review-request", "POST", serde_json::json!({ "note": note.trim() })).await
+    }
+
+    /// Firma la revisión: una persona confirma que sigue siendo verdad.
+    pub async fn mark_reviewed(&self) -> Result<(), ApiError> {
+        self.verdict("", "PATCH", serde_json::json!({ "reviewed": true })).await
+    }
+
+    /// Pide cambios, con qué corregir. Sin nota ni se pregunta al servidor:
+    /// la respuesta es la misma que daría él.
+    pub async fn request_changes(&self, note: &str) -> Result<(), ApiError> {
+        if !changes_note_is_said(note) {
+            return Err(ApiError::Server { status: 400, code: "changes-need-a-note".into(), message: "Say what to change".into() });
+        }
+        self.verdict("changes-request", "POST", serde_json::json!({ "note": note.trim() })).await
+    }
+
+    /// Manda un gesto de la revisión y pone la cabecera con lo que contesta
+    /// el servidor, si sigue siendo el documento que se lee.
+    async fn verdict(&self, tail: &str, method: &str, body: serde_json::Value) -> Result<(), ApiError> {
+        let Some(target) = self.state().target else { return Ok(()) };
+        let mut path = format!("/api/v1/docs/{}/{}", kind_segment(target.kind), target.id);
+        if !tail.is_empty() {
+            path = format!("{path}/{tail}");
+        }
+        let doc: DocInfo = self.core.call(method, &path, Some(body)).await?;
+        self.update(|state| {
+            if state.target.as_ref().map(|now| now.id.as_str()) == Some(target.id.as_str()) {
+                state.info = Some(doc);
+            }
+        });
+        Ok(())
     }
 }
 
@@ -226,6 +312,47 @@ mod tests {
         assert!(!header.can_sign && asked.header_at(Locale::Es, true, now, &utc).can_sign);
         let nameless = DocInfo { review_requested_by_name: None, ..asked }.header_at(Locale::Es, false, now, &utc);
         assert_eq!(nameless.review_requested.as_deref(), Some("Revisión pedida por alguien · 16/11/26"));
+    }
+
+    /// Unos cambios pedidos dicen quién y cuándo, con qué corregir; sin
+    /// ellos no hay nada. Pedir revisión es de quien puede escribir; dar un
+    /// veredicto, de quien puede firmar (command-and-control-616).
+    ///
+    /// Roturas que atrapa: unos cambios pedidos que no se ven; la nota
+    /// perdida (es lo que hay que corregir); «pedidos por » sin nadie; una
+    /// nota suelta sin cambios pedidos; «Pedir revisión» a quien sólo lee.
+    #[test]
+    fn requested_changes_say_who_and_what_to_fix() {
+        let utc = FixedOffset::east_opt(0).unwrap();
+        let now = at("2026-11-30T12:00:00Z");
+        let asked = DocInfo {
+            changes_requested_at: Some("2026-11-30T09:00:00Z".into()),
+            changes_requested_by_name: Some("Ana Ruiz".into()),
+            changes_request_note: Some(" Falta el paso del DNS ".into()),
+            ..info()
+        };
+        let header = asked.header_at(Locale::Es, false, now, &utc);
+        assert_eq!(header.changes_requested.as_deref(), Some("Cambios pedidos por Ana Ruiz · 30/11/26"));
+        assert_eq!(header.changes_note.as_deref(), Some("Falta el paso del DNS"));
+        let nameless = DocInfo { changes_requested_by_name: None, ..asked.clone() }.header_at(Locale::Es, false, now, &utc);
+        assert_eq!(nameless.changes_requested.as_deref(), Some("Cambios pedidos por alguien · 30/11/26"));
+        let none = DocInfo { changes_request_note: Some("vieja".into()), ..info() }.header_at(Locale::Es, false, now, &utc);
+        assert_eq!((none.changes_requested, none.changes_note), (None, None));
+
+        let reader = DocsState { info: Some(asked.clone()), can_edit: false, ..DocsState::default() };
+        let writer = DocsState { info: Some(asked), can_edit: true, ..DocsState::default() };
+        assert!(!reader.header(Locale::Es, false).unwrap().can_request_review);
+        assert!(writer.header(Locale::Es, false).unwrap().can_request_review);
+    }
+
+    /// Sin nota no hay cambios pedidos: ni sólo espacios.
+    ///
+    /// Rotura que atrapa: mandar un «corrige» sin decir qué.
+    #[test]
+    fn a_changes_note_has_to_say_something() {
+        assert!(!changes_note_is_said(""));
+        assert!(!changes_note_is_said("  \n "));
+        assert!(changes_note_is_said("Falta el DNS"));
     }
 
     /// La cabecera es del documento entero: va sobre las pestañas, no sobre

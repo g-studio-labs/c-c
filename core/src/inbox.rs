@@ -190,6 +190,9 @@ fn kind_of(kind: &str) -> (InboxTab, Option<&'static str>, InboxIcon, InboxTone)
         "task:status" => (T::Tasks, Some("status"), I::Task, C::Muted),
         "report:new" => (T::System, Some("report"), I::Report, C::Warning),
         "doc:review" => (T::Tasks, Some("review"), I::Review, C::Primary),
+        // Cambios pedidos en un doc que pediste revisar: lo que hay que corregir
+        // (command-and-control-616). La familia de la revisión, en ámbar.
+        "doc:changes" => (T::Tasks, Some("review"), I::Review, C::Warning),
         "agent:notice" => (T::Tasks, Some("agent"), I::Agent, C::Primary),
         "request:new" => (T::Tasks, Some("agent"), I::Agent, C::Primary),
         "meeting:reminder" => (T::Talk, Some("meeting"), I::Meeting, C::Primary),

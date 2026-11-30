@@ -118,6 +118,9 @@ pub struct DocPageView {
     pub children: Vec<DocPageItem>,
     #[serde(default, deserialize_with = "or_empty")]
     pub referenced_from: Vec<DocBacklink>,
+    /// Los cambios pedidos del documento del que cuelga.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes_requested: Option<crate::doc_header::DocChangesRequested>,
 }
 
 /// Una fila del árbol de páginas, lista para pintar.
