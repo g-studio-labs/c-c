@@ -534,8 +534,8 @@ func stateMachines() map[string]any {
 	// La del veredicto limpio (fase 3 de la 606): el core la copia
 	// (`clean_verdict_block`) con la misma tabla.
 	type verdictBlock struct {
-		From    ReportStatus `json:"from"`
-		To      ReportStatus `json:"to"`
+		From     ReportStatus `json:"from"`
+		To       ReportStatus `json:"to"`
 		Piece    bool         `json:"piece"`
 		Clean    bool         `json:"clean"`
 		InPerson bool         `json:"inPerson"`

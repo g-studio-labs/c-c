@@ -107,6 +107,20 @@ func (r *ReportRepository) Save(report *domain.Report) error {
 	return r.db.Save(report).Error
 }
 
+// SaveWith: Save y, en la misma transacción, lo que tenga que quedar escrito
+// con el cambio (el descarte de una pieza). Sin `also`, es Save.
+func (r *ReportRepository) SaveWith(report *domain.Report, also func(*gorm.DB) error) error {
+	if also == nil {
+		return r.Save(report)
+	}
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(report).Error; err != nil {
+			return err
+		}
+		return also(tx)
+	})
+}
+
 // PurgeExpiredTelemetry clears telemetry blobs past their TTL without deleting
 // the report (decision 4/7). Returns rows affected.
 func (r *ReportRepository) PurgeExpiredTelemetry() (int64, error) {

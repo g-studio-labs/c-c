@@ -17,7 +17,7 @@ import (
 // Roturas que atrapa: que una de las dos puertas deje caer el veredicto al
 // 500 o lo diga con otro código; que claim-next conteste `nothing-ready` (o
 // 500) por el presupuesto o el tope, o sin su cuenta; y que un veredicto mal
-// dicho no sea un 400 con su código.
+// dicho, o un descarte sin motivo, no sea un 400 con su código.
 func TestTheGoalGatesAnswerWithTheirCodes(t *testing.T) {
 	answer := func(mapError func(http.ResponseWriter, error) bool, err error) (int, domain.APIResponse[map[string]any]) {
 		t.Helper()
@@ -39,6 +39,15 @@ func TestTheGoalGatesAnswerWithTheirCodes(t *testing.T) {
 		code, body := answer(mapError, refusal)
 		if code != http.StatusConflict || body.Error != "needs-clean-verdict" || body.Message != refusal.Error() {
 			t.Fatalf("%s: %d %q %q", door, code, body.Error, body.Message)
+		}
+	}
+
+	for door, mapError := range map[string]func(http.ResponseWriter, error) bool{
+		"board": mapTaskError, "reports": mapReportError,
+	} {
+		code, body := answer(mapError, service.ErrReasonRequired)
+		if code != http.StatusBadRequest || body.Error != "reason-required" {
+			t.Fatalf("%s, sin motivo: %d %q", door, code, body.Error)
 		}
 	}
 

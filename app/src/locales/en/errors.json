@@ -337,5 +337,6 @@
   "verdict-invalid": "A verdict says PASA or FALLA, names the piece and, with a token, says its session.",
   "reviewer-at-capacity": "What is left for an agent belongs to reviewers who already have their cap of open pull requests: merge or close some first.",
   "budget-spent": "The goal spent its declared budget: only its owner, in person, raises it.",
-  "github-login-invalid": "That is not a GitHub username."
+  "github-login-invalid": "That is not a GitHub username.",
+  "reason-required": "Discarding a piece without a verdict needs a reason: it stays in the goal's registry."
 }

@@ -71,6 +71,10 @@ func mapReportError(w http.ResponseWriter, err error) bool {
 	// frase dice por qué: sin veredicto, FALLA, o de la misma sesión.
 	case errors.Is(err, domain.ErrNeedsCleanVerdict):
 		SendErrorResponse(w, http.StatusConflict, err.Error(), "needs-clean-verdict")
+	// Descartar una pieza en persona pide motivo: 400, la petición está
+	// incompleta, no en conflicto con un estado.
+	case errors.Is(err, service.ErrReasonRequired):
+		SendErrorResponse(w, http.StatusBadRequest, err.Error(), "reason-required")
 	case errors.Is(err, service.ErrAssigneeNotMember):
 		SendErrorResponse(w, http.StatusBadRequest, "Assignee is not a member of the organization", err.Error())
 	case errors.Is(err, service.ErrCommentImmutable):

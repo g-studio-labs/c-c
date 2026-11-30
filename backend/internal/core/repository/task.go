@@ -629,6 +629,20 @@ func (r *TaskRepository) MoveTask(id string, status domain.ReportStatus, newRank
 	return r.db.Model(&domain.Item{}).Where("id = ?", id).Updates(fields).Error
 }
 
+// MoveTaskWith: MoveTask y, en la misma transacción, lo que tenga que quedar
+// escrito con el cambio (el descarte de una pieza). Sin `also`, es MoveTask.
+func (r *TaskRepository) MoveTaskWith(id string, status domain.ReportStatus, newRank string, resolvedAt *time.Time, also func(*gorm.DB) error) error {
+	if also == nil {
+		return r.MoveTask(id, status, newRank, resolvedAt)
+	}
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := (&TaskRepository{db: tx}).MoveTask(id, status, newRank, resolvedAt); err != nil {
+			return err
+		}
+		return also(tx)
+	})
+}
+
 // DeleteTask takes the task's subtasks with it: they are its checklist, they
 // live in its list and the board only shows them under their parent, so left
 // behind they would be invisible rows pointing at nothing. Deleting a list
