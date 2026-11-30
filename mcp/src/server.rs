@@ -3896,7 +3896,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "answer_request",
-            "description": "Record the answer the person gave HERE in the terminal (it is marked as answered from a session, not by their button). A class 4 request towards TCG or a client is never answered from a session (403 answer-in-person): the person answers it with the button in the app or the web, and you give them the link. Only for a request made to the token's owner, and only with what they said: approve_message {approved, finalText? (edited text), reason (when rejected)}; test {works, note (required when it does not work)}; decide {option: the label}; run {output?}; obtain {}; `note` on any. Needs `tasks:write`.",
+            "description": "Record the answer the person gave HERE in the terminal (it is marked as answered from a session, not by their button). In `enforce` mode only (in shadow it works as before), a class 4 request towards TCG or a client is never answered from a session (403 answer-in-person): the person answers it with the button in the app or the web, and you give them the link. Only for a request made to the token's owner, and only with what they said: approve_message {approved, finalText? (edited text), reason (when rejected)}; test {works, note (required when it does not work)}; decide {option: the label}; run {output?}; obtain {}; `note` on any. Needs `tasks:write`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -4224,6 +4224,9 @@ fn push_authority_fields(args: &Value, body: &mut Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Como en `create_request`: a lo sumo cinco ficheros.
+const MAX_REVERT_FILES: usize = 5;
+
 /// La vuelta atrás de `record_action`: lo que dice `revert` y, debajo, el
 /// contenido de cada fichero de `files` con su nombre (el mismo lector que los
 /// pedidos: ruta absoluta, sin secretos, sin enlaces que salgan de su carpeta).
@@ -4231,6 +4234,9 @@ fn revert_with_files(args: &Value) -> Result<String, String> {
     let mut out = arg_str(args, "revert").unwrap_or_default().trim().to_string();
     let Some(list) = args.get("files") else { return Ok(out) };
     let list = list.as_array().ok_or("files is a list of absolute paths")?;
+    if list.len() > MAX_REVERT_FILES {
+        return Err(format!("files: at most {MAX_REVERT_FILES} files, like create_request"));
+    }
     for (i, item) in list.iter().enumerate() {
         let path = item.as_str().ok_or(format!("files[{i}] is an absolute path"))?;
         let file = crate::text_file::read(path).map_err(|why| format!("files[{i}] {path}: {why}"))?;
@@ -10484,6 +10490,34 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// `record_action` acepta como mucho cinco ficheros, como `create_request`,
+    /// y lo dice antes de leer ninguno ni llamar al servidor.
+    ///
+    /// Roturas que atrapa: quitar el tope; ponerlo en seis; contarlo después de
+    /// leer los ficheros.
+    #[test]
+    fn record_action_takes_at_most_five_files() {
+        let dir = std::env::temp_dir().join(format!("cac-act-five-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths: Vec<String> = (0..6).map(|i| {
+            let f = dir.join(format!("r{i}.sql"));
+            std::fs::write(&f, "select 1;").unwrap();
+            f.to_string_lossy().into_owned()
+        }).collect();
+        let (cfg, seen) = fake_cac(|m, p, _| {
+            if m == "GET" && p.starts_with("/api/v1/tasks/by-ref/") { json!({ "task": { "id": "t1" } }) }
+            else if p.starts_with("/api/v1/authority/classify") { json!({ "mode": "shadow", "class": 1 }) }
+            else { json!({ "id": "a1" }) }
+        });
+        let args = |files: &[String]| json!({ "taskId": "cac-10", "action": "sandbox.run", "surface": "dwit:cac", "summary": "x", "files": files });
+        let out = call(&cfg, "record_action", args(&paths));
+        assert!(out["error"].as_str().unwrap_or_default().contains("at most 5"), "{out}");
+        assert!(!seen.lock().unwrap().iter().any(|(m, p, _)| m == "POST" && p == "/api/v1/actions"), "no sale la escritura");
+        assert_eq!(call(&cfg, "record_action", args(&paths[..5])) ["id"], "a1");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// El mapa se lee por organización, o por la de una tarea; listar las
     /// acciones lleva el filtro.
     ///
@@ -13143,6 +13177,9 @@ mod tests {
             "changesWhatClientSeesOrPays: true`",
             "`decide-internally`",
             "`answer-in-person`",
+            "**En sombra no cambia nada.**",
+            "**en `enforce`, no se contesta",
+            "`action-needs-request`",
             "**El mapa no se edita desde aquí.**",
             "`backup`",
             "`revert`",
