@@ -1337,6 +1337,35 @@ fn doc_outline(doc: &Value) -> Value {
     })
 }
 
+/// Los cambios que una persona pidió en el documento y siguen sin volver a
+/// revisión (command-and-control-616), dichos igual desde el doc entero
+/// (`changesRequested*` en `doc`) que desde una de sus páginas
+/// (`changesRequested` en la vista). Es lo primero que tiene que ver un agente
+/// que va a tocar el documento: qué corregir. Darlos no lo puede ninguna
+/// herramienta: es el veredicto de una persona, en la app.
+fn changes_requested(doc: &Value, view: &Value) -> Option<Value> {
+    let (at, by, note) = match view.get("changesRequested").filter(|v| v.is_object()) {
+        Some(c) => (c.get("at"), c.get("byName"), c.get("note")),
+        None => {
+            let meta = doc.get("doc").unwrap_or(doc);
+            (meta.get("changesRequestedAt"), meta.get("changesRequestedByName"), meta.get("changesRequestNote"))
+        }
+    };
+    let at = at.and_then(Value::as_str).filter(|v| !v.is_empty())?;
+    Some(json!({
+        "at": at,
+        "by": by,
+        "note": note,
+        "next": "Fix what the note says, then ask for a review again with request_doc_review: that clears it.",
+    }))
+}
+
+fn with_changes_requested(out: &mut Value, doc: &Value, view: &Value) {
+    if let (Some(c), Some(o)) = (changes_requested(doc, view), out.as_object_mut()) {
+        o.insert("changesRequested".into(), c);
+    }
+}
+
 // ─── Páginas de un documento ─────────────────────────────────────────────────
 //
 // Debajo de la portada de cada nodo (las cuatro pestañas) cuelga un árbol de
@@ -3369,7 +3398,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "get_doc",
-            "description": "One node's documentation HOME (its four tabs), a piece at a time — a whole doc runs to tens of thousands of characters. Below the home hangs a tree of subpages: if the outline has a `pages` field, list them with list_doc_pages and read one with get_doc_page.\n\nWithout `tab`: the OUTLINE — who maintains it, when it was reviewed, and for each of its four tabs (overview, runbook, decisions, links; the name is in `key`) its size, `bodyHash`, and its headings, each with a `sectionHash`, its `sectionId` and the `decisions` in force that apply to it. Plus the decision log's titles. No bodies.\nWith `tab`: that tab's full markdown. `tab: decisions` is the DECISION LOG (newest first, each with id, title, who, when, a summary and whether it was superseded), not a markdown tab: read one entry's body with get_decision.\nWith `tab` + `section`: just that heading and what's under it, down to the next heading of the same or a higher level — plus the decisions in force that apply to it, with a summary: WHY it says what it says.\n\nRewrite one heading with write_doc_section and its sectionHash; replace a whole tab with write_doc_tab and its bodyHash.",
+            "description": "One node's documentation HOME (its four tabs), a piece at a time — a whole doc runs to tens of thousands of characters. Below the home hangs a tree of subpages: if the outline has a `pages` field, list them with list_doc_pages and read one with get_doc_page.\n\nWithout `tab`: the OUTLINE — who maintains it, when it was reviewed, and for each of its four tabs (overview, runbook, decisions, links; the name is in `key`) its size, `bodyHash`, and its headings, each with a `sectionHash`, its `sectionId` and the `decisions` in force that apply to it. Plus the decision log's titles. No bodies.\nWhen a person requested changes and no review was asked again since, every read carries `changesRequested` {at, by, note}: fix what the note says, then request_doc_review clears it. No tool can request changes.\nWith `tab`: that tab's full markdown. `tab: decisions` is the DECISION LOG (newest first, each with id, title, who, when, a summary and whether it was superseded), not a markdown tab: read one entry's body with get_decision.\nWith `tab` + `section`: just that heading and what's under it, down to the next heading of the same or a higher level — plus the decisions in force that apply to it, with a summary: WHY it says what it says.\n\nRewrite one heading with write_doc_section and its sectionHash; replace a whole tab with write_doc_tab and its bodyHash.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -3831,7 +3860,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "get_doc_page",
-            "description": "One subpage. Without `section`: its outline — title, breadcrumb, `bodyHash`, headings each with a `sectionHash`, its `sectionId` and the decisions that apply to it, and its children. With `section` (a heading's text or its sectionId): that heading and what's under it, with its decisions. With `full`: the whole body too.",
+            "description": "One subpage. Without `section`: its outline — title, breadcrumb, `bodyHash`, headings each with a `sectionHash`, its `sectionId` and the decisions that apply to it, and its children. With `section` (a heading's text or its sectionId): that heading and what's under it, with its decisions. With `full`: the whole body too. If a person requested changes on its document, every read carries `changesRequested` {at, by, note}: what to fix.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -6962,6 +6991,7 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             }
             let Some(tab) = arg_str(args, "tab") else {
                 let mut out = doc_outline(&data);
+                with_changes_requested(&mut out, &data, &Value::Null);
                 // Las páginas, si las hay: sin esto el índice de la portada no
                 // dice que hay árbol debajo. Un fallo aquí no tumba el índice.
                 if let Ok(tree) = api_get(cfg, &format!("/api/v1/docs/{kind}/{id}/pages")) {
@@ -6982,14 +7012,14 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             if tab == "decisions" && body.trim().is_empty() {
                 return Ok(decision_log(&data));
             }
-            match arg_str(args, "section") {
-                None => Ok(json!({
+            let mut out = match arg_str(args, "section") {
+                None => json!({
                     "tab": tab,
                     "bodyHash": t.get("bodyHash"),
                     "updatedAt": t.get("updatedAt"),
                     "body": body,
                     "sections": tab_outline(body, t.get("sections")),
-                })),
+                }),
                 Some(wanted) => {
                     let (index, sec) = locate_section(body, t.get("sections"), &wanted)?;
                     let mut out = json!({
@@ -7000,9 +7030,11 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                         "text": &body[sec.start..sec.end],
                     });
                     with_section_why(&mut out, server_section(t.get("sections"), index, &sec.heading), &data);
-                    Ok(out)
+                    out
                 }
-            }
+            };
+            with_changes_requested(&mut out, &data, &Value::Null);
+            Ok(out)
         }
 
         "append_doc_tab" => {
@@ -7280,9 +7312,11 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                     "text": &body[sec.start..sec.end],
                 });
                 with_section_why(&mut out, server_section(server, index, &sec.heading), &Value::Null);
+                with_changes_requested(&mut out, &Value::Null, &view);
                 return Ok(out);
             }
             let mut out = page_outline(&view, &kind, &id);
+            with_changes_requested(&mut out, &Value::Null, &view);
             if arg_bool(args, "full") {
                 out["body"] = json!(body);
             }
@@ -10299,6 +10333,52 @@ mod tests {
         assert_eq!(out["tabs"][1]["sections"][1]["heading"], "Correo");
         assert!(out["tabs"][1]["sections"][1]["sectionHash"].is_string());
         assert_eq!(out["attachments"], 2);
+    }
+
+    /// Los cambios pedidos se leen arriba, con qué corregir, tanto del doc
+    /// como de una de sus páginas; y sin ellos no hay campo
+    /// (command-and-control-616).
+    ///
+    /// Roturas que atrapa: no enseñarlos desde el doc o desde la página;
+    /// perder la nota o quién; un `changesRequested` vacío en un doc sin
+    /// nada pedido.
+    #[test]
+    fn requested_changes_are_read_from_the_doc_and_from_its_pages() {
+        let mut d = doc();
+        d["doc"]["changesRequestedAt"] = json!("2026-11-30T10:00:00Z");
+        d["doc"]["changesRequestedByName"] = json!("Ana Ruiz");
+        d["doc"]["changesRequestNote"] = json!("Falta el paso del DNS.");
+        let mut out = doc_outline(&d);
+        with_changes_requested(&mut out, &d, &Value::Null);
+        assert_eq!(out["changesRequested"]["note"], "Falta el paso del DNS.");
+        assert_eq!(out["changesRequested"]["by"], "Ana Ruiz");
+
+        let view = json!({
+            "page": { "id": "p", "title": "Nereus", "body": "# Nereus" },
+            "changesRequested": { "at": "2026-11-30T10:00:00Z", "byName": "Ana Ruiz", "note": "Y el correo." }
+        });
+        let mut page = page_outline(&view, "list", "L1");
+        with_changes_requested(&mut page, &Value::Null, &view);
+        assert_eq!(page["changesRequested"]["note"], "Y el correo.");
+        assert_eq!(page["changesRequested"]["by"], "Ana Ruiz");
+
+        let mut clean = doc_outline(&doc());
+        with_changes_requested(&mut clean, &doc(), &Value::Null);
+        assert!(clean.get("changesRequested").is_none(), "{clean}");
+        let mut clean_page = page_outline(&json!({ "page": { "id": "p" } }), "list", "L1");
+        with_changes_requested(&mut clean_page, &Value::Null, &json!({ "page": { "id": "p" } }));
+        assert!(clean_page.get("changesRequested").is_none());
+    }
+
+    /// Ninguna herramienta pide cambios: es el veredicto de una persona en la
+    /// app, y el servidor se lo niega a un token (command-and-control-616).
+    ///
+    /// Rotura que atrapa: una herramienta que llame a la ruta del veredicto.
+    #[test]
+    fn no_tool_requests_changes() {
+        let src = include_str!("server.rs");
+        let route = ["changes", "-request"].concat();
+        assert!(!src.contains(&route), "el MCP llama a {route}");
     }
 
     /// Una escritura contesta con lo necesario para seguir, no con el doc.
