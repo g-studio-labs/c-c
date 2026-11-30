@@ -135,6 +135,22 @@ async fn run() {
         get("/api/v1/report-projects/").respond_with(ok(json!([]))),
         get("/api/v1/task-spaces/").respond_with(ok(json!([space]))),
         get("/api/v1/docs/").respond_with(ok(json!({}))),
+        // The «doc» screen: the space's document with its whole review in the header (command-and-control-616).
+        get("/api/v1/docs/space/a").respond_with(ok(json!({
+            "doc": {
+                "id": "d1", "orgId": "o1", "ownerKind": "space", "ownerId": "a", "updatedAt": "2026-11-28T12:00:00Z",
+                "maintainerId": "u1", "maintainerName": "Ana Ruiz", "reviewedAt": "2026-10-02T12:00:00Z", "reviewedByName": "Luis",
+                "pinnedLine": "Backend before the app", "stale": false,
+                "changesRequestedAt": "2026-11-30T10:00:00Z", "changesRequestedByName": "Luis",
+                "changesRequestNote": "The DNS step is missing, and the mail section still names the old host.",
+            },
+            "orgId": "o1", "decisions": [], "attachments": [],
+            "tabs": [
+                { "key": "overview", "body": "## What it is\n\nThe product space: the app, the backend and how they ship.", "bodyHash": "h1", "updatedByName": "Ana Ruiz" },
+                { "key": "runbook", "body": "## Deploy\n\nBackend first, then the app." },
+            ],
+        }))),
+        get("/api/v1/docs/space/a/pages").respond_with(ok(json!([]))),
         get("/api/v1/goals").and(query_param("space", "a")).respond_with(ok(json!([ana_goal, other_goal]))),
         get(&format!("/api/v1/goals/{GOAL_ID}")).respond_with(ok(goal_detail)),
         get("/api/v1/tasks/").respond_with(ok(json!([task]))),

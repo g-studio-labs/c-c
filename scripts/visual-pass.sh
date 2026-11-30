@@ -25,6 +25,12 @@ declare -A LINKS=(
   [task]="cac://tasks?task=7b1f3c2e-5a4d-4e8b-9c6a-1d2e3f4a5b6c"
   [goals-list]="cac://goals"
   [goals]="cac://goals?goal=3c9e5a7d-1f2b-4c8e-8a6d-9b4f2e1d7c35"
+  [doc]="cac://tasks?doc=space:a"
+)
+# Screens whose session is a superadmin's: the review's verdicts (sign, request
+# changes) are only offered to one (command-and-control-616).
+declare -A SUPERADMIN=(
+  [doc]=1
 )
 
 if [[ "${1:-}" == --list ]]; then
@@ -102,7 +108,9 @@ capture() {
   local screen="$1" link="${LINKS[$1]}" data="$work/data-$1"
   mkdir -p "$data/cac-desktop" "$work/run-$1"
   chmod 700 "$work/run-$1"
-  printf '%s' '{"session":{"id":"u1","username":"ana","name":"Ana Ruiz"},"accessToken":"access","refreshToken":"refresh"}' >"$data/cac-desktop/session.json"
+  local super=""
+  [[ -n "${SUPERADMIN[$1]:-}" ]] && super=',"superadmin":true'
+  printf '%s' '{"session":{"id":"u1","username":"ana","name":"Ana Ruiz"'"$super"'},"accessToken":"access","refreshToken":"refresh"}' >"$data/cac-desktop/session.json"
   local mark
   mark="$(wc -l <"$work/server.log")"
   local args=()
