@@ -306,5 +306,6 @@
   "bad-request": "The request could not be read.",
   "share-read-only": "This link is read-only: it does not take answers.",
   "share-full": "This link takes no more answers; ask for a new one.",
-  "missing-file": "The form has no file."
+  "missing-file": "The form has no file.",
+  "voice-screen-permission": "macOS does not allow recording the screen. Turn it on in System Settings → Privacy & Security → Screen Recording, then reopen cac."
 }

@@ -183,6 +183,7 @@ fn main() {
                 match can.screen {
                     Some(cac_voice::ScreenChooser::App) => "sí, la app elige",
                     Some(cac_voice::ScreenChooser::System) => "sí, elige el sistema",
+                    Some(cac_voice::ScreenChooser::Main) => "sí, la pantalla principal",
                     None => "no",
                 }
             );
@@ -221,7 +222,7 @@ fn main() {
             let core = backend::Backend::core(cx);
             let live = Arc::new(voice_engine::LiveVoice::new(core.clone(), engine));
             cx.set_global(voice_engine::Devices(live.engine()));
-            cx.set_global(voice::Publishable::from(measuring.capabilities()));
+            measuring.install(cx);
             cx.set_global(voice_video::VideoFeeds(live.clone()));
             let voice = live.clone();
             voice_engine::hang_up_on_exit(std::rc::Rc::new(move || voice.hang_up_now(voice_engine::EXIT_HANG_UP)), cx);

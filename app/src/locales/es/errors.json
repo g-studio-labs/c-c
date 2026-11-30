@@ -306,5 +306,6 @@
   "bad-request": "No se pudo leer la petición.",
   "share-read-only": "Este enlace es sólo de lectura: no admite respuestas.",
   "share-full": "Este enlace ya no admite más respuestas; pide uno nuevo.",
-  "missing-file": "Falta el fichero en el formulario."
+  "missing-file": "Falta el fichero en el formulario.",
+  "voice-screen-permission": "macOS no deja grabar la pantalla. Actívalo en Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla y vuelve a abrir cac."
 }

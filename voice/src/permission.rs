@@ -143,6 +143,54 @@ fn busy(text: &str) -> bool {
 
 pub(crate) struct SystemPermission;
 
+/// El permiso de «Grabación de pantalla» de macOS (TCC), que no es de
+/// AVFoundation sino de CoreGraphics. Sólo cuenta donde comparte la app sin el
+/// selector de Apple (`ScreenChooser::Main`, macOS 12 y 13): con el selector
+/// elige la persona en el diálogo del sistema y no se pide.
+pub(crate) trait ScreenPermission: Send + 'static {
+    /// Si ya está concedido, sin preguntar (`CGPreflightScreenCaptureAccess`).
+    fn preflight(&self) -> bool;
+    /// Lanza el aviso del sistema y vuelve enseguida, sin esperar respuesta
+    /// (`CGRequestScreenCaptureAccess`): lo concedido sólo vale al volver a
+    /// abrir la app.
+    fn request(&self);
+}
+
+#[cfg(target_os = "macos")]
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    // macOS 10.15: cabe en el mínimo (12.0) y CoreGraphics ya se enlaza, así
+    // que no añade ningún framework en fuerte (`check-weak-frameworks.sh`).
+    fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGRequestScreenCaptureAccess() -> bool;
+}
+
+#[cfg(target_os = "macos")]
+impl ScreenPermission for SystemPermission {
+    fn preflight(&self) -> bool {
+        // SAFETY: sin argumentos; sólo lee el estado de TCC del proceso.
+        unsafe { CGPreflightScreenCaptureAccess() }
+    }
+
+    fn request(&self) {
+        // SAFETY: sin argumentos; el aviso lo pinta el sistema.
+        let granted = unsafe { CGRequestScreenCaptureAccess() };
+        log::info!("pantalla: pedido el permiso de grabación de pantalla (concedido ya: {granted})");
+    }
+}
+
+/// Fuera de macOS nadie da permiso para capturar la pantalla: en Wayland
+/// pregunta el portal al capturar, y en X11 y Windows no se pregunta.
+#[cfg(not(target_os = "macos"))]
+impl ScreenPermission for SystemPermission {
+    fn preflight(&self) -> bool {
+        true
+    }
+
+    fn request(&self) {}
+}
+
+
 #[cfg(target_os = "macos")]
 impl SystemPermission {
     fn media_type(kind: MediaKind) -> Option<&'static objc2_av_foundation::AVMediaType> {
