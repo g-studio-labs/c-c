@@ -480,13 +480,14 @@ conoce es clase 4 para el dueño de tu token.
 |---|---|---|
 | 1 | Actúa solo | Lo haces. Si dejó algo que otros deben saber, `record_action` |
 | 2 | Actúa y avisa | Antes, **respaldo**; haces; **lees** que quedó; `record_action` con `backup`, `revert` (el script de vuelta atrás, adjunto con `files`) y `verified`. Sin los tres no se registra |
-| 3 | Pregunta al dueño interno | `create_request`; el servidor lo manda al dueño de la tarea o del módulo, con relevo si no contesta |
+| 3 | Pregunta al dueño interno | `create_request`; en `enforce` el servidor lo manda al dueño de la tarea o del módulo, con relevo si no contesta; en sombra va a quien se lo pides |
 | 4 | Aprobación humana | `create_request` con `context` entero |
 
 **Las clases 1 y 2 no se piden.** Pedir algo que el mapa deja hacer solo es
 trabajo que le pasas a una persona. En `enforce` el servidor lo rechaza (422
 `request-not-needed`, «hazlo y regístralo»); en sombra pasa, pero queda anotado
-como pedido que no debía existir.
+como pedido que no debía existir. Y `record_action` de algo que el mapa deja en
+clase 3 o 4 se rechaza (422 `action-needs-request`): eso se pide, no se registra.
 
 **El `context` de una clase 4** es lo que la persona necesita para contestar sin
 preguntarte: `why` (por qué hace falta ahora), `checked` (qué buscaste ya y
@@ -495,14 +496,18 @@ dónde), `ifYes` y `ifNo` (qué pasa con cada respuesta). Sin `why`, `ifYes` e
 `run` es sólo para lo que pide la mano de la persona (Touch ID, una contraseña,
 un paso de administrador) y lleva `whyNotAgent`.
 
-**La regla de TCG.** Una pregunta al cliente (`question.client`) no sale hacia
+**En sombra no cambia nada.** Todo lo que sigue de reencaminar, relevar y el 403
+`answer-in-person` vale **sólo en `enforce`**; en sombra se contesta como hoy y
+el pedido va a quien se lo pides. La clase se guarda para medir, nada más.
+
+**La regla de TCG (en `enforce`).** Una pregunta al cliente (`question.client`) no sale hacia
 fuera a menos que cambie lo que el cliente ve o paga: con
 `context.changesWhatClientSeesOrPays: true` y su porqué. Si no, se reencamina
 a clase 3, al dueño interno (`decide-internally`): se decide dentro. Y lo que
 sale de DWIT hacia el cliente final no se escribe (el mapa lo rechaza).
 
-**Una clase 4 hacia fuera** (TCG o un cliente) **no se contesta desde la
-sesión**: `answer_request` da 403 `answer-in-person`, porque «el agente apunta
+**Una clase 4 hacia fuera** (TCG o un cliente), **en `enforce`, no se contesta
+desde la sesión**: `answer_request` da 403 `answer-in-person`, porque «el agente apunta
 que José dijo que sí» es justo la aprobación que no se puede comprobar. La
 persona contesta con el botón de la app o de la web; tú le das la liga del
 pedido y esperas con `wait_request`. Lo interno (clases 3 y 4 dentro de cac)

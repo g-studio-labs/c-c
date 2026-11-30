@@ -14,8 +14,10 @@ MAX_TASKS = 12
 MAX_TRAPS = 8
 
 
+# Lo que se espera al modo: es un extra, y el resumen ya salió.
+MODE_TIMEOUT = 2
+
 POLICY_LINES = {
-    "off": "Autoridad de los pedidos: apagada en esta organización (los pedidos no se clasifican).",
     "shadow": (
         "Autoridad de los pedidos: en sombra. Antes de create_request, classify_action; la clase se guarda "
         "y nada se rechaza todavía. Clases 1 y 2: se hacen y se registran (record_action), no se piden."
@@ -33,7 +35,7 @@ def policy_line(cfg, tasks):
     task = next((t.get("id") for t in tasks if t.get("id")), "")
     if not task:
         return ""
-    res = api(cfg, f"/api/v1/authority/classify?action=sandbox.run&taskId={task}")
+    res = api(cfg, f"/api/v1/authority/classify?action=sandbox.run&taskId={task}", timeout=MODE_TIMEOUT)
     return POLICY_LINES.get((res or {}).get("mode"), "")
 
 
@@ -102,9 +104,10 @@ def main():
         inc = api(cfg, f"/api/v1/incidents/?spaceId={sp}&status=open&limit={MAX_TRAPS + 1}")
         if inc:
             data["openIncidents"] = inc.get("incidents") or []
-    text = summary(data, repo)
+    print(summary(data, repo), flush=True)
     line = policy_line(cfg, data.get("inProgress") or [])
-    print(text + ("\n" + line if line else ""))
+    if line:
+        print(line, flush=True)
 
 
 if __name__ == "__main__":
