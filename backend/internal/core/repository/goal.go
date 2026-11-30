@@ -17,6 +17,8 @@ type GoalRepository struct {
 	tasks *TaskRepository
 	// piecesHook: sólo para pruebas (ver SetPiecesHook).
 	piecesHook func() error
+	// pickHook: sólo para pruebas (ver SetPickHook).
+	pickHook func()
 }
 
 func NewGoalRepository(db *gorm.DB, tasks *TaskRepository) *GoalRepository {
@@ -361,10 +363,12 @@ type ClaimedPiece struct {
 // READ COMMITTED el reclamo de otra réplica que aún no hizo commit no se ve
 // en el `NOT atCapacitySQL` de la consulta. Sin esto, N reclamos a la vez del
 // mismo revisor llegaban a tope + N − 1 (segunda revisión de la fase 3). El
-// candado es de Postgres (`pg_advisory_xact_lock`, se suelta al terminar la
-// transacción) para que valga entre réplicas; quien espera, cuenta con un
-// statement nuevo, que ya ve el commit del otro. Una pieza sin revisor no
-// tiene tope ni candado.
+// candado es de Postgres (`pg_try_advisory_xact_lock`, se suelta al terminar
+// la transacción) para que valga entre réplicas, y no se espera: si otro
+// reclamo tiene al revisor, esa pieza se salta como si estuviera llena.
+// Esperarlo con la pieza bloqueada (`FOR UPDATE`) cruzaba dos reclamos en un
+// interbloqueo (tercera revisión). Con el candado tomado, se cuenta con un
+// statement nuevo. Una pieza sin revisor no tiene tope ni candado.
 func (r *GoalRepository) ClaimNext(scope ClaimScope, a ClaimAttempt) (*ClaimedPiece, error) {
 	var out *ClaimedPiece
 	err := r.db.Transaction(func(tx *gorm.DB) error {
@@ -385,12 +389,15 @@ func (r *GoalRepository) ClaimNext(scope ClaimScope, a ClaimAttempt) (*ClaimedPi
 				return nil
 			}
 			piece := rows[0]
+			if r.pickHook != nil {
+				r.pickHook()
+			}
 			if reviewer := piece.ReviewerUserID; reviewer != nil && *reviewer != "" {
-				full, err := r.reviewerFull(tx, *reviewer, piece.WipPerReviewer)
+				skipIt, err := r.reviewerBusyOrFull(tx, *reviewer, piece.WipPerReviewer)
 				if err != nil {
 					return err
 				}
-				if full {
+				if skipIt {
 					skip = append(skip, piece.ID)
 					continue
 				}
@@ -407,11 +414,22 @@ func (r *GoalRepository) ClaimNext(scope ClaimScope, a ClaimAttempt) (*ClaimedPi
 	return out, err
 }
 
-// reviewerFull: toma el candado del revisor hasta el final de la transacción
-// y cuenta lo que tiene en vuelo, ya con los reclamos de quien lo tenía antes.
-func (r *GoalRepository) reviewerFull(tx *gorm.DB, reviewer string, wip int64) (bool, error) {
-	if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtext(?))`, "goal-reviewer:"+reviewer).Error; err != nil {
+// SetPickHook: sólo para pruebas. Se llama en ClaimNext con la pieza ya
+// elegida y antes del candado del revisor: es donde otro reclamo puede hacer
+// commit sin que la consulta que eligió lo haya visto.
+func (r *GoalRepository) SetPickHook(hook func()) { r.pickHook = hook }
+
+// reviewerBusyOrFull: intenta el candado del revisor (hasta el final de la
+// transacción) sin esperar. Ocupado: otro reclamo lo está usando, y esta pieza
+// se salta. Tomado: cuenta lo que tiene en vuelo, ya con lo que hayan dejado
+// los reclamos anteriores.
+func (r *GoalRepository) reviewerBusyOrFull(tx *gorm.DB, reviewer string, wip int64) (bool, error) {
+	var locked bool
+	if err := tx.Raw(`SELECT pg_try_advisory_xact_lock(hashtext(?))`, "goal-reviewer:"+reviewer).Scan(&locked).Error; err != nil {
 		return false, err
+	}
+	if !locked {
+		return true, nil
 	}
 	var n int64
 	if err := tx.Raw(`SELECT `+inFlight("@reviewer"), map[string]any{"reviewer": reviewer}).Scan(&n).Error; err != nil {
