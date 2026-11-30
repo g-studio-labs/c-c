@@ -992,7 +992,7 @@ dependencies = [
 
 [[package]]
 name = "cac-desktop"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "arboard",
  "bytes",
@@ -1033,7 +1033,7 @@ dependencies = [
 
 [[package]]
 name = "cac-mcp"
-version = "1.41.0"
+version = "1.41.1"
 dependencies = [
  "cac-core",
  "image",
