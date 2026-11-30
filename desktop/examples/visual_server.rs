@@ -96,6 +96,13 @@ async fn run() {
         list("mine", "open").respond_with(ok(Value::Array(mine))),
         list("mine", "closed").respond_with(ok(json!([]))),
         list("team", "closed").respond_with(ok(json!([]))),
+        get("/api/v1/chat/following").respond_with(ok(json!([]))),
+        get("/api/v1/chat/latest").respond_with(ok(json!([]))),
+        get("/api/v1/chat/unread").respond_with(ok(json!([]))),
+        get("/api/v1/dm/").respond_with(ok(json!([]))),
+        get("/api/v1/invitations/").respond_with(ok(json!([]))),
+        get("/api/v1/notifications/").respond_with(ok(json!([]))),
+        get("/api/v1/servers/").respond_with(ok(json!([]))),
         get("/api/v1/authority/mode").respond_with(ok(json!({ "mode": "shadow" }))),
         get("/api/v1/authority/rules").respond_with(ok(json!([
             { "id": "r1", "action": "demo.class4", "surface": "demo:*", "class": 4, "locked": true, "promotable": true, "ownerKind": "users", "fallbackAfterMinutes": 0, "source": "R-1" },

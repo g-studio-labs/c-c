@@ -238,7 +238,8 @@ class Screens(unittest.TestCase):
     def test_the_capture_leaves_the_pointer_out_and_fits_the_window(self):
         script = open(SCRIPT).read()
         self.assertIn("maim -u", script)
-        self.assertIn("windowsize", script)
+        self.assertIn('maim -u ${wid:+-i "$wid"}', script)
+        self.assertIn("getwindowgeometry", script)
 
     def test_every_screen_launches_with_a_link_the_app_opens(self):
         links = open(SCRIPT).read()
