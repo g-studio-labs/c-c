@@ -627,7 +627,7 @@ func (s *ReportService) Update(ctx context.Context, actor, actorUserID, reportID
 		if err := refuseWithOpenSubtasks(s.repo, reportID, report.Status, *req.Status); err != nil {
 			return nil, err
 		}
-		discard, err := refuseWithoutCleanVerdict(ctx, s.repo, reportID, report.Status, *req.Status)
+		discard, err := refuseWithoutCleanVerdict(ctx, s.repo, reportID, report.Status, *req.Status, req.Reason)
 		if err != nil {
 			return nil, err
 		}
@@ -708,10 +708,7 @@ func (s *ReportService) Update(ctx context.Context, actor, actorUserID, reportID
 		}
 	}
 
-	if err := s.repo.Save(report); err != nil {
-		return nil, err
-	}
-	if err := discarded.record(s.repo, reportID, actorUserID, req.Reason); err != nil {
+	if err := s.repo.SaveWith(report, discarded.entry(reportID, actorUserID)); err != nil {
 		return nil, err
 	}
 	if req.Status != nil {

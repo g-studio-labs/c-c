@@ -251,6 +251,10 @@ func mapTaskError(w http.ResponseWriter, err error) bool {
 	// frase dice por qué: sin veredicto, FALLA, o de la misma sesión.
 	case errors.Is(err, domain.ErrNeedsCleanVerdict):
 		SendErrorResponse(w, http.StatusConflict, err.Error(), "needs-clean-verdict")
+	// Descartar una pieza en persona pide motivo: 400, la petición está
+	// incompleta, no en conflicto con un estado.
+	case errors.Is(err, service.ErrReasonRequired):
+		SendErrorResponse(w, http.StatusBadRequest, err.Error(), "reason-required")
 	// 400 y no 409: aquí no hay conflicto con ningún estado, es que el id de
 	// columna no nombra nada. Petición malformada.
 	case errors.Is(err, service.ErrBadStatus):

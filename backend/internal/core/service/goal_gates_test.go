@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -404,7 +405,8 @@ func TestClaimNextStopsWhenTheBudgetIsSpent(t *testing.T) {
 // no dejar descartar a una persona en persona; dejar que una persona en
 // persona la dé por hecha sin veredicto; no apuntar el descarte, o sin su
 // motivo, o apuntarlo por una sola puerta; y apuntarlo cuando la pieza tenía
-// su PASA (eso no es descartar).
+// su PASA (eso no es descartar); descartar sin motivo (o pedírselo a una
+// pieza con su PASA, que no se descarta).
 func TestOnlyAPersonInPersonDiscardsAPiece(t *testing.T) {
 	f, cleanup := goalDB(t)
 	defer cleanup()
@@ -439,10 +441,17 @@ func TestOnlyAPersonInPersonDiscardsAPiece(t *testing.T) {
 	if err := board(anaInPerson, "p-board", domain.ReportClosed, "duplicada de otra pieza"); err != nil {
 		t.Fatalf("una persona en persona la descarta por el tablero: %v", err)
 	}
-	if err := screen(anaInPerson, "p-screen", domain.ReportClosed, ""); err != nil {
+	f.verdict(t, g, "p-clean", "s2", "PASA", time.Now().Add(-time.Minute))
+	if err := screen(anaInPerson, "p-screen", domain.ReportClosed, "  "); !errors.Is(err, ErrReasonRequired) {
+		t.Fatalf("sin motivo no se descarta: %v", err)
+	}
+	if err := board(anaInPerson, "p-clean", domain.ReportClosed, ""); err != nil {
+		t.Fatalf("una pieza con su PASA se cierra sin motivo: no es un descarte (%v)", err)
+	}
+	setStatus(t, f.db, "p-clean", domain.ReportInProgress)
+	if err := screen(anaInPerson, "p-screen", domain.ReportClosed, "ya no hace falta"); err != nil {
 		t.Fatalf("una persona en persona la descarta por reportes: %v", err)
 	}
-	f.verdict(t, g, "p-clean", "s2", "PASA", time.Now().Add(-time.Minute))
 	if err := board(anaInPerson, "p-clean", domain.ReportClosed, "no cuenta"); err != nil {
 		t.Fatal(err)
 	}
@@ -455,8 +464,169 @@ func TestOnlyAPersonInPersonDiscardsAPiece(t *testing.T) {
 		}
 		got[*e.ItemID] = e.Body
 	}
-	want := map[string]string{"p-board": "duplicada de otra pieza", "p-screen": "closed in person without a clean verdict; no reason given"}
+	want := map[string]string{"p-board": "duplicada de otra pieza", "p-screen": "ya no hace falta"}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("el registro: %v, quería %v", got, want)
+	}
+}
+
+// Si el descarte no se puede apuntar, la pieza no queda cerrada: el registro
+// y el cambio de estado van en una transacción, por las dos puertas. El fallo
+// lo pone Postgres (una restricción que rechaza la línea), no un gancho.
+//
+// Rotura que atrapa: apuntar el descarte después de guardar el estado, fuera
+// de su transacción, por cualquiera de las dos puertas.
+func TestADiscardThatCannotBeRecordedDoesNotClose(t *testing.T) {
+	f, cleanup := goalDB(t)
+	defer cleanup()
+	reports := reportSvcDePrueba(f.db, &notificadorEspia{})
+	g := f.goal(t, "g-1", "space-1", domain.GoalActive)
+	f.piece(t, "p-board", g.ID, "0.5", domain.AutonomyAuto, domain.ReportInProgress)
+	f.piece(t, "p-screen", g.ID, "0.5", domain.AutonomyAuto, domain.ReportInProgress)
+	if err := f.db.Create(&domain.ReportProject{BaseModel: domain.BaseModel{ID: "proj-1"}, OrgID: "org-1",
+		Name: "Acme", Slug: "acme", IngestKeyHash: []byte{1}}).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.db.Model(&domain.Item{}).Where("id = ?", "p-screen").
+		Updates(map[string]any{"project_id": "proj-1", "visibility": domain.VisibilityPublic})
+	if err := f.db.Exec(`ALTER TABLE goal_entries ADD CONSTRAINT no_discard CHECK (kind <> 'discard')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	closed := domain.ReportClosed
+	if err := f.tasks.MoveTask(inCtx(anaInPerson), "p-board", "u-ana", domain.MoveTaskRequest{
+		StatusID: domain.SyntheticStatusID("list-1", closed), Reason: "duplicada"}); err == nil {
+		t.Fatal("el tablero contestó bien sin poder apuntar el descarte")
+	}
+	if _, err := reports.Update(inCtx(anaInPerson), "team", "u-ana", "p-screen",
+		domain.UpdateReportRequest{Status: &closed, Reason: "duplicada"}); err == nil {
+		t.Fatal("reportes contestó bien sin poder apuntar el descarte")
+	}
+	for _, id := range []string{"p-board", "p-screen"} {
+		if got := statusOf(t, f.db, id); got != domain.ReportInProgress {
+			t.Fatalf("%s quedó %s sin registro del descarte", id, got)
+		}
+	}
+}
+
+type claimResult struct {
+	got *domain.ClaimNextResponse
+	err error
+}
+
+// claimRace: dos ClaimNext de verdad a la vez. Una `Gate` retiene al primero
+// con su pieza ya en curso y sin commit, y se suelta cuando el segundo espera
+// el candado del revisor (se mira en pg_stat_activity, sin reloj) o ya
+// contestó, que es lo que pasa si no hay candado.
+func (f *goalFixture) claimRace(t *testing.T, scope repository.ClaimScope) (claimResult, claimResult) {
+	t.Helper()
+	arrived, gate := make(chan struct{}), make(chan struct{})
+	var held atomic.Bool
+	f.tasks.repo.SetClaimHook(func(string) {
+		if held.CompareAndSwap(false, true) {
+			close(arrived)
+			<-gate
+		}
+	})
+	defer f.tasks.repo.SetClaimHook(nil)
+	first, second := make(chan claimResult, 1), make(chan claimResult, 1)
+	go func() {
+		got, err := f.goals.ClaimNext(asAgent("s1"), "u-ana", scope)
+		first <- claimResult{got, err}
+	}()
+	<-arrived
+	go func() {
+		got, err := f.goals.ClaimNext(asAgent("s2"), "u-ana", scope)
+		second <- claimResult{got, err}
+	}()
+	var other *claimResult
+	for other == nil {
+		select {
+		case r := <-second:
+			other = &r
+			continue
+		default:
+		}
+		var waiting int64
+		if err := f.db.Raw(`SELECT COUNT(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory'`).
+			Scan(&waiting).Error; err != nil {
+			close(gate)
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond) // sondeo de una condición, no un plazo
+	}
+	close(gate)
+	mine := <-first
+	if other == nil {
+		r := <-second
+		other = &r
+	}
+	return mine, *other
+}
+
+func (f *goalFixture) raceForOneSlot(t *testing.T) repository.ClaimScope {
+	t.Helper()
+	g := f.goal(t, "g-1", "space-1", domain.GoalActive)
+	f.db.Model(g).Update("wip_per_reviewer", 1)
+	f.piece(t, "p-x", g.ID, "0.3", domain.AutonomyAuto, domain.ReportPending)
+	f.piece(t, "p-y", g.ID, "0.6", domain.AutonomyAuto, domain.ReportPending)
+	f.reviewedBy(t, "p-x", "u-bea")
+	f.reviewedBy(t, "p-y", "u-bea")
+	return repository.ClaimScope{GoalID: g.ID}
+}
+
+func (f *goalFixture) beaInFlight(t *testing.T) int64 {
+	t.Helper()
+	var n int64
+	f.db.Raw(`SELECT COUNT(*) FROM items WHERE reviewer_user_id = 'u-bea' AND status = 'in_progress'`).Scan(&n)
+	return n
+}
+
+// Dos agentes piden a la vez piezas del mismo revisor, al que le queda un
+// hueco: uno se la lleva y el otro oye `reviewer-at-capacity`.
+//
+// Roturas que atrapa: no tomar el candado del revisor (el segundo no ve el
+// reclamo sin commit y se lleva la otra: 2 en vuelo con tope 1); tomarlo pero
+// no volver a contar; contar con un `>` que deja pasar uno más.
+func TestTwoClaimsAtOnceDoNotPassTheReviewersCap(t *testing.T) {
+	f, cleanup := goalDB(t)
+	defer cleanup()
+	mine, other := f.claimRace(t, f.raceForOneSlot(t))
+	if mine.err != nil || mine.got.Task.Task.ID != "p-x" {
+		t.Fatalf("el primero se lleva p-x: %+v %v", mine.got, mine.err)
+	}
+	var capErr *domain.ReviewerAtCapacityError
+	if !errors.As(other.err, &capErr) {
+		got := ""
+		if other.got != nil {
+			got = other.got.Task.Task.ID
+		}
+		t.Fatalf("el segundo tenía que oír reviewer-at-capacity y se llevó %q (%v)", got, other.err)
+	}
+	if n := f.beaInFlight(t); n != 1 {
+		t.Fatalf("Bea tiene %d en vuelo con tope 1", n)
+	}
+}
+
+// Y si al segundo, tras esperar, el revisor ya no le cabe, se salta esa pieza
+// y se lleva la siguiente que sí puede (una sin revisor), en vez de irse sin
+// nada. Rotura que atrapa: rendirse en cuanto la elegida resulta llena.
+func TestAClaimThatFindsTheReviewerFullTakesTheNextPiece(t *testing.T) {
+	f, cleanup := goalDB(t)
+	defer cleanup()
+	scope := f.raceForOneSlot(t)
+	f.piece(t, "p-z", "g-1", "0.9", domain.AutonomyAuto, domain.ReportPending)
+	mine, other := f.claimRace(t, scope)
+	if mine.err != nil || mine.got.Task.Task.ID != "p-x" {
+		t.Fatalf("el primero se lleva p-x: %+v %v", mine.got, mine.err)
+	}
+	if other.err != nil || other.got.Task.Task.ID != "p-z" {
+		t.Fatalf("el segundo se salta p-y y se lleva p-z: %+v %v", other.got, other.err)
+	}
+	if n := f.beaInFlight(t); n != 1 {
+		t.Fatalf("Bea tiene %d en vuelo con tope 1", n)
 	}
 }

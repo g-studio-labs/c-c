@@ -19,23 +19,15 @@ func (r *ReportRepository) PieceVerdict(id string) (domain.PieceVerdict, error) 
 	return pieceVerdict(r.db, id)
 }
 
-func (r *TaskRepository) RecordDiscard(goalID, itemID, authorID, reason string) error {
-	return recordDiscard(r.db, goalID, itemID, authorID, reason)
-}
-
-func (r *ReportRepository) RecordDiscard(goalID, itemID, authorID, reason string) error {
-	return recordDiscard(r.db, goalID, itemID, authorID, reason)
-}
-
-// recordDiscard: la línea del registro de la meta cuando una persona, en
-// persona, cierra una pieza sin veredicto limpio. Sin motivo dicho, lo dice.
-func recordDiscard(db *gorm.DB, goalID, itemID, authorID, reason string) error {
-	body := strings.TrimSpace(reason)
-	if body == "" {
-		body = "closed in person without a clean verdict; no reason given"
+// DiscardEntry: la línea del registro de la meta cuando una persona, en
+// persona, cierra una pieza sin veredicto limpio, con su motivo. Se escribe
+// dentro de la transacción del cambio de estado (MoveTaskWith, SaveWith): si
+// no se puede apuntar, la pieza no queda cerrada sin registro.
+func DiscardEntry(goalID, itemID, authorID, reason string) func(*gorm.DB) error {
+	return func(tx *gorm.DB) error {
+		return tx.Create(&domain.GoalEntry{GoalID: goalID, Kind: domain.GoalEntryDiscard,
+			Body: strings.TrimSpace(reason), ItemID: &itemID, AuthorID: authorID, Via: domain.ViaApp}).Error
 	}
-	return db.Create(&domain.GoalEntry{GoalID: goalID, Kind: domain.GoalEntryDiscard, Body: body,
-		ItemID: &itemID, AuthorID: authorID, Via: domain.ViaApp}).Error
 }
 
 // pieceVerdict: si la tarea es pieza de una meta, quién la reclamó la última

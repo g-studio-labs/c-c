@@ -329,10 +329,11 @@ var atCapacitySQL = `(` + inFlight("i.reviewer_user_id") + ` >= g.wip_per_review
 // `FOR UPDATE OF i SKIP LOCKED`: dos agentes a la vez se llevan dos piezas
 // distintas, sin esperarse; `OF i` bloquea sólo la pieza y no la meta, que si
 // no dejaría a todos los demás sin ninguna de sus piezas.
-var readyPieceSQL = `SELECT i.id, i.goal_id FROM items i
+var readyPieceSQL = `SELECT i.id, i.goal_id, i.reviewer_user_id, g.wip_per_reviewer FROM items i
 	JOIN goals g ON g.id = i.goal_id
 	WHERE %SCOPE%
 		AND g.status = 'active'
+		AND i.id NOT IN @skip
 		AND ` + freePieceSQL + `
 		AND g.spent_usd < g.budget_usd
 		AND NOT ` + atCapacitySQL + `
@@ -353,31 +354,70 @@ type ClaimedPiece struct {
 // ClaimNext: elige y reclama la siguiente pieza en una sola transacción: el
 // SELECT la bloquea y el UPDATE de Claim (fase 0) la pasa a en curso con quien
 // pide de responsable. Nil sin error: no había ninguna lista (o la que había la
-// estaba tomando otro).
+// estaba tomando otro, o su revisor llegó al tope mientras tanto).
+//
+// El tope en vuelo se vuelve a contar con la pieza ya elegida y el revisor
+// tomado: `FOR UPDATE … SKIP LOCKED` bloquea la pieza, no al revisor, y en
+// READ COMMITTED el reclamo de otra réplica que aún no hizo commit no se ve
+// en el `NOT atCapacitySQL` de la consulta. Sin esto, N reclamos a la vez del
+// mismo revisor llegaban a tope + N − 1 (segunda revisión de la fase 3). El
+// candado es de Postgres (`pg_advisory_xact_lock`, se suelta al terminar la
+// transacción) para que valga entre réplicas; quien espera, cuenta con un
+// statement nuevo, que ya ve el commit del otro. Una pieza sin revisor no
+// tiene tope ni candado.
 func (r *GoalRepository) ClaimNext(scope ClaimScope, a ClaimAttempt) (*ClaimedPiece, error) {
 	var out *ClaimedPiece
 	err := r.db.Transaction(func(tx *gorm.DB) error {
-		var rows []struct {
-			ID     string
-			GoalID string
-		}
-		if err := tx.Raw(scoped(readyPieceSQL, scope), map[string]any{
-			"goal": scope.GoalID, "space": scope.SpaceID,
-		}).Scan(&rows).Error; err != nil {
-			return err
-		}
-		if len(rows) == 0 {
+		skip := []string{""}
+		for {
+			var rows []struct {
+				ID             string
+				GoalID         string
+				ReviewerUserID *string
+				WipPerReviewer int64
+			}
+			if err := tx.Raw(scoped(readyPieceSQL, scope), map[string]any{
+				"goal": scope.GoalID, "space": scope.SpaceID, "skip": skip,
+			}).Scan(&rows).Error; err != nil {
+				return err
+			}
+			if len(rows) == 0 {
+				return nil
+			}
+			piece := rows[0]
+			if reviewer := piece.ReviewerUserID; reviewer != nil && *reviewer != "" {
+				full, err := r.reviewerFull(tx, *reviewer, piece.WipPerReviewer)
+				if err != nil {
+					return err
+				}
+				if full {
+					skip = append(skip, piece.ID)
+					continue
+				}
+			}
+			a.TaskID, a.From = piece.ID, domain.ReportPending
+			won, err := r.tasks.claimIn(tx, a)
+			if err != nil || !won {
+				return err
+			}
+			out = &ClaimedPiece{TaskID: piece.ID, GoalID: piece.GoalID}
 			return nil
 		}
-		a.TaskID, a.From = rows[0].ID, domain.ReportPending
-		won, err := r.tasks.claimIn(tx, a)
-		if err != nil || !won {
-			return err
-		}
-		out = &ClaimedPiece{TaskID: rows[0].ID, GoalID: rows[0].GoalID}
-		return nil
 	})
 	return out, err
+}
+
+// reviewerFull: toma el candado del revisor hasta el final de la transacción
+// y cuenta lo que tiene en vuelo, ya con los reclamos de quien lo tenía antes.
+func (r *GoalRepository) reviewerFull(tx *gorm.DB, reviewer string, wip int64) (bool, error) {
+	if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtext(?))`, "goal-reviewer:"+reviewer).Error; err != nil {
+		return false, err
+	}
+	var n int64
+	if err := tx.Raw(`SELECT `+inFlight("@reviewer"), map[string]any{"reviewer": reviewer}).Scan(&n).Error; err != nil {
+		return false, err
+	}
+	return n >= wip, nil
 }
 
 // PieceCounts: cómo están las piezas abiertas de las metas activas del
