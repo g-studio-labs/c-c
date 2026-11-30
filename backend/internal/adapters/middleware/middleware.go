@@ -470,6 +470,8 @@ var patWritable = []struct {
 	// Reclamar mueve la tarea y añade responsable: cambia, no añade. Faltó al
 	// estrenar la ruta (#212) y `update_task claim` contestaba endpoint-not-scoped.
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/tasks/[^/]+/claim/?$`), domain.ScopeTasksManage},
+	// Soltarla es lo contrario, y cambia lo mismo (command-and-control-606).
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/tasks/[^/]+/release/?$`), domain.ScopeTasksManage},
 	{http.MethodPatch, regexp.MustCompile(`^/api/v1/notes/[^/]+$`), domain.ScopeNotesManage},
 	// Reemplazar una sección entera, y poner dueño o línea fijada.
 	//

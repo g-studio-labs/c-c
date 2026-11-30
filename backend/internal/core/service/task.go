@@ -30,13 +30,27 @@ var (
 	// ErrTaskStatusChanged: se pidió «sólo si sigue en X» y ya no está en X.
 	// Dos agentes a la vez: el segundo no pisa al primero sin enterarse.
 	ErrTaskStatusChanged = errors.New("the task is no longer in that state")
-	// ErrTaskClaimedByOther: ya está en curso con otro responsable.
+	// ErrTaskClaimedByOther: ya está en curso con otro responsable, o con otra
+	// sesión (aunque sea de la misma persona). Lo que se devuelve es un
+	// `*ClaimedByOtherError`, con quién la tiene.
 	ErrTaskClaimedByOther = errors.New("the task is already in progress with someone else")
 	// ErrBlockerNotFound / ErrBlockerIsSelf: una dependencia que no existe en
 	// esta organización, o la propia tarea.
 	ErrBlockerNotFound = errors.New("that task does not exist in this organization")
 	ErrBlockerIsSelf   = errors.New("a task cannot wait for itself")
 )
+
+// ClaimedByOtherError: la tarea es de otro, con quién (persona y sesión, si
+// es de una sesión) y su «dónde quedó», para comentar en vez de pisar.
+type ClaimedByOtherError struct {
+	Holder  *domain.TaskClaim `json:"holder,omitempty"`
+	Handoff string            `json:"handoff,omitempty"`
+}
+
+func (e *ClaimedByOtherError) Error() string { return ErrTaskClaimedByOther.Error() }
+func (e *ClaimedByOtherError) Is(target error) bool {
+	return target == ErrTaskClaimedByOther
+}
 
 // SubtasksOpenError: el rechazo de `domain.OpenSubtasksBlock`, con cuántas
 // quedan abiertas y a qué estado se quería ir, que es lo que hace falta para
@@ -97,6 +111,25 @@ type TaskService struct {
 	links DescriptionLinker
 	// rings: los timbres de canal que siguen sonando (ver domain.OpenRing).
 	rings *repository.RingRepository
+	// now: el reloj de los reclamos (plazo y renovación). Inyectado para que
+	// una prueba pueda hacer vencer un reclamo sin esperar dos horas.
+	now func() time.Time
+	// claimHook: sólo para pruebas. Se llama entre leer la tarea y reclamarla,
+	// que es donde una prueba retiene a un reclamo mientras entra otro.
+	claimHook func(taskID string)
+}
+
+// WithClock: el reloj de los reclamos.
+func (s *TaskService) WithClock(now func() time.Time) *TaskService {
+	s.now = now
+	return s
+}
+
+func (s *TaskService) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
 }
 
 // DescriptionLinker: quien enlaza una tarea con lo que cita su descripción.
@@ -776,6 +809,7 @@ func (s *TaskService) UpdateTask(ctx context.Context, id, actorID string, req do
 		}
 		s.publish("task:update", t.OrgID, t.ListID, t.ID)
 	}
+	s.renewClaim(ctx, id)
 	return nil
 }
 
@@ -814,43 +848,135 @@ func (s *TaskService) leaveMoveTrace(t *domain.Task, actorID string, m *reposito
 
 // ClaimTask: reclamar una tarea en una sola operación: quien reclama queda
 // como responsable (sin quitar a nadie: reclamar no transfiere la
-// responsabilidad) y la tarea pasa a en curso. Si ya está en curso con otro
-// responsable, no: es de otro, y se dice (ErrTaskClaimedByOther). Con
-// `ifStatus`, sólo desde ese estado. Dos agentes a la vez en el mismo espacio
-// (22-oct-2026): el segundo se entera, en vez de pisar al primero.
+// responsabilidad) y la tarea pasa a en curso. Si ya está en curso con otro,
+// no: es de otro, y se dice (ErrTaskClaimedByOther). Con `ifStatus`, sólo
+// desde ese estado. Dos agentes a la vez en el mismo espacio (22-oct-2026):
+// el segundo se entera, en vez de pisar al primero.
+//
+// Con un token personal que dice su sesión (`agent.session`), el reclamo es
+// de la sesión, no de la persona: otra sesión de la misma persona no pasa, y
+// el reclamo caduca a las dos horas sin escribir en la tarea
+// (domain.ClaimLease; cada escritura de la sesión lo renueva). Sin sesión es
+// como era: de la persona y sin plazo (command-and-control-606).
+//
+// Hasta la 606 esto leía, decidía y escribía en tres pasos sin transacción, y
+// dos reclamos a la vez de una tarea libre ganaban los dos. Ahora decide un
+// solo UPDATE condicional (TaskRepository.Claim).
 func (s *TaskService) ClaimTask(ctx context.Context, id, actorID, ifStatus string) error {
+	session, role := "", ""
+	if a := domain.AgentFrom(ctx); a != nil {
+		session, role = a.Session, a.Role
+	}
+	// Si el estado cambia entre leer y reclamar, se vuelve a leer: el UPDATE
+	// sólo toca la fila en el estado leído. Tres vueltas sobran: cada una es
+	// otro que cambió el estado a la vez.
+	for attempt := 0; attempt < 3; attempt++ {
+		task, err := s.repo.FindTask(id)
+		if err != nil {
+			return err
+		}
+		if ifStatus != "" && string(task.Status) != ifStatus {
+			return ErrTaskStatusChanged
+		}
+		rank := ""
+		if task.Status != domain.ReportInProgress {
+			if !domain.CanTransition(task.Flow(), task.Status, domain.ReportInProgress) {
+				return ErrBadTransition
+			}
+			rank = s.rankBetween("items", "", "")
+		}
+		if s.claimHook != nil {
+			s.claimHook(id)
+		}
+		won, err := s.repo.Claim(repository.ClaimAttempt{
+			TaskID: id, UserID: actorID, Session: session, Role: role,
+			From: task.Status, Rank: rank, Now: s.clock(), Lease: domain.ClaimLease,
+		})
+		if err != nil {
+			return err
+		}
+		if won {
+			if task.Status != domain.ReportInProgress {
+				return s.afterStatusChange(ctx, task, actorID, task.Status, domain.ReportInProgress)
+			}
+			s.publish("task:update", task.OrgID, task.ListID, task.ID)
+			return nil
+		}
+		now, err := s.repo.FindTask(id)
+		if err != nil {
+			return err
+		}
+		if now.Status == task.Status {
+			return s.claimedByOther(now)
+		}
+	}
+	return ErrTaskStatusChanged
+}
+
+// claimedByOther: el rechazo con quién la tiene. Sin reclamo vivo (una tarea
+// en curso de antes de la 606), el primer responsable.
+func (s *TaskService) claimedByOther(t *domain.Task) error {
+	holder := t.LiveClaim(s.clock())
+	if holder == nil {
+		if owners, err := s.repo.AssigneesOf(t.ID); err == nil && len(owners) > 0 {
+			holder = &domain.TaskClaim{UserID: owners[0].ID}
+		}
+	}
+	if holder != nil {
+		holder.Name = s.repo.DisplayName(holder.UserID)
+	}
+	return &ClaimedByOtherError{Holder: holder, Handoff: t.Handoff}
+}
+
+// ReleaseTask: soltar una tarea reclamada: deja de ser de quien la suelta (ni
+// reclamo ni responsable) y, si no queda nadie, vuelve a pendiente para que la
+// tome otro. Un reclamo vivo de otra sesión no lo suelta nadie más que ella
+// (ErrTaskClaimedByOther); para eso está el plazo.
+func (s *TaskService) ReleaseTask(ctx context.Context, id, actorID string) error {
+	session := ""
+	if a := domain.AgentFrom(ctx); a != nil {
+		session = a.Session
+	}
 	task, err := s.repo.FindTask(id)
 	if err != nil {
 		return err
 	}
-	if ifStatus != "" && string(task.Status) != ifStatus {
-		return ErrTaskStatusChanged
+	released, err := s.repo.ReleaseClaim(id, actorID, session, s.clock())
+	if err != nil {
+		return err
+	}
+	if !released {
+		now, err := s.repo.FindTask(id)
+		if err != nil {
+			return err
+		}
+		return s.claimedByOther(now)
 	}
 	owners, err := s.repo.AssigneesOf(id)
 	if err != nil {
 		return err
 	}
-	mine := false
-	for _, o := range owners {
-		if o.ID == actorID {
-			mine = true
-		}
-	}
-	if task.Status == domain.ReportInProgress && len(owners) > 0 && !mine {
-		return ErrTaskClaimedByOther
-	}
-	if !mine {
-		if err := s.repo.AddAssignee(id, actorID); err != nil {
-			return err
-		}
-	}
-	if task.Status != domain.ReportInProgress {
+	if task.Status == domain.ReportInProgress && len(owners) == 0 &&
+		domain.CanTransition(task.Flow(), task.Status, domain.ReportPending) {
 		return s.MoveTask(ctx, id, actorID, domain.MoveTaskRequest{
-			StatusID: domain.SyntheticStatusID(task.ListID, domain.ReportInProgress),
+			StatusID: domain.SyntheticStatusID(task.ListID, domain.ReportPending),
 		})
 	}
 	s.publish("task:update", task.OrgID, task.ListID, task.ID)
 	return nil
+}
+
+// renewClaim: la sesión que escribe en una tarea que tiene alarga su plazo.
+// Sin sesión no hay plazo que alargar. Un fallo aquí no tumba la escritura que
+// ya se hizo: se dice en el log y el reclamo caduca a su hora.
+func (s *TaskService) renewClaim(ctx context.Context, taskID string) {
+	a := domain.AgentFrom(ctx)
+	if a == nil || a.Session == "" {
+		return
+	}
+	if err := s.repo.RenewClaim(taskID, a.Session, s.clock().Add(domain.ClaimLease)); err != nil {
+		lg.Error("renew claim on " + taskID + ": " + err.Error())
+	}
 }
 
 // resolveBlockers: las tareas de las que depende `t`, por id o por referencia,
@@ -950,6 +1076,16 @@ func (s *TaskService) MoveTask(ctx context.Context, id, userID string, req domai
 	if err := s.repo.MoveTask(id, next, newRank, resolvedAt); err != nil {
 		return err
 	}
+	s.renewClaim(ctx, id)
+	return s.afterStatusChange(ctx, task, userID, task.Status, next)
+}
+
+// afterStatusChange: lo que deja mover una tarjeta, se mueva por el tablero o
+// al reclamarla: la línea en el hilo, el evento del cliente, el del tablero y
+// el aviso.
+func (s *TaskService) afterStatusChange(ctx context.Context, task *domain.Task, userID string, from, next domain.ReportStatus) error {
+	id := task.ID
+	task.Status = from
 
 	// Todo cambio de estado deja su línea en el hilo; reordenar dentro de la
 	// misma columna no es un cambio y no deja nada. Cuál línea, y si lleva a
@@ -1084,6 +1220,10 @@ func (s *TaskService) Detail(id string) (*domain.TaskDetail, error) {
 	if t.HandoffByID != "" {
 		detail.HandoffBy = s.repo.DisplayName(t.HandoffByID)
 		detail.HandoffAgent = domain.SignedByAgent(t.HandoffVia, detail.HandoffBy, t.HandoffAgent)
+	}
+	if c := t.LiveClaim(s.clock()); c != nil {
+		c.Name = s.repo.DisplayName(c.UserID)
+		detail.Claim = c
 	}
 	detail.Keys = s.repo.ExternalKeysOf([]string{id})[id]
 	detail.Tickets = s.repo.TicketsOf(id)
@@ -1321,6 +1461,7 @@ func (s *TaskService) AddComment(ctx context.Context, taskID, userID, body strin
 	if err := s.repo.CreateComment(c); err != nil {
 		return nil, err
 	}
+	s.renewClaim(ctx, taskID)
 	s.publish("task:comment", task.OrgID, task.ListID, task.ID)
 	// Siempre de un compañero: este camino pide un usuario de cac. Así que va a
 	// los del hilo y no a la organización entera.

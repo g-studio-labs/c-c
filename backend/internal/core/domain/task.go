@@ -940,6 +940,9 @@ type MoveTaskRequest struct {
 	IfStatus string `json:"ifStatus" validate:"omitempty,oneof=pending in_progress resolved closed"`
 	AfterID  string `json:"afterId"`  // task it should follow (empty = top)
 	BeforeID string `json:"beforeId"` // task it should precede (empty = bottom)
+	// Agent: qué agente mueve. No firma nada; con su sesión renueva el plazo
+	// de su reclamo (command-and-control-606).
+	Agent *AgentStamp `json:"agent" validate:"omitempty"`
 }
 
 // MoveNodeRequest reorders a space/folder/list among its siblings.
@@ -1256,6 +1259,8 @@ type TaskDetail struct {
 	// `HandoffBy`, cuál. Sin esto salía firmado por la persona
 	// (command-and-control-522).
 	HandoffAgent *AgentSignature `json:"handoffAgent,omitempty"`
+	// Claim: quién la tiene ahora, si su reclamo sigue vivo (Item.LiveClaim).
+	Claim *TaskClaim `json:"claim,omitempty"`
 	// BlockedBy: de qué tareas depende, y si siguen abiertas. Ver ItemBlock.
 	BlockedBy []TaskBlocker `json:"blockedBy"`
 	// Decisions: las decisiones enlazadas a esta tarea, vigentes o no (una

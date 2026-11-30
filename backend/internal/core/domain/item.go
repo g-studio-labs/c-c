@@ -230,6 +230,17 @@ type Item struct {
 	// en el detalle y en el mapa de contexto (ver AgentSignature).
 	HandoffVia   string     `gorm:"type:varchar(20)" json:"-"`
 	HandoffAgent AgentStamp `gorm:"embedded;embeddedPrefix:handoff_agent_" json:"-"`
+	// ── Quién la tiene (command-and-control-606) ──
+	// Lo escribe sólo TaskRepository.Claim, en el mismo UPDATE que la pasa a en
+	// curso. Con sesión (un agente con token que la dice), el reclamo es de esa
+	// sesión y caduca en ClaimLeaseUntil; sin sesión es de la persona y no
+	// caduca, como antes. Nulas en las filas viejas a propósito: sin relleno, una
+	// tarea en curso sin reclamo se juzga por sus responsables (ver Claim).
+	ClaimUserID     *string    `gorm:"type:varchar(36)" json:"-"`
+	ClaimSession    *string    `gorm:"type:varchar(80)" json:"-"`
+	ClaimRole       *string    `gorm:"type:varchar(40)" json:"-"`
+	ClaimedAt       *time.Time `json:"-"`
+	ClaimLeaseUntil *time.Time `json:"-"`
 	CreatedByID  string     `gorm:"type:varchar(36)" json:"createdById,omitempty"`
 	// ArchivedAt hides an item from the internal board without deleting it. The
 	// report-facing API ignores it: a tenant watching its own report must not see
@@ -241,6 +252,41 @@ type Item struct {
 // IsChannel reports whether the item belongs to a tenant's channel — whose
 // numbering it uses, and whose board it may appear on.
 func (i *Item) IsChannel() bool { return i.ProjectID != "" }
+
+// ClaimLease: cuánto vive el reclamo de una sesión sin escribir en su tarea.
+// Cada escritura de la misma sesión lo renueva; una sesión muerta deja de
+// tenerla al cumplirse (command-and-control-606).
+const ClaimLease = 2 * time.Hour
+
+// TaskClaim: quién tiene la tarea ahora, si alguien la reclamó y su reclamo
+// sigue vivo. Lo que un agente necesita para comentar en vez de pisar.
+type TaskClaim struct {
+	UserID     string     `json:"userId"`
+	Name       string     `json:"name,omitempty"`
+	Session    string     `json:"session,omitempty"`
+	Role       string     `json:"role,omitempty"`
+	ClaimedAt  *time.Time `json:"claimedAt,omitempty"`
+	LeaseUntil *time.Time `json:"leaseUntil,omitempty"`
+}
+
+// LiveClaim: el reclamo vivo de la tarea a la hora `now`, o nil. Sólo una
+// tarea en curso tiene reclamo; uno de sesión muere al cumplirse su plazo.
+func (i *Item) LiveClaim(now time.Time) *TaskClaim {
+	if i.Status != ReportInProgress || i.ClaimUserID == nil || *i.ClaimUserID == "" {
+		return nil
+	}
+	if i.ClaimSession != nil && (i.ClaimLeaseUntil == nil || i.ClaimLeaseUntil.Before(now)) {
+		return nil
+	}
+	c := &TaskClaim{UserID: *i.ClaimUserID, ClaimedAt: i.ClaimedAt, LeaseUntil: i.ClaimLeaseUntil}
+	if i.ClaimSession != nil {
+		c.Session = *i.ClaimSession
+	}
+	if i.ClaimRole != nil {
+		c.Role = *i.ClaimRole
+	}
+	return c
+}
 
 // IsVisibleToChannel is the question the services actually ask: can the client
 // see this? Belonging to a channel is not enough — a retracted item still
