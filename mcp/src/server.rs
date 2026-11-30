@@ -3063,7 +3063,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "record_verdict",
-            "description": "The verifier's verdict on a piece of a goal: PASA or FALLA, with findings and evidence. It is `report_to_task` (the same structured internal comment on the piece) PLUS a `verdict` entry in the goal's registry, which is what the goal shows as the piece's last verdict. `agent.session` is required and must NOT be the session that claimed the piece: a verifier never verifies what its own session took (refused here before writing). Open the piece without the worker's summary: read the diff and run the checks yourself. Needs `tasks:write`.",
+            "description": "The verifier's verdict on a piece of a goal: PASA or FALLA, with findings and evidence. It is `report_to_task` (the same structured internal comment on the piece) PLUS a `verdict` entry in the goal's registry, which is what the goal shows as the piece's last verdict. `agent.session` is required and must NOT be a session that worked on the piece: refused here, before writing, if it claimed it, wrote its handoff or left any comment on it that is not a verdict, even when the claim is gone (released, expired or not in progress). That is what this tool can check from what cac answers; the server will enforce it itself in a later phase, and a token can still invent a session, so the human merge is the real guard. Open the piece without the worker's summary: read the diff and run the checks yourself. Needs `tasks:write`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -6706,8 +6706,10 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 "this task is not a piece of a goal: for a plain task use report_to_task",
             )?;
             let task_id = detail.pointer("/task/id").and_then(|v| v.as_str()).unwrap_or(&id).to_string();
-            if detail.pointer("/claim/session").and_then(|v| v.as_str()) == Some(session) {
-                return Err("your session took this piece: a verifier never verifies what its own session claimed. Ask another session to verify it".into());
+            if let Some(how) = session_worked_on(&detail, session) {
+                return Err(format!(
+                    "your session {how}: a verifier never verifies what its own session worked on. Ask another session to verify it"
+                ));
             }
             let text = report_markdown(&report);
             let mut comment = json!({ "body": text, "visibility": "internal" });
@@ -8680,6 +8682,34 @@ fn agent_arg(args: &Value) -> Result<Option<Value>, String> {
         }
     }
     Ok(Some(Value::Object(out)))
+}
+
+/// Un informe de veredicto: PASA o FALLA, que es lo único que un verificador
+/// escribe en una pieza. Un informe `listo` o un comentario es trabajo.
+fn is_verdict_body(body: &str) -> bool {
+    body.starts_with("**Veredicto: PASA**") || body.starts_with("**Veredicto: FALLA**")
+}
+
+/// Cómo ya tocó esta sesión la pieza, si lo hizo: la reclamó, escribió su
+/// «dónde quedó» o dejó cualquier comentario que no sea un veredicto. Se mira
+/// aunque ya no haya reclamo vivo (soltada, caducada, fuera de en curso): quien
+/// hizo el trabajo no lo verifica. Es lo que el MCP puede comprobar con lo que
+/// cac contesta; la puerta del servidor (fase 3) lo hará allí.
+fn session_worked_on(detail: &Value, session: &str) -> Option<&'static str> {
+    if detail.pointer("/claim/session").and_then(|v| v.as_str()) == Some(session) {
+        return Some("claimed this piece");
+    }
+    if detail.pointer("/handoffAgent/session").and_then(|v| v.as_str()) == Some(session) {
+        return Some("wrote this piece's handoff");
+    }
+    let comments = detail.get("comments").and_then(|c| c.as_array())?;
+    comments
+        .iter()
+        .any(|c| {
+            c.pointer("/agent/session").and_then(|v| v.as_str()) == Some(session)
+                && !is_verdict_body(c.get("body").and_then(|b| b.as_str()).unwrap_or(""))
+        })
+        .then_some("commented on this piece")
 }
 
 /// Lo que `goal_note` deja escribir. El partir lo escribe `split_goal` y el
@@ -13650,7 +13680,8 @@ mod tests {
             "**Si paras, suéltala**",
             "`update_task release: true`",
             "**Toda escritura lleva `agent`",
-            "fusiona una\n   persona que no lanzó al agente",
+            "fusiona una persona que no lanzó\n   al agente**",
+            "aunque el reclamo ya no esté vivo",
             "no tiene `visibility`",
             "**Tu id sale de\n  la línea «Tu sesión en cac: …» que imprime el arranque**",
             "**Cada sesión de\n  fondo manda el suyo, nunca el del orquestador que la lanzó**",
@@ -13835,6 +13866,33 @@ mod tests {
 
         let (cfg, _) = fake_cac(move |_, _, _| detail(Value::Null, None));
         assert!(call_tool(&cfg, "record_verdict", &args("verifier")).unwrap_err().contains("not a piece of a goal"));
+
+        // Sin reclamo vivo (soltada, caducada, fuera de en curso) la sesión que
+        // hizo el trabajo tampoco lo verifica: lo delatan su handoff o sus
+        // comentarios. Un veredicto suyo anterior, o el trabajo de otra sesión, no.
+        let with = |extra: Value| {
+            let mut d = detail(Value::Null, Some("g1"));
+            for (k, v) in extra.as_object().unwrap() {
+                d[k] = v.clone();
+            }
+            d
+        };
+        let refused = |d: Value, session: &str, what: &str| {
+            let (cfg, log) = fake_cac(move |_, _, _| d.clone());
+            let err = call_tool(&cfg, "record_verdict", &args(session)).unwrap_err();
+            assert!(err.contains(what), "{err}");
+            assert!(log.lock().unwrap().iter().all(|(m, _, _)| m == "GET"), "escribió algo que debía negar");
+        };
+        let allowed = |d: Value, session: &str| {
+            let (cfg, _) = fake_cac(move |m, _, _| if m == "GET" { d.clone() } else { json!({ "id": "e1" }) });
+            call_tool(&cfg, "record_verdict", &args(session)).unwrap();
+        };
+        refused(with(json!({ "handoffAgent": { "of": "Ana", "role": "builder", "session": "worker" } })), "worker", "wrote this piece's handoff");
+        refused(with(json!({ "comments": [{ "body": "**Veredicto: listo** · builder", "agent": { "session": "worker" } }] })), "worker", "commented on this piece");
+        refused(with(json!({ "comments": [{ "body": "voy por la mitad", "agent": { "session": "worker" } }] })), "worker", "commented on this piece");
+        allowed(with(json!({ "handoffAgent": { "session": "worker" }, "comments": [{ "body": "x", "agent": { "session": "worker" } }] })), "verifier");
+        allowed(with(json!({ "comments": [{ "body": "**Veredicto: FALLA** · reviewer\n\nx", "agent": { "session": "verifier" } }] })), "verifier");
+        allowed(with(json!({ "comments": [{ "body": "**Veredicto: PASA** · reviewer", "agent": { "session": "verifier" } }, { "body": "de una persona" }] })), "verifier");
     }
 
     /// Las demás herramientas: crear, editar (campos y estado), la nota del
