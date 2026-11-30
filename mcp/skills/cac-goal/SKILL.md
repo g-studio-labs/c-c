@@ -53,7 +53,9 @@ Lees la meta (`get_goal`), y no escribes código.
    (`blockedBy` o `after`), o se parten distinto: `split_goal` contesta 409
    `pieces-overlap` con los pares y no crea nada.
 3. `split_goal`: cada pieza con `title`, `brief` que un trabajador entienda sin
-   más contexto, `touches`, `reviewerUserId` si lo sabes. **Mira
+   más contexto, `touches` y **`reviewerUserId`**: quien la fusionará, que no
+   es quien lanza al agente. Es obligatorio: con él `claim_next` frena al
+   revisor que ya tiene su tope en vuelo (PR abiertas más piezas en curso). **Mira
    `autonomyLowered`**: esas piezas esperan a una persona, y `claim_next` no se
    las dará a nadie hasta entonces. Díselo al dueño (`create_request`).
 4. Deja la meta en `specified` y pide al dueño que la active.
@@ -69,7 +71,9 @@ Lees la meta (`get_goal`), y no escribes código.
    estás; después **`claim_next`** con `goalId` (o `spaceId`) y tu `agent`.
 2. Si contesta `claimed: false`, lee el `reason` y la cuenta: dice si esperas,
    avisas a una persona o te vas (`all-manual` es de una persona; `all-taken`
-   son pieza de otros: **no se las quitas**). No preguntes en bucle.
+   son pieza de otros: **no se las quitas**; `budget-spent` es que la meta gastó
+   su presupuesto y sólo el dueño en persona lo sube; `reviewer-at-capacity`,
+   que sus revisores ya tienen su tope en vuelo). No preguntes en bucle.
 3. Con la pieza: tu worktree propio, **la ref en la rama y en el PR**, y sólo lo
    que dicen su `brief` y su `touches`. Si necesitas tocar otra ruta, párate: es
    un replan, no una licencia.
@@ -105,4 +109,4 @@ Lees la meta (`get_goal`), y no escribes código.
 (trae las metas activas), `get_task` (trae `goal` en una pieza), `update_task`,
 `report_to_task`, `record_decision` y `create_request`.
 
-<!-- cac-goal v1 -->
+<!-- cac-goal v2 -->
