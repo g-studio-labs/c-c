@@ -7,6 +7,15 @@
     "edit": "Editar",
     "confirm": "Confirmar"
   },
+  "appMenu": {
+    "about": "Acerca de {{name}}",
+    "hide": "Ocultar {{name}}",
+    "hideOthers": "Ocultar otros",
+    "showAll": "Mostrar todo",
+    "services": "Servicios",
+    "quit": "Salir de {{name}}",
+    "version": "Versión {{version}}"
+  },
   "language": {
     "label": "Idioma",
     "system": "El del sistema",
