@@ -216,7 +216,7 @@ class Screens(unittest.TestCase):
 
     def test_the_screens_the_task_names_exist(self):
         listed = run(SCRIPT, "--list").stdout.split()
-        for screen in ("requests", "organization", "my-work", "task", "goals"):
+        for screen in ("requests", "organization", "my-work", "task", "goals", "doc"):
             self.assertIn(screen, listed)
 
     def test_the_task_screen_opens_a_task_the_server_serves_by_its_id(self):
@@ -249,6 +249,15 @@ class Screens(unittest.TestCase):
         self.assertIn("maim -u", script)
         self.assertIn('maim -u ${wid:+-i "$wid"}', script)
         self.assertIn("getwindowgeometry", script)
+
+    def test_the_doc_screen_is_seen_by_a_superadmin_and_served(self):
+        # Without it the review's verdicts are not drawn, and the capture
+        # cannot show them (command-and-control-616).
+        script = open(SCRIPT).read()
+        server = open(os.path.join(HERE, "..", "desktop", "examples", "visual_server.rs")).read()
+        self.assertIn("[doc]=1", script)
+        self.assertIn('"superadmin":true', script)
+        self.assertIn('get("/api/v1/docs/space/a")', server)
 
     def test_every_screen_launches_with_a_link_the_app_opens(self):
         links = open(SCRIPT).read()
