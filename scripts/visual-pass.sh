@@ -23,6 +23,8 @@ declare -A LINKS=(
   [organization]="cac://organization"
   [authority]="cac://organization?tab=authority"
   [task]="cac://tasks?task=7b1f3c2e-5a4d-4e8b-9c6a-1d2e3f4a5b6c"
+  [goals-list]="cac://goals"
+  [goals]="cac://goals?goal=3c9e5a7d-1f2b-4c8e-8a6d-9b4f2e1d7c35"
 )
 
 if [[ "${1:-}" == --list ]]; then

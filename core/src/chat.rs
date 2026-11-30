@@ -935,6 +935,7 @@ impl Chat {
         match self.core.open_link(href).await {
             LinkOpened::Opened => link,
             LinkOpened::Organization => ThreadLink::Organization,
+            LinkOpened::Goals { id } => ThreadLink::Goals { id },
             LinkOpened::Browser { url } => ThreadLink::Web { url },
             LinkOpened::Failed => ThreadLink::Unknown,
         }
@@ -1464,6 +1465,8 @@ pub enum ThreadLink {
     Place,
     /// La pantalla de la organización, que abre quien pinta.
     Organization,
+    /// Las metas, que también abre quien pinta, con esta abierta si la hay.
+    Goals { id: Option<String> },
     /// De cac, pero esta app todavía no lo abre: una llamada.
     NotHere,
     /// No se sabe abrir, o ya no está.

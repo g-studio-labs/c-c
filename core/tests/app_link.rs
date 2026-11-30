@@ -119,6 +119,7 @@ async fn what_is_not_a_screen_here_goes_to_the_web_or_is_said() {
     assert_eq!(requests.highlight.as_deref(), Some("req-7"));
 
     assert_eq!(core.open_link("cac://organization").await, LinkOpened::Organization);
+    assert_eq!(core.open_link("cac://goals?goal=ops-g3").await, LinkOpened::Goals { id: Some("ops-g3".into()) });
     assert_eq!(core.open_link("cac://servers/x").await, LinkOpened::Browser { url: format!("{base}/app/servers/x") });
     assert_eq!(core.open_link("https://example.com/a").await, LinkOpened::Browser { url: "https://example.com/a".into() });
     assert_eq!(core.open_link("/chat?space=de-nadie").await, LinkOpened::Failed);

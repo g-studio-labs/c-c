@@ -44,6 +44,11 @@ pub(crate) fn take_org_tab(cx: &mut App) -> Option<String> {
     cx.global_mut::<RequestedOrgTab>().0.take()
 }
 
+/// Quién abre las metas: lo mismo, el espacio de trabajo.
+struct GoalsOpener(Rc<dyn Fn(Option<String>, &mut App)>);
+
+impl Global for GoalsOpener {}
+
 /// La etiqueta del aviso que dice que un enlace no se pudo abrir. Una sola:
 /// el siguiente sustituye al anterior.
 const FAILED_TAG: &str = "link:failed";
@@ -55,6 +60,16 @@ pub(crate) fn on_open_organization(cx: &mut App, open: impl Fn(&mut App) + 'stat
 pub(crate) fn open_organization(cx: &mut App) {
     if let Some(open) = cx.try_global::<OrganizationOpener>().map(|opener| opener.0.clone()) {
         open(cx);
+    }
+}
+
+pub(crate) fn on_open_goals(cx: &mut App, open: impl Fn(Option<String>, &mut App) + 'static) {
+    cx.set_global(GoalsOpener(Rc::new(open)));
+}
+
+pub(crate) fn open_goals(id: Option<String>, cx: &mut App) {
+    if let Some(open) = cx.try_global::<GoalsOpener>().map(|opener| opener.0.clone()) {
+        open(id, cx);
     }
 }
 
@@ -70,6 +85,7 @@ fn settle(opened: LinkOpened, href: &str, cx: &mut App) {
             cx.set_global(RequestedOrgTab(org_tab_of(href)));
             open_organization(cx)
         }
+        LinkOpened::Goals { id } => open_goals(id, cx),
         LinkOpened::Browser { url } => cx.open_url(&url),
         LinkOpened::Failed => cx.show_system_notification(SystemNotification {
             tag: SharedString::from(FAILED_TAG),

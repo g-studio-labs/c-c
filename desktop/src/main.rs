@@ -35,6 +35,7 @@ mod docs_module;
 mod editor;
 mod file_log;
 mod files;
+mod goals;
 mod identity;
 mod inbox;
 mod lang;

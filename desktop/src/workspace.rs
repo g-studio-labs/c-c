@@ -78,6 +78,9 @@ struct RailCount {
 enum Aside {
     Organization,
     Invitations,
+    /// Las metas (command-and-control-606): tapan la vista como la
+    /// organización, con el panel del módulo en el que se estaba.
+    Goals,
     /// El perfil, uno nuevo cada vez: lo escrito sin guardar no vuelve.
     Profile(Entity<ProfileView>),
 }
@@ -163,6 +166,7 @@ pub struct Workspace {
     /// La pantalla de la organización y la de las invitaciones recibidas.
     organization: Entity<crate::organization::OrgView>,
     received: Entity<crate::organization::received::ReceivedView>,
+    goals: Entity<crate::goals::GoalsView>,
     aside: Option<Aside>,
     /// Lo que había abierto la última vez que se miró con la pantalla de al
     /// lado delante: abrir otra tarea u otro documento, o entrar en un
@@ -280,6 +284,12 @@ impl Workspace {
         crate::links::on_open_organization(cx, move |cx| {
             let _ = this.update(cx, |this, cx| this.open_aside(Aside::Organization, cx));
         });
+        // Las metas: desde el panel o un enlace (`cac://goals?goal=…`).
+        let goals = cx.new(crate::goals::GoalsView::new);
+        let this = cx.entity().downgrade();
+        crate::links::on_open_goals(cx, move |goal, cx| {
+            let _ = this.update(cx, |this, cx| this.open_goals(goal, cx));
+        });
         let on_connect = [
             // Lo que sabe cambia desde otro hilo (mirar la máquina, instalar):
             // el punto del menú se repinta con ello.
@@ -306,6 +316,7 @@ impl Workspace {
             servers: cx.new(|_| crate::platform::servers::ServersView::new()),
             organization,
             received: cx.new(|_| crate::organization::received::ReceivedView::new()),
+            goals,
             aside: None,
             aside_seen: Opened::default(),
             _on_organization: on_organization,
@@ -1215,11 +1226,17 @@ impl Workspace {
         match &aside {
             Aside::Organization => self.organization.update(cx, |view, cx| view.reopened(cx)),
             Aside::Invitations => self.received.update(cx, |view, cx| view.load(cx)),
-            Aside::Profile(_) => {}
+            Aside::Goals | Aside::Profile(_) => {}
         }
         self.aside = Some(aside);
         self.aside_seen = Self::opened(cx);
         cx.notify();
+    }
+
+    /// Las metas, con una abierta si se pidió. Se vuelve a leer siempre.
+    pub(crate) fn open_goals(&mut self, goal: Option<String>, cx: &mut Context<Self>) {
+        self.goals.update(cx, |view, cx| view.reopened(goal, cx));
+        self.open_aside(Aside::Goals, cx);
     }
 
     /// Se cierra sólo con un gesto de quien mira (el riel, el árbol, un clic
@@ -1408,6 +1425,34 @@ impl Workspace {
             }))
             .child(Icon::new(Lucide::NotebookPen).size_4())
             .child(tr(cx, "nav:item.notes"))
+            .test_support()
+    }
+
+    fn aside_is_goals(&self) -> bool {
+        matches!(self.aside, Some(Aside::Goals))
+    }
+
+    /// «Metas», en el panel de Trabajo: las metas de la organización.
+    fn goals_row(&self, active: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (muted, hover, foreground) = (theme.muted_foreground, theme.sidebar_accent, theme.sidebar_foreground);
+        div()
+            .id("panel-goals")
+            .h(px(PANEL_ROW_HEIGHT))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .px_1()
+            .mx_1()
+            .rounded(px(8.))
+            .leading_sm()
+            .when(active, |this| this.bg(hover).font_weight(FontWeight::MEDIUM))
+            .when(!active, |this| this.text_color(muted).hover(move |style| style.bg(hover.opacity(0.5)).text_color(foreground)))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| this.open_goals(None, cx)))
+            .child(Icon::new(Lucide::Flag).size_4())
+            .child(tr(cx, "work:goals.title"))
             .test_support()
     }
 
@@ -2101,6 +2146,7 @@ impl Workspace {
             .child(self.requests_row(on_requests, waiting, cx))
             .child(self.overview_row(on_overview, cx))
             .child(self.notes_row(on_notes, cx))
+            .child(self.goals_row(self.aside_is_goals(), cx))
             // Filtra lo que ya está en el panel; no es el buscador.
             .child(
                 div().mt_1().px_2().py_1().child(
@@ -2272,6 +2318,7 @@ impl Render for Workspace {
             match aside {
                 Aside::Organization => self.organization.clone().into_any_element(),
                 Aside::Invitations => self.received.clone().into_any_element(),
+                Aside::Goals => self.goals.clone().into_any_element(),
                 Aside::Profile(view) => view.clone().into_any_element(),
             }
         } else if snapshot.comms.on_screen && snapshot.comms.on_wall {
@@ -2444,6 +2491,12 @@ mod tests {
     mod organization {
         use super::*;
         include!("organization/tests.rs");
+    }
+
+    /// Las metas, en el panel de Trabajo y en su pantalla.
+    mod goals {
+        use super::*;
+        include!("goals_tests.rs");
     }
 
     fn org(id: &str, name: &str) -> serde_json::Value {

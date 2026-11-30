@@ -394,6 +394,10 @@ impl WallView {
                     Backend::core(cx).wall().close_post();
                     crate::links::open_organization(cx);
                 }
+                cac_core::ThreadLink::Goals { id } => {
+                    Backend::core(cx).wall().close_post();
+                    crate::links::open_goals(id, cx);
+                }
                 cac_core::ThreadLink::NotHere => {
                     let text = tr(cx, "common:misc.notInThisApp");
                     view.update(cx, |this, cx| {

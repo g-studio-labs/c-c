@@ -174,6 +174,9 @@ pub struct TaskView {
     asking: Option<Asking>,
     /// El foco mientras se pregunta: Escape la cancela y Enter la acepta.
     confirm_focus: FocusHandle,
+    /// La meta de la que es pieza la tarea abierta, para nombrarla en su
+    /// chip: de qué meta (su id) y la meta cuando llega.
+    goal_chip: Option<(String, Option<cac_core::Goal>)>,
     _task_closed: Subscription,
 }
 
@@ -333,12 +336,39 @@ impl TaskView {
             confirm_focus: cx.focus_handle(),
             // Cerrada la página ya no se pinta, así que no es al pintar
             // donde se tiran sus imágenes: una captura decodificada pesa.
+            goal_chip: None,
             _task_closed: cx.observe(&Backend::snapshot(cx), |this, snapshot, cx| {
                 if snapshot.read(cx).task.task_id.is_none() {
                     this.thumbs.clear();
                 }
+                let wanted = snapshot.read(cx).task.detail.as_ref().and_then(|detail| detail.task.goal_id.clone()).filter(|id| !id.is_empty());
+                if wanted.as_ref() != this.goal_chip.as_ref().map(|(id, _)| id) {
+                    this.goal_chip = wanted.clone().map(|id| (id, None));
+                    if let Some(id) = wanted {
+                        this.load_goal_chip(id, cx);
+                    }
+                }
             }),
         }
+    }
+
+    /// Pide la meta de la pieza para poner su nombre en el chip. Si no se
+    /// deja leer, el chip se queda en «Meta: …» y sigue llevando a ella.
+    fn load_goal_chip(&mut self, goal_id: String, cx: &mut Context<Self>) {
+        let asked = goal_id.clone();
+        let answer = Backend::ask(cx, move |core| async move { core.goals().goal(&asked).await });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(goal)) = answer.await else { return };
+            this.update(cx, |this, cx| {
+                if let Some((id, slot)) = this.goal_chip.as_mut().filter(|(id, _)| *id == goal_id) {
+                    let _ = id;
+                    *slot = Some(goal);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Deja dicho en el cajón algo que no se pudo hacer con esa tarea.
@@ -2038,6 +2068,43 @@ impl TaskView {
             )
         });
 
+        // De qué meta es pieza (command-and-control-606): un chip que la nombra
+        // y lleva a ella. La tarea se cierra: la meta se abre en su pantalla.
+        let goal = sheet.goal_id.as_ref().map(|goal_id| {
+            let here = locale(cx);
+            let named = self.goal_chip.as_ref().filter(|(id, _)| id == goal_id).and_then(|(_, goal)| goal.as_ref());
+            let text = match named {
+                Some(goal) => cac_core::text_with(here, "work:goals.chip", &[("title", &goal.title)]),
+                None => tr(cx, "work:goals.chipLoading"),
+            };
+            let (open, hint) = (goal_id.clone(), tr(cx, "work:goals.chipHint"));
+            let primary = cx.theme().primary;
+            property(
+                rail_label(Lucide::Flag, tr(cx, "work:goals.railLabel"), cx),
+                div()
+                    .id("task-goal-chip")
+                    .flex()
+                    .items_center()
+                    .px_2()
+                    .py_0p5()
+                    .rounded(px(4.))
+                    .bg(primary.opacity(0.15))
+                    .text_color(primary)
+                    .leading_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .cursor_pointer()
+                    .aria_label(text.clone())
+                    .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+                    .on_click(move |_, _, cx| {
+                        Backend::core(cx).tasks().close();
+                        crate::links::open_goals(Some(open.clone()), cx);
+                    })
+                    .child(text)
+                    .test_support()
+                    .into_any_element(),
+            )
+        });
+
         // Lo que el servidor fue anotando («status: x → y», a quién se le
         // dio, cada commit que la nombra), aquí y no entre los comentarios.
         // jose (17-nov-2026), mirando la tarea de un cliente: «sale acá
@@ -2180,6 +2247,7 @@ impl TaskView {
             .child(property(rail_label(Lucide::Tag, tr(cx, "work:task.tags"), cx), tags.pb(px(2.)).into_any_element()))
             .child(property(rail_label(Lucide::Users, tr(cx, "work:task.assignees"), cx), assignees.into_any_element()))
             .children(blockers)
+            .children(goal)
             .child(property(rail_label(Lucide::Calendar, tr(cx, "work:task.due"), cx), due.into_any_element()))
             .children(activity)
     }
@@ -5994,6 +6062,27 @@ mod tests {
 
     fn open_task_id(cx: &mut TestAppContext) -> Option<String> {
         cx.update(|cx| Backend::snapshot(cx).read(cx).task.task_id.clone())
+    }
+
+    /// Una pieza de meta lleva el chip «Meta: …» con el nombre de su meta, y
+    /// pulsarlo cierra la tarea para ir a la meta.
+    ///
+    /// Roturas que atrapa: ningún chip en la hoja de una pieza; un chip que
+    /// dice el id en vez del título de la meta; un chip que no lleva a ningún
+    /// sitio (o que deja la tarea encima de la meta).
+    #[gpui_kit::test]
+    fn a_goal_piece_shows_its_goal_in_a_chip_that_leaves_the_task(cx: &mut TestAppContext) {
+        let server = server();
+        server.mount(Mock::given(method("GET")).and(path("/api/v1/goals/goal1")).respond_with(ok(json!({
+            "id": "goal1", "ref": "a-g1", "title": "Cerrar las brechas", "status": "active", "progress": { "total": 1 },
+        }))));
+        let window = open(&server, cx);
+        open_first_task(window, cx);
+        wait_until(cx, "el chip dice la meta", |cx| on_screen(window, "task-goal-chip", cx) && label_of(window, "task-goal-chip", cx) == "Meta: Cerrar las brechas");
+
+        click(window, "task-goal-chip", cx);
+        wait_until(cx, "la tarea se cierra", |cx| open_task_id(cx).is_none());
+        stop(cx);
     }
 
     /// La madre y las tareas a las que espera se abren desde su nombre.

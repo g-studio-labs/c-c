@@ -216,7 +216,7 @@ class Screens(unittest.TestCase):
 
     def test_the_screens_the_task_names_exist(self):
         listed = run(SCRIPT, "--list").stdout.split()
-        for screen in ("requests", "organization", "my-work", "task"):
+        for screen in ("requests", "organization", "my-work", "task", "goals"):
             self.assertIn(screen, listed)
 
     def test_the_task_screen_opens_a_task_the_server_serves_by_its_id(self):
@@ -227,6 +227,15 @@ class Screens(unittest.TestCase):
         # The app only asks by id for a uuid; anything else it asks tasks/by-ref/…, which the fake does not serve.
         self.assertRegex(written, r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
         self.assertIn(f'const TASK_ID: &str = "{written}";', server)
+
+    def test_the_goals_screen_opens_a_goal_the_server_serves_by_its_id(self):
+        import re
+        links = open(SCRIPT).read()
+        server = open(os.path.join(HERE, "..", "desktop", "examples", "visual_server.rs")).read()
+        written = re.search(r'\[goals\]="cac://goals\?goal=([^"]+)"', links).group(1)
+        self.assertIn(f'const GOAL_ID: &str = "{written}";', server)
+        # The task's chip names the same goal, so the «task» capture shows it too.
+        self.assertIn('detail["task"]["goalId"] = json!(GOAL_ID);', server)
 
     def test_what_the_fake_does_not_serve_is_said_and_every_pass_compares_its_pictures(self):
         script = open(SCRIPT).read()
@@ -243,7 +252,7 @@ class Screens(unittest.TestCase):
 
     def test_every_screen_launches_with_a_link_the_app_opens(self):
         links = open(SCRIPT).read()
-        for route in ("cac://requests", "cac://organization", "cac://tasks?task="):
+        for route in ("cac://requests", "cac://organization", "cac://tasks?task=", "cac://goals?goal="):
             self.assertIn(route, links)
 
 
