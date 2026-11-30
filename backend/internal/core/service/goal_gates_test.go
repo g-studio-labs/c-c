@@ -513,10 +513,32 @@ type claimResult struct {
 	err error
 }
 
+// netForAHang: sólo una red para que una regresión a un candado que espera no
+// cuelgue la suite entera. No es una aserción de tiempo: lo correcto contesta
+// en milisegundos y nadie mide cuánto.
+const netForAHang = 2 * time.Minute
+
+// claimWithin: un ClaimNext que no puede quedarse esperando.
+func (f *goalFixture) claimWithin(t *testing.T, session string, scope repository.ClaimScope) claimResult {
+	t.Helper()
+	done := make(chan claimResult, 1)
+	go func() {
+		got, err := f.goals.ClaimNext(asAgent(session), "u-ana", scope)
+		done <- claimResult{got, err}
+	}()
+	select {
+	case r := <-done:
+		return r
+	case <-time.After(netForAHang):
+		t.Fatal("ClaimNext se quedó esperando un candado: tenía que saltarse la pieza")
+		return claimResult{}
+	}
+}
+
 // claimRace: dos ClaimNext de verdad a la vez. Una `Gate` retiene al primero
-// con su pieza ya en curso y sin commit, y se suelta cuando el segundo espera
-// el candado del revisor (se mira en pg_stat_activity, sin reloj) o ya
-// contestó, que es lo que pasa si no hay candado.
+// con su pieza ya en curso, el candado de su revisor tomado y sin commit; el
+// segundo corre entero mientras tanto (con try-lock no espera a nadie) y
+// después se suelta al primero.
 func (f *goalFixture) claimRace(t *testing.T, scope repository.ClaimScope) (claimResult, claimResult) {
 	t.Helper()
 	arrived, gate := make(chan struct{}), make(chan struct{})
@@ -528,43 +550,18 @@ func (f *goalFixture) claimRace(t *testing.T, scope repository.ClaimScope) (clai
 		}
 	})
 	defer f.tasks.repo.SetClaimHook(nil)
-	first, second := make(chan claimResult, 1), make(chan claimResult, 1)
+	first := make(chan claimResult, 1)
 	go func() {
 		got, err := f.goals.ClaimNext(asAgent("s1"), "u-ana", scope)
 		first <- claimResult{got, err}
 	}()
 	<-arrived
-	go func() {
-		got, err := f.goals.ClaimNext(asAgent("s2"), "u-ana", scope)
-		second <- claimResult{got, err}
+	var other claimResult
+	func() {
+		defer close(gate)
+		other = f.claimWithin(t, "s2", scope)
 	}()
-	var other *claimResult
-	for other == nil {
-		select {
-		case r := <-second:
-			other = &r
-			continue
-		default:
-		}
-		var waiting int64
-		if err := f.db.Raw(`SELECT COUNT(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory'`).
-			Scan(&waiting).Error; err != nil {
-			close(gate)
-			t.Fatal(err)
-		}
-		if waiting > 0 {
-			break
-		}
-		time.Sleep(5 * time.Millisecond) // sondeo de una condición, no un plazo
-	}
-	close(gate)
-	mine := <-first
-	if other == nil {
-		r := <-second
-		other = &r
-	}
-	return mine, *other
+	return <-first, other
 }
 
 func (f *goalFixture) raceForOneSlot(t *testing.T) repository.ClaimScope {
@@ -586,34 +583,114 @@ func (f *goalFixture) beaInFlight(t *testing.T) int64 {
 }
 
 // Dos agentes piden a la vez piezas del mismo revisor, al que le queda un
-// hueco: uno se la lleva y el otro oye `reviewer-at-capacity`.
+// hueco: uno se la lleva y el otro no pasa el tope. El segundo encuentra el
+// candado del revisor ocupado y se salta su pieza sin esperar; cuando el
+// primero termina, el revisor está lleno de verdad.
 //
 // Roturas que atrapa: no tomar el candado del revisor (el segundo no ve el
 // reclamo sin commit y se lleva la otra: 2 en vuelo con tope 1); tomarlo pero
-// no volver a contar; contar con un `>` que deja pasar uno más.
+// no volver a contar; contar con un `>` que deja pasar uno más; esperar el
+// candado en vez de saltar (se queda esperando al primero, que no termina
+// hasta que el segundo conteste).
 func TestTwoClaimsAtOnceDoNotPassTheReviewersCap(t *testing.T) {
 	f, cleanup := goalDB(t)
 	defer cleanup()
-	mine, other := f.claimRace(t, f.raceForOneSlot(t))
+	scope := f.raceForOneSlot(t)
+	mine, other := f.claimRace(t, scope)
 	if mine.err != nil || mine.got.Task.Task.ID != "p-x" {
 		t.Fatalf("el primero se lleva p-x: %+v %v", mine.got, mine.err)
 	}
+	if other.got != nil {
+		t.Fatalf("el segundo se llevó %s con el revisor en su tope", other.got.Task.Task.ID)
+	}
+	if r := nothingReady(t, other.err); r != domain.NothingAllTaken {
+		t.Fatalf("mientras el primero reclama, la otra la está tomando alguien: %s", r)
+	}
+	if n := f.beaInFlight(t); n != 1 {
+		t.Fatalf("Bea tiene %d en vuelo con tope 1", n)
+	}
 	var capErr *domain.ReviewerAtCapacityError
-	if !errors.As(other.err, &capErr) {
-		got := ""
-		if other.got != nil {
-			got = other.got.Task.Task.ID
+	if r := f.claimWithin(t, "s3", scope); !errors.As(r.err, &capErr) {
+		t.Fatalf("ya con el commit, el revisor está lleno: %+v %v", r.got, r.err)
+	}
+}
+
+// Si otro reclamo del mismo revisor hace commit entre la consulta que eligió
+// la pieza y el candado, el recuento con el candado tomado lo ve: la consulta
+// no (su foto es de antes). El otro reclamo corre entero, por otra conexión,
+// dentro del gancho de ese hueco.
+//
+// Rotura que atrapa: tomar el candado y fiarse de la cuenta de la consulta
+// (no volver a contar): 2 en vuelo con tope 1.
+func TestTheCapIsCountedAgainOnceTheReviewerIsLocked(t *testing.T) {
+	f, cleanup := goalDB(t)
+	defer cleanup()
+	scope := f.raceForOneSlot(t)
+	var other claimResult
+	var fired atomic.Bool
+	f.goals.goals.SetPickHook(func() {
+		if fired.CompareAndSwap(false, true) {
+			other = f.claimWithin(t, "s2", scope)
 		}
-		t.Fatalf("el segundo tenía que oír reviewer-at-capacity y se llevó %q (%v)", got, other.err)
+	})
+	defer f.goals.goals.SetPickHook(nil)
+	mine := f.claimWithin(t, "s1", scope)
+	if other.err != nil || other.got.Task.Task.ID != "p-y" {
+		t.Fatalf("el de en medio se salta p-x (tomada) y se lleva p-y: %+v %v", other.got, other.err)
+	}
+	if mine.got != nil {
+		t.Fatalf("el primero se llevó %s con Bea ya en su tope", mine.got.Task.Task.ID)
 	}
 	if n := f.beaInFlight(t); n != 1 {
 		t.Fatalf("Bea tiene %d en vuelo con tope 1", n)
 	}
 }
 
-// Y si al segundo, tras esperar, el revisor ya no le cabe, se salta esa pieza
-// y se lleva la siguiente que sí puede (una sin revisor), en vez de irse sin
-// nada. Rotura que atrapa: rendirse en cuanto la elegida resulta llena.
+// Con el candado de un revisor tomado por otra transacción abierta (otro
+// reclamo en otra réplica), claim-next da la pieza de otro revisor sin
+// quedarse esperando. Rotura que atrapa: volver al candado que espera
+// (`pg_advisory_xact_lock`), que con dos reclamos cruzados se interbloquea.
+func TestABusyReviewerIsSkippedWithoutWaiting(t *testing.T) {
+	f, cleanup := goalDB(t)
+	defer cleanup()
+	g := f.goal(t, "g-1", "space-1", domain.GoalActive)
+	f.piece(t, "p-bea", g.ID, "0.1", domain.AutonomyAuto, domain.ReportPending)
+	f.piece(t, "p-ana", g.ID, "0.5", domain.AutonomyAuto, domain.ReportPending)
+	f.reviewedBy(t, "p-bea", "u-bea")
+	f.reviewedBy(t, "p-ana", "u-ana")
+	other := f.db.Begin()
+	defer other.Rollback()
+	if err := other.Exec(`SELECT pg_advisory_xact_lock(hashtext('goal-reviewer:u-bea'))`).Error; err != nil {
+		t.Fatal(err)
+	}
+	r := f.claimWithin(t, "s1", repository.ClaimScope{GoalID: g.ID})
+	if r.err != nil || r.got.Task.Task.ID != "p-ana" {
+		t.Fatalf("Bea está ocupada: se da la de Ana (%+v %v)", r.got, r.err)
+	}
+}
+
+// Una pieza sin revisor no toma candado: ni siquiera el de un revisor vacío.
+// Con `goal-reviewer:` tomado por otra transacción, la pieza se da igual.
+// Rotura que atrapa: tomar el candado para todas las piezas.
+func TestAPieceWithoutAReviewerTakesNoLock(t *testing.T) {
+	f, cleanup := goalDB(t)
+	defer cleanup()
+	g := f.goal(t, "g-1", "space-1", domain.GoalActive)
+	f.piece(t, "p-free", g.ID, "0.1", domain.AutonomyAuto, domain.ReportPending)
+	other := f.db.Begin()
+	defer other.Rollback()
+	if err := other.Exec(`SELECT pg_advisory_xact_lock(hashtext('goal-reviewer:'))`).Error; err != nil {
+		t.Fatal(err)
+	}
+	r := f.claimWithin(t, "s1", repository.ClaimScope{GoalID: g.ID})
+	if r.err != nil || r.got.Task.Task.ID != "p-free" {
+		t.Fatalf("una pieza sin revisor no espera ni salta por un candado: %+v %v", r.got, r.err)
+	}
+}
+
+// Y el segundo, al encontrar al revisor ocupado, se salta esa pieza y se
+// lleva la siguiente que sí puede (una sin revisor), en vez de irse sin nada.
+// Rotura que atrapa: rendirse en cuanto la elegida no se puede dar.
 func TestAClaimThatFindsTheReviewerFullTakesTheNextPiece(t *testing.T) {
 	f, cleanup := goalDB(t)
 	defer cleanup()
