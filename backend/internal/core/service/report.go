@@ -628,6 +628,13 @@ func (s *ReportService) Update(ctx context.Context, actor, actorUserID, reportID
 		}
 		old := report.Status
 		report.Status = *req.Status
+		// La misma regla que repository.MoveTask: fuera de en curso no hay
+		// reclamo. `Save` escribe la fila entera, así que sin esto el reclamo
+		// sobrevive y revive si alguien la reabre antes de que venza.
+		if *req.Status != domain.ReportInProgress {
+			report.ClaimUserID, report.ClaimSession, report.ClaimRole = nil, nil, nil
+			report.ClaimedAt, report.ClaimLeaseUntil = nil, nil
+		}
 		// resolved_at is (re)set on entering resolved and NOT cleared on reopen
 		// (decision inherited from portento).
 		if *req.Status == domain.ReportResolved {

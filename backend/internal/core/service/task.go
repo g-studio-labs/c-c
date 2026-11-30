@@ -809,7 +809,7 @@ func (s *TaskService) UpdateTask(ctx context.Context, id, actorID string, req do
 		}
 		s.publish("task:update", t.OrgID, t.ListID, t.ID)
 	}
-	s.renewClaim(ctx, id)
+	s.renewClaim(ctx, id, actorID)
 	return nil
 }
 
@@ -969,12 +969,12 @@ func (s *TaskService) ReleaseTask(ctx context.Context, id, actorID string) error
 // renewClaim: la sesión que escribe en una tarea que tiene alarga su plazo.
 // Sin sesión no hay plazo que alargar. Un fallo aquí no tumba la escritura que
 // ya se hizo: se dice en el log y el reclamo caduca a su hora.
-func (s *TaskService) renewClaim(ctx context.Context, taskID string) {
+func (s *TaskService) renewClaim(ctx context.Context, taskID, userID string) {
 	a := domain.AgentFrom(ctx)
 	if a == nil || a.Session == "" {
 		return
 	}
-	if err := s.repo.RenewClaim(taskID, a.Session, s.clock().Add(domain.ClaimLease)); err != nil {
+	if err := s.repo.RenewClaim(taskID, userID, a.Session, s.clock().Add(domain.ClaimLease)); err != nil {
 		lg.Error("renew claim on " + taskID + ": " + err.Error())
 	}
 }
@@ -1076,7 +1076,7 @@ func (s *TaskService) MoveTask(ctx context.Context, id, userID string, req domai
 	if err := s.repo.MoveTask(id, next, newRank, resolvedAt); err != nil {
 		return err
 	}
-	s.renewClaim(ctx, id)
+	s.renewClaim(ctx, id, userID)
 	return s.afterStatusChange(ctx, task, userID, task.Status, next)
 }
 
@@ -1461,7 +1461,7 @@ func (s *TaskService) AddComment(ctx context.Context, taskID, userID, body strin
 	if err := s.repo.CreateComment(c); err != nil {
 		return nil, err
 	}
-	s.renewClaim(ctx, taskID)
+	s.renewClaim(ctx, taskID, userID)
 	s.publish("task:comment", task.OrgID, task.ListID, task.ID)
 	// Siempre de un compañero: este camino pide un usuario de cac. Así que va a
 	// los del hilo y no a la organización entera.
