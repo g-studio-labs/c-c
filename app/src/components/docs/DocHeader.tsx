@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BellRing, CheckCircle2, Clock, Pin, UserRound } from "lucide-react";
+import { BellRing, CheckCircle2, Clock, MessageSquareWarning, Pin, UserRound } from "lucide-react";
 import { toast } from "sonner";
 
 import {
@@ -175,6 +175,24 @@ export default function DocHeader({ doc }: { doc: Doc }) {
               who: doc.reviewRequestedByName || t("work:docs.someone"),
               date: fecha(doc.reviewRequestedAt),
             })}
+          </span>
+        )}
+
+        {/* Cambios pedidos (command-and-control-616): se piden desde la app
+            nativa; aquí sólo se enseñan, con la nota a la vista, porque la nota
+            es lo que hay que corregir. */}
+        {doc.changesRequestedAt && (
+          <span
+            data-testid="changes-requested"
+            className="flex min-w-0 items-center gap-1.5 rounded-full bg-destructive/10 px-2 py-0.5 text-destructive"
+          >
+            <MessageSquareWarning className="size-3 shrink-0" />
+            <span className="truncate" title={doc.changesRequestNote || undefined}>
+              {t("work:docs.changesRequested", {
+                who: doc.changesRequestedByName || t("work:docs.someone"),
+                note: doc.changesRequestNote ?? "",
+              })}
+            </span>
           </span>
         )}
 

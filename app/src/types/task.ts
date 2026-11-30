@@ -475,6 +475,15 @@ export interface Doc {
   reviewRequestedBy?: string;
   reviewRequestedByName?: string;
   reviewRequestNote?: string;
+  /**
+   * Cambios pedidos: el otro veredicto de una revisión, con su nota
+   * (command-and-control-616). Se pide desde la app nativa; aquí sólo se
+   * enseña. Desaparece al volver a pedir revisión o al firmar.
+   */
+  changesRequestedAt?: string;
+  changesRequestedBy?: string;
+  changesRequestedByName?: string;
+  changesRequestNote?: string;
   /** Una línea sobre el tablero. Corta a la fuerza, o se deja de leer. */
   pinnedLine?: string;
   /** Lo calcula el servidor: la regla de los 90 días vive en un solo sitio. */
