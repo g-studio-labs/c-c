@@ -6,6 +6,7 @@
 //! Y las invitaciones que le llegan a quien mira (`Invitations.tsx`), en
 //! `received.rs`: otra pantalla, que se abre desde el pie del panel.
 
+mod authority;
 mod basecamp;
 mod general;
 mod github;
@@ -89,6 +90,7 @@ pub struct OrgView {
     _on_new_space: Option<Subscription>,
     // Reuniones, GitHub e Integraciones: lo de cada pestaña.
     meetings: meetings::MeetingsTab,
+    authority: authority::AuthorityTab,
     shares: shares::SharesTab,
     github: github::GitHubTab,
     basecamp: basecamp::BasecampTab,
@@ -198,6 +200,7 @@ impl OrgView {
             _on_deleting: None,
             _on_new_space: None,
             meetings: Default::default(),
+            authority: Default::default(),
             shares: Default::default(),
             github: Default::default(),
             basecamp: Default::default(),
@@ -261,6 +264,7 @@ impl OrgView {
         self.new_space = None;
         // Lo de las demás pestañas es de la organización anterior.
         self.meetings = Default::default();
+        self.authority = Default::default();
         self.shares = Default::default();
         self.github = Default::default();
         self.basecamp = Default::default();
@@ -502,6 +506,7 @@ impl Render for OrgView {
             OrgTab::Basecamp => self.render_basecamp(manage, cx),
             OrgTab::Meetings => self.render_meetings(manage, cx),
             OrgTab::Shares => self.render_shares(cx),
+            OrgTab::Authority => self.render_authority(cx),
         };
         let dialog = self.render_delete_dialog(&org, window, cx);
         let account_link = self.render_account_link(window, cx);

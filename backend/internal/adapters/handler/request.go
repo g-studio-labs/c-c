@@ -54,6 +54,9 @@ func agentRequestError(w http.ResponseWriter, err error) {
 			"A class 4 request towards TCG or a client is answered in person, with the button in the app or the web, not from a session.", "answer-in-person")
 	case errors.Is(err, domain.ErrActionForbidden):
 		SendErrorResponse(w, http.StatusUnprocessableEntity, err.Error(), "action-forbidden")
+	case errors.Is(err, service.ErrMisroutedReason):
+		SendErrorResponse(w, http.StatusBadRequest,
+			"reason is ours_to_decide, already_answered, out_of_scope, lower_class or wrong_person", "misrouted-reason")
 	case errors.Is(err, service.ErrRequestNotPublishable):
 		SendErrorResponse(w, http.StatusConflict, "Only an approved message is published.", "request-not-publishable")
 	default:
@@ -268,6 +271,26 @@ func (h *RequestHandler) Withdraw(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v, err := h.svc.Withdraw(q, user.UserID)
+	if err != nil {
+		agentRequestError(w, err)
+		return
+	}
+	sendRequest(w, http.StatusOK, v)
+}
+
+// Misrouted: POST /api/v1/requests/{id}/misrouted {reason, note}. Sólo
+// la persona a quien se le pidió.
+func (h *RequestHandler) Misrouted(w http.ResponseWriter, r *http.Request) {
+	q, user, ok := h.request(w, r, false)
+	if !ok {
+		return
+	}
+	req, err := ValidateRequest[domain.MarkMisroutedRequest](r)
+	if err != nil {
+		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
+		return
+	}
+	v, err := h.svc.MarkMisrouted(q, user.UserID, req)
 	if err != nil {
 		agentRequestError(w, err)
 		return

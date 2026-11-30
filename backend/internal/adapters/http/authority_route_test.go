@@ -19,7 +19,7 @@ func TestEveryAuthorityRouteNeedsASession(t *testing.T) {
 	r := chi.NewRouter()
 	mountAuthorityRoutes(r, handler.NewAuthorityHandler(nil))
 	want := map[string]bool{
-		"GET /api/v1/authority/classify": true, "GET /api/v1/authority/rules": true,
+		"GET /api/v1/authority/classify": true, "GET /api/v1/authority/rules": true, "GET /api/v1/authority/mode": true,
 		"POST /api/v1/authority/rules": true, "GET /api/v1/actions/": true, "POST /api/v1/actions/": true,
 	}
 	seen := 0

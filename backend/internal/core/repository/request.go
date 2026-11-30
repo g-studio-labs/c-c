@@ -98,6 +98,10 @@ func (r *RequestRepository) Settle(id string, fields map[string]any) error {
 	return nil
 }
 
+func (r *RequestRepository) SetMisrouted(id string, raw []byte) error {
+	return r.db.Model(&domain.Request{}).Where("id = ?", id).Update("misrouted", raw).Error
+}
+
 func (r *RequestRepository) SetPublished(id, url string) error {
 	return r.db.Model(&domain.Request{}).Where("id = ?", id).Update("published_url", url).Error
 }

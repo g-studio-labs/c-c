@@ -361,7 +361,7 @@ var patWritable = []struct {
 	// servicio lo exige), que es quien lo dijo en la terminal.
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/requests/?$`), domain.ScopeTasksWrite},
 	{http.MethodPatch, regexp.MustCompile(`^/api/v1/requests/[^/]+$`), domain.ScopeTasksWrite},
-	{http.MethodPost, regexp.MustCompile(`^/api/v1/requests/[^/]+/(answer|withdraw|published|open)$`), domain.ScopeTasksWrite},
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/requests/[^/]+/(answer|withdraw|published|open|misrouted)$`), domain.ScopeTasksWrite},
 	// Lo que un agente hizo solo o hizo y avisa (command-and-control-605): sólo
 	// agrega. Escribir el mapa de autoridad (/authority/rules) **no** está: lo
 	// cambia una persona en persona, y el handler lo vuelve a mirar.

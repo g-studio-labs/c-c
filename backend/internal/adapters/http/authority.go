@@ -21,6 +21,7 @@ func mountAuthorityRoutes(r chi.Router, h *handler.AuthorityHandler) {
 	r.Route("/api/v1/authority", func(r chi.Router) {
 		r.Use(middleware.AuthMiddleware)
 		r.Get("/classify", h.Classify)
+		r.Get("/mode", h.Mode)
 		r.Get("/rules", h.Rules)
 		r.Post("/rules", h.WriteRule)
 	})

@@ -1229,3 +1229,30 @@ fn revoking_a_shared_link_asks_first_and_then_reloads(cx: &mut TestAppContext) {
     wait_until(cx, "revoca y relee", |_| count_of(&server, "DELETE", "/api/v1/doc-shares/s1") == 1 && server.hits(SHARES) > reads);
     stop_stream(cx);
 }
+
+/// La pestaña «Mapa de autoridad» lista las reglas con su clase y su fuente,
+/// dice en qué modo está la organización, la ve un miembro y no tiene nada
+/// que escriba.
+///
+/// Roturas que atrapa: la pestaña escondida a un miembro; una regla sin su
+/// clase o sin su fuente; el modo sin decir (alguien creería que ya filtra);
+/// que pida el mapa de otra organización.
+#[gpui_kit::test]
+fn the_authority_tab_lists_the_rules_with_class_and_source_and_says_the_mode(cx: &mut TestAppContext) {
+    let server = org_server("member");
+    server.mount(Mock::given(method("GET")).and(path("/api/v1/authority/mode")).respond_with(ok(json!({ "mode": "shadow" }))));
+    server.mount(Mock::given(method("GET")).and(path("/api/v1/authority/rules")).respond_with(ok(json!([
+        { "id": "r1", "action": "message.tcg", "surface": "tcg:*", "class": 4, "locked": true, "promotable": true, "ownerKind": "users", "fallbackAfterMinutes": 240, "source": "R-739" },
+        { "id": "r2", "action": "sandbox.run", "surface": "*", "class": 1, "ownerKind": "none", "source": "reversible" }
+    ]))));
+    server.mount(Mock::given(method("GET")).and(path("/api/v1/actions")).respond_with(ok(json!([]))));
+    let (server, window) = open_org_with(server, cx);
+    click(window, "org-tab-authority", cx);
+    wait_until(cx, "salen las reglas", |cx| on_screen(window, "org-authority-rule-r1", cx));
+    assert_eq!(label(window, "org-authority-action-r1", cx), "message.tcg");
+    assert_eq!(label(window, "org-authority-class-r1", cx), "4 · Aprobación humana");
+    assert_eq!(label(window, "org-authority-class-r2", cx), "1 · Actúa solo");
+    assert!(label(window, "org-authority-mode", cx).starts_with("En sombra"), "{}", label(window, "org-authority-mode", cx));
+    assert!(server.requests().iter().any(|request| request.url.path() == "/api/v1/authority/rules" && request.url.query().unwrap_or_default().contains("orgId=o1")));
+    stop_stream(cx);
+}

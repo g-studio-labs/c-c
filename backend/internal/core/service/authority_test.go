@@ -476,3 +476,37 @@ func TestAClassTwoActionNeedsBackupRevertAndCheck(t *testing.T) {
 		t.Fatalf("a class 4 logged as done in enforce: %v", err)
 	}
 }
+
+// «No debió llegarme»: sólo lo marca la persona a quien se le pidió, con una
+// de las cinco razones, no cambia el estado del pedido y marcar otra vez
+// sustituye la marca.
+//
+// Roturas que atrapa: que marque otra persona; aceptar una razón que no es de
+// las cinco; que la marca cierre o retire el pedido; que no se guarde o que
+// la segunda marca se sume en vez de sustituir.
+func TestOnlyTheAddresseeMarksARequestAsMisrouted(t *testing.T) {
+	f := newAuthorityFixture(t, domain.PolicyShadow)
+	v := f.create(t, "it-0", "u-ana", "Bea Gil", domain.ViaMCP, domain.RequestTest, testBody)
+	q := f.find(t, v.Code)
+
+	if _, err := f.svc.MarkMisrouted(q, "u-ana", domain.MarkMisroutedRequest{Reason: "wrong_person"}); !errors.Is(err, ErrRequestNotYours) {
+		t.Fatalf("only Bea marks it: %v", err)
+	}
+	if _, err := f.svc.MarkMisrouted(q, "u-bea", domain.MarkMisroutedRequest{Reason: "because"}); !errors.Is(err, ErrMisroutedReason) {
+		t.Fatalf("a reason outside the closed set is refused: %v", err)
+	}
+	got, err := f.svc.MarkMisrouted(q, "u-bea", domain.MarkMisroutedRequest{Reason: "ours_to_decide", Note: " lo decidimos nosotros "})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != domain.RequestOpen || got.Misrouted == nil || got.Misrouted.Reason != "ours_to_decide" || got.Misrouted.Note != "lo decidimos nosotros" || got.Misrouted.ByID != "u-bea" {
+		t.Fatalf("marked, still open: %+v", got)
+	}
+	again, err := f.svc.MarkMisrouted(f.find(t, v.Code), "u-bea", domain.MarkMisroutedRequest{Reason: "already_answered"})
+	if err != nil || again.Misrouted.Reason != "already_answered" || again.Misrouted.Note != "" {
+		t.Fatalf("the second mark replaces the first: %+v %v", again, err)
+	}
+	if reread := f.svc.View(f.find(t, v.Code), "u-bea", false); reread.Misrouted == nil || reread.Misrouted.Reason != "already_answered" {
+		t.Fatalf("the mark is stored: %+v", reread.Misrouted)
+	}
+}

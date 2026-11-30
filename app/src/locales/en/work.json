@@ -897,6 +897,56 @@
       "by": "{{name}} · {{when}}",
       "viaSession": "from a session",
       "published": "See where it was published"
+    },
+    "class": {
+      "1": "Acts alone",
+      "2": "Acts and tells",
+      "3": "Asks the owner",
+      "4": "Human approval",
+      "shadow": "shadow",
+      "shadowHint": "It does not filter yet: the class is computed and stored, and requests reach you as usual."
+    },
+    "because": {
+      "title": "It reaches you because…",
+      "rule": "the “{{action}}” rule says a person decides it ({{source}}).",
+      "ruleNoSource": "the “{{action}}” rule says a person decides it.",
+      "noRule": "the authority map has no rule for this action, and without a rule a person decides."
+    },
+    "context": {
+      "title": "Context",
+      "why": "Why",
+      "checked": "What was looked up",
+      "ifYes": "If you say yes",
+      "ifNo": "If you say no",
+      "whyNotAgent": "Why the agent does not decide it",
+      "links": "Links"
+    },
+    "inPerson": "This approval goes outside: answer it here, with the button, not from the terminal.",
+    "misrouted": {
+      "button": "It should not have reached me",
+      "title": "Why should it not have reached you?",
+      "note": "Anything else (optional)",
+      "send": "Mark",
+      "marked": "Marked: {{reason}}",
+      "errMark": "Could not mark it. Try again.",
+      "reason": {
+        "ours_to_decide": "It is our decision, not the client’s",
+        "already_answered": "It was already answered",
+        "out_of_scope": "Not my area",
+        "lower_class": "The agent could have done it alone",
+        "wrong_person": "It was for someone else"
+      }
+    },
+    "autoActions": {
+      "title": "What they did on their own",
+      "count_one": "{{count}} action in the last 7 days",
+      "count_other": "{{count}} actions in the last 7 days",
+      "empty": "Agents have not done anything on their own this week.",
+      "by": "{{name}} · {{when}}",
+      "backup": "Backup",
+      "revert": "To undo",
+      "verified": "Checked",
+      "copy": "Copy"
     }
   }
 }

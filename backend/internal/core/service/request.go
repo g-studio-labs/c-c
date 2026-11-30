@@ -412,6 +412,31 @@ func (s *RequestService) Withdraw(q *domain.Request, callerID string) (*domain.R
 	return &v, nil
 }
 
+// ErrMisroutedReason: la razón no es de las cinco cerradas.
+var ErrMisroutedReason = errors.New("misrouted-reason")
+
+// MarkMisrouted: quien recibió el pedido dice que no debió llegarle, y por qué.
+// Vale también con el pedido ya contestado (se marca al verlo mal puesto), y
+// marcarlo otra vez sustituye la marca. No cambia el estado del pedido.
+func (s *RequestService) MarkMisrouted(q *domain.Request, callerID string, req domain.MarkMisroutedRequest) (*domain.RequestView, error) {
+	if q.RequestedOfID != callerID {
+		return nil, ErrRequestNotYours
+	}
+	if !domain.ValidMisroutedReason(req.Reason) {
+		return nil, ErrMisroutedReason
+	}
+	raw, _ := json.Marshal(domain.RequestMisrouted{Reason: req.Reason, Note: strings.TrimSpace(req.Note), ByID: callerID, At: s.now()})
+	if err := s.repo.SetMisrouted(q.ID, raw); err != nil {
+		return nil, err
+	}
+	fresh, err := s.repo.Find(q.ID)
+	if err != nil {
+		return nil, err
+	}
+	v := s.View(fresh, callerID, false)
+	return &v, nil
+}
+
 // Publish: dónde acabó el mensaje aprobado.
 func (s *RequestService) Publish(q *domain.Request, callerID, url string) (*domain.RequestView, error) {
 	var a domain.RequestAnswer
@@ -511,6 +536,12 @@ func (s *RequestService) view(q *domain.Request, viewerID string, detail bool,
 		Link:      domain.RequestLink(q.Code),
 		Action:    q.Action, Surface: q.Surface, RuleID: q.RuleID, RoutedReason: q.RoutedReason,
 		Context: storedContext(q.Context),
+	}
+	if len(q.Misrouted) > 0 {
+		var m domain.RequestMisrouted
+		if json.Unmarshal(q.Misrouted, &m) == nil {
+			v.Misrouted = &m
+		}
 	}
 	if q.ActionClass != nil {
 		v.Class = int(*q.ActionClass)
