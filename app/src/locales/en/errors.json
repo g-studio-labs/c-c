@@ -316,5 +316,6 @@
   "authority-rule-replaced": "Someone already replaced that rule. Read the map again.",
   "authority-rule-invalid": "The rule is not valid: check its class, owner, action, surface and why.",
   "action-record-incomplete": "A class 2 action carries its backup, how to revert it and the check made afterwards.",
-  "action-needs-request": "The authority map makes this class 3 or 4: ask for it instead of logging it as done."
+  "action-needs-request": "The authority map makes this class 3 or 4: ask for it instead of logging it as done.",
+  "voice-screen-permission": "macOS does not allow recording the screen. Turn it on in System Settings → Privacy & Security → Screen Recording, then reopen cac."
 }

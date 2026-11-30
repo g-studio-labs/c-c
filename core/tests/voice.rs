@@ -873,6 +873,25 @@ async fn a_failure_puts_the_button_back_and_says_why() {
     assert_eq!(state(&rig).camera, Publishing::On);
 }
 
+/// Cerrar el selector de Apple sin elegir apaga el botón sin aviso: no es un
+/// fallo.
+///
+/// Roturas que atrapa: quedarse girando tras cancelar; enseñar «no se pudo
+/// compartir» a quien sólo cambió de idea.
+#[tokio::test]
+async fn closing_the_system_picker_turns_sharing_off_quietly() {
+    let rig = rig().await;
+    let voice = rig.core.voice();
+    voice.join_channel("a", None, None).await;
+    voice.toggle_share();
+    assert_eq!(state(&rig).sharing, Publishing::Starting);
+    voice.engine_event(VoiceEvent::VideoFailed { source: VideoSource::Screen, code: cac_core::voice::SHARE_CANCELLED.into() });
+    let now = state(&rig);
+    assert_eq!(now.sharing, Publishing::Off);
+    assert_eq!(now.error.map(|e| e.code), None, "cancelar no es un fallo");
+    assert_eq!(cac_core::voice::SHARE_CANCELLED, "voice-share-cancelled", "la etiqueta que manda el motor");
+}
+
 /// Sin dónde elegir se comparte directo (lo único que hay, o lo que elija el
 /// sistema); con varias fuentes se abre el selector y elegir manda ésa.
 /// Pulsar compartiendo para.

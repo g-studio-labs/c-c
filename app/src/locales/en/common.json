@@ -80,7 +80,8 @@
     "plugMic": "Plug in a microphone and join again.",
     "micDeniedWindows": "On that page, also turn on “Let desktop apps access your microphone”.",
     "micHelpLinux": "Check that a microphone is plugged in and that the sound system sees it and hasn't muted it (in pavucontrol, for instance). Then join again.",
-    "notInThisAppHelp": "This version of the app doesn't include voice. Update it or, meanwhile, join the call from the previous cac app or the web."
+    "notInThisAppHelp": "This version of the app doesn't include voice. Update it or, meanwhile, join the call from the previous cac app or the web.",
+    "enableScreenRecording": "Turn on screen recording"
   },
   "count": {
     "members_one": "{{count}} member",

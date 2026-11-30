@@ -51,6 +51,13 @@ pub enum VoiceError {
     ScreenFailed(String),
     /// Ya se está pidiendo una pantalla y no ha contestado nadie.
     SharePending,
+    /// macOS no deja grabar la pantalla (el permiso de «Grabación de
+    /// pantalla», sin el selector de Apple): se lanzó su aviso, y lo
+    /// concedido vale al volver a abrir la app.
+    ScreenPermission,
+    /// La persona cerró el selector de Apple sin elegir. No es un fallo: el
+    /// core deja el botón apagado sin aviso.
+    ShareCancelled,
 }
 
 /// El nombre que pide la tarea; es el mismo tipo.
@@ -82,6 +89,8 @@ impl VoiceError {
             VoiceError::ScreenTimeout => "voice-screen-timeout",
             VoiceError::ScreenFailed(_) => "voice-screen-thread-died",
             VoiceError::SharePending => "voice-share-pending",
+            VoiceError::ScreenPermission => "voice-screen-permission",
+            VoiceError::ShareCancelled => "voice-share-cancelled",
         }
     }
 

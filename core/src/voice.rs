@@ -617,6 +617,10 @@ fn apply_own_video(state: &mut VoiceState, source: VideoSource, enabled: bool) {
     };
 }
 
+/// Quien cerró el selector de pantallas del sistema (el de Apple) sin
+/// elegir: el botón vuelve a apagado y no hay nada que decir.
+pub const SHARE_CANCELLED: &str = "voice-share-cancelled";
+
 /// No se pudo publicar: el botón vuelve a como estaba antes de pulsarlo, y
 /// se dice por qué. Lo que ya se publicaba no se apaga por un fallo: si de
 /// verdad paró, el motor lo cuenta con su propio `Video`.
@@ -625,7 +629,9 @@ fn apply_own_failure(state: &mut VoiceState, source: VideoSource, code: String) 
     if *slot == Publishing::Starting {
         *slot = Publishing::Off;
     }
-    state.error = Some(VoiceError { message: code.clone(), code, space_id: state.space_id.clone() });
+    if code != SHARE_CANCELLED {
+        state.error = Some(VoiceError { message: code.clone(), code, space_id: state.space_id.clone() });
+    }
 }
 
 /// Apagas tú: el botón y tu recuadro, ya, sin esperar al motor.

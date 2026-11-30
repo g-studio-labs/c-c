@@ -138,6 +138,32 @@ impl Measuring {
         Measuring(thread.map_err(|e| log::warn!("voz: no arrancó el hilo que mide lo que se publica: {e}")).ok())
     }
 
+    /// Pone `Publishable` sin esperar en el hilo de GPUI. Si ya terminó de
+    /// medir (lo normal: arranca antes que GPUI), ya; si no —en macOS crear
+    /// el primer capturador tarda unos 150 ms—, sin cámara ni pantalla hasta
+    /// que acabe, y entonces lo pone y repinta.
+    pub fn install(self, cx: &mut gpui_kit::App) {
+        if self.is_done() {
+            cx.set_global(crate::voice::Publishable::from(self.capabilities()));
+            return;
+        }
+        cx.set_global(crate::voice::Publishable::from(NOTHING));
+        let measured = cx.background_executor().spawn(async move { self.capabilities() });
+        cx.spawn(async move |cx| {
+            let capabilities = measured.await;
+            cx.update(|cx| {
+                cx.set_global(crate::voice::Publishable::from(capabilities));
+                cx.refresh_windows();
+            });
+        })
+        .detach();
+    }
+
+    /// Si ya no queda nada que esperar: medido, reventado o sin hilo.
+    fn is_done(&self) -> bool {
+        self.0.as_ref().is_none_or(std::thread::JoinHandle::is_finished)
+    }
+
     pub fn capabilities(self) -> cac_voice::Capabilities {
         match self.0.map(std::thread::JoinHandle::join) {
             Some(Ok(capabilities)) => capabilities,
@@ -372,7 +398,7 @@ mod tests {
         assert!(voice.contains("devices.0.capabilities()"), "publishable(cx) no le pregunta al motor");
         assert!(voice.contains("resolve_publishable(cx.try_global::<Publishable>().copied(),system)"), "publishable(cx) no resuelve con lo que dice el motor");
         let main = include_str!("main.rs").split_whitespace().collect::<String>();
-        assert!(main.contains("voice::Publishable::from(measuring.capabilities())"), "main.rs no pone Publishable desde lo que midió el motor");
+        assert!(main.contains("measuring.install(cx);"), "main.rs no pone Publishable desde lo que midió el motor");
         assert!(main.contains("Measuring::start(move||{letcan=engine.capabilities();"), "main.rs no mide con el motor");
         assert!(main.contains("LiveVoice::new(core.clone(),engine)"), "la llamada no usa el motor que midió");
         assert_eq!(main.matches("Engine::new()").count(), 1, "main.rs crea más de un motor: se mediría uno y llamaría otro");
@@ -399,6 +425,44 @@ mod tests {
         assert_ne!(on, caller, "se midió en el hilo de quien lo pide");
 
         assert_eq!(Measuring::start(|| panic!("medir reventó")).capabilities(), cac_voice::Capabilities { camera: false, screen: None });
+    }
+
+    /// Poner lo que se publica no espera en el hilo de GPUI a que acabe de
+    /// medir: mientras, nada; al acabar, lo medido. Y si ya acabó, en el acto.
+    ///
+    /// Roturas que atrapa: el `join` en el hilo de la interfaz (en macOS,
+    /// crear el capturador con el selector de Apple); quedarse sin cámara ni
+    /// pantalla para siempre si medir tardó; ofrecerlas antes de saberlo.
+    #[gpui_kit::test]
+    fn publishing_what_was_measured_does_not_wait_on_the_ui_thread(cx: &mut gpui_kit::TestAppContext) {
+        let all = cac_voice::Capabilities { camera: true, screen: Some(cac_voice::ScreenChooser::System) };
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let measuring = Measuring::start(move || {
+            // Con tope: si alguien vuelve a esperar en el hilo de la
+            // interfaz, la prueba sale en rojo en vez de colgarse.
+            let _ = gate.recv_timeout(std::time::Duration::from_secs(5));
+            all
+        });
+        cx.update(|cx| measuring.install(cx));
+        let now = cx.update(|cx| *cx.global::<crate::voice::Publishable>());
+        assert_eq!(now, crate::voice::Publishable::from(NOTHING), "sin medir todavía, nada que ofrecer");
+        release.send(()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while cx.update(|cx| *cx.global::<crate::voice::Publishable>()) != crate::voice::Publishable::from(all) {
+            assert!(std::time::Instant::now() < deadline, "lo medido no llegó a Publishable");
+            cx.run_until_parked();
+            std::thread::yield_now();
+        }
+
+        let done = Measuring::start(move || all);
+        while !done.is_done() {
+            std::thread::yield_now();
+        }
+        cx.update(|cx| {
+            cx.remove_global::<crate::voice::Publishable>();
+            done.install(cx);
+            assert_eq!(*cx.global::<crate::voice::Publishable>(), crate::voice::Publishable::from(all), "ya medido, en el acto");
+        });
     }
 
     /// Cada evento del motor llega al core como el mismo evento.
