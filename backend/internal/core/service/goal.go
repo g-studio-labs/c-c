@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	"github.com/guz-studio/cac/backend/internal/core/repository"
 )
@@ -202,29 +204,37 @@ func (s *GoalService) SetStatus(ctx context.Context, c *domain.ClaimsJWT, g *dom
 // que las nuevas y las abiertas que ya había no se solapen sin esperar unas a
 // otras (`pieces-overlap`); si no, no crea ninguna. Las piezas nacen
 // internas, aunque la lista sea de un cliente: un agente que parte una meta no
-// gasta folios ni publica en el tablero de nadie.
-func (s *GoalService) AddPieces(ctx context.Context, c *domain.ClaimsJWT, g *domain.Goal, req domain.AddPiecesRequest) ([]*domain.TaskDetail, error) {
+// gasta folios ni publica en el tablero de nadie. Piezas, bloqueos y la línea
+// del registro van en una transacción (GoalRepository.CreatePieces).
+//
+// Con un token las piezas nacen `manual` aunque pidan otra cosa, y la
+// respuesta dice cuáles se bajaron (domain.PieceAutonomyAllowed).
+func (s *GoalService) AddPieces(ctx context.Context, c *domain.ClaimsJWT, g *domain.Goal, req domain.AddPiecesRequest) (*domain.AddPiecesResponse, error) {
 	if g.Status == domain.GoalDone || g.Status == domain.GoalAbandoned {
 		return nil, ErrGoalClosed
 	}
-	lists := map[string]*domain.TaskList{}
-	listOf := func(id string) (*domain.TaskList, error) {
-		if l, ok := lists[id]; ok {
-			return l, nil
+	type place struct {
+		list  *domain.TaskList
+		space *domain.TaskSpace
+	}
+	places := map[string]place{}
+	placeOf := func(id string) (place, error) {
+		if p, ok := places[id]; ok {
+			return p, nil
 		}
 		l, err := s.tasks.FindList(id)
 		if err != nil {
-			return nil, err
+			return place{}, err
 		}
 		sp, err := s.tasks.FindSpace(l.SpaceID)
 		if err != nil {
-			return nil, err
+			return place{}, err
 		}
 		if sp.OrgID != g.OrgID {
-			return nil, ErrGoalListOtherOrg
+			return place{}, ErrGoalListOtherOrg
 		}
-		lists[id] = l
-		return l, nil
+		places[id] = place{l, sp}
+		return places[id], nil
 	}
 	anchor := &domain.Task{OrgID: g.OrgID}
 	existing, err := s.piecesOf(g.ID)
@@ -232,13 +242,16 @@ func (s *GoalService) AddPieces(ctx context.Context, c *domain.ClaimsJWT, g *dom
 		return nil, err
 	}
 	all := append([]domain.PieceTouches{}, existing...)
-	blockers := make([][]string, len(req.Pieces))
+	rows := make([]repository.NewPieceRow, len(req.Pieces))
+	keys := make([]string, len(req.Pieces))
+	out := &domain.AddPiecesResponse{Pieces: []*domain.TaskDetail{}, AutonomyLowered: []int{}}
 	for i, p := range req.Pieces {
 		listID := req.ListID
 		if p.ListID != "" {
 			listID = p.ListID
 		}
-		if _, err := listOf(listID); err != nil {
+		at, err := placeOf(listID)
+		if err != nil {
 			return nil, err
 		}
 		if p.ReviewerUserID != "" && !s.member(g.OrgID, p.ReviewerUserID) {
@@ -248,7 +261,6 @@ func (s *GoalService) AddPieces(ctx context.Context, c *domain.ClaimsJWT, g *dom
 		if err != nil {
 			return nil, err
 		}
-		blockers[i] = ids
 		waits := append([]string{}, ids...)
 		for _, a := range p.After {
 			if a < 0 || a >= len(req.Pieces) || a == i {
@@ -258,67 +270,65 @@ func (s *GoalService) AddPieces(ctx context.Context, c *domain.ClaimsJWT, g *dom
 		}
 		all = append(all, domain.PieceTouches{ID: fmt.Sprintf("new:%d", i), Title: p.Title,
 			Touches: p.Touches, WaitsFor: waits})
-	}
-	if pairs := domain.OverlappingPieces(all); len(pairs) > 0 {
-		return nil, &domain.PiecesOverlapError{Pairs: pairs}
-	}
 
-	created := make([]*domain.Task, len(req.Pieces))
-	for i, p := range req.Pieces {
-		listID := req.ListID
-		if p.ListID != "" {
-			listID = p.ListID
-		}
-		l, _ := listOf(listID)
 		autonomy := p.Autonomy
 		if autonomy == "" {
 			autonomy = domain.AutonomyManual
+		}
+		if !domain.PieceAutonomyAllowed(c, autonomy) {
+			autonomy = domain.AutonomyManual
+			out.AutonomyLowered = append(out.AutonomyLowered, i)
 		}
 		touches := make([]string, 0, len(p.Touches))
 		for _, t := range p.Touches {
 			touches = append(touches, domain.NormalizeTouch(t))
 		}
-		t, err := s.tasks.CreateTask(ctx, l, g.OrgID, c.UserID, domain.CreateTaskRequest{
-			Title: strings.TrimSpace(p.Title), Description: p.Brief,
-			Visibility: domain.VisibilityInternal, Autonomy: autonomy,
-			Piece: &domain.PieceFields{GoalID: g.ID, Touches: touches, ReviewerUserID: p.ReviewerUserID},
-		})
-		if err != nil {
-			return nil, err
+		goalID := g.ID
+		t := &domain.Task{
+			ListID: at.list.ID, Visibility: domain.VisibilityInternal, Status: domain.ReportPending,
+			Origin: "internal", OrgID: g.OrgID, Title: strings.TrimSpace(p.Title), Description: p.Brief,
+			Priority: domain.ItemPriorityNone, CreatedByID: c.UserID, Autonomy: autonomy,
+			GoalID: &goalID, Touches: touches,
 		}
-		created[i] = t
+		if p.ReviewerUserID != "" {
+			reviewer := p.ReviewerUserID
+			t.ReviewerUserID = &reviewer
+		}
+		t.ID = uuid.NewString()
+		keys[i] = at.space.Key
+		rows[i] = repository.NewPieceRow{Task: t, SpaceID: at.space.ID, Blockers: ids, After: p.After}
 	}
-	for i, p := range req.Pieces {
-		ids := blockers[i]
-		for _, a := range p.After {
-			ids = append(ids, created[a].ID)
-		}
-		if len(ids) > 0 {
-			if err := s.tasks.repo.SetBlockers(created[i].ID, ids); err != nil {
-				return nil, err
-			}
-		}
+	if pairs := domain.OverlappingPieces(all); len(pairs) > 0 {
+		return nil, &domain.PiecesOverlapError{Pairs: pairs}
 	}
 
-	out := make([]*domain.TaskDetail, 0, len(created))
-	refs := make([]string, 0, len(created))
-	for _, t := range created {
-		d, err := s.tasks.Detail(t.ID)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, d)
-		refs = append(refs, fmt.Sprintf("- %s «%s»", d.Ref, t.Title))
-	}
 	via, agent := signed(ctx)
-	body := strings.TrimSpace(req.Note)
-	if body != "" {
-		body += "\n\n"
+	err = s.goals.CreatePieces(rows, func(created []*domain.Task) *domain.GoalEntry {
+		lines := make([]string, 0, len(created))
+		for i, t := range created {
+			lines = append(lines, fmt.Sprintf("- %s «%s»", domain.SpaceTaskRef(keys[i], t.Seq), t.Title))
+		}
+		body := strings.TrimSpace(req.Note)
+		if body != "" {
+			body += "\n\n"
+		}
+		body += strings.Join(lines, "\n")
+		return &domain.GoalEntry{GoalID: g.ID, Kind: domain.GoalEntrySplit, Body: body,
+			AuthorID: c.UserID, Via: via, Agent: agent}
+	})
+	if err != nil {
+		return nil, err
 	}
-	body += strings.Join(refs, "\n")
-	if err := s.goals.AddEntry(&domain.GoalEntry{GoalID: g.ID, Kind: domain.GoalEntrySplit, Body: body,
-		AuthorID: c.UserID, Via: via, Agent: agent}); err != nil {
-		return out, err
+	for _, r := range rows {
+		if s.tasks.links != nil && r.Task.Description != "" {
+			s.tasks.links.LinkFromDescription(r.Task)
+		}
+		s.tasks.publish("task:new", g.OrgID, r.Task.ListID, r.Task.ID)
+		d, err := s.tasks.Detail(r.Task.ID)
+		if err != nil {
+			return out, err
+		}
+		out.Pieces = append(out.Pieces, d)
 	}
 	return out, nil
 }

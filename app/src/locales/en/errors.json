@@ -329,5 +329,6 @@
   "piece-not-in-goal": "That task is not a piece of this goal.",
   "piece-bad-after": "A piece can only wait for another piece of the same batch, by its position.",
   "goal-person-not-member": "The goal's owner and a piece's reviewer must be members of its organization.",
-  "goal-list-other-org": "That list belongs to another organization than the goal."
+  "goal-list-other-org": "That list belongs to another organization than the goal.",
+  "autonomy-in-person": "Only a person, in person and not through a token, can raise a goal piece's autonomy above manual."
 }

@@ -86,8 +86,9 @@ func nothingReady(t *testing.T, err error) domain.NothingReadyReason {
 // ─── La 501: autonomía ───────────────────────────────────────────────────────
 
 // Una tarea es `manual` si nadie dice otra cosa, se puede cambiar, y «lo que
-// un agente puede tomar solo» es un filtro. Roturas que atrapa: no guardar la
-// autonomía al crear o al editar, o ignorar el filtro.
+// un agente puede tomar solo» es un filtro. Roturas que atrapa: crear con
+// otra autonomía por omisión (se lee la tarea recién creada, sin tocarla), no
+// guardar la pedida al crear o al editar, o ignorar el filtro.
 func TestAutonomyIsManualUnlessSaidAndFiltersMyWork(t *testing.T) {
 	f, cleanup := goalDB(t)
 	defer cleanup()
@@ -103,6 +104,9 @@ func TestAutonomyIsManualUnlessSaidAndFiltersMyWork(t *testing.T) {
 		domain.CreateTaskRequest{Title: "Para un agente", Autonomy: domain.AutonomyAuto})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if d, err := f.tasks.Detail(plain.ID); err != nil || d.Task.Autonomy != domain.AutonomyManual {
+		t.Fatalf("recién creada sin decir nada es manual: %v %+v", err, d)
 	}
 	approve := domain.AutonomyApprove
 	if err := f.tasks.UpdateTask(context.Background(), plain.ID, "u-ana", domain.UpdateTaskRequest{Autonomy: &approve}); err != nil {
@@ -146,7 +150,7 @@ func TestPiecesAreBornInternalWithTheirTouches(t *testing.T) {
 	defer cleanup()
 	f.db.Exec(`UPDATE task_lists SET project_id = 'proj-1' WHERE id = 'list-1'`)
 	g := f.goal(t, "g-1", "space-1", domain.GoalSpecified)
-	out, err := f.goals.AddPieces(asAgent("s1"), anaToken, g, domain.AddPiecesRequest{
+	res, err := f.goals.AddPieces(context.Background(), anaInPerson, g, domain.AddPiecesRequest{
 		ListID: "list-1",
 		Pieces: []domain.NewPiece{
 			{Title: "Uno", Touches: []string{"./backend/internal/core/"}, Autonomy: domain.AutonomyAuto},
@@ -156,6 +160,7 @@ func TestPiecesAreBornInternalWithTheirTouches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	out := res.Pieces
 	if len(out) != 2 {
 		t.Fatalf("dos piezas: %d", len(out))
 	}
@@ -225,7 +230,7 @@ func TestOverlappingPiecesNeedABlocker(t *testing.T) {
 	}
 	if _, err := f.goals.AddPieces(context.Background(), anaInPerson, g, domain.AddPiecesRequest{
 		ListID: "list-1", Pieces: []domain.NewPiece{{Title: "Dos", Touches: []string{"backend/internal"},
-			BlockedBy: []string{first[0].Ref}}},
+			BlockedBy: []string{first.Pieces[0].Ref}}},
 	}); err != nil {
 		t.Fatalf("esperando a la otra, por su ref, sí entra: %v", err)
 	}
@@ -578,5 +583,245 @@ func TestClaimNextGivesEachPieceOnce(t *testing.T) {
 	_, err := f.goals.ClaimNext(asAgent("s3"), "u-ana", scope)
 	if r := nothingReady(t, err); r != domain.NothingAllTaken {
 		t.Fatal(fmt.Sprint("todo tomado: ", r))
+	}
+}
+
+// ─── Revisión de la fase 1 ────────────────────────────────────────────────────
+
+var (
+	anaSuperToken = &domain.ClaimsJWT{UserID: "u-ana", ViaToken: true, Superadmin: true}
+	beaInPerson   = &domain.ClaimsJWT{UserID: "u-bea"}
+	beaSuperadmin = &domain.ClaimsJWT{UserID: "u-bea", Superadmin: true}
+)
+
+// Pasarle la meta a otra persona es del dueño en persona, como activarla. Ni
+// su token (aunque sea de superadmin) ni otra persona en persona. Rotura que
+// atrapa: que Update sólo pida al dueño en persona para el presupuesto y deje
+// cambiar el dueño a cualquiera.
+func TestOnlyTheOwnerInPersonHandsTheGoalOver(t *testing.T) {
+	f, cleanup := goalDB(t)
+	defer cleanup()
+	g := f.goal(t, "g-1", "space-1", domain.GoalSpecified)
+	bea := "u-bea"
+	for name, c := range map[string]*domain.ClaimsJWT{
+		"el token de la dueña": anaToken, "el token de superadmin de la dueña": anaSuperToken,
+		"otra persona en persona": beaInPerson, "un superadmin en persona que no es la dueña": beaSuperadmin,
+	} {
+		if err := f.goals.Update(asAgent("s1"), c, g, domain.UpdateGoalRequest{OwnerUserID: &bea}); !errors.Is(err, domain.ErrGoalOwnerInPerson) {
+			t.Fatalf("%s se quedó la meta: %v", name, err)
+		}
+		if got, _ := f.goals.FindGoal(g.ID); got.OwnerUserID != "u-ana" {
+			t.Fatalf("%s cambió el dueño: %s", name, got.OwnerUserID)
+		}
+	}
+	if err := f.goals.Update(context.Background(), anaInPerson, g, domain.UpdateGoalRequest{OwnerUserID: &bea}); err != nil {
+		t.Fatalf("la dueña en persona se la pasa a Bea: %v", err)
+	}
+	if got, _ := f.goals.FindGoal(g.ID); got.OwnerUserID != "u-bea" {
+		t.Fatalf("ahora es de Bea: %s", got.OwnerUserID)
+	}
+}
+
+// otherOrg: una segunda organización con su espacio y su lista.
+func (f *goalFixture) otherOrg(t *testing.T) {
+	t.Helper()
+	org := &domain.Organization{Name: "Dos", Slug: "dos"}
+	org.ID = "org-2"
+	sp := &domain.TaskSpace{OrgID: "org-2", Name: "Otro", Rank: "0.5", Key: "otro"}
+	sp.ID = "space-2"
+	li := &domain.TaskList{SpaceID: "space-2", Name: "Lista de otros", Rank: "0.5"}
+	li.ID = "list-2"
+	for _, m := range []any{org, sp, li} {
+		if err := f.db.Create(m).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Las piezas de una meta se quedan en su organización: ni en una lista de
+// otra (la del lote o la de una pieza) ni con un revisor de fuera. Y un lote
+// rechazado no deja nada. Roturas que atrapa: no comparar la organización de
+// la lista con la de la meta, o aceptar un revisor que no es miembro.
+func TestAGoalStaysInsideItsOrganization(t *testing.T) {
+	f, cleanup := goalDB(t)
+	defer cleanup()
+	f.otherOrg(t)
+	g := f.goal(t, "g-1", "space-1", domain.GoalSpecified)
+	for name, req := range map[string]domain.AddPiecesRequest{
+		"la lista del lote": {ListID: "list-2", Pieces: []domain.NewPiece{{Title: "Fuera", Touches: []string{"a"}}}},
+		"la lista de una pieza": {ListID: "list-1", Pieces: []domain.NewPiece{
+			{Title: "Dentro", Touches: []string{"a"}}, {Title: "Fuera", Touches: []string{"b"}, ListID: "list-2"}}},
+	} {
+		if _, err := f.goals.AddPieces(context.Background(), anaInPerson, g, req); !errors.Is(err, ErrGoalListOtherOrg) {
+			t.Fatalf("%s es de otra organización y entró: %v", name, err)
+		}
+	}
+	if _, err := f.goals.AddPieces(context.Background(), anaInPerson, g, domain.AddPiecesRequest{
+		ListID: "list-1", Pieces: []domain.NewPiece{{Title: "Con revisor", Touches: []string{"a"}, ReviewerUserID: "u-zoe"}},
+	}); !errors.Is(err, ErrGoalPersonNotMember) {
+		t.Fatalf("un revisor que no es de la organización: %v", err)
+	}
+	var n int64
+	f.db.Model(&domain.Item{}).Where("goal_id = ? OR list_id = 'list-2'", g.ID).Count(&n)
+	if n != 0 {
+		t.Fatalf("un lote rechazado no deja piezas: %d", n)
+	}
+}
+
+// Una meta hecha o abandonada no se parte más. Rotura que atrapa: quitar esa
+// guarda de AddPieces.
+func TestAClosedGoalTakesNoPieces(t *testing.T) {
+	f, cleanup := goalDB(t)
+	defer cleanup()
+	for _, st := range []domain.GoalStatus{domain.GoalDone, domain.GoalAbandoned} {
+		g := f.goal(t, "g-"+string(st), "space-1", st)
+		if _, err := f.goals.AddPieces(context.Background(), anaInPerson, g, domain.AddPiecesRequest{
+			ListID: "list-1", Pieces: []domain.NewPiece{{Title: "Tarde", Touches: []string{"a"}}},
+		}); !errors.Is(err, ErrGoalClosed) {
+			t.Fatalf("una meta %s aceptó una pieza: %v", st, err)
+		}
+	}
+	var n int64
+	f.db.Model(&domain.Item{}).Where("goal_id IS NOT NULL").Count(&n)
+	if n != 0 {
+		t.Fatalf("no quedó ninguna: %d", n)
+	}
+}
+
+// Las piezas de un lote y sus bloqueos se escriben juntos. Con el lote
+// retenido antes del commit, otra conexión no ve ninguna pieza que tomar
+// (antes, cada pieza se guardaba por su lado y los bloqueos después: en medio,
+// `Dos after Uno` estaba pendiente, `auto` y sin esperar a nadie). Al
+// terminar, claim-next da Uno y no Dos. Y si el lote falla a mitad, no queda
+// nada: ni piezas, ni bloqueos, ni la línea del registro. Roturas que atrapa:
+// guardar las piezas o los bloqueos fuera de la transacción del lote.
+func TestABatchIsWrittenWholeWithItsBlockers(t *testing.T) {
+	f, cleanup := goalDB(t)
+	defer cleanup()
+	g := f.goal(t, "g-1", "space-1", domain.GoalActive)
+	scope := repository.ClaimScope{GoalID: g.ID}
+	req := domain.AddPiecesRequest{ListID: "list-1", Pieces: []domain.NewPiece{
+		{Title: "Uno", Touches: []string{"backend"}, Autonomy: domain.AutonomyAuto},
+		{Title: "Dos", Touches: []string{"backend/internal"}, Autonomy: domain.AutonomyAuto, After: []int{0},
+			BlockedBy: []string{"it-ajena"}},
+	}}
+	count := func() (pieces, blocks, splits int64) {
+		f.db.Model(&domain.Item{}).Where("goal_id = ?", g.ID).Count(&pieces)
+		f.db.Model(&domain.ItemBlock{}).Count(&blocks)
+		f.db.Model(&domain.GoalEntry{}).Where("goal_id = ? AND kind = ?", g.ID, domain.GoalEntrySplit).Count(&splits)
+		return
+	}
+
+	f.goals.goals.SetPiecesHook(func() error { return errors.New("a mitad") })
+	if _, err := f.goals.AddPieces(context.Background(), anaInPerson, g, req); err == nil {
+		t.Fatal("el lote tenía que fallar")
+	}
+	if p, b, e := count(); p != 0 || b != 0 || e != 0 {
+		t.Fatalf("un lote que falla a mitad no deja nada: %d piezas, %d bloqueos, %d líneas", p, b, e)
+	}
+
+	var during error
+	f.goals.goals.SetPiecesHook(func() error {
+		_, during = f.goals.ClaimNext(asAgent("s2"), "u-bea", scope)
+		return nil
+	})
+	defer f.goals.goals.SetPiecesHook(nil)
+	if _, err := f.goals.AddPieces(context.Background(), anaInPerson, g, req); err != nil {
+		t.Fatal(err)
+	}
+	if r := nothingReady(t, during); r != domain.NothingNoPieces {
+		t.Fatalf("con el lote sin commit, otra conexión no ve ninguna pieza: %s", r)
+	}
+	if p, b, e := count(); p != 2 || b != 2 || e != 1 {
+		t.Fatalf("el lote entero: %d piezas, %d bloqueos, %d líneas", p, b, e)
+	}
+	got, err := f.goals.ClaimNext(asAgent("s2"), "u-bea", scope)
+	if err != nil || got.Task.Task.Title != "Uno" {
+		t.Fatalf("la primera es Uno: %v %+v", err, got)
+	}
+	if _, err := f.goals.ClaimNext(asAgent("s3"), "u-bea", scope); err == nil {
+		t.Fatal("Dos espera a Uno y no se da")
+	}
+}
+
+// inCtx: la petición como la deja el middleware, con los claims de quien
+// llama, que es de donde UpdateTask saca si es una persona en persona.
+func inCtx(c *domain.ClaimsJWT) context.Context {
+	return context.WithValue(asAgent("s1"), repository.UserContextKey, c)
+}
+
+// La autonomía de una pieza de meta sólo la sube una persona en persona
+// (decisión de la 606). Con un token, partir crea `manual` aunque pida otra
+// cosa y lo dice; editar para subirla se niega; bajarla a `manual` se puede
+// siempre. Una tarea suelta, por ahora, no cambia. Roturas que atrapa: que
+// partir con un token respete la autonomía pedida, que la respuesta no diga
+// cuáles bajó, que UpdateTask deje subirla a un token (o mire `Superadmin` en
+// vez de `ViaToken`), que no deje bajarla, o que la regla alcance a una tarea
+// suelta.
+func TestOnlyAPersonInPersonRaisesAPiece(t *testing.T) {
+	f, cleanup := goalDB(t)
+	defer cleanup()
+	g := f.goal(t, "g-1", "space-1", domain.GoalActive)
+	batch := func(title string) domain.AddPiecesRequest {
+		return domain.AddPiecesRequest{ListID: "list-1", Pieces: []domain.NewPiece{
+			{Title: title + " auto", Touches: []string{title + "/a"}, Autonomy: domain.AutonomyAuto},
+			{Title: title + " approve", Touches: []string{title + "/b"}, Autonomy: domain.AutonomyApprove},
+			{Title: title + " manual", Touches: []string{title + "/c"}},
+		}}
+	}
+	for name, c := range map[string]*domain.ClaimsJWT{"token": anaToken, "superadmin": anaSuperToken} {
+		res, err := f.goals.AddPieces(asAgent("s1"), c, g, batch(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range res.Pieces {
+			if p.Task.Autonomy != domain.AutonomyManual {
+				t.Fatalf("con %s una pieza nace manual: %s es %s", name, p.Task.Title, p.Task.Autonomy)
+			}
+		}
+		if fmt.Sprint(res.AutonomyLowered) != "[0 1]" {
+			t.Fatalf("con %s la respuesta dice cuáles bajó: %v", name, res.AutonomyLowered)
+		}
+	}
+	res, err := f.goals.AddPieces(context.Background(), anaInPerson, g, batch("persona"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Pieces[0].Task.Autonomy != domain.AutonomyAuto || res.Pieces[1].Task.Autonomy != domain.AutonomyApprove ||
+		len(res.AutonomyLowered) != 0 {
+		t.Fatalf("en persona se queda lo pedido: %s %s %v", res.Pieces[0].Task.Autonomy, res.Pieces[1].Task.Autonomy, res.AutonomyLowered)
+	}
+
+	piece := res.Pieces[2].Task.ID
+	auto, manual := domain.AutonomyAuto, domain.AutonomyManual
+	autonomyOf := func(id string) domain.TaskAutonomy {
+		d, err := f.tasks.Detail(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.Task.Autonomy
+	}
+	for name, c := range map[string]*domain.ClaimsJWT{"token": anaToken, "superadmin": anaSuperToken} {
+		if err := f.tasks.UpdateTask(inCtx(c), piece, "u-ana", domain.UpdateTaskRequest{Autonomy: &auto}); !errors.Is(err, domain.ErrAutonomyInPerson) {
+			t.Fatalf("con %s se subió una pieza: %v", name, err)
+		}
+	}
+	if err := f.tasks.UpdateTask(context.Background(), piece, "u-ana", domain.UpdateTaskRequest{Autonomy: &auto}); !errors.Is(err, domain.ErrAutonomyInPerson) {
+		t.Fatalf("sin nadie que la pida no se sube: %v", err)
+	}
+	if a := autonomyOf(piece); a != domain.AutonomyManual {
+		t.Fatalf("sigue manual: %s", a)
+	}
+	if err := f.tasks.UpdateTask(inCtx(beaInPerson), piece, "u-bea", domain.UpdateTaskRequest{Autonomy: &auto}); err != nil {
+		t.Fatalf("una persona en persona la sube: %v", err)
+	}
+	if err := f.tasks.UpdateTask(inCtx(anaToken), piece, "u-ana", domain.UpdateTaskRequest{Autonomy: &manual}); err != nil {
+		t.Fatalf("bajarla a manual se puede con un token: %v", err)
+	}
+	if a := autonomyOf(piece); a != domain.AutonomyManual {
+		t.Fatalf("bajada: %s", a)
+	}
+	if err := f.tasks.UpdateTask(inCtx(anaToken), "it-ajena", "u-ana", domain.UpdateTaskRequest{Autonomy: &auto}); err != nil {
+		t.Fatalf("una tarea suelta todavía no tiene la regla: %v", err)
 	}
 }

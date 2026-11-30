@@ -503,36 +503,40 @@ func (r *TaskRepository) FindStatus(id string) (*domain.TaskStatus, error) {
 
 // CreateTask assigns the next per-space folio and appends to its column.
 func (r *TaskRepository) createTaskRaw(t *domain.Task, spaceID string) error {
-	return r.db.Transaction(func(tx *gorm.DB) error {
-		// Two numbering scopes, and which one applies is the same question as who
-		// can see the item. A client-visible one takes the next folio of their
-		// project — that number becomes its public name — and an internal one is
-		// numbered within its space.
-		//
-		// Unscoped either way: a number handed out once is spent, and a
-		// soft-deleted row still owns its own.
-		var maxSeq int
-		scope := tx.Unscoped()
-		if t.ProjectID != "" {
-			scope.Raw(`SELECT COALESCE(MAX(seq),0) FROM items WHERE project_id = ?`,
-				t.ProjectID).Scan(&maxSeq)
-		} else {
-			scope.Raw(`SELECT COALESCE(MAX(seq),0) FROM items WHERE space_id = ? AND project_id = ''`,
-				spaceID).Scan(&maxSeq)
-		}
-		t.Seq = maxSeq + 1
-		t.SpaceID = spaceID
+	return r.db.Transaction(func(tx *gorm.DB) error { return createTaskIn(tx, t, spaceID) })
+}
 
-		var last string
-		// Ranked against everything the board will show it beside, channel items
-		// included — a rank computed over a different set than the one being
-		// rendered puts the card in the wrong place.
-		tx.Model(&domain.Item{}).Where("list_id = ? AND status = ?", t.ListID, t.Status).
-			Order("rank DESC").Limit(1).Pluck("rank", &last)
-		t.Rank = rank.Between(last, "")
+// createTaskIn: el número, el rango y la fila, dentro de la transacción de
+// quien llama (las piezas de una meta se crean todas en una).
+func createTaskIn(tx *gorm.DB, t *domain.Task, spaceID string) error {
+	// Two numbering scopes, and which one applies is the same question as who
+	// can see the item. A client-visible one takes the next folio of their
+	// project — that number becomes its public name — and an internal one is
+	// numbered within its space.
+	//
+	// Unscoped either way: a number handed out once is spent, and a
+	// soft-deleted row still owns its own.
+	var maxSeq int
+	scope := tx.Unscoped()
+	if t.ProjectID != "" {
+		scope.Raw(`SELECT COALESCE(MAX(seq),0) FROM items WHERE project_id = ?`,
+			t.ProjectID).Scan(&maxSeq)
+	} else {
+		scope.Raw(`SELECT COALESCE(MAX(seq),0) FROM items WHERE space_id = ? AND project_id = ''`,
+			spaceID).Scan(&maxSeq)
+	}
+	t.Seq = maxSeq + 1
+	t.SpaceID = spaceID
 
-		return tx.Create(t).Error
-	})
+	var last string
+	// Ranked against everything the board will show it beside, channel items
+	// included — a rank computed over a different set than the one being
+	// rendered puts the card in the wrong place.
+	tx.Model(&domain.Item{}).Where("list_id = ? AND status = ?", t.ListID, t.Status).
+		Order("rank DESC").Limit(1).Pluck("rank", &last)
+	t.Rank = rank.Between(last, "")
+
+	return tx.Create(t).Error
 }
 
 // FindTaskByIdempotencyKey returns the task a previous attempt already created,

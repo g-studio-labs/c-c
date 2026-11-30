@@ -329,5 +329,6 @@
   "piece-not-in-goal": "Esa tarea no es una pieza de esta meta.",
   "piece-bad-after": "Una pieza sólo puede esperar a otra del mismo lote, por su posición.",
   "goal-person-not-member": "El dueño de la meta y el revisor de una pieza tienen que ser de su organización.",
-  "goal-list-other-org": "Esa lista es de otra organización que la meta."
+  "goal-list-other-org": "Esa lista es de otra organización que la meta.",
+  "autonomy-in-person": "Sólo una persona, en persona y no con un token, sube la autonomía de una pieza de meta por encima de manual."
 }

@@ -191,12 +191,16 @@ func (h *GoalHandler) AddPieces(w http.ResponseWriter, r *http.Request) {
 		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
 		return
 	}
-	pieces, err := h.goals.AddPieces(agentWriting(r, req.Agent), c, g, req)
+	out, err := h.goals.AddPieces(agentWriting(r, req.Agent), c, g, req)
 	if err != nil {
 		sendGoalError(w, err, "Failed to add pieces")
 		return
 	}
-	SendResult(w, http.StatusCreated, domain.APIResponse[[]*domain.TaskDetail]{Success: true, Data: pieces})
+	res := domain.APIResponse[*domain.AddPiecesResponse]{Success: true, Data: out}
+	if len(out.AutonomyLowered) > 0 {
+		res.Message = "Some pieces asked for more autonomy than a token can give: they were created as manual, and only a person in person can raise them (see autonomyLowered)."
+	}
+	SendResult(w, http.StatusCreated, res)
 }
 
 func (h *GoalHandler) AddEntry(w http.ResponseWriter, r *http.Request) {
