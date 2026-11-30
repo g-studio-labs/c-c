@@ -16,6 +16,9 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 /// A uuid, like the real ones: the app takes anything else for a ref and asks `tasks/by-ref/…`.
 const TASK_ID: &str = "7b1f3c2e-5a4d-4e8b-9c6a-1d2e3f4a5b6c";
 
+/// The goal «goals» opens (and the task's chip names), also a uuid like the real ones.
+const GOAL_ID: &str = "3c9e5a7d-1f2b-4c8e-8a6d-9b4f2e1d7c35";
+
 fn ok(data: Value) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
 }
@@ -41,6 +44,26 @@ fn request(code: &str, kind: &str, class: Option<u8>, to: (&str, &str), mine: bo
     item
 }
 
+fn goal(id: &str, reference: &str, title: &str, owner: (&str, &str), status: &str, progress: Value) -> Value {
+    json!({
+        "id": id, "orgId": "o1", "spaceId": "a", "ref": reference, "seq": 1, "title": title,
+        "objective": "Close every gap the client listed, one piece per gap, each checked by someone who did not write it.",
+        "sourceKind": "manual", "doneCriterion": "Every gap is closed and its pull request merged by a person.",
+        "ownerUserId": owner.0, "ownerName": owner.1, "specPageId": "pg1", "status": status,
+        "budgetUsd": 40.0, "spentUsd": 12.5, "wipPerReviewer": 5, "progress": progress,
+        "createdAt": "2026-11-30T10:00:00Z", "updatedAt": "2026-11-30T10:00:00Z",
+    })
+}
+
+fn piece(id: &str, title: &str, edit: impl FnOnce(&mut Value)) -> Value {
+    let mut piece = json!({
+        "id": id, "ref": format!("demo-{id}"), "title": title, "status": "pending", "autonomy": "auto",
+        "touches": ["core/"], "blockedBy": [], "pullRequests": [], "spentUsd": 0.0,
+    });
+    edit(&mut piece);
+    piece
+}
+
 fn main() {
     tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap().block_on(run());
 }
@@ -63,6 +86,7 @@ async fn run() {
     task["listId"] = json!("l-a");
     let mut detail: Value = serde_json::from_str(include_str!("../../core/tests/fixtures/task_detail.json")).unwrap();
     detail["task"]["id"] = json!(TASK_ID);
+    detail["task"]["goalId"] = json!(GOAL_ID);
     let mut column = detail["status"].clone();
     column["listId"] = detail["task"]["listId"].clone();
 
@@ -77,6 +101,28 @@ async fn run() {
     let mut team = mine.clone();
     team.push(request("req-6", "decide", Some(4), ("u2", "Luis"), false, json!({ "question": "Which?", "options": [{ "label": "A", "consequence": "fast" }] })));
 
+    let ana_goal = goal(GOAL_ID, "demo-g1", "Close the biodiversity gaps", ("u1", "Ana Ruiz"), "specified", json!({ "total": 5, "pending": 3, "inProgress": 1, "resolved": 1, "closed": 0 }));
+    let other_goal = goal("goal-2", "demo-g2", "Move the docs to the new site", ("u2", "Luis"), "active", json!({ "total": 4, "pending": 1, "inProgress": 1, "resolved": 2, "closed": 0 }));
+    let mut goal_detail = ana_goal.clone();
+    goal_detail["pieces"] = json!([
+        piece("p1", "Gap B3: species list", |p| {
+            p["status"] = json!("in_progress");
+            p["claim"] = json!({ "userId": "u2", "name": "Luis", "session": "s-1", "role": "builder", "leaseUntil": (chrono::Utc::now() + chrono::Duration::minutes(95)).to_rfc3339() });
+            p["pullRequests"] = json!([{ "number": "12", "repo": "demo/app", "url": "https://example.test/pull/12", "state": "open" }]);
+            p["reviewerUserId"] = json!("u1");
+            p["lastVerdict"] = json!({ "id": "e9", "createdAt": "2026-11-30T11:00:00Z", "kind": "verdict", "body": "FALLA - the test does not fail without the fix", "verdict": "FALLA", "authorId": "u2" });
+        }),
+        piece("p2", "Gap B4: coverage map", |p| p["reviewerUserId"] = json!("u1")),
+        piece("p3", "Gap B5: legend", |p| p["blockedBy"] = json!([{ "id": "p1", "ref": "demo-p1", "title": "Gap B3", "status": "in_progress", "open": true }])),
+        piece("p4", "Gap B1: needs the client's answer", |p| p["autonomy"] = json!("manual")),
+        piece("p5", "Gap B2: units", |p| {
+            p["status"] = json!("resolved");
+            p["pullRequests"] = json!([{ "number": "9", "repo": "demo/app", "url": "https://example.test/pull/9", "state": "merged", "mergedBy": "ana-gh" }]);
+            p["lastVerdict"] = json!({ "id": "e8", "createdAt": "2026-11-30T09:00:00Z", "kind": "verdict", "body": "PASA", "verdict": "PASA", "authorId": "u1" });
+        }),
+    ]);
+    goal_detail["entries"] = json!([{ "id": "e1", "createdAt": "2026-11-30T10:00:00Z", "kind": "contract", "body": "The map endpoint returns 409 with the reason when a piece is still open.", "authorId": "u1" }]);
+
     let list = |scope: &str, status: &str| get("/api/v1/requests").and(query_param("scope", scope.to_string())).and(query_param("status", status.to_string()));
     let mocks = vec![
         get("/api/v1/organizations/").respond_with(ok(json!([org]))),
@@ -89,6 +135,8 @@ async fn run() {
         get("/api/v1/report-projects/").respond_with(ok(json!([]))),
         get("/api/v1/task-spaces/").respond_with(ok(json!([space]))),
         get("/api/v1/docs/").respond_with(ok(json!({}))),
+        get("/api/v1/goals").and(query_param("space", "a")).respond_with(ok(json!([ana_goal, other_goal]))),
+        get(&format!("/api/v1/goals/{GOAL_ID}")).respond_with(ok(goal_detail)),
         get("/api/v1/tasks/").respond_with(ok(json!([task]))),
         get(&format!("/api/v1/tasks/{TASK_ID}")).respond_with(ok(detail)),
         Mock::given(method("GET")).and(path_regex("^/api/v1/task-lists/[^/]+/statuses$")).respond_with(ok(json!([column]))),

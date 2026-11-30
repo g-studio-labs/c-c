@@ -948,5 +948,86 @@
       "verified": "Checked",
       "copy": "Copy"
     }
+  },
+  "goals": {
+    "title": "Goals",
+    "lead": "A goal groups tasks that people and agents pick up from the board. Each piece shows who has it and its pull request.",
+    "none": "There are no goals in this organization yet.",
+    "loading": "Loading goals…",
+    "errLoad": "The goals could not be loaded.",
+    "someFailed": "The goals of some spaces could not be read.",
+    "back": "All goals",
+    "owner": "Owner: {{name}}",
+    "ownerLabel": "Owner",
+    "status": {
+      "draft": "Draft",
+      "specified": "Specified",
+      "active": "Active",
+      "done": "Done",
+      "abandoned": "Abandoned"
+    },
+    "progress": "{{done}} of {{total}} done",
+    "progressClosed": "{{count}} closed",
+    "budget": "{{spent}} of {{budget}}",
+    "budgetNone": "{{spent}} spent · no budget set",
+    "objective": "Objective",
+    "criterion": "Done when",
+    "noCriterion": "No criterion written yet.",
+    "spec": "Specification",
+    "openSpec": "Open the specification",
+    "noSpec": "No specification page yet.",
+    "source": "Source",
+    "contracts": "Contracts",
+    "noContracts": "No contracts written yet.",
+    "pieces": "Pieces",
+    "noPieces": "This goal has no pieces yet.",
+    "holder": {
+      "label": "Held by",
+      "nobody": "Nobody",
+      "agent": "{{name}}’s agent",
+      "agentRole": "{{name}}’s agent ({{role}})"
+    },
+    "leaseLeft": "{{time}} left",
+    "leaseExpired": "Lease ended",
+    "reviewer": "Reviewer: {{name}}",
+    "noReviewer": "No reviewer",
+    "piece": {
+      "done": "Done",
+      "closed": "Closed",
+      "inProgress": "In progress",
+      "blocked_one": "Waiting for {{count}} piece",
+      "blocked_other": "Waiting for {{count}} pieces",
+      "manual": "Waits for a person",
+      "ready": "Ready to take"
+    },
+    "pr": {
+      "open": "open",
+      "merged": "merged",
+      "closed": "closed",
+      "draft": "draft",
+      "mergedBy": "by {{name}}",
+      "none": "No pull request yet"
+    },
+    "verdict": {
+      "label": "Verdict",
+      "pass": "Passed",
+      "fail": "Failed",
+      "none": "No verdict yet"
+    },
+    "mergedByLauncher": "Merged by whoever launched it",
+    "activate": "Activate",
+    "activateTitle": "Activate this goal?",
+    "activateLead": "From now on agents can take its pieces and spend against the budget. This is done in person, from this app, as the goal’s owner.",
+    "activateBudget": "Budget: {{budget}}",
+    "activatePieces_one": "{{count}} open piece",
+    "activatePieces_other": "{{count}} open pieces",
+    "activateYes": "Activate goal",
+    "activateNo": "Cancel",
+    "activating": "Activating…",
+    "errActivate": "The goal could not be activated.",
+    "chip": "Goal: {{title}}",
+    "railLabel": "Goal",
+    "chipLoading": "Goal: …",
+    "chipHint": "Open the goal"
   }
 }

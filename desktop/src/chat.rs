@@ -400,6 +400,7 @@ impl ChatView {
                 ThreadLink::NotHere => this.say(tr(cx, "common:misc.notInThisApp"), cx),
                 ThreadLink::Unknown => this.say(tr(cx, "common:last.openLinkFailed"), cx),
                 ThreadLink::Organization => crate::links::open_organization(cx),
+                ThreadLink::Goals { id } => crate::links::open_goals(id, cx),
                 ThreadLink::Task { .. } | ThreadLink::Doc | ThreadLink::Place | ThreadLink::Inert => {}
             })
             .ok();

@@ -31,6 +31,7 @@ pub mod doc_share;
 pub mod docs;
 pub mod docs_panel;
 pub mod events;
+pub mod goals;
 pub mod message_to;
 pub mod mywork;
 pub mod nav;
@@ -134,6 +135,10 @@ pub use org_github::{
 };
 pub use org_basecamp::{assignable_members, ordered_projects, unmatched_people, BasecampAvailable, BasecampLinked, BasecampPerson, BasecampStatus};
 pub use org_integrations::{inbox_lists, list_path, lists_by_space, ListPath, ProjectForm, ProjectPatch};
+pub use goals::{
+    budget_line, budget_percent, can_offer_activate, holder, holder_line, is_live, lease_line, ordered, piece_state, piece_state_phrase, pr_line, progress_line, status_phrase, usd, verdict_failed, verdict_line, Goal,
+    GoalDetail, GoalEntry, GoalPiece, GoalProgress, Goals, Holder, PieceBlocker, PieceClaim, PiecePr, PieceState, SpaceGoals,
+};
 pub use org_meetings::{
     default_meeting_zone, dual_time, hour_in, is_zone, local_zone_name, meeting_preview, meeting_when, next_ring, normalized_wall_time, readable_rule, readable_weekdays, reached, toggled_exclusion, wall_time_today,
     zone_city, zone_label, zone_offset, Freq, Meeting, MeetingDraft, MeetingForm, MeetingRoom, MeetingWhen, ALL_DAYS, WEEK_ORDER, WORKWEEK,

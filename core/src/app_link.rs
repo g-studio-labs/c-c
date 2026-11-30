@@ -61,6 +61,9 @@ pub enum AppLink {
     Notes { id: Option<String> },
     /// La pantalla de la organización (un aviso de Basecamp lleva aquí).
     Organization,
+    /// Las metas, con una abierta si el enlace la nombra (`/goals?goal=`, por
+    /// su id o su ref). Es de la interfaz, como la organización.
+    Goals { id: Option<String> },
     /// Lo que esta app no abre: va al navegador, con esta dirección.
     Browser { url: String },
     /// Ni de cac ni de la web (`javascript:`, `file:`, un texto suelto): no
@@ -76,6 +79,8 @@ pub enum LinkOpened {
     Opened,
     /// La pantalla de la organización: es de la interfaz, que la abre ella.
     Organization,
+    /// Las metas: también las abre la interfaz, con esta abierta si la hay.
+    Goals { id: Option<String> },
     /// Al navegador, con esta dirección.
     Browser { url: String },
     /// No se encontró, o no es un enlace: se dice que no se pudo abrir.
@@ -202,6 +207,7 @@ pub fn app_link(href: &str, base_url: &str) -> AppLink {
         "/feedback" => Some(AppLink::Wall { post_id: param(query, "post") }),
         "/notes" => Some(AppLink::Notes { id: None }),
         "/organization" => Some(AppLink::Organization),
+        "/goals" => Some(AppLink::Goals { id: param(query, "goal") }),
         _ => path.strip_prefix("/notes/").map(|id| AppLink::Notes { id: Some(decoded(id)) }),
     };
     match found {
@@ -231,6 +237,7 @@ fn only_plain_ids(screen: &AppLink) -> bool {
         AppLink::Requests { code } => vec![code.as_ref()],
         AppLink::Wall { post_id } => vec![post_id.as_ref()],
         AppLink::Notes { id } => vec![id.as_ref()],
+        AppLink::Goals { id } => vec![id.as_ref()],
         AppLink::Organization | AppLink::Browser { .. } | AppLink::Unopenable => vec![],
     };
     ids.into_iter().flatten().all(|id| plain_id(id))
@@ -284,6 +291,7 @@ impl Core {
             AppLink::Browser { url } => return LinkOpened::Browser { url },
             AppLink::Unopenable => return LinkOpened::Failed,
             AppLink::Organization => return LinkOpened::Organization,
+            AppLink::Goals { id } => return LinkOpened::Goals { id },
             AppLink::Task { id } => self.open_linked_task(&id).await,
             AppLink::Doc { kind, id, .. } => self.open_linked_doc(kind, &id, href).await,
             AppLink::Channel { space_id, .. } => {
@@ -499,6 +507,8 @@ mod tests {
         assert_eq!(link("/notes"), AppLink::Notes { id: None });
         assert_eq!(link("https://cac.guz-studio.dev/app/organization"), AppLink::Organization);
         assert_eq!(link("/organization/"), AppLink::Organization);
+        assert_eq!(link("cac://goals"), AppLink::Goals { id: None });
+        assert_eq!(link("/goals?goal=ops-g3"), AppLink::Goals { id: Some("ops-g3".into()) });
     }
 
     /// Lo que la app no abre va al navegador, en la web; lo de fuera, tal
@@ -544,6 +554,7 @@ mod tests {
             "cac://tasks?doc=list:l1&page=..%2Fx",
             "cac://tasks?doc=list:..%2Fx",
             "cac://requests?open=a%2Fb",
+            "cac://goals?goal=a%2F..%2Fb",
             "cac://tasks?task=a%2F..%2Fb",
         ] {
             assert_eq!(link(sneaky), AppLink::Unopenable, "{sneaky}");

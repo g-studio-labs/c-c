@@ -24,6 +24,11 @@ struct OrganizationOpener(Rc<dyn Fn(&mut App)>);
 
 impl Global for OrganizationOpener {}
 
+/// Quién abre las metas: lo mismo, el espacio de trabajo.
+struct GoalsOpener(Rc<dyn Fn(Option<String>, &mut App)>);
+
+impl Global for GoalsOpener {}
+
 /// La etiqueta del aviso que dice que un enlace no se pudo abrir. Una sola:
 /// el siguiente sustituye al anterior.
 const FAILED_TAG: &str = "link:failed";
@@ -38,6 +43,16 @@ pub(crate) fn open_organization(cx: &mut App) {
     }
 }
 
+pub(crate) fn on_open_goals(cx: &mut App, open: impl Fn(Option<String>, &mut App) + 'static) {
+    cx.set_global(GoalsOpener(Rc::new(open)));
+}
+
+pub(crate) fn open_goals(id: Option<String>, cx: &mut App) {
+    if let Some(open) = cx.try_global::<GoalsOpener>().map(|opener| opener.0.clone()) {
+        open(id, cx);
+    }
+}
+
 /// Lo que dijo el core al abrir un enlace, hecho en esta máquina.
 ///
 /// Un fallo se dice con un aviso del sistema: el enlace puede venir de fuera
@@ -47,6 +62,7 @@ fn settle(opened: LinkOpened, href: &str, cx: &mut App) {
     match opened {
         LinkOpened::Opened => {}
         LinkOpened::Organization => open_organization(cx),
+        LinkOpened::Goals { id } => open_goals(id, cx),
         LinkOpened::Browser { url } => cx.open_url(&url),
         LinkOpened::Failed => cx.show_system_notification(SystemNotification {
             tag: SharedString::from(FAILED_TAG),

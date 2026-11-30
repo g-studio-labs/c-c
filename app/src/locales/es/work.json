@@ -948,5 +948,86 @@
       "verified": "Comprobado",
       "copy": "Copiar"
     }
+  },
+  "goals": {
+    "title": "Metas",
+    "lead": "Una meta agrupa tareas que las personas y los agentes toman del tablero. Cada pieza dice quién la tiene y cuál es su PR.",
+    "none": "Esta organización todavía no tiene metas.",
+    "loading": "Cargando las metas…",
+    "errLoad": "No se pudieron cargar las metas.",
+    "someFailed": "No se pudieron leer las metas de algunos espacios.",
+    "back": "Todas las metas",
+    "owner": "Dueño: {{name}}",
+    "ownerLabel": "Dueño",
+    "status": {
+      "draft": "Borrador",
+      "specified": "Especificada",
+      "active": "En marcha",
+      "done": "Hecha",
+      "abandoned": "Abandonada"
+    },
+    "progress": "{{done}} de {{total}} hechas",
+    "progressClosed": "{{count}} cerradas",
+    "budget": "{{spent}} de {{budget}}",
+    "budgetNone": "{{spent}} gastados · sin presupuesto",
+    "objective": "Objetivo",
+    "criterion": "Terminada cuando",
+    "noCriterion": "Todavía no hay criterio escrito.",
+    "spec": "Especificación",
+    "openSpec": "Abrir la especificación",
+    "noSpec": "Todavía no hay página de especificación.",
+    "source": "Fuente",
+    "contracts": "Contratos",
+    "noContracts": "Todavía no hay contratos escritos.",
+    "pieces": "Piezas",
+    "noPieces": "Esta meta todavía no tiene piezas.",
+    "holder": {
+      "label": "La tiene",
+      "nobody": "Nadie",
+      "agent": "agente de {{name}}",
+      "agentRole": "agente de {{name}} ({{role}})"
+    },
+    "leaseLeft": "quedan {{time}}",
+    "leaseExpired": "Plazo vencido",
+    "reviewer": "Revisa: {{name}}",
+    "noReviewer": "Sin revisor",
+    "piece": {
+      "done": "Hecha",
+      "closed": "Cerrada",
+      "inProgress": "En curso",
+      "blocked_one": "Espera a {{count}} pieza",
+      "blocked_other": "Espera a {{count}} piezas",
+      "manual": "Espera a una persona",
+      "ready": "Libre para tomar"
+    },
+    "pr": {
+      "open": "abierta",
+      "merged": "fusionada",
+      "closed": "cerrada",
+      "draft": "borrador",
+      "mergedBy": "por {{name}}",
+      "none": "Todavía sin PR"
+    },
+    "verdict": {
+      "label": "Veredicto",
+      "pass": "Pasó",
+      "fail": "Falló",
+      "none": "Todavía sin veredicto"
+    },
+    "mergedByLauncher": "La fusionó quien la lanzó",
+    "activate": "Activar",
+    "activateTitle": "¿Activar esta meta?",
+    "activateLead": "Desde ahora los agentes pueden tomar sus piezas y gastar del presupuesto. Se hace en persona, desde esta app, como dueño de la meta.",
+    "activateBudget": "Presupuesto: {{budget}}",
+    "activatePieces_one": "{{count}} pieza abierta",
+    "activatePieces_other": "{{count}} piezas abiertas",
+    "activateYes": "Activar la meta",
+    "activateNo": "Cancelar",
+    "activating": "Activando…",
+    "errActivate": "No se pudo activar la meta.",
+    "chip": "Meta: {{title}}",
+    "railLabel": "Meta",
+    "chipLoading": "Meta: …",
+    "chipHint": "Abrir la meta"
   }
 }

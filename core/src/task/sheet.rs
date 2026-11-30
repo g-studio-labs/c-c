@@ -215,6 +215,8 @@ pub struct TaskSheet {
     /// no pinta el panel de desarrollo sino una línea: «Enlazar una PR»
     /// (`TaskGitPanel.tsx`).
     pub git_linked: bool,
+    /// La meta de la que es pieza (command-and-control-606): su chip la nombra.
+    pub goal_id: Option<String>,
 }
 
 /// Si eso es un comentario que mandar: uno en blanco no lo es, y el botón de
@@ -349,6 +351,7 @@ pub fn task_sheet(
             .collect(),
         client_reads,
         git_linked: detail.git.as_ref().is_some_and(|git| !(git.branches.is_empty() && git.prs.is_empty() && git.commits.is_empty())),
+        goal_id: task.goal_id.clone().filter(|id| !id.is_empty()),
     }
 }
 
@@ -422,6 +425,21 @@ mod tests {
         });
         edit(&mut comment);
         comment
+    }
+
+    /// Una pieza de meta dice de qué meta es; una tarea suelta, y una con el
+    /// campo vacío, no.
+    ///
+    /// Roturas que atrapa: no pasar `goalId` a la hoja (el chip «Meta: …» no
+    /// saldría nunca); tomar el texto vacío por una meta.
+    #[test]
+    fn a_goal_piece_names_its_goal_and_a_loose_task_does_not() {
+        let mut piece = contract();
+        assert_eq!(sheet_of(piece.clone(), json!([])).goal_id.as_deref(), Some("goal1"));
+        piece["task"]["goalId"] = json!("");
+        assert_eq!(sheet_of(piece.clone(), json!([])).goal_id, None);
+        piece["task"].as_object_mut().unwrap().remove("goalId");
+        assert_eq!(sheet_of(piece, json!([])).goal_id, None);
     }
 
     /// Lo de arriba del detalle sale dicho: dónde está, de quién cuelga,
