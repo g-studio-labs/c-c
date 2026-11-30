@@ -883,8 +883,6 @@ type CreateTaskRequest struct {
 	// Autonomy: cuánto puede hacer un agente solo (command-and-control-501).
 	// Vacío es `manual`.
 	Autonomy TaskAutonomy `json:"autonomy" validate:"omitempty,oneof=manual approve auto"`
-	// Piece: ver PieceFields.
-	Piece *PieceFields `json:"-"`
 }
 
 // UpdateTaskRequest patches a task; nil fields are left untouched so the client

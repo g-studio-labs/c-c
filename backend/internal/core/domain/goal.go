@@ -28,6 +28,18 @@ func (a TaskAutonomy) IsValid() bool {
 // Unattended: la puede tomar un agente sin que se la repartan.
 func (a TaskAutonomy) Unattended() bool { return a == AutonomyAuto || a == AutonomyApprove }
 
+var ErrAutonomyInPerson = errors.New("only a person, in person and not through a token, can raise a goal piece above manual")
+
+// PieceAutonomyAllowed: si quien llama puede dejar una pieza de meta en `to`.
+// Bajar a `manual` siempre; subir, sólo una persona en persona. Lo que decide
+// que un agente trabaje sin preguntar no lo decide otro agente con su token
+// (decisión «La autonomía de una pieza de meta sólo la sube una persona en
+// persona»). Mira `ViaToken`, no `Superadmin`, por lo mismo que
+// GoalOwnerInPerson. Sin claims no hay persona: nil no sube nada.
+func PieceAutonomyAllowed(c *ClaimsJWT, to TaskAutonomy) bool {
+	return to == "" || to == AutonomyManual || (c != nil && !c.ViaToken)
+}
+
 // ─── La meta (command-and-control-606, fase 1) ────────────────────────────────
 //
 // Una meta agrupa tareas normales (sus «piezas», con `items.goal_id`), y no es
@@ -498,6 +510,15 @@ type AddPiecesRequest struct {
 	Agent  *AgentStamp `json:"agent"`
 }
 
+// AddPiecesResponse: las piezas creadas y cuáles pidieron más autonomía de la
+// que quien parte puede dar (posiciones del lote): con un token nacen `manual`
+// y esto lo dice, para que el agente no crea que ya están en el tablero para
+// otro agente.
+type AddPiecesResponse struct {
+	Pieces          []*TaskDetail `json:"pieces"`
+	AutonomyLowered []int         `json:"autonomyLowered"`
+}
+
 type AddGoalEntryRequest struct {
 	Kind       GoalEntryKind `json:"kind"       validate:"required,oneof=spec contract split replan piece_done verdict spend note"`
 	Body       string        `json:"body"       validate:"max=20000"`
@@ -533,14 +554,6 @@ type GoalPiecePR struct {
 	Repo   string `json:"repo,omitempty"`
 	URL    string `json:"url,omitempty"`
 	State  string `json:"state"`
-}
-
-// PieceFields: lo que hace de una tarea una pieza de una meta. Sólo lo pone
-// GoalService al partirla; no viaja en la petición de crear una tarea.
-type PieceFields struct {
-	GoalID         string
-	Touches        []string
-	ReviewerUserID string
 }
 
 type GoalProgress struct {

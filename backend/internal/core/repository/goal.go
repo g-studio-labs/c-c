@@ -15,6 +15,8 @@ var ErrGoalNotFound = errors.New("goal not found")
 type GoalRepository struct {
 	db    *gorm.DB
 	tasks *TaskRepository
+	// piecesHook: sólo para pruebas (ver SetPiecesHook).
+	piecesHook func() error
 }
 
 func NewGoalRepository(db *gorm.DB, tasks *TaskRepository) *GoalRepository {
@@ -111,6 +113,69 @@ func (r *GoalRepository) AddEntry(e *domain.GoalEntry) error {
 		return nil
 	})
 }
+
+// NewPieceRow: una pieza por crear, con lo que espera: tareas que ya existen
+// (`Blockers`) y otras piezas del mismo lote por su posición (`After`).
+type NewPieceRow struct {
+	Task     *domain.Task
+	SpaceID  string
+	Blockers []string
+	After    []int
+}
+
+// CreatePieces: las piezas de un lote, sus bloqueos y la línea del registro,
+// en una sola transacción. Si las piezas se guardaran antes que sus bloqueos,
+// en medio una `B after A` estaría pendiente y sin esperar a nadie, y un
+// claim-next de otra réplica se la daría a un segundo agente sobre las mismas
+// rutas que A. Y un fallo a mitad no deja nada. `entry` se arma con las piezas
+// ya numeradas.
+func (r *GoalRepository) CreatePieces(rows []NewPieceRow, entry func([]*domain.Task) *domain.GoalEntry) error {
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		created := make([]*domain.Task, len(rows))
+		for i, p := range rows {
+			if err := createTaskIn(tx, p.Task, p.SpaceID); err != nil {
+				return err
+			}
+			created[i] = p.Task
+		}
+		var blocks []domain.ItemBlock
+		for i, p := range rows {
+			for _, id := range p.Blockers {
+				blocks = append(blocks, domain.ItemBlock{ItemID: created[i].ID, BlockedByID: id})
+			}
+			for _, a := range p.After {
+				blocks = append(blocks, domain.ItemBlock{ItemID: created[i].ID, BlockedByID: created[a].ID})
+			}
+		}
+		if len(blocks) > 0 {
+			if err := tx.Create(&blocks).Error; err != nil {
+				return err
+			}
+		}
+		if e := entry(created); e != nil {
+			if err := tx.Create(e).Error; err != nil {
+				return err
+			}
+		}
+		if r.piecesHook != nil {
+			return r.piecesHook()
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, p := range rows {
+		syncText(r.db, domain.EntityTask, p.Task.ID)
+		syncTaskKeys(r.db, p.Task.ID)
+	}
+	return nil
+}
+
+// SetPiecesHook: sólo para pruebas. Se llama dentro de CreatePieces con todo
+// escrito y antes del commit, para mirar qué ve otra conexión en ese momento;
+// si devuelve un error, el lote falla ahí, como fallaría a mitad.
+func (r *GoalRepository) SetPiecesHook(hook func() error) { r.piecesHook = hook }
 
 func (r *GoalRepository) Entries(goalID string, limit int) ([]domain.GoalEntry, error) {
 	var out []domain.GoalEntry

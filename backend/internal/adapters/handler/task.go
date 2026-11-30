@@ -147,6 +147,8 @@ func NewTaskHandler(
 
 func mapTaskError(w http.ResponseWriter, err error) bool {
 	switch {
+	case errors.Is(err, domain.ErrAutonomyInPerson):
+		SendErrorResponse(w, http.StatusForbidden, err.Error(), "autonomy-in-person")
 	case errors.Is(err, repository.ErrSpaceNotFound),
 		errors.Is(err, repository.ErrListNotFound),
 		errors.Is(err, repository.ErrTaskNotFound),

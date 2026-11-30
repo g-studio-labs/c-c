@@ -594,13 +594,6 @@ func (s *TaskService) CreateTask(ctx context.Context, list *domain.TaskList, org
 	if req.Autonomy != "" {
 		t.Autonomy = req.Autonomy
 	}
-	if p := req.Piece; p != nil {
-		t.GoalID = &p.GoalID
-		t.Touches = p.Touches
-		if p.ReviewerUserID != "" {
-			t.ReviewerUserID = &p.ReviewerUserID
-		}
-	}
 	// A subtask of a client-visible item stays internal: inheriting the channel
 	// would spend one of their folio numbers on a checklist line and put it on
 	// their board as if it were a ticket of its own.
@@ -685,6 +678,20 @@ func (s *TaskService) UpdateTask(ctx context.Context, id, actorID string, req do
 		}
 	}
 
+	// Subir la autonomía de una pieza de meta es de una persona en persona:
+	// claim-next le daría a un agente lo que otro agente se marcó.
+	if req.Autonomy != nil {
+		claims, _ := ctx.Value(repository.UserContextKey).(*domain.ClaimsJWT)
+		if !domain.PieceAutonomyAllowed(claims, *req.Autonomy) {
+			t, err := s.repo.FindTask(id)
+			if err != nil {
+				return err
+			}
+			if t.GoalID != nil {
+				return domain.ErrAutonomyInPerson
+			}
+		}
+	}
 	if req.IfStatus != nil {
 		t, err := s.repo.FindTask(id)
 		if err != nil {
