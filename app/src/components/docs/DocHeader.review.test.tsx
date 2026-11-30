@@ -60,3 +60,28 @@ describe("una revisión pedida", () => {
     expect(screen.getByTestId("review-requested").textContent).toContain("someone");
   });
 });
+
+/**
+ * Cambios pedidos (command-and-control-616): se piden en la app nativa y aquí
+ * se enseñan, con quién y qué corregir a la vista.
+ *
+ * Roturas que atrapa: quitar el chip; enseñarlo sin la nota (que es lo que hay
+ * que corregir) o sin quién; enseñarlo cuando no hay nada pedido.
+ */
+describe("cambios pedidos", () => {
+  it("se ven, con quién los pidió y qué corregir", () => {
+    montar(doc({
+      changesRequestedAt: "2026-09-29T09:00:00Z",
+      changesRequestedByName: "Ana Ruiz",
+      changesRequestNote: "Falta el paso del DNS.",
+    }));
+    const chip = screen.getByTestId("changes-requested");
+    expect(chip.textContent).toContain("Ana Ruiz");
+    expect(chip.textContent).toContain("Falta el paso del DNS.");
+  });
+
+  it("no se ven si no hay ninguno pedido", () => {
+    montar(doc({ reviewRequestedAt: "2026-09-28T09:00:00Z" }));
+    expect(screen.queryByTestId("changes-requested")).toBeNull();
+  });
+});
