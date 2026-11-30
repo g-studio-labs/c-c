@@ -1268,6 +1268,10 @@ fn authority_server(role: &str) -> FakeServer {
     server
 }
 
+fn rule_reads(server: &FakeServer) -> usize {
+    server.requests().iter().filter(|request| request.method.as_str() == "GET" && request.url.path() == "/api/v1/authority/rules").count()
+}
+
 fn rule_writes(server: &FakeServer) -> Vec<serde_json::Value> {
     server.requests().iter().filter(|request| request.method.as_str() == "POST" && request.url.path() == "/api/v1/authority/rules").map(|request| serde_json::from_slice(&request.body).unwrap()).collect()
 }
@@ -1321,7 +1325,7 @@ fn a_changed_rule_replaces_the_old_one_with_its_why(cx: &mut TestAppContext) {
     assert!(rule_writes(&server).is_empty(), "guardó sin el porqué");
 
     type_into(window, "org-authority-why", "lo hacen solos", cx);
-    let reads = server.hits("/api/v1/authority/rules");
+    let reads = rule_reads(&server);
     click(window, "org-authority-save", cx);
     wait_until(cx, "lo manda", |_| rule_writes(&server).len() == 1);
     let body = rule_writes(&server).remove(0);
@@ -1331,7 +1335,76 @@ fn a_changed_rule_replaces_the_old_one_with_its_why(cx: &mut TestAppContext) {
     assert_eq!(body["orgId"], "o1");
     assert_eq!(body["ownerUserIds"], json!(["u2"]));
     assert_eq!(body["fallbackAfterMinutes"], 60);
-    wait_until(cx, "relee el mapa", |_| server.hits("/api/v1/authority/rules") > reads);
+    wait_until(cx, "relee el mapa", |_| rule_reads(&server) > reads);
     wait_until(cx, "cierra el diálogo", |cx| !on_screen(window, "org-authority-dialog", cx));
+    stop_stream(cx);
+}
+
+fn refusal(status: u16, code: &str) -> wiremock::ResponseTemplate {
+    wiremock::ResponseTemplate::new(status).set_body_json(json!({ "success": false, "message": "From the server", "error": code }))
+}
+
+/// Un rechazo del servidor se dice dentro del diálogo, con el texto del
+/// catálogo, y el diálogo sigue abierto con lo escrito.
+///
+/// Roturas que atrapa: el diálogo mudo ante un 403 o un 409; el texto del
+/// servidor en vez del del catálogo; el diálogo que se cierra y se lleva lo escrito.
+#[gpui_kit::test]
+fn a_refusal_is_said_inside_the_dialog_and_it_stays_open(cx: &mut TestAppContext) {
+    for (status, code, said) in [(409, "authority-locked", "Una regla fija no se baja ni se suelta."), (403, "admin-required", "")] {
+        let server = authority_server("admin");
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/authority/rules")).respond_with(refusal(status, code)));
+        let (server, window) = open_org_with(server, cx);
+        click(window, "org-tab-authority", cx);
+        wait_until(cx, "salen las reglas", |cx| on_screen(window, "org-authority-rule-r1", cx));
+        click(window, "org-authority-change-r1", cx);
+        wait_until(cx, "se abre el diálogo", |cx| on_screen(window, "org-authority-dialog", cx));
+        click(window, "org-authority-pick-2", cx);
+        type_into(window, "org-authority-why", "lo hacen solos", cx);
+        click(window, "org-authority-save", cx);
+        wait_until(cx, "lo dice", |cx| on_screen(window, "org-authority-problem", cx));
+        let text = label(window, "org-authority-problem", cx);
+        assert!(!text.is_empty() && text != "From the server", "{code}: {text}");
+        if !said.is_empty() {
+            assert_eq!(text, said);
+        }
+        assert!(on_screen(window, "org-authority-dialog", cx), "{code}: el diálogo se cerró");
+        assert_eq!(rule_writes(&server).len(), 1);
+        stop_stream(cx);
+    }
+}
+
+/// Si otra persona ya reemplazó la regla, el mapa se relee: la nueva queda
+/// a la vista, el diálogo de la vieja se cierra y el motivo se dice.
+///
+/// Roturas que atrapa: no releer tras el 409 (la regla vieja se queda y cada
+/// reintento da otro 409); el diálogo de la regla vieja que sigue abierto.
+#[gpui_kit::test]
+fn a_rule_replaced_by_someone_else_rereads_the_map_and_closes_the_dialog(cx: &mut TestAppContext) {
+    let server = authority_server("admin");
+    server.mount(Mock::given(method("POST")).and(path("/api/v1/authority/rules")).respond_with(refusal(409, "authority-rule-replaced")));
+    let (server, window) = open_org_with(server, cx);
+    click(window, "org-tab-authority", cx);
+    wait_until(cx, "salen las reglas", |cx| on_screen(window, "org-authority-rule-r1", cx));
+    click(window, "org-authority-change-r1", cx);
+    wait_until(cx, "se abre el diálogo", |cx| on_screen(window, "org-authority-dialog", cx));
+    click(window, "org-authority-pick-2", cx);
+    type_into(window, "org-authority-why", "lo hacen solos", cx);
+    server.mount(
+        Mock::given(method("GET"))
+            .and(path("/api/v1/authority/rules"))
+            .respond_with(ok(json!([
+                { "id": "r9", "action": "message.team", "surface": "team:*", "class": 1, "locked": false, "ownerKind": "none", "source": "otra persona" },
+                { "id": "r2", "action": "deploy.prod", "surface": "*", "class": 4, "locked": true, "ownerKind": "none", "source": "fija" }
+            ])))
+            .with_priority(1),
+    );
+    click(window, "org-authority-save", cx);
+    wait_until(cx, "la regla nueva a la vista", |cx| on_screen(window, "org-authority-rule-r9", cx));
+    assert!(!on_screen(window, "org-authority-rule-r1", cx), "la vieja sigue en pantalla");
+    wait_until(cx, "el diálogo de la vieja se cierra", |cx| !on_screen(window, "org-authority-dialog", cx));
+    wait_until(cx, "dice por qué", |cx| on_screen(window, "org-notice", cx));
+    assert!(label(window, "org-notice", cx).contains("reemplazó"), "{}", label(window, "org-notice", cx));
+    assert_eq!(rule_writes(&server).len(), 1);
     stop_stream(cx);
 }

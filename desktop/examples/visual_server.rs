@@ -103,6 +103,7 @@ async fn run() {
         get("/api/v1/invitations/").respond_with(ok(json!([]))),
         get("/api/v1/notifications/").respond_with(ok(json!([]))),
         get("/api/v1/servers/").respond_with(ok(json!([]))),
+        get("/api/v1/posts").respond_with(ok(json!({ "posts": [], "nextCursor": null }))),
         get("/api/v1/authority/mode").respond_with(ok(json!({ "mode": "shadow" }))),
         get("/api/v1/authority/rules").respond_with(ok(json!([
             { "id": "r1", "action": "demo.class4", "surface": "demo:*", "class": 4, "locked": true, "promotable": true, "ownerKind": "users", "fallbackAfterMinutes": 0, "source": "R-1" },

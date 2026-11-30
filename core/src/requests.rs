@@ -1347,7 +1347,16 @@ impl Requests {
         let Some(body) = rule_replacement(&org, rule, class, why) else {
             return Err(ApiError::Storage("nothing to replace".into()));
         };
-        let _: serde_json::Value = self.core.call("POST", "/api/v1/authority/rules", Some(body)).await?;
+        match self.core.call::<serde_json::Value>("POST", "/api/v1/authority/rules", Some(body)).await {
+            Ok(_) => {}
+            Err(error) => {
+                // Otra persona ya la reemplazó: sin releer, la regla vieja se queda en pantalla y cada reintento da el mismo 409.
+                if matches!(&error, ApiError::Server { code, .. } if code == "authority-rule-replaced") {
+                    self.refresh_policy().await;
+                }
+                return Err(error);
+            }
+        }
         self.refresh_policy().await;
         Ok(())
     }
