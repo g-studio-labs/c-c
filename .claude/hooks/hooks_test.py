@@ -141,6 +141,30 @@ class Hooks(unittest.TestCase):
         self.assertIn("Trampas abiertas (1):", r.stdout)
         self.assertIn("- pixel-vps, cert-manager · pixel-vps corre cert-manager 1.14 (inc-1)", r.stdout)
 
+    def test_session_says_the_policy_mode_of_the_organization(self):
+        ANSWERS["/api/v1/context?repo=guz-studio%2Fcac"] = (200, {"space": {"name": "cac"}, "inProgress": [
+            {"id": "t-1", "ref": "cc-7", "title": "Una"}, {"id": "t-2", "ref": "cc-8", "title": "Otra"},
+        ]})
+        for mode, word in (("shadow", "en sombra"), ("enforce", "aplicada"), ("off", "apagada")):
+            ANSWERS["/api/v1/authority/classify?action=sandbox.run&taskId=t-1"] = (200, {"mode": mode, "class": 1})
+            r = run_hook("cac-session", {"cwd": self.repo}, self.env)
+            self.assertIn("Autoridad de los pedidos: " + word, r.stdout, mode)
+            self.assertEqual("classify_action" in r.stdout, mode != "off", mode)
+
+    def test_session_policy_line_is_quiet_without_a_task_or_when_cac_does_not_say(self):
+        ANSWERS["/api/v1/context?repo=guz-studio%2Fcac"] = (200, {"space": {"name": "cac"}, "inProgress": [{"ref": "cc-7", "title": "Sin id"}]})
+        ANSWERS["/api/v1/authority/classify"] = (200, {"mode": "shadow"})
+        r = run_hook("cac-session", {"cwd": self.repo}, self.env)
+        self.assertNotIn("Autoridad", r.stdout, "sin id de tarea no hay a quién preguntar")
+        ANSWERS["/api/v1/context?repo=guz-studio%2Fcac"] = (200, {"space": {"name": "cac"}, "inProgress": [{"id": "t-1", "ref": "cc-7", "title": "Una"}]})
+        ANSWERS["/api/v1/authority/classify"] = (404, {"error": "not-found"})
+        r = run_hook("cac-session", {"cwd": self.repo}, self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("cc-7", r.stdout)
+        self.assertNotIn("Autoridad", r.stdout)
+        ANSWERS["/api/v1/authority/classify"] = (200, {"mode": "invented"})
+        self.assertNotIn("Autoridad", run_hook("cac-session", {"cwd": self.repo}, self.env).stdout)
+
     def test_session_lists_the_tasks_whose_commits_already_shipped(self):
         ANSWERS["/api/v1/context?repo=guz-studio%2Fcac"] = (200, {"space": {"name": "cac", "key": "cc"}, "inProgress": [
             {"ref": "cc-7", "title": "Salió", "shipped": {"tag": "v1.9.1", "at": "2026-11-03T00:00:00Z"}},

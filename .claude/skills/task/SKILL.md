@@ -99,6 +99,14 @@ git push origin HEAD:main
 - **done sólo si está publicado.** Backend: con el deploy de `backend.yml` en verde. Tauri, nativa y MCP: cuando salga su release. Mientras, en curso con «sale con …».
 - Lo que mordió y morderá al siguiente: `record_incident` con la prueba que lo guarda.
 
+## Antes de pedir: clasifica (builder y reviewer)
+
+Un pedido es atención de una persona, y el mapa de autoridad dice cuándo hace falta (command-and-control-605). El brief del builder y del reviewer lo lleva escrito:
+
+- **Builder:** antes de cada `create_request`, `classify_action` (`taskId`, `action`, `surface`). Clase 1 o 2 → no se pide: se hace y se registra con `record_action` (en la 2, con respaldo, vuelta atrás adjunta con `files` y la lectura de después). Clase 3 → `create_request`, que va al dueño interno. Clase 4 → `create_request` con `action`, `surface` y `context` (`why`, `checked`, `ifYes`, `ifNo`). Lo que pide al orquestador sigue yendo como «Pedido para el orquestador» en su informe, no como pedido a jose; el informe dice la clase de cada uno.
+- **Reviewer:** un pedido de clase 1 o 2 en el informe del builder (o creado por él) **es un hallazgo**, aunque el código esté bien: es trabajo que se le pasó a una persona. Lo mismo una acción de clase 2 registrada sin respaldo, vuelta atrás o lectura, y una clase 4 sin `context`. El reviewer clasifica por su cuenta, no se fía de la clase que dice el builder.
+- **Orquestador:** antes de `create_request` a jose, lo mismo. Y un 403 `answer-in-person` no se rodea: se le da a jose la liga y se espera.
+
 ## Preguntas a jose
 
 Todo lo que necesite de una persona va por `create_request` (sale en «Por atender» y sobrevive a la sesión), nunca sólo en el chat. Y en el chat, una línea que diga que está ahí.
