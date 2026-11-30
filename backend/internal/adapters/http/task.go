@@ -282,6 +282,7 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 		r.Post("/{kind}/{ownerId}/incidents", incH.Record)
 		// Pedir que alguien lo revise, sin firmarlo (#92).
 		r.Post("/{kind}/{ownerId}/review-request", docH.RequestReview)
+		r.Post("/{kind}/{ownerId}/changes-request", docH.RequestChanges)
 		r.Get("/{kind}/{ownerId}/versions", docH.Versions)
 		r.Post("/{kind}/{ownerId}/versions/{versionId}/restore", docH.Restore)
 		// Las páginas que cuelgan de la portada (ver domain/doc_page.go).

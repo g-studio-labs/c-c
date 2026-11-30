@@ -403,7 +403,8 @@ func (r *DocRepository) appendTabSectionRaw(
 // navigator can mark them without shipping every body.
 func (r *DocRepository) HasDoc(orgID string) (map[string]domain.DocMark, error) {
 	var rows []domain.Doc
-	if err := r.db.Select("id", "owner_kind", "owner_id", "body", "pinned_line", "maintainer_id", "reviewed_at", "updated_at").
+	if err := r.db.Select("id", "owner_kind", "owner_id", "body", "pinned_line", "maintainer_id", "reviewed_at", "updated_at",
+		"changes_requested_at", "changes_requested_by", "changes_request_note").
 		Where("org_id = ?", orgID).Find(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -457,6 +458,12 @@ func (r *DocRepository) HasDoc(orgID string) (map[string]domain.DocMark, error) 
 			MaintainerName: nombres[d.MaintainerID],
 			ReviewedAt:     d.ReviewedAt,
 			Pages:          paginas[d.ID],
+		}
+		if d.ChangesRequestedAt != nil {
+			d.ChangesRequestedByName = r.AuthorName(d.ChangesRequestedBy)
+			m := out[string(d.OwnerKind)+":"+d.OwnerID]
+			m.ChangesRequested = domain.ChangesRequestedOf(&d)
+			out[string(d.OwnerKind)+":"+d.OwnerID] = m
 		}
 	}
 	return out, nil

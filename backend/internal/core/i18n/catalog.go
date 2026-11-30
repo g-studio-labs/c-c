@@ -45,6 +45,11 @@ var catalogo = map[string]map[Locale]string{
 		EN: "Review requested · {{doc}}",
 		ES: "Revisión pedida · {{doc}}",
 	},
+	// Quien revisó pide cambios, con qué corregir (command-and-control-616).
+	"notify.doc.changes": {
+		EN: "Changes requested · {{doc}}",
+		ES: "Cambios pedidos · {{doc}}",
+	},
 	// Alguien de fuera contestó a una página compartida (command-and-control-577).
 	"notify.doc.response": {
 		EN: "New answers · {{page}}",

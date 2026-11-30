@@ -15,6 +15,8 @@ var (
 	ErrNotAColleague = errors.New("that person is not in this organization")
 	// ErrDocConflict: alguien guardó esa sección entre la lectura y el guardado.
 	ErrDocConflict = errors.New("this section changed since you read it")
+	// ErrChangesNeedANote: pedir cambios sin decir cuáles.
+	ErrChangesNeedANote = errors.New("say what to change")
 )
 
 type DocService struct {
@@ -446,6 +448,9 @@ func (s *DocService) stampAuthor(d *domain.Doc) {
 	if d.ReviewRequestedBy != "" {
 		d.ReviewRequestedByName = s.repo.AuthorName(d.ReviewRequestedBy)
 	}
+	if d.ChangesRequestedBy != "" {
+		d.ChangesRequestedByName = s.repo.AuthorName(d.ChangesRequestedBy)
+	}
 	d.Stale = domain.DocIsStale(d.ReviewedAt, d.UpdatedAt, time.Now())
 }
 
@@ -498,6 +503,8 @@ func (s *DocService) Patch(
 			fields["review_requested_at"] = nil
 			fields["review_requested_by"] = ""
 			fields["review_request_note"] = ""
+			// Y deja atrás los cambios pedidos: firmar dice que ya está bien.
+			clearChangesRequested(fields)
 		} else {
 			fields["reviewed_at"] = nil
 			fields["reviewed_by"] = ""
@@ -525,11 +532,15 @@ func (s *DocService) Patch(
 func (s *DocService) RequestReview(
 	orgID string, kind domain.DocOwnerKind, ownerID, userID, via string, req domain.ReviewRequest,
 ) (*domain.Doc, error) {
-	d, err := s.repo.Patch(orgID, kind, ownerID, map[string]any{
+	fields := map[string]any{
 		"review_requested_at": time.Now(),
 		"review_requested_by": userID,
 		"review_request_note": strings.TrimSpace(req.Note),
-	})
+	}
+	// Volver a pedir revisión es decir «ya lo corregí, míralo otra vez»: los
+	// cambios pedidos quedan contestados (command-and-control-616).
+	clearChangesRequested(fields)
+	d, err := s.repo.Patch(orgID, kind, ownerID, fields)
 	if err != nil {
 		return nil, err
 	}
@@ -573,4 +584,66 @@ func reviewRecipients(maintainerID, requesterID string, superadmins []string) []
 		}
 	}
 	return out
+}
+
+func clearChangesRequested(fields map[string]any) {
+	fields["changes_requested_at"] = nil
+	fields["changes_requested_by"] = ""
+	fields["changes_request_note"] = ""
+}
+
+// RequestChanges deja dicho que el documento no está bien todavía, con qué
+// corregir, y avisa a quien pidió la revisión (command-and-control-616).
+//
+// Contesta la revisión pedida, como firmarla: dejarla a la vista diría que
+// falta un veredicto que ya se dio. Quien la pidió es quien tiene que
+// corregir, así que es a quien se avisa; si nadie la pidió, al responsable del
+// doc. Nunca a quien pide los cambios.
+//
+// Quién puede pedirlos lo decide el handler (DocChangesRequester): aquí ya
+// llega una persona.
+func (s *DocService) RequestChanges(
+	orgID string, kind domain.DocOwnerKind, ownerID, userID string, req domain.ChangesRequest,
+) (*domain.Doc, error) {
+	note := strings.TrimSpace(req.Note)
+	if note == "" {
+		return nil, ErrChangesNeedANote
+	}
+	before, err := s.repo.Find(kind, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	d, err := s.repo.Patch(orgID, kind, ownerID, map[string]any{
+		"changes_requested_at": time.Now(),
+		"changes_requested_by": userID,
+		"changes_request_note": note,
+		"review_requested_at":  nil,
+		"review_requested_by":  "",
+		"review_request_note":  "",
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.stampAuthor(d)
+	recipient := ""
+	if before != nil {
+		recipient = before.ReviewRequestedBy
+		if recipient == "" {
+			recipient = before.MaintainerID
+		}
+	}
+	if s.inbox != nil && recipient != "" && recipient != userID {
+		s.inbox.Notify(domain.Aviso{
+			UserID:    recipient,
+			OrgID:     orgID,
+			Kind:      "doc:changes",
+			TitleKey:  "notify.doc.changes",
+			TitleArgs: map[string]string{"doc": s.repo.OwnerName(kind, ownerID)},
+			Body:      note,
+			Link:      "/tasks?doc=" + string(kind) + ":" + ownerID,
+			Via:       domain.ViaApp,
+			Group:     domain.DocGroup(string(kind), ownerID),
+		})
+	}
+	return d, nil
 }

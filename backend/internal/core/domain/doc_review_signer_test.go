@@ -39,6 +39,34 @@ func TestDocReviewSigner(t *testing.T) {
 	}
 }
 
+// Pedir cambios es el otro veredicto, y lo da quien firma: una persona en su
+// sesión (command-and-control-616). La misma tabla que la firma, con el
+// superadmin con token dentro, que es el caso que se abrió en #84.
+//
+// Roturas que atrapa: dejar pasar cualquier token (o el de un superadmin) a
+// pedir cambios, dejar que lo pida quien no puede firmar, y confundir los dos
+// motivos —decirle «sólo un superadmin» a un token es la pista equivocada—.
+func TestDocChangesRequester(t *testing.T) {
+	for _, c := range []struct {
+		caso   string
+		claims *ClaimsJWT
+		want   error
+	}{
+		{"un superadmin en su sesión los pide", &ClaimsJWT{Superadmin: true}, nil},
+		{"un superadmin con token no", &ClaimsJWT{Superadmin: true, ViaToken: true}, ErrChangesNeedAPerson},
+		{"quien no es superadmin, en su sesión, tampoco", &ClaimsJWT{}, ErrChangesNeedSuperadmin},
+		{"ni con token", &ClaimsJWT{ViaToken: true}, ErrChangesNeedAPerson},
+		{"sin quien llame, nadie", nil, ErrChangesNeedAPerson},
+	} {
+		t.Run(c.caso, func(t *testing.T) {
+			got := DocChangesRequester(c.claims)
+			if !errors.Is(got, c.want) || (c.want == nil) != (got == nil) {
+				t.Errorf("salió %v, y es %v", got, c.want)
+			}
+		})
+	}
+}
+
 // Y la marca no se puede fabricar.
 //
 // Si `ViaToken` viajara en el JWT, bastaría con no ponerlo para que un agente

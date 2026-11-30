@@ -102,6 +102,10 @@ type DocPageView struct {
 	OrgID      string            `json:"orgId"`
 	// ReferencedFrom: lo que enlaza a esta página. Ver `DocBacklink`.
 	ReferencedFrom []DocBacklink `json:"referencedFrom"`
+	// ChangesRequested: los cambios pedidos del documento del que cuelga la
+	// página. La revisión es del documento entero, pero quien lee o corrige
+	// una página tiene que saber que hay algo pedido (command-and-control-616).
+	ChangesRequested *DocChangesRequested `json:"changesRequested,omitempty"`
 }
 
 // DocBacklink es algo que enlaza a una página: otra página, una pestaña de una

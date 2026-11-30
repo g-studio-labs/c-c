@@ -170,7 +170,7 @@ func (p NotificationPrefs) Allows(kind string) bool {
 		return !p.MeetingsQuiet
 	// Una revisión pedida es trabajo que te llega, como una asignación: se
 	// calla con lo mismo.
-	case "doc:review":
+	case "doc:review", "doc:changes":
 		return !p.WorkQuiet
 	// Lo que un agente que trabaja por ti te pide mirar: trabajo que te llega.
 	case SelfNoticeKind:

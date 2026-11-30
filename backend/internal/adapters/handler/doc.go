@@ -30,6 +30,7 @@ type DocHandler interface {
 	UnlinkDecision(w http.ResponseWriter, r *http.Request)
 	Sections(w http.ResponseWriter, r *http.Request)
 	RequestReview(w http.ResponseWriter, r *http.Request)
+	RequestChanges(w http.ResponseWriter, r *http.Request)
 	AppendTab(w http.ResponseWriter, r *http.Request)
 	Restore(w http.ResponseWriter, r *http.Request)
 	UploadAttachment(w http.ResponseWriter, r *http.Request)
@@ -302,6 +303,43 @@ func (h *docHandler) RequestReview(w http.ResponseWriter, r *http.Request) {
 	d, err := h.svc.RequestReview(orgID, kind, id, user.UserID, domain.ViaFrom(r.Context()), req)
 	if err != nil {
 		SendErrorResponse(w, http.StatusInternalServerError, "Failed to request a review", err.Error())
+		return
+	}
+	SendResult(w, http.StatusOK, domain.APIResponse[*domain.Doc]{Success: true, Data: d})
+}
+
+// RequestChanges: el otro veredicto de una revisión, «corrige esto», con nota
+// obligatoria (command-and-control-616). Lo da una persona en su sesión, como
+// la firma: ver DocChangesRequester. Un token llega hasta aquí (la ruta está
+// en la tabla de scopes con docs:manage) para oír el motivo.
+func (h *docHandler) RequestChanges(w http.ResponseWriter, r *http.Request) {
+	kind, id, orgID, ok := h.resolveOwnerToWrite(w, r)
+	if !ok {
+		return
+	}
+	user, _ := currentUser(r)
+	switch err := domain.DocChangesRequester(user); {
+	case errors.Is(err, domain.ErrChangesNeedAPerson):
+		SendErrorResponse(w, http.StatusForbidden,
+			"Changes are requested by a person in the app, not by a token", "changes-needs-a-person")
+		return
+	case err != nil:
+		SendErrorResponse(w, http.StatusForbidden,
+			"Only a superadmin can request changes on a document", "changes-needs-superadmin")
+		return
+	}
+	req, err := ValidateRequest[domain.ChangesRequest](r)
+	if err != nil {
+		SendErrorResponse(w, http.StatusBadRequest, "Say what to change", "changes-need-a-note")
+		return
+	}
+	d, err := h.svc.RequestChanges(orgID, kind, id, user.UserID, req)
+	if errors.Is(err, service.ErrChangesNeedANote) {
+		SendErrorResponse(w, http.StatusBadRequest, "Say what to change", "changes-need-a-note")
+		return
+	}
+	if err != nil {
+		SendErrorResponse(w, http.StatusInternalServerError, "Failed to request changes", err.Error())
 		return
 	}
 	SendResult(w, http.StatusOK, domain.APIResponse[*domain.Doc]{Success: true, Data: d})
