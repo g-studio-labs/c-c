@@ -118,6 +118,9 @@ type ContextMap struct {
 	// MyRequests: los pedidos abiertos a quien pregunta, en todas sus
 	// organizaciones, para que la sesión que arranca diga «tienes N».
 	MyRequests *MyOpenRequests `json:"myRequests,omitempty"`
+	// Brief: las cuentas del brief de la mañana de hoy de quien pregunta, si
+	// lo hay y no lo ha visto (command-and-control-601). Sólo con inProgress.
+	Brief *BriefSummary `json:"brief,omitempty"`
 }
 
 type ContextSpace struct {

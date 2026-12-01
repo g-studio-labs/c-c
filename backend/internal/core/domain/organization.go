@@ -72,6 +72,12 @@ type Organization struct {
 	// authority.go). Vacío vale off. No se cambia por la API de la
 	// organización: es un UPDATE con su respaldo, al desplegar.
 	ActionPolicyMode string `gorm:"type:varchar(10);not null;default:'off'" json:"actionPolicyMode"`
+
+	// DailyBrief: su gente recibe el brief de la mañana (command-and-control-601).
+	// Apagado por omisión, y no se cambia por la API de la organización: se
+	// enciende con un UPDATE y su respaldo, como ActionPolicyMode. Con `default:false`
+	// no pasa lo de arriba: el valor cero es el de por omisión.
+	DailyBrief bool `gorm:"not null;default:false" json:"dailyBrief"`
 }
 
 // OrgMembership joins a user to an organization with a role. Composite PK
