@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func readyGoal() *Goal {
@@ -201,5 +202,59 @@ func TestAGoalRefIsNotATaskRef(t *testing.T) {
 	}
 	if refs := ExtractTaskRefs(ref, false); len(refs) != 0 {
 		t.Fatalf("una ref de meta en un commit no enlaza ninguna tarea: %+v", refs)
+	}
+}
+
+// Una ruta cae en el alcance por tramos enteros, como se solapan las piezas:
+// `backend/internals` no está en `backend/internal`, y un alcance vacío o `.`
+// es todo el repositorio. Roturas que atrapa: comparar como prefijo de texto,
+// que una ruta vacía (todo el repositorio) quepa en un alcance concreto, o que
+// sin alcance herede alguien (command-and-control-621).
+func TestTouchWithinGoesBySegments(t *testing.T) {
+	for _, c := range []struct {
+		touch, scope string
+		want         bool
+	}{
+		{"backend/internal/core", "backend/internal", true},
+		{"backend/internal", "./backend/internal/", true},
+		{"backend/internals/x", "backend/internal", false},
+		{"backend", "backend/internal", false},
+		{"", "backend", false},
+		{"app/x", ".", true},
+		{"", "", true},
+	} {
+		if got := TouchWithin(c.touch, c.scope); got != c.want {
+			t.Errorf("TouchWithin(%q, %q) = %v", c.touch, c.scope, got)
+		}
+	}
+	if TouchesWithinScope([]string{"backend/a"}, nil) || TouchesWithinScope(nil, []string{"backend"}) {
+		t.Fatal("sin alcance o sin rutas no cae nadie")
+	}
+	if TouchesWithinScope([]string{"backend/a", "app/b"}, []string{"backend"}) {
+		t.Fatal("todas las rutas tienen que caer, no una")
+	}
+}
+
+// La prueba de aceptación se congela en el primer reclamo, también después de
+// soltarla (el reclamo vivo ya no está, el último sí); una persona en persona
+// la cambia siempre, y un superadmin con token no. Roturas que atrapa: mirar
+// `ClaimedAt` en vez de `LastClaimedAt`, o `Superadmin` en vez de `ViaToken`.
+func TestAcceptanceTestEditable(t *testing.T) {
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	fresh := &Item{}
+	released := &Item{LastClaimedAt: &at}
+	token := &ClaimsJWT{UserID: "u1", ViaToken: true}
+	super := &ClaimsJWT{UserID: "u1", ViaToken: true, Superadmin: true}
+	person := &ClaimsJWT{UserID: "u1"}
+	if AcceptanceTestEditable(token, fresh) != nil {
+		t.Fatal("antes del primer reclamo la cambia un token")
+	}
+	for name, c := range map[string]*ClaimsJWT{"token": token, "superadmin con token": super, "nadie": nil} {
+		if !errors.Is(AcceptanceTestEditable(c, released), ErrAcceptanceTestFrozen) {
+			t.Fatalf("con %s se cambió la de una pieza ya reclamada y soltada", name)
+		}
+	}
+	if AcceptanceTestEditable(person, released) != nil {
+		t.Fatal("una persona en persona la cambia siempre")
 	}
 }

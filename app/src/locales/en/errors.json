@@ -332,6 +332,8 @@
   "goal-person-not-member": "The goal's owner and a piece's reviewer must be members of its organization.",
   "goal-list-other-org": "That list belongs to another organization than the goal.",
   "autonomy-in-person": "Only a person, in person and not through a token, can raise a goal piece's autonomy above manual.",
+  "acceptance-test-frozen": "Once a piece has been claimed, only a person in person, not through a token, can change its acceptance test.",
+  "piece-autonomy-on-activate": "«pieceAutonomy» only goes with activating the goal: it is the ceiling its owner sets then.",
   "misrouted-reason": "Say why it should not have reached you: pick one of the five reasons.",
   "needs-clean-verdict": "A goal piece is not finished or closed without a PASA verdict from a session other than the one that claimed it.",
   "verdict-invalid": "A verdict says PASA or FALLA, names the piece and, with a token, says its session.",

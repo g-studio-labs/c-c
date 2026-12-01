@@ -63,6 +63,10 @@ func mapGoalError(w http.ResponseWriter, err error) bool {
 	case errors.As(err, &capacity):
 		SendResult(w, http.StatusConflict, domain.APIResponse[any]{
 			Success: false, Message: err.Error(), Error: "reviewer-at-capacity", Data: capacity})
+	case errors.Is(err, domain.ErrAcceptanceTestFrozen):
+		SendErrorResponse(w, http.StatusForbidden, err.Error(), "acceptance-test-frozen")
+	case errors.Is(err, domain.ErrPieceAutonomyNotHere):
+		SendErrorResponse(w, http.StatusBadRequest, err.Error(), "piece-autonomy-on-activate")
 	case errors.Is(err, domain.ErrVerdictInvalid):
 		SendErrorResponse(w, http.StatusBadRequest, err.Error(), "verdict-invalid")
 	case errors.Is(err, service.ErrGoalStatusChanged):
@@ -210,9 +214,28 @@ func (h *GoalHandler) AddPieces(w http.ResponseWriter, r *http.Request) {
 	}
 	res := domain.APIResponse[*domain.AddPiecesResponse]{Success: true, Data: out}
 	if len(out.AutonomyLowered) > 0 {
-		res.Message = "Some pieces asked for more autonomy than a token can give: they were created as manual, and only a person in person can raise them (see autonomyLowered)."
+		res.Message = "Some pieces got less autonomy than they asked for: with a token a piece inherits the goal's ceiling only while the goal is active, inside its touch scope and with an acceptance test. autonomyLoweredWhy says why for each; activating the goal in person raises the ones held back only because it was not active yet."
 	}
 	SendResult(w, http.StatusCreated, res)
+}
+
+// SetAcceptanceTest: PATCH /goals/{id}/pieces/{piece}, la prueba de
+// aceptación de una pieza (congelada en el primer reclamo para un token).
+func (h *GoalHandler) SetAcceptanceTest(w http.ResponseWriter, r *http.Request) {
+	g, c, ok := h.resolveGoal(w, r, true)
+	if !ok {
+		return
+	}
+	req, err := ValidateRequest[domain.SetAcceptanceTestRequest](r)
+	if err != nil {
+		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
+		return
+	}
+	if err := h.goals.SetAcceptanceTest(agentWriting(r, req.Agent), c, g, chi.URLParam(r, "piece"), req); err != nil {
+		sendGoalError(w, err, "Failed to set the acceptance test")
+		return
+	}
+	h.sendDetail(w, http.StatusOK, g)
 }
 
 func (h *GoalHandler) AddEntry(w http.ResponseWriter, r *http.Request) {

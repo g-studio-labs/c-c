@@ -221,6 +221,7 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 		r.Patch("/{id}", goals.Update)
 		r.Post("/{id}/status", goals.SetStatus)
 		r.Post("/{id}/pieces", goals.AddPieces)
+		r.Patch("/{id}/pieces/{piece}", goals.SetAcceptanceTest)
 		r.Post("/{id}/entries", goals.AddEntry)
 		r.Post("/{id}/claim-next", goals.ClaimNext)
 	})

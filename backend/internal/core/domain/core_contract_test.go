@@ -412,6 +412,7 @@ func fullGoalDetail() GoalDetail {
 		OrgID:     "o1", SpaceID: "sp1", Seq: 3, Title: "Cerrar las brechas", Objective: "Cubrir cada brecha",
 		SourceKind: GoalSourceDoc, SourceURL: "https://example.com/brechas", DoneCriterion: "Todas cerradas",
 		OwnerUserID: "u1", SpecPageID: "pg1", Status: GoalActive, BudgetUSD: 40, SpentUSD: 12.5, WipPerReviewer: 5,
+		PieceAutonomy: AutonomyApprove, TouchScope: StringList{"backend/internal"},
 		ActivatedAt: &later, ClosedAt: &later, CreatedByID: "u1",
 	}
 	entry := GoalEntry{
@@ -420,6 +421,7 @@ func fullGoalDetail() GoalDetail {
 	}
 	piece := GoalPiece{
 		ID: "t1", Ref: "sp1-7", Title: "Una brecha", Status: ReportInProgress, Autonomy: AutonomyAuto,
+		AutonomyRequested: AutonomyGoal, AcceptanceTest: "cargo test -p core",
 		Touches: []string{"core/"}, ReviewerUserID: "u1",
 		Claim:        &TaskClaim{UserID: "u2", Name: "Diego", Session: "s-1", Role: "builder", ClaimedAt: &at, LeaseUntil: &later},
 		BlockedBy:    []TaskBlocker{{ID: "t0", Ref: "sp1-6", Title: "Antes", Status: ReportPending, Open: true}},

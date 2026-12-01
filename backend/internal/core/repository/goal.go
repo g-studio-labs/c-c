@@ -80,9 +80,40 @@ func (r *GoalRepository) UpdateGoal(id string, fields map[string]any) error {
 	return r.db.Model(&domain.Goal{}).Where("id = ?", id).Updates(fields).Error
 }
 
-// SetGoalStatus: el cambio de estado sólo si sigue en el que se leyó, y su
-// línea en el registro, en una transacción. Falso si otro lo cambió antes.
-func (r *GoalRepository) SetGoalStatus(id string, from, to domain.GoalStatus, fields map[string]any, entry *domain.GoalEntry) (bool, error) {
+// UpdateGoalLogged: los cambios de la meta y sus líneas del registro (las de
+// autoridad), en una transacción: un cambio de techo, alcance, presupuesto o
+// dueño no queda sin escribir.
+func (r *GoalRepository) UpdateGoalLogged(id string, fields map[string]any, entries []*domain.GoalEntry) error {
+	if len(fields) == 0 {
+		return nil
+	}
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&domain.Goal{}).Where("id = ?", id).Updates(fields).Error; err != nil {
+			return err
+		}
+		for _, e := range entries {
+			if err := tx.Create(e).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// PieceRaise: una pieza que sube de autonomía al activar la meta.
+type PieceRaise struct {
+	ID    string
+	Title string
+	To    domain.TaskAutonomy
+}
+
+// SetGoalStatus: el cambio de estado sólo si sigue en el que se leyó, las
+// piezas que suben al activar y las líneas del registro, en una transacción.
+// Una pieza sólo sube si sigue manual y abierta: si entre leer y escribir una
+// persona la cambió, se queda como la dejó. `entries` se arma con las que
+// subieron de verdad. Falso si otro cambió el estado antes.
+func (r *GoalRepository) SetGoalStatus(id string, from, to domain.GoalStatus, fields map[string]any,
+	raise []PieceRaise, entries func(raised []PieceRaise) []*domain.GoalEntry) (bool, error) {
 	changed := false
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		if fields == nil {
@@ -94,12 +125,50 @@ func (r *GoalRepository) SetGoalStatus(id string, from, to domain.GoalStatus, fi
 			return res.Error
 		}
 		changed = true
-		if entry != nil {
-			return tx.Create(entry).Error
+		raised := []PieceRaise{}
+		for _, p := range raise {
+			up := tx.Exec(`UPDATE items SET autonomy = ?, updated_at = ? WHERE id = ? AND goal_id = ?
+				AND autonomy = 'manual' AND status IN ('pending', 'in_progress') AND deleted_at IS NULL`,
+				p.To, time.Now(), p.ID, id)
+			if up.Error != nil {
+				return up.Error
+			}
+			if up.RowsAffected > 0 {
+				raised = append(raised, p)
+			}
+		}
+		if entries == nil {
+			return nil
+		}
+		for _, e := range entries(raised) {
+			if err := tx.Create(e).Error; err != nil {
+				return err
+			}
 		}
 		return nil
 	})
 	return changed, err
+}
+
+// SetAcceptanceTest: la prueba de aceptación de una pieza y su línea
+// `contract`, en una transacción. Con `onlyUnclaimed`, sólo si nadie la ha
+// reclamado nunca, en el mismo UPDATE: un reclamo que entra entre leer y
+// escribir gana. Falso si no se escribió.
+func (r *GoalRepository) SetAcceptanceTest(itemID, test string, onlyUnclaimed bool, entry *domain.GoalEntry) (bool, error) {
+	written := false
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		q := tx.Model(&domain.Item{}).Where("id = ?", itemID)
+		if onlyUnclaimed {
+			q = q.Where("last_claimed_at IS NULL")
+		}
+		res := q.Updates(map[string]any{"acceptance_test": test, "updated_at": time.Now()})
+		if res.Error != nil || res.RowsAffected == 0 {
+			return res.Error
+		}
+		written = true
+		return tx.Create(entry).Error
+	})
+	return written, err
 }
 
 // AddEntry: una línea más del registro. Un gasto declarado suma al de la meta

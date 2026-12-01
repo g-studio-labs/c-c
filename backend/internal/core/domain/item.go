@@ -260,7 +260,15 @@ type Item struct {
 	GoalID         *string    `gorm:"type:varchar(36);index" json:"goalId,omitempty"`
 	Touches        StringList `gorm:"type:text" json:"touches,omitempty"`
 	ReviewerUserID *string    `gorm:"type:varchar(36)" json:"reviewerUserId,omitempty"`
-	CreatedByID    string     `gorm:"type:varchar(36)" json:"createdById,omitempty"`
+	// AutonomyRequested: lo que la pieza pidió al nacer o lo último que una
+	// persona (o un token, bajando) le fijó a mano; `goal` es «lo que diga la
+	// meta». Nula en las filas viejas, y nula no sube nunca: activar sólo sube
+	// las que el servidor bajó (command-and-control-621, ver PieceAutonomyFor).
+	AutonomyRequested *TaskAutonomy `gorm:"type:varchar(10)" json:"-"`
+	// AcceptanceTest: lo que corre el verificador. Se congela en el primer
+	// reclamo (ver AcceptanceTestEditable).
+	AcceptanceTest string `gorm:"type:text" json:"-"`
+	CreatedByID    string `gorm:"type:varchar(36)" json:"createdById,omitempty"`
 	// ArchivedAt hides an item from the internal board without deleting it. The
 	// report-facing API ignores it: a tenant watching its own report must not see
 	// it vanish because we tidied up, and no event would explain it.
