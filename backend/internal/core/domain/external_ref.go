@@ -80,6 +80,34 @@ func (ExternalRef) TableName() string { return "external_refs" }
 // relleno al arrancar vuelve a pasar por todo lo guardado con otra.
 const ExternalRefsVersion = 1
 
+// Lo que cabe en las columnas de `external_refs` (ver ExternalRef).
+const (
+	MaxRefKeyLen   = 200
+	MaxRefExtIDLen = 60
+)
+
+// Fits: si la ref cabe en sus columnas. Las que no se descartan una a una:
+// todas van en un solo INSERT, y una que no cabe tumbaba las de toda la cosa
+// (revisión de la 595: una URL de GitHub de 250 letras dejaba la tarea sin
+// encontrarse por nada).
+func (r ExternalRef) Fits() bool {
+	return len(r.Key) <= MaxRefKeyLen && len(r.ExtID) <= MaxRefExtIDLen
+}
+
+// notJiraPrefixes: lo que se escribe `LETRAS-número` y no es un ticket: una
+// codificación, un hash, una norma. `SHA-256` como `jira:` sólo es ruido.
+var notJiraPrefixes = map[string]bool{
+	"UTF": true, "UCS": true, "SHA": true, "MD": true, "ISO": true, "IEC": true, "IEEE": true, "RFC": true,
+	"ECMA": true, "CVE": true, "CWE": true, "AES": true, "RSA": true, "TLS": true, "SSL": true, "HTTP": true,
+	"PEP": true, "WCAG": true, "COVID": true, "GPT": true, "BASE": true,
+}
+
+// isJiraKey: una clave de tracker que no es una de esas.
+func isJiraKey(k string) bool {
+	prefix, _, _ := strings.Cut(k, "-")
+	return !notJiraPrefixes[prefix]
+}
+
 // MaxExternalRefs: cuántas refs se guardan como mucho por cada parte de una
 // cosa. Una descripción que pega un informe entero no llena la tabla.
 const MaxExternalRefs = 50
@@ -92,10 +120,12 @@ var (
 	// basecampRecording: `#__recording_<id>`, un comentario dentro de lo que
 	// dice la ruta. La URL cita las dos cosas.
 	basecampRecording = regexp.MustCompile(`^__recording_(\d{1,20})$`)
-	githubIssue       = regexp.MustCompile(`^/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/(?:pull|issues)/(\d{1,9})(?:/|$)`)
-	githubCommit      = regexp.MustCompile(`^/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/(?:pull/\d+/)?commits?/([0-9a-fA-F]{7,40})(?:/|$)`)
-	digitRun          = regexp.MustCompile(`\d+`)
-	hexWord           = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+	// El dueño y el repo con los topes de GitHub (39 y 100): una URL pegada de
+	// 250 letras no es un repo, y su clave no cabría en la columna.
+	githubIssue  = regexp.MustCompile(`^/([A-Za-z0-9_.-]{1,39})/([A-Za-z0-9_.-]{1,100})/(?:pull|issues)/(\d{1,9})(?:/|$)`)
+	githubCommit = regexp.MustCompile(`^/([A-Za-z0-9_.-]{1,39})/([A-Za-z0-9_.-]{1,100})/(?:pull/\d+/)?commits?/([0-9a-fA-F]{7,40})(?:/|$)`)
+	digitRun     = regexp.MustCompile(`\d+`)
+	hexWord      = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 )
 
 // Un número suelto cuenta desde 8 cifras: más corto es un año, un puerto o un
@@ -111,7 +141,7 @@ func ExtractExternalRefs(text string) []ExternalRef {
 	var out []ExternalRef
 	seen := map[string]bool{}
 	add := func(r ExternalRef) bool {
-		if seen[r.Key] {
+		if seen[r.Key] || !r.Fits() {
 			return true
 		}
 		if len(out) == MaxExternalRefs {
@@ -137,6 +167,9 @@ func ExtractExternalRefs(text string) []ExternalRef {
 	// Jira sobre el texto entero: una clave dentro de `…/browse/PROTEUS-165`
 	// es la misma clave.
 	for _, k := range externalKey.FindAllString(text, -1) {
+		if !isJiraKey(k) {
+			continue
+		}
 		if !add(ExternalRef{Provider: RefJira, Key: "jira:" + k, ExtID: k}) {
 			return out
 		}
@@ -270,6 +303,9 @@ func ParseRefQuery(q string) ([]RefQuery, bool) {
 			continue
 		}
 		if IsExternalKey(w) {
+			if !isJiraKey(w) {
+				return nil, false
+			}
 			add(RefQuery{Key: "jira:" + w})
 			continue
 		}

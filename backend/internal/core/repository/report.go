@@ -527,7 +527,7 @@ func (r *ReportRepository) Involved(itemID string) ([]string, error) {
 	return ids, err
 }
 
-func (r *ReportRepository) CreateComment(c *domain.ReportComment) error {
+func (r *ReportRepository) createCommentRaw(c *domain.ReportComment) error {
 	return r.db.Create(c).Error
 }
 
@@ -571,7 +571,7 @@ func (r *ReportRepository) UpdateCommentBody(id, body string) error {
 }
 
 // DeleteComment soft-deletes a comment and its inline images.
-func (r *ReportRepository) DeleteComment(id string) error {
+func (r *ReportRepository) deleteCommentRaw(id string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("comment_id = ?", id).Delete(&domain.ReportImage{}).Error; err != nil {
 			return err
@@ -604,7 +604,7 @@ func (r *ReportRepository) ListCommentImages(commentID string) ([]domain.ReportI
 // images that arrived and the ones that left. Separately they could half-apply,
 // and a reply whose text says "see the screenshot" without the screenshot is
 // worse than an edit that was refused.
-func (r *ReportRepository) ApplyCommentEdit(commentID, body string, add []domain.ReportImage, removeIDs []string) error {
+func (r *ReportRepository) applyCommentEditRaw(commentID, body string, add []domain.ReportImage, removeIDs []string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&domain.ReportComment{}).
 			Where("id = ?", commentID).Update("body", body).Error; err != nil {
