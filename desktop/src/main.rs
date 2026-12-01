@@ -200,10 +200,7 @@ fn main() {
         }
     });
     application.on_reopen(|cx| {
-        app_menu::reopen_if_windowless(cx, |cx| {
-            let options = identity::main_window_options(cx);
-            let _ = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| shell::Shell::new(window, cx)));
-        });
+        app_menu::reopen_if_windowless(cx, app_menu::open_main_window);
     });
     application.run(move |cx| {
         gpui_kit::init(cx);
