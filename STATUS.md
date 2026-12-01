@@ -13,6 +13,14 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**1-dic, el brief de la mañana en el backend** (command-and-control-601,
+fase 1), en la rama `command-and-control-601-p1`. `day_briefs` (uno por
+persona, día y tipo), `users.timezone`, `organizations.daily_brief` (apagado),
+el armador cada 5 min en cada réplica (`service/brief.go`, 08:00 locales,
+días hábiles), `GET /me/brief`, `POST /me/brief/seen` y el campo `brief` de
+`/context?only=inProgress`. Se enciende por organización con el protocolo de
+la tarea; faltan las fases 2 (MCP, escucha y hook) y 3 (la nativa).
+
 **27-nov, escuchar a cac** (command-and-control-558): el diario por persona
 en el backend, `cac-mcp listen run/follow/ack/install` y la skill `cac-listen`
 con las herramientas `install_listener` y `basecamp_awaiting` (MCP 1.34.0, sin

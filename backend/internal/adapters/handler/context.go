@@ -19,7 +19,16 @@ type contextSource interface {
 	MyRequests(orgIDs []string, userID string) domain.MyOpenRequests
 }
 
-type ContextHandler struct{ svc contextSource }
+// briefSummarySource: las cuentas del brief de hoy sin ver (command-and-control-601).
+type briefSummarySource interface {
+	TodayUnseen(userID string, orgs map[string]bool) *domain.BriefSummary
+}
+
+type ContextHandler struct {
+	svc contextSource
+	// briefs: nil sin brief (las pruebas que no lo ponen).
+	briefs briefSummarySource
+}
 
 // contextOptions lee `since` (RFC 3339), `only` (lista separada por comas, de
 // domain.ContextSections) y `node`. Una opción mal escrita es un 400 que dice
@@ -50,6 +59,13 @@ func contextOptions(r *http.Request) (domain.ContextOptions, error) {
 
 func NewContextHandler(svc *service.ContextService) *ContextHandler {
 	return &ContextHandler{svc: svc}
+}
+
+// WithBriefs: /context?only=inProgress lleva además el brief de hoy sin ver,
+// para que el hook de arranque lo diga sin otra petición.
+func (h *ContextHandler) WithBriefs(b *service.BriefService) *ContextHandler {
+	h.briefs = b
+	return h
 }
 
 // Get: el mapa de contexto de un espacio (domain.ContextMap), por `?spaceId=`
@@ -115,6 +131,12 @@ func (h *ContextHandler) Get(w http.ResponseWriter, r *http.Request) {
 	if opts.Wants("inProgress") {
 		mine := h.svc.MyRequests(MemberOrgs(user), user.UserID)
 		m.MyRequests = &mine
+		// Y el brief de hoy, si no lo ha visto: sólo cuentas, refiltradas con
+		// las membresías de ahora. En la misma respuesta porque el hook ya va
+		// justo de tiempo y otra llamada no cabe.
+		if h.briefs != nil && user.ProjectID == "" {
+			m.Brief = h.briefs.TodayUnseen(user.UserID, service.OrgSet(user))
+		}
 	}
 	SendResult(w, http.StatusOK, domain.APIResponse[domain.ContextMap]{Success: true, Data: m})
 }

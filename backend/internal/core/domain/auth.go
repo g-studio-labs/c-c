@@ -49,6 +49,9 @@ type User struct {
 	// "I chose English" and "I never chose", and only the second one should
 	// follow the operating system.
 	Locale string `gorm:"type:varchar(5)" json:"locale,omitempty"`
+	// Timezone: la zona de la persona (IANA). Decide cuándo es «su mañana»
+	// para el brief (command-and-control-601). Vacía: BriefDefaultTimezone.
+	Timezone string `gorm:"type:varchar(64)" json:"timezone,omitempty"`
 }
 
 // ─── JWT ─────────────────────────────────────────────────────────────────────

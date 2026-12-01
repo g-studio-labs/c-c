@@ -32,6 +32,9 @@ var journalOut *EventJournal
 // SetEventJournal: ver journalOut.
 func SetEventJournal(j *EventJournal) { journalOut = j }
 
+// Journal: el diario del proceso (nil si no se puso).
+func Journal() *EventJournal { return journalOut }
+
 // Append apunta un evento en el diario de una persona y, una vez confirmado,
 // lo publica. Devuelve el sobre y si se apuntó (`false`: la clave ya estaba).
 //

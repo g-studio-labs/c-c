@@ -235,7 +235,14 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 	// El mapa de contexto de un espacio para un agente: árbol, índices de su
 	// documentación, decisiones, docs del repo y lo que está en curso, sin
 	// cuerpos. Ver domain/context.go.
-	ctxH := handler.NewContextHandler(service.NewContextService(db))
+	// El brief de la mañana (command-and-control-601): su armador corre en
+	// cada réplica, y la base deja uno por persona y día.
+	briefs := service.NewBriefService(repository.NewBriefRepository(db), service.Journal())
+	briefs.StartBriefs()
+	briefH := handler.NewBriefHandler(briefs)
+	r.With(middleware.AuthMiddleware).Get("/api/v1/me/brief", briefH.Get)
+	r.With(middleware.AuthMiddleware).Post("/api/v1/me/brief/seen", briefH.Seen)
+	ctxH := handler.NewContextHandler(service.NewContextService(db)).WithBriefs(briefs)
 	r.With(middleware.AuthMiddleware).Get("/api/v1/context", ctxH.Get)
 
 	// Docs: one markdown overview per space/folder/list, sharing the task

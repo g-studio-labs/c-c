@@ -366,6 +366,9 @@ var patWritable = []struct {
 	// agrega. Escribir el mapa de autoridad (/authority/rules) **no** está: lo
 	// cambia una persona en persona, y el handler lo vuelve a mirar.
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/actions/?$`), domain.ScopeTasksWrite},
+	// Marcar visto el brief propio (command-and-control-601): sólo toca la
+	// fila de quien lleva el token.
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/me/brief/seen$`), domain.ScopeTasksWrite},
 	// Las metas (command-and-control-606): crearla, partirla en piezas y
 	// escribir en su registro sólo agregan. Cambiarla, moverla de estado y
 	// reclamar la siguiente pieza cambian lo que hay, como reclamar una tarea.
