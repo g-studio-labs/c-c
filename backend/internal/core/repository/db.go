@@ -91,6 +91,7 @@ func DBConnection() {
 		&domain.AgentCall{},
 		&domain.GraphLink{},
 		&domain.TaskExternalKey{},
+		&domain.ExternalRef{},
 		&domain.SpaceKeyAlias{},
 		&domain.Server{},
 		&domain.Collection{},
@@ -324,6 +325,7 @@ func DBConnection() {
 	// (command-and-control-348). En segundo plano: no frena el arranque.
 	go BackfillGraphLinks(db)
 	go BackfillTaskExternalKeys(db)
+	go BackfillExternalRefs(db)
 	// Cada intento de un run, con su hora. Ver FixRunTimes.
 	if err := FixRunTimes(db); err != nil {
 		lg.Warn("activity: could not date run attempts: " + err.Error())

@@ -75,7 +75,7 @@ func (r *SearchRepository) TasksTS(query, tsq, orgID string, limit int) ([]domai
 		out = append(out, *direct)
 	}
 	type row struct {
-		ID, Title, ListName, Snippet string
+		ID, Title, ListName, Snippet, MatchedIn string
 	}
 	var rows []row
 	// Acotar antes de puntuar (command-and-control-570): una palabra común casa
@@ -127,7 +127,7 @@ func (r *SearchRepository) TasksTS(query, tsq, orgID string, limit int) ([]domai
 		),
 		cand AS (SELECT id FROM own UNION SELECT id FROM thread),
 		best AS (
-			SELECT t.id, ts_filter(t.search, '{a}') @@ q.q AS in_title, t.updated_at,
+			SELECT t.id, ts_filter(t.search, '{a}') @@ q.q AS in_title, t.search @@ q.q AS in_own, t.updated_at,
 			       greatest(
 			         CASE WHEN t.search @@ q.q THEN ts_rank_cd(t.search, q.q) END,
 			         (SELECT max(ts_rank_cd(c.search, q.q)) FROM item_comments c
@@ -138,6 +138,7 @@ func (r *SearchRepository) TasksTS(query, tsq, orgID string, limit int) ([]domai
 			LIMIT ?
 		)
 		SELECT t.id, t.title, l.name AS list_name,
+		       CASE WHEN b.in_title THEN 'title' WHEN b.in_own THEN 'description' ELSE 'comment' END AS matched_in,
 		       CASE WHEN to_tsvector('cac_simple', coalesce(t.description, '')) @@ q.q
 		            THEN ts_headline('cac_simple', replace(t.description, '<', chr(57344)), q.q,
 		              'StartSel=⟦, StopSel=⟧, MaxFragments=2, MaxWords=14, MinWords=6, FragmentDelimiter=" … "')
@@ -154,7 +155,7 @@ func (r *SearchRepository) TasksTS(query, tsq, orgID string, limit int) ([]domai
 		}
 		out = append(out, domain.SearchHit{
 			Kind: domain.SearchTask, ID: x.ID, Title: x.Title, Snippet: domain.CleanSnippet(x.Snippet),
-			Where: x.ListName, Link: "/tasks?task=" + x.ID,
+			Where: x.ListName, Link: "/tasks?task=" + x.ID, MatchedIn: domain.SearchMatch(x.MatchedIn),
 		})
 	}
 	if len(out) > limit {

@@ -59,8 +59,13 @@ func (s *SearchService) SearchWith(query, orgID, userID string, limit int, opts 
 // searchPlan: cómo se busca una consulta. `id`, si es un id pegado (se busca
 // la cosa que se llama así, nada más); `strict`, todas las palabras, cada
 // una también por su raíz; `loose`, alguna de ellas, para la segunda vuelta
-// (sólo con más de una palabra). Ver domain.SearchTSQueryWith.
-type searchPlan struct{ id, strict, loose string }
+// (sólo con más de una palabra). Ver domain.SearchTSQueryWith. `refs`, si la
+// consulta es sólo referencias de fuera (domain.ParseRefQuery): se busca
+// primero lo que las cita, y después el texto completo de siempre.
+type searchPlan struct {
+	id, strict, loose string
+	refs              []domain.RefQuery
+}
 
 func (s *SearchService) plan(query string, opts domain.SearchOptions) searchPlan {
 	if len(strings.TrimSpace(query)) < 2 {
@@ -75,6 +80,9 @@ func (s *SearchService) plan(query string, opts domain.SearchOptions) searchPlan
 		tsq = domain.SearchTSQueryWhole
 	}
 	p := searchPlan{strict: tsq(query, stems, false)}
+	if refs, ok := domain.ParseRefQuery(query); ok {
+		p.refs = refs
+	}
 	if domain.SearchWordCount(query) > 1 {
 		p.loose = tsq(query, stems, true)
 	}
@@ -130,8 +138,41 @@ func (s *SearchService) searchWith(query string, p searchPlan, orgID, userID str
 	if out.Docs, err = s.repo.DocsTS(query, p.strict, orgID, limit); err != nil {
 		return out, err
 	}
+	if len(p.refs) > 0 {
+		tasks, docs := s.repo.RefHits(p.refs, orgID, limit)
+		out.Tasks = refsFirst(tasks, out.Tasks, limit)
+		out.Docs = refsFirst(docs, out.Docs, limit)
+	}
 	stampOrg(orgID, out.Tasks, out.People, out.Messages, out.Docs)
 	return out, nil
+}
+
+// refsFirst: lo que cita la referencia, y detrás lo que encontró el texto
+// completo, sin repetir. Un acierto repetido se queda en su sitio de la
+// referencia y toma el fragmento del texto, que sólo sale de lo que la valla
+// deja enseñar (la descripción, un doc).
+func refsFirst(refs, text []domain.SearchHit, limit int) []domain.SearchHit {
+	key := func(h domain.SearchHit) string { return string(h.Kind) + ":" + h.ID + "|" + h.Link }
+	at := map[string]int{}
+	out := make([]domain.SearchHit, 0, len(refs)+len(text))
+	for _, h := range refs {
+		at[key(h)] = len(out)
+		out = append(out, h)
+	}
+	for _, h := range text {
+		if i, ok := at[key(h)]; ok {
+			if out[i].Snippet == "" {
+				out[i].Snippet = h.Snippet
+			}
+			continue
+		}
+		at[key(h)] = len(out)
+		out = append(out, h)
+	}
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out
 }
 
 // looseWith: la segunda vuelta, con alguna de las palabras, sólo en lo que

@@ -52,6 +52,35 @@ type SearchHit struct {
 	// Section: el título bajo el que cae lo buscado (`SearchSection`), para
 	// leer sólo esa sección con `get_doc(tab, section)` o `get_doc_page`.
 	Section string `json:"section,omitempty"`
+	// MatchedIn: en qué parte de una tarea está lo buscado (title,
+	// description, comment), `linked` si es la tarea enlazada a ese to-do de
+	// Basecamp, y `doc` en la documentación encontrada por referencia
+	// (command-and-control-595). Un acierto en un comentario nunca trae
+	// fragmento: esto es lo único que dice de él.
+	MatchedIn SearchMatch `json:"matchedIn,omitempty"`
+}
+
+type SearchMatch string
+
+const (
+	MatchedTitle       SearchMatch = "title"
+	MatchedDescription SearchMatch = "description"
+	MatchedComment     SearchMatch = "comment"
+	MatchedLinked      SearchMatch = "linked"
+	MatchedDoc         SearchMatch = "doc"
+)
+
+// MatchedIn: dónde está una ref según la parte del texto que la cita.
+func MatchedIn(src ExternalRefSource) SearchMatch {
+	switch src {
+	case RefInTitle:
+		return MatchedTitle
+	case RefInDescription:
+		return MatchedDescription
+	case RefInComment:
+		return MatchedComment
+	}
+	return MatchedDoc
 }
 
 type SearchKind string

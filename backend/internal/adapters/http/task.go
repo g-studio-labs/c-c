@@ -193,6 +193,8 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 		r.Get("/", h.ListOpen)
 		// Por su referencia (`proteus-12`). Antes que `/{id}`: el tramo fijo gana.
 		r.Get("/by-ref/{ref}", h.GetTaskByRef)
+		// Por una URL de Basecamp o GitHub que la tarea es o cita (?url=).
+		r.Get("/by-url", h.GetTaskByURL)
 		r.Get("/{id}", h.GetTask)
 		// Lo de GitHub enlazado a la tarea, para que el panel se refresque solo
 		// con el evento `task:git` sin volver a pedir el detalle entero.
