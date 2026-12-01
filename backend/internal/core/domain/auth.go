@@ -318,6 +318,9 @@ type UpdateProfileRequest struct {
 	Email *string `json:"email" validate:"omitempty,emailorblank,max=255"`
 	// GitHubLogin: vacío es «bórralo». Sin la @.
 	GitHubLogin *string `json:"githubLogin" validate:"omitempty,max=100"`
+	// Timezone: la zona IANA de la persona («America/Bogota»); vacío es
+	// «bórralo» y vuelve a la de por omisión (command-and-control-601).
+	Timezone *string `json:"timezone" validate:"omitempty,max=64"`
 }
 
 type UpdateUserRequest struct {

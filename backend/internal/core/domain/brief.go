@@ -1,7 +1,9 @@
 package domain
 
 import (
+	"errors"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -260,6 +262,25 @@ func BriefLocation(tz string) *time.Location {
 		return time.UTC
 	}
 	return loc
+}
+
+// ErrTimezoneInvalid: la zona no es una zona IANA que exista.
+var ErrTimezoneInvalid = errors.New("timezone-invalid")
+
+// NormalizeTimezone: la zona que se guarda. Vacío la borra. «Local» no vale:
+// es la zona del servidor, no la de nadie.
+func NormalizeTimezone(tz string) (string, error) {
+	tz = strings.TrimSpace(tz)
+	if tz == "" {
+		return "", nil
+	}
+	if tz == "Local" || len(tz) > 64 {
+		return "", ErrTimezoneInvalid
+	}
+	if _, err := time.LoadLocation(tz); err != nil {
+		return "", ErrTimezoneInvalid
+	}
+	return tz, nil
 }
 
 // IsBusinessDay: de lunes a viernes. Los festivos no cuentan todavía.

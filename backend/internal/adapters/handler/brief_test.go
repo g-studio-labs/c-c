@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	"github.com/guz-studio/cac/backend/internal/core/repository"
+	"github.com/guz-studio/cac/backend/internal/core/service"
 )
 
 // fakeBriefs guarda un brief por persona y dice por quién le preguntaron.
@@ -140,5 +142,19 @@ func TestTheContextCarriesTodaysUnseenBrief(t *testing.T) {
 	f.unseen["u-ana"] = false
 	if b := read("repo=guz-studio/cac&only=inProgress"); b != nil {
 		t.Fatalf("visto, ya no va: %+v", b)
+	}
+}
+
+// PATCH /auth/me con una zona que no existe contesta 400 y dice por qué, sin
+// llegar a la base. Rotura que atrapa: tragarse el error como un 500.
+func TestABadTimezoneIsABadRequest(t *testing.T) {
+	h := &authHandler{authService: service.NewAuthService(nil)}
+	r := httptest.NewRequest(http.MethodPatch, "/api/v1/auth/me", strings.NewReader(`{"timezone":"Marte/Olympus"}`))
+	r.Header.Set("Content-Type", "application/json")
+	r = r.WithContext(context.WithValue(r.Context(), repository.UserContextKey, &domain.ClaimsJWT{UserID: "u-ana"}))
+	rec := httptest.NewRecorder()
+	h.UpdateMe(rec, r)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "timezone-invalid") {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
 }

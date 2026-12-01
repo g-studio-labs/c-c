@@ -265,6 +265,10 @@ func (h *authHandler) UpdateMe(w http.ResponseWriter, r *http.Request) {
 			SendErrorResponse(w, http.StatusBadRequest, "That is not a GitHub username", "github-login-invalid")
 			return
 		}
+		if errors.Is(err, domain.ErrTimezoneInvalid) {
+			SendErrorResponse(w, http.StatusBadRequest, "That is not an IANA time zone, e.g. America/Mexico_City", "timezone-invalid")
+			return
+		}
 		SendErrorResponse(w, http.StatusInternalServerError, "Could not save your profile", "profile-not-saved")
 		return
 	}
