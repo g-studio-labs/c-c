@@ -2,6 +2,7 @@ package repository
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -285,9 +286,16 @@ func (r *GoalRepository) Progress(goalIDs []string) (map[string]domain.GoalProgr
 // ─── claim-next ───────────────────────────────────────────────────────────────
 
 // ClaimScope: dónde se busca: una meta, o todas las activas de un espacio.
+// Now: el reloj contra el que vence un reclamo; lo pone el servicio (su reloj
+// inyectado), nunca el de Postgres.
 type ClaimScope struct {
 	GoalID  string
 	SpaceID string
+	Now     time.Time
+}
+
+func (s ClaimScope) args() map[string]any {
+	return map[string]any{"goal": s.GoalID, "space": s.SpaceID, "now": s.Now}
 }
 
 func (s ClaimScope) where() string {
@@ -297,11 +305,22 @@ func (s ClaimScope) where() string {
 	return "g.space_id = @space"
 }
 
-// freePieceSQL: una pieza viva, sin archivar, pendiente, para un agente y sin
+// expiredClaimSQL: una pieza en curso cuya sesión dejó vencer el reclamo: el
+// agente murió o se fue. Es lo mismo que el UPDATE de la fase 0 trata como
+// libre (claimableSQL), con el mismo `<`: un plazo que vence justo ahora
+// sigue vivo. Sin esto, la pieza se quedaba en curso para siempre y seguía
+// pesando en el tope de su revisor (command-and-control-620). Un reclamo de
+// persona, sin sesión, no tiene plazo y no vence.
+const expiredClaimSQL = `(i.status = 'in_progress' AND i.claim_session IS NOT NULL AND i.claim_lease_until < @now)`
+
+// availableSQL: la pieza no es de nadie: pendiente, o con el reclamo vencido.
+const availableSQL = `(i.status = 'pending' OR ` + expiredClaimSQL + `)`
+
+// freePieceSQL: una pieza viva, sin archivar, de nadie, para un agente y sin
 // esperar a nada. `g` es su meta.
 const freePieceSQL = `i.deleted_at IS NULL
 		AND i.archived_at IS NULL
-		AND i.status = 'pending'
+		AND ` + availableSQL + `
 		AND i.autonomy IN ('auto', 'approve')
 		AND NOT EXISTS (SELECT 1 FROM item_blocks b JOIN items x ON x.id = b.blocked_by_id
 			WHERE b.item_id = i.id AND x.deleted_at IS NULL AND x.status IN ('pending', 'in_progress'))
@@ -317,7 +336,9 @@ var atCapacitySQL = `(` + inFlight("i.reviewer_user_id") + ` >= g.wip_per_review
 //
 //   - de una meta activa (una en borrador o pausada no reparte);
 //   - viva y no archivada;
-//   - pendiente (en curso ya es de alguien; hecha o cerrada, de nadie);
+//   - pendiente, o en curso con el reclamo de su sesión vencido (en curso
+//     con un reclamo vivo, o de una persona, es de alguien; hecha o cerrada,
+//     de nadie);
 //   - para un agente (`auto` o `approve`; `manual` es de una persona);
 //   - sin esperar a otra tarea abierta (`blockedBy`);
 //   - sin un pedido abierto a una persona;
@@ -325,13 +346,14 @@ var atCapacitySQL = `(` + inFlight("i.reviewer_user_id") + ` >= g.wip_per_review
 //   - cuyo revisor no tiene ya su tope en vuelo (fase 3).
 //
 // Una pieza pendiente no tiene reclamo: salir de en curso lo borra por las dos
-// puertas (TestLeavingInProgressDropsTheClaimThroughBothDoors), y el reclamo lo
+// puertas (TestLeavingInProgressDropsTheClaimThroughBothDoors). Una vencida
+// sí, y se lee aquí para dejar en el registro de quién era. El reclamo lo
 // decide de todos modos el UPDATE de la fase 0, en la misma transacción.
 //
 // `FOR UPDATE OF i SKIP LOCKED`: dos agentes a la vez se llevan dos piezas
 // distintas, sin esperarse; `OF i` bloquea sólo la pieza y no la meta, que si
 // no dejaría a todos los demás sin ninguna de sus piezas.
-var readyPieceSQL = `SELECT i.id, i.goal_id, i.reviewer_user_id, g.wip_per_reviewer FROM items i
+var readyPieceSQL = `SELECT i.id, i.goal_id, i.status, i.claim_session, i.reviewer_user_id, g.wip_per_reviewer FROM items i
 	JOIN goals g ON g.id = i.goal_id
 	WHERE %SCOPE%
 		AND g.status = 'active'
@@ -347,10 +369,12 @@ func scoped(sql string, s ClaimScope) string {
 	return strings.ReplaceAll(sql, "%SCOPE%", s.where())
 }
 
-// ClaimedPiece: la pieza que se llevó claim-next.
+// ClaimedPiece: la pieza que se llevó claim-next. From: el estado en que
+// estaba (en curso si su reclamo había vencido: no cambia de estado).
 type ClaimedPiece struct {
 	TaskID string
 	GoalID string
+	From   domain.ReportStatus
 }
 
 // ClaimNext: elige y reclama la siguiente pieza en una sola transacción: el
@@ -369,20 +393,26 @@ type ClaimedPiece struct {
 // Esperarlo con la pieza bloqueada (`FOR UPDATE`) cruzaba dos reclamos en un
 // interbloqueo (tercera revisión). Con el candado tomado, se cuenta con un
 // statement nuevo. Una pieza sin revisor no tiene tope ni candado.
+//
+// Una pieza con el reclamo vencido se reclama desde en curso, y deja en el
+// registro de la meta, en la misma transacción, de qué sesión era.
 func (r *GoalRepository) ClaimNext(scope ClaimScope, a ClaimAttempt) (*ClaimedPiece, error) {
 	var out *ClaimedPiece
+	scope.Now = a.Now
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		skip := []string{""}
 		for {
 			var rows []struct {
 				ID             string
 				GoalID         string
+				Status         domain.ReportStatus
+				ClaimSession   *string
 				ReviewerUserID *string
 				WipPerReviewer int64
 			}
-			if err := tx.Raw(scoped(readyPieceSQL, scope), map[string]any{
-				"goal": scope.GoalID, "space": scope.SpaceID, "skip": skip,
-			}).Scan(&rows).Error; err != nil {
+			args := scope.args()
+			args["skip"] = skip
+			if err := tx.Raw(scoped(readyPieceSQL, scope), args).Scan(&rows).Error; err != nil {
 				return err
 			}
 			if len(rows) == 0 {
@@ -393,7 +423,7 @@ func (r *GoalRepository) ClaimNext(scope ClaimScope, a ClaimAttempt) (*ClaimedPi
 				r.pickHook()
 			}
 			if reviewer := piece.ReviewerUserID; reviewer != nil && *reviewer != "" {
-				skipIt, err := r.reviewerBusyOrFull(tx, *reviewer, piece.WipPerReviewer)
+				skipIt, err := r.reviewerBusyOrFull(tx, *reviewer, piece.WipPerReviewer, a.Now)
 				if err != nil {
 					return err
 				}
@@ -402,12 +432,17 @@ func (r *GoalRepository) ClaimNext(scope ClaimScope, a ClaimAttempt) (*ClaimedPi
 					continue
 				}
 			}
-			a.TaskID, a.From = piece.ID, domain.ReportPending
+			a.TaskID, a.From = piece.ID, piece.Status
 			won, err := r.tasks.claimIn(tx, a)
 			if err != nil || !won {
 				return err
 			}
-			out = &ClaimedPiece{TaskID: piece.ID, GoalID: piece.GoalID}
+			if piece.Status == domain.ReportInProgress {
+				if err := reclaimEntry(tx, piece.GoalID, piece.ID, piece.ClaimSession, a); err != nil {
+					return err
+				}
+			}
+			out = &ClaimedPiece{TaskID: piece.ID, GoalID: piece.GoalID, From: piece.Status}
 			return nil
 		}
 	})
@@ -423,7 +458,7 @@ func (r *GoalRepository) SetPickHook(hook func()) { r.pickHook = hook }
 // transacción) sin esperar. Ocupado: otro reclamo lo está usando, y esta pieza
 // se salta. Tomado: cuenta lo que tiene en vuelo, ya con lo que hayan dejado
 // los reclamos anteriores.
-func (r *GoalRepository) reviewerBusyOrFull(tx *gorm.DB, reviewer string, wip int64) (bool, error) {
+func (r *GoalRepository) reviewerBusyOrFull(tx *gorm.DB, reviewer string, wip int64, now time.Time) (bool, error) {
 	var locked bool
 	if err := tx.Raw(`SELECT pg_try_advisory_xact_lock(hashtext(?))`, "goal-reviewer:"+reviewer).Scan(&locked).Error; err != nil {
 		return false, err
@@ -432,7 +467,7 @@ func (r *GoalRepository) reviewerBusyOrFull(tx *gorm.DB, reviewer string, wip in
 		return true, nil
 	}
 	var n int64
-	if err := tx.Raw(`SELECT `+inFlight("@reviewer"), map[string]any{"reviewer": reviewer}).Scan(&n).Error; err != nil {
+	if err := tx.Raw(`SELECT `+inFlight("@reviewer"), map[string]any{"reviewer": reviewer, "now": now}).Scan(&n).Error; err != nil {
 		return false, err
 	}
 	return n >= wip, nil
@@ -442,7 +477,7 @@ func (r *GoalRepository) reviewerBusyOrFull(tx *gorm.DB, reviewer string, wip in
 // alcance, para decir por qué no había ninguna.
 func (r *GoalRepository) PieceCounts(scope ClaimScope) (domain.PieceCounts, error) {
 	var c domain.PieceCounts
-	args := map[string]any{"goal": scope.GoalID, "space": scope.SpaceID}
+	args := scope.args()
 	if err := r.db.Raw(scoped(`SELECT COUNT(*) FROM goals g WHERE %SCOPE% AND g.status = 'active'`, scope), args).
 		Scan(&c.ActiveGoals).Error; err != nil {
 		return c, err
@@ -452,10 +487,10 @@ func (r *GoalRepository) PieceCounts(scope ClaimScope) (domain.PieceCounts, erro
 		OR EXISTS (SELECT 1 FROM requests q WHERE q.task_id = i.id AND q.status = 'open'))`
 	var n domain.PieceCounts
 	err := r.db.Raw(scoped(`SELECT
-			COUNT(*) FILTER (WHERE i.status = 'pending') AS pending,
-			COUNT(*) FILTER (WHERE i.status = 'in_progress') AS in_progress,
-			COUNT(*) FILTER (WHERE i.status = 'pending' AND `+waiting+`) AS waiting,
-			COUNT(*) FILTER (WHERE i.status = 'pending' AND NOT `+waiting+`
+			COUNT(*) FILTER (WHERE `+availableSQL+`) AS pending,
+			COUNT(*) FILTER (WHERE i.status = 'in_progress' AND NOT `+expiredClaimSQL+`) AS in_progress,
+			COUNT(*) FILTER (WHERE `+availableSQL+` AND `+waiting+`) AS waiting,
+			COUNT(*) FILTER (WHERE `+availableSQL+` AND NOT `+waiting+`
 				AND i.autonomy NOT IN ('auto', 'approve')) AS manual,
 			COUNT(*) FILTER (WHERE `+freePieceSQL+` AND g.spent_usd >= g.budget_usd) AS budget_spent,
 			COUNT(*) FILTER (WHERE `+freePieceSQL+` AND g.spent_usd < g.budget_usd AND `+atCapacitySQL+`) AS at_capacity
@@ -464,4 +499,24 @@ func (r *GoalRepository) PieceCounts(scope ClaimScope) (domain.PieceCounts, erro
 		Scan(&n).Error
 	n.ActiveGoals = c.ActiveGoals
 	return n, err
+}
+
+// reclaimEntry: «reclamo vencido, la toma otra sesión», con la sesión que la
+// tenía, a la hora del reloj de quien reclama. El cuerpo es un dato (la sesión
+// de antes → la de ahora), como el de un cambio de estado: lo que significa lo
+// dice el tipo, y quien pinta lo pone en el idioma de quien lee.
+func reclaimEntry(tx *gorm.DB, goalID, itemID string, previous *string, a ClaimAttempt) error {
+	prev := ""
+	if previous != nil {
+		prev = *previous
+	}
+	via := domain.ViaApp
+	if a.Session != "" {
+		via = domain.ViaMCP
+	}
+	e := &domain.GoalEntry{GoalID: goalID, Kind: domain.GoalEntryReclaim, ItemID: &itemID,
+		Body:     fmt.Sprintf("%s → %s", prev, a.Session),
+		AuthorID: a.UserID, Via: via, Agent: domain.AgentStamp{Role: a.Role, Session: a.Session}}
+	e.CreatedAt, e.UpdatedAt = a.Now, a.Now
+	return tx.Create(e).Error
 }

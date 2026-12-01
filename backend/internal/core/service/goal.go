@@ -399,9 +399,10 @@ func (s *GoalService) ClaimNext(ctx context.Context, actorID string, scope repos
 		session, role = a.Session, a.Role
 	}
 	for attempt := 0; attempt < 3; attempt++ {
+		scope.Now = s.tasks.clock()
 		piece, err := s.goals.ClaimNext(scope, repository.ClaimAttempt{
 			UserID: actorID, Session: session, Role: role,
-			Rank: s.tasks.rankBetween("items", "", ""), Now: s.tasks.clock(), Lease: domain.ClaimLease,
+			Rank: s.tasks.rankBetween("items", "", ""), Now: scope.Now, Lease: domain.ClaimLease,
 		})
 		if err != nil {
 			return nil, err
@@ -413,8 +414,12 @@ func (s *GoalService) ClaimNext(ctx context.Context, actorID string, scope repos
 		if err != nil {
 			return nil, err
 		}
-		if err := s.tasks.afterStatusChange(ctx, task, actorID, domain.ReportPending, domain.ReportInProgress); err != nil {
-			return nil, err
+		// Una pieza con el reclamo vencido ya estaba en curso: cambia de
+		// sesión, no de estado.
+		if piece.From != domain.ReportInProgress {
+			if err := s.tasks.afterStatusChange(ctx, task, actorID, piece.From, domain.ReportInProgress); err != nil {
+				return nil, err
+			}
 		}
 		d, err := s.tasks.Detail(piece.TaskID)
 		if err != nil {
