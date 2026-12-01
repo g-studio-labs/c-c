@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -24,41 +25,48 @@ type markedPiece struct {
 	merger string
 }
 
-// launcherMerged: una PR de una pieza la fusionó la misma persona que reclamó
-// la pieza. GitHub ya fusionó, así que no se bloquea nada (decisión
-// 84ba1cb1): se marca la pieza. Devuelve si esta llamada la marcó, que es lo
-// que hace que el aviso salga una sola vez por pieza, aunque GitHub entregue
-// el evento dos veces o la pieza tenga dos PR. El pedido al dueño no sale
-// aquí sino una vez por PR (`askLauncherMerged`): una PR de meta nombra
-// muchas piezas y no son un pedido cada una (command-and-control-621).
+// launcherMerged: una PR la fusionó la misma persona que reclamó alguna de
+// sus piezas. GitHub ya fusionó, así que no se bloquea nada (decisión
+// 84ba1cb1): se marcan las piezas y se le pregunta al dueño de la meta, **un
+// pedido por PR** (por meta, que es quien decide) y no uno por pieza: una PR de
+// meta nombra muchas (command-and-control-621).
+//
+// Se marca todo en un solo UPDATE, después del bucle de enlaces, y el pedido
+// sale con lo que ese UPDATE devolvió: con dos entregas a la vez cada pieza
+// la marca una sola, y si el bucle falla a medias no se marca nada y la
+// reentrega lo recorre otra vez entero.
 //
 // Quién fusionó se reconoce por el `github_login` del perfil, dentro de la
 // organización de la pieza; un login que no es de nadie (o de dos) no marca.
-func (s *GitHubService) launcherMerged(item *domain.Item, pr ghPR) (markedPiece, bool) {
+func (s *GitHubService) launcherMerged(items []*domain.Item, number int, pr ghPR) {
 	login := pr.mergedBy()
-	if item.GoalID == nil || item.LastClaimUserID == nil || login == "" {
-		return markedPiece{}, false
+	if login == "" {
+		return
 	}
-	merger, ok, err := s.repo.MemberByGitHubLogin(item.OrgID, login)
-	if err != nil || !ok || merger != *item.LastClaimUserID {
-		return markedPiece{}, false
+	candidates := map[string]markedPiece{}
+	var ids []string
+	for _, item := range items {
+		if item.GoalID == nil || item.LastClaimUserID == nil {
+			continue
+		}
+		merger, ok, err := s.repo.MemberByGitHubLogin(item.OrgID, login)
+		if err != nil || !ok || merger != *item.LastClaimUserID {
+			continue
+		}
+		candidates[item.ID] = markedPiece{item: item, merger: merger}
+		ids = append(ids, item.ID)
 	}
-	marked, err := s.repo.MarkMergedByLauncher(item.ID)
-	if err != nil || !marked {
-		return markedPiece{}, false
-	}
-	return markedPiece{item: item, merger: merger}, true
-}
-
-// askLauncherMerged deja un pedido por PR y por meta (el dueño es el de la
-// meta), con todas las piezas que esa PR marcó.
-func (s *GitHubService) askLauncherMerged(marked []markedPiece, number int, pr ghPR) {
-	if s.requests == nil {
+	won, err := s.repo.MarkMergedByLauncher(ids)
+	if err != nil || len(won) == 0 || s.requests == nil {
 		return
 	}
 	byGoal := map[string][]markedPiece{}
 	var goals []string
-	for _, m := range marked {
+	for _, id := range ids {
+		m := candidates[id]
+		if !slices.Contains(won, id) {
+			continue
+		}
 		g := *m.item.GoalID
 		if _, ok := byGoal[g]; !ok {
 			goals = append(goals, g)
@@ -66,7 +74,7 @@ func (s *GitHubService) askLauncherMerged(marked []markedPiece, number int, pr g
 		byGoal[g] = append(byGoal[g], m)
 	}
 	for _, g := range goals {
-		_ = s.requests.launcherMerged(byGoal[g], number, safeURL(pr.HTMLURL), pr.mergedBy())
+		_ = s.requests.launcherMerged(byGoal[g], number, safeURL(pr.HTMLURL), login)
 	}
 }
 

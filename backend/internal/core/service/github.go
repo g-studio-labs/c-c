@@ -760,9 +760,6 @@ func (s *GitHubService) onPullRequest(p *ghPayload) error {
 	if occurred.IsZero() {
 		occurred = time.Now().UTC()
 	}
-	var marked []markedPiece
-	// Marcada una pieza, el pedido no se pierde si una posterior falla.
-	defer func() { s.askLauncherMerged(marked, p.Number, pr) }()
 	for _, item := range orden {
 		changed, err := s.repo.UpsertGitLink(&domain.TaskGitLink{
 			OrgID: item.OrgID, ItemID: item.ID, RepoID: repo.RepoID, RepoFullName: repo.FullName,
@@ -774,11 +771,6 @@ func (s *GitHubService) onPullRequest(p *ghPayload) error {
 		})
 		if err != nil {
 			return err
-		}
-		if state == domain.PRStateMerged && changed {
-			if m, ok := s.launcherMerged(item, pr); ok {
-				marked = append(marked, m)
-			}
 		}
 		// Una línea al enlazarse —la clave `:opened` hace que sea una sola,
 		// llegue por la acción que llegue— y otra al fusionarse.
@@ -798,6 +790,9 @@ func (s *GitHubService) onPullRequest(p *ghPayload) error {
 		if changed {
 			s.publishGit(item)
 		}
+	}
+	if state == domain.PRStateMerged {
+		s.launcherMerged(orden, p.Number, pr)
 	}
 	return nil
 }

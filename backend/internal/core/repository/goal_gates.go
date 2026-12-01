@@ -145,13 +145,25 @@ func (r *GitHubRepository) MemberByGitHubLogin(orgID, login string) (string, boo
 	return ids[0], true, nil
 }
 
-// MarkMergedByLauncher: marca la pieza. Devuelve si fue ésta la que la marcó,
-// que es lo que hace que el aviso salga una sola vez.
-func (r *GitHubRepository) MarkMergedByLauncher(itemID string) (bool, error) {
-	res := r.db.Exec(`UPDATE items SET merged_by_launcher = true
-		WHERE id = ? AND goal_id IS NOT NULL AND NOT merged_by_launcher`, itemID)
-	return res.RowsAffected == 1, res.Error
+// MarkMergedByLauncher marca las piezas de una vez y devuelve las que marcó
+// esta llamada, que son las que entran en el pedido: con dos entregas a la
+// vez, cada fila la gana una sola. Un UPDATE por pieza, con el pedido tras
+// cada uno, dejaba uno por pieza y repetido con dos réplicas.
+func (r *GitHubRepository) MarkMergedByLauncher(itemIDs []string) ([]string, error) {
+	if len(itemIDs) == 0 {
+		return nil, nil
+	}
+	if r.markHook != nil {
+		r.markHook()
+	}
+	var marked []string
+	err := r.db.Raw(`UPDATE items SET merged_by_launcher = true
+		WHERE id IN ? AND goal_id IS NOT NULL AND NOT merged_by_launcher RETURNING id`, itemIDs).Scan(&marked).Error
+	return marked, err
 }
+
+// SetMarkHook: sólo para pruebas; se llama justo antes de marcar.
+func (r *GitHubRepository) SetMarkHook(hook func()) { r.markHook = hook }
 
 // GoalOwner: la persona dueña de la meta.
 func (r *TaskRepository) GoalOwner(goalID string) (string, error) {

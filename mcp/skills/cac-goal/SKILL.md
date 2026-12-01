@@ -63,10 +63,13 @@ Lees la meta (`get_goal`), y no escribes código.
    última pieza, «Integrar», que espera a todas las demás (`after`), toca la
    unión de sus rutas y es la dueña de la **rama de la meta y de su único PR**:
    en ese modo **las piezas no abren PR propio** (dejan su trabajo en una rama
-   con la ref de la meta para que «Integrar» lo junte), y el veredicto limpio
-   de «Integrar» es sobre el código ya integrado. Pon en cada `brief` en qué
-   modo va. Si lo fusiona quien lanzó al agente, el dueño recibe **un** pedido
-   por PR que nombra las piezas, no uno por pieza.
+   para que «Integrar» lo junte). La rama y el PR de «Integrar» llevan **su
+   propia ref de pieza**, no la de la meta (ningún extractor la lee) ni las de
+   todas (un PR enlaza como mucho 10 tareas): así el PR se enlaza, cuenta en el
+   tope del revisor y su veredicto limpio es sobre el código ya integrado. Pon
+   en cada `brief` en qué modo va. Si lo fusiona quien lanzó al agente, el
+   dueño recibe **un** pedido por PR que nombra las piezas, no uno por pieza.
+   Con `integration` el lote lleva una pieza más: hasta 49 tuyas.
 4. Deja la meta en `specified` y pide al dueño que la active.
 5. **Replanear** es una entrada nueva (`goal_note kind=replan`) y, si hace
    falta, otro `split_goal`. Nada del registro se edita.
