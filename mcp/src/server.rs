@@ -10370,6 +10370,45 @@ mod tests {
         assert!(clean_page.get("changesRequested").is_none());
     }
 
+    /// Las tres lecturas que de verdad llegan a un agente (el índice del doc,
+    /// una pestaña, una página) llevan la nota, pasando por `run_tool`
+    /// contra un cac falso (command-and-control-616).
+    ///
+    /// Roturas que atrapa: quitar `with_changes_requested` de cualquiera de
+    /// las tres herramientas, aunque la función suelta siga bien.
+    #[test]
+    fn the_tools_show_the_requested_changes_note() {
+        let (cfg, _seen) = fake_cac(|_, p, _| {
+            if p.contains("/pages/") {
+                json!({
+                    "page": { "id": "p1", "title": "Nereus", "body": "# Nereus\n\nx\n", "bodyHash": "h-p" },
+                    "changesRequested": { "at": "2026-11-30T10:00:00Z", "byName": "Ana Ruiz", "note": "Y el correo." }
+                })
+            } else if p.ends_with("/pages") {
+                json!([])
+            } else {
+                let mut d = doc();
+                d["doc"]["changesRequestedAt"] = json!("2026-11-30T10:00:00Z");
+                d["doc"]["changesRequestedByName"] = json!("Ana Ruiz");
+                d["doc"]["changesRequestNote"] = json!("Falta el paso del DNS.");
+                d
+            }
+        });
+        let base = json!({ "kind": "space", "ownerId": "s1" });
+        let with = |extra: Value| {
+            let mut a = base.clone();
+            a.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            a
+        };
+        let outline = run_tool(&cfg, "get_doc", &base).unwrap();
+        assert_eq!(outline["changesRequested"]["note"], "Falta el paso del DNS.", "{outline}");
+        let tab = run_tool(&cfg, "get_doc", &with(json!({ "tab": "overview" }))).unwrap();
+        assert_eq!(tab["changesRequested"]["note"], "Falta el paso del DNS.", "{tab}");
+        let page = run_tool(&cfg, "get_doc_page", &with(json!({ "pageId": "p1" }))).unwrap();
+        assert_eq!(page["changesRequested"]["note"], "Y el correo.", "{page}");
+        assert_eq!(page["changesRequested"]["by"], "Ana Ruiz");
+    }
+
     /// Ninguna herramienta pide cambios: es el veredicto de una persona en la
     /// app, y el servidor se lo niega a un token (command-and-control-616).
     ///

@@ -30,4 +30,11 @@ func TestAReviewRequestIsQuietWhenWorkIsQuiet(t *testing.T) {
 	if !(NotificationPrefs{}).Allows("doc:review") {
 		t.Error("sin silencio, sí")
 	}
+	// Pedir cambios es el otro veredicto: se calla con lo mismo.
+	if (NotificationPrefs{WorkQuiet: true}).Allows("doc:changes") {
+		t.Error("con el trabajo en silencio, unos cambios pedidos no avisan")
+	}
+	if !(NotificationPrefs{}).Allows("doc:changes") {
+		t.Error("sin silencio, sí avisan")
+	}
 }

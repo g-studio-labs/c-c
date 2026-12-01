@@ -445,7 +445,8 @@ func (r *DocRepository) HasDoc(orgID string) (map[string]domain.DocMark, error) 
 		// Un documento sin una palabra escrita pero con responsable o con línea
 		// fijada sigue siendo un documento: alguien lo reclamó. Esconderlo del
 		// navegador sería esconder justo el estado que hay que arreglar.
-		if !tiene && d.MaintainerID == "" && d.PinnedLine == "" {
+		// Y uno con cambios pedidos tampoco se esconde: es lo que hay que corregir.
+		if !tiene && d.MaintainerID == "" && d.PinnedLine == "" && d.ChangesRequestedAt == nil {
 			continue
 		}
 		out[string(d.OwnerKind)+":"+d.OwnerID] = domain.DocMark{
@@ -460,7 +461,7 @@ func (r *DocRepository) HasDoc(orgID string) (map[string]domain.DocMark, error) 
 			Pages:          paginas[d.ID],
 		}
 		if d.ChangesRequestedAt != nil {
-			d.ChangesRequestedByName = r.AuthorName(d.ChangesRequestedBy)
+			d.ChangesRequestedByName = nombres[d.ChangesRequestedBy]
 			m := out[string(d.OwnerKind)+":"+d.OwnerID]
 			m.ChangesRequested = domain.ChangesRequestedOf(&d)
 			out[string(d.OwnerKind)+":"+d.OwnerID] = m
@@ -475,9 +476,11 @@ func (r *DocRepository) authorNames(docs []domain.Doc) map[string]string {
 	ids := make([]string, 0, len(docs))
 	visto := map[string]bool{}
 	for _, d := range docs {
-		if d.MaintainerID != "" && !visto[d.MaintainerID] {
-			visto[d.MaintainerID] = true
-			ids = append(ids, d.MaintainerID)
+		for _, id := range []string{d.MaintainerID, d.ChangesRequestedBy} {
+			if id != "" && !visto[id] {
+				visto[id] = true
+				ids = append(ids, id)
+			}
 		}
 	}
 	out := map[string]string{}

@@ -31,6 +31,9 @@ pub struct DocReview {
     asking: Asking,
     note: Entity<TextareaState>,
     busy: bool,
+    /// El documento al que se refiere lo escrito: al cambiar, el formulario se
+    /// cierra y se vacía, o lo del A se mandaría al B.
+    target: Option<String>,
     /// El último rechazo, dicho; se quita al volver a intentarlo.
     problem: Option<String>,
     _typed: Subscription,
@@ -47,8 +50,20 @@ impl DocReview {
             }
         });
         // La cabecera cambia en el core (llega el documento, lo firma otro).
-        let heard = cx.observe(&Backend::snapshot(cx), |_, _, cx| cx.notify());
-        Self { asking: Asking::Nothing, note, busy: false, problem: None, _typed: typed, _heard: heard }
+        // Y si ahora es otro documento, lo escrito era del anterior: se cierra (al
+        // volver a abrirlo `ask` vacía la nota), aunque la cabecera del otro no se pinte (y con ella este
+        // formulario) mientras llega.
+        let heard = cx.observe(&Backend::snapshot(cx), |this, snapshot, cx| {
+            let target = snapshot.read(cx).docs.target.as_ref().map(|target| target.id.clone());
+            if target != this.target {
+                this.target = target;
+                this.asking = Asking::Nothing;
+                this.problem = None;
+            }
+            cx.notify();
+        });
+        let target = Backend::snapshot(cx).read(cx).docs.target.as_ref().map(|target| target.id.clone());
+        Self { asking: Asking::Nothing, note, busy: false, target, problem: None, _typed: typed, _heard: heard }
     }
 
     fn ask(&mut self, asking: Asking, window: &mut Window, cx: &mut Context<Self>) {
