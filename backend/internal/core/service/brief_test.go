@@ -117,6 +117,30 @@ func briefWorld(t *testing.T, db *gorm.DB) {
 	q2 := &domain.Request{Code: "req-mio001", OrgID: "o1", TaskID: "it-o1", Kind: "question", Summary: "Otra inventada",
 		Body: []byte("{}"), RequestedOfID: "u-ana", RequestedByID: "u-otro", Status: domain.RequestOpen}
 	briefCreate(t, db, q, q2)
+
+	// Lo que **no** es del brief de Ana aunque esté en su organización: tareas
+	// de Bea (una vence hoy, otra en curso con el handoff viejo), una suya ya
+	// resuelta con fecha de ayer, un pedido a ella ya contestado y uno suyo a
+	// otro ya retirado.
+	bea := "u-bea"
+	yesterday := today.AddDate(0, 0, -1)
+	oldHandoff := time.Date(2026, 11, 20, 18, 0, 0, 0, time.UTC)
+	beaDue := &domain.Item{OrgID: "o1", SpaceID: "sp-o1", ListID: "li-o1", Seq: 30, Title: "De Bea, vence hoy",
+		Status: domain.ReportPending, AssigneeUserID: &bea, DueAt: &today, Visibility: domain.VisibilityInternal}
+	beaDue.ID = "it-bea-due"
+	beaStale := &domain.Item{OrgID: "o1", SpaceID: "sp-o1", ListID: "li-o1", Seq: 31, Title: "De Bea, en curso",
+		Status: domain.ReportInProgress, AssigneeUserID: &bea, HandoffAt: &oldHandoff, DueAt: &yesterday,
+		Visibility: domain.VisibilityInternal}
+	beaStale.ID = "it-bea-stale"
+	anaDone := &domain.Item{OrgID: "o1", SpaceID: "sp-o1", ListID: "li-o1", Seq: 32, Title: "De Ana, ya resuelta",
+		Status: domain.ReportResolved, AssigneeUserID: &ana, DueAt: &yesterday, HandoffAt: &oldHandoff,
+		Visibility: domain.VisibilityInternal}
+	anaDone.ID = "it-ana-done"
+	answered := &domain.Request{Code: "req-contest", OrgID: "o1", TaskID: "it-o1", Kind: "question", Summary: "Ya contestada",
+		Body: []byte("{}"), RequestedOfID: "u-ana", RequestedByID: "u-otro", Status: domain.RequestAnswered}
+	withdrawn := &domain.Request{Code: "req-retira", OrgID: "o1", TaskID: "it-o1", Kind: "question", Summary: "Ya retirada",
+		Body: []byte("{}"), RequestedOfID: "u-otro", RequestedByID: "u-ana", Status: domain.RequestWithdrawn}
+	briefCreate(t, db, beaDue, beaStale, anaDone, answered, withdrawn)
 }
 
 // El martes 1 de diciembre a las 09:00 en Ciudad de México.
@@ -268,7 +292,22 @@ func TestTheBriefOnlyShowsWhatThePersonCanSee(t *testing.T) {
 		t.Fatalf("vence hoy debería traer o1 y o2 (o3 no es suya, o4 está apagada): %v", got)
 	}
 	if v.Counts.AwaitingMe != 1 || v.Sections.AwaitingMe[0].Code != "req-mio001" {
-		t.Fatalf("el pedido de o3 no es suyo: %+v", v.Sections.AwaitingMe)
+		t.Fatalf("el pedido de o3 no es suyo, y el contestado ya no espera: %+v", v.Sections.AwaitingMe)
+	}
+	// Sólo lo suyo y abierto: ni lo de Bea, ni lo ya resuelto, ni los pedidos
+	// cerrados.
+	due := map[string]bool{}
+	for _, l := range v.Sections.Due {
+		due[l.TaskID] = true
+	}
+	if len(due) != 2 || !due["it-o1"] || !due["it-o2"] {
+		t.Fatalf("vence hoy: %v; quería sólo it-o1 e it-o2 (lo de Bea y lo resuelto no)", due)
+	}
+	if len(v.Sections.StaleHandoff) != 0 {
+		t.Fatalf("la tarea en curso de Bea y la resuelta de Ana no son un handoff viejo de Ana: %+v", v.Sections.StaleHandoff)
+	}
+	if len(v.Sections.Blocked) != 0 {
+		t.Fatalf("un pedido retirado no detiene a nadie: %+v", v.Sections.Blocked)
 	}
 
 	// Ana deja o2 después del armado.
@@ -372,12 +411,18 @@ func TestEveryBriefSectionReadsItsFacts(t *testing.T) {
 	piece := &domain.Item{OrgID: "o1", SpaceID: "sp-o1", ListID: "li-o1", Seq: 22, Title: "Pieza",
 		Status: domain.ReportInProgress, AssigneeUserID: &otro, ReviewerUserID: &ana, Visibility: domain.VisibilityInternal}
 	piece.ID = "it-piece"
+	// Una que ya se resolvió también bloqueaba it-o1: ya no detiene.
+	doneBlocker := &domain.Item{OrgID: "o1", SpaceID: "sp-o1", ListID: "li-o1", Seq: 24, Title: "Ya no detiene",
+		Status: domain.ReportResolved, AssigneeUserID: &otro, Visibility: domain.VisibilityInternal}
+	doneBlocker.ID = "it-blocker-done"
 	// Una pieza que revisa otro, con su PR abierta: no es de Ana.
 	othersPiece := &domain.Item{OrgID: "o1", SpaceID: "sp-o1", ListID: "li-o1", Seq: 23, Title: "Pieza de otro",
 		Status: domain.ReportInProgress, AssigneeUserID: &otro, ReviewerUserID: &otro, Visibility: domain.VisibilityInternal}
 	othersPiece.ID = "it-piece-2"
 	briefCreate(t, db, blocker, stale, piece, othersPiece,
+		doneBlocker,
 		&domain.ItemBlock{ItemID: "it-o1", BlockedByID: "it-blocker"},
+		&domain.ItemBlock{ItemID: "it-o1", BlockedByID: "it-blocker-done"},
 		&domain.Request{Code: "req-asked1", OrgID: "o1", TaskID: "it-o1", Kind: "question", Summary: "Lo que pedí",
 			Body: []byte("{}"), RequestedOfID: "u-otro", RequestedByID: "u-ana", Status: domain.RequestOpen},
 		&domain.BasecampProject{OrgID: "o1", SpaceID: "sp-o1", ProjectID: 77, Name: "Proyecto", SecretHash: "h1"},
@@ -442,5 +487,95 @@ func TestEveryBriefSectionReadsItsFacts(t *testing.T) {
 	}
 	if len(s.Reviews) != 1 || s.Reviews[0].Ref != "ko1-22" || s.Reviews[0].Link != "https://github.com/acme/app/pull/5" {
 		t.Fatalf("revisiones: %+v", s.Reviews)
+	}
+}
+
+// Si la fila quedó y su evento no (la réplica que insertó cayó, o el diario
+// falló justo después), la pasada siguiente lo publica con el id de la fila
+// que quedó, y una más no lo repite. Roturas que atrapa: no reintentar (ese
+// día nadie se entera) o publicar con otro id.
+//
+// Mutante equivalente: quitar `HasEvent` y llamar a Append en cada pasada no
+// cambia lo que se ve, porque Append es idempotente por clave y sigue
+// quedando un evento. `HasEvent` sólo ahorra bloquear la cabecera del diario
+// de cada persona cada cinco minutos.
+func TestALostBriefEventIsPublishedOnTheNextPass(t *testing.T) {
+	db := briefDB(t)
+	briefWorld(t, db)
+	// Sin diario: la fila se guarda y el evento no.
+	noJournal := NewBriefService(repository.NewBriefRepository(db), nil).WithClock(func() time.Time { return briefNow })
+	if n, err := noJournal.BriefTick(); err != nil || n != 1 {
+		t.Fatalf("armó %d (%v)", n, err)
+	}
+	events := func() []domain.UserEvent {
+		var evs []domain.UserEvent
+		db.Where("user_id = ? AND type = ?", "u-ana", domain.UserEventBriefReady).Find(&evs)
+		return evs
+	}
+	if len(events()) != 0 {
+		t.Fatal("sin diario no debería haber evento")
+	}
+	for pass := 0; pass < 2; pass++ {
+		if n, err := newBriefSvc(db).BriefTick(); err != nil || n != 0 {
+			t.Fatalf("pasada %d: armó %d (%v); la fila ya estaba", pass, n, err)
+		}
+	}
+	evs := events()
+	if len(evs) != 1 {
+		t.Fatalf("hay %d eventos tras dos pasadas; quería 1", len(evs))
+	}
+	var row domain.DayBrief
+	db.Where("user_id = ?", "u-ana").First(&row)
+	var data map[string]any
+	_ = json.Unmarshal(evs[0].Data, &data)
+	if data["id"] != row.ID || data["day"] != "2026-12-01" {
+		t.Fatalf("el evento republicado nombra %v; la fila es %s", data, row.ID)
+	}
+}
+
+// La zona la fija la propia persona por PATCH /auth/me (UpdateProfile con su
+// id: la petición no lleva a quién), sólo si es IANA, y el brief la usa: en
+// UTC+13 ya son las ocho cuando en CDMX aún es la tarde de ayer. Roturas que
+// atrapa: guardar una zona inválida, tocar la fila de otra persona, o que el
+// armador ignore la zona guardada.
+func TestAPersonSetsTheirOwnTimezone(t *testing.T) {
+	db := briefDB(t)
+	briefWorld(t, db)
+	auth := NewAuthService(repository.NewAuthRepository(db))
+	tzOf := func(id string) string {
+		var tz string
+		db.Raw(`SELECT COALESCE(timezone, '') FROM users WHERE id = ?`, id).Scan(&tz)
+		return tz
+	}
+	plus13 := "Etc/GMT-13"
+	if err := auth.UpdateProfile("u-ana", domain.UpdateProfileRequest{Timezone: &plus13}); err != nil {
+		t.Fatal(err)
+	}
+	if tzOf("u-ana") != plus13 || tzOf("u-bea") != "" {
+		t.Fatalf("Ana %q, Bea %q", tzOf("u-ana"), tzOf("u-bea"))
+	}
+	bad := "CDMX"
+	if err := auth.UpdateProfile("u-ana", domain.UpdateProfileRequest{Timezone: &bad}); err != domain.ErrTimezoneInvalid {
+		t.Fatalf("una zona inválida: %v", err)
+	}
+	if tzOf("u-ana") != plus13 {
+		t.Fatalf("una zona inválida cambió la guardada: %q", tzOf("u-ana"))
+	}
+
+	// Martes 1, 20:00 UTC: en UTC+13 es el miércoles 2 a las 09:00.
+	at := time.Date(2026, 12, 1, 20, 0, 0, 0, time.UTC)
+	svc := NewBriefService(repository.NewBriefRepository(db), nil).WithClock(func() time.Time { return at })
+	if n, err := svc.BriefTick(); err != nil || n != 1 {
+		t.Fatalf("armó %d (%v)", n, err)
+	}
+	var row domain.DayBrief
+	db.Where("user_id = ?", "u-ana").First(&row)
+	if domain.DayString(row.Day) != "2026-12-02" {
+		t.Fatalf("el brief de Ana es del %s; en su zona ya es el 2", domain.DayString(row.Day))
+	}
+
+	empty := ""
+	if err := auth.UpdateProfile("u-ana", domain.UpdateProfileRequest{Timezone: &empty}); err != nil || tzOf("u-ana") != "" {
+		t.Fatalf("vacía la borra: %v %q", err, tzOf("u-ana"))
 	}
 }
