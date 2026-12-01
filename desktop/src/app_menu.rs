@@ -20,6 +20,7 @@ use crate::system::Os;
 actions!(cac_app, [Quit, About, HideApp, HideOthers, ShowAll]);
 
 /// Los textos del menú, ya en el idioma de ahora.
+#[derive(PartialEq)]
 pub struct Labels {
     pub about: String,
     pub hide: String,
@@ -83,6 +84,32 @@ pub fn install(os: Os, labels: &Labels, cx: &mut App) {
     }
 }
 
+/// Con la última ventana cerrada (en macOS la app sigue viva), el clic en el
+/// Dock reabre la ventana principal, con la misma sesión. Con alguna ventana
+/// abierta no hace nada: no se duplica.
+pub fn reopen_if_windowless(cx: &mut App, open: impl FnOnce(&mut App)) {
+    if cx.windows().is_empty() {
+        open(cx);
+    }
+}
+
+/// El menú se vuelve a poner si cambia el idioma de quien está dentro.
+pub fn follow_language(os: Os, cx: &mut App) {
+    if os != Os::MacOs {
+        return;
+    }
+    let Some(backend) = cx.try_global::<crate::backend::Backend>().map(|_| crate::backend::Backend::snapshot(cx)) else { return };
+    let mut shown = Labels::read(cx);
+    cx.observe(&backend, move |_, cx| {
+        let now = Labels::read(cx);
+        if now != shown {
+            cx.set_menus(menus(&now));
+            shown = now;
+        }
+    })
+    .detach();
+}
+
 /// Sale por la rutina del sistema, que corre los `on_app_quit`. La plataforma
 /// de pruebas no sale ni los corre: ahí sólo se cuenta (como `Fronted` en
 /// `notifier.rs`), y que `cx.quit()` los corre lo prueba
@@ -104,8 +131,9 @@ impl Global for Quits {}
 fn show_about(cx: &mut App) {
     let Some(window) = cx.active_window().or_else(|| cx.windows().first().copied()) else { return };
     let version = tr(cx, "common:appMenu.version").replace("{{version}}", env!("CARGO_PKG_VERSION"));
+    let ok = tr(cx, "common:action.close");
     let _ = window.update(cx, |_, window, cx| {
-        let _ = window.prompt(PromptLevel::Info, APP_NAME, Some(&version), &["OK"], cx);
+        let _ = window.prompt(PromptLevel::Info, APP_NAME, Some(&version), &[ok.as_str()], cx);
     });
 }
 
@@ -187,6 +215,22 @@ mod tests {
     /// Fuera de macOS no hay barra de menús que poner.
     ///
     /// Rotura que atrapa: poner el menú también en Linux y Windows.
+    /// El clic en el Dock sin ventanas abre la principal; con una abierta, no.
+    ///
+    /// Roturas que atrapa: no reabrir nunca (la app queda viva sin ventana),
+    /// o reabrir siempre (una ventana duplicada por cada clic en el Dock).
+    #[gpui_kit::test]
+    fn the_dock_reopens_the_main_window_only_when_there_is_none(cx: &mut TestAppContext) {
+        let opened = |cx: &mut TestAppContext| {
+            let mut count = 0;
+            cx.update(|cx| super::reopen_if_windowless(cx, |_| count += 1));
+            count
+        };
+        assert_eq!(opened(cx), 1, "sin ventanas no se reabrió");
+        window(cx);
+        assert_eq!(opened(cx), 0, "con una ventana abierta se reabrió");
+    }
+
     #[gpui_kit::test]
     fn there_is_no_menu_outside_macos(cx: &mut TestAppContext) {
         cx.update(|cx| install(Os::Linux, &labels(), cx));

@@ -199,6 +199,12 @@ fn main() {
             let _ = opened_urls.send(link);
         }
     });
+    application.on_reopen(|cx| {
+        app_menu::reopen_if_windowless(cx, |cx| {
+            let options = identity::main_window_options(cx);
+            let _ = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| shell::Shell::new(window, cx)));
+        });
+    });
     application.run(move |cx| {
         gpui_kit::init(cx);
         // Las confirmaciones, donde el sistema no tiene diálogo propio (Linux).
@@ -255,6 +261,7 @@ fn main() {
         // Cmd+Q (Ctrl+Q fuera de macOS) y el menú de la app.
         let menu_labels = app_menu::Labels::read(cx);
         app_menu::install(system::Os::current(), &menu_labels, cx);
+        app_menu::follow_language(system::Os::current(), cx);
         // Nada sigue tocando un servidor sin nadie mirando.
         cx.on_app_quit(|_| {
             platform::provision_engine::stop_all();
