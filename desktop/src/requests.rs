@@ -2700,10 +2700,13 @@ mod tests {
         }
         assert_eq!(asked(&server, "closed").len(), 1, "sin llegar al fondo no se pide la siguiente");
 
-        for _ in 0..4 {
+        // Se baja dentro de la espera: el fondo existe cuando la lista ya se
+        // pintó, y en una máquina lenta eso llega después de un número fijo de
+        // pasadas. Lo que se espera es la petición, contada en la puerta.
+        wait_until(cx, "la siguiente, retenida", |cx| {
             scroll_down(window, 4000., cx);
-        }
-        wait_until(cx, "la siguiente, retenida", |_| gate.held() == 1);
+            gate.held() == 1
+        });
         assert!(on_screen(window, "requests-closed-end-loading", cx), "abajo dice que está cargando");
         for _ in 0..3 {
             scroll_down(window, 4000., cx);
