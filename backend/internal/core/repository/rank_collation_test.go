@@ -62,7 +62,7 @@ func TestEveryRankColumnIsNumeric(t *testing.T) {
 	// El esquema tal como lo declara el dominio, que es lo que se comprueba.
 	if err := db.AutoMigrate(
 		&domain.TaskSpace{}, &domain.TaskFolder{}, &domain.TaskList{},
-		&domain.TaskStatus{}, &domain.Item{}, &domain.DocPage{}, &domain.DocPagePoint{}, &domain.DocPointMessage{}, &domain.DocShareResponder{},
+		&domain.TaskStatus{}, &domain.Item{}, &domain.DocPage{}, &domain.DocPagePoint{}, &domain.DocPointMessage{}, &domain.DocPointMessageFile{}, &domain.DocShareResponder{},
 	); err != nil {
 		t.Fatal(err)
 	}

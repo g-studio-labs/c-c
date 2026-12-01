@@ -143,6 +143,7 @@ var publicPathParams = map[string]bool{
 	"versionId":      true,
 	"linkId":         true,
 	"attachmentId":   true,
+	"n":              true,
 	"commentId":      true,
 	"messageId":      true,
 	"mid":            true,

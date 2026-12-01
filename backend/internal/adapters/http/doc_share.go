@@ -27,9 +27,10 @@ func mountDocShareRoutes(r chi.Router, h handler.DocShareHandler) {
 	r.With(middleware.AuthMiddleware).Get("/api/v1/organizations/{orgId}/doc-shares", h.ListForOrg)
 	// El fichero de un mensaje de un punto, para los miembros.
 	r.With(middleware.AuthMiddleware).Get("/api/v1/doc-point-messages/{id}/attachment", h.MemberMessageAttachment)
+	r.With(middleware.AuthMiddleware).Get("/api/v1/doc-point-messages/{id}/attachments/{n}", h.MemberMessageAttachment)
 
 	// La puerta de quien no tiene cuenta. **Sin JWT, a propósito, y sólo estas
-	// cinco**: las abre el token de `X-Doc-Share`. Leer el árbol, sus adjuntos
+	// seis**: las abre el token de `X-Doc-Share`. Leer el árbol, sus adjuntos
 	// y el sondeo; y, con un enlace de responder, contestar y bajar el fichero
 	// de una respuesta (command-and-control-577).
 	r.Get("/api/v1/shared-docs", h.PublicDoc)
@@ -37,4 +38,5 @@ func mountDocShareRoutes(r chi.Router, h handler.DocShareHandler) {
 	r.Get("/api/v1/shared-docs/activity", h.PublicActivity)
 	r.Post("/api/v1/shared-docs/messages", h.PublicRespond)
 	r.Get("/api/v1/shared-docs/messages/{id}/attachment", h.PublicMessageAttachment)
+	r.Get("/api/v1/shared-docs/messages/{id}/attachments/{n}", h.PublicMessageAttachment)
 }

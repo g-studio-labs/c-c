@@ -21,7 +21,7 @@ func pageHandler(t *testing.T) *docHandler {
 	db, cleanup := docOrgDB(t)
 	t.Cleanup(cleanup)
 	if err := db.AutoMigrate(&domain.DocTab{}, &domain.DocVersion{}, &domain.DocAttachment{},
-		&domain.DocPage{}, &domain.DocPagePoint{}, &domain.DocPointMessage{}, &domain.DocShareResponder{}, &domain.DocPageVersion{}, &domain.User{}); err != nil {
+		&domain.DocPage{}, &domain.DocPagePoint{}, &domain.DocPointMessage{}, &domain.DocPointMessageFile{}, &domain.DocShareResponder{}, &domain.DocPageVersion{}, &domain.User{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := repository.EnsureSearchIndexes(db); err != nil {

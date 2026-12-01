@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/guz-studio/cac/backend/internal/adapters/handler"
+	"github.com/guz-studio/cac/backend/internal/adapters/imageservice"
 	"github.com/guz-studio/cac/backend/internal/adapters/middleware"
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	"github.com/guz-studio/cac/backend/internal/core/repository"
@@ -43,23 +44,24 @@ func (stubShares) MemberMessageAttachment(w http.ResponseWriter, r *http.Request
 	ok(w, r)
 }
 
-// Sin JWT sólo entran las cinco rutas públicas, con la lista exacta; revocar
+// Sin JWT sólo entran las seis rutas públicas, con la lista exacta; revocar
 // y la lista de la organización piden sesión. Colgar una ruta pública más (o
 // dejar una de miembro sin JWT) la rompe.
 func TestOnlyTheFivePublicDocShareRoutesSkipAuth(t *testing.T) {
 	r := chi.NewRouter()
 	mountDocShareRoutes(r, stubShares{})
 	public := map[string]bool{
-		"GET /api/v1/shared-docs":                            true,
-		"GET /api/v1/shared-docs/attachments/{attachmentId}": true,
-		"GET /api/v1/shared-docs/activity":                   true,
-		"POST /api/v1/shared-docs/messages":                  true,
-		"GET /api/v1/shared-docs/messages/{id}/attachment":   true,
+		"GET /api/v1/shared-docs":                               true,
+		"GET /api/v1/shared-docs/attachments/{attachmentId}":    true,
+		"GET /api/v1/shared-docs/activity":                      true,
+		"POST /api/v1/shared-docs/messages":                     true,
+		"GET /api/v1/shared-docs/messages/{id}/attachment":      true,
+		"GET /api/v1/shared-docs/messages/{id}/attachments/{n}": true,
 	}
 	seen, open := 0, 0
 	err := chi.Walk(r, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		seen++
-		path := strings.NewReplacer("{id}", "x", "{attachmentId}", "a", "{orgId}", "o").Replace(route)
+		path := strings.NewReplacer("{id}", "x", "{attachmentId}", "a", "{orgId}", "o", "{n}", "0").Replace(route)
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
 		key := method + " " + route
@@ -78,7 +80,7 @@ func TestOnlyTheFivePublicDocShareRoutesSkipAuth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if seen != 8 || open != len(public) {
+	if seen != 10 || open != len(public) {
 		t.Fatalf("the walk saw %d routes and %d public ones", seen, open)
 	}
 }
@@ -118,7 +120,7 @@ func docShareDB(t *testing.T) *gorm.DB {
 	if err := db.AutoMigrate(
 		&domain.TaskSpace{}, &domain.TaskFolder{}, &domain.TaskList{}, &domain.User{},
 		&domain.Doc{}, &domain.DocTab{}, &domain.DocVersion{}, &domain.DocAttachment{},
-		&domain.DocPage{}, &domain.DocPagePoint{}, &domain.DocPointMessage{}, &domain.DocShareResponder{}, &domain.DocPageVersion{}, &domain.DocSection{}, &domain.Item{},
+		&domain.DocPage{}, &domain.DocPagePoint{}, &domain.DocPointMessage{}, &domain.DocPointMessageFile{}, &domain.DocShareResponder{}, &domain.DocPageVersion{}, &domain.DocSection{}, &domain.Item{},
 		&domain.DocShare{}, &domain.GraphLink{},
 	); err != nil {
 		t.Fatal(err)
@@ -131,7 +133,9 @@ func docShareDB(t *testing.T) *gorm.DB {
 
 // shareRouter: el grupo de docs con su JWT y las rutas de compartir, como en
 // InitTaskRoutes. Los tokens personales de la prueba son `cac_pat_<org>_<scope>`.
-func shareRouter(t *testing.T, db *gorm.DB) *chi.Mux {
+func shareRouter(t *testing.T, db *gorm.DB) *chi.Mux { return shareRouterWith(t, db, nil) }
+
+func shareRouterWith(t *testing.T, db *gorm.DB, images *imageservice.Client) *chi.Mux {
 	t.Helper()
 	middleware.UsePATAuthenticator(func(tok string) (*domain.ClaimsJWT, error) {
 		parts := strings.SplitN(strings.TrimPrefix(tok, repository.PATPrefix), "_", 2)
@@ -147,6 +151,9 @@ func shareRouter(t *testing.T, db *gorm.DB) *chi.Mux {
 	h := handler.NewDocShareHandler(
 		service.NewDocShareService(repository.NewDocShareRepository(db), docs),
 		service.NewDocService(docs), nil)
+	if images != nil {
+		h = handler.WithDocShareImages(h, images)
+	}
 	r := chi.NewRouter()
 	r.Route("/api/v1/docs", func(r chi.Router) {
 		r.Use(middleware.AuthMiddleware)

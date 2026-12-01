@@ -102,15 +102,15 @@ func (h *docShareHandler) ReplyPoint(w http.ResponseWriter, r *http.Request) {
 		pointID = ""
 	}
 	var (
-		body   string
-		upload service.Uploader
+		body    string
+		uploads []service.Uploader
 	)
 	if ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct == "multipart/form-data" {
 		if !h.readForm(w, r) {
 			return
 		}
 		body = r.FormValue("body")
-		if upload, _, ok = h.formFile(w, r); !ok {
+		if uploads, _, ok = h.formFiles(w, r); !ok {
 			return
 		}
 	} else {
@@ -121,7 +121,7 @@ func (h *docShareHandler) ReplyPoint(w http.ResponseWriter, r *http.Request) {
 		body = req.Body
 	}
 	out, err := h.svc.Reply(d, chi.URLParam(r, "pageId"), pointID,
-		service.MemberAuthor{UserID: user.UserID, ViaAgent: user.ViaToken}, body, upload)
+		service.MemberAuthor{UserID: user.UserID, ViaAgent: user.ViaToken}, body, uploads...)
 	if err != nil {
 		memberPointError(w, err)
 		return
@@ -152,8 +152,8 @@ func (h *docShareHandler) SetPoint(w http.ResponseWriter, r *http.Request) {
 	SendResult(w, http.StatusOK, domain.APIResponse[*domain.MemberPoint]{Success: true, Data: out})
 }
 
-// MemberMessageAttachment: GET /api/v1/doc-point-messages/{id}/attachment. El
-// fichero de un mensaje, para quien es de su organización; 404 para los
+// MemberMessageAttachment: GET /api/v1/doc-point-messages/{id}/attachments/{n}
+// (y `…/attachment`, el primero). Un fichero de un mensaje, para quien es de su organización; 404 para los
 // demás. Va como lo de fuera (descarga, sin olfatear, en caja de arena): lo
 // pudo subir alguien sin cuenta.
 func (h *docShareHandler) MemberMessageAttachment(w http.ResponseWriter, r *http.Request) {
@@ -162,7 +162,7 @@ func (h *docShareHandler) MemberMessageAttachment(w http.ResponseWriter, r *http
 		SendErrorResponse(w, http.StatusUnauthorized, "Unauthorized", "no-claims")
 		return
 	}
-	m, err := h.svc.MemberMessageAttachment(chi.URLParam(r, "id"))
+	m, f, err := h.svc.MemberMessageAttachment(chi.URLParam(r, "id"), fileIndex(r))
 	if err != nil {
 		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
 		return
@@ -171,5 +171,5 @@ func (h *docShareHandler) MemberMessageAttachment(w http.ResponseWriter, r *http
 		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
 		return
 	}
-	h.serveStored(w, r, *m.AttachmentPath, deref(m.AttachmentContentType), deref(m.AttachmentName), true)
+	h.serveStored(w, r, f.Path, f.ContentType, f.FileName, true)
 }
