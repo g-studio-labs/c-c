@@ -84,6 +84,12 @@ pub fn install(os: Os, labels: &Labels, cx: &mut App) {
     }
 }
 
+/// La ventana principal, con la sesión que ya hay.
+pub fn open_main_window(cx: &mut App) {
+    let options = crate::identity::main_window_options(cx);
+    let _ = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| crate::shell::Shell::new(window, cx)));
+}
+
 /// Con la última ventana cerrada (en macOS la app sigue viva), el clic en el
 /// Dock reabre la ventana principal, con la misma sesión. Con alguna ventana
 /// abierta no hace nada: no se duplica.
@@ -212,9 +218,6 @@ mod tests {
         assert!(body.trim_end().ends_with("cx.quit();"));
     }
 
-    /// Fuera de macOS no hay barra de menús que poner.
-    ///
-    /// Rotura que atrapa: poner el menú también en Linux y Windows.
     /// El clic en el Dock sin ventanas abre la principal; con una abierta, no.
     ///
     /// Roturas que atrapa: no reabrir nunca (la app queda viva sin ventana),
@@ -231,6 +234,9 @@ mod tests {
         assert_eq!(opened(cx), 0, "con una ventana abierta se reabrió");
     }
 
+    /// Fuera de macOS no hay barra de menús que poner.
+    ///
+    /// Rotura que atrapa: poner el menú también en Linux y Windows.
     #[gpui_kit::test]
     fn there_is_no_menu_outside_macos(cx: &mut TestAppContext) {
         cx.update(|cx| install(Os::Linux, &labels(), cx));
@@ -249,5 +255,87 @@ mod tests {
         let needle = ["ctrl", "-q"].concat();
         assert!(sources.iter().all(|source| !source.contains(&needle)), "otra parte de la app ya usa {needle}");
         assert!(this_file.contains(&needle));
+    }
+
+    fn quit_name(cx: &mut TestAppContext) -> Option<String> {
+        let menus = cx.update(|cx| cx.get_menus()).unwrap_or_default();
+        menus.iter().flat_map(|menu| menu.items.iter()).find_map(|item| match item {
+            OwnedMenuItem::Action { name, action, .. } if action.partial_eq(&Quit) => Some(name.clone()),
+            _ => None,
+        })
+    }
+
+    fn english_ana() -> serde_json::Value {
+        serde_json::json!({ "id": "u1", "username": "ana", "name": "Ana Ruiz", "locale": "en" })
+    }
+
+    fn sign_in_in_english(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let ana = serde_json::from_value(english_ana()).unwrap();
+            crate::backend::Backend::core(cx).sign_in(ana, "access".into(), "refresh".into()).unwrap();
+        });
+    }
+
+    /// Cambiar de idioma vuelve a poner el menú con los textos nuevos.
+    ///
+    /// Roturas que atrapa: no volver a poner el menú (queda en el idioma del
+    /// arranque), o no mirar el idioma de la sesión.
+    #[gpui_kit::test]
+    fn the_menu_follows_the_language_on_macos(cx: &mut TestAppContext) {
+        crate::testing::FakeServer::start().install(cx);
+        cx.update(|cx| {
+            install(Os::MacOs, &Labels::read(cx), cx);
+            super::follow_language(Os::MacOs, cx);
+        });
+        let before = quit_name(cx).expect("el menú no tiene «Salir»");
+        sign_in_in_english(cx);
+        crate::testing::wait_until(cx, "el menú no cambió de idioma", |cx| quit_name(cx).is_some_and(|now| now != before));
+        let english = cx.update(|cx| Labels::read(cx).quit);
+        assert_eq!(quit_name(cx), Some(english));
+    }
+
+    /// Fuera de macOS cambiar de idioma no pone ningún menú.
+    ///
+    /// Rotura que atrapa: seguir el idioma también en Linux y Windows.
+    #[gpui_kit::test]
+    fn the_language_puts_no_menu_outside_macos(cx: &mut TestAppContext) {
+        crate::testing::FakeServer::start().install(cx);
+        cx.update(|cx| {
+            install(Os::Linux, &Labels::read(cx), cx);
+            super::follow_language(Os::Linux, cx);
+        });
+        sign_in_in_english(cx);
+        cx.run_until_parked();
+        assert!(cx.update(|cx| cx.get_menus()).unwrap_or_default().is_empty());
+    }
+
+    /// `main.rs` registra la reapertura del Dock con la regla de arriba y abre
+    /// la ventana principal.
+    ///
+    /// Roturas que atrapa: quitar el registro (el clic en el Dock no hace
+    /// nada con la app viva y sin ventana), registrarlo sin la regla (una
+    /// ventana de más por clic), o que lo que abre no sea el `Shell`.
+    #[test]
+    fn main_registers_the_dock_reopen_with_the_rule_and_the_shell() {
+        let main = include_str!("main.rs");
+        let body = main.split("application.on_reopen(").nth(1).expect("main.rs no registra on_reopen").split("});").next().unwrap();
+        assert!(body.contains("app_menu::reopen_if_windowless(cx, app_menu::open_main_window)"), "{body}");
+        let this_file = include_str!("app_menu.rs");
+        let open = this_file.split("pub fn open_main_window(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(open.contains("shell::Shell::new"));
+    }
+
+    /// Un enlace `cac://` con la app viva y sin ventana (macOS) reabre la
+    /// principal **antes** de traerla al frente.
+    ///
+    /// Roturas que atrapa: no reabrir (el enlace se pierde sin ventana),
+    /// reabrir después de traer al frente (nada que traer).
+    #[test]
+    fn a_link_from_outside_reopens_the_window_before_fronting_it() {
+        let links = include_str!("links.rs");
+        let body = links.split("pub(crate) fn open_from_outside(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        let reopen = body.find("crate::app_menu::reopen_if_windowless(cx, crate::app_menu::open_main_window)").expect("no reabre");
+        let front = body.find("bring_to_front").expect("no trae al frente");
+        assert!(reopen < front);
     }
 }

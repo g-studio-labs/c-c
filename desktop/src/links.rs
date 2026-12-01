@@ -141,6 +141,8 @@ pub(crate) fn launch_link(arg: &str) -> Option<String> {
 /// organización ya cargadas se abre en el acto; si no, en cuanto lo estén
 /// (al arrancar con un enlace, o con la pantalla de entrar delante).
 pub(crate) fn open_from_outside(href: String, cx: &mut App) {
+    // En macOS la app sigue viva sin ventana: el enlace la reabre.
+    crate::app_menu::reopen_if_windowless(cx, crate::app_menu::open_main_window);
     crate::notifier::bring_to_front(cx);
     let snapshot = Backend::snapshot(cx);
     let ready = |cx: &App| {
