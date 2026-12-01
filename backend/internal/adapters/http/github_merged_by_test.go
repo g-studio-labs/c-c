@@ -134,3 +134,75 @@ func TestMergedByIsRecordedFromTheWebhook(t *testing.T) {
 		t.Fatalf("el pedido va en el idioma de la dueña: %q %s", q.Summary, q.Body)
 	}
 }
+
+// Una PR de meta que nombra tres piezas reclamadas por la misma persona deja
+// las tres marcadas y UN solo pedido al dueño, que las nombra; entregarla de
+// nuevo no abre otro (command-and-control-621, fase 6).
+//
+// Rotura que atrapa: volver a un pedido por pieza (tres pedidos).
+func TestAGoalPRMergedByTheLauncherAsksTheOwnerOnce(t *testing.T) {
+	f, cleanup := githubSetup(t)
+	defer cleanup()
+	db := f.db
+	if err := db.AutoMigrate(&domain.User{}, &domain.OrgMembership{}, &domain.Goal{}, &domain.Request{}); err != nil {
+		t.Fatal(err)
+	}
+	auth := service.NewAuthService(repository.NewAuthRepository(db))
+	for _, u := range []struct{ id, login string }{{"u-ana", "ana-gh"}, {"u-bea", "bea-gh"}} {
+		user := &domain.User{Username: u.id}
+		user.ID = u.id
+		if err := db.Create(user).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&domain.OrgMembership{OrgID: "org-1", UserID: u.id, Role: domain.OrgRoleMember}).Error; err != nil {
+			t.Fatal(err)
+		}
+		login := u.login
+		if err := auth.UpdateProfile(u.id, domain.UpdateProfileRequest{GitHubLogin: &login}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	goal := &domain.Goal{OrgID: "org-1", SpaceID: "sp-1", Seq: 1, Title: "Meta", OwnerUserID: "u-bea", Status: domain.GoalActive}
+	goal.ID = "g-1"
+	if err := db.Create(goal).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i, title := range []string{"Uno", "Dos", "Tres"} {
+		claimer := "u-ana"
+		it := &domain.Item{OrgID: "org-1", SpaceID: "sp-1", ListID: "l-1", Seq: 31 + i, Title: title, LastClaimUserID: &claimer, GoalID: &goal.ID}
+		it.ID = fmt.Sprintf("p-%d", i)
+		if err := db.Create(it).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := service.NewGitHubService(repository.NewGitHubRepository(db),
+		service.GitHubConfig{AppSlug: "cac-test", WebhookSecret: ghSecret}, events.NewHub()).
+		WithRequests(service.NewRequestService(repository.NewRequestRepository(db), repository.NewTaskRepository(db),
+			repository.NewDocRepository(db), nil, nil))
+	r := chi.NewRouter()
+	InitGitHubRoutesWith(r, svc)
+	f.r = r
+
+	hook := strings.Replace(mergedPR(40, "cac-g1-integration", "ana-gh", "2026-10-08T10:00:00Z"),
+		`"title":"pieza"`, `"title":"Meta: cac#31 cac#32 cac#33"`, 1)
+	f.hook(t, "pull_request", "d-1", hook)
+	f.hook(t, "pull_request", "d-1b", hook)
+
+	var items []domain.Item
+	db.Where("goal_id = ?", "g-1").Find(&items)
+	for _, it := range items {
+		if !it.MergedByLauncher {
+			t.Fatalf("la pieza %s debía quedar marcada", it.Title)
+		}
+	}
+	var requests []domain.Request
+	db.Find(&requests)
+	if len(requests) != 1 {
+		t.Fatalf("un pedido por PR, no uno por pieza: %d", len(requests))
+	}
+	for _, title := range []string{"Uno", "Dos", "Tres"} {
+		if !strings.Contains(string(requests[0].Body), title) {
+			t.Fatalf("el pedido nombra las tres piezas, falta %s: %s", title, requests[0].Body)
+		}
+	}
+}

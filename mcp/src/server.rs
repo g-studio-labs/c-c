@@ -3035,12 +3035,14 @@ fn tool_defs() -> Value {
         },
         {
             "name": "split_goal",
-            "description": "Split a goal into pieces: a batch of tasks that are born INTERNAL in `listId` (never a client's folio or board: there is no `visibility`), each with the paths it will touch. Two pieces whose `touches` overlap (one path equal to or inside the other; empty or `.` is the whole repository) must be tied by `blockedBy` or `after`, or nothing is created and cac answers 409 `pieces-overlap` naming the pairs. The whole batch is written or none of it. A piece is born `manual` whatever `autonomy` you ask for: only a person in person raises it to `approve` or `auto`, and the answer says which pieces were lowered (`autonomyLowered`): those WAIT for a person, claim_next will not give them to anyone. Needs `tasks:write`.",
+            "description": "Split a goal into pieces: a batch of tasks that are born INTERNAL in `listId` (never a client's folio or board: there is no `visibility`), each with the paths it will touch. Two pieces whose `touches` overlap (one path equal to or inside the other; empty or `.` is the whole repository) must be tied by `blockedBy` or `after`, or nothing is created and cac answers 409 `pieces-overlap` naming the pairs. The whole batch is written or none of it. A piece is born `manual` whatever `autonomy` you ask for: only a person in person raises it to `approve` or `auto`, and the answer says which pieces were lowered (`autonomyLowered`): those WAIT for a person, claim_next will not give them to anyone. With `integration: true` cac also adds a last piece, «Integrar», that waits for every other piece of the batch (`after`), touches the union of their paths and owns the goal's single branch and pull request: then the other pieces do NOT open a pull request of their own. Needs `tasks:write`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string", "description": "The goal id or its ref." },
                     "listId": { "type": "string", "description": "The list where the pieces go (same organization as the goal)." },
+                    "integration": { "type": "boolean", "description": "Add the integration piece (see above). Its reviewer is `integrationReviewerUserId`, or the first piece's." },
+                    "integrationReviewerUserId": { "type": "string", "description": "With `integration`: who merges the goal's single pull request." },
                     "pieces": {
                         "type": "array",
                         "description": "1 to 50 pieces.",
@@ -6669,6 +6671,12 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 }
                 pieces.push(piece);
             }
+            let mut asked: Vec<Value> = raw.clone();
+            if args.get("integration").and_then(|v| v.as_bool()).unwrap_or(false) {
+                let integration = integration_piece(&pieces, arg_str(args, "integrationReviewerUserId"));
+                asked.push(integration.clone());
+                pieces.push(integration);
+            }
             let mut body = json!({ "listId": list_id, "pieces": pieces });
             if let Some(n) = arg_str(args, "note") {
                 body["note"] = json!(n);
@@ -6677,7 +6685,7 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 body["agent"] = a;
             }
             let out = api_post(cfg, &format!("/api/v1/goals/{}/pieces", urlencode(&id)), body)?;
-            Ok(split_view(&out, raw))
+            Ok(split_view(&out, &asked))
         }
 
         "claim_next" => {
@@ -8819,6 +8827,28 @@ fn nothing_ready(body: &Value) -> Value {
         }
     }
     out
+}
+
+/// La pieza «Integrar» de `split_goal`: espera a todas las del lote, toca la
+/// unión de sus rutas (no choca con nadie porque espera a todas) y es la dueña
+/// de la rama de la meta y de su único PR.
+fn integration_piece(pieces: &[Value], reviewer: Option<String>) -> Value {
+    let mut touches: Vec<Value> = vec![];
+    for p in pieces {
+        for t in p["touches"].as_array().into_iter().flatten() {
+            if !touches.contains(t) {
+                touches.push(t.clone());
+            }
+        }
+    }
+    let reviewer = reviewer.map(Value::from).unwrap_or_else(|| pieces[0]["reviewerUserId"].clone());
+    json!({
+        "title": "Integrar",
+        "brief": "Merge the work of every other piece of this goal into one branch (name the goal ref in it) and open the goal's single pull request. The other pieces did not open their own. The verdict on this piece is on the code already integrated: it is what a person merges.",
+        "touches": touches,
+        "after": (0..pieces.len()).collect::<Vec<_>>(),
+        "reviewerUserId": reviewer,
+    })
 }
 
 /// La respuesta de `split_goal`, con lo que el agente tiene que saber: las
@@ -13827,7 +13857,9 @@ mod tests {
             "**`reviewerUserId`**",
             "`budget-spent`",
             "`reviewer-at-capacity`",
-            "<!-- cac-goal v2 -->",
+            "<!-- cac-goal v3 -->",
+            "`integration: true`",
+            "**las piezas no abren PR propio**",
         ] {
             assert!(GOAL_SKILL.contains(needle), "la skill de metas ya no dice {needle}");
         }
@@ -13979,6 +14011,31 @@ mod tests {
         let out = call_tool(&cfg, "split_goal", &json!({ "id": "g", "listId": "l", "pieces": [piece("Uno")] })).unwrap();
         assert_eq!(out["autonomyLowered"], json!([]));
         assert!(!out["note"].as_str().unwrap().contains("WAIT"), "{out}");
+    }
+
+    /// `integration: true` añade «Integrar»: espera a todas (`after`), toca la
+    /// unión sin repetir y lleva un revisor. Roturas que atrapa: no añadirla
+    /// sin la bandera, o añadirla siempre; que le falte una pieza en `after`;
+    /// `touches` sin la unión (o con repetidos); y perder el revisor.
+    #[test]
+    fn split_goal_integration_ties_after_and_touches() {
+        let (cfg, log) = fake_cac(|_, _, _| json!({ "pieces": [] }));
+        let piece = |title: &str, touches: Value| json!({ "title": title, "touches": touches, "reviewerUserId": "u-bea" });
+        let pieces = json!([piece("Uno", json!(["backend/a", "app/x"])), piece("Dos", json!(["backend/b", "app/x"])), piece("Tres", json!(["core"]))]);
+        let sent = |log: &std::sync::Mutex<Vec<(String, String, Value)>>| log.lock().unwrap().iter().rev().find(|(m, _, _)| m == "POST").unwrap().2.clone();
+        call_tool(&cfg, "split_goal", &json!({ "id": "g", "listId": "l", "pieces": pieces })).unwrap();
+        assert_eq!(sent(&log)["pieces"].as_array().unwrap().len(), 3, "sin la bandera no hay pieza de integración");
+        call_tool(&cfg, "split_goal", &json!({ "id": "g", "listId": "l", "pieces": pieces, "integration": true })).unwrap();
+        let body = sent(&log);
+        let all = body["pieces"].as_array().unwrap();
+        assert_eq!(all.len(), 4);
+        let last = &all[3];
+        assert_eq!(last["title"], "Integrar");
+        assert_eq!(last["after"], json!([0, 1, 2]));
+        assert_eq!(last["touches"], json!(["backend/a", "app/x", "backend/b", "core"]));
+        assert_eq!(last["reviewerUserId"], "u-bea");
+        call_tool(&cfg, "split_goal", &json!({ "id": "g", "listId": "l", "pieces": pieces, "integration": true, "integrationReviewerUserId": "u-cid" })).unwrap();
+        assert_eq!(sent(&log)["pieces"][3]["reviewerUserId"], "u-cid");
     }
 
     /// El veredicto es del que verifica: va como informe en la pieza y como

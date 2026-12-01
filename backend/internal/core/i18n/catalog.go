@@ -67,8 +67,8 @@ var catalogo = map[string]map[Locale]string{
 		ES: "La PR #{{number}} la fusionó quien lanzó al agente: {{url}}",
 	},
 	"request.launcherMerged.question": {
-		EN: "Pull request #{{number}} of “{{piece}}” was merged by @{{login}}, the same person who launched the agent that wrote it. Should someone else review it?",
-		ES: "La PR #{{number}} de «{{piece}}» la fusionó @{{login}}, la misma persona que lanzó al agente que la hizo. ¿La revisa otra persona?",
+		EN: "Pull request #{{number}} of {{pieces}} was merged by @{{login}}, the same person who launched the agent that wrote it. Should someone else review it?",
+		ES: "La PR #{{number}} de {{pieces}} la fusionó @{{login}}, la misma persona que lanzó al agente que la hizo. ¿La revisa otra persona?",
 	},
 	"request.launcherMerged.review": {
 		EN: "Someone else reviews it",
