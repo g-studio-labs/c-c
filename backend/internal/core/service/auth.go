@@ -176,6 +176,13 @@ func (s *AuthService) UpdateProfile(userID string, req domain.UpdateProfileReque
 		}
 		fields["github_login"] = login
 	}
+	if req.Timezone != nil {
+		tz, err := domain.NormalizeTimezone(*req.Timezone)
+		if err != nil {
+			return err
+		}
+		fields["timezone"] = tz
+	}
 	if len(fields) == 0 {
 		return nil
 	}

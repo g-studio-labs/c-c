@@ -216,3 +216,25 @@ func TestThreadsAndRunsGoWhereTheyBelong(t *testing.T) {
 		t.Fatalf("CI rojo: %+v", s.CIRed)
 	}
 }
+
+// Una zona se guarda sólo si es IANA y existe; vacío la borra. Roturas que
+// atrapa: aceptar cualquier texto (el armador caería a CDMX sin decirlo),
+// aceptar «Local» (la zona del servidor), o no dejar borrarla.
+func TestATimezoneMustBeIANA(t *testing.T) {
+	for _, ok := range []string{"America/Bogota", "Etc/GMT-13", "UTC", " Europe/Madrid "} {
+		if _, err := NormalizeTimezone(ok); err != nil {
+			t.Fatalf("%q es válida: %v", ok, err)
+		}
+	}
+	if got, err := NormalizeTimezone(" Europe/Madrid "); err != nil || got != "Europe/Madrid" {
+		t.Fatalf("se guarda sin espacios: %q %v", got, err)
+	}
+	if got, err := NormalizeTimezone(""); err != nil || got != "" {
+		t.Fatalf("vacía la borra: %q %v", got, err)
+	}
+	for _, bad := range []string{"Local", "CDMX", "GMT-6:00", "America/Atlantida", "../../etc/passwd"} {
+		if _, err := NormalizeTimezone(bad); err != ErrTimezoneInvalid {
+			t.Fatalf("%q no es una zona y pasó: %v", bad, err)
+		}
+	}
+}
