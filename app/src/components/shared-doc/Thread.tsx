@@ -3,7 +3,7 @@ import { Paperclip } from "lucide-react";
 
 import { fechaYHora } from "@/lib/fechas";
 import { useT } from "@/lib/i18n";
-import { fetchMessageAttachment, type PublicMessage } from "@/lib/shared-doc";
+import { fetchMessageAttachment, messageFiles, type PointAttachment, type PublicMessage } from "@/lib/shared-doc";
 
 /**
  * Todo lo que escribe alguien de fuera se pinta **como texto**: nada de
@@ -61,24 +61,29 @@ function MessageItem({ token, m }: { token: string; m: PublicMessage }) {
         </p>
       )}
       {m.body && <p className="mt-1 whitespace-pre-wrap break-words">{m.body}</p>}
-      {m.attachment && <MessageFile token={token} m={m} />}
+      {messageFiles(m).length > 0 && (
+        <div className="flex flex-wrap items-end gap-2">
+          {messageFiles(m).map((att, n) => (
+            <MessageFile key={n} token={token} id={m.id} n={n} att={att} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
-/** El fichero de una respuesta, bajado con la cabecera y pintado desde un blob. */
-function MessageFile({ token, m }: { token: string; m: PublicMessage }) {
+/** Un fichero de una respuesta, bajado con la cabecera y pintado desde un blob. */
+function MessageFile({ token, id, n, att }: { token: string; id: string; n: number; att: PointAttachment }) {
   const { t } = useT();
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
-  const att = m.attachment!;
   const isImage = att.contentType.startsWith("image/");
 
   useEffect(() => {
     if (!isImage) return;
     let alive = true;
     let made: string | null = null;
-    fetchMessageAttachment(token, m.id)
+    fetchMessageAttachment(token, id, n)
       .then((blob) => {
         made = URL.createObjectURL(blob);
         if (alive) setUrl(made);
@@ -89,11 +94,11 @@ function MessageFile({ token, m }: { token: string; m: PublicMessage }) {
       alive = false;
       if (made) URL.revokeObjectURL(made);
     };
-  }, [isImage, token, m.id]);
+  }, [isImage, token, id, n]);
 
   if (isImage && url) return <img src={url} alt={att.fileName} className="mt-2 max-h-40 rounded-md border object-contain" />;
   const download = () =>
-    fetchMessageAttachment(token, m.id)
+    fetchMessageAttachment(token, id, n)
       .then((blob) => {
         const href = URL.createObjectURL(blob);
         const a = document.createElement("a");

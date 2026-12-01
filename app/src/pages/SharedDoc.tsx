@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { FileText } from "lucide-react";
 
 import { Brand } from "@/components/brand/Brand";
@@ -25,7 +25,7 @@ import {
   type PublicMessage,
   type SharedPage,
 } from "@/lib/shared-doc";
-import { messagesOf, pendingFor } from "@/lib/shared-points";
+import { messagesOf, pendingFor, pointDetail } from "@/lib/shared-points";
 import { cn } from "@/lib/utils";
 
 /**
@@ -37,6 +37,37 @@ import { cn } from "@/lib/utils";
  * además, cada punto de la página se puede aprobar, rechazar, elegir o
  * contestar, y se ve lo que dijeron los demás.
  */
+/**
+ * Las fichas de los puntos llegan al cuerpo por aquí y no como prop: así un
+ * cambio de estado (un nombre elegido, un sondeo con novedades) repinta sólo
+ * las fichas, y el cuerpo no se vuelve a montar. Montarlo otra vez recargaba
+ * sus imágenes y la página saltaba.
+ */
+const ChipRenderer = createContext<(id: string) => ReactNode>(() => null);
+
+function ChipSlot({ id }: { id: string }) {
+  return <>{useContext(ChipRenderer)(id)}</>;
+}
+
+const chipSlot = (id: string) => <ChipSlot id={id} />;
+
+/**
+ * Lo que hace un enlace de la página. Nada de aquí navega la pestaña: quien
+ * lee no tiene sesión, y un enlace de dentro de la app (`cac:`, `/tasks?…`)
+ * le llevaría al login. Sólo se sigue lo que es de fuera, un adjunto ya bajado
+ * y una página del propio árbol.
+ */
+function follow(href: string, blobOf: (src: string) => string | null, onPage: (id: string) => void): true {
+  const pageId = pageIdOf(href);
+  const blob = sharedAttachmentId(href) ? blobOf(href) : null;
+  if (pageId) onPage(pageId);
+  else if (blob) window.open(blob, "_blank", "noopener,noreferrer");
+  else if (/^https?:/.test(href) && !href.startsWith(window.location.origin + "/")) {
+    window.open(href, "_blank", "noopener,noreferrer");
+  }
+  return true;
+}
+
 export default function SharedDoc() {
   const { t } = useT();
   const [token] = useState(() => tokenFromHash(window.location.hash));
@@ -101,6 +132,9 @@ export default function SharedDoc() {
       onOpen={() => setOpenId(id)}
     />
   );
+  const onPage = (id: string) => {
+    if (doc.pages.some((p) => p.id === id)) goTo(id);
+  };
   const next = () => {
     const at = openId ? order.indexOf(openId) : -1;
     setOpenId(pending.find((id) => order.indexOf(id) > at) ?? pending[0] ?? null);
@@ -132,17 +166,11 @@ export default function SharedDoc() {
             <PageTree pages={doc.pages} current={page.id} onPick={goTo} />
           </nav>
         )}
-        <main className="prose-doc min-w-0 flex-1">
+        <main className="prose-doc shared-tables min-w-0 flex-1">
           <h1 className="mb-4 text-2xl font-semibold">{page.title}</h1>
-          <PageBody
-            key={page.id}
-            token={token}
-            body={page.body}
-            chip={chip}
-            onPage={(id) => {
-              if (doc.pages.some((p) => p.id === id)) goTo(id);
-            }}
-          />
+          <ChipRenderer.Provider value={chip}>
+            <PageBody key={page.id} token={token} body={page.body} onPage={onPage} />
+          </ChipRenderer.Provider>
           {respond && retired.length > 0 && (
             <section className="mt-8 flex flex-wrap items-center gap-1" aria-label={t("work:sharedDoc.respond.retiredTitle")}>
               <span className="text-xs text-muted-foreground">{t("work:sharedDoc.respond.retiredTitle")}</span>
@@ -172,6 +200,9 @@ export default function SharedDoc() {
           pageId={page.id}
           baseHash={baseHash}
           point={open}
+          detail={
+            <Markdown onInternalLink={(href) => follow(href, () => null, onPage)}>{pointDetail(page.body, open.id, open.text)}</Markdown>
+          }
           thread={messagesOf(messages, page.id, open.id)}
           name={session.name}
           roster={roster}
@@ -213,7 +244,7 @@ function PageTree({ pages, current, onPick }: { pages: SharedPage[]; current: st
  * terminado todos —bien o mal—: pintarlo antes mostraría cada imagen como
  * borrada hasta que llegara.
  */
-function PageBody({ token, body, chip, onPage }: { token: string; body: string; chip: (id: string) => ReactNode; onPage: (id: string) => void }) {
+function PageBody({ token, body, onPage }: { token: string; body: string; onPage: (id: string) => void }) {
   const { t } = useT();
   const ids = useMemo(() => citedAttachmentIds(body), [body]);
   const [urls, setUrls] = useState<Record<string, string | undefined> | null>(ids.length ? null : {});
@@ -243,33 +274,21 @@ function PageBody({ token, body, chip, onPage }: { token: string; body: string; 
   }, [ids, token]);
 
   const text = useMemo(() => rewriteAttachmentUrls(body), [body]);
-  if (!urls) {
-    return <DocSkeleton label={t("work:sharedDoc.loading")} />;
-  }
-  const blobOf = (src: string) => {
-    const id = sharedAttachmentId(src);
-    return id ? (urls[id] ?? null) : src;
-  };
-  return (
-    <Markdown
-      imageSrc={blobOf}
-      pointChip={chip}
-      onInternalLink={(href) => {
-        // Nada de aquí navega la pestaña: quien lee no tiene sesión, y un
-        // enlace de dentro de la app (`cac:`, `/tasks?…`) le llevaría al login.
-        // Sólo se sigue lo que es de fuera, un adjunto ya bajado y una página
-        // del propio árbol.
-        const pageId = pageIdOf(href);
-        const blob = sharedAttachmentId(href) ? blobOf(href) : null;
-        if (pageId) onPage(pageId);
-        else if (blob) window.open(blob, "_blank", "noopener,noreferrer");
-        else if (/^https?:/.test(href) && !href.startsWith(window.location.origin + "/")) {
-          window.open(href, "_blank", "noopener,noreferrer");
-        }
-        return true;
-      }}
-    >
-      {text}
-    </Markdown>
-  );
+  const pageRef = useRef(onPage);
+  pageRef.current = onPage;
+  // El mismo elemento mientras no cambien el cuerpo ni sus adjuntos: React no
+  // vuelve a pintar el markdown (ver ChipRenderer).
+  const rendered = useMemo(() => {
+    if (!urls) return null;
+    const blobOf = (src: string) => {
+      const id = sharedAttachmentId(src);
+      return id ? (urls[id] ?? null) : src;
+    };
+    return (
+      <Markdown imageSrc={blobOf} pointChip={chipSlot} onInternalLink={(href) => follow(href, blobOf, (id) => pageRef.current(id))}>
+        {text}
+      </Markdown>
+    );
+  }, [text, urls]);
+  return rendered ?? <DocSkeleton label={t("work:sharedDoc.loading")} />;
 }

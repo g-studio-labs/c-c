@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { X } from "lucide-react";
 
 import { AnswerForm } from "@/components/shared-doc/AnswerForm";
@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { fechaYHora } from "@/lib/fechas";
 import { useT } from "@/lib/i18n";
 import type { PointConsensus, PublicMessage, PublicPoint } from "@/lib/shared-doc";
-import { isNamed, plainPointText } from "@/lib/shared-points";
+import { isNamed } from "@/lib/shared-points";
 
 /**
  * Cómo se lee lo que el servidor calcula como consenso. Nadie lo vuelve
@@ -41,13 +41,16 @@ function ConsensusView({ consensus, kind }: { consensus: PointConsensus; kind: P
 
 /**
  * La hoja de un punto: lo que pide, lo que ya se dijo y cómo contestar.
- * Lateral en escritorio y desde abajo en móvil.
+ * Lateral en escritorio y desde abajo en móvil, donde deja a la vista la
+ * parte de arriba de la página. `detail` es lo que pregunta, ya formateado:
+ * en el teléfono una tabla ancha no se lee entera, y el panel sí.
  */
 export function PointPanel({
   token,
   pageId,
   baseHash,
   point,
+  detail,
   thread,
   name,
   roster,
@@ -59,6 +62,7 @@ export function PointPanel({
   pageId: string;
   baseHash: string;
   point: PublicPoint;
+  detail: ReactNode;
   thread: PublicMessage[];
   name: string;
   roster: string[];
@@ -78,7 +82,7 @@ export function PointPanel({
     <aside
       role="dialog"
       aria-label={t("work:sharedDoc.respond.pointTitle", { id: point.id })}
-      className="fixed inset-x-0 bottom-0 z-40 flex max-h-[80dvh] flex-col gap-4 overflow-y-auto rounded-t-xl border bg-background p-4 shadow-xl md:inset-y-0 md:right-0 md:left-auto md:max-h-none md:w-[26rem] md:rounded-none"
+      className="fixed inset-x-0 bottom-0 z-40 flex max-h-[65dvh] flex-col gap-4 overflow-y-auto rounded-t-xl border bg-background p-4 shadow-xl md:inset-y-0 md:right-0 md:left-auto md:max-h-none md:w-[26rem] md:rounded-none"
     >
       <header className="flex items-start justify-between gap-2">
         <h2 className="text-base font-semibold">{t("work:sharedDoc.respond.pointTitle", { id: point.id })}</h2>
@@ -86,7 +90,9 @@ export function PointPanel({
           <X />
         </Button>
       </header>
-      <p className="whitespace-pre-wrap break-words text-sm">{plainPointText(point.text)}</p>
+      <section aria-label={t("work:sharedDoc.respond.pointAsked")} className="break-words">
+        {detail}
+      </section>
       {point.status === "applied" || point.status === "discarded" ? (
         <p className="text-sm font-medium">
           {t(`work:sharedDoc.respond.status.${point.status}`)}
@@ -111,7 +117,10 @@ export function PointPanel({
           onSent={onSent}
         />
       ) : (
-        <NameForm roster={roster} initial={name} onSave={onName} />
+        <div className="flex flex-col gap-2">
+          <NameForm roster={roster} initial={name} onSave={onName} />
+          <p className="text-xs text-muted-foreground">{t("work:sharedDoc.respond.attachBeforeName")}</p>
+        </div>
       )}
     </aside>
   );

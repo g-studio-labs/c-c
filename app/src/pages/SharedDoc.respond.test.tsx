@@ -144,7 +144,10 @@ describe("where the chip lands", () => {
     render(<SharedDoc />);
     fireEvent.click(await chip("1.2"));
     expect(screen.getByRole("dialog", { name: "Point 1.2" })).toBeTruthy();
-    expect(screen.getByText("texto de 1.2")).toBeTruthy();
+    const asked = within(screen.getByRole("dialog")).getByRole("region", { name: "What is asked" });
+    expect(within(asked).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Página: Inicio", "Propuesta: Un título nuevo"]);
+    fireEvent.click(await chip("4.1"));
+    expect(within(screen.getByRole("region", { name: "What is asked" })).getByText("texto de 4.1")).toBeTruthy();
   });
 });
 
@@ -166,7 +169,7 @@ describe("what a point offers", () => {
     expect(within(screen.getByRole("dialog")).getByRole("button", { name: "No" })).toBeTruthy();
     fireEvent.click(await chip("4.1"));
     expect(within(screen.getByRole("dialog")).getByLabelText("Your answer")).toBeTruthy();
-    expect(within(screen.getByRole("dialog")).getByText("Attach a file")).toBeTruthy();
+    expect(within(screen.getByRole("dialog")).getByText("Attach a file (optional)")).toBeTruthy();
     expect(within(screen.getByRole("dialog")).queryByRole("button", { name: "Yes" })).toBeNull();
   });
 
@@ -211,6 +214,114 @@ describe("what a point offers", () => {
   });
 });
 
+describe("files on any point (P13)", () => {
+  const png = (name: string) => new File(["png"], name, { type: "image/png" });
+  const attach = (panel: HTMLElement, files: File[]) =>
+    fireEvent.change(within(panel).getByLabelText("Attach a file (optional)"), { target: { files } });
+
+  // Atrapa volver a dejar el fichero sólo en los `dato`, mandar uno solo, o
+  // perder el voto al ir con fichero (el formulario sólo llevaba `body`).
+  it("attaches several photos to a yes, and sends the vote with them", async () => {
+    render(<SharedDoc />);
+    fireEvent.click(await chip("1.2"));
+    const panel = screen.getByRole("dialog");
+    fireEvent.click(within(panel).getByRole("button", { name: "Yes" }));
+    attach(panel, [png("a.png"), png("b.png")]);
+    attach(panel, [png("c.png")]);
+    fireEvent.click(within(panel).getByRole("button", { name: "Remove b.png" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    const form = posts[0].init.body as FormData;
+    expect((form.getAll("file") as File[]).map((f) => f.name)).toEqual(["a.png", "c.png"]);
+    expect(form.get("verdict")).toBe("approve");
+    expect(form.get("point")).toBe("1.2");
+  });
+
+  // Atrapa dejar pasar al servidor lo que ya se sabe que no cabe.
+  it("does not send nine files, and says why", async () => {
+    render(<SharedDoc />);
+    fireEvent.click(await chip("2"));
+    const panel = screen.getByRole("dialog");
+    attach(panel, Array.from({ length: 9 }, (_, i) => png(`${i}.png`)));
+    expect((await within(panel).findByRole("alert")).textContent).toContain("up to 8 files");
+    fireEvent.click(within(panel).getByRole("button", { name: "Send" }));
+    await act(async () => {});
+    expect(posts).toHaveLength(0);
+  });
+
+  // Atrapa que el panel calle que se puede adjuntar hasta después del nombre.
+  it("says files can be attached before a name is picked", async () => {
+    localStorage.clear();
+    docs = [tree({ roster: ["Vera", "Memo"] })];
+    render(<SharedDoc />);
+    fireEvent.click(await chip("1.2"));
+    expect(within(screen.getByRole("dialog")).getByText(/attach photos or PDFs/)).toBeTruthy();
+  });
+
+  // Atrapa enseñar sólo el primer fichero de un mensaje, o bajar siempre el primero.
+  it("shows every file of an answer and fetches each by its number", async () => {
+    const files = [
+      { fileName: "plano.pdf", contentType: "application/pdf", bytes: 3 },
+      { fileName: "cotizacion.pdf", contentType: "application/pdf", bytes: 3 },
+    ];
+    docs = [tree({ messages: [message("a", 1, "1.2", { verdict: "approve", attachment: files[0], attachments: files })], cursor: 1 })];
+    render(<SharedDoc />);
+    fireEvent.click(await chip("1.2"));
+    const panel = screen.getByRole("dialog");
+    fireEvent.click(within(panel).getByRole("button", { name: /cotizacion\.pdf/ }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => u === "/api/v1/shared-docs/messages/a/attachments/1")).toBe(true));
+    expect(within(panel).getByRole("button", { name: /plano\.pdf/ })).toBeTruthy();
+  });
+
+  // Un mensaje de antes (sólo `attachment`) se sigue viendo.
+  it("still shows the one file of an older answer", async () => {
+    docs = [tree({ messages: [message("a", 1, "4.1", { attachment: { fileName: "viejo.pdf", contentType: "application/pdf", bytes: 3 } })], cursor: 1 })];
+    render(<SharedDoc />);
+    fireEvent.click(await chip("4.1"));
+    expect(within(screen.getByRole("dialog")).getByRole("button", { name: /viejo\.pdf/ })).toBeTruthy();
+  });
+});
+
+describe("the point in the panel (P13)", () => {
+  // Atrapa enseñar la fila cruda (`[Blog](…) | Hoy | **Propuesta**`) en vez
+  // de una lista con los títulos de su tabla, formateada.
+  it("shows a table row as «Column: value», with its link and its bold", async () => {
+    const body = [
+      "| # | Página | Hoy | Propuesta |",
+      "|---|---|---|---|",
+      "| [[1.2 aprobar]] | [Blog: gripa](https://example.com/gripa) | Gripa | **Gripa: síntomas** (54) |",
+    ].join("\n");
+    docs = [tree({}, body, [POINTS[0]])];
+    render(<SharedDoc />);
+    fireEvent.click(await chip("1.2"));
+    const asked = within(screen.getByRole("dialog")).getByRole("region", { name: "What is asked" });
+    expect(asked.textContent).not.toContain("|");
+    expect(asked.textContent).not.toContain("**");
+    expect(asked.textContent).not.toContain("](");
+    const items = within(asked).getAllByRole("listitem").map((li) => li.textContent);
+    expect(items).toEqual(["Página: Blog: gripa", "Hoy: Gripa", "Propuesta: Gripa: síntomas (54)"]);
+    expect(within(asked).getByRole("link", { name: "Blog: gripa" })).toBeTruthy();
+    expect(within(asked).getByText("Gripa: síntomas").tagName).toBe("STRONG");
+  });
+});
+
+describe("the page stays put (P13)", () => {
+  // Atrapa volver a montar el cuerpo al elegir un nombre: sus imágenes se
+  // recargaban y la página saltaba.
+  it("does not remount the page body when a name is picked", async () => {
+    localStorage.clear();
+    docs = [tree({ roster: ["Vera", "Memo"] })];
+    render(<SharedDoc />);
+    fireEvent.click(await chip("1.2"));
+    const heading = screen.getByRole("heading", { name: "Títulos" });
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Memo" }));
+    expect(await within(screen.getByRole("dialog")).findByRole("button", { name: "Yes" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Títulos" })).toBe(heading);
+    expect(heading.isConnected).toBe(true);
+    expect(screen.getByRole("button", { name: "Open point 1.2" }).getAttribute("aria-pressed")).toBe("true");
+  });
+});
+
 describe("what the others said", () => {
   // Atrapa pintar «Vera: sí · Lalo: no» como aprobado: un desacuerdo se ve
   // como desacuerdo, con quién dijo qué.
@@ -239,7 +350,7 @@ describe("what the others said", () => {
     expect(within(panel).getByText(evil)).toBeTruthy();
     expect(within(panel).getByText("<b>Vera</b>")).toBeTruthy();
     expect(document.querySelector('img[src="x"]')).toBeNull();
-    expect(panel.querySelector("strong, b")).toBeNull();
+    expect(within(panel).getByText(evil).closest("li")?.querySelector("strong, b")).toBeNull();
   });
 
   it("says «unverified» for someone outside, and «team» for the team", async () => {
