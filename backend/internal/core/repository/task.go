@@ -1204,7 +1204,7 @@ func (r *TaskRepository) FindComment(id string) (*domain.TaskComment, error) {
 	return &c, nil
 }
 
-func (r *TaskRepository) DeleteComment(id string) error {
+func (r *TaskRepository) deleteCommentRaw(id string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("comment_id = ?", id).Delete(&domain.TaskAttachment{}).Error; err != nil {
 			return err

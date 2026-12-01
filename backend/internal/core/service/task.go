@@ -738,6 +738,11 @@ func (s *TaskService) FindTasksByExternalKey(orgIDs []string, key string) ([]dom
 	return s.repo.FindByExternalKey(orgIDs, key)
 }
 
+// FindTasksByCitedRef: ver TaskRepository.FindByCitedRef.
+func (s *TaskService) FindTasksByCitedRef(orgIDs []string, refs []domain.RefQuery) ([]domain.Task, error) {
+	return s.repo.FindByCitedRef(orgIDs, refs)
+}
+
 // actorID es quien edita: hace falta para no avisarle de que se ha asignado
 // algo a sí mismo, que es la mitad de las asignaciones que existen.
 func (s *TaskService) UpdateTask(ctx context.Context, id, actorID string, req domain.UpdateTaskRequest) error {

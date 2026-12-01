@@ -12,33 +12,59 @@ import (
 // manejador de base: dentro de una transacción ve sus propias filas.
 // Un enlace de menos no tira un guardado: SyncTextLinks nunca falla hacia fuera.
 
-// syncText recalcula lo que nombra una cosa, leyendo su texto de la base.
+// syncText recalcula lo que nombra una cosa, leyendo su texto de la base: las
+// aristas de `links` y las referencias de fuera (`external_refs`).
 func syncText(db *gorm.DB, kind domain.EntityKind, id string) {
 	if id == "" {
 		return
 	}
+	text, parts, ok := textOf(db, kind, id)
+	if !ok {
+		return
+	}
+	g := NewGraphRepository(db)
+	org := g.OrgOf(kind, id)
+	g.SyncTextLinks(org, kind, id, text)
+	SyncExternalRefs(db, org, kind, id, parts)
+}
+
+// textOf: el texto de una cosa para sus enlaces, y sus partes para las
+// referencias de fuera.
+func textOf(db *gorm.DB, kind domain.EntityKind, id string) (string, map[domain.ExternalRefSource]string, bool) {
 	var text string
+	parts := map[domain.ExternalRefSource]string{}
 	switch kind {
 	case domain.EntityTask:
 		// La descripción y lo que dice el hilo (sin las notas de commits de
 		// GitHub, que nombran la tarea a sí misma): para cac, lo que el hilo de
-		// una tarea nombra lo nombra la tarea.
-		db.Raw(`SELECT COALESCE(i.description, '') || ' ' || COALESCE((SELECT string_agg(c.body, ' ') FROM item_comments c
-			WHERE c.item_id = i.id AND c.deleted_at IS NULL AND COALESCE(c.source_key, '') = ''), '')
-			FROM items i WHERE i.id = ?`, id).Scan(&text)
+		// una tarea nombra lo nombra la tarea. Las referencias de fuera, por
+		// separado: citar un to-do en la descripción no es lo mismo que
+		// mencionarlo en el hilo, y la búsqueda las ordena así.
+		var t struct{ Title, Description, Thread string }
+		db.Raw(`SELECT i.title, COALESCE(i.description, '') AS description,
+			COALESCE((SELECT string_agg(c.body, ' ') FROM item_comments c
+			WHERE c.item_id = i.id AND c.deleted_at IS NULL AND COALESCE(c.source_key, '') = ''), '') AS thread
+			FROM items i WHERE i.id = ?`, id).Scan(&t)
+		text = t.Description + " " + t.Thread
+		parts[domain.RefInTitle], parts[domain.RefInDescription], parts[domain.RefInComment] = t.Title, t.Description, t.Thread
 	case domain.EntityPage:
-		db.Raw(`SELECT COALESCE(body, '') FROM doc_pages WHERE id = ?`, id).Scan(&text)
+		var p struct{ Title, Body string }
+		db.Raw(`SELECT COALESCE(title, '') AS title, COALESCE(body, '') AS body FROM doc_pages WHERE id = ?`, id).Scan(&p)
+		text = p.Body
+		parts[domain.RefInBody] = p.Title + " " + p.Body
 	case domain.EntityTab:
 		db.Raw(`SELECT COALESCE(body, '') FROM doc_tabs WHERE id = ?`, id).Scan(&text)
+		parts[domain.RefInBody] = text
 	case domain.EntityDecision:
 		db.Raw(`SELECT title || ' ' || COALESCE(body, '') FROM decisions WHERE id = ?`, id).Scan(&text)
+		parts[domain.RefInBody] = text
 	case domain.EntityIncident:
 		db.Raw(`SELECT title || ' ' || COALESCE(body, '') FROM incidents WHERE id = ?`, id).Scan(&text)
+		parts[domain.RefInBody] = text
 	default:
-		return
+		return "", nil, false
 	}
-	g := NewGraphRepository(db)
-	g.SyncTextLinks(g.OrgOf(kind, id), kind, id, text)
+	return text, parts, true
 }
 
 func syncTabText(db *gorm.DB, d *domain.Doc, key domain.DocTabKey) {
@@ -141,7 +167,8 @@ func (r *TaskRepository) UpdateTask(id string, fields map[string]any) error {
 	err := r.updateTaskRaw(id, fields)
 	_, body := fields["description"]
 	_, title := fields["title"]
-	if err == nil && body {
+	// El título también cita (una tarea que se llama como su to-do).
+	if err == nil && (body || title) {
 		syncText(r.db, domain.EntityTask, id)
 	}
 	// Las claves de fuera salen del título y de la descripción.
@@ -164,6 +191,17 @@ func (r *TaskRepository) UpdateComment(id, body string) error {
 	if err == nil {
 		var item string
 		r.db.Raw(`SELECT item_id FROM item_comments WHERE id = ?`, id).Scan(&item)
+		syncText(r.db, domain.EntityTask, item)
+	}
+	return err
+}
+
+// DeleteComment: lo que el comentario citaba deja de citarlo la tarea.
+func (r *TaskRepository) DeleteComment(id string) error {
+	var item string
+	r.db.Raw(`SELECT item_id FROM item_comments WHERE id = ?`, id).Scan(&item)
+	err := r.deleteCommentRaw(id)
+	if err == nil {
 		syncText(r.db, domain.EntityTask, item)
 	}
 	return err

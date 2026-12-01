@@ -86,6 +86,7 @@ type TaskHandler interface {
 	CreateTask(w http.ResponseWriter, r *http.Request)
 	GetTask(w http.ResponseWriter, r *http.Request)
 	GetTaskByRef(w http.ResponseWriter, r *http.Request)
+	GetTaskByURL(w http.ResponseWriter, r *http.Request)
 	ClaimTask(w http.ResponseWriter, r *http.Request)
 	ReleaseTask(w http.ResponseWriter, r *http.Request)
 	TaskGit(w http.ResponseWriter, r *http.Request)
@@ -1127,6 +1128,41 @@ func (h *taskHandler) taskByExternalKey(w http.ResponseWriter, orgIDs []string, 
 				" is a tracker key (Jira), numbered apart from cac refs: "+strings.ToLower(key)+" would be another task", "no-task-names-key")
 		return
 	}
+	h.answerOneTask(w, tasks, key)
+}
+
+// GetTaskByURL: la tarea que es (o cita) lo que hay en una URL de Basecamp o
+// de GitHub (command-and-control-595). Por query string, `?url=`: una URL no
+// cabe en un tramo de la ruta. Lo enlazado a ese to-do primero; si no hay,
+// lo que lo cita en el título, la descripción o el hilo, en ese orden.
+func (h *taskHandler) GetTaskByURL(w http.ResponseWriter, r *http.Request) {
+	user, ok := currentUser(r)
+	if !ok {
+		SendErrorResponse(w, http.StatusUnauthorized, "Unauthorized", "no-claims")
+		return
+	}
+	raw := strings.TrimSpace(r.URL.Query().Get("url"))
+	refs, ok := domain.ParseRefQuery(raw)
+	if !ok || strings.ContainsAny(raw, " \t\n,") || !strings.HasPrefix(raw, "http") {
+		SendErrorResponse(w, http.StatusBadRequest,
+			"Pass one Basecamp or GitHub URL (a to-do, message, document, upload, card, comment, pull request, issue or commit)", "bad-task-url")
+		return
+	}
+	tasks, err := h.svc.FindTasksByCitedRef(MemberOrgs(user), refs)
+	if err != nil {
+		SendErrorResponse(w, http.StatusInternalServerError, "Failed to look up the URL", err.Error())
+		return
+	}
+	if len(tasks) == 0 {
+		SendErrorResponse(w, http.StatusNotFound, "No task in your organizations is linked to or cites "+raw, "no-task-cites-url")
+		return
+	}
+	h.answerOneTask(w, tasks, raw)
+}
+
+// answerOneTask: la tarea, si es una; con varias no se elige: se dice cuáles
+// son, para que quien pregunta abra la que busca.
+func (h *taskHandler) answerOneTask(w http.ResponseWriter, tasks []domain.Task, key string) {
 	if len(tasks) > 1 {
 		names := make([]string, 0, len(tasks))
 		for _, t := range tasks {
