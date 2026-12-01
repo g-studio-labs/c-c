@@ -63,7 +63,7 @@ func newShareFixture(t *testing.T) *shareFixture {
 	if err := db.AutoMigrate(
 		&domain.TaskSpace{}, &domain.TaskFolder{}, &domain.TaskList{}, &domain.User{},
 		&domain.Doc{}, &domain.DocTab{}, &domain.DocVersion{}, &domain.DocAttachment{},
-		&domain.DocPage{}, &domain.DocPagePoint{}, &domain.DocPointMessage{}, &domain.DocShareResponder{}, &domain.DocPageVersion{}, &domain.DocSection{}, &domain.Item{},
+		&domain.DocPage{}, &domain.DocPagePoint{}, &domain.DocPointMessage{}, &domain.DocPointMessageFile{}, &domain.DocShareResponder{}, &domain.DocPageVersion{}, &domain.DocSection{}, &domain.Item{},
 		&domain.DocShare{}, &domain.GraphLink{},
 		&domain.ItemWatcher{}, &domain.Notification{}, &domain.NotificationPrefs{},
 		&domain.UserEvent{}, &domain.UserEventHead{},

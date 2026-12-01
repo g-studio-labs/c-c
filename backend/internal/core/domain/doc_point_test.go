@@ -14,8 +14,9 @@ func pointErrorCode(err error) string {
 // Cada tipo de punto admite sólo lo suyo, comprobado en el servidor (D4).
 //
 // Roturas que atrapa: aceptar una opción en un `aprobar`; «con este texto»
-// con un no; una opción que no está entre las del marcador; un adjunto donde
-// no se pide; un voto en el comentario general.
+// con un no; una opción que no está entre las del marcador; un adjunto en el
+// comentario general; un voto en el comentario general; y, desde P13, negar
+// un fichero en un punto de aprobar o de elegir («súbanla aquí»).
 func TestEachKindTakesOnlyItsFields(t *testing.T) {
 	approve := &DocPagePoint{Kind: PointKindApprove}
 	choose := &DocPagePoint{Kind: PointKindChoose, Options: []string{"A", "B"}}
@@ -30,7 +31,6 @@ func TestEachKindTakesOnlyItsFields(t *testing.T) {
 		{"choice on approve", PointAnswer{Choice: sp("A")}, approve, false, PointErrFieldNotAllowed},
 		{"amended with reject", PointAnswer{Verdict: sp("reject"), AmendedText: sp("x")}, approve, false, PointErrFieldNotAllowed},
 		{"amended without verdict", PointAnswer{AmendedText: sp("x")}, approve, false, PointErrFieldNotAllowed},
-		{"file on approve", PointAnswer{Verdict: sp("approve")}, approve, true, PointErrFieldNotAllowed},
 		{"a strange verdict", PointAnswer{Verdict: sp("maybe")}, approve, false, PointErrFieldNotAllowed},
 		{"choice not among the options", PointAnswer{Choice: sp("C")}, choose, false, PointErrFieldNotAllowed},
 		{"approve on choose", PointAnswer{Verdict: sp("approve")}, choose, false, PointErrFieldNotAllowed},
@@ -49,6 +49,9 @@ func TestEachKindTakesOnlyItsFields(t *testing.T) {
 		{"none", PointAnswer{Verdict: sp("reject")}, choose, false, ""},
 		{"a text", PointAnswer{Body: sp("la del faro")}, data, false, ""},
 		{"a file", PointAnswer{}, data, true, ""},
+		{"a yes with a file", PointAnswer{Verdict: sp("approve")}, approve, true, ""},
+		{"a file alone on approve", PointAnswer{}, approve, true, ""},
+		{"an option with a file", PointAnswer{Choice: sp("A")}, choose, true, ""},
 		{"the general comment", PointAnswer{Body: sp("gracias")}, nil, false, ""},
 	}
 	for _, c := range cases {
@@ -133,8 +136,8 @@ func TestTheConsensusIsTheLastVoteOfEachAndNeverHidesADisagreement(t *testing.T)
 // U+200D se queda, porque une los emoji compuestos.
 func TestANameLosesFormatCharacters(t *testing.T) {
 	for in, want := range map[string]string{
-		"Ana‮":           "Ana",
-		"A​na":           "Ana",
+		"Ana‮":      "Ana",
+		"A​na":      "Ana",
 		"⁦Pato⁩":    "Pato",
 		"Dr.​ ​Ana": "Dr. Ana",
 	} {

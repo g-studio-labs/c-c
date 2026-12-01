@@ -61,11 +61,11 @@ func fakeImageService(t *testing.T, before func(r *http.Request)) *imageservice.
 func TestARefusedAnswerDeletesItsFileFromTheStore(t *testing.T) {
 	bin := &recordingBin{}
 	h := &docShareHandler{images: fakeImageService(t, nil), bin: bin}
-	upload, _, ok := h.formFile(httptest.NewRecorder(), fileForm(t, context.Background()))
+	uploads, _, ok := h.formFiles(httptest.NewRecorder(), fileForm(t, context.Background()))
 	if !ok {
 		t.Fatal("the form was refused")
 	}
-	stored, err := upload("doc-1")
+	stored, err := uploads[0]("doc-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,11 +96,11 @@ func TestCuttingTheConnectionMidUploadStillYieldsTheKey(t *testing.T) {
 	})
 	bin := &recordingBin{}
 	h := &docShareHandler{images: images, bin: bin}
-	upload, _, ok := h.formFile(httptest.NewRecorder(), fileForm(t, ctx))
+	uploads, _, ok := h.formFiles(httptest.NewRecorder(), fileForm(t, ctx))
 	if !ok {
 		t.Fatal("the form was refused")
 	}
-	stored, err := upload("doc-1")
+	stored, err := uploads[0]("doc-1")
 	if err != nil {
 		t.Fatalf("a cut connection lost the stored file: %v", err)
 	}

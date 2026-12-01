@@ -81,8 +81,23 @@
             "attachment": {
               "fileName": "foto.png",
               "contentType": "image/png",
-              "bytes": 2048
+              "bytes": 2048,
+              "url": "/api/v1/doc-point-messages/m1/attachments/0"
             },
+            "attachments": [
+              {
+                "fileName": "foto.png",
+                "contentType": "image/png",
+                "bytes": 2048,
+                "url": "/api/v1/doc-point-messages/m1/attachments/0"
+              },
+              {
+                "fileName": "plano.pdf",
+                "contentType": "application/pdf",
+                "bytes": 4096,
+                "url": "/api/v1/doc-point-messages/m1/attachments/1"
+              }
+            ],
             "baseHashStale": true,
             "stale": true,
             "createdAt": "2026-11-20T10:00:00Z"
@@ -110,8 +125,23 @@
         "attachment": {
           "fileName": "foto.png",
           "contentType": "image/png",
-          "bytes": 2048
+          "bytes": 2048,
+          "url": "/api/v1/doc-point-messages/m1/attachments/0"
         },
+        "attachments": [
+          {
+            "fileName": "foto.png",
+            "contentType": "image/png",
+            "bytes": 2048,
+            "url": "/api/v1/doc-point-messages/m1/attachments/0"
+          },
+          {
+            "fileName": "plano.pdf",
+            "contentType": "application/pdf",
+            "bytes": 4096,
+            "url": "/api/v1/doc-point-messages/m1/attachments/1"
+          }
+        ],
         "baseHashStale": true,
         "stale": true,
         "createdAt": "2026-11-20T10:00:00Z"
@@ -239,8 +269,23 @@
               "attachment": {
                 "fileName": "foto.png",
                 "contentType": "image/png",
-                "bytes": 2048
+                "bytes": 2048,
+                "url": "/api/v1/doc-point-messages/m1/attachments/0"
               },
+              "attachments": [
+                {
+                  "fileName": "foto.png",
+                  "contentType": "image/png",
+                  "bytes": 2048,
+                  "url": "/api/v1/doc-point-messages/m1/attachments/0"
+                },
+                {
+                  "fileName": "plano.pdf",
+                  "contentType": "application/pdf",
+                  "bytes": 4096,
+                  "url": "/api/v1/doc-point-messages/m1/attachments/1"
+                }
+              ],
               "baseHashStale": true,
               "stale": true,
               "createdAt": "2026-11-20T10:00:00Z"
@@ -268,8 +313,23 @@
           "attachment": {
             "fileName": "foto.png",
             "contentType": "image/png",
-            "bytes": 2048
+            "bytes": 2048,
+            "url": "/api/v1/doc-point-messages/m1/attachments/0"
           },
+          "attachments": [
+            {
+              "fileName": "foto.png",
+              "contentType": "image/png",
+              "bytes": 2048,
+              "url": "/api/v1/doc-point-messages/m1/attachments/0"
+            },
+            {
+              "fileName": "plano.pdf",
+              "contentType": "application/pdf",
+              "bytes": 4096,
+              "url": "/api/v1/doc-point-messages/m1/attachments/1"
+            }
+          ],
           "baseHashStale": true,
           "stale": true,
           "createdAt": "2026-11-20T10:00:00Z"

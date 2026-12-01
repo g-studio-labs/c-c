@@ -141,7 +141,19 @@ func addMessageTx(tx *gorm.DB, m *domain.DocPointMessage, check func(tx *gorm.DB
 	if m.CreatedAt.IsZero() {
 		m.CreatedAt = time.Now().UTC()
 	}
+	for i := range m.Files {
+		f := &m.Files[i]
+		if f.ID == "" {
+			f.ID = uuid.NewString()
+		}
+		f.MessageID, f.DocID, f.ShareID, f.Position, f.CreatedAt = m.ID, m.DocID, m.ShareID, i, m.CreatedAt
+	}
 	return tx.Create(m).Error
+}
+
+// withFiles: los ficheros de cada mensaje, en su orden.
+func withFiles(q *gorm.DB) *gorm.DB {
+	return q.Preload("Files", func(db *gorm.DB) *gorm.DB { return db.Order("position ASC") })
 }
 
 // Messages: los mensajes de unas páginas de un documento, en orden de `seq`,
@@ -156,7 +168,7 @@ func (r *DocPointRepository) Messages(docID string, pageIDs []string, since int6
 	if share != nil {
 		q = q.Where("(share_id = ? OR share_id IS NULL)", *share)
 	}
-	err := q.Order("seq ASC").Find(&out).Error
+	err := withFiles(q).Order("seq ASC").Find(&out).Error
 	return out, err
 }
 
@@ -170,7 +182,7 @@ func (r *DocPointRepository) Cursor(docID string) (int64, error) {
 // Message: un mensaje por su id.
 func (r *DocPointRepository) Message(id string) (*domain.DocPointMessage, error) {
 	var m domain.DocPointMessage
-	err := r.db.Where("id = ?", id).First(&m).Error
+	err := withFiles(r.db).Where("id = ?", id).First(&m).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrDocPointMessageNotFound
 	}
@@ -247,22 +259,38 @@ func upsertResponderTx(tx *gorm.DB, shareID, keyHash, name string, now time.Time
 	return &out, tx.Create(&out).Error
 }
 
-// ShareUsage: lo que lleva gastado un enlace, para los topes de por vida.
+// ShareUsage: lo que lleva gastado un enlace, para los topes de por vida, y
+// los ficheros de la última hora (del enlace y de una IP en él), que son el
+// tope por hora que vale con varias réplicas.
 type ShareUsage struct {
 	Messages        int64
 	Responders      int64
 	Attachments     int64
 	AttachmentBytes int64
+	RecentFiles     int64
+	RecentFilesIP   int64
 }
 
-func shareUsageTx(tx *gorm.DB, shareID string) (ShareUsage, error) {
+// UsageWindow: desde cuándo cuentan los ficheros «recientes» y de qué IP.
+type UsageWindow struct {
+	Since  time.Time
+	IPHash string
+}
+
+// Los ficheros cuentan de las dos formas: la columna vieja de un mensaje de
+// antes de P13 y la tabla de ahora.
+func shareUsageTx(tx *gorm.DB, shareID string, w UsageWindow) (ShareUsage, error) {
 	var u ShareUsage
 	err := tx.Raw(`SELECT
 			(SELECT count(*) FROM doc_point_messages WHERE share_id = ?) AS messages,
 			(SELECT count(*) FROM doc_share_responders WHERE share_id = ?) AS responders,
-			(SELECT count(*) FROM doc_point_messages WHERE share_id = ? AND attachment_path IS NOT NULL) AS attachments,
-			(SELECT COALESCE(sum(attachment_bytes), 0) FROM doc_point_messages WHERE share_id = ?) AS attachment_bytes`,
-		shareID, shareID, shareID, shareID).Scan(&u).Error
+			(SELECT count(*) FROM doc_point_messages WHERE share_id = ? AND attachment_path IS NOT NULL)
+				+ (SELECT count(*) FROM doc_point_message_files WHERE share_id = ?) AS attachments,
+			(SELECT COALESCE(sum(attachment_bytes), 0) FROM doc_point_messages WHERE share_id = ?)
+				+ (SELECT COALESCE(sum(bytes), 0) FROM doc_point_message_files WHERE share_id = ?) AS attachment_bytes,
+			(SELECT count(*) FROM doc_point_message_files WHERE share_id = ? AND created_at > ?) AS recent_files,
+			(SELECT count(*) FROM doc_point_message_files WHERE share_id = ? AND created_at > ? AND ip_hash = ?) AS recent_files_ip`,
+		shareID, shareID, shareID, shareID, shareID, shareID, shareID, w.Since, shareID, w.Since, w.IPHash).Scan(&u).Error
 	return u, err
 }
 
@@ -276,12 +304,12 @@ func responderMessagesTx(tx *gorm.DB, responderID string) (int64, error) {
 // o puesto al día, y los topes de por vida contados con el documento
 // bloqueado. `caps` recibe lo gastado y dice si cabe.
 func (r *DocPointRepository) AddOutsideMessage(
-	m *domain.DocPointMessage, shareID, keyHash string,
+	m *domain.DocPointMessage, shareID, keyHash string, w UsageWindow,
 	caps func(u ShareUsage, responderMsgs int64, newResponder bool) error,
 ) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		return addMessageTx(tx, m, func(tx *gorm.DB) error {
-			u, err := shareUsageTx(tx, shareID)
+			u, err := shareUsageTx(tx, shareID, w)
 			if err != nil {
 				return err
 			}
@@ -314,8 +342,8 @@ func responderUsageTx(tx *gorm.DB, shareID, keyHash string) (msgs int64, newResp
 // ShareUsage fuera de una transacción, con lo que lleva quien responde: para
 // comprobar todos los topes antes de subir un fichero. La transacción de
 // AddOutsideMessage los vuelve a contar con el documento bloqueado.
-func (r *DocPointRepository) ShareUsage(shareID, keyHash string) (ShareUsage, int64, bool, error) {
-	u, err := shareUsageTx(r.db, shareID)
+func (r *DocPointRepository) ShareUsage(shareID, keyHash string, w UsageWindow) (ShareUsage, int64, bool, error) {
+	u, err := shareUsageTx(r.db, shareID, w)
 	if err != nil {
 		return u, 0, false, err
 	}

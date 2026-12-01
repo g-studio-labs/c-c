@@ -34,10 +34,29 @@ var (
 var (
 	shareMaxMessages              = int64(2000)
 	shareMaxResponders            = int64(100)
-	shareMaxAttachments           = int64(100)
-	shareMaxAttachmentBytes int64 = 500 << 20
+	shareMaxAttachments           = int64(300)
+	shareMaxAttachmentBytes int64 = 1 << 30
 	responderMaxMessages          = int64(400)
+	// Ficheros por hora, contados en la base (vale con dos réplicas): del
+	// enlace entero y de una IP en él. El limitador en memoria del handler
+	// queda por delante, para el ruido.
+	shareMaxFilesPerHour   = int64(160)
+	shareIPMaxFilesPerHour = int64(64)
 )
+
+// ErrDocShareUploadRate: el enlace (o la IP en él) subió demasiados ficheros
+// en la última hora.
+var ErrDocShareUploadRate = errors.New("share-upload-rate")
+
+// uploadIPHash: la IP de quien sube, atada al enlace: sirve para contar y no
+// para saber quién es.
+func uploadIPHash(shareID, ip string) string {
+	if ip == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("doc-share-upload|" + shareID + "|" + ip))
+	return hex.EncodeToString(sum[:])
+}
 
 // DocPointEvent: lo que publica el hub cuando un hilo de una página crece.
 const DocPointEvent = "doc-point:message"
@@ -368,10 +387,9 @@ func publicMessage(m domain.DocPointMessage, responderID, currentPointHash strin
 		Stale:     m.BaseStale || (m.Outside() && currentPointHash != "" && m.PointHash != "" && m.PointHash != currentPointHash),
 		CreatedAt: m.CreatedAt,
 	}
-	if m.AttachmentPath != nil {
-		out.Attachment = &domain.PointAttachment{
-			FileName: deref(m.AttachmentName), ContentType: deref(m.AttachmentContentType), Bytes: m.AttachmentBytes,
-		}
+	if files := domain.PointAttachments(m, nil); len(files) > 0 {
+		out.Attachments = files
+		out.Attachment = &files[0]
 	}
 	return out
 }
@@ -482,20 +500,61 @@ func (f *StoredFile) discard() {
 	}
 }
 
-// Uploader sube el adjunto de una respuesta a `docs/<docID>/responses/`. Se
+// Uploader sube un fichero de una respuesta a `docs/<docID>/responses/`. Se
 // llama **después** de validar todo y de mirar todos los topes. Dos peticiones
 // a la vez pueden pasar las dos esa mirada, así que si el mensaje no se guarda
-// el fichero se borra: un fichero que no cita ningún mensaje no cuenta en
-// `attachment_bytes`, y por la puerta pública llenaría el almacén sin tope.
+// los ficheros se borran: un fichero que no cita ningún mensaje no cuenta en
+// los topes, y por la puerta pública llenaría el almacén sin tope.
 type Uploader func(docID string) (*StoredFile, error)
 
+func nonNilUploads(uploads []Uploader) []Uploader {
+	out := make([]Uploader, 0, len(uploads))
+	for _, u := range uploads {
+		if u != nil {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+func discardAll(files []*StoredFile) {
+	for _, f := range files {
+		f.discard()
+	}
+}
+
+// uploadAll sube los ficheros de un mensaje, todos o ninguno: si uno falla,
+// los que ya subieron se borran.
+func uploadAll(docID string, uploads []Uploader) ([]*StoredFile, error) {
+	stored := make([]*StoredFile, 0, len(uploads))
+	for _, up := range uploads {
+		f, err := up(docID)
+		if err != nil {
+			discardAll(stored)
+			return nil, err
+		}
+		stored = append(stored, f)
+	}
+	return stored, nil
+}
+
+func messageFiles(stored []*StoredFile) []domain.DocPointMessageFile {
+	out := make([]domain.DocPointMessageFile, 0, len(stored))
+	for _, f := range stored {
+		out = append(out, domain.DocPointMessageFile{Path: f.Path, FileName: f.FileName, ContentType: f.ContentType, Bytes: f.Bytes})
+	}
+	return out
+}
+
 // Respond: alguien de fuera contesta a un punto (o a la página, con `point`
-// vacío). Ver domain.NormalizeAnswer para lo que admite cada tipo.
+// vacío). Ver domain.NormalizeAnswer para lo que admite cada tipo. `fileBytes`
+// es lo que pesan todos los ficheros juntos; `uploads`, uno por fichero.
 //
 // El `pointHash` sale del registro, nunca del cliente. Una respuesta contra
 // una versión vieja de la página se acepta si el punto está en el registro,
 // vivo o retirado: se pega a su id y queda marcada (D8).
-func (s *DocShareService) Respond(token, responderKey string, ans domain.PointAnswer, fileBytes int64, upload Uploader) (*domain.PublicPointMessage, error) {
+func (s *DocShareService) Respond(token, responderKey string, ans domain.PointAnswer, fileBytes int64, uploads ...Uploader) (*domain.PublicPointMessage, error) {
+	uploads = nonNilUploads(uploads)
 	sh, err := s.live(token)
 	if err != nil {
 		return nil, err
@@ -506,6 +565,9 @@ func (s *DocShareService) Respond(token, responderKey string, ans domain.PointAn
 	keyHash := ResponderKeyHash(responderKey)
 	if keyHash == "" {
 		return nil, &domain.PointError{Code: "responder-key", Reason: "the browser did not send its key; reload the page"}
+	}
+	if len(uploads) > domain.MaxAnswerFiles {
+		return nil, &domain.PointError{Code: "too-many-files", Reason: "an answer takes up to 8 files"}
 	}
 	pages, err := s.repo.SharedTree(sh.DocID, sh.PageID)
 	if err != nil {
@@ -530,27 +592,31 @@ func (s *DocShareService) Respond(token, responderKey string, ans domain.PointAn
 			return nil, err
 		}
 	}
-	withFile := upload != nil
+	withFile := len(uploads) > 0
+	ipHash := uploadIPHash(sh.ID, ans.ClientIP)
 	ans, err = domain.NormalizeAnswer(ans, pt, withFile)
 	if err != nil {
 		return nil, err
 	}
-	fits := func(u repository.ShareUsage, mine int64, newResponder bool, bytes int64) error {
+	window := repository.UsageWindow{Since: s.now().Add(-time.Hour), IPHash: ipHash}
+	fits := func(u repository.ShareUsage, mine int64, newResponder bool, files, bytes int64) error {
 		switch {
 		case u.Messages >= shareMaxMessages,
 			newResponder && u.Responders >= shareMaxResponders,
 			mine >= responderMaxMessages,
-			withFile && (u.Attachments >= shareMaxAttachments || u.AttachmentBytes+bytes > shareMaxAttachmentBytes):
+			withFile && (u.Attachments+files > shareMaxAttachments || u.AttachmentBytes+bytes > shareMaxAttachmentBytes):
 			return ErrDocShareFull
+		case withFile && (u.RecentFiles+files > shareMaxFilesPerHour || u.RecentFilesIP+files > shareIPMaxFilesPerHour):
+			return ErrDocShareUploadRate
 		}
 		return nil
 	}
 	if withFile {
-		u, mine, newResponder, err := s.points.ShareUsage(sh.ID, keyHash)
+		u, mine, newResponder, err := s.points.ShareUsage(sh.ID, keyHash, window)
 		if err != nil {
 			return nil, err
 		}
-		if err := fits(u, mine, newResponder, fileBytes); err != nil {
+		if err := fits(u, mine, newResponder, int64(len(uploads)), fileBytes); err != nil {
 			return nil, err
 		}
 	}
@@ -563,20 +629,22 @@ func (s *DocShareService) Respond(token, responderKey string, ans domain.PointAn
 	if pt != nil {
 		msg.PointHash = pt.Hash
 	}
-	var stored *StoredFile
-	if withFile {
-		if stored, err = upload(sh.DocID); err != nil {
-			return nil, err
-		}
-		msg.AttachmentPath, msg.AttachmentName, msg.AttachmentContentType = &stored.Path, &stored.FileName, &stored.ContentType
-		msg.AttachmentBytes = stored.Bytes
+	stored, err := uploadAll(sh.DocID, uploads)
+	if err != nil {
+		return nil, err
 	}
-	err = s.points.AddOutsideMessage(msg, sh.ID, keyHash,
+	msg.Files = messageFiles(stored)
+	var total int64
+	for i := range msg.Files {
+		msg.Files[i].IPHash = ipHash
+		total += msg.Files[i].Bytes
+	}
+	err = s.points.AddOutsideMessage(msg, sh.ID, keyHash, window,
 		func(u repository.ShareUsage, mine int64, newResponder bool) error {
-			return fits(u, mine, newResponder, msg.AttachmentBytes)
+			return fits(u, mine, newResponder, int64(len(msg.Files)), total)
 		})
 	if err != nil {
-		stored.discard()
+		discardAll(stored)
 		return nil, err
 	}
 	s.afterMessage(sh, page, msg)
@@ -584,15 +652,19 @@ func (s *DocShareService) Respond(token, responderKey string, ans domain.PointAn
 	return &out, nil
 }
 
-// PublicMessageAttachment: el adjunto de un mensaje, sólo si ese mensaje es
-// visible para el enlace (D9). Todo lo demás contesta lo mismo.
-func (s *DocShareService) PublicMessageAttachment(token, messageID string) (*domain.DocPointMessage, error) {
+// PublicMessageAttachment: el fichero `n` de un mensaje, sólo si ese mensaje
+// es visible para el enlace (D9). Todo lo demás contesta lo mismo.
+func (s *DocShareService) PublicMessageAttachment(token, messageID string, n int) (*domain.DocPointMessageFile, error) {
 	sh, err := s.live(token)
 	if err != nil {
 		return nil, err
 	}
 	m, err := s.points.Message(messageID)
-	if err != nil || m.DocID != sh.DocID || m.AttachmentPath == nil {
+	if err != nil || m.DocID != sh.DocID {
+		return nil, ErrDocShareInvalid
+	}
+	files := m.AttachedFiles()
+	if n < 0 || n >= len(files) {
 		return nil, ErrDocShareInvalid
 	}
 	if !sh.SeesPage() && m.ShareID != nil && *m.ShareID != sh.ID {
@@ -604,7 +676,7 @@ func (s *DocShareService) PublicMessageAttachment(token, messageID string) (*dom
 	}
 	for _, p := range pages {
 		if p.ID == m.PageID {
-			return m, nil
+			return &files[n], nil
 		}
 	}
 	return nil, ErrDocShareInvalid

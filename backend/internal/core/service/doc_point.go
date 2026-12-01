@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -135,10 +136,11 @@ func memberMessage(m domain.DocPointMessage, audiences map[string]string, curren
 	if m.ShareID != nil {
 		out.Author.Audience = audiences[*m.ShareID]
 	}
-	if m.AttachmentPath != nil {
-		out.Attachment = &domain.PointAttachment{
-			FileName: deref(m.AttachmentName), ContentType: deref(m.AttachmentContentType), Bytes: m.AttachmentBytes,
-		}
+	if files := domain.PointAttachments(m, func(n int) string {
+		return fmt.Sprintf("/api/v1/doc-point-messages/%s/attachments/%d", m.ID, n)
+	}); len(files) > 0 {
+		out.Attachments = files
+		out.Attachment = &files[0]
 	}
 	return out
 }
@@ -161,7 +163,8 @@ type MemberAuthor struct {
 // Reply: un miembro (o su agente) contesta dentro de un punto, o a la página
 // con `pointID` vacío. **El equipo propone, no vota**: sólo texto y, si
 // acaso, un adjunto. Lo ven todos los enlaces de la página.
-func (s *DocShareService) Reply(doc *domain.Doc, pageID, pointID string, who MemberAuthor, body string, upload Uploader) (*domain.MemberPointMessage, error) {
+func (s *DocShareService) Reply(doc *domain.Doc, pageID, pointID string, who MemberAuthor, body string, uploads ...Uploader) (*domain.MemberPointMessage, error) {
+	uploads = nonNilUploads(uploads)
 	p, err := s.memberPage(doc, pageID)
 	if err != nil {
 		return nil, err
@@ -173,7 +176,7 @@ func (s *DocShareService) Reply(doc *domain.Doc, pageID, pointID string, who Mem
 		}
 	}
 	text := domain.CleanText(body)
-	if text == "" && upload == nil {
+	if text == "" && len(uploads) == 0 {
 		return nil, &domain.PointError{Code: domain.PointErrEmpty, Reason: "the reply is empty"}
 	}
 	if len([]rune(text)) > domain.MaxPointMsgBody {
@@ -190,16 +193,16 @@ func (s *DocShareService) Reply(doc *domain.Doc, pageID, pointID string, who Mem
 	if pt != nil {
 		msg.PointHash = pt.Hash
 	}
-	var stored *StoredFile
-	if upload != nil {
-		if stored, err = upload(doc.ID); err != nil {
-			return nil, err
-		}
-		msg.AttachmentPath, msg.AttachmentName, msg.AttachmentContentType = &stored.Path, &stored.FileName, &stored.ContentType
-		msg.AttachmentBytes = stored.Bytes
+	if len(uploads) > domain.MaxAnswerFiles {
+		return nil, &domain.PointError{Code: "too-many-files", Reason: "a reply takes up to 8 files"}
 	}
+	stored, err := uploadAll(doc.ID, uploads)
+	if err != nil {
+		return nil, err
+	}
+	msg.Files = messageFiles(stored)
 	if err := s.points.AddMessage(msg, nil); err != nil {
-		stored.discard()
+		discardAll(stored)
 		return nil, err
 	}
 	s.publishPointEvent(msg)
@@ -350,10 +353,14 @@ func (s *DocShareService) publishPointEvent(m *domain.DocPointMessage) {
 
 // MemberMessageAttachment: el mensaje de un adjunto, para un miembro de su
 // organización (lo comprueba quien llama con `OrgID`).
-func (s *DocShareService) MemberMessageAttachment(messageID string) (*domain.DocPointMessage, error) {
+func (s *DocShareService) MemberMessageAttachment(messageID string, n int) (*domain.DocPointMessage, *domain.DocPointMessageFile, error) {
 	m, err := s.points.Message(messageID)
-	if err != nil || m.AttachmentPath == nil {
-		return nil, ErrDocPointNotFound
+	if err != nil {
+		return nil, nil, ErrDocPointNotFound
 	}
-	return m, nil
+	files := m.AttachedFiles()
+	if n < 0 || n >= len(files) {
+		return nil, nil, ErrDocPointNotFound
+	}
+	return m, &files[n], nil
 }

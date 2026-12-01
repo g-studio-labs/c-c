@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -101,6 +102,10 @@ type DocPointMessage struct {
 	AttachmentName        *string `gorm:"type:varchar(255)" json:"attachmentName,omitempty"`
 	AttachmentContentType *string `gorm:"type:varchar(100)" json:"attachmentContentType,omitempty"`
 	AttachmentBytes       int64   `gorm:"not null;default:0" json:"attachmentBytes"`
+	// Files: los ficheros de un mensaje desde que caben varios (P13). Las
+	// columnas `Attachment*` de arriba son las de un mensaje de antes, que se
+	// sigue leyendo igual: AttachedFiles junta las dos.
+	Files []DocPointMessageFile `gorm:"foreignKey:MessageID" json:"-"`
 
 	NameAtTime string `gorm:"type:varchar(60);not null;default:''" json:"nameAtTime"`
 	// BaseHash: el bodyHash de la página que vio quien escribió. BaseStale: si
@@ -113,6 +118,64 @@ type DocPointMessage struct {
 }
 
 func (DocPointMessage) TableName() string { return "doc_point_messages" }
+
+// DocPointMessageFile: un fichero de un mensaje. `Path` es la llave del
+// almacén, aleatoria y nunca el nombre que llegó; `ContentType`, el que dijeron
+// los bytes. `ShareID` e `IPHash` cuentan las subidas por hora en la base, que
+// es lo que vale con dos réplicas (el limitador en memoria no lo ve).
+type DocPointMessageFile struct {
+	ID          string    `gorm:"type:varchar(36);primaryKey"`
+	MessageID   string    `gorm:"type:varchar(36);not null;index"`
+	DocID       string    `gorm:"type:varchar(36);not null;index"`
+	ShareID     *string   `gorm:"type:varchar(36);index:idx_docpointfile_share_time,priority:1"`
+	IPHash      string    `gorm:"type:varchar(64);not null;default:''"`
+	Position    int       `gorm:"not null;default:0"`
+	Path        string    `gorm:"type:varchar(500);not null"`
+	FileName    string    `gorm:"type:varchar(255);not null;default:''"`
+	ContentType string    `gorm:"type:varchar(100);not null;default:''"`
+	Bytes       int64     `gorm:"not null;default:0"`
+	CreatedAt   time.Time `gorm:"not null;index:idx_docpointfile_share_time,priority:2"`
+}
+
+func (DocPointMessageFile) TableName() string { return "doc_point_message_files" }
+
+// AttachedFiles: los ficheros de un mensaje en su orden. El de la columna
+// vieja (un mensaje de antes de que cupieran varios) va primero.
+func (m DocPointMessage) AttachedFiles() []DocPointMessageFile {
+	out := make([]DocPointMessageFile, 0, len(m.Files)+1)
+	if m.AttachmentPath != nil {
+		out = append(out, DocPointMessageFile{
+			MessageID: m.ID, DocID: m.DocID, ShareID: m.ShareID, Path: *m.AttachmentPath,
+			FileName: derefStr(m.AttachmentName), ContentType: derefStr(m.AttachmentContentType),
+			Bytes: m.AttachmentBytes, CreatedAt: m.CreatedAt,
+		})
+	}
+	files := append([]DocPointMessageFile(nil), m.Files...)
+	sort.SliceStable(files, func(i, j int) bool { return files[i].Position < files[j].Position })
+	return append(out, files...)
+}
+
+func derefStr(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+// PointAttachments: lo que se enseña de los ficheros de un mensaje. `url`
+// sólo para un miembro (la ruta con la que su token lo baja), vacío fuera.
+func PointAttachments(m DocPointMessage, url func(n int) string) []PointAttachment {
+	files := m.AttachedFiles()
+	out := make([]PointAttachment, 0, len(files))
+	for i, f := range files {
+		a := PointAttachment{FileName: f.FileName, ContentType: f.ContentType, Bytes: f.Bytes}
+		if url != nil {
+			a.URL = url(i)
+		}
+		out = append(out, a)
+	}
+	return out
+}
 
 // Outside: si lo escribió alguien de fuera, por un enlace.
 func (m DocPointMessage) Outside() bool { return m.ResponderID != nil }
@@ -149,24 +212,27 @@ type PublicPoint struct {
 // PublicPointMessage: un mensaje como lo ve alguien de fuera. El nombre, si es
 // del equipo y si es suyo; nunca de qué enlace, qué responder ni qué usuario.
 type PublicPointMessage struct {
-	ID          string           `json:"id"`
-	Seq         int64            `json:"seq"`
-	PageID      string           `json:"pageId"`
-	Point       string           `json:"point"`
-	Kind        string           `json:"kind"`
-	Name        string           `json:"name"`
-	Team        bool             `json:"team"`
-	Verified    bool             `json:"verified"`
-	ViaAgent    bool             `json:"viaAgent"`
-	Mine        bool             `json:"mine"`
-	Verdict     *string          `json:"verdict,omitempty"`
-	Choice      *string          `json:"choice,omitempty"`
-	AmendedText *string          `json:"amendedText,omitempty"`
-	Body        *string          `json:"body,omitempty"`
-	Status      *string          `json:"status,omitempty"`
-	Attachment  *PointAttachment `json:"attachment,omitempty"`
-	Stale       bool             `json:"stale"`
-	CreatedAt   time.Time        `json:"createdAt"`
+	ID          string  `json:"id"`
+	Seq         int64   `json:"seq"`
+	PageID      string  `json:"pageId"`
+	Point       string  `json:"point"`
+	Kind        string  `json:"kind"`
+	Name        string  `json:"name"`
+	Team        bool    `json:"team"`
+	Verified    bool    `json:"verified"`
+	ViaAgent    bool    `json:"viaAgent"`
+	Mine        bool    `json:"mine"`
+	Verdict     *string `json:"verdict,omitempty"`
+	Choice      *string `json:"choice,omitempty"`
+	AmendedText *string `json:"amendedText,omitempty"`
+	Body        *string `json:"body,omitempty"`
+	Status      *string `json:"status,omitempty"`
+	// Attachment: el primero, para quien lee de antes de P13. Attachments:
+	// todos, en orden; el índice es el `{n}` de su ruta.
+	Attachment  *PointAttachment  `json:"attachment,omitempty"`
+	Attachments []PointAttachment `json:"attachments,omitempty"`
+	Stale       bool              `json:"stale"`
+	CreatedAt   time.Time         `json:"createdAt"`
 }
 
 // PointAttachment: lo que se enseña del adjunto de un mensaje.
@@ -174,6 +240,7 @@ type PointAttachment struct {
 	FileName    string `json:"fileName"`
 	ContentType string `json:"contentType"`
 	Bytes       int64  `json:"bytes"`
+	URL         string `json:"url,omitempty"`
 }
 
 // PointConsensus: lo que dicen las respuestas, calculado y nunca guardado (D5).
@@ -227,7 +294,7 @@ func Consensus(kind string, msgs []DocPointMessage) PointConsensus {
 		if !m.Outside() || m.Kind == PointMsgStatus {
 			continue
 		}
-		if (m.Body != nil && *m.Body != "") || m.AttachmentPath != nil {
+		if (m.Body != nil && *m.Body != "") || len(m.AttachedFiles()) > 0 {
 			answered = true
 		}
 		if m.Verdict == nil && m.Choice == nil {
@@ -330,6 +397,9 @@ type PointAnswer struct {
 	Choice      *string `json:"choice,omitempty"`
 	AmendedText *string `json:"amendedText,omitempty"`
 	Body        *string `json:"body,omitempty"`
+	// ClientIP: de dónde llegó, para el tope de subidas por hora. Nunca viaja
+	// en JSON ni se guarda en claro.
+	ClientIP string `json:"-"`
 }
 
 // PointError: un «no» con su motivo legible. Code es la clave estable que lee
@@ -402,7 +472,8 @@ func runes(s string) int { return len([]rune(s)) }
 //   - elegir: una de las opciones, o `reject` («ninguna»); «con este texto»
 //     también vale con una opción.
 //   - dato: texto y/o adjunto.
-//   - todos: un comentario solo.
+//   - todos los puntos: un comentario solo, y ficheros (P13: «súbanla aquí»
+//     tiene que ser cierto en cualquier punto). El comentario general no.
 func NormalizeAnswer(a PointAnswer, point *DocPagePoint, withFile bool) (PointAnswer, error) {
 	a.Name = CleanName(a.Name)
 	if a.Name == "" {
@@ -459,16 +530,10 @@ func NormalizeAnswer(a PointAnswer, point *DocPagePoint, withFile bool) (PointAn
 		if a.Choice != nil {
 			return notAllowed("this point is approved or rejected, not chosen")
 		}
-		if withFile {
-			return notAllowed("this point does not take a file")
-		}
 		if a.AmendedText != nil && (a.Verdict == nil || *a.Verdict != VerdictApprove) {
 			return notAllowed("an amended text goes with a yes")
 		}
 	case PointKindChoose:
-		if withFile {
-			return notAllowed("this point does not take a file")
-		}
 		if a.Verdict != nil && *a.Verdict == VerdictApprove {
 			return notAllowed("this point is answered by choosing an option")
 		}
@@ -549,16 +614,17 @@ type MemberPoint struct {
 }
 
 type MemberPointMessage struct {
-	ID          string           `json:"id"`
-	Seq         int64            `json:"seq"`
-	Kind        string           `json:"kind"`
-	Author      PointAuthor      `json:"author"`
-	Verdict     *string          `json:"verdict,omitempty"`
-	Choice      *string          `json:"choice,omitempty"`
-	AmendedText *string          `json:"amendedText,omitempty"`
-	Body        *string          `json:"body,omitempty"`
-	Status      *string          `json:"status,omitempty"`
-	Attachment  *PointAttachment `json:"attachment,omitempty"`
+	ID          string            `json:"id"`
+	Seq         int64             `json:"seq"`
+	Kind        string            `json:"kind"`
+	Author      PointAuthor       `json:"author"`
+	Verdict     *string           `json:"verdict,omitempty"`
+	Choice      *string           `json:"choice,omitempty"`
+	AmendedText *string           `json:"amendedText,omitempty"`
+	Body        *string           `json:"body,omitempty"`
+	Status      *string           `json:"status,omitempty"`
+	Attachment  *PointAttachment  `json:"attachment,omitempty"`
+	Attachments []PointAttachment `json:"attachments,omitempty"`
 	// BaseHashStale: quien escribió veía otra versión de la página.
 	BaseHashStale bool `json:"baseHashStale"`
 	// Stale: el punto cambió de texto desde que se escribió esto.

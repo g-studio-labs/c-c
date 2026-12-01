@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	"github.com/guz-studio/cac/backend/internal/core/repository"
@@ -442,24 +443,195 @@ func TestAMessageAttachmentOpensOnlyWhereItsMessageIsVisible(t *testing.T) {
 	if out.Attachment == nil || out.Attachment.FileName != "faro.jpg" {
 		t.Fatalf("the answer has no attachment: %+v", out)
 	}
-	if _, err := f.svc.PublicMessageAttachment(client.Link, out.ID); err != nil {
+	if _, err := f.svc.PublicMessageAttachment(client.Link, out.ID, 0); err != nil {
 		t.Errorf("its own link: %v", err)
 	}
-	if _, err := f.svc.PublicMessageAttachment(team.Link, out.ID); err != nil {
+	if _, err := f.svc.PublicMessageAttachment(team.Link, out.ID, 0); err != nil {
 		t.Errorf("a link that sees the page: %v", err)
 	}
-	if _, err := f.svc.PublicMessageAttachment(other.Link, out.ID); !errors.Is(err, ErrDocShareInvalid) {
+	if _, err := f.svc.PublicMessageAttachment(other.Link, out.ID, 0); !errors.Is(err, ErrDocShareInvalid) {
 		t.Errorf("another audience opens it: %v", err)
 	}
-	if _, err := f.svc.PublicMessageAttachment(client.Link, "00000000-0000-0000-0000-000000000000"); !errors.Is(err, ErrDocShareInvalid) {
+	if _, err := f.svc.PublicMessageAttachment(client.Link, "00000000-0000-0000-0000-000000000000", 0); !errors.Is(err, ErrDocShareInvalid) {
 		t.Errorf("an unknown message: %v", err)
 	}
-	// Un fichero en un punto que no lo admite no se sube.
+	if _, err := f.svc.PublicMessageAttachment(client.Link, out.ID, 1); !errors.Is(err, ErrDocShareInvalid) {
+		t.Errorf("a file past the last one: %v", err)
+	}
+	// El comentario general de la página sigue sin fichero, y no se sube.
 	called := false
-	_, err = f.svc.Respond(client.Link, respondKey(1), domain.PointAnswer{PageID: p.ID, Point: "1.1", Name: "Dr.", Verdict: strp("approve")}, 10,
+	_, err = f.svc.Respond(client.Link, respondKey(1), domain.PointAnswer{PageID: p.ID, Name: "Dr.", Body: strp("bien")}, 10,
 		func(string) (*StoredFile, error) { called = true; return nil, nil })
 	if pointErrCode(err) != domain.PointErrFieldNotAllowed || called {
-		t.Errorf("a file on an approve point: %v (uploaded %v)", err, called)
+		t.Errorf("a file on the general comment: %v (uploaded %v)", err, called)
+	}
+}
+
+func fakeUpload(name string, discarded *int) Uploader {
+	return func(docID string) (*StoredFile, error) {
+		return &StoredFile{Path: "docs/" + docID + "/responses/" + name, FileName: name, ContentType: "image/jpeg", Bytes: 10,
+			Discard: func() {
+				if discarded != nil {
+					*discarded++
+				}
+			}}, nil
+	}
+}
+
+// P13: un sí con fotos. Cualquier punto admite ficheros (aquí uno de aprobar
+// y uno de elegir), varios por respuesta, en el orden en que llegaron; el
+// dueño los ve todos con su ruta, y un mensaje de antes (con el fichero en
+// las columnas viejas) se sigue leyendo como uno.
+//
+// Roturas que atrapa: volver a negar el fichero en aprobar o elegir; guardar
+// sólo el primero; perder el orden; dejar de leer el fichero de un mensaje
+// viejo.
+func TestAnAnswerCarriesSeveralFilesOnAnyPointAndAnOldOneStillReads(t *testing.T) {
+	f := newShareFixture(t)
+	p := f.page(t, f.list, "Propuesta", proposal, nil)
+	sh := f.respondShare(t, p, domain.DocShareSeesLink, "Equipo")
+	out, err := f.svc.Respond(sh.Link, respondKey(0),
+		domain.PointAnswer{PageID: p.ID, Point: "1.1", Name: "Ana", Verdict: strp("approve"), Body: strp("con nuestra foto")}, 30,
+		fakeUpload("a.jpg", nil), fakeUpload("b.jpg", nil), fakeUpload("c.jpg", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Attachments) != 3 || out.Attachments[0].FileName != "a.jpg" || out.Attachments[2].FileName != "c.jpg" ||
+		out.Attachment == nil || out.Attachment.FileName != "a.jpg" || out.Attachments[0].URL != "" {
+		t.Fatalf("the answer's files: %+v / %+v", out.Attachments, out.Attachment)
+	}
+	for n, want := range []string{"a.jpg", "b.jpg", "c.jpg"} {
+		file, err := f.svc.PublicMessageAttachment(sh.Link, out.ID, n)
+		if err != nil || !strings.HasSuffix(file.Path, "/"+want) {
+			t.Errorf("file %d: %+v %v", n, file, err)
+		}
+		if _, member, err := f.svc.MemberMessageAttachment(out.ID, n); err != nil || member.FileName != want {
+			t.Errorf("member file %d: %+v %v", n, member, err)
+		}
+	}
+	if _, err := f.svc.Respond(sh.Link, respondKey(0),
+		domain.PointAnswer{PageID: p.ID, Point: "2", Name: "Ana", Choice: strp("A")}, 10, fakeUpload("d.jpg", nil)); err != nil {
+		t.Fatalf("a file on a choose point: %v", err)
+	}
+
+	old := &domain.DocPointMessage{ID: "11111111-1111-1111-1111-111111111111", Seq: 100, OrgID: p.OrgID, DocID: p.DocID, PageID: p.ID, PointID: "3", ShareID: &sh.ID,
+		ResponderID: strp("legacy"), NameAtTime: "Pato", AttachmentPath: strp("docs/x/responses/old.pdf"),
+		AttachmentName: strp("old.pdf"), AttachmentContentType: strp("application/pdf"), AttachmentBytes: 7}
+	if err := f.db.Create(old).Error; err != nil {
+		t.Fatal(err)
+	}
+	if file, err := f.svc.PublicMessageAttachment(sh.Link, old.ID, 0); err != nil || file.Path != "docs/x/responses/old.pdf" || file.ContentType != "application/pdf" {
+		t.Errorf("the old message's file: %+v %v", file, err)
+	}
+	pts, err := f.svc.MemberPoints(f.docOf(t, p), p.ID, 0, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string][]domain.PointAttachment{}
+	for _, pt := range pts.Points {
+		for _, m := range pt.Messages {
+			if len(m.Attachments) > 0 {
+				seen[pt.ID] = m.Attachments
+			}
+		}
+	}
+	if got := seen["1.1"]; len(got) != 3 || got[1].URL != "/api/v1/doc-point-messages/"+out.ID+"/attachments/1" {
+		t.Errorf("the owner sees: %+v", got)
+	}
+	if got := seen["3"]; len(got) != 1 || got[0].FileName != "old.pdf" || got[0].URL != "/api/v1/doc-point-messages/"+old.ID+"/attachments/0" {
+		t.Errorf("the owner sees the old file: %+v", got)
+	}
+}
+
+// Todo o nada: si el segundo fichero no sube, el primero se borra, el tercero
+// no se intenta y no queda mensaje.
+//
+// Rotura que atrapa: guardar el mensaje con los que subieron, o dejarlos
+// huérfanos en el almacén.
+func TestAFailedUploadTakesTheOthersWithIt(t *testing.T) {
+	f := newShareFixture(t)
+	p := f.page(t, f.list, "Propuesta", proposal, nil)
+	sh := f.respondShare(t, p, domain.DocShareSeesLink, "")
+	discarded, third := 0, false
+	_, err := f.svc.Respond(sh.Link, respondKey(0), domain.PointAnswer{PageID: p.ID, Point: "3", Name: "Ana"}, 30,
+		fakeUpload("a.jpg", &discarded),
+		func(string) (*StoredFile, error) { return nil, &domain.PointError{Code: "file-rejected", Reason: "no"} },
+		func(string) (*StoredFile, error) { third = true; return nil, nil })
+	if pointErrCode(err) != "file-rejected" || discarded != 1 || third {
+		t.Fatalf("a failed upload: %v (deleted %d, third tried %v)", err, discarded, third)
+	}
+	var n int64
+	f.db.Model(&domain.DocPointMessage{}).Count(&n)
+	if n != 0 {
+		t.Fatalf("%d messages were stored", n)
+	}
+}
+
+// Más de ocho ficheros no entran, y no se sube ninguno.
+func TestNineFilesAreRefusedBeforeUploading(t *testing.T) {
+	f := newShareFixture(t)
+	p := f.page(t, f.list, "Propuesta", proposal, nil)
+	sh := f.respondShare(t, p, domain.DocShareSeesLink, "")
+	uploaded := 0
+	ups := make([]Uploader, domain.MaxAnswerFiles+1)
+	for i := range ups {
+		ups[i] = func(string) (*StoredFile, error) { uploaded++; return &StoredFile{Path: "x", Bytes: 1}, nil }
+	}
+	_, err := f.svc.Respond(sh.Link, respondKey(0), domain.PointAnswer{PageID: p.ID, Point: "3", Name: "Ana"}, 9, ups...)
+	if pointErrCode(err) != "too-many-files" || uploaded != 0 {
+		t.Fatalf("nine files: %v (uploaded %d)", err, uploaded)
+	}
+	if _, err := f.svc.Respond(sh.Link, respondKey(0), domain.PointAnswer{PageID: p.ID, Point: "3", Name: "Ana"}, 8, ups[1:]...); err != nil {
+		t.Fatalf("eight files: %v", err)
+	}
+}
+
+// El tope de ficheros por hora se cuenta en la base, de la IP en el enlace y
+// del enlace entero, así que vale igual con dos réplicas; pasada la hora,
+// vuelve a dejar. Y el de por vida cuenta ficheros, no mensajes.
+//
+// Roturas que atrapa: contar por mensaje y no por fichero; no mirar la IP;
+// una ventana que no caduca; contar sólo la columna vieja.
+func TestTheHourlyFileCapIsCountedInTheDatabase(t *testing.T) {
+	f := newShareFixture(t)
+	p := f.page(t, f.list, "Propuesta", proposal, nil)
+	sh := f.respondShare(t, p, domain.DocShareSeesLink, "")
+	defer func(a, b, c int64) { shareIPMaxFilesPerHour, shareMaxFilesPerHour, shareMaxAttachments = a, b, c }(
+		shareIPMaxFilesPerHour, shareMaxFilesPerHour, shareMaxAttachments)
+	shareIPMaxFilesPerHour, shareMaxFilesPerHour = 3, 5
+	clock := time.Now().UTC()
+	f.svc.now = func() time.Time { return clock }
+	send := func(key int, ip string, files int) (bool, error) {
+		uploaded := false
+		ups := make([]Uploader, files)
+		for i := range ups {
+			ups[i] = func(docID string) (*StoredFile, error) {
+				uploaded = true
+				return &StoredFile{Path: "docs/" + docID + "/responses/r.jpg", FileName: "r.jpg", ContentType: "image/jpeg", Bytes: 1}, nil
+			}
+		}
+		_, err := f.svc.Respond(sh.Link, respondKey(key), domain.PointAnswer{PageID: p.ID, Point: "3", Name: "Ana", ClientIP: ip}, int64(files), ups...)
+		return uploaded, err
+	}
+	if _, err := send(0, "203.0.113.1", 2); err != nil {
+		t.Fatal(err)
+	}
+	if up, err := send(1, "203.0.113.1", 2); !errors.Is(err, ErrDocShareUploadRate) || up {
+		t.Fatalf("a fourth file from the same IP in the hour: %v (uploaded %v)", err, up)
+	}
+	if _, err := send(1, "203.0.113.2", 3); err != nil {
+		t.Fatalf("another IP: %v", err)
+	}
+	if up, err := send(2, "203.0.113.3", 1); !errors.Is(err, ErrDocShareUploadRate) || up {
+		t.Fatalf("a sixth file on the link in the hour: %v (uploaded %v)", err, up)
+	}
+	clock = clock.Add(61 * time.Minute)
+	if _, err := send(2, "203.0.113.1", 3); err != nil {
+		t.Fatalf("after the hour: %v", err)
+	}
+	shareIPMaxFilesPerHour, shareMaxFilesPerHour, shareMaxAttachments = 100, 100, 9
+	if up, err := send(3, "203.0.113.4", 2); !errors.Is(err, ErrDocShareFull) || up {
+		t.Fatalf("eight files stored and two more with a lifetime cap of nine: %v (uploaded %v)", err, up)
 	}
 }
 

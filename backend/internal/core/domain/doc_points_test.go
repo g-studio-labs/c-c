@@ -346,12 +346,16 @@ func docPointWireContract() map[string]any {
 		Counts:  map[string]int{"A": 1, "B": 2, "reject": 1},
 		Amended: []ConsensusAmend{{Name: "Ana", Text: "Nuevo texto"}},
 	}
-	attachment := &PointAttachment{FileName: "foto.png", ContentType: "image/png", Bytes: 2048}
+	files := []PointAttachment{
+		{FileName: "foto.png", ContentType: "image/png", Bytes: 2048, URL: "/api/v1/doc-point-messages/m1/attachments/0"},
+		{FileName: "plano.pdf", ContentType: "application/pdf", Bytes: 4096, URL: "/api/v1/doc-point-messages/m1/attachments/1"},
+	}
+	attachment := &files[0]
 	member := MemberPointMessage{
 		ID: "m1", Seq: 7, Kind: PointMsgMessage,
 		Author:  PointAuthor{Name: "Ana", External: true, Verified: false, ViaAgent: false, Audience: "Equipo de ejemplo"},
 		Verdict: &verdict, Choice: &choice, AmendedText: &amended, Body: &body, Status: &status,
-		Attachment: attachment, BaseHashStale: true, Stale: true, CreatedAt: at,
+		Attachment: attachment, Attachments: files, BaseHashStale: true, Stale: true, CreatedAt: at,
 	}
 	points := MemberPoints{
 		Points: []MemberPoint{{

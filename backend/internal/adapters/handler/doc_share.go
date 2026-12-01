@@ -8,12 +8,14 @@ import (
 	"io"
 	"log"
 	"mime"
+	"mime/multipart"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"github.com/guz-studio/cac/backend/internal/adapters/imageservice"
 	"github.com/guz-studio/cac/backend/internal/adapters/mediastore"
@@ -57,8 +59,15 @@ type docShareHandler struct {
 	docs    *service.DocService
 	store   *mediastore.Store
 	bin     fileDeleter
+	src     fileGetter
 	images  *imageservice.Client
 	limiter *ingestLimiter
+}
+
+// fileGetter: lo que servir un fichero necesita del almacén. Aparte de
+// `store` para que una prueba vea las cabeceras sin un S3.
+type fileGetter interface {
+	Get(ctx context.Context, key string) (*mediastore.Object, error)
 }
 
 // fileDeleter: lo único que la respuesta rechazada necesita del almacén.
@@ -69,7 +78,9 @@ type fileDeleter interface {
 
 func NewDocShareHandler(svc *service.DocShareService, docs *service.DocService, store *mediastore.Store) DocShareHandler {
 	h := &docShareHandler{svc: svc, docs: docs, store: store, limiter: newIngestLimiter()}
-	if store != nil {
+	if store != nil && store.Enabled() {
+		h.bin, h.src = store, store
+	} else if store != nil {
 		h.bin = store
 	}
 	return h
@@ -304,7 +315,7 @@ func writePointError(w http.ResponseWriter, err error) {
 	switch pe.Code {
 	case domain.PointErrUnknown, domain.PointErrFieldNotAllowed:
 		status = http.StatusUnprocessableEntity
-	case domain.PointErrTooLong:
+	case domain.PointErrTooLong, errTooManyFiles:
 		status = http.StatusRequestEntityTooLarge
 	}
 	SendErrorResponse(w, status, pe.Reason, pe.Code)
@@ -318,6 +329,8 @@ func publicShareError(w http.ResponseWriter, err error) {
 		SendErrorResponse(w, http.StatusForbidden, "This link is for reading; it does not take answers", "share-read-only")
 	case errors.Is(err, service.ErrDocShareFull):
 		SendErrorResponse(w, http.StatusTooManyRequests, "This link has taken all the answers it can; ask for a new one", "share-full")
+	case errors.Is(err, service.ErrDocShareUploadRate):
+		SendErrorResponse(w, http.StatusTooManyRequests, "Too many files from this link in the last hour; wait a while", "upload-rate")
 	case isPointError(err):
 		writePointError(w, err)
 	default:
@@ -363,7 +376,7 @@ func (h *docShareHandler) PublicActivity(w http.ResponseWriter, r *http.Request)
 const maxAnswerJSON = domain.MaxSharedAnswerKB << 10
 
 // PublicRespond: contestar a un punto. JSON (≤16 KB, sin campos que no sean
-// los suyos) o multipart con `file`.
+// los suyos) o multipart con uno o varios `file` (hasta 8).
 func (h *docShareHandler) PublicRespond(w http.ResponseWriter, r *http.Request) {
 	token := r.Header.Get(DocShareHeader)
 	key := r.Header.Get(DocResponderHeader)
@@ -377,10 +390,10 @@ func (h *docShareHandler) PublicRespond(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var (
-		ans    domain.PointAnswer
-		upload service.Uploader
-		size   int64
-		ok     bool
+		ans     domain.PointAnswer
+		uploads []service.Uploader
+		size    int64
+		ok      bool
 	)
 	if withFile {
 		// Antes de leer hasta 30 MB: un enlace malo o de leer no gasta la subida.
@@ -394,8 +407,9 @@ func (h *docShareHandler) PublicRespond(w http.ResponseWriter, r *http.Request) 
 		ans = domain.PointAnswer{
 			PageID: r.FormValue("pageId"), Point: r.FormValue("point"), BaseHash: r.FormValue("baseHash"),
 			Name: r.FormValue("name"), Body: optionalForm(r, "body"),
+			Verdict: optionalForm(r, "verdict"), Choice: optionalForm(r, "choice"), AmendedText: optionalForm(r, "amendedText"),
 		}
-		if upload, size, ok = h.formFile(w, r); !ok {
+		if uploads, size, ok = h.formFiles(w, r); !ok {
 			return
 		}
 	} else {
@@ -415,7 +429,8 @@ func (h *docShareHandler) PublicRespond(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	out, err := h.svc.Respond(token, key, ans, size, upload)
+	ans.ClientIP = clientIP(r)
+	out, err := h.svc.Respond(token, key, ans, size, uploads...)
 	if err != nil {
 		publicShareError(w, err)
 		return
@@ -424,61 +439,118 @@ func (h *docShareHandler) PublicRespond(w http.ResponseWriter, r *http.Request) 
 	SendResult(w, http.StatusCreated, domain.APIResponse[*domain.PublicPointMessage]{Success: true, Data: out})
 }
 
-// readForm lee un formulario con fichero, con el tope de un adjunto.
+// errTooManyFiles: el código de una respuesta con más ficheros de los que caben.
+const errTooManyFiles = "too-many-files"
+
+// maxFormMemory: lo que un formulario guarda en memoria al leerlo; el resto va
+// a ficheros temporales.
+const maxFormMemory = 8 << 20
+
+// readForm lee un formulario con ficheros, con el tope de todos juntos. Lo
+// que pasa del tope no se lee: MaxBytesReader corta antes.
 func (h *docShareHandler) readForm(w http.ResponseWriter, r *http.Request) bool {
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(attachmentReadWindow))
-	r.Body = http.MaxBytesReader(w, r.Body, maxAttachmentBytes+maxAnswerJSON)
-	if err := r.ParseMultipartForm(maxAttachmentBytes); err != nil {
-		SendErrorResponse(w, http.StatusRequestEntityTooLarge, "The file is larger than 30 MB or the form is broken", "too-large")
+	r.Body = http.MaxBytesReader(w, r.Body, domain.MaxAnswerFilesBytes+maxAnswerJSON)
+	if err := r.ParseMultipartForm(maxFormMemory); err != nil {
+		SendErrorResponse(w, http.StatusRequestEntityTooLarge, "The files are larger than 50 MB together or the form is broken", "too-large")
 		return false
 	}
 	return true
 }
 
-// formFile: el `file` del formulario, listo para subir a
-// `docs/<docID>/responses/` cuando el servicio haya dicho que sí.
-func (h *docShareHandler) formFile(w http.ResponseWriter, r *http.Request) (service.Uploader, int64, bool) {
-	file, header, err := r.FormFile("file")
-	if err != nil {
+// formFiles: los `file` del formulario, cada uno comprobado por sus bytes y
+// listo para subir a `docs/<docID>/responses/` cuando el servicio haya dicho
+// que sí. Todo o nada: un fichero malo tumba la respuesta antes de subir
+// ninguno.
+func (h *docShareHandler) formFiles(w http.ResponseWriter, r *http.Request) ([]service.Uploader, int64, bool) {
+	headers := r.MultipartForm.File["file"]
+	switch {
+	case len(headers) == 0:
 		SendErrorResponse(w, http.StatusBadRequest, "The form has no file", "missing-file")
 		return nil, 0, false
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxAttachmentBytes+1))
-	if err != nil || int64(len(data)) > maxAttachmentBytes {
-		SendErrorResponse(w, http.StatusRequestEntityTooLarge, "The file is larger than 30 MB", "too-large")
+	case len(headers) > domain.MaxAnswerFiles:
+		SendErrorResponse(w, http.StatusRequestEntityTooLarge, "An answer takes up to 8 files", errTooManyFiles)
 		return nil, 0, false
+	}
+	type checked struct {
+		name, contentType string
+		data              []byte
+	}
+	files := make([]checked, 0, len(headers))
+	var total int64
+	for _, header := range headers {
+		data, err := readPart(header)
+		if err != nil || int64(len(data)) > domain.MaxAnswerFileBytes {
+			SendErrorResponse(w, http.StatusRequestEntityTooLarge, "A file is larger than 30 MB", "too-large")
+			return nil, 0, false
+		}
+		total += int64(len(data))
+		if total > domain.MaxAnswerFilesBytes {
+			SendErrorResponse(w, http.StatusRequestEntityTooLarge, "The files are larger than 50 MB together", "too-large")
+			return nil, 0, false
+		}
+		ct := domain.SniffAnswerFile(data)
+		if ct == "" {
+			SendErrorResponse(w, http.StatusUnsupportedMediaType, "Only photos (PNG, JPEG, WebP) and PDF are accepted", "file-type")
+			return nil, 0, false
+		}
+		files = append(files, checked{name: domain.CleanAnswerFileName(header.Filename, ct), contentType: ct, data: data})
 	}
 	if h.images == nil || !h.images.Enabled() {
 		SendErrorResponse(w, http.StatusServiceUnavailable, "Files cannot be received right now", "image-service-not-configured")
 		return nil, 0, false
 	}
-	upload := func(docID string) (*service.StoredFile, error) {
+	uploads := make([]service.Uploader, 0, len(files))
+	for _, f := range files {
+		uploads = append(uploads, h.storeUpload(r, f.name, f.contentType, f.data))
+	}
+	return uploads, total, true
+}
+
+func readPart(header *multipart.FileHeader) ([]byte, error) {
+	if header.Size > domain.MaxAnswerFileBytes {
+		return nil, errors.New("too large")
+	}
+	file, err := header.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return io.ReadAll(io.LimitReader(file, domain.MaxAnswerFileBytes+1))
+}
+
+// storeUpload: la subida de un fichero ya comprobado. Al almacén va con un
+// nombre aleatorio y el tipo de sus bytes; el nombre limpio sólo se guarda
+// para enseñarlo.
+func (h *docShareHandler) storeUpload(r *http.Request, name, contentType string, data []byte) service.Uploader {
+	return func(docID string) (*service.StoredFile, error) {
 		// Sin cancelar con la petición: si quien sube corta cuando
 		// image-service ya guardó, nos quedaríamos sin `Key` que borrar.
-		res, err := h.images.UploadFile(context.WithoutCancel(r.Context()), header.Filename, header.Header.Get("Content-Type"), data, "docs/"+docID+"/responses")
+		res, err := h.images.UploadFile(context.WithoutCancel(r.Context()), uuid.NewString()+domain.AnswerFileExt(contentType), contentType, data, "docs/"+docID+"/responses")
 		if err != nil {
 			return nil, &domain.PointError{Code: "file-rejected", Reason: "that file type is not accepted"}
 		}
 		key := res.Key
 		return &service.StoredFile{
-			Path: key, FileName: header.Filename, ContentType: res.ContentType, Bytes: res.Bytes,
+			Path: key, FileName: name, ContentType: contentType, Bytes: int64(len(data)),
 			// Sin el contexto de la petición: quien subió puede haberse ido
 			// ya, y el borrado tiene que llegar igual.
-			Discard: func() {
-				// Sin almacén no hay forma de borrar: que se vea, no que calle.
-				if h.bin == nil {
-					log.Printf("doc share: a refused answer left its file in the store (no store to delete from): %s", key)
-					return
-				}
-				// Sólo la llave: el error del SDK puede llevar el host del bucket.
-				if err := h.bin.Delete(context.Background(), key); err != nil {
-					log.Printf("doc share: a refused answer left its file in the store: %s", key)
-				}
-			},
+			Discard: func() { h.discard(key) },
 		}, nil
 	}
-	return upload, int64(len(data)), true
+}
+
+// discard borra del almacén el fichero de una respuesta rechazada.
+func (h *docShareHandler) discard(key string) {
+	// Sin almacén no hay forma de borrar: que se vea, no que calle.
+	if h.bin == nil {
+		log.Printf("doc share: a refused answer left its file in the store (no store to delete from): %s", key)
+		return
+	}
+	// Sólo la llave: el error del SDK puede llevar el host del bucket.
+	if err := h.bin.Delete(context.Background(), key); err != nil {
+		log.Printf("doc share: a refused answer left its file in the store: %s", key)
+	}
 }
 
 func optionalForm(r *http.Request, name string) *string {
@@ -510,12 +582,26 @@ func (h *docShareHandler) PublicMessageAttachment(w http.ResponseWriter, r *http
 	if !h.allow(w, r, token) {
 		return
 	}
-	m, err := h.svc.PublicMessageAttachment(token, chi.URLParam(r, "id"))
+	f, err := h.svc.PublicMessageAttachment(token, chi.URLParam(r, "id"), fileIndex(r))
 	if err != nil {
 		publicShareError(w, err)
 		return
 	}
-	h.serveStored(w, r, *m.AttachmentPath, deref(m.AttachmentContentType), deref(m.AttachmentName), true)
+	h.serveStored(w, r, f.Path, f.ContentType, f.FileName, true)
+}
+
+// fileIndex: el `{n}` de la ruta, o 0 en la ruta de antes (`…/attachment`),
+// que sigue sirviendo el primero. Algo que no es un número no abre nada.
+func fileIndex(r *http.Request) int {
+	raw := chi.URLParam(r, "n")
+	if raw == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || raw != strconv.Itoa(n) {
+		return -1
+	}
+	return n
 }
 
 func deref(p *string) string {
@@ -529,18 +615,20 @@ func deref(p *string) string {
 // respuesta de fuera va siempre con `attachment`, `nosniff` y CSP `sandbox`,
 // sea del tipo que sea; la página lo baja como blob y lo pinta en un <img>.
 func (h *docShareHandler) serveStored(w http.ResponseWriter, r *http.Request, path, contentType, fileName string, untrusted bool) {
-	if h.store == nil || !h.store.Enabled() {
+	if h.src == nil {
 		SendErrorResponse(w, http.StatusServiceUnavailable, "Attachment storage unavailable", "store-disabled")
 		return
 	}
-	obj, err := h.store.Get(r.Context(), path)
+	obj, err := h.src.Get(r.Context(), path)
 	if err != nil {
 		SendErrorResponse(w, http.StatusBadGateway, "Failed to fetch attachment", "store-failed")
 		return
 	}
 	defer obj.Body.Close()
+	// Uno de fuera va con el tipo que dijeron sus bytes al subir, nunca con
+	// el que guarde el almacén.
 	ct := obj.ContentType
-	if ct == "" {
+	if untrusted || ct == "" {
 		ct = contentType
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -557,11 +645,12 @@ func (h *docShareHandler) serveStored(w http.ResponseWriter, r *http.Request, pa
 }
 
 // setUntrustedFileHeaders: las cabeceras de un fichero que subió alguien sin
-// cuenta. Una imagen conserva su tipo (la página la pinta desde un blob); todo
-// lo demás va como bytes opacos.
+// cuenta. Una imagen o un PDF conservan su tipo (verificado por sus bytes al
+// subir; la página pinta la imagen desde un blob); todo lo demás va como
+// bytes opacos.
 func setUntrustedFileHeaders(w http.ResponseWriter, contentType, fileName string) {
 	ct, _, _ := mime.ParseMediaType(strings.TrimSpace(contentType))
-	if !strings.HasPrefix(ct, "image/") || ct == "image/svg+xml" {
+	if (!strings.HasPrefix(ct, "image/") || ct == "image/svg+xml") && ct != "application/pdf" {
 		ct = "application/octet-stream"
 	}
 	name := strings.NewReplacer("\"", "", "\r", "", "\n", "").Replace(fileName)
