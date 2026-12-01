@@ -137,20 +137,11 @@ func (s *DocShareService) CreateWith(doc *domain.Doc, pageID, userID string, req
 	if len([]rune(sh.Audience)) > domain.MaxShareAudience {
 		return nil, shareRequestError("the audience is longer than 40 characters")
 	}
-	if len(req.Roster) > domain.MaxRosterNames {
-		return nil, shareRequestError("the list of names has more than 30")
+	roster, err := cleanRoster(req.Roster)
+	if err != nil {
+		return nil, err
 	}
-	seen := map[string]bool{}
-	for _, n := range req.Roster {
-		n = domain.CleanName(n)
-		if n == "" || len([]rune(n)) > domain.MaxRosterNameLen {
-			return nil, shareRequestError("each name in the list has 1 to 60 characters")
-		}
-		if !seen[n] {
-			seen[n] = true
-			sh.Roster = append(sh.Roster, n)
-		}
-	}
+	sh.Roster = roster
 	if req.TaskID != nil && *req.TaskID != "" {
 		ok, err := s.points.TaskInOrg(doc.OrgID, *req.TaskID)
 		if err != nil {
@@ -165,6 +156,69 @@ func (s *DocShareService) CreateWith(doc *domain.Doc, pageID, userID string, req
 		return nil, err
 	}
 	out := s.respond(*sh, domain.DocShareCounts{})
+	return &out, nil
+}
+
+// cleanRoster: los mismos topes y la misma limpieza al crear un enlace que al
+// cambiarle los nombres. Los repetidos se quedan en uno.
+func cleanRoster(in []string) ([]string, error) {
+	if len(in) > domain.MaxRosterNames {
+		return nil, shareRequestError("the list of names has more than 30")
+	}
+	out := []string{}
+	seen := map[string]bool{}
+	for _, n := range in {
+		n = domain.CleanName(n)
+		if n == "" || len([]rune(n)) > domain.MaxRosterNameLen {
+			return nil, shareRequestError("each name in the list has 1 to 60 characters")
+		}
+		if !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	return out, nil
+}
+
+// ErrDocShareClosed: el enlace ya no abre nada (revocado o caducado) y se le
+// quiere cambiar algo. 409: a un miembro sí se le dice por qué.
+var ErrDocShareClosed = errors.New("share-closed")
+
+// UpdateRoster cambia la lista de nombres de un enlace de responder sin tocar
+// su token: el enlace que ya tiene el cliente sigue siendo el mismo, y lo que
+// se abra después ofrece la lista nueva. Quitar un nombre no borra lo que
+// contestó: sus mensajes guardan el nombre con el que se escribieron.
+// Quien llama ya comprobó que puede (domain.CanEditDocShareRoster).
+func (s *DocShareService) UpdateRoster(id string, names []string) (*domain.DocShareResponse, error) {
+	sh, err := s.repo.FindByID(id)
+	if err != nil {
+		return nil, err
+	}
+	if !sh.Live(s.now()) {
+		return nil, ErrDocShareClosed
+	}
+	if sh.EffectiveMode() != domain.DocShareModeRespond {
+		return nil, shareRequestError("a read link has no list of names")
+	}
+	roster, err := cleanRoster(names)
+	if err != nil {
+		return nil, err
+	}
+	// La condición va también en la escritura: un revocar que llegue entre la
+	// lectura y aquí no deja un enlace cerrado con la lista cambiada.
+	changed, err := s.repo.UpdateRoster(id, roster, s.now())
+	if err != nil {
+		return nil, err
+	}
+	if !changed {
+		return nil, ErrDocShareClosed
+	}
+	sh.Roster = roster
+	counts, err := s.points.CountsForShare([]string{sh.ID})
+	if err != nil {
+		return nil, err
+	}
+	out := s.respond(*sh, counts[sh.ID])
 	return &out, nil
 }
 
@@ -217,6 +271,7 @@ func (s *DocShareService) ListForOrg(orgID, spaceID string) ([]domain.OrgDocShar
 			Mode: r.EffectiveMode(), Audience: r.Audience, Sees: seesOf(r.DocShare),
 			DocShareCounts: counts[r.ID],
 			Link:           repository.SignDocShareLink(r.ID),
+			Roster:         rosterOf(r.DocShare),
 		})
 	}
 	return out, nil
@@ -237,11 +292,15 @@ func seesOf(sh domain.DocShare) string {
 	return domain.DocShareSeesLink
 }
 
-func (s *DocShareService) respond(sh domain.DocShare, counts domain.DocShareCounts) domain.DocShareResponse {
-	roster := sh.Roster
-	if roster == nil {
-		roster = []string{}
+func rosterOf(sh domain.DocShare) []string {
+	if sh.Roster == nil {
+		return []string{}
 	}
+	return sh.Roster
+}
+
+func (s *DocShareService) respond(sh domain.DocShare, counts domain.DocShareCounts) domain.DocShareResponse {
+	roster := rosterOf(sh)
 	return domain.DocShareResponse{
 		ID: sh.ID, PageID: sh.PageID, ExpiresAt: sh.ExpiresAt,
 		CreatedBy: sh.CreatedBy, CreatedByName: s.docs.AuthorName(sh.CreatedBy),

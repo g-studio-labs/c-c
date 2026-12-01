@@ -363,7 +363,13 @@
     "revokeTitle": "¿Revocar este enlace?",
     "revokeBody": "Deja de abrir la página al momento, también a quien ya lo tenga. No se puede deshacer: para volver a compartirla, crea otro.",
     "revokeAction": "Revocar enlace",
-    "errList": "No se pudieron traer los enlaces de esta página."
+    "errList": "No se pudieron traer los enlaces de esta página.",
+    "editNames": "Editar nombres",
+    "editNamesNote": "El enlace no cambia: quien ya lo tiene sigue usándolo y verá la lista nueva al abrirlo. Quitar un nombre no borra lo que contestó.",
+    "editNamesSave": "Guardar nombres",
+    "editNamesSaving": "Guardando…",
+    "editNamesCancel": "Cancelar",
+    "editNamesSaved": "Nombres guardados. El enlace es el mismo."
   },
   "docPoints": {
     "mode": "Qué deja hacer",

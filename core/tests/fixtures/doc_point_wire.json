@@ -15,6 +15,10 @@
     "audience": "Equipo de ejemplo",
     "sees": "link",
     "link": "s1.firma",
+    "roster": [
+      "Ana",
+      "Beto"
+    ],
     "responseCount": 3,
     "responderCount": 2,
     "lastResponseAt": "2026-11-20T10:00:00Z"

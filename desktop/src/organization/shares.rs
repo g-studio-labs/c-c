@@ -9,10 +9,12 @@ use cac_core::{share_spaces, shares_in_space, text_with, OrgDocShare};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, Selectable as _, Sizable};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::OrgView;
 use crate::backend::Backend;
+use crate::doc_share::{RosterEdit, RosterEditor};
 use crate::lang::{locale, tr};
 use crate::theme::Leading as _;
 
@@ -23,6 +25,8 @@ pub(super) struct SharesTab {
     loading: bool,
     /// El espacio por el que se filtra; `None` es «todos».
     space: Option<String>,
+    /// «Editar nombres» abierto en uno de los enlaces.
+    editing: Option<(Entity<RosterEditor>, Subscription)>,
 }
 
 impl OrgView {
@@ -62,6 +66,27 @@ impl OrgView {
         self.say(said, false, cx);
     }
 
+    /// Abre «Editar nombres» en un enlace de responder (cierra el que
+    /// hubiera abierto). Al guardar, la fila se queda con la lista que
+    /// devolvió el servidor; el enlace es el mismo, así que no se relee.
+    fn edit_share_names(&mut self, share: &OrgDocShare, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = cx.new(|cx| RosterEditor::new(share.id.clone(), share.roster.clone(), window, cx));
+        let share_id = share.id.clone();
+        let heard = cx.subscribe(&editor, move |this, _, event: &RosterEdit, cx| {
+            if let RosterEdit::Saved(roster) = event {
+                if let Some(share) = this.shares.list.as_mut().and_then(|list| list.iter_mut().find(|share| share.id == share_id)) {
+                    share.roster = roster.clone();
+                }
+                let said = tr(cx, "work:docShare.editNamesSaved");
+                this.say(said, false, cx);
+            }
+            this.shares.editing = None;
+            cx.notify();
+        });
+        self.shares.editing = Some((editor, heard));
+        cx.notify();
+    }
+
     /// Revoca un enlace, preguntando antes nombrando la página: quien ya lo
     /// tenga deja de poder abrirla, y no tiene vuelta. Sin el sí no se llama
     /// al servidor.
@@ -94,7 +119,9 @@ impl OrgView {
         let mode = tr(cx, if share.mode == "respond" { "org:shares.modeRespond" } else { "org:shares.modeRead" });
         let answers = text_with(here, "org:shares.answers", &[("n", &share.response_count.to_string())]);
         let id = &share.id;
-        let (route, copy, revoke) = (share.page_route(), share.clone(), share.clone());
+        let (route, copy, revoke, names) = (share.page_route(), share.clone(), share.clone(), share.clone());
+        let editing = self.shares.editing.as_ref().is_some_and(|(editor, _)| editor.read(cx).share_id() == share.id);
+        let editable = share.share_mode() == cac_core::ShareMode::Respond && !editing;
         div()
             .id(SharedString::from(format!("org-share-{id}")))
             .flex()
@@ -145,6 +172,16 @@ impl OrgView {
                     .tooltip(tr(cx, "work:docShare.copy"))
                     .on_click(cx.listener(move |this, _, _, cx| this.copy_share(&copy, cx))),
             )
+            .when(editable, |row| {
+                row.child(
+                    Button::new(SharedString::from(format!("org-share-names-{id}")))
+                        .ghost()
+                        .small()
+                        .icon(Icon::new(Lucide::Users))
+                        .label(tr(cx, "work:docShare.editNames"))
+                        .on_click(cx.listener(move |this, _, window, cx| this.edit_share_names(&names, window, cx))),
+                )
+            })
             .child(
                 Button::new(SharedString::from(format!("org-share-revoke-{id}")))
                     .ghost()
@@ -190,7 +227,14 @@ impl OrgView {
             Some([]) => div().id("org-shares-none").px_3().py_8().rounded(px(12.)).border_1().border_dashed().border_color(border).text_center().text_color(muted).child(tr(cx, "org:shares.none")).test_support().into_any_element(),
             Some(all) => {
                 let shown = shares_in_space(all, chosen.as_deref());
-                div().id("org-shares").flex().flex_col().gap_3().children(shown.into_iter().map(|share| self.render_share(share, cx))).test_support().into_any_element()
+                let mut rows: Vec<AnyElement> = Vec::new();
+                for share in shown {
+                    rows.push(self.render_share(share, cx));
+                    if let Some((editor, _)) = self.shares.editing.as_ref().filter(|(editor, _)| editor.read(cx).share_id() == share.id) {
+                        rows.push(editor.clone().into_any_element());
+                    }
+                }
+                div().id("org-shares").flex().flex_col().gap_3().children(rows).test_support().into_any_element()
             }
         };
         div()

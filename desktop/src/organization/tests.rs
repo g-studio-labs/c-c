@@ -1230,6 +1230,59 @@ fn revoking_a_shared_link_asks_first_and_then_reloads(cx: &mut TestAppContext) {
     stop_stream(cx);
 }
 
+/// «Editar nombres» de un enlace de responder cambia su lista con un PATCH
+/// al mismo enlace —ni crea otro ni revoca—, con la lista entera: sin el
+/// nombre quitado, con el añadido y con lo que se tecleó sin pulsar
+/// «Añadir». Un enlace de leer no lo ofrece, y cancelar no escribe nada
+/// (command-and-control-619).
+///
+/// Roturas que atrapa: el botón en un enlace de leer; guardar con un POST
+/// (un enlace nuevo) o con un DELETE; mandar sólo el nombre nuevo en vez de
+/// la lista; perder lo tecleado sin «Añadir»; que cancelar guarde; que el
+/// editor siga abierto tras guardar.
+#[gpui_kit::test]
+fn editing_the_names_of_a_link_patches_the_same_link_with_the_whole_list(cx: &mut TestAppContext) {
+    let server = org_server("member");
+    let mut respond = a_share("s4", "Propuesta", "a", "Demo");
+    respond["mode"] = json!("respond");
+    respond["roster"] = json!(["Ana", "Luis"]);
+    server.mount(Mock::given(method("GET")).and(path(SHARES)).respond_with(ok(json!([a_share("s1", "Guía de Demo", "a", "Demo"), respond]))));
+    let mut saved = a_share("s4", "Propuesta", "a", "Demo");
+    saved["mode"] = json!("respond");
+    saved["roster"] = json!(["Luis", "Emmanuel", "Bea"]);
+    server.mount(Mock::given(method("PATCH")).and(path("/api/v1/doc-shares/s4")).respond_with(ok(saved)));
+    let (server, window) = open_org_with(server, cx);
+    click(window, "org-tab-shares", cx);
+    wait_until(cx, "salen los enlaces", |cx| on_screen(window, "org-share-s4", cx));
+    assert!(!on_screen(window, "org-share-names-s1", cx), "un enlace de leer ofrece editar nombres");
+
+    click(window, "org-share-names-s4", cx);
+    wait_until(cx, "se abre el editor", |cx| on_screen(window, "roster-edit-s4", cx));
+    click(window, "roster-edit-cancel", cx);
+    cx.run_until_parked();
+    assert!(!on_screen(window, "roster-edit-s4", cx), "cancelar no cerró");
+
+    click(window, "org-share-names-s4", cx);
+    wait_until(cx, "se abre otra vez", |cx| on_screen(window, "roster-edit-s4", cx));
+    click(window, "roster-edit-name-0", cx);
+    type_into(window, "roster-edit-input", "Emmanuel", cx);
+    click(window, "roster-edit-add", cx);
+    type_into(window, "roster-edit-input", "Bea", cx);
+    click(window, "roster-edit-save", cx);
+    wait_until(cx, "guarda y cierra", |cx| count_of(&server, "PATCH", "/api/v1/doc-shares/s4") == 1 && !on_screen(window, "roster-edit-s4", cx));
+
+    let sent: Vec<serde_json::Value> = server
+        .requests()
+        .iter()
+        .filter(|request| request.method.as_str() == "PATCH" && request.url.path() == "/api/v1/doc-shares/s4")
+        .map(|request| serde_json::from_slice(&request.body).unwrap())
+        .collect();
+    assert_eq!(sent, [json!({ "roster": ["Luis", "Emmanuel", "Bea"] })]);
+    let shares_written = server.requests().iter().filter(|request| request.url.path().contains("share") && matches!(request.method.as_str(), "POST" | "DELETE")).count();
+    assert_eq!(shares_written, 0, "creó o revocó un enlace");
+    stop_stream(cx);
+}
+
 /// La pestaña «Mapa de autoridad» lista las reglas con su clase y su fuente,
 /// dice en qué modo está la organización, la ve un miembro y no tiene nada
 /// que escriba.

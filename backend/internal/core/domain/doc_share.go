@@ -89,6 +89,23 @@ const (
 	MaxSharedAnswerKB = 16
 )
 
+// UpdateDocShareRosterRequest: cambiar la lista de nombres de un enlace que
+// ya existe (command-and-control-619). Reemplaza la lista entera.
+type UpdateDocShareRosterRequest struct {
+	Roster []string `json:"roster"`
+}
+
+// CanEditDocShareRoster: quién cambia la lista de nombres de un enlace. Quien
+// lo abrió, si sigue pudiendo escribir en la organización, o un admin de ella.
+// Más estrecho que revocar, que puede cualquiera que lea el documento: cerrar
+// un enlace filtrado es urgente; ofrecer un nombre más a quien responde, no.
+func CanEditDocShareRoster(sh DocShare, userID string, role OrgRole, superadmin bool) bool {
+	if superadmin || role == OrgRoleAdmin {
+		return true
+	}
+	return role.CanWrite() && userID != "" && userID == sh.CreatedBy
+}
+
 // DocShareCounts: lo que lleva contestado un enlace, contado en la base.
 type DocShareCounts struct {
 	ResponseCount  int        `json:"responseCount"`
@@ -135,6 +152,8 @@ type OrgDocShareResponse struct {
 	Audience      string       `json:"audience"`
 	Sees          string       `json:"sees"`
 	Link          string       `json:"link"`
+	// Roster: para editar los nombres desde la lista de la organización.
+	Roster []string `json:"roster"`
 	DocShareCounts
 }
 

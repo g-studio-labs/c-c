@@ -36,6 +36,7 @@ type DocShareHandler interface {
 	List(http.ResponseWriter, *http.Request)
 	ListForOrg(http.ResponseWriter, *http.Request)
 	Revoke(http.ResponseWriter, *http.Request)
+	UpdateRoster(http.ResponseWriter, *http.Request)
 	PublicDoc(http.ResponseWriter, *http.Request)
 	PublicAttachment(http.ResponseWriter, *http.Request)
 	PublicActivity(http.ResponseWriter, *http.Request)
@@ -169,6 +170,8 @@ func shareError(w http.ResponseWriter, err error) {
 		SendErrorResponse(w, http.StatusBadRequest, "A link lasts 24, 168 or 720 hours", "bad-ttl")
 	case isPointError(err):
 		writePointError(w, err)
+	case errors.Is(err, service.ErrDocShareClosed):
+		SendErrorResponse(w, http.StatusConflict, "This link was revoked or has expired; create a new one", "share-closed")
 	case errors.Is(err, repository.ErrDocPageNotFound), errors.Is(err, repository.ErrDocShareNotFound):
 		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
 	default:
@@ -251,6 +254,45 @@ func (h *docShareHandler) Revoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// UpdateRoster: cambiar los nombres que se ofrecen a quien responde, sin
+// tocar el enlace (command-and-control-619). Quien lo abrió o un admin de la
+// organización (domain.CanEditDocShareRoster); otro miembro, 403; quien no es
+// de la organización, 404 como al revocar.
+func (h *docShareHandler) UpdateRoster(w http.ResponseWriter, r *http.Request) {
+	var sh *domain.DocShare
+	user, ok := h.readableDoc(w, r, func() (string, bool) {
+		var err error
+		sh, err = h.svc.Find(chi.URLParam(r, "id"))
+		if err != nil {
+			return "", false
+		}
+		return sh.OrgID, true
+	})
+	if !ok {
+		return
+	}
+	if refuseReader(w, user, sh.OrgID) {
+		return
+	}
+	role, _ := user.RoleInOrg(sh.OrgID)
+	if !domain.CanEditDocShareRoster(*sh, user.UserID, role, user.Superadmin) {
+		SendErrorResponse(w, http.StatusForbidden,
+			"Only whoever created this link or an admin of the organization changes its names", "share-not-yours")
+		return
+	}
+	req, err := ValidateRequest[domain.UpdateDocShareRosterRequest](r)
+	if err != nil {
+		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
+		return
+	}
+	out, err := h.svc.UpdateRoster(sh.ID, req.Roster)
+	if err != nil {
+		shareError(w, err)
+		return
+	}
+	SendResult(w, http.StatusOK, domain.APIResponse[*domain.DocShareResponse]{Success: true, Data: out})
 }
 
 // ─── Público ─────────────────────────────────────────────────────────────────

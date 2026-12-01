@@ -341,5 +341,7 @@
   "reason-required": "Para descartar una pieza sin veredicto hace falta decir por qué: el motivo queda en el registro de la meta.",
   "upload-rate": "Se subieron demasiados archivos con este enlace en la última hora. Espera un rato.",
   "too-many-files": "Caben hasta 8 archivos por respuesta.",
-  "file-type": "Sólo se aceptan fotos (PNG, JPEG, WebP) y PDF."
+  "file-type": "Sólo se aceptan fotos (PNG, JPEG, WebP) y PDF.",
+  "share-closed": "Este enlace ya se revocó o caducó: para cambiarle los nombres, crea otro.",
+  "share-not-yours": "Sólo quien creó el enlace o un admin de la organización cambia sus nombres."
 }
