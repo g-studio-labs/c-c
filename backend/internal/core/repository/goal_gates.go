@@ -78,6 +78,9 @@ func pieceVerdict(db *gorm.DB, id string) (domain.PieceVerdict, error) {
 // curso que todavía no tienen una. Una pieza con su PR cuenta una vez, por la
 // PR; una PR que nombra dos piezas, también una (decisión del orquestador en
 // la 606: sin las piezas en curso, un agente que aún no abrió su PR no pesa).
+// Una pieza cuyo reclamo de sesión venció no cuenta: su agente ya no está, y
+// claim-next se la ofrece a otro (command-and-control-620). Su PR, si la abrió,
+// sí: sigue abierta para el revisor.
 const inFlightSQL = `((SELECT COUNT(DISTINCT (l.repo_id, l.key)) FROM task_git_links l
 		JOIN items rp ON rp.id = l.item_id AND rp.deleted_at IS NULL
 		JOIN goals rg ON rg.id = rp.goal_id AND rg.status = 'active'
@@ -87,6 +90,7 @@ const inFlightSQL = `((SELECT COUNT(DISTINCT (l.repo_id, l.key)) FROM task_git_l
 		JOIN goals rg ON rg.id = rp.goal_id AND rg.status = 'active'
 		WHERE rp.deleted_at IS NULL AND rp.status = 'in_progress'
 			AND rp.reviewer_user_id = %REVIEWER%
+			AND (rp.claim_session IS NULL OR rp.claim_lease_until >= @now)
 			AND NOT EXISTS (SELECT 1 FROM task_git_links l WHERE l.item_id = rp.id
 				AND l.kind = 'pr' AND l.state IN ('open', 'draft'))))`
 
@@ -103,7 +107,7 @@ func (r *GoalRepository) ReviewerLoads(scope ClaimScope) ([]domain.ReviewerLoad,
 		FROM items i JOIN goals g ON g.id = i.goal_id
 		WHERE %SCOPE% AND g.status = 'active' AND `+freePieceSQL+` AND g.spent_usd < g.budget_usd AND `+atCapacitySQL+`
 		GROUP BY i.reviewer_user_id ORDER BY i.reviewer_user_id`, scope),
-		map[string]any{"goal": scope.GoalID, "space": scope.SpaceID}).Scan(&rows).Error
+		scope.args()).Scan(&rows).Error
 	return rows, err
 }
 
@@ -115,7 +119,7 @@ func (r *GoalRepository) SpentGoals(scope ClaimScope) ([]domain.GoalSpend, error
 		WHERE %SCOPE% AND g.status = 'active' AND g.spent_usd >= g.budget_usd
 			AND EXISTS (SELECT 1 FROM items i WHERE i.goal_id = g.id AND `+freePieceSQL+`)
 		ORDER BY g.id`, scope),
-		map[string]any{"goal": scope.GoalID, "space": scope.SpaceID}).Scan(&rows).Error
+		scope.args()).Scan(&rows).Error
 	return rows, err
 }
 

@@ -171,6 +171,10 @@ const (
 	// GoalEntryDiscard lo escribe el servidor cuando una persona, en persona,
 	// cierra una pieza sin veredicto limpio: con su motivo (fase 3).
 	GoalEntryDiscard GoalEntryKind = "discard"
+	// GoalEntryReclaim lo escribe el servidor cuando claim-next le da a otra
+	// sesión una pieza cuyo reclamo venció: con la sesión que la tenía
+	// (command-and-control-620).
+	GoalEntryReclaim GoalEntryKind = "reclaim"
 )
 
 func (k GoalEntryKind) Writable() bool {
