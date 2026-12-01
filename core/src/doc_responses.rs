@@ -423,6 +423,18 @@ impl ShareSees {
     }
 }
 
+/// Las reglas del servidor para una lista de nombres (30, de 1 a 60 letras):
+/// las mismas al crear un enlace que al cambiarle los nombres.
+pub fn validate_roster(roster: &[String]) -> Result<(), ApiError> {
+    if roster.len() > MAX_ROSTER_NAMES {
+        return Err(refused("bad-share", "the list of names has more than 30"));
+    }
+    if roster.iter().any(|name| name.trim().is_empty() || chars(name.trim()) > MAX_ROSTER_NAME_CHARS) {
+        return Err(refused("bad-share", "each name in the list has 1 to 60 characters"));
+    }
+    Ok(())
+}
+
 /// Lo que lleva un enlace nuevo además de su duración.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
@@ -445,13 +457,7 @@ impl ShareOptions {
         if chars(self.audience.trim()) > MAX_AUDIENCE_CHARS {
             return Err(refused("bad-share", "the audience is longer than 40 characters"));
         }
-        if self.roster.len() > MAX_ROSTER_NAMES {
-            return Err(refused("bad-share", "the list of names has more than 30"));
-        }
-        if self.roster.iter().any(|name| name.trim().is_empty() || chars(name.trim()) > MAX_ROSTER_NAME_CHARS) {
-            return Err(refused("bad-share", "each name in the list has 1 to 60 characters"));
-        }
-        Ok(())
+        validate_roster(&self.roster)
     }
 
     /// El cuerpo de crear el enlace. Un enlace de leer sin nada más es el de

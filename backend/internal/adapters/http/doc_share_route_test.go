@@ -29,6 +29,7 @@ func (stubShares) Create(w http.ResponseWriter, r *http.Request)           { ok(
 func (stubShares) List(w http.ResponseWriter, r *http.Request)             { ok(w, r) }
 func (stubShares) ListForOrg(w http.ResponseWriter, r *http.Request)       { ok(w, r) }
 func (stubShares) Revoke(w http.ResponseWriter, r *http.Request)           { ok(w, r) }
+func (stubShares) UpdateRoster(w http.ResponseWriter, r *http.Request)     { ok(w, r) }
 func (stubShares) PublicDoc(w http.ResponseWriter, r *http.Request)        { ok(w, r) }
 func (stubShares) PublicAttachment(w http.ResponseWriter, r *http.Request) { ok(w, r) }
 func (stubShares) PublicActivity(w http.ResponseWriter, r *http.Request)   { ok(w, r) }
@@ -80,7 +81,7 @@ func TestOnlyTheFivePublicDocShareRoutesSkipAuth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if seen != 10 || open != len(public) {
+	if seen != 11 || open != len(public) {
 		t.Fatalf("the walk saw %d routes and %d public ones", seen, open)
 	}
 }

@@ -378,7 +378,7 @@ func docPointWireContract() map[string]any {
 		"orgShare": OrgDocShareResponse{
 			ID: "s1", PageID: "p1", PageTitle: "Propuesta", DocKind: "list", OwnerID: "l1", OwnerName: "App",
 			SpaceID: "e1", SpaceName: "Producto", ExpiresAt: at, CreatedBy: "u1", CreatedByName: "Ana Ruiz",
-			Mode: DocShareModeRespond, Audience: "Equipo de ejemplo", Sees: DocShareSeesLink, Link: "s1.firma",
+			Mode: DocShareModeRespond, Audience: "Equipo de ejemplo", Sees: DocShareSeesLink, Link: "s1.firma", Roster: []string{"Ana", "Beto"},
 			DocShareCounts: DocShareCounts{ResponseCount: 3, ResponderCount: 2, LastResponseAt: &at},
 		},
 		"publicPoint": PublicPoint{

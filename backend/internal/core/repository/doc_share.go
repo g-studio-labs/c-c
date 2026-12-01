@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -49,6 +50,22 @@ func (r *DocShareRepository) Revoke(id string, now time.Time) error {
 	return r.db.Model(&domain.DocShare{}).
 		Where("id = ? AND revoked_at IS NULL", id).
 		Update("revoked_at", now).Error
+}
+
+// UpdateRoster: la lista nueva, sólo si el enlace sigue vivo. Contesta si
+// cambió algo; el token no se toca porque es el id firmado.
+func (r *DocShareRepository) UpdateRoster(id string, roster []string, now time.Time) (bool, error) {
+	if roster == nil {
+		roster = []string{}
+	}
+	raw, err := json.Marshal(roster)
+	if err != nil {
+		return false, err
+	}
+	res := r.db.Model(&domain.DocShare{}).
+		Where("id = ? AND revoked_at IS NULL AND expires_at > ?", id, now).
+		Update("roster", gorm.Expr("?::jsonb", string(raw)))
+	return res.RowsAffected == 1, res.Error
 }
 
 // sharedTreeCTE: la raíz y sus descendientes vivos. El `deleted_at IS NULL` va

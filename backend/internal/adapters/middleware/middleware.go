@@ -578,6 +578,9 @@ var patWritable = []struct {
 	// puede leer los documentos.
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/docs/[^/]+/[^/]+/pages/[^/]+/shares/?$`), domain.ScopeDocsShare},
 	{http.MethodDelete, regexp.MustCompile(`^/api/v1/doc-shares/[^/]+$`), domain.ScopeDocsShare},
+	// Cambiar los nombres de un enlace (command-and-control-619): decide quién
+	// de fuera puede firmar una respuesta, así que el mismo permiso que abrirlo.
+	{http.MethodPatch, regexp.MustCompile(`^/api/v1/doc-shares/[^/]+$`), domain.ScopeDocsShare},
 	// Contestar dentro de un punto de una página compartida, y marcarlo
 	// aplicado o descartado o ponerle su destino oculto
 	// (command-and-control-577, P4). Las dos con el permiso de escribir

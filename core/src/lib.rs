@@ -98,7 +98,7 @@ pub use doc_header::{changes_note_is_said, DocChangesRequested, DocHeader, DocIn
 pub use notes::{note_link_target, note_rows, Note, NoteAsk, NoteAttachment, NoteConflict, NoteDetail, NoteEdit, NoteLeave, NoteLink, NoteProblem, NoteRow, NoteSearch, NoteTrash, NoteTrashItem, NoteTreeItem, Notes, NotesState};
 pub use doc_points::{parse_points, point_chip, point_hash, DocPoint, PointWarning};
 pub use doc_responses::{
-    validate_member_reply, ConsensusAmend, ConsensusVote, MemberPoint, MemberPointMessage, MemberPoints, PointAttachment, PointAuthor, PointConsensus, PointWait, PublicPoint, SetPoint, ShareMode,
+    validate_member_reply, validate_roster, ConsensusAmend, ConsensusVote, MemberPoint, MemberPointMessage, MemberPoints, PointAttachment, PointAuthor, PointConsensus, PointWait, PublicPoint, SetPoint, ShareMode,
     ShareOptions, ShareSees,
 };
 pub use doc_share::{share_spaces, shared_doc_link, shares_in_space, DocShare, DocShares, OrgDocShare, DOC_SHARE_TTLS, WAIT_CHUNK_SECONDS};

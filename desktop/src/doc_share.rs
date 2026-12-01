@@ -47,6 +47,8 @@ pub struct PageShare {
     /// La única tarea que cita la página, con su título, si la cita una sola.
     task: Option<(String, String)>,
     notify_task: bool,
+    /// «Editar nombres» abierto en uno de los enlaces vivos.
+    editing: Option<(Entity<RosterEditor>, Subscription)>,
     focus: FocusHandle,
     _heard: Subscription,
 }
@@ -91,6 +93,146 @@ pub fn add_name(roster: &mut Vec<String>, name: &str) -> bool {
     }
     roster.push(name.to_string());
     true
+}
+
+/// Lo que sale del editor de nombres: la lista que quedó guardada, o nada
+/// porque se canceló.
+pub enum RosterEdit {
+    Saved(Vec<String>),
+    Cancelled,
+}
+
+/// «Editar nombres» de un enlace de responder que ya existe
+/// (command-and-control-619). Cambia la lista sin tocar el enlace: quien ya
+/// lo tiene sigue con el mismo y ve la lista nueva al abrirlo. Lo usan la
+/// lista de enlaces de la organización y el diálogo de la página.
+pub struct RosterEditor {
+    share_id: String,
+    roster: Vec<String>,
+    input: Entity<InputState>,
+    saving: bool,
+    problem: Option<String>,
+    _heard: Subscription,
+}
+
+impl EventEmitter<RosterEdit> for RosterEditor {}
+
+impl RosterEditor {
+    pub fn new(share_id: String, roster: Vec<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr(cx, "work:docPoints.rosterPlaceholder")));
+        let heard = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.add(window, cx);
+            }
+        });
+        Self { share_id, roster, input, saving: false, problem: None, _heard: heard }
+    }
+
+    pub fn share_id(&self) -> &str {
+        &self.share_id
+    }
+
+    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.input.read(cx).value().to_string();
+        if add_name(&mut self.roster, &typed) {
+            self.input.update(cx, |input, cx| input.set_value("", window, cx));
+            cx.notify();
+        }
+    }
+
+    /// Guarda la lista entera. Lo que se tecleó sin pulsar «Añadir» también
+    /// entra: dejarlo fuera en silencio sería perder a quien se quería añadir.
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        self.add(window, cx);
+        self.saving = true;
+        self.problem = None;
+        cx.notify();
+        let (id, roster) = (self.share_id.clone(), self.roster.clone());
+        let saved = Backend::ask(cx, move |core| async move { core.doc_shares().update_roster(&id, &roster).await });
+        cx.spawn(async move |this, cx| {
+            let Ok(saved) = saved.await else { return };
+            this.update(cx, |this, cx| {
+                this.saving = false;
+                match saved {
+                    Ok(share) => cx.emit(RosterEdit::Saved(share.roster)),
+                    Err(error) => this.problem = Some(error_text(cx, &error, "common:misc.errSave")),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+impl Render for RosterEditor {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (border, muted, danger) = (theme.border, theme.muted_foreground, theme.danger);
+        let id = self.share_id.clone();
+        let names: Vec<AnyElement> = self
+            .roster
+            .iter()
+            .enumerate()
+            .map(|(at, name)| {
+                let remove = cac_core::text_with(locale(cx), "work:docPoints.rosterRemove", &[("name", name)]);
+                Button::new(SharedString::from(format!("roster-edit-name-{at}")))
+                    .outline()
+                    .small()
+                    .label(name.clone())
+                    .icon(Icon::new(Lucide::X))
+                    .tooltip(remove)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if at < this.roster.len() {
+                            this.roster.remove(at);
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        div()
+            .id(SharedString::from(format!("roster-edit-{id}")))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(border)
+            .p_3()
+            .child(div().leading_sm().font_weight(FontWeight::MEDIUM).child(tr(cx, "work:docPoints.roster")))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.input).id("roster-edit-input")))
+                    .child(Button::new("roster-edit-add").outline().small().label(tr(cx, "work:docPoints.rosterAdd")).on_click(cx.listener(|this, _, window, cx| this.add(window, cx)))),
+            )
+            .child(div().id("roster-edit-names").flex().flex_wrap().gap_1().children(names))
+            .child(div().id("roster-edit-note").leading_xs().text_color(muted).child(tr(cx, "work:docShare.editNamesNote")).test_support())
+            .children(self.problem.clone().map(|problem| div().id("roster-edit-problem").leading_xs().text_color(danger).aria_label(problem.clone()).child(problem).test_support()))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(Button::new("roster-edit-cancel").ghost().small().label(tr(cx, "work:docShare.editNamesCancel")).on_click(cx.listener(|_, _, _, cx| cx.emit(RosterEdit::Cancelled))))
+                    .child(
+                        Button::new("roster-edit-save")
+                            .primary()
+                            .small()
+                            .label(tr(cx, if self.saving { "work:docShare.editNamesSaving" } else { "work:docShare.editNamesSave" }))
+                            .loading(self.saving)
+                            .disabled(self.saving)
+                            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+                    ),
+            )
+            .test_support()
+    }
 }
 
 impl EventEmitter<PageShareClosed> for PageShare {}
@@ -147,6 +289,7 @@ impl PageShare {
             roster_input,
             notify_task: task.is_some(),
             task,
+            editing: None,
             focus,
             _heard: heard,
         }
@@ -204,6 +347,23 @@ impl PageShare {
         .detach();
     }
 
+    /// Abre «Editar nombres» en ese enlace (cierra el que hubiera abierto).
+    fn edit_names(&mut self, share: &DocShare, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = cx.new(|cx| RosterEditor::new(share.id.clone(), share.roster.clone(), window, cx));
+        let share_id = share.id.clone();
+        let heard = cx.subscribe(&editor, move |this, _, event: &RosterEdit, cx| {
+            if let RosterEdit::Saved(roster) = event {
+                if let Some(share) = this.shares.as_mut().and_then(|shares| shares.iter_mut().find(|share| share.id == share_id)) {
+                    share.roster = roster.clone();
+                }
+            }
+            this.editing = None;
+            cx.notify();
+        });
+        self.editing = Some((editor, heard));
+        cx.notify();
+    }
+
     /// Revoca un enlace, preguntando antes: quien ya lo tenga deja de poder
     /// abrir la página, y no tiene vuelta.
     fn revoke(&mut self, share_id: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -245,9 +405,10 @@ impl PageShare {
         let when = cac_core::local_moment(&share.expires_at, here, &chrono::Local);
         let who = if share.created_by_name.trim().is_empty() { tr(cx, "work:docs.someone") } else { share.created_by_name.clone() };
         let line = cac_core::text_with(here, "work:docShare.line", &[("when", &when), ("who", &who)]);
-        let (copy, revoke) = (share.clone(), share.id.clone());
+        let (copy, revoke, names) = (share.clone(), share.id.clone(), share.clone());
         let id = &share.id;
         let meta = share_meta(share, here);
+        let editable = share.accepts_answers() && self.editing.as_ref().is_none_or(|(editor, _)| editor.read(cx).share_id() != share.id);
         div()
             .id(SharedString::from(format!("doc-share-link-{id}")))
             .flex()
@@ -277,6 +438,16 @@ impl PageShare {
                     .tooltip(tr(cx, "work:docShare.copy"))
                     .on_click(cx.listener(move |this, _, _, cx| this.copy(&copy, cx))),
             )
+            .when(editable, |row| {
+                row.child(
+                    Button::new(SharedString::from(format!("doc-share-names-{id}")))
+                        .ghost()
+                        .small()
+                        .icon(Icon::new(Lucide::Users))
+                        .tooltip(tr(cx, "work:docShare.editNames"))
+                        .on_click(cx.listener(move |this, _, window, cx| this.edit_names(&names, window, cx))),
+                )
+            })
             .child(
                 Button::new(SharedString::from(format!("doc-share-revoke-{id}")))
                     .ghost()
@@ -407,7 +578,13 @@ impl Render for PageShare {
                 .map(|button| div().flex().child(button)))
                 .test_support()
         });
-        let list: Vec<AnyElement> = self.shares.clone().unwrap_or_default().iter().map(|share| self.render_share(share, cx)).collect();
+        let mut list: Vec<AnyElement> = Vec::new();
+        for share in self.shares.clone().unwrap_or_default() {
+            list.push(self.render_share(&share, cx));
+            if let Some((editor, _)) = self.editing.as_ref().filter(|(editor, _)| editor.read(cx).share_id() == share.id) {
+                list.push(editor.clone().into_any_element());
+            }
+        }
         let none_live = self.shares.as_ref().is_some_and(|shares| shares.is_empty());
         let dialog = div()
             .id("doc-share-link")

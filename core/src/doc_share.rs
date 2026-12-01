@@ -9,7 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::doc_responses::{validate_member_reply, MemberPoint, MemberPointMessage, MemberPoints, PointWait, SetPoint, ShareMode, ShareOptions, ShareSees, GENERAL_POINT};
+use crate::doc_responses::{validate_member_reply, validate_roster, MemberPoint, MemberPointMessage, MemberPoints, PointWait, SetPoint, ShareMode, ShareOptions, ShareSees, GENERAL_POINT};
 use crate::docs::kind_segment;
 use crate::error::ApiError;
 use crate::nav::NodeKind;
@@ -119,6 +119,9 @@ pub struct OrgDocShare {
     /// El token del enlace. Sólo lo ve un miembro.
     #[serde(default)]
     pub link: String,
+    /// Los nombres que se le ofrecen a quien responde, para editarlos.
+    #[serde(default)]
+    pub roster: Vec<String>,
 }
 
 impl OrgDocShare {
@@ -173,6 +176,15 @@ pub const WAIT_CHUNK_SECONDS: u32 = 10;
 /// El enlace web de una página compartida, en este servidor.
 pub fn shared_doc_link(base_url: &str, token: &str) -> String {
     format!("{}/app/shared#{token}", base_url.trim_end_matches('/'))
+}
+
+fn share_path(id: &str) -> String {
+    format!("/api/v1/doc-shares/{}", encoded(id))
+}
+
+/// Lo que se manda al cambiar los nombres: recortados, como al crear.
+fn roster_body(roster: &[String]) -> serde_json::Value {
+    serde_json::json!({ "roster": roster.iter().map(|name| name.trim()).collect::<Vec<_>>() })
 }
 
 fn shares_path(kind: NodeKind, owner_id: &str, page_id: &str) -> String {
@@ -284,7 +296,16 @@ impl DocShares {
 
     /// Revoca un enlace: deja de abrir la página al momento.
     pub async fn revoke_share(&self, id: &str) -> Result<(), ApiError> {
-        self.core.call_ok("DELETE", &format!("/api/v1/doc-shares/{id}"), None).await
+        self.core.call_ok("DELETE", &share_path(id), None).await
+    }
+
+    /// Cambia los nombres de un enlace de responder sin tocar el enlace: el
+    /// token y la dirección siguen siendo los mismos, y quien lo abra después
+    /// ve la lista nueva (command-and-control-619). Reemplaza la lista
+    /// entera; quitar un nombre no borra lo que contestó.
+    pub async fn update_roster(&self, id: &str, roster: &[String]) -> Result<DocShare, ApiError> {
+        validate_roster(roster)?;
+        self.core.call("PATCH", &share_path(id), Some(roster_body(roster))).await
     }
 
     /// El enlace web de ese enlace vivo, a este servidor.
@@ -341,6 +362,23 @@ mod tests {
         let ids = |space| shares_in_space(&shares, space).iter().map(|share| share.id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(Some("s1")), ["a", "c"]);
         assert_eq!(ids(None), ["a", "b", "c", "d"]);
+    }
+
+    /// Cambiar los nombres va al mismo enlace (su id, codificado) y manda
+    /// sólo la lista, recortada; los topes se dicen antes del viaje.
+    ///
+    /// Roturas que atrapa: la ruta de otra cosa (crear un enlace nuevo en
+    /// vez de cambiar el que hay); mandar los nombres sin recortar o con
+    /// otra clave; no mirar los topes de crear.
+    #[test]
+    fn changing_the_names_goes_to_the_same_link_with_only_the_list() {
+        assert_eq!(share_path("s1/x"), "/api/v1/doc-shares/s1%2Fx");
+        assert_eq!(roster_body(&[" Ana ".into(), "Emmanuel".into()]), serde_json::json!({ "roster": ["Ana", "Emmanuel"] }));
+        assert_eq!(roster_body(&[]), serde_json::json!({ "roster": [] }));
+        assert!(validate_roster(&(0..30).map(|n| format!("n{n}")).collect::<Vec<_>>()).is_ok());
+        assert!(validate_roster(&(0..31).map(|n| format!("n{n}")).collect::<Vec<_>>()).is_err());
+        assert!(validate_roster(&["x".repeat(61)]).is_err());
+        assert!(validate_roster(&["  ".into()]).is_err());
     }
 
     /// El espacio va en la consulta, codificado; sin espacio no hay consulta.

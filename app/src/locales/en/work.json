@@ -363,7 +363,13 @@
     "revokeTitle": "Revoke this link?",
     "revokeBody": "It stops opening the page right away, also for anyone who already has it. This can't be undone: to share it again, create a new one.",
     "revokeAction": "Revoke link",
-    "errList": "Couldn't load this page's links."
+    "errList": "Couldn't load this page's links.",
+    "editNames": "Edit names",
+    "editNamesNote": "The link does not change: whoever already has it keeps using it and sees the new list when they open it. Removing a name does not delete what they answered.",
+    "editNamesSave": "Save names",
+    "editNamesSaving": "Saving…",
+    "editNamesCancel": "Cancel",
+    "editNamesSaved": "Names saved. The link is the same."
   },
   "docPoints": {
     "mode": "What it allows",
