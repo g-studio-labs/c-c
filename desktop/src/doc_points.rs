@@ -373,12 +373,12 @@ impl PointsPanel {
 
     /// Baja un adjunto y lo abre con lo que el sistema tenga. Lo pudo subir
     /// alguien sin cuenta: `host` sólo lo abre si es de un tipo que se abre.
-    fn open_attachment(&mut self, message: &MemberPointMessage, cx: &mut Context<Self>) {
-        let Some(file) = message.attachment.clone() else { return };
+    fn open_attachment(&mut self, message: &MemberPointMessage, n: usize, cx: &mut Context<Self>) {
+        let Some(file) = message.files().get(n).cloned() else { return };
         let id = message.id.clone();
         let fetched = Backend::ask(cx, move |core| async move {
             crate::files::fetch_for_opening(&std::env::temp_dir(), &file.file_name, |target| async move {
-                let bytes = core.doc_shares().point_message_attachment(&id).await?;
+                let bytes = core.doc_shares().point_message_attachment(&id, n).await?;
                 std::fs::write(&target, bytes).map_err(|error| cac_core::ApiError::Network(error.to_string()))
             })
             .await
@@ -429,16 +429,21 @@ impl PointsPanel {
         }
         let said = lines.join(" · ");
         let seq = message.seq;
-        let attach = message.attachment.clone().map(|file| {
-            let label = cac_core::text_with(here, "work:docPoints.attachment", &[("name", &file.file_name)]);
-            let message = message.clone();
-            Button::new(SharedString::from(format!("doc-point-attach-{scope}-{seq}")))
-                .outline()
-                .small()
-                .icon(Icon::new(Lucide::Paperclip))
-                .label(label)
-                .on_click(cx.listener(move |this, _, _, cx| this.open_attachment(&message, cx)))
-        });
+        let attach: Vec<_> = message
+            .files()
+            .into_iter()
+            .enumerate()
+            .map(|(n, file)| {
+                let label = cac_core::text_with(here, "work:docPoints.attachment", &[("name", &file.file_name)]);
+                let message = message.clone();
+                Button::new(SharedString::from(format!("doc-point-attach-{scope}-{seq}-{n}")))
+                    .outline()
+                    .small()
+                    .icon(Icon::new(Lucide::Paperclip))
+                    .label(label)
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_attachment(&message, n, cx)))
+            })
+            .collect();
         div()
             .id(id)
             .aria_label(said)

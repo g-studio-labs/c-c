@@ -558,6 +558,8 @@ fn the_answers_to_a_shared_page_are_read_whole() {
     assert_eq!((points.cursor, points.points[0].applied_sha.as_str(), points.points[0].target.as_deref()), (7, "abc123", Some("docs/guide.md#install")));
     assert_eq!(points.points[0].consensus.counts["B"], 2);
     assert!(points.points[0].messages[0].author.external && points.points[0].messages[0].base_hash_stale);
+    let files = points.points[0].messages[0].files();
+    assert_eq!(files.iter().map(|f| (f.file_name.as_str(), f.url.as_str())).collect::<Vec<_>>(), [("foto.png", "/api/v1/doc-point-messages/m1/attachments/0"), ("plano.pdf", "/api/v1/doc-point-messages/m1/attachments/1")]);
     let wait: PointWait = reads_every_field(&wire["wait"]);
     assert!(wait.new && wait.points.is_some());
     let share: DocShare = reads_every_field(&wire["share"]);
@@ -567,6 +569,21 @@ fn the_answers_to_a_shared_page_are_read_whole() {
     assert_eq!((org.audience.as_str(), org.sees.as_str(), org.responder_count), ("Equipo de ejemplo", "link", 2));
     let public: PublicPoint = reads_every_field(&wire["publicPoint"]);
     assert_eq!((public.status.as_str(), public.consensus.state.as_str()), ("answered", "disagreement"));
+}
+
+/// Un mensaje de un servidor de antes de que cupieran varios ficheros trae
+/// sólo `attachment`, sin `url`: se lee, y su fichero es el único.
+///
+/// Roturas que atrapa: `attachments` o `url` sin `default`; que `files()`
+/// ignore el `attachment` de antes.
+#[test]
+fn an_answer_from_before_several_files_still_has_its_one() {
+    let old: cac_core::MemberPointMessage = serde_json::from_value(serde_json::json!({
+        "id": "m1", "seq": 1, "kind": "message", "author": { "name": "Ana" }, "createdAt": "2026-11-20T10:00:00Z",
+        "attachment": { "fileName": "viejo.pdf", "contentType": "application/pdf", "bytes": 3 }
+    }))
+    .unwrap();
+    assert_eq!(old.files().iter().map(|f| f.file_name.as_str()).collect::<Vec<_>>(), ["viejo.pdf"]);
 }
 
 /// Un enlace de antes (sin ninguno de los campos nuevos) se lee, y es de

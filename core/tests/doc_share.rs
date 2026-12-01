@@ -289,7 +289,7 @@ async fn marking_a_point_patches_it_and_refuses_a_sha_without_applied() {
 #[tokio::test]
 async fn a_message_attachment_is_downloaded_from_its_route() {
     let (server, core) = rig().await;
-    Mock::given(method("GET")).and(path("/api/v1/doc-point-messages/m1/attachment")).and(wiremock::matchers::header("authorization", "Bearer access"))
+    Mock::given(method("GET")).and(path("/api/v1/doc-point-messages/m1/attachments/2")).and(wiremock::matchers::header("authorization", "Bearer access"))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![7u8, 8, 9])).expect(1).mount(&server).await;
-    assert_eq!(core.doc_shares().point_message_attachment("m1").await.unwrap(), [7, 8, 9]);
+    assert_eq!(core.doc_shares().point_message_attachment("m1", 2).await.unwrap(), [7, 8, 9]);
 }

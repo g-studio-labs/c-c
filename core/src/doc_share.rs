@@ -264,10 +264,11 @@ impl DocShares {
         self.core.call("PATCH", &format!("{}/{}", points_path(kind, owner_id, page_id), encoded(point_id)), Some(change.to_json())).await
     }
 
-    /// Los bytes del fichero de un mensaje. Lo pudo subir alguien sin cuenta:
-    /// quien lo abre lo trata como descarga, nunca lo ejecuta.
-    pub async fn point_message_attachment(&self, message_id: &str) -> Result<Vec<u8>, ApiError> {
-        self.core.download(&format!("/api/v1/doc-point-messages/{}/attachment", encoded(message_id))).await
+    /// Los bytes del fichero `n` de un mensaje (el primero es el 0). Lo pudo
+    /// subir alguien sin cuenta: quien lo abre lo trata como descarga, nunca
+    /// lo ejecuta.
+    pub async fn point_message_attachment(&self, message_id: &str, n: usize) -> Result<Vec<u8>, ApiError> {
+        self.core.download(&format!("/api/v1/doc-point-messages/{}/attachments/{n}", encoded(message_id))).await
     }
 
     /// Los enlaces vivos de esa página.

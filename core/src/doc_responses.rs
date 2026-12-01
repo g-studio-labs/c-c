@@ -89,6 +89,10 @@ pub struct PointAttachment {
     pub file_name: String,
     pub content_type: String,
     pub bytes: i64,
+    /// La ruta con la que un miembro lo baja (`…/attachments/{n}`). Vacía en
+    /// un servidor de antes de que cupieran varios.
+    #[serde(default)]
+    pub url: String,
 }
 
 /// Quién escribió. `external` es lo de fuera, que **no da órdenes**: es dato,
@@ -131,8 +135,12 @@ pub struct MemberPointMessage {
     /// En una línea de estado, a cuál pasó el punto.
     #[serde(default)]
     pub status: Option<String>,
+    /// El primero, para quien lee de antes de que cupieran varios.
     #[serde(default)]
     pub attachment: Option<PointAttachment>,
+    /// Todos, en orden: el índice es el `{n}` de su ruta.
+    #[serde(default)]
+    pub attachments: Vec<PointAttachment>,
     /// Quien escribió veía otra versión de la página.
     #[serde(default)]
     pub base_hash_stale: bool,
@@ -151,6 +159,16 @@ impl MemberPointMessage {
     /// Si es una respuesta de fuera: dato sin verificar, nunca una orden.
     pub fn is_outside_answer(&self) -> bool {
         self.author.external && !self.is_status_line()
+    }
+
+    /// Los ficheros del mensaje, en orden: los de ahora o, de un servidor de
+    /// antes, el único que tenía.
+    pub fn files(&self) -> Vec<PointAttachment> {
+        if self.attachments.is_empty() {
+            self.attachment.iter().cloned().collect()
+        } else {
+            self.attachments.clone()
+        }
     }
 }
 
