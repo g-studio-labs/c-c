@@ -62,7 +62,10 @@ export interface PublicMessage {
   amendedText?: string;
   body?: string;
   status?: string;
+  /** El primero, de cuando sólo cabía uno. */
   attachment?: PointAttachment;
+  /** Todos, en orden: el índice es el de su ruta. */
+  attachments?: PointAttachment[];
   stale: boolean;
   createdAt: string;
 }
@@ -248,18 +251,39 @@ export interface Answer {
   body?: string;
 }
 
-/** Contesta a un punto: JSON, o multipart si lleva un fichero. */
-export async function postSharedMessage(token: string, answer: Answer, file?: File | null): Promise<PublicMessage> {
+/** Los ficheros de un mensaje: los de ahora, o el único de un mensaje de antes. */
+export const messageFiles = (m: PublicMessage): PointAttachment[] => m.attachments ?? (m.attachment ? [m.attachment] : []);
+
+/** Lo que cabe en una respuesta; el servidor lo vuelve a mirar, por los bytes. */
+export const ANSWER_FILES = {
+  max: 8,
+  maxBytes: 30 << 20,
+  maxTotalBytes: 50 << 20,
+  accept: "image/png,image/jpeg,image/webp,application/pdf,.png,.jpg,.jpeg,.webp,.pdf",
+};
+
+/** Por qué no se pueden mandar estos ficheros, o `null` si caben. */
+export function filesProblem(files: File[]): "too-many-files" | "too-large" | null {
+  if (files.length > ANSWER_FILES.max) return "too-many-files";
+  if (files.some((f) => f.size > ANSWER_FILES.maxBytes)) return "too-large";
+  if (files.reduce((n, f) => n + f.size, 0) > ANSWER_FILES.maxTotalBytes) return "too-large";
+  return null;
+}
+
+/** Contesta a un punto: JSON, o multipart si lleva ficheros (uno o varios `file`). */
+export async function postSharedMessage(token: string, answer: Answer, files: File[] = []): Promise<PublicMessage> {
   const base = headers(token, true);
   let init: RequestInit;
-  if (file) {
+  if (files.length) {
     const form = new FormData();
     form.set("pageId", answer.pageId);
     form.set("point", answer.point);
     form.set("baseHash", answer.baseHash);
     form.set("name", answer.name);
-    if (answer.body !== undefined) form.set("body", answer.body);
-    form.set("file", file);
+    for (const k of ["verdict", "choice", "amendedText", "body"] as const) {
+      if (answer[k] !== undefined) form.set(k, answer[k]);
+    }
+    for (const f of files) form.append("file", f);
     init = { method: "POST", headers: base, body: form };
   } else {
     init = { method: "POST", headers: { ...base, "Content-Type": "application/json" }, body: JSON.stringify(answer) };
@@ -271,9 +295,9 @@ export async function postSharedMessage(token: string, answer: Answer, file?: Fi
   return body.data;
 }
 
-/** El fichero de una respuesta, como blob: la cabecera no cabe en un `<img src>`. */
-export async function fetchMessageAttachment(token: string, id: string): Promise<Blob> {
-  const res = await fetch(apiUrl(`/api/v1/shared-docs/messages/${encodeURIComponent(id)}/attachment`), {
+/** El fichero `n` de una respuesta, como blob: la cabecera no cabe en un `<img src>`. */
+export async function fetchMessageAttachment(token: string, id: string, n = 0): Promise<Blob> {
+  const res = await fetch(apiUrl(`/api/v1/shared-docs/messages/${encodeURIComponent(id)}/attachments/${n}`), {
     headers: headers(token),
   });
   if (!res.ok) throw new Error(`shared-message-attachment-${res.status}`);

@@ -1,3 +1,4 @@
+import { markerSpans } from "@/lib/doc-points";
 import type { PublicMessage, PublicPoint } from "@/lib/shared-doc";
 
 /**
@@ -57,3 +58,40 @@ export function plainPointText(text: string): string {
 
 /** Si hay un nombre con el que contestar: uno puesto y, si el enlace trae lista, uno de la lista. */
 export const isNamed = (name: string, roster: string[]) => name !== "" && (roster.length === 0 || roster.includes(name));
+
+const isRow = (line: string) => line.trim().startsWith("|");
+const isSeparatorRow = (line: string) => isRow(line) && /^[\s|:-]+$/.test(line) && line.includes("-");
+
+/** Las celdas de una fila de tabla, con `\|` como parte de la celda. */
+function rowCells(line: string): string[] {
+  const inner = line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "");
+  return inner
+    .replaceAll("\\|", "\0")
+    .split("|")
+    .map((c) => c.replaceAll("\0", "|").trim());
+}
+
+/**
+ * Lo que pregunta un punto, en markdown para el panel: si es una fila de
+ * tabla, una lista «**Columna**: valor» con los títulos de su tabla (la fila
+ * cruda, `a | b | c`, no se lee); si no, su texto. Sin imágenes, que en un
+ * panel son ruido.
+ */
+export function pointDetail(body: string, id: string, text: string): string {
+  const lines = body.split("\n");
+  const at = lines.findIndex((l) => isRow(l) && markerSpans(l).some((m) => m.id === id));
+  if (at < 0) return plainPointText(text);
+  let top = at;
+  while (top > 0 && isRow(lines[top - 1])) top--;
+  if (top === at || !isSeparatorRow(lines[top + 1] ?? "")) return plainPointText(text);
+  let row = lines[at];
+  for (const m of markerSpans(row).reverse()) row = row.slice(0, m.start) + row.slice(m.end);
+  const heads = rowCells(lines[top]);
+  const items = rowCells(row).flatMap((cell, i) => {
+    const value = plainPointText(cell).trim();
+    if (!value) return [];
+    const head = (heads[i] ?? "").trim();
+    return [head && head !== "#" ? `- **${head}**: ${value}` : `- ${value}`];
+  });
+  return items.length ? items.join("\n") : plainPointText(text);
+}

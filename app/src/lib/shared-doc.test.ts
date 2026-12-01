@@ -5,6 +5,7 @@ vi.mock("@/lib/api", () => ({ apiUrl: (p: string) => p }));
 import {
   citedAttachmentIds,
   clearDraft,
+  filesProblem,
   loadDraft,
   loadName,
   postSharedMessage,
@@ -157,16 +158,31 @@ describe("sending an answer", () => {
 
   // Con un fichero va multipart; el navegador pone el `Content-Type` con su
   // frontera, y uno puesto a mano la rompería.
-  it("sends a file as a form, without a Content-Type of its own", async () => {
+  // Atrapa también perder el voto al llevar fotos: un «sí» con su portada
+  // manda `verdict` en el formulario, y cada fichero como un `file` más.
+  it("sends files as a form, with the vote, without a Content-Type of its own", async () => {
     fetchMock.mockResolvedValue(ok());
-    const file = new File(["png"], "foto.png", { type: "image/png" });
-    await postSharedMessage(TOKEN, { ...answer, body: "mira" }, file);
+    const a = new File(["png"], "foto.png", { type: "image/png" });
+    const b = new File(["pdf"], "plano.pdf", { type: "application/pdf" });
+    await postSharedMessage(TOKEN, { ...answer, verdict: "approve", amendedText: "Así", body: "mira" }, [a, b]);
     const init = fetchMock.mock.calls[0][1];
-    expect(init.body).toBeInstanceOf(FormData);
-    expect((init.body as FormData).get("file")).toBe(file);
-    expect((init.body as FormData).get("point")).toBe("1.1");
-    expect((init.body as FormData).get("body")).toBe("mira");
+    const form = init.body as FormData;
+    expect(form).toBeInstanceOf(FormData);
+    expect(form.getAll("file")).toEqual([a, b]);
+    expect(form.get("point")).toBe("1.1");
+    expect(form.get("body")).toBe("mira");
+    expect(form.get("verdict")).toBe("approve");
+    expect(form.get("amendedText")).toBe("Así");
+    expect(form.get("choice")).toBeNull();
     expect(init.headers["Content-Type"]).toBeUndefined();
+  });
+
+  it("says when the files do not fit, before sending", () => {
+    const f = (bytes: number) => ({ size: bytes }) as File;
+    expect(filesProblem([f(1), f(1)])).toBeNull();
+    expect(filesProblem(Array.from({ length: 9 }, () => f(1)))).toBe("too-many-files");
+    expect(filesProblem([f(31 << 20)])).toBe("too-large");
+    expect(filesProblem([f(26 << 20), f(26 << 20)])).toBe("too-large");
   });
 
   // Un «no» nunca es mudo: la clave estable y la frase del servidor llegan.

@@ -482,6 +482,17 @@
    * Pidiendo su ancho natural, o cabe o se desliza, que son las dos respuestas
    * correctas. */
   .md-body table { @apply block w-max min-w-full max-w-full overflow-x-auto; }
+  /* En la página compartida, una tabla que se desliza lo dice: una sombra en el
+   * borde por donde queda más. En el teléfono la barra no se ve, y la columna
+   * que se aprueba quedaba fuera sin aviso (command-and-control-577, P13). Las
+   * dos primeras capas tapan la sombra cuando ya se llegó a ese borde. */
+  .shared-tables .md-body table {
+    background:
+      linear-gradient(to right, var(--background) 30%, transparent) left / 2.5rem 100% no-repeat local,
+      linear-gradient(to left, var(--background) 30%, transparent) right / 2.5rem 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--foreground) 22%, transparent), transparent) left / 0.75rem 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--foreground) 22%, transparent), transparent) right / 0.75rem 100% no-repeat scroll;
+  }
   /* Dentro de una celda las palabras no se parten.
    *
    * `anywhere` está puesto en el cuerpo por una razón buena —una URL pegada sin
