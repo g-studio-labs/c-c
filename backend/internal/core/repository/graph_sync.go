@@ -198,13 +198,47 @@ func (r *TaskRepository) UpdateComment(id, body string) error {
 
 // DeleteComment: lo que el comentario citaba deja de citarlo la tarea.
 func (r *TaskRepository) DeleteComment(id string) error {
-	var item string
-	r.db.Raw(`SELECT item_id FROM item_comments WHERE id = ?`, id).Scan(&item)
+	item := commentItem(r.db, id)
 	err := r.deleteCommentRaw(id)
 	if err == nil {
 		syncText(r.db, domain.EntityTask, item)
 	}
 	return err
+}
+
+// Los comentarios que entran por la API de reportes (el equipo, y quien
+// reporta por /ingest) van a la misma tabla que los de una tarea, así que
+// cuentan igual para lo que la tarea nombra.
+
+func (r *ReportRepository) CreateComment(c *domain.ReportComment) error {
+	err := r.createCommentRaw(c)
+	if err == nil {
+		syncText(r.db, domain.EntityTask, c.ItemID)
+	}
+	return err
+}
+
+func (r *ReportRepository) ApplyCommentEdit(commentID, body string, add []domain.ReportImage, removeIDs []string) error {
+	err := r.applyCommentEditRaw(commentID, body, add, removeIDs)
+	if err == nil {
+		syncText(r.db, domain.EntityTask, commentItem(r.db, commentID))
+	}
+	return err
+}
+
+func (r *ReportRepository) DeleteComment(id string) error {
+	item := commentItem(r.db, id)
+	err := r.deleteCommentRaw(id)
+	if err == nil {
+		syncText(r.db, domain.EntityTask, item)
+	}
+	return err
+}
+
+func commentItem(db *gorm.DB, commentID string) string {
+	var item string
+	db.Raw(`SELECT item_id FROM item_comments WHERE id = ?`, commentID).Scan(&item)
+	return item
 }
 
 // BackfillGraphLinks recorre una vez los textos que ya existían cuando nació

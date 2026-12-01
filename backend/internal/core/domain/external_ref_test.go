@@ -132,3 +132,56 @@ func TestParseRefQuery(t *testing.T) {
 		})
 	}
 }
+
+// Una URL de GitHub con un dueño o un repo más largos de lo que GitHub deja
+// no es una ref, y ninguna ref pasa de sus columnas (revisión de la 595).
+//
+// Roturas que atrapa: quitar el tope del dueño o del repo en el regex, o
+// quitar la comprobación de las columnas.
+func TestAGitHubURLLongerThanGitHubAllowsIsNotARef(t *testing.T) {
+	owner39, repo100 := strings.Repeat("o", 39), strings.Repeat("r", 100)
+	if got := refKeys(ExtractExternalRefs("https://github.com/" + owner39 + "/" + repo100 + "/pull/1")); len(got) != 1 {
+		t.Errorf("39 y 100 son los topes de GitHub y valen: %v", got)
+	}
+	for _, u := range []string{
+		"https://github.com/" + strings.Repeat("o", 40) + "/widget/pull/1",
+		"https://github.com/acme/" + strings.Repeat("r", 101) + "/commit/abcdef1",
+		"https://github.com/" + strings.Repeat("x", 250) + "/x/pull/1",
+	} {
+		if got := refKeys(ExtractExternalRefs(u)); len(got) != 0 {
+			t.Errorf("%d letras no son un repo de GitHub: %v", len(u), got)
+		}
+	}
+	if (ExternalRef{Key: strings.Repeat("k", MaxRefKeyLen+1)}).Fits() ||
+		(ExternalRef{Key: "k", ExtID: strings.Repeat("1", MaxRefExtIDLen+1)}).Fits() ||
+		!(ExternalRef{Key: strings.Repeat("k", MaxRefKeyLen), ExtID: strings.Repeat("1", MaxRefExtIDLen)}).Fits() {
+		t.Error("Fits no dice si la ref cabe en sus columnas")
+	}
+}
+
+// Roturas que atrapa: quitar el recorte de la puntuación que cierra la frase.
+func TestAURLAtTheEndOfASentenceIsExtracted(t *testing.T) {
+	for _, text := range []string{
+		"Ver https://3.basecamp.com/1/buckets/2/todos/90000001.",
+		"¿Es https://3.basecamp.com/1/buckets/2/todos/90000001?",
+		"(lo dice https://3.basecamp.com/1/buckets/2/todos/90000001), y ya",
+	} {
+		if got := refKeys(ExtractExternalRefs(text)); len(got) != 1 || got[0] != "basecamp:90000001" {
+			t.Errorf("%q: %v", text, got)
+		}
+	}
+}
+
+// Una codificación, un hash o una norma no son tickets de Jira.
+//
+// Roturas que atrapa: no mirar la lista en la extracción, o en la consulta.
+func TestEncodingsHashesAndStandardsAreNotJiraKeys(t *testing.T) {
+	if got := refKeys(ExtractExternalRefs("en UTF-8, con SHA-256 y fechas ISO-8601 (RFC-3339); el ticket es WIDGET-12")); len(got) != 1 || got[0] != "jira:WIDGET-12" {
+		t.Errorf("sólo WIDGET-12 es un ticket: %v", got)
+	}
+	for _, q := range []string{"SHA-256", "UTF-8", "ISO-8601"} {
+		if _, ok := ParseRefQuery(q); ok {
+			t.Errorf("%q no es una búsqueda por referencia", q)
+		}
+	}
+}

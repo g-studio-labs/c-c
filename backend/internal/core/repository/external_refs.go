@@ -30,6 +30,9 @@ func SyncExternalRefs(db *gorm.DB, orgID string, kind domain.EntityKind, id stri
 	if orgID != "" {
 		for _, src := range refSources {
 			for _, r := range domain.ExtractExternalRefs(parts[src]) {
+				if !r.Fits() {
+					continue
+				}
 				r.FromKind, r.FromID, r.Source, r.OrgID, r.Version = kind, id, src, orgID, domain.ExternalRefsVersion
 				rows = append(rows, r)
 			}

@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"strings"
 	"testing"
 
 	"gorm.io/gorm"
@@ -21,7 +23,8 @@ func refsDB(t *testing.T) (*gorm.DB, *SearchService, *repository.TaskRepository)
 	t.Helper()
 	db, s := agentSearchDB(t)
 	if err := db.AutoMigrate(&domain.GraphLink{}, &domain.SpaceKeyAlias{}, &domain.ItemAttachment{},
-		&domain.TaskExternalKey{}, &domain.ExternalRef{}, &domain.BasecampLink{}); err != nil {
+		&domain.TaskExternalKey{}, &domain.ExternalRef{}, &domain.BasecampLink{},
+		&domain.ItemWatcher{}, &domain.DocPageVersion{}); err != nil {
 		t.Fatal(err)
 	}
 	return db, s, repository.NewTaskRepository(db)
@@ -272,4 +275,163 @@ func mustRefs(t *testing.T, q string) []domain.RefQuery {
 		t.Fatalf("%q no es una referencia", q)
 	}
 	return refs
+}
+
+// Una URL de GitHub enorme pegada en la descripción no deja a la tarea sin
+// todo lo demás que cita (revisión de la 595: el INSERT entero fallaba).
+//
+// Roturas que atrapa: quitar a la vez el tope del regex y el descarte de lo
+// que no cabe en la columna (son dos vallas: cada una sola basta).
+func TestAHugeGitHubURLDoesNotDropTheOtherRefs(t *testing.T) {
+	_, s, tasks := refsDB(t)
+	huge := "https://github.com/" + strings.Repeat("x", 250) + "/x/pull/1"
+	id := createTask(t, tasks, "org-1", "l-back", "sp-1", "Sincronizar fechas", citedTodoURL+"\n\n"+huge)
+	if res, _ := s.Search(citedTodoURL, "org-1", "u-1", 8); !has(res.Tasks, id) {
+		t.Errorf("con una URL de GitHub de 250 letras al lado, el to-do ya no encuentra la tarea: %+v", res.Tasks)
+	}
+}
+
+// Los comentarios que entran por la API de reportes (el equipo y quien
+// reporta por /ingest) cuentan igual que los de una tarea.
+//
+// Roturas que atrapa: no llamar a syncText al crear, al editar o al borrar
+// un comentario por esa API, o en el comentario de quien reporta.
+func TestCommentsWrittenThroughTheReportAPICiteToo(t *testing.T) {
+	db, s, tasks := refsDB(t)
+	reports := repository.NewReportRepository(db)
+	id := createTask(t, tasks, "org-1", "l-back", "sp-1", "Un reporte", "")
+	search := func(q string) bool {
+		t.Helper()
+		res, err := s.Search(q, "org-1", "u-1", 8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return has(res.Tasks, id)
+	}
+
+	c := &domain.ReportComment{ItemID: id, Kind: domain.CommentKindUser, Body: "del equipo: " + citedTodoURL}
+	if err := reports.CreateComment(c); err != nil {
+		t.Fatal(err)
+	}
+	if !search(citedTodoURL) {
+		t.Fatal("un comentario creado por la API de reportes no cita")
+	}
+	if err := reports.ApplyCommentEdit(c.ID, "ahora https://3.basecamp.com/1/buckets/2/todos/90000020", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if search(citedTodoURL) || !search("90000020") {
+		t.Error("editar un comentario por la API de reportes no cambia lo que cita")
+	}
+	if err := reports.DeleteComment(c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if search("90000020") {
+		t.Error("borrar un comentario por la API de reportes deja su ref")
+	}
+
+	svc := reportSvcDePrueba(db, &notificadorEspia{})
+	// Lo que contesta al final es la vista de quien reporta, que necesita un
+	// canal que esta prueba no monta: el comentario ya se guardó antes.
+	_, _ = svc.ReporterComment(context.Background(), id, "lo que dice quien reporta: 90000021", nil)
+	if !search("90000021") {
+		t.Error("el comentario de quien reporta (/ingest) no cita")
+	}
+}
+
+// Las notas de commits de GitHub en el hilo nombran la tarea a sí misma: no
+// aportan refs.
+//
+// Roturas que atrapa: leer el hilo sin quitar las líneas con `source_key`.
+func TestGitHubCommitNotesInTheThreadDoNotCite(t *testing.T) {
+	db, s, tasks := refsDB(t)
+	id := createTask(t, tasks, "org-1", "l-back", "sp-1", "Una tarea", "")
+	note := &domain.TaskComment{ItemID: id, Kind: domain.CommentKindSystem, SourceKey: "commit:abcdef1",
+		Body: "commit abcdef1: arregla https://3.basecamp.com/1/buckets/2/todos/90000030"}
+	if err := tasks.CreateComment(note); err != nil {
+		t.Fatal(err)
+	}
+	// El texto completo sí la encuentra (el mensaje de un commit es
+	// contenido); lo que no hace es guardar una ref.
+	var n int64
+	db.Model(&domain.ExternalRef{}).Where("from_id = ?", id).Count(&n)
+	if n != 0 {
+		t.Errorf("una nota de commit aportó %d refs", n)
+	}
+	if res, _ := s.Search("https://3.basecamp.com/1/buckets/2/todos/90000030", "org-1", "u-1", 8); !has(res.Tasks, id) {
+		t.Errorf("y la búsqueda de texto debe seguir encontrándola: %+v", res.Tasks)
+	}
+}
+
+// Un sha corto encuentra el commit guardado con el largo, y al revés.
+//
+// Roturas que atrapa: no buscar por prefijo, o sólo en un sentido.
+func TestAShortShaFindsTheLongOneAndBack(t *testing.T) {
+	_, s, tasks := refsDB(t)
+	long := createTask(t, tasks, "org-1", "l-back", "sp-1", "Larga",
+		"https://github.com/acme-labs/widget/commit/abcdef1234567890abcdef1234567890abcdef12")
+	short := createTask(t, tasks, "org-1", "l-back", "sp-1", "Corta", "https://github.com/acme-labs/widget/commit/fedcba9")
+	if res, _ := s.Search("abcdef1", "org-1", "u-1", 8); !has(res.Tasks, long) {
+		t.Errorf("el sha corto no encuentra el largo: %+v", res.Tasks)
+	}
+	if res, _ := s.Search("fedcba9876543210fedcba9876543210fedcba98", "org-1", "u-1", 8); !has(res.Tasks, short) {
+		t.Errorf("el sha largo no encuentra el corto guardado: %+v", res.Tasks)
+	}
+}
+
+// Una página o una pestaña que cita una URL sale por ella con `matchedIn:
+// doc`, y deja de salir al editarla. Y el relleno recoge los docs.
+//
+// Roturas que atrapa: quitarle las refs a la página o a la pestaña, que
+// RefHits no devuelva docs, o quitar las páginas del relleno.
+func TestADocThatCitesAURLIsFoundByIt(t *testing.T) {
+	db, s, _ := refsDB(t)
+	docs := repository.NewDocRepository(db)
+	docHit := func(q, id string) *domain.SearchHit {
+		t.Helper()
+		res, err := s.Search(q, "org-1", "u-1", 8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, h := range res.Docs {
+			if h.ID == id {
+				return &res.Docs[i]
+			}
+		}
+		return nil
+	}
+
+	page, err := docs.CreatePage("org-1", domain.DocOwnerList, "l-back",
+		domain.CreateDocPageRequest{Title: "Mapa", Body: "- el to-do de fechas: " + citedTodoURL}, "u-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := docHit(citedTodoID, page.ID); h == nil || h.MatchedIn != domain.MatchedDoc {
+		t.Fatalf("la página que cita el to-do no sale con matchedIn doc: %+v", h)
+	}
+	body := "Ya no cita nada."
+	if err := docs.SavePageRenaming(page, nil, &body, "u-1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if h := docHit(citedTodoID, page.ID); h != nil {
+		t.Errorf("la página editada sigue saliendo por el to-do: %+v", h)
+	}
+
+	if _, err := docs.SaveTab("org-1", domain.DocOwnerList, "l-back", domain.DocRunbook,
+		"El despliegue sale de https://github.com/acme-labs/widget/pull/44", "u-1"); err != nil {
+		t.Fatal(err)
+	}
+	if h := docHit("https://github.com/acme-labs/widget/pull/44", "l-back"); h == nil || h.MatchedIn != domain.MatchedDoc || h.Tab != string(domain.DocRunbook) {
+		t.Fatalf("la pestaña que cita la PR no sale con matchedIn doc: %+v", h)
+	}
+
+	// Como si la página fuera de antes de la tabla.
+	body = "Vuelve a citar " + citedTodoURL
+	if err := docs.SavePageRenaming(page, nil, &body, "u-1", nil); err != nil {
+		t.Fatal(err)
+	}
+	db.Exec(`DELETE FROM external_refs`)
+	repository.BackfillExternalRefs(db)
+	if h := docHit(citedTodoID, page.ID); h == nil {
+		t.Error("el relleno no recoge la página")
+	}
 }
