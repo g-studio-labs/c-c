@@ -73,6 +73,20 @@ func TestRequestedChangesStayUntilAReviewIsAskedAgainOrSigned(t *testing.T) {
 		t.Errorf("el índice no dice que hay cambios pedidos: %+v", marcas["list:list-1"])
 	}
 
+	// Y la página los lleva también: es lo que lee quien abre una página suelta.
+	docRow, _ := svc.Get(domain.DocOwnerList, "list-1")
+	pg := &domain.DocPage{DocID: docRow.ID, OrgID: "org-1", Title: "Nereus", Rank: "0.5", Body: "# Nereus"}
+	if err := db.Create(pg).Error; err != nil {
+		t.Fatal(err)
+	}
+	vista, err := svc.GetPage(domain.DocOwnerList, "list-1", pg.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vista.ChangesRequested == nil || vista.ChangesRequested.Note != "Falta el paso del DNS." || vista.ChangesRequested.ByName == "" {
+		t.Errorf("la página no lleva los cambios pedidos: %+v", vista.ChangesRequested)
+	}
+
 	// Volver a pedir revisión los da por contestados.
 	if _, err := svc.RequestReview("org-1", domain.DocOwnerList, "list-1", "u-agente", domain.ViaMCP,
 		domain.ReviewRequest{Note: "Ya está el DNS."}); err != nil {
@@ -138,5 +152,31 @@ func TestRequestedChangesGoToTheMaintainerAndNeedANote(t *testing.T) {
 	}
 	if len(campana.avisos) != 0 {
 		t.Errorf("nadie se avisa a sí mismo: %+v", campana.avisos)
+	}
+}
+
+// Un documento sin texto, sin responsable y sin línea fijada, pero con cambios
+// pedidos, sale en el mapa de contexto, con el nombre de quien los pidió.
+//
+// Roturas que atrapa: esconderlo del mapa por estar vacío; no resolver el nombre
+// de quien pidió en la consulta de nombres (sale vacío).
+func TestRequestedChangesShowEvenOnAnEmptyDoc(t *testing.T) {
+	db, cleanup := reviewDB(t)
+	defer cleanup()
+	svc := NewDocService(repository.NewDocRepository(db))
+	if _, err := svc.RequestChanges("org-1", domain.DocOwnerList, "list-9", "u-jose",
+		domain.ChangesRequest{Note: "Está vacío."}); err != nil {
+		t.Fatal(err)
+	}
+	marcas, err := svc.HasDoc("org-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ok := marcas["list:list-9"]
+	if !ok || m.ChangesRequested == nil {
+		t.Fatalf("el doc vacío con cambios pedidos no sale en el mapa: %+v", marcas)
+	}
+	if m.ChangesRequested.Note != "Está vacío." || m.ChangesRequested.ByName == "" {
+		t.Errorf("faltan la nota o el nombre: %+v", m.ChangesRequested)
 	}
 }

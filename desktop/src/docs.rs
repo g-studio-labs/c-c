@@ -3083,6 +3083,37 @@ mod tests {
         stop(cx);
     }
 
+    /// Lo escrito para pedir cambios en un documento no se manda a otro: al
+    /// cambiar de documento el formulario se cierra y se vacía
+    /// (command-and-control-616).
+    ///
+    /// Roturas que atrapa: dejar el formulario abierto o con la nota al cambiar
+    /// de nodo y volver (se mandaría al otro documento).
+    #[gpui_kit::test]
+    fn a_note_written_for_one_document_is_not_kept_for_another(cx: &mut TestAppContext) {
+        let (server, kept) = server("member");
+        kept.lock().unwrap().head = json!({ "id": "d1", "updatedAt": "2026-11-01T12:00:00Z", "maintainerId": "u1", "maintainerName": "Ana Ruiz" });
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/docs/space/a/review-request")).respond_with(ok(json!({ "id": "d1", "updatedAt": "2026-11-01T12:00:00Z" }))));
+        let (window, _) = open(&server, 1400., cx);
+        cx.update(|cx| Backend::run(cx, |core| async move { core.docs().open("a").await }));
+        wait_until(cx, "llega la cabecera", |cx| on_screen(window, "doc-header", cx));
+        click(window, "doc-request-review", cx);
+        type_in(window, "doc-review-note", "Para el documento A", cx);
+        assert!(on_screen(window, "doc-review-form", cx));
+
+        cx.update(|cx| Backend::run(cx, |core| async move { core.docs().open("l-a").await }));
+        cx.run_until_parked();
+        cx.update(|cx| Backend::run(cx, |core| async move { core.docs().open("a").await }));
+        wait_until(cx, "vuelve la cabecera", |cx| on_screen(window, "doc-header", cx));
+        assert!(!on_screen(window, "doc-review-form", cx), "el formulario sigue abierto en otro documento");
+        click(window, "doc-request-review", cx);
+        click(window, "doc-review-send", cx);
+        wait_until(cx, "sale la petición", |_| server.hits("/api/v1/docs/space/a/review-request") == 1);
+        let sent: Value = server.requests().iter().find(|request| request.url.path() == "/api/v1/docs/space/a/review-request").map(|request| serde_json::from_slice(&request.body).unwrap()).unwrap();
+        assert_eq!(sent["note"], "", "la nota del documento anterior viajó");
+        stop(cx);
+    }
+
     /// Junto al título de una sección que sostiene alguna decisión va su
     /// marca, con cuántas; las demás no la llevan.
     ///
