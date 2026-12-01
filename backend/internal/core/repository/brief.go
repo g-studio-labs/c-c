@@ -51,10 +51,10 @@ func (r *BriefRepository) Candidates() ([]BriefCandidate, error) {
 	return out, nil
 }
 
-// Exists: si ya hay fila de ese día y tipo.
-func (r *BriefRepository) Exists(userID string, day time.Time, kind string) (bool, error) {
+// HasEvent: si el diario de la persona ya tiene un evento con esa clave.
+func (r *BriefRepository) HasEvent(userID, key string) (bool, error) {
 	var n int64
-	err := r.db.Model(&domain.DayBrief{}).Where("user_id = ? AND day = ? AND kind = ?", userID, day, kind).Count(&n).Error
+	err := r.db.Model(&domain.UserEvent{}).Where("user_id = ? AND key = ?", userID, key).Count(&n).Error
 	return n > 0, err
 }
 

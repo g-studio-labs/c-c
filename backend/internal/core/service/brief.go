@@ -70,8 +70,16 @@ func (s *BriefService) buildFor(p repository.BriefCandidate, now time.Time) (boo
 	if !due {
 		return false, nil
 	}
-	if exists, err := s.repo.Exists(p.UserID, day, domain.DayBriefKindBrief); err != nil || exists {
+	existing, err := s.repo.Find(p.UserID, day, domain.DayBriefKindBrief)
+	if err != nil {
 		return false, err
+	}
+	if existing != nil {
+		// La fila quedó pero su evento no (la réplica que insertó cayó, o el
+		// diario falló justo después): se vuelve a publicar con la fila que
+		// quedó. Append es idempotente por clave, así que dos réplicas que
+		// lo intenten a la vez dejan uno.
+		return false, s.republish(existing)
 	}
 	in, err := s.repo.Inputs(p.UserID, p.OrgIDs)
 	if err != nil {
@@ -94,16 +102,34 @@ func (s *BriefService) buildFor(p repository.BriefCandidate, now time.Time) (boo
 	if s.beforePublish != nil {
 		s.beforePublish(p.UserID)
 	}
-	if s.journal != nil {
-		_, _, err := s.journal.Append(domain.UserEventInput{
-			UserID: p.UserID, Type: domain.UserEventBriefReady, Key: BriefEventKey(p.UserID, day), Mine: true,
-			Data: map[string]any{"id": row.ID, "day": domain.DayString(day), "counts": sections.Counts()},
-		})
-		if err != nil {
-			return true, err
-		}
+	return true, s.publish(row, sections)
+}
+
+func (s *BriefService) publish(row *domain.DayBrief, sections domain.BriefSections) error {
+	if s.journal == nil {
+		return nil
 	}
-	return true, nil
+	_, _, err := s.journal.Append(domain.UserEventInput{
+		UserID: row.UserID, Type: domain.UserEventBriefReady, Key: BriefEventKey(row.UserID, row.Day), Mine: true,
+		Data: map[string]any{"id": row.ID, "day": domain.DayString(row.Day), "counts": sections.Counts()},
+	})
+	return err
+}
+
+// republish publica el evento de una fila que ya existe, si falta.
+func (s *BriefService) republish(row *domain.DayBrief) error {
+	if s.journal == nil {
+		return nil
+	}
+	has, err := s.repo.HasEvent(row.UserID, BriefEventKey(row.UserID, row.Day))
+	if err != nil || has {
+		return err
+	}
+	var sections domain.BriefSections
+	if err := json.Unmarshal(row.Sections, &sections); err != nil {
+		return err
+	}
+	return s.publish(row, sections)
 }
 
 // BriefEventKey: la clave del evento en el diario, una por persona y día.
