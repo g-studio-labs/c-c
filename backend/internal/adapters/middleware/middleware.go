@@ -378,6 +378,7 @@ var patWritable = []struct {
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/goals/[^/]+/pieces/?$`), domain.ScopeTasksWrite},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/goals/[^/]+/entries/?$`), domain.ScopeTasksWrite},
 	{http.MethodPatch, regexp.MustCompile(`^/api/v1/goals/[^/]+$`), domain.ScopeTasksManage},
+	{http.MethodPatch, regexp.MustCompile(`^/api/v1/goals/[^/]+/pieces/[^/]+/?$`), domain.ScopeTasksManage},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/goals/[^/]+/status/?$`), domain.ScopeTasksManage},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/goals/[^/]+/claim-next/?$`), domain.ScopeTasksManage},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/task-spaces/[^/]+/claim-next/?$`), domain.ScopeTasksManage},

@@ -332,6 +332,8 @@
   "goal-person-not-member": "El dueño de la meta y el revisor de una pieza tienen que ser de su organización.",
   "goal-list-other-org": "Esa lista es de otra organización que la meta.",
   "autonomy-in-person": "Sólo una persona, en persona y no con un token, sube la autonomía de una pieza de meta por encima de manual.",
+  "acceptance-test-frozen": "Una pieza ya reclamada sólo cambia su prueba de aceptación si lo hace una persona en persona, no con un token.",
+  "piece-autonomy-on-activate": "«pieceAutonomy» sólo va al activar la meta: es el techo que fija su dueño en ese momento.",
   "misrouted-reason": "Di por qué no debió llegarte: elige una de las cinco razones.",
   "needs-clean-verdict": "Una pieza de meta no se termina ni se cierra sin un veredicto PASA de otra sesión que la que la reclamó.",
   "verdict-invalid": "El veredicto tiene que decir PASA o FALLA, nombrar la pieza y, con un token, decir su sesión.",

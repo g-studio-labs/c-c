@@ -96,6 +96,14 @@ pub struct Goal {
     pub spent_usd: f64,
     #[serde(default)]
     pub wip_per_reviewer: i64,
+    /// El techo de las piezas que se parten con un token: `manual`, `approve`
+    /// o `auto`. Lo sube sólo el dueño en persona (command-and-control-621).
+    #[serde(default)]
+    pub piece_autonomy: String,
+    /// Las rutas dentro de las que tiene que caer una pieza para heredar el
+    /// techo. Vacío: no hereda ninguna.
+    #[serde(default, deserialize_with = "crate::doc_pages::or_empty")]
+    pub touch_scope: Vec<String>,
     #[serde(default)]
     pub activated_at: Option<String>,
     #[serde(default)]
@@ -201,6 +209,14 @@ pub struct GoalPiece {
     /// `manual`, `approve` o `auto`.
     #[serde(default)]
     pub autonomy: String,
+    /// Lo que pidió al nacer (`goal`: lo que diga la meta). Vacío en las
+    /// piezas viejas, que activar no sube nunca.
+    #[serde(default)]
+    pub autonomy_requested: String,
+    /// Lo que corre el verificador. Con un token se congela en el primer
+    /// reclamo.
+    #[serde(default)]
+    pub acceptance_test: String,
     #[serde(default)]
     pub touches: Vec<String>,
     #[serde(default)]

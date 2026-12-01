@@ -85,6 +85,8 @@ fn a_goal_with_its_pieces_is_read_whole() {
     assert_eq!((piece.pull_requests[0].number.as_str(), piece.blocked_by[0].open), ("12", true));
     assert_eq!(piece.last_verdict.as_ref().and_then(|entry| entry.usd), Some(1.5));
     assert_eq!(detail.entries[0].decision_id, "d1");
+    assert_eq!((detail.goal.piece_autonomy.as_str(), detail.goal.touch_scope.as_slice()), ("approve", &["backend/internal".to_string()][..]));
+    assert_eq!((piece.autonomy_requested.as_str(), piece.acceptance_test.as_str()), ("goal", "cargo test -p core"));
 }
 
 #[test]

@@ -106,7 +106,10 @@ func (s *GoalService) Create(ctx context.Context, c *domain.ClaimsJWT, space *do
 }
 
 // Update: cambia lo que se dice de la meta. El presupuesto y el dueño, sólo
-// su dueño en persona; una meta cerrada no se edita.
+// su dueño en persona; el techo y el alcance, como dicen GoalCeilingAllowed y
+// GoalScopeAllowed. Una meta cerrada no se edita. Cada cambio de autoridad
+// deja una línea `authority` con el antes y el después, en la misma
+// transacción (decisión 519bee45).
 func (s *GoalService) Update(ctx context.Context, c *domain.ClaimsJWT, g *domain.Goal, req domain.UpdateGoalRequest) error {
 	if g.Status == domain.GoalDone || g.Status == domain.GoalAbandoned {
 		return ErrGoalClosed
@@ -117,17 +120,49 @@ func (s *GoalService) Update(ctx context.Context, c *domain.ClaimsJWT, g *domain
 			return err
 		}
 	}
+	var scope domain.StringList
+	if req.TouchScope != nil {
+		scope = domain.NormalizeScope(*req.TouchScope)
+		if err := domain.GoalScopeAllowed(c, g, scope); err != nil {
+			return err
+		}
+	}
+	if req.PieceAutonomy != nil {
+		if err := domain.GoalCeilingAllowed(c, g, *req.PieceAutonomy); err != nil {
+			return err
+		}
+	}
+	var changes []string
 	if req.OwnerUserID != nil {
 		owner := strings.TrimSpace(*req.OwnerUserID)
 		if !s.member(g.OrgID, owner) {
 			return ErrGoalPersonNotMember
 		}
 		fields["owner_user_id"] = owner
+		if owner != g.OwnerUserID {
+			changes = append(changes, fmt.Sprintf("owner: %s → %s",
+				s.tasks.repo.DisplayName(g.OwnerUserID), s.tasks.repo.DisplayName(owner)))
+		}
 	}
 	if req.BudgetUSD != nil {
 		fields["budget_usd"] = *req.BudgetUSD
 		// Con presupuesto nuevo, si se vuelve a gastar se vuelve a avisar.
 		fields["budget_notified_at"] = nil
+		if *req.BudgetUSD != g.BudgetUSD {
+			changes = append(changes, fmt.Sprintf("budgetUsd: %.2f → %.2f", g.BudgetUSD, *req.BudgetUSD))
+		}
+	}
+	if req.PieceAutonomy != nil {
+		fields["piece_autonomy"] = *req.PieceAutonomy
+		if *req.PieceAutonomy != g.PieceAutonomy {
+			changes = append(changes, fmt.Sprintf("pieceAutonomy: %s → %s", g.PieceAutonomy, *req.PieceAutonomy))
+		}
+	}
+	if req.TouchScope != nil {
+		fields["touch_scope"] = scope
+		if before, after := scopeText(g.TouchScope), scopeText(scope); before != after {
+			changes = append(changes, fmt.Sprintf("touchScope: %s → %s", before, after))
+		}
 	}
 	if req.Title != nil {
 		fields["title"] = strings.TrimSpace(*req.Title)
@@ -150,7 +185,28 @@ func (s *GoalService) Update(ctx context.Context, c *domain.ClaimsJWT, g *domain
 	if req.WipPerReviewer != nil {
 		fields["wip_per_reviewer"] = *req.WipPerReviewer
 	}
-	return s.goals.UpdateGoal(g.ID, fields)
+	var entries []*domain.GoalEntry
+	if len(changes) > 0 {
+		via, agent := signed(ctx)
+		entries = append(entries, &domain.GoalEntry{GoalID: g.ID, Kind: domain.GoalEntryAuthority,
+			Body: strings.Join(changes, "\n"), AuthorID: c.UserID, Via: via, Agent: agent})
+	}
+	return s.goals.UpdateGoalLogged(g.ID, fields, entries)
+}
+
+// scopeText: el alcance como se escribe en el registro.
+func scopeText(scope []string) string {
+	if len(scope) == 0 {
+		return "(none)"
+	}
+	parts := make([]string, len(scope))
+	for i, p := range scope {
+		if p == "" {
+			p = "."
+		}
+		parts[i] = p
+	}
+	return "[" + strings.Join(parts, ", ") + "]"
 }
 
 // piecesOf: las piezas abiertas de la meta con sus dependencias directas,
@@ -176,8 +232,14 @@ func (s *GoalService) piecesOf(goalID string) ([]domain.PieceTouches, error) {
 }
 
 // SetStatus: la máquina de la meta (domain.GoalTransitionCheck), y al activar
-// también que las piezas abiertas sean independientes.
+// también que las piezas abiertas sean independientes. Al activar el dueño
+// puede fijar el techo (`pieceAutonomy`), y las piezas abiertas que el
+// servidor bajó suben a lo que heredan (domain.RaisedAtActivation), en la
+// misma transacción y con su línea en el registro.
 func (s *GoalService) SetStatus(ctx context.Context, c *domain.ClaimsJWT, g *domain.Goal, req domain.GoalStatusRequest) error {
+	if req.PieceAutonomy != "" && req.Status != domain.GoalActive {
+		return domain.ErrPieceAutonomyNotHere
+	}
 	pieces, err := s.piecesOf(g.ID)
 	if err != nil {
 		return err
@@ -185,13 +247,29 @@ func (s *GoalService) SetStatus(ctx context.Context, c *domain.ClaimsJWT, g *dom
 	if err := domain.GoalTransitionCheck(c, g, req.Status, int64(len(pieces))); err != nil {
 		return err
 	}
+	now := s.tasks.clock()
+	fields := map[string]any{"updated_at": now}
+	var raise []repository.PieceRaise
+	activated := *g
 	if req.Status == domain.GoalActive {
 		if pairs := domain.OverlappingPieces(pieces); len(pairs) > 0 {
 			return &domain.PiecesOverlapError{Pairs: pairs}
 		}
+		activated.Status = domain.GoalActive
+		if req.PieceAutonomy != "" {
+			activated.PieceAutonomy = req.PieceAutonomy
+			fields["piece_autonomy"] = req.PieceAutonomy
+		}
+		open, err := s.goals.OpenPieces(g.ID)
+		if err != nil {
+			return err
+		}
+		for _, p := range open {
+			if to, ok := domain.RaisedAtActivation(&activated, p.Autonomy, p.AutonomyRequested, p.Touches, p.AcceptanceTest); ok {
+				raise = append(raise, repository.PieceRaise{ID: p.ID, Title: p.Title, To: to})
+			}
+		}
 	}
-	now := s.tasks.clock()
-	fields := map[string]any{"updated_at": now}
 	switch req.Status {
 	case domain.GoalActive:
 		fields["activated_at"] = now
@@ -203,9 +281,25 @@ func (s *GoalService) SetStatus(ctx context.Context, c *domain.ClaimsJWT, g *dom
 	if note := strings.TrimSpace(req.Note); note != "" {
 		body += "\n\n" + note
 	}
-	entry := &domain.GoalEntry{GoalID: g.ID, Kind: domain.GoalEntryStatus, Body: body,
-		AuthorID: c.UserID, Via: via, Agent: agent}
-	changed, err := s.goals.SetGoalStatus(g.ID, g.Status, req.Status, fields, entry)
+	entries := func(raised []repository.PieceRaise) []*domain.GoalEntry {
+		text := body
+		if len(raised) > 0 {
+			lines := make([]string, 0, len(raised))
+			for _, p := range raised {
+				lines = append(lines, fmt.Sprintf("- «%s» → %s", p.Title, p.To))
+			}
+			text += "\n\nRaised at activation:\n" + strings.Join(lines, "\n")
+		}
+		out := []*domain.GoalEntry{{GoalID: g.ID, Kind: domain.GoalEntryStatus, Body: text,
+			AuthorID: c.UserID, Via: via, Agent: agent}}
+		if activated.PieceAutonomy != g.PieceAutonomy {
+			out = append(out, &domain.GoalEntry{GoalID: g.ID, Kind: domain.GoalEntryAuthority,
+				Body:     fmt.Sprintf("pieceAutonomy: %s → %s", g.PieceAutonomy, activated.PieceAutonomy),
+				AuthorID: c.UserID, Via: via, Agent: agent})
+		}
+		return out
+	}
+	changed, err := s.goals.SetGoalStatus(g.ID, g.Status, req.Status, fields, raise, entries)
 	if err != nil {
 		return err
 	}
@@ -222,8 +316,9 @@ func (s *GoalService) SetStatus(ctx context.Context, c *domain.ClaimsJWT, g *dom
 // gasta folios ni publica en el tablero de nadie. Piezas, bloqueos y la línea
 // del registro van en una transacción (GoalRepository.CreatePieces).
 //
-// Con un token las piezas nacen `manual` aunque pidan otra cosa, y la
-// respuesta dice cuáles se bajaron (domain.PieceAutonomyAllowed).
+// Con un token una pieza hereda el techo de la meta sólo si está activa, cae
+// en su alcance y trae prueba de aceptación; si no, nace `manual`, y la
+// respuesta dice cuáles quedaron por debajo y por qué (domain.PieceAutonomyFor).
 func (s *GoalService) AddPieces(ctx context.Context, c *domain.ClaimsJWT, g *domain.Goal, req domain.AddPiecesRequest) (*domain.AddPiecesResponse, error) {
 	if g.Status == domain.GoalDone || g.Status == domain.GoalAbandoned {
 		return nil, ErrGoalClosed
@@ -259,7 +354,8 @@ func (s *GoalService) AddPieces(ctx context.Context, c *domain.ClaimsJWT, g *dom
 	all := append([]domain.PieceTouches{}, existing...)
 	rows := make([]repository.NewPieceRow, len(req.Pieces))
 	keys := make([]string, len(req.Pieces))
-	out := &domain.AddPiecesResponse{Pieces: []*domain.TaskDetail{}, AutonomyLowered: []int{}}
+	out := &domain.AddPiecesResponse{Pieces: []*domain.TaskDetail{}, AutonomyLowered: []int{},
+		AutonomyLoweredWhy: []domain.LoweredPiece{}}
 	for i, p := range req.Pieces {
 		listID := req.ListID
 		if p.ListID != "" {
@@ -286,23 +382,26 @@ func (s *GoalService) AddPieces(ctx context.Context, c *domain.ClaimsJWT, g *dom
 		all = append(all, domain.PieceTouches{ID: fmt.Sprintf("new:%d", i), Title: p.Title,
 			Touches: p.Touches, WaitsFor: waits})
 
-		autonomy := p.Autonomy
-		if autonomy == "" {
-			autonomy = domain.AutonomyManual
-		}
-		if !domain.PieceAutonomyAllowed(c, autonomy) {
-			autonomy = domain.AutonomyManual
-			out.AutonomyLowered = append(out.AutonomyLowered, i)
-		}
 		touches := make([]string, 0, len(p.Touches))
 		for _, t := range p.Touches {
 			touches = append(touches, domain.NormalizeTouch(t))
+		}
+		autonomy, requested, why := domain.PieceAutonomyFor(c, g, p.Autonomy, touches, p.AcceptanceTest)
+		if why != "" {
+			out.AutonomyLowered = append(out.AutonomyLowered, i)
+			asked := requested
+			if asked == domain.AutonomyGoal {
+				asked = g.PieceAutonomy
+			}
+			out.AutonomyLoweredWhy = append(out.AutonomyLoweredWhy,
+				domain.LoweredPiece{Position: i, Asked: asked, Given: autonomy, Reason: why})
 		}
 		goalID := g.ID
 		t := &domain.Task{
 			ListID: at.list.ID, Visibility: domain.VisibilityInternal, Status: domain.ReportPending,
 			Origin: "internal", OrgID: g.OrgID, Title: strings.TrimSpace(p.Title), Description: p.Brief,
 			Priority: domain.ItemPriorityNone, CreatedByID: c.UserID, Autonomy: autonomy,
+			AutonomyRequested: &requested, AcceptanceTest: strings.TrimSpace(p.AcceptanceTest),
 			GoalID: &goalID, Touches: touches,
 		}
 		if p.ReviewerUserID != "" {
@@ -346,6 +445,52 @@ func (s *GoalService) AddPieces(ctx context.Context, c *domain.ClaimsJWT, g *dom
 		out.Pieces = append(out.Pieces, d)
 	}
 	return out, nil
+}
+
+// SetAcceptanceTest: cambia la prueba de aceptación de una pieza de la meta,
+// con una línea `contract` que dice el antes y el después. Con un token, sólo
+// mientras nadie la haya reclamado (domain.AcceptanceTestEditable); el UPDATE
+// lo vuelve a mirar, por si un reclamo entra en medio.
+func (s *GoalService) SetAcceptanceTest(ctx context.Context, c *domain.ClaimsJWT, g *domain.Goal, pieceKey string, req domain.SetAcceptanceTestRequest) error {
+	if g.Status == domain.GoalDone || g.Status == domain.GoalAbandoned {
+		return ErrGoalClosed
+	}
+	ids, err := s.tasks.resolveBlockers(&domain.Task{OrgID: g.OrgID}, []string{pieceKey})
+	if err != nil || len(ids) != 1 {
+		return ErrPieceNotInGoal
+	}
+	piece, err := s.tasks.FindTask(ids[0])
+	if err != nil || piece.GoalID == nil || *piece.GoalID != g.ID {
+		return ErrPieceNotInGoal
+	}
+	if err := domain.AcceptanceTestEditable(c, piece); err != nil {
+		return err
+	}
+	test := strings.TrimSpace(req.AcceptanceTest)
+	if test == piece.AcceptanceTest {
+		return nil
+	}
+	via, agent := signed(ctx)
+	before := piece.AcceptanceTest
+	if before == "" {
+		before = "(none)"
+	}
+	after := test
+	if after == "" {
+		after = "(none)"
+	}
+	entry := &domain.GoalEntry{GoalID: g.ID, Kind: domain.GoalEntryContract, ItemID: &piece.ID,
+		Body:     fmt.Sprintf("Acceptance test of «%s»\n\nBefore:\n%s\n\nAfter:\n%s", piece.Title, before, after),
+		AuthorID: c.UserID, Via: via, Agent: agent}
+	inPerson := c != nil && !c.ViaToken
+	written, err := s.goals.SetAcceptanceTest(piece.ID, test, !inPerson, entry)
+	if err != nil {
+		return err
+	}
+	if !written {
+		return domain.ErrAcceptanceTestFrozen
+	}
+	return nil
 }
 
 // AddEntry: una línea en el registro de la meta. Si nombra una pieza, tiene
@@ -420,7 +565,7 @@ func (s *GoalService) ClaimNext(ctx context.Context, actorID string, scope repos
 		if err != nil {
 			return nil, err
 		}
-		return &domain.ClaimNextResponse{GoalID: piece.GoalID, Task: d}, nil
+		return &domain.ClaimNextResponse{GoalID: piece.GoalID, Task: d, AcceptanceTest: task.AcceptanceTest}, nil
 	}
 	counts, err := s.goals.PieceCounts(scope)
 	if err != nil {
@@ -490,6 +635,9 @@ func (s *GoalService) summaries(goals []domain.Goal) ([]domain.GoalSummary, erro
 			}
 			keys[g.SpaceID] = key
 		}
+		if g.TouchScope == nil {
+			g.TouchScope = domain.StringList{}
+		}
 		out[i] = domain.GoalSummary{Goal: g, Ref: domain.GoalRef(key, g.Seq),
 			OwnerName: s.tasks.repo.DisplayName(g.OwnerUserID), Progress: progress[g.ID]}
 	}
@@ -532,7 +680,7 @@ func (s *GoalService) Detail(g *domain.Goal) (*domain.GoalDetail, error) {
 	for _, p := range pieces {
 		gp := domain.GoalPiece{
 			ID: p.ID, Title: p.Title, Status: p.Status, Autonomy: p.Autonomy,
-			Touches: p.Touches, BlockedBy: []domain.TaskBlocker{}, PullRequests: []domain.GoalPiecePR{},
+			AcceptanceTest: p.AcceptanceTest, Touches: p.Touches, BlockedBy: []domain.TaskBlocker{}, PullRequests: []domain.GoalPiecePR{},
 			SpentUSD: spent[p.ID], MergedByLauncher: p.MergedByLauncher,
 		}
 		if gp.Touches == nil {
@@ -540,6 +688,9 @@ func (s *GoalService) Detail(g *domain.Goal) (*domain.GoalDetail, error) {
 		}
 		if p.ReviewerUserID != nil {
 			gp.ReviewerUserID = *p.ReviewerUserID
+		}
+		if p.AutonomyRequested != nil {
+			gp.AutonomyRequested = *p.AutonomyRequested
 		}
 		if p.ProjectID == "" {
 			if sp, err := s.tasks.FindSpace(p.SpaceID); err == nil {

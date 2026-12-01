@@ -28,6 +28,31 @@ func (a TaskAutonomy) IsValid() bool {
 // Unattended: la puede tomar un agente sin que se la repartan.
 func (a TaskAutonomy) Unattended() bool { return a == AutonomyAuto || a == AutonomyApprove }
 
+// AutonomyGoal sólo vive en `items.autonomy_requested`: la pieza no pidió
+// nada y toma lo que diga la meta (command-and-control-621).
+const AutonomyGoal TaskAutonomy = "goal"
+
+func (a TaskAutonomy) level() int {
+	switch a {
+	case AutonomyAuto:
+		return 2
+	case AutonomyApprove:
+		return 1
+	}
+	return 0
+}
+
+// MinAutonomy: la menor de las dos; lo desconocido cuenta como `manual`.
+func MinAutonomy(a, b TaskAutonomy) TaskAutonomy {
+	if a.level() <= b.level() {
+		if a.level() == 0 {
+			return AutonomyManual
+		}
+		return a
+	}
+	return MinAutonomy(b, a)
+}
+
 var ErrAutonomyInPerson = errors.New("only a person, in person and not through a token, can raise a goal piece above manual")
 
 // PieceAutonomyAllowed: si quien llama puede dejar una pieza de meta en `to`.
@@ -112,11 +137,17 @@ type Goal struct {
 	SpecPageID  string     `gorm:"type:varchar(36)" json:"specPageId,omitempty"`
 	Status      GoalStatus `gorm:"type:varchar(12);not null;default:'draft';index" json:"status"`
 	// Declarados, como `Via`: frenan y cuentan, no son seguridad.
-	BudgetUSD      float64    `gorm:"type:numeric(12,2);not null;default:0" json:"budgetUsd"`
-	SpentUSD       float64    `gorm:"type:numeric(12,2);not null;default:0" json:"spentUsd"`
-	WipPerReviewer int        `gorm:"not null;default:5" json:"wipPerReviewer"`
-	ActivatedAt    *time.Time `json:"activatedAt,omitempty"`
-	ClosedAt       *time.Time `json:"closedAt,omitempty"`
+	BudgetUSD      float64 `gorm:"type:numeric(12,2);not null;default:0" json:"budgetUsd"`
+	SpentUSD       float64 `gorm:"type:numeric(12,2);not null;default:0" json:"spentUsd"`
+	WipPerReviewer int     `gorm:"not null;default:5" json:"wipPerReviewer"`
+	// PieceAutonomy: el techo de las piezas que se parten con un token, y
+	// TouchScope: las rutas dentro de las que tiene que caer una pieza para
+	// heredarlo. Los sube sólo el dueño en persona (decisión 519bee45, ver
+	// GoalCeilingAllowed y GoalScopeAllowed). Vacío no hereda nadie.
+	PieceAutonomy TaskAutonomy `gorm:"type:varchar(10);not null;default:'manual'" json:"pieceAutonomy"`
+	TouchScope    StringList   `gorm:"type:text" json:"touchScope"`
+	ActivatedAt   *time.Time   `json:"activatedAt,omitempty"`
+	ClosedAt      *time.Time   `json:"closedAt,omitempty"`
 	// BudgetNotifiedAt: cuándo se avisó al dueño de que se gastó el
 	// presupuesto. Uno por vez: se vuelve a avisar sólo si él lo cambia.
 	BudgetNotifiedAt *time.Time `json:"-"`
@@ -171,6 +202,10 @@ const (
 	// GoalEntryDiscard lo escribe el servidor cuando una persona, en persona,
 	// cierra una pieza sin veredicto limpio: con su motivo (fase 3).
 	GoalEntryDiscard GoalEntryKind = "discard"
+	// GoalEntryAuthority lo escribe el servidor cuando cambia lo que decide
+	// cuánto puede hacer un agente solo: techo, alcance, presupuesto o dueño,
+	// con el antes y el después (command-and-control-621).
+	GoalEntryAuthority GoalEntryKind = "authority"
 )
 
 func (k GoalEntryKind) Writable() bool {
@@ -280,6 +315,176 @@ func GoalTransitionCheck(c *ClaimsJWT, g *Goal, to GoalStatus, openPieces int64)
 		}
 	}
 	return nil
+}
+
+// ─── La autonomía por meta (command-and-control-621, decisión 519bee45) ───────
+
+var (
+	ErrAcceptanceTestFrozen = errors.New("the piece was already claimed: only a person in person, not through a token, can change its acceptance test")
+	ErrPieceAutonomyNotHere = errors.New("pieceAutonomy only goes with status active: it is set when the owner activates the goal")
+)
+
+// GoalCeilingAllowed: bajar el techo se puede siempre; subirlo, sólo el dueño
+// en persona. Mira `ViaToken` por GoalOwnerInPerson, nunca `Superadmin` (#84).
+func GoalCeilingAllowed(c *ClaimsJWT, g *Goal, to TaskAutonomy) error {
+	if to.level() <= g.PieceAutonomy.level() {
+		return nil
+	}
+	return GoalOwnerInPerson(c, g)
+}
+
+// TouchWithin: la ruta cae dentro de la del alcance, por tramos enteros como
+// TouchesOverlap: `backend/internal/core` cae en `backend/internal`, y en
+// `backend/int` no. Un alcance vacío (o `.`) es todo el repositorio; una ruta
+// vacía sólo cae en él.
+func TouchWithin(touch, scope string) bool {
+	touch, scope = NormalizeTouch(touch), NormalizeTouch(scope)
+	if scope == "" || touch == scope {
+		return true
+	}
+	return touch != "" && strings.HasPrefix(touch, scope+"/")
+}
+
+// TouchesWithinScope: todas las rutas caen en alguna del alcance. Sin rutas o
+// sin alcance, no.
+func TouchesWithinScope(touches, scope []string) bool {
+	if len(touches) == 0 || len(scope) == 0 {
+		return false
+	}
+	for _, t := range touches {
+		inside := false
+		for _, s := range scope {
+			if TouchWithin(t, s) {
+				inside = true
+				break
+			}
+		}
+		if !inside {
+			return false
+		}
+	}
+	return true
+}
+
+// GoalScopeAllowed: el alcance lo escribe cualquiera con la meta en borrador o
+// especificada; activa, sólo el dueño en persona, salvo para estrecharlo. Si
+// no, un agente lo ensancha y después crea piezas dentro.
+func GoalScopeAllowed(c *ClaimsJWT, g *Goal, scope []string) error {
+	if g.Status == GoalDraft || g.Status == GoalSpecified {
+		return nil
+	}
+	if GoalOwnerInPerson(c, g) == nil {
+		return nil
+	}
+	for _, s := range scope {
+		if !TouchesWithinScope([]string{s}, g.TouchScope) {
+			return ErrGoalOwnerInPerson
+		}
+	}
+	return nil
+}
+
+// NormalizeScope: las rutas del alcance como se comparan, sin repetidas.
+func NormalizeScope(scope []string) StringList {
+	out := StringList{}
+	seen := map[string]bool{}
+	for _, s := range scope {
+		s = NormalizeTouch(s)
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// AutonomyLoweredReason: por qué una pieza quedó por debajo de lo que pidió.
+type AutonomyLoweredReason string
+
+const (
+	LoweredGoalCeiling      AutonomyLoweredReason = "goal-ceiling"
+	LoweredGoalNotActive    AutonomyLoweredReason = "goal-not-active"
+	LoweredOutsideScope     AutonomyLoweredReason = "outside-scope"
+	LoweredNoAcceptanceTest AutonomyLoweredReason = "no-acceptance-test"
+)
+
+// LoweredPiece: una pieza del lote que quedó por debajo de lo pedido.
+type LoweredPiece struct {
+	Position int                   `json:"position"`
+	Asked    TaskAutonomy          `json:"asked"`
+	Given    TaskAutonomy          `json:"given"`
+	Reason   AutonomyLoweredReason `json:"reason"`
+}
+
+// inherited: lo que hereda de la meta una pieza que pide `wanted` sin una
+// persona delante. Sube sólo con la meta activa, con todas sus rutas dentro
+// del alcance y con prueba de aceptación, y nunca por encima del techo.
+func inherited(g *Goal, wanted TaskAutonomy, touches []string, acceptanceTest string) (TaskAutonomy, AutonomyLoweredReason) {
+	if wanted == "" || wanted == AutonomyGoal {
+		wanted = g.PieceAutonomy
+	}
+	if wanted.level() == 0 {
+		return AutonomyManual, ""
+	}
+	switch {
+	case g.Status != GoalActive:
+		return AutonomyManual, LoweredGoalNotActive
+	case g.PieceAutonomy.level() == 0:
+		return AutonomyManual, LoweredGoalCeiling
+	case !TouchesWithinScope(touches, g.TouchScope):
+		return AutonomyManual, LoweredOutsideScope
+	case strings.TrimSpace(acceptanceTest) == "":
+		return AutonomyManual, LoweredNoAcceptanceTest
+	}
+	given := MinAutonomy(wanted, g.PieceAutonomy)
+	if given.level() < wanted.level() {
+		return given, LoweredGoalCeiling
+	}
+	return given, ""
+}
+
+// PieceAutonomyFor: con qué autonomía nace una pieza al partir, qué se guarda
+// como pedido y, si quedó por debajo, por qué. Una persona en persona da lo
+// que pide (sin decir nada, `manual`), y eso es lo pedido: activar no lo
+// toca. Un token hereda (inherited) y se guarda lo que pidió, `goal` si nada,
+// para que la activación sepa cuáles bajó el servidor.
+func PieceAutonomyFor(c *ClaimsJWT, g *Goal, asked TaskAutonomy, touches []string, acceptanceTest string) (given, requested TaskAutonomy, reason AutonomyLoweredReason) {
+	if c != nil && !c.ViaToken {
+		if !asked.IsValid() {
+			asked = AutonomyManual
+		}
+		return asked, asked, ""
+	}
+	requested = asked
+	if !requested.IsValid() {
+		requested = AutonomyGoal
+	}
+	given, reason = inherited(g, requested, touches, acceptanceTest)
+	return given, requested, reason
+}
+
+// RaisedAtActivation: a qué sube al activar una pieza abierta. Sólo las que el
+// servidor bajó: `manual` con lo pedido por encima (o `goal`). Lo pedido nulo
+// (filas viejas) o `manual` (B1/B2, o una persona que la bajó) no sube nunca.
+func RaisedAtActivation(g *Goal, autonomy TaskAutonomy, requested *TaskAutonomy, touches []string, acceptanceTest string) (TaskAutonomy, bool) {
+	if autonomy != AutonomyManual || requested == nil {
+		return "", false
+	}
+	given, _ := inherited(g, *requested, touches, acceptanceTest)
+	return given, given.level() > 0
+}
+
+// AcceptanceTestEditable: antes del primer reclamo la cambia quien parte,
+// también con un token; después, sólo una persona en persona. Si no, un
+// trabajador debilita la prueba que lo va a juzgar.
+func AcceptanceTestEditable(c *ClaimsJWT, piece *Item) error {
+	if piece.LastClaimedAt == nil {
+		return nil
+	}
+	if c != nil && !c.ViaToken {
+		return nil
+	}
+	return ErrAcceptanceTestFrozen
 }
 
 // ─── Piezas independientes: `touches` ─────────────────────────────────────────
@@ -494,13 +699,19 @@ type UpdateGoalRequest struct {
 	SpecPageID     *string         `json:"specPageId"     validate:"omitempty,max=36"`
 	BudgetUSD      *float64        `json:"budgetUsd"      validate:"omitempty,gte=0"`
 	WipPerReviewer *int            `json:"wipPerReviewer" validate:"omitempty,gte=1,lte=50"`
-	Agent          *AgentStamp     `json:"agent"`
+	// PieceAutonomy y TouchScope: el techo y el alcance (GoalCeilingAllowed,
+	// GoalScopeAllowed).
+	PieceAutonomy *TaskAutonomy `json:"pieceAutonomy" validate:"omitempty,oneof=manual approve auto"`
+	TouchScope    *[]string     `json:"touchScope"    validate:"omitempty,max=100,dive,max=300"`
+	Agent         *AgentStamp   `json:"agent"`
 }
 
 type GoalStatusRequest struct {
-	Status GoalStatus  `json:"status" validate:"required,oneof=draft specified active done abandoned"`
-	Note   string      `json:"note"   validate:"omitempty,max=4000"`
-	Agent  *AgentStamp `json:"agent"`
+	Status GoalStatus `json:"status" validate:"required,oneof=draft specified active done abandoned"`
+	Note   string     `json:"note"   validate:"omitempty,max=4000"`
+	// PieceAutonomy: el techo que fija el dueño al activar; sólo con `active`.
+	PieceAutonomy TaskAutonomy `json:"pieceAutonomy" validate:"omitempty,oneof=manual approve auto"`
+	Agent         *AgentStamp  `json:"agent"`
 }
 
 // NewPiece: una pieza en el lote de split. `After` son índices de otras piezas
@@ -514,6 +725,9 @@ type NewPiece struct {
 	Autonomy       TaskAutonomy `json:"autonomy"       validate:"omitempty,oneof=manual approve auto"`
 	ListID         string       `json:"listId"         validate:"omitempty,max=36"`
 	ReviewerUserID string       `json:"reviewerUserId" validate:"omitempty,max=36"`
+	// AcceptanceTest: el comando o la descripción que corre el verificador.
+	// Sin él, una pieza no hereda autonomía de la meta.
+	AcceptanceTest string `json:"acceptanceTest" validate:"max=20000"`
 }
 
 type AddPiecesRequest struct {
@@ -523,13 +737,22 @@ type AddPiecesRequest struct {
 	Agent  *AgentStamp `json:"agent"`
 }
 
-// AddPiecesResponse: las piezas creadas y cuáles pidieron más autonomía de la
-// que quien parte puede dar (posiciones del lote): con un token nacen `manual`
-// y esto lo dice, para que el agente no crea que ya están en el tablero para
-// otro agente.
+// AddPiecesResponse: las piezas creadas y cuáles quedaron por debajo de la
+// autonomía que pidieron (posiciones del lote), para que el agente no crea que
+// ya están en el tablero para otro agente. El porqué de cada una va aparte, en
+// AutonomyLoweredWhy: el MCP 1.42.0 lee `autonomyLowered` como una lista de
+// números.
 type AddPiecesResponse struct {
-	Pieces          []*TaskDetail `json:"pieces"`
-	AutonomyLowered []int         `json:"autonomyLowered"`
+	Pieces             []*TaskDetail  `json:"pieces"`
+	AutonomyLowered    []int          `json:"autonomyLowered"`
+	AutonomyLoweredWhy []LoweredPiece `json:"autonomyLoweredWhy"`
+}
+
+// SetAcceptanceTestRequest: cambiar la prueba de aceptación de una pieza
+// (AcceptanceTestEditable).
+type SetAcceptanceTestRequest struct {
+	AcceptanceTest string      `json:"acceptanceTest" validate:"max=20000"`
+	Agent          *AgentStamp `json:"agent"`
 }
 
 type AddGoalEntryRequest struct {
@@ -551,18 +774,22 @@ type ClaimNextRequest struct {
 // GoalPiece: una pieza como se enseña en la meta: quién la tiene, su PR y su
 // último veredicto.
 type GoalPiece struct {
-	ID             string        `json:"id"`
-	Ref            string        `json:"ref,omitempty"`
-	Title          string        `json:"title"`
-	Status         ReportStatus  `json:"status"`
-	Autonomy       TaskAutonomy  `json:"autonomy"`
-	Touches        []string      `json:"touches"`
-	ReviewerUserID string        `json:"reviewerUserId,omitempty"`
-	Claim          *TaskClaim    `json:"claim,omitempty"`
-	BlockedBy      []TaskBlocker `json:"blockedBy"`
-	PullRequests   []GoalPiecePR `json:"pullRequests"`
-	LastVerdict    *GoalEntry    `json:"lastVerdict,omitempty"`
-	SpentUSD       float64       `json:"spentUsd"`
+	ID       string       `json:"id"`
+	Ref      string       `json:"ref,omitempty"`
+	Title    string       `json:"title"`
+	Status   ReportStatus `json:"status"`
+	Autonomy TaskAutonomy `json:"autonomy"`
+	// AutonomyRequested: lo que pidió (`goal`: lo que diga la meta). Vacío en
+	// las piezas viejas.
+	AutonomyRequested TaskAutonomy  `json:"autonomyRequested,omitempty"`
+	AcceptanceTest    string        `json:"acceptanceTest"`
+	Touches           []string      `json:"touches"`
+	ReviewerUserID    string        `json:"reviewerUserId,omitempty"`
+	Claim             *TaskClaim    `json:"claim,omitempty"`
+	BlockedBy         []TaskBlocker `json:"blockedBy"`
+	PullRequests      []GoalPiecePR `json:"pullRequests"`
+	LastVerdict       *GoalEntry    `json:"lastVerdict,omitempty"`
+	SpentUSD          float64       `json:"spentUsd"`
 	// MergedByLauncher: una PR suya la fusionó quien la reclamó (fase 3).
 	MergedByLauncher bool `json:"mergedByLauncher"`
 }
@@ -601,4 +828,6 @@ type GoalDetail struct {
 type ClaimNextResponse struct {
 	GoalID string      `json:"goalId"`
 	Task   *TaskDetail `json:"task"`
+	// AcceptanceTest: lo que va a correr el verificador sobre esta pieza.
+	AcceptanceTest string `json:"acceptanceTest"`
 }

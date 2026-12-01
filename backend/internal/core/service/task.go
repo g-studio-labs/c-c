@@ -833,6 +833,9 @@ func (s *TaskService) UpdateTask(ctx context.Context, id, actorID string, req do
 	}
 	if req.Autonomy != nil {
 		fields["autonomy"] = *req.Autonomy
+		// Lo que alguien fija a mano es lo pedido: activar la meta no vuelve a
+		// subir una pieza que una persona (o un token, bajando) dejó en manual.
+		fields["autonomy_requested"] = *req.Autonomy
 	}
 	if req.ClearDueAt {
 		fields["due_at"] = nil
