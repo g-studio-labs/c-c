@@ -58,6 +58,15 @@ Lees la meta (`get_goal`), y no escribes código.
    revisor que ya tiene su tope en vuelo (PR abiertas más piezas en curso). **Mira
    `autonomyLowered`**: esas piezas esperan a una persona, y `claim_next` no se
    las dará a nadie hasta entonces. Díselo al dueño (`create_request`).
+   **Dos modos de entregar.** Por defecto cada pieza abre su PR y se
+   fusiona sola. Con **`integration: true`** en `split_goal`, cac añade una
+   última pieza, «Integrar», que espera a todas las demás (`after`), toca la
+   unión de sus rutas y es la dueña de la **rama de la meta y de su único PR**:
+   en ese modo **las piezas no abren PR propio** (dejan su trabajo en una rama
+   con la ref de la meta para que «Integrar» lo junte), y el veredicto limpio
+   de «Integrar» es sobre el código ya integrado. Pon en cada `brief` en qué
+   modo va. Si lo fusiona quien lanzó al agente, el dueño recibe **un** pedido
+   por PR que nombra las piezas, no uno por pieza.
 4. Deja la meta en `specified` y pide al dueño que la active.
 5. **Replanear** es una entrada nueva (`goal_note kind=replan`) y, si hace
    falta, otro `split_goal`. Nada del registro se edita.
@@ -109,4 +118,4 @@ Lees la meta (`get_goal`), y no escribes código.
 (trae las metas activas), `get_task` (trae `goal` en una pieza), `update_task`,
 `report_to_task`, `record_decision` y `create_request`.
 
-<!-- cac-goal v2 -->
+<!-- cac-goal v3 -->

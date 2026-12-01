@@ -744,6 +744,40 @@ func TestABatchIsWrittenWholeWithItsBlockers(t *testing.T) {
 	}
 }
 
+// La pieza de integración (command-and-control-621, fase 6) toca la unión de
+// las rutas de todas y espera a todas: aunque se solape con cada una, el lote
+// se acepta, y claim-next da las otras y no ella mientras alguna siga abierta.
+// Roturas que atrapa: que `after` no cubra a todas (queda una sin bloqueo
+// y el lote se rechaza por solape, o ella sale antes de tiempo).
+func TestTheIntegrationPieceWaitsForEveryPiece(t *testing.T) {
+	f, cleanup := goalDB(t)
+	defer cleanup()
+	g := f.goal(t, "g-1", "space-1", domain.GoalActive)
+	scope := repository.ClaimScope{GoalID: g.ID}
+	req := domain.AddPiecesRequest{ListID: "list-1", Pieces: []domain.NewPiece{
+		{Title: "Uno", Touches: []string{"backend"}, Autonomy: domain.AutonomyAuto},
+		{Title: "Dos", Touches: []string{"app"}, Autonomy: domain.AutonomyAuto},
+		{Title: "Integrar", Touches: []string{"backend", "app"}, Autonomy: domain.AutonomyAuto, After: []int{0, 1}},
+	}}
+	if _, err := f.goals.AddPieces(context.Background(), anaInPerson, g, req); err != nil {
+		t.Fatal(err)
+	}
+	var blocks int64
+	f.db.Model(&domain.ItemBlock{}).Count(&blocks)
+	if blocks != 2 {
+		t.Fatalf("Integrar espera a las dos: %d bloqueos", blocks)
+	}
+	for _, session := range []string{"s1", "s2"} {
+		got, err := f.goals.ClaimNext(asAgent(session), "u-bea", scope)
+		if err != nil || got.Task.Task.Title == "Integrar" {
+			t.Fatalf("antes de las otras no se da Integrar: %v %+v", err, got)
+		}
+	}
+	if got, err := f.goals.ClaimNext(asAgent("s3"), "u-bea", scope); err == nil && got != nil && got.Task != nil {
+		t.Fatalf("con Uno y Dos abiertas Integrar espera: %+v", got)
+	}
+}
+
 // inCtx: la petición como la deja el middleware, con los claims de quien
 // llama, que es de donde UpdateTask saca si es una persona en persona.
 func inCtx(c *domain.ClaimsJWT) context.Context {
