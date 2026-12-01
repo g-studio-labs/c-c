@@ -15,7 +15,10 @@ import (
 // ErrInstallationTaken: la instalación ya está atada a otra org.
 var ErrInstallationTaken = errors.New("github installation already linked to another org")
 
-type GitHubRepository struct{ db *gorm.DB }
+type GitHubRepository struct {
+	db       *gorm.DB
+	markHook func()
+}
 
 func NewGitHubRepository(db *gorm.DB) *GitHubRepository { return &GitHubRepository{db: db} }
 

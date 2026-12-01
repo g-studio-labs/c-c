@@ -3,6 +3,8 @@ package http
 import (
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -204,5 +206,140 @@ func TestAGoalPRMergedByTheLauncherAsksTheOwnerOnce(t *testing.T) {
 		if !strings.Contains(string(requests[0].Body), title) {
 			t.Fatalf("el pedido nombra las tres piezas, falta %s: %s", title, requests[0].Body)
 		}
+	}
+}
+
+// goalMergeFixture: una meta activa con tres piezas de Ana y la pieza «Integrar»
+// (la 34), con Bea de dueña y de revisora.
+func goalMergeFixture(t *testing.T) (*ghFixture, *repository.GitHubRepository, func()) {
+	t.Helper()
+	f, cleanup := githubSetup(t)
+	db := f.db
+	if err := db.AutoMigrate(&domain.User{}, &domain.OrgMembership{}, &domain.Goal{}, &domain.Request{}, &domain.ItemBlock{}); err != nil {
+		t.Fatal(err)
+	}
+	auth := service.NewAuthService(repository.NewAuthRepository(db))
+	for _, u := range []struct{ id, login string }{{"u-ana", "ana-gh"}, {"u-bea", "bea-gh"}} {
+		user := &domain.User{Username: u.id}
+		user.ID = u.id
+		if err := db.Create(user).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&domain.OrgMembership{OrgID: "org-1", UserID: u.id, Role: domain.OrgRoleMember}).Error; err != nil {
+			t.Fatal(err)
+		}
+		login := u.login
+		if err := auth.UpdateProfile(u.id, domain.UpdateProfileRequest{GitHubLogin: &login}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	goal := &domain.Goal{OrgID: "org-1", SpaceID: "sp-1", Seq: 1, Title: "Meta", OwnerUserID: "u-bea", Status: domain.GoalActive,
+		BudgetUSD: 10, WipPerReviewer: 1}
+	goal.ID = "g-1"
+	if err := db.Create(goal).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i, title := range []string{"Uno", "Dos", "Tres", "Integrar"} {
+		claimer, reviewer := "u-ana", "u-bea"
+		it := &domain.Item{OrgID: "org-1", SpaceID: "sp-1", ListID: "l-1", Seq: 31 + i, Title: title,
+			LastClaimUserID: &claimer, GoalID: &goal.ID, ReviewerUserID: &reviewer, Status: domain.ReportInProgress}
+		it.ID = fmt.Sprintf("p-%d", i)
+		if err := db.Create(it).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	gh := repository.NewGitHubRepository(db)
+	svc := service.NewGitHubService(gh, service.GitHubConfig{AppSlug: "cac-test", WebhookSecret: ghSecret}, events.NewHub()).
+		WithRequests(service.NewRequestService(repository.NewRequestRepository(db), repository.NewTaskRepository(db),
+			repository.NewDocRepository(db), nil, nil))
+	r := chi.NewRouter()
+	InitGitHubRoutesWith(r, svc)
+	f.r = r
+	return f, gh, cleanup
+}
+
+func prWithRef(number int, title, state string) string {
+	return strings.Replace(mergedPR(number, "cac-g1-integration", "ana-gh", "2026-10-08T10:00:00Z"),
+		`"title":"pieza"`, fmt.Sprintf(`"title":%q`, title), 1)
+}
+
+// El PR de «Integrar» lleva sólo la ref de «Integrar» (la de la meta no la ve
+// ningún extractor y las de todas pasarían de `MaxTaskRefs`): se enlaza a esa
+// pieza, la marca y le deja un pedido al dueño; y mientras está abierto cuenta
+// en el tope del revisor.
+//
+// Roturas que atrapa: no enlazar el PR por la ref de la pieza; no marcar la
+// pieza de integración; no contarla en el tope del revisor.
+func TestTheIntegrationPiecesPROnlyNeedsItsOwnRef(t *testing.T) {
+	f, _, cleanup := goalMergeFixture(t)
+	defer cleanup()
+	open := strings.Replace(prWithRef(41, "Integrar: cac#34", ""), `"state":"closed"`, `"state":"open"`, 1)
+	open = strings.Replace(open, `"merged":true`, `"merged":false`, 1)
+	f.hook(t, "pull_request", "o-1", strings.Replace(open, `"action":"closed"`, `"action":"opened"`, 1))
+	f.db.Create(&domain.Item{OrgID: "org-1", SpaceID: "sp-1", ListID: "l-1", Seq: 99, Title: "libre", Status: domain.ReportPending,
+		Autonomy: domain.AutonomyAuto, GoalID: ptr("g-1"), ReviewerUserID: ptr("u-bea"), Rank: "0.5"})
+	loads, err := repository.NewGoalRepository(f.db, repository.NewTaskRepository(f.db)).ReviewerLoads(repository.ClaimScope{GoalID: "g-1"})
+	if err != nil || len(loads) != 1 || loads[0].UserID != "u-bea" || loads[0].Open < 1 {
+		t.Fatalf("su PR abierta cuenta en el tope del revisor: %v %+v", err, loads)
+	}
+	f.hook(t, "pull_request", "m-1", prWithRef(41, "Integrar: cac#34", ""))
+	var it domain.Item
+	f.db.First(&it, "id = ?", "p-3")
+	if !it.MergedByLauncher {
+		t.Fatal("la pieza de integración queda marcada")
+	}
+	var requests []domain.Request
+	f.db.Find(&requests)
+	if len(requests) != 1 || requests[0].TaskID != "p-3" {
+		t.Fatalf("un pedido, sobre la pieza de integración: %+v", requests)
+	}
+	for _, id := range []string{"p-0", "p-1", "p-2"} {
+		var other domain.Item
+		f.db.First(&other, "id = ?", id)
+		if other.MergedByLauncher {
+			t.Fatalf("%s no la nombraba el PR", id)
+		}
+	}
+}
+
+func ptr(s string) *string { return &s }
+
+// La misma PR fusionada entregada a la vez por dos réplicas deja un pedido,
+// no dos: una `Gate` retiene a la primera justo antes de marcar y la segunda
+// corre entera.
+//
+// Roturas que atrapa: pedir con las candidatas en vez de con lo que el UPDATE
+// devolvió; marcar pieza a pieza con el pedido tras cada una.
+func TestTwoDeliveriesOfAMergedGoalPRAskOnce(t *testing.T) {
+	f, gh, cleanup := goalMergeFixture(t)
+	defer cleanup()
+	arrived, gate := make(chan struct{}), make(chan struct{})
+	var held atomic.Bool
+	gh.SetMarkHook(func() {
+		if held.CompareAndSwap(false, true) {
+			close(arrived)
+			<-gate
+		}
+	})
+	defer gh.SetMarkHook(nil)
+	body := prWithRef(42, "Meta: cac#31 cac#32 cac#33", "")
+	var wg sync.WaitGroup
+	codes := make(chan int, 2)
+	wg.Add(1)
+	go func() { defer wg.Done(); codes <- f.send("pull_request", "r-1", body, sign(body)) }()
+	<-arrived
+	codes <- f.send("pull_request", "r-2", body, sign(body))
+	close(gate)
+	wg.Wait()
+	close(codes)
+	for c := range codes {
+		if c != 204 {
+			t.Fatalf("webhook → %d", c)
+		}
+	}
+	var requests []domain.Request
+	f.db.Find(&requests)
+	if len(requests) != 1 {
+		t.Fatalf("dos entregas a la vez, un pedido: %d", len(requests))
 	}
 }

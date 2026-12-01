@@ -6672,6 +6672,9 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 pieces.push(piece);
             }
             let mut asked: Vec<Value> = raw.clone();
+            if args.get("integration").and_then(|v| v.as_bool()).unwrap_or(false) && pieces.len() >= 50 {
+                return Err(format!("integration adds one piece and a goal takes 1 to 50 per call: {} pieces + «Integrar» is over; split the batch in two calls, and ask for `integration` in the last one", pieces.len()));
+            }
             if args.get("integration").and_then(|v| v.as_bool()).unwrap_or(false) {
                 let integration = integration_piece(&pieces, arg_str(args, "integrationReviewerUserId"));
                 asked.push(integration.clone());
@@ -8844,7 +8847,7 @@ fn integration_piece(pieces: &[Value], reviewer: Option<String>) -> Value {
     let reviewer = reviewer.map(Value::from).unwrap_or_else(|| pieces[0]["reviewerUserId"].clone());
     json!({
         "title": "Integrar",
-        "brief": "Merge the work of every other piece of this goal into one branch (name the goal ref in it) and open the goal's single pull request. The other pieces did not open their own. The verdict on this piece is on the code already integrated: it is what a person merges.",
+        "brief": "Merge the work of every other piece of this goal into one branch and open the goal's single pull request. Put THIS piece's own ref (not the goal's, which no extractor reads, and not every piece's: a pull request links at most 10 tasks) in the branch name and in the pull request title. The other pieces did not open their own. The verdict on this piece is on the code already integrated: it is what a person merges.",
         "touches": touches,
         "after": (0..pieces.len()).collect::<Vec<_>>(),
         "reviewerUserId": reviewer,
@@ -13860,6 +13863,7 @@ mod tests {
             "<!-- cac-goal v3 -->",
             "`integration: true`",
             "**las piezas no abren PR propio**",
+            "**su\n   propia ref de pieza**",
         ] {
             assert!(GOAL_SKILL.contains(needle), "la skill de metas ya no dice {needle}");
         }
@@ -14034,6 +14038,12 @@ mod tests {
         assert_eq!(last["after"], json!([0, 1, 2]));
         assert_eq!(last["touches"], json!(["backend/a", "app/x", "backend/b", "core"]));
         assert_eq!(last["reviewerUserId"], "u-bea");
+        let many: Vec<Value> = (0..50).map(|i| piece(&format!("P{i}"), json!([format!("d{i}")]))).collect();
+        let before = log.lock().unwrap().len();
+        let err = call_tool(&cfg, "split_goal", &json!({ "id": "g", "listId": "l", "pieces": many, "integration": true })).unwrap_err();
+        assert!(err.contains("over"), "{err}");
+        assert_eq!(log.lock().unwrap().len(), before, "mandó un lote que el servidor iba a rechazar");
+        call_tool(&cfg, "split_goal", &json!({ "id": "g", "listId": "l", "pieces": many })).unwrap();
         call_tool(&cfg, "split_goal", &json!({ "id": "g", "listId": "l", "pieces": pieces, "integration": true, "integrationReviewerUserId": "u-cid" })).unwrap();
         assert_eq!(sent(&log)["pieces"][3]["reviewerUserId"], "u-cid");
     }
