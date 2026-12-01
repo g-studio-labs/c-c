@@ -344,5 +344,9 @@
   "file-type": "Only photos (PNG, JPEG, WebP) and PDF are accepted.",
   "changes-needs-a-person": "Changes are requested by a person, in the app. A token cannot request them.",
   "changes-needs-superadmin": "Only a superadmin can request changes on a document.",
-  "changes-need-a-note": "To request changes, say what to fix."
+  "changes-need-a-note": "To request changes, say what to fix.",
+  "timezone-invalid": "That time zone doesn't exist. Use one like “America/Mexico_City”.",
+  "brief-bad-day": "That day isn't valid. Use the YYYY-MM-DD format.",
+  "bad-task-url": "That isn't a Basecamp or GitHub link that can be looked up.",
+  "no-task-cites-url": "No task cites that link."
 }
