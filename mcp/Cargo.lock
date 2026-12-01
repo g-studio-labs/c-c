@@ -212,7 +212,7 @@ dependencies = [
 
 [[package]]
 name = "cac-mcp"
-version = "1.41.1"
+version = "1.42.0"
 dependencies = [
  "cac-core",
  "image",
