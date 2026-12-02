@@ -408,7 +408,10 @@ impl PageShare {
         let (copy, revoke, names) = (share.clone(), share.id.clone(), share.clone());
         let id = &share.id;
         let meta = share_meta(share, here);
-        let editable = share.accepts_answers() && self.editing.as_ref().is_none_or(|(editor, _)| editor.read(cx).share_id() != share.id);
+        let snapshot = Backend::snapshot(cx).read(cx);
+        let (user_id, superadmin) = snapshot.session.as_ref().map(|session| (session.id.clone(), session.superadmin)).unwrap_or_default();
+        let role = snapshot.orgs.current().map(|org| org.role.clone()).unwrap_or_default();
+        let editable = names_button_offered(share, &user_id, &role, superadmin) && self.editing.as_ref().is_none_or(|(editor, _)| editor.read(cx).share_id() != share.id);
         div()
             .id(SharedString::from(format!("doc-share-link-{id}")))
             .flex()
@@ -459,6 +462,12 @@ impl PageShare {
             .test_support()
             .into_any_element()
     }
+}
+
+/// «Editar nombres» sólo sale en un enlace de responder y a quien el servidor
+/// dejaría cambiarlos.
+fn names_button_offered(share: &DocShare, user_id: &str, role: &str, superadmin: bool) -> bool {
+    share.accepts_answers() && share.can_edit_roster(user_id, role, superadmin)
 }
 
 impl Render for PageShare {
@@ -690,7 +699,7 @@ impl Render for PageShare {
 #[cfg(test)]
 mod tests {
     // Sin `use super::*`: el glob de `gpui_kit` trae su macro `test`.
-    use super::{add_name, share_meta, share_options};
+    use super::{add_name, names_button_offered, share_meta, share_options};
     use cac_core::{ShareMode, ShareOptions, ShareSees};
 
     /// Un enlace de leer es el de siempre aunque se haya tecleado algo de
@@ -745,5 +754,20 @@ mod tests {
         assert_eq!(share_meta(&share(1, 1), here), "Responder · 1 respuesta de 1 persona");
         assert_eq!(share_meta(&share(2, 3), here), "Responder · 2 respuestas de 3 personas");
         assert_eq!(share_meta(&share(0, 0), here), "Responder · 0 respuestas de 0 personas");
+    }
+
+    /// El botón de nombres sale para quien creó el enlace (siendo miembro) y
+    /// para un admin; no para otro miembro.
+    ///
+    /// Roturas que atrapa: ofrecerlo siempre; ignorar quién creó el enlace.
+    #[test]
+    fn the_names_button_is_for_the_creator_or_an_admin() {
+        let share: cac_core::DocShare = serde_json::from_value(serde_json::json!({
+            "id": "s1", "pageId": "p1", "expiresAt": "2026-12-24T15:00:00Z", "createdBy": "u1", "createdByName": "Ana Ruiz", "link": "s1.firma", "mode": "respond",
+        }))
+        .unwrap();
+        assert!(names_button_offered(&share, "u1", "member", false));
+        assert!(!names_button_offered(&share, "u2", "member", false));
+        assert!(names_button_offered(&share, "u2", "admin", false));
     }
 }
