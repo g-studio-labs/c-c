@@ -415,11 +415,14 @@ func (s *GoalService) ClaimNext(ctx context.Context, actorID string, scope repos
 			return nil, err
 		}
 		// Una pieza con el reclamo vencido ya estaba en curso: cambia de
-		// sesión, no de estado.
+		// sesión y de responsables, no de estado. Igual que reclamar una tarea
+		// en curso: un tablero abierto se entera por `task:update`.
 		if piece.From != domain.ReportInProgress {
 			if err := s.tasks.afterStatusChange(ctx, task, actorID, piece.From, domain.ReportInProgress); err != nil {
 				return nil, err
 			}
+		} else {
+			s.tasks.publish("task:update", task.OrgID, task.ListID, task.ID)
 		}
 		d, err := s.tasks.Detail(piece.TaskID)
 		if err != nil {

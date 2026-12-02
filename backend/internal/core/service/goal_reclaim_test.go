@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/guz-studio/cac/backend/internal/core/domain"
+	"github.com/guz-studio/cac/backend/internal/core/events"
 	"github.com/guz-studio/cac/backend/internal/core/repository"
 )
 
@@ -175,6 +176,11 @@ func TestAnExpiredClaimDoesNotWeighOnTheReviewer(t *testing.T) {
 
 	setClock(t0.Add(time.Hour))
 	atCap("con s0 vivo, su pieza ocupa el hueco de Bea", 1)
+	// En el instante en que vence, el reclamo aún no está vencido: si el tope
+	// dejara de contarla ahí, la pieza no sería ni libre ni en vuelo y Bea
+	// recibiría una de más.
+	setClock(t0.Add(domain.ClaimLease))
+	atCap("en el instante en que vence, la pieza de s0 todavía ocupa el hueco", 1)
 
 	setClock(t0.Add(domain.ClaimLease + time.Second))
 	got, err := f.goals.ClaimNext(asAgent("s1"), "u-ana", scope)
@@ -228,5 +234,37 @@ func TestTwoSessionsDoNotBothTakeAnExpiredPiece(t *testing.T) {
 	}
 	if n := len(reclaimEntries(t, f)); n != 1 {
 		t.Fatalf("una sola línea en el registro, y hay %d", n)
+	}
+}
+
+// Al reasignarse, la pieza no cambia de columna pero sí de sesión y de
+// responsables: un tablero abierto tiene que enterarse, como cuando se
+// reclama una tarea en curso (`task:update`).
+//
+// Roturas que atrapa: no publicar nada en el camino del reclamo vencido (el
+// tablero sigue enseñando al agente muerto hasta la próxima lectura), o
+// publicar sin decir qué tarea.
+func TestAReclaimedPieceIsAnnouncedToOpenBoards(t *testing.T) {
+	f, cleanup, t0, setClock := reclaimFixture(t)
+	defer cleanup()
+	hub := events.NewHub()
+	f.tasks.hub = hub
+	hears, closeHub := hub.Subscribe("u-bea", []string{"org-1"})
+	defer closeHub()
+
+	setClock(t0.Add(domain.ClaimLease + time.Second))
+	if _, err := f.goals.ClaimNext(asAgent("s1"), "u-ana", repository.ClaimScope{GoalID: "g-1"}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		select {
+		case e := <-hears:
+			data, _ := e.Data.(map[string]string)
+			if e.Type == "task:update" && data["taskId"] == "p-dead" && data["listId"] == "list-1" {
+				return
+			}
+		default:
+			t.Fatal("la pieza cambió de sesión y ningún tablero se enteró")
+		}
 	}
 }
