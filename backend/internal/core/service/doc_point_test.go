@@ -592,6 +592,9 @@ func TestNineFilesAreRefusedBeforeUploading(t *testing.T) {
 //
 // Roturas que atrapa: contar por mensaje y no por fichero; no mirar la IP;
 // una ventana que no caduca; contar sólo la columna vieja.
+//
+// Va con el reloj del fixture: con `time.Now()` el enlace, creado con ese
+// reloj, caducó el 1-dic-2026 y la prueba se puso roja sola (630).
 func TestTheHourlyFileCapIsCountedInTheDatabase(t *testing.T) {
 	f := newShareFixture(t)
 	p := f.page(t, f.list, "Propuesta", proposal, nil)
@@ -599,8 +602,6 @@ func TestTheHourlyFileCapIsCountedInTheDatabase(t *testing.T) {
 	defer func(a, b, c int64) { shareIPMaxFilesPerHour, shareMaxFilesPerHour, shareMaxAttachments = a, b, c }(
 		shareIPMaxFilesPerHour, shareMaxFilesPerHour, shareMaxAttachments)
 	shareIPMaxFilesPerHour, shareMaxFilesPerHour = 3, 5
-	clock := time.Now().UTC()
-	f.svc.now = func() time.Time { return clock }
 	send := func(key int, ip string, files int) (bool, error) {
 		uploaded := false
 		ups := make([]Uploader, files)
@@ -625,13 +626,47 @@ func TestTheHourlyFileCapIsCountedInTheDatabase(t *testing.T) {
 	if up, err := send(2, "203.0.113.3", 1); !errors.Is(err, ErrDocShareUploadRate) || up {
 		t.Fatalf("a sixth file on the link in the hour: %v (uploaded %v)", err, up)
 	}
-	clock = clock.Add(61 * time.Minute)
+	f.clock = f.clock.Add(61 * time.Minute)
 	if _, err := send(2, "203.0.113.1", 3); err != nil {
 		t.Fatalf("after the hour: %v", err)
 	}
 	shareIPMaxFilesPerHour, shareMaxFilesPerHour, shareMaxAttachments = 100, 100, 9
 	if up, err := send(3, "203.0.113.4", 2); !errors.Is(err, ErrDocShareFull) || up {
 		t.Fatalf("eight files stored and two more with a lifetime cap of nine: %v (uploaded %v)", err, up)
+	}
+}
+
+// El tope por hora se vuelve a contar dentro de la transacción del mensaje:
+// lo que entra mientras otro sube sus ficheros cuenta para él. Sin hilos, B
+// responde entero desde la subida de A, entre la cuenta previa y la de la
+// transacción; A no se guarda y sus ficheros se borran.
+//
+// Rotura que atrapa: dejar el tope sólo en la cuenta previa, fuera de la
+// transacción (la prueba de arriba va en fila y no la ve).
+func TestTheHourlyFileCapIsCountedAgainInsideTheTransaction(t *testing.T) {
+	f := newShareFixture(t)
+	p := f.page(t, f.list, "Propuesta", proposal, nil)
+	sh := f.respondShare(t, p, domain.DocShareSeesLink, "")
+	defer func(a int64) { shareIPMaxFilesPerHour = a }(shareIPMaxFilesPerHour)
+	shareIPMaxFilesPerHour = 3
+	answer := domain.PointAnswer{PageID: p.ID, Point: "3", Name: "Ana", ClientIP: "203.0.113.1"}
+	var errB error
+	discarded := 0
+	interleave := func(docID string) (*StoredFile, error) {
+		_, errB = f.svc.Respond(sh.Link, respondKey(1), answer, 20, fakeUpload("b1.jpg", nil), fakeUpload("b2.jpg", nil))
+		return fakeUpload("a1.jpg", &discarded)(docID)
+	}
+	_, errA := f.svc.Respond(sh.Link, respondKey(0), answer, 20, interleave, fakeUpload("a2.jpg", &discarded))
+	if errB != nil {
+		t.Fatalf("the answer that got in first: %v", errB)
+	}
+	if !errors.Is(errA, ErrDocShareUploadRate) || discarded != 2 {
+		t.Fatalf("the answer whose files went over the cap while it uploaded: %v (deleted %d)", errA, discarded)
+	}
+	var n int64
+	f.db.Model(&domain.DocPointMessageFile{}).Count(&n)
+	if n != 2 {
+		t.Fatalf("%d files stored, want B's two", n)
 	}
 }
 
