@@ -2,88 +2,124 @@ package imageservice
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
-	"errors"
-	"fmt"
 	"image"
 	"image/jpeg"
 	"image/png"
+	"io"
+	"time"
 
-	"github.com/gen2brain/heic"
 	"golang.org/x/image/draw"
 
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 )
 
-// image-service decodifica con el crate `image` de Rust sin HEIF y sin mirar
-// la orientación EXIF (comprobado en su `src/processing/image.rs`, 02-12-2026):
-// un HEIC lo rechaza, y una foto vertical de un iPhone, que guarda los píxeles
-// en horizontal con «orientación 6», saldría tumbada. Esas dos se pasan aquí a
-// píxeles derechos, ya del ancho final, y se mandan como PNG: así la única
-// pérdida es la del WebP, y lo que llega no lleva ningún metadato.
+// image-service decodifica con el crate `image` de Rust sin mirar la
+// orientación EXIF (comprobado en su `src/processing/image.rs`, 02-12-2026):
+// una foto vertical de cámara, que guarda los píxeles en horizontal con
+// «orientación 6», saldría tumbada. Esas JPEG se pasan aquí a píxeles
+// derechos, ya del ancho final, y se mandan como PNG: así la única pérdida es
+// la del WebP, y lo que llega no lleva ningún metadato.
+//
+// HEIC no se decodifica aquí (decisión adc0b687): un decodificador en el
+// proceso del API lo tumbaba con una secuencia de 8 KB, y el que había era
+// AGPL. Lo convierten la web y la app antes de subir; si llega crudo se guarda
+// como fichero, igual que un PDF.
 
-// maxPixels: lo más grande que se decodifica aquí. Una foto de 48 MP de un
-// iPhone cabe; más, en un pod de 1 GiB, no se arriesga.
-var maxPixels = 50_000_000
+// maxDecodeBytes: lo más que puede costar en memoria una JPEG que se
+// decodifica aquí, con su coste estimado por jpegDecodeCost. Medido en la caja
+// (02-12-2026, GOMEMLIMIT=700MiB, un cuerpo de 50 MB vivo, orientación 6, con
+// IMAGE_MAX_WIDTH a 8192 y a 2048), en pico de RSS sobre el del proceso:
+//
+//	24 MP baseline 4:2:0:        +210 / +271 MB  (≈ 11 B/px)
+//	26 MP baseline 4:4:4:        +309 / +340 MB  (≈ 13 B/px)
+//	26 MP baseline CMYK:         +357 / +447 MB  (≈ 17 B/px)
+//	13 MP progresiva CMYK:       +438 / +468 MB  (≈ 36 B/px)
+//	24 MP progresiva 4:4:4:      +568 / +587 MB  (≈ 24 B/px)
+//	24 MP progresiva CMYK:       +689 / +769 MB  (≈ 32 B/px)
+//	30 MP progresiva CMYK:       +641 / +976 MB  (no cabe en el pod)
+//
+// La progresiva guarda todos los coeficientes hasta el final: por eso cuesta
+// el doble. Con 400 MB caben una baseline de 23 MP y una progresiva de 11 MP;
+// la peor medida que pasa queda por debajo de 534 MB de pico en total. Lo que
+// pase del tope va tal cual a image-service: tumbado, pero no perdido.
+var maxDecodeBytes int64 = 400 << 20
+
+// Bytes por píxel en el pico de decodificar, girar y pasar a PNG: lo peor de
+// la tabla de arriba, redondeado hacia arriba.
+const (
+	baselineBytesPerPixel    = 18
+	progressiveBytesPerPixel = 36
+)
+
+// decodeTimeout: lo más que se espera, cola incluida. Pasado el plazo la foto
+// va tal cual; la decodificación que siga en marcha termina sola y se tira.
+var decodeTimeout = 20 * time.Second
 
 // pixelSlot: una sola foto en píxeles a la vez. Ocho fotos de una respuesta a
-// la vez serían más de un giga.
+// la vez serían más de un giga. Lo suelta la gorrutina que decodifica, no
+// quien espera: una que se abandona por el plazo sigue contando hasta acabar.
 var pixelSlot = make(chan struct{}, 1)
 
-// ErrTooManyPixels: la imagen pasa de maxPixels.
-var ErrTooManyPixels = errors.New("image is too large to convert")
-
-func init() {
-	// Siempre el decodificador embebido (WASM), también donde haya un libheif
-	// instalado: el mismo en la máquina de quien prueba que en el pod.
-	heic.ForceWasmMode = true
-}
+// decodeJPEG: el decodificador; las pruebas lo cambian por uno que se retiene.
+var decodeJPEG = func(r io.Reader) (image.Image, error) { return jpeg.Decode(r) }
 
 // Prepare: lo que hay que mandar a recodificar en lugar de `data`, de tipo
-// `kind` (el de domain.SniffImage). Un HEIC, o una JPEG con orientación, salen
-// en PNG, derechos y de `maxWidth` de ancho como mucho; lo demás sale tal cual.
-// `converted` dice si se tocó.
-func Prepare(data []byte, kind string, maxWidth int) (out []byte, outType string, converted bool, err error) {
-	switch kind {
-	case domain.ImageHEIC:
-		cfg, err := heic.DecodeConfig(bytes.NewReader(data))
-		if err != nil {
-			return nil, "", false, fmt.Errorf("heic: %w", err)
-		}
-		if cfg.Width*cfg.Height > maxPixels {
-			return nil, "", false, ErrTooManyPixels
-		}
-		pixelSlot <- struct{}{}
+// `kind` (el de domain.SniffImage). Una JPEG con orientación sale en PNG,
+// derecha y de `maxWidth` de ancho como mucho; lo demás, o lo que no se pueda
+// decodificar a tiempo, sale tal cual. `converted` dice si se tocó.
+func Prepare(ctx context.Context, data []byte, kind string, maxWidth int) (out []byte, outType string, converted bool) {
+	if kind != domain.ImageJPEG {
+		return data, kind, false
+	}
+	orientation := JPEGOrientation(data)
+	if orientation < 2 || orientation > 8 {
+		return data, kind, false
+	}
+	if cost, ok := jpegDecodeCost(data); !ok || cost > maxDecodeBytes {
+		// Que la vea image-service: si la puede leer, mejor tumbada que
+		// perdida.
+		return data, kind, false
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, decodeTimeout)
+	defer cancel()
+	select {
+	case pixelSlot <- struct{}{}:
+	case <-ctx.Done():
+		return data, kind, false
+	}
+	done := make(chan []byte, 1)
+	go func() {
 		defer func() { <-pixelSlot }()
-		// El decodificador ya aplica el giro y el espejo del fichero (`irot`,
-		// `imir`).
-		img, err := heic.Decode(bytes.NewReader(data))
-		if err != nil {
-			return nil, "", false, fmt.Errorf("heic: %w", err)
-		}
-		out, err := encodePNG(orientAndFit(img, 1, maxWidth))
-		return out, domain.ImagePNG, true, err
-	case domain.ImageJPEG:
-		orientation := JPEGOrientation(data)
-		if orientation < 2 || orientation > 8 {
-			return data, kind, false, nil
-		}
-		cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
-		if err != nil || cfg.Width*cfg.Height > maxPixels {
-			// Que la vea image-service: si la puede leer, mejor tumbada que
-			// perdida.
-			return data, kind, false, nil
-		}
-		pixelSlot <- struct{}{}
-		defer func() { <-pixelSlot }()
-		img, err := jpeg.Decode(bytes.NewReader(data))
-		if err != nil {
-			return data, kind, false, nil
+		defer func() {
+			// Una gorrutina suelta: un pánico aquí no lo recoge net/http y
+			// tiraría el proceso entero.
+			if recover() != nil {
+				done <- nil
+			}
+		}()
+		img, err := decodeJPEG(bytes.NewReader(data))
+		if err != nil || ctx.Err() != nil {
+			done <- nil
+			return
 		}
 		out, err := encodePNG(orientAndFit(img, orientation, maxWidth))
-		return out, domain.ImagePNG, true, err
+		if err != nil {
+			out = nil
+		}
+		done <- out
+	}()
+	select {
+	case out := <-done:
+		if out == nil {
+			return data, kind, false
+		}
+		return out, domain.ImagePNG, true
+	case <-ctx.Done():
+		return data, kind, false
 	}
-	return data, kind, false, nil
 }
 
 func encodePNG(img image.Image) ([]byte, error) {
@@ -185,6 +221,55 @@ func JPEGOrientation(data []byte) int {
 		at += 2 + size
 	}
 	return 0
+}
+
+// jpegDecodeCost: la memoria que costaría decodificar `data`, por el tamaño y
+// el tipo de su cabecera (SOF0/SOF1 baseline, SOF2 progresiva), sin
+// decodificar nada. `ok` falso si no hay cabecera o es de un tipo que el
+// decodificador de Go no lee.
+func jpegDecodeCost(data []byte) (cost int64, ok bool) {
+	if len(data) < 4 || data[0] != 0xFF || data[1] != 0xD8 {
+		return 0, false
+	}
+	at := 2
+	for at+4 <= len(data) {
+		if data[at] != 0xFF {
+			return 0, false
+		}
+		marker := data[at+1]
+		if marker == 0xFF {
+			at++
+			continue
+		}
+		if marker == 0xD8 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7) {
+			at += 2
+			continue
+		}
+		if marker == 0xDA || marker == 0xD9 {
+			return 0, false
+		}
+		size := int(binary.BigEndian.Uint16(data[at+2 : at+4]))
+		if size < 2 || at+2+size > len(data) {
+			return 0, false
+		}
+		if marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC {
+			if marker > 0xC2 || size < 8 {
+				return 0, false
+			}
+			h := int64(binary.BigEndian.Uint16(data[at+5 : at+7]))
+			w := int64(binary.BigEndian.Uint16(data[at+7 : at+9]))
+			if w == 0 || h == 0 {
+				return 0, false
+			}
+			perPixel := int64(baselineBytesPerPixel)
+			if marker == 0xC2 {
+				perPixel = progressiveBytesPerPixel
+			}
+			return w * h * perPixel, true
+		}
+		at += 2 + size
+	}
+	return 0, false
 }
 
 // tiffOrientation busca la etiqueta 0x0112 en el primer IFD de una cabecera

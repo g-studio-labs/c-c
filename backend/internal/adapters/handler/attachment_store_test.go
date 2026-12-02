@@ -132,32 +132,37 @@ func TestDocumentsGIFAndSVGAreStoredByteForByte(t *testing.T) {
 	}
 }
 
-// Una foto del iPhone (HEIC) se guarda en WebP, y a image-service le llega ya
-// en PNG, derecha y sin su EXIF ni su GPS.
+// Un HEIC que llega crudo (el MCP, un cliente viejo) se guarda como fichero,
+// igual que un PDF: byte a byte, con su nombre y su tipo, sin decodificarlo y
+// sin pasar por image-service para recodificar (decisión adc0b687). También
+// una secuencia y uno de 7000×7000, los que tumbaban al decodificador.
 //
-// Roturas que atrapa: mandar el HEIC (image-service no lo lee); guardarlo como
-// HEIC; dejar pasar el GPS.
-func TestAnIPhonePhotoIsStoredAsWebPWithoutItsGPS(t *testing.T) {
-	heic := testdata(t, "tiny.heic")
-	d := &imageServiceDouble{}
-	res, err := storeAttachment(context.Background(), d.start(t), attachmentUpload{Name: "IMG_0042.HEIC", Data: heic, Folder: "dm/x"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sent := d.only(t)
-	if sent.endpoint != "/upload" || domain.SniffImage(sent.data) != domain.ImagePNG || sent.name != "IMG_0042.png" {
-		t.Fatalf("sent %s %q (%q)", sent.endpoint, sent.name, domain.SniffImage(sent.data))
-	}
-	if bytes.Contains(sent.data, []byte("cac-629-gps-marker")) {
-		t.Fatal("the GPS reached image-service")
-	}
-	if res.ContentType != domain.ImageWebP || res.FileName != "IMG_0042.webp" {
-		t.Fatalf("stored %+v", res)
+// Roturas que atrapa: volver a decodificar HEIC en el servidor (la secuencia
+// y la grande dejarían de guardarse tal cual); mandarlo a recodificar;
+// cambiarle el nombre o el tipo.
+func TestARawHEICIsStoredAsAFileWithoutDecoding(t *testing.T) {
+	for _, name := range []string{"tiny.heic", "sequence.heic", "large.heic"} {
+		data := testdata(t, name)
+		if domain.SniffImage(data) != domain.ImageHEIC {
+			t.Fatalf("%s is not sniffed as heic: the test would prove nothing", name)
+		}
+		d := &imageServiceDouble{}
+		res, err := storeAttachment(context.Background(), d.start(t), attachmentUpload{Name: "IMG_0042.HEIC", Data: data, Folder: "dm/x"})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		sent := d.only(t)
+		if sent.endpoint != "/upload/file" || sha256.Sum256(sent.data) != sha256.Sum256(data) || sent.name != "IMG_0042.HEIC" {
+			t.Errorf("%s went to %s as %q", name, sent.endpoint, sent.name)
+		}
+		if res.Compressed || res.ContentType != domain.ImageHEIC || res.FileName != "IMG_0042.HEIC" || res.Bytes != int64(len(data)) {
+			t.Errorf("%s stored as %+v", name, res)
+		}
 	}
 }
 
 // Si image-service no puede recodificar, la subida no se pierde: se guarda el
-// original, como antes. Un HEIC, ya en PNG, que sí se abre.
+// original, como antes. Una JPEG tumbada, ya enderezada en PNG.
 //
 // Rotura que atrapa: devolver el error en vez de guardar.
 func TestWhenCompressingFailsTheOriginalIsKept(t *testing.T) {
@@ -174,9 +179,9 @@ func TestWhenCompressingFailsTheOriginalIsKept(t *testing.T) {
 	}
 
 	d = &imageServiceDouble{imageStatus: http.StatusInternalServerError}
-	res, err = storeAttachment(context.Background(), d.start(t), attachmentUpload{Name: "IMG.HEIC", Data: testdata(t, "tiny.heic"), Folder: "f"})
+	res, err = storeAttachment(context.Background(), d.start(t), attachmentUpload{Name: "IMG.JPG", Data: testdata(t, "rot6.jpg"), Folder: "f"})
 	if err != nil || res.ContentType != domain.ImagePNG || res.FileName != "IMG.png" || domain.SniffImage(d.sent[1].data) != domain.ImagePNG {
-		t.Fatalf("a heic kept as %+v (%v)", res, err)
+		t.Fatalf("a turned jpeg kept as %+v (%v)", res, err)
 	}
 }
 
@@ -201,18 +206,6 @@ func TestAPublicPhotoThatCannotBeReadIsRefused(t *testing.T) {
 	d = &imageServiceDouble{imageStatus: http.StatusBadGateway}
 	if _, err := storeAttachment(context.Background(), d.start(t), attachmentUpload{Name: "a.png", Data: pngPhoto, Folder: "f", Untrusted: true}); err != nil {
 		t.Fatalf("a public photo was lost because image-service was down: %v", err)
-	}
-}
-
-// Un HEIC que no se deja leer no se guarda en HEIC.
-func TestABrokenHEICIsNotStored(t *testing.T) {
-	broken := append([]byte{}, testdata(t, "tiny.heic")[:200]...)
-	d := &imageServiceDouble{}
-	if _, err := storeAttachment(context.Background(), d.start(t), attachmentUpload{Name: "x.heic", Data: broken, Folder: "f"}); err == nil {
-		t.Fatal("a broken heic was stored")
-	}
-	if len(d.sent) != 0 {
-		t.Fatalf("sent %+v", d.sent)
 	}
 }
 
@@ -285,17 +278,19 @@ func TestEveryUploadPointStoresThroughStoreAttachment(t *testing.T) {
 }
 
 // Por un enlace público (command-and-control-577) un HEIC entra, se comprueba
-// por sus bytes como lo demás y se guarda en WebP, con el nombre que puso
-// quien lo mandó; el tipo guardado nunca es el que contesta image-service.
+// por sus bytes como lo demás y se guarda como fichero, tal cual y sin
+// decodificar, con el nombre que puso quien lo mandó y la extensión de su
+// tipo; el tipo guardado nunca es el que contesta image-service.
 //
-// Roturas que atrapa: no aceptar HEIC; guardar el tipo o el nombre de antes
-// de recodificar; fiarse del tipo que dice el servicio.
-func TestAPublicLinkTakesAnIPhonePhotoAndStoresItAsWebP(t *testing.T) {
+// Roturas que atrapa: no aceptar HEIC; decodificarlo o mandarlo a recodificar;
+// fiarse del tipo que dice el servicio.
+func TestAPublicLinkTakesARawHEICAsAFile(t *testing.T) {
 	d := &imageServiceDouble{}
 	h := &docShareHandler{limiter: newIngestLimiter(), images: d.start(t)}
 	pdf := []byte("%PDF-1.7 made up")
+	heic := testdata(t, "sequence.heic")
 	ups, _, rec := readFiles(h, filesRequest(t,
-		answerPart{"IMG_0042.HEIC", "application/octet-stream", testdata(t, "tiny.heic")},
+		answerPart{"IMG_0042.HEIC", "application/octet-stream", heic},
 		answerPart{"cotizacion.pdf", "application/pdf", pdf},
 	))
 	if len(ups) != 2 {
@@ -305,8 +300,11 @@ func TestAPublicLinkTakesAnIPhonePhotoAndStoresItAsWebP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if photo.ContentType != domain.ImageWebP || photo.FileName != "IMG_0042.webp" {
+	if photo.ContentType != domain.ImageHEIC || photo.FileName != "IMG_0042.heic" || photo.Bytes != int64(len(heic)) {
 		t.Fatalf("the photo was stored as %q %q", photo.ContentType, photo.FileName)
+	}
+	if d.sent[0].endpoint != "/upload/file" || !bytes.Equal(d.sent[0].data, heic) {
+		t.Fatalf("sent %s %q", d.sent[0].endpoint, d.sent[0].name)
 	}
 	doc, err := ups[1]("doc-1")
 	if err != nil {
@@ -314,8 +312,5 @@ func TestAPublicLinkTakesAnIPhonePhotoAndStoresItAsWebP(t *testing.T) {
 	}
 	if doc.ContentType != "application/pdf" || doc.FileName != "cotizacion.pdf" || !bytes.Equal(d.sent[1].data, pdf) {
 		t.Fatalf("the pdf was stored as %q %q", doc.ContentType, doc.FileName)
-	}
-	if bytes.Contains(d.sent[0].data, []byte("cac-629-gps-marker")) || d.sent[0].endpoint != "/upload" {
-		t.Fatalf("sent %s %q", d.sent[0].endpoint, d.sent[0].name)
 	}
 }

@@ -5,15 +5,16 @@ import (
 	"encoding/binary"
 )
 
-// Las imágenes que se recodifican al subirlas (command-and-control-629): las
-// que salen a WebP. GIF (puede ser animado) y SVG (es texto) no están: se
-// guardan tal cual, como un PDF, un Excel o un CSV.
+// Las imágenes que se reconocen al subirlas (command-and-control-629): PNG,
+// JPEG y WebP salen a WebP. GIF (puede ser animado) y SVG (es texto) no están:
+// se guardan tal cual, como un PDF, un Excel o un CSV.
 const (
 	ImagePNG  = "image/png"
 	ImageJPEG = "image/jpeg"
 	ImageWebP = "image/webp"
-	// ImageHEIC: lo que sacan el iPhone y el Mac. image-service no lo
-	// decodifica; el backend lo pasa a píxeles antes de mandarlo.
+	// ImageHEIC: lo que sacan el iPhone y el Mac. Se reconoce, pero nadie en
+	// el servidor lo decodifica (decisión adc0b687): lo pasan a JPEG la web y
+	// la app, y si llega crudo se guarda como fichero.
 	ImageHEIC = "image/heic"
 )
 

@@ -585,7 +585,8 @@ func (h *docShareHandler) storeUpload(r *http.Request, name, contentType string,
 		key := res.Key
 		// El tipo es siempre el nuestro, nunca el que conteste image-service:
 		// el de los bytes, o, para una foto, el que decidió storeAttachment
-		// (WebP, o el PNG de un HEIC si no se pudo comprimir).
+		// (WebP; el PNG ya enderezado si no se pudo comprimir; un HEIC, tal
+		// cual).
 		stored := contentType
 		if domain.SniffImage(data) != "" {
 			stored = res.ContentType
