@@ -135,17 +135,27 @@ impl OrgDocShare {
         ShareMode::parse(&self.mode)
     }
 
-    /// Si esta persona puede cambiar los nombres del enlace. Espejo de
-    /// `domain.CanEditDocShareRoster`: un admin o superadmin, o quien lo
-    /// creó mientras siga pudiendo escribir (un `viewer` ya no). El servidor
-    /// lo vuelve a decir (403 `share-not-yours`); esto es para no ofrecer
-    /// lo que va a rechazar.
     pub fn can_edit_roster(&self, user_id: &str, role: &str, superadmin: bool) -> bool {
-        if superadmin || role == "admin" {
-            return true;
-        }
-        matches!(role, "member") && !user_id.is_empty() && user_id == self.created_by
+        can_edit_roster(&self.created_by, user_id, role, superadmin)
     }
+}
+
+impl DocShare {
+    pub fn can_edit_roster(&self, user_id: &str, role: &str, superadmin: bool) -> bool {
+        can_edit_roster(&self.created_by, user_id, role, superadmin)
+    }
+}
+
+/// Si esta persona puede cambiar los nombres de un enlace. Espejo de
+/// `domain.CanEditDocShareRoster`: un admin o superadmin, o quien lo creó
+/// mientras siga pudiendo escribir (un `viewer` ya no). El servidor lo vuelve
+/// a decir (403 `share-not-yours`); esto es para no ofrecer lo que va a
+/// rechazar.
+pub fn can_edit_roster(created_by: &str, user_id: &str, role: &str, superadmin: bool) -> bool {
+    if superadmin || role == "admin" {
+        return true;
+    }
+    role == "member" && !user_id.is_empty() && user_id == created_by
 }
 
 /// Los espacios que salen en una lista de enlaces, sin repetir y con el
