@@ -350,5 +350,8 @@
   "timezone-invalid": "That time zone doesn't exist. Use one like “America/Mexico_City”.",
   "brief-bad-day": "That day isn't valid. Use the YYYY-MM-DD format.",
   "bad-task-url": "That isn't a Basecamp or GitHub link that can be looked up.",
-  "no-task-cites-url": "No task cites that link."
+  "no-task-cites-url": "No task cites that link.",
+  "acceptance-test-required": "A piece that works on its own keeps its acceptance test under a token: only a person in person can empty it.",
+  "touch-invalid": "A piece's paths and the goal's scope are relative to the repository: no absolute paths and no '.' or '..' segments.",
+  "piece-autonomy-invalid": "A goal's ceiling is manual, approve or auto; to keep it as it is, leave it out."
 }

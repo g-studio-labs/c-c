@@ -350,5 +350,8 @@
   "timezone-invalid": "Esa zona horaria no existe. Usa una como «America/Mexico_City».",
   "brief-bad-day": "Ese día no es válido. Usa el formato AAAA-MM-DD.",
   "bad-task-url": "Eso no es un enlace de Basecamp o GitHub que se pueda buscar.",
-  "no-task-cites-url": "Ninguna tarea cita ese enlace."
+  "no-task-cites-url": "Ninguna tarea cita ese enlace.",
+  "acceptance-test-required": "Una pieza que trabaja sola no se queda sin prueba de aceptación con un token: sólo una persona en persona puede vaciarla.",
+  "touch-invalid": "Las rutas de una pieza y del alcance son relativas al repositorio: sin rutas absolutas ni tramos «.» o «..».",
+  "piece-autonomy-invalid": "El techo de una meta es manual, approve o auto; para dejarlo como está, no lo mandes."
 }

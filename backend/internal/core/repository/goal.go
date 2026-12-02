@@ -108,8 +108,9 @@ type PieceRaise struct {
 
 // SetGoalStatus: el cambio de estado sólo si sigue en el que se leyó, las
 // piezas que suben al activar y las líneas del registro, en una transacción.
-// Una pieza sólo sube si sigue manual y abierta: si entre leer y escribir una
-// persona la cambió, se queda como la dejó. `entries` se arma con las que
+// Una pieza sólo sube si sigue manual, abierta, con lo pedido por encima de
+// manual y con prueba de aceptación: si entre leer y escribir una persona la
+// fijó en manual o alguien le vació la prueba, se queda como la dejó. `entries` se arma con las que
 // subieron de verdad. Falso si otro cambió el estado antes.
 func (r *GoalRepository) SetGoalStatus(id string, from, to domain.GoalStatus, fields map[string]any,
 	raise []PieceRaise, entries func(raised []PieceRaise) []*domain.GoalEntry) (bool, error) {
@@ -127,7 +128,8 @@ func (r *GoalRepository) SetGoalStatus(id string, from, to domain.GoalStatus, fi
 		raised := []PieceRaise{}
 		for _, p := range raise {
 			up := tx.Exec(`UPDATE items SET autonomy = ?, updated_at = ? WHERE id = ? AND goal_id = ?
-				AND autonomy = 'manual' AND status IN ('pending', 'in_progress') AND deleted_at IS NULL`,
+				AND autonomy = 'manual' AND autonomy_requested IS NOT NULL AND autonomy_requested <> 'manual'
+				AND btrim(acceptance_test) <> '' AND status IN ('pending', 'in_progress') AND deleted_at IS NULL`,
 				p.To, time.Now(), p.ID, id)
 			if up.Error != nil {
 				return up.Error
@@ -159,6 +161,10 @@ func (r *GoalRepository) SetAcceptanceTest(itemID, test string, onlyUnclaimed bo
 		q := tx.Model(&domain.Item{}).Where("id = ?", itemID)
 		if onlyUnclaimed {
 			q = q.Where("last_claimed_at IS NULL")
+			// Una pieza que subió entre leer y escribir no se queda sin prueba.
+			if test == "" {
+				q = q.Where("autonomy NOT IN ('approve', 'auto')")
+			}
 		}
 		res := q.Updates(map[string]any{"acceptance_test": test, "updated_at": time.Now()})
 		if res.Error != nil || res.RowsAffected == 0 {
