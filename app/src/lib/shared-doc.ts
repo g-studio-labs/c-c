@@ -259,7 +259,7 @@ export const ANSWER_FILES = {
   max: 8,
   maxBytes: 30 << 20,
   maxTotalBytes: 50 << 20,
-  accept: "image/png,image/jpeg,image/webp,application/pdf,.png,.jpg,.jpeg,.webp,.pdf",
+  accept: "image/png,image/jpeg,image/webp,image/heic,image/heif,application/pdf,.png,.jpg,.jpeg,.webp,.heic,.heif,.pdf",
 };
 
 /** Por qué no se pueden mandar estos ficheros, o `null` si caben. */

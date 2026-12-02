@@ -341,7 +341,7 @@
   "reason-required": "Para descartar una pieza sin veredicto hace falta decir por qué: el motivo queda en el registro de la meta.",
   "upload-rate": "Se subieron demasiados archivos con este enlace en la última hora. Espera un rato.",
   "too-many-files": "Caben hasta 8 archivos por respuesta.",
-  "file-type": "Sólo se aceptan fotos (PNG, JPEG, WebP) y PDF.",
+  "file-type": "Sólo se aceptan fotos (PNG, JPEG, WebP, HEIC) y PDF.",
   "changes-needs-a-person": "Los cambios los pide una persona, desde la app. Un token no puede pedirlos.",
   "changes-needs-superadmin": "Sólo un superadministrador puede pedir cambios en un documento.",
   "changes-need-a-note": "Para pedir cambios hay que decir qué corregir.",
