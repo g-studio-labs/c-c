@@ -246,15 +246,60 @@ func TestAcceptanceTestEditable(t *testing.T) {
 	token := &ClaimsJWT{UserID: "u1", ViaToken: true}
 	super := &ClaimsJWT{UserID: "u1", ViaToken: true, Superadmin: true}
 	person := &ClaimsJWT{UserID: "u1"}
-	if AcceptanceTestEditable(token, fresh) != nil {
+	if AcceptanceTestEditable(token, fresh, "go test") != nil {
 		t.Fatal("antes del primer reclamo la cambia un token")
 	}
 	for name, c := range map[string]*ClaimsJWT{"token": token, "superadmin con token": super, "nadie": nil} {
-		if !errors.Is(AcceptanceTestEditable(c, released), ErrAcceptanceTestFrozen) {
+		if !errors.Is(AcceptanceTestEditable(c, released, "go test"), ErrAcceptanceTestFrozen) {
 			t.Fatalf("con %s se cambió la de una pieza ya reclamada y soltada", name)
 		}
 	}
-	if AcceptanceTestEditable(person, released) != nil {
+	if AcceptanceTestEditable(person, released, "go test") != nil {
 		t.Fatal("una persona en persona la cambia siempre")
+	}
+}
+
+// Con un token, una pieza que trabaja sola no se queda sin prueba de
+// aceptación: quedaría desatendida y sin nada que la juzgue (519bee45). Una
+// `manual` sí, y una persona en persona siempre. Roturas que atrapa: no mirar
+// la autonomía (rechazar también en `manual`), mirar sólo `auto`, no recortar
+// los espacios, o rechazarlo también en persona.
+func TestATokenCannotEmptyTheTestOfAnUnattendedPiece(t *testing.T) {
+	token := &ClaimsJWT{UserID: "u1", ViaToken: true}
+	person := &ClaimsJWT{UserID: "u1"}
+	for _, a := range []TaskAutonomy{AutonomyApprove, AutonomyAuto} {
+		piece := &Item{Autonomy: a}
+		for _, test := range []string{"", "  \n"} {
+			if !errors.Is(AcceptanceTestEditable(token, piece, test), ErrAcceptanceTestRequired) {
+				t.Fatalf("un token dejó sin prueba (%q) una pieza %s", test, a)
+			}
+		}
+		if AcceptanceTestEditable(person, piece, "") != nil {
+			t.Fatalf("en persona se puede vaciar la de una pieza %s", a)
+		}
+		if AcceptanceTestEditable(token, piece, "go test") != nil {
+			t.Fatalf("un token cambia la de una pieza %s sin reclamar", a)
+		}
+	}
+	if AcceptanceTestEditable(token, &Item{Autonomy: AutonomyManual}, "") != nil {
+		t.Fatal("una pieza manual se puede quedar sin prueba")
+	}
+}
+
+// Las rutas de `touches` y del alcance son relativas al repositorio y no
+// salen de donde dicen: con `..` una pieza de `infra` cae «dentro» del
+// alcance `backend/internal`. `.` entero sigue siendo todo el repositorio.
+// Roturas que atrapa: no mirar `..`, no mirar los `.` sueltos ni los tramos
+// vacíos, no mirar las absolutas (con `/` o con letra de unidad), o rechazar
+// `./` delante.
+func TestTouchesStayInsideTheRepository(t *testing.T) {
+	for _, bad := range []string{"backend/internal/../../infra", "..", "../x", "a/./b", "a//b",
+		"/etc/passwd", "  /srv", "C:/Windows", "C:\\x", "~/x", "a\\..\\b"} {
+		if !errors.Is(ValidTouches([]string{"backend", bad}), ErrTouchInvalid) {
+			t.Errorf("%q pasó", bad)
+		}
+	}
+	if err := ValidTouches([]string{".", "", "./backend/", "backend/internal/core", "app\\src", "a.b/c..d"}); err != nil {
+		t.Fatalf("rutas buenas rechazadas: %v", err)
 	}
 }

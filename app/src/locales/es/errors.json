@@ -353,5 +353,8 @@
   "no-task-cites-url": "Ninguna tarea cita ese enlace.",
   "share-closed": "Este enlace ya se revocó o caducó: para cambiarle los nombres, crea otro.",
   "share-not-yours": "Sólo quien creó el enlace o un admin de la organización cambia sus nombres.",
-  "roster-required": "Falta la lista de nombres: para dejarla vacía, manda una lista vacía."
+  "roster-required": "Falta la lista de nombres: para dejarla vacía, manda una lista vacía.",
+  "acceptance-test-required": "Una pieza que trabaja sola no se queda sin prueba de aceptación con un token: sólo una persona en persona puede vaciarla.",
+  "touch-invalid": "Las rutas de una pieza y del alcance son relativas al repositorio: sin rutas absolutas ni tramos «.» o «..».",
+  "piece-autonomy-invalid": "El techo de una meta es manual, approve o auto; para dejarlo como está, no lo mandes."
 }

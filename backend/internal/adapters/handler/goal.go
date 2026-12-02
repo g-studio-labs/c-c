@@ -65,6 +65,12 @@ func mapGoalError(w http.ResponseWriter, err error) bool {
 			Success: false, Message: err.Error(), Error: "reviewer-at-capacity", Data: capacity})
 	case errors.Is(err, domain.ErrAcceptanceTestFrozen):
 		SendErrorResponse(w, http.StatusForbidden, err.Error(), "acceptance-test-frozen")
+	case errors.Is(err, domain.ErrAcceptanceTestRequired):
+		SendErrorResponse(w, http.StatusBadRequest, err.Error(), "acceptance-test-required")
+	case errors.Is(err, domain.ErrTouchInvalid):
+		SendErrorResponse(w, http.StatusBadRequest, err.Error(), "touch-invalid")
+	case errors.Is(err, domain.ErrPieceAutonomyInvalid):
+		SendErrorResponse(w, http.StatusBadRequest, err.Error(), "piece-autonomy-invalid")
 	case errors.Is(err, domain.ErrPieceAutonomyNotHere):
 		SendErrorResponse(w, http.StatusBadRequest, err.Error(), "piece-autonomy-on-activate")
 	case errors.Is(err, domain.ErrVerdictInvalid):

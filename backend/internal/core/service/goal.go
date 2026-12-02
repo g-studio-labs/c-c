@@ -122,12 +122,18 @@ func (s *GoalService) Update(ctx context.Context, c *domain.ClaimsJWT, g *domain
 	}
 	var scope domain.StringList
 	if req.TouchScope != nil {
+		if err := domain.ValidTouches(*req.TouchScope); err != nil {
+			return err
+		}
 		scope = domain.NormalizeScope(*req.TouchScope)
 		if err := domain.GoalScopeAllowed(c, g, scope); err != nil {
 			return err
 		}
 	}
 	if req.PieceAutonomy != nil {
+		if !req.PieceAutonomy.IsValid() {
+			return domain.ErrPieceAutonomyInvalid
+		}
 		if err := domain.GoalCeilingAllowed(c, g, *req.PieceAutonomy); err != nil {
 			return err
 		}
@@ -379,6 +385,9 @@ func (s *GoalService) AddPieces(ctx context.Context, c *domain.ClaimsJWT, g *dom
 			}
 			waits = append(waits, fmt.Sprintf("new:%d", a))
 		}
+		if err := domain.ValidTouches(p.Touches); err != nil {
+			return nil, err
+		}
 		all = append(all, domain.PieceTouches{ID: fmt.Sprintf("new:%d", i), Title: p.Title,
 			Touches: p.Touches, WaitsFor: waits})
 
@@ -463,10 +472,10 @@ func (s *GoalService) SetAcceptanceTest(ctx context.Context, c *domain.ClaimsJWT
 	if err != nil || piece.GoalID == nil || *piece.GoalID != g.ID {
 		return ErrPieceNotInGoal
 	}
-	if err := domain.AcceptanceTestEditable(c, piece); err != nil {
+	test := strings.TrimSpace(req.AcceptanceTest)
+	if err := domain.AcceptanceTestEditable(c, piece, test); err != nil {
 		return err
 	}
-	test := strings.TrimSpace(req.AcceptanceTest)
 	if test == piece.AcceptanceTest {
 		return nil
 	}
@@ -488,6 +497,9 @@ func (s *GoalService) SetAcceptanceTest(ctx context.Context, c *domain.ClaimsJWT
 		return err
 	}
 	if !written {
+		if test == "" {
+			return domain.ErrAcceptanceTestRequired
+		}
 		return domain.ErrAcceptanceTestFrozen
 	}
 	return nil

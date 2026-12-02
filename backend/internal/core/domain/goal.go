@@ -326,6 +326,13 @@ func GoalTransitionCheck(c *ClaimsJWT, g *Goal, to GoalStatus, openPieces int64)
 var (
 	ErrAcceptanceTestFrozen = errors.New("the piece was already claimed: only a person in person, not through a token, can change its acceptance test")
 	ErrPieceAutonomyNotHere = errors.New("pieceAutonomy only goes with status active: it is set when the owner activates the goal")
+	// ErrPieceAutonomyInvalid: el techo es manual, approve o auto; uno vacío
+	// no es «sin cambio» ni «manual», se rechaza.
+	ErrPieceAutonomyInvalid = errors.New("pieceAutonomy is manual, approve or auto; leave it out to keep the goal's")
+	// ErrAcceptanceTestRequired: con un token no se deja sin prueba una pieza
+	// que trabaja sola; sería desatendida y sin nada que la juzgue (519bee45).
+	ErrAcceptanceTestRequired = errors.New("a piece above manual keeps an acceptance test: only a person in person, not through a token, can leave it empty")
+	ErrTouchInvalid           = errors.New("a touch or scope path is relative to the repository: no absolute paths and no '.' or '..' segments")
 )
 
 // GoalCeilingAllowed: bajar el techo se puede siempre; subirlo, sólo el dueño
@@ -481,14 +488,18 @@ func RaisedAtActivation(g *Goal, autonomy TaskAutonomy, requested *TaskAutonomy,
 // AcceptanceTestEditable: antes del primer reclamo la cambia quien parte,
 // también con un token; después, sólo una persona en persona. Si no, un
 // trabajador debilita la prueba que lo va a juzgar.
-func AcceptanceTestEditable(c *ClaimsJWT, piece *Item) error {
-	if piece.LastClaimedAt == nil {
-		return nil
-	}
+// Una prueba vacía en una pieza por encima de `manual`, sólo en persona.
+func AcceptanceTestEditable(c *ClaimsJWT, piece *Item, test string) error {
 	if c != nil && !c.ViaToken {
 		return nil
 	}
-	return ErrAcceptanceTestFrozen
+	if piece.LastClaimedAt != nil {
+		return ErrAcceptanceTestFrozen
+	}
+	if strings.TrimSpace(test) == "" && piece.Autonomy.Unattended() {
+		return ErrAcceptanceTestRequired
+	}
+	return nil
 }
 
 // ─── Piezas independientes: `touches` ─────────────────────────────────────────
@@ -505,6 +516,30 @@ func NormalizeTouch(p string) string {
 		return ""
 	}
 	return p
+}
+
+// ValidTouches: las rutas son relativas al repositorio y no salen de donde
+// dicen. Sin esto `backend/internal/../../infra` cae dentro del alcance
+// `backend/internal` por tramos. `.` entero (o `./` delante) sigue siendo
+// «todo el repositorio».
+func ValidTouches(paths []string) error {
+	for _, raw := range paths {
+		p := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
+		if strings.HasPrefix(p, "/") || strings.HasPrefix(p, "~") ||
+			(len(p) >= 2 && p[1] == ':') {
+			return ErrTouchInvalid
+		}
+		n := NormalizeTouch(p)
+		if n == "" {
+			continue
+		}
+		for _, seg := range strings.Split(n, "/") {
+			if seg == "" || seg == "." || seg == ".." {
+				return ErrTouchInvalid
+			}
+		}
+	}
+	return nil
 }
 
 // TouchesOverlap: una ruta es la otra o la contiene, por tramos enteros:
@@ -705,7 +740,7 @@ type UpdateGoalRequest struct {
 	WipPerReviewer *int            `json:"wipPerReviewer" validate:"omitempty,gte=1,lte=50"`
 	// PieceAutonomy y TouchScope: el techo y el alcance (GoalCeilingAllowed,
 	// GoalScopeAllowed).
-	PieceAutonomy *TaskAutonomy `json:"pieceAutonomy" validate:"omitempty,oneof=manual approve auto"`
+	PieceAutonomy *TaskAutonomy `json:"pieceAutonomy" validate:"omitnil,oneof=manual approve auto"`
 	TouchScope    *[]string     `json:"touchScope"    validate:"omitempty,max=100,dive,max=300"`
 	Agent         *AgentStamp   `json:"agent"`
 }

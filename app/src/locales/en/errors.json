@@ -353,5 +353,8 @@
   "no-task-cites-url": "No task cites that link.",
   "share-closed": "This link was revoked or has expired: to change its names, create another one.",
   "share-not-yours": "Only whoever created the link or an admin of the organization changes its names.",
-  "roster-required": "The list of names is missing: to empty it, send an empty list."
+  "roster-required": "The list of names is missing: to empty it, send an empty list.",
+  "acceptance-test-required": "A piece that works on its own keeps its acceptance test under a token: only a person in person can empty it.",
+  "touch-invalid": "A piece's paths and the goal's scope are relative to the repository: no absolute paths and no '.' or '..' segments.",
+  "piece-autonomy-invalid": "A goal's ceiling is manual, approve or auto; to keep it as it is, leave it out."
 }

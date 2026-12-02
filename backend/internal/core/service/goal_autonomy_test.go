@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/guz-studio/cac/backend/internal/core/domain"
+	"github.com/guz-studio/cac/backend/internal/core/repository"
 )
 
 // La autonomía por meta (command-and-control-621, decisión 519bee45): el dueño
@@ -417,5 +418,167 @@ func TestTheAcceptanceTestFreezesAtTheFirstClaim(t *testing.T) {
 	}
 	if testOf() != "go test ./a ./b" || len(f.entriesOf(t, g.ID, domain.GoalEntryContract)) != 2 {
 		t.Fatalf("cambiada y apuntada: %q", testOf())
+	}
+}
+
+// Una pieza que ya trabaja sola no se queda sin prueba de aceptación con un
+// token, ni antes del primer reclamo (519bee45); una persona en persona sí la
+// vacía. La guarda está también en el UPDATE, por si la pieza sube entre leer
+// y escribir. Roturas que atrapa: que el servicio no lo mire, que el UPDATE no
+// lo mire, o que tampoco deje a la persona. Que el servicio no le pase la
+// prueba nueva al dominio es un mutante equivalente: el UPDATE la frena igual,
+// no escribe la entrada y el servicio contesta el mismo error.
+func TestATokenCannotLeaveAnUnattendedPieceWithoutItsTest(t *testing.T) {
+	f, cleanup := goalDB(t)
+	defer cleanup()
+	g := f.goal(t, "g-1", "space-1", domain.GoalActive)
+	auto := domain.AutonomyAuto
+	if err := f.goals.Update(context.Background(), anaInPerson, g,
+		domain.UpdateGoalRequest{TouchScope: scopeOf("backend"), PieceAutonomy: &auto}); err != nil {
+		t.Fatal(err)
+	}
+	g = f.reload(t, g.ID)
+	res, err := f.goals.AddPieces(asAgent("s1"), anaToken, g, domain.AddPiecesRequest{ListID: "list-1", Pieces: []domain.NewPiece{
+		{Title: "sola", Touches: []string{"backend/a"}, AcceptanceTest: "go test ./a"},
+		{Title: "a mano", Touches: []string{"backend/b"}, Autonomy: domain.AutonomyManual, AcceptanceTest: "go test ./b"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pieces := f.piecesByTitle(t, g.ID)
+	if pieces["sola"].Autonomy != domain.AutonomyAuto {
+		t.Fatalf("la pieza heredó auto: %s", pieces["sola"].Autonomy)
+	}
+	set := func(c *domain.ClaimsJWT, piece, test string) error {
+		return f.goals.SetAcceptanceTest(asAgent("s1"), c, g, piece, domain.SetAcceptanceTestRequest{AcceptanceTest: test})
+	}
+	sola, aMano := res.Pieces[0].Task.ID, res.Pieces[1].Task.ID
+	for name, c := range map[string]*domain.ClaimsJWT{"token": anaToken, "superadmin con token": anaSuperToken} {
+		if err := set(c, sola, "  "); !errors.Is(err, domain.ErrAcceptanceTestRequired) {
+			t.Fatalf("con %s se vació la prueba de una pieza auto: %v", name, err)
+		}
+	}
+	if got := f.piecesByTitle(t, g.ID)["sola"].AcceptanceTest; got != "go test ./a" || len(f.entriesOf(t, g.ID, domain.GoalEntryContract)) != 0 {
+		t.Fatalf("la prueba sigue y no se apuntó nada: %q", got)
+	}
+	if written, err := f.goals.goals.SetAcceptanceTest(sola, "", true,
+		&domain.GoalEntry{GoalID: g.ID, Kind: domain.GoalEntryContract}); err != nil || written {
+		t.Fatalf("el UPDATE no deja sin prueba una pieza auto: %v %v", written, err)
+	}
+	if err := set(anaToken, aMano, ""); err != nil {
+		t.Fatalf("una pieza manual sí se queda sin prueba: %v", err)
+	}
+	if err := set(anaInPerson, sola, ""); err != nil {
+		t.Fatalf("en persona se puede: %v", err)
+	}
+	if got := f.piecesByTitle(t, g.ID)["sola"].AcceptanceTest; got != "" {
+		t.Fatalf("vaciada en persona: %q", got)
+	}
+}
+
+// El UPDATE que sube piezas al activar vuelve a mirar lo pedido y la prueba,
+// no sólo que siga manual: si entre leer y escribir una persona la fijó en
+// manual (o alguien le vació la prueba), se queda. Se llama al repositorio
+// con la lista que habría leído el servicio. Roturas que atrapa: quitar la
+// guarda de lo pedido, o la de la prueba.
+func TestActivationDoesNotRaiseAPieceChangedSinceItWasRead(t *testing.T) {
+	f, cleanup := goalDB(t)
+	defer cleanup()
+	g := f.goal(t, "g-1", "space-1", domain.GoalSpecified)
+	if err := f.goals.Update(context.Background(), anaInPerson, g, domain.UpdateGoalRequest{TouchScope: scopeOf("backend")}); err != nil {
+		t.Fatal(err)
+	}
+	g = f.reload(t, g.ID)
+	if _, err := f.goals.AddPieces(asAgent("s1"), anaToken, g, domain.AddPiecesRequest{ListID: "list-1", Pieces: []domain.NewPiece{
+		{Title: "sube", Touches: []string{"backend/a"}, Autonomy: domain.AutonomyAuto, AcceptanceTest: "go test ./a"},
+		{Title: "fijada a mano", Touches: []string{"backend/b"}, Autonomy: domain.AutonomyAuto, AcceptanceTest: "go test ./b"},
+		{Title: "sin pedido", Touches: []string{"backend/c"}, Autonomy: domain.AutonomyAuto, AcceptanceTest: "go test ./c"},
+		{Title: "vaciada", Touches: []string{"backend/d"}, Autonomy: domain.AutonomyAuto, AcceptanceTest: "go test ./d"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	pieces := f.piecesByTitle(t, g.ID)
+	var raise []repository.PieceRaise
+	for _, title := range []string{"sube", "fijada a mano", "sin pedido", "vaciada"} {
+		raise = append(raise, repository.PieceRaise{ID: pieces[title].ID, Title: title, To: domain.AutonomyAuto})
+	}
+	// Lo que pasó entre leer y escribir.
+	f.db.Exec(`UPDATE items SET autonomy_requested = 'manual' WHERE id = ?`, pieces["fijada a mano"].ID)
+	f.db.Exec(`UPDATE items SET autonomy_requested = NULL WHERE id = ?`, pieces["sin pedido"].ID)
+	f.db.Exec(`UPDATE items SET acceptance_test = ' ' WHERE id = ?`, pieces["vaciada"].ID)
+
+	var raised []repository.PieceRaise
+	changed, err := f.goals.goals.SetGoalStatus(g.ID, domain.GoalSpecified, domain.GoalActive, nil, raise,
+		func(r []repository.PieceRaise) []*domain.GoalEntry { raised = r; return nil })
+	if err != nil || !changed {
+		t.Fatalf("activada: %v %v", changed, err)
+	}
+	pieces = f.piecesByTitle(t, g.ID)
+	want := map[string]domain.TaskAutonomy{"sube": domain.AutonomyAuto, "fijada a mano": domain.AutonomyManual,
+		"sin pedido": domain.AutonomyManual, "vaciada": domain.AutonomyManual}
+	for title, a := range want {
+		if pieces[title].Autonomy != a {
+			t.Errorf("«%s»: quería %s y quedó %s", title, a, pieces[title].Autonomy)
+		}
+	}
+	if len(raised) != 1 || raised[0].Title != "sube" {
+		t.Fatalf("el registro nombra sólo la que subió: %+v", raised)
+	}
+}
+
+// Las rutas que salen del repositorio o se escapan con `..` se rechazan al
+// partir y al fijar el alcance, antes de escribir nada. Roturas que atrapa:
+// validar sólo en uno de los dos sitios, o validar después de crear.
+func TestTouchesAndScopeOutsideTheRepositoryAreRefused(t *testing.T) {
+	f, cleanup := goalDB(t)
+	defer cleanup()
+	g := f.goal(t, "g-1", "space-1", domain.GoalSpecified)
+	if err := f.goals.Update(context.Background(), anaInPerson, g, domain.UpdateGoalRequest{TouchScope: scopeOf("backend/internal")}); err != nil {
+		t.Fatal(err)
+	}
+	g = f.reload(t, g.ID)
+	for _, bad := range [][]string{{"backend/internal/../../infra"}, {"backend", "/srv/data"}} {
+		if err := f.goals.Update(context.Background(), anaInPerson, g, domain.UpdateGoalRequest{TouchScope: &bad}); !errors.Is(err, domain.ErrTouchInvalid) {
+			t.Fatalf("alcance %v: %v", bad, err)
+		}
+	}
+	if got := fmt.Sprint(f.reload(t, g.ID).TouchScope); got != "[backend/internal]" {
+		t.Fatalf("el alcance no cambió: %s", got)
+	}
+	_, err := f.goals.AddPieces(asAgent("s1"), anaToken, g, domain.AddPiecesRequest{ListID: "list-1", Pieces: []domain.NewPiece{
+		{Title: "buena", Touches: []string{"backend/internal/a"}, AcceptanceTest: "go test ./a"},
+		{Title: "se escapa", Touches: []string{"backend/internal/../../infra"}, AcceptanceTest: "true"},
+	}})
+	if !errors.Is(err, domain.ErrTouchInvalid) {
+		t.Fatalf("una pieza que se escapa: %v", err)
+	}
+	if n := len(f.piecesByTitle(t, g.ID)); n != 0 {
+		t.Fatalf("no se creó ninguna: %d", n)
+	}
+}
+
+// Un techo vacío en el PATCH no es «sin cambio» ni se guarda tal cual: se
+// rechaza. Antes pasaba la validación (`omitempty`) y quedaba `""`. Rotura
+// que atrapa: quitar la comprobación del servicio.
+func TestAnEmptyGoalCeilingIsRefused(t *testing.T) {
+	f, cleanup := goalDB(t)
+	defer cleanup()
+	g := f.goal(t, "g-1", "space-1", domain.GoalSpecified)
+	approve := domain.AutonomyApprove
+	if err := f.goals.Update(context.Background(), anaInPerson, g, domain.UpdateGoalRequest{PieceAutonomy: &approve}); err != nil {
+		t.Fatal(err)
+	}
+	g = f.reload(t, g.ID)
+	before := len(f.entriesOf(t, g.ID, domain.GoalEntryAuthority))
+	for _, bad := range []domain.TaskAutonomy{"", domain.AutonomyGoal} {
+		if err := f.goals.Update(context.Background(), anaInPerson, g, domain.UpdateGoalRequest{PieceAutonomy: &bad}); !errors.Is(err, domain.ErrPieceAutonomyInvalid) {
+			t.Fatalf("techo %q: %v", bad, err)
+		}
+	}
+	if got := f.reload(t, g.ID).PieceAutonomy; got != domain.AutonomyApprove {
+		t.Fatalf("el techo no cambió: %q", got)
+	}
+	if n := len(f.entriesOf(t, g.ID, domain.GoalEntryAuthority)); n != before {
+		t.Fatalf("y no se apuntó nada: %d → %d", before, n)
 	}
 }
