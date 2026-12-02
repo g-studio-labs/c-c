@@ -539,7 +539,7 @@ func (h *docShareHandler) formFiles(w http.ResponseWriter, r *http.Request) ([]s
 		}
 		ct := domain.SniffAnswerFile(data)
 		if ct == "" {
-			SendErrorResponse(w, http.StatusUnsupportedMediaType, "Only photos (PNG, JPEG, WebP) and PDF are accepted", "file-type")
+			SendErrorResponse(w, http.StatusUnsupportedMediaType, "Only photos (PNG, JPEG, WebP, HEIC) and PDF are accepted", "file-type")
 			return nil, 0, false
 		}
 		files = append(files, checked{name: domain.CleanAnswerFileName(header.Filename, ct), contentType: ct, data: data})
@@ -568,19 +568,30 @@ func readPart(header *multipart.FileHeader) ([]byte, error) {
 }
 
 // storeUpload: la subida de un fichero ya comprobado. Al almacén va con un
-// nombre aleatorio y el tipo de sus bytes; el nombre limpio sólo se guarda
-// para enseñarlo.
+// nombre aleatorio; el nombre limpio sólo se guarda para enseñarlo. Una foto
+// se guarda recodificada a WebP, sin metadatos (command-and-control-629), y
+// el nombre y el tipo que quedan son los de lo guardado.
 func (h *docShareHandler) storeUpload(r *http.Request, name, contentType string, data []byte) service.Uploader {
 	return func(docID string) (*service.StoredFile, error) {
 		// Sin cancelar con la petición: si quien sube corta cuando
 		// image-service ya guardó, nos quedaríamos sin `Key` que borrar.
-		res, err := h.images.UploadFile(context.WithoutCancel(r.Context()), uuid.NewString()+domain.AnswerFileExt(contentType), contentType, data, "docs/"+docID+"/responses")
+		res, err := storeAttachment(context.WithoutCancel(r.Context()), h.images, attachmentUpload{
+			Name: uuid.NewString() + domain.AnswerFileExt(contentType), Data: data,
+			Folder: "docs/" + docID + "/responses", Untrusted: true,
+		})
 		if err != nil {
 			return nil, &domain.PointError{Code: "file-rejected", Reason: "that file type is not accepted"}
 		}
 		key := res.Key
+		// El tipo es siempre el nuestro, nunca el que conteste image-service:
+		// el de los bytes, o, para una foto, el que decidió storeAttachment
+		// (WebP, o el PNG de un HEIC si no se pudo comprimir).
+		stored := contentType
+		if domain.SniffImage(data) != "" {
+			stored = res.ContentType
+		}
 		return &service.StoredFile{
-			Path: key, FileName: name, ContentType: contentType, Bytes: int64(len(data)),
+			Path: key, FileName: domain.CleanAnswerFileName(name, stored), ContentType: stored, Bytes: res.Bytes,
 			// Sin el contexto de la petición: quien subió puede haberse ido
 			// ya, y el borrado tiene que llegar igual.
 			Discard: func() { h.discard(key) },

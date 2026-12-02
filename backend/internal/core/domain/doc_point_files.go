@@ -21,27 +21,25 @@ const (
 	MaxAnswerFilesBytes = 50 << 20
 )
 
-// answerFileTypes: la lista cerrada, con la extensión que se le pone. Es lo
-// mismo que acepta image-service; nunca SVG, HTML, XML, JS, ejecutables ni
-// comprimidos.
+// answerFileTypes: la lista cerrada, con la extensión que se le pone. Nunca
+// SVG, HTML, XML, JS, ejecutables ni comprimidos. Una foto se guarda
+// recodificada a WebP (command-and-control-629); HEIC entra porque es lo que
+// mandan un iPhone y un Mac, y nunca se guarda como HEIC.
 var answerFileTypes = map[string]string{
-	"image/png":       ".png",
-	"image/jpeg":      ".jpg",
-	"image/webp":      ".webp",
+	ImagePNG:          ".png",
+	ImageJPEG:         ".jpg",
+	ImageWebP:         ".webp",
+	ImageHEIC:         ".heic",
 	"application/pdf": ".pdf",
 }
 
 // SniffAnswerFile: el tipo de un fichero por sus primeros bytes, o "" si no
 // es de la lista.
 func SniffAnswerFile(data []byte) string {
-	switch {
-	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
-		return "image/png"
-	case bytes.HasPrefix(data, []byte{0xFF, 0xD8, 0xFF}):
-		return "image/jpeg"
-	case len(data) >= 12 && bytes.Equal(data[:4], []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WEBP")):
-		return "image/webp"
-	case bytes.HasPrefix(data, []byte("%PDF-")):
+	if kind := SniffImage(data); kind != "" {
+		return kind
+	}
+	if bytes.HasPrefix(data, []byte("%PDF-")) {
 		return "application/pdf"
 	}
 	return ""
