@@ -350,5 +350,6 @@
   "bad-task-url": "Eso no es un enlace de Basecamp o GitHub que se pueda buscar.",
   "no-task-cites-url": "Ninguna tarea cita ese enlace.",
   "share-closed": "Este enlace ya se revocó o caducó: para cambiarle los nombres, crea otro.",
-  "share-not-yours": "Sólo quien creó el enlace o un admin de la organización cambia sus nombres."
+  "share-not-yours": "Sólo quien creó el enlace o un admin de la organización cambia sus nombres.",
+  "roster-required": "Falta la lista de nombres: para dejarla vacía, manda una lista vacía."
 }

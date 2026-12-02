@@ -287,6 +287,12 @@ func (h *docShareHandler) UpdateRoster(w http.ResponseWriter, r *http.Request) {
 		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
 		return
 	}
+	// Sin el campo (o con null) no hay lista que poner: vaciarla en silencio
+	// borraría los nombres de un enlace ya enviado. Vacía y explícita, sí vale.
+	if req.Roster == nil {
+		SendErrorResponse(w, http.StatusBadRequest, "The roster field is required; send [] to empty it", "roster-required")
+		return
+	}
 	out, err := h.svc.UpdateRoster(sh.ID, req.Roster)
 	if err != nil {
 		shareError(w, err)

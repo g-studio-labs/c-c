@@ -134,6 +134,18 @@ impl OrgDocShare {
     pub fn share_mode(&self) -> ShareMode {
         ShareMode::parse(&self.mode)
     }
+
+    /// Si esta persona puede cambiar los nombres del enlace. Espejo de
+    /// `domain.CanEditDocShareRoster`: un admin o superadmin, o quien lo
+    /// creó mientras siga pudiendo escribir (un `viewer` ya no). El servidor
+    /// lo vuelve a decir (403 `share-not-yours`); esto es para no ofrecer
+    /// lo que va a rechazar.
+    pub fn can_edit_roster(&self, user_id: &str, role: &str, superadmin: bool) -> bool {
+        if superadmin || role == "admin" {
+            return true;
+        }
+        matches!(role, "member") && !user_id.is_empty() && user_id == self.created_by
+    }
 }
 
 /// Los espacios que salen en una lista de enlaces, sin repetir y con el
@@ -332,6 +344,24 @@ mod tests {
     #[test]
     fn the_shared_link_goes_to_the_web_with_the_token_after_the_hash() {
         assert_eq!(shared_doc_link("https://cac.guz-studio.dev/", "s1.firma"), "https://cac.guz-studio.dev/app/shared#s1.firma");
+    }
+
+    /// Cambia los nombres un admin o superadmin y quien creó el enlace si aún
+    /// puede escribir; otro miembro, un lector (aunque lo creara) y quien no
+    /// se conoce, no.
+    ///
+    /// Roturas que atrapa: ofrecerlo a cualquier miembro; negárselo a su
+    /// creador o a un admin; dejarlo a un lector que fue quien lo creó; que
+    /// un id vacío iguale a un `created_by` vacío.
+    #[test]
+    fn only_the_creator_who_can_still_write_or_an_admin_edits_the_names() {
+        let link = OrgDocShare { created_by: "u1".into(), ..Default::default() };
+        assert!(link.can_edit_roster("u1", "member", false));
+        assert!(link.can_edit_roster("u9", "admin", false));
+        assert!(link.can_edit_roster("u9", "viewer", true));
+        assert!(!link.can_edit_roster("u2", "member", false));
+        assert!(!link.can_edit_roster("u1", "viewer", false));
+        assert!(!OrgDocShare::default().can_edit_roster("", "member", false));
     }
 
     fn share(id: &str, space: &str, name: &str) -> OrgDocShare {
