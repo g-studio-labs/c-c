@@ -1283,6 +1283,31 @@ fn editing_the_names_of_a_link_patches_the_same_link_with_the_whole_list(cx: &mu
     stop_stream(cx);
 }
 
+/// «Editar nombres» sólo sale a quien el servidor deja: el creador del
+/// enlace que aún escribe, y un admin en cualquiera; un miembro ante el
+/// enlace de otro no lo ve (command-and-control-619).
+///
+/// Roturas que atrapa: ofrecerlo a cualquier miembro (el servidor contesta
+/// 403 y el botón no dice nada); escondérselo al creador o a un admin.
+#[gpui_kit::test]
+fn edit_names_is_offered_only_to_whoever_the_server_lets(cx: &mut TestAppContext) {
+    for (role, mine, theirs) in [("member", true, false), ("admin", true, true)] {
+        let server = org_server(role);
+        let (mut own, mut other) = (a_share("s4", "Propuesta", "a", "Demo"), a_share("s5", "Otra", "a", "Demo"));
+        for (share, creator) in [(&mut own, "u1"), (&mut other, "u2")] {
+            share["mode"] = json!("respond");
+            share["createdBy"] = json!(creator);
+        }
+        server.mount(Mock::given(method("GET")).and(path(SHARES)).respond_with(ok(json!([own, other]))));
+        let (_server, window) = open_org_with(server, cx);
+        click(window, "org-tab-shares", cx);
+        wait_until(cx, "salen los enlaces", |cx| on_screen(window, "org-share-s5", cx));
+        assert_eq!(on_screen(window, "org-share-names-s4", cx), mine, "{role}: su propio enlace");
+        assert_eq!(on_screen(window, "org-share-names-s5", cx), theirs, "{role}: el enlace de otro");
+        stop_stream(cx);
+    }
+}
+
 /// La pestaña «Mapa de autoridad» lista las reglas con su clase y su fuente,
 /// dice en qué modo está la organización, la ve un miembro y no tiene nada
 /// que escriba.

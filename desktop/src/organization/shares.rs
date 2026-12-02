@@ -121,7 +121,10 @@ impl OrgView {
         let id = &share.id;
         let (route, copy, revoke, names) = (share.page_route(), share.clone(), share.clone(), share.clone());
         let editing = self.shares.editing.as_ref().is_some_and(|(editor, _)| editor.read(cx).share_id() == share.id);
-        let editable = share.share_mode() == cac_core::ShareMode::Respond && !editing;
+        let snapshot = Backend::snapshot(cx).read(cx);
+        let (user_id, superadmin) = snapshot.session.as_ref().map(|session| (session.id.clone(), session.superadmin)).unwrap_or_default();
+        let role = snapshot.orgs.current().map(|org| org.role.clone()).unwrap_or_default();
+        let editable = share.share_mode() == cac_core::ShareMode::Respond && !editing && share.can_edit_roster(&user_id, &role, superadmin);
         div()
             .id(SharedString::from(format!("org-share-{id}")))
             .flex()

@@ -343,5 +343,6 @@
   "too-many-files": "Caben hasta 8 archivos por respuesta.",
   "file-type": "Sólo se aceptan fotos (PNG, JPEG, WebP) y PDF.",
   "share-closed": "Este enlace ya se revocó o caducó: para cambiarle los nombres, crea otro.",
-  "share-not-yours": "Sólo quien creó el enlace o un admin de la organización cambia sus nombres."
+  "share-not-yours": "Sólo quien creó el enlace o un admin de la organización cambia sus nombres.",
+  "roster-required": "Falta la lista de nombres: para dejarla vacía, manda una lista vacía."
 }

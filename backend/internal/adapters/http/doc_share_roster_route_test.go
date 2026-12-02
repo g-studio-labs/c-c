@@ -152,6 +152,18 @@ func TestTheRosterChangesWithoutChangingTheLink(t *testing.T) {
 		t.Error("changing the names revoked the link")
 	}
 
+	// Sin el campo, o con null, no se vacía la lista: 400 y los nombres siguen.
+	for _, body := range []string{`{}`, `{"roster":null}`} {
+		rec := call(r, http.MethodPatch, patch, "member-creator_docs:share", body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "roster-required") {
+			t.Errorf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	db.First(&row, "id = ?", link.ID)
+	if len(row.Roster) == 0 {
+		t.Error("a PATCH without the roster emptied the list")
+	}
+
 	if rec := call(r, http.MethodPatch, patch, "admin-boss_docs:share", `{"roster":[]}`); rec.Code != http.StatusOK {
 		t.Errorf("an admin changes the names: %d %s", rec.Code, rec.Body)
 	}
