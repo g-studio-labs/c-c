@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // ─── Autonomía de una tarea (command-and-control-501) ─────────────────────────
@@ -520,6 +521,11 @@ func NormalizeTouch(p string) string {
 // «todo el repositorio».
 func ValidTouches(paths []string) error {
 	for _, raw := range paths {
+		// Un carácter de control (NUL incluido) no es un nombre de ruta y
+		// Postgres rechaza el NUL con un 500.
+		if strings.IndexFunc(raw, unicode.IsControl) >= 0 {
+			return ErrTouchInvalid
+		}
 		p := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
 		if strings.HasPrefix(p, "/") || strings.HasPrefix(p, "~") ||
 			(len(p) >= 2 && p[1] == ':') {

@@ -291,10 +291,12 @@ func TestATokenCannotEmptyTheTestOfAnUnattendedPiece(t *testing.T) {
 // alcance `backend/internal`. `.` entero sigue siendo todo el repositorio.
 // Roturas que atrapa: no mirar `..`, no mirar los `.` sueltos ni los tramos
 // vacíos, no mirar las absolutas (con `/` o con letra de unidad), o rechazar
-// `./` delante.
+// `./` delante, dejar pasar las de red o con barra invertida delante, o los
+// caracteres de control.
 func TestTouchesStayInsideTheRepository(t *testing.T) {
 	for _, bad := range []string{"backend/internal/../../infra", "..", "../x", "a/./b", "a//b",
-		"/etc/passwd", "  /srv", "C:/Windows", "C:\\x", "~/x", "a\\..\\b"} {
+		"/etc/passwd", "  /srv", "C:/Windows", "C:\\x", "~/x", "a\\..\\b",
+		"\\\\srv\\share", "\\srv", "a\x00b", "a/b\nc", "a\tb"} {
 		if !errors.Is(ValidTouches([]string{"backend", bad}), ErrTouchInvalid) {
 			t.Errorf("%q pasó", bad)
 		}
