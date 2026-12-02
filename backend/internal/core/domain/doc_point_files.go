@@ -23,8 +23,10 @@ const (
 
 // answerFileTypes: la lista cerrada, con la extensión que se le pone. Nunca
 // SVG, HTML, XML, JS, ejecutables ni comprimidos. Una foto se guarda
-// recodificada a WebP (command-and-control-629); HEIC entra porque es lo que
-// mandan un iPhone y un Mac, y nunca se guarda como HEIC.
+// recodificada a WebP (command-and-control-629). HEIC entra porque es lo que
+// mandan un iPhone y un Mac: la web lo convierte a JPEG antes de subir, y si
+// llega crudo se guarda tal cual, como un PDF, sin decodificarlo
+// (decisión adc0b687).
 var answerFileTypes = map[string]string{
 	ImagePNG:          ".png",
 	ImageJPEG:         ".jpg",

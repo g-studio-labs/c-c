@@ -12,10 +12,14 @@ import (
 )
 
 // Todo adjunto que sube una persona pasa por aquí (command-and-control-629):
-// una foto (JPG, PNG, WebP, HEIC) se recodifica a WebP con la calidad y el
-// ancho del entorno, y lo demás —PDF, Excel, CSV, GIF, SVG— se guarda byte a
-// byte. Recodificar también tira los metadatos, el GPS de un iPhone incluido.
-// El tipo lo dicen los bytes, nunca la extensión ni el navegador.
+// una foto (JPG, PNG, WebP) se recodifica a WebP con la calidad y el ancho del
+// entorno, y lo demás —PDF, Excel, CSV, GIF, SVG— se guarda byte a byte.
+// Recodificar también tira los metadatos, el GPS incluido. El tipo lo dicen
+// los bytes, nunca la extensión ni el navegador.
+//
+// Un HEIC no se decodifica en el servidor (decisión adc0b687): la web y la app
+// lo pasan a JPEG antes de subir, y si llega crudo (el MCP, un cliente viejo)
+// se guarda como fichero, con su nombre y su tipo, igual que un PDF.
 
 // attachmentUpload: un fichero tal como llegó.
 type attachmentUpload struct {
@@ -40,7 +44,8 @@ type storedAttachment struct {
 	Compressed bool
 }
 
-// errImageUnreadable: una foto que no se pudo convertir ni recodificar.
+// errImageUnreadable: una foto de un enlace público que image-service no supo
+// leer.
 var errImageUnreadable = errors.New("the image could not be read")
 
 func storeAttachment(ctx context.Context, images *imageservice.Client, up attachmentUpload) (storedAttachment, error) {
@@ -49,13 +54,11 @@ func storeAttachment(ctx context.Context, images *imageservice.Client, up attach
 		return storeIntact(ctx, images, up.Name, "", up.Data, up.Folder)
 	}
 
-	payload, payloadType, converted, err := imageservice.Prepare(up.Data, kind, images.Encoding().MaxWidth)
-	if err != nil {
-		// Un HEIC que no se deja leer: image-service tampoco lo leería, y
-		// guardarlo en HEIC es justo lo que no se quiere.
-		lg.Warn("attachment: could not convert an image (" + kind + "): " + err.Error())
-		return storedAttachment{}, errImageUnreadable
+	if kind == domain.ImageHEIC {
+		return storeIntact(ctx, images, up.Name, kind, up.Data, up.Folder)
 	}
+
+	payload, payloadType, converted := imageservice.Prepare(ctx, up.Data, kind, images.Encoding().MaxWidth)
 
 	res, err := images.UploadImage(ctx, renameTo(up.Name, payloadType), payloadType, payload, up.Folder)
 	if err == nil {
@@ -70,8 +73,8 @@ func storeAttachment(ctx context.Context, images *imageservice.Client, up attach
 		lg.Warn("attachment: image-service refused an image from a public link: " + err.Error())
 		return storedAttachment{}, errImageUnreadable
 	}
-	// Que no se pierda la subida: se guarda como antes, sin comprimir (si era
-	// HEIC, el PNG ya convertido, que sí se puede abrir).
+	// Que no se pierda la subida: se guarda como antes, sin comprimir (si se
+	// enderezó, el PNG ya derecho).
 	lg.Warn("attachment: could not compress an image, storing it as it came: " + err.Error())
 	name := up.Name
 	if converted {
@@ -98,10 +101,9 @@ var imageExt = map[string]string{
 	domain.ImagePNG:  ".png",
 	domain.ImageJPEG: ".jpg",
 	domain.ImageWebP: ".webp",
-	domain.ImageHEIC: ".heic",
 }
 
-// renameTo: el mismo nombre con la extensión del tipo. `IMG_0042.HEIC` se
+// renameTo: el mismo nombre con la extensión del tipo. `IMG_0042.JPG` se
 // guarda en WebP y se enseña `IMG_0042.webp`.
 func renameTo(name, contentType string) string {
 	ext, ok := imageExt[contentType]
