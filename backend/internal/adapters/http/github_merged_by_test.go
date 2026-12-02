@@ -273,16 +273,25 @@ func prWithRef(number int, title, state string) string {
 func TestTheIntegrationPiecesPROnlyNeedsItsOwnRef(t *testing.T) {
 	f, _, cleanup := goalMergeFixture(t)
 	defer cleanup()
+	// Con las otras tres terminadas y «Integrar» resuelta, lo único que
+	// queda en vuelo es su PR: sin ella el tope daría cero.
+	if err := f.db.Exec(`UPDATE items SET status = ? WHERE id IN ('p-0', 'p-1', 'p-2', 'p-3')`, domain.ReportResolved).Error; err != nil {
+		t.Fatal(err)
+	}
 	open := strings.Replace(prWithRef(41, "Integrar: cac#34", ""), `"state":"closed"`, `"state":"open"`, 1)
 	open = strings.Replace(open, `"merged":true`, `"merged":false`, 1)
 	f.hook(t, "pull_request", "o-1", strings.Replace(open, `"action":"closed"`, `"action":"opened"`, 1))
 	f.db.Create(&domain.Item{OrgID: "org-1", SpaceID: "sp-1", ListID: "l-1", Seq: 99, Title: "libre", Status: domain.ReportPending,
 		Autonomy: domain.AutonomyAuto, GoalID: ptr("g-1"), ReviewerUserID: ptr("u-bea"), Rank: "0.5"})
 	loads, err := repository.NewGoalRepository(f.db, repository.NewTaskRepository(f.db)).ReviewerLoads(repository.ClaimScope{GoalID: "g-1"})
-	if err != nil || len(loads) != 1 || loads[0].UserID != "u-bea" || loads[0].Open < 1 {
-		t.Fatalf("su PR abierta cuenta en el tope del revisor: %v %+v", err, loads)
+	if err != nil || len(loads) != 1 || loads[0].UserID != "u-bea" || loads[0].Open != 1 {
+		t.Fatalf("su PR abierta cuenta una vez en el tope del revisor: %v %+v", err, loads)
 	}
 	f.hook(t, "pull_request", "m-1", prWithRef(41, "Integrar: cac#34", ""))
+	loads, err = repository.NewGoalRepository(f.db, repository.NewTaskRepository(f.db)).ReviewerLoads(repository.ClaimScope{GoalID: "g-1"})
+	if err != nil || len(loads) != 0 {
+		t.Fatalf("fusionada, su PR deja de contar y el revisor ya no está al tope: %v %+v", err, loads)
+	}
 	var it domain.Item
 	f.db.First(&it, "id = ?", "p-3")
 	if !it.MergedByLauncher {
@@ -341,5 +350,29 @@ func TestTwoDeliveriesOfAMergedGoalPRAskOnce(t *testing.T) {
 	f.db.Find(&requests)
 	if len(requests) != 1 {
 		t.Fatalf("dos entregas a la vez, un pedido: %d", len(requests))
+	}
+}
+
+// Marcar las piezas es todo o nada: si una no se puede marcar, ninguna queda
+// marcada, y el pedido no sale a medias. Una restricción en la base de pruebas
+// hace fallar sólo a `p-2`.
+//
+// Roturas que atrapa: una sentencia por pieza (p-0 y p-1 se quedarían marcadas
+// al fallar p-2).
+func TestMarkingAMergedGoalsPiecesIsAllOrNothing(t *testing.T) {
+	f, gh, cleanup := goalMergeFixture(t)
+	defer cleanup()
+	if err := f.db.Exec(`ALTER TABLE items ADD CONSTRAINT only_p2_unmarked CHECK (NOT (id = 'p-2' AND merged_by_launcher))`).Error; err != nil {
+		t.Fatal(err)
+	}
+	defer f.db.Exec(`ALTER TABLE items DROP CONSTRAINT IF EXISTS only_p2_unmarked`)
+	marked, err := gh.MarkMergedByLauncher([]string{"p-0", "p-1", "p-2"})
+	if err == nil {
+		t.Fatalf("p-2 no se puede marcar y la llamada debía fallar: %v", marked)
+	}
+	var left int64
+	f.db.Model(&domain.Item{}).Where("merged_by_launcher").Count(&left)
+	if left != 0 {
+		t.Fatalf("fallar a medias dejó %d piezas marcadas", left)
 	}
 }

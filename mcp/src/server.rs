@@ -14050,7 +14050,7 @@ mod tests {
     /// `integration: true` añade «Integrar»: espera a todas (`after`), toca la
     /// unión sin repetir y lleva un revisor. Roturas que atrapa: no añadirla
     /// sin la bandera, o añadirla siempre; que le falte una pieza en `after`;
-    /// `touches` sin la unión (o con repetidos); y perder el revisor.
+    /// `touches` sin la unión (o con repetidos); perder el revisor; y rechazar 49 + «Integrar».
     #[test]
     fn split_goal_integration_ties_after_and_touches() {
         let (cfg, log) = fake_cac(|_, _, _| json!({ "pieces": [] }));
@@ -14074,6 +14074,8 @@ mod tests {
         assert!(err.contains("over"), "{err}");
         assert_eq!(log.lock().unwrap().len(), before, "mandó un lote que el servidor iba a rechazar");
         call_tool(&cfg, "split_goal", &json!({ "id": "g", "listId": "l", "pieces": many })).unwrap();
+        call_tool(&cfg, "split_goal", &json!({ "id": "g", "listId": "l", "pieces": &many[..49], "integration": true })).unwrap();
+        assert_eq!(sent(&log)["pieces"].as_array().unwrap().len(), 50, "49 piezas y «Integrar» caben: son las 50 del servidor");
         call_tool(&cfg, "split_goal", &json!({ "id": "g", "listId": "l", "pieces": pieces, "integration": true, "integrationReviewerUserId": "u-cid" })).unwrap();
         assert_eq!(sent(&log)["pieces"][3]["reviewerUserId"], "u-cid");
     }
