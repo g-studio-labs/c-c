@@ -3,6 +3,13 @@
 # sólo tiene permisos en su namespace, y que desde ese namespace no se llega a
 # nada de cac pero sí a internet. Lo de la red se prueba con un pod de verdad
 # (se borra solo): una política que no se aplica no da ningún error.
+# If a job fails before its first step with «Executing the custom container
+# implementation failed» and ENOENT in `_work/_temp/*.sh` or in
+# `externals/node24` (copyExternalsToRoot; Crossfire run 47140342700), look for
+# slow storage on the node, not for a bad template:
+#   kubectl -n local-path-storage logs deploy/local-path-provisioner | grep <runner pod name>
+#   cat /proc/pressure/io   (on gstd; a high `some avg10` = the disk is the cause)
+# and check whether the work volume's PVC was created and bound before the hook ran.
 - name: Verificar el runner aislado
   hosts: k8s_control_plane
   become: true

@@ -19,6 +19,14 @@
   ansible.builtin.set_fact:
     runner_isolated_namespace: "arc-runners-{{ runner_isolated_name }}"
 
+- name: Hay imagen del runner
+  ansible.builtin.assert:
+    that: runner_image | default('') | length > 0
+    fail_msg: >-
+      Falta runner_image: la misma que la del runner de cac
+      (ghcr.io/g-studio-labs/actions-runner:<fecha>-<sha>).
+    quiet: true
+
 # Two scale sets share the namespace, the App and the network policy: the
 # default lane for short jobs and a heavy lane (`runs-on: <name>-heavy`) sized
 # for one Playwright shard. Requests are real so the scheduler admits only what
@@ -109,19 +117,6 @@
           requests.cpu: "{{ runner_isolated_quota_cpu }}"
           requests.memory: "{{ runner_isolated_quota_memory }}"
           persistentvolumeclaims: "{{ (runner_isolated_lanes | map(attribute='max') | map('int') | sum) * 2 }}"
-      ---
-      # Every pod here yields to the rest of the node: a pod without build-low
-      # (or one claiming cac-production) is refused instead of competing with
-      # production.
-      apiVersion: v1
-      kind: ResourceQuota
-      metadata: {name: only-build-low, namespace: {{ runner_isolated_namespace }}}
-      spec:
-        hard:
-          pods: "0"
-        scopeSelector:
-          matchExpressions:
-            - {scopeName: PriorityClass, operator: NotIn, values: [build-low]}
       ---
       # Los pods del job los crea el hook de ARC sin recursos: esto les pone
       # reserva y tope, y nadie pasa de 8Gi.
@@ -216,3 +211,24 @@
     wait: true
   loop: "{{ runner_isolated_lanes }}"
   loop_control: {loop_var: lane, label: "{{ lane.name }}"}
+
+# Last, once helm has put build-low on the runner pods and the hook template:
+# applied earlier it would refuse the pods of a job that starts in between.
+- name: Refuse every pod that is not build-low
+  ansible.builtin.shell:
+    cmd: kubectl apply --server-side --force-conflicts -f -
+    stdin: |
+      # A pod without build-low (or one claiming cac-production) is refused
+      # instead of competing with production.
+      apiVersion: v1
+      kind: ResourceQuota
+      metadata: {name: only-build-low, namespace: {{ runner_isolated_namespace }}}
+      spec:
+        hard:
+          pods: "0"
+        scopeSelector:
+          matchExpressions:
+            - {scopeName: PriorityClass, operator: NotIn, values: [build-low]}
+    stdin_add_newline: false
+  register: isolated_only_low
+  changed_when: "'serverside-applied' in isolated_only_low.stdout and 'unchanged' not in isolated_only_low.stdout"
