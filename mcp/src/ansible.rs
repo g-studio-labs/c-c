@@ -2136,7 +2136,7 @@ playbooks:
         }
     }
 
-    // TCG's CI shares gstd with cac production, and the heavy Playwright jobs
+    // A client's CI shares gstd with cac production, and heavy Playwright jobs
     // (4 shards per PR head) must queue instead of starving each other or cac.
     // Breaks it catches: a runner or job pod without build-low (it would
     // compete with production); dropping the quota that refuses any other
