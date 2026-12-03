@@ -58,40 +58,63 @@ func (s *AuthService) Logout(refreshToken string) error {
 	return s.repo.RevokeRefreshFamily(claims.TokenID, s.now())
 }
 
+// ErrInvalidCredentials: usuario o contraseña que no valen. El mismo texto
+// para todo (no existe, pendiente, contraseña mala): distinguirlos le diría a
+// quien prueba qué cuentas hay.
+var ErrInvalidCredentials = errors.New("invalid credentials")
+
 func (s *AuthService) Login(req domain.LoginRequest) (*domain.AuthResponse, error) {
-	user, err := s.repo.FindByUsername(req.Username)
+	user, err := s.Authenticate(req.Username, req.Password)
 	if err != nil {
-		return nil, errors.New("invalid credentials")
+		return nil, err
+	}
+	return s.SessionFor(user, req.Client == "web")
+}
+
+// Authenticate: la puerta de usuario y contraseña. La usan `Login` y aprobar
+// la entrada de la nativa desde el navegador (command-and-control-632): una
+// regla nueva aquí vale para las dos, y no hay una segunda puerta más floja.
+func (s *AuthService) Authenticate(username, password string) (*domain.User, error) {
+	user, err := s.repo.FindByUsername(username)
+	if err != nil {
+		return nil, ErrInvalidCredentials
 	}
 
 	// Una cuenta pendiente no entra: su usuario es provisional y su contraseña
 	// no la sabe nadie, pero que no entre no puede depender de eso.
 	if user.SetupPending {
-		return nil, errors.New("invalid credentials")
+		return nil, ErrInvalidCredentials
 	}
 
-	match, err := repository.CompareHash(req.Password, user.Password)
+	match, err := repository.CompareHash(password, user.Password)
 	if err != nil || !match {
-		return nil, errors.New("invalid credentials")
+		return nil, ErrInvalidCredentials
 	}
-	return s.SessionFor(user, req.Client == "web")
+	return user, nil
 }
 
 // SessionFor abre una sesión para alguien que ya demostró quién es: con su
 // contraseña (Login) o con un enlace del correo (bienvenida, restablecer).
 func (s *AuthService) SessionFor(user *domain.User, web bool) (*domain.AuthResponse, error) {
+	out, _, err := s.sessionFor(user, web)
+	return out, err
+}
+
+// sessionFor: SessionFor, y además el id de la familia de refresh que abre,
+// para poder revocarla después (un código de la nativa que se repite).
+func (s *AuthService) sessionFor(user *domain.User, web bool) (*domain.AuthResponse, string, error) {
 	orgs, err := s.repo.OrgClaimsForUser(user.ID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	tokens, err := repository.GenerateTokensFor(user.ID, user.Username, user.IsSuperadmin, orgs, web)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	// Un login abre una familia de refresh nueva. Ver domain.RefreshSession.
 	if err := s.repo.SaveRefresh(user.ID, "", tokens); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	// Barrer lo caducado aquí y no en un reloj: entrar es poco frecuente y
 	// basta para que la tabla no crezca sin fin. Un fallo no impide entrar.
@@ -110,7 +133,7 @@ func (s *AuthService) SessionFor(user *domain.User, web bool) (*domain.AuthRespo
 			MustChangePassword: user.MustChangePassword,
 			Locale:             user.Locale,
 		},
-	}, nil
+	}, tokens.RefreshID, nil
 }
 
 // RevokeSessions cierra todas las sesiones de alguien y sus streams: lo que
