@@ -560,8 +560,8 @@ playbooks:
     description: >-
       Para un servidor con un disco de datos libre (sf): el disco en /srv
       (ext4, por UUID; sólo se formatea si está en blanco, si tiene otra cosa
-      se para), zram con zstd y systemd-oomd, fleet.slice con topes de memoria
-      y CPU y uno por persona, usuarios fleet-* sin sudo con linger, homes y
+      se para), zram con zstd y systemd-oomd, topes de memoria y CPU para
+      todo el fleet (user.slice) y uno por persona (user-UID.slice), usuarios fleet-* sin sudo con linger, homes y
       TMPDIR en /srv, Docker sin root por usuario (sin daemon del sistema),
       Node 22, gh, op, Claude Code y lo que Chromium necesita. No toca SSH ni
       el firewall. Idempotente.
@@ -592,9 +592,9 @@ playbooks:
     file: playbooks/fleet-verify.yml
     name: Verificar el fleet
     description: >-
-      /srv es el disco de datos, zram y oomd activos y oomd vigila fleet.slice,
+      /srv es el disco de datos, zram y oomd activos y oomd vigila user.slice,
       los topes vivos en los cgroups, cada usuario con linger y dentro de su
-      slice (también al entrar), sin grupos de root, las herramientas
+      user-UID.slice (también al entrar), sin grupos de root, las herramientas
       contestan, y un usuario del fleet corre Postgres en un contenedor dentro
       de su slice (se borra al terminar).
     hosts: all

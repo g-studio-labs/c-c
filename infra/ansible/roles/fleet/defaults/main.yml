@@ -16,8 +16,9 @@ fleet_users:
     #   - "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQDGySXE/OSL97QnQVcCwbMnHloIYVN4DyIWcf5e1n9VlgDWxILpbwTSQIckZmY/h7/fxhuIiEXQYZaDlP6hzaRGV/dwxiUQmVm6D/tCqiO/RDL26zaEruDieHYp0HufwPhcQ+FxYHkuu5aK1MpChG2cV+EWrhmokO2R9CE41b8Afpj+LlTLepuBH98JOkCoUIP/7GzxQJiX1owAcnLGidYnizp97sy4tBziCeWzO/It2t3E0yT/OTFKlmkeqseGOVJ6H6vVy47mCl+B4JsDN/qLxrVGchB64rOkE41xWBEjYe3gQC/FiTKtc+AF7eSbjdAWbh4tKZCs/pm4nzcRr1nq6StuNoAI1Fq6+ojgvfm8+i3AQtBy33BPxRCKzBf9nAZKbGDCRXpgGHCntrD+kjv9pEc89Qs8HtYjrQXQdN40N3bHZJmloh7iJGu95/jv+p8Mq8vmNxPGgz2VwA2u/uta18tu6TYUqScSvQvKvO8Q9tfZmvxA80qrDcjnFeCFsZhvnxPUBqi8nTjYGZVVel6rXAat6tSRbFcqvI1PkRWEt4D7pnLjvP0w2PLcDnyQYhTvCZ0DOnuq00hb/7T5j1RK/DP0T2jxzZbCaRzzyvly4s4Oi9czTBCyLrjZeMplDTuTutGqolpsKk4elEcmOnIixsbD24/AeyybA9JMdX5cfQ== diego"
   - name: itzel
 
-# sf has 23.5 GiB and 6 threads. The fleet gets at most 20G and 5 threads, so
-# sshd, journald and systemd-oomd always have room to act. Per user, 7G: three
+# sf has 23.5 GiB and 6 threads. user.slice (the fleet users, plus the ops
+# login) gets at most 20G and 5 threads, so sshd, journald and systemd-oomd in
+# system.slice always have room to act. Per user, 7G: three
 # heavy sessions fit at once and one runaway user cannot take the box. MemoryHigh
 # sits below MemoryMax so the kernel reclaims and throttles before it OOM-kills.
 fleet_memory_high: 18G
@@ -31,7 +32,7 @@ fleet_user_swap_max: 3G
 fleet_user_tasks_max: 4096
 
 # A frozen box was the 03-12 failure (José's laptop, 8 reviewers): under
-# sustained pressure oomd kills the worst cgroup inside fleet.slice instead.
+# sustained pressure oomd kills the worst cgroup inside user.slice instead.
 fleet_oomd_pressure_limit: 50%
 fleet_oomd_pressure_duration: 20s
 fleet_zram_mb: 8192
@@ -76,4 +77,6 @@ fleet_playwright_packages:
   - fonts-tlwg-loma-otf
   - fonts-freefont-ttf
 
-fleet_base_packages: [git, jq, tmux, unzip, zip, build-essential, acl, ripgrep, postgresql-client, e2fsprogs, util-linux]
+# dbus-user-session must be there before any user manager starts: without a
+# user bus, rootless runc falls back to the system bus and cannot start a container.
+fleet_base_packages: [git, jq, tmux, unzip, zip, build-essential, acl, ripgrep, postgresql-client, e2fsprogs, util-linux, dbus-user-session, uidmap, slirp4netns]

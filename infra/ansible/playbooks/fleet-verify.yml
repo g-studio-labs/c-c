@@ -1,8 +1,8 @@
 ---
 # Checks what fleet-site leaves, from what the kernel and systemd report rather
 # than from the files written: /srv is the data disk, zram swap and oomd are on
-# and oomd watches fleet.slice, the caps are live in the cgroups, every user
-# manager and every login sits inside its slice, the users have no root-
+# and oomd watches user.slice, the caps are live in the cgroups, every user
+# manager and every login sits inside its user-UID.slice, the users have no root-
 # equivalent group, the tools answer, and a fleet user runs a Postgres
 # container whose processes land in that user's slice. The test container is
 # removed at the end; nothing else changes.
@@ -10,6 +10,8 @@
   hosts: all
   become: true
   gather_facts: false
+  module_defaults:
+    ansible.builtin.shell: {executable: /bin/bash}
   vars_files:
     - ../roles/fleet/defaults/main.yml
   vars:
@@ -36,7 +38,7 @@
           - "'label=' ~ fleet_disk_label in disk.stdout_lines"
         fail_msg: "{{ disk.stdout_lines }}"
 
-    - name: zram swap with zstd, and systemd-oomd watching fleet.slice
+    - name: zram swap with zstd, and systemd-oomd watching user.slice
       ansible.builtin.shell:
         cmd: |
           set -e
@@ -45,8 +47,8 @@
           echo "disksize=$(cat /sys/block/zram0/disksize)"
           echo "oomd=$(systemctl is-active systemd-oomd.service)"
           o=$(oomctl)
-          echo "swap-monitored=$(sed -n '/^Swap Monitored CGroups:/,/^Memory Pressure Monitored CGroups:/p' <<<"$o" | grep -c 'Path: /fleet.slice$' || true)"
-          echo "pressure-monitored=$(sed -n '/^Memory Pressure Monitored CGroups:/,$p' <<<"$o" | grep -A1 'Path: /fleet.slice$' | grep -o 'Limit: [0-9.]*%' || true)"
+          echo "swap-monitored=$(sed -n '/^Swap Monitored CGroups:/,/^Memory Pressure Monitored CGroups:/p' <<<"$o" | grep -c 'Path: /user.slice$' || true)"
+          echo "pressure-monitored=$(sed -n '/^Memory Pressure Monitored CGroups:/,$p' <<<"$o" | grep -A1 'Path: /user.slice$' | grep -o 'Limit: [0-9.]*%' || true)"
       register: memory
       changed_when: false
       check_mode: false
@@ -66,14 +68,14 @@
       ansible.builtin.shell:
         cmd: |
           set -e
-          c=/sys/fs/cgroup/fleet.slice
+          c=/sys/fs/cgroup/user.slice
           echo "memory.max=$(cat $c/memory.max)"
           echo "memory.high=$(cat $c/memory.high)"
           echo "cpu.weight=$(cat $c/cpu.weight)"
           echo "cpu.max=$(cat $c/cpu.max)"
           {% for u in fleet_users %}
-          echo "{{ u.name }}.memory.max=$(cat $c/fleet-{{ u.name }}.slice/memory.max)"
-          echo "{{ u.name }}.memory.swap.max=$(cat $c/fleet-{{ u.name }}.slice/memory.swap.max)"
+          echo "{{ u.name }}.memory.max=$(cat $c/user-$(id -u fleet-{{ u.name }}).slice/memory.max)"
+          echo "{{ u.name }}.memory.swap.max=$(cat $c/user-$(id -u fleet-{{ u.name }}).slice/memory.swap.max)"
           {% endfor %}
       register: caps
       changed_when: false
@@ -90,7 +92,7 @@
           - fleet_users | map(attribute='name') | map('regex_replace', '$', '.memory.swap.max=' ~ (fleet_user_swap_max | human_to_bytes)) | difference(caps.stdout_lines) | length == 0
         fail_msg: "{{ caps.stdout_lines }}"
 
-    - name: Each user lingers, has only group fleet, and its manager and logins are in its slice
+    - name: Each user lingers, has only group fleet, and its manager and logins are in its user slice
       ansible.builtin.shell:
         cmd: |
           set -e
@@ -113,9 +115,9 @@
         that:
           - "'linger=yes' in item.stdout_lines"
           - "'groups=' ~ fleet_group in item.stdout_lines"
-          - "'manager=/fleet.slice/fleet-' ~ item.item.name ~ '.slice/user@' ~ uid ~ '.service' in item.stdout_lines"
+          - "'manager=/user.slice/user-' ~ uid ~ '.slice/user@' ~ uid ~ '.service' in item.stdout_lines"
           - "'home=' ~ fleet_mount in item.stdout_lines"
-          - "item.stdout is search('login=0::/fleet.slice/fleet-' ~ item.item.name ~ '.slice/user@' ~ uid ~ '.service/')"
+          - "item.stdout is search('login=0::/user.slice/user-' ~ uid ~ '.slice/user@' ~ uid ~ '.service/')"
           - "'tmpdir=' ~ fleet_root ~ '/tmp/fleet-' ~ item.item.name in item.stdout_lines"
         fail_msg: "{{ item.stdout_lines }}"
       vars:
@@ -179,13 +181,15 @@
           for _ in $(seq 60); do docker exec "$name" pg_isready -U postgres -q && break; sleep 1; done
           echo "select=$(docker exec "$name" psql -U postgres -tAc 'select 1')"
           pid=$(docker inspect -f '{{ '{{' }}.State.Pid{{ '}}' }}' "$name")
+          uid=$(id -u)
           echo "cgroup=$(cat /proc/$pid/cgroup)"
+          grep -q "^0::/user.slice/user-$uid.slice/user@$uid.service/" /proc/$pid/cgroup && echo in-user-slice=yes
       register: pg
       changed_when: false
       check_mode: false
       failed_when: >-
         pg.rc != 0 or 'select=1' not in pg.stdout_lines or
-        pg.stdout is not search('cgroup=0::/fleet.slice/fleet-' ~ fleet_verify_user ~ '.slice/user@')
+        'in-user-slice=yes' not in pg.stdout_lines
 
     - name: Result
       ansible.builtin.debug:

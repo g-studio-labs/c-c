@@ -55,3 +55,5 @@
     state: present
     install_recommends: false
     lock_timeout: 180
+  # In a rehearsal the repositories above are not added yet.
+  when: not (ansible_check_mode and fleet_repos is changed)

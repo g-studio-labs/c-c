@@ -6,7 +6,7 @@
 # never cost data, and the disk holding / is refused outright.
 - name: The fleet disk is named
   ansible.builtin.assert:
-    that: fleet_disk | default('') | regex_search('^/dev/[a-z0-9]+$')
+    that: fleet_disk | default('') is regex('^/dev/[a-z0-9]+$')
     fail_msg: "fleet_disk must be a whole disk such as /dev/sdb (got '{{ fleet_disk | default('') }}')."
     quiet: true
 

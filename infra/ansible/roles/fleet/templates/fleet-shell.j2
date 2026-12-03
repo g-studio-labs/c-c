@@ -1,8 +1,8 @@
 #!/bin/bash
 # {{ ansible_managed }}
-# Login shell of the fleet users. A login (sudo -iu, machinectl, ssh) runs in
-# the caller's session or in user-UID.slice; this re-executes it in a scope of
-# the user's own manager, which lives in fleet-<name>.slice, so the caps and
+# Login shell of the fleet users. `sudo -iu` would leave the session in the
+# caller's own session scope, outside this user's caps; this re-executes it in
+# a scope of the user's manager, inside user-UID.slice, so the caps and
 # systemd-oomd cover it. Without the manager the login fails instead of
 # escaping the caps.
 uid=$(id -u)

@@ -2836,20 +2836,23 @@ playbooks:
     }
 
     // On 03-12 eight reviewers with Playwright and Supabase ran José's laptop
-    // out of memory and it froze until rebooted. On sf every fleet process
-    // lives under fleet.slice, capped below the host's 23.5 GiB, each person in
-    // their own capped slice, and systemd-oomd kills the worst session under
-    // sustained pressure, with zram as the cushion before that. Breaks it
-    // catches: a fleet.slice without MemoryMax/MemoryHigh/CPUQuota/CPUWeight;
-    // dropping ManagedOOMMemoryPressure=kill or ManagedOOMSwap=kill; a per-user
-    // slice without MemoryMax; a user manager left outside its fleet slice;
+    // out of memory and it froze until rebooted. On sf the fleet total sits on
+    // user.slice, capped below the host's 23.5 GiB, each person on their
+    // user-UID.slice, and systemd-oomd kills the worst session under sustained
+    // pressure, with zram as the cushion before that. The managers must stay
+    // in user-UID.slice: systemd reads the owning uid from that name, and under
+    // a custom fleet.slice rootless runc took itself for root and no container
+    // started (sf, 03-12). Breaks it catches: user.slice without
+    // MemoryMax/MemoryHigh/CPUQuota/CPUWeight; dropping
+    // ManagedOOMMemoryPressure=kill or ManagedOOMSwap=kill; a per-user slice
+    // without MemoryMax; a user manager moved out of user-UID.slice again;
     // caps that leave the system no room; oomd not installed or not enabled;
-    // zram without zstd; a verify that reads config files instead of the
-    // live cgroups and oomctl.
+    // zram without zstd; a verify that reads config files instead of the live
+    // cgroups and oomctl.
     #[test]
     fn fleet_sessions_are_capped_and_pressure_kills_a_session_not_the_host() {
         let users = fleet_tasks("users.yml");
-        let parent = copy_content(&users, "/etc/systemd/system/fleet.slice");
+        let parent = copy_content(&users, "/etc/systemd/system/user.slice.d/");
         for line in [
             "MemoryHigh={{ fleet_memory_high }}",
             "MemoryMax={{ fleet_memory_max }}",
@@ -2859,15 +2862,14 @@ playbooks:
             "ManagedOOMMemoryPressureLimit={{ fleet_oomd_pressure_limit }}",
             "ManagedOOMSwap=kill",
         ] {
-            assert!(parent.lines().any(|l| l.trim() == line), "fleet.slice lacks `{line}`");
+            assert!(parent.lines().any(|l| l.trim() == line), "user.slice lacks `{line}`");
         }
-        let per_user = copy_content(&users, "/etc/systemd/system/fleet-{{ item.name }}.slice");
+        let per_user = copy_content(&users, "/etc/systemd/system/user-{{ fleet_uid[item.name] }}.slice.d/");
         assert!(per_user.lines().any(|l| l.trim() == "MemoryMax={{ fleet_user_memory_max }}"), "a user's slice has no cap");
         assert!(per_user.lines().any(|l| l.trim() == "MemorySwapMax={{ fleet_user_swap_max }}"), "one user could fill zram");
         let manager = copy_content(&users, ".service.d/50-fleet.conf");
-        assert!(manager.lines().any(|l| l.trim() == "Slice=fleet-{{ item.name }}.slice"), "the user manager stays outside fleet.slice");
-        let login = copy_content(&users, ".slice.d/50-fleet.conf");
-        assert!(login.lines().any(|l| l.trim() == "MemoryMax={{ fleet_user_memory_max }}"), "logins outside the manager are uncapped");
+        assert!(!manager.contains("Slice="), "the user manager leaves user-UID.slice and rootless containers stop starting");
+        assert!(manager.contains("RequiresMountsFor={{ fleet_root }}"), "a manager could start with homes missing");
 
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible");
         let defaults: serde_yaml::Value = serde_yaml::from_str(&std::fs::read_to_string(root.join("roles/fleet/defaults/main.yml")).unwrap()).unwrap();
@@ -2894,7 +2896,7 @@ playbooks:
         assert!(copy_content(&memory, "zram-generator.conf").contains("compression-algorithm = zstd"));
 
         let verify = std::fs::read_to_string(root.join("playbooks/fleet-verify.yml")).unwrap();
-        for needle in ["oomctl", "swap-monitored=1", "/sys/fs/cgroup/fleet.slice", "memory.max", "cpu.max", "/dev/zram0", "systemd-oomd.service"] {
+        for needle in ["oomctl", "swap-monitored=1", "Path: /user.slice$", "/sys/fs/cgroup/user.slice", "memory.max", "cpu.max", "/dev/zram0", "systemd-oomd.service", r#"grep -q "^0::/user.slice/user-$uid.slice/user@$uid.service/" /proc/$pid/cgroup && echo in-user-slice=yes"#] {
             assert!(verify.contains(needle), "fleet-verify does not check `{needle}`");
         }
         let m = parse_manifest(&std::fs::read_to_string(root.join(MANIFEST_FILE)).unwrap()).unwrap();

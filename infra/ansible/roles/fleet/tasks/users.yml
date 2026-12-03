@@ -1,19 +1,23 @@
 ---
-# fleet.slice holds every fleet process; fleet-<name>.slice hangs from it by
-# name. Each user's manager (user@UID.service, where linger, timers, `claude
-# --bg` and rootless dockerd live) is moved into its fleet-<name>.slice by a
-# drop-in. Logins go through fleet-shell, which puts the session in a scope of
-# that manager; the user-UID.slice where logind puts sessions gets the same
-# per-user cap in case anything starts there anyway.
-- name: The parent slice, with the caps and oomd
+# Every fleet process runs under its user's manager (user@UID.service: linger,
+# timers, `claude --bg`, rootless dockerd), which systemd keeps in
+# user.slice/user-UID.slice. The slice name matters: systemd reads a process's
+# owning uid from its `user-<uid>.slice`, and rootless runc uses that to pick
+# the user bus. With the managers moved under a fleet.slice it found none,
+# assumed real root and every container failed ("Interactive authentication
+# required", sf, 03-12). So each person's cap sits on user-UID.slice and the
+# fleet total on user.slice, which on this host holds only the fleet users and
+# the ops login; sshd, journald and oomd stay in system.slice, outside the cap.
+# Logins go through fleet-shell, which moves the session into the manager.
+- name: Drop-in directory of user.slice
+  ansible.builtin.file: {path: /etc/systemd/system/user.slice.d, state: directory, mode: "0755"}
+
+- name: The fleet total, on user.slice, with oomd watching it
   ansible.builtin.copy:
-    dest: /etc/systemd/system/fleet.slice
+    dest: /etc/systemd/system/user.slice.d/50-fleet.conf
     mode: "0644"
     content: |
-      # {{ ansible_managed }}
-      [Unit]
-      Description=Unattended Claude Code sessions (fleet)
-      Before=slices.target
+      # Managed by Ansible: c-c infra/ansible, role fleet
       [Slice]
       MemoryAccounting=yes
       MemoryHigh={{ fleet_memory_high }}
@@ -24,24 +28,13 @@
       ManagedOOMMemoryPressure=kill
       ManagedOOMMemoryPressureLimit={{ fleet_oomd_pressure_limit }}
       ManagedOOMSwap=kill
-  register: fleet_parent_slice
 
-- name: One slice per user
-  ansible.builtin.copy:
-    dest: "/etc/systemd/system/fleet-{{ item.name }}.slice"
-    mode: "0644"
-    content: |
-      # {{ ansible_managed }}
-      [Unit]
-      Description=Fleet sessions of {{ item.name }}
-      [Slice]
-      MemoryHigh={{ fleet_user_memory_high }}
-      MemoryMax={{ fleet_user_memory_max }}
-      MemorySwapMax={{ fleet_user_swap_max }}
-      TasksMax={{ fleet_user_tasks_max }}
-  loop: "{{ fleet_users }}"
-  loop_control: {label: "{{ item.name }}"}
-  register: fleet_user_slices
+- name: The first layout, under fleet.slice, is gone
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}"
+    state: absent
+  loop: "{{ ['fleet.slice'] + (fleet_users | map(attribute='name') | map('regex_replace', '^(.*)$', 'fleet-\\1.slice') | list) }}"
+  register: fleet_old_layout
 
 - name: Group fleet
   ansible.builtin.group: {name: "{{ fleet_group }}", system: true}
@@ -124,13 +117,15 @@
     group: "{{ fleet_group }}"
     mode: "0644"
     content: |
-      # {{ ansible_managed }}
+      # Managed by Ansible: c-c infra/ansible, role fleet
       TMPDIR={{ fleet_root }}/tmp/fleet-{{ item.name }}
       PATH={{ fleet_root }}/home/fleet-{{ item.name }}/.local/bin:/usr/local/bin:/usr/bin:/bin
       DOCKER_HOST=unix://${XDG_RUNTIME_DIR}/docker.sock
+      DBUS_SESSION_BUS_ADDRESS=unix:path=${XDG_RUNTIME_DIR}/bus
   loop: "{{ fleet_users }}"
   loop_control: {label: "{{ item.name }}"}
   when: not ansible_check_mode
+  register: fleet_user_env
 
 # Root-owned, so a session cannot add its own key. Empty until people log in.
 - name: Authorized keys, only the ones given
@@ -139,7 +134,7 @@
     owner: root
     group: root
     mode: "0644"
-    content: "{% for key in item.authorized_keys | default([]) %}{{ key }}\n{% endfor %}"
+    content: "# Managed by Ansible: role fleet (fleet_users[].authorized_keys)\n{% for key in item.authorized_keys | default([]) %}{{ key }}\n{% endfor %}"
   loop: "{{ fleet_users }}"
   loop_control: {label: "{{ item.name }}"}
   when: not ansible_check_mode
@@ -163,7 +158,7 @@
   loop: [user, group]
   when: not ansible_check_mode
 
-- name: Drop-in directories of each user manager and login slice
+- name: Drop-in directories of each user manager and user slice
   ansible.builtin.file:
     path: "/etc/systemd/system/{{ item.1 | replace('UID', fleet_uid[item.0.name]) }}"
     state: directory
@@ -172,28 +167,27 @@
   loop_control: {label: "{{ item.0.name }} {{ item.1 }}"}
   when: item.0.name in fleet_uid | default({})
 
-- name: The user manager runs in its fleet slice, only with the disk mounted
+- name: The user manager starts only with the disk mounted, and delegates to containers
   ansible.builtin.copy:
     dest: "/etc/systemd/system/user@{{ fleet_uid[item.name] }}.service.d/50-fleet.conf"
     mode: "0644"
     content: |
-      # {{ ansible_managed }}
+      # Managed by Ansible: c-c infra/ansible, role fleet
       [Unit]
       RequiresMountsFor={{ fleet_root }}
       [Service]
-      Slice=fleet-{{ item.name }}.slice
       Delegate=cpu cpuset io memory pids
   loop: "{{ fleet_users }}"
   loop_control: {label: "{{ item.name }}"}
   when: item.name in fleet_uid | default({})
   register: fleet_manager_dropins
 
-- name: Login sessions get the same per-user cap
+- name: Each person's cap, on their user slice
   ansible.builtin.copy:
     dest: "/etc/systemd/system/user-{{ fleet_uid[item.name] }}.slice.d/50-fleet.conf"
     mode: "0644"
     content: |
-      # {{ ansible_managed }}
+      # Managed by Ansible: c-c infra/ansible, role fleet
       [Slice]
       MemoryHigh={{ fleet_user_memory_high }}
       MemoryMax={{ fleet_user_memory_max }}
@@ -207,10 +201,6 @@
   ansible.builtin.systemd_service: {daemon_reload: true}
   when: not ansible_check_mode
 
-- name: The fleet slice is up with its caps
-  ansible.builtin.systemd_service: {name: fleet.slice, state: started}
-  when: not ansible_check_mode
-
 # Linger keeps the user manager (timers, `claude --bg`, dockerd) alive with
 # nobody logged in.
 - name: Linger
@@ -220,14 +210,21 @@
   loop_control: {label: "{{ item.name }}"}
   when: not ansible_check_mode
 
-# A manager that started before its drop-in runs outside the caps until restarted.
-- name: Managers whose drop-in changed are restarted into their slice
+# A manager reads its drop-in and environment.d only when it starts.
+- name: Managers whose drop-in or environment changed are restarted
   ansible.builtin.systemd_service:
-    name: "user@{{ fleet_uid[item.item.name] }}.service"
+    name: "user@{{ fleet_uid[item.name] }}.service"
     state: restarted
-  loop: "{{ fleet_manager_dropins.results | default([]) }}"
-  loop_control: {label: "{{ item.item.name | default('') }}"}
-  when: not ansible_check_mode and item is changed
+  loop: "{{ fleet_users }}"
+  loop_control: {label: "{{ item.name }}"}
+  when: >-
+    not ansible_check_mode and item.name in
+    ((fleet_manager_dropins.results | default([])) + (fleet_user_env.results | default([])))
+    | select('changed') | map(attribute='item.name') | list
+
+- name: The empty slices of the first layout are stopped
+  ansible.builtin.command: systemctl stop fleet.slice
+  when: fleet_old_layout is changed and not ansible_check_mode
 
 - name: Every user manager is up
   ansible.builtin.systemd_service:

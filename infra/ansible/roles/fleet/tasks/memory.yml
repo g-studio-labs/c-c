@@ -19,7 +19,7 @@
     dest: /etc/systemd/zram-generator.conf
     mode: "0644"
     content: |
-      # {{ ansible_managed }}
+      # Managed by Ansible: c-c infra/ansible, role fleet
       [zram0]
       zram-size = {{ fleet_zram_mb }}
       compression-algorithm = zstd
@@ -41,7 +41,7 @@
     dest: /etc/systemd/oomd.conf.d/50-fleet.conf
     mode: "0644"
     content: |
-      # {{ ansible_managed }}
+      # Managed by Ansible: c-c infra/ansible, role fleet
       [OOM]
       DefaultMemoryPressureDurationSec={{ fleet_oomd_pressure_duration }}
   register: fleet_oomd_conf
