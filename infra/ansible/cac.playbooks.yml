@@ -553,3 +553,53 @@ playbooks:
     rollback: k8s
     become: true
     become_password_from: OPS_PASSWORD
+
+  - id: fleet
+    file: playbooks/fleet-site.yml
+    name: Fleet de sesiones de Claude Code
+    description: >-
+      Para un servidor con un disco de datos libre (sf): el disco en /srv
+      (ext4, por UUID; sólo se formatea si está en blanco, si tiene otra cosa
+      se para), zram con zstd y systemd-oomd, fleet.slice con topes de memoria
+      y CPU y uno por persona, usuarios fleet-* sin sudo con linger, homes y
+      TMPDIR en /srv, Docker sin root por usuario (sin daemon del sistema),
+      Node 22, gh, op, Claude Code y lo que Chromium necesita. No toca SSH ni
+      el firewall. Idempotente.
+    hosts: all
+    risk: change
+    verify: fleet-verify
+    # Undoing it means removing users and their homes on the data disk: a
+    # decision taken by hand, never a playbook.
+    rollback: manual
+    become: true
+    become_password_from: OPS_PASSWORD
+    vars:
+      - { name: fleet_disk, description: "El disco entero de datos (/dev/sdb). Sólo se formatea si no tiene particiones ni firmas; nunca el disco de /.", required: true }
+      - name: fleet_users
+        description: "Una entrada por persona ({name: diego}); authorized_keys opcional. Usuario fleet-<name>."
+        type: list
+        default: [{name: jose}, {name: sistemas}, {name: diego}, {name: itzel}]
+      - { name: fleet_memory_max, description: "Tope de memoria de todo el fleet (deja el resto al sistema).", default: 20G }
+      - { name: fleet_memory_high, description: "Desde aquí el kernel frena y recupera memoria antes del tope.", default: 18G }
+      - { name: fleet_cpu_quota, description: "CPU como mucho para todo el fleet (100 % = un hilo).", default: 500% }
+      - { name: fleet_user_memory_max, description: "Tope de memoria por persona.", default: 7G }
+      - { name: fleet_user_swap_max, description: "zram como mucho por persona.", default: 3G }
+      - { name: fleet_zram_mb, description: "Tamaño del swap en zram (MiB).", default: 8192 }
+      - { name: fleet_oomd_pressure_limit, description: "Presión de memoria sostenida con la que systemd-oomd mata la peor sesión del fleet.", default: 50% }
+      - { name: fleet_node_major, default: 22 }
+
+  - id: fleet-verify
+    file: playbooks/fleet-verify.yml
+    name: Verificar el fleet
+    description: >-
+      /srv es el disco de datos, zram y oomd activos y oomd vigila fleet.slice,
+      los topes vivos en los cgroups, cada usuario con linger y dentro de su
+      slice (también al entrar), sin grupos de root, las herramientas
+      contestan, y un usuario del fleet corre Postgres en un contenedor dentro
+      de su slice (se borra al terminar).
+    hosts: all
+    risk: read
+    become: true
+    become_password_from: OPS_PASSWORD
+    vars:
+      - { name: fleet_disk, required: true }

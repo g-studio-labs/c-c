@@ -36,6 +36,14 @@ Playbooks para dejar un servidor listo desde cero, por etapas:
    Y para cualquier servidor, el **aviso de disco lleno** (`disk-alert`): un
    timer que avisa en cac (con un token de sólo `notify:me`) cuando un disco
    pasa del 80 %.
+4. **El fleet de sesiones de Claude Code** (`fleet`, sin Kubernetes, encima de
+   la etapa 1; decisión 2af4d538): el disco de datos en `/srv` (sólo se
+   formatea si está en blanco), zram y systemd-oomd, `fleet.slice` con topes y
+   uno por persona, usuarios `fleet-*` sin sudo con linger, Docker sin root por
+   usuario y las herramientas (Node 22, gh, op, Claude Code, lo que pide
+   Chromium). Entrar como uno: `sudo -iu fleet-<nombre>` (su shell lo mete en
+   su slice). `fleet-verify` mira los cgroups vivos, oomd y un Postgres en
+   contenedor de un usuario del fleet.
 
 Los dos emiten un certificado wildcard `*.<base_domain>` por reto DNS en
 Cloudflare, y dejan un `whoami.<base_domain>` como prueba de humo. En

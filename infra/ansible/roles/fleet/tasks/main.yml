@@ -1,0 +1,19 @@
+---
+# The host for the team's unattended Claude Code sessions (command-and-control-622,
+# decision 2af4d538: plain Ansible + systemd, no Kubernetes). One Unix user per
+# person, every one of their processes under fleet.slice with memory, CPU and
+# task caps, zram + systemd-oomd so pressure kills a session instead of freezing
+# the host, and homes, tmp and container storage on the data disk, never on /.
+# SSH, ufw and the rest of stage 1 (server-baseline) are not touched here.
+- name: Data disk on /srv
+  ansible.builtin.import_tasks: disk.yml
+- name: zram and systemd-oomd
+  ansible.builtin.import_tasks: memory.yml
+- name: Base packages and tools
+  ansible.builtin.import_tasks: tools.yml
+- name: Slices, users and linger
+  ansible.builtin.import_tasks: users.yml
+- name: Rootless Docker per user
+  ansible.builtin.import_tasks: containers.yml
+- name: Claude Code per user
+  ansible.builtin.import_tasks: claude.yml

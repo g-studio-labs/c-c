@@ -1,0 +1,54 @@
+---
+# The virtual kernel flavor ships no zram module; linux-image-generic pulls
+# linux-modules-extra for every future kernel, and the running one needs its own.
+- name: zram module, zram-generator and systemd-oomd
+  ansible.builtin.apt:
+    name:
+      - linux-image-generic
+      - "linux-modules-extra-{{ ansible_facts['kernel'] }}"
+      - systemd-zram-generator
+      - systemd-oomd
+    state: present
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+    lock_timeout: 180
+
+- name: zram swap, compressed with zstd
+  ansible.builtin.copy:
+    dest: /etc/systemd/zram-generator.conf
+    mode: "0644"
+    content: |
+      # {{ ansible_managed }}
+      [zram0]
+      zram-size = {{ fleet_zram_mb }}
+      compression-algorithm = zstd
+      swap-priority = 100
+  register: fleet_zram_conf
+
+- name: zram swap is on
+  ansible.builtin.systemd_service:
+    name: systemd-zram-setup@zram0.service
+    state: "{{ 'restarted' if fleet_zram_conf is changed else 'started' }}"
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: oomd drop-in directory
+  ansible.builtin.file: {path: /etc/systemd/oomd.conf.d, state: directory, mode: "0755"}
+
+- name: oomd reacts after this much sustained pressure
+  ansible.builtin.copy:
+    dest: /etc/systemd/oomd.conf.d/50-fleet.conf
+    mode: "0644"
+    content: |
+      # {{ ansible_managed }}
+      [OOM]
+      DefaultMemoryPressureDurationSec={{ fleet_oomd_pressure_duration }}
+  register: fleet_oomd_conf
+
+- name: systemd-oomd running and enabled
+  ansible.builtin.systemd_service:
+    name: systemd-oomd.service
+    state: "{{ 'restarted' if fleet_oomd_conf is changed else 'started' }}"
+    enabled: true
+  when: not ansible_check_mode

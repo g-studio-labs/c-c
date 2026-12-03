@@ -1,0 +1,20 @@
+#!/bin/bash
+# {{ ansible_managed }}
+# Login shell of the fleet users. A login (sudo -iu, machinectl, ssh) runs in
+# the caller's session or in user-UID.slice; this re-executes it in a scope of
+# the user's own manager, which lives in fleet-<name>.slice, so the caps and
+# systemd-oomd cover it. Without the manager the login fails instead of
+# escaping the caps.
+uid=$(id -u)
+export XDG_RUNTIME_DIR=/run/user/$uid
+export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+export TMPDIR={{ fleet_root }}/tmp/$(id -un)
+export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock
+export PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin
+login=()
+case "$0" in -*) login=(-l) ;; esac
+if [ -z "${FLEET_IN_SCOPE:-}" ]; then
+  export FLEET_IN_SCOPE=1
+  exec systemd-run --user --scope --quiet --collect -- /bin/bash "${login[@]}" "$@"
+fi
+exec /bin/bash "${login[@]}" "$@"

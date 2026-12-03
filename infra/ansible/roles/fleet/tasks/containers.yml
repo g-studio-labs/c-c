@@ -1,0 +1,83 @@
+---
+# Rootless Docker, one daemon per fleet user, and no system daemon at all.
+# Membership of the docker group is root on the host; a rootless dockerd runs
+# as the user, under its manager, so its containers count against the user's
+# slice and oomd. Docker rather than Podman because the Supabase CLI and
+# testcontainers (pgTAP runs) speak the Docker API and need its socket
+# semantics; Podman's compatibility socket breaks parts of `supabase start`.
+- name: Docker CE with the rootless extras
+  ansible.builtin.apt:
+    name:
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
+      - docker-ce-rootless-extras
+      - docker-buildx-plugin
+      - docker-compose-plugin
+      - uidmap
+      - dbus-user-session
+      - slirp4netns
+    state: present
+    install_recommends: false
+    lock_timeout: 180
+
+- name: No system Docker daemon (its socket is root for whoever reaches it)
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+    masked: true
+  loop: [docker.socket, docker.service, containerd.service]
+  when: not ansible_check_mode
+
+- name: No stale root socket
+  ansible.builtin.file: {path: /var/run/docker.sock, state: absent}
+
+# Ubuntu 24.04 forbids unprivileged user namespaces unless AppArmor allows
+# the binary (kernel.apparmor_restrict_unprivileged_userns=1).
+- name: rootlesskit may create user namespaces
+  ansible.builtin.copy:
+    dest: /etc/apparmor.d/usr.bin.rootlesskit
+    mode: "0644"
+    content: |
+      # {{ ansible_managed }}
+      abi <abi/4.0>,
+      include <tunables/global>
+
+      /usr/bin/rootlesskit flags=(unconfined) {
+        userns,
+
+        include if exists <local/usr.bin.rootlesskit>
+      }
+  register: fleet_rootlesskit_profile
+
+- name: AppArmor loads it
+  ansible.builtin.command: apparmor_parser -r /etc/apparmor.d/usr.bin.rootlesskit
+  when: fleet_rootlesskit_profile is changed and not ansible_check_mode
+
+- name: Rootless dockerd for each user, under its user manager
+  ansible.builtin.command: dockerd-rootless-setuptool.sh install
+  args:
+    creates: "{{ fleet_root }}/home/fleet-{{ item.name }}/.config/systemd/user/docker.service"
+  become_user: "fleet-{{ item.name }}"
+  environment:
+    HOME: "{{ fleet_root }}/home/fleet-{{ item.name }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ fleet_uid[item.name] }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ fleet_uid[item.name] }}/bus"
+  loop: "{{ fleet_users }}"
+  loop_control: {label: "{{ item.name }}"}
+  when: not ansible_check_mode
+
+- name: Each rootless dockerd is running and starts with its manager
+  ansible.builtin.systemd_service:
+    name: docker.service
+    scope: user
+    state: started
+    enabled: true
+  become_user: "fleet-{{ item.name }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ fleet_uid[item.name] }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ fleet_uid[item.name] }}/bus"
+  loop: "{{ fleet_users }}"
+  loop_control: {label: "{{ item.name }}"}
+  when: not ansible_check_mode
