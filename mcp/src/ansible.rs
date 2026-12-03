@@ -2889,9 +2889,27 @@ playbooks:
         );
         assert_eq!(body_lines(copy_content(&users, "/etc/systemd/system/system.slice.d/")), ["[Slice]", "MemoryLow={{ fleet_system_memory_low }}"]);
         assert_eq!(body_lines(copy_content(&users, "50-fleet-ops.conf")), ["[Slice]", "ManagedOOMPreference=omit"]);
+        assert_eq!(
+            task_named(&users, "The ops login slice is never an oomd victim")["ansible.builtin.copy"]["dest"].as_str(),
+            Some("/etc/systemd/system/user-{{ ansible_facts['getent_passwd'][fleet_ops_user][1] }}.slice.d/50-fleet-ops.conf"),
+            "the omit must sit on the ops user's own slice"
+        );
         assert_eq!(body_lines(copy_content(&users, "/etc/systemd/system/session-.scope.d/50-fleet.conf")), ["[Scope]", "ManagedOOMPreference=omit"], "the ops shell lives in a root-owned session scope, the one oomd honors");
         assert_eq!(task_named(&users, "Login session scopes are never an oomd victim")["ansible.builtin.copy"]["dest"].as_str(), Some("/etc/systemd/system/session-.scope.d/50-fleet.conf"));
         assert_eq!(task_named(&users, "Drop-in directory of login session scopes")["ansible.builtin.file"]["path"].as_str(), Some("/etc/systemd/system/session-.scope.d"));
+        root_owned_config_is_not_writable();
+        // cron runs jobs in system.slice, outside every cap: only an allow list
+        // of root and the ops user keeps a session from scheduling one.
+        assert_eq!(copy_content(&users, "/etc/cron.allow"), "root\n{{ fleet_ops_user }}\n");
+        assert_eq!(copy_content(&users, "/etc/at.allow"), "root\n{{ fleet_ops_user }}\n");
+        assert_eq!(task_named(&users, "Only root and the ops user may use crontab")["ansible.builtin.copy"]["dest"].as_str(), Some("/etc/cron.allow"));
+        assert_eq!(task_keys(task_named(&users, "Only root and the ops user may use crontab")), ["ansible.builtin.copy", "name"], "the allow list can be skipped");
+        let at = task_named(&users, "Only root and the ops user may use at");
+        assert_eq!(at["when"].as_str(), Some("fleet_at.stat.exists"));
+        assert_eq!(task_keys(at), ["ansible.builtin.copy", "name", "when"]);
+        assert_eq!(task_named(&users, "at is installed on this host")["ansible.builtin.stat"]["path"].as_str(), Some("/usr/bin/at"));
+        assert_eq!(task_named(&users, "No crontab left by a fleet user")["ansible.builtin.file"], yaml("{path: '/var/spool/cron/crontabs/fleet-{{ item.name }}', state: absent}"));
+        assert!(users.iter().all(|t| t.get("ansible.builtin.copy").is_none_or(|c| c["dest"].as_str() != Some("/etc/cron.deny"))), "a deny list lets any new user through");
         let per_user = copy_content(&users, "/etc/systemd/system/user-{{ fleet_uid[item.name] }}.slice.d/");
         assert_eq!(
             body_lines(per_user),
@@ -2974,7 +2992,7 @@ playbooks:
             ["fleet_oomd_pressure_limit", "fleet_oomd_pressure_duration", "fleet_cpu_weight", "fleet_system_memory_low", "fleet_tasks_max", "fleet_shell"].map(|k| defaults[k].as_str().map(String::from).or_else(|| defaults[k].as_i64().map(|n| n.to_string())).unwrap()),
             ["50%", "20s", "50", "1G", "16384", "/usr/local/bin/fleet-shell"]
         );
-        assert!(high < max && user < max, "MemoryHigh must throttle before MemoryMax, and one user must not take the whole fleet");
+        assert!(high < max && user * 2.0 <= max, "MemoryHigh must throttle before MemoryMax, and one user must not take more than half of the fleet");
         let quota: u32 = d("fleet_cpu_quota").trim_end_matches('%').parse().unwrap();
         assert!(quota < 600, "sf has 6 threads: the fleet must leave one to the system");
 
@@ -3032,6 +3050,12 @@ playbooks:
             r#"echo "home-mode=$(stat -c %a {{ fleet_root }}/home/fleet-{{ item.name }})""#,
             r#"echo "tmp-mode=$(stat -c %a {{ fleet_root }}/tmp/fleet-{{ item.name }})""#,
             r#"'manager-tmpdir=' ~ fleet_root ~ '/tmp/fleet-' ~ item.item.name in item.stdout_lines"#,
+            r#"echo "crontab=$(sudo -iu fleet-{{ item.name }} -- crontab -l 2>&1 || true)""#,
+            "item.stdout is search('crontab=.*not allowed')",
+            r#"echo "docker-enabled=$(sudo -iu fleet-{{ item.name }} -- systemctl --user is-enabled docker || true)""#,
+            "'docker-enabled=enabled' in item.stdout_lines",
+            r#"echo "session-procs=$(for p in $(pgrep -u $uid || true); do grep -q '/session-[^/]*\.scope' /proc/$p/cgroup 2>/dev/null && echo $p; done | wc -l)""#,
+            "'session-procs=0' in item.stdout_lines",
         ] {
             assert!(verify.contains(needle), "fleet-verify does not check `{needle}`");
         }
@@ -3062,6 +3086,12 @@ playbooks:
         let guard = task_named(&tasks, "The fleet disk is a whole disk and not the one holding /");
         assert_eq!(that_of(guard), ["fleet_root_disk.stdout_lines | length > 0", "fleet_disk_type.stdout | trim == 'disk'", "fleet_disk | basename not in fleet_root_disk.stdout_lines"]);
         root_disk_guard_runs_on_real_lsblk(&cmd_of(task_named(&tasks, "Disks that hold /")));
+        let probe = ["ansible.builtin.command", "changed_when", "check_mode", "name", "register"];
+        let blkid = task_named(&tasks, "Signature blkid finds on the device itself");
+        assert_eq!(task_keys(blkid), ["ansible.builtin.command", "changed_when", "check_mode", "failed_when", "name", "register"]);
+        assert_eq!(blkid["failed_when"].as_str(), Some("fleet_disk_blkid.rc not in [0, 2]"));
+        let wipefs = task_named(&tasks, "Every signature wipefs finds (lists only, erases nothing)");
+        assert_eq!(task_keys(wipefs), probe, "a failing wipefs would count as a blank disk");
         let blank = task_named(&tasks, "Is the disk blank");
         assert_eq!(that_of(blank), [children, "fleet_disk_blkid.rc == 2", "fleet_disk_wipefs.stdout | trim == ''"]);
         let ours = task_named(&tasks, "Is the disk our ext4");
@@ -3113,6 +3143,10 @@ playbooks:
         assert!(mount["src"].as_str().unwrap().starts_with("UUID="), "mounted by device name, which can change between boots");
         assert_eq!(mount["opts"].as_str(), Some("defaults,noatime,nofail,x-systemd.device-timeout=30s"), "without nofail a missing disk blocks boot and SSH");
         assert_eq!((mount["fstype"].as_str(), mount["state"].as_str()), (Some("ext4"), Some("mounted")));
+        assert_eq!(mount["passno"].as_i64(), Some(2), "no fsck of /srv at boot");
+        let immutable = task_named(&tasks, "The bare mount point is immutable");
+        assert_eq!(cmd_of(immutable), "mkdir -p {{ fleet_mount }} && { lsattr -d {{ fleet_mount }} | cut -d' ' -f1 | grep -q i || { chattr +i {{ fleet_mount }} && echo set; }; }");
+        assert_eq!(immutable["when"].as_str(), Some("fleet_mounted.rc != 0 and not ansible_check_mode"), "nothing stops writes to / when the disk is missing");
 
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible");
         let m = parse_manifest(&std::fs::read_to_string(root.join(MANIFEST_FILE)).unwrap()).unwrap();
@@ -3176,8 +3210,13 @@ playbooks:
         for file in std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|f| f.ends_with(".yml")) {
             for task in fleet_tasks(&file) {
                 let name = task["name"].as_str().unwrap_or_default();
-                for key in task.as_mapping().unwrap().keys().filter_map(|k| k.as_str()) {
-                    assert!(!key.ends_with("filesystem") && !key.ends_with("parted") && !key.ends_with("lvol") && !key.ends_with("lvg") && !key.ends_with("luks_device"), "{file}: `{name}` uses {key}");
+                let Some(module) = task_module(&task) else {
+                    assert!(task.get("block").is_some(), "{file}: `{name}` has no module from the closed list");
+                    continue;
+                };
+                if ["ansible.builtin.copy", "ansible.builtin.file", "ansible.builtin.template", "ansible.builtin.lineinfile", "ansible.posix.mount"].contains(&module.as_str()) {
+                    let args: String = serde_yaml::to_string(&task[module.as_str()]).unwrap().split_whitespace().collect();
+                    assert!(!args.contains("{{fleet_disk}}") && !args.contains("/dev/"), "{file}: `{name}` ({module}) names a device");
                 }
                 let cmd = cmd_of(&task);
                 let tokens: Vec<&str> = cmd.split(|c: char| !(c.is_alphanumeric() || c == '.' || c == '_' || c == '-')).collect();
@@ -3192,6 +3231,71 @@ playbooks:
                 }
             }
         }
+    }
+
+    const FLEET_MODULES: [&str; 19] = [
+        "ansible.builtin.apt",
+        "ansible.builtin.assert",
+        "ansible.builtin.command",
+        "ansible.builtin.copy",
+        "ansible.builtin.deb822_repository",
+        "ansible.builtin.fail",
+        "ansible.builtin.file",
+        "ansible.builtin.getent",
+        "ansible.builtin.group",
+        "ansible.builtin.import_tasks",
+        "ansible.builtin.lineinfile",
+        "ansible.builtin.set_fact",
+        "ansible.builtin.shell",
+        "ansible.builtin.stat",
+        "ansible.builtin.systemd_service",
+        "ansible.builtin.template",
+        "ansible.builtin.user",
+        "ansible.posix.acl",
+        "ansible.posix.mount",
+    ];
+    const TASK_KEYWORDS: [&str; 15] = ["name", "when", "loop", "loop_control", "register", "become_user", "environment", "args", "changed_when", "failed_when", "check_mode", "ignore_errors", "block", "rescue", "always"];
+
+    // The module of a task, or a panic when any key is neither a known keyword
+    // nor on the closed list: `raw`, `script`, `action`, `ansible.legacy.*` and
+    // short names (`command:`) are all refused, so `cmd_of` sees whatever can
+    // run a command.
+    fn task_module(t: &serde_yaml::Value) -> Option<String> {
+        let mut found = None;
+        for key in t.as_mapping().unwrap().keys().filter_map(|k| k.as_str()) {
+            if TASK_KEYWORDS.contains(&key) {
+                continue;
+            }
+            assert!(FLEET_MODULES.contains(&key), "`{key}` is neither a known keyword nor a module of the closed list");
+            assert!(found.replace(key.to_string()).is_none(), "two modules in one task");
+        }
+        found
+    }
+
+    // Root-owned configuration: every copy/file/template under these paths is
+    // explicitly root:root and not writable by group or others, otherwise a
+    // session could rewrite what root loads (a drop-in `ExecStartPre=+` is root).
+    fn root_owned_config_is_not_writable() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible/roles/fleet/tasks");
+        let mut seen = 0;
+        for file in std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|f| f.ends_with(".yml")) {
+            for task in fleet_tasks(&file) {
+                for module in ["ansible.builtin.copy", "ansible.builtin.file", "ansible.builtin.template"] {
+                    let Some(m) = task.get(module) else { continue };
+                    let path = m.get("dest").or_else(|| m.get("path")).and_then(|p| p.as_str()).unwrap_or_default();
+                    if !["/etc/systemd", "/etc/apparmor.d", "/usr/local/bin", "/etc/cron", "/etc/at", "{{ fleet_shell }}"].iter().any(|p| path.starts_with(p)) {
+                        continue;
+                    }
+                    seen += 1;
+                    let name = task["name"].as_str().unwrap_or_default();
+                    assert_eq!(m["owner"].as_str(), Some("root"), "{file}: `{name}` ({path}) is not explicitly root-owned");
+                    assert_eq!(m["group"].as_str(), Some("root"), "{file}: `{name}` ({path}) is not explicitly root-grouped");
+                    let mode = u32::from_str_radix(m["mode"].as_str().unwrap_or_else(|| panic!("{file}: `{name}` ({path}) has no mode")), 8).unwrap();
+                    assert_eq!(mode & 0o7022, 0, "{file}: `{name}` ({path}) is writable by group or others, or special");
+                }
+            }
+        }
+        assert!(seen >= 18, "only {seen} root-owned files were found");
     }
 
     fn yaml(s: &str) -> serde_yaml::Value {
@@ -3268,20 +3372,35 @@ playbooks:
             .iter()
             .find(|t| t.get("ansible.builtin.systemd_service").is_some_and(|s| s["masked"].as_bool() == Some(true)))
             .expect("the system docker daemon is not masked");
+        assert_eq!(masked["when"].as_str(), Some("not ansible_check_mode"), "the mask can be skipped");
+        assert_eq!(masked["ansible.builtin.systemd_service"], yaml("{name: '{{ item }}', state: stopped, enabled: false, masked: true}"));
         let units: Vec<&str> = masked["loop"].as_sequence().unwrap().iter().filter_map(|u| u.as_str()).collect();
         assert!(["docker.socket", "docker.service"].iter().all(|u| units.contains(u)), "{units:?}");
         assert!(containers.iter().any(|t| cmd_of(t).contains("dockerd-rootless-setuptool.sh install")), "no rootless dockerd");
+        let setup = task_named(&containers, "Rootless dockerd for each user, under its user manager");
+        assert_eq!(cmd_of(setup), "dockerd-rootless-setuptool.sh install");
+        assert_eq!(setup["when"].as_str(), Some("not ansible_check_mode"), "no rootless dockerd would be installed");
+        assert_eq!(setup["loop"].as_str(), Some("{{ fleet_users }}"));
+        let rootless = task_named(&containers, "Each rootless dockerd is running and starts with its manager");
+        assert_eq!(rootless["ansible.builtin.systemd_service"], yaml("{name: docker.service, scope: user, state: started, enabled: true}"), "dockerd would not come back after a reboot");
+        assert_eq!(rootless["when"].as_str(), Some("not ansible_check_mode"));
         let verify = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible/playbooks/fleet-verify.yml")).unwrap();
         assert!(verify.contains("'groups=' ~ fleet_group in item.stdout_lines") && verify.contains("rootless"));
     }
 
+    // Everything a task can run: the module's string or its argv/cmd, whether
+    // given inline or through `args`.
     fn cmd_of(t: &serde_yaml::Value) -> String {
+        let args = t.get("args");
         ["ansible.builtin.command", "ansible.builtin.shell"]
             .iter()
             .filter_map(|m| t.get(*m))
-            .map(|c| match c.get("argv").and_then(|a| a.as_sequence()) {
-                Some(argv) => argv.iter().filter_map(|a| a.as_str()).collect::<Vec<_>>().join(" "),
-                None => c.get("cmd").unwrap_or(c).as_str().unwrap_or_default().to_string(),
+            .map(|c| {
+                let from = |v: &serde_yaml::Value| match v.get("argv").and_then(|a| a.as_sequence()) {
+                    Some(argv) => Some(argv.iter().filter_map(|a| a.as_str()).collect::<Vec<_>>().join(" ")),
+                    None => v.get("cmd").and_then(|c| c.as_str()).map(String::from),
+                };
+                c.as_str().map(String::from).or_else(|| from(c)).or_else(|| args.and_then(from)).unwrap_or_default()
             })
             .next()
             .unwrap_or_default()

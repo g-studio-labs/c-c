@@ -100,7 +100,7 @@
           - fleet_users | map(attribute='name') | map('regex_replace', '$', '.memory.swap.max=' ~ (fleet_user_swap_max | human_to_bytes)) | difference(caps.stdout_lines) | length == 0
         fail_msg: "{{ caps.stdout_lines }}"
 
-    - name: Each user lingers, has only group fleet, and its manager and logins are in its user slice
+    - name: Each user lingers, has only group fleet, cannot use cron, and its manager and logins are in its user slice
       ansible.builtin.shell:
         cmd: |
           set -e
@@ -114,6 +114,9 @@
           echo "manager-tmpdir=$(sudo -iu fleet-{{ item.name }} -- systemctl --user show-environment | grep '^TMPDIR=' | cut -d= -f2)"
           echo "home-mode=$(stat -c %a {{ fleet_root }}/home/fleet-{{ item.name }})"
           echo "tmp-mode=$(stat -c %a {{ fleet_root }}/tmp/fleet-{{ item.name }})"
+          echo "crontab=$(sudo -iu fleet-{{ item.name }} -- crontab -l 2>&1 || true)"
+          echo "docker-enabled=$(sudo -iu fleet-{{ item.name }} -- systemctl --user is-enabled docker || true)"
+          echo "session-procs=$(for p in $(pgrep -u $uid || true); do grep -q '/session-[^/]*\.scope' /proc/$p/cgroup 2>/dev/null && echo $p; done | wc -l)"
           echo "uid=$uid"
       register: users
       changed_when: false
@@ -133,6 +136,9 @@
           - "'tmp-mode=700' in item.stdout_lines"
           - "'tmpdir=' ~ fleet_root ~ '/tmp/fleet-' ~ item.item.name in item.stdout_lines"
           - "'manager-tmpdir=' ~ fleet_root ~ '/tmp/fleet-' ~ item.item.name in item.stdout_lines"
+          - item.stdout is search('crontab=.*not allowed')
+          - "'docker-enabled=enabled' in item.stdout_lines"
+          - "'session-procs=0' in item.stdout_lines"
         fail_msg: "{{ item.stdout_lines }}"
       vars:
         uid: "{{ item.stdout_lines[-1] | replace('uid=', '') }}"

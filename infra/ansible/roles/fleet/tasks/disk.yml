@@ -130,6 +130,7 @@
     src: "UUID={{ fleet_disk_uuid.stdout | trim }}"
     fstype: ext4
     opts: defaults,noatime,nofail,x-systemd.device-timeout=30s
+    passno: 2
     state: mounted
   when: fleet_disk_uuid.stdout | trim | length > 0
 

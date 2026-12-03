@@ -31,6 +31,8 @@
 - name: zram swap, compressed with zstd
   ansible.builtin.copy:
     dest: /etc/systemd/zram-generator.conf
+    owner: root
+    group: root
     mode: "0644"
     content: |
       # Managed by Ansible: c-c infra/ansible, role fleet
@@ -48,11 +50,13 @@
   when: not ansible_check_mode
 
 - name: oomd drop-in directory
-  ansible.builtin.file: {path: /etc/systemd/oomd.conf.d, state: directory, mode: "0755"}
+  ansible.builtin.file: {path: /etc/systemd/oomd.conf.d, state: directory, owner: root, group: root, mode: "0755"}
 
 - name: oomd reacts to sustained pressure and to zram filling up
   ansible.builtin.copy:
     dest: /etc/systemd/oomd.conf.d/50-fleet.conf
+    owner: root
+    group: root
     mode: "0644"
     content: |
       # Managed by Ansible: c-c infra/ansible, role fleet
