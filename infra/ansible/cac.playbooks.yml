@@ -580,6 +580,7 @@ playbooks:
         type: list
         default: [{name: jose}, {name: sistemas}, {name: diego}, {name: itzel}]
       - { name: fleet_memory_max, description: "Tope de memoria de todo el fleet (deja el resto al sistema).", default: 20G }
+      - { name: fleet_swap_max, description: "Tope de zram para todo el fleet (zram no cuenta en el tope de memoria).", default: 4G }
       - { name: fleet_memory_high, description: "Desde aquí el kernel frena y recupera memoria antes del tope.", default: 18G }
       - { name: fleet_cpu_quota, description: "CPU como mucho para todo el fleet (100 % = un hilo).", default: 500% }
       - { name: fleet_user_memory_max, description: "Tope de memoria por persona.", default: 7G }

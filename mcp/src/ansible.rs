@@ -2835,6 +2835,28 @@ playbooks:
         size.strip_suffix('G').and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{size} is not in G"))
     }
 
+    fn task_named<'a>(tasks: &'a [serde_yaml::Value], name: &str) -> &'a serde_yaml::Value {
+        tasks.iter().find(|t| t["name"].as_str() == Some(name)).unwrap_or_else(|| panic!("no task named `{name}`"))
+    }
+
+    fn task_keys(t: &serde_yaml::Value) -> Vec<String> {
+        let mut keys: Vec<String> = t.as_mapping().unwrap().keys().filter_map(|k| k.as_str().map(String::from)).collect();
+        keys.sort();
+        keys
+    }
+
+    fn that_of(t: &serde_yaml::Value) -> Vec<String> {
+        t["ansible.builtin.assert"]["that"].as_sequence().expect("not an assert").iter().map(|c| c.as_str().unwrap().to_string()).collect()
+    }
+
+    fn body_lines(content: &str) -> Vec<&str> {
+        content.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect()
+    }
+
+    fn task_position(tasks: &[serde_yaml::Value], name: &str) -> usize {
+        tasks.iter().position(|t| t["name"].as_str() == Some(name)).unwrap_or_else(|| panic!("no task named `{name}`"))
+    }
+
     // On 03-12 eight reviewers with Playwright and Supabase ran José's laptop
     // out of memory and it froze until rebooted. On sf the fleet total sits on
     // user.slice, capped below the host's 23.5 GiB, each person on their
@@ -2842,61 +2864,125 @@ playbooks:
     // pressure, with zram as the cushion before that. The managers must stay
     // in user-UID.slice: systemd reads the owning uid from that name, and under
     // a custom fleet.slice rootless runc took itself for root and no container
-    // started (sf, 03-12). Breaks it catches: user.slice without
-    // MemoryMax/MemoryHigh/CPUQuota/CPUWeight; dropping
-    // ManagedOOMMemoryPressure=kill or ManagedOOMSwap=kill; a per-user slice
-    // without MemoryMax; a user manager moved out of user-UID.slice again;
-    // caps that leave the system no room; oomd not installed or not enabled;
-    // zram without zstd; a verify that reads config files instead of the live
-    // cgroups and oomctl.
+    // started (sf, 03-12). Files are compared line by line, so an added or
+    // altered line fails; the per-person tasks must run for every user that
+    // exists (exact `when`); logins must go through systemd-run and the verify
+    // must read the login's cgroup.
     #[test]
     fn fleet_sessions_are_capped_and_pressure_kills_a_session_not_the_host() {
         let users = fleet_tasks("users.yml");
-        let parent = copy_content(&users, "/etc/systemd/system/user.slice.d/");
-        for line in [
-            "MemoryHigh={{ fleet_memory_high }}",
-            "MemoryMax={{ fleet_memory_max }}",
-            "CPUWeight={{ fleet_cpu_weight }}",
-            "CPUQuota={{ fleet_cpu_quota }}",
-            "ManagedOOMMemoryPressure=kill",
-            "ManagedOOMMemoryPressureLimit={{ fleet_oomd_pressure_limit }}",
-            "ManagedOOMSwap=kill",
-        ] {
-            assert!(parent.lines().any(|l| l.trim() == line), "user.slice lacks `{line}`");
-        }
+        assert_eq!(
+            body_lines(copy_content(&users, "/etc/systemd/system/user.slice.d/")),
+            [
+                "[Slice]",
+                "MemoryAccounting=yes",
+                "MemoryHigh={{ fleet_memory_high }}",
+                "MemoryMax={{ fleet_memory_max }}",
+                "MemorySwapMax={{ fleet_swap_max }}",
+                "CPUWeight={{ fleet_cpu_weight }}",
+                "CPUQuota={{ fleet_cpu_quota }}",
+                "TasksMax={{ fleet_tasks_max }}",
+                "ManagedOOMMemoryPressure=kill",
+                "ManagedOOMMemoryPressureLimit={{ fleet_oomd_pressure_limit }}",
+                "ManagedOOMSwap=kill",
+            ]
+        );
+        assert_eq!(body_lines(copy_content(&users, "/etc/systemd/system/system.slice.d/")), ["[Slice]", "MemoryLow={{ fleet_system_memory_low }}"]);
+        assert_eq!(body_lines(copy_content(&users, "50-fleet-ops.conf")), ["[Slice]", "ManagedOOMPreference=omit"]);
         let per_user = copy_content(&users, "/etc/systemd/system/user-{{ fleet_uid[item.name] }}.slice.d/");
-        assert!(per_user.lines().any(|l| l.trim() == "MemoryMax={{ fleet_user_memory_max }}"), "a user's slice has no cap");
-        assert!(per_user.lines().any(|l| l.trim() == "MemorySwapMax={{ fleet_user_swap_max }}"), "one user could fill zram");
+        assert_eq!(
+            body_lines(per_user),
+            ["[Slice]", "MemoryHigh={{ fleet_user_memory_high }}", "MemoryMax={{ fleet_user_memory_max }}", "MemorySwapMax={{ fleet_user_swap_max }}", "TasksMax={{ fleet_user_tasks_max }}"]
+        );
         let manager = copy_content(&users, ".service.d/50-fleet.conf");
-        assert!(!manager.contains("Slice="), "the user manager leaves user-UID.slice and rootless containers stop starting");
-        assert!(manager.contains("RequiresMountsFor={{ fleet_root }}"), "a manager could start with homes missing");
+        assert_eq!(
+            body_lines(manager),
+            [
+                "[Unit]",
+                "RequiresMountsFor={{ fleet_root }}",
+                "[Service]",
+                "Delegate=cpu cpuset io memory pids",
+                "Environment=TMPDIR={{ fleet_root }}/tmp/fleet-{{ item.name }}",
+                "Environment=PATH={{ fleet_root }}/home/fleet-{{ item.name }}/.local/bin:/usr/local/bin:/usr/bin:/bin",
+                "Environment=DOCKER_HOST=unix:///run/user/{{ fleet_uid[item.name] }}/docker.sock",
+                "Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ fleet_uid[item.name] }}/bus",
+            ],
+            "the user manager must stay in user-UID.slice, with the disk mounted and the user's environment from root"
+        );
+        assert_eq!(task_named(&users, "Drop-in directories of each user manager and user slice")["when"].as_str(), Some("item.0.name in fleet_uid | default({})"));
+        for name in [
+            "The user manager starts only with the disk mounted, and delegates to containers",
+            "Each person's cap, on their user slice",
+        ] {
+            assert_eq!(task_named(&users, name)["when"].as_str(), Some("item.name in fleet_uid | default({})"), "`{name}` can be skipped");
+        }
+        let ops = "fleet_ops_user in ansible_facts['getent_passwd'] and not ansible_check_mode";
+        for name in ["Drop-in directory of the ops login slice", "The ops login slice is never an oomd victim"] {
+            assert_eq!(task_named(&users, name)["when"].as_str(), Some(ops), "`{name}` can be skipped");
+        }
+        let restart = task_named(&users, "Managers whose drop-in changed are restarted");
+        assert_eq!(restart["ansible.builtin.systemd_service"]["state"].as_str(), Some("restarted"));
+        assert_eq!(
+            restart["when"].as_str().map(|w| w.split_whitespace().collect::<Vec<_>>().join(" ")),
+            Some("not ansible_check_mode and item.name in (fleet_manager_dropins.results | default([])) | select('changed') | map(attribute='item.name') | list".to_string())
+        );
+        assert!(users.iter().all(|t| !serde_yaml::to_string(t).unwrap().contains("environment.d") || t["ansible.builtin.file"]["state"].as_str() == Some("absent")), "the user's own files must not drive restarts");
+
+        let shell = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible/roles/fleet/templates/fleet-shell.j2")).unwrap();
+        assert!(shell.contains("exec systemd-run --user --scope --quiet --collect -- /bin/bash"), "logins would stay outside the user's caps");
 
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible");
         let defaults: serde_yaml::Value = serde_yaml::from_str(&std::fs::read_to_string(root.join("roles/fleet/defaults/main.yml")).unwrap()).unwrap();
         let d = |k: &str| defaults[k].as_str().unwrap_or_else(|| panic!("no default {k}")).to_string();
-        let (max, high, user) = (gib(&d("fleet_memory_max")), gib(&d("fleet_memory_high")), gib(&d("fleet_user_memory_max")));
+        let (max, high, user, swap) = (gib(&d("fleet_memory_max")), gib(&d("fleet_memory_high")), gib(&d("fleet_user_memory_max")), gib(&d("fleet_swap_max")));
         assert!(max <= 21.0, "sf has 23.5 GiB: a {max}G fleet leaves the system no room");
+        assert!(max + swap <= 24.0 && swap <= 4.0, "zram sits outside the cgroup: memory plus zram must stay under the host's RAM");
         assert!(high < max && user < max, "MemoryHigh must throttle before MemoryMax, and one user must not take the whole fleet");
         let quota: u32 = d("fleet_cpu_quota").trim_end_matches('%').parse().unwrap();
         assert!(quota < 600, "sf has 6 threads: the fleet must leave one to the system");
 
         let memory = fleet_tasks("memory.yml");
-        let packages = memory
+        let packages: Vec<&str> = memory
             .iter()
             .find_map(|t| t.get("ansible.builtin.apt").and_then(|a| a["name"].as_sequence()))
-            .expect("nothing installs zram or oomd");
-        for p in ["systemd-oomd", "systemd-zram-generator", "linux-image-generic"] {
-            assert!(packages.iter().any(|n| n.as_str() == Some(p)), "{p} is not installed");
-        }
+            .expect("nothing installs zram or oomd")
+            .iter()
+            .filter_map(|n| n.as_str())
+            .collect();
+        assert_eq!(packages, ["linux-image-generic", "systemd-zram-generator", "systemd-oomd"]);
+        let extras = task_named(&memory, "zram module for every installed kernel");
+        assert_eq!(extras["ansible.builtin.apt"]["name"].as_str(), Some("{{ fleet_kernels.stdout_lines | map('regex_replace', '^(.*)$', 'linux-modules-extra-\\1') | list }}"));
+        assert_eq!(cmd_of(task_named(&memory, "Kernels installed on the host")), "dpkg-query -W -f='${Package}\\n' 'linux-image-[0-9]*' | sed 's/^linux-image-//'");
         let oomd = memory
             .iter()
             .find(|t| t.get("ansible.builtin.systemd_service").is_some_and(|s| s["name"].as_str() == Some("systemd-oomd.service")))
             .expect("systemd-oomd is never started");
         assert_eq!(oomd["ansible.builtin.systemd_service"]["enabled"].as_bool(), Some(true), "oomd would not survive a reboot");
+        assert_eq!(oomd["ansible.builtin.systemd_service"]["state"].as_str(), Some("{{ 'restarted' if fleet_oomd_conf is changed else 'started' }}"), "oomd is not left running");
+        assert_eq!(body_lines(copy_content(&memory, "oomd.conf.d/50-fleet.conf")), ["[OOM]", "DefaultMemoryPressureDurationSec={{ fleet_oomd_pressure_duration }}"]);
         assert!(copy_content(&memory, "zram-generator.conf").contains("compression-algorithm = zstd"));
+        assert!(
+            !memory.iter().any(|t| t.get("ansible.builtin.systemd_service").is_some_and(|s| s["name"].as_str() == Some("systemd-oomd.service") && s["state"].as_str() == Some("stopped")))
+        );
 
         let verify = std::fs::read_to_string(root.join("playbooks/fleet-verify.yml")).unwrap();
-        for needle in ["oomctl", "swap-monitored=1", "Path: /user.slice$", "/sys/fs/cgroup/user.slice", "memory.max", "cpu.max", "/dev/zram0", "systemd-oomd.service", r#"grep -q "^0::/user.slice/user-$uid.slice/user@$uid.service/" /proc/$pid/cgroup && echo in-user-slice=yes"#] {
+        for needle in [
+            "oomctl",
+            "swap-monitored=1",
+            "Path: /user.slice$",
+            "/sys/fs/cgroup/user.slice",
+            "memory.max",
+            "cpu.max",
+            "/dev/zram0",
+            "systemd-oomd.service",
+            r#"grep -q "^0::/user.slice/user-$uid.slice/user@$uid.service/" /proc/$pid/cgroup && echo in-user-slice=yes"#,
+            r#"echo "login=$(sudo -iu fleet-{{ item.name }} -- cat /proc/self/cgroup)""#,
+            r#"item.stdout is search('login=0::/user.slice/user-' ~ uid ~ '.slice/user@' ~ uid ~ '.service/')"#,
+            r#"'swap.max=' ~ (fleet_swap_max | human_to_bytes) in caps.stdout_lines"#,
+            r#"'system.memory.low=' ~ (fleet_system_memory_low | human_to_bytes) in caps.stdout_lines"#,
+            "shared.stdout != '3775 ' ~ fleet_group",
+            r#"'manager-tmpdir=' ~ fleet_root ~ '/tmp/fleet-' ~ item.item.name in item.stdout_lines"#,
+        ] {
             assert!(verify.contains(needle), "fleet-verify does not check `{needle}`");
         }
         let m = parse_manifest(&std::fs::read_to_string(root.join(MANIFEST_FILE)).unwrap()).unwrap();
@@ -2908,46 +2994,73 @@ playbooks:
     // sf has a second, empty 931 GB disk, and its system disk sits next to it.
     // The play formats the data disk only when lsblk shows no partitions and
     // neither blkid (probing the device) nor wipefs finds a signature; our own
-    // ext4 is mounted as it is; anything else stops the play before mkfs.
-    // Breaks it catches: mkfs without the blank check, or with -F; dropping
-    // the stop for a disk that is neither blank nor ours; a blank test that
-    // forgets partitions, blkid or wipefs; no refusal of the disk holding /;
-    // a mount by device name instead of UUID; a default disk name.
+    // ext4 is mounted as it is; anything else stops the play before mkfs. The
+    // conditions are asserts whose `that` lists are compared exactly (an `or`
+    // for an `and`, a dropped or altered line, fails), and so are the commands
+    // that feed them, the `when` of mkfs and its flags.
     #[test]
     fn the_fleet_disk_is_formatted_only_when_it_is_blank() {
         let tasks = fleet_tasks("disk.yml");
-        let cmd = cmd_of;
-        let pos = |needle: &str| tasks.iter().position(|t| cmd(t).contains(needle)).unwrap_or_else(|| panic!("no task runs `{needle}`"));
-        let mkfs = pos("mkfs.ext4");
-        assert!(!cmd(&tasks[mkfs]).contains(" -F"), "mkfs forced past what it finds on the disk");
-        assert!(
-            tasks[mkfs]["when"].as_str().is_some_and(|w| w.trim() == "fleet_disk_blank | bool"),
-            "mkfs runs without the disk being blank"
-        );
-        assert!(pos("blkid -p -o export") < mkfs && pos("wipefs --no-act") < mkfs && pos("lsblk -J") < mkfs);
-        let facts = tasks
-            .iter()
-            .find_map(|t| t.get("ansible.builtin.set_fact").filter(|f| f.get("fleet_disk_blank").is_some()))
-            .expect("nobody decides whether the disk is blank");
-        let blank = facts["fleet_disk_blank"].as_str().unwrap();
-        for part in ["children", "length == 0", "fleet_disk_blkid.rc == 2", "fleet_disk_wipefs.stdout | trim == ''"] {
-            assert!(blank.contains(part), "the blank test ignores `{part}`: {blank}");
+        let children = "(fleet_disk_lsblk.stdout | from_json).blockdevices[0].children | default([]) | length == 0";
+
+        assert_eq!(cmd_of(task_named(&tasks, "Disks that hold /")), r#"set -o pipefail; lsblk -nso NAME,TYPE "$(findmnt -nvo SOURCE /)" | awk '$2=="disk"{print $1}'"#);
+        assert_eq!(cmd_of(task_named(&tasks, "Type of the fleet disk")), "lsblk -dno TYPE {{ fleet_disk }}");
+        assert_eq!(cmd_of(task_named(&tasks, "What lsblk sees on the fleet disk")), "lsblk -J -o NAME,TYPE,FSTYPE,LABEL,UUID,MOUNTPOINTS {{ fleet_disk }}");
+        assert_eq!(cmd_of(task_named(&tasks, "Signature blkid finds on the device itself")), "blkid -p -o export {{ fleet_disk }}");
+        assert_eq!(cmd_of(task_named(&tasks, "Every signature wipefs finds (lists only, erases nothing)")), "wipefs --no-act --noheadings {{ fleet_disk }}");
+
+        let guard = task_named(&tasks, "The fleet disk is a whole disk and not the one holding /");
+        assert_eq!(that_of(guard), ["fleet_root_disk.stdout_lines | length > 0", "fleet_disk_type.stdout | trim == 'disk'", "fleet_disk | basename not in fleet_root_disk.stdout_lines"]);
+        let blank = task_named(&tasks, "Is the disk blank");
+        assert_eq!(that_of(blank), [children, "fleet_disk_blkid.rc == 2", "fleet_disk_wipefs.stdout | trim == ''"]);
+        let ours = task_named(&tasks, "Is the disk our ext4");
+        assert_eq!(that_of(ours), [children, "fleet_disk_blkid.rc == 0", "'TYPE=ext4' in fleet_disk_blkid.stdout_lines", "('LABEL=' ~ fleet_disk_label) in fleet_disk_blkid.stdout_lines"]);
+        assert_eq!(task_keys(guard), ["ansible.builtin.assert", "name"], "the guard can be skipped or ignored");
+        assert_eq!(task_keys(blank), ["ansible.builtin.assert", "ignore_errors", "name", "register"]);
+        assert_eq!(task_keys(ours), ["ansible.builtin.assert", "ignore_errors", "name", "register"]);
+        assert_eq!(blank["register"].as_str(), Some("fleet_disk_blank_check"));
+        assert_eq!(ours["register"].as_str(), Some("fleet_disk_ours_check"));
+
+        let facts = task_named(&tasks, "Blank, ours, or neither");
+        assert_eq!(facts["ansible.builtin.set_fact"]["fleet_disk_blank"].as_str(), Some("{{ fleet_disk_blank_check is succeeded }}"));
+        assert_eq!(facts["ansible.builtin.set_fact"]["fleet_disk_ours"].as_str(), Some("{{ fleet_disk_ours_check is succeeded }}"));
+        assert_eq!(facts["ansible.builtin.set_fact"].as_mapping().unwrap().len(), 2);
+
+        let stop = task_named(&tasks, "Stop when the disk holds something that is not ours");
+        assert!(stop.get("ansible.builtin.fail").is_some());
+        assert_eq!(stop["when"].as_str(), Some("not (fleet_disk_blank | bool) and not (fleet_disk_ours | bool)"));
+        assert_eq!(task_keys(stop), ["ansible.builtin.fail", "name", "when"]);
+
+        let mkfs = task_named(&tasks, "ext4 on the blank disk");
+        assert_eq!(cmd_of(mkfs), "mkfs.ext4 -q -L {{ fleet_disk_label }} -m 1 {{ fleet_disk }}");
+        assert_eq!(mkfs["when"].as_str(), Some("fleet_disk_blank | bool"), "mkfs runs without the disk being blank");
+        assert_eq!(task_keys(mkfs), ["ansible.builtin.command", "name", "when"]);
+        let forces = |f: &str| if f.starts_with("--") { f == "--force" } else { f.contains('F') };
+        for flag in cmd_of(mkfs).split_whitespace().filter(|w| w.starts_with('-')) {
+            assert!(!forces(flag), "mkfs flag `{flag}` can force past a filesystem");
         }
-        let stop = tasks
-            .iter()
-            .position(|t| {
-                t.get("ansible.builtin.fail").is_some()
-                    && t["when"].as_str().is_some_and(|w| w.contains("not (fleet_disk_blank | bool)") && w.contains("not (fleet_disk_ours | bool)"))
-            })
-            .expect("a disk that is neither blank nor ours does not stop the play");
-        assert!(stop < mkfs);
-        let root_guard = tasks
-            .iter()
-            .position(|t| t["failed_when"].as_str().is_some_and(|f| f.contains("fleet_root_disk.stdout")))
-            .expect("nothing refuses the disk that holds /");
-        assert!(root_guard < mkfs);
+        assert_eq!(tasks.iter().filter(|t| cmd_of(t).contains("mkfs")).count(), 1);
+
+        let at = mkfs_before(&tasks);
+        for name in [
+            "Disks that hold /",
+            "Type of the fleet disk",
+            "The fleet disk is a whole disk and not the one holding /",
+            "What lsblk sees on the fleet disk",
+            "Signature blkid finds on the device itself",
+            "Every signature wipefs finds (lists only, erases nothing)",
+            "Is the disk blank",
+            "Is the disk our ext4",
+            "Blank, ours, or neither",
+            "Stop when the disk holds something that is not ours",
+        ] {
+            assert!(task_position(&tasks, name) < at, "`{name}` runs after mkfs");
+        }
+        assert!(task_position(&tasks, "The fleet disk is a whole disk and not the one holding /") < task_position(&tasks, "What lsblk sees on the fleet disk"));
         let mount = tasks.iter().find_map(|t| t.get("ansible.posix.mount")).expect("the disk is never mounted");
         assert!(mount["src"].as_str().unwrap().starts_with("UUID="), "mounted by device name, which can change between boots");
+        assert_eq!(mount["opts"].as_str(), Some("defaults,noatime,nofail,x-systemd.device-timeout=30s"), "without nofail a missing disk blocks boot and SSH");
+        assert_eq!((mount["fstype"].as_str(), mount["state"].as_str()), (Some("ext4"), Some("mounted")));
 
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible");
         let m = parse_manifest(&std::fs::read_to_string(root.join(MANIFEST_FILE)).unwrap()).unwrap();
@@ -2955,6 +3068,11 @@ playbooks:
         assert!(disk.required && disk.default.is_none(), "a default disk name would be formatted on any server");
         let defaults = std::fs::read_to_string(root.join("roles/fleet/defaults/main.yml")).unwrap();
         assert!(!defaults.lines().any(|l| l.starts_with("fleet_disk:")));
+        assert_eq!(task_named(&tasks, "The fleet disk is named")["ansible.builtin.assert"]["that"].as_str(), Some("fleet_disk | default('') is regex('^/dev/[a-z0-9]+$')"));
+    }
+
+    fn mkfs_before(tasks: &[serde_yaml::Value]) -> usize {
+        tasks.iter().position(|t| cmd_of(t).contains("mkfs.ext4")).expect("nothing formats the disk")
     }
 
     // Membership of the docker group (or sudo) makes a session root on sf.
@@ -2965,6 +3083,10 @@ playbooks:
     #[test]
     fn fleet_users_get_no_root_equivalent_group() {
         let users = fleet_tasks("users.yml");
+        let all = ["users.yml", "containers.yml", "disk.yml", "memory.yml", "tools.yml", "claude.yml", "main.yml"].map(|f| std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible/roles/fleet/tasks").join(f)).unwrap());
+        assert_eq!(all.iter().map(|f| f.matches("ansible.builtin.user:").count()).sum::<usize>(), 1, "a second task could add groups");
+        assert!(all.iter().all(|f| !f.contains("sudoers")), "a sudoers rule for a fleet user");
+        assert_eq!(task_named(&users, "Shared directory (group fleet, new files keep the group)")["ansible.builtin.file"]["mode"].as_str(), Some("3775"), "users could rewrite or delete each other's files");
         let user = users.iter().find_map(|t| t.get("ansible.builtin.user")).expect("no fleet users");
         assert_eq!(user["groups"].as_str(), Some(""), "fleet users get supplementary groups");
         assert_eq!(user["append"].as_bool(), Some(false), "existing supplementary groups would be kept");

@@ -10,22 +10,28 @@
     fail_msg: "fleet_disk must be a whole disk such as /dev/sdb (got '{{ fleet_disk | default('') }}')."
     quiet: true
 
-- name: Disk that holds /
+- name: Disks that hold /
   ansible.builtin.shell:
-    cmd: lsblk -no PKNAME "$(findmnt -n -o SOURCE /)"
+    cmd: set -o pipefail; lsblk -nso NAME,TYPE "$(findmnt -nvo SOURCE /)" | awk '$2=="disk"{print $1}'
+    executable: /bin/bash
   register: fleet_root_disk
   changed_when: false
   check_mode: false
 
-- name: The fleet disk is not the system disk and is a disk
-  ansible.builtin.shell:
-    cmd: lsblk -dno TYPE {{ fleet_disk | quote }}
+- name: Type of the fleet disk
+  ansible.builtin.command: lsblk -dno TYPE {{ fleet_disk }}
   register: fleet_disk_type
   changed_when: false
   check_mode: false
-  failed_when: >-
-    fleet_disk_type.rc != 0 or fleet_disk_type.stdout | trim != 'disk' or
-    fleet_disk == '/dev/' ~ (fleet_root_disk.stdout | trim)
+
+- name: The fleet disk is a whole disk and not the one holding /
+  ansible.builtin.assert:
+    that:
+      - fleet_root_disk.stdout_lines | length > 0
+      - fleet_disk_type.stdout | trim == 'disk'
+      - fleet_disk | basename not in fleet_root_disk.stdout_lines
+    fail_msg: "{{ fleet_disk }} is not a whole disk, or it holds / (root disks: {{ fleet_root_disk.stdout_lines }})."
+    quiet: true
 
 - name: What lsblk sees on the fleet disk
   ansible.builtin.command: lsblk -J -o NAME,TYPE,FSTYPE,LABEL,UUID,MOUNTPOINTS {{ fleet_disk }}
@@ -47,15 +53,33 @@
   changed_when: false
   check_mode: false
 
+# Both verdicts are asserts whose `that` lists are the whole condition: every
+# line must hold. The facts after them only read the outcome.
+- name: Is the disk blank
+  ansible.builtin.assert:
+    that:
+      - (fleet_disk_lsblk.stdout | from_json).blockdevices[0].children | default([]) | length == 0
+      - fleet_disk_blkid.rc == 2
+      - fleet_disk_wipefs.stdout | trim == ''
+    quiet: true
+  register: fleet_disk_blank_check
+  ignore_errors: true
+
+- name: Is the disk our ext4
+  ansible.builtin.assert:
+    that:
+      - (fleet_disk_lsblk.stdout | from_json).blockdevices[0].children | default([]) | length == 0
+      - fleet_disk_blkid.rc == 0
+      - "'TYPE=ext4' in fleet_disk_blkid.stdout_lines"
+      - "('LABEL=' ~ fleet_disk_label) in fleet_disk_blkid.stdout_lines"
+    quiet: true
+  register: fleet_disk_ours_check
+  ignore_errors: true
+
 - name: Blank, ours, or neither
   ansible.builtin.set_fact:
-    fleet_disk_blank: >-
-      {{ (fleet_disk_lsblk.stdout | from_json).blockdevices[0].children | default([]) | length == 0
-         and fleet_disk_blkid.rc == 2 and fleet_disk_wipefs.stdout | trim == '' }}
-    fleet_disk_ours: >-
-      {{ (fleet_disk_lsblk.stdout | from_json).blockdevices[0].children | default([]) | length == 0
-         and fleet_disk_blkid.rc == 0 and 'TYPE=ext4' in fleet_disk_blkid.stdout_lines
-         and ('LABEL=' ~ fleet_disk_label) in fleet_disk_blkid.stdout_lines }}
+    fleet_disk_blank: "{{ fleet_disk_blank_check is succeeded }}"
+    fleet_disk_ours: "{{ fleet_disk_ours_check is succeeded }}"
 
 - name: Stop when the disk holds something that is not ours
   ansible.builtin.fail:

@@ -17,12 +17,17 @@ fleet_users:
   - name: itzel
 
 # sf has 23.5 GiB and 6 threads. user.slice (the fleet users, plus the ops
-# login) gets at most 20G and 5 threads, so sshd, journald and systemd-oomd in
-# system.slice always have room to act. Per user, 7G: three
-# heavy sessions fit at once and one runaway user cannot take the box. MemoryHigh
-# sits below MemoryMax so the kernel reclaims and throttles before it OOM-kills.
+# login) gets at most 20G and 5 threads. zram lives outside every cgroup, so what
+# it holds does not count in those 20G: MemorySwapMax caps it for the whole fleet
+# (4G) and system.slice has MemoryLow, so sshd, journald and systemd-oomd keep
+# room to act. Per user, 7G: three heavy sessions fit at once and one runaway user
+# cannot take the box. MemoryHigh sits below MemoryMax so the kernel reclaims and
+# throttles before it OOM-kills.
 fleet_memory_high: 18G
 fleet_memory_max: 20G
+fleet_swap_max: 4G
+fleet_system_memory_low: 1G
+fleet_ops_user: "{{ ops_user | default(ansible_user) }}"
 fleet_cpu_quota: 500%
 fleet_cpu_weight: 50
 fleet_tasks_max: 16384

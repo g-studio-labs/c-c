@@ -73,6 +73,8 @@
           echo "memory.high=$(cat $c/memory.high)"
           echo "cpu.weight=$(cat $c/cpu.weight)"
           echo "cpu.max=$(cat $c/cpu.max)"
+          echo "swap.max=$(cat $c/memory.swap.max)"
+          echo "system.memory.low=$(cat /sys/fs/cgroup/system.slice/memory.low)"
           {% for u in fleet_users %}
           echo "{{ u.name }}.memory.max=$(cat $c/user-$(id -u fleet-{{ u.name }}).slice/memory.max)"
           echo "{{ u.name }}.memory.swap.max=$(cat $c/user-$(id -u fleet-{{ u.name }}).slice/memory.swap.max)"
@@ -88,6 +90,8 @@
           - "'memory.high=' ~ (fleet_memory_high | human_to_bytes) in caps.stdout_lines"
           - "'cpu.weight=' ~ fleet_cpu_weight in caps.stdout_lines"
           - "'cpu.max=' ~ ((fleet_cpu_quota | replace('%', '') | int) * 1000) ~ ' 100000' in caps.stdout_lines"
+          - "'swap.max=' ~ (fleet_swap_max | human_to_bytes) in caps.stdout_lines"
+          - "'system.memory.low=' ~ (fleet_system_memory_low | human_to_bytes) in caps.stdout_lines"
           - fleet_users | map(attribute='name') | map('regex_replace', '$', '.memory.max=' ~ (fleet_user_memory_max | human_to_bytes)) | difference(caps.stdout_lines) | length == 0
           - fleet_users | map(attribute='name') | map('regex_replace', '$', '.memory.swap.max=' ~ (fleet_user_swap_max | human_to_bytes)) | difference(caps.stdout_lines) | length == 0
         fail_msg: "{{ caps.stdout_lines }}"
@@ -103,6 +107,7 @@
           echo "home=$(findmnt -n -o TARGET -T {{ fleet_root }}/home/fleet-{{ item.name }})"
           echo "login=$(sudo -iu fleet-{{ item.name }} -- cat /proc/self/cgroup)"
           echo "tmpdir=$(sudo -iu fleet-{{ item.name }} -- printenv TMPDIR)"
+          echo "manager-tmpdir=$(sudo -iu fleet-{{ item.name }} -- systemctl --user show-environment | grep '^TMPDIR=' | cut -d= -f2)"
           echo "uid=$uid"
       register: users
       changed_when: false
@@ -119,6 +124,7 @@
           - "'home=' ~ fleet_mount in item.stdout_lines"
           - "item.stdout is search('login=0::/user.slice/user-' ~ uid ~ '.slice/user@' ~ uid ~ '.service/')"
           - "'tmpdir=' ~ fleet_root ~ '/tmp/fleet-' ~ item.item.name in item.stdout_lines"
+          - "'manager-tmpdir=' ~ fleet_root ~ '/tmp/fleet-' ~ item.item.name in item.stdout_lines"
         fail_msg: "{{ item.stdout_lines }}"
       vars:
         uid: "{{ item.stdout_lines[-1] | replace('uid=', '') }}"
@@ -130,7 +136,7 @@
       register: shared
       changed_when: false
       check_mode: false
-      failed_when: shared.stdout != '2775 ' ~ fleet_group
+      failed_when: shared.stdout != '3775 ' ~ fleet_group
 
     - name: No system Docker daemon or root socket
       ansible.builtin.shell:

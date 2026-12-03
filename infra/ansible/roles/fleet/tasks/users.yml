@@ -22,6 +22,7 @@
       MemoryAccounting=yes
       MemoryHigh={{ fleet_memory_high }}
       MemoryMax={{ fleet_memory_max }}
+      MemorySwapMax={{ fleet_swap_max }}
       CPUWeight={{ fleet_cpu_weight }}
       CPUQuota={{ fleet_cpu_quota }}
       TasksMax={{ fleet_tasks_max }}
@@ -29,12 +30,19 @@
       ManagedOOMMemoryPressureLimit={{ fleet_oomd_pressure_limit }}
       ManagedOOMSwap=kill
 
-- name: The first layout, under fleet.slice, is gone
-  ansible.builtin.file:
-    path: "/etc/systemd/system/{{ item }}"
-    state: absent
-  loop: "{{ ['fleet.slice'] + (fleet_users | map(attribute='name') | map('regex_replace', '^(.*)$', 'fleet-\\1.slice') | list) }}"
-  register: fleet_old_layout
+- name: Drop-in directory of system.slice
+  ansible.builtin.file: {path: /etc/systemd/system/system.slice.d, state: directory, mode: "0755"}
+
+# zram lives outside every cgroup, so the memory it holds is not in user.slice's
+# 20G; MemoryLow keeps the reclaim from taking sshd, journald and oomd first.
+- name: The system keeps its memory when the fleet is under pressure
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/system.slice.d/50-fleet.conf
+    mode: "0644"
+    content: |
+      # Managed by Ansible: c-c infra/ansible, role fleet
+      [Slice]
+      MemoryLow={{ fleet_system_memory_low }}
 
 - name: Group fleet
   ansible.builtin.group: {name: "{{ fleet_group }}", system: true}
@@ -105,29 +113,24 @@
     owner: "fleet-{{ item.1.name }}"
     group: "{{ fleet_group }}"
     mode: "0700"
-  loop: "{{ ['.config', '.config/environment.d', '.ssh'] | product(fleet_users) | list }}"
+  loop: "{{ ['.config', '.ssh'] | product(fleet_users) | list }}"
   loop_control: {label: "fleet-{{ item.1.name }}/{{ item.0 }}"}
   when: not ansible_check_mode
 
-# For services of the user manager; fleet-shell sets the same for logins.
-- name: Environment of each user manager
-  ansible.builtin.copy:
-    dest: "{{ fleet_root }}/home/fleet-{{ item.name }}/.config/environment.d/50-fleet.conf"
-    owner: "fleet-{{ item.name }}"
-    group: "{{ fleet_group }}"
-    mode: "0644"
-    content: |
-      # Managed by Ansible: c-c infra/ansible, role fleet
-      TMPDIR={{ fleet_root }}/tmp/fleet-{{ item.name }}
-      PATH={{ fleet_root }}/home/fleet-{{ item.name }}/.local/bin:/usr/local/bin:/usr/bin:/bin
-      DOCKER_HOST=unix://${XDG_RUNTIME_DIR}/docker.sock
-      DBUS_SESSION_BUS_ADDRESS=unix:path=${XDG_RUNTIME_DIR}/bus
+# environment.d lived in the user's home, so a session could edit it and the next
+# apply would restart its manager; the same variables are now in a root-owned drop-in.
+- name: The user's own environment.d file is gone
+  ansible.builtin.file:
+    path: "{{ fleet_root }}/home/fleet-{{ item.name }}/.config/environment.d/50-fleet.conf"
+    state: absent
   loop: "{{ fleet_users }}"
   loop_control: {label: "{{ item.name }}"}
   when: not ansible_check_mode
-  register: fleet_user_env
 
-# Root-owned, so a session cannot add its own key. Empty until people log in.
+# The file is root-owned but ~/.ssh is the user's, so a session could replace it
+# with its own. Harmless while sshd allows only the ops user. When SSH opens to
+# people, use `Match Group fleet` with `AuthorizedKeysFile /etc/ssh/authorized_keys/%u`
+# (root-owned) instead. Empty until then.
 - name: Authorized keys, only the ones given
   ansible.builtin.copy:
     dest: "{{ fleet_root }}/home/fleet-{{ item.name }}/.ssh/authorized_keys"
@@ -145,7 +148,7 @@
     state: directory
     owner: root
     group: "{{ fleet_group }}"
-    mode: "2775"
+    mode: "3775"
   when: not ansible_check_mode
 
 - name: What is created in shared stays writable by the group
@@ -157,6 +160,13 @@
     state: present
   loop: [user, group]
   when: not ansible_check_mode
+
+- name: Drop-in directory of the ops login slice
+  ansible.builtin.file:
+    path: "/etc/systemd/system/user-{{ ansible_facts['getent_passwd'][fleet_ops_user][1] }}.slice.d"
+    state: directory
+    mode: "0755"
+  when: fleet_ops_user in ansible_facts['getent_passwd'] and not ansible_check_mode
 
 - name: Drop-in directories of each user manager and user slice
   ansible.builtin.file:
@@ -177,6 +187,10 @@
       RequiresMountsFor={{ fleet_root }}
       [Service]
       Delegate=cpu cpuset io memory pids
+      Environment=TMPDIR={{ fleet_root }}/tmp/fleet-{{ item.name }}
+      Environment=PATH={{ fleet_root }}/home/fleet-{{ item.name }}/.local/bin:/usr/local/bin:/usr/bin:/bin
+      Environment=DOCKER_HOST=unix:///run/user/{{ fleet_uid[item.name] }}/docker.sock
+      Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ fleet_uid[item.name] }}/bus
   loop: "{{ fleet_users }}"
   loop_control: {label: "{{ item.name }}"}
   when: item.name in fleet_uid | default({})
@@ -197,6 +211,17 @@
   loop_control: {label: "{{ item.name }}"}
   when: item.name in fleet_uid | default({})
 
+# The ops login shares user.slice: oomd must never pick its rescue shell.
+- name: The ops login slice is never an oomd victim
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/user-{{ ansible_facts['getent_passwd'][fleet_ops_user][1] }}.slice.d/50-fleet-ops.conf"
+    mode: "0644"
+    content: |
+      # Managed by Ansible: c-c infra/ansible, role fleet
+      [Slice]
+      ManagedOOMPreference=omit
+  when: fleet_ops_user in ansible_facts['getent_passwd'] and not ansible_check_mode
+
 - name: systemd reads the units
   ansible.builtin.systemd_service: {daemon_reload: true}
   when: not ansible_check_mode
@@ -210,8 +235,8 @@
   loop_control: {label: "{{ item.name }}"}
   when: not ansible_check_mode
 
-# A manager reads its drop-in and environment.d only when it starts.
-- name: Managers whose drop-in or environment changed are restarted
+# A manager reads its drop-in only when it starts.
+- name: Managers whose drop-in changed are restarted
   ansible.builtin.systemd_service:
     name: "user@{{ fleet_uid[item.name] }}.service"
     state: restarted
@@ -219,12 +244,7 @@
   loop_control: {label: "{{ item.name }}"}
   when: >-
     not ansible_check_mode and item.name in
-    ((fleet_manager_dropins.results | default([])) + (fleet_user_env.results | default([])))
-    | select('changed') | map(attribute='item.name') | list
-
-- name: The empty slices of the first layout are stopped
-  ansible.builtin.command: systemctl stop fleet.slice
-  when: fleet_old_layout is changed and not ansible_check_mode
+    (fleet_manager_dropins.results | default([])) | select('changed') | map(attribute='item.name') | list
 
 - name: Every user manager is up
   ansible.builtin.systemd_service:

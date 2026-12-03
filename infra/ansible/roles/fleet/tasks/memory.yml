@@ -1,17 +1,31 @@
 ---
 # The virtual kernel flavor ships no zram module; linux-image-generic pulls
-# linux-modules-extra for every future kernel, and the running one needs its own.
-- name: zram module, zram-generator and systemd-oomd
+# linux-modules-extra for every future kernel. The ones already installed
+# (the running one and the fallback grub can boot) need theirs too.
+- name: zram-generator, systemd-oomd and the generic kernel
   ansible.builtin.apt:
     name:
       - linux-image-generic
-      - "linux-modules-extra-{{ ansible_facts['kernel'] }}"
       - systemd-zram-generator
       - systemd-oomd
     state: present
     install_recommends: false
     update_cache: true
     cache_valid_time: 3600
+    lock_timeout: 180
+
+- name: Kernels installed on the host
+  ansible.builtin.shell:
+    cmd: dpkg-query -W -f='${Package}\n' 'linux-image-[0-9]*' | sed 's/^linux-image-//'
+  register: fleet_kernels
+  changed_when: false
+  check_mode: false
+
+- name: zram module for every installed kernel
+  ansible.builtin.apt:
+    name: "{{ fleet_kernels.stdout_lines | map('regex_replace', '^(.*)$', 'linux-modules-extra-\\1') | list }}"
+    state: present
+    install_recommends: false
     lock_timeout: 180
 
 - name: zram swap, compressed with zstd
