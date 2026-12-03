@@ -16,7 +16,7 @@
 
 - name: Kernels installed on the host
   ansible.builtin.shell:
-    cmd: dpkg-query -W -f='${Package}\n' 'linux-image-[0-9]*' | sed 's/^linux-image-//'
+    cmd: dpkg-query -W -f='${Status} ${Package}\n' 'linux-image-[0-9]*' | sed -n 's/^install ok installed linux-image-//p'
   register: fleet_kernels
   changed_when: false
   check_mode: false
@@ -50,13 +50,14 @@
 - name: oomd drop-in directory
   ansible.builtin.file: {path: /etc/systemd/oomd.conf.d, state: directory, mode: "0755"}
 
-- name: oomd reacts after this much sustained pressure
+- name: oomd reacts to sustained pressure and to zram filling up
   ansible.builtin.copy:
     dest: /etc/systemd/oomd.conf.d/50-fleet.conf
     mode: "0644"
     content: |
       # Managed by Ansible: c-c infra/ansible, role fleet
       [OOM]
+      SwapUsedLimit={{ fleet_oomd_swap_used_limit }}
       DefaultMemoryPressureDurationSec={{ fleet_oomd_pressure_duration }}
   register: fleet_oomd_conf
 

@@ -2889,6 +2889,9 @@ playbooks:
         );
         assert_eq!(body_lines(copy_content(&users, "/etc/systemd/system/system.slice.d/")), ["[Slice]", "MemoryLow={{ fleet_system_memory_low }}"]);
         assert_eq!(body_lines(copy_content(&users, "50-fleet-ops.conf")), ["[Slice]", "ManagedOOMPreference=omit"]);
+        assert_eq!(body_lines(copy_content(&users, "/etc/systemd/system/session-.scope.d/50-fleet.conf")), ["[Scope]", "ManagedOOMPreference=omit"], "the ops shell lives in a root-owned session scope, the one oomd honors");
+        assert_eq!(task_named(&users, "Login session scopes are never an oomd victim")["ansible.builtin.copy"]["dest"].as_str(), Some("/etc/systemd/system/session-.scope.d/50-fleet.conf"));
+        assert_eq!(task_named(&users, "Drop-in directory of login session scopes")["ansible.builtin.file"]["path"].as_str(), Some("/etc/systemd/system/session-.scope.d"));
         let per_user = copy_content(&users, "/etc/systemd/system/user-{{ fleet_uid[item.name] }}.slice.d/");
         assert_eq!(
             body_lines(per_user),
@@ -2929,14 +2932,48 @@ playbooks:
         assert!(users.iter().all(|t| !serde_yaml::to_string(t).unwrap().contains("environment.d") || t["ansible.builtin.file"]["state"].as_str() == Some("absent")), "the user's own files must not drive restarts");
 
         let shell = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible/roles/fleet/templates/fleet-shell.j2")).unwrap();
-        assert!(shell.contains("exec systemd-run --user --scope --quiet --collect -- /bin/bash"), "logins would stay outside the user's caps");
+        assert_eq!(shell.lines().next(), Some("#!/bin/bash"));
+        assert_eq!(
+            body_lines(&shell),
+            [
+                "uid=$(id -u)",
+                "export XDG_RUNTIME_DIR=/run/user/$uid",
+                "export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus",
+                "export TMPDIR={{ fleet_root }}/tmp/$(id -un)",
+                "export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock",
+                "export PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin",
+                "login=()",
+                r#"case "$0" in -*) login=(-l) ;; esac"#,
+                r#"if [ -z "${FLEET_IN_SCOPE:-}" ]; then"#,
+                "export FLEET_IN_SCOPE=1",
+                r#"exec systemd-run --user --scope --quiet --collect -- /bin/bash "${login[@]}" "$@""#,
+                "fi",
+                r#"exec /bin/bash "${login[@]}" "$@""#,
+            ],
+            "logins would stay outside the user's caps, loop, or lose their login shell"
+        );
+        let user_task = users.iter().find(|t| t.get("ansible.builtin.user").is_some()).unwrap();
+        assert_eq!(user_task["ansible.builtin.user"]["shell"].as_str(), Some("{{ fleet_shell }}"));
+        let shell_install = task_named(&users, "Login shell that lands in the user's slice");
+        assert_eq!(
+            shell_install["ansible.builtin.template"],
+            yaml("{src: fleet-shell.j2, dest: '{{ fleet_shell }}', owner: root, group: root, mode: '0755'}"),
+            "the login shell must be root-owned and not writable by a session"
+        );
 
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible");
         let defaults: serde_yaml::Value = serde_yaml::from_str(&std::fs::read_to_string(root.join("roles/fleet/defaults/main.yml")).unwrap()).unwrap();
         let d = |k: &str| defaults[k].as_str().unwrap_or_else(|| panic!("no default {k}")).to_string();
         let (max, high, user, swap) = (gib(&d("fleet_memory_max")), gib(&d("fleet_memory_high")), gib(&d("fleet_user_memory_max")), gib(&d("fleet_swap_max")));
-        assert!(max <= 21.0, "sf has 23.5 GiB: a {max}G fleet leaves the system no room");
-        assert!(max + swap <= 24.0 && swap <= 4.0, "zram sits outside the cgroup: memory plus zram must stay under the host's RAM");
+        assert!(max + swap <= 20.5, "sf has 23.47 GiB: {max}G of memory plus {swap}G of zram (outside the cgroup, as large in RAM when data does not compress) leaves the system under 3 GiB");
+        let zram_gib = defaults["fleet_zram_mb"].as_f64().unwrap() / 1024.0;
+        let swap_limit: f64 = d("fleet_oomd_swap_used_limit").trim_end_matches('%').parse().unwrap();
+        assert!(zram_gib * swap_limit / 100.0 < swap, "ManagedOOMSwap could never fire: the fleet may hold at most {swap}G of the {zram_gib} GiB of zram, oomd acts at {swap_limit}%");
+        assert!(swap >= zram_gib * 0.05, "oomd only picks cgroups using more than 5% of the zram");
+        assert_eq!(
+            ["fleet_oomd_pressure_limit", "fleet_oomd_pressure_duration", "fleet_cpu_weight", "fleet_system_memory_low", "fleet_tasks_max", "fleet_shell"].map(|k| defaults[k].as_str().map(String::from).or_else(|| defaults[k].as_i64().map(|n| n.to_string())).unwrap()),
+            ["50%", "20s", "50", "1G", "16384", "/usr/local/bin/fleet-shell"]
+        );
         assert!(high < max && user < max, "MemoryHigh must throttle before MemoryMax, and one user must not take the whole fleet");
         let quota: u32 = d("fleet_cpu_quota").trim_end_matches('%').parse().unwrap();
         assert!(quota < 600, "sf has 6 threads: the fleet must leave one to the system");
@@ -2952,14 +2989,20 @@ playbooks:
         assert_eq!(packages, ["linux-image-generic", "systemd-zram-generator", "systemd-oomd"]);
         let extras = task_named(&memory, "zram module for every installed kernel");
         assert_eq!(extras["ansible.builtin.apt"]["name"].as_str(), Some("{{ fleet_kernels.stdout_lines | map('regex_replace', '^(.*)$', 'linux-modules-extra-\\1') | list }}"));
-        assert_eq!(cmd_of(task_named(&memory, "Kernels installed on the host")), "dpkg-query -W -f='${Package}\\n' 'linux-image-[0-9]*' | sed 's/^linux-image-//'");
+        let kernels_cmd = cmd_of(task_named(&memory, "Kernels installed on the host"));
+        let dpkg = "dpkg-query() { printf '%s\n' 'install ok installed linux-image-6.8.0-147-generic' 'install ok installed linux-image-6.8.0-151-generic' 'deinstall ok config-files linux-image-6.8.0-100-generic' 'unknown ok not-installed linux-image-6.8.0-90-generic' 'install ok half-installed linux-image-6.8.0-80-generic'; }; ";
+        assert!(kernels_cmd.contains("${Status} ${Package}"), "the kernel list must carry each package's status");
+        assert_eq!(run_bash(&format!("{dpkg}{kernels_cmd}")), ["6.8.0-147-generic", "6.8.0-151-generic"], "only installed kernels get a modules package");
         let oomd = memory
             .iter()
             .find(|t| t.get("ansible.builtin.systemd_service").is_some_and(|s| s["name"].as_str() == Some("systemd-oomd.service")))
             .expect("systemd-oomd is never started");
         assert_eq!(oomd["ansible.builtin.systemd_service"]["enabled"].as_bool(), Some(true), "oomd would not survive a reboot");
         assert_eq!(oomd["ansible.builtin.systemd_service"]["state"].as_str(), Some("{{ 'restarted' if fleet_oomd_conf is changed else 'started' }}"), "oomd is not left running");
-        assert_eq!(body_lines(copy_content(&memory, "oomd.conf.d/50-fleet.conf")), ["[OOM]", "DefaultMemoryPressureDurationSec={{ fleet_oomd_pressure_duration }}"]);
+        assert_eq!(
+            body_lines(copy_content(&memory, "oomd.conf.d/50-fleet.conf")),
+            ["[OOM]", "SwapUsedLimit={{ fleet_oomd_swap_used_limit }}", "DefaultMemoryPressureDurationSec={{ fleet_oomd_pressure_duration }}"]
+        );
         assert!(copy_content(&memory, "zram-generator.conf").contains("compression-algorithm = zstd"));
         assert!(
             !memory.iter().any(|t| t.get("ansible.builtin.systemd_service").is_some_and(|s| s["name"].as_str() == Some("systemd-oomd.service") && s["state"].as_str() == Some("stopped")))
@@ -2981,6 +3024,13 @@ playbooks:
             r#"'swap.max=' ~ (fleet_swap_max | human_to_bytes) in caps.stdout_lines"#,
             r#"'system.memory.low=' ~ (fleet_system_memory_low | human_to_bytes) in caps.stdout_lines"#,
             "shared.stdout != '3775 ' ~ fleet_group",
+            r#"'swap-limit=Swap Used Limit: ' ~ (fleet_oomd_swap_used_limit | replace('%', '')) ~ '.00%' in memory.stdout_lines"#,
+            "systemd-run --scope --quiet --unit=session-fleetprobe.scope",
+            r#"'session-omit=1' in memory.stdout_lines"#,
+            "'home-mode=700' in item.stdout_lines",
+            "'tmp-mode=700' in item.stdout_lines",
+            r#"echo "home-mode=$(stat -c %a {{ fleet_root }}/home/fleet-{{ item.name }})""#,
+            r#"echo "tmp-mode=$(stat -c %a {{ fleet_root }}/tmp/fleet-{{ item.name }})""#,
             r#"'manager-tmpdir=' ~ fleet_root ~ '/tmp/fleet-' ~ item.item.name in item.stdout_lines"#,
         ] {
             assert!(verify.contains(needle), "fleet-verify does not check `{needle}`");
@@ -3003,7 +3053,7 @@ playbooks:
         let tasks = fleet_tasks("disk.yml");
         let children = "(fleet_disk_lsblk.stdout | from_json).blockdevices[0].children | default([]) | length == 0";
 
-        assert_eq!(cmd_of(task_named(&tasks, "Disks that hold /")), r#"set -o pipefail; lsblk -nso NAME,TYPE "$(findmnt -nvo SOURCE /)" | awk '$2=="disk"{print $1}'"#);
+        assert_eq!(cmd_of(task_named(&tasks, "Disks that hold /")), r#"set -o pipefail; lsblk -nslo NAME,TYPE "$(findmnt -nvo SOURCE /)" | awk '$2=="disk"{print $1}'"#);
         assert_eq!(cmd_of(task_named(&tasks, "Type of the fleet disk")), "lsblk -dno TYPE {{ fleet_disk }}");
         assert_eq!(cmd_of(task_named(&tasks, "What lsblk sees on the fleet disk")), "lsblk -J -o NAME,TYPE,FSTYPE,LABEL,UUID,MOUNTPOINTS {{ fleet_disk }}");
         assert_eq!(cmd_of(task_named(&tasks, "Signature blkid finds on the device itself")), "blkid -p -o export {{ fleet_disk }}");
@@ -3011,6 +3061,7 @@ playbooks:
 
         let guard = task_named(&tasks, "The fleet disk is a whole disk and not the one holding /");
         assert_eq!(that_of(guard), ["fleet_root_disk.stdout_lines | length > 0", "fleet_disk_type.stdout | trim == 'disk'", "fleet_disk | basename not in fleet_root_disk.stdout_lines"]);
+        root_disk_guard_runs_on_real_lsblk(&cmd_of(task_named(&tasks, "Disks that hold /")));
         let blank = task_named(&tasks, "Is the disk blank");
         assert_eq!(that_of(blank), [children, "fleet_disk_blkid.rc == 2", "fleet_disk_wipefs.stdout | trim == ''"]);
         let ours = task_named(&tasks, "Is the disk our ext4");
@@ -3040,6 +3091,7 @@ playbooks:
             assert!(!forces(flag), "mkfs flag `{flag}` can force past a filesystem");
         }
         assert_eq!(tasks.iter().filter(|t| cmd_of(t).contains("mkfs")).count(), 1);
+        no_other_way_to_write_the_disk();
 
         let at = mkfs_before(&tasks);
         for name in [
@@ -3071,8 +3123,129 @@ playbooks:
         assert_eq!(task_named(&tasks, "The fleet disk is named")["ansible.builtin.assert"]["that"].as_str(), Some("fleet_disk | default('') is regex('^/dev/[a-z0-9]+$')"));
     }
 
+    // `lsblk -s` prints the chain from a partition up to its disk as a tree
+    // ("└─sda"), so the name only matches in list form (-l). The first two pairs
+    // are real output (sf and a laptop), the LVM one follows lsblk's format for a
+    // root on a logical volume over one disk.
+    const LSBLK_FIXTURES: [(&str, &str, &str, &[&str]); 3] = [
+        ("/dev/sda1", "sda1  part\n└─sda disk\n", "sda1 part\nsda  disk\n", &["sda"]),
+        ("/dev/nvme1n1p2", "nvme1n1p2 part\n└─nvme1n1 disk\n", "nvme1n1p2 part\nnvme1n1   disk\n", &["nvme1n1"]),
+        ("/dev/mapper/ubuntu--vg-ubuntu--lv", "ubuntu--vg-ubuntu--lv lvm\n└─sda3 part\n  └─sda disk\n", "ubuntu--vg-ubuntu--lv lvm\nsda3 part\nsda disk\n", &["sda"]),
+    ];
+
+    fn run_bash(script: &str) -> Vec<String> {
+        let out = Command::new("bash").arg("-c").arg(script).output().expect("bash");
+        assert!(out.status.success(), "{script}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap().lines().map(String::from).collect()
+    }
+
+    // Evaluates the three `that` lines of the guard (compared verbatim by the
+    // caller) for a fleet disk against what the command printed.
+    fn guard_passes(fleet_disk: &str, disk_type: &str, root_disks: &[String]) -> bool {
+        let name = fleet_disk.rsplit('/').next().unwrap();
+        !root_disks.is_empty() && disk_type == "disk" && !root_disks.iter().any(|d| d == name)
+    }
+
+    fn root_disk_guard_runs_on_real_lsblk(cmd: &str) {
+        let run = |source: &str, tree: &str, list: &str| {
+            // A fake lsblk that answers like the real one: a tree unless -l is given.
+            let fake = format!(
+                r#"findmnt() {{ echo '{source}'; }}; lsblk() {{ for a in "$@"; do case "$a" in -*l*) printf '%s' '{list}'; return;; esac; done; printf '%s' '{tree}'; }}; "#
+            );
+            run_bash(&format!("{fake}{cmd}"))
+        };
+        for (source, tree, list, disks) in LSBLK_FIXTURES {
+            let found = run(source, tree, list);
+            assert_eq!(found, disks, "root on {source}: the command must print bare disk names");
+            for other in ["/dev/sdb", "/dev/nvme0n1"] {
+                assert!(guard_passes(other, "disk", &found), "{other} is refused while root is on {source}");
+            }
+            let root = format!("/dev/{}", disks[0]);
+            assert!(!guard_passes(&root, "disk", &found), "the disk holding / ({root}) passes the guard");
+        }
+        assert!(run("/dev/x", "", "").is_empty());
+        assert!(!guard_passes("/dev/sdb", "disk", &[]), "no root disk found must stop the play");
+        assert!(!guard_passes("/dev/sdb1", "part", &["sda".to_string()]));
+    }
+
+    // The disk is only ever written by the one mkfs after the verdict: no other
+    // formatter, partitioner or eraser, in any form (command, shell, argv or the
+    // filesystem module), and wipefs only when it erases nothing.
+    fn no_other_way_to_write_the_disk() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible/roles/fleet/tasks");
+        for file in std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|f| f.ends_with(".yml")) {
+            for task in fleet_tasks(&file) {
+                let name = task["name"].as_str().unwrap_or_default();
+                for key in task.as_mapping().unwrap().keys().filter_map(|k| k.as_str()) {
+                    assert!(!key.ends_with("filesystem") && !key.ends_with("parted") && !key.ends_with("lvol") && !key.ends_with("lvg") && !key.ends_with("luks_device"), "{file}: `{name}` uses {key}");
+                }
+                let cmd = cmd_of(&task);
+                let tokens: Vec<&str> = cmd.split(|c: char| !(c.is_alphanumeric() || c == '.' || c == '_' || c == '-')).collect();
+                for bad in ["sgdisk", "sfdisk", "fdisk", "parted", "dd", "blkdiscard", "mkswap", "pvcreate", "cryptsetup", "shred", "truncate"] {
+                    assert!(!tokens.contains(&bad), "{file}: `{name}` runs {bad}");
+                }
+                if tokens.iter().any(|t| t.starts_with("mkfs")) {
+                    assert_eq!(name, "ext4 on the blank disk", "{file}: `{name}` formats");
+                }
+                if tokens.contains(&"wipefs") {
+                    assert!(tokens.contains(&"--no-act"), "{file}: `{name}` erases signatures");
+                }
+            }
+        }
+    }
+
+    fn yaml(s: &str) -> serde_yaml::Value {
+        serde_yaml::from_str(s).unwrap()
+    }
+
     fn mkfs_before(tasks: &[serde_yaml::Value]) -> usize {
         tasks.iter().position(|t| cmd_of(t).contains("mkfs.ext4")).expect("nothing formats the disk")
+    }
+
+    // Private homes and tmp hold each person's Claude, gh and op credentials; the
+    // other per-person and per-disk tasks are compared whole so that a dropped
+    // `when`, `creates`, a widened mode or a different key list fails.
+    #[test]
+    fn fleet_homes_are_private_and_the_remaining_tasks_are_pinned() {
+        let users = fleet_tasks("users.yml");
+        let homes = task_named(&users, "Private homes and tmp on the data disk");
+        assert_eq!(
+            homes["ansible.builtin.file"],
+            yaml("{path: '{{ item.0 }}/fleet-{{ item.1.name }}', state: directory, owner: 'fleet-{{ item.1.name }}', group: '{{ fleet_group }}', mode: '0700'}")
+        );
+        assert_eq!(homes["loop"].as_str(), Some("{{ [fleet_root ~ '/home', fleet_root ~ '/tmp'] | product(fleet_users) | list }}"));
+        assert_eq!(homes["when"].as_str(), Some("not ansible_check_mode"));
+        let config = task_named(&users, "Config directories");
+        assert_eq!(config["ansible.builtin.file"]["mode"].as_str(), Some("0700"));
+        assert_eq!(config["loop"].as_str(), Some("{{ ['.config', '.ssh'] | product(fleet_users) | list }}"));
+
+        let keys = task_named(&users, "Authorized keys, only the ones given");
+        assert_eq!(
+            keys["ansible.builtin.copy"],
+            yaml(
+                r##"{dest: '{{ fleet_root }}/home/fleet-{{ item.name }}/.ssh/authorized_keys', owner: root, group: root, mode: '0644', content: "# Managed by Ansible: role fleet (fleet_users[].authorized_keys)\n{% for key in item.authorized_keys | default([]) %}{{ key }}\n{% endfor %}"}"##
+            )
+        );
+        let acl = task_named(&users, "What is created in shared stays writable by the group");
+        assert_eq!(acl["ansible.posix.acl"], yaml("{path: '{{ fleet_root }}/shared', etype: '{{ item }}', permissions: rwx, default: true, state: present}"));
+        assert_eq!(acl["loop"], yaml("[user, group]"), "a default ACL entry for `other` would open shared to everyone");
+        let linger = task_named(&users, "Linger");
+        assert_eq!(linger["ansible.builtin.command"].as_str(), Some("loginctl enable-linger fleet-{{ item.name }}"));
+        assert_eq!(linger["args"]["creates"].as_str(), Some("/var/lib/systemd/linger/fleet-{{ item.name }}"));
+        assert_eq!(linger["when"].as_str(), Some("not ansible_check_mode"));
+        assert_eq!(linger["loop"].as_str(), Some("{{ fleet_users }}"));
+        let up = task_named(&users, "Every user manager is up");
+        assert_eq!(up["when"].as_str(), Some("not ansible_check_mode and item.name in fleet_uid | default({})"));
+
+        let disk = fleet_tasks("disk.yml");
+        let empty = task_named(&disk, "The mount point is empty before the first mount");
+        assert_eq!(cmd_of(empty), r#"test -z "$(find {{ fleet_mount }} -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)""#);
+        assert_eq!(empty["when"].as_str(), Some("fleet_mounted.rc != 0"));
+        assert!(task_position(&disk, "The mount point is empty before the first mount") < task_position(&disk, "Mounted on /srv by UUID"));
+
+        let containers = fleet_tasks("containers.yml");
+        let profile = copy_content(&containers, "usr.bin.rootlesskit");
+        assert_eq!(body_lines(profile), ["abi <abi/4.0>,", "include <tunables/global>", "/usr/bin/rootlesskit flags=(unconfined) {", "userns,", "include if exists <local/usr.bin.rootlesskit>", "}"]);
     }
 
     // Membership of the docker group (or sudo) makes a session root on sf.
@@ -3106,7 +3279,10 @@ playbooks:
         ["ansible.builtin.command", "ansible.builtin.shell"]
             .iter()
             .filter_map(|m| t.get(*m))
-            .map(|c| c.get("cmd").unwrap_or(c).as_str().unwrap_or_default().to_string())
+            .map(|c| match c.get("argv").and_then(|a| a.as_sequence()) {
+                Some(argv) => argv.iter().filter_map(|a| a.as_str()).collect::<Vec<_>>().join(" "),
+                None => c.get("cmd").unwrap_or(c).as_str().unwrap_or_default().to_string(),
+            })
             .next()
             .unwrap_or_default()
     }

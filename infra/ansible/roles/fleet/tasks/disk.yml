@@ -12,7 +12,7 @@
 
 - name: Disks that hold /
   ansible.builtin.shell:
-    cmd: set -o pipefail; lsblk -nso NAME,TYPE "$(findmnt -nvo SOURCE /)" | awk '$2=="disk"{print $1}'
+    cmd: set -o pipefail; lsblk -nslo NAME,TYPE "$(findmnt -nvo SOURCE /)" | awk '$2=="disk"{print $1}'
     executable: /bin/bash
   register: fleet_root_disk
   changed_when: false

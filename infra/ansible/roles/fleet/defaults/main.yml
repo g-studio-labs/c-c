@@ -16,16 +16,17 @@ fleet_users:
     #   - "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQDGySXE/OSL97QnQVcCwbMnHloIYVN4DyIWcf5e1n9VlgDWxILpbwTSQIckZmY/h7/fxhuIiEXQYZaDlP6hzaRGV/dwxiUQmVm6D/tCqiO/RDL26zaEruDieHYp0HufwPhcQ+FxYHkuu5aK1MpChG2cV+EWrhmokO2R9CE41b8Afpj+LlTLepuBH98JOkCoUIP/7GzxQJiX1owAcnLGidYnizp97sy4tBziCeWzO/It2t3E0yT/OTFKlmkeqseGOVJ6H6vVy47mCl+B4JsDN/qLxrVGchB64rOkE41xWBEjYe3gQC/FiTKtc+AF7eSbjdAWbh4tKZCs/pm4nzcRr1nq6StuNoAI1Fq6+ojgvfm8+i3AQtBy33BPxRCKzBf9nAZKbGDCRXpgGHCntrD+kjv9pEc89Qs8HtYjrQXQdN40N3bHZJmloh7iJGu95/jv+p8Mq8vmNxPGgz2VwA2u/uta18tu6TYUqScSvQvKvO8Q9tfZmvxA80qrDcjnFeCFsZhvnxPUBqi8nTjYGZVVel6rXAat6tSRbFcqvI1PkRWEt4D7pnLjvP0w2PLcDnyQYhTvCZ0DOnuq00hb/7T5j1RK/DP0T2jxzZbCaRzzyvly4s4Oi9czTBCyLrjZeMplDTuTutGqolpsKk4elEcmOnIixsbD24/AeyybA9JMdX5cfQ== diego"
   - name: itzel
 
-# sf has 23.5 GiB and 6 threads. user.slice (the fleet users, plus the ops
-# login) gets at most 20G and 5 threads. zram lives outside every cgroup, so what
-# it holds does not count in those 20G: MemorySwapMax caps it for the whole fleet
-# (4G) and system.slice has MemoryLow, so sshd, journald and systemd-oomd keep
-# room to act. Per user, 7G: three heavy sessions fit at once and one runaway user
-# cannot take the box. MemoryHigh sits below MemoryMax so the kernel reclaims and
-# throttles before it OOM-kills.
-fleet_memory_high: 18G
-fleet_memory_max: 20G
-fleet_swap_max: 4G
+# sf has 23.5 GiB (MemTotal) and 6 threads. user.slice (the fleet users, plus
+# the ops login) gets at most 18G in RAM and 5 threads. zram lives outside every
+# cgroup and, with data that does not compress, takes as much RAM as it holds:
+# the worst case is the 18G plus the 2G swap cap, 20 GiB, which leaves ~3.4 GiB
+# for the kernel and system.slice (MemoryLow keeps room for sshd, journald and
+# systemd-oomd). Per user, 7G: three heavy sessions fit at once and one runaway
+# user cannot take the box. MemoryHigh sits below MemoryMax so the kernel
+# reclaims and throttles before it OOM-kills.
+fleet_memory_high: 16G
+fleet_memory_max: 18G
+fleet_swap_max: 2G
 fleet_system_memory_low: 1G
 fleet_ops_user: "{{ ops_user | default(ansible_user) }}"
 fleet_cpu_quota: 500%
@@ -33,13 +34,17 @@ fleet_cpu_weight: 50
 fleet_tasks_max: 16384
 fleet_user_memory_high: 6G
 fleet_user_memory_max: 7G
-fleet_user_swap_max: 3G
+fleet_user_swap_max: 2G
 fleet_user_tasks_max: 4096
 
 # A frozen box was the 03-12 failure (José's laptop, 8 reviewers): under
 # sustained pressure oomd kills the worst cgroup inside user.slice instead.
 fleet_oomd_pressure_limit: 50%
 fleet_oomd_pressure_duration: 20s
+# oomd acts on swap when the zram in use passes this share of its size (and RAM
+# is low): with the fleet capped at 2G of the 8G zram it must sit under 25%,
+# or ManagedOOMSwap could never fire.
+fleet_oomd_swap_used_limit: 20%
 fleet_zram_mb: 8192
 
 fleet_node_major: 22

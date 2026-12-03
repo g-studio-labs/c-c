@@ -49,6 +49,8 @@
           o=$(oomctl)
           echo "swap-monitored=$(sed -n '/^Swap Monitored CGroups:/,/^Memory Pressure Monitored CGroups:/p' <<<"$o" | grep -c 'Path: /user.slice$' || true)"
           echo "pressure-monitored=$(sed -n '/^Memory Pressure Monitored CGroups:/,$p' <<<"$o" | grep -A1 'Path: /user.slice$' | grep -o 'Limit: [0-9.]*%' || true)"
+          echo "swap-limit=$(grep -o '^Swap Used Limit: [0-9.]*%' <<<"$o" || true)"
+          systemd-run --scope --quiet --unit=session-fleetprobe.scope -- python3 -c 'import os; print("session-omit=" + os.getxattr("/sys/fs/cgroup" + open("/proc/self/cgroup").read().split(":", 2)[2].strip(), "user.oomd_omit").decode())'
       register: memory
       changed_when: false
       check_mode: false
@@ -62,6 +64,8 @@
           - memory.stdout_lines[3] == 'oomd=active'
           - "'swap-monitored=1' in memory.stdout_lines"
           - "'pressure-monitored=Limit: ' ~ (fleet_oomd_pressure_limit | replace('%', '')) ~ '.00%' in memory.stdout_lines"
+          - "'swap-limit=Swap Used Limit: ' ~ (fleet_oomd_swap_used_limit | replace('%', '')) ~ '.00%' in memory.stdout_lines"
+          - "'session-omit=1' in memory.stdout_lines"
         fail_msg: "{{ memory.stdout_lines }}"
 
     - name: Caps live in the kernel's cgroups
@@ -108,6 +112,8 @@
           echo "login=$(sudo -iu fleet-{{ item.name }} -- cat /proc/self/cgroup)"
           echo "tmpdir=$(sudo -iu fleet-{{ item.name }} -- printenv TMPDIR)"
           echo "manager-tmpdir=$(sudo -iu fleet-{{ item.name }} -- systemctl --user show-environment | grep '^TMPDIR=' | cut -d= -f2)"
+          echo "home-mode=$(stat -c %a {{ fleet_root }}/home/fleet-{{ item.name }})"
+          echo "tmp-mode=$(stat -c %a {{ fleet_root }}/tmp/fleet-{{ item.name }})"
           echo "uid=$uid"
       register: users
       changed_when: false
@@ -123,6 +129,8 @@
           - "'manager=/user.slice/user-' ~ uid ~ '.slice/user@' ~ uid ~ '.service' in item.stdout_lines"
           - "'home=' ~ fleet_mount in item.stdout_lines"
           - "item.stdout is search('login=0::/user.slice/user-' ~ uid ~ '.slice/user@' ~ uid ~ '.service/')"
+          - "'home-mode=700' in item.stdout_lines"
+          - "'tmp-mode=700' in item.stdout_lines"
           - "'tmpdir=' ~ fleet_root ~ '/tmp/fleet-' ~ item.item.name in item.stdout_lines"
           - "'manager-tmpdir=' ~ fleet_root ~ '/tmp/fleet-' ~ item.item.name in item.stdout_lines"
         fail_msg: "{{ item.stdout_lines }}"
