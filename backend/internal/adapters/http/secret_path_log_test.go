@@ -54,8 +54,12 @@ func TestEverySecretInAPathIsRedacted(t *testing.T) {
 	unknown := map[string][]string{}
 	var secretRoutes []string
 	seen := 0
+	bodyOnly := map[string]bool{}
 	err = chi.Walk(r, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		seen++
+		if _, ok := secretsInTheBody[method+" "+route]; ok {
+			bodyOnly[method+" "+route] = true
+		}
 		secret := false
 		for _, m := range param.FindAllStringSubmatch(route, -1) {
 			switch {
@@ -76,6 +80,16 @@ func TestEverySecretInAPathIsRedacted(t *testing.T) {
 	// Sin esto, un recorrido que no viera el router pasaría sin mirar nada.
 	if seen < 300 {
 		t.Fatalf("el recorrido vio sólo %d rutas", seen)
+	}
+	// Las rutas que llevan un secreto en el cuerpo tienen que seguir ahí, y
+	// sin parámetros: un `{requestId}` en la ruta lo dejaría en el log.
+	for mr := range secretsInTheBody {
+		if !bodyOnly[mr] {
+			t.Errorf("%s ya no está en el router (o cambió de forma): si el secreto pasó a la ruta, va en secretPathParams", mr)
+		}
+		if strings.Contains(mr, "{") {
+			t.Errorf("%s lleva un parámetro en la ruta", mr)
+		}
 	}
 	if len(secretRoutes) == 0 {
 		t.Fatal("ninguna ruta con un secreto en el path: ¿se fue el webhook de Basecamp?")
@@ -122,6 +136,16 @@ func TestEverySecretInAPathIsRedacted(t *testing.T) {
 			}
 		}
 	}
+}
+
+// secretsInTheBody: rutas cuyo secreto viaja en el cuerpo y nunca en la ruta.
+// Entrar en la nativa con el navegador (command-and-control-632): el id del
+// pedido, la contraseña y el código.
+var secretsInTheBody = map[string]struct{}{
+	"POST /api/v1/auth/desktop/requests": {},
+	"POST /api/v1/auth/desktop/inspect":  {},
+	"POST /api/v1/auth/desktop/approve":  {},
+	"POST /api/v1/auth/desktop/token":    {},
 }
 
 // secretPathParams: parámetros de ruta que son una credencial.

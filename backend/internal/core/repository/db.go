@@ -125,6 +125,7 @@ func DBConnection() {
 		&domain.SecretRotation{},
 		&domain.PersonalAccessToken{},
 		&domain.RefreshSession{},
+		&domain.DesktopSignInRequest{},
 		&domain.TaskSpace{},
 		&domain.TaskFolder{},
 		&domain.TaskList{},

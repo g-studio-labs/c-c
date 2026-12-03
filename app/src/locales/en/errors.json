@@ -348,5 +348,11 @@
   "timezone-invalid": "That time zone doesn't exist. Use one like “America/Mexico_City”.",
   "brief-bad-day": "That day isn't valid. Use the YYYY-MM-DD format.",
   "bad-task-url": "That isn't a Basecamp or GitHub link that can be looked up.",
-  "no-task-cites-url": "No task cites that link."
+  "no-task-cites-url": "No task cites that link.",
+  "request-expired": "This request expired. Click “Sign in with your browser” in the app again.",
+  "request-unknown": "This request expired. Click “Sign in with your browser” in the app again.",
+  "already-approved": "This request was already authorized.",
+  "code-invalid": "Couldn't finish signing in. Try again.",
+  "pkce-method": "The app asked to sign in in a way the server doesn't accept. Update the app.",
+  "desktop-sign-in-failed": "Couldn't finish signing in. Try again."
 }
