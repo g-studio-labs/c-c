@@ -116,6 +116,10 @@ pub struct VarDef {
     pub secret: bool,
     #[serde(default)]
     pub required: bool,
+    /// Un secreto que puede no tener referencia en la config del servidor:
+    /// sin ella no se pasa al playbook y no cuenta como hueco. Sólo con `from`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub optional: bool,
     /// v2: qué forma tiene el valor, cuando el default no lo dice (una
     /// variable obligatoria no lo trae). Hoy sólo `list`: la pantalla la pide
     /// una por línea, y una lista escrita como un texto suelto se vuelve
@@ -167,6 +171,9 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
             }
             if v2 && (v.secret || v.from.is_some()) && v.default.is_some() {
                 return Err(format!("{MANIFEST_FILE}: `{}` is secret and cannot have a default", v.name));
+            }
+            if v.optional && v.from.is_none() {
+                return Err(format!("{MANIFEST_FILE}: `{}` is optional but has no `from`; only secrets can be optional", v.name));
             }
             if let Some(k) = &v.kind {
                 if k != VAR_KIND_LIST {
@@ -737,6 +744,7 @@ pub fn plan_run(
         match &v.from {
             Some(name) => match ref_of(name) {
                 Some(r) => run_vars.push(RunVar { name: v.name.clone(), value: None, from: Some(r), secret: true }),
+                None if v.optional => {}
                 None => gaps.secrets.push(name.clone()),
             },
             None if v.required && !vars.contains_key(&v.name) => gaps.vars.push(v.name.clone()),
@@ -2509,6 +2517,31 @@ playbooks:
         assert_eq!(gaps.secrets, vec!["CLOUDFLARE_DNS_TOKEN", "OPS_PASSWORD"]);
         assert!(gaps.check().is_err());
         assert!(plan_run("/p", &v2(), "nada", &effective()).is_err());
+    }
+
+    // Un secreto `optional` (el token de una persona que aún no lo deja en
+    // 1Password) sin referencia no es un hueco ni viaja; con referencia viaja.
+    // Roturas que atrapa: tratar el opcional como hueco; pasarlo sin
+    // referencia; que un secreto no opcional deje de ser hueco; aceptar
+    // `optional` en una variable que no es un secreto.
+    #[test]
+    fn an_optional_secret_without_a_reference_is_not_a_gap() {
+        let m = parse_manifest(
+            "version: 2\nplaybooks:\n  - {id: f, file: f.yml, name: f, risk: read, vars: [{name: tok_a, secret: true, from: TOK_A, optional: true}, {name: tok_b, secret: true, from: TOK_B}]}\n",
+        )
+        .unwrap();
+        let mut e = effective();
+        e["opRefs"] = serde_json::json!({ "TOK_B": "op://v/b/credential" });
+        let (spec, gaps) = plan_run("/p", &m, "f", &e).unwrap();
+        assert_eq!(gaps, PlanGaps::default());
+        assert_eq!(spec.vars.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), vec!["tok_b"]);
+
+        e["opRefs"] = serde_json::json!({ "TOK_A": "op://v/a/credential" });
+        let (spec, gaps) = plan_run("/p", &m, "f", &e).unwrap();
+        assert_eq!(gaps.secrets, vec!["TOK_B"]);
+        assert_eq!(spec.vars.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), vec!["tok_a"]);
+
+        assert!(parse_manifest("version: 2\nplaybooks:\n  - {id: f, file: f.yml, name: f, risk: read, vars: [{name: x, optional: true}]}\n").is_err());
     }
 
     // Una lista declarada (`type: list`) que no trae default: las llaves SSH.
