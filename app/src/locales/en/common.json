@@ -1475,7 +1475,7 @@
     "published": "Published"
   },
   "download": {
-    "lead": "cac is also a desktop app for Windows, macOS and Linux: everything the web has, plus servers, the team's tools and system notifications. It updates itself.",
+    "lead": "cac is also a desktop app for Windows, macOS and Linux: everything the web has, plus servers, the team's tools, calls and system notifications. It tells you when there's a new version and updates with one click. It isn't signed yet: macOS and Windows will ask you to confirm when you open it.",
     "loading": "Looking up the latest version…",
     "failed": "Couldn't look up the latest version.",
     "allReleases": "All versions",
@@ -1486,10 +1486,10 @@
     "menu": "Download the desktop app",
     "cta": "Prefer the desktop app? Download it",
     "windows": "Windows",
-    "mac": "macOS (Intel and Apple Silicon)",
-    "appimage": "Linux · AppImage",
+    "macArm": "macOS · Apple Silicon (M1 or later)",
+    "macIntel": "macOS · Intel",
     "deb": "Linux · .deb (Debian, Ubuntu)",
-    "rpm": "Linux · .rpm (Fedora, openSUSE)"
+    "tarball": "Linux · .tar.gz (other distributions)"
   },
   "unsaved": {
     "closeTitle": "Close and lose what you wrote?",

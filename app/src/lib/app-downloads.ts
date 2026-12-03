@@ -1,21 +1,23 @@
 /**
- * Los instaladores de la última versión, para ofrecerlos desde la web (a donde
+ * Los instaladores de la app nativa, para ofrecerlos desde la web (a donde
  * lleva la invitación).
  *
  * Se preguntan a la API pública de GitHub y no se escriben a mano: los nombres
- * llevan la versión (`CAC_1.24.1_x64-setup.exe`), así que un enlace fijo se
- * queda viejo con la siguiente release. `releases/latest` es la misma que
- * sirve el `latest.json` del actualizador, así que la web ofrece lo mismo que
- * la app se instala sola. Desde la web hace falta `https://api.github.com` en
- * `connect-src` (`web/security-headers.conf`).
+ * llevan la versión (`cac-desktop-0.1.14-macos-arm64.dmg`), así que un enlace
+ * fijo se queda viejo con la siguiente release. **Nunca `releases/latest`**: esa
+ * es la de la app de Tauri (el actualizador lee su `latest.json`) y las de la
+ * nativa se publican sin marcarse «latest» a propósito. Se pide la lista y se
+ * toma la `desktop-v*` más nueva. Desde la web hace falta
+ * `https://api.github.com` en `connect-src` (`web/security-headers.conf`).
  */
 
 export const RELEASES_URL = "https://github.com/g-studio-labs/c-c/releases";
-const LATEST_API = "https://api.github.com/repos/g-studio-labs/c-c/releases/latest";
+const RELEASES_API = "https://api.github.com/repos/g-studio-labs/c-c/releases?per_page=100";
+const DESKTOP_TAG = /^desktop-v(\d+)\.(\d+)\.(\d+)$/;
 
 export type DownloadOS = "windows" | "mac" | "linux";
 
-export type DownloadKind = "windows" | "mac" | "appimage" | "deb" | "rpm";
+export type DownloadKind = "windows" | "mac-arm" | "mac-intel" | "deb" | "tarball";
 
 export interface Download {
   kind: DownloadKind;
@@ -30,20 +32,21 @@ export interface LatestDownloads {
   downloads: Download[];
 }
 
-interface GitHubRelease {
+export interface GitHubRelease {
   tag_name: string;
+  draft?: boolean;
+  prerelease?: boolean;
   assets: { name: string; browser_download_url: string; size: number }[];
 }
 
-// Lo que se instala a mano. Lo demás de la release es del actualizador (las
-// firmas `.sig`, el `.app.tar.gz` de macOS y `latest.json`) y no le sirve a
-// nadie que llega desde el navegador.
+// Lo que se ofrece, en este orden: el primero de cada sistema es el principal.
+// Queda fuera el binario suelto, el `.zip` de Windows y `SHA256SUMS`.
 const KINDS: { kind: DownloadKind; os: DownloadOS; test: RegExp }[] = [
-  { kind: "windows", os: "windows", test: /-setup\.exe$/ },
-  { kind: "mac", os: "mac", test: /\.dmg$/ },
-  { kind: "appimage", os: "linux", test: /\.AppImage$/ },
+  { kind: "windows", os: "windows", test: /-windows-x86_64-setup\.exe$/ },
+  { kind: "mac-arm", os: "mac", test: /-macos-arm64\.dmg$/ },
+  { kind: "mac-intel", os: "mac", test: /-macos-x86_64\.dmg$/ },
   { kind: "deb", os: "linux", test: /\.deb$/ },
-  { kind: "rpm", os: "linux", test: /\.rpm$/ },
+  { kind: "tarball", os: "linux", test: /-linux-x86_64\.tar\.gz$/ },
 ];
 
 /** De una release de GitHub, los instaladores en el orden de `KINDS`. */
@@ -53,7 +56,33 @@ export function pickDownloads(release: GitHubRelease): LatestDownloads {
     const a = release.assets.find((x) => k.test.test(x.name));
     if (a) downloads.push({ kind: k.kind, os: k.os, name: a.name, url: a.browser_download_url, size: a.size });
   }
-  return { version: release.tag_name.replace(/^v/, ""), downloads };
+  return { version: release.tag_name.replace(/^desktop-v/, ""), downloads };
+}
+
+function versionOf(tag: string): number[] {
+  return (DESKTOP_TAG.exec(tag) ?? []).slice(1).map(Number);
+}
+
+function newer(a: number[], b: number[]): boolean {
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
+  return false;
+}
+
+/**
+ * La `desktop-v*` más nueva que ya se puede instalar: ni borrador ni
+ * prerelease, y con algún instalador (una release recién creada puede estar
+ * subiendo sus ficheros). Se compara la versión y no el orden de la lista.
+ */
+export function pickLatestDesktop(releases: GitHubRelease[]): LatestDownloads | null {
+  let best: { version: number[]; found: LatestDownloads } | null = null;
+  for (const r of releases) {
+    if (r.draft || r.prerelease || !DESKTOP_TAG.test(r.tag_name)) continue;
+    const found = pickDownloads(r);
+    if (found.downloads.length === 0) continue;
+    const version = versionOf(r.tag_name);
+    if (!best || newer(version, best.version)) best = { version, found };
+  }
+  return best?.found ?? null;
 }
 
 /** El sistema de quien mira, para poner su instalador primero. */
@@ -67,7 +96,9 @@ export function detectOS(userAgent: string): DownloadOS | null {
 }
 
 export async function fetchLatestDownloads(): Promise<LatestDownloads> {
-  const res = await fetch(LATEST_API, { headers: { Accept: "application/vnd.github+json" } });
+  const res = await fetch(RELEASES_API, { headers: { Accept: "application/vnd.github+json" } });
   if (!res.ok) throw new Error(`github ${res.status}`);
-  return pickDownloads((await res.json()) as GitHubRelease);
+  const found = pickLatestDesktop((await res.json()) as GitHubRelease[]);
+  if (!found) throw new Error("no desktop release");
+  return found;
 }

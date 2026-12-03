@@ -1,49 +1,90 @@
 import { describe, expect, it } from "vitest";
 
-import { detectOS, pickDownloads } from "./app-downloads";
+import { detectOS, pickDownloads, pickLatestDesktop, type GitHubRelease } from "./app-downloads";
 
-// Los nombres reales de la v1.24.1, como los publica `app-release.yml`.
-const RELEASE = {
-  tag_name: "v1.24.1",
-  assets: [
-    "CAC-1.24.1-1.x86_64.rpm",
-    "CAC-1.24.1-1.x86_64.rpm.sig",
-    "CAC_1.24.1_amd64.AppImage",
-    "CAC_1.24.1_amd64.AppImage.sig",
-    "CAC_1.24.1_amd64.deb",
-    "CAC_1.24.1_amd64.deb.sig",
-    "CAC_1.24.1_universal.dmg",
-    "CAC_1.24.1_x64-setup.exe",
-    "CAC_1.24.1_x64-setup.exe.sig",
-    "CAC_universal.app.tar.gz",
-    "CAC_universal.app.tar.gz.sig",
-    "latest.json",
-  ].map((name) => ({ name, browser_download_url: `https://dl/${name}`, size: 1 })),
-};
+// Los nombres reales de `desktop-v0.1.14`, como los publica `desktop-release.yml`.
+const names = (v: string) => [
+  `cac-desktop-${v}-macos-arm64.dmg`,
+  `cac-desktop-${v}-macos-x86_64.dmg`,
+  `cac-desktop-${v}-windows-x86_64-setup.exe`,
+  `cac-desktop_${v}-1_amd64.deb`,
+  `cac-desktop-${v}-linux-x86_64.tar.gz`,
+  `cac-desktop-${v}-linux-x86_64`,
+  `cac-desktop-${v}-windows-x86_64.zip`,
+  "SHA256SUMS",
+];
 
-describe("los instaladores de la última versión", () => {
-  it("ofrece uno por sistema y formato, y nada de lo que es del actualizador", () => {
-    const { version, downloads } = pickDownloads(RELEASE);
-    expect(version).toBe("1.24.1");
+const release = (tag: string, assets: string[], extra: Partial<GitHubRelease> = {}): GitHubRelease => ({
+  tag_name: tag,
+  assets: assets.map((name) => ({ name, browser_download_url: `https://dl/${tag}/${name}`, size: 1 })),
+  ...extra,
+});
+
+const DESKTOP = release("desktop-v0.1.14", names("0.1.14"));
+
+describe("los instaladores de la app nativa", () => {
+  it("ofrece los cinco instaladores en orden, y ni el binario suelto, ni el zip, ni las sumas", () => {
+    const { version, downloads } = pickDownloads(DESKTOP);
+    expect(version).toBe("0.1.14");
     expect(downloads.map((d) => [d.kind, d.name])).toEqual([
-      ["windows", "CAC_1.24.1_x64-setup.exe"],
-      ["mac", "CAC_1.24.1_universal.dmg"],
-      ["appimage", "CAC_1.24.1_amd64.AppImage"],
-      ["deb", "CAC_1.24.1_amd64.deb"],
-      ["rpm", "CAC-1.24.1-1.x86_64.rpm"],
+      ["windows", "cac-desktop-0.1.14-windows-x86_64-setup.exe"],
+      ["mac-arm", "cac-desktop-0.1.14-macos-arm64.dmg"],
+      ["mac-intel", "cac-desktop-0.1.14-macos-x86_64.dmg"],
+      ["deb", "cac-desktop_0.1.14-1_amd64.deb"],
+      ["tarball", "cac-desktop-0.1.14-linux-x86_64.tar.gz"],
     ]);
   });
 
-  // GitHub los lista por nombre y la firma va detrás, pero eso es suerte del
-  // orden: ofrecer `…-setup.exe.sig` sería un enlace que no instala nada.
-  it("no confunde un instalador con su firma, vengan en el orden que vengan", () => {
-    const alReves = { ...RELEASE, assets: [...RELEASE.assets].reverse() };
-    for (const d of pickDownloads(alReves).downloads) expect(d.name).not.toMatch(/\.sig$/);
+  it("el orden de los assets no cambia lo que se ofrece", () => {
+    const alReves = { ...DESKTOP, assets: [...DESKTOP.assets].reverse() };
+    expect(pickDownloads(alReves).downloads.map((d) => d.name)).toEqual(
+      pickDownloads(DESKTOP).downloads.map((d) => d.name),
+    );
+  });
+
+  it("el principal de macOS es Apple Silicon y el de Linux el .deb", () => {
+    const { downloads } = pickDownloads(DESKTOP);
+    expect(downloads.find((d) => d.os === "mac")?.kind).toBe("mac-arm");
+    expect(downloads.find((d) => d.os === "linux")?.kind).toBe("deb");
+    expect(downloads.filter((d) => d.os === "mac")).toHaveLength(2);
   });
 
   it("si a una release le falta un instalador, no se inventa el enlace", () => {
-    const sinMac = { ...RELEASE, assets: RELEASE.assets.filter((a) => !a.name.endsWith(".dmg")) };
-    expect(pickDownloads(sinMac).downloads.map((d) => d.kind)).not.toContain("mac");
+    const sinIntel = release("desktop-v0.1.14", names("0.1.14").filter((n) => !n.includes("x86_64.dmg")));
+    expect(pickDownloads(sinIntel).downloads.map((d) => d.kind)).not.toContain("mac-intel");
+  });
+});
+
+describe("cuál es la release de la app nativa", () => {
+  const TAURI = release("v1.43.0", ["CAC_1.43.0_x64-setup.exe", "CAC_1.43.0_universal.dmg", "CAC_1.43.0_amd64.deb"]);
+  const MCP = release("mcp-v1.42.0", ["cac-mcp-linux-x86_64", "SHA256SUMS"]);
+
+  it("toma la desktop-v* entre las de Tauri y las del MCP, aunque la de Tauri vaya primero", () => {
+    const found = pickLatestDesktop([TAURI, MCP, DESKTOP]);
+    expect(found?.version).toBe("0.1.14");
+    expect(found?.downloads[0].url).toContain("desktop-v0.1.14");
+  });
+
+  it("toma la más nueva por versión, no por el orden de la lista", () => {
+    const vieja = release("desktop-v0.1.9", names("0.1.9"));
+    expect(pickLatestDesktop([vieja, DESKTOP])?.version).toBe("0.1.14");
+    expect(pickLatestDesktop([DESKTOP, vieja])?.version).toBe("0.1.14");
+  });
+
+  it("ignora borradores y prereleases", () => {
+    const borrador = release("desktop-v0.1.20", names("0.1.20"), { draft: true });
+    const pre = release("desktop-v0.1.21", names("0.1.21"), { prerelease: true });
+    expect(pickLatestDesktop([borrador, pre, DESKTOP])?.version).toBe("0.1.14");
+  });
+
+  it("ignora una desktop-v* sin instaladores (aún subiendo sus ficheros)", () => {
+    const vacia = release("desktop-v0.1.15", ["SHA256SUMS", "cac-desktop-0.1.15-linux-x86_64"]);
+    expect(pickLatestDesktop([vacia, DESKTOP])?.version).toBe("0.1.14");
+  });
+
+  it("sin ninguna desktop-v* no ofrece nada, en vez de caer en la de Tauri", () => {
+    expect(pickLatestDesktop([TAURI, MCP])).toBeNull();
+    expect(pickLatestDesktop([])).toBeNull();
   });
 });
 
