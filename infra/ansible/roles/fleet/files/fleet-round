@@ -1,0 +1,4 @@
+#!/bin/bash
+# One orchestrator round: the round prompt, run with the orchestrator profile. Resumed by the watchdog after a usage limit.
+set -eu
+exec /srv/fleet/opt/bin/fleet-claude orchestrator -p "$(cat /srv/fleet/shared/prompts/round.md)"

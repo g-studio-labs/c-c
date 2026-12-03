@@ -1,0 +1,26 @@
+#!/bin/bash
+# Interactive logins a person does once, and a --check mode that only reports. Run as the fleet user.
+#   fleet-onboard           log in to claude, gh, basecamp, op in turn
+#   fleet-onboard --check   say what answers; exit 1 if something does not
+set -u
+env_file="$HOME/.config/fleet/local.env"
+[ -r "$env_file" ] && { set -a; . "$env_file"; set +a; }
+check() {  # name, command...
+  local name=$1; shift
+  if "$@" >/dev/null 2>&1; then echo "ok    $name"; else echo "FAIL  $name"; bad=1; fi
+}
+bad=0
+if [ "${1:-}" = "--check" ]; then
+  check claude claude --version
+  check gh gh auth status
+  check basecamp basecamp auth status
+  check op op whoami
+  [ -z "${SUPABASE_READ_TOKEN:-}" ] || check supabase sh -c 'curl -fsS -H "Authorization: Bearer $SUPABASE_READ_TOKEN" https://api.supabase.com/v1/projects'
+  check cac sh -c 'curl -fsS -H "Authorization: Bearer ${CAC_TOKEN:?}" "${CAC_URL:-https://cac.guz-studio.dev}/api/v1/auth/me"'
+  exit "$bad"
+fi
+claude
+gh auth login
+basecamp auth login --device-code
+op signin || true
+echo "CAC_TOKEN goes in $env_file (mode 600); then run: fleet-onboard --check"

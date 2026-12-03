@@ -1,0 +1,78 @@
+---
+# Every fleet process lives under fleet.slice. fleet-<n>.slice hangs from it by
+# its name. The user manager of each fleet user (user@UID.service) is placed in
+# its slice by a drop-in, and the login shell (files/fleet-shell) puts each
+# session into a scope of that manager. IOWeight does nothing without BFQ or
+# io.cost on the disk (the Contabo disk has neither): the memory, CPU and task
+# caps are the real limits.
+- name: The parent slice, with the caps
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/fleet.slice
+    mode: "0644"
+    content: |
+      # {{ ansible_managed }}
+      [Unit]
+      Description=All fleet sessions and services
+      [Slice]
+      MemoryMax={{ fleet_memory_max }}
+      MemoryHigh={{ fleet_memory_max }}
+      CPUQuota={{ fleet_cpu_quota }}
+      CPUWeight={{ fleet_cpu_weight }}
+      IOWeight={{ fleet_io_weight }}
+      TasksMax={{ fleet_tasks_max }}
+
+- name: One slice per user, and one for fleet-apply
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/fleet-{{ item }}.slice"
+    mode: "0644"
+    content: |
+      # {{ ansible_managed }}
+      [Unit]
+      Description=Fleet sessions of {{ item }}
+      [Slice]
+      CPUWeight={{ fleet_cpu_weight }}
+      IOWeight={{ fleet_io_weight }}
+      TasksMax={{ fleet_user_tasks_max }}
+  loop: "{{ (fleet_users | map(attribute='name') | list) + ['apply'] }}"
+
+- name: Numeric ids of the fleet users
+  ansible.builtin.getent: {database: passwd}
+  check_mode: false
+
+- name: Drop-in directory of each user manager
+  ansible.builtin.file:
+    path: "/etc/systemd/system/user@{{ ansible_facts['getent_passwd']['fleet-' ~ item][1] }}.service.d"
+    state: directory
+    mode: "0755"
+  loop: "{{ fleet_enabled }}"
+  when: ansible_facts['getent_passwd']['fleet-' ~ item] is defined
+
+- name: The user manager of each enabled user starts in its slice
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/user@{{ ansible_facts['getent_passwd']['fleet-' ~ item][1] }}.service.d/10-fleet.conf"
+    mode: "0644"
+    content: |
+      # {{ ansible_managed }}
+      [Service]
+      Slice=fleet-{{ item }}.slice
+  loop: "{{ fleet_enabled }}"
+  when: ansible_facts['getent_passwd']['fleet-' ~ item] is defined
+
+- name: systemd reads the new units
+  ansible.builtin.systemd: {daemon_reload: true}
+  when: not ansible_check_mode
+
+# Linger keeps the user manager (and with it the timers and `claude --bg`)
+# alive with nobody logged in. Only users with a token get it.
+- name: Linger for enabled users
+  ansible.builtin.command: loginctl enable-linger fleet-{{ item }}
+  args: {creates: "/var/lib/systemd/linger/fleet-{{ item }}"}
+  loop: "{{ fleet_enabled }}"
+  when: not ansible_check_mode
+
+- name: The user manager is up, inside its slice
+  ansible.builtin.systemd:
+    name: "user@{{ ansible_facts['getent_passwd']['fleet-' ~ item][1] }}.service"
+    state: started
+  loop: "{{ fleet_enabled }}"
+  when: not ansible_check_mode and ansible_facts['getent_passwd']['fleet-' ~ item] is defined

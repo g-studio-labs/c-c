@@ -1,0 +1,21 @@
+---
+# What / has free after everything is in place. The image is fixed, so if / keeps
+# losing space afterwards something outside the volume is growing; verify
+# compares against this line. `force: false`: only the first apply writes it,
+# or a later apply would hide the growth it is meant to show.
+- name: Free bytes of / now
+  ansible.builtin.shell:
+    cmd: df -B1 --output=avail / | tail -1 | tr -d ' '
+    executable: /bin/bash
+  register: fleet_free
+  changed_when: false
+  check_mode: false
+
+- name: Keep the baseline
+  ansible.builtin.copy:
+    dest: "{{ fleet_image_path | dirname }}/baseline-free-bytes"
+    owner: root
+    group: root
+    mode: "0600"
+    force: false
+    content: "{{ fleet_free.stdout }}\n"

@@ -1,0 +1,9 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Orchestrator round
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/fleet/env
+EnvironmentFile=-%h/.config/fleet/local.env
+ExecStart=/usr/bin/python3 -I {{ fleet_opt }}/hooks/fleet_watchdog.py -- {{ fleet_opt }}/bin/fleet-round
+TimeoutStartSec=3000

@@ -1,0 +1,146 @@
+---
+# Checks the fleet without changing anything. What breaks the isolation fails
+# the play (volume, slice, privileges, who can read the apply key, free-space
+# baseline). What depends on people logging in (Claude, gh, basecamp, op, cac,
+# supabase) is reported as FINDING lines and never fails it: an empty slot is
+# not an outage.
+- name: Verify the fleet
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    v_root: "{{ fleet_root | default('/srv/fleet') }}"
+    v_image_path: "{{ fleet_image_path | default('/var/lib/fleet/fleet.img') }}"
+    v_image_gb: "{{ fleet_image_gb | default(50) }}"
+    v_baseline_tolerance_gb: "{{ fleet_baseline_tolerance_gb | default(2) }}"
+    v_shell: "{{ fleet_shell | default('/srv/fleet/opt/bin/fleet-shell') }}"
+  tasks:
+    - name: The volume is mounted from the image
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          mountpoint -q {{ v_root }} && findmnt -n -o SOURCE {{ v_root }} | grep -q loop
+          size=$(stat -c %s {{ v_image_path }})
+          [ "$size" -ge {{ v_image_gb | int * 1073741824 }} ] && echo "mounted, $((size / 1073741824)) GiB"
+        executable: /bin/bash
+      register: mount
+      changed_when: false
+      check_mode: false
+
+    - name: fleet.slice caps memory, CPU and tasks
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          out=$(systemctl show fleet.slice -p MemoryMax -p CPUQuotaPerSecUSec -p TasksMax)
+          echo "$out"
+          ! echo "$out" | grep -Eq '=(infinity)?$'
+        executable: /bin/bash
+      register: slice
+      changed_when: false
+      check_mode: false
+
+    - name: The fleet users that are enabled
+      ansible.builtin.getent: {database: passwd}
+      check_mode: false
+
+    - name: Names and ids
+      ansible.builtin.set_fact:
+        fleet_live: >-
+          {{ ansible_facts['getent_passwd'] | dict2items
+             | selectattr('value.5', 'equalto', v_shell) | map(attribute='key') | list }}
+        fleet_all: >-
+          {{ ansible_facts['getent_passwd'] | dict2items
+             | selectattr('value.4', 'match', '^' ~ v_root ~ '/home/') | map(attribute='key') | list }}
+
+    - name: The user manager of each live user is in its slice
+      ansible.builtin.shell:
+        cmd: |
+          cg=$(systemctl show user@{{ ansible_facts['getent_passwd'][item][1] }}.service -p ControlGroup --value)
+          echo "$cg"
+          case "$cg" in /fleet.slice/{{ item | regex_replace('^fleet-', 'fleet-') }}.slice/*) ;; *) exit 1 ;; esac
+        executable: /bin/bash
+      register: manager
+      changed_when: false
+      check_mode: false
+      loop: "{{ fleet_live }}"
+
+    # The privileged sshd of a session runs as the user inside the session scope;
+    # everything else the user runs must be under fleet.slice.
+    - name: Every process of a live user is in fleet.slice
+      ansible.builtin.shell:
+        cmd: |
+          bad=0
+          for pid in $(ps -u {{ item }} -o pid= ); do
+            cmd=$(ps -p "$pid" -o args= 2>/dev/null) || continue
+            case "$cmd" in sshd:*|"(sd-pam)"*) continue ;; esac
+            grep -q '/fleet.slice/' /proc/$pid/cgroup 2>/dev/null || { echo "outside: $pid $cmd"; bad=1; }
+          done
+          exit $bad
+        executable: /bin/bash
+      register: procs
+      changed_when: false
+      check_mode: false
+      loop: "{{ fleet_live }}"
+
+    - name: No sudo, no extra groups, no kubeconfig, no containerd socket
+      ansible.builtin.shell:
+        cmd: |
+          set -u
+          groups=$(id -nG {{ item }})
+          [ "$groups" = "fleet" ] || { echo "groups: $groups"; exit 1; }
+          runuser -u {{ item }} -- test -r /etc/kubernetes/admin.conf && { echo "reads the kubeconfig"; exit 1; }
+          runuser -u {{ item }} -- test -w /run/containerd/containerd.sock && { echo "writes the containerd socket"; exit 1; }
+          runuser -u {{ item }} -- sudo -n true 2>/dev/null && { echo "has sudo"; exit 1; }
+          exit 0
+        executable: /bin/bash
+      register: privileges
+      changed_when: false
+      check_mode: false
+      loop: "{{ fleet_all }}"
+
+    - name: Only fleet-apply reads the full-access reference and its scripts
+      ansible.builtin.shell:
+        cmd: |
+          set -u
+          for u in {{ fleet_all | join(' ') }}; do
+            runuser -u "$u" -- test -r /etc/fleet/apply.env && { echo "$u reads apply.env"; exit 1; }
+            runuser -u "$u" -- test -r /opt/fleet-apply/prod-apply.sh && { echo "$u reads the scripts"; exit 1; }
+          done
+          runuser -u fleet-apply -- test -r /etc/fleet/apply.env
+          systemctl is-active fleet-apply.path
+        executable: /bin/bash
+      register: apply
+      changed_when: false
+      check_mode: false
+      when: "'fleet-apply' in ansible_facts['getent_passwd']"
+
+    - name: / has not lost more free space than the baseline allows
+      ansible.builtin.shell:
+        cmd: |
+          base=$(cat {{ v_image_path | dirname }}/baseline-free-bytes)
+          now=$(df -B1 --output=avail / | tail -1 | tr -d ' ')
+          echo "baseline $((base / 1073741824)) GiB, now $((now / 1073741824)) GiB"
+          [ "$now" -ge $((base - {{ v_baseline_tolerance_gb | int * 1073741824 }})) ]
+        executable: /bin/bash
+      register: baseline
+      changed_when: false
+      check_mode: false
+
+    # Logins and tokens: findings, never a failure.
+    - name: Logins, MCPs and tokens answer for each live user
+      ansible.builtin.shell:
+        cmd: runuser -u {{ item }} -- {{ v_root }}/opt/bin/fleet-onboard --check
+        executable: /bin/bash
+      register: logins
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      loop: "{{ fleet_live }}"
+
+    - name: Findings
+      ansible.builtin.debug:
+        msg: >-
+          {{ ['FINDING: ' ~ item.item ~ ' ' ~ (item.stdout_lines | select('match', '^FAIL') | list | join(', '))]
+             if item.rc != 0 else ['ok: ' ~ item.item ~ ' answers everywhere'] }}
+      loop: "{{ logins.results }}"
+      loop_control: {label: "{{ item.item }}"}

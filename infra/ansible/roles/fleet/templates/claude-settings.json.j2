@@ -1,0 +1,12 @@
+{{ {
+  'permissions': {
+    'defaultMode': 'dontAsk',
+    'allow': (fleet_roles[role].allow | reject('equalto', 'mcp__supabase') | list) + ((fleet_supabase_projects | map(attribute='name') | map('regex_replace', '^', 'mcp__supabase-') | list) if 'mcp__supabase' in fleet_roles[role].allow else []),
+    'deny': fleet_deny_always
+  },
+  'hooks': {
+    'PreToolUse': [{'matcher': '*', 'hooks': [{'type': 'command', 'command': 'python3 -I ' ~ fleet_opt ~ '/hooks/fleet_guard.py PreToolUse', 'timeout': 10}]}],
+    'PermissionRequest': [{'matcher': '*', 'hooks': [{'type': 'command', 'command': 'python3 -I ' ~ fleet_opt ~ '/hooks/fleet_guard.py PermissionRequest', 'timeout': 10}]}]
+  },
+  'env': {'DISABLE_AUTOUPDATER': '1', 'FLEET_ROLE': role}
+} | to_nice_json }}

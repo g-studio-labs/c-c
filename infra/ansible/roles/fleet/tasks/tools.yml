@@ -1,0 +1,151 @@
+---
+# Versions are pinned (02-12). Every download is verified against the vendor's
+# own checksum file (or gpg for op) before it is unpacked, and every step is
+# skipped when the pinned version is already there.
+- name: Packages from apt
+  ansible.builtin.apt:
+    name: "{{ fleet_apt_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Download directory
+  ansible.builtin.file: {path: "{{ fleet_opt }}/dl", state: directory, mode: "0755"}
+
+- name: Node
+  ansible.builtin.get_url:
+    url: "https://nodejs.org/dist/v{{ fleet_versions.node }}/node-v{{ fleet_versions.node }}-linux-x64.tar.xz"
+    dest: "{{ fleet_opt }}/dl/node-{{ fleet_versions.node }}.tar.xz"
+    checksum: "sha256:https://nodejs.org/dist/v{{ fleet_versions.node }}/SHASUMS256.txt"
+    mode: "0644"
+
+- name: Node unpacked and linked
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      d={{ fleet_opt }}/node-{{ fleet_versions.node }}
+      mkdir -p "$d" && tar -xJf {{ fleet_opt }}/dl/node-{{ fleet_versions.node }}.tar.xz -C "$d" --strip-components=1
+      for b in node npm npx; do ln -sfn "$d/bin/$b" {{ fleet_opt }}/bin/$b; done
+    executable: /bin/bash
+    creates: "{{ fleet_opt }}/node-{{ fleet_versions.node }}/bin/node"
+
+- name: pnpm
+  ansible.builtin.command: "{{ fleet_opt }}/bin/npm install -g --prefix {{ fleet_opt }}/pnpm-{{ fleet_versions.pnpm }} pnpm@{{ fleet_versions.pnpm }}"
+  args: {creates: "{{ fleet_opt }}/pnpm-{{ fleet_versions.pnpm }}/bin/pnpm"}
+  environment: {PATH: "{{ fleet_opt }}/bin:/usr/bin:/bin"}
+
+- name: pnpm linked
+  ansible.builtin.file: {src: "{{ fleet_opt }}/pnpm-{{ fleet_versions.pnpm }}/bin/pnpm", dest: "{{ fleet_opt }}/bin/pnpm", state: link}
+
+- name: GitHub CLI
+  ansible.builtin.get_url:
+    url: "https://github.com/cli/cli/releases/download/v{{ fleet_versions.gh }}/gh_{{ fleet_versions.gh }}_linux_amd64.tar.gz"
+    dest: "{{ fleet_opt }}/dl/gh-{{ fleet_versions.gh }}.tar.gz"
+    checksum: "sha256:https://github.com/cli/cli/releases/download/v{{ fleet_versions.gh }}/gh_{{ fleet_versions.gh }}_checksums.txt"
+    mode: "0644"
+
+- name: GitHub CLI unpacked and linked
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      d={{ fleet_opt }}/gh-{{ fleet_versions.gh }}
+      mkdir -p "$d" && tar -xzf {{ fleet_opt }}/dl/gh-{{ fleet_versions.gh }}.tar.gz -C "$d" --strip-components=1
+      ln -sfn "$d/bin/gh" {{ fleet_opt }}/bin/gh
+    executable: /bin/bash
+    creates: "{{ fleet_opt }}/gh-{{ fleet_versions.gh }}/bin/gh"
+
+# 1Password publishes no checksum file: the zip is verified by its gpg
+# signature against the key whose fingerprint is pinned in vars/main.yml.
+- name: 1Password CLI, verified with gpg and linked
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      v={{ fleet_versions.op }}
+      work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+      export GNUPGHOME=$work/gnupg; mkdir -m 700 "$GNUPGHOME"
+      base=https://cache.agilebits.com/dist/1P/op2/pkg/v$v
+      curl -fsSL -o "$work/op.zip" "$base/op_linux_amd64_v$v.zip"
+      curl -fsSL -o "$work/op.sig" "$base/op_linux_amd64_v$v.sig"
+      gpg --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys {{ fleet_op_gpg_fingerprint }}
+      gpg --batch --with-colons --fingerprint | grep -q '^fpr:::::::::{{ fleet_op_gpg_fingerprint }}:'
+      gpg --batch --verify "$work/op.sig" "$work/op.zip"
+      d={{ fleet_opt }}/op-$v; mkdir -p "$d"; unzip -oq "$work/op.zip" op -d "$d"
+      ln -sfn "$d/op" {{ fleet_opt }}/bin/op
+    executable: /bin/bash
+    creates: "{{ fleet_opt }}/op-{{ fleet_versions.op }}/op"
+
+- name: basecamp CLI
+  ansible.builtin.get_url:
+    url: "https://github.com/basecamp/basecamp-cli/releases/download/v{{ fleet_versions.basecamp }}/basecamp_{{ fleet_versions.basecamp }}_linux_amd64.tar.gz"
+    dest: "{{ fleet_opt }}/dl/basecamp-{{ fleet_versions.basecamp }}.tar.gz"
+    checksum: "sha256:https://github.com/basecamp/basecamp-cli/releases/download/v{{ fleet_versions.basecamp }}/checksums.txt"
+    mode: "0644"
+
+- name: basecamp CLI unpacked and linked
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      d={{ fleet_opt }}/basecamp-{{ fleet_versions.basecamp }}
+      mkdir -p "$d" && tar -xzf {{ fleet_opt }}/dl/basecamp-{{ fleet_versions.basecamp }}.tar.gz -C "$d"
+      ln -sfn "$d/basecamp" {{ fleet_opt }}/bin/basecamp
+    executable: /bin/bash
+    creates: "{{ fleet_opt }}/basecamp-{{ fleet_versions.basecamp }}/basecamp"
+
+- name: cac-mcp
+  ansible.builtin.get_url:
+    url: "https://github.com/g-studio-labs/c-c/releases/download/mcp-v{{ fleet_versions.cac_mcp }}/cac-mcp-linux-x86_64"
+    dest: "{{ fleet_opt }}/bin/cac-mcp-{{ fleet_versions.cac_mcp }}"
+    checksum: "sha256:https://github.com/g-studio-labs/c-c/releases/download/mcp-v{{ fleet_versions.cac_mcp }}/SHA256SUMS"
+    mode: "0755"
+  # If the release needs a token the host does not have, set fleet_cac_mcp_download
+  # to false and put the binary in place by hand.
+  when: fleet_cac_mcp_download | default(true) | bool
+
+- name: cac-mcp linked
+  ansible.builtin.file: {src: "{{ fleet_opt }}/bin/cac-mcp-{{ fleet_versions.cac_mcp }}", dest: "{{ fleet_opt }}/bin/cac-mcp", state: link}
+  when: fleet_cac_mcp_download | default(true) | bool
+
+# deno: prod-deploy-fn.sh refuses a function that does not type-check.
+- name: deno
+  ansible.builtin.get_url:
+    url: "https://github.com/denoland/deno/releases/download/v{{ fleet_versions.deno }}/deno-x86_64-unknown-linux-gnu.zip"
+    dest: "{{ fleet_opt }}/dl/deno-{{ fleet_versions.deno }}.zip"
+    checksum: "sha256:https://github.com/denoland/deno/releases/download/v{{ fleet_versions.deno }}/deno-x86_64-unknown-linux-gnu.zip.sha256sum"
+    mode: "0644"
+
+- name: deno unpacked and linked
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      d={{ fleet_opt }}/deno-{{ fleet_versions.deno }}
+      mkdir -p "$d" && unzip -oq {{ fleet_opt }}/dl/deno-{{ fleet_versions.deno }}.zip -d "$d"
+      ln -sfn "$d/deno" {{ fleet_opt }}/bin/deno
+    executable: /bin/bash
+    creates: "{{ fleet_opt }}/deno-{{ fleet_versions.deno }}/deno"
+
+# The native installer, per user, pinned to one version, with the auto-updater
+# off through DISABLE_AUTOUPDATER in the user's env.
+- name: Claude Code for each enabled user
+  ansible.builtin.shell:
+    cmd: |
+      set -eo pipefail
+      if "$HOME/.local/bin/claude" --version 2>/dev/null | grep -q '{{ fleet_versions.claude }}'; then echo kept; exit 0; fi
+      curl -fsSL https://claude.ai/install.sh | bash -s {{ fleet_versions.claude }} >/dev/null && echo installed
+    executable: /bin/bash
+  become_user: "fleet-{{ item }}"
+  environment:
+    HOME: "{{ fleet_root }}/home/fleet-{{ item }}"
+    DISABLE_AUTOUPDATER: "1"
+  register: fleet_claude_install
+  changed_when: "'installed' in fleet_claude_install.stdout"
+  loop: "{{ fleet_enabled }}"
+  when: not ansible_check_mode
+
+- name: Helper scripts
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ fleet_opt }}/bin/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [fleet-shell, fleet-claude, fleet-round, fleet-onboard]

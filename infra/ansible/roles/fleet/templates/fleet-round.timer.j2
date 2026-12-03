@@ -1,0 +1,8 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Orchestrator round
+[Timer]
+OnCalendar={{ fleet_round_calendar }}
+Persistent=true
+[Install]
+WantedBy=timers.target

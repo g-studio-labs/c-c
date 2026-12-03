@@ -1,0 +1,8 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Flush the fleet outbox every two minutes
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=2min
+[Install]
+WantedBy=timers.target

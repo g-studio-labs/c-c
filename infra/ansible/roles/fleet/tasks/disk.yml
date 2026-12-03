@@ -1,0 +1,120 @@
+---
+# The same fixed-size trick as the build box: a file reserved whole with
+# `fallocate` and mounted as ext4, so the volume IS the cap. Growing is allowed
+# (apply again with a bigger fleet_image_gb); shrinking is not.
+- name: Mount point and image directory
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ fleet_root }}"
+    - "{{ fleet_image_path | dirname }}"
+
+- name: Image directory is private
+  ansible.builtin.file: {path: "{{ fleet_image_path | dirname }}", state: directory, mode: "0700"}
+
+- name: What the image weighs today
+  ansible.builtin.stat: {path: "{{ fleet_image_path }}", get_checksum: false}
+  register: fleet_img
+
+- name: Free space where the image lives
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      df -B1 --output=avail,size {{ fleet_image_path | dirname }} | tail -1
+    executable: /bin/bash
+  register: fleet_df
+  changed_when: false
+  check_mode: false
+
+# Reserving cannot leave the host without margin: after the image, the disk
+# keeps fleet_host_free_percent free, or the play fails before reserving.
+- name: The image fits without starving the host
+  vars:
+    want: "{{ fleet_image_gb | int * 1073741824 }}"
+    have: "{{ fleet_img.stat.size | default(0) }}"
+    avail: "{{ fleet_df.stdout.split()[0] | int }}"
+    disk: "{{ fleet_df.stdout.split()[1] | int }}"
+  ansible.builtin.assert:
+    that: (avail | int) - ([(want | int) - (have | int), 0] | max) >= (disk | int) * (fleet_host_free_percent | int) // 100
+    fail_msg: >-
+      An image of {{ fleet_image_gb }} GiB would leave the disk under
+      {{ fleet_host_free_percent }} % free ({{ (avail | int) // 1073741824 }} GiB free of
+      {{ (disk | int) // 1073741824 }}). Lower fleet_image_gb or free space.
+    quiet: true
+
+- name: Reserve the whole image
+  ansible.builtin.command: fallocate -l {{ fleet_image_gb | int * 1073741824 }} {{ fleet_image_path }}
+  when: (fleet_img.stat.size | default(0) | int) < (fleet_image_gb | int * 1073741824)
+  register: fleet_alloc
+
+# Only when there is no filesystem yet: applying again never wipes the homes.
+- name: Filesystem of the image
+  ansible.builtin.shell:
+    cmd: |
+      if blkid -p {{ fleet_image_path }} >/dev/null; then echo kept; exit 0; fi
+      mkfs.ext4 -q -F -m 0 -L fleet {{ fleet_image_path }} && echo made
+    executable: /bin/bash
+  register: fleet_mkfs
+  changed_when: "'made' in fleet_mkfs.stdout"
+  when: not ansible_check_mode
+
+- name: Mount unit
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/{{ fleet_mount_unit }}
+    mode: "0644"
+    content: |
+      # {{ ansible_managed }}
+      [Unit]
+      Description=Fleet volume (fixed size)
+      [Mount]
+      What={{ fleet_image_path }}
+      Where={{ fleet_root }}
+      Type=ext4
+      Options=loop,nodev,nosuid,noatime
+      [Install]
+      WantedBy=local-fs.target
+
+- name: Volume mounted
+  ansible.builtin.systemd:
+    name: "{{ fleet_mount_unit }}"
+    state: started
+    enabled: true
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: If it grew, the filesystem grows with it
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      dev=$(findmnt -n -o SOURCE {{ fleet_root }})
+      losetup -c "$dev"
+      resize2fs "$dev"
+    executable: /bin/bash
+  when: fleet_alloc is changed and not ansible_check_mode
+
+# Everything below writes under /srv/fleet: if the volume is not mounted it
+# would land on the host disk with no cap.
+- name: The volume is really mounted
+  ansible.builtin.command: mountpoint -q {{ fleet_root }}
+  changed_when: false
+  check_mode: false
+
+- name: Layout inside the volume
+  ansible.builtin.file:
+    path: "{{ fleet_root }}/{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: home, mode: "0755"}
+    - {path: tmp, mode: "0755"}
+    - {path: opt, mode: "0755"}
+    - {path: opt/bin, mode: "0755"}
+    - {path: opt/hooks, mode: "0755"}
+    - {path: opt/profiles, mode: "0755"}
+  loop_control: {label: "{{ item.path }}"}

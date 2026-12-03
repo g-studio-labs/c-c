@@ -1,0 +1,82 @@
+---
+# Permission profiles per role, the hooks that enforce them, the MCP config and
+# the signing key of each user. No file here carries a secret: tokens live in
+# each user's env (users.yml) and MCP configs reference them as ${VAR}.
+# Profiles are root-owned and shared, so a session cannot loosen its own.
+- name: Hooks and units scripts
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ fleet_opt }}/hooks/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [fleet_guard.py, fleet_route.py, fleet_watchdog.py, fleet_outbox.py]
+
+- name: One settings profile per role
+  ansible.builtin.template:
+    src: claude-settings.json.j2
+    dest: "{{ fleet_opt }}/profiles/{{ role }}.json"
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    role: "{{ item }}"
+  loop: "{{ fleet_roles.keys() | list }}"
+
+- name: MCP config of each user (cac, and supabase read-only per project)
+  ansible.builtin.template:
+    src: mcp.json.j2
+    dest: "{{ fleet_root }}/home/fleet-{{ item.name }}/.config/fleet/mcp.json"
+    owner: "fleet-{{ item.name }}"
+    group: "{{ fleet_group }}"
+    mode: "0600"
+  loop: "{{ fleet_users }}"
+  loop_control: {label: "{{ item.name }}"}
+
+# One ed25519 key per user, no passphrase, so a signed commit never waits for a
+# biometric prompt. The public half is copied to shared/signing-keys to register
+# on GitHub as a signing key.
+- name: Signing key
+  ansible.builtin.command: ssh-keygen -q -t ed25519 -N "" -C "fleet-{{ item.name }}" -f {{ fleet_root }}/home/fleet-{{ item.name }}/.ssh/fleet_signing
+  args: {creates: "{{ fleet_root }}/home/fleet-{{ item.name }}/.ssh/fleet_signing"}
+  become_user: "fleet-{{ item.name }}"
+  loop: "{{ fleet_users }}"
+  loop_control: {label: "{{ item.name }}"}
+  when: not ansible_check_mode
+
+- name: Public signing key where people can read it
+  ansible.builtin.copy:
+    src: "{{ fleet_root }}/home/fleet-{{ item.name }}/.ssh/fleet_signing.pub"
+    dest: "{{ fleet_shared }}/signing-keys/fleet-{{ item.name }}.pub"
+    remote_src: true
+    owner: root
+    group: "{{ fleet_group }}"
+    mode: "0644"
+  loop: "{{ fleet_users }}"
+  loop_control: {label: "{{ item.name }}"}
+  when: not ansible_check_mode
+
+- name: git signs every commit with it
+  vars:
+    home: "{{ fleet_root }}/home/fleet-{{ item.name }}"
+  ansible.builtin.template:
+    src: gitconfig.j2
+    dest: "{{ home }}/.gitconfig"
+    owner: "fleet-{{ item.name }}"
+    group: "{{ fleet_group }}"
+    mode: "0600"
+  loop: "{{ fleet_users }}"
+  loop_control: {label: "{{ item.name }}"}
+
+- name: The key is allowed to sign for its own email
+  vars:
+    home: "{{ fleet_root }}/home/fleet-{{ item.name }}"
+  ansible.builtin.shell:
+    cmd: |
+      printf '%s %s\n' "{{ item.git_email | default('fleet-' ~ item.name ~ '@users.noreply.invalid') }}" "$(cut -d' ' -f1,2 {{ home }}/.ssh/fleet_signing.pub)" > {{ home }}/.ssh/allowed_signers
+    executable: /bin/bash
+  become_user: "fleet-{{ item.name }}"
+  changed_when: false
+  loop: "{{ fleet_users }}"
+  loop_control: {label: "{{ item.name }}"}
+  when: not ansible_check_mode

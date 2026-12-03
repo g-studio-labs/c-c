@@ -1,0 +1,114 @@
+---
+# Takes the fleet down: stops the user managers of every user whose home is in
+# the fleet volume, drops linger, deletes the files that carry tokens, removes
+# the users, drop-ins, slices, the queue service and the mount unit, and
+# unmounts. The image (and the homes in it) is kept unless fleet_destroy_image
+# is true. Destructive; safe to run twice.
+- name: Fleet teardown
+  hosts: all
+  become: true
+  vars:
+    v_root: "{{ fleet_root | default('/srv/fleet') }}"
+    v_image_path: "{{ fleet_image_path | default('/var/lib/fleet/fleet.img') }}"
+    v_mount_unit: "{{ fleet_mount_unit | default('srv-fleet.mount') }}"
+    v_destroy_image: "{{ fleet_destroy_image | default(false) }}"
+  tasks:
+    - name: Users whose home is in the volume
+      ansible.builtin.getent: {database: passwd}
+
+    - name: Which ones
+      ansible.builtin.set_fact:
+        fleet_found: >-
+          {{ ansible_facts['getent_passwd'] | dict2items
+             | selectattr('value.4', 'match', '^' ~ v_root ~ '/home/') | list }}
+
+    - name: Stop their user managers
+      ansible.builtin.shell:
+        cmd: |
+          loginctl terminate-user {{ item.key }} || true
+          systemctl stop user@{{ item.value[1] }}.service || true
+        executable: /bin/bash
+      loop: "{{ fleet_found }}"
+      loop_control: {label: "{{ item.key }}"}
+      changed_when: true
+
+    - name: Drop linger
+      ansible.builtin.command: loginctl disable-linger {{ item.key }}
+      loop: "{{ fleet_found }}"
+      loop_control: {label: "{{ item.key }}"}
+      changed_when: false
+      failed_when: false
+
+    - name: Remove the files that carry tokens
+      ansible.builtin.file:
+        path: "{{ item.0.value[4] }}/.config/fleet/{{ item.1 }}"
+        state: absent
+      loop: "{{ fleet_found | product(['env', 'local.env', 'mcp.json']) | list }}"
+      loop_control: {label: "{{ item.0.key }} {{ item.1 }}"}
+
+    - name: Stop the queue service
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+      loop: [fleet-apply.path, fleet-apply.service]
+      failed_when: false
+
+    - name: Remove the apply credentials, scripts and units
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/fleet
+        - /opt/fleet-apply
+        - /etc/systemd/system/fleet-apply.service
+        - /etc/systemd/system/fleet-apply.path
+        - /etc/ssh/sshd_config.d/60-fleet.conf
+
+    - name: Remove the users
+      ansible.builtin.user:
+        name: "{{ item.key }}"
+        state: absent
+        remove: false
+      loop: "{{ fleet_found }}"
+      loop_control: {label: "{{ item.key }}"}
+
+    - name: Remove the user manager drop-ins
+      ansible.builtin.file:
+        path: "/etc/systemd/system/user@{{ item.value[1] }}.service.d"
+        state: absent
+      loop: "{{ fleet_found }}"
+      loop_control: {label: "{{ item.key }}"}
+
+    - name: Remove the slices
+      ansible.builtin.shell:
+        cmd: rm -f /etc/systemd/system/fleet.slice /etc/systemd/system/fleet-*.slice
+        executable: /bin/bash
+      changed_when: false
+
+    - name: The login shell leaves /etc/shells
+      ansible.builtin.lineinfile: {path: /etc/shells, regexp: '/fleet-shell$', state: absent}
+
+    - name: Unmount the volume and remove its unit
+      ansible.builtin.systemd:
+        name: "{{ v_mount_unit }}"
+        state: stopped
+        enabled: false
+      failed_when: false
+
+    - name: Mount unit file
+      ansible.builtin.file: {path: "/etc/systemd/system/{{ v_mount_unit }}", state: absent}
+
+    - name: Remove the group
+      ansible.builtin.group: {name: fleet, state: absent}
+      failed_when: false
+
+    - name: The image, only when asked
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: ["{{ v_image_path }}", "{{ v_image_path | dirname }}/baseline-free-bytes"]
+      when: v_destroy_image | bool
+
+    - name: systemd forgets them
+      ansible.builtin.systemd: {daemon_reload: true}
