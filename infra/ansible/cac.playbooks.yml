@@ -444,6 +444,7 @@ playbooks:
     vars:
       - { name: runner_arc_version, description: "La del controlador que puso runner (ARC no admite mezclarlas).", default: "0.15.1" }
       - { name: runner_image, description: "La misma imagen que el runner de cac.", required: true }
+      - { name: ops_user, description: "El usuario SSH del servidor: su uid es el de los pods del runner, y sus archivos en /dev/shm sobreviven al cierre de su última sesión sólo con linger.", default: infra_devops }
       - { name: runner_isolated_name, description: "El nombre del scale set: lo que va en `runs-on`. Su namespace es arc-runners-<nombre>.", required: true }
       - { name: runner_isolated_github_config_url, description: "Dónde se registra: la org del cliente (https://github.com/<org>) o, si su cuenta es de usuario, el repo (https://github.com/<usuario>/<repo>; su App pide Administration read/write del repo).", required: true }
       - { name: runner_isolated_max, description: "Cuántos jobs a la vez como mucho: los de un PR entero, o el que sobra espera minutos a que GitHub lo vuelva a ofrecer.", default: 6 }

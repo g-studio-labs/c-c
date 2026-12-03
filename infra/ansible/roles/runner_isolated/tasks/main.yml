@@ -19,6 +19,33 @@
   ansible.builtin.set_fact:
     runner_isolated_namespace: "arc-runners-{{ runner_isolated_name }}"
 
+# The `local-ram` work volumes live in /dev/shm owned by the runner uid (1001),
+# which on the host is the ops user. With logind's default RemoveIPC=yes, the
+# end of the ops user's last SSH session deletes every /dev/shm file of that
+# uid, live jobs' `_work/_temp` scripts and `externals` included (ENOENT in
+# Crossfire run 47140342700). The drop-in applies on logind's next restart;
+# linger keeps the user's session alive until then.
+- name: logind keeps the ops user's /dev/shm files
+  ansible.builtin.copy:
+    dest: /etc/systemd/logind.conf.d/50-ci-ram-keep.conf
+    content: |
+      [Login]
+      RemoveIPC=no
+    mode: "0644"
+
+- name: Is the ops user lingering
+  ansible.builtin.command:
+    cmd: loginctl show-user {{ ops_user }} -p Linger --value
+  register: ops_linger
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+- name: The ops user lingers
+  ansible.builtin.command:
+    cmd: loginctl enable-linger {{ ops_user }}
+  when: ops_linger.stdout | trim != 'yes'
+
 - name: Hay imagen del runner
   ansible.builtin.assert:
     that: runner_image | default('') | length > 0

@@ -2326,6 +2326,13 @@ playbooks:
             lane_ctx.as_mapping_mut().unwrap().insert("lane".into(), lanes[1].clone());
             assert_eq!(values_files[0].as_str(), Some(render(values_task["ansible.builtin.template"]["dest"].as_str().unwrap(), &lane_ctx).as_str()), "helm reads another file than the one the lane's values are written to");
 
+            let shm_task = tasks.iter().find(|t| t.get("ansible.builtin.copy").is_some_and(|c| c["dest"].as_str().is_some_and(|d| d.starts_with("/etc/systemd/logind.conf.d/")))).expect("no logind drop-in");
+            assert_eq!(shm_task["ansible.builtin.copy"]["content"].as_str().map(norm).as_deref(), Some("[Login] RemoveIPC=no"), "logind deletes the runner's /dev/shm files when the ops user logs out");
+            let enable = tasks.iter().find(|t| t["ansible.builtin.command"]["cmd"].as_str().is_some_and(|c| c.starts_with("loginctl enable-linger"))).expect("no enable-linger");
+            assert_eq!(enable["ansible.builtin.command"]["cmd"].as_str(), Some("loginctl enable-linger {{ ops_user }}"));
+            assert_eq!(enable["when"].as_str(), Some("ops_linger.stdout | trim != 'yes'"));
+            assert_eq!(base.get("ops_user").and_then(|v| v.as_str()), Some("infra_devops"));
+
             let verify_src = std::fs::read_to_string(root.join("playbooks/runner-isolated-verify.yml")).unwrap();
             let verify_play: Y = serde_yaml::from_str::<Y>(&verify_src).unwrap()[0].clone();
             let verify_lanes: Vec<String> =
@@ -2356,6 +2363,12 @@ playbooks:
                 norm(reg("hook_template")["failed_when"].as_str().unwrap()),
                 "hook_template.rc != 0 or 'priorityClassName: build-low' not in hook_template.stdout"
             );
+            assert_eq!(
+                norm(reg("shm_keep")["failed_when"].as_str().unwrap()),
+                "shm_keep.rc != 0 or shm_keep.stdout_lines[0] != 'yes' or 'RemoveIPC=no' not in shm_keep.stdout_lines"
+            );
+            let shm_cmd = norm(reg("shm_keep")["ansible.builtin.shell"]["cmd"].as_str().unwrap());
+            assert!(shm_cmd.contains("show-user {{ ops_user | default('infra_devops') }} -p Linger --value") && shm_cmd.contains("/etc/systemd/logind.conf.d/50-ci-ram-keep.conf"));
             assert_eq!(norm(reg("prio_check")["failed_when"].as_str().unwrap()), "'only-build-low' not in prio_check.stdout");
             assert!(reg("prio_check")["ansible.builtin.shell"]["cmd"].as_str().unwrap().contains("--dry-run=server"));
         }

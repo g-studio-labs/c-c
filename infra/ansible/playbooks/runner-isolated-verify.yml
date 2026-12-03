@@ -32,6 +32,17 @@
       delay: 10
       loop: "{{ lanes }}"
 
+    # The runner's /dev/shm work files are owned by the ops user's uid.
+    - name: The ops user lingers and logind keeps its /dev/shm files
+      ansible.builtin.shell:
+        cmd: >-
+          loginctl show-user {{ ops_user | default('infra_devops') }} -p Linger --value;
+          cat /etc/systemd/logind.conf.d/50-ci-ram-keep.conf
+      register: shm_keep
+      changed_when: false
+      check_mode: false
+      failed_when: shm_keep.rc != 0 or shm_keep.stdout_lines[0] != 'yes' or 'RemoveIPC=no' not in shm_keep.stdout_lines
+
     - name: Sin Docker privilegiado
       ansible.builtin.shell:
         cmd: >-
