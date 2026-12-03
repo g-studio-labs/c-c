@@ -18,15 +18,41 @@
 - name: Namespace del scale set
   ansible.builtin.set_fact:
     runner_isolated_namespace: "arc-runners-{{ runner_isolated_name }}"
-    runner_isolated_values: "/etc/cac/runner-isolated-{{ runner_isolated_name }}-values.yaml"
 
-- name: Hay imagen del runner
-  ansible.builtin.assert:
-    that: runner_image | default('') | length > 0
-    fail_msg: >-
-      Falta runner_image: la misma que la del runner de cac
-      (ghcr.io/g-studio-labs/actions-runner:<fecha>-<sha>).
-    quiet: true
+# Two scale sets share the namespace, the App and the network policy: the
+# default lane for short jobs and a heavy lane (`runs-on: <name>-heavy`) sized
+# for one Playwright shard. Requests are real so the scheduler admits only what
+# fits on the node; the rest waits as Pending pods, queued in GitHub.
+- name: Lanes of the scale set
+  ansible.builtin.set_fact:
+    runner_isolated_lanes:
+      - name: "{{ runner_isolated_name }}"
+        max: "{{ runner_isolated_max | int }}"
+        cpu: 0.5
+        memory_gi: 2
+        memory_limit_gi: 6
+      - name: "{{ runner_isolated_name }}-heavy"
+        max: "{{ runner_isolated_heavy_max | int }}"
+        cpu: "{{ runner_isolated_heavy_cpu | float }}"
+        memory_gi: "{{ runner_isolated_heavy_memory_gi | float }}"
+        memory_limit_gi: "{{ runner_isolated_heavy_memory_limit_gi | float }}"
+    # What the LimitRange gives a service container the hook template cannot
+    # name (`$<service>` only matches by the workflow's own service name).
+    runner_isolated_service_cpu: 0.25
+    runner_isolated_service_memory_gi: 0.5
+
+# The quota covers every runner busy with a job pod of its own (job container
+# plus two services). A runner or job pod the quota rejects does not queue:
+# ARC retries its pod with a backoff of up to ~16 min, and the hook fails the
+# job. The node, not the quota, is what makes jobs wait.
+- name: Worst-case reservation of the lanes
+  ansible.builtin.set_fact:
+    runner_isolated_quota_cpu: >-
+      {% set t = namespace(sum=0) %}{% for l in runner_isolated_lanes %}{% set t.sum = t.sum + l.max | int
+      * (l.cpu | float + runner_isolated_job_cpu | float + 2 * runner_isolated_service_cpu) %}{% endfor %}{{ (t.sum * 1000) | round | int }}m
+    runner_isolated_quota_memory: >-
+      {% set t = namespace(sum=0) %}{% for l in runner_isolated_lanes %}{% set t.sum = t.sum + l.max | int
+      * (l.memory_gi | float + runner_isolated_job_memory_gi | float + 2 * runner_isolated_service_memory_gi) %}{% endfor %}{{ (t.sum * 1024) | round | int }}Mi
 
 # El controlador es de `runner`: uno por clúster, y su versión manda. Aquí sólo
 # se comprueba que está y que es la misma que la del chart del scale set (ARC no
@@ -52,6 +78,16 @@
   ansible.builtin.shell:
     cmd: kubectl apply --server-side --force-conflicts -f -
     stdin: |
+      # Same as roles/build_box declares it, so this role does not depend on
+      # build-box having been applied first.
+      apiVersion: scheduling.k8s.io/v1
+      kind: PriorityClass
+      metadata: {name: build-low}
+      value: -100
+      preemptionPolicy: Never
+      globalDefault: false
+      description: Compilaciones de desarrollo. Ceden ante todo lo demás.
+      ---
       apiVersion: v1
       kind: Namespace
       metadata:
@@ -70,9 +106,22 @@
       metadata: {name: ci, namespace: {{ runner_isolated_namespace }}}
       spec:
         hard:
-          requests.cpu: "{{ runner_isolated_cpu }}"
-          requests.memory: "{{ runner_isolated_memory }}"
-          persistentvolumeclaims: "{{ runner_isolated_max | int * 2 }}"
+          requests.cpu: "{{ runner_isolated_quota_cpu }}"
+          requests.memory: "{{ runner_isolated_quota_memory }}"
+          persistentvolumeclaims: "{{ (runner_isolated_lanes | map(attribute='max') | map('int') | sum) * 2 }}"
+      ---
+      # Every pod here yields to the rest of the node: a pod without build-low
+      # (or one claiming cac-production) is refused instead of competing with
+      # production.
+      apiVersion: v1
+      kind: ResourceQuota
+      metadata: {name: only-build-low, namespace: {{ runner_isolated_namespace }}}
+      spec:
+        hard:
+          pods: "0"
+        scopeSelector:
+          matchExpressions:
+            - {scopeName: PriorityClass, operator: NotIn, values: [build-low]}
       ---
       # Los pods del job los crea el hook de ARC sin recursos: esto les pone
       # reserva y tope, y nadie pasa de 8Gi.
@@ -82,9 +131,24 @@
       spec:
         limits:
           - type: Container
-            defaultRequest: {cpu: 250m, memory: 512Mi}
+            defaultRequest: {cpu: "{{ (runner_isolated_service_cpu * 1000) | int }}m", memory: "{{ (runner_isolated_service_memory_gi * 1024) | int }}Mi"}
             default: {memory: 4Gi}
             max: {memory: 8Gi}
+      ---
+      # Mounted in every runner pod (ACTIONS_RUNNER_CONTAINER_HOOK_TEMPLATE):
+      # the ARC hook merges it into the job pods it creates.
+      apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: hook-template, namespace: {{ runner_isolated_namespace }}}
+      data:
+        job.yaml: |
+          spec:
+            priorityClassName: build-low
+            containers:
+              - name: $job
+                resources:
+                  requests: {cpu: "{{ (runner_isolated_job_cpu | float * 1000) | int }}m", memory: "{{ (runner_isolated_job_memory_gi | float * 1024) | int }}Mi"}
+                  limits: {memory: "{{ (runner_isolated_job_memory_limit_gi | float * 1024) | int }}Mi"}
     stdin_add_newline: false
   register: isolated_ns
   changed_when: "'serverside-applied' in isolated_ns.stdout and 'unchanged' not in isolated_ns.stdout"
@@ -137,14 +201,18 @@
 - name: Values del scale set
   ansible.builtin.template:
     src: runner-isolated-values.yaml.j2
-    dest: "{{ runner_isolated_values }}"
+    dest: "/etc/cac/runner-isolated-{{ lane.name }}-values.yaml"
     mode: "0600"
+  loop: "{{ runner_isolated_lanes }}"
+  loop_control: {loop_var: lane, label: "{{ lane.name }}"}
 
-- name: Scale set {{ runner_isolated_name }} (ARC {{ runner_arc_version }}, modo kubernetes)
+- name: Scale sets (ARC {{ runner_arc_version }}, modo kubernetes)
   kubernetes.core.helm:
-    name: "{{ runner_isolated_name }}"
+    name: "{{ lane.name }}"
     chart_ref: oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set
     chart_version: "{{ runner_arc_version }}"
     release_namespace: "{{ runner_isolated_namespace }}"
-    values_files: ["{{ runner_isolated_values }}"]
+    values_files: ["/etc/cac/runner-isolated-{{ lane.name }}-values.yaml"]
     wait: true
+  loop: "{{ runner_isolated_lanes }}"
+  loop_control: {loop_var: lane, label: "{{ lane.name }}"}

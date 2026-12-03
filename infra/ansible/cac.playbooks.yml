@@ -431,7 +431,9 @@ playbooks:
       Encima de runner: un scale set para la org de un cliente, en su propio
       namespace y sin Docker privilegiado (modo kubernetes de ARC), con una
       política de red que no le deja llegar a nada del clúster y una cuota.
-      Sólo CI, sin permisos de despliegue. Trae sus propios secretos.
+      Sólo CI, sin permisos de despliegue. Trae sus propios secretos. Un
+      segundo scale set, <nombre>-heavy, toma los jobs pesados; todos los pods
+      de los dos van con la prioridad build-low.
     hosts: k8s_control_plane
     risk: change
     verify: runner-isolated-verify
@@ -445,8 +447,13 @@ playbooks:
       - { name: runner_isolated_name, description: "El nombre del scale set: lo que va en `runs-on`. Su namespace es arc-runners-<nombre>.", required: true }
       - { name: runner_isolated_github_config_url, description: "Dónde se registra: la org del cliente (https://github.com/<org>) o, si su cuenta es de usuario, el repo (https://github.com/<usuario>/<repo>; su App pide Administration read/write del repo).", required: true }
       - { name: runner_isolated_max, description: "Cuántos jobs a la vez como mucho: los de un PR entero, o el que sobra espera minutos a que GitHub lo vuelva a ofrecer.", default: 6 }
-      - { name: runner_isolated_cpu, description: "CPU reservada como mucho entre todos sus pods (cuota). Lo reservado se le quita a lo demás del nodo: que quede sitio para que cac despliegue.", default: "4" }
-      - { name: runner_isolated_memory, description: "Memoria reservada como mucho entre todos sus pods (cuota).", default: 16Gi }
+      - { name: runner_isolated_heavy_max, description: "Cuántos jobs pesados a la vez (`runs-on: <nombre>-heavy`, un shard de Playwright cada uno). Sus pods reservan de verdad: lo que no cabe en el nodo espera en Pending, en la cola de GitHub. Con 0 el carril queda sin runners.", default: 4 }
+      - { name: runner_isolated_heavy_cpu, description: "Núcleos que reserva cada pod del carril pesado (sin tope de CPU: usa la que esté libre).", default: 2 }
+      - { name: runner_isolated_heavy_memory_gi, description: "GiB de memoria que reserva cada pod del carril pesado.", default: 4 }
+      - { name: runner_isolated_heavy_memory_limit_gi, description: "GiB de tope de memoria de cada pod del carril pesado (su directorio de trabajo en local-ram también cuenta aquí).", default: 6 }
+      - { name: runner_isolated_job_cpu, description: "Núcleos que reserva el contenedor del job en un job con `container:` (el pod que crea el hook de ARC). Los services llevan lo del LimitRange.", default: 0.5 }
+      - { name: runner_isolated_job_memory_gi, description: "GiB de memoria que reserva ese contenedor.", default: 1 }
+      - { name: runner_isolated_job_memory_limit_gi, description: "GiB de tope de memoria de ese contenedor.", default: 4 }
       - { name: runner_isolated_work_class, description: "Dónde vive el directorio de trabajo de cada job. local-ram (RAM del host, de k8s-site) quita la E/S de disco que frenaba al nodo; local-path lo devuelve al disco.", default: local-ram }
       - { name: runner_isolated_work_size, description: "Tamaño pedido para ese directorio. Un job de TCG usa 0,5–0,8 GB; con local-ram sale de la RAM.", default: 2Gi }
       - name: runner_isolated_github_app_id

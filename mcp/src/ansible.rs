@@ -2074,6 +2074,8 @@ playbooks:
         assert_eq!(charts.len(), 1, "instala algo más que su scale set");
         assert!(charts[0]["chart_ref"].as_str().unwrap().ends_with("/gha-runner-scale-set"), "instala algo que no es su scale set (¿su propio controlador?)");
         assert_eq!(charts[0]["chart_version"].as_str(), Some("{{ runner_arc_version }}"));
+        let helm_task = tasks.iter().find(|t| t.get("kubernetes.core.helm").is_some()).unwrap();
+        assert_eq!(helm_task["loop"].as_str(), Some("{{ runner_isolated_lanes }}"), "the chart is not installed once per lane");
         for kind in ["kind: Role", "kind: RoleBinding", "kind: ClusterRole"] {
             assert!(!tasks.iter().any(|t| text(t).contains(kind)), "el rol da permisos propios ({kind}); los únicos son los del chart");
         }
@@ -2120,7 +2122,7 @@ playbooks:
         }
 
         let values = std::fs::read_to_string(root.join("roles/runner_isolated/templates/runner-isolated-values.yaml.j2")).unwrap();
-        let v: serde_yaml::Value = serde_yaml::from_str(&values.replace("{{ runner_isolated_max }}", "4")).unwrap();
+        let v = k8s_docs(&values).remove(0);
         assert_eq!(v["containerMode"]["type"].as_str(), Some("kubernetes"), "los jobs de otra org con Docker privilegiado");
         assert_eq!(v["minRunners"].as_i64(), Some(0), "hay runners encendidos sin jobs");
         assert!(v["template"]["spec"]["serviceAccountName"].is_null(), "los pods no usan la cuenta que el chart limita a su namespace");
@@ -2132,6 +2134,148 @@ playbooks:
         for target in ["postgres-rw.data:5432", "valkey.data:6379", "cac-service.cac:80"] {
             assert!(verify.contains(target), "el verify no prueba que {target} queda fuera");
         }
+    }
+
+    // TCG's CI shares gstd with cac production, and the heavy Playwright jobs
+    // (4 shards per PR head) must queue instead of starving each other or cac.
+    // Breaks it catches: a runner or job pod without build-low (it would
+    // compete with production); dropping the quota that refuses any other
+    // priority; a build-low that differs from build_box's; a heavy lane without
+    // real requests or a memory limit (the scheduler would admit everything at
+    // once), or whose size and max are not the vars; a quota that does not
+    // count every lane (pods it refuses do not queue, ARC backs off for up to
+    // ~16 min); job pods placed by nodeName (refused on a full node instead of
+    // Pending); a verify that does not look at the heavy lane.
+    #[test]
+    fn ci_pods_queue_on_the_node_and_yield_to_cac() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible");
+        let marked = |template: &str| -> Vec<serde_yaml::Value> {
+            let mut text = String::new();
+            let mut rest = template;
+            while let Some(start) = rest.find("{{") {
+                let end = rest[start..].find("}}").unwrap() + start;
+                text.push_str(&rest[..start]);
+                text.push_str(&format!("«{}»", rest[start + 2..end].trim()));
+                rest = &rest[end + 2..];
+            }
+            text.push_str(rest);
+            serde_yaml::Deserializer::from_str(&text)
+                .map(|d| serde_yaml::Value::deserialize(d).unwrap())
+                .filter(|v| !v.is_null())
+                .collect()
+        };
+        let refs = |v: &serde_yaml::Value, var: &str| v.as_str().is_some_and(|s| s.contains(var));
+
+        let m = parse_manifest(&std::fs::read_to_string(root.join(MANIFEST_FILE)).unwrap()).unwrap();
+        let pb = m.playbooks.iter().find(|p| p.id == "runner-isolated").unwrap();
+        let default = |name: &str| -> f64 {
+            pb.vars
+                .iter()
+                .find(|v| v.name == name)
+                .and_then(|v| v.default.as_ref())
+                .and_then(|d| d.as_f64())
+                .unwrap_or_else(|| panic!("runner-isolated has no numeric default for {name}"))
+        };
+        assert_eq!(default("runner_isolated_heavy_max"), 4.0);
+        assert!(default("runner_isolated_heavy_cpu") >= 1.0, "a heavy runner that reserves less than a core is admitted with no room");
+        assert!(default("runner_isolated_heavy_memory_gi") >= 2.0);
+        assert!(default("runner_isolated_heavy_memory_limit_gi") >= default("runner_isolated_heavy_memory_gi"));
+        for job in ["runner_isolated_job_cpu", "runner_isolated_job_memory_gi", "runner_isolated_job_memory_limit_gi"] {
+            assert!(default(job) > 0.0, "{job}");
+        }
+
+        let tasks = ansible_tasks(&std::fs::read_to_string(root.join("roles/runner_isolated/tasks/main.yml")).unwrap());
+        let lanes = tasks
+            .iter()
+            .find_map(|t| t.get("ansible.builtin.set_fact").and_then(|f| f.get("runner_isolated_lanes")))
+            .expect("no runner_isolated_lanes")
+            .as_sequence()
+            .unwrap()
+            .clone();
+        assert_eq!(lanes.len(), 2, "the default lane and the heavy one");
+        let heavy = lanes.iter().find(|l| l["name"].as_str().is_some_and(|n| n.ends_with("-heavy"))).expect("no heavy lane");
+        assert_eq!(heavy["name"].as_str(), Some("{{ runner_isolated_name }}-heavy"));
+        for (field, var) in [
+            ("max", "runner_isolated_heavy_max"),
+            ("cpu", "runner_isolated_heavy_cpu"),
+            ("memory_gi", "runner_isolated_heavy_memory_gi"),
+            ("memory_limit_gi", "runner_isolated_heavy_memory_limit_gi"),
+        ] {
+            assert!(refs(&heavy[field], var), "the heavy lane's {field} is not {var}");
+        }
+        let default_lane = lanes.iter().find(|l| l["name"].as_str() == Some("{{ runner_isolated_name }}")).unwrap();
+        assert!(refs(&default_lane["max"], "runner_isolated_max"));
+
+        let quota_fact = |name: &str| -> String {
+            tasks
+                .iter()
+                .find_map(|t| t.get("ansible.builtin.set_fact").and_then(|f| f.get(name)).and_then(|v| v.as_str()))
+                .unwrap_or_else(|| panic!("no fact {name}"))
+                .to_string()
+        };
+        for (name, lane_field, job) in [
+            ("runner_isolated_quota_cpu", "l.cpu", "runner_isolated_job_cpu"),
+            ("runner_isolated_quota_memory", "l.memory_gi", "runner_isolated_job_memory_gi"),
+        ] {
+            let q = quota_fact(name);
+            for w in ["for l in runner_isolated_lanes", "l.max", lane_field, job] {
+                assert!(q.contains(w), "{name} does not count «{w}»: {q}");
+            }
+        }
+
+        let stdin = tasks
+            .iter()
+            .filter_map(|t| t.get("ansible.builtin.shell").and_then(|s| s.get("stdin")).and_then(|s| s.as_str()))
+            .find(|s| s.contains("kind: Namespace"))
+            .unwrap();
+        let docs = marked(stdin);
+        let ours = k8s_doc(&docs, "PriorityClass", "build-low");
+        let build = k8s_docs(&std::fs::read_to_string(root.join("roles/build_box/templates/build-box.yaml.j2")).unwrap());
+        let theirs = k8s_doc(&build, "PriorityClass", "build-low");
+        for f in ["value", "preemptionPolicy", "globalDefault"] {
+            assert_eq!(ours[f], theirs[f], "build-low's {f} differs between runner_isolated and build_box");
+        }
+        let quota = k8s_doc(&docs, "ResourceQuota", "ci");
+        assert!(refs(&quota["spec"]["hard"]["requests.cpu"], "runner_isolated_quota_cpu"));
+        assert!(refs(&quota["spec"]["hard"]["requests.memory"], "runner_isolated_quota_memory"));
+        let only_low = k8s_doc(&docs, "ResourceQuota", "only-build-low");
+        assert_eq!(only_low["spec"]["hard"]["pods"].as_str(), Some("0"));
+        let expr = &only_low["spec"]["scopeSelector"]["matchExpressions"][0];
+        assert_eq!(
+            (expr["scopeName"].as_str(), expr["operator"].as_str(), expr["values"][0].as_str(), expr["values"].as_sequence().map(|v| v.len())),
+            (Some("PriorityClass"), Some("NotIn"), Some("build-low"), Some(1)),
+            "pods of another priority are not refused"
+        );
+        let hook = k8s_doc(&docs, "ConfigMap", "hook-template");
+        let job_pod: serde_yaml::Value = serde_yaml::from_str(hook["data"]["job.yaml"].as_str().unwrap()).unwrap();
+        assert_eq!(job_pod["spec"]["priorityClassName"].as_str(), Some("build-low"), "job pods run without build-low");
+        let job = job_pod["spec"]["containers"].as_sequence().unwrap().iter().find(|c| c["name"] == "$job").expect("the template does not size the job container");
+        assert!(refs(&job["resources"]["requests"]["cpu"], "runner_isolated_job_cpu"));
+        assert!(refs(&job["resources"]["requests"]["memory"], "runner_isolated_job_memory_gi"));
+        assert!(refs(&job["resources"]["limits"]["memory"], "runner_isolated_job_memory_limit_gi"));
+
+        let values = marked(&std::fs::read_to_string(root.join("roles/runner_isolated/templates/runner-isolated-values.yaml.j2")).unwrap()).remove(0);
+        assert!(refs(&values["runnerScaleSetName"], "lane.name") && refs(&values["maxRunners"], "lane.max"));
+        assert!(refs(&values["githubConfigUrl"], "runner_isolated_github_config_url"), "a lane registers somewhere else (bbabe50f)");
+        let spec = &values["template"]["spec"];
+        assert_eq!(spec["priorityClassName"].as_str(), Some("build-low"), "runner pods run without build-low");
+        let runner = &spec["containers"][0];
+        assert!(refs(&runner["resources"]["requests"]["cpu"], "lane.cpu"), "runner pods do not reserve their lane's CPU");
+        assert!(refs(&runner["resources"]["requests"]["memory"], "lane.memory_gi"));
+        assert!(refs(&runner["resources"]["limits"]["memory"], "lane.memory_limit_gi"));
+        let env = |name: &str| {
+            runner["env"].as_sequence().unwrap().iter().find(|e| e["name"] == name).and_then(|e| e["value"].as_str()).map(str::to_string)
+        };
+        assert_eq!(env("ACTIONS_RUNNER_USE_KUBE_SCHEDULER").as_deref(), Some("true"), "job pods skip the scheduler and fail on a full node");
+        let template_path = env("ACTIONS_RUNNER_CONTAINER_HOOK_TEMPLATE").expect("the hook gets no template");
+        let mount = runner["volumeMounts"].as_sequence().unwrap().iter().find(|m| template_path.starts_with(m["mountPath"].as_str().unwrap())).expect("the template path is not mounted");
+        let volume = spec["volumes"].as_sequence().unwrap().iter().find(|v| v["name"] == mount["name"]).unwrap();
+        assert_eq!(volume["configMap"]["name"].as_str(), Some("hook-template"));
+        assert!(template_path.ends_with("/job.yaml"));
+
+        let verify = std::fs::read_to_string(root.join("playbooks/runner-isolated-verify.yml")).unwrap();
+        assert!(verify.contains("{{ runner_isolated_name }}-heavy"), "the verify ignores the heavy lane");
+        assert!(verify.contains("only-build-low") && verify.contains("priorityClassName"), "the verify does not check build-low");
     }
 
     // Los secretos de cac no pasan por GitHub: los pone el playbook
