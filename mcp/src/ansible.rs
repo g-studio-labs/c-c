@@ -2326,12 +2326,33 @@ playbooks:
             lane_ctx.as_mapping_mut().unwrap().insert("lane".into(), lanes[1].clone());
             assert_eq!(values_files[0].as_str(), Some(render(values_task["ansible.builtin.template"]["dest"].as_str().unwrap(), &lane_ctx).as_str()), "helm reads another file than the one the lane's values are written to");
 
-            let shm_task = tasks.iter().find(|t| t.get("ansible.builtin.copy").is_some_and(|c| c["dest"].as_str().is_some_and(|d| d.starts_with("/etc/systemd/logind.conf.d/")))).expect("no logind drop-in");
+            let dropin = base.get("runner_isolated_logind_dropin").and_then(|v| v.as_str()).expect("no drop-in default").to_string();
+            assert!(dropin.starts_with("/etc/systemd/logind.conf.d/") && dropin.ends_with(".conf"), "logind only reads drop-ins from logind.conf.d: {dropin}");
+            let verify_pb = m.playbooks.iter().find(|p| p.id == "runner-isolated-verify").unwrap();
+            let verify_dropin = verify_pb.vars.iter().find(|v| v.name == "runner_isolated_logind_dropin").and_then(|v| v.default.as_ref()).map(|d| serde_yaml::to_value(d).unwrap());
+            assert_eq!(verify_dropin.as_ref().and_then(|v| v.as_str()), Some(dropin.as_str()), "the verify reads another drop-in than the role writes");
+            let dir_at = tasks.iter().position(|t| t.get("ansible.builtin.file").is_some_and(|f| f["state"].as_str() == Some("directory") && f["path"].as_str() == Some("{{ runner_isolated_logind_dropin | dirname }}"))).expect("nothing creates logind.conf.d, which does not exist on gstd, and copy does not create parents");
+            let copy_at = tasks.iter().position(|t| t.get("ansible.builtin.copy").is_some_and(|c| render(c["dest"].as_str().unwrap(), &ctx) == dropin)).expect("no logind drop-in");
+            assert!(dir_at < copy_at, "the drop-in is copied before its directory exists");
+            let shm_task = &tasks[copy_at];
+            assert_eq!(shm_task["ansible.builtin.copy"]["dest"].as_str(), Some("{{ runner_isolated_logind_dropin }}"), "the role hardcodes the drop-in path the verify reads from a variable");
             assert_eq!(shm_task["ansible.builtin.copy"]["content"].as_str().map(norm).as_deref(), Some("[Login] RemoveIPC=no"), "logind deletes the runner's /dev/shm files when the ops user logs out");
             let enable = tasks.iter().find(|t| t["ansible.builtin.command"]["cmd"].as_str().is_some_and(|c| c.starts_with("loginctl enable-linger"))).expect("no enable-linger");
             assert_eq!(enable["ansible.builtin.command"]["cmd"].as_str(), Some("loginctl enable-linger {{ ops_user }}"));
             assert_eq!(enable["when"].as_str(), Some("ops_linger.stdout | trim != 'yes'"));
+            let linger_read = tasks.iter().find(|t| t["register"].as_str() == Some("ops_linger")).expect("no linger read");
+            assert_eq!(linger_read["ansible.builtin.command"]["cmd"].as_str(), Some("loginctl show-user {{ ops_user }} -p Linger --value"));
+            assert_eq!(linger_read["check_mode"].as_bool(), Some(false), "under --check the linger read is skipped and ops_linger.stdout does not exist");
             assert_eq!(base.get("ops_user").and_then(|v| v.as_str()), Some("infra_devops"));
+            let drain_at = tasks.iter().position(|t| t["register"].as_str() == Some("pods_without_low")).expect("nothing waits for pods without build-low");
+            assert!(helm_at < drain_at && drain_at < only_at, "the wait for old pods goes after helm and before only-build-low");
+            let drain = &tasks[drain_at];
+            assert!(drain["retries"].as_u64().unwrap() * drain["delay"].as_u64().unwrap() >= 900, "a job that was mid-run has too little time to end");
+            assert_eq!(drain["when"].as_str(), Some("not ansible_check_mode"), "the dry run would wait for pods helm never changes");
+            assert_eq!(norm(drain["until"].as_str().unwrap()), "pods_without_low.rc == 0 and pods_without_low.stdout | trim == ''");
+            let drain_cmd = norm(drain["ansible.builtin.shell"]["cmd"].as_str().unwrap());
+            assert!(drain_cmd.starts_with("set -o pipefail;") && drain_cmd.contains("--field-selector=status.phase!=Succeeded,status.phase!=Failed") && drain_cmd.ends_with("awk '$2 != \"build-low\"'"), "{drain_cmd}");
+            assert_eq!(drain["ansible.builtin.shell"]["executable"].as_str(), Some("/bin/bash"));
 
             let verify_src = std::fs::read_to_string(root.join("playbooks/runner-isolated-verify.yml")).unwrap();
             let verify_play: Y = serde_yaml::from_str::<Y>(&verify_src).unwrap()[0].clone();
@@ -2368,7 +2389,9 @@ playbooks:
                 "shm_keep.rc != 0 or shm_keep.stdout_lines[0] != 'yes' or 'RemoveIPC=no' not in shm_keep.stdout_lines"
             );
             let shm_cmd = norm(reg("shm_keep")["ansible.builtin.shell"]["cmd"].as_str().unwrap());
-            assert!(shm_cmd.contains("show-user {{ ops_user | default('infra_devops') }} -p Linger --value") && shm_cmd.contains("/etc/systemd/logind.conf.d/50-ci-ram-keep.conf"));
+            assert!(shm_cmd.contains("show-user {{ ops_user | default('infra_devops') }} -p Linger --value") && shm_cmd.ends_with("cat {{ runner_isolated_logind_dropin }}"), "{shm_cmd}");
+            let net_cmd = reg("net")["ansible.builtin.shell"]["cmd"].as_str().unwrap();
+            assert!(net_cmd.contains(r#"--overrides='{"spec":{"priorityClassName":"build-low"}}'"#), "the netcheck pod would be refused by only-build-low");
             assert_eq!(norm(reg("prio_check")["failed_when"].as_str().unwrap()), "'only-build-low' not in prio_check.stdout");
             assert!(reg("prio_check")["ansible.builtin.shell"]["cmd"].as_str().unwrap().contains("--dry-run=server"));
         }

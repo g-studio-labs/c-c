@@ -5,11 +5,13 @@
 # (se borra solo): una política que no se aplica no da ningún error.
 # If a job fails before its first step with «Executing the custom container
 # implementation failed» and ENOENT in `_work/_temp/*.sh` or in
-# `externals/node24` (copyExternalsToRoot; Crossfire run 47140342700), look for
-# slow storage on the node, not for a bad template:
-#   kubectl -n local-path-storage logs deploy/local-path-provisioner | grep <runner pod name>
+# `externals/node24` (copyExternalsToRoot), check first that the ops user lingers
+# and that the logind drop-in is in place (incident cb9d3f27):
+#   loginctl show-user <ops_user> -p Linger
+#   cat /etc/systemd/logind.conf.d/50-ci-ram-keep.conf
+# Only then look at the disk:
 #   cat /proc/pressure/io   (on gstd; a high `some avg10` = the disk is the cause)
-# and check whether the work volume's PVC was created and bound before the hook ran.
+#   kubectl -n local-path-storage logs deploy/local-path-provisioner | grep <runner pod name>
 - name: Verificar el runner aislado
   hosts: k8s_control_plane
   become: true
@@ -37,7 +39,7 @@
       ansible.builtin.shell:
         cmd: >-
           loginctl show-user {{ ops_user | default('infra_devops') }} -p Linger --value;
-          cat /etc/systemd/logind.conf.d/50-ci-ram-keep.conf
+          cat {{ runner_isolated_logind_dropin }}
       register: shm_keep
       changed_when: false
       check_mode: false

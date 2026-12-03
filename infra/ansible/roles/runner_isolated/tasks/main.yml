@@ -22,12 +22,18 @@
 # The `local-ram` work volumes live in /dev/shm owned by the runner uid (1001),
 # which on the host is the ops user. With logind's default RemoveIPC=yes, the
 # end of the ops user's last SSH session deletes every /dev/shm file of that
-# uid, live jobs' `_work/_temp` scripts and `externals` included (ENOENT in
-# Crossfire run 47140342700). The drop-in applies on logind's next restart;
-# linger keeps the user's session alive until then.
+# uid, live jobs' `_work/_temp` scripts and `externals` included (incident
+# cb9d3f27). The drop-in applies on logind's next restart; linger keeps the
+# user's session alive until then.
+- name: The logind drop-in directory exists
+  ansible.builtin.file:
+    path: "{{ runner_isolated_logind_dropin | dirname }}"
+    state: directory
+    mode: "0755"
+
 - name: logind keeps the ops user's /dev/shm files
   ansible.builtin.copy:
-    dest: /etc/systemd/logind.conf.d/50-ci-ram-keep.conf
+    dest: "{{ runner_isolated_logind_dropin }}"
     content: |
       [Login]
       RemoveIPC=no
@@ -238,6 +244,26 @@
     wait: true
   loop: "{{ runner_isolated_lanes }}"
   loop_control: {loop_var: lane, label: "{{ lane.name }}"}
+
+# Runners that were mid-job when helm changed the template keep their old pod
+# (and the job pod it created) without a priority until the job ends; the quota
+# below would refuse their next pod. Not in --check: helm changes nothing there.
+- name: No pod is left without build-low
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: >-
+      set -o pipefail;
+      kubectl -n {{ runner_isolated_namespace }} get pods
+      --field-selector=status.phase!=Succeeded,status.phase!=Failed
+      -o custom-columns=NAME:.metadata.name,PRIO:.spec.priorityClassName --no-headers
+      | awk '$2 != "build-low"'
+  register: pods_without_low
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+  until: pods_without_low.rc == 0 and pods_without_low.stdout | trim == ''
+  retries: 60
+  delay: 30
 
 # Last, once helm has put build-low on the runner pods and the hook template:
 # applied earlier it would refuse the pods of a job that starts in between.
