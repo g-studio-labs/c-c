@@ -2209,6 +2209,7 @@ playbooks:
 
         for (label, overrides) in [
             ("defaults", vec![]),
+            ("pinned", vec![]),
             ("resized", vec![("runner_isolated_max", 6.0), ("runner_isolated_heavy_max", 2.0), ("runner_isolated_heavy_cpu", 1.5), ("runner_isolated_job_cpu", 1.0)]),
         ] {
             let mut ctx = base.clone();
@@ -2223,6 +2224,9 @@ playbooks:
             ctx.entry("runner_isolated_max".into()).or_insert(8.into());
             for (k, v) in &overrides {
                 ctx.insert((*k).into(), serde_yaml::to_value(v).unwrap());
+            }
+            if label == "pinned" {
+                ctx.insert("runner_isolated_pvc_quota".into(), Y::from(12));
             }
             let mut ctx = Y::Mapping(ctx);
             for t in &tasks {
@@ -2247,7 +2251,7 @@ playbooks:
             let (svc_cpu, svc_mem) = (c("runner_isolated_service_cpu"), c("runner_isolated_service_memory_gi"));
             let quota_cpu = expected.iter().map(|(max, cpu, ..)| max * (cpu + c("runner_isolated_job_cpu") + 2.0 * svc_cpu)).sum::<f64>();
             let quota_mem = expected.iter().map(|(max, _, mem, _)| max * (mem + c("runner_isolated_job_memory_gi") + 2.0 * svc_mem)).sum::<f64>();
-            let pvcs = expected.iter().map(|e| e.0).sum::<f64>() * 2.0;
+            let pvcs = if label == "pinned" { 12.0 } else { expected.iter().map(|e| e.0).sum::<f64>() * 2.0 };
 
             let ns = docs(&render(tasks[ns_at]["ansible.builtin.shell"]["stdin"].as_str().unwrap(), &ctx));
             let ours = k8s_doc(&ns, "PriorityClass", "build-low");
@@ -2344,15 +2348,72 @@ playbooks:
             assert_eq!(linger_read["ansible.builtin.command"]["cmd"].as_str(), Some("loginctl show-user {{ ops_user }} -p Linger --value"));
             assert_eq!(linger_read["check_mode"].as_bool(), Some(false), "under --check the linger read is skipped and ops_linger.stdout does not exist");
             assert_eq!(base.get("ops_user").and_then(|v| v.as_str()), Some("infra_devops"));
+            let keys = |t: &Y| -> Vec<String> { let mut k: Vec<String> = t.as_mapping().unwrap().keys().map(|k| k.as_str().unwrap().to_string()).collect(); k.sort(); k };
+            let scan_at = tasks.iter().position(|t| t.get("ansible.builtin.set_fact").is_some_and(|f| f.get("runner_isolated_wait_scan").is_some())).expect("no wait scan");
             let drain_at = tasks.iter().position(|t| t["register"].as_str() == Some("pods_without_low")).expect("nothing waits for pods without build-low");
-            assert!(helm_at < drain_at && drain_at < only_at, "the wait for old pods goes after helm and before only-build-low");
+            assert!(helm_at < scan_at && scan_at < drain_at && drain_at < only_at, "the wait for old pods goes after helm and before only-build-low");
             let drain = &tasks[drain_at];
-            assert!(drain["retries"].as_u64().unwrap() * drain["delay"].as_u64().unwrap() >= 900, "a job that was mid-run has too little time to end");
+            // An exhausted wait must be fatal: failed_when/ignore_errors on it lets only-build-low apply over runners on the old template.
+            assert_eq!(
+                keys(drain),
+                ["ansible.builtin.shell", "changed_when", "check_mode", "delay", "name", "register", "retries", "until", "when"],
+                "the wait task carries a key that can swallow its failure"
+            );
+            assert_eq!(keys(&tasks[only_at]), ["ansible.builtin.shell", "changed_when", "name", "register"], "only-build-low carries a key that can swallow its failure");
+            assert_eq!(drain["retries"].as_u64().unwrap() * drain["delay"].as_u64().unwrap(), 1800, "the wait is not the 30 min the dry run announces");
             assert_eq!(drain["when"].as_str(), Some("not ansible_check_mode"), "the dry run would wait for pods helm never changes");
-            assert_eq!(norm(drain["until"].as_str().unwrap()), "pods_without_low.rc == 0 and pods_without_low.stdout | trim == ''");
-            let drain_cmd = norm(drain["ansible.builtin.shell"]["cmd"].as_str().unwrap());
-            assert!(drain_cmd.starts_with("set -o pipefail;") && drain_cmd.contains("--field-selector=status.phase!=Succeeded,status.phase!=Failed") && drain_cmd.ends_with("awk '$2 != \"build-low\"'"), "{drain_cmd}");
+            assert_eq!(drain["check_mode"].as_bool(), Some(false));
+            assert_eq!(drain["ansible.builtin.shell"]["cmd"].as_str(), Some("{{ runner_isolated_wait_scan }}"));
             assert_eq!(drain["ansible.builtin.shell"]["executable"].as_str(), Some("/bin/bash"));
+            let until = drain["until"].as_str().unwrap().to_string();
+            let preview = tasks.iter().find(|t| t["register"].as_str() == Some("wait_preview")).expect("the dry run does not read what the apply will wait for");
+            assert_eq!(preview["ansible.builtin.shell"]["cmd"].as_str(), Some("{{ runner_isolated_wait_scan }}"));
+            assert_eq!((preview["when"].as_str(), preview["check_mode"].as_bool()), (Some("ansible_check_mode"), Some(false)));
+            assert!(tasks.iter().any(|t| t["when"].as_str() == Some("ansible_check_mode") && t["ansible.builtin.debug"]["msg"].as_str().is_some_and(|m| m.contains("up to 30 min") && m.contains("wait_preview"))), "the dry run does not say the apply can wait 30 min");
+
+            // The scan runs for real against a fake kubectl that accepts only the exact reads, so a wrong
+            // namespace, column or flag prints nothing and the wait would end at once.
+            let scan = render(ctx["runner_isolated_wait_scan"].as_str().unwrap(), &ctx);
+            let ns_name = render("{{ runner_isolated_namespace }}", &ctx);
+            let pods_args = format!("-n {ns_name} get pods --field-selector=status.phase!=Succeeded,status.phase!=Failed -o custom-columns=NAME:.metadata.name,PRIO:.spec.priorityClassName,CREATED:.metadata.creationTimestamp --no-headers");
+            let er_args = format!("-n {ns_name} get ephemeralrunners -o custom-columns=NAME:.metadata.name,PRIO:.spec.spec.priorityClassName --no-headers");
+            let ago = |hours: u32| -> String {
+                let out = std::process::Command::new("date").args(["-u", "-d", &format!("-{hours} hours"), "+%Y-%m-%dT%H:%M:%SZ"]).output().unwrap();
+                String::from_utf8(out.stdout).unwrap().trim().to_string()
+            };
+            let run_scan = |pods: &str, ers: &str, kubectl_fails: bool| -> (i32, String, String) {
+                let fake = if kubectl_fails {
+                    format!("kubectl() {{ case \"$*\" in \"{pods_args}\") return 1;; *) printf '%s' \"$ERS\";; esac; }}")
+                } else {
+                    format!("kubectl() {{ case \"$*\" in \"{pods_args}\") printf '%s' \"$PODS\";; \"{er_args}\") printf '%s' \"$ERS\";; *) echo \"unexpected: kubectl $*\" >&2; return 9;; esac; }}")
+                };
+                let out = std::process::Command::new("bash").arg("-c").arg(format!("{fake}\n{scan}")).env("PODS", pods).env("ERS", ers).output().unwrap();
+                (out.status.code().unwrap_or(-1), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+            };
+            let ends_wait = |rc: i32, stdout: &str| -> bool {
+                let mut env = minijinja::Environment::new();
+                env.set_undefined_behavior(minijinja::UndefinedBehavior::Strict);
+                let v = minijinja::Value::from_serialize(serde_json::json!({"pods_without_low": {"rc": rc, "stdout": stdout}}));
+                env.render_str(&format!("{{{{ {until} }}}}"), v).unwrap() == "True"
+            };
+            let (old, young) = (ago(7), ago(1));
+            let ok_pods = format!("r-runner-a build-low {young}\nr-runner-a-workflow build-low {young}\n");
+            let cases: Vec<(&str, String, &str, bool, bool)> = vec![
+                ("everything on build-low", ok_pods.clone(), "r-a build-low\n", false, true),
+                ("a runner pod without a priority", format!("{ok_pods}r-runner-b <none> {young}\n"), "", false, false),
+                ("a job pod without a priority", format!("{ok_pods}r-runner-b-workflow <none> {young}\n"), "", false, false),
+                ("a pod of another priority", format!("{ok_pods}r-runner-b cac-production {young}\n"), "", false, false),
+                ("an EphemeralRunner on the old template", ok_pods.clone(), "r-a build-low\nr-b <none>\n", false, false),
+                ("an old pod that is not a job pod", format!("{ok_pods}r-runner-b <none> {old}\n"), "", false, false),
+                ("an orphan job pod past the timeout", format!("{ok_pods}r-runner-c-workflow <none> {old}\n"), "", false, true),
+                ("the pods read failing while the EphemeralRunner read succeeds", String::new(), "", true, false),
+            ];
+            for (what, pods, ers, fails, ends) in cases {
+                let (rc, stdout, stderr) = run_scan(&pods, ers, fails);
+                assert_eq!(ends_wait(rc, &stdout), ends, "{label}: {what}: rc {rc}, stdout {stdout:?}, stderr {stderr:?}");
+            }
+            let (_, _, stderr) = run_scan(&format!("{ok_pods}r-runner-c-workflow <none> {old}\n"), "", false);
+            assert!(stderr.contains("orphan r-runner-c-workflow"), "an orphan is left out of the wait without being reported: {stderr:?}");
 
             let verify_src = std::fs::read_to_string(root.join("playbooks/runner-isolated-verify.yml")).unwrap();
             let verify_play: Y = serde_yaml::from_str::<Y>(&verify_src).unwrap()[0].clone();

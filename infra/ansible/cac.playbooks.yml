@@ -456,6 +456,8 @@ playbooks:
       - { name: runner_isolated_job_cpu, description: "Núcleos que reserva el contenedor del job en un job con `container:` (el pod que crea el hook de ARC). Los services llevan lo del LimitRange.", default: 0.5 }
       - { name: runner_isolated_job_memory_gi, description: "GiB de memoria que reserva ese contenedor.", default: 1 }
       - { name: runner_isolated_job_memory_limit_gi, description: "GiB de tope de memoria de ese contenedor.", default: 4 }
+      - { name: runner_isolated_job_timeout_min, description: "Minutos tras los que un pod `-workflow` sin runner dueño se da por huérfano: el apply deja de esperarlo (y lo avisa, no lo borra). El tope de un job de GitHub es 360.", default: 360 }
+      - { name: runner_isolated_pvc_quota, description: "Tope de PVC de la cuota ci. Vacío: dos por runner de cada carril. Fijarlo para que la cuota vuelva a un valor exacto." }
       - { name: runner_isolated_work_class, description: "Dónde vive el directorio de trabajo de cada job. local-ram (RAM del host, de k8s-site) quita la E/S de disco que frenaba al nodo; local-path lo devuelve al disco.", default: local-ram }
       - { name: runner_isolated_work_size, description: "Tamaño pedido para ese directorio. Un job de TCG usa 0,5–0,8 GB; con local-ram sale de la RAM.", default: 2Gi }
       - name: runner_isolated_github_app_id

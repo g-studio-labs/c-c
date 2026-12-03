@@ -149,7 +149,7 @@
         hard:
           requests.cpu: "{{ runner_isolated_quota_cpu }}"
           requests.memory: "{{ runner_isolated_quota_memory }}"
-          persistentvolumeclaims: "{{ (runner_isolated_lanes | map(attribute='max') | map('int') | sum) * 2 }}"
+          persistentvolumeclaims: "{{ runner_isolated_pvc_quota | default((runner_isolated_lanes | map(attribute='max') | map('int') | sum) * 2, true) }}"
       ---
       # Los pods del job los crea el hook de ARC sin recursos: esto les pone
       # reserva y tope, y nadie pasa de 8Gi.
@@ -245,18 +245,55 @@
   loop: "{{ runner_isolated_lanes }}"
   loop_control: {loop_var: lane, label: "{{ lane.name }}"}
 
-# Runners that were mid-job when helm changed the template keep their old pod
-# (and the job pod it created) without a priority until the job ends; the quota
-# below would refuse their next pod. Not in --check: helm changes nothing there.
-- name: No pod is left without build-low
+# Runners that were mid-job when helm changed the template keep their pod (and
+# the job pod it created) without a priority until the job ends; ARC patches the
+# runner set in place and only busy runners are spared. The quota below would
+# refuse their next pod. The wait also covers EphemeralRunners, whose
+# spec.spec.priorityClassName is what ARC uses for the pods it recreates: a
+# Failed pod is outside the pod filter but its runner object is not.
+# A `-workflow` job pod has no ownerReferences, so one orphaned by a dead runner
+# stays Running forever: past the job timeout it is left out of the wait and
+# reported on stderr (also in the failure of an exhausted wait), never deleted. Nothing on this task may swallow a failure
+# (failed_when, ignore_errors): an exhausted wait must stop the play before the
+# quota, which would refuse the pods of runners still on the old template.
+- name: Wait scan of the namespace
+  ansible.builtin.set_fact:
+    runner_isolated_wait_scan: |
+      set -eo pipefail
+      now=$(date +%s)
+      kubectl -n {{ runner_isolated_namespace }} get pods --field-selector=status.phase!=Succeeded,status.phase!=Failed -o custom-columns=NAME:.metadata.name,PRIO:.spec.priorityClassName,CREATED:.metadata.creationTimestamp --no-headers | while read -r name prio created; do
+        [ "$prio" = build-low ] && continue
+        if [[ $name == *-workflow ]] && [ $((now - $(date -d "$created" +%s))) -gt {{ runner_isolated_job_timeout_min | int * 60 }} ]; then
+          echo "orphan $name" >&2
+          continue
+        fi
+        echo "pod $name $prio"
+      done
+      kubectl -n {{ runner_isolated_namespace }} get ephemeralrunners -o custom-columns=NAME:.metadata.name,PRIO:.spec.spec.priorityClassName --no-headers | awk '$2 != "build-low" {print "ephemeralrunner", $1, $2}'
+
+- name: Pods and runners the apply will wait for (--check only reads them)
   ansible.builtin.shell:
     executable: /bin/bash
-    cmd: >-
-      set -o pipefail;
-      kubectl -n {{ runner_isolated_namespace }} get pods
-      --field-selector=status.phase!=Succeeded,status.phase!=Failed
-      -o custom-columns=NAME:.metadata.name,PRIO:.spec.priorityClassName --no-headers
-      | awk '$2 != "build-low"'
+    cmd: "{{ runner_isolated_wait_scan }}"
+  register: wait_preview
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  when: ansible_check_mode
+
+- name: What the apply will wait for
+  ansible.builtin.debug:
+    msg: >-
+      The apply waits up to 30 min before only-build-low until no pod or EphemeralRunner is
+      left without build-low. Today: {{ (wait_preview.stdout | trim) or 'nothing' }}
+      (read failed: {{ wait_preview.rc != 0 }}). Orphan job pods left out:
+      {{ wait_preview.stderr_lines | select('match', '^orphan ') | list | join('; ') or 'none' }}.
+  when: ansible_check_mode
+
+- name: No pod or EphemeralRunner is left without build-low
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: "{{ runner_isolated_wait_scan }}"
   register: pods_without_low
   changed_when: false
   check_mode: false
@@ -264,6 +301,13 @@
   until: pods_without_low.rc == 0 and pods_without_low.stdout | trim == ''
   retries: 60
   delay: 30
+
+- name: Orphan job pods are reported, never deleted
+  ansible.builtin.debug:
+    msg: >-
+      Left out of the wait, older than {{ runner_isolated_job_timeout_min }} min and owned by no runner
+      (kubectl -n {{ runner_isolated_namespace }} delete pod <name> once confirmed): {{ pods_without_low.stderr_lines | select('match', '^orphan ') | list | join('; ') }}
+  when: not ansible_check_mode and (pods_without_low.stderr_lines | select('match', '^orphan ') | list | length) > 0
 
 # Last, once helm has put build-low on the runner pods and the hook template:
 # applied earlier it would refuse the pods of a job that starts in between.
