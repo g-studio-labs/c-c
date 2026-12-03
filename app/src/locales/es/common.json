@@ -1475,7 +1475,7 @@
     "published": "Publicado"
   },
   "download": {
-    "lead": "cac también es una app de escritorio para Windows, macOS y Linux: lo mismo que la web, más los servidores, las herramientas del equipo y los avisos del sistema. Se actualiza sola.",
+    "lead": "cac también es una app de escritorio para Windows, macOS y Linux: lo mismo que la web, más los servidores, las herramientas del equipo, las llamadas y los avisos del sistema. Avisa cuando hay una versión nueva y se actualiza con un clic. Aún no va firmada: macOS y Windows pedirán confirmación al abrirla.",
     "loading": "Buscando la última versión…",
     "failed": "No se pudo consultar la última versión.",
     "allReleases": "Todas las versiones",
@@ -1486,10 +1486,10 @@
     "menu": "Descargar la app de escritorio",
     "cta": "¿Prefieres la app de escritorio? Descárgala",
     "windows": "Windows",
-    "mac": "macOS (Intel y Apple Silicon)",
-    "appimage": "Linux · AppImage",
+    "macArm": "macOS · Apple Silicon (M1 o posterior)",
+    "macIntel": "macOS · Intel",
     "deb": "Linux · .deb (Debian, Ubuntu)",
-    "rpm": "Linux · .rpm (Fedora, openSUSE)"
+    "tarball": "Linux · .tar.gz (otras distribuciones)"
   },
   "unsaved": {
     "closeTitle": "¿Cerrar y perder lo que has escrito?",

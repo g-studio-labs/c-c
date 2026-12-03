@@ -20,10 +20,10 @@ import { useAuthStore } from "@/store/auth.store";
 
 const LABEL: Record<DownloadKind, MessageKey> = {
   windows: "common:download.windows",
-  mac: "common:download.mac",
-  appimage: "common:download.appimage",
+  "mac-arm": "common:download.macArm",
+  "mac-intel": "common:download.macIntel",
   deb: "common:download.deb",
-  rpm: "common:download.rpm",
+  tarball: "common:download.tarball",
 };
 
 const mb = (bytes: number) => `${Math.round(bytes / 1_048_576)} MB`;
