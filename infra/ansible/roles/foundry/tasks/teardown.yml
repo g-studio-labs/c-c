@@ -5,6 +5,12 @@
 # ufw or anything of stage 1. Only the group and the users listed in the
 # ownership record (prefix.yml) are removed, each only while its live gid or uid
 # is the recorded one; without the record it refuses. Safe to run twice: the second run finds nothing.
+- name: Adoption is not part of a teardown
+  ansible.builtin.assert:
+    that: not (foundry_adopt | default(false) | bool)
+    fail_msg: "foundry_adopt=true is only for playbooks/foundry-site.yml; a teardown never writes the ownership record."
+    quiet: true
+
 - name: Prefix of every name on the host
   ansible.builtin.import_tasks: prefix.yml
 
@@ -20,7 +26,8 @@
   ansible.builtin.set_fact:
     foundry_td_users: >-
       {{ ansible_facts['getent_passwd'] | dict2items
-         | selectattr('key', 'in', foundry_owned.users | default({}) | list) | list }}
+         | selectattr('key', 'in', foundry_owned.users | default({}) | list)
+         | selectattr('value.4', 'match', '^' ~ foundry_root ~ '/home/') | list }}
 
 # The session harness (a separate role) lives under <root>/opt and runs as
 # <prefix>-apply: this role must not pull it out from under it.
