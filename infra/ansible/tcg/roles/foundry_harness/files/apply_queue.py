@@ -125,6 +125,21 @@ def check_sql_package(job_dir, job, mode, plans=None):
 
 
 PATH_KEYS = ("import_map", "entrypoint", "static_files")
+ENV_REFERENCE = re.compile(rb"env\s*\(", re.I)
+ENV_REFUSAL = "supabase/config.toml has an env( reference: the CLI would read the runner's environment"
+
+
+def toml_texts(node):
+    """Every key and every string of a parsed TOML document."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            yield str(key)
+            yield from toml_texts(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from toml_texts(value)
+    elif isinstance(node, str):
+        yield node
 
 
 def check_function_config(source):
@@ -136,7 +151,14 @@ def check_function_config(source):
         import tomllib
 
         with open(path, "rb") as f:
-            config = tomllib.load(f)
+            raw = f.read()
+        # The CLI replaces env(NAME) with the runner's environment in any text field and echoes it in its errors. The raw
+        # bytes are scanned first (comments, odd quoting) and then every decoded key and string (TOML escapes decode to env().
+        if ENV_REFERENCE.search(raw):
+            raise Refused(ENV_REFUSAL)
+        config = tomllib.loads(raw.decode("utf-8"))
+        if any(ENV_REFERENCE.search(text.encode("utf-8", "surrogatepass")) for text in toml_texts(config)):
+            raise Refused(ENV_REFUSAL)
     except ImportError:
         raise Refused("cannot read supabase/config.toml here (no TOML parser): refused")
     except (OSError, ValueError) as err:

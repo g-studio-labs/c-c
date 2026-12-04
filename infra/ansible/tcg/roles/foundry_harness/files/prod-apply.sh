@@ -40,6 +40,32 @@ max_bytes=${PROD_APPLY_BACKUP_MAX_BYTES:-268435456}
 token=$(op read "$FULL_ACCESS_OP_REF" 2>/dev/null)
 [ -n "$token" ] || { echo "no key (1Password)" >&2; exit 2; }
 
+# Whatever a tool prints, the exact secrets this run holds (the key, and any variable named like a token, key, secret or
+# password) are replaced, in the forms an error message gives them back: raw, JSON-escaped, url-encoded, base64 at any
+# alignment, hex. RUNNER_SECRET carries the key to the filter alone.
+redact() {
+  RUNNER_SECRET=$token python3 -I -c '
+import base64, json, os, re, sys, urllib.parse
+vals = {v for k, v in os.environ.items() if re.search(r"TOKEN|SECRET|PASSWORD|KEY|CREDENTIAL", k, re.I) and len(v) >= 6}
+vals.discard("")
+forms = set()
+for v in vals:
+    b = v.encode()
+    forms |= {v, json.dumps(v)[1:-1], urllib.parse.quote(v, safe=""), urllib.parse.quote_plus(v), b.hex(), b.hex().upper()}
+    for enc in (base64.b64encode, base64.urlsafe_b64encode):
+        for pad, lead in ((0, 0), (1, 2), (2, 3)):
+            e = enc(b"x" * pad + b).decode().rstrip("=")
+            forms |= {e[lead:], e[lead:-2]}
+forms = sorted((f for f in forms if len(f) >= 6), key=len, reverse=True)
+for line in sys.stdin.buffer:
+    text = line.decode("utf-8", "surrogateescape")
+    for f in forms:
+        text = text.replace(f, "<redacted>")
+    sys.stdout.buffer.write(text.encode("utf-8", "surrogateescape")); sys.stdout.buffer.flush()
+'
+}
+exec > >(redact) 2> >(redact >&2)
+
 # sql files, joined and wrapped in one transaction; prints the API answer. It succeeds only on a 2xx whose body is the
 # JSON list of rows the query endpoint returns: a dead network, a 401, an HTML error page or an empty body all fail.
 run() {
@@ -70,6 +96,8 @@ else
   if [ $status = ok ]; then v=$(run "$dir/verify.sql") || status=verify-failed; fi
   [ $status != ok ] || [ "$v1" = "$v" ] || status=reapply-changed-state
 fi
+# What the log keeps is redacted like what is printed.
+a1=$(printf '%s' "$a1" | redact); a2=$(printf '%s' "$a2" | redact); v=$(printf '%s' "$v" | redact); r=$(printf '%s' "$r" | redact)
 python3 -I -c 'import json,sys; print(json.dumps(dict(zip(["at","ref","dir","task","mode","status","sha256","apply","reapply","verify","restore","ensayo","auto"], sys.argv[1:]))))' \
   "$stamp" "$ref" "$(cd "$dir" && pwd -P)" "$task" "$mode" "$status" "$hashes" "$a1" "$a2" "$v" "$r" "${PROD_APPLY_ENSAYO:-unknown}" "${PROD_APPLY_AUTO_STAMP:-}" >> "$log"
 echo "status: $status"; echo "apply: $a1"; echo "reapply: $a2"; echo "verify: $v"; [ -z "$r" ] || echo "restore: $r"

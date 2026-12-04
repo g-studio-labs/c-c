@@ -40,7 +40,34 @@ fi
 : "${FULL_ACCESS_OP_REF:?FULL_ACCESS_OP_REF is not set (the apply credentials file)}"
 token=$(op read "$FULL_ACCESS_OP_REF" 2>/dev/null)
 [ -n "$token" ] || { echo "no key (1Password)" >&2; exit 2; }
-supa() { SUPABASE_ACCESS_TOKEN=$token "${cli[@]}" "$@"; }
+# Whatever a tool prints, the exact secrets this run holds (the key, and any variable named like a token, key, secret or
+# password) are replaced, in the forms an error message gives them back: raw, JSON-escaped, url-encoded, base64 at any
+# alignment, hex. RUNNER_SECRET carries the key to the filter alone.
+redact() {
+  RUNNER_SECRET=$token python3 -I -c '
+import base64, json, os, re, sys, urllib.parse
+vals = {v for k, v in os.environ.items() if re.search(r"TOKEN|SECRET|PASSWORD|KEY|CREDENTIAL", k, re.I) and len(v) >= 6}
+vals.discard("")
+forms = set()
+for v in vals:
+    b = v.encode()
+    forms |= {v, json.dumps(v)[1:-1], urllib.parse.quote(v, safe=""), urllib.parse.quote_plus(v), b.hex(), b.hex().upper()}
+    for enc in (base64.b64encode, base64.urlsafe_b64encode):
+        for pad, lead in ((0, 0), (1, 2), (2, 3)):
+            e = enc(b"x" * pad + b).decode().rstrip("=")
+            forms |= {e[lead:], e[lead:-2]}
+forms = sorted((f for f in forms if len(f) >= 6), key=len, reverse=True)
+for line in sys.stdin.buffer:
+    text = line.decode("utf-8", "surrogateescape")
+    for f in forms:
+        text = text.replace(f, "<redacted>")
+    sys.stdout.buffer.write(text.encode("utf-8", "surrogateescape")); sys.stdout.buffer.flush()
+'
+}
+exec > >(redact) 2> >(redact >&2)
+# The CLI reads supabase/config.toml of the package and echoes what env(NAME) in it resolves to: it gets one variable and
+# nothing else of what this runner holds (apply.service's EnvironmentFile has the 1Password token).
+supa() { env -i PATH="$PATH" HOME="$HOME" SUPABASE_ACCESS_TOKEN="$token" "${cli[@]}" "$@"; }
 
 api() { curl -sS -H "Authorization: Bearer $token" "https://api.supabase.com/v1/projects/$ref/$1"; }
 live_meta() { api "functions/$fn" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(json.dumps(d if d.get("slug") else {}))'; }
@@ -53,7 +80,7 @@ deploy_from() {  # $1 = dir, $2 = verify_jwt (true|false)
   local flag=(); [ "$2" = false ] && flag=(--no-verify-jwt)
   # npm reads .npmrc and the CLI reads config of the directory it runs in: run from an empty one of ours, aim it at the package.
   local tool; tool=$(mktemp -d)
-  (cd "$tool" && supa functions deploy "$fn" --project-ref "$ref" --use-api --yes --workdir "$1" "${flag[@]}" 2>&1 | grep -vi token)
+  (cd "$tool" && supa functions deploy "$fn" --project-ref "$ref" --use-api --yes --workdir "$1" "${flag[@]}" 2>&1)
   rm -rf "$tool"
 }
 answers() {  # no 5xx and no connection error on an anonymous call; a cold start gets three tries
@@ -98,7 +125,7 @@ before=$(live_meta); v_before=$(field "$before" version)
 if [ "$mode" = restore ]; then
   [ -s "$src/meta.json" ] || { echo "REFUSED: $src is not a backup (no meta.json)" >&2; exit 2; }
   if [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["absent"])' "$src/meta.json")" = True ]; then
-    (cd "$src" && supa functions delete "$fn" --project-ref "$ref" --yes 2>&1 | grep -vi token) || true
+    (cd "$src" && supa functions delete "$fn" --project-ref "$ref" --yes 2>&1) || true
     after=$(live_meta)
     if [ "$after" = "{}" ]; then record ok "$v_before" none "$src" - "function did not exist before; deleted"; exit 0; fi
     record restore-failed "$v_before" "$(field "$after" version)" "$src" - "delete did not take"; exit 1
