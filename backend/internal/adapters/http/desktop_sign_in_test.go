@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -36,10 +37,14 @@ y aun así no entra).
 const anaPassword = "ana-de-siempre"
 
 type desktopFixture struct {
-	db  *gorm.DB
-	r   *chi.Mux
-	mu  sync.Mutex
-	now time.Time
+	db *gorm.DB
+	// admin y name: la base de fuera y el nombre de la desechable, para poder
+	// cortar sus conexiones si una prueba la deja colgada.
+	admin *gorm.DB
+	name  string
+	r     *chi.Mux
+	mu    sync.Mutex
+	now   time.Time
 }
 
 func (f *desktopFixture) clock() time.Time {
@@ -105,7 +110,7 @@ func desktopSetup(t *testing.T) *desktopFixture {
 			t.Fatalf("la fixture no se pudo insertar: %v", q.Error)
 		}
 	}
-	f := &desktopFixture{db: db, now: now}
+	f := &desktopFixture{db: db, admin: admin, name: name, now: now}
 	r := chi.NewRouter()
 	initAuthRoutes(db, r, events.NewHub(), f.clock)
 	f.r = r
@@ -287,6 +292,228 @@ func TestTwoExchangesAtOnceMakeOneSession(t *testing.T) {
 	f.db.Model(&domain.RefreshSession{}).Where("user_id = 'u-ana'").Count(&sessions)
 	if ok != 1 || sessions != 1 {
 		t.Fatalf("%d canjes buenos y %d sesiones (%v); se esperaba uno y una", ok, sessions, codes)
+	}
+}
+
+// lockWaiters: cuántas conexiones de la base desechable esperan un bloqueo.
+func (f *desktopFixture) lockWaiters() int64 {
+	var c int64
+	f.admin.Raw("SELECT count(*) FROM pg_stat_activity WHERE datname = ? AND wait_event_type = 'Lock'", f.name).Scan(&c)
+	return c
+}
+
+// until espera a que se cumpla cond, o falla al vencer ctx. Sólo detecta un
+// cuelgue: el resultado lo decide la condición, no el reloj.
+func until(ctx context.Context, t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for !cond() {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("no pasó: %s", what)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+}
+
+// Más canjes a la vez del mismo código que conexiones tiene el pool: tienen
+// que terminar, con una sola sesión. Rotura que atrapa: pedir otra conexión al
+// pool (abrir o apuntar la sesión) con la fila del código bloqueada. Cada canje
+// que espera el bloqueo retiene la suya y quien lo tiene no encuentra una
+// libre: interbloqueo, y con el pool de producción, toda la API colgada.
+//
+// Para que no dependa de quién llega antes, la prueba bloquea la fila del
+// código por su cuenta y no la suelta hasta que las cuatro conexiones del pool
+// esperan en ella y hay más canjes en cola por una conexión: así, quien gane
+// el bloqueo se encuentra el pool lleno, siempre.
+func TestExchangesBeyondThePoolSizeDoNotHangTheAPI(t *testing.T) {
+	f := desktopSetup(t)
+	const conns, n = 4, 16
+	inner, err := f.db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := verifierFor("pool")
+	code := codeOf(t, f.approve(t, f.start(t, v)))
+	// Una más para el bloqueo de la prueba.
+	inner.SetMaxOpenConns(conns + 1)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	hold := f.db.Begin()
+	if err := hold.Exec("SELECT id FROM desktop_sign_in_requests WHERE code_hash IS NOT NULL FOR UPDATE").Error; err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	defer func() {
+		if !released {
+			hold.Rollback()
+		}
+	}()
+
+	codes := make([]int, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			codes[i] = f.exchange(t, code, v).Code
+		}(i)
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+
+	until(ctx, t, "las conexiones del pool esperan la fila y hay canjes en cola", func() bool {
+		return f.lockWaiters() >= conns && inner.Stats().WaitCount > 0
+	})
+	hold.Commit()
+	released = true
+
+	select {
+	case <-done:
+	case <-ctx.Done():
+		stats := inner.Stats()
+		// Cortar las conexiones colgadas, o el cierre de la fixture esperaría
+		// para siempre a que terminen.
+		f.admin.Exec("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = ?", f.name)
+		t.Fatalf("%d canjes a la vez con un pool de %d no terminaron: interbloqueo (%+v)", n, conns, stats)
+	}
+	ok := 0
+	for _, c := range codes {
+		if c == http.StatusOK {
+			ok++
+		}
+	}
+	var sessions int64
+	f.db.Model(&domain.RefreshSession{}).Where("user_id = 'u-ana'").Count(&sessions)
+	if ok != 1 || sessions != 1 {
+		t.Fatalf("%d canjes buenos y %d sesiones (%v); se esperaba uno y una", ok, sessions, codes)
+	}
+	var live int64
+	f.db.Model(&domain.RefreshSession{}).Where("user_id = 'u-ana' AND revoked_at IS NULL").Count(&live)
+	if live != 0 {
+		t.Errorf("tras %d repeticiones la sesión sigue viva", n-1)
+	}
+}
+
+// Una repetición que llega justo cuando el canje bueno ya quemó el código pero
+// aún no apuntó su refresh tiene que revocar esa sesión igual. La prueba la
+// pone ahí sin depender de la suerte: bloquea `refresh_sessions` desde otra
+// conexión, espera a que el canje se quede parado apuntando el refresh, lanza
+// la repetición y espera a que termine o se quede esperando la fila. Rotura
+// que atrapa: apuntar el refresh después de confirmar la quema (la repetición
+// lee la familia, no la encuentra, no revoca nada, y la sesión sale viva).
+func TestAReplayInTheMiddleOfAnExchangeStillRevokes(t *testing.T) {
+	f := desktopSetup(t)
+	v := verifierFor("mid")
+	code := codeOf(t, f.approve(t, f.start(t, v)))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	lock := f.db.Begin()
+	if err := lock.Exec("LOCK TABLE refresh_sessions IN EXCLUSIVE MODE").Error; err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	defer func() {
+		if !released {
+			lock.Rollback()
+		}
+	}()
+
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() { first <- f.exchange(t, code, v) }()
+	until(ctx, t, "el canje bueno se para al apuntar el refresh", func() bool { return f.lockWaiters() >= 1 })
+
+	second := make(chan *httptest.ResponseRecorder, 1)
+	go func() { second <- f.exchange(t, code, v) }()
+	var replay *httptest.ResponseRecorder
+	until(ctx, t, "la repetición termina o espera la fila", func() bool {
+		select {
+		case replay = <-second:
+			return true
+		default:
+			return f.lockWaiters() >= 2
+		}
+	})
+	lock.Commit()
+	released = true
+
+	var win *httptest.ResponseRecorder
+	select {
+	case win = <-first:
+	case <-ctx.Done():
+		t.Fatal("el canje bueno no terminó")
+	}
+	if replay == nil {
+		select {
+		case replay = <-second:
+		case <-ctx.Done():
+			t.Fatal("la repetición no terminó")
+		}
+	}
+	if win.Code != http.StatusOK || replay.Code != http.StatusBadRequest {
+		t.Fatalf("canje %d y repetición %d; se esperaba 200 y 400", win.Code, replay.Code)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/refresh", nil)
+	req.Header.Set("Authorization", "Bearer "+sessionOf(t, win).RefreshToken)
+	rec := httptest.NewRecorder()
+	f.r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("la sesión del código repetido sigue viva: el refresh → %d", rec.Code)
+	}
+}
+
+// Con el limitador del login bloqueado para una IP, el canje contesta 429 y no
+// toca el código: desde otra IP sigue valiendo. Roturas que atrapa: no mirar
+// el limitador en el canje; mirarlo después de quemar el código.
+func TestTheExchangeIsRefusedWhileTheLimiterIsLocked(t *testing.T) {
+	f := desktopSetup(t)
+	v := verifierFor("429")
+	code := codeOf(t, f.approve(t, f.start(t, v)))
+	const ip = "198.51.100.9"
+	body := func(c string) string { return fmt.Sprintf(`{"code":%q,"codeVerifier":%q}`, c, v) }
+	bogus := strings.Repeat("z", 43)
+	for i := 0; i < 30; i++ {
+		if rec := f.post(t, "desktop/token", body(bogus), ip, ""); rec.Code != http.StatusBadRequest {
+			t.Fatalf("fallo %d → %d %s", i+1, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := f.post(t, "desktop/token", body(code), ip, ""); rec.Code != http.StatusTooManyRequests || errorOf(rec) != "rate-limited" {
+		t.Fatalf("con la IP bloqueada, un código bueno → %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := f.post(t, "desktop/token", body(code), "198.51.100.10", ""); rec.Code != http.StatusOK {
+		t.Fatalf("el mismo código desde otra IP → %d %s (el 429 lo quemó)", rec.Code, rec.Body.String())
+	}
+}
+
+// Empezar un pedido barre los de hace más de un día, y sólo esos. Un código
+// canjeado hace un rato que vuelve después de que alguien empezara otro pedido
+// tiene que seguir revocando su sesión. Roturas que atrapa: barrer todo lo
+// caducado (la repetición ya no encuentra a quién revocar); no barrer nada.
+func TestPruneOnlyDropsWhatIsOverADayOld(t *testing.T) {
+	f := desktopSetup(t)
+	session, code, v := f.signIn(t, "prune")
+
+	f.advance(2 * time.Hour)
+	f.start(t, verifierFor("otro"))
+	if rec := f.exchange(t, code, v); rec.Code != http.StatusBadRequest || errorOf(rec) != "code-invalid" {
+		t.Fatalf("la repetición → %d %s", rec.Code, rec.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/refresh", nil)
+	req.Header.Set("Authorization", "Bearer "+session.RefreshToken)
+	rec := httptest.NewRecorder()
+	f.r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("tras barrer, la repetición no revocó: el refresh → %d", rec.Code)
+	}
+
+	f.advance(25 * time.Hour)
+	f.start(t, verifierFor("tercero"))
+	var n int64
+	f.db.Model(&domain.DesktopSignInRequest{}).Count(&n)
+	if n != 1 {
+		t.Errorf("quedan %d pedidos; los de hace más de un día se tenían que ir y sólo quedar el nuevo", n)
 	}
 }
 
