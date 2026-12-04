@@ -1,0 +1,132 @@
+---
+# Takes the foundry users, their processes and what the role put on the host
+# away, in the opposite order it was built. It never touches /srv itself, the
+# data disk and its mount, zram, systemd-oomd (package, service, config), SSH,
+# ufw or anything of stage 1. Only users named <prefix>-* whose home is under
+# <foundry_root>/home are removed. Safe to run twice: the second run finds nothing.
+- name: Prefix of every name on the host
+  ansible.builtin.import_tasks: prefix.yml
+
+- name: Numeric ids and homes of every user
+  ansible.builtin.getent: {database: passwd}
+  check_mode: false
+
+- name: The users to remove
+  ansible.builtin.set_fact:
+    foundry_td_users: >-
+      {{ ansible_facts['getent_passwd'] | dict2items
+         | selectattr('key', 'match', '^' ~ foundry_prefix ~ '-')
+         | selectattr('value.4', 'match', '^' ~ foundry_root ~ '/home/') | list }}
+
+# file: state=absent follows nothing into a mount, but a mount point would just
+# fail to unlink after its contents were gone: stop before deleting anything.
+- name: Directories to remove are not mount points
+  ansible.builtin.command: mountpoint -q {{ item }}
+  register: foundry_td_mounts
+  changed_when: false
+  check_mode: false
+  failed_when: foundry_td_mounts.rc == 0
+  loop: ["{{ foundry_root }}", "{{ foundry_root }}/home", "{{ foundry_root }}/tmp", "{{ foundry_root }}/shared"]
+
+- name: No linger
+  ansible.builtin.command: loginctl disable-linger {{ item.key }}
+  args: {removes: "/var/lib/systemd/linger/{{ item.key }}"}
+  loop: "{{ foundry_td_users }}"
+  loop_control: {label: "{{ item.key }}"}
+  when: not ansible_check_mode
+
+- name: User managers stopped
+  ansible.builtin.systemd_service:
+    name: "user@{{ item.value[1] }}.service"
+    state: stopped
+  loop: "{{ foundry_td_users }}"
+  loop_control: {label: "{{ item.key }}"}
+  when: not ansible_check_mode
+
+- name: Every process of the users is killed
+  ansible.builtin.shell:
+    cmd: |
+      loginctl terminate-user {{ item.key }} || true
+      pkill -KILL -u {{ item.key }} || true
+      for _ in $(seq 20); do pgrep -u {{ item.key }} >/dev/null || exit 0; sleep 0.5; done
+      echo "processes of {{ item.key }} survive" >&2; exit 1
+    executable: /bin/bash
+  loop: "{{ foundry_td_users }}"
+  loop_control: {label: "{{ item.key }}"}
+  when: not ansible_check_mode
+
+- name: Rootless Docker state is gone before the home
+  ansible.builtin.file:
+    path: "{{ item.0.value[4] }}/{{ item.1 }}"
+    state: absent
+  loop: "{{ foundry_td_users | product(['.local/share/docker', '.config/docker', '.config/systemd/user/docker.service']) | list }}"
+  loop_control: {label: "{{ item.0.key }}/{{ item.1 }}"}
+  when: not ansible_check_mode
+
+- name: Crontab and at jobs of the users
+  ansible.builtin.shell:
+    cmd: |
+      rm -f /var/spool/cron/crontabs/{{ item.key }}
+      find /var/spool/cron/atjobs -maxdepth 1 -type f -user {{ item.key }} -delete 2>/dev/null || true
+  loop: "{{ foundry_td_users }}"
+  loop_control: {label: "{{ item.key }}"}
+  when: not ansible_check_mode
+
+- name: Users and their homes
+  ansible.builtin.user: {name: "{{ item.key }}", state: absent, remove: true}
+  loop: "{{ foundry_td_users }}"
+  loop_control: {label: "{{ item.key }}"}
+  when: not ansible_check_mode
+
+- name: Group
+  ansible.builtin.group: {name: "{{ foundry_group }}", state: absent}
+  when: not ansible_check_mode
+
+- name: Login shell
+  ansible.builtin.file: {path: "{{ foundry_shell }}", state: absent}
+
+- name: Login shell is no longer listed
+  ansible.builtin.lineinfile: {path: /etc/shells, line: "{{ foundry_shell }}", state: absent}
+
+- name: Drop-ins of each user manager and user slice
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item.1 | replace('UID', item.0.value[1]) }}"
+    state: absent
+  loop: "{{ foundry_td_users | product(['user@UID.service.d', 'user-UID.slice.d']) | list }}"
+  loop_control: {label: "{{ item.0.key }} {{ item.1 }}"}
+
+# The ops login's slice drop-in directory is not ours: only our file goes.
+- name: Drop-in files of the slices and of the login scopes
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "/etc/systemd/system/user.slice.d/50-{{ foundry_prefix }}.conf"
+    - "/etc/systemd/system/system.slice.d/50-{{ foundry_prefix }}.conf"
+    - "/etc/systemd/system/session-.scope.d/50-{{ foundry_prefix }}.conf"
+    - "/etc/systemd/system/user-{{ (ansible_facts['getent_passwd'].get(foundry_ops_user) or ['', '0'])[1] }}.slice.d/50-{{ foundry_prefix }}-ops.conf"
+
+- name: No entry of the users in cron.allow or at.allow
+  ansible.builtin.lineinfile:
+    path: "{{ item }}"
+    regexp: "^{{ foundry_prefix }}-"
+    state: absent
+  loop: [/etc/cron.allow, /etc/at.allow]
+
+- name: Directories on the data disk
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ foundry_root }}/home"
+    - "{{ foundry_root }}/tmp"
+    - "{{ foundry_root }}/shared"
+
+# rmdir fails on a directory that still holds something: that is the guard.
+- name: The prefix directory goes only when empty
+  ansible.builtin.command: rmdir {{ foundry_root }}
+  args: {removes: "{{ foundry_root }}"}
+
+- name: systemd reads the units
+  ansible.builtin.systemd_service: {daemon_reload: true}
+  when: not ansible_check_mode

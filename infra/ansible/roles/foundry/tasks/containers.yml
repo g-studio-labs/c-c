@@ -1,5 +1,5 @@
 ---
-# Rootless Docker, one daemon per fleet user, and no system daemon at all.
+# Rootless Docker, one daemon per foundry user, and no system daemon at all.
 # Membership of the docker group is root on the host; a rootless dockerd runs
 # as the user, under its manager, so its containers count against the user's
 # slice and oomd. Docker rather than Podman because the Supabase CLI and
@@ -17,7 +17,7 @@
     state: present
     install_recommends: false
     lock_timeout: 180
-  when: not (ansible_check_mode and fleet_repos is changed)
+  when: not (ansible_check_mode and foundry_repos is changed)
 
 - name: No system Docker daemon (its socket is root for whoever reaches it)
   ansible.builtin.systemd_service:
@@ -40,7 +40,7 @@
     group: root
     mode: "0644"
     content: |
-      # Managed by Ansible: c-c infra/ansible, role fleet
+      # Managed by Ansible: c-c infra/ansible
       abi <abi/4.0>,
       include <tunables/global>
 
@@ -49,34 +49,34 @@
 
         include if exists <local/usr.bin.rootlesskit>
       }
-  register: fleet_rootlesskit_profile
+  register: foundry_rootlesskit_profile
 
 - name: AppArmor loads it
   ansible.builtin.command: apparmor_parser -r /etc/apparmor.d/usr.bin.rootlesskit
-  when: fleet_rootlesskit_profile is changed and not ansible_check_mode
+  when: foundry_rootlesskit_profile is changed and not ansible_check_mode
 
 - name: The user bus is up (runc's systemd cgroup driver talks to it)
   ansible.builtin.systemd_service:
     name: dbus.socket
     scope: user
     state: started
-  become_user: "fleet-{{ item.name }}"
+  become_user: "{{ foundry_prefix }}-{{ item.name }}"
   environment:
-    XDG_RUNTIME_DIR: "/run/user/{{ fleet_uid[item.name] }}"
-  loop: "{{ fleet_users }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ foundry_uid[item.name] }}"
+  loop: "{{ foundry_users }}"
   loop_control: {label: "{{ item.name }}"}
   when: not ansible_check_mode
 
 - name: Rootless dockerd for each user, under its user manager
   ansible.builtin.command: dockerd-rootless-setuptool.sh install
   args:
-    creates: "{{ fleet_root }}/home/fleet-{{ item.name }}/.config/systemd/user/docker.service"
-  become_user: "fleet-{{ item.name }}"
+    creates: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.name }}/.config/systemd/user/docker.service"
+  become_user: "{{ foundry_prefix }}-{{ item.name }}"
   environment:
-    HOME: "{{ fleet_root }}/home/fleet-{{ item.name }}"
-    XDG_RUNTIME_DIR: "/run/user/{{ fleet_uid[item.name] }}"
-    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ fleet_uid[item.name] }}/bus"
-  loop: "{{ fleet_users }}"
+    HOME: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.name }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ foundry_uid[item.name] }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ foundry_uid[item.name] }}/bus"
+  loop: "{{ foundry_users }}"
   loop_control: {label: "{{ item.name }}"}
   when: not ansible_check_mode
 
@@ -86,10 +86,10 @@
     scope: user
     state: started
     enabled: true
-  become_user: "fleet-{{ item.name }}"
+  become_user: "{{ foundry_prefix }}-{{ item.name }}"
   environment:
-    XDG_RUNTIME_DIR: "/run/user/{{ fleet_uid[item.name] }}"
-    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ fleet_uid[item.name] }}/bus"
-  loop: "{{ fleet_users }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ foundry_uid[item.name] }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ foundry_uid[item.name] }}/bus"
+  loop: "{{ foundry_users }}"
   loop_control: {label: "{{ item.name }}"}
   when: not ansible_check_mode

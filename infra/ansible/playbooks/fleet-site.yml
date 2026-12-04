@@ -1,8 +1,0 @@
----
-# The host for the team's unattended Claude Code sessions (roles/fleet). Any
-# server with a spare data disk; stage 1 (server-baseline) first. Idempotent.
-- name: Fleet of Claude Code sessions
-  hosts: all
-  become: true
-  roles:
-    - {role: fleet, tags: [fleet]}

@@ -5,6 +5,8 @@
 # person and in total (user.slice) for memory, CPU and tasks, zram +
 # systemd-oomd so pressure kills a session instead of freezing the host, and homes, tmp and container storage on the data disk, never on /.
 # SSH, ufw and the rest of stage 1 (server-baseline) are not touched here.
+- name: Prefix of every name on the host
+  ansible.builtin.import_tasks: prefix.yml
 - name: Data disk on /srv
   ansible.builtin.import_tasks: disk.yml
 - name: zram and systemd-oomd

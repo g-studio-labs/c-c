@@ -2817,8 +2817,8 @@ playbooks:
         assert!(verify.contains("'aviso: se puede mandar' not in check.stdout"), "la verificación sólo mira el token");
     }
 
-    fn fleet_tasks(file: &str) -> Vec<serde_yaml::Value> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible/roles/fleet/tasks");
+    fn foundry_tasks(file: &str) -> Vec<serde_yaml::Value> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible/roles/foundry/tasks");
         ansible_tasks(&std::fs::read_to_string(root.join(file)).unwrap())
     }
 
@@ -2858,86 +2858,86 @@ playbooks:
     }
 
     // On 03-12 eight reviewers with Playwright and Supabase ran José's laptop
-    // out of memory and it froze until rebooted. On sf the fleet total sits on
+    // out of memory and it froze until rebooted. On sf the foundry total sits on
     // user.slice, capped below the host's 23.5 GiB, each person on their
     // user-UID.slice, and systemd-oomd kills the worst session under sustained
     // pressure, with zram as the cushion before that. The managers must stay
     // in user-UID.slice: systemd reads the owning uid from that name, and under
-    // a custom fleet.slice rootless runc took itself for root and no container
+    // a custom foundry.slice rootless runc took itself for root and no container
     // started (sf, 03-12). Files are compared line by line, so an added or
     // altered line fails; the per-person tasks must run for every user that
     // exists (exact `when`); logins must go through systemd-run and the verify
     // must read the login's cgroup.
     #[test]
-    fn fleet_sessions_are_capped_and_pressure_kills_a_session_not_the_host() {
-        let users = fleet_tasks("users.yml");
+    fn foundry_sessions_are_capped_and_pressure_kills_a_session_not_the_host() {
+        let users = foundry_tasks("users.yml");
         assert_eq!(
             body_lines(copy_content(&users, "/etc/systemd/system/user.slice.d/")),
             [
                 "[Slice]",
                 "MemoryAccounting=yes",
-                "MemoryHigh={{ fleet_memory_high }}",
-                "MemoryMax={{ fleet_memory_max }}",
-                "MemorySwapMax={{ fleet_swap_max }}",
-                "CPUWeight={{ fleet_cpu_weight }}",
-                "CPUQuota={{ fleet_cpu_quota }}",
-                "TasksMax={{ fleet_tasks_max }}",
+                "MemoryHigh={{ foundry_memory_high }}",
+                "MemoryMax={{ foundry_memory_max }}",
+                "MemorySwapMax={{ foundry_swap_max }}",
+                "CPUWeight={{ foundry_cpu_weight }}",
+                "CPUQuota={{ foundry_cpu_quota }}",
+                "TasksMax={{ foundry_tasks_max }}",
                 "ManagedOOMMemoryPressure=kill",
-                "ManagedOOMMemoryPressureLimit={{ fleet_oomd_pressure_limit }}",
+                "ManagedOOMMemoryPressureLimit={{ foundry_oomd_pressure_limit }}",
                 "ManagedOOMSwap=kill",
             ]
         );
-        assert_eq!(body_lines(copy_content(&users, "/etc/systemd/system/system.slice.d/")), ["[Slice]", "MemoryLow={{ fleet_system_memory_low }}"]);
-        assert_eq!(body_lines(copy_content(&users, "50-fleet-ops.conf")), ["[Slice]", "ManagedOOMPreference=omit"]);
+        assert_eq!(body_lines(copy_content(&users, "/etc/systemd/system/system.slice.d/")), ["[Slice]", "MemoryLow={{ foundry_system_memory_low }}"]);
+        assert_eq!(body_lines(copy_content(&users, "50-{{ foundry_prefix }}-ops.conf")), ["[Slice]", "ManagedOOMPreference=omit"]);
         assert_eq!(
             task_named(&users, "The ops login slice is never an oomd victim")["ansible.builtin.copy"]["dest"].as_str(),
-            Some("/etc/systemd/system/user-{{ ansible_facts['getent_passwd'][fleet_ops_user][1] }}.slice.d/50-fleet-ops.conf"),
+            Some("/etc/systemd/system/user-{{ ansible_facts['getent_passwd'][foundry_ops_user][1] }}.slice.d/50-{{ foundry_prefix }}-ops.conf"),
             "the omit must sit on the ops user's own slice"
         );
-        assert_eq!(body_lines(copy_content(&users, "/etc/systemd/system/session-.scope.d/50-fleet.conf")), ["[Scope]", "ManagedOOMPreference=omit"], "the ops shell lives in a root-owned session scope, the one oomd honors");
-        assert_eq!(task_named(&users, "Login session scopes are never an oomd victim")["ansible.builtin.copy"]["dest"].as_str(), Some("/etc/systemd/system/session-.scope.d/50-fleet.conf"));
+        assert_eq!(body_lines(copy_content(&users, "/etc/systemd/system/session-.scope.d/50-{{ foundry_prefix }}.conf")), ["[Scope]", "ManagedOOMPreference=omit"], "the ops shell lives in a root-owned session scope, the one oomd honors");
+        assert_eq!(task_named(&users, "Login session scopes are never an oomd victim")["ansible.builtin.copy"]["dest"].as_str(), Some("/etc/systemd/system/session-.scope.d/50-{{ foundry_prefix }}.conf"));
         assert_eq!(task_named(&users, "Drop-in directory of login session scopes")["ansible.builtin.file"]["path"].as_str(), Some("/etc/systemd/system/session-.scope.d"));
         root_owned_config_is_not_writable();
         // cron runs jobs in system.slice, outside every cap: only an allow list
         // of root and the ops user keeps a session from scheduling one.
-        assert_eq!(copy_content(&users, "/etc/cron.allow"), "root\n{{ fleet_ops_user }}\n");
-        assert_eq!(copy_content(&users, "/etc/at.allow"), "root\n{{ fleet_ops_user }}\n");
+        assert_eq!(copy_content(&users, "/etc/cron.allow"), "root\n{{ foundry_ops_user }}\n");
+        assert_eq!(copy_content(&users, "/etc/at.allow"), "root\n{{ foundry_ops_user }}\n");
         assert_eq!(task_named(&users, "Only root and the ops user may use crontab")["ansible.builtin.copy"]["dest"].as_str(), Some("/etc/cron.allow"));
         assert_eq!(task_keys(task_named(&users, "Only root and the ops user may use crontab")), ["ansible.builtin.copy", "name"], "the allow list can be skipped");
         let at = task_named(&users, "Only root and the ops user may use at");
-        assert_eq!(at["when"].as_str(), Some("fleet_at.stat.exists"));
+        assert_eq!(at["when"].as_str(), Some("foundry_at.stat.exists"));
         assert_eq!(task_keys(at), ["ansible.builtin.copy", "name", "when"]);
         assert_eq!(task_named(&users, "at is installed on this host")["ansible.builtin.stat"]["path"].as_str(), Some("/usr/bin/at"));
-        assert_eq!(task_named(&users, "No crontab left by a fleet user")["ansible.builtin.file"], yaml("{path: '/var/spool/cron/crontabs/fleet-{{ item.name }}', state: absent}"));
+        assert_eq!(task_named(&users, "No crontab left by a foundry user")["ansible.builtin.file"], yaml("{path: '/var/spool/cron/crontabs/{{ foundry_prefix }}-{{ item.name }}', state: absent}"));
         assert!(users.iter().all(|t| t.get("ansible.builtin.copy").is_none_or(|c| c["dest"].as_str() != Some("/etc/cron.deny"))), "a deny list lets any new user through");
-        let per_user = copy_content(&users, "/etc/systemd/system/user-{{ fleet_uid[item.name] }}.slice.d/");
+        let per_user = copy_content(&users, "/etc/systemd/system/user-{{ foundry_uid[item.name] }}.slice.d/");
         assert_eq!(
             body_lines(per_user),
-            ["[Slice]", "MemoryHigh={{ fleet_user_memory_high }}", "MemoryMax={{ fleet_user_memory_max }}", "MemorySwapMax={{ fleet_user_swap_max }}", "TasksMax={{ fleet_user_tasks_max }}"]
+            ["[Slice]", "MemoryHigh={{ foundry_user_memory_high }}", "MemoryMax={{ foundry_user_memory_max }}", "MemorySwapMax={{ foundry_user_swap_max }}", "TasksMax={{ foundry_user_tasks_max }}"]
         );
-        let manager = copy_content(&users, ".service.d/50-fleet.conf");
+        let manager = copy_content(&users, ".service.d/50-{{ foundry_prefix }}.conf");
         assert_eq!(
             body_lines(manager),
             [
                 "[Unit]",
-                "RequiresMountsFor={{ fleet_root }}",
+                "RequiresMountsFor={{ foundry_root }}",
                 "[Service]",
                 "Delegate=cpu cpuset io memory pids",
-                "Environment=TMPDIR={{ fleet_root }}/tmp/fleet-{{ item.name }}",
-                "Environment=PATH={{ fleet_root }}/home/fleet-{{ item.name }}/.local/bin:/usr/local/bin:/usr/bin:/bin",
-                "Environment=DOCKER_HOST=unix:///run/user/{{ fleet_uid[item.name] }}/docker.sock",
-                "Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ fleet_uid[item.name] }}/bus",
+                "Environment=TMPDIR={{ foundry_root }}/tmp/{{ foundry_prefix }}-{{ item.name }}",
+                "Environment=PATH={{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.name }}/.local/bin:/usr/local/bin:/usr/bin:/bin",
+                "Environment=DOCKER_HOST=unix:///run/user/{{ foundry_uid[item.name] }}/docker.sock",
+                "Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ foundry_uid[item.name] }}/bus",
             ],
             "the user manager must stay in user-UID.slice, with the disk mounted and the user's environment from root"
         );
-        assert_eq!(task_named(&users, "Drop-in directories of each user manager and user slice")["when"].as_str(), Some("item.0.name in fleet_uid | default({})"));
+        assert_eq!(task_named(&users, "Drop-in directories of each user manager and user slice")["when"].as_str(), Some("item.0.name in foundry_uid | default({})"));
         for name in [
             "The user manager starts only with the disk mounted, and delegates to containers",
             "Each person's cap, on their user slice",
         ] {
-            assert_eq!(task_named(&users, name)["when"].as_str(), Some("item.name in fleet_uid | default({})"), "`{name}` can be skipped");
+            assert_eq!(task_named(&users, name)["when"].as_str(), Some("item.name in foundry_uid | default({})"), "`{name}` can be skipped");
         }
-        let ops = "fleet_ops_user in ansible_facts['getent_passwd'] and not ansible_check_mode";
+        let ops = "foundry_ops_user in ansible_facts['getent_passwd'] and not ansible_check_mode";
         for name in ["Drop-in directory of the ops login slice", "The ops login slice is never an oomd victim"] {
             assert_eq!(task_named(&users, name)["when"].as_str(), Some(ops), "`{name}` can be skipped");
         }
@@ -2945,11 +2945,11 @@ playbooks:
         assert_eq!(restart["ansible.builtin.systemd_service"]["state"].as_str(), Some("restarted"));
         assert_eq!(
             restart["when"].as_str().map(|w| w.split_whitespace().collect::<Vec<_>>().join(" ")),
-            Some("not ansible_check_mode and item.name in (fleet_manager_dropins.results | default([])) | select('changed') | map(attribute='item.name') | list".to_string())
+            Some("not ansible_check_mode and item.name in (foundry_manager_dropins.results | default([])) | select('changed') | map(attribute='item.name') | list".to_string())
         );
         assert!(users.iter().all(|t| !serde_yaml::to_string(t).unwrap().contains("environment.d") || t["ansible.builtin.file"]["state"].as_str() == Some("absent")), "the user's own files must not drive restarts");
 
-        let shell = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible/roles/fleet/templates/fleet-shell.j2")).unwrap();
+        let shell = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible/roles/foundry/templates/shell.j2")).unwrap();
         assert_eq!(shell.lines().next(), Some("#!/bin/bash"));
         assert_eq!(
             body_lines(&shell),
@@ -2957,13 +2957,14 @@ playbooks:
                 "uid=$(id -u)",
                 "export XDG_RUNTIME_DIR=/run/user/$uid",
                 "export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus",
-                "export TMPDIR={{ fleet_root }}/tmp/$(id -un)",
+                "export TMPDIR={{ foundry_root }}/tmp/$(id -un)",
                 "export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock",
                 "export PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin",
                 "login=()",
                 r#"case "$0" in -*) login=(-l) ;; esac"#,
-                r#"if [ -z "${FLEET_IN_SCOPE:-}" ]; then"#,
-                "export FLEET_IN_SCOPE=1",
+                "scope_flag={{ foundry_prefix | upper }}_IN_SCOPE",
+                r#"if [ -z "${!scope_flag:-}" ]; then"#,
+                r#"export "$scope_flag=1""#,
                 r#"exec systemd-run --user --scope --quiet --collect -- /bin/bash "${login[@]}" "$@""#,
                 "fi",
                 r#"exec /bin/bash "${login[@]}" "$@""#,
@@ -2971,32 +2972,32 @@ playbooks:
             "logins would stay outside the user's caps, loop, or lose their login shell"
         );
         let user_task = users.iter().find(|t| t.get("ansible.builtin.user").is_some()).unwrap();
-        assert_eq!(user_task["ansible.builtin.user"]["shell"].as_str(), Some("{{ fleet_shell }}"));
+        assert_eq!(user_task["ansible.builtin.user"]["shell"].as_str(), Some("{{ foundry_shell }}"));
         let shell_install = task_named(&users, "Login shell that lands in the user's slice");
         assert_eq!(
             shell_install["ansible.builtin.template"],
-            yaml("{src: fleet-shell.j2, dest: '{{ fleet_shell }}', owner: root, group: root, mode: '0755'}"),
+            yaml("{src: shell.j2, dest: '{{ foundry_shell }}', owner: root, group: root, mode: '0755'}"),
             "the login shell must be root-owned and not writable by a session"
         );
 
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible");
-        let defaults: serde_yaml::Value = serde_yaml::from_str(&std::fs::read_to_string(root.join("roles/fleet/defaults/main.yml")).unwrap()).unwrap();
+        let defaults: serde_yaml::Value = serde_yaml::from_str(&std::fs::read_to_string(root.join("roles/foundry/defaults/main.yml")).unwrap()).unwrap();
         let d = |k: &str| defaults[k].as_str().unwrap_or_else(|| panic!("no default {k}")).to_string();
-        let (max, high, user, swap) = (gib(&d("fleet_memory_max")), gib(&d("fleet_memory_high")), gib(&d("fleet_user_memory_max")), gib(&d("fleet_swap_max")));
+        let (max, high, user, swap) = (gib(&d("foundry_memory_max")), gib(&d("foundry_memory_high")), gib(&d("foundry_user_memory_max")), gib(&d("foundry_swap_max")));
         assert!(max + swap <= 20.5, "sf has 23.47 GiB: {max}G of memory plus {swap}G of zram (outside the cgroup, as large in RAM when data does not compress) leaves the system under 3 GiB");
-        let zram_gib = defaults["fleet_zram_mb"].as_f64().unwrap() / 1024.0;
-        let swap_limit: f64 = d("fleet_oomd_swap_used_limit").trim_end_matches('%').parse().unwrap();
-        assert!(zram_gib * swap_limit / 100.0 < swap, "ManagedOOMSwap could never fire: the fleet may hold at most {swap}G of the {zram_gib} GiB of zram, oomd acts at {swap_limit}%");
+        let zram_gib = defaults["foundry_zram_mb"].as_f64().unwrap() / 1024.0;
+        let swap_limit: f64 = d("foundry_oomd_swap_used_limit").trim_end_matches('%').parse().unwrap();
+        assert!(zram_gib * swap_limit / 100.0 < swap, "ManagedOOMSwap could never fire: the foundry may hold at most {swap}G of the {zram_gib} GiB of zram, oomd acts at {swap_limit}%");
         assert!(swap >= zram_gib * 0.05, "oomd only picks cgroups using more than 5% of the zram");
         assert_eq!(
-            ["fleet_oomd_pressure_limit", "fleet_oomd_pressure_duration", "fleet_cpu_weight", "fleet_system_memory_low", "fleet_tasks_max", "fleet_shell"].map(|k| defaults[k].as_str().map(String::from).or_else(|| defaults[k].as_i64().map(|n| n.to_string())).unwrap()),
-            ["50%", "20s", "50", "1G", "16384", "/usr/local/bin/fleet-shell"]
+            ["foundry_oomd_pressure_limit", "foundry_oomd_pressure_duration", "foundry_cpu_weight", "foundry_system_memory_low", "foundry_tasks_max", "foundry_shell"].map(|k| defaults[k].as_str().map(String::from).or_else(|| defaults[k].as_i64().map(|n| n.to_string())).unwrap()),
+            ["50%", "20s", "50", "1G", "16384", "/usr/local/bin/{{ foundry_prefix }}-shell"]
         );
-        assert!(high < max && user * 2.0 <= max, "MemoryHigh must throttle before MemoryMax, and one user must not take more than half of the fleet");
-        let quota: u32 = d("fleet_cpu_quota").trim_end_matches('%').parse().unwrap();
-        assert!(quota < 600, "sf has 6 threads: the fleet must leave one to the system");
+        assert!(high < max && user * 2.0 <= max, "MemoryHigh must throttle before MemoryMax, and one user must not take more than half of the foundry");
+        let quota: u32 = d("foundry_cpu_quota").trim_end_matches('%').parse().unwrap();
+        assert!(quota < 600, "sf has 6 threads: the foundry must leave one to the system");
 
-        let memory = fleet_tasks("memory.yml");
+        let memory = foundry_tasks("memory.yml");
         let packages: Vec<&str> = memory
             .iter()
             .find_map(|t| t.get("ansible.builtin.apt").and_then(|a| a["name"].as_sequence()))
@@ -3006,7 +3007,7 @@ playbooks:
             .collect();
         assert_eq!(packages, ["linux-image-generic", "systemd-zram-generator", "systemd-oomd"]);
         let extras = task_named(&memory, "zram module for every installed kernel");
-        assert_eq!(extras["ansible.builtin.apt"]["name"].as_str(), Some("{{ fleet_kernels.stdout_lines | map('regex_replace', '^(.*)$', 'linux-modules-extra-\\1') | list }}"));
+        assert_eq!(extras["ansible.builtin.apt"]["name"].as_str(), Some("{{ foundry_kernels.stdout_lines | map('regex_replace', '^(.*)$', 'linux-modules-extra-\\1') | list }}"));
         let kernels_cmd = cmd_of(task_named(&memory, "Kernels installed on the host"));
         let dpkg = "dpkg-query() { printf '%s\n' 'install ok installed linux-image-6.8.0-147-generic' 'install ok installed linux-image-6.8.0-151-generic' 'deinstall ok config-files linux-image-6.8.0-100-generic' 'unknown ok not-installed linux-image-6.8.0-90-generic' 'install ok half-installed linux-image-6.8.0-80-generic'; }; ";
         assert!(kernels_cmd.contains("${Status} ${Package}"), "the kernel list must carry each package's status");
@@ -3016,17 +3017,17 @@ playbooks:
             .find(|t| t.get("ansible.builtin.systemd_service").is_some_and(|s| s["name"].as_str() == Some("systemd-oomd.service")))
             .expect("systemd-oomd is never started");
         assert_eq!(oomd["ansible.builtin.systemd_service"]["enabled"].as_bool(), Some(true), "oomd would not survive a reboot");
-        assert_eq!(oomd["ansible.builtin.systemd_service"]["state"].as_str(), Some("{{ 'restarted' if fleet_oomd_conf is changed else 'started' }}"), "oomd is not left running");
+        assert_eq!(oomd["ansible.builtin.systemd_service"]["state"].as_str(), Some("{{ 'restarted' if foundry_oomd_conf is changed else 'started' }}"), "oomd is not left running");
         assert_eq!(
-            body_lines(copy_content(&memory, "oomd.conf.d/50-fleet.conf")),
-            ["[OOM]", "SwapUsedLimit={{ fleet_oomd_swap_used_limit }}", "DefaultMemoryPressureDurationSec={{ fleet_oomd_pressure_duration }}"]
+            body_lines(copy_content(&memory, "oomd.conf.d/50-{{ foundry_prefix }}.conf")),
+            ["[OOM]", "SwapUsedLimit={{ foundry_oomd_swap_used_limit }}", "DefaultMemoryPressureDurationSec={{ foundry_oomd_pressure_duration }}"]
         );
         assert!(copy_content(&memory, "zram-generator.conf").contains("compression-algorithm = zstd"));
         assert!(
             !memory.iter().any(|t| t.get("ansible.builtin.systemd_service").is_some_and(|s| s["name"].as_str() == Some("systemd-oomd.service") && s["state"].as_str() == Some("stopped")))
         );
 
-        let verify = std::fs::read_to_string(root.join("playbooks/fleet-verify.yml")).unwrap();
+        let verify = std::fs::read_to_string(root.join("playbooks/foundry-verify.yml")).unwrap();
         for needle in [
             "oomctl",
             "swap-monitored=1",
@@ -3037,31 +3038,31 @@ playbooks:
             "/dev/zram0",
             "systemd-oomd.service",
             r#"grep -q "^0::/user.slice/user-$uid.slice/user@$uid.service/" /proc/$pid/cgroup && echo in-user-slice=yes"#,
-            r#"echo "login=$(sudo -iu fleet-{{ item.name }} -- cat /proc/self/cgroup)""#,
+            r#"echo "login=$(sudo -iu {{ foundry_prefix }}-{{ item.name }} -- cat /proc/self/cgroup)""#,
             r#"item.stdout is search('login=0::/user.slice/user-' ~ uid ~ '.slice/user@' ~ uid ~ '.service/')"#,
-            r#"'swap.max=' ~ (fleet_swap_max | human_to_bytes) in caps.stdout_lines"#,
-            r#"'system.memory.low=' ~ (fleet_system_memory_low | human_to_bytes) in caps.stdout_lines"#,
-            "shared.stdout != '3775 ' ~ fleet_group",
-            r#"'swap-limit=Swap Used Limit: ' ~ (fleet_oomd_swap_used_limit | replace('%', '')) ~ '.00%' in memory.stdout_lines"#,
-            "systemd-run --scope --quiet --unit=session-fleetprobe.scope",
+            r#"'swap.max=' ~ (foundry_swap_max | human_to_bytes) in caps.stdout_lines"#,
+            r#"'system.memory.low=' ~ (foundry_system_memory_low | human_to_bytes) in caps.stdout_lines"#,
+            "shared.stdout != '3775 ' ~ foundry_group",
+            r#"'swap-limit=Swap Used Limit: ' ~ (foundry_oomd_swap_used_limit | replace('%', '')) ~ '.00%' in memory.stdout_lines"#,
+            "systemd-run --scope --quiet --unit=session-probe.scope",
             r#"'session-omit=1' in memory.stdout_lines"#,
             "'home-mode=700' in item.stdout_lines",
             "'tmp-mode=700' in item.stdout_lines",
-            r#"echo "home-mode=$(stat -c %a {{ fleet_root }}/home/fleet-{{ item.name }})""#,
-            r#"echo "tmp-mode=$(stat -c %a {{ fleet_root }}/tmp/fleet-{{ item.name }})""#,
-            r#"'manager-tmpdir=' ~ fleet_root ~ '/tmp/fleet-' ~ item.item.name in item.stdout_lines"#,
-            r#"echo "crontab=$(sudo -iu fleet-{{ item.name }} -- crontab -l 2>&1 || true)""#,
+            r#"echo "home-mode=$(stat -c %a {{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.name }})""#,
+            r#"echo "tmp-mode=$(stat -c %a {{ foundry_root }}/tmp/{{ foundry_prefix }}-{{ item.name }})""#,
+            r#"'manager-tmpdir=' ~ foundry_root ~ '/tmp/' ~ foundry_prefix ~ '-' ~ item.item.name in item.stdout_lines"#,
+            r#"echo "crontab=$(sudo -iu {{ foundry_prefix }}-{{ item.name }} -- crontab -l 2>&1 || true)""#,
             "item.stdout is search('crontab=.*not allowed')",
-            r#"echo "docker-enabled=$(sudo -iu fleet-{{ item.name }} -- systemctl --user is-enabled docker || true)""#,
+            r#"echo "docker-enabled=$(sudo -iu {{ foundry_prefix }}-{{ item.name }} -- systemctl --user is-enabled docker || true)""#,
             "'docker-enabled=enabled' in item.stdout_lines",
             r#"echo "session-procs=$(for p in $(pgrep -u $uid || true); do grep -q '/session-[^/]*\.scope' /proc/$p/cgroup 2>/dev/null && echo $p; done | wc -l)""#,
             "'session-procs=0' in item.stdout_lines",
         ] {
-            assert!(verify.contains(needle), "fleet-verify does not check `{needle}`");
+            assert!(verify.contains(needle), "foundry-verify does not check `{needle}`");
         }
         let m = parse_manifest(&std::fs::read_to_string(root.join(MANIFEST_FILE)).unwrap()).unwrap();
-        let pb = m.playbooks.iter().find(|p| p.id == "fleet").expect("no fleet playbook");
-        assert_eq!(pb.verify.as_deref(), Some("fleet-verify"));
+        let pb = m.playbooks.iter().find(|p| p.id == "foundry").expect("no foundry playbook");
+        assert_eq!(pb.verify.as_deref(), Some("foundry-verify"));
         assert_eq!(pb.become_password_from.as_deref(), Some("OPS_PASSWORD"));
     }
 
@@ -3073,48 +3074,48 @@ playbooks:
     // for an `and`, a dropped or altered line, fails), and so are the commands
     // that feed them, the `when` of mkfs and its flags.
     #[test]
-    fn the_fleet_disk_is_formatted_only_when_it_is_blank() {
-        let tasks = fleet_tasks("disk.yml");
-        let children = "(fleet_disk_lsblk.stdout | from_json).blockdevices[0].children | default([]) | length == 0";
+    fn the_foundry_disk_is_formatted_only_when_it_is_blank() {
+        let tasks = foundry_tasks("disk.yml");
+        let children = "(foundry_disk_lsblk.stdout | from_json).blockdevices[0].children | default([]) | length == 0";
 
         assert_eq!(cmd_of(task_named(&tasks, "Disks that hold /")), r#"set -o pipefail; lsblk -nslo NAME,TYPE "$(findmnt -nvo SOURCE /)" | awk '$2=="disk"{print $1}'"#);
-        assert_eq!(cmd_of(task_named(&tasks, "Type of the fleet disk")), "lsblk -dno TYPE {{ fleet_disk }}");
-        assert_eq!(cmd_of(task_named(&tasks, "What lsblk sees on the fleet disk")), "lsblk -J -o NAME,TYPE,FSTYPE,LABEL,UUID,MOUNTPOINTS {{ fleet_disk }}");
-        assert_eq!(cmd_of(task_named(&tasks, "Signature blkid finds on the device itself")), "blkid -p -o export {{ fleet_disk }}");
-        assert_eq!(cmd_of(task_named(&tasks, "Every signature wipefs finds (lists only, erases nothing)")), "wipefs --no-act --noheadings {{ fleet_disk }}");
+        assert_eq!(cmd_of(task_named(&tasks, "Type of the foundry disk")), "lsblk -dno TYPE {{ foundry_disk }}");
+        assert_eq!(cmd_of(task_named(&tasks, "What lsblk sees on the foundry disk")), "lsblk -J -o NAME,TYPE,FSTYPE,LABEL,UUID,MOUNTPOINTS {{ foundry_disk }}");
+        assert_eq!(cmd_of(task_named(&tasks, "Signature blkid finds on the device itself")), "blkid -p -o export {{ foundry_disk }}");
+        assert_eq!(cmd_of(task_named(&tasks, "Every signature wipefs finds (lists only, erases nothing)")), "wipefs --no-act --noheadings {{ foundry_disk }}");
 
-        let guard = task_named(&tasks, "The fleet disk is a whole disk and not the one holding /");
-        assert_eq!(that_of(guard), ["fleet_root_disk.stdout_lines | length > 0", "fleet_disk_type.stdout | trim == 'disk'", "fleet_disk | basename not in fleet_root_disk.stdout_lines"]);
+        let guard = task_named(&tasks, "The foundry disk is a whole disk and not the one holding /");
+        assert_eq!(that_of(guard), ["foundry_root_disk.stdout_lines | length > 0", "foundry_disk_type.stdout | trim == 'disk'", "foundry_disk | basename not in foundry_root_disk.stdout_lines"]);
         root_disk_guard_runs_on_real_lsblk(&cmd_of(task_named(&tasks, "Disks that hold /")));
         let probe = ["ansible.builtin.command", "changed_when", "check_mode", "name", "register"];
         let blkid = task_named(&tasks, "Signature blkid finds on the device itself");
         assert_eq!(task_keys(blkid), ["ansible.builtin.command", "changed_when", "check_mode", "failed_when", "name", "register"]);
-        assert_eq!(blkid["failed_when"].as_str(), Some("fleet_disk_blkid.rc not in [0, 2]"));
+        assert_eq!(blkid["failed_when"].as_str(), Some("foundry_disk_blkid.rc not in [0, 2]"));
         let wipefs = task_named(&tasks, "Every signature wipefs finds (lists only, erases nothing)");
         assert_eq!(task_keys(wipefs), probe, "a failing wipefs would count as a blank disk");
         let blank = task_named(&tasks, "Is the disk blank");
-        assert_eq!(that_of(blank), [children, "fleet_disk_blkid.rc == 2", "fleet_disk_wipefs.stdout | trim == ''"]);
+        assert_eq!(that_of(blank), [children, "foundry_disk_blkid.rc == 2", "foundry_disk_wipefs.stdout | trim == ''"]);
         let ours = task_named(&tasks, "Is the disk our ext4");
-        assert_eq!(that_of(ours), [children, "fleet_disk_blkid.rc == 0", "'TYPE=ext4' in fleet_disk_blkid.stdout_lines", "('LABEL=' ~ fleet_disk_label) in fleet_disk_blkid.stdout_lines"]);
+        assert_eq!(that_of(ours), [children, "foundry_disk_blkid.rc == 0", "'TYPE=ext4' in foundry_disk_blkid.stdout_lines", "('LABEL=' ~ foundry_disk_label) in foundry_disk_blkid.stdout_lines"]);
         assert_eq!(task_keys(guard), ["ansible.builtin.assert", "name"], "the guard can be skipped or ignored");
         assert_eq!(task_keys(blank), ["ansible.builtin.assert", "ignore_errors", "name", "register"]);
         assert_eq!(task_keys(ours), ["ansible.builtin.assert", "ignore_errors", "name", "register"]);
-        assert_eq!(blank["register"].as_str(), Some("fleet_disk_blank_check"));
-        assert_eq!(ours["register"].as_str(), Some("fleet_disk_ours_check"));
+        assert_eq!(blank["register"].as_str(), Some("foundry_disk_blank_check"));
+        assert_eq!(ours["register"].as_str(), Some("foundry_disk_ours_check"));
 
         let facts = task_named(&tasks, "Blank, ours, or neither");
-        assert_eq!(facts["ansible.builtin.set_fact"]["fleet_disk_blank"].as_str(), Some("{{ fleet_disk_blank_check is succeeded }}"));
-        assert_eq!(facts["ansible.builtin.set_fact"]["fleet_disk_ours"].as_str(), Some("{{ fleet_disk_ours_check is succeeded }}"));
+        assert_eq!(facts["ansible.builtin.set_fact"]["foundry_disk_blank"].as_str(), Some("{{ foundry_disk_blank_check is succeeded }}"));
+        assert_eq!(facts["ansible.builtin.set_fact"]["foundry_disk_ours"].as_str(), Some("{{ foundry_disk_ours_check is succeeded }}"));
         assert_eq!(facts["ansible.builtin.set_fact"].as_mapping().unwrap().len(), 2);
 
         let stop = task_named(&tasks, "Stop when the disk holds something that is not ours");
         assert!(stop.get("ansible.builtin.fail").is_some());
-        assert_eq!(stop["when"].as_str(), Some("not (fleet_disk_blank | bool) and not (fleet_disk_ours | bool)"));
+        assert_eq!(stop["when"].as_str(), Some("not (foundry_disk_blank | bool) and not (foundry_disk_ours | bool)"));
         assert_eq!(task_keys(stop), ["ansible.builtin.fail", "name", "when"]);
 
         let mkfs = task_named(&tasks, "ext4 on the blank disk");
-        assert_eq!(cmd_of(mkfs), "mkfs.ext4 -q -L {{ fleet_disk_label }} -m 1 {{ fleet_disk }}");
-        assert_eq!(mkfs["when"].as_str(), Some("fleet_disk_blank | bool"), "mkfs runs without the disk being blank");
+        assert_eq!(cmd_of(mkfs), "mkfs.ext4 -q -L {{ foundry_disk_label }} -m 1 {{ foundry_disk }}");
+        assert_eq!(mkfs["when"].as_str(), Some("foundry_disk_blank | bool"), "mkfs runs without the disk being blank");
         assert_eq!(task_keys(mkfs), ["ansible.builtin.command", "name", "when"]);
         let forces = |f: &str| if f.starts_with("--") { f == "--force" } else { f.contains('F') };
         for flag in cmd_of(mkfs).split_whitespace().filter(|w| w.starts_with('-')) {
@@ -3126,9 +3127,9 @@ playbooks:
         let at = mkfs_before(&tasks);
         for name in [
             "Disks that hold /",
-            "Type of the fleet disk",
-            "The fleet disk is a whole disk and not the one holding /",
-            "What lsblk sees on the fleet disk",
+            "Type of the foundry disk",
+            "The foundry disk is a whole disk and not the one holding /",
+            "What lsblk sees on the foundry disk",
             "Signature blkid finds on the device itself",
             "Every signature wipefs finds (lists only, erases nothing)",
             "Is the disk blank",
@@ -3138,23 +3139,23 @@ playbooks:
         ] {
             assert!(task_position(&tasks, name) < at, "`{name}` runs after mkfs");
         }
-        assert!(task_position(&tasks, "The fleet disk is a whole disk and not the one holding /") < task_position(&tasks, "What lsblk sees on the fleet disk"));
+        assert!(task_position(&tasks, "The foundry disk is a whole disk and not the one holding /") < task_position(&tasks, "What lsblk sees on the foundry disk"));
         let mount = tasks.iter().find_map(|t| t.get("ansible.posix.mount")).expect("the disk is never mounted");
         assert!(mount["src"].as_str().unwrap().starts_with("UUID="), "mounted by device name, which can change between boots");
         assert_eq!(mount["opts"].as_str(), Some("defaults,noatime,nofail,x-systemd.device-timeout=30s"), "without nofail a missing disk blocks boot and SSH");
         assert_eq!((mount["fstype"].as_str(), mount["state"].as_str()), (Some("ext4"), Some("mounted")));
         assert_eq!(mount["passno"].as_i64(), Some(2), "no fsck of /srv at boot");
         let immutable = task_named(&tasks, "The bare mount point is immutable");
-        assert_eq!(cmd_of(immutable), "mkdir -p {{ fleet_mount }} && { lsattr -d {{ fleet_mount }} | cut -d' ' -f1 | grep -q i || { chattr +i {{ fleet_mount }} && echo set; }; }");
-        assert_eq!(immutable["when"].as_str(), Some("fleet_mounted.rc != 0 and not ansible_check_mode"), "nothing stops writes to / when the disk is missing");
+        assert_eq!(cmd_of(immutable), "mkdir -p {{ foundry_mount }} && { lsattr -d {{ foundry_mount }} | cut -d' ' -f1 | grep -q i || { chattr +i {{ foundry_mount }} && echo set; }; }");
+        assert_eq!(immutable["when"].as_str(), Some("foundry_mounted.rc != 0 and not ansible_check_mode"), "nothing stops writes to / when the disk is missing");
 
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible");
         let m = parse_manifest(&std::fs::read_to_string(root.join(MANIFEST_FILE)).unwrap()).unwrap();
-        let disk = m.playbooks.iter().find(|p| p.id == "fleet").unwrap().vars.iter().find(|v| v.name == "fleet_disk").unwrap();
+        let disk = m.playbooks.iter().find(|p| p.id == "foundry").unwrap().vars.iter().find(|v| v.name == "foundry_disk").unwrap();
         assert!(disk.required && disk.default.is_none(), "a default disk name would be formatted on any server");
-        let defaults = std::fs::read_to_string(root.join("roles/fleet/defaults/main.yml")).unwrap();
-        assert!(!defaults.lines().any(|l| l.starts_with("fleet_disk:")));
-        assert_eq!(task_named(&tasks, "The fleet disk is named")["ansible.builtin.assert"]["that"].as_str(), Some("fleet_disk | default('') is regex('^/dev/[a-z0-9]+$')"));
+        let defaults = std::fs::read_to_string(root.join("roles/foundry/defaults/main.yml")).unwrap();
+        assert!(!defaults.lines().any(|l| l.starts_with("foundry_disk:")));
+        assert_eq!(task_named(&tasks, "The foundry disk is named")["ansible.builtin.assert"]["that"].as_str(), Some("foundry_disk | default('') is regex('^/dev/[a-z0-9]+$')"));
     }
 
     // `lsblk -s` prints the chain from a partition up to its disk as a tree
@@ -3174,9 +3175,9 @@ playbooks:
     }
 
     // Evaluates the three `that` lines of the guard (compared verbatim by the
-    // caller) for a fleet disk against what the command printed.
-    fn guard_passes(fleet_disk: &str, disk_type: &str, root_disks: &[String]) -> bool {
-        let name = fleet_disk.rsplit('/').next().unwrap();
+    // caller) for a foundry disk against what the command printed.
+    fn guard_passes(foundry_disk: &str, disk_type: &str, root_disks: &[String]) -> bool {
+        let name = foundry_disk.rsplit('/').next().unwrap();
         !root_disks.is_empty() && disk_type == "disk" && !root_disks.iter().any(|d| d == name)
     }
 
@@ -3206,9 +3207,9 @@ playbooks:
     // formatter, partitioner or eraser, in any form (command, shell, argv or the
     // filesystem module), and wipefs only when it erases nothing.
     fn no_other_way_to_write_the_disk() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible/roles/fleet/tasks");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible/roles/foundry/tasks");
         for file in std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|f| f.ends_with(".yml")) {
-            for task in fleet_tasks(&file) {
+            for task in foundry_tasks(&file) {
                 let name = task["name"].as_str().unwrap_or_default();
                 let Some(module) = task_module(&task) else {
                     assert!(task.get("block").is_some(), "{file}: `{name}` has no module from the closed list");
@@ -3216,7 +3217,7 @@ playbooks:
                 };
                 if ["ansible.builtin.copy", "ansible.builtin.file", "ansible.builtin.template", "ansible.builtin.lineinfile", "ansible.posix.mount"].contains(&module.as_str()) {
                     let args: String = serde_yaml::to_string(&task[module.as_str()]).unwrap().split_whitespace().collect();
-                    assert!(!args.contains("{{fleet_disk}}") && !args.contains("/dev/"), "{file}: `{name}` ({module}) names a device");
+                    assert!(!args.contains("{{foundry_disk}}") && !args.contains("/dev/"), "{file}: `{name}` ({module}) names a device");
                 }
                 let cmd = cmd_of(&task);
                 let tokens: Vec<&str> = cmd.split(|c: char| !(c.is_alphanumeric() || c == '.' || c == '_' || c == '-')).collect();
@@ -3233,7 +3234,7 @@ playbooks:
         }
     }
 
-    const FLEET_MODULES: [&str; 19] = [
+    const FOUNDRY_MODULES: [&str; 19] = [
         "ansible.builtin.apt",
         "ansible.builtin.assert",
         "ansible.builtin.command",
@@ -3266,7 +3267,7 @@ playbooks:
             if TASK_KEYWORDS.contains(&key) {
                 continue;
             }
-            assert!(FLEET_MODULES.contains(&key), "`{key}` is neither a known keyword nor a module of the closed list");
+            assert!(FOUNDRY_MODULES.contains(&key), "`{key}` is neither a known keyword nor a module of the closed list");
             assert!(found.replace(key.to_string()).is_none(), "two modules in one task");
         }
         found
@@ -3276,14 +3277,17 @@ playbooks:
     // explicitly root:root and not writable by group or others, otherwise a
     // session could rewrite what root loads (a drop-in `ExecStartPre=+` is root).
     fn root_owned_config_is_not_writable() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible/roles/fleet/tasks");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible/roles/foundry/tasks");
         let mut seen = 0;
         for file in std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|f| f.ends_with(".yml")) {
-            for task in fleet_tasks(&file) {
+            for task in foundry_tasks(&file) {
                 for module in ["ansible.builtin.copy", "ansible.builtin.file", "ansible.builtin.template"] {
                     let Some(m) = task.get(module) else { continue };
+                    if m.get("state").and_then(|s| s.as_str()) == Some("absent") {
+                        continue;
+                    }
                     let path = m.get("dest").or_else(|| m.get("path")).and_then(|p| p.as_str()).unwrap_or_default();
-                    if !["/etc/systemd", "/etc/apparmor.d", "/usr/local/bin", "/etc/cron", "/etc/at", "{{ fleet_shell }}"].iter().any(|p| path.starts_with(p)) {
+                    if !["/etc/systemd", "/etc/apparmor.d", "/usr/local/bin", "/etc/cron", "/etc/at", "{{ foundry_shell }}"].iter().any(|p| path.starts_with(p)) {
                         continue;
                     }
                     seen += 1;
@@ -3310,64 +3314,64 @@ playbooks:
     // other per-person and per-disk tasks are compared whole so that a dropped
     // `when`, `creates`, a widened mode or a different key list fails.
     #[test]
-    fn fleet_homes_are_private_and_the_remaining_tasks_are_pinned() {
-        let users = fleet_tasks("users.yml");
+    fn foundry_homes_are_private_and_the_remaining_tasks_are_pinned() {
+        let users = foundry_tasks("users.yml");
         let homes = task_named(&users, "Private homes and tmp on the data disk");
         assert_eq!(
             homes["ansible.builtin.file"],
-            yaml("{path: '{{ item.0 }}/fleet-{{ item.1.name }}', state: directory, owner: 'fleet-{{ item.1.name }}', group: '{{ fleet_group }}', mode: '0700'}")
+            yaml("{path: '{{ item.0 }}/{{ foundry_prefix }}-{{ item.1.name }}', state: directory, owner: '{{ foundry_prefix }}-{{ item.1.name }}', group: '{{ foundry_group }}', mode: '0700'}")
         );
-        assert_eq!(homes["loop"].as_str(), Some("{{ [fleet_root ~ '/home', fleet_root ~ '/tmp'] | product(fleet_users) | list }}"));
+        assert_eq!(homes["loop"].as_str(), Some("{{ [foundry_root ~ '/home', foundry_root ~ '/tmp'] | product(foundry_users) | list }}"));
         assert_eq!(homes["when"].as_str(), Some("not ansible_check_mode"));
         let config = task_named(&users, "Config directories");
         assert_eq!(config["ansible.builtin.file"]["mode"].as_str(), Some("0700"));
-        assert_eq!(config["loop"].as_str(), Some("{{ ['.config', '.ssh'] | product(fleet_users) | list }}"));
+        assert_eq!(config["loop"].as_str(), Some("{{ ['.config', '.ssh'] | product(foundry_users) | list }}"));
 
         let keys = task_named(&users, "Authorized keys, only the ones given");
         assert_eq!(
             keys["ansible.builtin.copy"],
             yaml(
-                r##"{dest: '{{ fleet_root }}/home/fleet-{{ item.name }}/.ssh/authorized_keys', owner: root, group: root, mode: '0644', content: "# Managed by Ansible: role fleet (fleet_users[].authorized_keys)\n{% for key in item.authorized_keys | default([]) %}{{ key }}\n{% endfor %}"}"##
+                r##"{dest: '{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.name }}/.ssh/authorized_keys', owner: root, group: root, mode: '0644', content: "# Managed by Ansible: authorized_keys per user\n{% for key in item.authorized_keys | default([]) %}{{ key }}\n{% endfor %}"}"##
             )
         );
         let acl = task_named(&users, "What is created in shared stays writable by the group");
-        assert_eq!(acl["ansible.posix.acl"], yaml("{path: '{{ fleet_root }}/shared', etype: '{{ item }}', permissions: rwx, default: true, state: present}"));
+        assert_eq!(acl["ansible.posix.acl"], yaml("{path: '{{ foundry_root }}/shared', etype: '{{ item }}', permissions: rwx, default: true, state: present}"));
         assert_eq!(acl["loop"], yaml("[user, group]"), "a default ACL entry for `other` would open shared to everyone");
         let linger = task_named(&users, "Linger");
-        assert_eq!(linger["ansible.builtin.command"].as_str(), Some("loginctl enable-linger fleet-{{ item.name }}"));
-        assert_eq!(linger["args"]["creates"].as_str(), Some("/var/lib/systemd/linger/fleet-{{ item.name }}"));
+        assert_eq!(linger["ansible.builtin.command"].as_str(), Some("loginctl enable-linger {{ foundry_prefix }}-{{ item.name }}"));
+        assert_eq!(linger["args"]["creates"].as_str(), Some("/var/lib/systemd/linger/{{ foundry_prefix }}-{{ item.name }}"));
         assert_eq!(linger["when"].as_str(), Some("not ansible_check_mode"));
-        assert_eq!(linger["loop"].as_str(), Some("{{ fleet_users }}"));
+        assert_eq!(linger["loop"].as_str(), Some("{{ foundry_users }}"));
         let up = task_named(&users, "Every user manager is up");
-        assert_eq!(up["when"].as_str(), Some("not ansible_check_mode and item.name in fleet_uid | default({})"));
+        assert_eq!(up["when"].as_str(), Some("not ansible_check_mode and item.name in foundry_uid | default({})"));
 
-        let disk = fleet_tasks("disk.yml");
+        let disk = foundry_tasks("disk.yml");
         let empty = task_named(&disk, "The mount point is empty before the first mount");
-        assert_eq!(cmd_of(empty), r#"test -z "$(find {{ fleet_mount }} -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)""#);
-        assert_eq!(empty["when"].as_str(), Some("fleet_mounted.rc != 0"));
+        assert_eq!(cmd_of(empty), r#"test -z "$(find {{ foundry_mount }} -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)""#);
+        assert_eq!(empty["when"].as_str(), Some("foundry_mounted.rc != 0"));
         assert!(task_position(&disk, "The mount point is empty before the first mount") < task_position(&disk, "Mounted on /srv by UUID"));
 
-        let containers = fleet_tasks("containers.yml");
+        let containers = foundry_tasks("containers.yml");
         let profile = copy_content(&containers, "usr.bin.rootlesskit");
         assert_eq!(body_lines(profile), ["abi <abi/4.0>,", "include <tunables/global>", "/usr/bin/rootlesskit flags=(unconfined) {", "userns,", "include if exists <local/usr.bin.rootlesskit>", "}"]);
     }
 
     // Membership of the docker group (or sudo) makes a session root on sf.
-    // Fleet users get only group fleet and a rootless dockerd each; the system
+    // Foundry users get only group foundry and a rootless dockerd each; the system
     // daemon is masked. Breaks it catches: a supplementary group sneaking back
     // (`append: true` or a groups list); a system docker left enabled; a
     // verify that does not check the groups or the rootless daemon.
     #[test]
-    fn fleet_users_get_no_root_equivalent_group() {
-        let users = fleet_tasks("users.yml");
-        let all = ["users.yml", "containers.yml", "disk.yml", "memory.yml", "tools.yml", "claude.yml", "main.yml"].map(|f| std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible/roles/fleet/tasks").join(f)).unwrap());
+    fn foundry_users_get_no_root_equivalent_group() {
+        let users = foundry_tasks("users.yml");
+        let all = ["users.yml", "containers.yml", "disk.yml", "memory.yml", "tools.yml", "claude.yml", "main.yml"].map(|f| std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible/roles/foundry/tasks").join(f)).unwrap());
         assert_eq!(all.iter().map(|f| f.matches("ansible.builtin.user:").count()).sum::<usize>(), 1, "a second task could add groups");
-        assert!(all.iter().all(|f| !f.contains("sudoers")), "a sudoers rule for a fleet user");
-        assert_eq!(task_named(&users, "Shared directory (group fleet, new files keep the group)")["ansible.builtin.file"]["mode"].as_str(), Some("3775"), "users could rewrite or delete each other's files");
-        let user = users.iter().find_map(|t| t.get("ansible.builtin.user")).expect("no fleet users");
-        assert_eq!(user["groups"].as_str(), Some(""), "fleet users get supplementary groups");
+        assert!(all.iter().all(|f| !f.contains("sudoers")), "a sudoers rule for a foundry user");
+        assert_eq!(task_named(&users, "Shared directory (group foundry, new files keep the group)")["ansible.builtin.file"]["mode"].as_str(), Some("3775"), "users could rewrite or delete each other's files");
+        let user = users.iter().find_map(|t| t.get("ansible.builtin.user")).expect("no foundry users");
+        assert_eq!(user["groups"].as_str(), Some(""), "foundry users get supplementary groups");
         assert_eq!(user["append"].as_bool(), Some(false), "existing supplementary groups would be kept");
-        let containers = fleet_tasks("containers.yml");
+        let containers = foundry_tasks("containers.yml");
         let masked = containers
             .iter()
             .find(|t| t.get("ansible.builtin.systemd_service").is_some_and(|s| s["masked"].as_bool() == Some(true)))
@@ -3380,12 +3384,12 @@ playbooks:
         let setup = task_named(&containers, "Rootless dockerd for each user, under its user manager");
         assert_eq!(cmd_of(setup), "dockerd-rootless-setuptool.sh install");
         assert_eq!(setup["when"].as_str(), Some("not ansible_check_mode"), "no rootless dockerd would be installed");
-        assert_eq!(setup["loop"].as_str(), Some("{{ fleet_users }}"));
+        assert_eq!(setup["loop"].as_str(), Some("{{ foundry_users }}"));
         let rootless = task_named(&containers, "Each rootless dockerd is running and starts with its manager");
         assert_eq!(rootless["ansible.builtin.systemd_service"], yaml("{name: docker.service, scope: user, state: started, enabled: true}"), "dockerd would not come back after a reboot");
         assert_eq!(rootless["when"].as_str(), Some("not ansible_check_mode"));
-        let verify = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible/playbooks/fleet-verify.yml")).unwrap();
-        assert!(verify.contains("'groups=' ~ fleet_group in item.stdout_lines") && verify.contains("rootless"));
+        let verify = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible/playbooks/foundry-verify.yml")).unwrap();
+        assert!(verify.contains("'groups=' ~ foundry_group in item.stdout_lines") && verify.contains("rootless"));
     }
 
     // Everything a task can run: the module's string or its argv/cmd, whether
@@ -3404,5 +3408,285 @@ playbooks:
             })
             .next()
             .unwrap_or_default()
+    }
+
+    fn ansible_root() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible")
+    }
+
+    fn files_under(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let path = e.unwrap().path();
+            if path.is_dir() {
+                files_under(&path, out);
+            } else {
+                out.push(path);
+            }
+        }
+    }
+
+    // The role was called by another name until round 4; the old word must not
+    // come back in the role, its playbooks, the manifest, the README or this file.
+    #[test]
+    fn the_old_name_of_the_role_does_not_come_back() {
+        let old = ["fl", "eet"].concat();
+        let root = ansible_root();
+        let mut files = Vec::new();
+        files_under(&root.join("roles/foundry"), &mut files);
+        for f in ["README.md", MANIFEST_FILE, "playbooks/foundry-site.yml", "playbooks/foundry-verify.yml", "playbooks/foundry-teardown.yml", "playbooks/foundry-teardown-verify.yml"] {
+            files.push(root.join(f));
+        }
+        files.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ansible.rs"));
+        assert!(files.len() > 15);
+        for f in files {
+            let text = std::fs::read_to_string(&f).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+            let rel = f.strip_prefix(&root).map(|r| r.display().to_string()).unwrap_or_else(|_| "src/ansible.rs".to_string());
+            assert!(!rel.to_lowercase().contains(&old), "{rel} is named after the old role");
+            for (n, line) in text.lines().enumerate() {
+                assert!(!line.to_lowercase().contains(&old), "{rel}:{} names the old role", n + 1);
+            }
+        }
+        assert!(!root.join("roles").join(&old).exists());
+    }
+
+    // What a task would write on the host, with the prefix swapped for another
+    // one: task names are left out (they only show in Ansible's output) and so
+    // are the names of variables (`foundry_*`), which never reach the host.
+    fn host_visible(text: &str) -> String {
+        let text = text.replace("{{ foundry_prefix | upper }}", "ZZ").replace("{{ foundry_prefix }}", "zz");
+        let mut out = String::new();
+        let mut rest = text.as_str();
+        while let Some(i) = rest.find("foundry_") {
+            out.push_str(&rest[..i]);
+            let after = &rest[i + "foundry_".len()..];
+            let end = after.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(after.len());
+            rest = &after[end..];
+        }
+        out.push_str(rest);
+        out
+    }
+
+    fn without_names(v: &serde_yaml::Value) -> serde_yaml::Value {
+        let mut v = v.clone();
+        if let Some(m) = v.as_mapping_mut() {
+            m.remove("name");
+        }
+        v
+    }
+
+    // One variable names everything the foundry puts on a host. Rendered with
+    // another prefix, no user, group, unit, drop-in, path, shell or template
+    // carries the default name.
+    #[test]
+    fn every_name_on_the_host_comes_from_the_prefix() {
+        let root = ansible_root();
+        let word = "foundry";
+        let mut checked = 0;
+        for file in ["users.yml", "disk.yml", "memory.yml", "tools.yml", "containers.yml", "claude.yml", "teardown.yml", "prefix.yml"] {
+            for task in foundry_tasks(file) {
+                let text = host_visible(&serde_yaml::to_string(&without_names(&task)).unwrap());
+                assert!(!text.to_lowercase().contains(word), "{file}: `{}` keeps a fixed name:\n{text}", task["name"].as_str().unwrap_or_default());
+                checked += 1;
+            }
+        }
+        assert!(checked > 60, "only {checked} tasks were checked");
+        let shell = std::fs::read_to_string(root.join("roles/foundry/templates/shell.j2")).unwrap();
+        assert!(!host_visible(&shell).to_lowercase().contains(word), "the login shell template keeps a fixed name");
+        assert!(shell.contains("scope_flag={{ foundry_prefix | upper }}_IN_SCOPE"));
+
+        for play in ["foundry-verify.yml", "foundry-teardown-verify.yml"] {
+            let doc = yaml(&std::fs::read_to_string(root.join("playbooks").join(play)).unwrap());
+            for task in doc[0]["tasks"].as_sequence().unwrap().iter().filter(|t| t.get("ansible.builtin.import_tasks").is_none()) {
+                let text = host_visible(&serde_yaml::to_string(&without_names(task)).unwrap());
+                assert!(!text.to_lowercase().contains(word), "{play}: `{}` keeps a fixed name:\n{text}", task["name"].as_str().unwrap_or_default());
+            }
+        }
+
+        let defaults = yaml(&std::fs::read_to_string(root.join("roles/foundry/defaults/main.yml")).unwrap());
+        assert_eq!(defaults["foundry_prefix"].as_str(), Some("foundry"));
+        assert_eq!(defaults["foundry_disk_label"].as_str(), Some("{{ foundry_prefix }}"));
+        assert_eq!(defaults["foundry_root"].as_str(), Some("{{ foundry_mount }}/{{ foundry_prefix }}"));
+        assert_eq!(defaults["foundry_group"].as_str(), Some("{{ foundry_prefix }}"));
+        assert_eq!(defaults["foundry_shell"].as_str(), Some("/usr/local/bin/{{ foundry_prefix }}-shell"));
+        let mapping = defaults.as_mapping().unwrap();
+        for (k, v) in mapping {
+            let key = k.as_str().unwrap();
+            if key != "foundry_prefix" {
+                assert!(!host_visible(&serde_yaml::to_string(v).unwrap()).to_lowercase().contains(word), "default {key} keeps a fixed name");
+            }
+        }
+    }
+
+    #[test]
+    fn the_prefix_is_checked_before_anything_else() {
+        let prefix = foundry_tasks("prefix.yml");
+        assert_eq!(prefix[0]["ansible.builtin.assert"]["that"].as_str(), Some("foundry_prefix is regex('^[a-z][a-z0-9]{1,15}$')"));
+        let main = yaml(&std::fs::read_to_string(ansible_root().join("roles/foundry/tasks/main.yml")).unwrap());
+        assert_eq!(main[0]["ansible.builtin.import_tasks"].as_str(), Some("prefix.yml"));
+        let teardown = foundry_tasks("teardown.yml");
+        assert_eq!(teardown[0]["ansible.builtin.import_tasks"].as_str(), Some("prefix.yml"), "teardown builds paths from the prefix: check it first");
+        let verify = yaml(&std::fs::read_to_string(ansible_root().join("playbooks/foundry-teardown-verify.yml")).unwrap());
+        assert_eq!(verify[0]["tasks"][0]["ansible.builtin.import_tasks"].as_str(), Some("../roles/foundry/tasks/prefix.yml"));
+    }
+
+    // Teardown removes the users of one prefix and what the role put around them,
+    // nothing else: not /srv, the disk or its mount, zram, oomd, SSH, ufw.
+    #[test]
+    fn teardown_removes_one_prefix_and_nothing_else() {
+        let t = foundry_tasks("teardown.yml");
+        assert_eq!(
+            task_named(&t, "The users to remove")["ansible.builtin.set_fact"]["foundry_td_users"].as_str().map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ")),
+            Some("{{ ansible_facts['getent_passwd'] | dict2items | selectattr('key', 'match', '^' ~ foundry_prefix ~ '-') | selectattr('value.4', 'match', '^' ~ foundry_root ~ '/home/') | list }}".to_string()),
+            "only <prefix>-* users whose home is under the prefix directory"
+        );
+        let guard = task_named(&t, "Directories to remove are not mount points");
+        assert_eq!(guard["failed_when"].as_str(), Some("foundry_td_mounts.rc == 0"));
+        assert_eq!(guard["loop"], yaml("[\"{{ foundry_root }}\", \"{{ foundry_root }}/home\", \"{{ foundry_root }}/tmp\", \"{{ foundry_root }}/shared\"]"));
+
+        let allowed = ["{{ foundry_root }}/", "{{ foundry_shell }}", "/etc/systemd/system/", "{{ item.0.value[4] }}/", "{{ item }}"];
+        let mut absent = 0;
+        for task in &t {
+            let name = task["name"].as_str().unwrap_or_default();
+            for module in ["ansible.builtin.file", "ansible.builtin.lineinfile"] {
+                let Some(m) = task.get(module) else { continue };
+                if m.get("state").and_then(|s| s.as_str()) != Some("absent") {
+                    panic!("`{name}` ({module}) does something other than remove");
+                }
+                absent += 1;
+                let path = m.get("path").and_then(|p| p.as_str()).unwrap();
+                assert!(allowed.iter().any(|a| path.starts_with(a)) || ["/etc/shells", "{{ item }}"].contains(&path), "`{name}` removes {path}");
+                assert_ne!(path, "{{ foundry_mount }}");
+                assert!(!path.starts_with("/srv") && !path.starts_with("/etc/ssh") && !path.starts_with("/etc/fstab"), "`{name}` removes {path}");
+            }
+            let cmd = cmd_of(task);
+            for bad in ["mkfs", "umount", "mount ", "swapoff", "zram", "oomd", "ufw", "sshd", "chattr", "rm -rf", "rm -r ", "fstab", "wipefs", "blkid"] {
+                assert!(!cmd.contains(bad), "`{name}` runs `{bad}`");
+            }
+        }
+        assert!(absent >= 7, "only {absent} removals");
+        for task in &t {
+            for module in ["ansible.builtin.copy", "ansible.builtin.template", "ansible.builtin.apt", "ansible.posix.mount", "ansible.builtin.deb822_repository"] {
+                assert!(task.get(module).is_none(), "`{}` writes to the host", task["name"].as_str().unwrap_or_default());
+            }
+        }
+        let drop_ins: Vec<&str> = t
+            .iter()
+            .filter_map(|x| x.get("ansible.builtin.file")?.get("path")?.as_str())
+            .filter(|p| p.contains("/etc/systemd/"))
+            .collect();
+        assert!(!drop_ins.iter().any(|p| p.contains("oomd") || p.contains("zram")), "{drop_ins:?}");
+        assert_eq!(drop_ins.len(), 1, "only the per-user drop-in directories are a task of their own: {drop_ins:?}");
+        let named = task_named(&t, "Drop-in files of the slices and of the login scopes")["loop"].clone();
+        assert_eq!(named.as_sequence().unwrap().len(), 4);
+        assert!(named.as_sequence().unwrap().iter().all(|p| p.as_str().unwrap().ends_with("{{ foundry_prefix }}.conf") || p.as_str().unwrap().ends_with("{{ foundry_prefix }}-ops.conf")));
+        assert_eq!(
+            task_named(&t, "Directories on the data disk")["loop"],
+            yaml("[\"{{ foundry_root }}/home\", \"{{ foundry_root }}/tmp\", \"{{ foundry_root }}/shared\"]"),
+            "only the three directories of the prefix, never /srv"
+        );
+        assert_eq!(t.iter().filter(|x| cmd_of(x).contains("rmdir")).count(), 1, "the prefix directory is removed once, last");
+        let allow = task_named(&t, "No entry of the users in cron.allow or at.allow");
+        assert_eq!(allow["ansible.builtin.lineinfile"], yaml("{path: '{{ item }}', regexp: '^{{ foundry_prefix }}-', state: absent}"), "a broader regexp would erase root and the ops user");
+        let managers = task_named(&t, "User managers stopped");
+        assert_eq!(managers["ansible.builtin.systemd_service"], yaml("{name: 'user@{{ item.value[1] }}.service', state: stopped}"));
+        let rmdir = task_named(&t, "The prefix directory goes only when empty");
+        assert_eq!(rmdir["ansible.builtin.command"].as_str(), Some("rmdir {{ foundry_root }}"));
+        assert_eq!(rmdir["args"]["removes"].as_str(), Some("{{ foundry_root }}"));
+    }
+
+    #[test]
+    fn teardown_stops_the_processes_before_it_deletes_and_deletes_the_users_before_their_group_and_shell() {
+        let t = foundry_tasks("teardown.yml");
+        let at = |n: &str| task_position(&t, n);
+        let order = [
+            "Directories to remove are not mount points",
+            "No linger",
+            "User managers stopped",
+            "Every process of the users is killed",
+            "Rootless Docker state is gone before the home",
+            "Crontab and at jobs of the users",
+            "Users and their homes",
+            "Group",
+            "Login shell",
+            "Login shell is no longer listed",
+            "Drop-ins of each user manager and user slice",
+            "Drop-in files of the slices and of the login scopes",
+            "Directories on the data disk",
+            "The prefix directory goes only when empty",
+            "systemd reads the units",
+        ];
+        for pair in order.windows(2) {
+            assert!(at(pair[0]) < at(pair[1]), "`{}` must come before `{}`", pair[0], pair[1]);
+        }
+        let kill = cmd_of(task_named(&t, "Every process of the users is killed"));
+        assert!(kill.contains("terminate-user {{ item.key }}") && kill.contains("pkill -KILL -u {{ item.key }}") && kill.contains("exit 1"), "survivors must fail the play:\n{kill}");
+        let user = task_named(&t, "Users and their homes");
+        assert_eq!(user["ansible.builtin.user"], yaml("{name: '{{ item.key }}', state: absent, remove: true}"));
+        assert_eq!(task_named(&t, "Group")["ansible.builtin.group"], yaml("{name: '{{ foundry_group }}', state: absent}"));
+        assert_eq!(task_named(&t, "No linger")["args"]["removes"].as_str(), Some("/var/lib/systemd/linger/{{ item.key }}"));
+        let docker = task_named(&t, "Rootless Docker state is gone before the home");
+        assert_eq!(docker["loop"].as_str(), Some("{{ foundry_td_users | product(['.local/share/docker', '.config/docker', '.config/systemd/user/docker.service']) | list }}"));
+    }
+
+    // A second run finds nothing: every task that acts either loops over the
+    // users found on the host, or only runs when what it removes exists.
+    #[test]
+    fn teardown_can_run_twice() {
+        let t = foundry_tasks("teardown.yml");
+        for task in &t {
+            let name = task["name"].as_str().unwrap_or_default();
+            if task.get("ansible.builtin.command").is_some() || task.get("ansible.builtin.shell").is_some() {
+                let loops_over_found = task["loop"].as_str().is_some_and(|l| l.contains("foundry_td_users"));
+                let removes = task.get("args").and_then(|a| a.get("removes")).is_some();
+                let reads = task["changed_when"].as_bool() == Some(false);
+                assert!(loops_over_found || removes || reads, "`{name}` would run again on a second pass");
+            }
+            if task.get("ansible.builtin.user").is_some() || task.get("ansible.builtin.systemd_service").is_some() && task["loop"].is_string() {
+                assert!(task["loop"].as_str().is_some_and(|l| l.contains("foundry_td_users")), "`{name}` is not driven by the users found");
+            }
+        }
+        let play = yaml(&std::fs::read_to_string(ansible_root().join("playbooks/foundry-teardown.yml")).unwrap());
+        assert_eq!(play[0]["become"].as_bool(), Some(true));
+        assert_eq!(play[0]["tasks"][0]["ansible.builtin.import_role"], yaml("{name: foundry, tasks_from: teardown.yml}"));
+    }
+
+    #[test]
+    fn the_teardown_verify_reads_everything_that_teardown_removes() {
+        let doc = yaml(&std::fs::read_to_string(ansible_root().join("playbooks/foundry-teardown-verify.yml")).unwrap());
+        let tasks = doc[0]["tasks"].as_sequence().unwrap();
+        let verdict = tasks.iter().find(|t| t["name"].as_str() == Some("Nothing of the prefix is left and the data disk is mounted")).unwrap();
+        let that: Vec<&str> = verdict["ansible.builtin.assert"]["that"].as_sequence().unwrap().iter().map(|c| c.as_str().unwrap()).collect();
+        assert_eq!(
+            that,
+            ["'users=0' in left.stdout_lines", "'group=0' in left.stdout_lines", "'shell=0' in left.stdout_lines", "'shells=0' in left.stdout_lines", "'dropins=0' in left.stdout_lines", "'dirs=0' in left.stdout_lines", "'procs=0' in left.stdout_lines", "'srv=ext4' in left.stdout_lines"]
+        );
+        let read = cmd_of(tasks.iter().find(|t| t["name"].as_str() == Some("What is left")).unwrap());
+        for needle in [
+            "getent passwd | cut -d: -f1 | grep -c '^{{ foundry_prefix }}-'",
+            "getent group {{ foundry_group }}",
+            "test -e {{ foundry_shell }}",
+            "grep -c '^{{ foundry_shell }}$' /etc/shells",
+            "find /etc/systemd/system -path '*/oomd.conf.d' -prune -o -name '50-{{ foundry_prefix }}*.conf' -print",
+            "ls -d {{ foundry_root }}/home {{ foundry_root }}/tmp {{ foundry_root }}/shared",
+            "ps -eo user= | grep -c '^{{ foundry_prefix }}-'",
+            "findmnt -n -o FSTYPE {{ foundry_mount }}",
+        ] {
+            assert!(read.contains(needle), "the read-back lost `{needle}`");
+        }
+    }
+
+    #[test]
+    fn the_manifest_offers_teardown_as_the_rollback_of_the_foundry() {
+        let m = parse_manifest(&std::fs::read_to_string(ansible_root().join(MANIFEST_FILE)).unwrap()).unwrap();
+        let get = |id: &str| m.playbooks.iter().find(|p| p.id == id).unwrap_or_else(|| panic!("no playbook {id}"));
+        assert_eq!(get("foundry").rollback.as_deref(), Some("foundry-teardown"));
+        assert_eq!(get("foundry").verify.as_deref(), Some("foundry-verify"));
+        assert_eq!(get("foundry-teardown").rollback.as_deref(), Some("foundry"));
+        assert_eq!(get("foundry-teardown").verify.as_deref(), Some("foundry-teardown-verify"));
+        assert_eq!(get("foundry-teardown").file, "playbooks/foundry-teardown.yml");
+        for id in ["foundry", "foundry-teardown"] {
+            let prefix = get(id).vars.iter().find(|v| v.name == "foundry_prefix").unwrap_or_else(|| panic!("{id} has no foundry_prefix"));
+            assert_eq!(prefix.default.as_ref().and_then(|d| d.as_str()), Some("foundry"));
+        }
     }
 }

@@ -1,35 +1,35 @@
 ---
-# Every fleet process runs under its user's manager (user@UID.service: linger,
+# Every foundry process runs under its user's manager (user@UID.service: linger,
 # timers, `claude --bg`, rootless dockerd), which systemd keeps in
 # user.slice/user-UID.slice. The slice name matters: systemd reads a process's
 # owning uid from its `user-<uid>.slice`, and rootless runc uses that to pick
-# the user bus. With the managers moved under a fleet.slice it found none,
+# the user bus. With the managers moved under a foundry.slice it found none,
 # assumed real root and every container failed ("Interactive authentication
 # required", sf, 03-12). So each person's cap sits on user-UID.slice and the
-# fleet total on user.slice, which on this host holds only the fleet users and
+# foundry total on user.slice, which on this host holds only the foundry users and
 # the ops login; sshd, journald and oomd stay in system.slice, outside the cap.
-# Logins go through fleet-shell, which moves the session into the manager.
+# Logins go through <prefix>-shell, which moves the session into the manager.
 - name: Drop-in directory of user.slice
   ansible.builtin.file: {path: /etc/systemd/system/user.slice.d, state: directory, owner: root, group: root, mode: "0755"}
 
-- name: The fleet total, on user.slice, with oomd watching it
+- name: The foundry total, on user.slice, with oomd watching it
   ansible.builtin.copy:
-    dest: /etc/systemd/system/user.slice.d/50-fleet.conf
+    dest: /etc/systemd/system/user.slice.d/50-{{ foundry_prefix }}.conf
     owner: root
     group: root
     mode: "0644"
     content: |
-      # Managed by Ansible: c-c infra/ansible, role fleet
+      # Managed by Ansible: c-c infra/ansible
       [Slice]
       MemoryAccounting=yes
-      MemoryHigh={{ fleet_memory_high }}
-      MemoryMax={{ fleet_memory_max }}
-      MemorySwapMax={{ fleet_swap_max }}
-      CPUWeight={{ fleet_cpu_weight }}
-      CPUQuota={{ fleet_cpu_quota }}
-      TasksMax={{ fleet_tasks_max }}
+      MemoryHigh={{ foundry_memory_high }}
+      MemoryMax={{ foundry_memory_max }}
+      MemorySwapMax={{ foundry_swap_max }}
+      CPUWeight={{ foundry_cpu_weight }}
+      CPUQuota={{ foundry_cpu_quota }}
+      TasksMax={{ foundry_tasks_max }}
       ManagedOOMMemoryPressure=kill
-      ManagedOOMMemoryPressureLimit={{ fleet_oomd_pressure_limit }}
+      ManagedOOMMemoryPressureLimit={{ foundry_oomd_pressure_limit }}
       ManagedOOMSwap=kill
 
 - name: Drop-in directory of system.slice
@@ -37,127 +37,127 @@
 
 # zram lives outside every cgroup, so the memory it holds is not in user.slice's
 # 18G; MemoryLow keeps the reclaim from taking sshd, journald and oomd first.
-- name: The system keeps its memory when the fleet is under pressure
+- name: The system keeps its memory when the foundry is under pressure
   ansible.builtin.copy:
-    dest: /etc/systemd/system/system.slice.d/50-fleet.conf
+    dest: /etc/systemd/system/system.slice.d/50-{{ foundry_prefix }}.conf
     owner: root
     group: root
     mode: "0644"
     content: |
-      # Managed by Ansible: c-c infra/ansible, role fleet
+      # Managed by Ansible: c-c infra/ansible
       [Slice]
-      MemoryLow={{ fleet_system_memory_low }}
+      MemoryLow={{ foundry_system_memory_low }}
 
-- name: Group fleet
-  ansible.builtin.group: {name: "{{ fleet_group }}", system: true}
+- name: Group foundry
+  ansible.builtin.group: {name: "{{ foundry_group }}", system: true}
 
 - name: Login shell that lands in the user's slice
   ansible.builtin.template:
-    src: fleet-shell.j2
-    dest: "{{ fleet_shell }}"
+    src: shell.j2
+    dest: "{{ foundry_shell }}"
     owner: root
     group: root
     mode: "0755"
 
-- name: fleet-shell is a valid login shell
-  ansible.builtin.lineinfile: {path: /etc/shells, line: "{{ fleet_shell }}"}
+- name: The login shell is a valid login shell
+  ansible.builtin.lineinfile: {path: /etc/shells, line: "{{ foundry_shell }}"}
 
 # `groups: ''` with `append: false` strips every supplementary group: no sudo,
 # and no docker group (that one is root-equivalent).
 - name: Users, no sudo and no extra groups
   ansible.builtin.user:
-    name: "fleet-{{ item.name }}"
-    group: "{{ fleet_group }}"
+    name: "{{ foundry_prefix }}-{{ item.name }}"
+    group: "{{ foundry_group }}"
     groups: ""
     append: false
-    home: "{{ fleet_root }}/home/fleet-{{ item.name }}"
+    home: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.name }}"
     create_home: true
-    shell: "{{ fleet_shell }}"
+    shell: "{{ foundry_shell }}"
     password_lock: true
-    comment: "fleet session user ({{ item.name }})"
-  loop: "{{ fleet_users }}"
+    comment: "{{ foundry_prefix }} session user ({{ item.name }})"
+  loop: "{{ foundry_users }}"
   loop_control: {label: "{{ item.name }}"}
   when: not ansible_check_mode
 
-- name: Numeric ids of the fleet users
+- name: Numeric ids of the foundry users
   ansible.builtin.getent: {database: passwd}
   check_mode: false
 
 - name: Uids by name
   ansible.builtin.set_fact:
-    fleet_uid: "{{ fleet_uid | default({}) | combine({item.name: ansible_facts['getent_passwd']['fleet-' ~ item.name][1]}) }}"
-  loop: "{{ fleet_users }}"
+    foundry_uid: "{{ foundry_uid | default({}) | combine({item.name: ansible_facts['getent_passwd'][foundry_prefix ~ '-' ~ item.name][1]}) }}"
+  loop: "{{ foundry_users }}"
   loop_control: {label: "{{ item.name }}"}
-  when: ansible_facts['getent_passwd']['fleet-' ~ item.name] is defined
+  when: ansible_facts['getent_passwd'][foundry_prefix ~ '-' ~ item.name] is defined
 
 - name: Rootless containers need subordinate ids
   ansible.builtin.shell:
-    cmd: grep -q '^fleet-{{ item.name }}:' /etc/subuid && grep -q '^fleet-{{ item.name }}:' /etc/subgid
+    cmd: grep -q '^{{ foundry_prefix }}-{{ item.name }}:' /etc/subuid && grep -q '^{{ foundry_prefix }}-{{ item.name }}:' /etc/subgid
   changed_when: false
   check_mode: false
-  loop: "{{ fleet_users }}"
+  loop: "{{ foundry_users }}"
   loop_control: {label: "{{ item.name }}"}
-  when: item.name in fleet_uid | default({})
+  when: item.name in foundry_uid | default({})
 
 - name: Private homes and tmp on the data disk
   ansible.builtin.file:
-    path: "{{ item.0 }}/fleet-{{ item.1.name }}"
+    path: "{{ item.0 }}/{{ foundry_prefix }}-{{ item.1.name }}"
     state: directory
-    owner: "fleet-{{ item.1.name }}"
-    group: "{{ fleet_group }}"
+    owner: "{{ foundry_prefix }}-{{ item.1.name }}"
+    group: "{{ foundry_group }}"
     mode: "0700"
-  loop: "{{ [fleet_root ~ '/home', fleet_root ~ '/tmp'] | product(fleet_users) | list }}"
-  loop_control: {label: "{{ item.0 }}/fleet-{{ item.1.name }}"}
+  loop: "{{ [foundry_root ~ '/home', foundry_root ~ '/tmp'] | product(foundry_users) | list }}"
+  loop_control: {label: "{{ item.0 }}/{{ foundry_prefix }}-{{ item.1.name }}"}
   when: not ansible_check_mode
 
 - name: Config directories
   ansible.builtin.file:
-    path: "{{ fleet_root }}/home/fleet-{{ item.1.name }}/{{ item.0 }}"
+    path: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.1.name }}/{{ item.0 }}"
     state: directory
-    owner: "fleet-{{ item.1.name }}"
-    group: "{{ fleet_group }}"
+    owner: "{{ foundry_prefix }}-{{ item.1.name }}"
+    group: "{{ foundry_group }}"
     mode: "0700"
-  loop: "{{ ['.config', '.ssh'] | product(fleet_users) | list }}"
-  loop_control: {label: "fleet-{{ item.1.name }}/{{ item.0 }}"}
+  loop: "{{ ['.config', '.ssh'] | product(foundry_users) | list }}"
+  loop_control: {label: "{{ foundry_prefix }}-{{ item.1.name }}/{{ item.0 }}"}
   when: not ansible_check_mode
 
 # environment.d lived in the user's home, so a session could edit it and the next
 # apply would restart its manager; the same variables are now in a root-owned drop-in.
 - name: The user's own environment.d file is gone
   ansible.builtin.file:
-    path: "{{ fleet_root }}/home/fleet-{{ item.name }}/.config/environment.d/50-fleet.conf"
+    path: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.name }}/.config/environment.d/50-{{ foundry_prefix }}.conf"
     state: absent
-  loop: "{{ fleet_users }}"
+  loop: "{{ foundry_users }}"
   loop_control: {label: "{{ item.name }}"}
   when: not ansible_check_mode
 
 # The file is root-owned but ~/.ssh is the user's, so a session could replace it
 # with its own. Harmless while sshd allows only the ops user. When SSH opens to
-# people, use `Match Group fleet` with `AuthorizedKeysFile /etc/ssh/authorized_keys/%u`
+# people, use `Match Group foundry` with `AuthorizedKeysFile /etc/ssh/authorized_keys/%u`
 # (root-owned) instead. Empty until then.
 - name: Authorized keys, only the ones given
   ansible.builtin.copy:
-    dest: "{{ fleet_root }}/home/fleet-{{ item.name }}/.ssh/authorized_keys"
+    dest: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.name }}/.ssh/authorized_keys"
     owner: root
     group: root
     mode: "0644"
-    content: "# Managed by Ansible: role fleet (fleet_users[].authorized_keys)\n{% for key in item.authorized_keys | default([]) %}{{ key }}\n{% endfor %}"
-  loop: "{{ fleet_users }}"
+    content: "# Managed by Ansible: authorized_keys per user\n{% for key in item.authorized_keys | default([]) %}{{ key }}\n{% endfor %}"
+  loop: "{{ foundry_users }}"
   loop_control: {label: "{{ item.name }}"}
   when: not ansible_check_mode
 
-- name: Shared directory (group fleet, new files keep the group)
+- name: Shared directory (group foundry, new files keep the group)
   ansible.builtin.file:
-    path: "{{ fleet_root }}/shared"
+    path: "{{ foundry_root }}/shared"
     state: directory
     owner: root
-    group: "{{ fleet_group }}"
+    group: "{{ foundry_group }}"
     mode: "3775"
   when: not ansible_check_mode
 
 - name: What is created in shared stays writable by the group
   ansible.posix.acl:
-    path: "{{ fleet_root }}/shared"
+    path: "{{ foundry_root }}/shared"
     etype: "{{ item }}"
     permissions: rwx
     default: true
@@ -167,91 +167,91 @@
 
 - name: Drop-in directory of the ops login slice
   ansible.builtin.file:
-    path: "/etc/systemd/system/user-{{ ansible_facts['getent_passwd'][fleet_ops_user][1] }}.slice.d"
+    path: "/etc/systemd/system/user-{{ ansible_facts['getent_passwd'][foundry_ops_user][1] }}.slice.d"
     state: directory
     owner: root
     group: root
     mode: "0755"
-  when: fleet_ops_user in ansible_facts['getent_passwd'] and not ansible_check_mode
+  when: foundry_ops_user in ansible_facts['getent_passwd'] and not ansible_check_mode
 
 - name: Drop-in directories of each user manager and user slice
   ansible.builtin.file:
-    path: "/etc/systemd/system/{{ item.1 | replace('UID', fleet_uid[item.0.name]) }}"
+    path: "/etc/systemd/system/{{ item.1 | replace('UID', foundry_uid[item.0.name]) }}"
     state: directory
     owner: root
     group: root
     mode: "0755"
-  loop: "{{ fleet_users | product(['user@UID.service.d', 'user-UID.slice.d']) | list }}"
+  loop: "{{ foundry_users | product(['user@UID.service.d', 'user-UID.slice.d']) | list }}"
   loop_control: {label: "{{ item.0.name }} {{ item.1 }}"}
-  when: item.0.name in fleet_uid | default({})
+  when: item.0.name in foundry_uid | default({})
 
 - name: The user manager starts only with the disk mounted, and delegates to containers
   ansible.builtin.copy:
-    dest: "/etc/systemd/system/user@{{ fleet_uid[item.name] }}.service.d/50-fleet.conf"
+    dest: "/etc/systemd/system/user@{{ foundry_uid[item.name] }}.service.d/50-{{ foundry_prefix }}.conf"
     owner: root
     group: root
     mode: "0644"
     content: |
-      # Managed by Ansible: c-c infra/ansible, role fleet
+      # Managed by Ansible: c-c infra/ansible
       [Unit]
-      RequiresMountsFor={{ fleet_root }}
+      RequiresMountsFor={{ foundry_root }}
       [Service]
       Delegate=cpu cpuset io memory pids
-      Environment=TMPDIR={{ fleet_root }}/tmp/fleet-{{ item.name }}
-      Environment=PATH={{ fleet_root }}/home/fleet-{{ item.name }}/.local/bin:/usr/local/bin:/usr/bin:/bin
-      Environment=DOCKER_HOST=unix:///run/user/{{ fleet_uid[item.name] }}/docker.sock
-      Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ fleet_uid[item.name] }}/bus
-  loop: "{{ fleet_users }}"
+      Environment=TMPDIR={{ foundry_root }}/tmp/{{ foundry_prefix }}-{{ item.name }}
+      Environment=PATH={{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.name }}/.local/bin:/usr/local/bin:/usr/bin:/bin
+      Environment=DOCKER_HOST=unix:///run/user/{{ foundry_uid[item.name] }}/docker.sock
+      Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ foundry_uid[item.name] }}/bus
+  loop: "{{ foundry_users }}"
   loop_control: {label: "{{ item.name }}"}
-  when: item.name in fleet_uid | default({})
-  register: fleet_manager_dropins
+  when: item.name in foundry_uid | default({})
+  register: foundry_manager_dropins
 
 - name: Each person's cap, on their user slice
   ansible.builtin.copy:
-    dest: "/etc/systemd/system/user-{{ fleet_uid[item.name] }}.slice.d/50-fleet.conf"
+    dest: "/etc/systemd/system/user-{{ foundry_uid[item.name] }}.slice.d/50-{{ foundry_prefix }}.conf"
     owner: root
     group: root
     mode: "0644"
     content: |
-      # Managed by Ansible: c-c infra/ansible, role fleet
+      # Managed by Ansible: c-c infra/ansible
       [Slice]
-      MemoryHigh={{ fleet_user_memory_high }}
-      MemoryMax={{ fleet_user_memory_max }}
-      MemorySwapMax={{ fleet_user_swap_max }}
-      TasksMax={{ fleet_user_tasks_max }}
-  loop: "{{ fleet_users }}"
+      MemoryHigh={{ foundry_user_memory_high }}
+      MemoryMax={{ foundry_user_memory_max }}
+      MemorySwapMax={{ foundry_user_swap_max }}
+      TasksMax={{ foundry_user_tasks_max }}
+  loop: "{{ foundry_users }}"
   loop_control: {label: "{{ item.name }}"}
-  when: item.name in fleet_uid | default({})
+  when: item.name in foundry_uid | default({})
 
 # The ops login shares user.slice: oomd must never pick its rescue shell.
 # oomd reads user.oomd_omit on the candidate cgroup itself, and a candidate owned
 # by a user is checked only against a monitored cgroup of the same owner, so the
 # slice alone does not cover the login: its shell lives in a root-owned
 # session-N.scope, which this drop-in marks (every login session, the names are
-# dynamic). Fleet work runs in user-manager scopes via fleet-shell, still killable.
+# dynamic). Foundry work runs in user-manager scopes via <prefix>-shell, still killable.
 - name: The ops login slice is never an oomd victim
   ansible.builtin.copy:
-    dest: "/etc/systemd/system/user-{{ ansible_facts['getent_passwd'][fleet_ops_user][1] }}.slice.d/50-fleet-ops.conf"
+    dest: "/etc/systemd/system/user-{{ ansible_facts['getent_passwd'][foundry_ops_user][1] }}.slice.d/50-{{ foundry_prefix }}-ops.conf"
     owner: root
     group: root
     mode: "0644"
     content: |
-      # Managed by Ansible: c-c infra/ansible, role fleet
+      # Managed by Ansible: c-c infra/ansible
       [Slice]
       ManagedOOMPreference=omit
-  when: fleet_ops_user in ansible_facts['getent_passwd'] and not ansible_check_mode
+  when: foundry_ops_user in ansible_facts['getent_passwd'] and not ansible_check_mode
 
 - name: Drop-in directory of login session scopes
   ansible.builtin.file: {path: /etc/systemd/system/session-.scope.d, state: directory, owner: root, group: root, mode: "0755"}
 
 - name: Login session scopes are never an oomd victim
   ansible.builtin.copy:
-    dest: /etc/systemd/system/session-.scope.d/50-fleet.conf
+    dest: /etc/systemd/system/session-.scope.d/50-{{ foundry_prefix }}.conf
     owner: root
     group: root
     mode: "0644"
     content: |
-      # Managed by Ansible: c-c infra/ansible, role fleet
+      # Managed by Ansible: c-c infra/ansible
       [Scope]
       ManagedOOMPreference=omit
 
@@ -265,18 +265,18 @@
     owner: root
     group: root
     mode: "0644"
-    content: "root\n{{ fleet_ops_user }}\n"
+    content: "root\n{{ foundry_ops_user }}\n"
 
-- name: No crontab left by a fleet user
+- name: No crontab left by a foundry user
   ansible.builtin.file:
-    path: "/var/spool/cron/crontabs/fleet-{{ item.name }}"
+    path: "/var/spool/cron/crontabs/{{ foundry_prefix }}-{{ item.name }}"
     state: absent
-  loop: "{{ fleet_users }}"
+  loop: "{{ foundry_users }}"
   loop_control: {label: "{{ item.name }}"}
 
 - name: at is installed on this host
   ansible.builtin.stat: {path: /usr/bin/at}
-  register: fleet_at
+  register: foundry_at
 
 # at jobs are not in the user's slice either.
 - name: Only root and the ops user may use at
@@ -285,8 +285,8 @@
     owner: root
     group: root
     mode: "0644"
-    content: "root\n{{ fleet_ops_user }}\n"
-  when: fleet_at.stat.exists
+    content: "root\n{{ foundry_ops_user }}\n"
+  when: foundry_at.stat.exists
 
 - name: systemd reads the units
   ansible.builtin.systemd_service: {daemon_reload: true}
@@ -295,27 +295,27 @@
 # Linger keeps the user manager (timers, `claude --bg`, dockerd) alive with
 # nobody logged in.
 - name: Linger
-  ansible.builtin.command: loginctl enable-linger fleet-{{ item.name }}
-  args: {creates: "/var/lib/systemd/linger/fleet-{{ item.name }}"}
-  loop: "{{ fleet_users }}"
+  ansible.builtin.command: loginctl enable-linger {{ foundry_prefix }}-{{ item.name }}
+  args: {creates: "/var/lib/systemd/linger/{{ foundry_prefix }}-{{ item.name }}"}
+  loop: "{{ foundry_users }}"
   loop_control: {label: "{{ item.name }}"}
   when: not ansible_check_mode
 
 # A manager reads its drop-in only when it starts.
 - name: Managers whose drop-in changed are restarted
   ansible.builtin.systemd_service:
-    name: "user@{{ fleet_uid[item.name] }}.service"
+    name: "user@{{ foundry_uid[item.name] }}.service"
     state: restarted
-  loop: "{{ fleet_users }}"
+  loop: "{{ foundry_users }}"
   loop_control: {label: "{{ item.name }}"}
   when: >-
     not ansible_check_mode and item.name in
-    (fleet_manager_dropins.results | default([])) | select('changed') | map(attribute='item.name') | list
+    (foundry_manager_dropins.results | default([])) | select('changed') | map(attribute='item.name') | list
 
 - name: Every user manager is up
   ansible.builtin.systemd_service:
-    name: "user@{{ fleet_uid[item.name] }}.service"
+    name: "user@{{ foundry_uid[item.name] }}.service"
     state: started
-  loop: "{{ fleet_users }}"
+  loop: "{{ foundry_users }}"
   loop_control: {label: "{{ item.name }}"}
-  when: not ansible_check_mode and item.name in fleet_uid | default({})
+  when: not ansible_check_mode and item.name in foundry_uid | default({})

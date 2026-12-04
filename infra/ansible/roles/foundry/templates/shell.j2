@@ -1,6 +1,6 @@
 #!/bin/bash
 # {{ ansible_managed }}
-# Login shell of the fleet users. `sudo -iu` would leave the session in the
+# Login shell of the session users. `sudo -iu` would leave the session in the
 # caller's own session scope, outside this user's caps; this re-executes it in
 # a scope of the user's manager, inside user-UID.slice, so the caps and
 # systemd-oomd cover it. Without the manager the login fails instead of
@@ -8,13 +8,14 @@
 uid=$(id -u)
 export XDG_RUNTIME_DIR=/run/user/$uid
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
-export TMPDIR={{ fleet_root }}/tmp/$(id -un)
+export TMPDIR={{ foundry_root }}/tmp/$(id -un)
 export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock
 export PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin
 login=()
 case "$0" in -*) login=(-l) ;; esac
-if [ -z "${FLEET_IN_SCOPE:-}" ]; then
-  export FLEET_IN_SCOPE=1
+scope_flag={{ foundry_prefix | upper }}_IN_SCOPE
+if [ -z "${!scope_flag:-}" ]; then
+  export "$scope_flag=1"
   exec systemd-run --user --scope --quiet --collect -- /bin/bash "${login[@]}" "$@"
 fi
 exec /bin/bash "${login[@]}" "$@"

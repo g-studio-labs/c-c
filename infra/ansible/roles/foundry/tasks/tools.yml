@@ -4,7 +4,7 @@
 # hand-picked tarballs.
 - name: Base packages and Playwright's Chromium dependencies
   ansible.builtin.apt:
-    name: "{{ fleet_base_packages + fleet_playwright_packages }}"
+    name: "{{ foundry_base_packages + foundry_playwright_packages }}"
     state: present
     install_recommends: false
     update_cache: true
@@ -21,7 +21,7 @@
     signed_by: "{{ item.key }}"
   loop:
     - name: nodesource
-      uris: "https://deb.nodesource.com/node_{{ fleet_node_major }}.x"
+      uris: "https://deb.nodesource.com/node_{{ foundry_node_major }}.x"
       suites: nodistro
       components: main
       key: https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key
@@ -41,13 +41,13 @@
       components: stable
       key: https://download.docker.com/linux/ubuntu/gpg
   loop_control: {label: "{{ item.name }}"}
-  register: fleet_repos
+  register: foundry_repos
 
 - name: Package lists after a new repository
   ansible.builtin.apt:
     update_cache: true
     lock_timeout: 180
-  when: fleet_repos is changed
+  when: foundry_repos is changed
 
 - name: Node, gh and op
   ansible.builtin.apt:
@@ -56,4 +56,4 @@
     install_recommends: false
     lock_timeout: 180
   # In a rehearsal the repositories above are not added yet.
-  when: not (ansible_check_mode and fleet_repos is changed)
+  when: not (ansible_check_mode and foundry_repos is changed)

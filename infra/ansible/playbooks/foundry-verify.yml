@@ -1,31 +1,31 @@
 ---
-# Checks what fleet-site leaves, from what the kernel and systemd report rather
+# Checks what foundry-site leaves, from what the kernel and systemd report rather
 # than from the files written: /srv is the data disk, zram swap and oomd are on
 # and oomd watches user.slice, the caps are live in the cgroups, every user
 # manager and every login sits inside its user-UID.slice, the users have no root-
-# equivalent group, the tools answer, and a fleet user runs a Postgres
+# equivalent group, the tools answer, and a foundry user runs a Postgres
 # container whose processes land in that user's slice. The test container is
 # removed at the end; nothing else changes.
-- name: Verify the fleet
+- name: Verify the foundry
   hosts: all
   become: true
   gather_facts: false
   module_defaults:
     ansible.builtin.shell: {executable: /bin/bash}
   vars_files:
-    - ../roles/fleet/defaults/main.yml
+    - ../roles/foundry/defaults/main.yml
   vars:
-    fleet_verify_user: sistemas
-    fleet_verify_image: postgres:17-alpine
+    foundry_verify_user: sistemas
+    foundry_verify_image: postgres:17-alpine
   tasks:
     - name: /srv is the data disk, mounted by UUID
       ansible.builtin.shell:
         cmd: |
           set -e
-          echo "mounted=$(findmnt -n -o SOURCE,FSTYPE {{ fleet_mount }})"
-          echo "fstab=$(findmnt --fstab -n -o SOURCE {{ fleet_mount }})"
-          echo "uuid=UUID=$(blkid -p -s UUID -o value {{ fleet_disk }})"
-          echo "label=$(blkid -p -s LABEL -o value {{ fleet_disk }})"
+          echo "mounted=$(findmnt -n -o SOURCE,FSTYPE {{ foundry_mount }})"
+          echo "fstab=$(findmnt --fstab -n -o SOURCE {{ foundry_mount }})"
+          echo "uuid=UUID=$(blkid -p -s UUID -o value {{ foundry_disk }})"
+          echo "label=$(blkid -p -s LABEL -o value {{ foundry_disk }})"
       register: disk
       changed_when: false
       check_mode: false
@@ -33,9 +33,9 @@
     - name: The disk checks pass
       ansible.builtin.assert:
         that:
-          - "'mounted=' ~ fleet_disk ~ ' ext4' in disk.stdout_lines"
+          - "'mounted=' ~ foundry_disk ~ ' ext4' in disk.stdout_lines"
           - disk.stdout_lines[1] == disk.stdout_lines[2] | replace('uuid=', 'fstab=')
-          - "'label=' ~ fleet_disk_label in disk.stdout_lines"
+          - "'label=' ~ foundry_disk_label in disk.stdout_lines"
         fail_msg: "{{ disk.stdout_lines }}"
 
     - name: zram swap with zstd, and systemd-oomd watching user.slice
@@ -50,7 +50,7 @@
           echo "swap-monitored=$(sed -n '/^Swap Monitored CGroups:/,/^Memory Pressure Monitored CGroups:/p' <<<"$o" | grep -c 'Path: /user.slice$' || true)"
           echo "pressure-monitored=$(sed -n '/^Memory Pressure Monitored CGroups:/,$p' <<<"$o" | grep -A1 'Path: /user.slice$' | grep -o 'Limit: [0-9.]*%' || true)"
           echo "swap-limit=$(grep -o '^Swap Used Limit: [0-9.]*%' <<<"$o" || true)"
-          systemd-run --scope --quiet --unit=session-fleetprobe.scope -- python3 -c 'import os; print("session-omit=" + os.getxattr("/sys/fs/cgroup" + open("/proc/self/cgroup").read().split(":", 2)[2].strip(), "user.oomd_omit").decode())'
+          systemd-run --scope --quiet --unit=session-probe.scope -- python3 -c 'import os; print("session-omit=" + os.getxattr("/sys/fs/cgroup" + open("/proc/self/cgroup").read().split(":", 2)[2].strip(), "user.oomd_omit").decode())'
       register: memory
       changed_when: false
       check_mode: false
@@ -60,11 +60,11 @@
         that:
           - "'/dev/zram0' in memory.stdout_lines[0]"
           - "'[zstd]' in memory.stdout_lines[1]"
-          - memory.stdout_lines[2] == 'disksize=' ~ (fleet_zram_mb * 1048576)
+          - memory.stdout_lines[2] == 'disksize=' ~ (foundry_zram_mb * 1048576)
           - memory.stdout_lines[3] == 'oomd=active'
           - "'swap-monitored=1' in memory.stdout_lines"
-          - "'pressure-monitored=Limit: ' ~ (fleet_oomd_pressure_limit | replace('%', '')) ~ '.00%' in memory.stdout_lines"
-          - "'swap-limit=Swap Used Limit: ' ~ (fleet_oomd_swap_used_limit | replace('%', '')) ~ '.00%' in memory.stdout_lines"
+          - "'pressure-monitored=Limit: ' ~ (foundry_oomd_pressure_limit | replace('%', '')) ~ '.00%' in memory.stdout_lines"
+          - "'swap-limit=Swap Used Limit: ' ~ (foundry_oomd_swap_used_limit | replace('%', '')) ~ '.00%' in memory.stdout_lines"
           - "'session-omit=1' in memory.stdout_lines"
         fail_msg: "{{ memory.stdout_lines }}"
 
@@ -79,9 +79,9 @@
           echo "cpu.max=$(cat $c/cpu.max)"
           echo "swap.max=$(cat $c/memory.swap.max)"
           echo "system.memory.low=$(cat /sys/fs/cgroup/system.slice/memory.low)"
-          {% for u in fleet_users %}
-          echo "{{ u.name }}.memory.max=$(cat $c/user-$(id -u fleet-{{ u.name }}).slice/memory.max)"
-          echo "{{ u.name }}.memory.swap.max=$(cat $c/user-$(id -u fleet-{{ u.name }}).slice/memory.swap.max)"
+          {% for u in foundry_users %}
+          echo "{{ u.name }}.memory.max=$(cat $c/user-$(id -u {{ foundry_prefix }}-{{ u.name }}).slice/memory.max)"
+          echo "{{ u.name }}.memory.swap.max=$(cat $c/user-$(id -u {{ foundry_prefix }}-{{ u.name }}).slice/memory.swap.max)"
           {% endfor %}
       register: caps
       changed_when: false
@@ -90,52 +90,52 @@
     - name: The caps are the configured ones
       ansible.builtin.assert:
         that:
-          - "'memory.max=' ~ (fleet_memory_max | human_to_bytes) in caps.stdout_lines"
-          - "'memory.high=' ~ (fleet_memory_high | human_to_bytes) in caps.stdout_lines"
-          - "'cpu.weight=' ~ fleet_cpu_weight in caps.stdout_lines"
-          - "'cpu.max=' ~ ((fleet_cpu_quota | replace('%', '') | int) * 1000) ~ ' 100000' in caps.stdout_lines"
-          - "'swap.max=' ~ (fleet_swap_max | human_to_bytes) in caps.stdout_lines"
-          - "'system.memory.low=' ~ (fleet_system_memory_low | human_to_bytes) in caps.stdout_lines"
-          - fleet_users | map(attribute='name') | map('regex_replace', '$', '.memory.max=' ~ (fleet_user_memory_max | human_to_bytes)) | difference(caps.stdout_lines) | length == 0
-          - fleet_users | map(attribute='name') | map('regex_replace', '$', '.memory.swap.max=' ~ (fleet_user_swap_max | human_to_bytes)) | difference(caps.stdout_lines) | length == 0
+          - "'memory.max=' ~ (foundry_memory_max | human_to_bytes) in caps.stdout_lines"
+          - "'memory.high=' ~ (foundry_memory_high | human_to_bytes) in caps.stdout_lines"
+          - "'cpu.weight=' ~ foundry_cpu_weight in caps.stdout_lines"
+          - "'cpu.max=' ~ ((foundry_cpu_quota | replace('%', '') | int) * 1000) ~ ' 100000' in caps.stdout_lines"
+          - "'swap.max=' ~ (foundry_swap_max | human_to_bytes) in caps.stdout_lines"
+          - "'system.memory.low=' ~ (foundry_system_memory_low | human_to_bytes) in caps.stdout_lines"
+          - foundry_users | map(attribute='name') | map('regex_replace', '$', '.memory.max=' ~ (foundry_user_memory_max | human_to_bytes)) | difference(caps.stdout_lines) | length == 0
+          - foundry_users | map(attribute='name') | map('regex_replace', '$', '.memory.swap.max=' ~ (foundry_user_swap_max | human_to_bytes)) | difference(caps.stdout_lines) | length == 0
         fail_msg: "{{ caps.stdout_lines }}"
 
-    - name: Each user lingers, has only group fleet, cannot use cron, and its manager and logins are in its user slice
+    - name: Each user lingers, has only group foundry, cannot use cron, and its manager and logins are in its user slice
       ansible.builtin.shell:
         cmd: |
           set -e
-          uid=$(id -u fleet-{{ item.name }})
-          echo "linger=$(loginctl show-user fleet-{{ item.name }} -p Linger --value)"
-          echo "groups=$(id -Gn fleet-{{ item.name }})"
+          uid=$(id -u {{ foundry_prefix }}-{{ item.name }})
+          echo "linger=$(loginctl show-user {{ foundry_prefix }}-{{ item.name }} -p Linger --value)"
+          echo "groups=$(id -Gn {{ foundry_prefix }}-{{ item.name }})"
           echo "manager=$(systemctl show -p ControlGroup --value user@$uid.service)"
-          echo "home=$(findmnt -n -o TARGET -T {{ fleet_root }}/home/fleet-{{ item.name }})"
-          echo "login=$(sudo -iu fleet-{{ item.name }} -- cat /proc/self/cgroup)"
-          echo "tmpdir=$(sudo -iu fleet-{{ item.name }} -- printenv TMPDIR)"
-          echo "manager-tmpdir=$(sudo -iu fleet-{{ item.name }} -- systemctl --user show-environment | grep '^TMPDIR=' | cut -d= -f2)"
-          echo "home-mode=$(stat -c %a {{ fleet_root }}/home/fleet-{{ item.name }})"
-          echo "tmp-mode=$(stat -c %a {{ fleet_root }}/tmp/fleet-{{ item.name }})"
-          echo "crontab=$(sudo -iu fleet-{{ item.name }} -- crontab -l 2>&1 || true)"
-          echo "docker-enabled=$(sudo -iu fleet-{{ item.name }} -- systemctl --user is-enabled docker || true)"
+          echo "home=$(findmnt -n -o TARGET -T {{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.name }})"
+          echo "login=$(sudo -iu {{ foundry_prefix }}-{{ item.name }} -- cat /proc/self/cgroup)"
+          echo "tmpdir=$(sudo -iu {{ foundry_prefix }}-{{ item.name }} -- printenv TMPDIR)"
+          echo "manager-tmpdir=$(sudo -iu {{ foundry_prefix }}-{{ item.name }} -- systemctl --user show-environment | grep '^TMPDIR=' | cut -d= -f2)"
+          echo "home-mode=$(stat -c %a {{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.name }})"
+          echo "tmp-mode=$(stat -c %a {{ foundry_root }}/tmp/{{ foundry_prefix }}-{{ item.name }})"
+          echo "crontab=$(sudo -iu {{ foundry_prefix }}-{{ item.name }} -- crontab -l 2>&1 || true)"
+          echo "docker-enabled=$(sudo -iu {{ foundry_prefix }}-{{ item.name }} -- systemctl --user is-enabled docker || true)"
           echo "session-procs=$(for p in $(pgrep -u $uid || true); do grep -q '/session-[^/]*\.scope' /proc/$p/cgroup 2>/dev/null && echo $p; done | wc -l)"
           echo "uid=$uid"
       register: users
       changed_when: false
       check_mode: false
-      loop: "{{ fleet_users }}"
+      loop: "{{ foundry_users }}"
       loop_control: {label: "{{ item.name }}"}
 
     - name: The user checks pass
       ansible.builtin.assert:
         that:
           - "'linger=yes' in item.stdout_lines"
-          - "'groups=' ~ fleet_group in item.stdout_lines"
+          - "'groups=' ~ foundry_group in item.stdout_lines"
           - "'manager=/user.slice/user-' ~ uid ~ '.slice/user@' ~ uid ~ '.service' in item.stdout_lines"
-          - "'home=' ~ fleet_mount in item.stdout_lines"
+          - "'home=' ~ foundry_mount in item.stdout_lines"
           - "item.stdout is search('login=0::/user.slice/user-' ~ uid ~ '.slice/user@' ~ uid ~ '.service/')"
           - "'home-mode=700' in item.stdout_lines"
           - "'tmp-mode=700' in item.stdout_lines"
-          - "'tmpdir=' ~ fleet_root ~ '/tmp/fleet-' ~ item.item.name in item.stdout_lines"
-          - "'manager-tmpdir=' ~ fleet_root ~ '/tmp/fleet-' ~ item.item.name in item.stdout_lines"
+          - "'tmpdir=' ~ foundry_root ~ '/tmp/' ~ foundry_prefix ~ '-' ~ item.item.name in item.stdout_lines"
+          - "'manager-tmpdir=' ~ foundry_root ~ '/tmp/' ~ foundry_prefix ~ '-' ~ item.item.name in item.stdout_lines"
           - item.stdout is search('crontab=.*not allowed')
           - "'docker-enabled=enabled' in item.stdout_lines"
           - "'session-procs=0' in item.stdout_lines"
@@ -146,11 +146,11 @@
       loop_control: {label: "{{ item.item.name }}"}
 
     - name: Shared directory keeps the group
-      ansible.builtin.command: stat -c '%a %G' {{ fleet_root }}/shared
+      ansible.builtin.command: stat -c '%a %G' {{ foundry_root }}/shared
       register: shared
       changed_when: false
       check_mode: false
-      failed_when: shared.stdout != '3775 ' ~ fleet_group
+      failed_when: shared.stdout != '3775 ' ~ foundry_group
 
     - name: No system Docker daemon or root socket
       ansible.builtin.shell:
@@ -169,10 +169,10 @@
           echo "docker=$(docker --version)"
           echo "gh=$(gh --version | head -1)"
           echo "op=$(op --version)"
-          echo "playwright-deps-missing=$(dpkg-query -W -f='${Status}\n' {{ fleet_playwright_packages | join(' ') }} 2>&1 | grep -vc '^install ok installed$' || true)"
-          {% for u in fleet_users %}
-          echo "claude.{{ u.name }}=$(sudo -iu fleet-{{ u.name }} -- claude --version)"
-          echo "dockerd.{{ u.name }}=$(sudo -iu fleet-{{ u.name }} -- docker info --format '{{ '{{' }}.SecurityOptions{{ '}}' }}')"
+          echo "playwright-deps-missing=$(dpkg-query -W -f='${Status}\n' {{ foundry_playwright_packages | join(' ') }} 2>&1 | grep -vc '^install ok installed$' || true)"
+          {% for u in foundry_users %}
+          echo "claude.{{ u.name }}=$(sudo -iu {{ foundry_prefix }}-{{ u.name }} -- claude --version)"
+          echo "dockerd.{{ u.name }}=$(sudo -iu {{ foundry_prefix }}-{{ u.name }} -- docker info --format '{{ '{{' }}.SecurityOptions{{ '}}' }}')"
           {% endfor %}
       register: tools
       changed_when: false
@@ -181,22 +181,22 @@
     - name: Every tool answers, rootless
       ansible.builtin.assert:
         that:
-          - tools.stdout is search('node=v' ~ fleet_node_major ~ '\.')
+          - tools.stdout is search('node=v' ~ foundry_node_major ~ '\.')
           - tools.stdout is search('docker=Docker version')
           - tools.stdout is search('gh=gh version')
           - tools.stdout is search('op=\d')
           - "'playwright-deps-missing=0' in tools.stdout_lines"
-          - tools.stdout_lines | select('search', '^claude\..*Claude Code') | list | length == fleet_users | length
-          - tools.stdout_lines | select('search', '^dockerd\..*rootless') | list | length == fleet_users | length
+          - tools.stdout_lines | select('search', '^claude\..*Claude Code') | list | length == foundry_users | length
+          - tools.stdout_lines | select('search', '^dockerd\..*rootless') | list | length == foundry_users | length
         fail_msg: "{{ tools.stdout_lines }}"
 
-    - name: A fleet user runs Postgres in a container, inside its slice
+    - name: A foundry user runs Postgres in a container, inside its slice
       ansible.builtin.command:
-        argv: [sudo, -iu, "fleet-{{ fleet_verify_user }}", --, bash, -s]
+        argv: [sudo, -iu, "{{ foundry_prefix }}-{{ foundry_verify_user }}", --, bash, -s]
         stdin: |
           set -euo pipefail
-          name=fleet-verify-pg-$$
-          docker run -d --rm --name "$name" -e POSTGRES_PASSWORD=verify-only {{ fleet_verify_image }} >/dev/null
+          name=verify-pg-$$
+          docker run -d --rm --name "$name" -e POSTGRES_PASSWORD=verify-only {{ foundry_verify_image }} >/dev/null
           trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
           for _ in $(seq 60); do docker exec "$name" pg_isready -U postgres -q && break; sleep 1; done
           echo "select=$(docker exec "$name" psql -U postgres -tAc 'select 1')"

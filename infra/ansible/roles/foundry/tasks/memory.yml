@@ -17,13 +17,13 @@
 - name: Kernels installed on the host
   ansible.builtin.shell:
     cmd: dpkg-query -W -f='${Status} ${Package}\n' 'linux-image-[0-9]*' | sed -n 's/^install ok installed linux-image-//p'
-  register: fleet_kernels
+  register: foundry_kernels
   changed_when: false
   check_mode: false
 
 - name: zram module for every installed kernel
   ansible.builtin.apt:
-    name: "{{ fleet_kernels.stdout_lines | map('regex_replace', '^(.*)$', 'linux-modules-extra-\\1') | list }}"
+    name: "{{ foundry_kernels.stdout_lines | map('regex_replace', '^(.*)$', 'linux-modules-extra-\\1') | list }}"
     state: present
     install_recommends: false
     lock_timeout: 180
@@ -35,17 +35,17 @@
     group: root
     mode: "0644"
     content: |
-      # Managed by Ansible: c-c infra/ansible, role fleet
+      # Managed by Ansible: c-c infra/ansible
       [zram0]
-      zram-size = {{ fleet_zram_mb }}
+      zram-size = {{ foundry_zram_mb }}
       compression-algorithm = zstd
       swap-priority = 100
-  register: fleet_zram_conf
+  register: foundry_zram_conf
 
 - name: zram swap is on
   ansible.builtin.systemd_service:
     name: systemd-zram-setup@zram0.service
-    state: "{{ 'restarted' if fleet_zram_conf is changed else 'started' }}"
+    state: "{{ 'restarted' if foundry_zram_conf is changed else 'started' }}"
     daemon_reload: true
   when: not ansible_check_mode
 
@@ -54,20 +54,20 @@
 
 - name: oomd reacts to sustained pressure and to zram filling up
   ansible.builtin.copy:
-    dest: /etc/systemd/oomd.conf.d/50-fleet.conf
+    dest: /etc/systemd/oomd.conf.d/50-{{ foundry_prefix }}.conf
     owner: root
     group: root
     mode: "0644"
     content: |
-      # Managed by Ansible: c-c infra/ansible, role fleet
+      # Managed by Ansible: c-c infra/ansible
       [OOM]
-      SwapUsedLimit={{ fleet_oomd_swap_used_limit }}
-      DefaultMemoryPressureDurationSec={{ fleet_oomd_pressure_duration }}
-  register: fleet_oomd_conf
+      SwapUsedLimit={{ foundry_oomd_swap_used_limit }}
+      DefaultMemoryPressureDurationSec={{ foundry_oomd_pressure_duration }}
+  register: foundry_oomd_conf
 
 - name: systemd-oomd running and enabled
   ansible.builtin.systemd_service:
     name: systemd-oomd.service
-    state: "{{ 'restarted' if fleet_oomd_conf is changed else 'started' }}"
+    state: "{{ 'restarted' if foundry_oomd_conf is changed else 'started' }}"
     enabled: true
   when: not ansible_check_mode

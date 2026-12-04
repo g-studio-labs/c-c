@@ -5,13 +5,13 @@
 # every session to whatever version the last playbook run left.
 - name: Claude Code for each user
   ansible.builtin.shell:
-    cmd: set -o pipefail && curl -fsSL https://claude.ai/install.sh | bash -s {{ fleet_claude_channel }}
+    cmd: set -o pipefail && curl -fsSL https://claude.ai/install.sh | bash -s {{ foundry_claude_channel }}
     executable: /bin/bash
-    creates: "{{ fleet_root }}/home/fleet-{{ item.name }}/.local/bin/claude"
-  become_user: "fleet-{{ item.name }}"
+    creates: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.name }}/.local/bin/claude"
+  become_user: "{{ foundry_prefix }}-{{ item.name }}"
   environment:
-    HOME: "{{ fleet_root }}/home/fleet-{{ item.name }}"
-    TMPDIR: "{{ fleet_root }}/tmp/fleet-{{ item.name }}"
-  loop: "{{ fleet_users }}"
+    HOME: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.name }}"
+    TMPDIR: "{{ foundry_root }}/tmp/{{ foundry_prefix }}-{{ item.name }}"
+  loop: "{{ foundry_users }}"
   loop_control: {label: "{{ item.name }}"}
   when: not ansible_check_mode

@@ -554,53 +554,80 @@ playbooks:
     become: true
     become_password_from: OPS_PASSWORD
 
-  - id: fleet
-    file: playbooks/fleet-site.yml
-    name: Fleet de sesiones de Claude Code
+  - id: foundry
+    file: playbooks/foundry-site.yml
+    name: Foundry de sesiones de Claude Code
     description: >-
       Para un servidor con un disco de datos libre (sf): el disco en /srv
       (ext4, por UUID; sólo se formatea si está en blanco, si tiene otra cosa
       se para), zram con zstd y systemd-oomd, topes de memoria y CPU para
-      todo el fleet (user.slice) y uno por persona (user-UID.slice), usuarios fleet-* sin sudo con linger, homes y
+      toda la foundry (user.slice) y uno por persona (user-UID.slice), usuarios <prefix>-* sin sudo con linger, homes y
       TMPDIR en /srv, Docker sin root por usuario (sin daemon del sistema),
       Node 22, gh, op, Claude Code y lo que Chromium necesita. No toca SSH ni
       el firewall. Idempotente.
     hosts: all
     risk: change
-    verify: fleet-verify
-    # Undoing it means removing users and their homes on the data disk: a
-    # decision taken by hand, never a playbook.
-    rollback: manual
+    verify: foundry-verify
+    rollback: foundry-teardown
     become: true
     become_password_from: OPS_PASSWORD
     vars:
-      - { name: fleet_disk, description: "El disco entero de datos (/dev/sdb). Sólo se formatea si no tiene particiones ni firmas; nunca el disco de /.", required: true }
-      - name: fleet_users
-        description: "Una entrada por persona ({name: diego}); authorized_keys opcional. Usuario fleet-<name>."
+      - { name: foundry_prefix, description: "Nombre de todo lo que se ve en el servidor: usuarios <prefix>-<name>, grupo, shell, drop-ins y /srv/<prefix>. De 2 a 16 letras minúsculas o dígitos, empieza con letra.", default: foundry }
+      - { name: foundry_disk, description: "El disco entero de datos (/dev/sdb). Sólo se formatea si no tiene particiones ni firmas; nunca el disco de /.", required: true }
+      - name: foundry_users
+        description: "Una entrada por persona ({name: diego}); authorized_keys opcional. Usuario <prefix>-<name>."
         type: list
         default: [{name: jose}, {name: sistemas}, {name: diego}, {name: itzel}]
-      - { name: fleet_memory_max, description: "Tope de memoria de todo el fleet (deja el resto al sistema).", default: 18G }
-      - { name: fleet_swap_max, description: "Tope de zram para todo el fleet (zram no cuenta en el tope de memoria; con el de memoria no pasa de ~20 GiB en sf).", default: 2G }
-      - { name: fleet_memory_high, description: "Desde aquí el kernel frena y recupera memoria antes del tope.", default: 16G }
-      - { name: fleet_cpu_quota, description: "CPU como mucho para todo el fleet (100 % = un hilo).", default: 500% }
-      - { name: fleet_user_memory_max, description: "Tope de memoria por persona.", default: 7G }
-      - { name: fleet_user_swap_max, description: "zram como mucho por persona.", default: 2G }
-      - { name: fleet_zram_mb, description: "Tamaño del swap en zram (MiB).", default: 8192 }
-      - { name: fleet_oomd_pressure_limit, description: "Presión de memoria sostenida con la que systemd-oomd mata la peor sesión del fleet.", default: 50% }
-      - { name: fleet_node_major, default: 22 }
+      - { name: foundry_memory_max, description: "Tope de memoria de toda la foundry (deja el resto al sistema).", default: 18G }
+      - { name: foundry_swap_max, description: "Tope de zram para toda la foundry (zram no cuenta en el tope de memoria; con el de memoria no pasa de ~20 GiB en sf).", default: 2G }
+      - { name: foundry_memory_high, description: "Desde aquí el kernel frena y recupera memoria antes del tope.", default: 16G }
+      - { name: foundry_cpu_quota, description: "CPU como mucho para toda la foundry (100 % = un hilo).", default: 500% }
+      - { name: foundry_user_memory_max, description: "Tope de memoria por persona.", default: 7G }
+      - { name: foundry_user_swap_max, description: "zram como mucho por persona.", default: 2G }
+      - { name: foundry_zram_mb, description: "Tamaño del swap en zram (MiB).", default: 8192 }
+      - { name: foundry_oomd_pressure_limit, description: "Presión de memoria sostenida con la que systemd-oomd mata la peor sesión de la foundry.", default: 50% }
+      - { name: foundry_node_major, default: 22 }
 
-  - id: fleet-verify
-    file: playbooks/fleet-verify.yml
-    name: Verificar el fleet
+  - id: foundry-teardown
+    file: playbooks/foundry-teardown.yml
+    name: Desmontar la foundry
+    description: >-
+      Quita los usuarios <prefix>-* (con sus procesos, Docker sin root y homes),
+      el grupo, los drop-ins, el shell de entrada y /srv/<prefix>/{home,tmp,shared}.
+      No toca /srv ni el disco, zram, oomd, SSH ni el firewall. Con
+      -e foundry_prefix=<nombre viejo> retira un nombre anterior. Destructivo.
+    hosts: all
+    risk: destructive
+    verify: foundry-teardown-verify
+    rollback: foundry
+    become: true
+    become_password_from: OPS_PASSWORD
+    vars:
+      - { name: foundry_prefix, description: "Prefijo que se retira.", default: foundry }
+
+  - id: foundry-teardown-verify
+    file: playbooks/foundry-teardown-verify.yml
+    name: Verificar que la foundry ya no está
+    description: Ningún usuario, grupo, shell, drop-in, directorio ni proceso del prefijo, y /srv sigue montado.
+    hosts: all
+    risk: read
+    become: true
+    become_password_from: OPS_PASSWORD
+    vars:
+      - { name: foundry_prefix, default: foundry }
+
+  - id: foundry-verify
+    file: playbooks/foundry-verify.yml
+    name: Verificar la foundry
     description: >-
       /srv es el disco de datos, zram y oomd activos y oomd vigila user.slice,
       los topes vivos en los cgroups, cada usuario con linger y dentro de su
       user-UID.slice (también al entrar), sin grupos de root, las herramientas
-      contestan, y un usuario del fleet corre Postgres en un contenedor dentro
+      contestan, y un usuario de la foundry corre Postgres en un contenedor dentro
       de su slice (se borra al terminar).
     hosts: all
     risk: read
     become: true
     become_password_from: OPS_PASSWORD
     vars:
-      - { name: fleet_disk, required: true }
+      - { name: foundry_disk, required: true }

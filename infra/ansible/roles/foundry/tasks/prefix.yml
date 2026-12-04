@@ -1,0 +1,8 @@
+---
+# Every name on the host comes from foundry_prefix, and teardown deletes paths
+# built from it: it is checked before anything else runs.
+- name: The prefix is a short lowercase name
+  ansible.builtin.assert:
+    that: foundry_prefix is regex('^[a-z][a-z0-9]{1,15}$')
+    fail_msg: "foundry_prefix must match ^[a-z][a-z0-9]{1,15}$ (got '{{ foundry_prefix }}')."
+    quiet: true
