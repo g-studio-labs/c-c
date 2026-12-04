@@ -46,9 +46,9 @@ SCRIPT_PATH = re.compile(r"(?:\.(?:sh|bash|zsh|ksh)|(?:^|/)(?:Makefile|justfile|
 # the live session only needs the lookup.
 ASKS_WITH_CONTEXT = {"mcp__cac__create_request", "mcp__cac__open_request", "mcp__cac__approve_message"}
 ASKS_LOOKUP_ONLY = {"AskUserQuestion", "mcp__cac__request_provisioning"}
-# A message to TCG never asks for a decision. Only money they pay, deleting client data and an account or access only
-# they can open are asked, and context.why must name one of them.
-TCG_DESTINATION = re.compile(r"basecamp|\b(?:javier|ismail|greisy|sasha)\b|\btcg\b|\btco\b", re.I)
+# A message to the client never asks for a decision. Only money they pay, deleting client data and an account or access
+# only they can open are asked, and context.why must name one of them. Who counts as the client (people, company)
+# comes from the host's SESSION_CLIENT_PATTERN, never from this public repository.
 ALLOWED_REASONS = {
     "money": re.compile(r"\bmoney\b|\bpay(?:ment|s|ing)?\b|\bspend|dinero|pago|gasto", re.I),
     "deleting-client-data": re.compile(r"delet|erase|borrar|elimin", re.I),
@@ -140,10 +140,16 @@ def reason_named(tool_input):
     return None
 
 
-def goes_to_tcg(tool, tool_input):
+def client_destination():
+    extra = os.environ.get("SESSION_CLIENT_PATTERN", "")
+    return re.compile(r"basecamp" + ("|" + extra if extra else ""), re.I)
+
+
+def goes_to_client(tool, tool_input):
     if tool == "mcp__cac__approve_message":
         return True
-    return any(TCG_DESTINATION.search(str(tool_input.get(k, ""))) for k in DESTINATION_KEYS)
+    destination = client_destination()
+    return any(destination.search(str(tool_input.get(k, ""))) for k in DESTINATION_KEYS)
 
 
 def normalized(text):
@@ -185,7 +191,7 @@ def verdict(tool, tool_input, transcript_path="", now=None):
             return "context-before-asking", "no cac lookup (search, get_context, get_related or get_decision) in the last 30 minutes. " + LOOK_FIRST
         if tool in ASKS_WITH_CONTEXT and not has_checked(tool_input):
             return "context-before-asking", "context.checked is empty. " + LOOK_FIRST
-        if goes_to_tcg(tool, tool_input) and asks_the_client(draft_text(tool_input)) and reason_named(tool_input) is None:
+        if goes_to_client(tool, tool_input) and asks_the_client(draft_text(tool_input)) and reason_named(tool_input) is None:
             return "question-to-client", CLIENT_RULE
     return None
 

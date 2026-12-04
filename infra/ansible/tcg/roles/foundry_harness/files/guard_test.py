@@ -254,10 +254,17 @@ class ClientQuestions(unittest.TestCase):
     def test_a_question_mark_inside_a_link_is_not_a_question(self):
         self.assertFalse(denied(self.approve("Mira https://example.invalid/page?id=3 y dinos si algo falla.", "report")))
 
-    def test_a_request_is_checked_only_when_its_destination_is_tcg(self):
-        for destination in ("Basecamp thread", "email to Javier", "Ismail", "greisy"):
-            self.assertTrue(denied(self.approve("\u00bfCu\u00e1ndo lo entregamos?", "date", destination, tool="mcp__cac__create_request")), destination)
-        self.assertFalse(denied(self.approve("\u00bfCu\u00e1ndo lo entregamos?", "date", "Jose", tool="mcp__cac__create_request")))
+    def test_a_request_is_checked_only_when_its_destination_is_the_client(self):
+        ask = lambda destination: denied(self.approve("\u00bfCu\u00e1ndo lo entregamos?", "date", destination, tool="mcp__cac__create_request"))
+        os.environ["SESSION_CLIENT_PATTERN"] = r"\b(?:quillon|marisol)\b|\bacmeco\b"
+        try:
+            for destination in ("Basecamp thread", "email to Quillon", "Marisol", "acmeco ops"):
+                self.assertTrue(ask(destination), destination)
+            self.assertFalse(ask("Ottavio"))
+        finally:
+            del os.environ["SESSION_CLIENT_PATTERN"]
+        self.assertTrue(ask("Basecamp thread"))
+        self.assertFalse(ask("email to Quillon"))
 
     def test_the_check_comes_after_the_lookup_rule(self):
         with tempfile.TemporaryDirectory() as d:

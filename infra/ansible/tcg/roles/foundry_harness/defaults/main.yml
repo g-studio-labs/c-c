@@ -87,3 +87,7 @@ foundry_harness_roles:
       - Read
       - "Bash(cac-mcp listen:*)"
       - mcp__cac
+
+# Regex of who counts as the client in a request's destination (its people, its company); Basecamp always counts.
+# Set it in the host inventory: real names never go in this public repository.
+foundry_harness_client_pattern: ""

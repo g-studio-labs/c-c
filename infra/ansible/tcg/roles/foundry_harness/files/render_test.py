@@ -69,6 +69,7 @@ class Rendered(unittest.TestCase):
         self.assertEqual(m["env"]["SESSION_ROOT"], "/srv/acme")
         self.assertEqual(m["env"]["SESSION_AUDIT_DIR"], "/srv/acme/shared/audit")
         self.assertNotIn("SESSION_ROLE", m["env"])
+        self.assertEqual(m["env"]["SESSION_CLIENT_PATTERN"], r"\b(?:quillon|marisol)\b")
 
     def test_the_audit_role_can_read_and_propose_but_not_write_run_or_edit(self):
         p = self.profile("audit")["permissions"]

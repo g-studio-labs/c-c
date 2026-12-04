@@ -11,6 +11,7 @@
     'SESSION_ROOT': foundry_root,
     'SESSION_OUTBOX': foundry_harness_shared ~ '/outbox',
     'SESSION_AUDIT_DIR': foundry_harness_shared ~ '/audit',
-    'SESSION_TRANSCRIPTS': foundry_harness_shared ~ '/transcripts'
+    'SESSION_TRANSCRIPTS': foundry_harness_shared ~ '/transcripts',
+    'SESSION_CLIENT_PATTERN': foundry_harness_client_pattern
   }
 } | to_nice_json }}
