@@ -49,9 +49,13 @@ jobs:
             push) base=$PUSH_BASE ;;
             *) base= ;;
           esac
+          # The base's copy of the script judges the change, so a pull request cannot rewrite the rule that decides
+          # whether its own tests run; the tree's copy only when the base has none (the script's first arrival).
+          script=$RUNNER_TEMP/ci_decide.py
+          git show "$base:$ROLE/tests/ci_decide.py" > "$script" 2>/dev/null || cp "$ROLE/tests/ci_decide.py" "$script"
           # Fails closed (tests/ci_decide.py, tested in files/ci_decide_test.py): if the decision cannot be computed
           # the output is harness=true, and if even the script cannot run, so is this.
-          out=$(python3 "$ROLE/tests/ci_decide.py" changes --event "$EVENT" --base "$base") || out=harness=true
+          out=$(python3 "$script" changes --event "$EVENT" --base "$base") || out=harness=true
           echo "$out"
           echo "$out" >> "$GITHUB_OUTPUT"
 
@@ -121,11 +125,26 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Every job that had to run passed
         env:
           EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          PUSH_BASE: ${{ github.event.before }}
           HARNESS: ${{ needs.changes.outputs.harness }}
           CHANGES: ${{ needs.changes.result }}
           TEST: ${{ needs.test.result }}
           MUTATIONS: ${{ needs.mutations.result }}
-        run: python3 "$ROLE/tests/ci_decide.py" gate --event "$EVENT" --harness "$HARNESS" --changes "$CHANGES" --test "$TEST" --mutations "$MUTATIONS"
+        run: |
+          case "$EVENT" in
+            pull_request) base=$PR_BASE ;;
+            merge_group) base=$GROUP_BASE ;;
+            push) base=$PUSH_BASE ;;
+            *) base= ;;
+          esac
+          # The base's copy, as in `changes`; the tree's only when the base has none.
+          script=$RUNNER_TEMP/ci_decide.py
+          git show "$base:$ROLE/tests/ci_decide.py" > "$script" 2>/dev/null || cp "$ROLE/tests/ci_decide.py" "$script"
+          python3 "$script" gate --event "$EVENT" --harness "$HARNESS" --changes "$CHANGES" --test "$TEST" --mutations "$MUTATIONS"

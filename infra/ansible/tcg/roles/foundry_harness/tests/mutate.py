@@ -514,6 +514,10 @@ M = [
     ('ci: the workflow does not fall back when the decision fails', WORKFLOWS, 'foundry-harness.yml', ' || out=harness=true', '', 'workflows_test'),
     ('ci: an empty decision skips the tests', WORKFLOWS, 'foundry-harness.yml', "harness != 'false'\n", "harness == 'true'\n", 'workflows_test'),
     ('ci: the gate step does not pass the shards result', WORKFLOWS, 'foundry-harness.yml', '--mutations "$MUTATIONS"', '--mutations success', 'workflows_test'),
+    ("ci: the decision runs the pull request's own script", WORKFLOWS, 'foundry-harness.yml', 'git show "$base:$ROLE/tests/ci_decide.py" > "$script" 2>/dev/null || cp "$ROLE/tests/ci_decide.py" "$script"\n          # Fails closed', 'cp "$ROLE/tests/ci_decide.py" "$script"\n          # Fails closed', 'workflows_test'),
+    ("ci: the gate runs the pull request's own script", WORKFLOWS, 'foundry-harness.yml', 'git show "$base:$ROLE/tests/ci_decide.py" > "$script" 2>/dev/null || cp "$ROLE/tests/ci_decide.py" "$script"\n          python3 "$script" gate', 'cp "$ROLE/tests/ci_decide.py" "$script"\n          python3 "$script" gate', 'workflows_test'),
+    ('ci: the decision needs the base to have the script', WORKFLOWS, 'foundry-harness.yml', '2>/dev/null || cp "$ROLE/tests/ci_decide.py" "$script"\n          # Fails closed', '2>/dev/null\n          # Fails closed', 'workflows_test'),
+    ('ci: the gate has no base to read the script from', WORKFLOWS, 'foundry-harness.yml', '          PR_BASE: ${{ github.event.pull_request.base.sha }}\n          GROUP_BASE: ${{ github.event.merge_group.base_sha }}\n          PUSH_BASE: ${{ github.event.before }}\n          HARNESS', '          HARNESS', 'workflows_test'),
 ]
 
 
