@@ -1,7 +1,8 @@
 ---
 # The Claude token of each session user, from 1Password on the controller (where it is unlocked), to the token file the
 # user units wait for. Only that file: a session never receives a service-account token. Looked up by item id, title
-# checked when the map gives one, whitespace stripped. An item that does not exist yet skips its user.
+# checked when the map gives one, every whitespace removed (a token pasted into 1Password can carry a line break inside,
+# and claude then answers «Not logged in»). An item that does not exist yet skips its user.
 - name: Claude tokens looked up on the controller
   ansible.builtin.shell:
     cmd: |
@@ -14,7 +15,7 @@
       printf '%s' "$meta" | python3 -I -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("title") == sys.argv[1] else 5)' {{ item.value.title | quote }} || exit 5
       {% endif %}
       op read --account {{ foundry_harness_op_account | quote }} "op://{{ item.value.vault }}/{{ item.value.item }}/credential" 2>/dev/null |
-        python3 -I -c 'import sys; sys.stdout.write(sys.stdin.read().strip())'
+        python3 -I -c 'import sys; sys.stdout.write("".join(sys.stdin.read().split()))'
     executable: /bin/bash
   delegate_to: localhost
   become: false
@@ -28,7 +29,7 @@
 
 - name: Every token found looks like a Claude OAuth token
   ansible.builtin.assert:
-    that: item.stdout is match('^sk-ant-oat')
+    that: item.stdout is match('^sk-ant-oat[A-Za-z0-9_-]+$')
     fail_msg: "the 1Password item for {{ item.item.key }} does not hold a Claude OAuth token"
     quiet: true
   loop: "{{ foundry_harness_token_lookup.results | selectattr('rc', 'equalto', 0) | list }}"
@@ -53,7 +54,7 @@
   loop: "{{ foundry_harness_token_lookup.results | selectattr('rc', 'equalto', 4) | list }}"
   loop_control: {label: "{{ item.item.key }}"}
 
-# GitHub and cac tokens: same path as the Claude token (controller only, whitespace stripped, a missing item skips),
+# GitHub and cac tokens: same path as the Claude token (controller only, every whitespace removed, a missing item skips),
 # looked up once per reference and written as lines of the user's local.env, which the launcher and the units load.
 - name: GitHub and cac tokens looked up on the controller
   ansible.builtin.shell:
@@ -63,7 +64,7 @@
         printf '%s' "$value" | grep -qiE "isn't an item|not found|no item|isn't a field" && exit 4
         exit 6
       }
-      printf '%s' "$value" | python3 -I -c 'import sys; sys.stdout.write(sys.stdin.read().strip())'
+      printf '%s' "$value" | python3 -I -c 'import sys; sys.stdout.write("".join(sys.stdin.read().split()))'
     executable: /bin/bash
   delegate_to: localhost
   become: false

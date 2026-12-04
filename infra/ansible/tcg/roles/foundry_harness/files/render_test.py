@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -247,6 +248,17 @@ class Rendered(unittest.TestCase):
         self.assertIn('mode: "0600"', tokens)
         self.assertEqual(tokens.count("delegate_to: localhost"), 2)
         self.assertEqual(tokens.count("no_log: true"), 7)
+
+    def test_a_token_pasted_with_a_line_break_reaches_the_user_whole(self):
+        tokens = read(os.path.join(ROLE, "tasks/tokens.yml"))
+        cleaners = re.findall(r"python3 -I -c '(import sys; sys\.stdout\.write[^']*)'", tokens)
+        self.assertEqual(len(cleaners), 2)
+        for code in cleaners:
+            out = subprocess.run([sys.executable, "-I", "-c", code], input=" sk-ant-oat01-inv\r\nented_x\t \n", capture_output=True, text=True, check=True)
+            self.assertEqual(out.stdout, "sk-ant-oat01-invented_x")
+        shape = re.search(r"that: item.stdout is match\('([^']+)'\)", tokens).group(1)
+        self.assertRegex("sk-ant-oat01-invented_x", shape)
+        self.assertNotRegex("sk-ant-oat01-inv\nented", shape)
 
     def test_the_audit_prompt_only_proposes(self):
         text = read(os.path.join(ROLE, "files/audit.md"))
