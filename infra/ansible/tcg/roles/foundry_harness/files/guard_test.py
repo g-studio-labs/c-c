@@ -487,7 +487,7 @@ class TestFilesAndProse(unittest.TestCase):
     def test_the_interpreter_word_of_a_shebang_decides_not_the_whole_line(self):
         cmd = "\ngit commit --no-gpg-sign -m x\n"
         for line in ["#!/usr/bin/env -S python_unused=1 sh", "#!/opt/python/bin/sh", "#!/usr/bin/env PYTHONPATH=/x bash",
-                     "#!/usr/bin/env -S -i sh -c python"]:
+                     "#!/usr/bin/env -S -i sh -c python", "#!", "#!/usr/bin/env -S"]:
             self.assertTrue(self.call("Write", {"file_path": in_tree("tests/t_test.py"), "content": line + cmd}), line)
             self.assertTrue(self.call("Bash", {"command": "cat > %s <<'EOF'\n%s%sEOF\n" % (in_tree("x_test.py"), line, cmd)}), line)
         for line in ["#!/usr/bin/env python3", "#!/usr/bin/python3.12", "#!/usr/bin/env -S python3 -u", "#! /usr/bin/env python", "#!/usr/bin/env -S PYTHONHASHSEED=0 python3"]:
