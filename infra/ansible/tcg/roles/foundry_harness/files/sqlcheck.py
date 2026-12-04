@@ -28,6 +28,8 @@ it must have saved first, is decided on the parse tree: every statement, the dat
   disables-triggers      ALTER TABLE ... DISABLE TRIGGER/RULE or ENABLE REPLICA
   copy                   COPY
   rule                   CREATE RULE
+  defines-operator       CREATE OPERATOR or CREATE CAST
+  moves-and-changes      a table renamed or moved (RENAME, SET SCHEMA) in a file that also changes rows
   parse-error            the file is not valid SQL
 
 What the parser cannot see is refused, not guessed: views, rules and triggers on the tables a package changes are
@@ -387,6 +389,11 @@ def check_apply_sql(text):
     if dynamic:
         reasons.append("dynamic-sql: EXECUTE inside a DO block or function body cannot be checked; write the statements out")
     defined = defined_functions(every)
+    moved = [stmt.relation for stmt in every if isinstance(stmt, (ast.RenameStmt, ast.AlterObjectSchemaStmt)) and stmt.relation is not None
+             and getattr(stmt, "renameType", getattr(stmt, "objectType", None)) in (ObjectType.OBJECT_TABLE, ObjectType.OBJECT_FOREIGN_TABLE)]
+    if moved and any(isinstance(stmt, DML) and not in_backup(stmt.relation) or isinstance(stmt, ast.TruncateStmt) for stmt in every):
+        reasons.append("moves-and-changes: apply.sql renames or moves %s and also changes rows; the runner backup reads tables by "
+                       "the names they have before it, so do the move in its own package" % ", ".join(".".join(p for p in (r.schemaname, r.relname) if p) for r in moved))
     for stmt in every:
         for name in opaque_calls(stmt, defined):
             reasons.append("opaque-call: %s() is not a read-only built-in nor defined in this file, so what it does cannot be read; "
@@ -405,6 +412,13 @@ def check_apply_sql(text):
             reasons.append("copy: COPY reads or writes outside the database; use INSERT ... SELECT")
         if isinstance(stmt, ast.RuleStmt):
             reasons.append("rule: a rule turns one change into others the check cannot see")
+        if isinstance(stmt, ast.CreateCastStmt) or isinstance(stmt, ast.DefineStmt) and stmt.kind == ObjectType.OBJECT_OPERATOR:
+            reasons.append("defines-operator: an operator or cast runs a function wherever an expression uses it; define it in a migration")
+        for node in walk(stmt):
+            if isinstance(node, ast.A_Expr) and len(names(node.name)) > 1 and names(node.name)[0].lower() != "pg_catalog":
+                reasons.append("opaque-call: operator %s is not a built-in, so what it runs cannot be read" % ".".join(names(node.name)))
+        if isinstance(stmt, ast.AlterTableStmt) and any(isinstance(c, ast.AlterTableCmd) and c.behavior == DropBehavior.DROP_CASCADE for c in stmt.cmds or ()):
+            reasons.append("cascade: ALTER TABLE ... CASCADE drops what is not in the file; drop each object by name")
         for schema, table in qualified_targets(stmt):
             if not schema:
                 reasons.append("unqualified-name: %s is written without its schema; name it schema.%s" % (table, table))

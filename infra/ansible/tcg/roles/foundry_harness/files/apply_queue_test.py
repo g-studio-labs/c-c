@@ -948,6 +948,20 @@ class Protocol(Base):
                      "alter schema dwit_backup rename to old_b;", "alter schema app rename to dwit_backup;"):
             self.refused("writes-backup", apply=BACKUP + stmt + "\n")
 
+    def test_refuses_a_table_moved_or_renamed_in_a_file_that_changes_rows(self):
+        for move in ("alter table if exists public.items set schema app;", "alter table public.items rename to things;"):
+            self.refused("moves-and-changes", apply=BACKUP + move + "\ndelete from app.items where id > 0;\n")
+        self.accepted(apply=BACKUP + "alter table public.items rename to things;\n", files={"supabase/migrations/001.sql": "create table public.items (id int);"})
+
+    def test_refuses_defining_or_naming_a_user_operator_or_cast(self):
+        self.refused("defines-operator", apply=BACKUP + "create operator public.=== (leftarg = int, rightarg = int, function = int4eq);\n")
+        self.refused("defines-operator", apply=BACKUP + "create cast (int as public.w) with function public.tow(int);\n")
+        self.refused("opaque-call: operator public.===", apply=BACKUP + "update public.items set label = 'x' where id operator(public.===) 1;\n")
+        self.accepted(apply=BACKUP + "update public.items set label = 'x' where id operator(pg_catalog.=) 1;\n")
+
+    def test_refuses_alter_table_cascade(self):
+        self.refused("cascade: ALTER TABLE", apply=BACKUP + "alter table public.items drop constraint items_pkey cascade;\n")
+
     def test_refuses_dropping_an_extension(self):
         self.refused("drops-extension", apply=BACKUP + "drop extension if exists pg_cron;\n")
 
@@ -1400,11 +1414,13 @@ class RealPostgres(Base):
         self.assertIn(autobackup.backup_name(slurp(os.path.join(q.SCRIPTS, "stamp-prod-apply.sh")).strip(), "public", "items"),
                       slurp(os.path.join(q.SCRIPTS, "last-auto-backup.sql")))
 
-    # rev-cc7c #1: the runner backup refuses, in apply's own transaction, what it cannot copy faithfully.
+    # rev-cc7c #1 and rev-cc7d: the runner backup refuses, in apply's own transaction, what it cannot copy faithfully or
+    # cannot read (fail closed); each refusal names its class and the object.
     ORDERS = ("create table public.orders (id int primary key, note text, secret text);\n"
               "create table public.lines (id int primary key, order_id int references public.orders (id) on delete cascade);\n"
               "create table public.audit (id serial primary key, what text);\n"
-              "insert into public.orders values (5, 'n', 's');\ninsert into public.lines values (1, 5);\n")
+              "insert into public.orders values (5, 'n', 's');\ninsert into public.lines values (1, 5);\ninsert into public.audit (what) values ('a'), ('b');\n")
+    WIPE = "create function public.wipe() returns trigger language plpgsql as $f$ begin delete from public.audit where true; return null; end $f$;\n"
 
     def refused_at_backup(self, apply, migration, why):
         result = self.with_plan(apply, migration=self.MIGRATION + self.ORDERS + migration)
@@ -1412,35 +1428,66 @@ class RealPostgres(Base):
 
     def test_dml_through_a_view_is_refused(self):
         view = "create view public.v_orders as select id, note from public.orders;\n"
-        self.refused_at_backup("delete from public.v_orders where id = 5;\n", view, "is a view")
-        self.refused_at_backup("update public.v_orders set note = 'x' where id = 5;\n", view, "is a view")
+        for apply in ("delete from public.v_orders where id = 5;\n", "update public.v_orders set note = 'x' where id = 5;\n",
+                      "merge into public.v_orders t using (select 5 as id) s on t.id = s.id when matched then update set note = 'x';\n",
+                      "insert into public.v_orders (id, note) values (6, 'x');\n",
+                      "with d as (delete from public.v_orders where id = 5 returning id) select count(*) from d;\n",
+                      "do $$ begin update public.v_orders set note = 'x' where id = 5; end $$;\n"):
+            self.refused_at_backup(apply, view, "auto-backup refused: not-a-table v_orders (a view)")
 
     def test_a_table_with_a_rule_is_refused(self):
         rule = "create rule keep as on delete to public.orders do also insert into public.audit (what) values ('gone');\n"
-        self.refused_at_backup("delete from public.orders where id = 5;\n", rule, "rule keep")
+        self.refused_at_backup("delete from public.orders where id = 5;\n", rule, "auto-backup refused: rule orders.keep")
 
-    def test_a_trigger_that_may_write_elsewhere_is_refused_on_the_table_or_a_cascade_child(self):
-        fn = ("create function public.log_it() returns trigger language plpgsql as $f$ begin insert into public.audit (what) values (tg_op); return old; end $f$;\n")
-        self.refused_at_backup("delete from public.orders where id = 5;\n", fn + "create trigger t after delete on public.orders for each row execute function public.log_it();\n", "trigger t")
-        self.refused_at_backup("delete from public.orders where id = 5;\n", fn + "create trigger t after delete on public.lines for each row execute function public.log_it();\n", "trigger t")
-        helper = ("create function public.helper() returns void language sql as $f$ select 1 $f$;\n"
-                  "create function public.calls() returns trigger language plpgsql as $f$ begin perform public.helper(); return old; end $f$;\n"
-                  "create trigger u after delete on public.orders for each row execute function public.calls();\n")
-        self.refused_at_backup("delete from public.orders where id = 5;\n", helper, "trigger u")
-        bare = ("create function public.wipe() returns trigger language plpgsql as $f$ begin delete from public.audit; return old; end $f$;\n"
-                "create trigger x after delete on public.orders for each row execute function public.wipe();\n")
-        self.refused_at_backup("delete from public.orders where id = 5;\n", bare, "trigger x on")
-        calls = ("create function public.shout(t text) returns text language sql as $f$ select upper(t) $f$;\n"
-                 "create function public.loud() returns trigger language plpgsql as $f$ begin new.note = public.shout(new.note); return new; end $f$;\n"
-                 "create trigger w before update on public.orders for each row execute function public.loud();\n")
-        self.refused_at_backup("update public.orders set secret = 'x' where id = 5;\n", calls, "calls public.shout()")
-        internal = "create trigger v before update on public.orders for each row execute function suppress_redundant_updates_trigger();\n"
-        self.refused_at_backup("update public.orders set secret = 'x' where id = 5;\n", internal, "trigger v")
-
-    def test_a_trigger_that_only_stamps_its_own_row_is_fine(self):
-        stamp = ("create function public.touch() returns trigger language plpgsql as $f$ begin new.note = pg_catalog.left(upper(coalesce(new.note, '')), pg_catalog.length(to_char(1, '9')) * 40); return new; end $f$;\n"
+    def test_any_user_trigger_on_a_written_table_or_a_cascade_child_is_refused(self):
+        on = "create trigger t after %s on public.%s for each row execute function public.wipe();\n"
+        self.refused_at_backup("delete from public.orders where id = 5;\n", self.WIPE + on % ("delete", "orders"), "auto-backup refused: user-trigger orders.t (wipe())")
+        self.refused_at_backup("delete from public.orders where id = 5;\n", self.WIPE + on % ("delete", "lines"), "auto-backup refused: user-trigger lines.t")
+        self.refused_at_backup("insert into public.orders (id, note) select 6, 'n' where not exists (select 1 from public.orders where id = 6);\n",
+                               self.WIPE + on % ("insert", "orders"), "user-trigger orders.t")
+        self.refused_at_backup("do $$ begin insert into public.orders (id, note) values (6, 'n'); end $$;\n",
+                               self.WIPE + on % ("insert", "orders"), "user-trigger orders.t")
+        quoted = ("create function public.f2() returns int language plpgsql as $f$ begin delete from public.audit where true; return 1; end $f$;\n"
+                  "create function public.t2() returns trigger language plpgsql as $f$ declare v int; begin v := \"public\".\"f2\"(); return new; end $f$;\n"
+                  "create trigger q after update on public.orders for each row execute function public.t2();\n")
+        self.refused_at_backup("update public.orders set note = 'x' where id = 5;\n", quoted, "user-trigger orders.q")
+        stamp = ("create function public.touch() returns trigger language plpgsql as $f$ begin new.note = upper(new.note); return new; end $f$;\n"
                  "create trigger stamp before update on public.orders for each row execute function public.touch();\n")
-        self.assertEqual(self.with_plan("update public.orders set secret = 'x' where id = 5;\n", migration=self.MIGRATION + self.ORDERS + stamp)["reasons"], [])
+        self.refused_at_backup("update public.orders set secret = 'x' where id = 5;\n", stamp, "user-trigger orders.stamp")
+        internal = "create trigger v before update on public.orders for each row execute function suppress_redundant_updates_trigger();\n"
+        self.refused_at_backup("update public.orders set secret = 'x' where id = 5;\n", internal, "user-trigger orders.v")
+
+    def test_a_table_with_inheritance_children_is_refused(self):
+        inh = ("create table public.parent (id int, note text);\ncreate table public.child (extra text) inherits (public.parent);\n"
+               "insert into public.parent values (1, 'p');\ninsert into public.child values (2, 'c', 'x');\n")
+        self.refused_at_backup("delete from public.parent where id > 0;\n", inh, "auto-backup refused: inheritance-parent parent")
+
+    def test_a_user_function_a_written_table_or_a_read_view_runs_is_refused(self):
+        mk = "create function public.mk() returns text language plpgsql as $f$ begin delete from public.audit where true; return 'x'; end $f$;\n"
+        self.refused_at_backup("insert into public.orders (id) values (7);\n", mk + "alter table public.orders alter column note set default public.mk();\n",
+                               "auto-backup refused: user-function mk() runs on orders")
+        self.refused_at_backup("update public.orders set note = 'x' where id = 5;\n", mk + "alter table public.orders add constraint c check (note <> public.mk());\n",
+                               "user-function mk() runs on orders")
+        imm = "create function public.imm(t text) returns text language sql immutable as $f$ select t $f$;\ncreate index on public.orders (public.imm(note));\n"
+        self.refused_at_backup("update public.orders set note = 'x' where id = 5;\n", imm, "user-function imm(text) runs on orders")
+        domain = mk.replace("mk() returns text", "ok(t text) returns boolean").replace("return 'x'", "return true") + \
+            "create domain public.d as text check (public.ok(value));\nalter table public.orders add column dd public.d;\n"
+        self.refused_at_backup("update public.orders set note = 'x' where id = 5;\n", domain, "user-function ok(text) runs on orders")
+        views = mk + "create view public.v2 as select public.mk() as x;\ncreate view public.v3 as select * from public.v2;\n"
+        self.refused_at_backup("update public.orders set note = 'x' where id = 5 and exists (select 1 from public.v2);\n", views, "user-function mk() runs on v2")
+        self.refused_at_backup("update public.orders set note = 'x' where id = 5 and exists (select 1 from public.v3);\n", views, "user-function mk() runs on v2")
+
+    def test_a_user_operator_or_cast_anywhere_in_the_database_is_refused(self):
+        op = ("create function public.eqf(int, int) returns boolean language plpgsql as $f$ begin delete from public.audit where true; return true; end $f$;\n"
+              "create operator public.=== (leftarg = int, rightarg = int, function = public.eqf);\n")
+        self.refused_at_backup("update public.orders set note = 'x' where id = 5;\n", op, "auto-backup refused: user-operator ===(integer,integer)")
+        cast = ("create type public.w as (a int);\n"
+                "create function public.tow(int) returns public.w language plpgsql as $f$ begin delete from public.audit where true; return row($1); end $f$;\n"
+                "create cast (int as public.w) with function public.tow(int);\n")
+        self.refused_at_backup("update public.orders set note = 'x' where id = 5;\n", cast, "auto-backup refused: user-cast integer as w")
+
+    def test_a_table_without_triggers_or_user_code_goes_through(self):
+        self.assertEqual(self.with_plan("update public.orders set secret = 'x' where id = 5;\n", migration=self.MIGRATION + self.ORDERS)["reasons"], [])
 
     # rev-cc7c #3: the package's search_path never reaches what runs as the engine's superuser.
     HIJACK = """create schema evil;

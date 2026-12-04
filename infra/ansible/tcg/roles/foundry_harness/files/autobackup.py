@@ -69,6 +69,22 @@ def touched_tables(sql):
     return sorted(found)
 
 
+def relations(sql):
+    """(written, read): the tables outside dwit_backup whose rows any statement writes (a plain INSERT, a CTE or DO body
+    included), and every other relation outside dwit_backup it names, as sorted lists of (schema, table)."""
+    every, _ = sqlcheck.expand([r.stmt for r in pglast.parse_sql(sql)])
+    written, named = [], []
+    for stmt in every:
+        if isinstance(stmt, sqlcheck.DML + (ast.AlterTableStmt,)) and stmt.relation is not None:
+            written.append(stmt.relation)
+        elif isinstance(stmt, ast.TruncateStmt):
+            written.extend(stmt.relations)
+        named.extend(n for n in sqlcheck.walk(stmt) if isinstance(n, ast.RangeVar))
+    keys = lambda rels: {(r.schemaname or DEFAULT_SCHEMA, r.relname) for r in rels if not sqlcheck.in_backup(r)}
+    w = keys(written)
+    return sorted(w), sorted(keys(named) - w)
+
+
 def backup_name(stamp, schema, table):
     digest = hashlib.md5(("%s.%s" % (schema, table)).encode()).hexdigest()[:8]
     return "auto_%s_%s_%s" % (stamp, re.sub(r"[^a-z0-9]", "_", table.lower())[:24], digest)
@@ -99,42 +115,74 @@ def cascade_list(stamp):
     return "%s.%s" % (sqlcheck.BACKUP_SCHEMA, ident("auto_%s__cascade" % stamp))
 
 
-# Words a trigger function may put before "(" that are not calls: plpgsql and SQL keywords, and type modifiers.
-NOT_CALLS = frozenset("""
-if elsif while for in exists and or not when then else return values case on using any all some filter over array
-row numeric decimal varchar char character timestamp timestamptz time interval bit varbit float""".split())
-
-# What the copy cannot carry faithfully is refused, in apply's own transaction and before anything changes: DML on a
-# view (the copy would hold the view's columns, not the table's), a rule (it turns the change into others) and a
-# trigger on a named table or a cascade child whose function may write elsewhere (it is not followed). A trigger may
-# only compute on its own row: plpgsql or sql, no INSERT/UPDATE/DELETE/TRUNCATE/MERGE/EXECUTE/PERFORM/CALL/COPY, and
-# no call but read-only built-ins.
+# What the copy cannot carry faithfully, or code it cannot read, is refused in apply's own transaction before anything
+# changes (fail closed). Each refusal names its class and the object, so the change can go another way:
+#   not-a-table        DML on a view, materialized view or foreign table (the copy would hold the wrong columns)
+#   inheritance-parent DML on a table with inheritance children (the copy folds their rows into the parent)
+#   rule               a rule on a written table (it turns the change into others)
+#   user-trigger       any trigger on a written table or a cascade child but the ensayo's own instruments
+#   user-function      a function outside pg_catalog and extensions that a written table (default, check, index, domain,
+#                      forced policy) or a relation apply.sql reads (a view, also through other views) runs
+#   user-operator      an operator outside pg_catalog and extensions anywhere in the database
+#   user-cast          a cast with a function outside pg_catalog and extensions anywhere in the database
+# Known limit: tables with updated_at triggers or function defaults are refused until an audited allowlist exists.
 GUARD = r"""do $auto$
-declare r record; m text[]; src text; roots oid[] := %(roots)s; rels oid[];
+declare r record; writes oid[]; reads oid[];
 begin
-  for r in select x, c.relkind from unnest(%(named)s) as x join pg_class c on c.oid = to_regclass(x)
+  for r in select c.oid::regclass as x, c.relkind from unnest(%(written)s) as x join pg_class c on c.oid = to_regclass(x)
            where c.relkind not in ('r', 'p') loop
-    raise exception 'auto-backup: %% is a %%, not a table; change its base table by name', r.x,
+    raise exception 'auto-backup refused: not-a-table %% (a %%); change its base table by name', r.x,
       case r.relkind when 'v' then 'view' when 'm' then 'materialized view' when 'f' then 'foreign table' else 'relation of kind ' || r.relkind::text end;
   end loop;
-  rels := roots || array(select format('%%I.%%I', k.schema_name, k.table_name)::regclass::oid from (%(children)s) k);
-  for r in select ru.rulename, ru.ev_class::regclass as tbl from pg_rewrite ru where ru.ev_class = any(rels) and ru.rulename <> '_RETURN' loop
-    raise exception 'auto-backup: rule %% on %% turns the change into others the runner backup cannot follow', r.rulename, r.tbl;
+  writes := array(select to_regclass(x)::oid from unnest(%(written)s) as x where to_regclass(x) is not null)
+            || array(select format('%%I.%%I', k.schema_name, k.table_name)::regclass::oid from (%(children)s) k);
+  with recursive v(oid) as (
+      select to_regclass(x)::oid from unnest(%(read)s) as x where to_regclass(x) is not null
+      union
+      select d.refobjid from pg_depend d join pg_rewrite rw on d.classid = 'pg_rewrite'::regclass and rw.oid = d.objid
+        join v on rw.ev_class = v.oid
+       where d.refclassid = 'pg_class'::regclass and d.refobjid <> v.oid)
+  select array_agg(oid) into reads from v;
+  reads := coalesce(reads, '{}');
+  for r in select i.inhparent::regclass as tbl from pg_inherits i join pg_class c on c.oid = i.inhparent
+            where i.inhparent = any(writes) and c.relkind = 'r' loop
+    raise exception 'auto-backup refused: inheritance-parent %%; the copy would fold its children''s rows into it', r.tbl;
   end loop;
-  for r in select t.tgname, t.tgrelid::regclass as tbl, l.lanname, p.prosrc, p.oid::regprocedure as fn
-             from pg_trigger t join pg_proc p on p.oid = t.tgfoid join pg_language l on l.oid = p.prolang
-            where t.tgrelid = any(rels) and not t.tgisinternal and t.tgenabled <> 'D' and t.tgfoid <> all(%(instruments)s) loop
-    src := lower(regexp_replace(regexp_replace(r.prosrc, $re$'([^']|'')*'$re$, ' ', 'g'), $re$--[^\n]*|/\*.*?\*/$re$, ' ', 'g'));
-    if r.lanname not in ('plpgsql', 'sql') or src ~ $re$\m(insert|update|delete|truncate|merge|execute|perform|call|copy)\M$re$ then
-      raise exception 'auto-backup: trigger %% on %% (%%) may change other tables, and the runner backup cannot follow it', r.tgname, r.tbl, r.fn;
-    end if;
-    for m in select regexp_matches(src, $re$([a-z_][a-z0-9_$]*(\.[a-z_][a-z0-9_$]*)?)\s*\($re$, 'g') loop
-      if not regexp_replace(m[1], '^pg_catalog\.', '') = any(%(allowed)s) then
-        raise exception 'auto-backup: trigger %% on %% (%%) calls %%(), which may change other tables', r.tgname, r.tbl, r.fn, m[1];
-      end if;
-    end loop;
+  for r in select ru.rulename, ru.ev_class::regclass as tbl from pg_rewrite ru where ru.ev_class = any(writes) and ru.rulename <> '_RETURN' loop
+    raise exception 'auto-backup refused: rule %%.%%; it turns the change into others the runner backup cannot follow', r.tbl, r.rulename;
+  end loop;
+  for r in select t.tgname, t.tgrelid::regclass as tbl, t.tgfoid::regprocedure as fn from pg_trigger t
+            where t.tgrelid = any(writes) and not t.tgisinternal and t.tgenabled <> 'D' and t.tgfoid <> all(%(instruments)s) loop
+    raise exception 'auto-backup refused: user-trigger %%.%% (%%); the runner backup cannot follow what it runs', r.tbl, r.tgname, r.fn;
+  end loop;
+  for r in select distinct p.oid::regprocedure as fn, rel.oid::regclass as tbl from pg_depend d
+             join pg_proc p on p.oid = d.refobjid
+             join lateral (
+               select ad.adrelid from pg_attrdef ad where d.classid = 'pg_attrdef'::regclass and ad.oid = d.objid
+               union all select co.conrelid from pg_constraint co where d.classid = 'pg_constraint'::regclass and co.oid = d.objid and co.conrelid <> 0
+               union all select a.attrelid from pg_constraint co join pg_attribute a on a.atttypid = co.contypid
+                          where d.classid = 'pg_constraint'::regclass and co.oid = d.objid and co.contypid <> 0 and a.attnum > 0
+               union all select i.indrelid from pg_index i where d.classid = 'pg_class'::regclass and i.indexrelid = d.objid
+               union all select rw.ev_class from pg_rewrite rw where d.classid = 'pg_rewrite'::regclass and rw.oid = d.objid
+               union all select po.polrelid from pg_policy po join pg_class pc on pc.oid = po.polrelid
+                          where d.classid = 'pg_policy'::regclass and po.oid = d.objid and pc.relforcerowsecurity
+             ) rel(oid) on true
+            where d.refclassid = 'pg_proc'::regclass and rel.oid = any(writes || reads) and p.oid >= 16384
+              and p.pronamespace::regnamespace::text || '.' || p.proname <> all(%(trusted)s)
+              and not exists (select 1 from pg_depend e where e.classid = 'pg_proc'::regclass and e.objid = p.oid and e.deptype = 'e') loop
+    raise exception 'auto-backup refused: user-function %% runs on %%; the runner backup cannot follow it', r.fn, r.tbl;
+  end loop;
+  for r in select o.oid::regoperator as op from pg_operator o
+            where o.oid >= 16384 and not exists (select 1 from pg_depend e where e.classid = 'pg_operator'::regclass and e.objid = o.oid and e.deptype = 'e') loop
+    raise exception 'auto-backup refused: user-operator %%; any expression may run it', r.op;
+  end loop;
+  for r in select c.castsource::regtype as s, c.casttarget::regtype as t from pg_cast c
+            where c.oid >= 16384 and c.castfunc <> 0
+              and not exists (select 1 from pg_depend e where e.classid = 'pg_cast'::regclass and e.objid = c.oid and e.deptype = 'e') loop
+    raise exception 'auto-backup refused: user-cast %% as %%; any expression may run it', r.s, r.t;
   end loop;
 end $auto$;"""
+
 
 
 def skip_sql(instruments):
@@ -147,15 +195,21 @@ def with_instruments(backup, instruments):
     return backup.replace("<> all(%s)" % skip_sql(()), "<> all(%s)" % skip_sql(instruments), 1)
 
 
-def guard_sql(tables):
-    named = "array[%s]::text[]" % ", ".join(literal(qualified(s, t)) for s, t in tables)
-    allowed = "array[%s]::text[]" % ", ".join(literal(w) for w in sorted(sqlcheck.READ_ONLY_FUNCTIONS | sqlcheck.SUPABASE_READ_ONLY | NOT_CALLS))
-    return GUARD % dict(roots=roots_sql(tables), named=named, allowed=allowed, instruments=skip_sql(()),
+def names_array(pairs):
+    return "array[%s]::text[]" % ", ".join(literal(qualified(s, t)) for s, t in pairs)
+
+
+def guard_sql(tables, written=None, read=()):
+    """written: every table apply.sql changes rows of, a plain INSERT's too (its triggers fire); read: every other
+    relation it names."""
+    written = sorted(set(tables) | set(written or ()))
+    return GUARD % dict(written=names_array(written), read=names_array(read), instruments=skip_sql(()),
+                        trusted="array[%s]::text[]" % ", ".join(literal(w) for w in sorted(sqlcheck.SUPABASE_READ_ONLY)),
                         children=CHILDREN % dict(roots=roots_sql(tables), backup=sqlcheck.BACKUP_SCHEMA))
 
 
-def backup_sql(tables, stamp):
-    out = ["create schema if not exists %s;" % sqlcheck.BACKUP_SCHEMA, guard_sql(tables)]
+def backup_sql(tables, stamp, written=None, read=()):
+    out = ["create schema if not exists %s;" % sqlcheck.BACKUP_SCHEMA, guard_sql(tables, written, read)]
     for schema, table in tables:
         name = backup_name(stamp, schema, table)
         out.append(
@@ -232,10 +286,11 @@ end $auto$;
 
 def plan(apply_sql, stamp):
     tables = touched_tables(apply_sql)
+    written, read = relations(apply_sql)
     return {
         "stamp": stamp,
         "tables": tables,
-        "backup": backup_sql(tables, stamp),
+        "backup": backup_sql(tables, stamp, written, read),
         "restore": restore_sql(tables, stamp),
         "size": size_sql(tables),
     }
