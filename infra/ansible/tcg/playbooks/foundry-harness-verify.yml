@@ -327,3 +327,31 @@
         msg: "{{ item.item.user }}: {{ 'waiting for token' if 'token=missing' in item.stdout_lines else 'token present, units running' }}"
       loop: "{{ unit_checks.results }}"
       loop_control: {label: "{{ item.item.user }}"}
+
+    - name: Production records that cac has not received for over an hour
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          python3 - {{ foundry_harness_shared }}/prod-apply/results {{ foundry_harness_shared }}/inbox/results.published <<'PY'
+          import json, os, sys, time
+          results, published = sys.argv[1:]
+          done = {}
+          if os.path.exists(published):
+              with open(published) as f:
+                  done = json.load(f)
+          late = []
+          for name in sorted(os.listdir(results)) if os.path.isdir(results) else []:
+              mark = done.get(name, {})
+              if name.endswith(".json") and time.time() - os.path.getmtime(os.path.join(results, name)) > 3600 and not (mark.get("comment") and mark.get("notice")):
+                  late.append(name)
+          print("late=%d %s" % (len(late), " ".join(late)))
+          PY
+      register: records
+      changed_when: false
+      check_mode: false
+
+    - name: Every production job reached cac as a comment and a notice
+      ansible.builtin.assert:
+        that:
+          - records.stdout | trim is match('^late=0 *$')
+        fail_msg: "Records cac never received (the outbox retries; check the listener's token and CAC_COMMENT_PATH): {{ records.stdout }}"
