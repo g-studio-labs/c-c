@@ -1022,7 +1022,12 @@ class Protocol(Base):
                      "truncate dwit_backup.items_1;", "drop table if exists dwit_backup.old_1;", "alter table dwit_backup.items_1 rename to items_2;",
                      "alter table dwit_backup.items_1 drop column label;", "insert into dwit_backup.items_1 values (1, 'x') on conflict do nothing;",
                      "merge into dwit_backup.items_1 t using public.items s on t.id = s.id when matched then delete;",
-                     "alter schema dwit_backup rename to old_b;", "alter schema app rename to dwit_backup;"):
+                     "alter schema dwit_backup rename to old_b;", "alter schema app rename to dwit_backup;",
+                     "alter function dwit_backup.f() rename to g;", "alter function dwit_backup.f() set schema public;",
+                     "alter type dwit_backup.ty rename to ty2;", "alter schema dwit_backup owner to app_owner;",
+                     "alter function dwit_backup.f() owner to app_owner;",
+                     "alter function appdb.dwit_backup.f() rename to g;", "alter function appdb.dwit_backup.f() set schema public;",
+                     "alter type appdb.dwit_backup.ty rename to ty2;", "alter function appdb.dwit_backup.f() owner to app_owner;"):
             self.refused("writes-backup", apply=BACKUP + stmt + "\n")
 
     def test_refuses_a_table_moved_or_renamed_in_a_file_that_changes_rows(self):
