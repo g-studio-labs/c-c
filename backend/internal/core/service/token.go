@@ -24,7 +24,7 @@ func NewTokenService(repo *repository.TokenRepository, authRepo *repository.Auth
 }
 
 func toTokenResponse(t *domain.PersonalAccessToken) domain.TokenResponse {
-	return domain.TokenResponse{
+	r := domain.TokenResponse{
 		ID:         t.ID,
 		Name:       t.Name,
 		Preview:    t.Preview,
@@ -33,6 +33,10 @@ func toTokenResponse(t *domain.PersonalAccessToken) domain.TokenResponse {
 		CreatedAt:  t.CreatedAt,
 		Scopes:     splitScopes(t.Scopes),
 	}
+	if t.AgentName != "" {
+		r.Agent = &domain.TokenAgent{Name: t.AgentName, Host: t.AgentHost}
+	}
+	return r
 }
 
 // Mint creates a token for the user. Read-only unless the request asks for a
@@ -60,6 +64,9 @@ func (s *TokenService) Mint(userID string, req domain.CreateTokenRequest) (*doma
 		Preview:   repository.PATPrefix + "…" + plain[len(plain)-4:],
 		ExpiresAt: expiresAt,
 		Scopes:    sanitizeScopes(req.Scopes),
+	}
+	if req.Agent != nil {
+		t.AgentName, t.AgentHost = strings.TrimSpace(req.Agent.Name), strings.TrimSpace(req.Agent.Host)
 	}
 	t.ID = uuid.NewString()
 	if err := s.repo.Create(t); err != nil {
@@ -151,6 +158,8 @@ func (s *TokenService) Authenticate(plain string) (*domain.ClaimsJWT, error) {
 		Superadmin: user.IsSuperadmin,
 		Orgs:       orgs,
 		Scopes:     splitScopes(t.Scopes),
+		AgentName:  t.AgentName,
+		AgentHost:  t.AgentHost,
 	}, nil
 }
 

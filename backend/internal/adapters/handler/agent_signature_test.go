@@ -49,11 +49,12 @@ func TestATokenWritesAsAnAgentAndTheAppAsThePerson(t *testing.T) {
 	r := chi.NewRouter()
 	r.Patch("/{id}", h.UpdateTask)
 	r.Post("/{id}/comments", h.AddComment)
+	identity := ""
 	send := func(method, path, body string, viaToken bool) {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
-		claims := &domain.ClaimsJWT{UserID: "u-jose", Superadmin: true, ViaToken: viaToken}
+		claims := &domain.ClaimsJWT{UserID: "u-jose", Superadmin: true, ViaToken: viaToken, AgentName: identity}
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req.WithContext(context.WithValue(req.Context(), repository.UserContextKey, claims)))
 		if rec.Code != http.StatusOK && rec.Code != http.StatusCreated {
@@ -88,5 +89,20 @@ func TestATokenWritesAsAnAgentAndTheAppAsThePerson(t *testing.T) {
 	}
 	if a, ok := signed["de la persona"]; !ok || a != nil {
 		t.Fatalf("el comentario escrito desde la app salió firmado por un agente: %+v (%v)", a, ok)
+	}
+
+	// Con un token de identidad propia, el comentario sale «sf» aunque el
+	// cuerpo diga otro nombre (command-and-control-647).
+	identity = "sf"
+	send(http.MethodPost, "/"+task.ID+"/comments", `{"body":"de sf","agent":{"name":"jose","role":"builder"}}`, true)
+	send(http.MethodPatch, "/"+task.ID, `{"handoff":"De sf.","agent":{"name":"jose"}}`, true)
+	d, _ = svc.Detail(task.ID)
+	for _, c := range d.Comments {
+		if c.Body == "de sf" && (c.Agent == nil || c.Agent.Name != "sf" || c.Agent.Of != "Jose Guzman") {
+			t.Fatalf("el comentario de sf: %+v", c.Agent)
+		}
+	}
+	if d.HandoffAgent == nil || d.HandoffAgent.Name != "sf" {
+		t.Fatalf("el handoff de sf: %+v", d.HandoffAgent)
 	}
 }
