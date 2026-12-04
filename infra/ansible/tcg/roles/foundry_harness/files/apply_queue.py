@@ -52,6 +52,8 @@ RUNNER_FILES = ("auto-backup.sql", "auto-size.sql", "restore-auto.sql")
 MODES = {"sql": {"apply", "restore", "restore-auto"}, "fn": {"deploy", "dry-run", "restore"}}
 REHEARSALS = ("dry-run.sql", "ensayo.sql")
 CHANGE_FILE = {"apply": "apply.sql", "restore": "restore.sql"}
+# Files git, npm and yarn read from the directory they run in, and run commands from.
+TOOL_CONFIG = {".git", ".gitattributes", ".gitmodules", ".gitconfig", ".npmrc", ".yarnrc", ".yarnrc.yml"}
 BACKUP_NAME = re.compile(r"\d{8}T\d{6}Z-v[0-9a-z]+")
 
 
@@ -329,6 +331,8 @@ def _copy_fd(dfd, src, dst):
     with os.scandir(dfd) as entries:
         for entry in entries:
             target = os.path.join(dst, entry.name)
+            if entry.name in TOOL_CONFIG:
+                raise Refused("tool configuration is not allowed in a package (git, npm and yarn read it while the key is in the environment): %s" % entry.name)
             if entry.is_symlink():
                 raise Refused("symlinks are not allowed in a package: %s" % entry.name)
             if entry.is_dir(follow_symlinks=False):

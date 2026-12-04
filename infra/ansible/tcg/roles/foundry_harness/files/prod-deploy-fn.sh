@@ -112,11 +112,13 @@ fi
 
 [ -s "$src/supabase/functions/$fn/index.ts" ] || { echo "REFUSED: $src/supabase/functions/$fn/index.ts missing" >&2; exit 2; }
 git_note=
-if git -C "$src" rev-parse --git-dir >/dev/null 2>&1; then
-  [ -z "$(git -C "$src" status --porcelain -- supabase/functions)" ] || { echo "REFUSED: uncommitted changes under supabase/functions" >&2; exit 2; }
-  git_note="git $(git -C "$src" rev-parse --short HEAD)"
+# A package's own repository settings must not run anything with the key around: no environment, no hooks.
+safe_git() { env -i PATH="$PATH" HOME=/nonexistent GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$src" "$@"; }
+if safe_git rev-parse --git-dir >/dev/null 2>&1; then
+  [ -z "$(safe_git status --porcelain -- supabase/functions)" ] || { echo "REFUSED: uncommitted changes under supabase/functions" >&2; exit 2; }
+  git_note="git $(safe_git rev-parse --short HEAD)"
 fi
-deno check "$src/supabase/functions/$fn/index.ts" >/dev/null 2>&1 || { echo "REFUSED: deno check fails on $fn/index.ts" >&2; exit 2; }
+env -u SUPABASE_ACCESS_TOKEN deno check "$src/supabase/functions/$fn/index.ts" >/dev/null 2>&1 || { echo "REFUSED: deno check fails on $fn/index.ts" >&2; exit 2; }
 
 needed=$(cd "$src" && files_of "$src" | xargs grep -ohE 'Deno\.env\.get\("[A-Z0-9_]+"\)!' | grep -oE '"[A-Z0-9_]+"' | tr -d '"' | sort -u || true)
 have=$(api secrets | python3 -I -c 'import json,sys; print("\n".join(s["name"] for s in json.load(sys.stdin)))')
