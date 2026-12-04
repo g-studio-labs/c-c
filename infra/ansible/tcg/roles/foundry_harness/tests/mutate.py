@@ -484,6 +484,7 @@ M = [
     ('envtoml: the deploy CLI also gets the 1Password token', FILES, 'prod-deploy-fn.sh', 'SUPABASE_ACCESS_TOKEN="$token" "${cli[@]}" "$@"; }', 'SUPABASE_ACCESS_TOKEN="$token" OP_SERVICE_ACCOUNT_TOKEN="${OP_SERVICE_ACCOUNT_TOKEN-}" "${cli[@]}" "$@"; }', 'prod_apply_test'),
     ('envtoml: the deploy output is not redacted', FILES, 'prod-deploy-fn.sh', '        text = text.replace(f, "<redacted>")', '        pass', 'prod_apply_test'),
     ('envtoml: the apply output is not redacted', FILES, 'prod-apply.sh', '        text = text.replace(f, "<redacted>")', '        pass', 'prod_apply_test'),
+    ('redact: what a tool under prod-apply.sh prints by itself is not redacted', FILES, 'prod-apply.sh', 'exec > >(redact) 2> >(redact >&2)\n', '', 'prod_apply_test'),
     ('envtoml: the deploy filter drops lines by the word token again', FILES, 'prod-deploy-fn.sh', 'workdir "$1" "${flag[@]}" 2>&1)', 'workdir "$1" "${flag[@]}" 2>&1 | grep -vi token)', 'prod_apply_test'),
     ('envtoml: base64 forms are not redacted', FILES, 'prod-deploy-fn.sh', '    for enc in (base64.b64encode, base64.urlsafe_b64encode):', '    for enc in ():', 'prod_apply_test'),
     ('envtoml: base64 is redacted only when aligned', FILES, 'prod-deploy-fn.sh', '        for pad, lead in ((0, 0), (1, 2), (2, 3)):', '        for pad, lead in ((0, 0),):', 'prod_apply_test'),
