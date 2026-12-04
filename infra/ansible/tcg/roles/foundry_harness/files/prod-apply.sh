@@ -9,6 +9,10 @@
 #
 #   prod-apply.sh <project-ref> <package-dir> <cac-task-ref>        apply + re-apply + verify
 #   prod-apply.sh <project-ref> <package-dir> <cac-task-ref> restore
+#   prod-apply.sh <project-ref> <package-dir> <cac-task-ref> restore-auto
+# apply_queue.py writes auto-backup.sql, auto-size.sql and restore-auto.sql into the staged package (autobackup.py):
+# the first apply runs auto-backup.sql and apply.sql in one transaction, after auto-size.sql shows the copies fit
+# PROD_APPLY_BACKUP_MAX_BYTES (default 256 MB); restore-auto puts those rows back.
 set -euo pipefail
 # On the host, the install writes the one user allowed to run this (root-owned file beside the script): any other uid is
 # refused before anything is read or sent. Not an environment variable: a caller could unset it.
@@ -18,7 +22,14 @@ if [ -e "$required_user_file" ] && [ "$(id -un)" != "$(cat "$required_user_file"
 fi
 ref=${1:?project ref}; dir=${2:?package dir}; task=${3:?cac task ref}; mode=${4:-apply}
 log=${PROD_APPLY_LOG:-${PROD_APPLY_HOME:?PROD_APPLY_HOME is not set}/runs.jsonl}
-for f in apply.sql restore.sql verify.sql; do [ -s "$dir/$f" ] || { echo "REFUSED: $dir/$f missing" >&2; exit 2; }; done
+case $mode in
+  apply) needed="apply.sql restore.sql verify.sql auto-backup.sql auto-size.sql" ;;
+  restore) needed="restore.sql verify.sql" ;;
+  restore-auto) needed="restore-auto.sql" ;;
+  *) echo "REFUSED: unknown mode $mode" >&2; exit 2 ;;
+esac
+for f in $needed; do [ -s "$dir/$f" ] || { echo "REFUSED: $dir/$f missing" >&2; exit 2; }; done
+max_bytes=${PROD_APPLY_BACKUP_MAX_BYTES:-268435456}
 
 cache="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/prod-apply-full.token"
 if [ -s "$cache" ] && [ $(( $(date +%s) - $(stat -c %Y "$cache") )) -lt 43200 ]; then token=$(cat "$cache")
@@ -29,28 +40,35 @@ else
   (umask 077; printf '%s' "$token" > "$cache")
 fi
 
-run() {  # $1 = sql file, wrapped in one transaction; prints the API answer, fails on an SQL error
+run() {  # sql files, joined and wrapped in one transaction; prints the API answer, fails on an SQL error
   local out
-  out=$(python3 -I -c 'import json,sys; print(json.dumps({"query": "begin;\n" + open(sys.argv[1]).read() + "\n;\ncommit;"}))' "$1" |
+  out=$(python3 -I -c 'import json,sys; print(json.dumps({"query": "begin;\n" + "\n;\n".join(open(f).read() for f in sys.argv[1:]) + "\n;\ncommit;"}))' "$@" |
     curl -sS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
       -X POST "https://api.supabase.com/v1/projects/$ref/database/query" --data-binary @-)
   printf '%s\n' "$out"
   if printf '%s' "$out" | grep -q '"message"' && printf '%s' "$out" | grep -qi 'error'; then return 1; fi
 }
 
-stamp=$(date -u +%FT%TZ); hashes=$(cd "$dir" && sha256sum apply.sql restore.sql verify.sql | awk '{print $1}' | paste -sd,)
+stamp=$(date -u +%FT%TZ)
+hashes=$(cd "$dir" && sha256sum $(ls $needed apply.sql 2>/dev/null | sort -u) | awk '{print $1}' | paste -sd,)
 status=ok; a1=; a2=; v=; r=
-if [ "$mode" = restore ]; then
+if [ "$mode" = restore-auto ]; then
+  r=$(run "$dir/restore-auto.sql") || status=restore-failed
+elif [ "$mode" = restore ]; then
   r=$(run "$dir/restore.sql") || status=restore-failed
   v=$(run "$dir/verify.sql" || true)
 else
-  a1=$(run "$dir/apply.sql") || status=apply-failed
-  v1=$(run "$dir/verify.sql" || true)
+  size=$(run "$dir/auto-size.sql" | grep -o '"bytes": *"\?[0-9]*' | grep -o '[0-9]*$' | head -n1 || true)
+  if ! [[ "${size:-}" =~ ^[0-9]+$ ]]; then status=backup-size-unknown
+  elif [ "$size" -gt "$max_bytes" ]; then status=backup-too-large
+  fi
+  if [ $status = ok ]; then a1=$(run "$dir/auto-backup.sql" "$dir/apply.sql") || status=apply-failed; fi
+  if [ $status = ok ]; then v1=$(run "$dir/verify.sql" || true); fi
   if [ $status = ok ]; then a2=$(run "$dir/apply.sql") || status=reapply-failed; fi
-  v=$(run "$dir/verify.sql") || [ $status != ok ] || status=verify-failed
+  if [ $status = ok ]; then v=$(run "$dir/verify.sql") || status=verify-failed; fi
   [ $status != ok ] || [ "$v1" = "$v" ] || status=reapply-changed-state
 fi
-python3 -I -c 'import json,sys; print(json.dumps(dict(zip(["at","ref","dir","task","mode","status","sha256","apply","reapply","verify","restore","ensayo"], sys.argv[1:]))))' \
-  "$stamp" "$ref" "$(cd "$dir" && pwd -P)" "$task" "$mode" "$status" "$hashes" "$a1" "$a2" "$v" "$r" "${PROD_APPLY_ENSAYO:-unknown}" >> "$log"
+python3 -I -c 'import json,sys; print(json.dumps(dict(zip(["at","ref","dir","task","mode","status","sha256","apply","reapply","verify","restore","ensayo","auto"], sys.argv[1:]))))' \
+  "$stamp" "$ref" "$(cd "$dir" && pwd -P)" "$task" "$mode" "$status" "$hashes" "$a1" "$a2" "$v" "$r" "${PROD_APPLY_ENSAYO:-unknown}" "${PROD_APPLY_AUTO_STAMP:-}" >> "$log"
 echo "status: $status"; echo "apply: $a1"; echo "reapply: $a2"; echo "verify: $v"; [ -z "$r" ] || echo "restore: $r"
 [ $status = ok ]

@@ -16,6 +16,9 @@ import subprocess
 import tempfile
 import time
 
+import autobackup
+import sqlcheck
+
 TIMEOUT = 600
 SHIM = """
 do $$ begin
@@ -67,6 +70,11 @@ select coalesce(string_agg(t, '|' order by t), '') from (
   from pg_tables where schemaname not in ('pg_catalog', 'information_schema', 'dwit_backup', 'ensayo')
 ) s
 """
+
+
+COLUMNS = """select coalesce(string_agg(format('%%I', attname), ', ' order by attnum), '') from pg_attribute
+ where attrelid = to_regclass(%s) and attnum > 0 and not attisdropped and attgenerated = ''"""
+PRINT = "select md5(coalesce(string_agg(r::text, ',' order by r::text), '')) from (select %s from %s) r"
 
 
 class EnsayoError(Exception):
@@ -178,8 +186,26 @@ def read(path):
         return f.read()
 
 
-def rehearse(pkg, migrations, engine_factory=make_engine, base=None):
-    """Runs the ensayo. Returns {"mode": "dynamic" | "static-only", "reasons": [...]}."""
+def table_print(engine, live, cols):
+    rc, out = engine.psql(PRINT % (cols, live))
+    return out.strip() if rc == 0 else "error: " + out.strip()[-120:]
+
+
+def before_prints(engine, plan):
+    """{(schema, table): (columns, fingerprint)} of the tables the automatic backup will copy, as they are now."""
+    found = {}
+    for schema, table in plan["tables"]:
+        live = autobackup.qualified(schema, table)
+        rc, cols = engine.psql(COLUMNS % autobackup.literal(live))
+        if rc == 0 and cols.strip():
+            found[(schema, table)] = (cols.strip(), table_print(engine, live, cols.strip()))
+    return found
+
+
+def rehearse(pkg, migrations, engine_factory=make_engine, base=None, plan=None):
+    """Runs the ensayo. Returns {"mode": "dynamic" | "static-only", "reasons": [...]}. With a plan from
+    autobackup.plan, the first apply runs after the runner's backup and the ensayo proves that backup holds the rows
+    the tables had before it, and that restore-auto.sql brings them back."""
     if not migrations or not os.path.isdir(migrations):
         return {"mode": "static-only", "reasons": []}
     files = sorted(f for f in os.listdir(migrations) if f.endswith(".sql") and os.path.isfile(os.path.join(migrations, f)))
@@ -209,11 +235,17 @@ def rehearse(pkg, migrations, engine_factory=make_engine, base=None):
         if ok:
             ok, _ = step("dry-run", read(next(os.path.join(pkg, n) for n in ("dry-run.sql", "ensayo.sql") if os.path.isfile(os.path.join(pkg, n)))))
         apply_sql = read(os.path.join(pkg, "apply.sql"))
+        before = before_prints(engine, plan) if plan and ok else {}
         states = []
         for n in (1, 2):
             if not ok:
                 break
-            ok, _ = step("apply (run %d)" % n, apply_sql, single=True)
+            ok, _ = step("apply (run %d)" % n, (plan["backup"] + "\n" + apply_sql) if plan and n == 1 else apply_sql, single=True)
+            if ok and n == 1:
+                for (schema, table), (cols, was) in before.items():
+                    saved = "%s.%s" % (sqlcheck.BACKUP_SCHEMA, autobackup.ident(autobackup.backup_name(plan["stamp"], schema, table)))
+                    if table_print(engine, saved, cols) != was:
+                        reasons.append("auto-backup-not-old-rows: the backup of %s.%s does not hold the rows it had before apply" % (schema, table))
             if ok:
                 _, rows = engine.psql(ROWS)
                 states.append((engine.schema_dump(), rows.strip()))
@@ -221,6 +253,11 @@ def rehearse(pkg, migrations, engine_factory=make_engine, base=None):
             reasons.append("reapply-not-noop: the second apply changed the schema or a row outside dwit_backup")
         if ok:
             step("verify", read(os.path.join(pkg, "verify.sql")))
+        if ok and plan:
+            if step("restore-auto", plan["restore"], single=True)[0]:
+                for (schema, table), (cols, was) in before.items():
+                    if table_print(engine, autobackup.qualified(schema, table), cols) != was:
+                        reasons.append("auto-restore-mismatch: restore-auto.sql does not bring %s.%s back to its rows before apply" % (schema, table))
         rc, out = engine.psql("select kind || ': ' || object from ensayo.log order by at, object")
         if rc == 0:
             for line in sorted(set(l for l in out.splitlines() if l.strip())):

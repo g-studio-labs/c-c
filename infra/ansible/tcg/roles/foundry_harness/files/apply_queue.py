@@ -7,7 +7,7 @@ moved to failed/ without running anything. The package is copied to a private
 staging directory first (no symlink, no special file), so what is validated is
 what runs.
 
-job.json  {"kind": "sql", "ref": "<project ref>", "task": "<cac ref>", "mode": "apply|restore", "migrations": "<subdir, optional>"}
+job.json  {"kind": "sql", "ref": "<project ref>", "task": "<cac ref>", "mode": "apply|restore|restore-auto", "stamp": "<restore-auto only>", "migrations": "<subdir, optional>"}
           {"kind": "fn", "ref": ..., "task": ..., "function": "<slug>", "source": "<subdir>", "mode": "deploy|dry-run|restore"}
 
 An sql apply package carries dry-run.sql (or ensayo.sql), apply.sql, restore.sql and verify.sql. apply.sql holds no
@@ -16,6 +16,10 @@ previous definition of every function, view, policy and trigger it replaces or d
 empties a live table: sqlcheck.py decides that on the parse tree. When the package brings the repo's migrations
 (supabase/migrations, or job["migrations"]), ensayo.py also rehearses dry-run.sql, apply.sql twice and verify.sql on a
 disposable Postgres; without them the log line says ensayo=static-only.
+
+The runner also copies into dwit_backup.auto_<stamp>_* every table apply.sql changes, in the first apply's own
+transaction, and proves it in the ensayo (autobackup.py). A restore-auto job (mode restore-auto, stamp from the apply's
+log line) puts those rows back from a list only the apply user can write.
 
 Threat model: a well-meaning model's mistakes, not an adversary. The barrier is the apply user and its credentials.
 """
@@ -30,13 +34,16 @@ import sys
 import tempfile
 import time
 
+import autobackup
 import ensayo
 import sqlcheck
 
 QUEUE = os.environ.get("SESSION_APPLY_QUEUE", "")
 SCRIPTS = os.environ.get("SESSION_APPLY_SCRIPTS", "")
 STAGE = os.environ.get("SESSION_APPLY_STAGE", "")
-MODES = {"sql": {"apply", "restore"}, "fn": {"deploy", "dry-run", "restore"}}
+AUTO_HOME = os.environ.get("PROD_APPLY_HOME", "")
+RUNNER_FILES = ("auto-backup.sql", "auto-size.sql", "restore-auto.sql")
+MODES = {"sql": {"apply", "restore", "restore-auto"}, "fn": {"deploy", "dry-run", "restore"}}
 REHEARSALS = ("dry-run.sql", "ensayo.sql")
 
 
@@ -63,8 +70,10 @@ def migrations_of(job_dir, job):
     return default if os.path.isdir(default) else None
 
 
-def check_sql_package(job_dir, job, mode):
+def check_sql_package(job_dir, job, mode, plans=None):
     """Refuses a package that breaks the protocol. Returns how it was rehearsed: static-only, dynamic or restore."""
+    if mode == "restore-auto":
+        return "restore-auto"
     if mode == "restore":
         needed = ["restore.sql", "verify.sql"]
     else:
@@ -86,7 +95,11 @@ def check_sql_package(job_dir, job, mode):
     if reasons:
         raise Refused("; ".join(reasons))
     try:
-        result = ensayo.rehearse(job_dir, migrations_of(job_dir, job), base=STAGE or None)
+        with open(os.path.join(job_dir, "apply.sql"), encoding="utf-8") as f:
+            plan = autobackup.plan(f.read(), time.strftime("%Y%m%d%H%M%S", time.gmtime()))
+        if plans is not None:
+            plans["auto"] = plan
+        result = ensayo.rehearse(job_dir, migrations_of(job_dir, job), base=STAGE or None, plan=plan)
     except ensayo.EnsayoError as err:
         raise Refused("ensayo-error: %s" % err)
     if result["reasons"]:
@@ -101,8 +114,19 @@ def inside(root, rel):
     return path
 
 
+def manifest_path(stamp):
+    return os.path.join(AUTO_HOME, "auto", "%s.json" % stamp)
+
+
+def write_runner_files(job_dir, plan):
+    """The backup and restore SQL are the runner's own: whatever a session left under those names is replaced."""
+    for name, text in zip(RUNNER_FILES, (plan["backup"], plan["size"], plan["restore"])):
+        with open(os.path.join(job_dir, name), "w", encoding="utf-8") as f:
+            f.write(text)
+
+
 def command(job_dir, job):
-    """argv for the script, and how the package was rehearsed."""
+    """argv for the script, how the package was rehearsed, and the environment the runner adds."""
     kind = job.get("kind")
     if kind not in MODES:
         raise Refused("unknown kind")
@@ -114,15 +138,66 @@ def command(job_dir, job):
     if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*-\d+", str(job.get("task", ""))):
         raise Refused("task is not a cac ref")
     if kind == "sql":
-        rehearsed = check_sql_package(job_dir, job, mode)
+        plans = {}
+        rehearsed = check_sql_package(job_dir, job, mode, plans)
         argv = [os.path.join(SCRIPTS, "prod-apply.sh"), job["ref"], job_dir, job["task"]]
-        return argv + ([] if mode == "apply" else ["restore"]), rehearsed
+        env = {}
+        if mode == "restore-auto":
+            stamp = str(job.get("stamp", ""))
+            if not autobackup.STAMP.fullmatch(stamp):
+                raise Refused("stamp is not an automatic-backup stamp")
+            try:
+                with open(manifest_path(stamp), encoding="utf-8") as f:
+                    plan = autobackup.manifest_plan(json.load(f)["tables"], stamp)
+            except (OSError, ValueError, KeyError, TypeError):
+                raise Refused("no automatic backup with stamp %s" % stamp)
+            write_runner_files(job_dir, plan)
+        elif mode == "apply":
+            plan = plans["auto"]
+            write_runner_files(job_dir, plan)
+            try:
+                os.makedirs(os.path.dirname(manifest_path(plan["stamp"])), mode=0o700, exist_ok=True)
+                with open(manifest_path(plan["stamp"]), "w", encoding="utf-8") as f:
+                    json.dump({"tables": plan["tables"], "task": job["task"]}, f)
+            except OSError as err:
+                raise Refused("cannot save the automatic-backup list: %s" % err.strerror)
+            env["PROD_APPLY_AUTO_STAMP"] = plan["stamp"]
+        return argv + ([] if mode == "apply" else [mode]), rehearsed, env
     if not re.fullmatch(r"[a-z0-9_-]+", str(job.get("function", ""))):
         raise Refused("function is not a slug")
     source = inside(job_dir, str(job.get("source", "")))
     if not os.path.isdir(source):
         raise Refused("source is not a directory")
-    return [os.path.join(SCRIPTS, "prod-deploy-fn.sh"), job["ref"], job["function"], source, job["task"], mode], "not-sql"
+    return [os.path.join(SCRIPTS, "prod-deploy-fn.sh"), job["ref"], job["function"], source, job["task"], mode], "not-sql", {}
+
+
+def record_result(job_dir, job, status, rehearsed, extra, reason=""):
+    """One JSON file per job in the apply user's results directory. outbox.py turns it into a cac comment on the task and
+    a notice; the apply user holds no cac token, so a cac outage only delays that, and a record nobody published is
+    something foundry-harness-verify.yml reports."""
+    job = job if isinstance(job, dict) else {}
+    record = {
+        "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "job": os.path.basename(job_dir),
+        "kind": str(job.get("kind", "unknown")),
+        "mode": str(job.get("mode") or ("apply" if job.get("kind") == "sql" else "deploy")),
+        "task": str(job.get("task", "")),
+        "ref": str(job.get("ref", "")),
+        "function": str(job.get("function", "")),
+        "status": status,
+        "ensayo": rehearsed,
+        "auto_backup": extra.get("PROD_APPLY_AUTO_STAMP", str(job.get("stamp", "")) if job.get("mode") == "restore-auto" else ""),
+        "reason": reason[:300],
+    }
+    if not AUTO_HOME:
+        return
+    try:
+        os.makedirs(os.path.join(AUTO_HOME, "results"), exist_ok=True)
+        name = "%s-%s.json" % (time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()), re.sub(r"[^A-Za-z0-9_.-]", "_", record["job"]))
+        with open(os.path.join(AUTO_HOME, "results", name), "w", encoding="utf-8") as f:
+            json.dump(record, f)
+    except OSError:
+        pass
 
 
 def settle(job_dir, status, text):
@@ -173,23 +248,28 @@ def stage(job_dir):
 
 
 def process(job_dir, run=subprocess.run):
-    copy = None
+    copy, job = None, None
     try:
         with open(os.path.join(job_dir, "job.json"), encoding="utf-8") as f:
             job = json.load(f)
         if not isinstance(job, dict):
             raise Refused("job.json is not an object")
         copy = stage(job_dir)
-        argv, rehearsed = command(copy, job)
+        argv, rehearsed, extra = command(copy, job)
     except (Refused, ValueError, OSError) as err:
         if copy:
             shutil.rmtree(copy, ignore_errors=True)
+        record_result(job_dir, job, "refused", "", {}, str(err))
         return settle(job_dir, "refused", "REFUSED: %s\n" % err), "refused"
     try:
-        res = run(argv, capture_output=True, text=True, timeout=1800, env=dict(os.environ, PROD_APPLY_ENSAYO=rehearsed))
+        res = run(argv, capture_output=True, text=True, timeout=1800, env=dict(os.environ, PROD_APPLY_ENSAYO=rehearsed, **extra))
+    except subprocess.TimeoutExpired:
+        record_result(job_dir, job, "failed", rehearsed, extra, "the script did not finish in 30 minutes; check what it left in production")
+        return settle(job_dir, "failed", "the script did not finish in 30 minutes\n"), "failed"
     finally:
         shutil.rmtree(copy, ignore_errors=True)
     status = "ok" if res.returncode == 0 else "failed"
+    record_result(job_dir, job, status, rehearsed, extra)
     return settle(job_dir, status, res.stdout + res.stderr), status
 
 

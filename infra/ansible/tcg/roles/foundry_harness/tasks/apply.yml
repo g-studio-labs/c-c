@@ -18,7 +18,7 @@
     owner: root
     group: "{{ foundry_harness_apply_group }}"
     mode: "0750"
-  loop: [prod-apply.sh, prod-deploy-fn.sh, apply_queue.py, sqlcheck.py, ensayo.py]
+  loop: [prod-apply.sh, prod-deploy-fn.sh, apply_queue.py, sqlcheck.py, ensayo.py, autobackup.py]
 
 - name: The scripts run only as the apply user (checked by the scripts themselves)
   ansible.builtin.copy:

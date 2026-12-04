@@ -17,6 +17,7 @@ case "$body" in
     if [ "$n" -ge 1 ] && [ -n "${FAIL_REAPPLY:-}" ]; then echo '{"message":"relation already exists, error"}'; exit 0; fi
     if [ "$n" -eq 0 ] || [ -n "${CHANGE_ON_REAPPLY:-}" ]; then echo $((n + 1)) > "$FAKE_DIR/applied"; else echo "$n" > "$FAKE_DIR/applied"; fi
     echo '[]';;
+  *SIZEMARK*) echo "[{\"bytes\": ${FAKE_BYTES-100}}]";;
   *VERIFYMARK*) echo "[{\"rows\": $(cat "$FAKE_DIR/applied" 2>/dev/null || echo 0)}]";;
   *) echo '[]';;
 esac
@@ -38,7 +39,8 @@ class ProdApply(unittest.TestCase):
         with open(t + "/bin/curl", "w") as f:
             f.write(FAKE_CURL)
         os.chmod(t + "/bin/curl", 0o755)
-        for name, text in {"apply.sql": "-- APPLYMARK dwit_backup.t\nselect 1;", "restore.sql": "select 'RESTOREMARK';", "verify.sql": "select 'VERIFYMARK';"}.items():
+        for name, text in {"apply.sql": "-- APPLYMARK dwit_backup.t\nselect 1;", "restore.sql": "select 'RESTOREMARK';", "verify.sql": "select 'VERIFYMARK';",
+                     "auto-backup.sql": "select 'AUTOBACKUPMARK';", "auto-size.sql": "select 1 as bytes, 'SIZEMARK';", "restore-auto.sql": "select 'RESTOREAUTOMARK';"}.items():
             with open(os.path.join(t, "pkg", name), "w") as f:
                 f.write(text)
         with open(t + "/run/prod-apply-full.token", "w") as f:
@@ -86,7 +88,52 @@ class ProdApply(unittest.TestCase):
         self.assertEqual(calls.count("APPLYMARK"), 2)
         self.assertEqual(len(lines), 1)
         self.assertEqual(lines[0]["status"], "ok")
-        self.assertEqual(len(lines[0]["sha256"].split(",")), 3)
+        self.assertEqual(len(lines[0]["sha256"].split(",")), 5)
+
+    def test_the_runner_backup_shares_the_first_applys_transaction_and_comes_first(self):
+        res, lines = self.run_script(env={"PROD_APPLY_AUTO_STAMP": "20990101000000"})
+        self.assertEqual(res.returncode, 0, res.stderr)
+        bodies = [json.loads(b)["query"] for b in read(self.tmp.name + "/calls.log").splitlines() if b.strip()]
+        first = [b for b in bodies if "APPLYMARK" in b][0]
+        self.assertLess(first.index("AUTOBACKUPMARK"), first.index("APPLYMARK"))
+        self.assertEqual(sum("AUTOBACKUPMARK" in b for b in bodies), 1, "the second apply must not copy again")
+        self.assertEqual(lines[0]["auto"], "20990101000000")
+
+    def test_a_backup_over_the_limit_refuses_before_the_package_runs(self):
+        res, lines = self.run_script(env={"FAKE_BYTES": "1000", "PROD_APPLY_BACKUP_MAX_BYTES": "999"})
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(lines[0]["status"], "backup-too-large")
+        self.assertNotIn("APPLYMARK", read(self.tmp.name + "/calls.log"))
+
+    def test_a_backup_exactly_at_the_limit_runs(self):
+        res, _ = self.run_script(env={"FAKE_BYTES": "999", "PROD_APPLY_BACKUP_MAX_BYTES": "999"})
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_a_size_that_cannot_be_read_refuses_instead_of_guessing(self):
+        res, lines = self.run_script(env={"FAKE_BYTES": ""})
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(lines[0]["status"], "backup-size-unknown")
+        self.assertNotIn("APPLYMARK", read(self.tmp.name + "/calls.log"))
+
+    def test_restore_auto_runs_only_its_file_and_needs_nothing_else(self):
+        for name in ("apply.sql", "restore.sql", "verify.sql", "auto-backup.sql", "auto-size.sql"):
+            os.remove(self.tmp.name + "/pkg/" + name)
+        res, lines = self.run_script("restore-auto")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        calls = read(self.tmp.name + "/calls.log")
+        self.assertIn("RESTOREAUTOMARK", calls)
+        self.assertEqual(len(calls.splitlines()), 1)
+        self.assertEqual(lines[0]["mode"], "restore-auto")
+
+    def test_an_apply_without_the_runner_backup_is_refused_before_anything_is_sent(self):
+        os.remove(self.tmp.name + "/pkg/auto-backup.sql")
+        res, _ = self.run_script()
+        self.assertEqual(res.returncode, 2)
+        self.assertFalse(os.path.exists(self.tmp.name + "/calls.log"))
+
+    def test_an_unknown_mode_is_refused(self):
+        res, _ = self.run_script("wipe")
+        self.assertEqual(res.returncode, 2)
 
     def test_a_reapply_that_errors_fails_the_run(self):
         res, lines = self.run_script(env={"FAIL_REAPPLY": "1"})
@@ -110,7 +157,7 @@ class ProdApply(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         calls = read(self.tmp.name + "/calls.log")
         bodies = [json.loads(b)["query"] for b in calls.splitlines() if b.strip()]
-        self.assertEqual(len(bodies), 4)
+        self.assertEqual(len(bodies), 5)
         for body in bodies:
             self.assertTrue(body.startswith("begin;\n"), body)
             self.assertTrue(body.rstrip().endswith("commit;"), body)

@@ -10,9 +10,15 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import apply_queue as q  # noqa: E402
+import autobackup  # noqa: E402
 import ensayo  # noqa: E402
 
 REF = "abcdefghijklmnopqrst"
+
+
+def slurp(path):
+    with open(path) as f:
+        return f.read()
 
 APPLY = """
 create table if not exists dwit_backup.items_20990101 as select * from public.items;
@@ -37,11 +43,13 @@ class Base(unittest.TestCase):
         q.QUEUE = self.tmp.name + "/queue"
         q.STAGE = self.tmp.name + "/stage"
         q.SCRIPTS = self.tmp.name + "/scripts"
+        q.AUTO_HOME = self.tmp.name + "/apply-home"
+        self.results_dir = q.AUTO_HOME + "/results"
         os.makedirs(q.SCRIPTS)
         for name in ("prod-apply.sh", "prod-deploy-fn.sh"):
             p = os.path.join(q.SCRIPTS, name)
             with open(p, "w") as f:
-                f.write('#!/bin/sh\necho "$@" > "$(dirname "$0")/last-%s"\necho "$PROD_APPLY_ENSAYO" > "$(dirname "$0")/ensayo-%s"\n[ -z "$FAIL" ]\n' % (name, name))
+                f.write('#!/bin/sh\necho "$@" > "$(dirname "$0")/last-%s"\necho "$PROD_APPLY_ENSAYO" > "$(dirname "$0")/ensayo-%s"\necho "$PROD_APPLY_AUTO_STAMP" > "$(dirname "$0")/stamp-%s"\nfor f in auto-backup.sql restore-auto.sql auto-size.sql; do [ -f "$2/$f" ] && cp "$2/$f" "$(dirname "$0")/last-$f"; done\n[ -z "$FAIL" ]\n' % (name, name, name))
             os.chmod(p, os.stat(p).st_mode | stat.S_IXUSR)
 
     def job(self, name, job, ready=True, files=()):
@@ -124,6 +132,109 @@ class Queue(Base):
         self.sql_job(mode="restore", drop=("apply.sql", "dry-run.sql"))
         q.main()
         self.assertEqual(self.last("prod-apply.sh")[-1], "restore")
+
+    def test_the_runner_writes_its_own_backup_files_into_the_staged_copy_and_keeps_the_list(self):
+        self.sql_job(apply=BACKUP + "update public.items set label = 'x' where id = 1;\n")
+        q.main()
+        backup = slurp(os.path.join(q.SCRIPTS, "last-auto-backup.sql"))
+        stamp = slurp(os.path.join(q.SCRIPTS, "stamp-prod-apply.sh")).strip()
+        self.assertRegex(stamp, r"^\d{14}$")
+        self.assertIn(autobackup.backup_name(stamp, "public", "items"), backup)
+        self.assertIn("pg_total_relation_size", slurp(os.path.join(q.SCRIPTS, "last-auto-size.sql")))
+        with open(os.path.join(q.AUTO_HOME, "auto", stamp + ".json")) as f:
+            self.assertEqual(json.load(f)["tables"], [["public", "items"]])
+
+    def test_backup_files_a_session_leaves_in_the_package_are_replaced(self):
+        self.sql_job(files={"auto-backup.sql": "select 'mine';", "restore-auto.sql": "select 'mine';", "auto-size.sql": "select 'mine';"})
+        q.main()
+        for name in ("auto-backup.sql", "restore-auto.sql", "auto-size.sql"):
+            self.assertNotIn("mine", slurp(os.path.join(q.SCRIPTS, "last-" + name)))
+
+    def test_a_restore_auto_job_builds_its_restore_from_the_saved_list(self):
+        os.makedirs(os.path.join(q.AUTO_HOME, "auto"))
+        with open(os.path.join(q.AUTO_HOME, "auto", "20990101000000.json"), "w") as f:
+            json.dump({"tables": [["public", "items"], ["private", "z"]]}, f)
+        self.sql_job(mode="restore-auto", drop=("apply.sql", "dry-run.sql", "restore.sql", "verify.sql"), extra={"stamp": "20990101000000"})
+        q.main()
+        self.assertEqual(self.last("prod-apply.sh")[-1], "restore-auto")
+        restore = slurp(os.path.join(q.SCRIPTS, "last-restore-auto.sql"))
+        self.assertIn(autobackup.backup_name("20990101000000", "private", "z"), restore)
+        self.assertIn(autobackup.backup_name("20990101000000", "public", "items"), restore)
+
+    def test_a_restore_auto_job_with_an_unknown_or_malformed_stamp_is_refused(self):
+        os.makedirs(q.AUTO_HOME + "/auto", exist_ok=True)
+        with open(q.AUTO_HOME + "/elsewhere.json", "w") as f:
+            json.dump({"tables": [["public", "items"]]}, f)
+        for stamp in ("20990101000000", "../elsewhere", "../../etc/passwd", "", "2099"):
+            shutil.rmtree(q.QUEUE, ignore_errors=True)
+            self.sql_job(mode="restore-auto", drop=("apply.sql", "dry-run.sql", "restore.sql", "verify.sql"), extra={"stamp": stamp})
+            q.main()
+            self.assertIn("REFUSED", self.result("failed"), stamp)
+        self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-apply.sh"))
+
+    def records(self):
+        if not os.path.isdir(self.results_dir):
+            return []
+        out = []
+        for name in sorted(os.listdir(self.results_dir)):
+            with open(os.path.join(self.results_dir, name)) as f:
+                out.append(json.load(f))
+        return out
+
+    def test_every_job_leaves_a_record_with_its_task_and_status(self):
+        self.sql_job(name="ok1", apply=BACKUP + "update public.items set label = 'x' where id = 1;\n")
+        q.main()
+        (rec,) = self.records()
+        self.assertEqual((rec["task"], rec["kind"], rec["mode"], rec["status"], rec["job"]), ("proj-12", "sql", "apply", "ok", "ok1"))
+        self.assertRegex(rec["auto_backup"], r"^\d{14}$")
+        self.assertEqual(rec["ensayo"], "static-only")
+
+    def test_a_failing_script_leaves_a_failed_record(self):
+        self.sql_job()
+        with mock.patch.dict(os.environ, {"FAIL": "1"}):
+            q.main()
+        self.assertEqual([r["status"] for r in self.records()], ["failed"])
+
+    def test_a_refused_job_leaves_a_record_with_the_reason(self):
+        self.sql_job(drop=("verify.sql",))
+        q.main()
+        (rec,) = self.records()
+        self.assertEqual(rec["status"], "refused")
+        self.assertIn("missing-verify", rec["reason"])
+        self.assertEqual(rec["task"], "proj-12")
+
+    def test_a_job_that_is_not_even_json_leaves_a_record_without_a_task(self):
+        d = self.job("junk", {})
+        with open(d + "/job.json", "w") as f:
+            f.write("[1, 2")
+        q.main()
+        (rec,) = self.records()
+        self.assertEqual((rec["status"], rec["task"]), ("refused", ""))
+
+    def test_a_function_job_leaves_a_record_naming_the_function(self):
+        d = self.job("f1", {"kind": "fn", "ref": REF, "task": "proj-12", "function": "sync-prices", "source": "src"}, files=["src/index.ts"])
+        q.main()
+        (rec,) = self.records()
+        self.assertEqual((rec["kind"], rec["function"], rec["status"], rec["mode"]), ("fn", "sync-prices", "ok", "deploy"))
+
+    def test_a_script_that_never_finishes_is_recorded_as_failed(self):
+        d = self.sql_job()
+
+        def never(*args, **kw):
+            raise q.subprocess.TimeoutExpired("x", 1)
+        q.process(d, run=never)
+        (rec,) = self.records()
+        self.assertEqual(rec["status"], "failed")
+        self.assertIn("30 minutes", rec["reason"])
+        self.assertEqual(len(os.listdir(q.QUEUE + "/failed")), 1)
+
+    def test_a_results_directory_that_cannot_be_written_does_not_stop_the_job(self):
+        os.makedirs(q.AUTO_HOME)
+        with open(q.AUTO_HOME + "/results", "w") as f:
+            f.write("a file where the directory should be")
+        self.sql_job()
+        q.main()
+        self.assertEqual(len(os.listdir(q.QUEUE + "/done")), 1)
 
     def test_a_package_not_marked_ready_is_left_alone(self):
         d = self.job("a", {"kind": "sql", "ref": REF, "task": "proj-12"}, ready=False)
@@ -602,6 +713,70 @@ class RealPostgres(Base):
     def test_dropping_a_backup_table_is_not_flagged(self):
         result = self.rehearse("create table if not exists dwit_backup.old_1 (a int);\ndrop table dwit_backup.old_1;\ncreate table if not exists dwit_backup.old_1 (a int);")
         self.assertNotIn("ensayo-drop", " ".join(result["reasons"]))
+
+    def with_plan(self, apply, plan=None, migration=None):
+        pkg = self.tmp.name + "/planned"
+        os.makedirs(pkg + "/mig", exist_ok=True)
+        for name, text in {"dry-run.sql": "select 1;", "apply.sql": apply, "verify.sql": "select 1;"}.items():
+            with open(os.path.join(pkg, name), "w") as f:
+                f.write(text)
+        with open(pkg + "/mig/001.sql", "w") as f:
+            f.write(migration or self.MIGRATION)
+        plan = plan or autobackup.plan(apply, "20990101000000")
+        return ensayo.rehearse(pkg, pkg + "/mig", base=self.tmp.name, plan=plan)
+
+    def test_the_runner_backup_holds_the_old_rows_and_restore_auto_brings_them_back(self):
+        result = self.with_plan("update public.items set label = 'changed';\n")
+        self.assertEqual(result["reasons"], [])
+
+    def test_the_proof_holds_for_an_upsert_a_merge_and_a_table_the_apply_itself_creates(self):
+        apply = ("create table if not exists public.fresh (a int);\ndelete from public.fresh;\ninsert into public.fresh values (1);\nupdate public.fresh set a = 2;\n"
+                 "insert into public.items values (1, 'again') on conflict (id) do update set label = excluded.label;\n")
+        self.assertEqual(self.with_plan(apply)["reasons"], [])
+
+    def test_a_column_added_by_the_apply_does_not_fail_the_restore_proof(self):
+        apply = "alter table public.items add column if not exists extra int default 7;\nupdate public.items set extra = 8;\n"
+        self.assertEqual(self.with_plan(apply)["reasons"], [])
+
+    def test_a_backup_that_copies_the_wrong_rows_is_caught(self):
+        apply = "update public.items set label = 'changed';\n"
+        plan = autobackup.plan(apply, "20990101000000")
+        name = autobackup.backup_name("20990101000000", "public", "items")
+        plan["backup"] = "create table dwit_backup.%s as select * from public.items where false;\n" % autobackup.ident(name)
+        self.assertTrue(any(r.startswith("auto-backup-not-old-rows") for r in self.with_plan(apply, plan)["reasons"]))
+
+    def test_a_backup_taken_after_the_change_is_caught(self):
+        apply = "update public.items set label = 'changed';\n"
+        plan = autobackup.plan(apply, "20990101000000")
+        plan["backup"] = apply + plan["backup"]
+        self.assertTrue(any(r.startswith("auto-backup-not-old-rows") for r in self.with_plan(apply, plan)["reasons"]))
+
+    def test_a_restore_that_does_not_restore_is_caught(self):
+        apply = "update public.items set label = 'changed';\n"
+        plan = autobackup.plan(apply, "20990101000000")
+        plan["restore"] = "select 1;\n"
+        self.assertTrue(any(r.startswith("auto-restore-mismatch") for r in self.with_plan(apply, plan)["reasons"]))
+
+    def test_a_restore_keeps_the_rows_it_replaces_in_dwit_backup(self):
+        engine = ensayo.LocalPostgres(self.tmp.name)
+        self.addCleanup(engine.stop)
+        engine.start()
+        apply = "update public.items set label = 'changed';\n"
+        plan = autobackup.plan(apply, "20990101000000")
+        for sql in (ensayo.SHIM, self.MIGRATION, plan["backup"] + apply, plan["restore"]):
+            self.assertEqual(engine.psql(sql, True)[0], 0)
+        rc, out = engine.psql("select count(*) from pg_tables where schemaname = 'dwit_backup' and tablename like 'auto_restore_%'")
+        self.assertEqual(out.strip(), "1")
+        rc, out = engine.psql("select string_agg(label, ',' order by id) from dwit_backup.%s" % autobackup.ident(
+            engine.psql("select tablename from pg_tables where tablename like 'auto_restore_%'")[1].strip()))
+        self.assertEqual(out.strip(), "changed,changed")
+
+    def test_the_queue_hands_the_script_a_plan_the_ensayo_has_proved(self):
+        self.package(BACKUP + "update public.items set label = 'x' where label is null;\n")
+        q.main()
+        self.assertEqual(len(os.listdir(q.QUEUE + "/done")), 1, self.result("failed") if os.path.isdir(q.QUEUE + "/failed") else "")
+        self.assertIn(autobackup.backup_name(slurp(os.path.join(q.SCRIPTS, "stamp-prod-apply.sh")).strip(), "public", "items"),
+                      slurp(os.path.join(q.SCRIPTS, "last-auto-backup.sql")))
 
     def test_the_engine_directory_is_removed_afterwards(self):
         self.rehearse(BACKUP)
