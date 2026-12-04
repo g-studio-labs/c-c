@@ -23,6 +23,7 @@ import (
 	_ "time/tzdata"
 
 	httpRoutes "github.com/guz-studio/cac/backend/internal/adapters/http"
+	"github.com/guz-studio/cac/backend/internal/adapters/imageservice"
 	"github.com/guz-studio/cac/backend/internal/banner"
 	"github.com/guz-studio/cac/backend/internal/core/repository"
 )
@@ -37,6 +38,11 @@ func main() {
 		if missing := repository.MissingSecrets(); len(missing) > 0 {
 			log.Fatalf("refusing to start: missing secrets %v", missing)
 		}
+	}
+	// Una calidad o un ancho de imagen que no sirven paran el arranque, en
+	// vez de comprimir cada foto con un valor que nadie pidió.
+	if _, err := imageservice.EncodingFromEnv(os.Getenv); err != nil {
+		log.Fatalf("refusing to start: %v", err)
 	}
 	port := repository.GetEnv("PORT", "8080")
 	env := repository.GetEnv("APP_ENV", "development")

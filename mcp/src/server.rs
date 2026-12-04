@@ -3210,7 +3210,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "compress_image",
-            "description": "Convert and shrink an image on this machine: webp, avif, jpeg, png, gif or bmp, with optional quality and a maximum width. Reads and writes files by path — nothing is uploaded and no server is involved. Needs no scope; it never touches cac.",
+            "description": "Convert and shrink an image on this machine: webp, avif, jpeg, png, gif or bmp, with optional quality (90 by default, like the cac server) and a maximum width. Reads and writes files by path — nothing is uploaded and no server is involved. Needs no scope; it never touches cac.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -3221,7 +3221,7 @@ fn tool_defs() -> Value {
                         "enum": ["webp", "avif", "jpeg", "png", "gif", "bmp"],
                         "description": "Defaults to webp."
                     },
-                    "quality": { "type": "integer", "description": "1-100, for the lossy formats. Ignored by png, gif and bmp." },
+                    "quality": { "type": "integer", "description": "1-100, for the lossy formats; 90 when omitted, the same the cac server uses for attached photos. Ignored by png, gif and bmp." },
                     "maxWidth": { "type": "integer", "description": "Scale down so the width is at most this. Never scales up." },
                     "dryRun": { "type": "boolean", "description": "Report what would be written without writing it." }
                 },

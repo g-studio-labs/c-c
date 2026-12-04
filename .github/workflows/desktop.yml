@@ -6,11 +6,24 @@ name: desktop
 # clics y teclado de verdad. Lo que no cubren —cómo se pinta, el método de
 # entrada del sistema— se mira a mano.
 #
-# En cualquier rama, no sólo en `main`: la app nueva se construye en una rama
+# En cada pull request, no sólo en `main`: la app nueva se construye en una rama
 # hasta su primera entrega, y un verde que sólo existe tras fusionar llega
-# tarde.
+# tarde (esa rama abre su pull request desde el primer día; un push sin pull
+# request ya no corre nada: command-and-control-623).
 on:
   push:
+    branches: [main]
+    paths:
+      - "desktop/**"
+      - "core/**"
+      # «Conectar Claude Code» instala `cac-mcp` con la lógica de `mcp/`.
+      - "mcp/**"
+      # El motor de llamadas: lo enlaza la app en Linux.
+      - "voice/**"
+      # Los diagramas mermaid de los docs (command-and-control-573).
+      - "diagram/**"
+      - ".github/workflows/desktop.yml"
+  pull_request:
     paths:
       - "desktop/**"
       - "core/**"
@@ -24,6 +37,13 @@ on:
   workflow_dispatch:
   # Para `desktop-release.yml`: las mismas pruebas, por delante de empaquetar.
   workflow_call:
+
+# A new push to a pull request cancels its previous run. Everything else (main, a dispatch, a release calling this
+# workflow) gets its own group and is never cancelled. The group is spelled out because, in a called workflow,
+# github.workflow is the caller's name (command-and-control-623).
+concurrency:
+  group: desktop-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:

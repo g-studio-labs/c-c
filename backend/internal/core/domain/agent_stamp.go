@@ -12,7 +12,11 @@ import (
 // Como `Via`, no es seguridad: quien tiene el token puede mandar lo que
 // quiera. Lo que sí no se puede fingir es lo contrario —que lo escribió la
 // persona—, porque eso lo decide `ViaToken`, que sólo pone el middleware.
+//
+// Name is different: the client never sends it (`json:"-"`), the token does.
+// AgentStampFor sets it from the claims, never from the request body.
 type AgentStamp struct {
+	Name    string `gorm:"type:varchar(60)" json:"-"`
 	Role    string `gorm:"type:varchar(40)" json:"role,omitempty"    validate:"omitempty,max=40"`
 	Model   string `gorm:"type:varchar(60)" json:"model,omitempty"   validate:"omitempty,max=60"`
 	Session string `gorm:"type:varchar(80)" json:"session,omitempty" validate:"omitempty,max=80"`
@@ -29,9 +33,10 @@ func AgentStampFor(c *ClaimsJWT, sent *AgentStamp) *AgentStamp {
 		return nil
 	}
 	if sent == nil {
-		return &AgentStamp{}
+		return &AgentStamp{Name: c.AgentName}
 	}
 	return &AgentStamp{
+		Name:    c.AgentName,
 		Role:    strings.TrimSpace(sent.Role),
 		Model:   strings.TrimSpace(sent.Model),
 		Session: strings.TrimSpace(sent.Session),
@@ -43,6 +48,8 @@ func AgentStampFor(c *ClaimsJWT, sent *AgentStamp) *AgentStamp {
 // dice «lo escribió un agente»; quien pinta forma con esto «agente de Ana
 // (builder, sonnet)».
 type AgentSignature struct {
+	// Name: the token's own identity ("sf"); empty for a plain personal agent.
+	Name    string `json:"name,omitempty"`
 	Of      string `json:"of"`
 	Role    string `json:"role,omitempty"`
 	Model   string `json:"model,omitempty"`
@@ -55,7 +62,7 @@ func SignedByAgent(via, of string, a AgentStamp) *AgentSignature {
 	if via != ViaMCP {
 		return nil
 	}
-	return &AgentSignature{Of: of, Role: a.Role, Model: a.Model, Session: a.Session}
+	return &AgentSignature{Name: a.Name, Of: of, Role: a.Role, Model: a.Model, Session: a.Session}
 }
 
 type agentKey struct{}

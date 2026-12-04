@@ -133,7 +133,7 @@ func TestAnswerFilesOnlyGoThroughALiveRespondLinkOfThatPage(t *testing.T) {
 		Data domain.PublicPointMessage `json:"data"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &got)
-	if rec.Code != http.StatusCreated || len(got.Data.Attachments) != 2 || got.Data.Attachments[1].FileName != "foto1.png" || *uploads != 2 ||
+	if rec.Code != http.StatusCreated || len(got.Data.Attachments) != 2 || got.Data.Attachments[1].FileName != "foto1.webp" || *uploads != 2 ||
 		got.Data.Verdict == nil || *got.Data.Verdict != "approve" {
 		t.Fatalf("a yes with two photos: %d %s (uploaded %d)", rec.Code, rec.Body, *uploads)
 	}

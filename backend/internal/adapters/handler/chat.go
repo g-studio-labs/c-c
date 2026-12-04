@@ -290,9 +290,7 @@ func (h *taskHandler) UploadChatAttachment(w http.ResponseWriter, r *http.Reques
 	}
 
 	user, _ := currentUser(r)
-	res, err := h.images.UploadFile(
-		r.Context(), header.Filename, header.Header.Get("Content-Type"), data, "chat/"+sp.ID,
-	)
+	res, err := storeAttachment(r.Context(), h.images, attachmentUpload{Name: header.Filename, Data: data, Folder: "chat/" + sp.ID})
 	if err != nil {
 		// image-service owns the allowlist; pass its reason through so the person
 		// learns which types are accepted.
@@ -305,7 +303,7 @@ func (h *taskHandler) UploadChatAttachment(w http.ResponseWriter, r *http.Reques
 	att := &domain.ChatAttachment{
 		SpaceID:     sp.ID,
 		Path:        res.Key,
-		FileName:    header.Filename,
+		FileName:    res.FileName,
 		ContentType: res.ContentType,
 		Bytes:       res.Bytes,
 		UploadedBy:  user.UserID,

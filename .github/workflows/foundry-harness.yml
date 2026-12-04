@@ -3,23 +3,66 @@ name: foundry-harness
 # The TCG harness role (infra/ansible/tcg): every Python suite with ansible-core, pglast, the PostgreSQL server
 # binaries, git and ssh-keygen present, and then the mutation check. CI=true makes a missing tool fail a suite
 # instead of skipping it (ci_test.py holds that).
+#
+# Where it runs (command-and-control-623): a pull request only runs `test` (about 2 minutes), cancelled by the
+# next push to that PR. The mutation shards (about 4 runner-hours) run once per merge-queue group, and on main as
+# the safety net, so nothing reaches main without them but they no longer run once per push.
 on:
   push:
-    paths:
-      - "infra/ansible/tcg/**"
-      - ".github/workflows/foundry-harness.yml"
+    branches: [main]
   pull_request:
-    paths:
-      - "infra/ansible/tcg/**"
-      - ".github/workflows/foundry-harness.yml"
+  # `paths` is not allowed on merge_group, so `changes` decides there (and on every event, so a PR that does not
+  # touch the harness gets a skipped, passing check instead of a check that never arrives).
+  merge_group:
   workflow_dispatch:
+
+# A new push to a PR cancels that PR's previous run. Every other event gets its own group: nothing on main (or in
+# the queue) is ever cancelled or replaced by a newer pending run.
+concurrency:
+  group: foundry-harness-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CI: "true"
   ROLE: infra/ansible/tcg/roles/foundry_harness
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      harness: ${{ steps.diff.outputs.harness }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          PUSH_BASE: ${{ github.event.before }}
+        run: |
+          case "$EVENT" in
+            pull_request) base=$PR_BASE ;;
+            merge_group) base=$GROUP_BASE ;;
+            push) base=$PUSH_BASE ;;
+            *) base= ;;
+          esac
+          # The base's copy of the script judges the change, so a pull request cannot rewrite the rule that decides
+          # whether its own tests run; the tree's copy only when the base has none (the script's first arrival).
+          script=$RUNNER_TEMP/ci_decide.py
+          git show "$base:$ROLE/tests/ci_decide.py" > "$script" 2>/dev/null || cp "$ROLE/tests/ci_decide.py" "$script"
+          # Fails closed (tests/ci_decide.py, tested in files/ci_decide_test.py): if the decision cannot be computed
+          # the output is harness=true, and if even the script cannot run, so is this.
+          out=$(python3 "$script" changes --event "$EVENT" --base "$base") || out=harness=true
+          echo "$out"
+          echo "$out" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: changes
+    # Not `== 'true'`: an empty output (a failed decision) must run the tests.
+    if: needs.changes.outputs.harness != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -42,8 +85,10 @@ jobs:
       - name: Behaviour tests
         run: bash "$ROLE/tests/run.sh" -v
 
+  # Never on a pull request: that is the whole saving. A merge-queue group, main and a manual run keep it.
   mutations:
     needs: test
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     # Four shards: the whole check takes over two hours in one job.
@@ -70,3 +115,36 @@ jobs:
       # Each check broken on purpose must turn its tests red; the tree is restored after each one.
       - name: Mutation check
         run: PYTHONUNBUFFERED=1 MUTATE_SHARD=${{ matrix.shard }}/4 "$RUNNER_TEMP/venv/bin/python" "$ROLE/tests/mutate.py"
+
+  # The one check the merge ruleset requires. A skipped job counts as passing, and a skipped matrix reports under a
+  # name that does not exist (`mutations (0)` never arrives), so the gate speaks for them all (tests/ci_decide.py).
+  harness:
+    needs: [changes, test, mutations]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Every job that had to run passed
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          PUSH_BASE: ${{ github.event.before }}
+          HARNESS: ${{ needs.changes.outputs.harness }}
+          CHANGES: ${{ needs.changes.result }}
+          TEST: ${{ needs.test.result }}
+          MUTATIONS: ${{ needs.mutations.result }}
+        run: |
+          case "$EVENT" in
+            pull_request) base=$PR_BASE ;;
+            merge_group) base=$GROUP_BASE ;;
+            push) base=$PUSH_BASE ;;
+            *) base= ;;
+          esac
+          # The base's copy, as in `changes`; the tree's only when the base has none.
+          script=$RUNNER_TEMP/ci_decide.py
+          git show "$base:$ROLE/tests/ci_decide.py" > "$script" 2>/dev/null || cp "$ROLE/tests/ci_decide.py" "$script"
+          python3 "$script" gate --event "$EVENT" --harness "$HARNESS" --changes "$CHANGES" --test "$TEST" --mutations "$MUTATIONS"
