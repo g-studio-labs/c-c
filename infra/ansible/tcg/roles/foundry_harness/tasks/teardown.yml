@@ -4,7 +4,7 @@
 # (users, slices, caps, /srv) stays: foundry-teardown.yml is the way to remove that, and it must run after this one.
 # Records stay unless foundry_harness_destroy_records is true. Credentials files never stay. Safe to run twice.
 - name: The base role's variables
-  ansible.builtin.include_role: {name: foundry, tasks_from: prefix.yml, public: true}
+  ansible.builtin.include_role: {name: "{{ role_path }}/../../../roles/foundry", tasks_from: prefix.yml, public: true}
 
 - name: Names and people
   ansible.builtin.import_tasks: prefix.yml

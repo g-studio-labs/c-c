@@ -7,12 +7,12 @@
   module_defaults:
     ansible.builtin.shell: {executable: /bin/bash}
   vars_files:
-    - ../roles/foundry/defaults/main.yml
+    - ../../roles/foundry/defaults/main.yml
     - ../roles/foundry_harness/defaults/main.yml
     - ../roles/foundry_harness/vars/main.yml
   tasks:
     - name: Prefix of every name on the host
-      ansible.builtin.import_tasks: ../roles/foundry/tasks/prefix.yml
+      ansible.builtin.import_tasks: ../../roles/foundry/tasks/prefix.yml
 
     - name: What is left of the harness, and what must remain of the base
       ansible.builtin.shell:

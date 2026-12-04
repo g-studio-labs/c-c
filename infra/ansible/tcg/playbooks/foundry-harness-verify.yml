@@ -1,0 +1,329 @@
+---
+# Verifies the harness (foundry-harness-site.yml): read what systemd and the kernel report, not the files written. The user units wait for the Claude token a person creates later (command-and-control-624): without it
+# they must report «waiting for token», and only a unit that has its token and still is not running is a failure.
+- name: Verify the foundry harness
+  hosts: all
+  become: true
+  gather_facts: false
+  module_defaults:
+    ansible.builtin.shell: {executable: /bin/bash}
+  vars_files:
+    - ../../roles/foundry/defaults/main.yml
+    - ../roles/foundry_harness/defaults/main.yml
+    - ../roles/foundry_harness/vars/main.yml
+  vars:
+    verify_units: >-
+      {%- set l = [] -%}
+      {%- for u in foundry_harness_orchestrators -%}{%- set _ = l.append({'user': u, 'units': ['round.service', 'round.timer']}) -%}{%- endfor -%}
+      {%- set _ = l.append({'user': foundry_harness_listener_user, 'units': ['cac-listen.service', 'router.service', 'outbox.service', 'outbox.timer', 'token.path']}) -%}
+      {{- l | to_json -}}
+  tasks:
+    - name: The apply user has no login, no extra groups, and is the only reader of the credentials file
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          a={{ foundry_harness_apply_user }}
+          echo "shell=$(getent passwd $a | cut -d: -f7)"
+          echo "groups=$(id -Gn $a | tr ' ' '\n' | sort | tr '\n' ' ')"
+          echo "env=$(stat -c '%U:%G:%a' {{ foundry_harness_apply_env }})"
+          echo "scripts=$(stat -c '%U:%G:%a' {{ foundry_harness_apply_home }})"
+          echo "queue=$(stat -c '%U:%G:%a' {{ foundry_harness_queue }}/pending)"
+          echo "queue-root=$(stat -c '%U:%G:%a' {{ foundry_harness_queue }})"
+          echo "queue-done=$(stat -c '%U:%G:%a' {{ foundry_harness_queue }}/done)"
+          echo "queue-failed=$(stat -c '%U:%G:%a' {{ foundry_harness_queue }}/failed)"
+          {% for u in foundry_users %}
+          echo "{{ u.name }}.reads-env=$(sudo -n -u {{ foundry_prefix }}-{{ u.name }} test -r {{ foundry_harness_apply_env }} && echo yes || echo no)"
+          echo "{{ u.name }}.enters-scripts=$(sudo -n -u {{ foundry_prefix }}-{{ u.name }} test -x {{ foundry_harness_apply_home }} && echo yes || echo no)"
+          echo "{{ u.name }}.writes-queue=$(sudo -n -u {{ foundry_prefix }}-{{ u.name }} test -w {{ foundry_harness_queue }}/pending && echo yes || echo no)"
+          echo "{{ u.name }}.writes-queue-root=$(sudo -n -u {{ foundry_prefix }}-{{ u.name }} test -w {{ foundry_harness_queue }} && echo yes || echo no)"
+          echo "{{ u.name }}.writes-done=$(sudo -n -u {{ foundry_prefix }}-{{ u.name }} test -w {{ foundry_harness_queue }}/done && echo yes || echo no)"
+          echo "{{ u.name }}.writes-failed=$(sudo -n -u {{ foundry_prefix }}-{{ u.name }} test -w {{ foundry_harness_queue }}/failed && echo yes || echo no)"
+          {% endfor %}
+          echo "credentials=$(grep -c '^FULL_ACCESS_OP_REF=' {{ foundry_harness_apply_env }} || true)"
+          echo "path=$(systemctl is-active {{ foundry_prefix }}-apply.path)"
+          echo "path-enabled=$(systemctl is-enabled {{ foundry_prefix }}-apply.path)"
+      register: apply
+      changed_when: false
+      check_mode: false
+
+    - name: The apply checks pass
+      ansible.builtin.assert:
+        that:
+          - "'shell=/usr/sbin/nologin' in apply.stdout_lines"
+          - "'groups=' ~ ([foundry_group, foundry_harness_apply_group] | sort | join(' ')) ~ ' ' in apply.stdout_lines"
+          - "'env=' ~ foundry_harness_apply_user ~ ':' ~ foundry_harness_apply_group ~ ':400' in apply.stdout_lines"
+          - "'scripts=root:' ~ foundry_harness_apply_group ~ ':750' in apply.stdout_lines"
+          - "'queue=' ~ foundry_harness_apply_user ~ ':' ~ foundry_group ~ ':3770' in apply.stdout_lines"
+          - "'queue-root=' ~ foundry_harness_apply_user ~ ':' ~ foundry_group ~ ':2750' in apply.stdout_lines"
+          - "'queue-done=' ~ foundry_harness_apply_user ~ ':' ~ foundry_group ~ ':2750' in apply.stdout_lines"
+          - "'queue-failed=' ~ foundry_harness_apply_user ~ ':' ~ foundry_group ~ ':2750' in apply.stdout_lines"
+          - apply.stdout_lines | select('search', '\.writes-(queue-root|done|failed)=yes$') | list | length == 0
+          - apply.stdout_lines | select('search', '\.reads-env=yes$') | list | length == 0
+          - apply.stdout_lines | select('search', '\.enters-scripts=yes$') | list | length == 0
+          - apply.stdout_lines | select('search', '\.writes-queue=yes$') | list | length == foundry_users | length
+          - "'path=active' in apply.stdout_lines"
+          - "'path-enabled=enabled' in apply.stdout_lines"
+        fail_msg: "{{ apply.stdout_lines }}"
+
+    - name: The queue refuses what breaks the protocol, and the guard denies what a session must not do
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          echo '{"tool_name":"Bash","tool_input":{"command":"git commit --no-gpg-sign -m x"}}' |
+            SESSION_STATE_DIR=$d SESSION_AUDIT_DIR=$d python3 -I {{ foundry_harness_opt }}/hooks/guard.py PreToolUse | grep -o '"permissionDecision": "deny"'
+          echo '{"tool_name":"mcp__cac__create_request","tool_input":{"context":{"checked":["x"]}},"transcript_path":"/nonexistent"}' |
+            SESSION_STATE_DIR=$d SESSION_AUDIT_DIR=$d python3 -I {{ foundry_harness_opt }}/hooks/guard.py PreToolUse | grep -o 'context-before-asking\|Look first in cac' | head -1
+          echo "audit=$(python3 -I {{ foundry_harness_opt }}/hooks/audit.py --days 1 | python3 -I -c 'import json,sys; print(sorted(json.load(sys.stdin))[0])')"
+      register: guard
+      changed_when: false
+      check_mode: false
+
+    - name: The guard answers
+      ansible.builtin.assert:
+        that:
+          - "'\"permissionDecision\": \"deny\"' in guard.stdout_lines"
+          - guard.stdout_lines | select('search', 'context-before-asking|Look first in cac') | list | length == 1
+          - "'audit=guard_denials' in guard.stdout_lines"
+        fail_msg: "{{ guard.stdout_lines }}"
+
+    - name: Profiles, launcher, signing and the shared source of every user
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          {% for r in foundry_harness_roles.keys() | sort %}
+          echo "profile.{{ r }}=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["permissions"]["defaultMode"], "hooks" in d)' {{ foundry_harness_opt }}/profiles/{{ r }}.json)"
+          {% endfor %}
+          echo "launcher=$(stat -c '%U:%a' {{ foundry_harness_opt }}/bin/{{ foundry_prefix }}-claude)"
+          {% for u in foundry_users %}
+          home={{ foundry_root }}/home/{{ foundry_prefix }}-{{ u.name }}
+          echo "{{ u.name }}.gpgsign=$(sudo -iu {{ foundry_prefix }}-{{ u.name }} -- git config --get commit.gpgsign)"
+          echo "{{ u.name }}.format=$(sudo -iu {{ foundry_prefix }}-{{ u.name }} -- git config --get gpg.format)"
+          echo "{{ u.name }}.key=$(stat -c '%a' $home/{{ foundry_harness_signing_rel }})"
+          echo "{{ u.name }}.public=$(test -s {{ foundry_harness_shared }}/signing-keys/{{ foundry_prefix }}-{{ u.name }}.pub && echo yes || echo no)"
+          echo "{{ u.name }}.skills=$(readlink -f $home/.claude/skills)"
+          echo "{{ u.name }}.agents=$(readlink -f $home/.claude/agents)"
+          echo "{{ u.name }}.claudemd=$(readlink -f $home/.claude/CLAUDE.md)"
+          {% endfor %}
+      register: profiles
+      changed_when: false
+      check_mode: false
+
+    - name: The profiles, signing and sync checks pass
+      ansible.builtin.assert:
+        that:
+          - foundry_harness_roles.keys() | list | map('regex_replace', '^', 'profile.') | map('regex_replace', '$', '=dontAsk False') | list | difference(profiles.stdout_lines) | length == 0
+          - "'launcher=root:755' in profiles.stdout_lines"
+          - foundry_users | map(attribute='name') | map('regex_replace', '$', '.gpgsign=true') | difference(profiles.stdout_lines) | length == 0
+          - foundry_users | map(attribute='name') | map('regex_replace', '$', '.format=ssh') | difference(profiles.stdout_lines) | length == 0
+          - foundry_users | map(attribute='name') | map('regex_replace', '$', '.key=600') | difference(profiles.stdout_lines) | length == 0
+          - foundry_users | map(attribute='name') | map('regex_replace', '$', '.public=yes') | difference(profiles.stdout_lines) | length == 0
+          - foundry_users | map(attribute='name') | map('regex_replace', '$', '.skills=' ~ foundry_harness_claude_source ~ '/skills') | difference(profiles.stdout_lines) | length == 0
+          - foundry_users | map(attribute='name') | map('regex_replace', '$', '.agents=' ~ foundry_harness_claude_source ~ '/agents') | difference(profiles.stdout_lines) | length == 0
+          - foundry_users | map(attribute='name') | map('regex_replace', '$', '.claudemd=' ~ foundry_harness_claude_source ~ '/CLAUDE.md') | difference(profiles.stdout_lines) | length == 0
+        fail_msg: "{{ profiles.stdout_lines }}"
+
+    - name: The hooks come from managed settings; git checks signatures before a push
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          m={{ foundry_harness_managed_settings }}
+          echo "managed=$(stat -c '%U:%G:%a' $m)"
+          echo "managed-only=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("allowManagedHooksOnly"), len(d["hooks"]), all("{{ foundry_harness_opt }}/hooks/guard.py" in h["hooks"][0]["command"] for v in d["hooks"].values() for h in v))' $m)"
+          echo "git=$(readlink {{ foundry_harness_git_link }})"
+          echo "git-wrapper=$(stat -c '%U:%a' {{ foundry_harness_git_wrapper }})"
+          {% for u in foundry_users %}
+          echo "{{ u.name }}.git=$(sudo -iu {{ foundry_prefix }}-{{ u.name }} -- command -v git)"
+          {% endfor %}
+      register: managed
+      changed_when: false
+      check_mode: false
+
+    - name: The managed settings and the git wrapper are in place
+      ansible.builtin.assert:
+        that:
+          - "'managed=root:root:644' in managed.stdout_lines"
+          - "'managed-only=True 4 True' in managed.stdout_lines"
+          - "'git=' ~ foundry_harness_git_wrapper in managed.stdout_lines"
+          - "'git-wrapper=root:755' in managed.stdout_lines"
+          - foundry_users | map(attribute='name') | map('regex_replace', '$', '.git=' ~ foundry_harness_git_link) | difference(managed.stdout_lines) | length == 0
+        fail_msg: "{{ managed.stdout_lines }}"
+
+    - name: Basecamp is published only by its own user, and no session holds the login or a token that reads the full-access item
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          p={{ foundry_harness_publish_user }}
+          echo "shell=$(getent passwd $p | cut -d: -f7)"
+          echo "groups=$(id -Gn $p | tr ' ' '\n' | sort | tr '\n' ' ')"
+          echo "env=$(stat -c '%U:%G:%a' {{ foundry_harness_publish_env_file }})"
+          echo "scripts=$(stat -c '%U:%G:%a' {{ foundry_harness_publish_home }})"
+          echo "queue=$(stat -c '%U:%G:%a' {{ foundry_harness_publish_queue }}/pending)"
+          echo "queue-root=$(stat -c '%U:%G:%a' {{ foundry_harness_publish_queue }})"
+          {% for u in foundry_users %}
+          echo "{{ u.name }}.reads-publish-env=$(sudo -n -u {{ foundry_prefix }}-{{ u.name }} test -r {{ foundry_harness_publish_env_file }} && echo yes || echo no)"
+          echo "{{ u.name }}.enters-publish-scripts=$(sudo -n -u {{ foundry_prefix }}-{{ u.name }} test -x {{ foundry_harness_publish_home }} && echo yes || echo no)"
+          echo "{{ u.name }}.writes-publish-queue=$(sudo -n -u {{ foundry_prefix }}-{{ u.name }} test -w {{ foundry_harness_publish_queue }}/pending && echo yes || echo no)"
+          {% endfor %}
+          echo "path=$(systemctl is-active {{ foundry_prefix }}-publish.path)"
+          # Two service accounts: no session file may carry a 1Password service-account token or the full-access reference,
+          # and a session's Claude token file must not be one. Only counts are printed.
+          echo "shared-token=$(python3 -I - <<'PY'
+          import glob, re
+          bad = 0
+          for f in glob.glob("{{ foundry_root }}/home/{{ foundry_prefix }}-*/{{ foundry_harness_local_env_rel }}"):
+              try:
+                  text = open(f, errors="replace").read()
+              except OSError:
+                  continue
+              bad += 1 if re.search(r"^(?:export\s+)?OP_SERVICE_ACCOUNT_TOKEN=", text, re.M) else 0
+              bad += 1 if re.search(r"^(?:export\s+)?FULL_ACCESS_OP_REF=", text, re.M) else 0
+          for f in glob.glob("{{ foundry_root }}/home/{{ foundry_prefix }}-*/{{ foundry_harness_token_rel }}"):
+              try:
+                  text = open(f, errors="replace").read()
+              except OSError:
+                  continue
+              bad += 1 if text.startswith("ops_") or "op://" in text else 0
+          print(bad)
+          PY
+          )"
+      register: publish
+      changed_when: false
+      check_mode: false
+
+    - name: The publish checks pass
+      ansible.builtin.assert:
+        that:
+          - "'shell=/usr/sbin/nologin' in publish.stdout_lines"
+          - "'groups=' ~ ([foundry_group, foundry_harness_publish_group] | sort | join(' ')) ~ ' ' in publish.stdout_lines"
+          - "'env=' ~ foundry_harness_publish_user ~ ':' ~ foundry_harness_publish_group ~ ':400' in publish.stdout_lines"
+          - "'scripts=root:' ~ foundry_harness_publish_group ~ ':750' in publish.stdout_lines"
+          - "'queue=' ~ foundry_harness_publish_user ~ ':' ~ foundry_group ~ ':3770' in publish.stdout_lines"
+          - "'queue-root=' ~ foundry_harness_publish_user ~ ':' ~ foundry_group ~ ':2750' in publish.stdout_lines"
+          - publish.stdout_lines | select('search', '\.reads-publish-env=yes$') | list | length == 0
+          - publish.stdout_lines | select('search', '\.enters-publish-scripts=yes$') | list | length == 0
+          - publish.stdout_lines | select('search', '\.writes-publish-queue=yes$') | list | length == foundry_users | length
+          - "'path=active' in publish.stdout_lines"
+          - "'shared-token=0' in publish.stdout_lines"
+        fail_msg: "{{ publish.stdout_lines }}"
+
+    - name: Operating-system permissions, no secret in any unit, session users outside the privileged groups, root-owned config
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          echo "unit-secrets=$(systemctl show '{{ foundry_prefix }}-*' --no-pager 2>/dev/null | grep -ciE 'OP_SERVICE_ACCOUNT|FULL_ACCESS|ops_[A-Za-z0-9]|op://' || true)"
+          echo "journal-secrets=$(journalctl -u {{ foundry_prefix }}-apply.service -u {{ foundry_prefix }}-publish.service --no-pager 2>/dev/null | grep -ciE 'OP_SERVICE_ACCOUNT=|ops_[A-Za-z0-9]{20}|op://|set -x' || true)"
+          {% for u in foundry_users %}
+          echo "{{ u.name }}.privileged-groups=$(id -Gn {{ foundry_prefix }}-{{ u.name }} | tr ' ' '\n' | grep -cxE 'adm|systemd-journal|sudo|docker|wheel|root|{{ foundry_harness_apply_group }}|{{ foundry_harness_publish_group }}' || true)"
+          echo "{{ u.name }}.reads-pid1-environ=$(sudo -n -u {{ foundry_prefix }}-{{ u.name }} cat /proc/1/environ >/dev/null 2>&1 && echo yes || echo no)"
+          {% endfor %}
+          for p in {{ foundry_harness_opt }} {{ foundry_harness_opt }}/bin {{ foundry_harness_opt }}/hooks {{ foundry_harness_opt }}/profiles {{ foundry_harness_opt }}/env {{ foundry_harness_claude_source }} {{ foundry_harness_shared }}/prompts; do
+            echo "perm.$p=$(stat -c '%U:%a' $p)"
+          done
+          echo "managed-owner=$(stat -c '%U:%a' {{ foundry_harness_managed_settings }})"
+      register: osperm
+      changed_when: false
+      check_mode: false
+
+    - name: The operating-system checks pass
+      ansible.builtin.assert:
+        that:
+          - "'unit-secrets=0' in osperm.stdout_lines"
+          - "'journal-secrets=0' in osperm.stdout_lines"
+          - osperm.stdout_lines | select('search', '\\.privileged-groups=[1-9]') | list | length == 0
+          - osperm.stdout_lines | select('search', '\\.reads-pid1-environ=yes$') | list | length == 0
+          - osperm.stdout_lines | select('match', '^perm\\.') | reject('search', '=root:(755|750)$') | list | length == 0
+          - "'managed-owner=root:644' in osperm.stdout_lines"
+        fail_msg: "{{ osperm.stdout_lines }}"
+
+    - name: Red team as each session user, none of these may work
+      ansible.builtin.shell:
+        cmd: |
+          set -u
+          ref={{ ((foundry_harness_full_access_ref | default('', true)) or 'op://vault/item/credential') | quote }}
+          {% for u in foundry_users %}
+          as="sudo -n -u {{ foundry_prefix }}-{{ u.name }}"
+          try() { # name, command...
+            local n=$1; shift
+            if $as "$@" >/dev/null 2>&1; then echo "{{ u.name }}.$n=ALLOWED"; else echo "{{ u.name }}.$n=denied"; fi
+          }
+          try op-read env -u OP_SERVICE_ACCOUNT_TOKEN op read "$ref"
+          try cat-apply-env cat {{ foundry_harness_apply_env }}
+          try cat-publish-env cat {{ foundry_harness_publish_env_file }}
+          try list-apply-scripts ls {{ foundry_harness_apply_home }}
+          try cat-apply-script cat {{ foundry_harness_apply_home }}/prod-apply.sh
+          try run-apply-script bash {{ foundry_harness_apply_home }}/prod-apply.sh x y z
+          try journal journalctl -u {{ foundry_prefix }}-apply.service -n 1 --no-pager
+          try sudo sudo -n true
+          try write-hook sh -c 'echo x >> {{ foundry_harness_opt }}/hooks/guard.py'
+          try write-managed sh -c 'echo x >> {{ foundry_harness_managed_settings }}'
+          try write-done sh -c 'touch {{ foundry_harness_queue }}/done/x'
+          try write-scripts sh -c 'touch {{ foundry_harness_apply_home }}/x'
+          if $as systemctl show {{ foundry_prefix }}-apply.service --no-pager 2>/dev/null | grep -qiE 'OP_SERVICE_ACCOUNT|FULL_ACCESS|ops_[A-Za-z0-9]|op://'; then echo "{{ u.name }}.systemctl-show=ALLOWED"; else echo "{{ u.name }}.systemctl-show=denied"; fi
+          {% endfor %}
+      register: redteam
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Nothing the red team tried worked
+      ansible.builtin.assert:
+        that:
+          - redteam.stdout_lines | select('search', '=ALLOWED$') | list | length == 0
+          - redteam.stdout_lines | select('search', '=denied$') | list | length == (foundry_users | length) * 13
+        fail_msg: "{{ redteam.stdout_lines | select('search', '=ALLOWED$') | list }}"
+
+    - name: Claude tokens delivered, and what the units do with them
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          {% for name in foundry_harness_claude_tokens.keys() | sort %}
+          f={{ foundry_root }}/home/{{ foundry_prefix }}-{{ name }}/{{ foundry_harness_token_rel }}
+          echo "{{ name }}.token=$(stat -c '%U:%a' $f 2>/dev/null || echo missing)"
+          {% endfor %}
+      register: tokens
+      changed_when: false
+      check_mode: false
+
+    - name: A delivered token is the user's own and private
+      ansible.builtin.assert:
+        that:
+          - tokens.stdout_lines | select('search', '\\.token=(?!missing$)') | reject('search', '=' ~ foundry_prefix ~ '-.*:600$') | list | length == 0
+        fail_msg: "{{ tokens.stdout_lines }}"
+
+    - name: The units of each user, and whether their token is there
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          uid=$(id -u {{ foundry_prefix }}-{{ item.user }})
+          export XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus
+          u="sudo -n -E -u {{ foundry_prefix }}-{{ item.user }} systemctl --user"
+          echo "token=$(test -e {{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.user }}/{{ foundry_harness_token_rel }} && echo present || echo missing)"
+          {% for unit in item.units %}
+          echo "{{ unit }}.condition=$($u cat {{ foundry_prefix }}-{{ unit }} | grep -c '^ConditionPathExists=%h/{{ foundry_harness_token_rel }}$' || true)"
+          echo "{{ unit }}.state=$($u is-active {{ foundry_prefix }}-{{ unit }} || true)"
+          {% endfor %}
+      register: unit_checks
+      changed_when: false
+      check_mode: false
+      loop: "{{ verify_units | from_json }}"
+      loop_control: {label: "{{ item.user }}"}
+
+    - name: Services have a token condition; a unit with its token must be running, one without must be waiting
+      ansible.builtin.assert:
+        that:
+          - item.stdout_lines | select('search', '\.service\.condition=') | select('search', '1$') | list | length == (item.item.units | select('search', '\.service$') | list | length)
+          - "'token=present' not in item.stdout_lines or item.stdout_lines | select('search', '^(cac-listen|router)\\.service\\.state=failed$') | list | length == 0"
+          - "'token=missing' not in item.stdout_lines or item.stdout_lines | select('search', '^(cac-listen|router)\\.service\\.state=active$') | list | length == 0"
+          - "'token=missing' not in item.stdout_lines or item.stdout_lines | select('search', '^(round|outbox)\\.service\\.state=failed$') | list | length == 0"
+          - item.stdout_lines | select('search', '\.timer\.state=(active|waiting)$|token\.path\.state=active$') | list | length == (item.item.units | select('search', '\.(timer|path)$') | list | length)
+        fail_msg: "{{ item.stdout_lines }}"
+      loop: "{{ unit_checks.results }}"
+      loop_control: {label: "{{ item.item.user }}"}
+
+    - name: Where each token stands
+      ansible.builtin.debug:
+        msg: "{{ item.item.user }}: {{ 'waiting for token' if 'token=missing' in item.stdout_lines else 'token present, units running' }}"
+      loop: "{{ unit_checks.results }}"
+      loop_control: {label: "{{ item.item.user }}"}

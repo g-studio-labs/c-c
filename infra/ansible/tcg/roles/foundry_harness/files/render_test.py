@@ -162,7 +162,7 @@ class Rendered(unittest.TestCase):
         self.assertIn("/srv/acme/shared/inbox", read(self.out + "/round.md"))
 
     def test_the_two_service_account_check_of_verify_counts_a_service_account_token_or_the_reference_in_a_session_file(self):
-        verify = read(os.path.join(ROLE, "../../playbooks/foundry-verify.yml"))
+        verify = read(os.path.join(ROLE, "../../playbooks/foundry-harness-verify.yml"))
         code = textwrap.dedent(re.search(r"<<'PY'\n(.*?)\n\s*PY\n", verify, re.S).group(1))
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(d + "/home/acme-ann/.config/acme")

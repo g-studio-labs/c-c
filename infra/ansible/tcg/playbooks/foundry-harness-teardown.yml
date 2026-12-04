@@ -6,4 +6,4 @@
   become: true
   tasks:
     - name: Teardown
-      ansible.builtin.import_role: {name: foundry_harness, tasks_from: teardown.yml}
+      ansible.builtin.import_role: {name: "{{ playbook_dir }}/../roles/foundry_harness", tasks_from: teardown.yml}

@@ -217,9 +217,9 @@ M = [
     ('audit: old published drafts are counted', FILES, 'audit.py', 'if os.path.getmtime(path) < since:', 'if False:', 'audit_test'),
     ('audit: links count as questions', FILES, 'audit.py', 'QUESTION.search(URL.sub("", text))', 'QUESTION.search(text)', 'audit_test'),
     ('render: policy loses the TCG rule', FILES, 'policy.md', 'A message to TCG never asks for decisions', 'A message to TCG may ask', 'render_test'),
-    ('render: the check ignores a service-account token in a session file', PLAYBOOKS, 'foundry-verify.yml', 'bad += 1 if re.search(r"^(?:export\\s+)?OP_SERVICE_ACCOUNT_TOKEN=", text, re.M) else 0', 'bad += 0', 'render_test'),
-    ('render: the check ignores the full-access reference in a session file', PLAYBOOKS, 'foundry-verify.yml', 'bad += 1 if re.search(r"^(?:export\\s+)?FULL_ACCESS_OP_REF=", text, re.M) else 0', 'bad += 0', 'render_test'),
-    ('render: the check ignores a service-account token as a Claude token', PLAYBOOKS, 'foundry-verify.yml', 'bad += 1 if text.startswith("ops_") or "op://" in text else 0', 'bad += 0', 'render_test'),
+    ('render: the check ignores a service-account token in a session file', PLAYBOOKS, 'foundry-harness-verify.yml', 'bad += 1 if re.search(r"^(?:export\\s+)?OP_SERVICE_ACCOUNT_TOKEN=", text, re.M) else 0', 'bad += 0', 'render_test'),
+    ('render: the check ignores the full-access reference in a session file', PLAYBOOKS, 'foundry-harness-verify.yml', 'bad += 1 if re.search(r"^(?:export\\s+)?FULL_ACCESS_OP_REF=", text, re.M) else 0', 'bad += 0', 'render_test'),
+    ('render: the check ignores a service-account token as a Claude token', PLAYBOOKS, 'foundry-harness-verify.yml', 'bad += 1 if text.startswith("ops_") or "op://" in text else 0', 'bad += 0', 'render_test'),
     ('render: a token for a non-user is accepted', FILES, '../tasks/prefix.yml', "      - foundry_harness_claude_tokens.keys() | difference(foundry_harness_users) | length == 0\n", "", 'render_test'),
     ('render: an entry without an item is accepted', FILES, '../tasks/prefix.yml', "      - foundry_harness_claude_tokens.values() | selectattr('item', 'defined') | list | length == foundry_harness_claude_tokens | length\n", "", 'render_test'),
     ('render: the full-access item is accepted for a session', FILES, '../tasks/prefix.yml', "      - foundry_harness_claude_tokens.values() | map(attribute='item') | select('search', '(?i)full.?access') | list | length == 0\n", "", 'render_test'),
@@ -236,7 +236,7 @@ def interpreter(tmp):
 
 def main(argv):
     only = argv[1] if len(argv) > 1 else ""
-    env = dict(os.environ, TMPDIR=os.path.join(ROLE, "../../../../.tmp"))
+    env = dict(os.environ, TMPDIR=os.path.join(ROLE, "../../../../../.tmp"))
     os.makedirs(env["TMPDIR"], exist_ok=True)
     global PYTHON
     PYTHON = interpreter(env["TMPDIR"])

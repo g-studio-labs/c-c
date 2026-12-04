@@ -3,7 +3,7 @@
 # requirements.txt, the same version the role installs): a virtualenv under TMPDIR is made when it is missing.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
-export TMPDIR=${TMPDIR_FOR_TESTS:-$here/../../../../.tmp}
+export TMPDIR=${TMPDIR_FOR_TESTS:-$here/../../../../../.tmp}
 mkdir -p "$TMPDIR"
 py=${PYTHON:-python3}
 if ! "$py" -c 'import pglast' 2>/dev/null; then

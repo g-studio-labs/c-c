@@ -3,7 +3,7 @@
 # Runs after the foundry role and reuses its variables. Nothing here touches slices, memory caps or disks.
 # The base role's defaults (prefix, root, group, users) and its prefix assertions, without running the base.
 - name: The base role's variables
-  ansible.builtin.include_role: {name: foundry, tasks_from: prefix.yml, public: true}
+  ansible.builtin.include_role: {name: "{{ role_path }}/../../../roles/foundry", tasks_from: prefix.yml, public: true}
 - name: Names and people
   ansible.builtin.import_tasks: prefix.yml
 - name: The apply user

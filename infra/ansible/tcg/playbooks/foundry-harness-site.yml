@@ -1,0 +1,11 @@
+---
+# What turns the foundry host into unattended team sessions (tcg/roles/foundry_harness): the apply queue, guard hooks,
+# role profiles, signing keys, skills sync and the timers and services. Runs after foundry-site.yml (it reuses its
+# variables) and is idempotent. User units wait for the Claude token, so this applies cleanly before it exists.
+# Run it from infra/ansible: ansible-playbook tcg/playbooks/foundry-harness-site.yml
+- name: Foundry harness
+  hosts: all
+  become: true
+  tasks:
+    - name: The harness role, by path (the base roles_path does not know tcg/)
+      ansible.builtin.import_role: {name: "{{ playbook_dir }}/../roles/foundry_harness"}

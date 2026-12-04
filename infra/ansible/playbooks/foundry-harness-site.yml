@@ -1,9 +1,0 @@
----
-# What turns the foundry host into unattended team sessions (roles/foundry_harness): the apply queue, guard hooks,
-# role profiles, signing keys, skills sync and the timers and services. Runs after foundry-site.yml (it reuses its
-# variables) and is idempotent. User units wait for the Claude token, so this applies cleanly before it exists.
-- name: Foundry harness
-  hosts: all
-  become: true
-  roles:
-    - {role: foundry_harness, tags: [foundry_harness]}
