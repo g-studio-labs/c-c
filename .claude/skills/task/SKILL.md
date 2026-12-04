@@ -91,8 +91,12 @@ git worktree add .claude/worktrees/integrate -b integrate origin/main
 cd .claude/worktrees/integrate
 git cherry-pick <commits de cada rama con PASA, en orden>   # o merge de cada rama
 scripts/test-changed.sh --since origin/main                 # una sola corrida
-git push origin HEAD:main
+# `main` no acepta push directo (ruleset «main merge gate»): cada rama con PASA entra por su PR y la cola de fusión.
+gh pr create --base main --head <rama> --title "<su commit de una línea>" --body ""   # una vez por rama del lote
+gh pr merge <PR> --squash --auto                                                       # la encola
 ```
+
+- La cola agrupa los PR encolados, corre el check `harness` sobre el grupo y fusiona con squash; el que rompe el grupo sale solo de la cola y vuelve a su builder.
 
 - Junta lo que haya con PASA en ese momento; no esperes a una tarea lenta si las demás ya están.
 - Si la puerta sale en rojo, `test-changed.sh` dice qué suite: averigua de qué rama viene (`git log` de los ficheros), quita esa rama del lote y devuélvesela a su builder con el fallo; el resto sale.
