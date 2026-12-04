@@ -60,7 +60,8 @@ PLACEHOLDER_VAULTS = {"x", "v", "vault", "invented", "example", "test", "fake", 
 TEST_FILE = re.compile(r"(?:_test\.py|(?:^|/)test_[^/]*\.py|\.test\.[^/]+)$")
 HEREDOC = re.compile(r"^(?P<head>[^\n]*<<-?\s*(?P<q>['\"]?)(?P<tag>\w+)(?P=q)[^\n]*)\n(?P<body>.*?)\n[ \t]*(?P=tag)[ \t]*$", re.M | re.S)
 SCRIPT_PATH = re.compile(r"(?:\.(?:sh|bash|zsh|ksh)|(?:^|/)(?:Makefile|justfile|[^./]+))$")
-SHELL_SHEBANG = re.compile(r"\A\s*#!\s*(?:/usr/bin/env\s+(?:-S\s+)?)?\S*(?:sh|bash|zsh|ksh|dash)\b")
+# Any interpreter line that is not python makes a file a script (#!/bin/busybox sh, #!/usr/bin/env node).
+SHELL_SHEBANG = re.compile(r"\A\s*#!(?![^\n]*\bpython)")
 # The head of a heredoc may only redirect it into a file: anything chained or piped could run the body.
 CHAINING = re.compile(r"[|;&`(]|\$\(")
 OUTSIDE_TESTS = {"opt", "shared", "etc"}
@@ -210,14 +211,15 @@ def redirect_targets(head):
 def without_test_file_heredocs(command):
     """The command with the body of every heredoc removed that only writes test data into a test file inside the tree.
 
-    The body stays when the file is a script, when the body starts as one, when the head chains or pipes the stream
-    anywhere, or when the rest of the command names the file (it may run it)."""
+    Only when the call is that one write and nothing else: any command before or after the heredoc could run the file
+    (sh tests/a_*.py, a loop, find -exec). The body also stays when the file is a script, when the body starts as one,
+    or when the head chains or pipes the stream."""
     def drop(m):
         head = re.sub(r"\d*>&\d+", "", m.group("head"))
         targets = [t.strip("\"'") for t in redirect_targets(head)]
-        rest = command[:m.start()] + command[m.end():]
+        alone = not (command[:m.start()] + command[m.end():]).strip()
         data = (targets and all(is_test_file(t) and not is_script(t, "") for t in targets) and not SHELL_SHEBANG.search(m.group("body"))
-                and not CHAINING.search(re.sub(r"<<-?\s*['\"]?\w+['\"]?", "", head)) and not any(os.path.basename(t) in rest for t in targets))
+                and not CHAINING.search(re.sub(r"<<-?\s*['\"]?\w+['\"]?", "", head)) and alone)
         return m.group("head") + "\n" if data else m.group(0)
     return HEREDOC.sub(drop, command)
 
