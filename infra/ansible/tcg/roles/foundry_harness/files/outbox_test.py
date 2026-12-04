@@ -49,6 +49,14 @@ class Outbox(unittest.TestCase):
         o.flush(self.outbox, self.tmp.name, send)
         self.assertEqual(len(sent), 2)
 
+    def test_only_json_rows_are_notices_and_the_handler_stamp_stays(self):
+        self.put("1.json", {"kind": "unit-failed", "unit": "acme-router.service", "user": "acme-ann", "stopped": True, "retry": True})
+        with open(os.path.join(self.outbox, ".unit-failed-acme-router.service"), "w"):
+            pass
+        sent = []
+        self.assertEqual(o.flush(self.outbox, self.tmp.name, lambda t, b: sent.append(t) or True), 1)
+        self.assertEqual(os.listdir(self.outbox), [".unit-failed-acme-router.service"])
+
     def test_a_unit_that_systemd_stopped_becomes_a_notice_that_says_how_to_look_and_restart(self):
         title, body = o.notice({"kind": "unit-failed", "unit": "acme-router.service", "user": "acme-ann", "stopped": True, "retry": True})
         self.assertIn("acme-router.service", title)
