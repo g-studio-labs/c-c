@@ -51,6 +51,34 @@ class ProdApply(unittest.TestCase):
         lines = [json.loads(l) for l in read(self.tmp.name + "/home/runs.jsonl").splitlines()] if os.path.exists(self.tmp.name + "/home/runs.jsonl") else []
         return res, lines
 
+    def installed(self, name, user):
+        """The script installed beside a required-user file, as the role does."""
+        d = self.tmp.name + "/installed"
+        os.makedirs(d, exist_ok=True)
+        with open(d + "/" + name, "w") as f:
+            f.write(read(os.path.join(HERE, name)))
+        with open(d + "/required-user", "w") as f:
+            f.write(user + "\n")
+        return d + "/" + name
+
+    def test_a_script_installed_for_another_user_refuses_before_anything_is_sent(self):
+        me = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
+        script = self.installed("prod-apply.sh", me + "-not")
+        res = subprocess.run(["bash", script, "abcdefghijklmnopqrst", self.tmp.name + "/pkg", "proj-12"], capture_output=True, text=True, env=self.env)
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("runs only as", res.stderr)
+        self.assertFalse(os.path.exists(self.tmp.name + "/calls.log"))
+        script = self.installed("prod-apply.sh", me)
+        res = subprocess.run(["bash", script, "abcdefghijklmnopqrst", self.tmp.name + "/pkg", "proj-12"], capture_output=True, text=True, env=self.env)
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_the_function_deploy_script_refuses_any_other_user_too(self):
+        me = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
+        script = self.installed("prod-deploy-fn.sh", me + "-not")
+        res = subprocess.run(["bash", script, "abcdefghijklmnopqrst", "fn", self.tmp.name + "/pkg", "proj-12", "dry-run"], capture_output=True, text=True, env=self.env)
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("runs only as", res.stderr)
+
     def test_runs_apply_twice_then_verify_and_logs_one_line(self):
         res, lines = self.run_script()
         self.assertEqual(res.returncode, 0, res.stderr)

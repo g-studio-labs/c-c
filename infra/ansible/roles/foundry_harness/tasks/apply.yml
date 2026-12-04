@@ -20,6 +20,14 @@
     mode: "0750"
   loop: [prod-apply.sh, prod-deploy-fn.sh, apply_queue.py, sqlcheck.py, ensayo.py]
 
+- name: The scripts run only as the apply user (checked by the scripts themselves)
+  ansible.builtin.copy:
+    dest: "{{ foundry_harness_apply_home }}/required-user"
+    content: "{{ foundry_harness_apply_user }}\n"
+    owner: root
+    group: "{{ foundry_harness_apply_group }}"
+    mode: "0640"
+
 # The package checks parse SQL with the PostgreSQL parser (pglast) and rehearse it on a throwaway server, so the
 # runner needs both. The version is pinned and a test keeps it equal to tests/requirements.txt.
 - name: Python venv and a PostgreSQL server package without a cluster

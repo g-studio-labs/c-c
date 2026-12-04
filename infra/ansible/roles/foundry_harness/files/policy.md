@@ -34,6 +34,14 @@ session cannot reach, on a throwaway database, before anything touches productio
 commit. What a rule cannot catch, the weekly audit counts and the independent review finds. Do not look for a way
 around a denial: read its reason, and do what it says.
 
+## Secrets a session never holds
+
+The vault that holds the full-access key also holds other items, so no 1Password service-account token that can read it
+ever goes to a session user: only the apply user may have one, in a root-managed 0400 file and never in a unit's
+`Environment=`. A session gets its own Claude token file and the per-tool tokens it needs, none of which can fetch that
+key. Production is reached only through the apply queue, by operating-system permissions: sessions write to `pending/` only,
+cannot read the apply files, the journal or the apply process, and the scripts refuse any user but the apply user.
+
 ## Publishing to Basecamp
 
 A session holds no Basecamp login. To post, leave a package in the publish queue (`pending/<id>/` with `job.json`

@@ -168,9 +168,6 @@ M = [
     ('render: the apply runner does not use the pglast venv', TEMPLATES, 'apply.service.j2', 'ExecStart={{ foundry_harness_apply_home }}/venv/bin/python', 'ExecStart=/usr/bin/python3', 'render_test'),
     ('render: pglast pin drifts from the tests', ROLE, 'defaults/main.yml', 'foundry_harness_pglast_version: "8.9"', 'foundry_harness_pglast_version: "8.8"', 'render_test'),
     ('render: the apply service does not know the server binaries', TEMPLATES, 'apply.service.j2', 'Environment=SESSION_PG_BIN=', 'Environment=SESSION_PG_BINX=', 'render_test'),
-    ('render: the two-account check ignores the shared token', PLAYBOOKS, 'foundry-verify.yml', 'bad += sum(1 for s in secrets if s and s in text)', 'bad += 0', 'render_test'),
-    ('render: the two-account check ignores the full-access reference', PLAYBOOKS, 'foundry-verify.yml', 'bad += 1 if re.search(r"^FULL_ACCESS_OP_REF=", text, re.M) else 0', 'bad += 0', 'render_test'),
-    ('render: the two-account check ignores quoted values', PLAYBOOKS, 'foundry-verify.yml', 'secrets = [v.strip().strip(\'"\\\'\') for v in apply.values() if v.strip()]', 'secrets = [v.strip() for v in apply.values() if v.strip()]', 'render_test'),
     ('render: policy loses the question rule', FILES, 'policy.md', 'needs only the recent lookup', 'needs a lookup', 'render_test'),
     ('render: policy loses the threat model', FILES, 'policy.md', '## What the guard is for', '## Guard', 'render_test'),
     ('render: policy loses the publish rule', FILES, 'policy.md', 'A session holds no Basecamp login.', 'Sessions may hold a Basecamp login.', 'render_test'),
@@ -220,6 +217,15 @@ M = [
     ('audit: old published drafts are counted', FILES, 'audit.py', 'if os.path.getmtime(path) < since:', 'if False:', 'audit_test'),
     ('audit: links count as questions', FILES, 'audit.py', 'QUESTION.search(URL.sub("", text))', 'QUESTION.search(text)', 'audit_test'),
     ('render: policy loses the TCG rule', FILES, 'policy.md', 'A message to TCG never asks for decisions', 'A message to TCG may ask', 'render_test'),
+    ('render: the check ignores a service-account token in a session file', PLAYBOOKS, 'foundry-verify.yml', 'bad += 1 if re.search(r"^(?:export\\s+)?OP_SERVICE_ACCOUNT_TOKEN=", text, re.M) else 0', 'bad += 0', 'render_test'),
+    ('render: the check ignores the full-access reference in a session file', PLAYBOOKS, 'foundry-verify.yml', 'bad += 1 if re.search(r"^(?:export\\s+)?FULL_ACCESS_OP_REF=", text, re.M) else 0', 'bad += 0', 'render_test'),
+    ('render: the check ignores a service-account token as a Claude token', PLAYBOOKS, 'foundry-verify.yml', 'bad += 1 if text.startswith("ops_") or "op://" in text else 0', 'bad += 0', 'render_test'),
+    ('render: a token for a non-user is accepted', FILES, '../tasks/prefix.yml', "      - foundry_harness_claude_tokens.keys() | difference(foundry_harness_users) | length == 0\n", "", 'render_test'),
+    ('render: an entry without an item is accepted', FILES, '../tasks/prefix.yml', "      - foundry_harness_claude_tokens.values() | selectattr('item', 'defined') | list | length == foundry_harness_claude_tokens | length\n", "", 'render_test'),
+    ('render: the full-access item is accepted for a session', FILES, '../tasks/prefix.yml', "      - foundry_harness_claude_tokens.values() | map(attribute='item') | select('search', '(?i)full.?access') | list | length == 0\n", "", 'render_test'),
+    ('render: a service-account token is accepted for the publish user', FILES, '../tasks/prefix.yml', "      - foundry_harness_publish_env.keys() | select('search', '(?i)^OP_|SERVICE_ACCOUNT') | list | length == 0\n", "", 'render_test'),
+    ('prod-apply: any user may run the script', FILES, 'prod-apply.sh', 'if [ -e "$required_user_file" ] && [', 'if false && [', 'prod_apply_test'),
+    ('prod-deploy-fn: any user may run the script', FILES, 'prod-deploy-fn.sh', 'if [ -e "$required_user_file" ] && [', 'if false && [', 'prod_apply_test'),
 ]
 
 

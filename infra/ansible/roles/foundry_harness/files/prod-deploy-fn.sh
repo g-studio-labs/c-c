@@ -14,6 +14,12 @@
 # <source-dir> holds supabase/functions/<function>/index.ts (a repo checkout or a package tree). Read the diff the
 # dry-run writes before deploying: main can carry more than the piece you are shipping.
 set -euo pipefail
+# On the host, the install writes the one user allowed to run this (root-owned file beside the script): any other uid is
+# refused before anything is read or sent. Not an environment variable: a caller could unset it.
+required_user_file="$(dirname "$(readlink -f "$0")")/required-user"
+if [ -e "$required_user_file" ] && [ "$(id -un)" != "$(cat "$required_user_file")" ]; then
+  echo "REFUSED: this script runs only as $(cat "$required_user_file")" >&2; exit 2
+fi
 ref=${1:?project ref}; fn=${2:?function slug}; src=${3:?source or backup dir}; task=${4:?cac task ref}; mode=${5:-deploy}
 case "$mode" in deploy|dry-run|restore) ;; *) echo "unknown mode: $mode" >&2; exit 2;; esac
 here=${PROD_APPLY_HOME:?PROD_APPLY_HOME is not set}

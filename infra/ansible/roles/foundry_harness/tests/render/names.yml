@@ -1,0 +1,12 @@
+---
+# Runs the role's name and secret assertions (tasks/prefix.yml) with invented values, for render_test.py.
+- name: Assertions of the harness names
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../../defaults/main.yml
+    - ../../vars/main.yml
+    - invented.yml
+  tasks:
+    - ansible.builtin.import_tasks: ../../tasks/prefix.yml

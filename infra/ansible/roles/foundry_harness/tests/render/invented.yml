@@ -9,3 +9,7 @@ foundry_harness_listener_user: ann
 foundry_harness_audit_user: ann
 foundry_harness_supabase_projects: [{name: demo, ref: abcdefghijklmnopqrst}]
 ansible_managed: Managed by Ansible
+foundry_harness_claude_tokens:
+  ann: {vault: demo, item: item-ann}
+  bob: {vault: demo, item: item-bob, title: "claude token - bob"}
+foundry_harness_op_account: example.1password.invalid

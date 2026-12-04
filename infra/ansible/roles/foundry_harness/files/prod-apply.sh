@@ -10,6 +10,12 @@
 #   prod-apply.sh <project-ref> <package-dir> <cac-task-ref>        apply + re-apply + verify
 #   prod-apply.sh <project-ref> <package-dir> <cac-task-ref> restore
 set -euo pipefail
+# On the host, the install writes the one user allowed to run this (root-owned file beside the script): any other uid is
+# refused before anything is read or sent. Not an environment variable: a caller could unset it.
+required_user_file="$(dirname "$(readlink -f "$0")")/required-user"
+if [ -e "$required_user_file" ] && [ "$(id -un)" != "$(cat "$required_user_file")" ]; then
+  echo "REFUSED: this script runs only as $(cat "$required_user_file")" >&2; exit 2
+fi
 ref=${1:?project ref}; dir=${2:?package dir}; task=${3:?cac task ref}; mode=${4:-apply}
 log=${PROD_APPLY_LOG:-${PROD_APPLY_HOME:?PROD_APPLY_HOME is not set}/runs.jsonl}
 for f in apply.sql restore.sql verify.sql; do [ -s "$dir/$f" ] || { echo "REFUSED: $dir/$f missing" >&2; exit 2; }; done

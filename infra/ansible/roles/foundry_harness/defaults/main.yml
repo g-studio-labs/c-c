@@ -28,6 +28,14 @@ foundry_harness_ensayo_engine: local
 # each user's token and local.env) unless this is true.
 foundry_harness_destroy_records: false
 
+# The Claude token of each session user, read on the controller at apply time (1Password must be unlocked there) and
+# written, no_log, to the token file the units wait for (0600, the user's own). The map and the account come from the host
+# vars, never from the repo: {user: {vault, item, title (optional, must match exactly)}}. An item that does not exist yet
+# skips that user, who stays «waiting for token». Sessions get ONLY this file: no service-account token that can read the
+# vault holding the full-access key ever goes to a session user; only <prefix>-apply may have one.
+foundry_harness_op_account: ""
+foundry_harness_claude_tokens: {}
+
 foundry_harness_round_calendar: "*:0/10"
 foundry_harness_audit_calendar: "Mon *-*-* 06:00:00 UTC"
 foundry_harness_outbox_interval: 2min

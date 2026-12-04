@@ -161,29 +161,44 @@ class Rendered(unittest.TestCase):
         self.assertIn("/srv/acme/shared/apply-queue/pending", read(self.out + "/CLAUDE.md"))
         self.assertIn("/srv/acme/shared/inbox", read(self.out + "/round.md"))
 
-    def test_the_two_service_account_check_of_verify_counts_a_shared_token_or_the_reference_in_a_session_file(self):
+    def test_the_two_service_account_check_of_verify_counts_a_service_account_token_or_the_reference_in_a_session_file(self):
         verify = read(os.path.join(ROLE, "../../playbooks/foundry-verify.yml"))
         code = textwrap.dedent(re.search(r"<<'PY'\n(.*?)\n\s*PY\n", verify, re.S).group(1))
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(d + "/home/acme-ann/.config/acme")
-            with open(d + "/apply.env", "w") as f:
-                f.write("OP_SERVICE_ACCOUNT_TOKEN=tok-invented\nFULL_ACCESS_OP_REF=op://v/i/c\n")
-            code = (code.replace("{{ foundry_harness_apply_env }}", d + "/apply.env").replace("{{ foundry_root }}", d)
-                    .replace("{{ foundry_prefix }}", "acme").replace("{{ foundry_harness_local_env_rel }}", ".config/acme/local.env"))
-            with open(d + "/apply.env", "w") as f:
-                f.write("OP_SERVICE_ACCOUNT_TOKEN=\"tok-invented\"\n")
-            with open(d + "/home/acme-ann/.config/acme/local.env", "w") as f:
-                f.write("OP_SERVICE_ACCOUNT_TOKEN=tok-invented\n")
-            out = subprocess.run(["python3", "-I", "-c", code], capture_output=True, text=True)
-            self.assertEqual(out.stdout.strip(), "1", "a quoted value in apply.env still matches")
-            with open(d + "/apply.env", "w") as f:
-                f.write("OP_SERVICE_ACCOUNT_TOKEN=tok-invented\nFULL_ACCESS_OP_REF=op://v/i/c\n")
-            for body, expected in (("CAC_TOKEN=x\n", "0"), ("", "0"), ("OP_SERVICE_ACCOUNT_TOKEN=tok-invented\n", "1"), ("FULL_ACCESS_OP_REF=op://other\n", "1"),
-                                   ("export X=1\nOP_SERVICE_ACCOUNT_TOKEN=\"tok-invented\"\n", "1")):
+            code = (code.replace("{{ foundry_root }}", d).replace("{{ foundry_prefix }}", "acme")
+                    .replace("{{ foundry_harness_local_env_rel }}", ".config/acme/local.env").replace("{{ foundry_harness_token_rel }}", ".config/acme/claude-token"))
+            cases = (("CAC_TOKEN=x\n", "sk-ant-oat-invented", "0"), ("", "", "0"),
+                     ("OP_SERVICE_ACCOUNT_TOKEN=anything\n", "sk-ant-oat-invented", "1"), ("export OP_SERVICE_ACCOUNT_TOKEN=\"x\"\n", "", "1"),
+                     ("FULL_ACCESS_OP_REF=op://v/i/c\n", "", "1"), ("", "ops_invented", "1"), ("", "op://v/i/c", "1"))
+            for env_body, token_body, expected in cases:
                 with open(d + "/home/acme-ann/.config/acme/local.env", "w") as f:
-                    f.write(body)
+                    f.write(env_body)
+                with open(d + "/home/acme-ann/.config/acme/claude-token", "w") as f:
+                    f.write(token_body)
                 out = subprocess.run(["python3", "-I", "-c", code], capture_output=True, text=True)
-                self.assertEqual(out.stdout.strip(), expected, body)
+                self.assertEqual(out.stdout.strip(), expected, (env_body, token_body))
+
+    def assertions(self, **extra):
+        res = subprocess.run([ansible(), "-e", json.dumps(extra), os.path.join(ROLE, "tests/render/names.yml")], capture_output=True, text=True,
+                             env=dict(os.environ, ANSIBLE_NOCOLOR="1", ANSIBLE_LOCALHOST_WARNING="False", ANSIBLE_INVENTORY_UNPARSED_WARNING="False"))
+        return res.returncode, res.stdout + res.stderr
+
+    def test_the_name_and_secret_assertions_accept_the_good_case_and_refuse_each_bad_one(self):
+        self.assertEqual(self.assertions()[0], 0)
+        bad = {
+            "a token for someone who is not a foundry user": {"foundry_harness_claude_tokens": {"zed": {"vault": "v", "item": "i"}}},
+            "tokens to read without an account": {"foundry_harness_op_account": ""},
+            "an entry without an item": {"foundry_harness_claude_tokens": {"ann": {"vault": "v"}}},
+            "an item that holds the full-access key": {"foundry_harness_claude_tokens": {"ann": {"vault": "v", "item": "supabase_full_access"}}},
+            "a service-account token handed to the publish user": {"foundry_harness_publish_env": {"OP_SERVICE_ACCOUNT_TOKEN": "x"}},
+            "a service-account token without the reference it reads": {"foundry_harness_apply_op_token": "ops_invented", "foundry_harness_full_access_ref": ""},
+            "a listener who is not a user": {"foundry_harness_listener_user": "zed"},
+        }
+        for name, extra in bad.items():
+            rc, out = self.assertions(**extra)
+            self.assertNotEqual(rc, 0, name)
+            self.assertNotIn("ops_invented", out)
 
     def test_the_audit_prompt_only_proposes(self):
         text = read(os.path.join(ROLE, "files/audit.md"))

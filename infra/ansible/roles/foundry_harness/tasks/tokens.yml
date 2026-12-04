@@ -1,0 +1,54 @@
+---
+# The Claude token of each session user, from 1Password on the controller (where it is unlocked), to the token file the
+# user units wait for. Only that file: a session never receives a service-account token. Looked up by item id, title
+# checked when the map gives one, whitespace stripped. An item that does not exist yet skips its user.
+- name: Claude tokens looked up on the controller
+  ansible.builtin.shell:
+    cmd: |
+      set -u
+      meta=$(op item get {{ item.value.item | quote }} --account {{ foundry_harness_op_account | quote }} --vault {{ item.value.vault | quote }} --format json 2>&1) || {
+        printf '%s' "$meta" | grep -qiE "isn't an item|not found|no item" && exit 4
+        exit 6
+      }
+      {% if item.value.title | default('') | length > 0 %}
+      printf '%s' "$meta" | python3 -I -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("title") == sys.argv[1] else 5)' {{ item.value.title | quote }} || exit 5
+      {% endif %}
+      op read --account {{ foundry_harness_op_account | quote }} "op://{{ item.value.vault }}/{{ item.value.item }}/credential" 2>/dev/null |
+        python3 -I -c 'import sys; sys.stdout.write(sys.stdin.read().strip())'
+    executable: /bin/bash
+  delegate_to: localhost
+  become: false
+  loop: "{{ foundry_harness_claude_tokens | dict2items }}"
+  loop_control: {label: "{{ item.key }}"}
+  register: foundry_harness_token_lookup
+  changed_when: false
+  failed_when: foundry_harness_token_lookup.rc not in [0, 4]
+  no_log: true
+  check_mode: false
+
+- name: Every token found looks like a Claude OAuth token
+  ansible.builtin.assert:
+    that: item.stdout is match('^sk-ant-oat')
+    fail_msg: "the 1Password item for {{ item.item.key }} does not hold a Claude OAuth token"
+    quiet: true
+  loop: "{{ foundry_harness_token_lookup.results | selectattr('rc', 'equalto', 0) | list }}"
+  loop_control: {label: "{{ item.item.key }}"}
+  no_log: true
+
+- name: Token file of each user that has an item
+  ansible.builtin.copy:
+    content: "{{ item.stdout }}"
+    dest: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.item.key }}/{{ foundry_harness_token_rel }}"
+    owner: "{{ foundry_prefix }}-{{ item.item.key }}"
+    group: "{{ foundry_group }}"
+    mode: "0600"
+  loop: "{{ foundry_harness_token_lookup.results | selectattr('rc', 'equalto', 0) | list }}"
+  loop_control: {label: "{{ item.item.key }}"}
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Users whose item does not exist yet
+  ansible.builtin.debug:
+    msg: "{{ item.item.key }}: no item yet, stays waiting for token"
+  loop: "{{ foundry_harness_token_lookup.results | selectattr('rc', 'equalto', 4) | list }}"
+  loop_control: {label: "{{ item.item.key }}"}

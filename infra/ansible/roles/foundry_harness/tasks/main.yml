@@ -20,6 +20,8 @@
   ansible.builtin.import_tasks: profiles.yml
 - name: Signing key and git config per user
   ansible.builtin.import_tasks: signing.yml
+- name: Claude token of each session user
+  ansible.builtin.import_tasks: tokens.yml
 - name: Skills, agents and CLAUDE.md from one source
   ansible.builtin.import_tasks: sync.yml
 - name: Timers and services

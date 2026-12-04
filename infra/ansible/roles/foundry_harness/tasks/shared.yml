@@ -20,14 +20,14 @@
     - {path: /transcripts}
     - {path: /signing-keys, mode: "2775"}
     - {path: /prod-apply, owner: "{{ foundry_harness_apply_user }}", mode: "2750"}
-    - {path: /apply-queue, owner: "{{ foundry_harness_apply_user }}"}
-    - {path: /apply-queue/pending, owner: "{{ foundry_harness_apply_user }}"}
-    - {path: /apply-queue/done, owner: "{{ foundry_harness_apply_user }}"}
-    - {path: /apply-queue/failed, owner: "{{ foundry_harness_apply_user }}"}
-    - {path: /publish-queue, owner: "{{ foundry_harness_publish_user }}"}
-    - {path: /publish-queue/pending, owner: "{{ foundry_harness_publish_user }}"}
-    - {path: /publish-queue/done, owner: "{{ foundry_harness_publish_user }}"}
-    - {path: /publish-queue/failed, owner: "{{ foundry_harness_publish_user }}"}
+    - {path: /apply-queue, owner: "{{ foundry_harness_apply_user }}", mode: "2750"}
+    - {path: /apply-queue/pending, owner: "{{ foundry_harness_apply_user }}", mode: "3770"}
+    - {path: /apply-queue/done, owner: "{{ foundry_harness_apply_user }}", mode: "2750"}
+    - {path: /apply-queue/failed, owner: "{{ foundry_harness_apply_user }}", mode: "2750"}
+    - {path: /publish-queue, owner: "{{ foundry_harness_publish_user }}", mode: "2750"}
+    - {path: /publish-queue/pending, owner: "{{ foundry_harness_publish_user }}", mode: "3770"}
+    - {path: /publish-queue/done, owner: "{{ foundry_harness_publish_user }}", mode: "2750"}
+    - {path: /publish-queue/failed, owner: "{{ foundry_harness_publish_user }}", mode: "2750"}
   loop_control: {label: "{{ item.path }}"}
   when: not ansible_check_mode
 
