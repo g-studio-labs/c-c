@@ -42,7 +42,7 @@ def names(parts):
 
 
 def in_backup(relation):
-    return relation is not None and (relation.schemaname or "").lower() == BACKUP_SCHEMA
+    return relation is not None and relation.schemaname == BACKUP_SCHEMA
 
 
 def children(node):
@@ -188,7 +188,7 @@ def changes_something(stmt):
     if isinstance(stmt, ast.TruncateStmt):
         return any(not in_backup(r) for r in stmt.relations)
     if isinstance(stmt, ast.DropStmt):
-        return not (stmt.removeType == ObjectType.OBJECT_TABLE and all(len(names(o)) > 1 and names(o)[0].lower() == BACKUP_SCHEMA for o in stmt.objects))
+        return not (stmt.removeType == ObjectType.OBJECT_TABLE and all(len(names(o)) > 1 and names(o)[0] == BACKUP_SCHEMA for o in stmt.objects))
     return bool(kind_of_change(stmt)) or isinstance(stmt, (ast.DoStmt, ast.RenameStmt)) or type(stmt).__name__.startswith("Alter")
 
 
@@ -215,7 +215,7 @@ def check_apply_sql(text):
         elif isinstance(stmt, ast.DropStmt) and stmt.removeType == ObjectType.OBJECT_TABLE:
             for obj in stmt.objects:
                 parts = names(obj)
-                if len(parts) < 2 or parts[0].lower() != BACKUP_SCHEMA:
+                if len(parts) < 2 or parts[0] != BACKUP_SCHEMA:
                     reasons.append("drops-live-table: DROP TABLE %s" % ".".join(parts))
         elif isinstance(stmt, ast.TruncateStmt):
             for rel in stmt.relations:

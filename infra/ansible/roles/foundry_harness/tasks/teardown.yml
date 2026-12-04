@@ -1,0 +1,133 @@
+---
+# Takes the harness off the host and nothing else: the units, the two queue users, the hooks, profiles, tools, managed
+# settings and the git wrapper (only when they are ours), the per-user links and files the role wrote. The base role
+# (users, slices, caps, /srv) stays: foundry-teardown.yml is the way to remove that, and it must run after this one.
+# Records stay unless foundry_harness_destroy_records is true. Credentials files never stay. Safe to run twice.
+- name: The base role's variables
+  ansible.builtin.include_role: {name: foundry, tasks_from: prefix.yml, public: true}
+
+- name: Names and people
+  ansible.builtin.import_tasks: prefix.yml
+
+- name: System units of the queues are stopped and removed
+  ansible.builtin.shell:
+    cmd: |
+      for u in {{ foundry_prefix }}-apply.path {{ foundry_prefix }}-apply.service {{ foundry_prefix }}-publish.path {{ foundry_prefix }}-publish.service; do
+        systemctl disable --now "${u:?}" 2>/dev/null || true
+        rm -f "/etc/systemd/system/${u:?}" "/etc/systemd/system/multi-user.target.wants/${u:?}"
+      done
+      systemctl daemon-reload
+    executable: /bin/bash
+  when: not ansible_check_mode
+
+- name: User units are stopped and their files and links removed
+  ansible.builtin.shell:
+    cmd: |
+      u={{ foundry_prefix }}-{{ item }}
+      uid=$(id -u "$u" 2>/dev/null) || exit 0
+      d={{ foundry_root }}/home/$u/.config/systemd/user
+      bus="XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
+      if [ -S /run/user/$uid/bus ]; then
+        for f in $(find "$d" -maxdepth 1 -name '{{ foundry_prefix }}-*' -printf '%f\n' 2>/dev/null); do
+          runuser -u "$u" -- env $bus systemctl --user disable --now "$f" 2>/dev/null || true
+        done
+      fi
+      find "${d:?}" -name '{{ foundry_prefix }}-*' \( -type f -o -type l \) -delete 2>/dev/null || true
+      if [ -S /run/user/$uid/bus ]; then
+        runuser -u "$u" -- env $bus systemctl --user daemon-reload 2>/dev/null || true
+      fi
+    executable: /bin/bash
+  loop: "{{ foundry_harness_users }}"
+  when: not ansible_check_mode
+
+- name: Processes of the two queue users are gone
+  ansible.builtin.shell:
+    cmd: |
+      for u in {{ foundry_harness_apply_user }} {{ foundry_harness_publish_user }}; do
+        id "$u" >/dev/null 2>&1 || continue
+        pkill -KILL -u "$u" || true
+      done
+    executable: /bin/bash
+  when: not ansible_check_mode
+
+- name: Links and files the role wrote in each user's home
+  ansible.builtin.file:
+    path: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.0 }}/{{ item.1 }}"
+    state: absent
+  loop: "{{ foundry_harness_users | product(['.claude/skills', '.claude/agents', '.claude/CLAUDE.md', '.config/' ~ foundry_prefix ~ '/mcp.json', '.gitconfig', foundry_harness_signing_rel, foundry_harness_signing_rel ~ '.pub', '.ssh/allowed_signers']) | list }}"
+  loop_control: {label: "{{ item.0 }} {{ item.1 }}"}
+
+- name: Config directory of each user, with its token, only when records go
+  ansible.builtin.file:
+    path: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item }}/.config/{{ foundry_prefix }}"
+    state: absent
+  loop: "{{ foundry_harness_users }}"
+  when: foundry_harness_destroy_records | bool
+
+- name: Tools, hooks, profiles and launchers
+  ansible.builtin.file: {path: "{{ foundry_harness_opt }}", state: absent}
+
+- name: Scripts of the two queues and the credentials files
+  ansible.builtin.file: {path: "{{ item }}", state: absent}
+  loop:
+    - "{{ foundry_harness_apply_home }}"
+    - "{{ foundry_harness_publish_home }}"
+    - "{{ foundry_harness_apply_env }}"
+    - "{{ foundry_harness_publish_env_file }}"
+
+- name: The credentials directory goes when empty
+  ansible.builtin.command: rmdir {{ foundry_harness_apply_dir }}
+  args: {removes: "{{ foundry_harness_apply_dir }}"}
+  register: foundry_harness_rmdir_etc
+  failed_when: false
+  changed_when: foundry_harness_rmdir_etc.rc == 0
+
+- name: Is the managed settings file ours
+  ansible.builtin.command: grep -qF {{ foundry_harness_opt }}/hooks/guard.py {{ foundry_harness_managed_settings }}
+  register: foundry_harness_managed_ours
+  failed_when: false
+  changed_when: false
+  check_mode: false
+
+- name: Managed settings, only when ours
+  ansible.builtin.file: {path: "{{ foundry_harness_managed_settings }}", state: absent}
+  when: foundry_harness_managed_ours.rc == 0
+
+- name: The managed settings directory goes when empty
+  ansible.builtin.command: rmdir {{ foundry_harness_managed_settings | dirname }}
+  args: {removes: "{{ foundry_harness_managed_settings | dirname }}"}
+  failed_when: false
+  changed_when: false
+
+- name: Is the git on PATH ours
+  ansible.builtin.stat: {path: "{{ foundry_harness_git_link }}"}
+  register: foundry_harness_git_stat
+
+- name: git link, only when it points at our wrapper
+  ansible.builtin.file: {path: "{{ foundry_harness_git_link }}", state: absent}
+  when: foundry_harness_git_stat.stat.islnk | default(false) and foundry_harness_git_stat.stat.lnk_source == foundry_harness_git_wrapper
+
+- name: Shared files that are not records
+  ansible.builtin.file: {path: "{{ foundry_harness_shared }}{{ item }}", state: absent}
+  loop: [/prompts, /claims, /claude/CLAUDE.md, /claude/README.md]
+
+- name: Shared records, when asked
+  ansible.builtin.file: {path: "{{ foundry_harness_shared }}{{ item }}", state: absent}
+  loop: [/audit, /transcripts, /prod-apply, /apply-queue, /publish-queue, /inbox, /outbox, /signing-keys, /reparto.yml, /claude]
+  when: foundry_harness_destroy_records | bool
+
+- name: The apply and publish users with their homes, and their groups
+  ansible.builtin.shell:
+    cmd: |
+      for u in {{ foundry_harness_apply_user }} {{ foundry_harness_publish_user }}; do
+        if id "$u" >/dev/null 2>&1; then userdel -r "$u" 2>/dev/null || true; fi
+      done
+      for g in {{ foundry_harness_apply_group }} {{ foundry_harness_publish_group }}; do
+        if getent group "$g" >/dev/null; then groupdel "$g"; fi
+      done
+    executable: /bin/bash
+  when: not ansible_check_mode
+
+- name: systemd reads the units
+  ansible.builtin.systemd_service: {daemon_reload: true}
+  when: not ansible_check_mode

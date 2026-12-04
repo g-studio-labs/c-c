@@ -12,8 +12,8 @@ TABLE = r.load_table("""
 # who owns which front
 default: attention
 routes:
-  portento: acme-jose
-  Crossfire: 'acme-diego'   # quoted, mixed case
+  heron: acme-jose
+  Larkspur: 'acme-diego'   # quoted, mixed case
 """)
 
 
@@ -36,21 +36,21 @@ class Route(unittest.TestCase):
             return [json.loads(x) for x in f]
 
     def test_the_table_is_read_case_insensitively_and_comments_are_ignored(self):
-        self.assertEqual(TABLE["routes"], {"portento": "acme-jose", "crossfire": "acme-diego"})
+        self.assertEqual(TABLE["routes"], {"heron": "acme-jose", "larkspur": "acme-diego"})
         self.assertEqual(TABLE["default"], "attention")
 
     def test_an_event_goes_to_the_owner_of_its_project_or_group(self):
-        self.assertEqual(r.owner_of(event(1, data={"project": {"name": "Portento"}}), TABLE), "acme-jose")
-        self.assertEqual(r.owner_of(event(2, data={"group": "crossfire"}), TABLE), "acme-diego")
-        self.assertEqual(r.owner_of(event(3, project="PORTENTO"), TABLE), "acme-jose")
+        self.assertEqual(r.owner_of(event(1, data={"project": {"name": "Heron"}}), TABLE), "acme-jose")
+        self.assertEqual(r.owner_of(event(2, data={"group": "larkspur"}), TABLE), "acme-diego")
+        self.assertEqual(r.owner_of(event(3, project="HERON"), TABLE), "acme-jose")
 
     def test_what_nobody_owns_and_every_gap_go_to_attention(self):
         self.assertEqual(r.owner_of(event(1, data={"project": {"name": "unknown"}}), TABLE), "attention")
-        gap = event(2, type="cac:gap", data={"project": {"name": "portento"}})
+        gap = event(2, type="cac:gap", data={"project": {"name": "heron"}})
         self.assertEqual(r.owner_of(gap, TABLE), "attention")
 
     def test_an_event_is_claimed_once_even_if_delivered_twice(self):
-        e = event(1, data={"project": {"name": "portento"}})
+        e = event(1, data={"project": {"name": "heron"}})
         self.assertEqual(r.place(e, TABLE, self.tmp.name), ("placed", "acme-jose"))
         self.assertEqual(r.place(e, TABLE, self.tmp.name), ("duplicate", None))
         self.assertEqual(len(self.inbox("acme-jose")), 1)
@@ -62,13 +62,13 @@ class Route(unittest.TestCase):
     def test_an_event_is_acknowledged_only_after_it_is_placed_and_in_order(self):
         r.SHARED = self.tmp.name
         with open(os.path.join(self.tmp.name, "reparto.yml"), "w") as f:
-            f.write("default: attention\nroutes:\n  portento: acme-jose\n")
+            f.write("default: attention\nroutes:\n  heron: acme-jose\n")
         seen = []
 
         def ack(seq):
             seen.append((seq, len(self.inbox("acme-jose")) + len(self.inbox("attention"))))
 
-        lines = "\n".join(json.dumps(e) for e in [event(1, data={"project": {"name": "portento"}}), event(2)])
+        lines = "\n".join(json.dumps(e) for e in [event(1, data={"project": {"name": "heron"}}), event(2)])
         r.main(io.StringIO(lines), ack)
         self.assertEqual(seen, [(1, 1), (2, 2)])
         self.assertEqual(len(self.inbox("attention")), 1)

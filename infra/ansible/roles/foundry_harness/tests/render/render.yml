@@ -42,3 +42,9 @@
     - name: gitconfig of a user
       ansible.builtin.template: {src: "{{ tpl }}/gitconfig.j2", dest: "{{ out }}/gitconfig"}
       vars: {home: /srv/acme/home/acme-ann, item: {name: ann}}
+    - name: Managed settings, publish units and audit run
+      ansible.builtin.template: {src: "{{ tpl }}/{{ item.src }}", dest: "{{ out }}/{{ item.dest }}"}
+      loop:
+        - {src: managed-settings.json.j2, dest: managed-settings.json}
+        - {src: publish.service.j2, dest: units/publish.service}
+        - {src: publish.path.j2, dest: units/publish.path}

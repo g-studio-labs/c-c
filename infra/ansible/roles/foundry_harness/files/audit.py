@@ -51,21 +51,24 @@ def snippet(text, n=160):
 
 def read_jsonl(path):
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             lines = f.read().splitlines()
     except OSError:
         return []
     rows = []
     for line in lines:
         try:
-            rows.append(json.loads(line))
+            row = json.loads(line)
         except ValueError:
-            pass
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
     return rows
 
 
 def blocks(entry):
-    content = (entry.get("message") or {}).get("content")
+    message = entry.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
     if isinstance(content, str):
         return [{"type": "text", "text": content}]
     return [c for c in content if isinstance(c, dict)] if isinstance(content, list) else []

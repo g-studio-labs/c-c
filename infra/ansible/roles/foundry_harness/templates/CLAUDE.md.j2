@@ -11,8 +11,10 @@ the conversation.
 ## Production
 
 Production data changes go only through the apply queue ({{ foundry_harness_queue }}/pending): a package with
-dry-run.sql, apply.sql (one transaction that first saves what it can lose into dwit_backup.*), restore.sql and
-verify.sql, then READY. You never read the full-access key.
+dry-run.sql, apply.sql (no BEGIN or COMMIT: the runner wraps it in one transaction; it first saves what it can lose
+into dwit_backup.*, rows and the previous definition of each function, view, policy and trigger it touches),
+restore.sql and verify.sql, then READY. The package is parsed and rehearsed on a throwaway database before it runs.
+You never read the full-access key.
 
 ## Commits
 

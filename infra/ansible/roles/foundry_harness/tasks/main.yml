@@ -14,6 +14,8 @@
   ansible.builtin.import_tasks: tools.yml
 - name: Apply queue and its service
   ansible.builtin.import_tasks: apply.yml
+- name: Publish queue and its user
+  ansible.builtin.import_tasks: publish.yml
 - name: Hooks, launcher and role profiles
   ansible.builtin.import_tasks: profiles.yml
 - name: Signing key and git config per user

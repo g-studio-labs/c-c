@@ -15,3 +15,11 @@ foundry_harness_token_rel: ".config/{{ foundry_prefix }}/claude-token"
 foundry_harness_local_env_rel: ".config/{{ foundry_prefix }}/local.env"
 foundry_harness_signing_rel: ".ssh/{{ foundry_prefix }}_signing"
 foundry_harness_users: "{{ foundry_users | map(attribute='name') | list }}"
+foundry_harness_publish_user: "{{ foundry_prefix }}-publish"
+foundry_harness_publish_group: "{{ foundry_prefix }}-publish"
+foundry_harness_publish_home: "/opt/{{ foundry_prefix }}-publish"
+foundry_harness_publish_env_file: "/etc/{{ foundry_prefix }}/publish.env"
+foundry_harness_publish_queue: "{{ foundry_harness_shared }}/publish-queue"
+foundry_harness_managed_settings: /etc/claude-code/managed-settings.json
+foundry_harness_git_wrapper: "{{ foundry_harness_opt }}/bin/{{ foundry_prefix }}-git"
+foundry_harness_git_link: /usr/local/bin/git

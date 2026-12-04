@@ -22,3 +22,20 @@ Look first. Search cac (decisions, the space notes, the task thread), read your 
 the question comes from, then write what you checked in the request's `context.checked`. A request or a question
 without a recent cac lookup and without `context.checked` is denied by the guard. If the answer is already in cac,
 act on it and report. If the answer is technical, decide it and report.
+A question put to the person sitting in the session (AskUserQuestion) needs only the recent lookup: that person sees it
+live. Everything that opens a cac request needs the lookup and `context.checked`.
+
+## What the guard is for
+
+The hooks catch a session that is working fast or has it wrong. They do not stop one that is set on getting around them,
+and no regex on a command line can. The controls that hold are structural: the full-access key and the Basecamp login
+belong to their own system users and no session can read them; production packages are checked again by a user the
+session cannot reach, on a throwaway database, before anything touches production; git refuses to push an unsigned
+commit. What a rule cannot catch, the weekly audit counts and the independent review finds. Do not look for a way
+around a denial: read its reason, and do what it says.
+
+## Publishing to Basecamp
+
+A session holds no Basecamp login. To post, leave a package in the publish queue (`pending/<id>/` with `job.json`
+`{url, draft, evidence, task}`, the draft, the evidence, then `READY`); the publish user runs the publish script, which
+lints the draft, requires the independent review and checks the mentions.

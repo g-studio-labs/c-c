@@ -1,6 +1,6 @@
 #!/bin/bash
 # Interactive logins a person does once, and a --check mode that only reports. Run as the session user.
-#   <prefix>-onboard        log in to claude, gh, basecamp, op in turn
+#   <prefix>-onboard        log in to claude, gh, op in turn (Basecamp has no login here: it is published through the publish queue)
 #   <prefix>-onboard --check  say what answers; exit 1 if something does not
 set -u
 root=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
@@ -15,7 +15,6 @@ bad=0
 if [ "${1:-}" = "--check" ]; then
   check claude claude --version
   check gh gh auth status
-  check basecamp basecamp auth status
   check op op whoami
   [ -z "${SUPABASE_READ_TOKEN:-}" ] || check supabase sh -c 'curl -fsS -H "Authorization: Bearer $SUPABASE_READ_TOKEN" https://api.supabase.com/v1/projects'
   check cac sh -c 'curl -fsS -H "Authorization: Bearer ${CAC_TOKEN:?}" "${CAC_URL:-https://cac.guz-studio.dev}/api/v1/auth/me"'
@@ -23,6 +22,5 @@ if [ "${1:-}" = "--check" ]; then
 fi
 claude
 gh auth login
-basecamp auth login --device-code
 op signin || true
 echo "CAC_TOKEN goes in $env_file (mode 600); then run: $prefix-onboard --check"

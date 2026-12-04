@@ -9,11 +9,12 @@ import re
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROLE = os.path.dirname(HERE)
-ROLES = ("builder", "listener", "orchestrator", "reviewer")
+ROLES = ("audit", "builder", "listener", "orchestrator", "reviewer")
 
 
 def ansible():
@@ -44,17 +45,48 @@ class Rendered(unittest.TestCase):
     def profile(self, role):
         return json.loads(read("%s/profiles/%s.json" % (self.out, role)))
 
-    def test_every_role_has_a_profile_that_denies_by_default_and_wires_the_four_hooks(self):
+    def test_every_role_has_a_profile_that_denies_by_default_and_carries_no_hooks(self):
         for role in ROLES:
             p = self.profile(role)
             self.assertEqual(p["permissions"]["defaultMode"], "dontAsk")
-            self.assertEqual(sorted(p["hooks"]), ["PermissionRequest", "PreToolUse", "SessionEnd", "Stop"])
-            for event, entries in p["hooks"].items():
-                self.assertIn("/srv/acme/opt/hooks/guard.py " + event, entries[0]["hooks"][0]["command"])
-            self.assertEqual(p["env"]["SESSION_ROLE"], role)
-            self.assertEqual(p["env"]["SESSION_ROOT"], "/srv/acme")
-            for rule in ("Bash(sudo:*)", "Read(/etc/acme/**)", "Edit(/srv/acme/opt/**)", "Bash(basecamp comments create:*)", "Bash(git commit --no-gpg-sign:*)"):
+            self.assertNotIn("hooks", p)
+            self.assertEqual(p["env"], {"DISABLE_AUTOUPDATER": "1", "SESSION_ROLE": role})
+            for rule in ("Bash(sudo:*)", "Read(//etc/acme/**)", "Edit(//srv/acme/opt/**)", "Write(//srv/acme/opt/**)", "Bash(basecamp:*)", "Bash(git commit --no-gpg-sign:*)",
+                         "Write(//srv/acme/home/*/.claude/projects/**)", "Edit(//srv/acme/home/*/.claude/settings*.json)"):
                 self.assertIn(rule, p["permissions"]["deny"], (role, rule))
+
+    def test_the_hooks_come_from_managed_settings_that_a_session_cannot_override(self):
+        m = json.loads(read(self.out + "/managed-settings.json"))
+        self.assertIs(m["allowManagedHooksOnly"], True)
+        self.assertEqual(sorted(m["hooks"]), ["PermissionRequest", "PreToolUse", "SessionEnd", "Stop"])
+        for event, entries in m["hooks"].items():
+            self.assertIn("/srv/acme/opt/hooks/guard.py " + event, entries[0]["hooks"][0]["command"])
+        self.assertEqual(m["env"]["SESSION_ROOT"], "/srv/acme")
+        self.assertEqual(m["env"]["SESSION_AUDIT_DIR"], "/srv/acme/shared/audit")
+        self.assertNotIn("SESSION_ROLE", m["env"])
+
+    def test_the_audit_role_can_read_and_propose_but_not_write_run_or_edit(self):
+        p = self.profile("audit")["permissions"]
+        for tool in ("Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"):
+            self.assertNotIn(tool, p["allow"])
+        self.assertIn("mcp__cac", p["allow"])
+        for rule in ("Write(//srv/acme/home/*/.claude/projects/**)", "Edit(//srv/acme/home/*/.claude/projects/**)", "Write(//srv/acme/opt/**)", "Write(//srv/acme/shared/claude/**)"):
+            self.assertIn(rule, p["deny"])
+
+    def test_the_weekly_audit_runs_with_the_audit_role(self):
+        self.assertIn(' audit -p ', read(os.path.join(ROLE, "files/audit-run")))
+        self.assertNotIn(" orchestrator ", read(os.path.join(ROLE, "files/audit-run")).replace("orchestrator profile", ""))
+
+    def test_the_publish_service_has_its_own_user_and_runs_the_script_from_a_root_owned_dir(self):
+        s = read(self.out + "/units/publish.service")
+        for line in ("User=acme-publish", "EnvironmentFile=-/etc/acme/publish.env", "NoNewPrivileges=true", "ProtectSystem=strict",
+                     "SESSION_PUBLISH_SCRIPT=/opt/acme-publish/publish.sh", "ExecStart=/usr/bin/python3 -I /opt/acme-publish/publish_queue.py"):
+            self.assertIn(line, s)
+        self.assertIn("PathExistsGlob=/srv/acme/shared/publish-queue/pending/*/READY", read(self.out + "/units/publish.path"))
+
+    def test_pglast_is_pinned_to_the_version_the_tests_run_with(self):
+        pinned = re.search(r"^pglast==(\S+)$", read(os.path.join(ROLE, "tests/requirements.txt")), re.M).group(1)
+        self.assertRegex(read(os.path.join(ROLE, "defaults/main.yml")), r'foundry_harness_pglast_version: "%s"' % re.escape(pinned))
 
     def test_a_reviewer_cannot_write_and_the_orchestrator_does_not_edit(self):
         reviewer = self.profile("reviewer")["permissions"]["allow"]
@@ -76,9 +108,9 @@ class Rendered(unittest.TestCase):
     def test_every_user_service_waits_for_the_claude_token(self):
         services = sorted(glob.glob(self.out + "/units/*.service"))
         names = {os.path.basename(s) for s in services}
-        self.assertEqual(names, {"round.service", "audit.service", "cac-listen.service", "router.service", "outbox.service", "apply.service"} )
+        self.assertEqual(names, {"round.service", "audit.service", "cac-listen.service", "router.service", "outbox.service", "apply.service", "publish.service"})
         for path in services:
-            if os.path.basename(path) == "apply.service":
+            if os.path.basename(path) in ("apply.service", "publish.service"):
                 continue
             self.assertIn("ConditionPathExists=%h/.config/acme/claude-token\n", read(path), path)
 
@@ -98,7 +130,7 @@ class Rendered(unittest.TestCase):
 
     def test_the_apply_service_runs_as_its_own_user_and_reads_the_credentials_file(self):
         s = read(self.out + "/units/apply.service")
-        for line in ("User=acme-apply", "EnvironmentFile=-/etc/acme/apply.env", "NoNewPrivileges=true", "ProtectSystem=strict", "ExecStart=/usr/bin/python3 -I /opt/acme-apply/apply_queue.py"):
+        for line in ("User=acme-apply", "EnvironmentFile=-/etc/acme/apply.env", "NoNewPrivileges=true", "ProtectSystem=strict", "ExecStart=/opt/acme-apply/venv/bin/python -I /opt/acme-apply/apply_queue.py", "SESSION_ENSAYO_ENGINE=local", "SESSION_PG_BIN=/usr/lib/postgresql/"):
             self.assertIn(line, s)
         self.assertIn("PathExistsGlob=/srv/acme/shared/apply-queue/pending/*/READY", read(self.out + "/units/apply.path"))
 
@@ -123,10 +155,26 @@ class Rendered(unittest.TestCase):
                            "02c04eea",
                            "do not ask again point by point",
                            "1. money", "2. scope", "3. deleting client data", "4. messages to the client", "5. accounts only TCG can open",
-                           "context.checked"):
+                           "context.checked", "AskUserQuestion", "needs only the recent lookup", "What the guard is for", "read its reason, and do what it says", "Publishing to Basecamp", "A session holds no Basecamp login"):
                 self.assertIn(phrase, text, (name, phrase))
         self.assertIn("/srv/acme/shared/apply-queue/pending", read(self.out + "/CLAUDE.md"))
         self.assertIn("/srv/acme/shared/inbox", read(self.out + "/round.md"))
+
+    def test_the_two_service_account_check_of_verify_counts_a_shared_token_or_the_reference_in_a_session_file(self):
+        verify = read(os.path.join(ROLE, "../../playbooks/foundry-verify.yml"))
+        code = textwrap.dedent(re.search(r"<<'PY'\n(.*?)\n\s*PY\n", verify, re.S).group(1))
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(d + "/home/acme-ann/.config/acme")
+            with open(d + "/apply.env", "w") as f:
+                f.write("OP_SERVICE_ACCOUNT_TOKEN=tok-invented\nFULL_ACCESS_OP_REF=op://v/i/c\n")
+            code = (code.replace("{{ foundry_harness_apply_env }}", d + "/apply.env").replace("{{ foundry_root }}", d)
+                    .replace("{{ foundry_prefix }}", "acme").replace("{{ foundry_harness_local_env_rel }}", ".config/acme/local.env"))
+            for body, expected in (("CAC_TOKEN=x\n", "0"), ("", "0"), ("OP_SERVICE_ACCOUNT_TOKEN=tok-invented\n", "1"), ("FULL_ACCESS_OP_REF=op://other\n", "1"),
+                                   ("export X=1\nOP_SERVICE_ACCOUNT_TOKEN=\"tok-invented\"\n", "1")):
+                with open(d + "/home/acme-ann/.config/acme/local.env", "w") as f:
+                    f.write(body)
+                out = subprocess.run(["python3", "-I", "-c", code], capture_output=True, text=True)
+                self.assertEqual(out.stdout.strip(), expected, body)
 
     def test_the_audit_prompt_only_proposes(self):
         text = read(os.path.join(ROLE, "files/audit.md"))

@@ -4,7 +4,7 @@
 set -eu
 root=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
 prefix=${root##*/}
-role=${1:?role: orchestrator|builder|reviewer|listener}; shift
+role=${1:?role: orchestrator|builder|reviewer|listener|audit}; shift
 profile=$root/opt/profiles/$role.json
 [ -r "$profile" ] || { echo "no profile for role $role" >&2; exit 2; }
 token_file=$HOME/.config/$prefix/claude-token

@@ -1,3 +1,5 @@
+{#- Permissions only. The hooks and the SESSION_* variables come from the managed settings (managed-settings.json.j2),
+    which a session cannot override from its own ~/.claude/settings.json or from a repo's .claude/. -#}
 {{ {
   'permissions': {
     'defaultMode': 'dontAsk',
@@ -5,27 +7,21 @@
     'deny': [
       'Bash(sudo:*)',
       'Bash(su:*)',
-      'Read(/etc/' ~ foundry_prefix ~ '/**)',
-      'Edit(' ~ foundry_harness_opt ~ '/**)',
-      'Write(' ~ foundry_harness_opt ~ '/**)',
-      'Edit(' ~ foundry_harness_claude_source ~ '/**)',
-      'Write(' ~ foundry_harness_claude_source ~ '/**)',
-      'Bash(basecamp comments create:*)',
+      'Read(//etc/' ~ foundry_prefix ~ '/**)',
+      'Edit(//' ~ foundry_harness_opt[1:] ~ '/**)',
+      'Write(//' ~ foundry_harness_opt[1:] ~ '/**)',
+      'Edit(//' ~ foundry_harness_claude_source[1:] ~ '/**)',
+      'Write(//' ~ foundry_harness_claude_source[1:] ~ '/**)',
+      'Edit(//' ~ foundry_root[1:] ~ '/home/*/.claude/projects/**)',
+      'Write(//' ~ foundry_root[1:] ~ '/home/*/.claude/projects/**)',
+      'Edit(//' ~ foundry_root[1:] ~ '/home/*/.claude/settings*.json)',
+      'Write(//' ~ foundry_root[1:] ~ '/home/*/.claude/settings*.json)',
+      'Bash(basecamp:*)',
       'Bash(git commit --no-gpg-sign:*)'
     ]
   },
-  'hooks': {
-    'PreToolUse': [{'matcher': '*', 'hooks': [{'type': 'command', 'command': 'python3 -I ' ~ foundry_harness_opt ~ '/hooks/guard.py PreToolUse', 'timeout': 10}]}],
-    'PermissionRequest': [{'matcher': '*', 'hooks': [{'type': 'command', 'command': 'python3 -I ' ~ foundry_harness_opt ~ '/hooks/guard.py PermissionRequest', 'timeout': 10}]}],
-    'Stop': [{'hooks': [{'type': 'command', 'command': 'python3 -I ' ~ foundry_harness_opt ~ '/hooks/guard.py Stop', 'timeout': 20}]}],
-    'SessionEnd': [{'hooks': [{'type': 'command', 'command': 'python3 -I ' ~ foundry_harness_opt ~ '/hooks/guard.py SessionEnd', 'timeout': 20}]}]
-  },
   'env': {
     'DISABLE_AUTOUPDATER': '1',
-    'SESSION_ROLE': role,
-    'SESSION_ROOT': foundry_root,
-    'SESSION_OUTBOX': foundry_harness_shared ~ '/outbox',
-    'SESSION_AUDIT_DIR': foundry_harness_shared ~ '/audit',
-    'SESSION_TRANSCRIPTS': foundry_harness_shared ~ '/transcripts'
+    'SESSION_ROLE': role
   }
 } | to_nice_json }}

@@ -26,3 +26,31 @@
     group: "{{ foundry_harness_apply_group }}"
     mode: "0700"
   when: not ansible_check_mode
+
+# The only identity that can read the Basecamp login. Same shape as the apply user: no login, no sudo, in the foundry
+# group so it can move the packages sessions leave in the publish queue.
+- name: Group of the publish user
+  ansible.builtin.group: {name: "{{ foundry_harness_publish_group }}", system: true}
+
+- name: The publish user
+  ansible.builtin.user:
+    name: "{{ foundry_harness_publish_user }}"
+    group: "{{ foundry_harness_publish_group }}"
+    groups: "{{ foundry_group }}"
+    append: false
+    home: "{{ foundry_root }}/home/{{ foundry_harness_publish_user }}"
+    create_home: true
+    shell: /usr/sbin/nologin
+    password_lock: true
+    system: true
+    comment: "{{ foundry_prefix }} publish queue (no login)"
+  when: not ansible_check_mode
+
+- name: Its home is private
+  ansible.builtin.file:
+    path: "{{ foundry_root }}/home/{{ foundry_harness_publish_user }}"
+    state: directory
+    owner: "{{ foundry_harness_publish_user }}"
+    group: "{{ foundry_harness_publish_group }}"
+    mode: "0700"
+  when: not ansible_check_mode

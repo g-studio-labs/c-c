@@ -14,6 +14,20 @@ foundry_harness_supabase_projects: []
 foundry_harness_full_access_ref: ""
 foundry_harness_apply_op_token: ""
 
+# Basecamp is published by structure: only the <prefix>-publish user can read this login, and it runs the publish script
+# the sessions' packages ask for. `foundry_harness_publish_script` is a path on the controller (empty: the queue installs
+# and refuses every job until a script is put in place). The env map is written 0400 for that user alone.
+foundry_harness_publish_script: ""
+foundry_harness_publish_env: {}
+
+# The ensayo of an apply package runs on a throwaway PostgreSQL on this host (the same major as production).
+foundry_harness_pglast_version: "8.9"
+foundry_harness_ensayo_engine: local
+
+# Teardown keeps the records (transcripts, audit logs, the apply log and queue results, the owner table, skills and agents,
+# each user's token and local.env) unless this is true.
+foundry_harness_destroy_records: false
+
 foundry_harness_round_calendar: "*:0/10"
 foundry_harness_audit_calendar: "Mon *-*-* 06:00:00 UTC"
 foundry_harness_outbox_interval: 2min
@@ -46,6 +60,10 @@ foundry_harness_roles:
       - Skill
       - mcp__cac
       - mcp__supabase
+  # The weekly audit reads and proposes through cac; it has no Bash, Write or Edit, so it cannot touch memory,
+  # hooks or skills even if its prompt is bent.
+  audit:
+    allow: [Read, Glob, Grep, Skill, mcp__cac]
   listener:
     allow:
       - Read

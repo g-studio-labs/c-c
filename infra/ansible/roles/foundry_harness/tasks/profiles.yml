@@ -65,3 +65,28 @@
   loop: "{{ foundry_users }}"
   loop_control: {label: "{{ item.name }}"}
   when: not ansible_check_mode
+
+# Managed settings win over everything a session can write (~/.claude/settings.json, a repo's .claude/): the hooks cannot be
+# switched off or replaced, and `allowManagedHooksOnly` ignores any other hook.
+- name: Managed settings directory
+  ansible.builtin.file: {path: "{{ foundry_harness_managed_settings | dirname }}", state: directory, owner: root, group: root, mode: "0755"}
+
+- name: Managed settings with the hooks
+  ansible.builtin.template:
+    src: managed-settings.json.j2
+    dest: "{{ foundry_harness_managed_settings }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+# Backstop behind the guard and the signing config: this git refuses a push while an unsigned commit would leave.
+- name: git that checks signatures before a push
+  ansible.builtin.copy:
+    src: git-wrapper
+    dest: "{{ foundry_harness_git_wrapper }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: It is the git on PATH
+  ansible.builtin.file: {src: "{{ foundry_harness_git_wrapper }}", dest: "{{ foundry_harness_git_link }}", state: link}

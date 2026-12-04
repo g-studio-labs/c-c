@@ -10,7 +10,7 @@
       - foundry_harness_orchestrators | difference(foundry_harness_users) | length == 0
       - foundry_harness_listener_user in foundry_harness_users
       - foundry_harness_audit_user in foundry_harness_orchestrators
-      - foundry_harness_roles.keys() | sort | list == ['builder', 'listener', 'orchestrator', 'reviewer']
+      - foundry_harness_roles.keys() | sort | list == ['audit', 'builder', 'listener', 'orchestrator', 'reviewer']
       - foundry_harness_apply_op_token == '' or foundry_harness_full_access_ref is match('^op://')
-    fail_msg: "foundry_harness_* names must be the ones derived from foundry_prefix, the orchestrators, listener and audit user must be foundry_users, there are exactly four roles, and a service-account token needs the op:// reference it reads."
+    fail_msg: "foundry_harness_* names must be the ones derived from foundry_prefix, the orchestrators, listener and audit user must be foundry_users, there are exactly five roles, and a service-account token needs the op:// reference it reads."
     quiet: true

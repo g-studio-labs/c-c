@@ -5,6 +5,7 @@ import stat
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -180,6 +181,36 @@ class Queue(Base):
         self.assertIn("symlinks", self.result("failed"))
         self.assertEqual(os.listdir(q.STAGE), [])
 
+    def test_a_file_swapped_for_a_link_after_the_check_is_not_followed(self):
+        # The directory listing says «regular file», then the file becomes a link: only O_NOFOLLOW stops the copy.
+        d = self.tmp.name + "/race"
+        os.makedirs(d)
+        secret = self.tmp.name + "/secret.txt"
+        with open(secret, "w") as f:
+            f.write("do not copy")
+        os.symlink(secret, d + "/apply.sql")
+
+        class Entry:
+            name, path = "apply.sql", d + "/apply.sql"
+
+            def is_symlink(self):
+                return False
+
+            def is_dir(self, follow_symlinks=True):
+                return False
+
+        class Scan:
+            def __enter__(self):
+                return iter([Entry()])
+
+            def __exit__(self, *a):
+                return False
+
+        with unittest.mock.patch.object(q.os, "scandir", lambda path: Scan()):
+            with self.assertRaises(q.Refused):
+                q.copy_tree(d, self.tmp.name + "/copy")
+        self.assertFalse(os.path.exists(self.tmp.name + "/copy/apply.sql"))
+
     def test_a_pipe_in_the_package_is_refused(self):
         d = self.sql_job()
         os.mkfifo(d + "/pipe")
@@ -274,7 +305,8 @@ class Protocol(Base):
     def test_refuses_dropping_a_live_table_however_it_is_written(self):
         for stmt in ("drop table public.items", "DROP TABLE IF EXISTS items CASCADE", "drop/*x*/table public.items", 'drop table "public"."items"',
                      "drop table dwit_backup.x, public.items", "drop schema public cascade", "drop schema dwit_backup cascade",
-                     "select E'\\'';drop table items;--'", "drop table items"):
+                     "select E'\\'';drop table items;--'", "drop table items",
+                     'drop table "DWIT_BACKUP".items', "drop table dwit_backup_2.items", 'truncate "Dwit_Backup".items'):
             self.refused("drops-live-table", apply=BACKUP + stmt + ";")
 
     def test_refuses_truncating_a_live_table_with_or_without_the_word_table(self):
@@ -298,7 +330,7 @@ class Protocol(Base):
         self.accepted(apply=BACKUP + "delete from public.items where id = 3;")
 
     def test_dropping_or_truncating_a_backup_table_is_allowed(self):
-        self.accepted(apply=BACKUP + 'drop table if exists dwit_backup.old_1, "dwit_backup"."old_2";\ntruncate dwit_backup.old_3;')
+        self.accepted(apply=BACKUP + 'drop table if exists dwit_backup.old_1, "dwit_backup"."old_2", DWIT_BACKUP.old_4;\ntruncate dwit_backup.old_3;')
 
     # definitions: per object, saved before the first change
 

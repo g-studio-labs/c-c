@@ -130,6 +130,18 @@ class Audit(unittest.TestCase):
         self.assertEqual(r["total"], 3)
         self.assertEqual(r["by_rule"], {"unsigned-commit": 2, "context-before-asking": 1})
 
+    def test_lines_that_are_not_objects_or_not_utf8_do_not_stop_the_audit(self):
+        good = json.dumps(text(1, "veredicto: FALLA\ncausa: weak test"))
+        with open(self.t + "/alice/odd.jsonl", "wb") as f:
+            for line in (b"[]", b'"s"', b"null", b"7", b'{"message": "x"}', b'{"message": {"content": 5}}', b"\xff\xfe broken", b"{bad", good.encode()):
+                f.write(line + b"\n")
+        with open(self.d + "/denials-alice.jsonl", "wb") as f:
+            for line in (b"[]", b"\xff", json.dumps({"at": iso(1), "rule": "r", "user": "alice", "detail": "x"}).encode()):
+                f.write(line + b"\n")
+        r = self.run_audit()
+        self.assertEqual(r["reviewer_falla"]["count"], 1)
+        self.assertEqual(r["guard_denials"]["total"], 1)
+
     def test_an_empty_week_is_all_zeros(self):
         r = self.run_audit()
         self.assertEqual((r["sessions"], r["guard_denials"]["total"], r["reviewer_falla"]["count"], r["retractions"]["count"]), (0, 0, 0, 0))

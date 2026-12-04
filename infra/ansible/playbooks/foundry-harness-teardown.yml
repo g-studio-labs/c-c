@@ -1,0 +1,9 @@
+---
+# Takes the harness (roles/foundry_harness) off the host and leaves the base foundry as it is. Run it before
+# foundry-teardown.yml. Records stay unless -e foundry_harness_destroy_records=true. Idempotent.
+- name: Take the foundry harness off the host
+  hosts: all
+  become: true
+  tasks:
+    - name: Teardown
+      ansible.builtin.import_role: {name: foundry_harness, tasks_from: teardown.yml}

@@ -66,10 +66,7 @@ def looked_first(transcript_path, now):
             raw = f.read()
     except (OSError, TypeError, ValueError):
         return False
-    lines = raw.split(b"\n")
-    if start > 0:
-        lines = lines[1:]
-    for line in lines:
+    for line in raw.split(b"\n"):
         try:
             entry = json.loads(line.decode("utf-8", "replace"))
         except ValueError:
@@ -107,7 +104,7 @@ def verdict(tool, tool_input, transcript_path="", now=None):
         if FULL_ACCESS.search(command) or re.search(r"/etc/[\w.-]+/apply\.", command):
             return "full-access-key", key
         if BASECAMP_COMMENT.search(command):
-            return "basecamp-comment", "Basecamp comments go out only through publish.sh (lint, independent review, mention check)"
+            return "basecamp-comment", "Basecamp comments go out only through the publish queue (a package with url, draft, evidence and task; the publish user lints, requires the independent review and checks mentions)"
         if any(p.search(command) for p in SIGN_BYPASS):
             return "unsigned-commit", "commits are always signed; fix the signing key instead of bypassing it"
     if tool in ASKS_WITH_CONTEXT or tool in ASKS_LOOKUP_ONLY:

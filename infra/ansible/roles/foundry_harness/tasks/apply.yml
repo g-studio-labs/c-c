@@ -11,14 +11,55 @@
     group: "{{ foundry_harness_apply_group }}"
     mode: "0750"
 
-- name: The vendored scripts and the queue runner
+- name: The vendored scripts, the queue runner and the checks it imports
   ansible.builtin.copy:
     src: "{{ item }}"
     dest: "{{ foundry_harness_apply_home }}/{{ item }}"
     owner: root
     group: "{{ foundry_harness_apply_group }}"
     mode: "0750"
-  loop: [prod-apply.sh, prod-deploy-fn.sh, apply_queue.py]
+  loop: [prod-apply.sh, prod-deploy-fn.sh, apply_queue.py, sqlcheck.py, ensayo.py]
+
+# The package checks parse SQL with the PostgreSQL parser (pglast) and rehearse it on a throwaway server, so the
+# runner needs both. The version is pinned and a test keeps it equal to tests/requirements.txt.
+- name: Python venv and a PostgreSQL server package without a cluster
+  ansible.builtin.apt:
+    name: [python3-venv, postgresql-common]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: not ansible_check_mode
+
+- name: No default cluster is created by the server package
+  ansible.builtin.lineinfile:
+    path: /etc/postgresql-common/createcluster.conf
+    regexp: '^#?create_main_cluster'
+    line: create_main_cluster = false
+    create: true
+    mode: "0644"
+  when: not ansible_check_mode
+
+- name: PostgreSQL server binaries for the ensayo
+  ansible.builtin.apt: {name: postgresql, state: present}
+  when: not ansible_check_mode
+
+- name: The cluster the package creates is not wanted; the ensayo makes its own
+  ansible.builtin.systemd_service: {name: postgresql, state: stopped, enabled: false}
+  when: not ansible_check_mode
+
+- name: pglast in a venv only the apply user can read
+  ansible.builtin.pip:
+    name: "pglast=={{ foundry_harness_pglast_version }}"
+    virtualenv: "{{ foundry_harness_apply_home }}/venv"
+    virtualenv_command: python3 -m venv
+  when: not ansible_check_mode
+
+- name: Where the server binaries are
+  ansible.builtin.shell:
+    cmd: ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1 || true
+  register: foundry_harness_pg_bin
+  changed_when: false
+  check_mode: false
 
 - name: Directory of the credentials file
   ansible.builtin.file: {path: "{{ foundry_harness_apply_dir }}", state: directory, owner: root, group: root, mode: "0755"}
