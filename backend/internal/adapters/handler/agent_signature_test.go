@@ -91,18 +91,18 @@ func TestATokenWritesAsAnAgentAndTheAppAsThePerson(t *testing.T) {
 		t.Fatalf("el comentario escrito desde la app salió firmado por un agente: %+v (%v)", a, ok)
 	}
 
-	// Con un token de identidad propia, el comentario sale «sf» aunque el
-	// cuerpo diga otro nombre (command-and-control-647).
+	// With an identity token the comment is signed "sf" even if the body names
+	// someone else (command-and-control-647).
 	identity = "sf"
-	send(http.MethodPost, "/"+task.ID+"/comments", `{"body":"de sf","agent":{"name":"jose","role":"builder"}}`, true)
-	send(http.MethodPatch, "/"+task.ID, `{"handoff":"De sf.","agent":{"name":"jose"}}`, true)
+	send(http.MethodPost, "/"+task.ID+"/comments", `{"body":"from sf","agent":{"name":"jose","role":"builder"}}`, true)
+	send(http.MethodPatch, "/"+task.ID, `{"handoff":"From sf.","agent":{"name":"jose"}}`, true)
 	d, _ = svc.Detail(task.ID)
 	for _, c := range d.Comments {
-		if c.Body == "de sf" && (c.Agent == nil || c.Agent.Name != "sf" || c.Agent.Of != "Jose Guzman") {
-			t.Fatalf("el comentario de sf: %+v", c.Agent)
+		if c.Body == "from sf" && (c.Agent == nil || c.Agent.Name != "sf" || c.Agent.Of != "Jose Guzman") {
+			t.Fatalf("comment from sf: %+v", c.Agent)
 		}
 	}
 	if d.HandoffAgent == nil || d.HandoffAgent.Name != "sf" {
-		t.Fatalf("el handoff de sf: %+v", d.HandoffAgent)
+		t.Fatalf("handoff from sf: %+v", d.HandoffAgent)
 	}
 }

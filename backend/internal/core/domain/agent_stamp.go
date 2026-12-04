@@ -13,9 +13,8 @@ import (
 // quiera. Lo que sí no se puede fingir es lo contrario —que lo escribió la
 // persona—, porque eso lo decide `ViaToken`, que sólo pone el middleware.
 //
-// Name es otra cosa: no lo manda el cliente (`json:"-"`) sino el token. Si
-// quien emitió el token le dio identidad propia («sf»), eso es lo que se
-// firma, y AgentStampFor la pone desde los claims, nunca desde el cuerpo.
+// Name is different: the client never sends it (`json:"-"`), the token does.
+// AgentStampFor sets it from the claims, never from the request body.
 type AgentStamp struct {
 	Name    string `gorm:"type:varchar(60)" json:"-"`
 	Role    string `gorm:"type:varchar(40)" json:"role,omitempty"    validate:"omitempty,max=40"`
@@ -49,8 +48,7 @@ func AgentStampFor(c *ClaimsJWT, sent *AgentStamp) *AgentStamp {
 // dice «lo escribió un agente»; quien pinta forma con esto «agente de Ana
 // (builder, sonnet)».
 type AgentSignature struct {
-	// Name: la identidad propia del token («sf»); vacío si es el agente de una
-	// persona sin más. Quien pinta: «sf · agente de Ana».
+	// Name: the token's own identity ("sf"); empty for a plain personal agent.
 	Name    string `json:"name,omitempty"`
 	Of      string `json:"of"`
 	Role    string `json:"role,omitempty"`

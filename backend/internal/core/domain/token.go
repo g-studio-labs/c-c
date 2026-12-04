@@ -19,9 +19,8 @@ type PersonalAccessToken struct {
 	// 400 y no 200: con chat:manage, todos juntos pasaban de 200 y un token
 	// con todo no se podía guardar (command-and-control-547).
 	Scopes string `gorm:"type:varchar(400)" json:"scopes"`
-	// AgentName y AgentHost: la identidad propia del agente que usa este token
-	// («sf», en la máquina «sf»), puesta por quien lo emite. Vacía: el token es
-	// de la persona y sus agentes se firman «agente de <dueño>».
+	// AgentName and AgentHost: the agent identity set by whoever mints the
+	// token. Empty means a personal token, whose agents sign as the owner's.
 	AgentName  string     `gorm:"type:varchar(60)" json:"agentName,omitempty"`
 	AgentHost  string     `gorm:"type:varchar(60)" json:"agentHost,omitempty"`
 	LastUsedAt *time.Time `json:"lastUsedAt,omitempty"`
@@ -36,12 +35,11 @@ type CreateTokenRequest struct {
 	Scopes []string `json:"scopes"`
 	// ExpiresInDays: 0 uses the default (90); -1 means "never expires".
 	ExpiresInDays int `json:"expiresInDays" validate:"omitempty,min=-1,max=3650"`
-	// Agent: la identidad propia del token (ver PersonalAccessToken.AgentName).
-	// Sólo al emitirlo: ninguna petición hecha con un token la puede cambiar.
+	// Agent is the token's own identity, settable only at mint time.
 	Agent *TokenAgent `json:"agent" validate:"omitempty"`
 }
 
-// TokenAgent: quién habla con un token de agente.
+// TokenAgent is who speaks with an agent token.
 type TokenAgent struct {
 	Name string `json:"name" validate:"required,min=1,max=60"`
 	Host string `json:"host" validate:"omitempty,max=60"`

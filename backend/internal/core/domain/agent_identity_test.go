@@ -5,40 +5,37 @@ import (
 	"testing"
 )
 
-// Un token con identidad propia («sf») firma con ella, y el cuerpo de la
-// petición no puede poner otra ni quitarla (command-and-control-647).
-//
-// Roturas que atrapa: que el nombre salga del `agent` que manda el cliente, o
-// que un token con identidad pierda el nombre cuando el cliente no manda nada.
+// A token with its own identity ("sf") signs with it, and the request body can
+// neither set another nor remove it (command-and-control-647).
 func TestTokenIdentityIsNotSetByTheBody(t *testing.T) {
 	sf := &ClaimsJWT{ViaToken: true, AgentName: "sf", AgentHost: "sf"}
 
-	// El cliente intenta ponerse otro nombre: el JSON no llega a AgentStamp.Name.
+	// The client tries to pick another name: the JSON never reaches AgentStamp.Name.
 	var sent AgentStamp
 	if err := json.Unmarshal([]byte(`{"name":"jose","role":"builder","session":"s1"}`), &sent); err != nil {
 		t.Fatal(err)
 	}
 	if got := AgentStampFor(sf, &sent); got.Name != "sf" || got.Role != "builder" {
-		t.Fatalf("el cuerpo cambió la identidad: %+v", got)
+		t.Fatalf("the body changed the identity: %+v", got)
 	}
-	// Aunque el valor llegue a la estructura por otra vía, manda el token.
+	// Even if the value reaches the struct some other way, the token wins.
 	if got := AgentStampFor(sf, &AgentStamp{Name: "jose"}); got.Name != "sf" {
-		t.Fatalf("manda el cliente: %+v", got)
+		t.Fatalf("the client won: %+v", got)
 	}
-	// Sin `agent` en el cuerpo, la identidad sigue ahí.
+	// Without `agent` in the body the identity is still there.
 	if got := AgentStampFor(sf, nil); got.Name != "sf" {
-		t.Fatalf("sin cuerpo se perdió: %+v", got)
+		t.Fatalf("identity lost without a body: %+v", got)
 	}
-	// Un token sin identidad no se la puede inventar.
+	// A token without identity cannot invent one.
 	if got := AgentStampFor(&ClaimsJWT{ViaToken: true}, &AgentStamp{Name: "sf"}); got.Name != "" {
-		t.Fatalf("un token de persona se declaró «sf»: %+v", got)
+		t.Fatalf("a personal token declared itself sf: %+v", got)
 	}
-	// La app sigue firmando como la persona.
+	// The app keeps signing as the person.
 	if got := AgentStampFor(&ClaimsJWT{AgentName: "sf"}, nil); got != nil {
-		t.Fatalf("la app firmó como agente: %+v", got)
+		t.Fatalf("the app signed as an agent: %+v", got)
 	}
-	// Y la firma lo enseña.
+	// And the signature shows it.
 	if s := SignedByAgent(ViaMCP, "Jose Guzman", AgentStamp{Name: "sf"}); s == nil || s.Name != "sf" || s.Of != "Jose Guzman" {
-		t.Fatalf("la firma: %+v", s)
+		t.Fatalf("signature: %+v", s)
 	}
 }

@@ -89,9 +89,9 @@ type ClaimsJWT struct {
 	// ProjectSlug identifies the tenant in emitted events. Stored rather than
 	// derived from Username, which only happens to be formatted that way.
 	ProjectSlug string `json:"-"`
-	// AgentName y AgentHost: la identidad propia del token con el que se
-	// entró (PersonalAccessToken.AgentName). `json:"-"` y sólo del middleware,
-	// como ViaToken: ni un JWT ni el cuerpo de una petición la pueden poner.
+	// AgentName and AgentHost come from the token (PersonalAccessToken.AgentName).
+	// Only the middleware sets them, like ViaToken: neither a JWT nor a request
+	// body can.
 	AgentName string `json:"-"`
 	AgentHost string `json:"-"`
 	// ViaToken dice que quien llama entró con un token personal y no con su
