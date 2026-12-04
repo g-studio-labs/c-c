@@ -428,7 +428,7 @@ M = [
     ('links: the kept publish files are group-writable', FILES, 'publish_queue.py', 'os.O_EXCL | os.O_NOFOLLOW, 0o640)\n            with os.fdopen(fd, "wb")', 'os.O_EXCL | os.O_NOFOLLOW, 0o666)\n            with os.fdopen(fd, "wb")', 'publish_queue_test'),
     ('links: the apply copy follows a link as the job directory', FILES, 'apply_queue.py', 'os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)\n    except OSError:\n        raise Refused("cannot open the job directory', 'os.O_RDONLY | os.O_DIRECTORY)\n    except OSError:\n        raise Refused("cannot open the job directory', 'apply_queue_test'),
     ('links: the apply copy follows a link as a file', FILES, 'apply_queue.py', 'os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)', 'os.O_RDONLY | os.O_NONBLOCK, dir_fd=dfd)', 'apply_queue_test'),
-    ('links: the apply copy accepts a hardlink', FILES, 'apply_queue.py', '                if st.st_nlink > 1:', '                if False:', 'apply_queue_test'),
+    ('links: the apply copy accepts a hardlink', FILES, 'apply_queue.py', '            if st.st_nlink > 1:', '            if False:', 'apply_queue_test'),
     ('links: the apply copy opens a subdirectory through a link', FILES, 'apply_queue.py', 'os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dfd)', 'os.O_RDONLY | os.O_DIRECTORY, dir_fd=dfd)', 'apply_queue_test'),
     ('links: apply reads job.json from the session directory', FILES, 'apply_queue.py', 'with open(os.path.join(copy, "job.json"), encoding="utf-8") as f:', 'with open(os.path.join(job_dir, "job.json"), encoding="utf-8") as f:', 'apply_queue_test'),
     ('links: two settled apply jobs may share a name', FILES, 'apply_queue.py', '        except FileExistsError:\n            n += 1', '        except FileNotFoundError:\n            n += 1', 'apply_queue_test'),
@@ -440,8 +440,7 @@ M = [
     ('links: prod-apply runs a package file that is a link', FILES, 'prod-apply.sh', ' && [ ! -L "$dir/$f" ]', '', 'prod_apply_test'),
     ('links: prod-deploy-fn reads an import that leaves the tree', FILES, 'prod-deploy-fn.sh', 'not p.startswith(root.rstrip("/") + "/") or ', '', 'prod_apply_test'),
     ('links: verify ignores who owns what the queue holds', PLAYBOOKS, 'foundry-harness-verify.yml', 'find $p -maxdepth 0 \\( -perm /022 -o ! -user $(stat -c %U $p) \\)', 'find $p -maxdepth 0 -perm /022', 'render_test'),
-    ('links: git runs on the package with the key and its hooks', FILES, 'prod-deploy-fn.sh', 'safe_git() { env -i PATH="$PATH" HOME=/nonexistent GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$src" "$@"; }', 'safe_git() { git -C "$src" "$@"; }', 'prod_apply_test'),
-    ('links: a package may bring tool configuration', FILES, 'apply_queue.py', '            if entry.name in TOOL_CONFIG:', '            if False:', 'apply_queue_test'),
+    ('links: a package may bring tool configuration', FILES, 'apply_queue.py', '        if entry.name in TOOL_CONFIG:', '        if False:', 'apply_queue_test'),
     ('links: .npmrc is not tool configuration', FILES, 'apply_queue.py', '".gitmodules", ".gitconfig", ".npmrc", ', '".gitmodules", ".gitconfig", ', 'apply_queue_test'),
     ('links: .git is not tool configuration', FILES, 'apply_queue.py', 'TOOL_CONFIG = {".git", ', 'TOOL_CONFIG = {', 'apply_queue_test'),
     ('autobackup: triggers on cascade children are not checked', FILES, 'autobackup.py', "            || array(select format('%%I.%%I', k.schema_name, k.table_name)::regclass::oid from (%(children)s) k);", "            || '{}'::oid[];", 'apply_queue_test'),
@@ -461,6 +460,12 @@ M = [
     ('autobackup: a written table missing before the change is skipped', FILES, 'autobackup.py', 'where to_regclass(x) is null and x <> all(%(created)s) loop', 'where false loop', 'apply_queue_test'),
     ('autobackup: a table the file creates counts as missing', FILES, 'autobackup.py', 'x <> all(%(created)s) loop', 'true loop', 'apply_queue_test'),
     ('sqlcheck: a renamed schema does not count as a move', FILES, 'sqlcheck.py', 'moved.append("schema %s" % stmt.subname)', 'pass', 'apply_queue_test'),
+    ('links: git runs on the package again', FILES, 'prod-deploy-fn.sh', 'deno check "$src', 'git -C "$src" status >/dev/null 2>&1; deno check "$src', 'prod_apply_test'),
+    ('links: a git directory without its name is copied', FILES, 'apply_queue.py', '    if GIT_DIR_MARKS <= {e.name for e in entries}:', '    if False:', 'apply_queue_test'),
+    ('links: the deploy runs from the package directory', FILES, 'prod-deploy-fn.sh', '(cd "$tool" && supa functions deploy', '(cd "$1" && supa functions deploy', 'prod_apply_test'),
+    ('links: prod-apply caches the key in a file', FILES, 'prod-apply.sh', '[ -n "$token" ] || { echo "no key (1Password)" >&2; exit 2; }\n', '[ -n "$token" ] || { echo "no key (1Password)" >&2; exit 2; }\nprintf "%s" "$token" > "${XDG_RUNTIME_DIR}/prod-apply-full.token"\n', 'prod_apply_test'),
+    ('links: prod-deploy-fn caches the key in a file', FILES, 'prod-deploy-fn.sh', '[ -n "$token" ] || { echo "no key (1Password)" >&2; exit 2; }\n', '[ -n "$token" ] || { echo "no key (1Password)" >&2; exit 2; }\nprintf "%s" "$token" > "${XDG_RUNTIME_DIR}/prod-apply-full.token"\n', 'prod_apply_test'),
+    ('links: prod-deploy-fn exports the key to everything', FILES, 'prod-deploy-fn.sh', 'supa() { SUPABASE_ACCESS_TOKEN=$token "${cli[@]}" "$@"; }', 'export SUPABASE_ACCESS_TOKEN=$token\nsupa() { "${cli[@]}" "$@"; }', 'prod_apply_test'),
 ]
 
 

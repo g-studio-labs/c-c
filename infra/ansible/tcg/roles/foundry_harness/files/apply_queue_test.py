@@ -623,6 +623,17 @@ class Links(Base):
             self.assertIn("configuration", self.result("failed"), rel)
             self.assertEqual(os.listdir(q.STAGE), [], rel)
 
+    def test_the_contents_of_a_git_directory_are_not_copied_at_any_depth(self):
+        for base in ("", "src/deep/"):
+            shutil.rmtree(q.QUEUE, ignore_errors=True)
+            self.sql_job(files={base + "HEAD": "ref: refs/heads/main", base + "objects/x": "x", base + "refs/heads/main": "x", base + "config": "[core]"})
+            q.main()
+            self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-apply.sh"), base)
+            self.assertIn("git directory", self.result("failed"), base)
+
+    def test_a_package_with_a_file_called_head_or_refs_is_still_fine(self):
+        self.accepted(files={"docs/HEAD": "x", "docs/refs/a": "x"})
+
     def test_a_job_directory_that_is_a_link_is_not_copied(self):
         real = self.sql_job("real")
         os.rename(real, self.tmp.name + "/outside")

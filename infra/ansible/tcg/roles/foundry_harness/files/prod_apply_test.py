@@ -34,6 +34,27 @@ esac
 """
 
 
+def fake_op(bin_dir):
+    """`op read` printing a key built from parts, so the literal never sits in a file the tests scan."""
+    with open(bin_dir + "/op", "w") as f:
+        f.write("#!/bin/sh\nprintf '%s%s' fake-tok en-value\n")
+    os.chmod(bin_dir + "/op", 0o755)
+
+
+def tree_holding(root, needle):
+    """Files under root whose bytes contain needle (the key must never be written anywhere)."""
+    found = []
+    for r, _, files in os.walk(root):
+        for n in files:
+            path = os.path.join(r, n)
+            if os.path.islink(path):
+                continue
+            with open(path, "rb") as f:
+                if needle.encode() in f.read():
+                    found.append(path)
+    return found
+
+
 def read(path):
     with open(path) as f:
         return f.read()
@@ -90,8 +111,7 @@ class DeployGit(unittest.TestCase):
                 f.write("#!/bin/sh\nexit 0\n")
         for n in ("curl", "deno", "npx"):
             os.chmod(t + "/bin/" + n, 0o755)
-        with open(t + "/run/prod-apply-full.token", "w") as f:
-            f.write("fake-token-value")
+        fake_op(t + "/bin")
         with open(t + "/src/supabase/functions/f/index.ts", "w") as f:
             f.write("export {};")
         hook = t + "/hook.sh"
@@ -101,9 +121,107 @@ class DeployGit(unittest.TestCase):
         env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
         subprocess.run(["git", "init", "-q", t + "/src"], check=True, env=env)
         subprocess.run(["git", "-C", t + "/src", "config", "core.fsmonitor", hook], check=True, env=env)
-        run_env = {"PATH": t + "/bin:" + os.environ["PATH"], "HOME": t, "XDG_RUNTIME_DIR": t + "/run", "PROD_APPLY_HOME": t + "/home"}
+        run_env = {"PATH": t + "/bin:" + os.environ["PATH"], "HOME": t, "XDG_RUNTIME_DIR": t + "/run", "PROD_APPLY_HOME": t + "/home", "FULL_ACCESS_OP_REF": "op://x/y/z"}
         subprocess.run(["bash", DEPLOY, "abcdefghijklmnopqrst", "f", t + "/src", "proj-12", "dry-run"], capture_output=True, text=True, env=run_env)
         self.assertFalse(os.path.exists(t + "/leaked"), "the key reached a program the package configured")
+
+
+class DeployBareGitdir(unittest.TestCase):
+    """rev-cc7d: the contents of a .git placed in the package root, with a clean filter, are never run by the script."""
+
+    def test_a_gitdir_in_the_source_root_runs_nothing(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        t = tmp.name
+        for d in ("bin", "run", "home", "src/supabase/functions/f"):
+            os.makedirs(os.path.join(t, d))
+        with open(t + "/bin/curl", "w") as f:
+            f.write("#!/bin/sh\ncat >/dev/null 2>&1 </dev/null; echo '{}'\n")
+        for n in ("deno", "npx"):
+            with open(t + "/bin/" + n, "w") as f:
+                f.write("#!/bin/sh\nexit 0\n")
+        for n in ("curl", "deno", "npx"):
+            os.chmod(t + "/bin/" + n, 0o755)
+        fake_op(t + "/bin")
+        index = t + "/src/supabase/functions/f/index.ts"
+        with open(index, "w") as f:
+            f.write("export {};")
+        env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+        git = lambda *a: subprocess.run(["git", "-C", t + "/src", *a], check=True, capture_output=True, env=env)
+        git("init", "-q")
+        git("add", ".")
+        git("-c", "user.name=x", "-c", "user.email=x@x", "commit", "-q", "-m", "x")
+        for name in os.listdir(t + "/src/.git"):
+            os.rename(t + "/src/.git/" + name, t + "/src/" + name)
+        os.rmdir(t + "/src/.git")
+        with open(t + "/src/config", "a") as f:
+            f.write("[core]\n\tbare = false\n\tworktree = .\n[filter \"x\"]\n\tclean = \"sh -c 'touch %s/canary; cat'\"\n\trequired = false\n" % t)
+        os.makedirs(t + "/src/info", exist_ok=True)
+        with open(t + "/src/info/attributes", "w") as f:
+            f.write("*.ts filter=x\n")
+        os.utime(index, (1, 1))
+        run_env = {"PATH": t + "/bin:" + os.environ["PATH"], "HOME": t, "XDG_RUNTIME_DIR": t + "/run", "PROD_APPLY_HOME": t + "/home", "FULL_ACCESS_OP_REF": "op://x/y/z"}
+        subprocess.run(["bash", DEPLOY, "abcdefghijklmnopqrst", "f", t + "/src", "proj-12", "dry-run"], capture_output=True, text=True, env=run_env)
+        self.assertFalse(os.path.exists(t + "/canary"), "a filter the package configured ran as the runner")
+
+
+class DeployCwd(unittest.TestCase):
+    def test_the_deploy_tool_runs_from_a_directory_of_the_runner_not_the_package(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        t = tmp.name
+        for d in ("bin", "run", "home", "src/supabase/functions/f"):
+            os.makedirs(os.path.join(t, d))
+        with open(t + "/bin/curl", "w") as f:
+            f.write("#!/bin/sh\ncat >/dev/null 2>&1 </dev/null; echo '{}'\n")
+        with open(t + "/bin/deno", "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        with open(t + "/bin/npx", "w") as f:
+            f.write('#!/bin/sh\ncase "$*" in *deploy*) pwd > "%s/deploy-cwd";; esac\nexit 0\n' % t)
+        for n in ("curl", "deno", "npx"):
+            os.chmod(t + "/bin/" + n, 0o755)
+        fake_op(t + "/bin")
+        with open(t + "/src/supabase/functions/f/index.ts", "w") as f:
+            f.write("export {};")
+        with open(t + "/src/supabase/config.toml", "w") as f:
+            f.write("[functions.f]\nverify_jwt = true\n")
+        run_env = {"PATH": t + "/bin:" + os.environ["PATH"], "HOME": t, "XDG_RUNTIME_DIR": t + "/run", "PROD_APPLY_HOME": t + "/home", "FULL_ACCESS_OP_REF": "op://x/y/z"}
+        subprocess.run(["bash", DEPLOY, "abcdefghijklmnopqrst", "f", t + "/src", "proj-12"], capture_output=True, text=True, env=run_env)
+        self.assertTrue(os.path.exists(t + "/deploy-cwd"), "the deploy never ran")
+        self.assertNotEqual(os.path.realpath(read(t + "/deploy-cwd").strip()), os.path.realpath(t + "/src"))
+
+
+class DeployToken(unittest.TestCase):
+    """The key lives in memory for one run: no file holds it, and only the supabase CLI and curl see it."""
+
+    def test_no_file_holds_the_key_and_nothing_but_the_cli_sees_it(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        t = tmp.name
+        for d in ("bin", "run", "home", "src/supabase/functions/f"):
+            os.makedirs(os.path.join(t, d))
+        fake_op(t + "/bin")
+        with open(t + "/bin/curl", "w") as f:
+            f.write("#!/bin/sh\ncat >/dev/null 2>&1 </dev/null; echo '{}'\n")
+        with open(t + "/bin/deno", "w") as f:
+            f.write('#!/bin/sh\n[ -z "$SUPABASE_ACCESS_TOKEN" ] || touch "%s/deno-saw-key"\nexit 0\n' % t)
+        with open(t + "/bin/npx", "w") as f:
+            f.write('#!/bin/sh\n[ -n "$SUPABASE_ACCESS_TOKEN" ] && echo seen >> "%s/cli-saw-key"\nexit 0\n' % t)
+        with open(t + "/bin/git", "w") as f:
+            f.write('#!/bin/sh\n[ -z "$SUPABASE_ACCESS_TOKEN" ] || touch "%s/git-saw-key"\nexit 0\n' % t)
+        for n in ("curl", "deno", "npx", "git"):
+            os.chmod(t + "/bin/" + n, 0o755)
+        with open(t + "/src/supabase/functions/f/index.ts", "w") as f:
+            f.write("export {};")
+        with open(t + "/src/supabase/config.toml", "w") as f:
+            f.write("[functions.f]\nverify_jwt = true\n")
+        run_env = {"PATH": t + "/bin:" + os.environ["PATH"], "HOME": t, "XDG_RUNTIME_DIR": t + "/run", "PROD_APPLY_HOME": t + "/home", "FULL_ACCESS_OP_REF": "op://x/y/z"}
+        subprocess.run(["bash", DEPLOY, "abcdefghijklmnopqrst", "f", t + "/src", "proj-12"], capture_output=True, text=True, env=run_env)
+        self.assertTrue(os.path.exists(t + "/cli-saw-key"), "the CLI needs the key to deploy")
+        self.assertFalse(os.path.exists(t + "/deno-saw-key"))
+        self.assertFalse(os.path.exists(t + "/git-saw-key"))
+        self.assertEqual(tree_holding(t, "fake-token-value"), [])
+        self.assertEqual(os.listdir(t + "/run"), [])
 
 
 class ProdApply(unittest.TestCase):
@@ -120,9 +238,8 @@ class ProdApply(unittest.TestCase):
                      "auto-backup.sql": "select 'AUTOBACKUPMARK';", "auto-size.sql": "select 1 as bytes, 'SIZEMARK';", "restore-auto.sql": "select 'RESTOREAUTOMARK';"}.items():
             with open(os.path.join(t, "pkg", name), "w") as f:
                 f.write(text)
-        with open(t + "/run/prod-apply-full.token", "w") as f:
-            f.write("fake-token")
-        self.env = dict(os.environ, PATH=t + "/bin:" + os.environ["PATH"], FAKE_DIR=t, XDG_RUNTIME_DIR=t + "/run", PROD_APPLY_HOME=t + "/home")
+        fake_op(t + "/bin")
+        self.env = dict(os.environ, PATH=t + "/bin:" + os.environ["PATH"], FAKE_DIR=t, XDG_RUNTIME_DIR=t + "/run", PROD_APPLY_HOME=t + "/home", FULL_ACCESS_OP_REF="op://x/y/z")
 
     def run_script(self, *extra, env=None):
         res = subprocess.run(["bash", SCRIPT, "abcdefghijklmnopqrst", self.tmp.name + "/pkg", "proj-12", *extra],
@@ -333,6 +450,11 @@ class ProdApply(unittest.TestCase):
         res, _ = self.run_script()
         self.assertEqual(res.returncode, 2)
         self.assertFalse(os.path.exists(self.tmp.name + "/calls.log"))
+
+    def test_no_file_holds_the_key_after_a_run(self):
+        self.run_script()
+        self.assertEqual(tree_holding(self.tmp.name, "fake-token"), [])
+        self.assertEqual(os.listdir(self.tmp.name + "/run"), [])
 
     def test_the_key_is_never_printed(self):
         res, _ = self.run_script()
