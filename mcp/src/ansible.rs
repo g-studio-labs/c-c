@@ -3049,6 +3049,9 @@ playbooks:
             r#"echo "home-mode=$(stat -c %a {{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.name }})""#,
             r#"echo "tmp-mode=$(stat -c %a {{ foundry_root }}/tmp/{{ foundry_prefix }}-{{ item.name }})""#,
             r#"'manager-tmpdir=' ~ foundry_root ~ '/tmp/' ~ foundry_prefix ~ '-' ~ item.item.name in item.stdout_lines"#,
+            r#"'record-mode=600 root' in record.stdout_lines"#,
+            "record.stdout_lines[1] | replace('record-gid=', '') == record.stdout_lines[2] | replace('live-gid=', '')",
+            "record.stdout_lines[3] | replace('record-users=', '') == record.stdout_lines[4] | replace('live-users=', '')",
             r#"echo "crontab=$(sudo -iu {{ foundry_prefix }}-{{ item.name }} -- crontab -l 2>&1 || true)""#,
             "item.stdout is search('crontab=.*not allowed')",
             r#"echo "docker-enabled=$(sudo -iu {{ foundry_prefix }}-{{ item.name }} -- systemctl --user is-enabled docker || true)""#,
@@ -3232,7 +3235,7 @@ playbooks:
         }
     }
 
-    const FOUNDRY_MODULES: [&str; 19] = [
+    const FOUNDRY_MODULES: [&str; 21] = [
         "ansible.builtin.apt",
         "ansible.builtin.assert",
         "ansible.builtin.command",
@@ -3240,12 +3243,14 @@ playbooks:
         "ansible.builtin.deb822_repository",
         "ansible.builtin.fail",
         "ansible.builtin.file",
+        "ansible.builtin.find",
         "ansible.builtin.getent",
         "ansible.builtin.group",
         "ansible.builtin.import_tasks",
         "ansible.builtin.lineinfile",
         "ansible.builtin.set_fact",
         "ansible.builtin.shell",
+        "ansible.builtin.slurp",
         "ansible.builtin.stat",
         "ansible.builtin.systemd_service",
         "ansible.builtin.template",
@@ -3451,7 +3456,7 @@ playbooks:
     // one: task names are left out (they only show in Ansible's output) and so
     // are the names of variables (`foundry_*`), which never reach the host.
     fn host_visible(text: &str) -> String {
-        let text = text.replace("{{ foundry_prefix | upper }}", "ZZ").replace("{{ foundry_prefix }}", "zz");
+        let text = text.replace("{{ foundry_prefix | upper }}", "ZZ").replace("{{ foundry_prefix }}", "zz").replace("foundry-harness-teardown.yml", "").replace("foundry-site.yml", "");
         let mut out = String::new();
         let mut rest = text.as_str();
         while let Some(i) = rest.find("foundry_") {
@@ -3515,24 +3520,414 @@ playbooks:
         }
     }
 
+    // prefix.yml, ownership.yml and adopt.yml are compared whole: one more
+    // set_fact, a dropped `when` or a loosened condition fails here, whatever the
+    // behaviour tests below happen to cover.
+    #[test]
+    fn the_prefix_and_ownership_tasks_are_pinned_whole() {
+        let pinned = |file: &str, expected: &str| {
+            let (actual, expected) = (foundry_tasks(file), ansible_tasks(expected));
+            assert_eq!(actual.len(), expected.len(), "{file}: the task list changed");
+            for (a, e) in actual.iter().zip(&expected) {
+                assert_eq!(a, e, "{file}: task `{}` changed", e["name"].as_str().unwrap_or_default());
+            }
+        };
+        pinned("prefix.yml", r####"---
+# Every name on the host comes from foundry_prefix, and teardown deletes paths,
+# users and a group built from it. Server config vars reach the play as host
+# vars and win over the role defaults, so each derived name is checked too.
+# What the role may delete is decided by an exact record, not by a guess about
+# the name: <root>/.<prefix>-owned.json (root, 0600) lists the group (name,
+# gid) and each user (name, uid) the role created. A group or user that
+# already exists and is not in the record with the same id is refused, and
+# teardown deletes only what the record lists. foundry_adopt=true writes the
+# record once for a host built before it existed (adopt.yml).
+# Checked before anything else runs.
+- name: Groups and users of the host
+  ansible.builtin.getent: {database: group}
+  check_mode: false
+
+- name: Accounts of the host
+  ansible.builtin.getent: {database: passwd}
+  check_mode: false
+
+# The denylist is only an early, readable error: the record is the gate.
+- name: The prefix is a short lowercase name and every name derives from it
+  ansible.builtin.assert:
+    that:
+      - foundry_prefix is regex('[a-z][a-z0-9]{1,15}', match_type='fullmatch')
+      - foundry_prefix not in ['root', 'sudo', 'wheel', 'adm', 'admin', 'disk', 'docker', 'lxd', 'shadow', 'staff', 'kvm', 'users', 'video', 'audio', 'tty', 'dialout', 'cdrom', 'floppy', 'plugdev', 'netdev', 'operator', 'systemd', 'daemon', 'bin', 'sys', 'man', 'mail', 'lp', 'games', 'nobody', 'nogroup', 'render', 'input', 'libvirt', 'podman', 'crontab', 'utmp', 'onepassword']
+      - foundry_mount == '/srv'
+      - foundry_root == foundry_mount ~ '/' ~ foundry_prefix
+      - foundry_group == foundry_prefix
+      - foundry_shell == '/usr/local/bin/' ~ foundry_prefix ~ '-shell'
+    fail_msg: "foundry_prefix must fully match [a-z][a-z0-9]{1,15}, not be a well-known system group, and foundry_mount, foundry_root, foundry_group and foundry_shell must be the ones derived from it."
+    quiet: true
+
+- name: Adoption of a host the role built before the record existed
+  ansible.builtin.import_tasks: adopt.yml
+  when: foundry_adopt | default(false) | bool
+
+- name: Record of what the role created
+  ansible.builtin.stat: {path: "{{ foundry_root }}/.{{ foundry_prefix }}-owned.json"}
+  register: foundry_record_stat
+  check_mode: false
+
+- name: Read the record
+  ansible.builtin.slurp: {src: "{{ foundry_root }}/.{{ foundry_prefix }}-owned.json"}
+  register: foundry_record_raw
+  when: foundry_record_stat.stat.exists
+  check_mode: false
+
+- name: What the record says
+  ansible.builtin.set_fact:
+    foundry_owned: "{{ (foundry_record_raw.content | b64decode | from_json) if foundry_record_stat.stat.exists else {} }}"
+
+# Verdict on the record against the host (ownership.yml, read from foundry_owned).
+- name: Ownership of what exists already
+  ansible.builtin.import_tasks: ownership.yml
+"####);
+        pinned("ownership.yml", r####"---
+# The verdict on ownership. Needs the getent facts and foundry_owned (the parsed
+# record, {} when there is none). A group or user of the role that exists must
+# be in the record with the same gid or uid; every user the record lists must
+# still have its uid if it exists.
+- name: Groups and users that exist and are not the role's
+  ansible.builtin.set_fact:
+    foundry_unowned: >-
+      {%- set pw = ansible_facts['getent_passwd'] -%}
+      {%- set gr = ansible_facts['getent_group'] -%}
+      {%- set rec_users = foundry_owned.users | default({}) -%}
+      {%- set bad = [] -%}
+      {%- if foundry_owned != {} and foundry_owned.prefix | default('') != foundry_prefix -%}{%- set _ = bad.append('record of another prefix') -%}{%- endif -%}
+      {%- if foundry_group in gr and (foundry_owned.group | default({})) != {'name': foundry_group, 'gid': gr[foundry_group][1] | int} -%}{%- set _ = bad.append('group ' ~ foundry_group) -%}{%- endif -%}
+      {%- for u in foundry_users -%}{%- set n = foundry_prefix ~ '-' ~ u.name -%}{%- if n in pw and rec_users.get(n) != pw[n][1] | int -%}{%- set _ = bad.append('user ' ~ n) -%}{%- endif -%}{%- endfor -%}
+      {%- for n, uid in rec_users.items() -%}{%- if not n.startswith(foundry_prefix ~ '-') or (n in pw and pw[n][1] | int != uid) -%}{%- set _ = bad.append('user ' ~ n) -%}{%- endif -%}{%- endfor -%}
+      {{- bad -}}
+
+- name: Everything that exists already is the role's
+  ansible.builtin.assert:
+    that: foundry_unowned | length == 0 or (foundry_adopt | default(false) | bool and ansible_check_mode)
+    fail_msg: "Not created by this role (no matching entry in {{ foundry_root }}/.{{ foundry_prefix }}-owned.json): {{ foundry_unowned }}. Nothing was changed. For a host built by an earlier version of the role, run once with -e foundry_adopt=true."
+    quiet: true
+"####);
+        pinned("adopt.yml", r####"---
+# Writes the ownership record for a host the role built before the record
+# existed. Only when the group and the users are exactly what the role would
+# create (prefix, foundry_users, foundry_shell) and nothing else; the one
+# tolerated extra is <prefix>-apply as a supplementary member, the session
+# harness account, which is never recorded. An existing record is left alone.
+- name: Record already there
+  ansible.builtin.stat: {path: "{{ foundry_root }}/.{{ foundry_prefix }}-owned.json"}
+  register: foundry_adopt_stat
+  check_mode: false
+
+- name: The accounts the role would have created
+  ansible.builtin.set_fact:
+    foundry_adopt_names: "{{ foundry_users | map(attribute='name') | map('regex_replace', '^', foundry_prefix ~ '-') | select('in', ansible_facts['getent_passwd']) | sort | list }}"
+    foundry_adopt_gid: "{{ (ansible_facts['getent_group'].get(foundry_group) or ['', ''])[1] }}"
+
+- name: Group and users are exactly what the role creates
+  ansible.builtin.assert:
+    that:
+      - foundry_adopt_gid != ''
+      - ansible_facts['getent_group'][foundry_group][2].split(',') | reject('equalto', '') | difference([foundry_prefix ~ '-apply']) | length == 0
+      - ansible_facts['getent_passwd'] | dict2items | selectattr('value.2', 'equalto', foundry_adopt_gid) | map(attribute='key') | sort | list == foundry_adopt_names
+      - foundry_adopt_names | map('extract', ansible_facts['getent_passwd']) | map(attribute='5') | unique | difference([foundry_shell]) | length == 0
+      - foundry_adopt_names | map('extract', ansible_facts['getent_passwd']) | map(attribute='4') | list == foundry_adopt_names | map('regex_replace', '^', foundry_root ~ '/home/') | list
+    fail_msg: "Nothing adopted: the group {{ foundry_group }} must exist, hold no member but {{ foundry_prefix }}-apply, be the primary group of exactly the {{ foundry_prefix }}-<name> users of foundry_users that exist, and those users must have shell {{ foundry_shell }} and home under {{ foundry_root }}/home."
+    quiet: true
+  when: not foundry_adopt_stat.stat.exists
+
+- name: Record written
+  ansible.builtin.copy:
+    dest: "{{ foundry_root }}/.{{ foundry_prefix }}-owned.json"
+    owner: root
+    group: root
+    mode: "0600"
+    force: false
+    content: "{{ {'prefix': foundry_prefix, 'group': {'name': foundry_group, 'gid': foundry_adopt_gid | int}, 'users': dict(foundry_adopt_names | zip(foundry_adopt_names | map('extract', ansible_facts['getent_passwd']) | map(attribute='1') | map('int')))} | to_nice_json }}\n"
+  when: not foundry_adopt_stat.stat.exists
+"####);
+    }
+
     #[test]
     fn the_prefix_is_checked_before_anything_else() {
         let prefix = foundry_tasks("prefix.yml");
-        assert_eq!(prefix.len(), 1);
-        let check = &prefix[0]["ansible.builtin.assert"];
-        assert_eq!(
-            check["that"],
-            yaml("[\"foundry_prefix is regex('^[a-z][a-z0-9]{1,15}$')\", \"foundry_mount == '/srv'\", \"foundry_root == foundry_mount ~ '/' ~ foundry_prefix\", \"foundry_group == foundry_prefix\", \"foundry_shell == '/usr/local/bin/' ~ foundry_prefix ~ '-shell'\"]"),
-            "teardown deletes paths built from these names, and host vars override the role defaults"
-        );
-        assert_eq!(task_keys(&prefix[0]), ["ansible.builtin.assert", "name"], "no ignore_errors, failed_when or when on the door");
-        assert_eq!(check["quiet"].as_bool(), Some(true));
+        let names = task_named(&prefix, "The prefix is a short lowercase name and every name derives from it");
+        assert_eq!(task_keys(names), ["ansible.builtin.assert", "name"], "no ignore_errors, failed_when or when on the door");
+        assert!(that_of(names)[0].contains("match_type='fullmatch'"), "`$` lets a trailing newline through");
+        assert!(task_position(&prefix, "The prefix is a short lowercase name and every name derives from it") < task_position(&prefix, "Adoption of a host the role built before the record existed"));
+        assert!(task_position(&prefix, "Read the record") < task_position(&prefix, "Ownership of what exists already"));
         let main = yaml(&std::fs::read_to_string(ansible_root().join("roles/foundry/tasks/main.yml")).unwrap());
         assert_eq!(main[0]["ansible.builtin.import_tasks"].as_str(), Some("prefix.yml"));
         let teardown = foundry_tasks("teardown.yml");
         assert_eq!(teardown[0]["ansible.builtin.import_tasks"].as_str(), Some("prefix.yml"), "teardown builds paths from the prefix: check it first");
         let verify = yaml(&std::fs::read_to_string(ansible_root().join("playbooks/foundry-teardown-verify.yml")).unwrap());
         assert_eq!(verify[0]["tasks"][0]["ansible.builtin.import_tasks"].as_str(), Some("../roles/foundry/tasks/prefix.yml"));
+    }
+
+    // Apply writes the record teardown relies on, after the group and the users
+    // exist (their ids are read back), root-owned and private, and keeps the users
+    // it already listed.
+    #[test]
+    fn apply_writes_the_ownership_record_after_the_group_and_users() {
+        let users = foundry_tasks("users.yml");
+        let expected = ansible_tasks(r####"---
+- name: Numeric id of the foundry group
+  ansible.builtin.getent: {database: group}
+  check_mode: false
+
+# What teardown may delete is only what this file lists. It keeps the users it
+# already had (a name taken out of foundry_users is still ours).
+- name: Record of what the role created
+  ansible.builtin.copy:
+    dest: "{{ foundry_root }}/.{{ foundry_prefix }}-owned.json"
+    owner: root
+    group: root
+    mode: "0600"
+    content: "{{ {'prefix': foundry_prefix, 'group': {'name': foundry_group, 'gid': ansible_facts['getent_group'][foundry_group][1] | int}, 'users': (foundry_owned.users | default({})) | combine(dict((foundry_uid | default({})).keys() | map('regex_replace', '^', foundry_prefix ~ '-') | zip((foundry_uid | default({})).values() | map('int')) | list))} | to_nice_json }}\n"
+  when: not ansible_check_mode
+
+"####);
+        for e in &expected {
+            assert_eq!(task_named(&users, e["name"].as_str().unwrap()), e, "`{}` changed", e["name"].as_str().unwrap());
+        }
+        let at = |n: &str| task_position(&users, n);
+        assert!(at("Group foundry") < at("Numeric id of the foundry group"));
+        assert!(at("Users, no sudo and no extra groups") < at("Record of what the role created"));
+        assert!(at("Uids by name") < at("Record of what the role created"));
+        assert!(at("Numeric id of the foundry group") < at("Record of what the role created"));
+    }
+
+    // ---- Ownership, run for real with Ansible against a fake `getent` ----
+    //
+    // The tests below run the role's own task files with a `getent` shim on PATH
+    // that prints a fixture, so a group or a user "exists" without touching the
+    // machine. They are skipped (loudly) when there is no ansible-playbook:
+    // `make setup` in infra/ansible creates it, or point ANSIBLE_PLAYBOOK at one.
+
+    fn ansible_playbook() -> Option<PathBuf> {
+        if let Ok(p) = std::env::var("ANSIBLE_PLAYBOOK") {
+            return Some(PathBuf::from(p));
+        }
+        let venv = ansible_root().join(".venv/bin/ansible-playbook");
+        venv.exists().then_some(venv)
+    }
+
+    struct Play {
+        ok: bool,
+        out: String,
+    }
+
+    // `group` and `passwd` are the lines `getent` would print. `extra` is a JSON
+    // object of extra vars. Prefixes used here never exist under /srv.
+    fn run_ansible(case: &str, tasks: &str, group: &str, passwd: &str, extra: serde_json::Value, check: bool) -> Option<Play> {
+        let Some(bin) = ansible_playbook() else {
+            eprintln!("SKIPPED {case}: no ansible-playbook (run `make setup` in infra/ansible)");
+            return None;
+        };
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/foundry-ansible").join(case);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::write(dir.join("group"), group).unwrap();
+        std::fs::write(dir.join("passwd"), passwd).unwrap();
+        let shim = format!("#!/bin/sh\ncase \"$1\" in group) cat '{0}/group';; passwd) cat '{0}/passwd';; *) exit 2;; esac\n", dir.display());
+        std::fs::write(dir.join("bin/getent"), shim).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir.join("bin/getent"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let roles = ansible_root().join("roles/foundry");
+        let play = format!(
+            "- hosts: localhost\n  gather_facts: false\n  vars_files: [{}/defaults/main.yml]\n  tasks:\n{}\n",
+            roles.display(),
+            tasks.replace("ROLE", &roles.display().to_string())
+        );
+        std::fs::write(dir.join("play.yml"), play).unwrap();
+        let mut cmd = Command::new(bin);
+        cmd.current_dir(&dir).args(["-i", "localhost,", "-c", "local", "play.yml", "-e"]).arg(extra.to_string());
+        if check {
+            cmd.args(["--check", "--diff"]);
+        }
+        let path = format!("{}:{}", dir.join("bin").display(), std::env::var("PATH").unwrap_or_default());
+        let o = cmd
+            .env("PATH", path)
+            .env("ANSIBLE_HOME", dir.join("home"))
+            .env("ANSIBLE_NOCOLOR", "1")
+            .env("ANSIBLE_LOCALHOST_WARNING", "False")
+            .env("ANSIBLE_INVENTORY_UNPARSED_WARNING", "False")
+            .output()
+            .expect("ansible-playbook did not start");
+        Some(Play { ok: o.status.success(), out: format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)) })
+    }
+
+    const PREFIX_PLAY: &str = "    - ansible.builtin.import_tasks: ROLE/tasks/prefix.yml\n";
+
+    fn refuses(play: &Option<Play>, why: &str) {
+        if let Some(p) = play {
+            assert!(!p.ok && p.out.contains(why), "expected a refusal with `{why}`:\n{}", p.out);
+        }
+    }
+
+    fn passes(play: &Option<Play>) {
+        if let Some(p) = play {
+            assert!(p.ok, "expected the play to pass:\n{}", p.out);
+        }
+    }
+
+    // No record exists for these prefixes, so every group below is "not ours".
+    #[test]
+    fn an_existing_group_the_role_does_not_own_is_refused() {
+        // gid >= 1000, a system gid outside the denylist, and a group with members.
+        for (case, prefix, group) in [
+            ("own-gid1500", "labteam", "labteam:x:1500:\n"),
+            ("own-gid994", "sgx", "sgx:x:994:\n"),
+            ("own-members", "labteam", "labteam:x:1500:somebody\n"),
+        ] {
+            let p = run_ansible(case, PREFIX_PLAY, group, "root:x:0:0:root:/root:/bin/bash\n", serde_json::json!({"foundry_prefix": prefix}), false);
+            refuses(&p, "Not created by this role");
+        }
+        // Names that exist as system groups are stopped early, with a readable error.
+        for (case, prefix, group) in [("own-crontab", "crontab", "crontab:x:997:\n"), ("own-utmp", "utmp", "utmp:x:43:\n"), ("own-onepassword", "onepassword", "onepassword:x:1001:\n")] {
+            let p = run_ansible(case, PREFIX_PLAY, group, "root:x:0:0:root:/root:/bin/bash\n", serde_json::json!({"foundry_prefix": prefix}), false);
+            refuses(&p, "well-known system group");
+        }
+        // Control: a prefix nobody holds goes through.
+        let p = run_ansible("own-none", PREFIX_PLAY, "root:x:0:\n", "root:x:0:0:root:/root:/bin/bash\n", serde_json::json!({"foundry_prefix": "labteam"}), false);
+        passes(&p);
+    }
+
+    #[test]
+    fn a_user_of_the_prefix_the_role_does_not_own_is_refused() {
+        let passwd = "root:x:0:0:root:/root:/bin/bash\nlabteam-jose:x:1100:100::/home/labteam-jose:/bin/bash\n";
+        let p = run_ansible("own-user", PREFIX_PLAY, "root:x:0:\n", passwd, serde_json::json!({"foundry_prefix": "labteam"}), false);
+        refuses(&p, "user labteam-jose");
+    }
+
+    const OWNERSHIP_PLAY: &str = "    - ansible.builtin.set_fact:\n        ansible_facts:\n          getent_group: \"{{ group_fixture }}\"\n          getent_passwd: \"{{ passwd_fixture }}\"\n    - ansible.builtin.import_tasks: ROLE/tasks/ownership.yml\n";
+
+    fn ownership(case: &str, group: serde_json::Value, passwd: serde_json::Value, record: serde_json::Value, check: bool, extra: serde_json::Value) -> Option<Play> {
+        let mut vars = serde_json::json!({"foundry_prefix": "labteam", "foundry_owned": record, "group_fixture": group, "passwd_fixture": passwd, "foundry_users": [{"name": "jose"}]});
+        for (k, v) in extra.as_object().unwrap() {
+            vars[k] = v.clone();
+        }
+        run_ansible(case, OWNERSHIP_PLAY, "", "", vars, check)
+    }
+
+    fn record(gid: u32, uid: u32) -> serde_json::Value {
+        serde_json::json!({"prefix": "labteam", "group": {"name": "labteam", "gid": gid}, "users": {"labteam-jose": uid}})
+    }
+
+    fn live(gid: &str, uid: &str) -> (serde_json::Value, serde_json::Value) {
+        (serde_json::json!({"labteam": ["x", gid, ""]}), serde_json::json!({"labteam-jose": ["x", uid, gid, "", "/srv/labteam/home/labteam-jose", "/bin/sh"]}))
+    }
+
+    #[test]
+    fn a_record_that_matches_the_host_lets_the_role_proceed() {
+        let (g, u) = live("987", "1002");
+        passes(&ownership("rec-match", g, u, record(987, 1002), false, serde_json::json!({})));
+        // Nothing exists yet and there is no record: a first apply.
+        passes(&ownership("rec-fresh", serde_json::json!({}), serde_json::json!({}), serde_json::json!({}), false, serde_json::json!({})));
+    }
+
+    #[test]
+    fn a_record_with_the_wrong_id_refuses() {
+        let (g, u) = live("987", "1002");
+        refuses(&ownership("rec-gid", g.clone(), u.clone(), record(986, 1002), false, serde_json::json!({})), "group labteam");
+        refuses(&ownership("rec-uid", g.clone(), u.clone(), record(987, 1003), false, serde_json::json!({})), "user labteam-jose");
+        let mut other = record(987, 1002);
+        other["prefix"] = "other".into();
+        refuses(&ownership("rec-prefix", g.clone(), u.clone(), other, false, serde_json::json!({})), "record of another prefix");
+        let mut foreign = record(987, 1002);
+        foreign["users"] = serde_json::json!({"labteam-jose": 1002, "root": 0});
+        refuses(&ownership("rec-foreign", g, u, foreign, false, serde_json::json!({})), "user root");
+        // A record that lists a user whose uid moved is refused even if foundry_users no longer names it.
+        let (g, u) = live("987", "1099");
+        refuses(&ownership("rec-moved", g, u, record(987, 1002), false, serde_json::json!({"foundry_users": []})), "user labteam-jose");
+    }
+
+    #[test]
+    fn adopting_only_waives_the_verdict_in_a_dry_run() {
+        let (g, u) = live("987", "1002");
+        let extra = serde_json::json!({"foundry_adopt": true});
+        passes(&ownership("rec-adopt-check", g.clone(), u.clone(), serde_json::json!({}), true, extra.clone()));
+        refuses(&ownership("rec-adopt-real", g.clone(), u.clone(), serde_json::json!({}), false, extra), "Not created by this role");
+        refuses(&ownership("rec-check-only", g, u, serde_json::json!({}), true, serde_json::json!({})), "Not created by this role");
+    }
+
+    const ADOPT_PLAY: &str = "    - ansible.builtin.set_fact:\n        ansible_facts:\n          getent_group: \"{{ group_fixture }}\"\n          getent_passwd: \"{{ passwd_fixture }}\"\n    - ansible.builtin.import_tasks: ROLE/tasks/adopt.yml\n";
+
+    fn adopt(case: &str, group: serde_json::Value, passwd: serde_json::Value) -> Option<Play> {
+        let vars = serde_json::json!({"foundry_prefix": "labteam", "foundry_root": root_of(case), "foundry_users": [{"name": "jose"}, {"name": "ana"}], "group_fixture": group, "passwd_fixture": passwd});
+        run_ansible(case, ADOPT_PLAY, "", "", vars, true)
+    }
+
+    fn account(name: &str, uid: u32, gid: u32, root: &str, shell: &str) -> (String, serde_json::Value) {
+        (format!("labteam-{name}"), serde_json::json!(["x", uid.to_string(), gid.to_string(), "", format!("{root}/home/labteam-{name}"), shell]))
+    }
+
+    fn fake_host(gid: u32, members: &str, accounts: Vec<(String, serde_json::Value)>) -> (serde_json::Value, serde_json::Value) {
+        (serde_json::json!({"labteam": ["x", gid.to_string(), members]}), serde_json::Value::Object(accounts.into_iter().collect()))
+    }
+
+    fn root_of(case: &str) -> String {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("target/foundry-ansible").join(case).join("root").display().to_string()
+    }
+
+    const SHELL: &str = "/usr/local/bin/labteam-shell";
+
+    #[test]
+    fn adoption_writes_the_record_only_for_exactly_what_the_role_creates() {
+        let case = "adopt-ok";
+        let root = root_of(case);
+        let (g, u) = fake_host(987, "labteam-apply", vec![account("jose", 1002, 987, &root, SHELL), account("ana", 1003, 987, &root, SHELL), account("apply", 999, 985, &root, "/usr/sbin/nologin")]);
+        let p = adopt(case, g, u);
+        passes(&p);
+        if let Some(p) = &p {
+            let compact: String = p.out.split_whitespace().collect();
+            assert!(compact.contains("\"gid\":987") && compact.contains("\"labteam-jose\":1002") && compact.contains("\"labteam-ana\":1003"), "{}", p.out);
+            assert!(!compact.contains("labteam-apply\":"), "the harness account must not be recorded:\n{}", p.out);
+        }
+    }
+
+    #[test]
+    fn adoption_refuses_anything_the_role_would_not_have_created() {
+        let cases: [(&str, u32, &str, Vec<(&str, u32, u32, &str)>, &str); 5] = [
+            ("adopt-member", 987, "labteam-apply,bob", vec![("jose", 1002, 987, SHELL)], "Nothing adopted"),
+            ("adopt-extra-primary", 987, "", vec![("jose", 1002, 987, SHELL), ("stranger", 1500, 987, SHELL)], "Nothing adopted"),
+            ("adopt-shell", 987, "", vec![("jose", 1002, 987, "/bin/bash")], "Nothing adopted"),
+            ("adopt-other-group", 987, "", vec![("jose", 1002, 100, SHELL)], "Nothing adopted"),
+            ("adopt-no-group", 0, "", vec![], "Nothing adopted"),
+        ];
+        for (case, gid, members, accounts, why) in cases {
+            let root = root_of(case);
+            let accounts = accounts.into_iter().map(|(n, uid, g, sh)| account(n, uid, g, &root, sh)).collect();
+            let (mut g, u) = fake_host(gid, members, accounts);
+            if gid == 0 {
+                g = serde_json::json!({});
+            }
+            refuses(&adopt(case, g, u), why);
+        }
+        // A home outside the prefix directory.
+        let case = "adopt-home";
+        let (g, u) = fake_host(987, "", vec![account("jose", 1002, 987, "/elsewhere", SHELL)]);
+        refuses(&adopt(case, g, u), "Nothing adopted");
+    }
+
+    const TEARDOWN_PLAY: &str = "    - ansible.builtin.import_tasks: ROLE/tasks/teardown.yml\n";
+
+    #[test]
+    fn teardown_without_a_record_refuses_and_with_nothing_left_has_nothing_to_refuse() {
+        let nobody = "root:x:0:0:root:/root:/bin/bash\n";
+        let vars = serde_json::json!({"foundry_prefix": "zzprobe", "foundry_users": []});
+        // A user of the prefix and no record: refused before anything is removed.
+        let passwd = format!("{nobody}zzprobe-bob:x:1100:1100::/srv/zzprobe/home/zzprobe-bob:/bin/sh\n");
+        refuses(&run_ansible("td-user", TEARDOWN_PLAY, "root:x:0:\n", &passwd, vars.clone(), true), "is missing and the group or users of the prefix exist");
+        // The group and no record: refused by the ownership verdict.
+        refuses(&run_ansible("td-group", TEARDOWN_PLAY, "zzprobe:x:1700:\n", nobody, vars.clone(), true), "Not created by this role");
+        // Control: nothing of the prefix is left, so the second run of a teardown is not refused.
+        if let Some(p) = run_ansible("td-none", TEARDOWN_PLAY, "root:x:0:\n", nobody, vars, true) {
+            assert!(!p.out.contains("is missing and the group") && !p.out.contains("Not created by this role"), "{}", p.out);
+        }
     }
 
     // Teardown removes the users of one prefix and what the role put around them,
@@ -3542,8 +3937,8 @@ playbooks:
         let t = foundry_tasks("teardown.yml");
         assert_eq!(
             task_named(&t, "The users to remove")["ansible.builtin.set_fact"]["foundry_td_users"].as_str().map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ")),
-            Some("{{ ansible_facts['getent_passwd'] | dict2items | selectattr('key', 'match', '^' ~ foundry_prefix ~ '-') | selectattr('value.4', 'match', '^' ~ foundry_root ~ '/home/') | list }}".to_string()),
-            "only <prefix>-* users whose home is under the prefix directory"
+            Some("{{ ansible_facts['getent_passwd'] | dict2items | selectattr('key', 'in', foundry_owned.users | default({}) | list) | list }}".to_string()),
+            "only the users the ownership record lists"
         );
         let guard = task_named(&t, "Directories to remove are not mount points");
         assert_eq!(guard["failed_when"].as_str(), Some("foundry_td_mounts.stdout | trim != ''"));
@@ -3618,6 +4013,9 @@ playbooks:
             "Drop-ins of each user manager and user slice",
             "Drop-in files of the slices and of the login scopes",
             "Directories on the data disk",
+            "The record goes last, after everything it lists",
+            "What is left in the prefix directory",
+            "Nothing else is in the prefix directory",
             "The prefix directory goes only when empty",
             "systemd reads the units",
         ];
@@ -3646,21 +4044,40 @@ playbooks:
 # Takes the foundry users, their processes and what the role put on the host
 # away, in the opposite order it was built. It never touches /srv itself, the
 # data disk and its mount, zram, systemd-oomd (package, service, config), SSH,
-# ufw or anything of stage 1. Only users named <prefix>-* whose home is under
-# <foundry_root>/home are removed. Safe to run twice: the second run finds nothing.
+# ufw or anything of stage 1. Only the group and the users listed in the
+# ownership record (prefix.yml) are removed, each only while its live gid or uid
+# is the recorded one; without the record it refuses. Safe to run twice: the second run finds nothing.
 - name: Prefix of every name on the host
   ansible.builtin.import_tasks: prefix.yml
 
-- name: Numeric ids and homes of every user
-  ansible.builtin.getent: {database: passwd}
-  check_mode: false
+# A second run, after the record went with the rest, finds no group and no
+# user of the prefix and has nothing to refuse.
+- name: The record is there, or there is nothing of the prefix left to delete
+  ansible.builtin.assert:
+    that: foundry_record_stat.stat.exists or (foundry_group not in ansible_facts['getent_group'] and ansible_facts['getent_passwd'] | dict2items | selectattr('key', 'match', '^' ~ foundry_prefix ~ '-') | list | length == 0)
+    fail_msg: "{{ foundry_root }}/.{{ foundry_prefix }}-owned.json is missing and the group or users of the prefix exist: nothing is deleted without the record of what the role created (for a host built before it, run foundry-site.yml once with -e foundry_adopt=true)."
+    quiet: true
 
 - name: The users to remove
   ansible.builtin.set_fact:
     foundry_td_users: >-
       {{ ansible_facts['getent_passwd'] | dict2items
-         | selectattr('key', 'match', '^' ~ foundry_prefix ~ '-')
-         | selectattr('value.4', 'match', '^' ~ foundry_root ~ '/home/') | list }}
+         | selectattr('key', 'in', foundry_owned.users | default({}) | list) | list }}
+
+# The session harness (a separate role) lives under <root>/opt and runs as
+# <prefix>-apply: this role must not pull it out from under it.
+- name: Anything of the harness is gone first
+  ansible.builtin.stat: {path: "{{ foundry_root }}/opt"}
+  register: foundry_td_harness_dir
+  check_mode: false
+
+- name: The harness is not installed
+  ansible.builtin.assert:
+    that:
+      - not foundry_td_harness_dir.stat.exists
+      - (foundry_prefix ~ '-apply') not in ansible_facts['getent_passwd']
+    fail_msg: "{{ foundry_root }}/opt or the user {{ foundry_prefix }}-apply exists: tear the harness down first with playbooks/foundry-harness-teardown.yml (this role does not remove its pieces)."
+    quiet: true
 
 # file: state=absent walks into mounts (it does not stop at a device change):
 # nothing at or under the prefix directory may be mounted.
@@ -3767,7 +4184,22 @@ playbooks:
     - "{{ foundry_root }}/tmp"
     - "{{ foundry_root }}/shared"
 
-# rmdir fails on a directory that still holds something: that is the guard.
+- name: The record goes last, after everything it lists
+  ansible.builtin.file: {path: "{{ foundry_root }}/.{{ foundry_prefix }}-owned.json", state: absent}
+
+- name: What is left in the prefix directory
+  ansible.builtin.find: {paths: "{{ foundry_root }}", file_type: any, hidden: true}
+  register: foundry_td_left
+  check_mode: false
+
+# The directory is never emptied by force: anything else in it is not ours.
+- name: Nothing else is in the prefix directory
+  ansible.builtin.assert:
+    that: foundry_td_left.matched == 0
+    fail_msg: "Everything the role created is gone, but {{ foundry_root }} still holds {{ foundry_td_left.files | map(attribute='path') | list }}: it was left in place."
+    quiet: true
+  when: not ansible_check_mode
+
 - name: The prefix directory goes only when empty
   ansible.builtin.command: rmdir {{ foundry_root }}
   args: {removes: "{{ foundry_root }}"}
@@ -3792,6 +4224,18 @@ playbooks:
                 assert_eq!(line.trim(), "rm -f /var/spool/cron/crontabs/{{ item.key }}");
             }
         }
+    }
+
+    #[test]
+    fn teardown_refuses_while_the_harness_is_installed() {
+        let t = foundry_tasks("teardown.yml");
+        let stat = task_named(&t, "Anything of the harness is gone first");
+        assert_eq!(stat["ansible.builtin.stat"]["path"].as_str(), Some("{{ foundry_root }}/opt"));
+        let guard = task_named(&t, "The harness is not installed");
+        assert_eq!(that_of(guard), ["not foundry_td_harness_dir.stat.exists", "(foundry_prefix ~ '-apply') not in ansible_facts['getent_passwd']"]);
+        assert!(guard["ansible.builtin.assert"]["fail_msg"].as_str().unwrap().contains("tear the harness down first with playbooks/foundry-harness-teardown.yml"));
+        assert!(task_position(&t, "The harness is not installed") < task_position(&t, "No linger"), "nothing is removed before the guard");
+        assert!(task_keys(guard) == ["ansible.builtin.assert", "name"]);
     }
 
     #[test]
@@ -3824,19 +4268,53 @@ playbooks:
             that,
             ["'users=0' in left.stdout_lines", "'group=0' in left.stdout_lines", "'shell=0' in left.stdout_lines", "'shells=0' in left.stdout_lines", "'dropins=0' in left.stdout_lines", "'dirs=0' in left.stdout_lines", "'orphan-slices=0' in left.stdout_lines", "'srv=ext4' in left.stdout_lines"]
         );
+        // The read-back script is compared whole, line by line: a `contains`
+        // would still pass with a line that always prints `users=0`.
+        let pinned = yaml(r####"---
+# Reads back that no user, group, shell or drop-in of the prefix is left, and
+# that /srv and its mount are still there.
+- name: Verify the foundry is gone
+  hosts: all
+  become: true
+  gather_facts: false
+  vars_files:
+    - ../roles/foundry/defaults/main.yml
+  tasks:
+    - name: Prefix of every name on the host
+      ansible.builtin.import_tasks: ../roles/foundry/tasks/prefix.yml
+
+    - name: What is left
+      ansible.builtin.shell:
+        cmd: |
+          echo "users=$(getent passwd | cut -d: -f1 | grep -c '^{{ foundry_prefix }}-' || true)"
+          echo "group=$(getent group {{ foundry_group }} | wc -l)"
+          echo "shell=$(test -e {{ foundry_shell }} && echo 1 || echo 0)"
+          echo "shells=$(grep -c '^{{ foundry_shell }}$' /etc/shells || true)"
+          echo "dropins=$(find /etc/systemd/system \( -name '50-{{ foundry_prefix }}.conf' -o -name '50-{{ foundry_prefix }}-ops.conf' \) | wc -l)"
+          echo "dirs=$(ls -d {{ foundry_root }}/home {{ foundry_root }}/tmp {{ foundry_root }}/shared 2>/dev/null | wc -l)"
+          echo "orphan-slices=$(for d in /sys/fs/cgroup/user.slice/user-*.slice; do [ -e "$d" ] || continue; u=${d##*/user-}; getent passwd "${u%.slice}" >/dev/null || echo "$d"; done | wc -l)"
+          echo "srv=$(findmnt -n -o FSTYPE {{ foundry_mount }})"
+        executable: /bin/bash
+      register: left
+      changed_when: false
+      check_mode: false
+
+    - name: Nothing of the prefix is left and the data disk is mounted
+      ansible.builtin.assert:
+        that:
+          - "'users=0' in left.stdout_lines"
+          - "'group=0' in left.stdout_lines"
+          - "'shell=0' in left.stdout_lines"
+          - "'shells=0' in left.stdout_lines"
+          - "'dropins=0' in left.stdout_lines"
+          - "'dirs=0' in left.stdout_lines"
+          - "'orphan-slices=0' in left.stdout_lines"
+          - "'srv=ext4' in left.stdout_lines"
+        fail_msg: "{{ left.stdout_lines }}"
+"####);
+        assert_eq!(doc, pinned, "foundry-teardown-verify changed");
         let read = cmd_of(tasks.iter().find(|t| t["name"].as_str() == Some("What is left")).unwrap());
-        for needle in [
-            "getent passwd | cut -d: -f1 | grep -c '^{{ foundry_prefix }}-'",
-            "getent group {{ foundry_group }}",
-            "test -e {{ foundry_shell }}",
-            "grep -c '^{{ foundry_shell }}$' /etc/shells",
-            "find /etc/systemd/system -name '50-{{ foundry_prefix }}*.conf'",
-            "ls -d {{ foundry_root }}/home {{ foundry_root }}/tmp {{ foundry_root }}/shared",
-            "getent passwd \"${u%.slice}\" >/dev/null || echo \"$d\"",
-            "findmnt -n -o FSTYPE {{ foundry_mount }}",
-        ] {
-            assert!(read.contains(needle), "the read-back lost `{needle}`");
-        }
+        assert_eq!(read.lines().count(), 8);
     }
 
     #[test]
@@ -3851,7 +4329,7 @@ playbooks:
         assert_eq!(get("foundry-teardown").risk.as_deref(), Some("destructive"), "a change would not ask for the server's name");
         assert_eq!(get("foundry-teardown-verify").risk.as_deref(), Some("read"));
         assert_eq!(get("foundry").risk.as_deref(), Some("change"));
-        for id in ["foundry", "foundry-teardown", "foundry-teardown-verify"] {
+        for id in ["foundry", "foundry-verify", "foundry-teardown", "foundry-teardown-verify"] {
             let prefix = get(id).vars.iter().find(|v| v.name == "foundry_prefix").unwrap_or_else(|| panic!("{id} has no foundry_prefix"));
             assert_eq!(prefix.default.as_ref().and_then(|d| d.as_str()), Some("foundry"));
         }

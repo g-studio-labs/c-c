@@ -1,0 +1,37 @@
+---
+# Writes the ownership record for a host the role built before the record
+# existed. Only when the group and the users are exactly what the role would
+# create (prefix, foundry_users, foundry_shell) and nothing else; the one
+# tolerated extra is <prefix>-apply as a supplementary member, the session
+# harness account, which is never recorded. An existing record is left alone.
+- name: Record already there
+  ansible.builtin.stat: {path: "{{ foundry_root }}/.{{ foundry_prefix }}-owned.json"}
+  register: foundry_adopt_stat
+  check_mode: false
+
+- name: The accounts the role would have created
+  ansible.builtin.set_fact:
+    foundry_adopt_names: "{{ foundry_users | map(attribute='name') | map('regex_replace', '^', foundry_prefix ~ '-') | select('in', ansible_facts['getent_passwd']) | sort | list }}"
+    foundry_adopt_gid: "{{ (ansible_facts['getent_group'].get(foundry_group) or ['', ''])[1] }}"
+
+- name: Group and users are exactly what the role creates
+  ansible.builtin.assert:
+    that:
+      - foundry_adopt_gid != ''
+      - ansible_facts['getent_group'][foundry_group][2].split(',') | reject('equalto', '') | difference([foundry_prefix ~ '-apply']) | length == 0
+      - ansible_facts['getent_passwd'] | dict2items | selectattr('value.2', 'equalto', foundry_adopt_gid) | map(attribute='key') | sort | list == foundry_adopt_names
+      - foundry_adopt_names | map('extract', ansible_facts['getent_passwd']) | map(attribute='5') | unique | difference([foundry_shell]) | length == 0
+      - foundry_adopt_names | map('extract', ansible_facts['getent_passwd']) | map(attribute='4') | list == foundry_adopt_names | map('regex_replace', '^', foundry_root ~ '/home/') | list
+    fail_msg: "Nothing adopted: the group {{ foundry_group }} must exist, hold no member but {{ foundry_prefix }}-apply, be the primary group of exactly the {{ foundry_prefix }}-<name> users of foundry_users that exist, and those users must have shell {{ foundry_shell }} and home under {{ foundry_root }}/home."
+    quiet: true
+  when: not foundry_adopt_stat.stat.exists
+
+- name: Record written
+  ansible.builtin.copy:
+    dest: "{{ foundry_root }}/.{{ foundry_prefix }}-owned.json"
+    owner: root
+    group: root
+    mode: "0600"
+    force: false
+    content: "{{ {'prefix': foundry_prefix, 'group': {'name': foundry_group, 'gid': foundry_adopt_gid | int}, 'users': dict(foundry_adopt_names | zip(foundry_adopt_names | map('extract', ansible_facts['getent_passwd']) | map(attribute='1') | map('int')))} | to_nice_json }}\n"
+  when: not foundry_adopt_stat.stat.exists

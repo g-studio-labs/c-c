@@ -608,7 +608,7 @@ playbooks:
   - id: foundry-teardown-verify
     file: playbooks/foundry-teardown-verify.yml
     name: Verificar que la foundry ya no está
-    description: Ningún usuario, grupo, shell, drop-in, directorio ni proceso del prefijo, y /srv sigue montado.
+    description: Ningún usuario, grupo, shell, drop-in ni directorio del prefijo, ninguna slice de un usuario que ya no existe, y /srv sigue montado.
     hosts: all
     risk: read
     become: true
@@ -630,4 +630,5 @@ playbooks:
     become: true
     become_password_from: OPS_PASSWORD
     vars:
+      - { name: foundry_prefix, description: "Prefijo de los nombres que se verifican.", default: foundry }
       - { name: foundry_disk, required: true }
