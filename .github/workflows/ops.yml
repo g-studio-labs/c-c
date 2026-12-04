@@ -10,18 +10,31 @@ name: ops
 #
 # Sólo prueba. No publica nada: el crate entra en las apps por ruta.
 #
-# En cualquier rama, como `mcp.yml`. Y no sólo con `ops/`: depende por ruta
+# En cada pull request y en `main`, como `mcp.yml`. Y no sólo con `ops/`: depende por ruta
 # de `mcp/` (`cac_mcp::host` para lanzar `ssh` sin el entorno de la AppImage,
 # `cac_mcp::ssh_agent` para encontrar el agente), y un cambio ahí puede
 # romperlo.
 on:
   push:
+    branches: [main]
+    paths:
+      - "ops/**"
+      - "mcp/**"
+      - ".github/workflows/ops.yml"
+  pull_request:
     paths:
       - "ops/**"
       - "mcp/**"
       - ".github/workflows/ops.yml"
   workflow_dispatch:
   workflow_call:
+
+# A new push to a pull request cancels its previous run. Everything else (main, a dispatch, a release calling this
+# workflow) gets its own group and is never cancelled. The group is spelled out because, in a called workflow,
+# github.workflow is the caller's name (command-and-control-623).
+concurrency:
+  group: ops-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:

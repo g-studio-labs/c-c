@@ -11,12 +11,28 @@ name: mcp
 # artefacto. Repartir el binario es `mcp-release.yml`, que llama a éste por
 # delante y sólo corre a mano.
 #
-# En cualquier rama, como `desktop.yml`. Y no sólo con `mcp/`: este crate
+# En cada pull request y en `main`, como `desktop.yml`. Y no sólo con `mcp/`: este crate
 # lleva dentro los hooks (`.claude/hooks`), lee los playbooks de
 # `infra/ansible` y la tabla de títulos del backend en sus pruebas, y su
 # guardián de `host` recorre también las fuentes de la app.
 on:
   push:
+    branches: [main]
+    paths:
+      - "mcp/**"
+      - "scripts/install-mcp.sh"
+      - "scripts/install-mcp.ps1"
+      - ".github/workflows/mcp-release.yml"
+      - ".github/workflows/desktop-release.yml"
+      - "desktop/VERSION"
+      - "desktop/Cargo.toml"
+      - "desktop/packaging/**"
+      - "app/src-tauri/src/**"
+      - ".claude/hooks/**"
+      - "infra/ansible/**"
+      - "backend/internal/core/domain/testdata/headings.json"
+      - ".github/workflows/mcp.yml"
+  pull_request:
     paths:
       - "mcp/**"
       - "scripts/install-mcp.sh"
@@ -34,6 +50,13 @@ on:
   workflow_dispatch:
   # Para quien quiera estas pruebas por delante de publicar algo.
   workflow_call:
+
+# A new push to a pull request cancels its previous run. Everything else (main, a dispatch, a release calling this
+# workflow) gets its own group and is never cancelled. The group is spelled out because, in a called workflow,
+# github.workflow is the caller's name (command-and-control-623).
+concurrency:
+  group: mcp-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
