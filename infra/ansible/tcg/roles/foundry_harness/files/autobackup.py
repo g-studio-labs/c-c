@@ -99,8 +99,63 @@ def cascade_list(stamp):
     return "%s.%s" % (sqlcheck.BACKUP_SCHEMA, ident("auto_%s__cascade" % stamp))
 
 
+# Words a trigger function may put before "(" that are not calls: plpgsql and SQL keywords, and type modifiers.
+NOT_CALLS = frozenset("""
+if elsif while for in exists and or not when then else return values case on using any all some filter over array
+row numeric decimal varchar char character timestamp timestamptz time interval bit varbit float""".split())
+
+# What the copy cannot carry faithfully is refused, in apply's own transaction and before anything changes: DML on a
+# view (the copy would hold the view's columns, not the table's), a rule (it turns the change into others) and a
+# trigger on a named table or a cascade child whose function may write elsewhere (it is not followed). A trigger may
+# only compute on its own row: plpgsql or sql, no INSERT/UPDATE/DELETE/TRUNCATE/MERGE/EXECUTE/PERFORM/CALL/COPY, and
+# no call but read-only built-ins.
+GUARD = r"""do $auto$
+declare r record; m text[]; src text; roots oid[] := %(roots)s; rels oid[];
+begin
+  for r in select x, c.relkind from unnest(%(named)s) as x join pg_class c on c.oid = to_regclass(x)
+           where c.relkind not in ('r', 'p') loop
+    raise exception 'auto-backup: %% is a %%, not a table; change its base table by name', r.x,
+      case r.relkind when 'v' then 'view' when 'm' then 'materialized view' when 'f' then 'foreign table' else 'relation of kind ' || r.relkind::text end;
+  end loop;
+  rels := roots || array(select format('%%I.%%I', k.schema_name, k.table_name)::regclass::oid from (%(children)s) k);
+  for r in select ru.rulename, ru.ev_class::regclass as tbl from pg_rewrite ru where ru.ev_class = any(rels) and ru.rulename <> '_RETURN' loop
+    raise exception 'auto-backup: rule %% on %% turns the change into others the runner backup cannot follow', r.rulename, r.tbl;
+  end loop;
+  for r in select t.tgname, t.tgrelid::regclass as tbl, l.lanname, p.prosrc, p.oid::regprocedure as fn
+             from pg_trigger t join pg_proc p on p.oid = t.tgfoid join pg_language l on l.oid = p.prolang
+            where t.tgrelid = any(rels) and not t.tgisinternal and t.tgenabled <> 'D' and t.tgfoid <> all(%(instruments)s) loop
+    src := lower(regexp_replace(regexp_replace(r.prosrc, $re$'([^']|'')*'$re$, ' ', 'g'), $re$--[^\n]*|/\*.*?\*/$re$, ' ', 'g'));
+    if r.lanname not in ('plpgsql', 'sql') or src ~ $re$\m(insert|update|delete|truncate|merge|execute|perform|call|copy)\M$re$ then
+      raise exception 'auto-backup: trigger %% on %% (%%) may change other tables, and the runner backup cannot follow it', r.tgname, r.tbl, r.fn;
+    end if;
+    for m in select regexp_matches(src, $re$([a-z_][a-z0-9_$]*(\.[a-z_][a-z0-9_$]*)?)\s*\($re$, 'g') loop
+      if not regexp_replace(m[1], '^pg_catalog\.', '') = any(%(allowed)s) then
+        raise exception 'auto-backup: trigger %% on %% (%%) calls %%(), which may change other tables', r.tgname, r.tbl, r.fn, m[1];
+      end if;
+    end loop;
+  end loop;
+end $auto$;"""
+
+
+def skip_sql(instruments):
+    return "array[%s]::oid[]" % ", ".join("%d" % int(oid) for oid in instruments)
+
+
+# For the ensayo only: the same backup, with the oids of its own instrument trigger functions (which exist only in its
+# throwaway database, in a schema the package cannot use) left out of the trigger check.
+def with_instruments(backup, instruments):
+    return backup.replace("<> all(%s)" % skip_sql(()), "<> all(%s)" % skip_sql(instruments), 1)
+
+
+def guard_sql(tables):
+    named = "array[%s]::text[]" % ", ".join(literal(qualified(s, t)) for s, t in tables)
+    allowed = "array[%s]::text[]" % ", ".join(literal(w) for w in sorted(sqlcheck.READ_ONLY_FUNCTIONS | sqlcheck.SUPABASE_READ_ONLY | NOT_CALLS))
+    return GUARD % dict(roots=roots_sql(tables), named=named, allowed=allowed, instruments=skip_sql(()),
+                        children=CHILDREN % dict(roots=roots_sql(tables), backup=sqlcheck.BACKUP_SCHEMA))
+
+
 def backup_sql(tables, stamp):
-    out = ["create schema if not exists %s;" % sqlcheck.BACKUP_SCHEMA]
+    out = ["create schema if not exists %s;" % sqlcheck.BACKUP_SCHEMA, guard_sql(tables)]
     for schema, table in tables:
         name = backup_name(stamp, schema, table)
         out.append(

@@ -84,6 +84,7 @@ begin
   end loop;
 end $$;
 """
+INSTRUMENT_OIDS = "select oid from pg_catalog.pg_proc where oid operator(pg_catalog.=) 'ensayo.on_truncate()'::pg_catalog.regprocedure"
 ROWS = """
 select coalesce(string_agg(t, '|' order by t), '') from (
   select schemaname || '.' || tablename || ':' ||
@@ -282,12 +283,14 @@ def rehearse(pkg, migrations, engine_factory=make_engine, base=None, plan=None, 
         if ok:
             ok, _ = step("dry-run", read(next(os.path.join(pkg, n) for n in ("dry-run.sql", "ensayo.sql") if os.path.isfile(os.path.join(pkg, n)))))
         apply_sql = read(os.path.join(pkg, change))
+        instruments = engine.psql(INSTRUMENT_OIDS, admin=True)[1].split() if plan and ok else []
         before = before_prints(engine, plan) if plan and ok else {}
         states = []
         for n in (1, 2):
             if not ok:
                 break
-            ok, _ = step("apply (run %d)" % n, (plan["backup"] + "\n" + apply_sql) if plan and n == 1 else apply_sql, single=True)
+            backup = autobackup.with_instruments(plan["backup"], instruments) if plan and n == 1 else ""
+            ok, _ = step("apply (run %d)" % n, (backup + "\n" + apply_sql) if backup else apply_sql, single=True)
             if ok and n == 1:
                 for (schema, table), (cols, was) in before.items():
                     saved = "%s.%s" % (sqlcheck.BACKUP_SCHEMA, autobackup.ident(autobackup.backup_name(plan["stamp"], schema, table)))

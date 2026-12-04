@@ -374,8 +374,8 @@ class Queue(Base):
             ("ref is not a project ref", {"ref": "x;rm -rf /"}),
             ("task is not a cac ref", {"task": "not a task"}),
             ("unknown mode", {"mode": "drop"}),
-            ("migrations is not a directory", {"migrations": "nope"}),
-            ("path leaves the job directory", {"migrations": "../../.."}),
+            ("migrations must be supabase/migrations", {"migrations": "nope"}),
+            ("migrations must be supabase/migrations", {"migrations": "../../.."}),
         ]
         for i, (reason, extra) in enumerate(cases):
             shutil.rmtree(q.QUEUE, ignore_errors=True)
@@ -577,23 +577,24 @@ class Protocol(Base):
     def test_a_delete_with_a_real_where_is_fine(self):
         self.accepted(apply=BACKUP + "delete from public.items where id = 3;")
 
-    def test_dropping_or_truncating_a_backup_table_is_allowed(self):
-        self.accepted(apply=BACKUP + 'drop table if exists dwit_backup.old_1, "dwit_backup"."old_2", DWIT_BACKUP.old_4;\ntruncate dwit_backup.old_3;')
+    def test_dropping_or_truncating_a_backup_table_is_refused(self):
+        self.refused("writes-backup", apply=BACKUP + 'drop table if exists dwit_backup.old_1, "dwit_backup"."old_2";\n')
+        self.refused("writes-backup", apply=BACKUP + 'truncate dwit_backup.old_3;')
 
     # definitions: per object, saved before the first change
 
     def test_refuses_a_replaced_function_without_its_definition_saved(self):
-        self.refused("no-definition-backup: apply.sql replaces or drops function f", apply=APPLY.replace("pg_get_functiondef", "pg_get_functionargs"))
+        self.refused("no-definition-backup: apply.sql replaces or drops function public.f", apply=APPLY.replace("pg_get_functiondef", "pg_get_functionargs"))
 
     def test_refuses_two_replaced_functions_when_only_one_definition_is_saved(self):
         apply = APPLY + "create or replace function public.g() returns int language sql as $$ select 2 $$;"
-        self.refused("function g without saving", apply=apply)
+        self.refused("function public.g without saving", apply=apply)
 
     def test_refuses_a_dropped_function_without_its_definition_saved(self):
-        self.refused("function h without saving", apply=APPLY + "drop function if exists public.h(int);")
+        self.refused("function public.h without saving", apply=APPLY + "drop function if exists public.h(int);")
 
     def test_refuses_a_replaced_view_without_its_definition_saved(self):
-        self.refused("view v without saving", apply=APPLY.replace("pg_get_viewdef", "pg_get_x"))
+        self.refused("view public.v without saving", apply=APPLY.replace("pg_get_viewdef", "pg_get_x"))
 
     def test_refuses_a_dropped_policy_without_its_definition_saved(self):
         self.refused("policy p on items without saving", apply=APPLY.replace("pg_policies", "pg_tables"))
@@ -632,7 +633,7 @@ class Protocol(Base):
         apply = (BACKUP + "update public.items set a = 1;\n"
                  "insert into dwit_backup.defs_1 select pg_get_functiondef('public.f()'::regprocedure);\n"
                  "create or replace function public.f() returns int language sql as $$ select 1 $$;")
-        self.refused("backup-after-change: the definition of function f", apply=apply)
+        self.refused("backup-after-change: the definition of function public.f", apply=apply)
 
     def test_a_replaced_function_inside_a_do_block_still_needs_its_definition(self):
         self.refused("no-definition-backup", apply=BACKUP + "do $$ begin create or replace function public.k() returns int language sql as 'select 1'; end $$;")
@@ -665,7 +666,7 @@ class Protocol(Base):
     def test_refuses_drop_cascade_and_drop_owned(self):
         for stmt in ("drop type public.t cascade;", "drop extension pgcrypto cascade;", "drop sequence public.s cascade;", "drop owned by someone;", "drop table public.items cascade;"):
             self.refused("cascade", apply=BACKUP + stmt + "\n")
-        self.accepted(apply=BACKUP + "drop table if exists dwit_backup.old_1 cascade;\n")
+        self.refused("writes-backup", apply=BACKUP + "drop table if exists dwit_backup.old_1 cascade;\n")
 
     def test_refuses_any_change_to_search_path(self):
         for stmt in ("set search_path to app;", "set local search_path = app;", "reset search_path;", "select set_config('search_path', 'app', true);",
@@ -692,6 +693,62 @@ class Protocol(Base):
     def test_every_reason_is_reported_not_only_the_first(self):
         self.refused("search-path", apply="set search_path to app;\ndelete from items;\n")
         self.refused("unqualified-name", apply="set search_path to app;\ndelete from items;\n")
+
+    # --- rev-cc7c, blocker 2: what the parser cannot read is refused, not passed as static-only
+
+    def test_refuses_a_call_to_a_function_the_package_does_not_define(self):
+        for stmt in ("select public.cleanup_old_rows();", "call public.purge();", "select lo_unlink(o) from public.files where id > 0;",
+                     "select cron.unschedule(j.jobid) from cron.job j where j.jobid > 0;", "select vault.update_secret(id, 'x') from vault.secrets where name = 'k';",
+                     "select net.http_post('https://example.invalid', '{}'::jsonb);", "select storage.delete_object(id) from storage.objects where bucket_id = 'b';",
+                     "select set_config('work_mem', '1MB', true);", "update public.items set label = public.scrub(label) where id = 1;",
+                     "do $$ begin perform public.cleanup_old_rows(); end $$;"):
+            self.refused("opaque-call", apply=BACKUP + stmt + "\n")
+
+    def test_read_only_builtins_and_functions_the_package_defines_may_be_called(self):
+        self.accepted(apply=BACKUP + "select count(*), max(id), now(), lower(coalesce(label, '')), pg_catalog.md5('x') from public.items;\n"
+                            "update public.items set label = format('%s-%s', label, to_char(now(), 'YYYY')) where id = 1;\n")
+        self.accepted(apply=BACKUP + "create function public.recalc() returns void language plpgsql as $$ begin update public.items set label = 'x' where id = 1; end $$;\n"
+                            "select public.recalc();\n")
+        self.accepted(apply=BACKUP + "create policy p on public.items using (auth.uid() = owner and public.is_admin());\n")
+
+    def test_refuses_code_in_a_language_the_check_cannot_read(self):
+        self.refused("opaque-language", apply=BACKUP + "do language plv8 $$ plv8.execute('delete from public.items') $$;\n")
+        self.refused("opaque-language", apply=BACKUP + "create function public.f() returns void language plv8 as $$ $$;\n")
+
+    def test_refuses_any_change_to_what_is_already_in_the_backup_schema(self):
+        for stmt in ("delete from dwit_backup.auto_20261201000000_items_abcd1234 where true;", "update dwit_backup.items_1 set label = 'x' where id = 1;",
+                     "truncate dwit_backup.items_1;", "drop table if exists dwit_backup.old_1;", "alter table dwit_backup.items_1 rename to items_2;",
+                     "alter table dwit_backup.items_1 drop column label;", "insert into dwit_backup.items_1 values (1, 'x') on conflict do nothing;",
+                     "merge into dwit_backup.items_1 t using public.items s on t.id = s.id when matched then delete;",
+                     "alter schema dwit_backup rename to old_b;", "alter schema app rename to dwit_backup;"):
+            self.refused("writes-backup", apply=BACKUP + stmt + "\n")
+
+    def test_refuses_dropping_an_extension(self):
+        self.refused("drops-extension", apply=BACKUP + "drop extension if exists pg_cron;\n")
+
+    def test_refuses_session_settings_that_change_who_runs_or_what_fires(self):
+        for stmt in ("set role service_role;", "set session_replication_role = replica;", "set session authorization someone;", "reset role;"):
+            self.refused("session-setting", apply=BACKUP + stmt + "\nupdate public.items set label = 'x' where id = 1;\n")
+        self.accepted(apply=BACKUP + "set local statement_timeout = '5s';\nupdate public.items set label = 'x' where id = 1;\n")
+
+    def test_refuses_disabling_triggers_or_rules(self):
+        for stmt in ("alter table public.items disable trigger all;", "alter table public.items disable trigger user;", "alter table public.items disable trigger t;",
+                     "alter table public.items disable rule r;"):
+            self.refused("disables-triggers", apply=BACKUP + stmt + "\n")
+
+    def test_refuses_copy_and_rules(self):
+        self.refused("copy", apply=BACKUP + "copy public.items to '/tmp/x.csv';\n")
+        self.refused("copy", apply=BACKUP + "copy public.items from stdin;\n")
+        self.refused("rule", apply=BACKUP + "create or replace rule r as on insert to public.items do instead nothing;\n")
+
+    def test_a_definition_saved_for_one_schema_does_not_cover_another(self):
+        self.refused("no-definition-backup", apply="insert into dwit_backup.defs select pg_get_functiondef('public.touch'::regproc);\n"
+                                                    "create or replace function app.touch() returns trigger language plpgsql as $$ begin return new; end $$;\n")
+        self.accepted(apply="insert into dwit_backup.defs select pg_get_functiondef('app.touch'::regproc);\n"
+                            "create or replace function app.touch() returns trigger language plpgsql as $$ begin return new; end $$;\n")
+
+    def test_migrations_come_only_from_the_repo_folder(self):
+        self.refused("migrations must be supabase/migrations", extra={"migrations": "fake"}, files={"fake/001.sql": "create table public.items (id int);"})
 
     # --- rev-cc7b, blocker 4: functions that return something
 
@@ -1101,6 +1158,48 @@ class RealPostgres(Base):
         self.assertEqual(len(os.listdir(q.QUEUE + "/done")), 1, self.result("failed") if os.path.isdir(q.QUEUE + "/failed") else "")
         self.assertIn(autobackup.backup_name(slurp(os.path.join(q.SCRIPTS, "stamp-prod-apply.sh")).strip(), "public", "items"),
                       slurp(os.path.join(q.SCRIPTS, "last-auto-backup.sql")))
+
+    # rev-cc7c #1: the runner backup refuses, in apply's own transaction, what it cannot copy faithfully.
+    ORDERS = ("create table public.orders (id int primary key, note text, secret text);\n"
+              "create table public.lines (id int primary key, order_id int references public.orders (id) on delete cascade);\n"
+              "create table public.audit (id serial primary key, what text);\n"
+              "insert into public.orders values (5, 'n', 's');\ninsert into public.lines values (1, 5);\n")
+
+    def refused_at_backup(self, apply, migration, why):
+        result = self.with_plan(apply, migration=self.MIGRATION + self.ORDERS + migration)
+        self.assertTrue(any(r.startswith("ensayo-error: apply (run 1)") and why in r for r in result["reasons"]), result)
+
+    def test_dml_through_a_view_is_refused(self):
+        view = "create view public.v_orders as select id, note from public.orders;\n"
+        self.refused_at_backup("delete from public.v_orders where id = 5;\n", view, "is a view")
+        self.refused_at_backup("update public.v_orders set note = 'x' where id = 5;\n", view, "is a view")
+
+    def test_a_table_with_a_rule_is_refused(self):
+        rule = "create rule keep as on delete to public.orders do also insert into public.audit (what) values ('gone');\n"
+        self.refused_at_backup("delete from public.orders where id = 5;\n", rule, "rule keep")
+
+    def test_a_trigger_that_may_write_elsewhere_is_refused_on_the_table_or_a_cascade_child(self):
+        fn = ("create function public.log_it() returns trigger language plpgsql as $f$ begin insert into public.audit (what) values (tg_op); return old; end $f$;\n")
+        self.refused_at_backup("delete from public.orders where id = 5;\n", fn + "create trigger t after delete on public.orders for each row execute function public.log_it();\n", "trigger t")
+        self.refused_at_backup("delete from public.orders where id = 5;\n", fn + "create trigger t after delete on public.lines for each row execute function public.log_it();\n", "trigger t")
+        helper = ("create function public.helper() returns void language sql as $f$ select 1 $f$;\n"
+                  "create function public.calls() returns trigger language plpgsql as $f$ begin perform public.helper(); return old; end $f$;\n"
+                  "create trigger u after delete on public.orders for each row execute function public.calls();\n")
+        self.refused_at_backup("delete from public.orders where id = 5;\n", helper, "trigger u")
+        bare = ("create function public.wipe() returns trigger language plpgsql as $f$ begin delete from public.audit; return old; end $f$;\n"
+                "create trigger x after delete on public.orders for each row execute function public.wipe();\n")
+        self.refused_at_backup("delete from public.orders where id = 5;\n", bare, "trigger x on")
+        calls = ("create function public.shout(t text) returns text language sql as $f$ select upper(t) $f$;\n"
+                 "create function public.loud() returns trigger language plpgsql as $f$ begin new.note = public.shout(new.note); return new; end $f$;\n"
+                 "create trigger w before update on public.orders for each row execute function public.loud();\n")
+        self.refused_at_backup("update public.orders set secret = 'x' where id = 5;\n", calls, "calls public.shout()")
+        internal = "create trigger v before update on public.orders for each row execute function suppress_redundant_updates_trigger();\n"
+        self.refused_at_backup("update public.orders set secret = 'x' where id = 5;\n", internal, "trigger v")
+
+    def test_a_trigger_that_only_stamps_its_own_row_is_fine(self):
+        stamp = ("create function public.touch() returns trigger language plpgsql as $f$ begin new.note = pg_catalog.left(upper(coalesce(new.note, '')), pg_catalog.length(to_char(1, '9')) * 40); return new; end $f$;\n"
+                 "create trigger stamp before update on public.orders for each row execute function public.touch();\n")
+        self.assertEqual(self.with_plan("update public.orders set secret = 'x' where id = 5;\n", migration=self.MIGRATION + self.ORDERS + stamp)["reasons"], [])
 
     # rev-cc7c #3: the package's search_path never reaches what runs as the engine's superuser.
     HIJACK = """create schema evil;

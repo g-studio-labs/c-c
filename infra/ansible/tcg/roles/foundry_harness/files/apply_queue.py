@@ -70,6 +70,9 @@ def nonempty(path):
 def migrations_of(job_dir, job):
     rel = job.get("migrations")
     if rel:
+        # Only the repo's own folder: any other could hold just the tables apply.sql touches, not the real schema.
+        if str(rel).strip("/") != "supabase/migrations":
+            raise Refused("migrations must be supabase/migrations, the repo's own folder")
         path = inside(job_dir, str(rel))
         if not os.path.isdir(path):
             raise Refused("migrations is not a directory")

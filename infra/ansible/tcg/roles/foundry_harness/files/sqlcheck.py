@@ -18,7 +18,20 @@ it must have saved first, is decided on the parse tree: every statement, the dat
                          definition is not saved into dwit_backup.* (pg_get_functiondef, pg_get_viewdef,
                          pg_get_triggerdef, a read of pg_policies)
   backup-after-change    a backup comes after the first statement that changes something
+  opaque-call            a call to a function that is neither a read-only built-in nor defined in this file: what it
+                         does cannot be read (cron, vault, storage, net, lo_unlink, an existing public.f() ...)
+  opaque-language        a DO block or function in a language other than sql or plpgsql
+  writes-backup          anything but adding to dwit_backup: update, delete, merge, upsert, truncate, drop, alter or
+                         rename of what is there, or renaming a schema to or from dwit_backup
+  drops-extension        DROP EXTENSION: its tables go with it
+  session-setting        SET/RESET other than timeouts and memory (role, session authorization, replication role)
+  disables-triggers      ALTER TABLE ... DISABLE TRIGGER/RULE or ENABLE REPLICA
+  copy                   COPY
+  rule                   CREATE RULE
   parse-error            the file is not valid SQL
+
+What the parser cannot see is refused, not guessed: views, rules and triggers on the tables a package changes are
+checked by the runner backup in production, in the package's own transaction (autobackup.py).
 
 The threat model is a well-meaning model's mistakes, not an adversary: the real barrier is the apply user and its
 credentials, not this check.
@@ -27,7 +40,7 @@ import re
 
 import pglast
 from pglast import ast
-from pglast.enums import DropBehavior, ObjectType, TransactionStmtKind
+from pglast.enums import AlterTableType, DropBehavior, ObjectType, TransactionStmtKind, VariableSetKind
 from pglast.stream import RawStream
 
 BACKUP_SCHEMA = "dwit_backup"
@@ -39,6 +52,32 @@ NO_SCHEMA_CHANGE = DML + (ast.SelectStmt, ast.DoStmt)
 DYNAMIC_PLPGSQL = ("PLpgSQL_stmt_dynexecute", "PLpgSQL_stmt_dynfors")
 NAMED_DROPS = {ObjectType.OBJECT_TABLE, ObjectType.OBJECT_VIEW, ObjectType.OBJECT_MATVIEW, ObjectType.OBJECT_SEQUENCE,
                ObjectType.OBJECT_FOREIGN_TABLE, ObjectType.OBJECT_TYPE, ObjectType.OBJECT_DOMAIN}
+# Built-ins that read and compute only; a call to anything else must be defined in the same file, where its body is read.
+READ_ONLY_FUNCTIONS = frozenset("""
+abs age array_agg array_append array_cat array_length array_position array_remove array_to_string avg bool_and bool_or
+btrim ceil ceiling char_length coalesce concat concat_ws count current_date current_setting date_part date_trunc
+dense_rank every exists extract first_value floor format format_type gen_random_uuid generate_series greatest
+initcap jsonb_agg jsonb_array_elements jsonb_array_elements_text jsonb_array_length jsonb_build_array
+jsonb_build_object jsonb_each jsonb_each_text jsonb_extract_path jsonb_extract_path_text jsonb_object_agg
+jsonb_object_keys jsonb_set jsonb_strip_nulls jsonb_typeof json_agg json_build_array json_build_object lag last_value
+lead least left length localtimestamp lower lpad ltrim make_date make_interval make_timestamp max md5 min mod now
+nextval currval nullif num_nulls num_nonnulls percentile_cont percentile_disc pg_get_constraintdef
+pg_get_functiondef pg_get_indexdef pg_get_ruledef pg_get_triggerdef pg_get_viewdef pg_notify pg_relation_size
+pg_total_relation_size position power quote_ident quote_literal quote_nullable random rank regexp_match
+regexp_matches regexp_replace regexp_split_to_array regexp_split_to_table repeat replace reverse right round
+row_number row_to_json rpad rtrim sign split_part sqrt starts_with statement_timestamp string_agg string_to_array
+strpos substr substring sum timezone to_char to_date to_json to_jsonb to_number to_regclass to_regproc
+to_regprocedure to_regtype to_timestamp translate trim trunc unnest upper uuid_generate_v4 clock_timestamp
+transaction_timestamp
+""".split())
+SUPABASE_READ_ONLY = frozenset({"auth.uid", "auth.role", "auth.jwt", "auth.email"})
+# Statements that only store an expression for later (a policy, a view, a default): their calls do not run now.
+STORES_EXPRESSIONS = (ast.CreatePolicyStmt, ast.AlterPolicyStmt, ast.ViewStmt, ast.CreateStmt, ast.IndexStmt,
+                      ast.CreateTrigStmt, ast.CreateFunctionStmt, ast.CommentStmt)
+SESSION_SETTINGS = frozenset({"statement_timeout", "lock_timeout", "idle_in_transaction_session_timeout", "work_mem",
+                              "maintenance_work_mem", "client_min_messages", "timezone", "datestyle", "search_path"})
+SWITCHES_OFF = {AlterTableType.AT_DisableTrig, AlterTableType.AT_DisableTrigAll, AlterTableType.AT_DisableTrigUser,
+                AlterTableType.AT_DisableRule, AlterTableType.AT_EnableReplicaTrig, AlterTableType.AT_EnableReplicaRule}
 DROP_KINDS = {
     ObjectType.OBJECT_FUNCTION: "function", ObjectType.OBJECT_PROCEDURE: "function",
     ObjectType.OBJECT_VIEW: "view", ObjectType.OBJECT_MATVIEW: "view",
@@ -165,24 +204,27 @@ def is_true_constant(expr):
 def kind_of_change(stmt):
     """(kind, object name, table) of a function, view, policy or trigger the statement replaces or drops."""
     if isinstance(stmt, ast.CreateFunctionStmt) and stmt.replace:
-        return [("function", names(stmt.funcname)[-1], None)]
+        return [("function", ".".join(names(stmt.funcname)), None)]
     if isinstance(stmt, ast.ViewStmt) and stmt.replace:
-        return [("view", stmt.view.relname, None)]
+        return [("view", ".".join(p for p in (stmt.view.schemaname, stmt.view.relname) if p), None)]
     if isinstance(stmt, ast.CreateTrigStmt) and stmt.replace:
         return [("trigger", stmt.trigname, stmt.relation.relname)]
     if isinstance(stmt, ast.AlterPolicyStmt):
         return [("policy", stmt.policy_name, stmt.table.relname)]
     if isinstance(stmt, ast.AlterFunctionStmt):
-        return [("function", names(stmt.func.objname)[-1], None)]
+        return [("function", ".".join(names(stmt.func.objname)), None)]
     if isinstance(stmt, ast.DropStmt) and stmt.removeType in DROP_KINDS:
         kind = DROP_KINDS[stmt.removeType]
         out = []
         for obj in stmt.objects or ():
             if isinstance(obj, ast.ObjectWithArgs):
-                out.append((kind, names(obj.objname)[-1], None))
+                out.append((kind, ".".join(names(obj.objname)), None))
             else:
                 parts = names(obj if isinstance(obj, (list, tuple)) else [obj])
-                out.append((kind, parts[-1], parts[-2] if kind in ("policy", "trigger") and len(parts) > 1 else None))
+                if kind in ("policy", "trigger"):
+                    out.append((kind, parts[-1], parts[-2] if len(parts) > 1 else None))
+                else:
+                    out.append((kind, ".".join(parts), None))
         return out
     return []
 
@@ -243,6 +285,64 @@ def qualified_targets(stmt):
     return []
 
 
+def language_of(stmt):
+    """The language of a DO block or function, lowercase; None for any other statement."""
+    if isinstance(stmt, ast.DoStmt):
+        for arg in stmt.args or ():
+            if arg.defname == "language":
+                return arg.arg.sval.lower()
+        return "plpgsql"
+    if isinstance(stmt, ast.CreateFunctionStmt):
+        for opt in stmt.options or ():
+            if opt.defname == "language":
+                return opt.arg.sval.lower()
+        return "sql"
+    return None
+
+
+def defined_functions(statements):
+    return {".".join(names(s.funcname)).lower() for s in statements if isinstance(s, ast.CreateFunctionStmt)}
+
+
+def opaque_calls(stmt, defined):
+    """Functions the statement runs now that are neither read-only built-ins nor defined in the file."""
+    if isinstance(stmt, STORES_EXPRESSIONS):
+        return []
+    found = []
+    for node in walk(stmt):
+        if isinstance(node, ast.FuncCall):
+            parts = [p.lower() for p in names(node.funcname)]
+            name = ".".join(parts)
+            if len(parts) == 1 and parts[0] in READ_ONLY_FUNCTIONS or parts[0] == "pg_catalog" and parts[-1] in READ_ONLY_FUNCTIONS:
+                continue
+            if name in SUPABASE_READ_ONLY or name in defined:
+                continue
+            found.append(name)
+    return found
+
+
+def writes_existing_backup(stmt):
+    """Anything that changes what dwit_backup already holds (adding to it is how backups are taken)."""
+    if isinstance(stmt, (ast.UpdateStmt, ast.DeleteStmt, ast.MergeStmt, ast.AlterTableStmt)):
+        return in_backup(stmt.relation)
+    if isinstance(stmt, ast.InsertStmt):
+        return in_backup(stmt.relation) and stmt.onConflictClause is not None
+    if isinstance(stmt, ast.TruncateStmt):
+        return any(in_backup(r) for r in stmt.relations)
+    if isinstance(stmt, ast.DropStmt):
+        if stmt.removeType == ObjectType.OBJECT_SCHEMA:
+            return any(names(o if isinstance(o, (list, tuple)) else [o])[-1] == BACKUP_SCHEMA for o in stmt.objects)
+        return any(not isinstance(o, ast.TypeName) and len(names(o.objname if isinstance(o, ast.ObjectWithArgs) else o if isinstance(o, (list, tuple)) else [o])) > 1
+                   and names(o.objname if isinstance(o, ast.ObjectWithArgs) else o if isinstance(o, (list, tuple)) else [o])[0] == BACKUP_SCHEMA for o in stmt.objects)
+    if isinstance(stmt, ast.RenameStmt):
+        if stmt.renameType == ObjectType.OBJECT_SCHEMA:
+            return BACKUP_SCHEMA in (stmt.subname, stmt.newname)
+        return in_backup(stmt.relation)
+    if isinstance(stmt, ast.AlterObjectSchemaStmt):
+        return in_backup(stmt.relation)
+    return False
+
+
 def sets_search_path(stmt):
     if isinstance(stmt, ast.VariableSetStmt) and (stmt.name or "").lower() == "search_path":
         return True
@@ -286,7 +386,25 @@ def check_apply_sql(text):
     reasons = []
     if dynamic:
         reasons.append("dynamic-sql: EXECUTE inside a DO block or function body cannot be checked; write the statements out")
+    defined = defined_functions(every)
     for stmt in every:
+        for name in opaque_calls(stmt, defined):
+            reasons.append("opaque-call: %s() is not a read-only built-in nor defined in this file, so what it does cannot be read; "
+                           "write its statements out" % name)
+        if language_of(stmt) not in (None, "sql", "plpgsql"):
+            reasons.append("opaque-language: code in %s cannot be read; write it in sql or plpgsql" % language_of(stmt))
+        if writes_existing_backup(stmt):
+            reasons.append("writes-backup: apply.sql may only add to %s, never change, empty, drop or rename what is there" % BACKUP_SCHEMA)
+        if isinstance(stmt, ast.DropStmt) and stmt.removeType == ObjectType.OBJECT_EXTENSION:
+            reasons.append("drops-extension: DROP EXTENSION takes its tables with it")
+        if isinstance(stmt, ast.VariableSetStmt) and (stmt.kind == VariableSetKind.VAR_RESET_ALL or (stmt.name or "").lower() not in SESSION_SETTINGS):
+            reasons.append("session-setting: SET/RESET %s changes who runs the change or what fires; only timeouts and memory may be set" % (stmt.name or "ALL"))
+        if isinstance(stmt, ast.AlterTableStmt) and any(isinstance(c, ast.AlterTableCmd) and c.subtype in SWITCHES_OFF for c in stmt.cmds or ()):
+            reasons.append("disables-triggers: switching triggers or rules off skips what keeps other tables right")
+        if isinstance(stmt, ast.CopyStmt):
+            reasons.append("copy: COPY reads or writes outside the database; use INSERT ... SELECT")
+        if isinstance(stmt, ast.RuleStmt):
+            reasons.append("rule: a rule turns one change into others the check cannot see")
         for schema, table in qualified_targets(stmt):
             if not schema:
                 reasons.append("unqualified-name: %s is written without its schema; name it schema.%s" % (table, table))
