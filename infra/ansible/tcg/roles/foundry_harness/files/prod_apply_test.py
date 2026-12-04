@@ -12,8 +12,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "prod-apply.sh")
 
 FAKE_CURL = r"""#!/bin/bash
-fmt=
-while [ $# -gt 0 ]; do [ "$1" = -w ] && { fmt=$2; shift; }; shift; done
+fmt=; headers=()
+while [ $# -gt 0 ]; do
+  case $1 in -w) fmt=$2; shift;; -H) headers+=("$2"); shift;; esac
+  shift
+done
+[ -z "${FAKE_ECHO_HEADERS:-}" ] || printf 'curl: request headers: %s\n' "${headers[*]}" >&2
 body=$(cat)
 echo "$body" >> "$FAKE_DIR/calls.log"
 calls=$(wc -l < "$FAKE_DIR/calls.log")
@@ -580,6 +584,12 @@ class ProdApply(unittest.TestCase):
         self.assertNotIn(RUNNER_KEY, res.stdout + res.stderr)
         self.assertNotIn(RUNNER_KEY, read(self.tmp.name + "/home/runs.jsonl"))
         self.assertIn("<redacted>", res.stdout)
+
+    def test_what_a_tool_prints_by_itself_is_redacted_too(self):
+        res, _ = self.run_script(env={"FAKE_ECHO_HEADERS": "1"})
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("curl: request headers: Authorization: Bearer <redacted>", res.stderr)
+        self.assertNotIn(RUNNER_KEY, res.stdout + res.stderr)
 
     def test_the_key_is_never_printed(self):
         res, _ = self.run_script()

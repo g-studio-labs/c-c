@@ -1273,7 +1273,7 @@ func (r *TaskRepository) Comments(taskID string) ([]domain.TaskCommentResponse, 
 			Source:       row.Source,
 			Via:          row.Via,
 			Agent: domain.SignedByAgent(row.Via, row.ActorName, domain.AgentStamp{
-				Role: row.AgentRole, Model: row.AgentModel, Session: row.AgentSession}),
+				Name: row.AgentName, Role: row.AgentRole, Model: row.AgentModel, Session: row.AgentSession}),
 			Body:        row.Body,
 			Attachments: att,
 			CreatedAt:   row.CreatedAt,

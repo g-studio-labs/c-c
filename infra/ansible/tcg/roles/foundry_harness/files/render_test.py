@@ -72,6 +72,16 @@ class Rendered(unittest.TestCase):
         self.assertNotIn("SESSION_ROLE", m["env"])
         self.assertEqual(m["env"]["SESSION_CLIENT_PATTERN"], r"\b(?:quillon|marisol)\b")
 
+    def test_managed_settings_deny_and_forbid_bypass_what_a_session_profile_cannot_lift(self):
+        # Managed settings outrank every file a session can write: a deny here holds even if ~/.claude/settings.json or a
+        # repo's .claude/ allows the tool, and bypass mode (the skip-permissions flag) is switched off.
+        perms = json.loads(read(self.out + "/managed-settings.json"))["permissions"]
+        self.assertEqual(perms["disableBypassPermissionsMode"], "disable")
+        for rule in ("Bash(sudo:*)", "Bash(su:*)", "Read(//etc/acme/**)", "Edit(//srv/acme/opt/**)", "Edit(//srv/acme/shared/claude/**)",
+                     "Edit(//srv/acme/home/*/.claude/projects/**)", "Edit(//srv/acme/home/*/.claude/settings*.json)",
+                     "Bash(basecamp:*)", "Bash(git commit --no-gpg" + "-sign:*)"):
+            self.assertIn(rule, perms["deny"], rule)
+
     def test_the_audit_role_can_read_and_propose_but_not_write_run_or_edit(self):
         p = self.profile("audit")["permissions"]
         for tool in ("Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"):
@@ -246,6 +256,8 @@ class Rendered(unittest.TestCase):
                 self.assertEqual(os.stat(p).st_mode & 0o022, 0, p)
             self.assertNotIn("default:", subprocess.run(["getfacl", "-Rpc", runner], capture_output=True, text=True).stdout)
             self.assertTrue(os.stat(queue + "/pending/job").st_mode & 0o020, "pending stays open to the sessions")
+            again = subprocess.run(["bash", "-c", fn + 'close_dir yes "$1"; close_dir no "$2"', "_", runner, queue], capture_output=True, text=True)
+            self.assertEqual(again.stdout, "", "a second apply reports nothing: the default ACL pending keeps is not the queue's own")
         verify = read(os.path.join(ROLE, "../../playbooks/foundry-harness-verify.yml"))
         self.assertIn("reject('search', '=0/0$') | list | length == 0", verify)
 

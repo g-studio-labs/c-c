@@ -88,6 +88,12 @@ spec:
           # credenciales: son una decisión, y encenderla tiene que pasar por una
           # revisión de código y no por un panel.
           env:
+            # Por debajo del límite de 1Gi: el recolector aprieta antes de que
+            # el kubelet mate el pod. Con él se midió el tope de las JPEG que
+            # se enderezan aquí (maxDecodeBytes en imageservice/prepare.go,
+            # command-and-control-629).
+            - name: GOMEMLIMIT
+              value: "700MiB"
             # Encendido el 20-sep-2026, con las fases 1 a 3 hechas y el
             # montador desplegado. Con esto en `false` el backend ni siquiera
             # arranca el reloj: las rutas contestan 503 y la app esconde el

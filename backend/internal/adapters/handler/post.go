@@ -182,13 +182,13 @@ func (h *PostHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	res, err := h.images.UploadFile(r.Context(), header.Filename, header.Header.Get("Content-Type"), data, "posts/"+c.UserID)
+	res, err := storeAttachment(r.Context(), h.images, attachmentUpload{Name: header.Filename, Data: data, Folder: "posts/" + c.UserID})
 	if err != nil {
 		SendErrorResponse(w, http.StatusBadRequest, "Upload rejected", err.Error())
 		return
 	}
 	att := &domain.PostAttachment{
-		UploadedBy: c.UserID, Path: res.Key, FileName: header.Filename,
+		UploadedBy: c.UserID, Path: res.Key, FileName: res.FileName,
 		ContentType: res.ContentType, Bytes: res.Bytes,
 	}
 	if err := h.svc.SaveAttachment(att); err != nil {

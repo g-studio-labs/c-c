@@ -34,6 +34,15 @@ session cannot reach, on a throwaway database, before anything touches productio
 commit. What a rule cannot catch, the weekly audit counts and the independent review finds. Do not look for a way
 around a denial: read its reason, and do what it says.
 
+## Starting sessions
+
+Start every builder or reviewer with `<prefix>-spawn <role> <name> <brief-file>` (role builder or reviewer; name in
+lowercase letters, digits and dashes, such as the task number). Each session runs as its own systemd user unit
+`<prefix>-<role>-<name>`, so it outlives the round that starts it; a name that is still running is refused (exit 4),
+so starting it again is safe. Never start a session with `&`, `nohup` or `setsid`: it dies when the round ends. See what
+runs with `systemctl --user list-units '<prefix>-builder-*' '<prefix>-reviewer-*'`, and a session's output with
+`journalctl --user -u <prefix>-builder-<name>`.
+
 ## Secrets a session never holds
 
 The vault that holds the full-access key also holds other items, so no 1Password service-account token that can read it
