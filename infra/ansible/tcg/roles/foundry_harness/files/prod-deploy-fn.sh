@@ -36,26 +36,25 @@ if [ "$mode" = restore ]; then
   [ -z "$open" ] || { echo "REFUSED: others can write this backup: $(printf '%s' "$open" | head -n1)" >&2; exit 2; }
 fi
 
-cache="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/prod-apply-full.token"
-if [ -s "$cache" ] && [ $(( $(date +%s) - $(stat -c %Y "$cache") )) -lt 43200 ]; then token=$(cat "$cache")
-else
-  : "${FULL_ACCESS_OP_REF:?FULL_ACCESS_OP_REF is not set (the apply credentials file)}"
-  token=$(op read "$FULL_ACCESS_OP_REF" 2>/dev/null)
-  [ -n "$token" ] || { echo "no key (1Password)" >&2; exit 2; }
-  (umask 077; printf '%s' "$token" > "$cache")
-fi
-export SUPABASE_ACCESS_TOKEN=$token
+# The key lives in this shell's memory for one run: no file, and it is passed to curl or the CLI only.
+: "${FULL_ACCESS_OP_REF:?FULL_ACCESS_OP_REF is not set (the apply credentials file)}"
+token=$(op read "$FULL_ACCESS_OP_REF" 2>/dev/null)
+[ -n "$token" ] || { echo "no key (1Password)" >&2; exit 2; }
+supa() { SUPABASE_ACCESS_TOKEN=$token "${cli[@]}" "$@"; }
 
 api() { curl -sS -H "Authorization: Bearer $token" "https://api.supabase.com/v1/projects/$ref/$1"; }
 live_meta() { api "functions/$fn" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(json.dumps(d if d.get("slug") else {}))'; }
 field() { python3 -I -c 'import json,sys; print(json.loads(sys.argv[1]).get(sys.argv[2], ""))' "$1" "$2"; }
 download() {  # $1 = empty dir; leaves supabase/functions/<fn> (and the _shared files it uses) there
-  (cd "$1" && "${cli[@]}" functions download "$fn" --project-ref "$ref" --use-api >/dev/null 2>&1) || return 1
+  (cd "$1" && supa functions download "$fn" --project-ref "$ref" --use-api >/dev/null 2>&1) || return 1
   rm -rf "$1/supabase/.temp"; [ -s "$1/supabase/functions/$fn/index.ts" ]
 }
 deploy_from() {  # $1 = dir, $2 = verify_jwt (true|false)
   local flag=(); [ "$2" = false ] && flag=(--no-verify-jwt)
-  (cd "$1" && "${cli[@]}" functions deploy "$fn" --project-ref "$ref" --use-api --yes "${flag[@]}" 2>&1 | grep -vi token)
+  # npm reads .npmrc and the CLI reads config of the directory it runs in: run from an empty one of ours, aim it at the package.
+  local tool; tool=$(mktemp -d)
+  (cd "$tool" && supa functions deploy "$fn" --project-ref "$ref" --use-api --yes --workdir "$1" "${flag[@]}" 2>&1 | grep -vi token)
+  rm -rf "$tool"
 }
 answers() {  # no 5xx and no connection error on an anonymous call; a cold start gets three tries
   local code i
@@ -99,7 +98,7 @@ before=$(live_meta); v_before=$(field "$before" version)
 if [ "$mode" = restore ]; then
   [ -s "$src/meta.json" ] || { echo "REFUSED: $src is not a backup (no meta.json)" >&2; exit 2; }
   if [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["absent"])' "$src/meta.json")" = True ]; then
-    (cd "$src" && "${cli[@]}" functions delete "$fn" --project-ref "$ref" --yes 2>&1 | grep -vi token) || true
+    (cd "$src" && supa functions delete "$fn" --project-ref "$ref" --yes 2>&1 | grep -vi token) || true
     after=$(live_meta)
     if [ "$after" = "{}" ]; then record ok "$v_before" none "$src" - "function did not exist before; deleted"; exit 0; fi
     record restore-failed "$v_before" "$(field "$after" version)" "$src" - "delete did not take"; exit 1
@@ -112,13 +111,8 @@ fi
 
 [ -s "$src/supabase/functions/$fn/index.ts" ] || { echo "REFUSED: $src/supabase/functions/$fn/index.ts missing" >&2; exit 2; }
 git_note=
-# A package's own repository settings must not run anything with the key around: no environment, no hooks.
-safe_git() { env -i PATH="$PATH" HOME=/nonexistent GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$src" "$@"; }
-if safe_git rev-parse --git-dir >/dev/null 2>&1; then
-  [ -z "$(safe_git status --porcelain -- supabase/functions)" ] || { echo "REFUSED: uncommitted changes under supabase/functions" >&2; exit 2; }
-  git_note="git $(safe_git rev-parse --short HEAD)"
-fi
-env -u SUPABASE_ACCESS_TOKEN deno check "$src/supabase/functions/$fn/index.ts" >/dev/null 2>&1 || { echo "REFUSED: deno check fails on $fn/index.ts" >&2; exit 2; }
+# No git on the package: its repository settings (filters, attributes, a worktree) are commands, and this user holds the key.
+deno check "$src/supabase/functions/$fn/index.ts" >/dev/null 2>&1 || { echo "REFUSED: deno check fails on $fn/index.ts" >&2; exit 2; }
 
 needed=$(cd "$src" && files_of "$src" | xargs grep -ohE 'Deno\.env\.get\("[A-Z0-9_]+"\)!' | grep -oE '"[A-Z0-9_]+"' | tr -d '"' | sort -u || true)
 have=$(api secrets | python3 -I -c 'import json,sys; print("\n".join(s["name"] for s in json.load(sys.stdin)))')

@@ -54,6 +54,7 @@ REHEARSALS = ("dry-run.sql", "ensayo.sql")
 CHANGE_FILE = {"apply": "apply.sql", "restore": "restore.sql"}
 # Files git, npm and yarn read from the directory they run in, and run commands from.
 TOOL_CONFIG = {".git", ".gitattributes", ".gitmodules", ".gitconfig", ".npmrc", ".yarnrc", ".yarnrc.yml"}
+GIT_DIR_MARKS = {"HEAD", "objects", "refs"}
 BACKUP_NAME = re.compile(r"\d{8}T\d{6}Z-v[0-9a-z]+")
 
 
@@ -328,35 +329,39 @@ def copy_tree(src, dst):
 
 def _copy_fd(dfd, src, dst):
     os.makedirs(dst, mode=0o700, exist_ok=True)
-    with os.scandir(dfd) as entries:
-        for entry in entries:
-            target = os.path.join(dst, entry.name)
-            if entry.name in TOOL_CONFIG:
-                raise Refused("tool configuration is not allowed in a package (git, npm and yarn read it while the key is in the environment): %s" % entry.name)
-            if entry.is_symlink():
-                raise Refused("symlinks are not allowed in a package: %s" % entry.name)
-            if entry.is_dir(follow_symlinks=False):
-                try:
-                    sub = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dfd)
-                except OSError:
-                    raise Refused("cannot open %s without following links" % entry.name)
-                try:
-                    _copy_fd(sub, os.path.join(src, entry.name), target)
-                finally:
-                    os.close(sub)
-                continue
+    with os.scandir(dfd) as scan:
+        entries = list(scan)
+    # A git directory without its «.git» name (git still finds it when config says core.worktree).
+    if GIT_DIR_MARKS <= {e.name for e in entries}:
+        raise Refused("a git directory is not allowed in a package: %s" % (os.path.basename(src) or "."))
+    for entry in entries:
+        target = os.path.join(dst, entry.name)
+        if entry.name in TOOL_CONFIG:
+            raise Refused("tool configuration is not allowed in a package (git, npm and yarn read it while the key is in the environment): %s" % entry.name)
+        if entry.is_symlink():
+            raise Refused("symlinks are not allowed in a package: %s" % entry.name)
+        if entry.is_dir(follow_symlinks=False):
             try:
-                fd = os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+                sub = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dfd)
             except OSError:
                 raise Refused("cannot open %s without following links" % entry.name)
-            with os.fdopen(fd, "rb") as f:
-                st = os.fstat(f.fileno())
-                if not stat.S_ISREG(st.st_mode):
-                    raise Refused("only regular files are allowed in a package: %s" % entry.name)
-                if st.st_nlink > 1:
-                    raise Refused("hardlinks are not allowed in a package: %s" % entry.name)
-                with open(target, "wb") as out:
-                    shutil.copyfileobj(f, out)
+            try:
+                _copy_fd(sub, os.path.join(src, entry.name), target)
+            finally:
+                os.close(sub)
+            continue
+        try:
+            fd = os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+        except OSError:
+            raise Refused("cannot open %s without following links" % entry.name)
+        with os.fdopen(fd, "rb") as f:
+            st = os.fstat(f.fileno())
+            if not stat.S_ISREG(st.st_mode):
+                raise Refused("only regular files are allowed in a package: %s" % entry.name)
+            if st.st_nlink > 1:
+                raise Refused("hardlinks are not allowed in a package: %s" % entry.name)
+            with open(target, "wb") as out:
+                shutil.copyfileobj(f, out)
 
 
 def stage(job_dir):

@@ -35,14 +35,10 @@ esac
 for f in $needed; do [ -s "$dir/$f" ] && [ ! -L "$dir/$f" ] || { echo "REFUSED: $dir/$f missing or a link" >&2; exit 2; }; done
 max_bytes=${PROD_APPLY_BACKUP_MAX_BYTES:-268435456}
 
-cache="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/prod-apply-full.token"
-if [ -s "$cache" ] && [ $(( $(date +%s) - $(stat -c %Y "$cache") )) -lt 43200 ]; then token=$(cat "$cache")
-else
-  : "${FULL_ACCESS_OP_REF:?FULL_ACCESS_OP_REF is not set (the apply credentials file)}"
-  token=$(op read "$FULL_ACCESS_OP_REF" 2>/dev/null)
-  [ -n "$token" ] || { echo "no key (1Password)" >&2; exit 2; }
-  (umask 077; printf '%s' "$token" > "$cache")
-fi
+# The key lives in this shell's memory for one run: no file, and it is passed to curl or the CLI only.
+: "${FULL_ACCESS_OP_REF:?FULL_ACCESS_OP_REF is not set (the apply credentials file)}"
+token=$(op read "$FULL_ACCESS_OP_REF" 2>/dev/null)
+[ -n "$token" ] || { echo "no key (1Password)" >&2; exit 2; }
 
 # sql files, joined and wrapped in one transaction; prints the API answer. It succeeds only on a 2xx whose body is the
 # JSON list of rows the query endpoint returns: a dead network, a 401, an HTML error page or an empty body all fail.
