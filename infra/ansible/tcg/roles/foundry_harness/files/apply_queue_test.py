@@ -1536,6 +1536,20 @@ class RealPostgres(Base):
         internal = "create trigger v before update on public.orders for each row execute function suppress_redundant_updates_trigger();\n"
         self.refused_at_backup("update public.orders set secret = 'x' where id = 5;\n", internal, "user-trigger orders.v")
 
+    def test_the_audited_updated_at_trigger_is_allowed_and_nothing_near_it_is(self):
+        # command-and-control-637: routine updated_at stamping is not refused; the allowlist is name + audited body, before row only.
+        def stamp(name="set_updated_at", body="begin new.updated_at = now(); return new; end", when="before update", schema="public", extra=""):
+            return ("create function %s.%s() returns trigger language plpgsql %s as $f$ %s $f$;\n"
+                    "create trigger stamp %s on public.orders for each row execute function %s.%s();\n" % (schema, name, extra, body, when, schema, name))
+        edit = "update public.orders set note = 'x' where id = 5;\n"
+        for variant in (stamp(), stamp(body="begin\n  new.updated_at := now();\n  return new;\nend;"), stamp(name="touch_updated_at", when="before insert or update")):
+            result = self.with_plan(edit, migration=self.MIGRATION + self.ORDERS + variant)
+            self.assertFalse([r for r in result["reasons"] if "user-trigger" in r], result)
+        for why, variant in (("another name", stamp(name="my_stamp")), ("another schema", "create schema app;\n" + stamp(schema="app")),
+                             ("another body", stamp(body="begin new.updated_at = now(); delete from public.audit where true; return new; end")),
+                             ("an AFTER trigger", stamp(when="after update")), ("security definer", stamp(extra="security definer"))):
+            self.refused_at_backup(edit, variant, "auto-backup refused: user-trigger orders.stamp")
+
     def test_a_written_table_missing_before_the_change_is_refused_unless_the_file_creates_it(self):
         self.refused_at_backup("delete from public.ghost where id > 0;\n", "", "auto-backup refused: missing-table \"public\".\"ghost\"")
         self.assertEqual(self.with_plan("create table if not exists public.fresh (id int primary key);\ninsert into public.fresh values (1) on conflict do nothing;\n",
