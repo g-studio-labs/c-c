@@ -112,6 +112,9 @@ def check_sql_package(job_dir, job, mode, plans=None):
         raise Refused("ensayo-error: %s" % err)
     if result["reasons"]:
         raise Refused("; ".join(result["reasons"]))
+    if result["mode"] != "dynamic" and sqlcheck.needs_ensayo(text):
+        raise Refused("needs-migrations: %s changes the schema, and only the ensayo on the repo's migrations (supabase/migrations or "
+                      "job.migrations) shows what that does to the objects around it" % change)
     return result["mode"]
 
 

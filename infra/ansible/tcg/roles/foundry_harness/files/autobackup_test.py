@@ -28,6 +28,12 @@ truncate public.i;"""
         self.assertEqual(self.tables("do $$ begin update private.z set a = 1 where b; end $$;"), [("private", "z")])
         self.assertEqual(self.tables("create function f() returns void language sql as $$ delete from public.q where true $$;"), [("public", "q")])
 
+    def test_tables_changed_inside_a_with_clause_or_a_body_count(self):
+        self.assertEqual(self.tables("with d as (delete from public.q where id > 1 returning *) select count(*) from d;"), [("public", "q")])
+        self.assertEqual(self.tables("create function public.f() returns void language sql begin atomic update public.r set a = 1 where b; end;"), [("public", "r")])
+        self.assertEqual(self.tables("do $$ declare x record; begin for x in update public.s set a = 1 where b returning 1 loop null; end loop; end $$;"), [("public", "s")])
+        self.assertEqual(self.tables("do $$ begin if exists (with d as (delete from public.t where a returning 1) select 1 from d) then null; end if; end $$;"), [("public", "t")])
+
     def test_an_unqualified_name_is_public_and_a_backup_table_is_never_backed_up(self):
         self.assertEqual(self.tables("update items set a = 1 where b; update dwit_backup.t set a = 1;"), [("public", "items")])
 

@@ -6,6 +6,12 @@ in the same transaction as the first apply, before the package's first statement
 same list, puts those rows back and first keeps the rows it replaces in another dwit_backup table: nothing is ever
 overwritten without a copy.
 
+Tables a foreign key with ON DELETE/UPDATE CASCADE, SET NULL or SET DEFAULT ties to those (at any depth) lose or
+change rows too without being named in apply.sql. The backup finds them in pg_constraint, in the same transaction,
+copies each into dwit_backup.auto_<stamp>_c_<hash> and lists it in dwit_backup.auto_<stamp>__cascade; restore-auto
+puts the named tables back first and those children after them, nearest first, so a cascade fired by the restore is
+undone too.
+
 The ensayo proves both on the disposable Postgres: the backup holds the rows the table had before apply (not the ones
 after), and running restore-auto.sql returns the table to them. A copy bigger than MAX_BYTES is refused before anything
 runs. Row backups say nothing about schema changes: those come back with the package's own restore.sql.
@@ -68,6 +74,31 @@ def backup_name(stamp, schema, table):
     return "auto_%s_%s_%s" % (stamp, re.sub(r"[^a-z0-9]", "_", table.lower())[:24], digest)
 
 
+def roots_sql(tables):
+    names = ", ".join(literal(qualified(s, t)) for s, t in tables) or "null"
+    return "array(select to_regclass(x)::oid from unnest(array[%s]::text[]) as x where to_regclass(x) is not null)" % names
+
+
+# Tables a foreign key with a cascading action ties to the roots, at any depth, with the depth they are first reached.
+CHILDREN = """with recursive kids(rel, depth) as (
+    select c.conrelid, 1 from pg_constraint c
+     where c.contype = 'f' and c.confrelid = any(%(roots)s)
+       and (c.confdeltype in ('c', 'n', 'd') or c.confupdtype in ('c', 'n', 'd'))
+    union
+    select c.conrelid, k.depth + 1 from pg_constraint c join kids k on c.confrelid = k.rel
+     where c.contype = 'f' and k.depth < 16
+       and (c.confdeltype in ('c', 'n', 'd') or c.confupdtype in ('c', 'n', 'd'))
+  )
+  select n.nspname as schema_name, cl.relname as table_name, min(k.depth) as depth
+    from kids k join pg_class cl on cl.oid = k.rel join pg_namespace n on n.oid = cl.relnamespace
+   where k.rel <> all(%(roots)s) and n.nspname <> '%(backup)s'
+   group by n.nspname, cl.relname"""
+
+
+def cascade_list(stamp):
+    return "%s.%s" % (sqlcheck.BACKUP_SCHEMA, ident("auto_%s__cascade" % stamp))
+
+
 def backup_sql(tables, stamp):
     out = ["create schema if not exists %s;" % sqlcheck.BACKUP_SCHEMA]
     for schema, table in tables:
@@ -75,40 +106,66 @@ def backup_sql(tables, stamp):
         out.append(
             "do $auto$ begin if to_regclass(%s) is not null then create table %s.%s as select * from %s; end if; end $auto$;"
             % (literal(qualified(schema, table)), sqlcheck.BACKUP_SCHEMA, ident(name), qualified(schema, table)))
+    out.append("""do $auto$
+declare r record; saved text;
+begin
+  create table %(list)s (schema_name text, table_name text, depth int, backup text);
+  for r in %(children)s loop
+    saved := 'auto_%(stamp)s_c_' || substr(md5(r.schema_name || '.' || r.table_name), 1, 8);
+    execute format('create table %(backup)s.%%I as select * from %%I.%%I', saved, r.schema_name, r.table_name);
+    insert into %(list)s values (r.schema_name, r.table_name, r.depth, saved);
+  end loop;
+end $auto$;""" % dict(list=cascade_list(stamp), children=CHILDREN % dict(roots=roots_sql(tables), backup=sqlcheck.BACKUP_SCHEMA),
+                      stamp=stamp, backup=sqlcheck.BACKUP_SCHEMA))
     return "\n".join(out) + "\n"
 
 
 def size_sql(tables):
-    names = ", ".join(literal(qualified(s, t)) for s, t in tables) or "null"
-    return ("select coalesce(sum(pg_total_relation_size(c)), 0)::bigint as bytes from "
-            "(select to_regclass(x) as c from unnest(array[%s]::text[]) as x) s;\n" % names)
+    return ("select coalesce(sum(pg_total_relation_size(c)), 0)::bigint as bytes from ("
+            "select unnest(%(roots)s)::regclass as c union "
+            "select format('%%I.%%I', schema_name, table_name)::regclass from (%(children)s) k) s;\n"
+            % dict(roots=roots_sql(tables), children=CHILDREN % dict(roots=roots_sql(tables), backup=sqlcheck.BACKUP_SCHEMA)))
+
+
+# Every (live, saved) pair of the restore: the named tables first, then the cascade children nearest first.
+PAIRS = """select live, saved from (
+  select 0 as depth, live, saved, ord from unnest(%(named)s) with ordinality as t(live, saved, ord)
+  union all
+  select depth, format('%%I.%%I', schema_name, table_name), format('%(backup)s.%%I', backup), 0 from %(list)s
+   where to_regclass(%(list_lit)s) is not null
+) p where to_regclass(saved) is not null order by depth, ord"""
 
 
 def restore_sql(tables, stamp):
-    """Puts each table back as the automatic backup has it. Columns come from the backup, so a column added since stays
-    null; the rows being replaced are copied to dwit_backup first."""
-    out = ["create schema if not exists %s;" % sqlcheck.BACKUP_SCHEMA]
-    for schema, table in tables:
-        name = backup_name(stamp, schema, table)
-        live, saved = qualified(schema, table), "%s.%s" % (sqlcheck.BACKUP_SCHEMA, ident(name))
-        out.append("""do $auto$
-declare cols text; keep text;
+    """Puts each table back as the automatic backup has it: the named tables, then the children a cascade reached.
+    Columns come from the backup, so a column added since stays null. Every table being replaced is copied to
+    dwit_backup before any of them is touched (a cascade from a parent must not lose a child's current rows)."""
+    lives = ", ".join(literal(qualified(s, t)) for s, t in tables)
+    saveds = ", ".join(literal("%s.%s" % (sqlcheck.BACKUP_SCHEMA, ident(backup_name(stamp, s, t)))) for s, t in tables)
+    named = "array[%s]::text[], array[%s]::text[]" % (lives, saveds)
+    pairs = PAIRS % dict(named=named, backup=sqlcheck.BACKUP_SCHEMA, list=cascade_list(stamp), list_lit=literal(cascade_list(stamp)))
+    # The cascade list may not exist (a backup taken before it was kept): the query reads it only through EXECUTE.
+    return """create schema if not exists %(backup)s;
+do $auto$
+declare r record; cols text; keep text; pairs text;
 begin
-  if to_regclass(%(saved_lit)s) is null then
-    return;
-  end if;
-  if to_regclass(%(live_lit)s) is null then
-    raise exception 'cannot restore %%: the table is gone', %(live_lit)s;
-  end if;
-  keep := format('%%I', 'auto_restore_' || to_char(clock_timestamp(), 'YYYYMMDDHH24MISSUS') || '_' || %(digest)s);
-  execute format('create table %(schema)s.%%s as select * from %%s', keep, %(live_lit)s);
-  select string_agg(format('%%I', attname), ', ' order by attnum) into cols from pg_attribute
-   where attrelid = %(saved_lit)s::regclass and attnum > 0 and not attisdropped;
-  execute 'delete from ' || %(live_lit)s;
-  execute format('insert into %%s (%%s) overriding system value select %%s from %%s', %(live_lit)s, cols, cols, %(saved_lit)s);
-end $auto$;""" % dict(saved_lit=literal(saved), live_lit=literal(live), schema=sqlcheck.BACKUP_SCHEMA,
-                      digest=literal(hashlib.md5(name.encode()).hexdigest()[:8])))
-    return "\n".join(out) + "\n"
+  pairs := case when to_regclass(%(list_lit)s) is null then %(named_only)s else %(pairs_lit)s end;
+  for r in execute pairs loop
+    if to_regclass(r.live) is null then
+      raise exception 'cannot restore %%: the table is gone', r.live;
+    end if;
+    keep := 'auto_restore_' || to_char(clock_timestamp(), 'YYYYMMDDHH24MISSUS') || '_' || substr(md5(r.saved), 1, 8);
+    execute format('create table %(backup)s.%%I as select * from %%s', keep, r.live);
+  end loop;
+  for r in execute pairs loop
+    select string_agg(format('%%I', attname), ', ' order by attnum) into cols from pg_attribute
+     where attrelid = r.saved::regclass and attnum > 0 and not attisdropped;
+    execute 'delete from ' || r.live;
+    execute format('insert into %%s (%%s) overriding system value select %%s from %%s', r.live, cols, cols, r.saved);
+  end loop;
+end $auto$;
+""" % dict(backup=sqlcheck.BACKUP_SCHEMA, list_lit=literal(cascade_list(stamp)), pairs_lit=literal(pairs),
+           named_only=literal("select live, saved from unnest(%s) with ordinality as t(live, saved, ord) where to_regclass(saved) is not null order by ord" % named))
 
 
 def plan(apply_sql, stamp):

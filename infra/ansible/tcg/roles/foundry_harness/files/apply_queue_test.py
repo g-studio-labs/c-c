@@ -42,10 +42,27 @@ IN_CI = os.environ.get("CI") == "true"
 HAVE_PG = bool(ensayo.shutil.which("initdb") and ensayo.shutil.which("psql") and ensayo.shutil.which("pg_ctl"))
 
 
+def fake_rehearse(pkg, migrations, engine_factory=None, base=None, plan=None, change="apply.sql"):
+    """The verdict a clean package gets: dynamic when the package brings migrations, as the real ensayo decides."""
+    found = migrations and os.path.isdir(migrations) and any(n.endswith(".sql") for n in os.listdir(migrations))
+    return {"mode": "dynamic" if found else "static-only", "reasons": []}
+
+
+MIGRATION = "create table public.items (id int primary key, label text);\n"
+DML_ONLY = BACKUP + "update public.items set label = 'x' where label is null;\n"
+
+
 class Base(unittest.TestCase):
+    # The queue's own tests use a clean verdict; the classes that run a real Postgres set this.
+    REAL_ENSAYO = False
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        if not self.REAL_ENSAYO:
+            patcher = mock.patch.object(q.ensayo, "rehearse", side_effect=fake_rehearse)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         q.QUEUE = self.tmp.name + "/queue"
         q.STAGE = self.tmp.name + "/stage"
         q.SCRIPTS = self.tmp.name + "/scripts"
@@ -70,8 +87,10 @@ class Base(unittest.TestCase):
             open(d + "/READY", "w").close()
         return d
 
-    def sql_job(self, name="a", apply=APPLY, drop=(), mode="apply", extra=None, files=None):
+    def sql_job(self, name="a", apply=APPLY, drop=(), mode="apply", extra=None, files=None, migrations=True):
         pkg = {"dry-run.sql": "select 1;", "apply.sql": apply, "restore.sql": "select 2;", "verify.sql": "select 3;"}
+        if migrations and not any(k.startswith("supabase/migrations/") for k in (files or {})):
+            pkg["supabase/migrations/001_base.sql"] = MIGRATION
         pkg.update(files or {})
         for f in drop:
             pkg.pop(f)
@@ -129,10 +148,17 @@ class Queue(Base):
         self.assertFalse(os.path.exists(d))
         self.assertEqual(os.listdir(q.STAGE), [], "the staged copy is removed")
 
-    def test_without_migrations_the_script_is_told_the_ensayo_was_static_only(self):
-        self.sql_job()
+    def test_without_migrations_a_package_that_only_changes_rows_is_static_only(self):
+        self.sql_job(apply=DML_ONLY, migrations=False)
         q.main()
         self.assertEqual(self.rehearsed(), ["static-only"])
+
+    def test_without_migrations_a_package_that_changes_the_schema_is_refused(self):
+        for apply in (APPLY, BACKUP + "alter table public.items add column extra int;\n", BACKUP + "create index items_label on public.items (label);\n"):
+            self.refused("needs-migrations", apply=apply, migrations=False)
+
+    def test_a_restore_that_changes_the_schema_needs_migrations_too(self):
+        self.refused("needs-migrations: restore.sql", mode="restore", migrations=False, files={"restore.sql": BACKUP + "alter table public.items drop column if exists extra;\n"})
 
     def test_a_restore_job_is_checked_and_backed_up_like_an_apply(self):
         self.sql_job(mode="restore", drop=("apply.sql",), files={"restore.sql": BACKUP + "update public.items set label = null where id = 1;\n"})
@@ -240,7 +266,7 @@ class Queue(Base):
         (rec,) = self.records()
         self.assertEqual((rec["task"], rec["kind"], rec["mode"], rec["status"], rec["job"]), ("proj-12", "sql", "apply", "ok", "ok1"))
         self.assertRegex(rec["auto_backup"], r"^\d{14}$")
-        self.assertEqual(rec["ensayo"], "static-only")
+        self.assertEqual(rec["ensayo"], "dynamic")
 
     def test_a_failing_script_leaves_a_failed_record(self):
         self.sql_job()
@@ -586,6 +612,70 @@ class Protocol(Base):
     def test_a_replaced_function_inside_a_do_block_still_needs_its_definition(self):
         self.refused("no-definition-backup", apply=BACKUP + "do $$ begin create or replace function public.k() returns int language sql as 'select 1'; end $$;")
 
+    # --- rev-cc7b, blocker 3: row loss the old check did not see
+
+    def test_refuses_a_delete_hidden_in_a_with_clause(self):
+        self.refused("empties-live-table", apply=BACKUP + "with d as (delete from public.items returning *) select count(*) from d;\n")
+        self.refused("empties-live-table", apply="with d as (delete from public.items returning *) insert into dwit_backup.x select * from d;\n")
+
+    def test_refuses_moving_a_live_table_into_the_backup_schema(self):
+        self.refused("moves-into-backup", apply=BACKUP + "alter table public.items set schema dwit_backup;\ndrop table dwit_backup.items;\n")
+
+    def test_refuses_a_begin_atomic_body_that_empties_a_table(self):
+        self.refused("empties-live-table", apply=BACKUP + "create function public.wipe() returns void language sql begin atomic delete from public.items; end;\nselect public.wipe();\n")
+
+    def test_refuses_plpgsql_that_loops_over_a_delete_or_builds_its_sql(self):
+        self.refused("empties-live-table", apply=BACKUP + "do $$ declare r record; begin for r in delete from public.items returning 1 loop null; end loop; end $$;\n")
+        for body in ("for r in execute 'delete from public.items' loop null; end loop;", "open c for execute 'select 1';", "return query execute 'select 1';"):
+            fn = ("insert into dwit_backup.defs (name, def) select 'g', pg_get_functiondef('public.g()'::regprocedure);\n"
+                  "create or replace function public.g() returns setof int language plpgsql as $$ declare r record; c refcursor; begin %s end $$;\n" % body)
+            self.refused("dynamic-sql", apply=BACKUP + fn)
+
+    def test_refuses_a_delete_hidden_in_a_plpgsql_condition_or_assignment(self):
+        cte = "(with d as (delete from public.items returning 1) select count(*) from d)"
+        self.refused("empties-live-table", apply=BACKUP + "do $$ begin if exists %s then null; end if; end $$;\n" % cte)
+        self.refused("empties-live-table", apply=BACKUP + "do $$ declare n int; begin n := %s; end $$;\n" % cte)
+        self.refused("empties-live-table", apply=BACKUP + "do $$ begin perform %s; end $$;\n" % cte)
+
+    def test_refuses_drop_cascade_and_drop_owned(self):
+        for stmt in ("drop type public.t cascade;", "drop extension pgcrypto cascade;", "drop sequence public.s cascade;", "drop owned by someone;", "drop table public.items cascade;"):
+            self.refused("cascade", apply=BACKUP + stmt + "\n")
+        self.accepted(apply=BACKUP + "drop table if exists dwit_backup.old_1 cascade;\n")
+
+    def test_refuses_any_change_to_search_path(self):
+        for stmt in ("set search_path to app;", "set local search_path = app;", "reset search_path;", "select set_config('search_path', 'app', true);",
+                     "alter role someone set search_path = app;", "alter database postgres set search_path = app;"):
+            self.refused("search-path", apply=BACKUP + stmt + "\nupdate public.items set label = 'x' where id = 1;\n")
+
+    def test_a_function_may_pin_its_own_search_path(self):
+        self.accepted(apply="insert into dwit_backup.defs (name, def) select 'n', pg_get_functiondef('public.n()'::regprocedure);\n"
+                            "create or replace function public.n() returns int language plpgsql security definer set search_path = '' as $$ begin return 1; end $$;\n")
+
+    def test_refuses_a_change_to_a_table_named_without_its_schema(self):
+        for stmt in ("update items set label = 'x' where id = 1;", "delete from items where id = 1;", "insert into items values (3, 'c');",
+                     "alter table items add column z int;", "drop table if exists items;", "create trigger t before update on items for each row execute function public.f();",
+                     "create policy p on items using (true);", "alter table items rename to things;"):
+            self.refused("unqualified-name", apply=BACKUP + stmt + "\n")
+
+    def test_a_rename_before_the_backup_is_a_change_before_the_backup(self):
+        self.refused("backup-after-change", apply="alter table public.items rename column label to name;\n" + BACKUP)
+
+    def test_a_function_created_inside_a_do_block_is_read_too(self):
+        inner = "create function public.w() returns void language plpgsql as $f$ begin delete from public.items; end $f$;"
+        self.refused("empties-live-table", apply=BACKUP + "do $$ begin %s end $$;\n" % inner)
+
+    def test_every_reason_is_reported_not_only_the_first(self):
+        self.refused("search-path", apply="set search_path to app;\ndelete from items;\n")
+        self.refused("unqualified-name", apply="set search_path to app;\ndelete from items;\n")
+
+    # --- rev-cc7b, blocker 4: functions that return something
+
+    def test_accepts_plpgsql_functions_that_return_a_trigger_a_value_or_a_set(self):
+        for returns, body in (("trigger", "begin new.updated_at = now(); return new; end"), ("int", "begin return 1; end"),
+                              ("setof int", "begin return query select 1; end"), ("table (a int)", "begin return query select 1; end")):
+            self.accepted(apply="insert into dwit_backup.defs (name, def) select 'touch', pg_get_functiondef('public.touch()'::regprocedure);\n"
+                                "create or replace function public.touch() returns %s language plpgsql as $$ %s $$;\n" % (returns, body))
+
     def test_the_full_good_package_is_accepted(self):
         self.accepted()
 
@@ -703,6 +793,8 @@ class Ensayo(unittest.TestCase):
 class EnsayoService(Base):
     """The apply user only sends the package to the ensayo service and reads its verdict."""
 
+    REAL_ENSAYO = True
+
     def serve_once(self, rehearse_fn):
         path = os.path.join(os.environ.get("SESSION_ENSAYO_SOCKET_DIR") or self.tmp.name, "e-%d.sock" % os.getpid())
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -793,6 +885,8 @@ class Entrypoints(unittest.TestCase):
 class EnsayoIsolation(Base):
     """What a package runs in the ensayo cannot reach the apply user's credentials (rev-cc7b, blocker 1)."""
 
+    REAL_ENSAYO = True
+
     SECRETS = {"OP_SERVICE_ACCOUNT_TOKEN": "ops_invented_secret", "FULL_ACCESS_OP_REF": "op://invented/full_access/credential"}
 
     def setUp(self):
@@ -838,6 +932,8 @@ class EnsayoIsolation(Base):
 @unittest.skipUnless(HAVE_PG or IN_CI, "needs the PostgreSQL server binaries (initdb, pg_ctl, psql)")
 class RealPostgres(Base):
     """The ensayo against a real Postgres: the event trigger and the truncate trigger really fire."""
+
+    REAL_ENSAYO = True
 
     MIGRATION = "create table public.items (id int primary key, label text);\ninsert into public.items values (1, 'a'), (2, null);\n"
 
@@ -960,12 +1056,54 @@ class RealPostgres(Base):
             engine.psql("select tablename from pg_tables where tablename like 'auto_restore_%'")[1].strip()))
         self.assertEqual(out.strip(), "changed,changed")
 
+    def test_a_backup_from_before_the_cascade_list_still_restores_and_skips_a_table_the_apply_created(self):
+        engine = ensayo.LocalPostgres(self.tmp.name)
+        self.addCleanup(engine.stop)
+        engine.start()
+        apply = "create table if not exists public.fresh (a int);\ndelete from public.fresh where a > 0;\nupdate public.items set label = 'changed';\n"
+        plan = autobackup.plan(apply, "20990101000000")
+        self.assertIn(("public", "fresh"), plan["tables"])
+        self.assertEqual(engine.psql(ensayo.SHIM, True, admin=True)[0], 0)
+        for sql in (self.MIGRATION, plan["backup"] + apply, "drop table %s;\n" % autobackup.cascade_list("20990101000000")):
+            self.assertEqual(engine.psql(sql, True)[0], 0)
+        rc, out = engine.psql(plan["restore"], True)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("changed", engine.psql("select string_agg(coalesce(label, '-'), ',') from public.items")[1])
+
     def test_the_queue_hands_the_script_a_plan_the_ensayo_has_proved(self):
         self.package(BACKUP + "update public.items set label = 'x' where label is null;\n")
         q.main()
         self.assertEqual(len(os.listdir(q.QUEUE + "/done")), 1, self.result("failed") if os.path.isdir(q.QUEUE + "/failed") else "")
         self.assertIn(autobackup.backup_name(slurp(os.path.join(q.SCRIPTS, "stamp-prod-apply.sh")).strip(), "public", "items"),
                       slurp(os.path.join(q.SCRIPTS, "last-auto-backup.sql")))
+
+    def test_children_a_cascade_reaches_are_backed_up_and_restored_after_their_parents(self):
+        engine = ensayo.LocalPostgres(self.tmp.name)
+        self.addCleanup(engine.stop)
+        engine.start()
+        schema = (self.MIGRATION + "create table public.orders (id int primary key, item int references public.items (id) on delete cascade);\n"
+                  "create table public.lines (id int primary key, order_id int references public.orders (id) on delete cascade);\n"
+                  "create table public.notes (id int primary key, item int references public.items (id) on delete set null);\n"
+                  "insert into public.orders values (10, 1), (20, 2);\ninsert into public.lines values (100, 10), (200, 20);\ninsert into public.notes values (7, 1);\n")
+        self.assertEqual(engine.psql(ensayo.SHIM, True, admin=True)[0], 0)
+        self.assertEqual(engine.psql(schema, True)[0], 0)
+        state = "select (select string_agg(id || ':' || coalesce(label, ''), ',' order by id) from public.items), (select string_agg(id::text, ',' order by id) from public.orders), " \
+                "(select string_agg(id::text, ',' order by id) from public.lines), (select string_agg(id || ':' || coalesce(item::text, '-'), ',' order by id) from public.notes)"
+        before = engine.psql(state)[1]
+        apply = "delete from public.items where id = 1;\n"
+        plan = autobackup.plan(apply, "20990101000000")
+        self.assertEqual(plan["tables"], [("public", "items")])
+        rc, out = engine.psql(plan["backup"] + apply, True)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(engine.psql("select string_agg(table_name || '@' || depth, ',' order by depth, table_name) from dwit_backup.auto_20990101000000__cascade")[1].strip(),
+                         "notes@1,orders@1,lines@2")
+        self.assertNotEqual(engine.psql(state)[1], before)
+        rc, out = engine.psql(plan["restore"], True)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(engine.psql(state)[1], before)
+        rc, out = engine.psql(plan["size"])
+        self.assertEqual(rc, 0, out)
+        self.assertGreater(int(out.strip()), 0)
 
     def test_the_engine_directory_is_removed_afterwards(self):
         self.rehearse(BACKUP)
