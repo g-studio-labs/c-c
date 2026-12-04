@@ -26,10 +26,14 @@ def notice(row):
                 "Nadie contesta avisos de permiso en el servidor, así que se negó. Pedido: `%s`. Si hace falta, ajusta el perfil del rol." % row.get("detail", ""))
     if row.get("kind") == "unit-failed":
         unit = row.get("unit", "?")
+        look = "Para ver por qué: `journalctl --user -u %s` como ese usuario." % unit
+        if not row.get("stopped"):
+            return ("Falló una corrida de una unidad del servidor: %s" % unit,
+                    "Una corrida terminó con error (usuario %s); su timer la lanza otra vez. %s" % (row.get("user", "?"), look))
         retry = " Se vuelve a intentar sola en 30 min." if row.get("retry") else ""
         return ("Una unidad del servidor se detuvo: %s" % unit,
-                "systemd la paró tras fallar varias veces seguidas (usuario %s).%s Para ver por qué: `journalctl --user -u %s` como ese usuario. "
-                "Para arrancarla ya: `systemctl --user reset-failed %s && systemctl --user start %s`." % (row.get("user", "?"), retry, unit, unit, unit))
+                "systemd la paró tras fallar varias veces seguidas (usuario %s).%s %s "
+                "Para arrancarla ya: `systemctl --user reset-failed %s && systemctl --user start %s`." % (row.get("user", "?"), retry, look, unit, unit))
     data = row.get("data") or {}
     return ("Un aviso de cac no tiene dueño en el reparto: %s" % row.get("type", "evento"),
             "Evento %s (%s). Añade su frente a reparto.yml o atiéndelo." % (row.get("id", "?"), json.dumps(data)[:200]))
@@ -131,7 +135,7 @@ def post(base, token, title, body, org=""):
 def flush(outbox, shared, send):
     sent = 0
     if os.path.isdir(outbox):
-        for name in sorted(os.listdir(outbox)):
+        for name in sorted(n for n in os.listdir(outbox) if n.endswith(".json")):
             path = os.path.join(outbox, name)
             with open(path) as f:
                 row = json.load(f)

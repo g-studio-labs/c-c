@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""OnFailure= handler of the harness units: a unit that systemd stopped becomes a cac notice (Por atender).
+"""OnFailure= handler of the harness units: a unit that stays down becomes a cac notice (Por atender).
 
-Writes one row to SESSION_OUTBOX, which outbox.py turns into the notice. A unit that restarts on its own
-(Restart=always: the listener, the router) stopped because it hit its start limit, and a short cac outage would then
-leave it stopped for good, so it is started again in 30 min. A oneshot (the round) is not: its timer runs it again.
+Writes one row to SESSION_OUTBOX, which outbox.py turns into the notice. systemd triggers OnFailure= on every failed
+exit of a Restart=always unit (the listener, the router), also the ones it restarts by itself, so for those only the
+stop at the start limit counts. A short cac outage would leave such a unit stopped for good, so it is started again
+in 30 min. A oneshot (the round) is told as one failed run: its timer runs it again. One notice per unit an hour.
 """
 import json
 import os
@@ -16,36 +17,59 @@ ROOT = os.environ.get("SESSION_ROOT") or os.path.dirname(os.path.dirname(os.path
 SHARED = os.environ.get("SESSION_SHARED", ROOT + "/shared")
 UNIT = re.compile(r"[A-Za-z0-9@_.:-]+\.service")
 RETRY = "30min"
+QUIET = 3600
 
 
 def systemctl(action, *args):
     if action == "show":
-        return subprocess.run(["systemctl", "--user", "show", "-p", "Restart", "--value", args[0]], capture_output=True, text=True, timeout=10).stdout.strip()
+        out = subprocess.run(["systemctl", "--user", "show", "-p", "Restart", "-p", "Result", args[0]], capture_output=True, text=True, timeout=10).stdout
+        return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
     subprocess.run(["systemd-run", *args], check=True, capture_output=True, timeout=10)
-    return ""
+    return {}
 
 
-def main(argv, outbox=None, user=None, run=systemctl):
+def told_lately(outbox, unit, now):
+    stamp = os.path.join(outbox, ".unit-failed-" + unit)
+    try:
+        if now - os.path.getmtime(stamp) < QUIET:
+            return True
+    except OSError:
+        pass
+    with open(stamp, "w"):
+        pass
+    os.utime(stamp, (now, now))
+    return False
+
+
+def main(argv, outbox=None, user=None, run=systemctl, now=None):
     unit = argv[1] if len(argv) > 1 else ""
     if not UNIT.fullmatch(unit) or ".." in unit:
         print("unit_failed: refusing unit name %r" % unit, file=sys.stderr)
         return 2
     outbox = outbox or os.environ.get("SESSION_OUTBOX", SHARED + "/outbox")
+    now = time.time() if now is None else now
     try:
-        retry = run("show", unit) == "always"
+        state = run("show", unit)
     except (OSError, subprocess.SubprocessError):
-        retry = False
-    row = {"kind": "unit-failed", "unit": unit, "user": user or os.environ.get("USER", "?"), "retry": retry,
-           "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-    os.makedirs(outbox, exist_ok=True)
-    with open(os.path.join(outbox, "unit-failed-%d-%s.json" % (time.time_ns(), unit)), "w") as f:
-        json.dump(row, f)
-    if retry:
+        state = {}
+    stopped = state.get("Restart") == "always"
+    if stopped and state.get("Result") != "start-limit-hit":
+        return 0
+    retry = False
+    if stopped:
         try:
             run("run", "--user", "--on-active=" + RETRY, "--collect", "--unit=retry-" + unit[:-len(".service")], "/bin/sh", "-c",
                 "systemctl --user reset-failed %s; systemctl --user start %s" % (unit, unit))
+            retry = True
         except (OSError, subprocess.SubprocessError) as e:
             print("unit_failed: could not schedule the retry: %s" % e, file=sys.stderr)
+    os.makedirs(outbox, exist_ok=True)
+    if told_lately(outbox, unit, now):
+        return 0
+    row = {"kind": "unit-failed", "unit": unit, "user": user or os.environ.get("USER", "?"), "stopped": stopped, "retry": retry,
+           "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))}
+    with open(os.path.join(outbox, "unit-failed-%d-%s.json" % (time.time_ns(), unit)), "w") as f:
+        json.dump(row, f)
     return 0
 
 
