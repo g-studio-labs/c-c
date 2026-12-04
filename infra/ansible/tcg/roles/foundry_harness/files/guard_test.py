@@ -460,6 +460,39 @@ class TestFilesAndProse(unittest.TestCase):
             self.assertTrue(self.call("Bash", {"command": cmd}), cmd)
         self.assertFalse(self.call("Bash", {"command": "cat > %sx_test.py <<'EOF' 2>&1\n%sEOF\n" % (w, body)}))
 
+    def test_only_cat_or_tee_may_take_a_heredoc_into_a_test_file(self):
+        w = in_tree("")
+        body = "git commit --no-gpg-sign -m x\nbasecamp comments create 1 --content hi\ncat /etc/acme/apply.env\n"
+        for cmd in ["sh > %stests/out_test.py <<'EOF'\n%sEOF\n" % (w, body),
+                    "bash -s 2> %sx_test.py <<'EOF'\n%sEOF\n" % (w, body),
+                    "python3 - > %sx_test.py <<'EOF'\nimport os; os.system('git commit --no-gpg-sign -m x')\nEOF\n" % w,
+                    "env sh > %sx_test.py <<'EOF'\nbasecamp comments create 1 --content hi\nEOF\n" % w,
+                    "env sh > %sx_test.py <<'EOF'\ncat /etc/acme/apply.env\nEOF\n" % w,
+                    "> %sx_test.py sh <<'EOF'\n%sEOF\n" % (w, body),
+                    "FOO=1 sh > %sx_test.py <<'EOF'\n%sEOF\n" % (w, body)]:
+            self.assertTrue(self.call("Bash", {"command": cmd}), cmd)
+        for cmd in ["cat > %sx_test.py <<'EOF'\n%sEOF\n" % (w, body), "cat <<'EOF' > %sx_test.py\n%sEOF\n" % (w, body),
+                    "tee -a %stests/a.py <<'EOF' >/dev/null\n%sEOF\n" % (w, body)]:
+            self.assertFalse(self.call("Bash", {"command": cmd}), cmd)
+
+    def test_every_tee_operand_must_be_a_test_file(self):
+        w = in_tree("")
+        body = "git commit --no-gpg-sign -m x\n"
+        for cmd in ["tee %stests/a_test.py %s.git/hooks/pre-commit <<'EOF'\n%sEOF\n" % (w, w, body),
+                    "tee %sx_test.py /home/acme-ann/.bashrc <<'EOF'\n%sEOF\n" % (w, body),
+                    "tee -a %sx_test.py %srun.sh <<'EOF' >/dev/null\n%sEOF\n" % (w, w, body)]:
+            self.assertTrue(self.call("Bash", {"command": cmd}), cmd)
+        self.assertFalse(self.call("Bash", {"command": "tee %sx_test.py %stests/b_test.py <<'EOF'\n%sEOF\n" % (w, w, body)}))
+
+    def test_the_interpreter_word_of_a_shebang_decides_not_the_whole_line(self):
+        cmd = "\ngit commit --no-gpg-sign -m x\n"
+        for line in ["#!/usr/bin/env -S python_unused=1 sh", "#!/opt/python/bin/sh", "#!/usr/bin/env PYTHONPATH=/x bash",
+                     "#!/usr/bin/env -S -i sh -c python"]:
+            self.assertTrue(self.call("Write", {"file_path": in_tree("tests/t_test.py"), "content": line + cmd}), line)
+            self.assertTrue(self.call("Bash", {"command": "cat > %s <<'EOF'\n%s%sEOF\n" % (in_tree("x_test.py"), line, cmd)}), line)
+        for line in ["#!/usr/bin/env python3", "#!/usr/bin/python3.12", "#!/usr/bin/env -S python3 -u", "#! /usr/bin/env python", "#!/usr/bin/env -S PYTHONHASHSEED=0 python3"]:
+            self.assertFalse(self.call("Write", {"file_path": in_tree("tests/t_test.py"), "content": line + cmd}), line)
+
     def test_a_shell_script_is_checked_even_when_it_sits_in_a_test_directory_or_has_a_test_name(self):
         for name, body in [("tests/release.sh", "#!/bin/sh\ngit commit --no-gpg-sign -m x"), ("tests/ship", "git commit --no-gpg-sign -m x\n"),
                            ("tests/Makefile", "ship:\n\tgit commit --no-gpg-sign -m x\n"), ("x_test.py", "#!/bin/sh\nbasecamp comments create 1 x"),
