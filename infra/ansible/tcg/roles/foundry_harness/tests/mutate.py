@@ -564,7 +564,8 @@ def main(argv):
             with open(path, "w") as f:
                 f.write(original.replace(old, new, 1))
             try:
-                res = subprocess.run([PYTHON, "-W", "ignore", "-m", "unittest", module], cwd=FILES, env=env, capture_output=True, text=True, timeout=300)
+                # -f: the first red test already kills the mutant; the rest of the module would only cost time.
+                res = subprocess.run([PYTHON, "-W", "ignore", "-m", "unittest", "-f", module], cwd=FILES, env=env, capture_output=True, text=True, timeout=300)
             except subprocess.TimeoutExpired:
                 res = type("R", (), {"returncode": 1})()
         finally:
