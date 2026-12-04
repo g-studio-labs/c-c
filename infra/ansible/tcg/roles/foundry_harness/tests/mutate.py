@@ -299,7 +299,7 @@ M = [
     ('render: the check ignores a service-account token as a Claude token', PLAYBOOKS, 'foundry-harness-verify.yml', 'bad += 1 if text.startswith("ops_") or "op://" in text else 0', 'bad += 0', 'render_test'),
     ('render: a token for a non-user is accepted', FILES, '../tasks/prefix.yml', "      - foundry_harness_claude_tokens.keys() | difference(foundry_harness_users) | length == 0\n", "", 'render_test'),
     ('render: an entry without an item is accepted', FILES, '../tasks/prefix.yml', "      - foundry_harness_claude_tokens.values() | selectattr('item', 'defined') | list | length == foundry_harness_claude_tokens | length\n", "", 'render_test'),
-    ('render: the full-access item is accepted for a session', FILES, '../tasks/prefix.yml', "      - foundry_harness_claude_tokens.values() | map(attribute='item') | select('search', '(?i)full.?access') | list | length == 0\n", "", 'render_test'),
+    ('render: the full-access item is accepted for a session', FILES, '../tasks/prefix.yml', "      - foundry_harness_claude_tokens.values() | map(attribute='item', default='') | select('search', '(?i)full.?access') | list | length == 0\n", "", 'render_test'),
     ('render: a service-account token is accepted for the publish user', FILES, '../tasks/prefix.yml', "      - foundry_harness_publish_env.keys() | select('search', '(?i)^OP_|SERVICE_ACCOUNT') | list | length == 0\n", "", 'render_test'),
     ('prod-apply: any user may run the script', FILES, 'prod-apply.sh', 'if [ -e "$required_user_file" ] && [', 'if false && [', 'prod_apply_test'),
     ('prod-deploy-fn: any user may run the script', FILES, 'prod-deploy-fn.sh', 'if [ -e "$required_user_file" ] && [', 'if false && [', 'prod_apply_test'),
