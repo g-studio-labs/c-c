@@ -506,7 +506,7 @@ la `ref` lista). `cac#N` se sigue entendiendo, pero ya no se escribe.
 - **El texto que lee una persona no es código**: va en su idioma, y vive en los
   catálogos de `app/src/locales/`, nunca en un identificador.
 - Commits de una sola línea, sin trailers ni líneas de atribución, firmados.
-- Se commitea directo a `main`.
+- Nada entra a `main` sin PR: el ruleset «main merge gate» rechaza el push directo y pide el check `harness`; se fusiona por la cola de fusión (squash), que corre las mutaciones una vez por tanda. Quitarlo es borrar ese ruleset en la configuración del repo.
 - `STATUS.md` es el doc de seguimiento: actualízalo al empezar o terminar algo,
   o al cambiar de rumbo.
 
