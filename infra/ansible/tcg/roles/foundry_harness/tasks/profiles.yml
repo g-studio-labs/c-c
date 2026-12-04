@@ -23,6 +23,7 @@
     - {src: round, dest: round}
     - {src: audit-run, dest: audit-run}
     - {src: onboard, dest: onboard}
+    - {src: spawn, dest: spawn}
   loop_control: {label: "{{ item.dest }}"}
 
 - name: Environment the units read (no secrets)

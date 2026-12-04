@@ -50,8 +50,8 @@ class Spawn(unittest.TestCase):
         self.assertEqual(len(run), 1, calls)
         self.assertIn("--user --unit=acme-builder-636 --collect", run[0])
         self.assertIn("--property=WorkingDirectory=" + self.tmp.name + "/work", run[0])
-        self.assertIn(os.path.join(self.tmp.name, "acme/opt/bin/acme-claude") + " builder -p", run[0])
-        self.assertIn(self.brief, run[0], "the brief path stays on the command line, so the session can be found by it")
+        self.assertIn(os.path.join(self.tmp.name, "acme/opt/bin/acme-claude") + " builder " + self.brief, run[0],
+                      "the launcher with the role, and the brief path on the command line, so the session can be found by it")
 
     def test_a_name_already_running_is_not_started_again(self):
         res, calls = self.run_spawn("builder", "636", self.brief, state="active")

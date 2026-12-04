@@ -487,6 +487,12 @@ M = [
     ('envtoml: the runner key is not redacted', FILES, 'prod-apply.sh', 'vals = {v for k, v in os.environ.items() if re.search(r"TOKEN|SECRET|PASSWORD|KEY|CREDENTIAL", k, re.I) and len(v) >= 6}', 'vals = {v for k, v in os.environ.items() if k == "OP_SERVICE_ACCOUNT_TOKEN"}', 'prod_apply_test'),
     ('envtoml: the apply log keeps secrets', FILES, 'prod-apply.sh', 'a1=$(printf \'%s\' "$a1" | redact);', 'a1=$a1;', 'prod_apply_test'),
     ('envtoml: the key reaches every child of the deploy script', FILES, 'prod-deploy-fn.sh', 'redact() {\n  RUNNER_SECRET=$token python3', 'export RUNNER_SECRET=$token\nredact() {\n  python3', 'prod_apply_test'),
+    ('spawn: a running name is started again', FILES, 'spawn', 'if systemctl --user is-active --quiet "$unit"; then echo "already running: $unit" >&2; exit 4; fi\n', '', 'spawn_test'),
+    ("spawn: the session stays in the round's cgroup", FILES, 'spawn', 'systemd-run --user --unit="$unit" --collect', 'systemd-run --user --scope --unit="$unit" --collect', 'spawn_test'),
+    ('spawn: a failed unit of the same name blocks a new start', FILES, 'spawn', 'systemctl --user reset-failed "$unit" 2>/dev/null || true\n', '', 'spawn_test'),
+    ('spawn: any role may be started', FILES, 'spawn', 'case $role in builder|reviewer) ;; *) echo "role must be builder or reviewer" >&2; exit 2;; esac\n', '', 'spawn_test'),
+    ('spawn: any name is accepted', FILES, 'spawn', '[[ $name =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]] || { echo "name must be lowercase letters, digits and dashes" >&2; exit 2; }\n', '', 'spawn_test'),
+    ('spawn: the round prompt does not say how to start sessions', FILES, 'policy.md', 'Start every builder or reviewer with `<prefix>-spawn <role> <name> <brief-file>`', 'Start every builder or reviewer', 'spawn_test'),
 ]
 
 
