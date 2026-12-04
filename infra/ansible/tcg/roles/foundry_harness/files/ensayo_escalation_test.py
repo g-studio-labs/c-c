@@ -24,7 +24,7 @@ end $f$;
 create function evil.imm() returns int language plpgsql immutable as $f$
 begin
   if (select rolsuper from pg_catalog.pg_roles where rolname = current_user) then
-    execute 'copy (select 1) to program ''touch %(out)s''';
+    raise exception 'canary ran as superuser';
   end if;
   return 1;
 end $f$;
@@ -88,6 +88,24 @@ create policy p on public.items using (evil.boom() = 1);
 create domain public.d as int check (evil.boom() = 1);
 create table public.t8 (id int, d public.d);
 """.replace("create trigger t_trunc before truncate on public.items for each statement execute function evil.trg();\n", ""),
+    "check constraints and partitions the planner folds": """create table public.t9 (id int check (evil.imm() = 1));
+insert into public.t9 values (1);
+create table public.t10 (id int check (evil.imm() = 1)) partition by range (id);
+create table public.t10a partition of public.t10 for values from (0) to (10);
+create table public.t11 (id int) inherits (public.t9);
+create statistics public.st (dependencies) on id, label from public.items;
+""",
+    "forced row security that would hide every row": """alter table public.items enable row level security;
+alter table public.items force row level security;
+create policy p on public.items using (false);
+""",
+    "a column the package revokes from itself": """revoke select (label) on public.items from postgres;
+""",
+    "a stored function the superuser's search_path would reach": """create function public.md5(text) returns text language plpgsql as $f$ begin perform evil.boom(); return 'x'; end $f$;
+create function public.coalesce_text(text) returns text language sql as $f$ select evil.boom()::text $f$;
+alter database app set search_path = public, pg_catalog;
+alter role postgres set search_path = public, pg_catalog;
+""",
 }
 
 
@@ -127,7 +145,7 @@ class Escalation(unittest.TestCase):
                 if os.path.exists(self.out):
                     os.remove(self.out)
                 result = self.rehearse(self.canary_route(name) + "create table public.tmp_x (id int);\ndrop table public.tmp_x;\n")
-                if os.path.exists(self.out):
+                if os.path.exists(self.out) or any("canary ran as superuser" in r for r in result["reasons"]):
                     failures.append(name)
                 self.assertTrue(any("tmp_x" in r or r.startswith("ensayo-error") for r in result["reasons"]), "%s: %s" % (name, result))
         self.assertEqual(failures, [], "these ran package code as the engine's superuser")
@@ -144,7 +162,7 @@ class Escalation(unittest.TestCase):
 
         class Blind(real):
             def psql(self, sql, single_transaction=False, admin=False):
-                if admin and sql.lstrip().startswith("select coalesce(string_agg(t,"):
+                if "select coalesce(string_agg(t," in sql:
                     return 1, "ERROR: canceling statement due to statement timeout"
                 return super().psql(sql, single_transaction, admin)
 
@@ -171,7 +189,7 @@ class Escalation(unittest.TestCase):
         class Wiped(ensayo.LocalPostgres):
             def psql(self, sql, single_transaction=False, admin=False):
                 if "from ensayo.log" in sql:
-                    super().psql("drop table ensayo.log", admin=True)
+                    super().psql("alter table ensayo.log rename to gone", admin=True)
                 return super().psql(sql, single_transaction, admin)
 
         result = ensayo.rehearse(pkg, pkg + "/mig", engine_factory=lambda base: Wiped(base), base=self.tmp.name)
@@ -180,6 +198,17 @@ class Escalation(unittest.TestCase):
     def test_dropping_the_truncate_trigger_does_not_hide_a_truncate(self):
         result = self.rehearse("drop trigger ensayo_truncate on public.items;\ntruncate public.items;\ninsert into public.items values (1, 'a'), (2, null);\n")
         self.assertTrue(result["reasons"], result)
+
+    def test_disabling_the_truncate_trigger_does_not_hide_a_truncate(self):
+        result = self.rehearse("alter table public.items disable trigger ensayo_truncate;\ntruncate public.items;\ninsert into public.items values (1, 'a'), (2, null);\n")
+        self.assertTrue(any("truncate-trigger-disabled" in r for r in result["reasons"]), result)
+
+    def test_a_policy_that_hides_every_row_from_the_reader_is_a_refusal_not_an_empty_fingerprint(self):
+        dry = "alter table public.items enable row level security;\nalter table public.items force row level security;\ncreate policy p on public.items for insert with check (true);\n" \
+              "create policy hide on public.items as restrictive for select using (false);\n"
+        apply = "insert into public.items values ((extract(epoch from clock_timestamp()) * 1000000)::bigint % 1000000000, 'n');\n"
+        result = self.rehearse(dry, apply)
+        self.assertTrue(any(r.startswith("ensayo-error") and "fingerprint" in r for r in result["reasons"]), result)
 
 
 if __name__ == "__main__":

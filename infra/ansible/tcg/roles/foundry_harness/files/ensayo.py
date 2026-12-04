@@ -8,7 +8,8 @@ is nothing to rehearse on: the static check is all there is and the answer says 
 
 Isolation: the package's SQL is code from a session. It runs as `postgres`, a role that is not a superuser (as on
 Supabase), so COPY ... PROGRAM and server files are out of reach; only the instruments run as the engine's own
-superuser. The server listens on a unix socket in a 0700 directory, never on TCP, and it and every client start with
+superuser, and the superuser never reads a package's tables (a cast, a policy or an index expression there would run the
+package's code with its rights): the fingerprints are read as the package's own role. The server listens on a unix socket in a 0700 directory, never on TCP, and it and every client start with
 an environment of PATH and locale only. On a host the ensayo runs in its own service (`--serve` on a socket,
 DynamicUser, PrivateNetwork, no credentials file); the apply user only sends the package and reads the verdict.
 
@@ -67,6 +68,9 @@ begin
        and not r.is_temporary then
       insert into ensayo.log (kind, object) values ('drop', pg_catalog.concat_ws(' ', r.object_type, r.object_identity));
     end if;
+    if r.object_type operator(pg_catalog.=) 'trigger'::text and r.object_identity operator(pg_catalog.~~) 'ensayo\\_truncate on %'::text then
+      insert into ensayo.log (kind, object) values ('truncate-trigger-dropped', r.object_identity);
+    end if;
   end loop;
 end $$;
 create event trigger ensayo_drop on sql_drop execute function ensayo.on_drop();
@@ -85,20 +89,33 @@ begin
 end $$;
 """
 INSTRUMENT_OIDS = "select oid from pg_catalog.pg_proc where oid operator(pg_catalog.=) 'ensayo.on_truncate()'::pg_catalog.regprocedure"
-ROWS = """
-select coalesce(string_agg(t, '|' order by t), '') from (
-  select schemaname || '.' || tablename || ':' ||
-         (xpath('/row/c/text()', query_to_xml(format('select md5(coalesce(string_agg(x::text, %L order by x::text), %L)) as c from %I.%I x', ',', '', schemaname, tablename), false, true, '')))[1]::text as t
-  from pg_tables where schemaname not in ('pg_catalog', 'information_schema', 'dwit_backup', 'ensayo')
+# The fingerprints read the package's tables, and reading runs package code: a cast on the row type, an immutable
+# function in an index expression or a check constraint (the planner folds it), a policy. So they run as the package's
+# own role and never as the superuser, under settings the package cannot move: row security off (a policy that would
+# filter the read is an error, not a smaller answer), no index scans (an index is not the data), and a fixed search_path.
+# Every column is named from the catalog and the row is the anonymous record of that list, so the text is what each
+# column's own output function gives. Generated columns are left out (derived from the others).
+READ = "set search_path = pg_catalog, pg_temp; set row_security = off; set extra_float_digits = 1; set enable_indexscan = off; set enable_indexonlyscan = off; set enable_bitmapscan = off;\n"
+LOG = """select kind || ': ' || object from ensayo.log
+union all select 'truncate-trigger-disabled: ' || t.tgrelid::pg_catalog.regclass::pg_catalog.text from pg_catalog.pg_trigger t
+ where t.tgname operator(pg_catalog.=) 'ensayo_truncate'::name and t.tgenabled operator(pg_catalog.<>) 'O'::"char"
+"""
+ROWS = READ + """select coalesce(string_agg(t, '|' order by t), '') from (
+  select n.nspname || '.' || c.relname || ':' ||
+         (xpath('/row/c/text()', query_to_xml(format('select md5(coalesce(string_agg(r::text, %L order by r::text), %L)) as c from (select %s from %I.%I) r', ',', '',
+            (select coalesce(string_agg(format('%I', a.attname), ', ' order by a.attnum), '') from pg_attribute a
+              where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped and a.attgenerated = ''), n.nspname, c.relname), false, true, '')))[1]::text as t
+  from pg_class c join pg_namespace n on n.oid = c.relnamespace
+  where c.relkind in ('r', 'p') and n.nspname not in ('pg_catalog', 'information_schema', 'dwit_backup', 'ensayo')
 ) s
 """
 
 
-# Read as the superuser, so only from a plain or partitioned table: a view (security_invoker) would run its owner's code.
+# The column list comes from the catalog, read as the superuser, only for a plain or partitioned table.
 COLUMNS = """select coalesce(string_agg(format('%%I', attname), ', ' order by attnum), '') from pg_attribute a
  join pg_class c on c.oid = a.attrelid and c.relkind in ('r', 'p')
  where a.attrelid = to_regclass(%s) and attnum > 0 and not attisdropped and attgenerated = ''"""
-PRINT = "select md5(coalesce(string_agg(r::text, ',' order by r::text), '')) from (select %s from %s) r"
+PRINT = READ + "select md5(coalesce(string_agg(r::text, ',' order by r::text), '')) from (select %s from %s) r"
 
 
 class EnsayoError(Exception):
@@ -118,7 +135,8 @@ def clean_env():
 def options(admin):
     """The superuser's search_path is pinned at connect time, above any the package set on the database or its role, so
     no function or operator the package created can stand in for a catalog one in what the instruments run."""
-    return "-c client_min_messages=warning" + (" -c search_path=pg_catalog,pg_temp" if admin else "")
+    pinned = " -c search_path=pg_catalog,pg_temp"
+    return "-c client_min_messages=warning" + (pinned if admin else "")
 
 
 def find_bin(name, bin_dir=None):
@@ -175,7 +193,7 @@ class LocalPostgres:
         return res.returncode, (res.stdout + res.stderr)
 
     def schema_dump(self):
-        res = self.run(self.cmd("pg_dump", "--schema-only", "--no-owner", "--exclude-schema=dwit_backup", "--exclude-schema=ensayo", admin=True),
+        res = self.run(self.cmd("pg_dump", "--schema-only", "--no-owner", "--exclude-schema=dwit_backup", "--exclude-schema=ensayo"),
                        capture_output=True, text=True, timeout=TIMEOUT, env=clean_env())
         if res.returncode != 0:
             raise EnsayoError("pg_dump failed: %s" % res.stderr.strip()[-300:])
@@ -214,7 +232,7 @@ class DockerPostgres:
         return res.returncode, (res.stdout + res.stderr)
 
     def schema_dump(self):
-        res = self.run(["docker", "exec", self.name, "pg_dump", "-U", ADMIN, "-d", DATABASE, "--schema-only", "--no-owner", "--exclude-schema=dwit_backup", "--exclude-schema=ensayo"], capture_output=True, text=True, timeout=TIMEOUT)
+        res = self.run(["docker", "exec", self.name, "pg_dump", "-U", OWNER, "-d", DATABASE, "--schema-only", "--no-owner", "--exclude-schema=dwit_backup", "--exclude-schema=ensayo"], capture_output=True, text=True, timeout=TIMEOUT)
         if res.returncode != 0:
             raise EnsayoError("pg_dump failed: %s" % res.stderr.strip()[-300:])
         return stable(res.stdout)
@@ -235,8 +253,15 @@ def read(path):
 
 
 def table_print(engine, live, cols):
-    rc, out = engine.psql(PRINT % (cols, live), admin=True)
-    return out.strip() if rc == 0 else "error: " + out.strip()[-120:]
+    rc, out = engine.psql(PRINT % (cols, live))
+    if rc != 0:
+        raise EnsayoError("a fingerprint of %s could not be read: %s" % (live, out.strip()[-120:]))
+    return out.strip()
+
+
+def table_exists(engine, live):
+    rc, out = engine.psql("select to_regclass(%s) is not null" % autobackup.literal(live), admin=True)
+    return rc == 0 and out.strip() == "t"
 
 
 def before_prints(engine, plan):
@@ -294,10 +319,14 @@ def rehearse(pkg, migrations, engine_factory=make_engine, base=None, plan=None, 
             if ok and n == 1:
                 for (schema, table), (cols, was) in before.items():
                     saved = "%s.%s" % (sqlcheck.BACKUP_SCHEMA, autobackup.ident(autobackup.backup_name(plan["stamp"], schema, table)))
-                    if table_print(engine, saved, cols) != was:
+                    if not table_exists(engine, saved) or table_print(engine, saved, cols) != was:
                         reasons.append("auto-backup-not-old-rows: the backup of %s.%s does not hold the rows it had before apply" % (schema, table))
             if ok:
-                _, rows = engine.psql(ROWS, admin=True)
+                rc, rows = engine.psql(ROWS)
+                if rc != 0:
+                    reasons.append("ensayo-error: the row fingerprint could not be read: %s" % rows.strip()[-300:])
+                    ok = False
+                    break
                 states.append((engine.schema_dump(), rows.strip()))
         if ok and states[0] != states[1]:
             reasons.append("reapply-not-noop: the second apply changed the schema or a row outside dwit_backup")
@@ -308,8 +337,10 @@ def rehearse(pkg, migrations, engine_factory=make_engine, base=None, plan=None, 
                 for (schema, table), (cols, was) in before.items():
                     if table_print(engine, autobackup.qualified(schema, table), cols) != was:
                         reasons.append("auto-restore-mismatch: restore-auto.sql does not bring %s.%s back to its rows before apply" % (schema, table))
-        rc, out = engine.psql("select kind || ': ' || object from ensayo.log order by at, object", admin=True)
-        if rc == 0:
+        rc, out = engine.psql(LOG, admin=True)
+        if rc != 0:
+            reasons.append("ensayo-error: the log of drops and truncates could not be read: %s" % out.strip()[-120:])
+        else:
             for line in sorted(set(l for l in out.splitlines() if l.strip())):
                 reasons.append("ensayo-%s: %s" % (line.split(":", 1)[0], line.split(":", 1)[1].strip()) if line.split(":", 1)[0] in ("drop", "truncate") else "ensayo: %s" % line)
         return {"mode": "dynamic", "reasons": reasons}

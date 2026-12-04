@@ -415,6 +415,13 @@ M = [
     ('ensayo: dropping a foreign table is not seen', FILES, 'ensayo.py', "'table', 'foreign table', 'schema', 'table column'", "'table', 'schema', 'table column'", 'apply_queue_test'),
     ('autobackup: children an update cascade reaches are not backed up', FILES, 'autobackup.py', "       and (c.confdeltype in ('c', 'n', 'd') or c.confupdtype in ('c', 'n', 'd'))\n    union", "       and (c.confdeltype in ('c', 'n', 'd'))\n    union", 'apply_queue_test'),
     ('autobackup: restore empties parents before their children', FILES, 'autobackup.py', 'for i in reverse coalesce(array_length(lives, 1), 0) .. 1 loop', 'for i in 1 .. coalesce(array_length(lives, 1), 0) loop', 'apply_queue_test'),
+    ('ensayo-escalation: the row fingerprints run as the superuser', FILES, 'ensayo.py', '                rc, rows = engine.psql(ROWS)', '                rc, rows = engine.psql(ROWS, admin=True)', 'ensayo_escalation_test'),
+    ('ensayo-escalation: a row fingerprint that fails is ignored', FILES, 'ensayo.py', '                if rc != 0:\n                    reasons.append("ensayo-error: the row fingerprint', '                if False:\n                    reasons.append("ensayo-error: the row fingerprint', 'ensayo_escalation_test'),
+    ('ensayo-escalation: an unreadable log is no reason', FILES, 'ensayo.py', '        if rc != 0:\n            reasons.append("ensayo-error: the log', '        if False:\n            reasons.append("ensayo-error: the log', 'ensayo_escalation_test'),
+    ('ensayo-escalation: float digits are not pinned for the reader', FILES, 'ensayo.py', ' set extra_float_digits = 1;', '', 'ensayo_escalation_test'),
+    ('ensayo-escalation: row security is not off for the reader', FILES, 'ensayo.py', ' set row_security = off;', '', 'ensayo_escalation_test'),
+    ('ensayo-escalation: a dropped truncate trigger is not logged', FILES, 'ensayo.py', "operator(pg_catalog.=) 'trigger'::text", "operator(pg_catalog.=) 'nothing'::text", 'ensayo_escalation_test'),
+    ('ensayo-escalation: a disabled truncate trigger is not logged', FILES, 'ensayo.py', "t.tgenabled operator(pg_catalog.<>) 'O'", "t.tgenabled operator(pg_catalog.=) 'X'", 'ensayo_escalation_test'),
 ]
 
 
