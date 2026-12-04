@@ -18,6 +18,16 @@
       {%- set _ = l.append({'user': foundry_harness_listener_user, 'unit': 'token.path', 'wants': 'default.target.wants'}) -%}
       {{- l | to_json -}}
 
+- name: Numeric ids of the users
+  ansible.builtin.getent: {database: passwd}
+  check_mode: false
+
+- name: Uids by name
+  ansible.builtin.set_fact:
+    foundry_harness_uid: "{{ foundry_harness_uid | default({}) | combine({item: ansible_facts['getent_passwd'][foundry_prefix ~ '-' ~ item][1]}) }}"
+  loop: "{{ foundry_harness_unit_users }}"
+  when: (foundry_prefix ~ '-' ~ item) in ansible_facts['getent_passwd']
+
 - name: Unit directories
   ansible.builtin.file:
     path: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.0 }}/.config/systemd/user{{ item.1 }}"
@@ -76,8 +86,8 @@
   ansible.builtin.command: systemctl --user daemon-reload
   become_user: "{{ foundry_prefix }}-{{ item }}"
   environment:
-    XDG_RUNTIME_DIR: "/run/user/{{ foundry_uid[item] }}"
-    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ foundry_uid[item] }}/bus"
+    XDG_RUNTIME_DIR: "/run/user/{{ foundry_harness_uid[item] }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ foundry_harness_uid[item] }}/bus"
   loop: "{{ foundry_harness_unit_users }}"
   changed_when: false
   when: not ansible_check_mode
@@ -86,8 +96,8 @@
   ansible.builtin.command: "systemctl --user start {{ foundry_prefix }}-{{ item.unit }}"
   become_user: "{{ foundry_prefix }}-{{ item.user }}"
   environment:
-    XDG_RUNTIME_DIR: "/run/user/{{ foundry_uid[item.user] }}"
-    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ foundry_uid[item.user] }}/bus"
+    XDG_RUNTIME_DIR: "/run/user/{{ foundry_harness_uid[item.user] }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ foundry_harness_uid[item.user] }}/bus"
   loop: "{{ foundry_harness_wired | from_json }}"
   loop_control: {label: "{{ item.user }} {{ item.unit }}"}
   changed_when: false

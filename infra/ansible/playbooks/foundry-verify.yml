@@ -320,7 +320,7 @@
     - name: The profiles, signing and sync checks pass
       ansible.builtin.assert:
         that:
-          - foundry_harness_roles.keys() | map('regex_replace', '^(.*)$', 'profile.\1=dontAsk 4') | difference(profiles.stdout_lines) | length == 0
+          - foundry_harness_roles.keys() | list | map('regex_replace', '^', 'profile.') | map('regex_replace', '$', '=dontAsk 4') | list | difference(profiles.stdout_lines) | length == 0
           - "'launcher=root:755' in profiles.stdout_lines"
           - foundry_users | map(attribute='name') | map('regex_replace', '$', '.gpgsign=true') | difference(profiles.stdout_lines) | length == 0
           - foundry_users | map(attribute='name') | map('regex_replace', '$', '.format=ssh') | difference(profiles.stdout_lines) | length == 0

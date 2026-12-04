@@ -22,6 +22,7 @@
     dest: "{{ foundry_harness_opt }}/dl/basecamp-{{ foundry_harness_versions.basecamp }}.tar.gz"
     checksum: "sha256:https://github.com/basecamp/basecamp-cli/releases/download/v{{ foundry_harness_versions.basecamp }}/checksums.txt"
     mode: "0644"
+  when: not ansible_check_mode
 
 - name: basecamp CLI unpacked and linked
   ansible.builtin.shell:
@@ -40,7 +41,7 @@
     dest: "{{ foundry_harness_opt }}/bin/cac-mcp-{{ foundry_harness_versions.cac_mcp }}"
     checksum: "sha256:https://github.com/g-studio-labs/c-c/releases/download/mcp-v{{ foundry_harness_versions.cac_mcp }}/SHA256SUMS"
     mode: "0755"
-  when: foundry_harness_cac_mcp_download | bool
+  when: foundry_harness_cac_mcp_download | bool and not ansible_check_mode
 
 - name: cac-mcp linked
   ansible.builtin.file: {src: "{{ foundry_harness_opt }}/bin/cac-mcp-{{ foundry_harness_versions.cac_mcp }}", dest: "{{ foundry_harness_opt }}/bin/cac-mcp", state: link}
@@ -53,6 +54,7 @@
     dest: "{{ foundry_harness_opt }}/dl/deno-{{ foundry_harness_versions.deno }}.zip"
     checksum: "sha256:https://github.com/denoland/deno/releases/download/v{{ foundry_harness_versions.deno }}/deno-x86_64-unknown-linux-gnu.zip.sha256sum"
     mode: "0644"
+  when: not ansible_check_mode
 
 - name: deno unpacked and linked
   ansible.builtin.shell:

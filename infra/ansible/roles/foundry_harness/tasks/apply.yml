@@ -30,12 +30,12 @@
     group: "{{ foundry_harness_apply_group }}"
     mode: "0400"
     content: |
-      # {{ ansible_managed }}
+      # Managed by Ansible: c-c infra/ansible
       {% if foundry_harness_apply_op_token | length > 0 %}
       OP_SERVICE_ACCOUNT_TOKEN={{ foundry_harness_apply_op_token }}
       FULL_ACCESS_OP_REF={{ foundry_harness_full_access_ref }}
       {% endif %}
-  no_log: true
+  no_log: "{{ foundry_harness_apply_op_token | length > 0 }}"
   when: not ansible_check_mode
 
 - name: The queue service
