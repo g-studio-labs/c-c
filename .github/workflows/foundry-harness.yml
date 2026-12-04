@@ -3,23 +3,65 @@ name: foundry-harness
 # The TCG harness role (infra/ansible/tcg): every Python suite with ansible-core, pglast, the PostgreSQL server
 # binaries, git and ssh-keygen present, and then the mutation check. CI=true makes a missing tool fail a suite
 # instead of skipping it (ci_test.py holds that).
+#
+# Where it runs (command-and-control-623): a pull request only runs `test` (about 2 minutes), cancelled by the
+# next push to that PR. The mutation shards (about 4 runner-hours) run once per merge-queue group, and on main as
+# the safety net, so nothing reaches main without them but they no longer run once per push.
 on:
   push:
-    paths:
-      - "infra/ansible/tcg/**"
-      - ".github/workflows/foundry-harness.yml"
+    branches: [main]
   pull_request:
-    paths:
-      - "infra/ansible/tcg/**"
-      - ".github/workflows/foundry-harness.yml"
+  # `paths` is not allowed on merge_group, so `changes` decides there (and on every event, so a PR that does not
+  # touch the harness gets a skipped, passing check instead of a check that never arrives).
+  merge_group:
   workflow_dispatch:
+
+# A new push to a PR cancels that PR's previous run. Every other event gets its own group: nothing on main (or in
+# the queue) is ever cancelled or replaced by a newer pending run.
+concurrency:
+  group: foundry-harness-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CI: "true"
   ROLE: infra/ansible/tcg/roles/foundry_harness
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      harness: ${{ steps.diff.outputs.harness }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          PUSH_BASE: ${{ github.event.before }}
+        run: |
+          case "$EVENT" in
+            pull_request) base=$PR_BASE ;;
+            merge_group) base=$GROUP_BASE ;;
+            push) base=$PUSH_BASE ;;
+            *) base= ;;
+          esac
+          # No usable base (a dispatch, a first push): run everything.
+          if [ -z "$base" ] || [ "$base" = 0000000000000000000000000000000000000000 ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            echo "harness=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if git diff --name-only "$base" HEAD | grep -qE '^(infra/ansible/tcg/|\.github/workflows/foundry-harness\.yml$)'; then
+            echo "harness=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "harness=false" >> "$GITHUB_OUTPUT"
+          fi
+
   test:
+    needs: changes
+    if: needs.changes.outputs.harness == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -42,8 +84,10 @@ jobs:
       - name: Behaviour tests
         run: bash "$ROLE/tests/run.sh" -v
 
+  # Never on a pull request: that is the whole saving. A merge-queue group, main and a manual run keep it.
   mutations:
     needs: test
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     # Four shards: the whole check takes over two hours in one job.
@@ -70,3 +114,25 @@ jobs:
       # Each check broken on purpose must turn its tests red; the tree is restored after each one.
       - name: Mutation check
         run: PYTHONUNBUFFERED=1 MUTATE_SHARD=${{ matrix.shard }}/4 "$RUNNER_TEMP/venv/bin/python" "$ROLE/tests/mutate.py"
+
+  # The one check the main ruleset and the merge queue require. A skipped job counts as passing, and a skipped
+  # matrix reports under a name that does not exist (`mutations (0)` never arrives), so the gate speaks for them all.
+  harness:
+    needs: [changes, test, mutations]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every job that had to run passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          MUTATIONS: ${{ needs.mutations.result }}
+          EVENT: ${{ github.event_name }}
+          HARNESS: ${{ needs.changes.outputs.harness }}
+        run: |
+          echo "$RESULTS"
+          case " $RESULTS " in *" failure "*|*" cancelled "*) exit 1 ;; esac
+          # Outside a pull request, a change to the harness needs its shards green, never skipped.
+          if [ "$EVENT" != pull_request ] && [ "$HARNESS" = true ] && [ "$MUTATIONS" != success ]; then
+            echo "the mutation shards did not pass ($MUTATIONS)"; exit 1
+          fi

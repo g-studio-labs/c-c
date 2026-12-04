@@ -17,6 +17,7 @@ PYTHON = sys.executable
 FILES = os.path.join(ROLE, "files")
 TEMPLATES = os.path.join(ROLE, "templates")
 PLAYBOOKS = os.path.join(ROLE, "..", "..", "playbooks")
+WORKFLOWS = os.path.join(ROLE, "..", "..", "..", "..", "..", ".github", "workflows")
 
 # (name, directory, file, text to break, replacement, test module)
 M = [
@@ -487,6 +488,16 @@ M = [
     ('envtoml: the runner key is not redacted', FILES, 'prod-apply.sh', 'vals = {v for k, v in os.environ.items() if re.search(r"TOKEN|SECRET|PASSWORD|KEY|CREDENTIAL", k, re.I) and len(v) >= 6}', 'vals = {v for k, v in os.environ.items() if k == "OP_SERVICE_ACCOUNT_TOKEN"}', 'prod_apply_test'),
     ('envtoml: the apply log keeps secrets', FILES, 'prod-apply.sh', 'a1=$(printf \'%s\' "$a1" | redact);', 'a1=$a1;', 'prod_apply_test'),
     ('envtoml: the key reaches every child of the deploy script', FILES, 'prod-deploy-fn.sh', 'redact() {\n  RUNNER_SECRET=$token python3', 'export RUNNER_SECRET=$token\nredact() {\n  python3', 'prod_apply_test'),
+    ('ci: the mutation shards run on a pull request', WORKFLOWS, 'foundry-harness.yml', "    if: github.event_name != 'pull_request'\n", '', 'workflows_test'),
+    ('ci: the mutation shards do not wait for the tests', WORKFLOWS, 'foundry-harness.yml', '  mutations:\n    needs: test\n', '  mutations:\n', 'workflows_test'),
+    ('ci: a new push to a pull request does not cancel the old run', WORKFLOWS, 'foundry-harness.yml', "cancel-in-progress: ${{ github.event_name == 'pull_request' }}", 'cancel-in-progress: false', 'workflows_test'),
+    ('ci: a run on main may be cancelled', WORKFLOWS, 'foundry-harness.yml', "cancel-in-progress: ${{ github.event_name == 'pull_request' }}", 'cancel-in-progress: true', 'workflows_test'),
+    ('ci: runs outside a pull request share a group', WORKFLOWS, 'mcp.yml', 'github.event.pull_request.number || github.run_id', 'github.event.pull_request.number || github.ref', 'workflows_test'),
+    ('ci: the harness workflow ignores the merge queue', WORKFLOWS, 'foundry-harness.yml', '  merge_group:\n', '', 'workflows_test'),
+    ('ci: push runs on every branch', WORKFLOWS, 'ops.yml', '    branches: [main]\n', '', 'workflows_test'),
+    ('ci: a change outside the harness starts the shards', WORKFLOWS, 'foundry-harness.yml', "    if: needs.changes.outputs.harness == 'true'\n", '', 'workflows_test'),
+    ('ci: the gate ignores the mutation shards', WORKFLOWS, 'foundry-harness.yml', 'needs: [changes, test, mutations]', 'needs: [changes, test]', 'workflows_test'),
+    ('ci: the gate stops running when a job fails', WORKFLOWS, 'foundry-harness.yml', '    if: always()\n', '', 'workflows_test'),
 ]
 
 
