@@ -799,12 +799,12 @@
         "share-invalid": "This link no longer opens anything: it expired or was revoked.",
         "generic": "Could not send. Try again in a moment.",
         "too-many-files": "An answer takes up to 8 files.",
-        "file-type": "Only photos (PNG, JPEG, WebP) and PDF are accepted.",
+        "file-type": "Only photos (PNG, JPEG, WebP, HEIC) and PDF are accepted.",
         "upload-rate": "Too many files were uploaded with this link in the last hour. Wait a while.",
         "files-too-large": "Each file can be up to 30 MB, and all of them together up to 50 MB."
       },
       "attachOptional": "Attach a file (optional)",
-      "attachHint": "Photos (PNG, JPEG, WebP) or PDF: up to 8 per answer, 30 MB each and 50 MB in all.",
+      "attachHint": "Photos (PNG, JPEG, WebP, HEIC) or PDF: up to 8 per answer, 30 MB each and 50 MB in all.",
       "attachBeforeName": "Once you pick your name you can answer and attach photos or PDFs.",
       "removeFile": "Remove {{name}}",
       "pointAsked": "What is asked"

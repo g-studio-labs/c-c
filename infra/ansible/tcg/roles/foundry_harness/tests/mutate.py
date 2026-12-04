@@ -17,6 +17,7 @@ PYTHON = sys.executable
 FILES = os.path.join(ROLE, "files")
 TEMPLATES = os.path.join(ROLE, "templates")
 PLAYBOOKS = os.path.join(ROLE, "..", "..", "playbooks")
+WORKFLOWS = os.path.join(ROLE, "..", "..", "..", "..", "..", ".github", "workflows")
 
 # (name, directory, file, text to break, replacement, test module)
 M = [
@@ -551,6 +552,36 @@ M = [
     ('guard-fp: the wide name is used for prose', FILES, 'guard.py', '    pattern = FULL_ACCESS if prose else FULL_ACCESS_WIDE', '    pattern = FULL_ACCESS_WIDE', 'guard_test'),
     ('guard-fp: a written document counts as a command for the key name', FILES, 'guard.py', ' or (tool in WRITE_TOOLS and shell_code(tool, tool_input) is None)', '', 'guard_test'),
     ('guard-fp: op-tools is an op cache', FILES, 'guard.py', '(?:/|$|[\\s\'\\"\\\\])|(?:^|', '(?:/|\\b)|(?:^|', 'guard_test'),
+    ('ci: the mutation shards run on a pull request', WORKFLOWS, 'foundry-harness.yml', "    if: github.event_name != 'pull_request'\n", '', 'workflows_test'),
+    ('ci: the mutation shards do not wait for the tests', WORKFLOWS, 'foundry-harness.yml', '  mutations:\n    needs: test\n', '  mutations:\n', 'workflows_test'),
+    ('ci: a new push to a pull request does not cancel the old run', WORKFLOWS, 'foundry-harness.yml', "cancel-in-progress: ${{ github.event_name == 'pull_request' }}", 'cancel-in-progress: false', 'workflows_test'),
+    ('ci: a run on main may be cancelled', WORKFLOWS, 'foundry-harness.yml', "cancel-in-progress: ${{ github.event_name == 'pull_request' }}", 'cancel-in-progress: true', 'workflows_test'),
+    ('ci: runs outside a pull request share a group', WORKFLOWS, 'mcp.yml', 'github.event.pull_request.number || github.run_id', 'github.event.pull_request.number || github.ref', 'workflows_test'),
+    ('ci: the harness workflow ignores the merge queue', WORKFLOWS, 'foundry-harness.yml', '  merge_group:\n', '', 'workflows_test'),
+    ('ci: push runs on every branch', WORKFLOWS, 'ops.yml', '    branches: [main]\n', '', 'workflows_test'),
+    ('ci: a change outside the harness starts the shards', WORKFLOWS, 'foundry-harness.yml', "    if: needs.changes.outputs.harness != 'false'\n", '', 'workflows_test'),
+    ('ci: the gate ignores the mutation shards', WORKFLOWS, 'foundry-harness.yml', 'needs: [changes, test, mutations]', 'needs: [changes, test]', 'workflows_test'),
+    ('ci: the gate stops running when a job fails', WORKFLOWS, 'foundry-harness.yml', '    if: always()\n', '', 'workflows_test'),
+    ('ci: the decision never says the harness changed', FILES, '../tests/ci_decide.py', 'return any(HARNESS_PATHS.match(p) for p in changed_paths(base))', 'return False', 'ci_decide_test'),
+    ('ci: the decision ignores the role', FILES, '../tests/ci_decide.py', '(infra/ansible/tcg/|', '(', 'ci_decide_test'),
+    ('ci: the decision ignores the workflows', FILES, '../tests/ci_decide.py', '|\\.github/workflows/)', ')', 'ci_decide_test'),
+    ('ci: no usable base means skip', FILES, '../tests/ci_decide.py', 'or not re.fullmatch(r"[0-9a-f]{40}", base):\n        return True', 'or not re.fullmatch(r"[0-9a-f]{40}", base):\n        return False', 'ci_decide_test'),
+    ('ci: an event that is not diffed means skip', FILES, '../tests/ci_decide.py', 'if event not in DIFFED or', 'if False or', 'ci_decide_test'),
+    ('ci: a git failure means skip', FILES, '../tests/ci_decide.py', 'except Exception:\n        return True', 'except Exception:\n        return False', 'ci_decide_test'),
+    ('ci: renames hide the old path', FILES, '../tests/ci_decide.py', '"--no-renames", ', '', 'ci_decide_test'),
+    ('ci: the gate accepts skipped shards', FILES, '../tests/ci_decide.py', 'return event == "pull_request" or mutations == "success"', 'return event == "pull_request" or mutations != "failure"', 'ci_decide_test'),
+    ('ci: the gate accepts skipped tests', FILES, '../tests/ci_decide.py', '    if test != "success":\n        return False\n', '', 'ci_decide_test'),
+    ('ci: the gate ignores cancelled jobs', FILES, '../tests/ci_decide.py', '("failure", "cancelled")', '("failure",)', 'ci_decide_test'),
+    ('ci: the gate treats a missing decision as no change', FILES, '../tests/ci_decide.py', 'if harness == "false":', 'if harness != "true":', 'ci_decide_test'),
+    ('ci: the gate passes when the decision job did not succeed', FILES, '../tests/ci_decide.py', ' or changes != "success"', '', 'ci_decide_test'),
+    ('ci: bad arguments for the decision mean skip', FILES, '../tests/ci_decide.py', '        if argv[:1] == ["changes"]:\n            print("harness=true")\n            return 0\n', '', 'ci_decide_test'),
+    ('ci: the workflow does not fall back when the decision fails', WORKFLOWS, 'foundry-harness.yml', ' || out=harness=true', '', 'workflows_test'),
+    ('ci: an empty decision skips the tests', WORKFLOWS, 'foundry-harness.yml', "harness != 'false'\n", "harness == 'true'\n", 'workflows_test'),
+    ('ci: the gate step does not pass the shards result', WORKFLOWS, 'foundry-harness.yml', '--mutations "$MUTATIONS"', '--mutations success', 'workflows_test'),
+    ("ci: the decision runs the pull request's own script", WORKFLOWS, 'foundry-harness.yml', 'git show "$base:$ROLE/tests/ci_decide.py" > "$script" 2>/dev/null || cp "$ROLE/tests/ci_decide.py" "$script"\n          # Fails closed', 'cp "$ROLE/tests/ci_decide.py" "$script"\n          # Fails closed', 'workflows_test'),
+    ("ci: the gate runs the pull request's own script", WORKFLOWS, 'foundry-harness.yml', 'git show "$base:$ROLE/tests/ci_decide.py" > "$script" 2>/dev/null || cp "$ROLE/tests/ci_decide.py" "$script"\n          python3 "$script" gate', 'cp "$ROLE/tests/ci_decide.py" "$script"\n          python3 "$script" gate', 'workflows_test'),
+    ('ci: the decision needs the base to have the script', WORKFLOWS, 'foundry-harness.yml', '2>/dev/null || cp "$ROLE/tests/ci_decide.py" "$script"\n          # Fails closed', '2>/dev/null\n          # Fails closed', 'workflows_test'),
+    ('ci: the gate has no base to read the script from', WORKFLOWS, 'foundry-harness.yml', '          PR_BASE: ${{ github.event.pull_request.base.sha }}\n          GROUP_BASE: ${{ github.event.merge_group.base_sha }}\n          PUSH_BASE: ${{ github.event.before }}\n          HARNESS', '          HARNESS', 'workflows_test'),
 ]
 
 

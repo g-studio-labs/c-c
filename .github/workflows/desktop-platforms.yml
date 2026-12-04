@@ -9,6 +9,26 @@ name: desktop-platforms
 # los caros. Linux ya lo cubre `desktop.yml` en cada cambio.
 on:
   push:
+    branches: [main]
+    paths:
+      - "desktop/Cargo.toml"
+      - "desktop/Cargo.lock"
+      # El código de la nativa: lo que arranca el humo `--version`.
+      - "desktop/src/**"
+      # Las banderas de enlace de la voz (`-ObjC`, `+crt-static`): compilan
+      # igual sin ellas y revientan al arrancar.
+      - "desktop/.cargo/**"
+      # Lo que empaqueta y mira el binario (`check-weak-frameworks.sh`).
+      - "desktop/packaging/**"
+      # El motor de voz y lo que enlaza (el core): sus pruebas corren aquí.
+      - "voice/**"
+      - "voice/.cargo/**"
+      - "core/**"
+      # El crate de los diagramas lo enlaza la nativa: un cambio sólo ahí
+      # (sus features, `merman-export`) también puede dejar de compilar.
+      - "diagram/**"
+      - ".github/workflows/desktop-platforms.yml"
+  pull_request:
     paths:
       - "desktop/Cargo.toml"
       - "desktop/Cargo.lock"
@@ -28,6 +48,13 @@ on:
       - "diagram/**"
       - ".github/workflows/desktop-platforms.yml"
   workflow_dispatch:
+
+# A new push to a pull request cancels its previous run. Everything else (main, a dispatch, a release calling this
+# workflow) gets its own group and is never cancelled. The group is spelled out because, in a called workflow,
+# github.workflow is the caller's name (command-and-control-623).
+concurrency:
+  group: desktop-platforms-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:

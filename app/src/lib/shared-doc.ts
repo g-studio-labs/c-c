@@ -1,4 +1,5 @@
 import { apiUrl } from "@/lib/api";
+import { convertHeic } from "@/lib/heic";
 
 /**
  * Una página compartida con un enlace (command-and-control-496), vista desde
@@ -259,7 +260,7 @@ export const ANSWER_FILES = {
   max: 8,
   maxBytes: 30 << 20,
   maxTotalBytes: 50 << 20,
-  accept: "image/png,image/jpeg,image/webp,application/pdf,.png,.jpg,.jpeg,.webp,.pdf",
+  accept: "image/png,image/jpeg,image/webp,image/heic,image/heif,application/pdf,.png,.jpg,.jpeg,.webp,.heic,.heif,.pdf",
 };
 
 /** Por qué no se pueden mandar estos ficheros, o `null` si caben. */
@@ -283,7 +284,8 @@ export async function postSharedMessage(token: string, answer: Answer, files: Fi
     for (const k of ["verdict", "choice", "amendedText", "body"] as const) {
       if (answer[k] !== undefined) form.set(k, answer[k]);
     }
-    for (const f of files) form.append("file", f);
+    // Un HEIC se sube ya en JPEG (lib/heic.ts); el servidor no lo decodifica.
+    for (const f of files) form.append("file", await convertHeic(f));
     init = { method: "POST", headers: base, body: form };
   } else {
     init = { method: "POST", headers: { ...base, "Content-Type": "application/json" }, body: JSON.stringify(answer) };
