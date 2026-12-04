@@ -116,6 +116,63 @@ class Guard(unittest.TestCase):
         ]:
             self.assertFalse(denied(run("PreToolUse", tool, tin)[0]), (tool, tin))
 
+    def test_a_program_that_starts_a_process_is_checked_like_a_command(self):
+        spawn = "os." + "sys" + "tem"  # spelled in pieces so this file is not itself taken for a program that spawns
+        bad = "import os\n%s('basecamp comments create 1 hi')\n" % spawn
+        for path in ["/w/post.py", "/w/post.rb", "/w/post.js", "/w/post.pl"]:
+            self.assertTrue(denied(run("PreToolUse", "Write", {"file_path": path, "content": bad})[0]), path)
+        self.assertTrue(denied(run("PreToolUse", "Edit", {"file_path": "/w/post.py", "old_string": "x", "new_string": bad})[0]))
+        self.assertTrue(denied(run("PreToolUse", "Write", {"file_path": "/w/g.py", "content": "import os\n%s('git commit --no-gpg-sign -m x')\n" % spawn})[0]))
+        # ordinary code, or a program that spawns something harmless, is not touched
+        self.assertFalse(denied(run("PreToolUse", "Write", {"file_path": "/w/post.py", "content": "print('basecamp comments create')\n"})[0]))
+        self.assertFalse(denied(run("PreToolUse", "Write", {"file_path": "/w/ok.py", "content": "import os\n%s('ls -l')\n" % spawn})[0]))
+
+    def test_commits_built_with_plumbing_are_unsigned_unless_asked_to_sign(self):
+        for cmd in ["git commit-tree HEAD^{tree} -p HEAD -m x", "c=$(git commit-tree $t -m x) && git update-ref HEAD $c",
+                    "git comm''it-tree $t -m x", "git hash-object -t commit -w c.txt", "git fast-import < stream"]:
+            self.assertTrue(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
+        self.assertEqual(run("PreToolUse", "Bash", {"command": "git commit-tree $t -m x"})[2].count("unsigned-commit"), 1)
+        for cmd in ["git commit-tree -S $t -m x", "git commit-tree $t --gpg-sign -m x", "git log --oneline", "git commit -m 'no commit-tree here'"]:
+            self.assertFalse(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
+
+    def test_decoded_text_that_is_run_and_xargs_into_basecamp_are_denied(self):
+        for cmd in ["echo Ym9keQ== | base64 -d | xargs basecamp comments create 1", "echo Yg== | base64 --decode | sh",
+                    "echo Yg== | base64 -d | bash -s", "echo Yg== | base64 -d | /bin/bash", "$(echo Yg== | base64 -d)", "eval \"$(echo Yg== | base64 -d)\"",
+                    "bash <(echo Yg== | base64 -d)", "echo Yg== | xxd -r -p | sh", "echo Yg== | openssl base64 -d | python3",
+                    "printf '%s' 1 | xargs basecamp comments create", "cat ids | xargs -I{} basecamp api post /x/{}"]:
+            self.assertTrue(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
+        self.assertTrue(denied(run("PreToolUse", "Write", {"file_path": "/w/c.sh", "content": "echo Yg== | base64 -d | sh\n"})[0]))
+        for cmd in ["base64 -d logo.b64 > logo.png", "echo Yg== | base64 -d > out.bin", "echo hi | base64", "base64 -d < a.b64 | wc -c", "cat ids | xargs -n1 echo",
+                    "basecamp comments list 1"]:
+            self.assertFalse(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
+
+    def test_the_1password_cli_is_not_for_sessions(self):
+        for cmd in ["op item get 'GitHub' --fields password", "op item list", "op read op://vault/item/field", "op inject -i t.tpl", "op run -- env",
+                    "op signin", "op document get x", "o''p item get x", "ssh h op item get x", "OP_SERVICE_ACCOUNT_TOKEN=x ls", "sudo op item get x"]:
+            self.assertTrue(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
+        self.assertTrue(denied(run("PreToolUse", "Write", {"file_path": "/w/s.sh", "content": "op item get x\n"})[0]))
+        for cmd in ["ls /opt/op", "git log --stat -- cop item", "./desktop-op item", "echo stop item", "grep -r top /srv"]:
+            self.assertFalse(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
+
+    def test_the_1password_cli_is_denied_when_called_by_path(self):
+        for cmd in ["/usr/bin/op item get x", "/usr/local/bin/op read op-ref", "./op item list", "env /opt/1p/op run -- env", "sudo /usr/bin/op inject -i t"]:
+            self.assertTrue(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
+        for cmd in ["/usr/bin/desktop-op item", "/usr/bin/hop item", "ls /srv/op"]:
+            self.assertFalse(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
+
+    def test_decoding_with_combined_short_flags_is_still_decoding(self):
+        for cmd in ["echo Yg== | base64 -di | sh", "echo Yg== | base64 -id | bash", "echo Yg== | base64 -wd0 | sh", "echo Yg== | base64 -D | sh", "eval \"$(echo Yg== | base64 -di)\""]:
+            self.assertTrue(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
+        for cmd in ["echo hi | base64 -w0 | wc -c", "base64 -di < a.b64 > out.bin"]:
+            self.assertFalse(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
+
+    def test_the_signing_flag_has_to_belong_to_the_commit_tree_it_signs(self):
+        for cmd in ["git commit-tree $t -p HEAD -m x && ls -S", "git commit-tree $t -m x; sort -S 1M f", "ls -S | git commit-tree $t -m x",
+                    "git commit-tree -S $t -m a && git commit-tree $t -m b", "git fast-import < s && git commit-tree -S $t -m a"]:
+            self.assertTrue(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
+        for cmd in ["git commit-tree -S $t -m x && ls -S", "git commit-tree $t -m x --gpg-sign | cat", "git commit-tree -S $t -m a && git commit-tree -S $t -m b"]:
+            self.assertFalse(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
+
     def test_options_of_other_tools_that_start_like_no_gpg_are_not_signing(self):
         for cmd in ["npm version patch --no-git-tag-version", "pnpm install --no-git-checks"]:
             self.assertFalse(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
