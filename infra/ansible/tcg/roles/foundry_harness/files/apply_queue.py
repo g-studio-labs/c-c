@@ -48,7 +48,7 @@ STAGE = os.environ.get("SESSION_APPLY_STAGE", "")
 AUTO_HOME = os.environ.get("PROD_APPLY_HOME", "")
 # On a host the ensayo is its own service (no credentials, no network); without it, it runs in this process.
 ENSAYO_SOCKET = os.environ.get("SESSION_ENSAYO_SOCKET", "")
-RUNNER_FILES = ("auto-backup.sql", "auto-size.sql", "restore-auto.sql")
+RUNNER_FILES = ("auto-backup.sql", "auto-size.sql", "restore-auto.sql", "auto-backup2.sql")
 MODES = {"sql": {"apply", "restore", "restore-auto"}, "fn": {"deploy", "dry-run", "restore"}}
 REHEARSALS = ("dry-run.sql", "ensayo.sql")
 CHANGE_FILE = {"apply": "apply.sql", "restore": "restore.sql"}
@@ -202,9 +202,10 @@ def manifest_path(stamp):
     return os.path.join(AUTO_HOME, "auto", "%s.json" % stamp)
 
 
-def write_runner_files(job_dir, plan):
-    """The backup and restore SQL are the runner's own: whatever a session left under those names is replaced."""
-    for name, text in zip(RUNNER_FILES, (plan["backup"], plan["size"], plan["restore"])):
+def write_runner_files(job_dir, plan, backup2):
+    """The backup and restore SQL are the runner's own: whatever a session left under those names is replaced.
+    backup2 is explicit: an apply or restore plan without one is an error, never an empty file the script would accept."""
+    for name, text in zip(RUNNER_FILES, (plan["backup"], plan["size"], plan["restore"], backup2)):
         with open(os.path.join(job_dir, name), "w", encoding="utf-8") as f:
             f.write(text)
 
@@ -235,17 +236,18 @@ def command(job_dir, job):
                     plan = autobackup.manifest_plan(json.load(f)["tables"], stamp)
             except (OSError, ValueError, KeyError, TypeError):
                 raise Refused("no automatic backup with stamp %s" % stamp)
-            write_runner_files(job_dir, plan)
+            write_runner_files(job_dir, plan, "")  # restore-auto.sql is the only runner file prod-apply.sh requires there
         else:
             plan = plans["auto"]
-            write_runner_files(job_dir, plan)
+            write_runner_files(job_dir, plan, plan["backup2"])
             try:
                 os.makedirs(os.path.dirname(manifest_path(plan["stamp"])), mode=0o700, exist_ok=True)
                 with open(manifest_path(plan["stamp"]), "w", encoding="utf-8") as f:
-                    json.dump({"tables": plan["tables"], "task": job["task"]}, f)
+                    json.dump({"tables": plan["tables"], "task": job["task"], "stamp2": plan["stamp2"]}, f)
             except OSError as err:
                 raise Refused("cannot save the automatic-backup list: %s" % err.strerror)
             env["PROD_APPLY_AUTO_STAMP"] = plan["stamp"]
+            env["PROD_APPLY_AUTO_STAMP2"] = plan["stamp2"]
         return argv + ([] if mode == "apply" else [mode]), rehearsed, env
     if not re.fullmatch(r"[a-z0-9_-]+", str(job.get("function", ""))):
         raise Refused("function is not a slug")
