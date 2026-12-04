@@ -431,8 +431,7 @@ def check_apply_sql(text):
             reasons.append("search-path: apply.sql must not change search_path; write every name with its schema")
         if isinstance(stmt, ast.DropOwnedStmt):
             reasons.append("cascade: DROP OWNED drops what is not in the file")
-        elif isinstance(stmt, ast.DropStmt) and stmt.behavior == DropBehavior.DROP_CASCADE and not (
-                stmt.removeType == ObjectType.OBJECT_TABLE and all(len(names(o)) > 1 and names(o)[0] == BACKUP_SCHEMA for o in stmt.objects)):
+        elif isinstance(stmt, ast.DropStmt) and stmt.behavior == DropBehavior.DROP_CASCADE:
             reasons.append("cascade: DROP ... CASCADE drops what is not in the file; drop each object by name")
         if isinstance(stmt, ast.AlterObjectSchemaStmt) and stmt.newschema == BACKUP_SCHEMA:
             reasons.append("moves-into-backup: ALTER ... SET SCHEMA %s of a live object; copy it into %s instead" % (BACKUP_SCHEMA, BACKUP_SCHEMA))

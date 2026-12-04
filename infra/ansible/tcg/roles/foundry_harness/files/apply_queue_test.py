@@ -933,6 +933,7 @@ class Protocol(Base):
         for stmt in ("drop type public.t cascade;", "drop extension pgcrypto cascade;", "drop sequence public.s cascade;", "drop owned by someone;", "drop table public.items cascade;"):
             self.refused("cascade", apply=BACKUP + stmt + "\n")
         self.refused("writes-backup", apply=BACKUP + "drop table if exists dwit_backup.old_1 cascade;\n")
+        self.refused("cascade: DROP", apply=BACKUP + "drop table if exists dwit_backup.old_1 cascade;\n")
 
     def test_refuses_any_change_to_search_path(self):
         for stmt in ("set search_path to app;", "set local search_path = app;", "reset search_path;", "select set_config('search_path', 'app', true);",
