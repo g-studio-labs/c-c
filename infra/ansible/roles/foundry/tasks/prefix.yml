@@ -1,8 +1,15 @@
 ---
 # Every name on the host comes from foundry_prefix, and teardown deletes paths
-# built from it: it is checked before anything else runs.
-- name: The prefix is a short lowercase name
+# built from the names derived from it. Server config vars reach the play as
+# host vars and win over the role defaults, so each derived name is checked
+# too: before anything else runs.
+- name: The prefix is a short lowercase name and every name derives from it
   ansible.builtin.assert:
-    that: foundry_prefix is regex('^[a-z][a-z0-9]{1,15}$')
-    fail_msg: "foundry_prefix must match ^[a-z][a-z0-9]{1,15}$ (got '{{ foundry_prefix }}')."
+    that:
+      - foundry_prefix is regex('^[a-z][a-z0-9]{1,15}$')
+      - foundry_mount == '/srv'
+      - foundry_root == foundry_mount ~ '/' ~ foundry_prefix
+      - foundry_group == foundry_prefix
+      - foundry_shell == '/usr/local/bin/' ~ foundry_prefix ~ '-shell'
+    fail_msg: "foundry_prefix must match ^[a-z][a-z0-9]{1,15} and foundry_mount, foundry_root, foundry_group and foundry_shell must be the ones derived from it."
     quiet: true

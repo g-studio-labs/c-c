@@ -11,11 +11,9 @@ export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
 export TMPDIR={{ foundry_root }}/tmp/$(id -un)
 export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock
 export PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin
-login=()
-case "$0" in -*) login=(-l) ;; esac
 scope_flag={{ foundry_prefix | upper }}_IN_SCOPE
 if [ -z "${!scope_flag:-}" ]; then
   export "$scope_flag=1"
-  exec systemd-run --user --scope --quiet --collect -- /bin/bash "${login[@]}" "$@"
+  exec systemd-run --user --scope --quiet --collect -- /bin/bash -l "$@"
 fi
-exec /bin/bash "${login[@]}" "$@"
+exec /bin/bash -l "$@"

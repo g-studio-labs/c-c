@@ -18,15 +18,16 @@
          | selectattr('key', 'match', '^' ~ foundry_prefix ~ '-')
          | selectattr('value.4', 'match', '^' ~ foundry_root ~ '/home/') | list }}
 
-# file: state=absent follows nothing into a mount, but a mount point would just
-# fail to unlink after its contents were gone: stop before deleting anything.
+# file: state=absent walks into mounts (it does not stop at a device change):
+# nothing at or under the prefix directory may be mounted.
 - name: Directories to remove are not mount points
-  ansible.builtin.command: mountpoint -q {{ item }}
+  ansible.builtin.shell:
+    cmd: findmnt -rn -o TARGET | awk -v root={{ foundry_root }} '$0 == root || index($0, root "/") == 1'
+    executable: /bin/bash
   register: foundry_td_mounts
   changed_when: false
   check_mode: false
-  failed_when: foundry_td_mounts.rc == 0
-  loop: ["{{ foundry_root }}", "{{ foundry_root }}/home", "{{ foundry_root }}/tmp", "{{ foundry_root }}/shared"]
+  failed_when: foundry_td_mounts.stdout | trim != ''
 
 - name: No linger
   ansible.builtin.command: loginctl disable-linger {{ item.key }}

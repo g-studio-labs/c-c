@@ -54,7 +54,7 @@
 
 - name: oomd reacts to sustained pressure and to zram filling up
   ansible.builtin.copy:
-    dest: /etc/systemd/oomd.conf.d/50-{{ foundry_prefix }}.conf
+    dest: /etc/systemd/oomd.conf.d/50-sessions.conf
     owner: root
     group: root
     mode: "0644"

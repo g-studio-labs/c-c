@@ -18,9 +18,9 @@
           echo "group=$(getent group {{ foundry_group }} | wc -l)"
           echo "shell=$(test -e {{ foundry_shell }} && echo 1 || echo 0)"
           echo "shells=$(grep -c '^{{ foundry_shell }}$' /etc/shells || true)"
-          echo "dropins=$(find /etc/systemd/system -path '*/oomd.conf.d' -prune -o -name '50-{{ foundry_prefix }}*.conf' -print | wc -l)"
+          echo "dropins=$(find /etc/systemd/system -name '50-{{ foundry_prefix }}*.conf' | wc -l)"
           echo "dirs=$(ls -d {{ foundry_root }}/home {{ foundry_root }}/tmp {{ foundry_root }}/shared 2>/dev/null | wc -l)"
-          echo "procs=$(ps -eo user= | grep -c '^{{ foundry_prefix }}-' || true)"
+          echo "orphan-slices=$(for d in /sys/fs/cgroup/user.slice/user-*.slice; do [ -e "$d" ] || continue; u=${d##*/user-}; getent passwd "${u%.slice}" >/dev/null || echo "$d"; done | wc -l)"
           echo "srv=$(findmnt -n -o FSTYPE {{ foundry_mount }})"
         executable: /bin/bash
       register: left
@@ -36,6 +36,6 @@
           - "'shells=0' in left.stdout_lines"
           - "'dropins=0' in left.stdout_lines"
           - "'dirs=0' in left.stdout_lines"
-          - "'procs=0' in left.stdout_lines"
+          - "'orphan-slices=0' in left.stdout_lines"
           - "'srv=ext4' in left.stdout_lines"
         fail_msg: "{{ left.stdout_lines }}"

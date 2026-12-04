@@ -17,7 +17,7 @@ Only with `sudo -iu <prefix>-<name>` (or an SSH login, once opened): the login s
 
 ## Names
 
-`foundry_prefix` (default `foundry`, `^[a-z][a-z0-9]{1,15}$`) names everything the role puts on a host: users `<prefix>-<name>`, group, `/usr/local/bin/<prefix>-shell` and its `/etc/shells` line, the `50-<prefix>*.conf` drop-ins, the disk label and `/srv/<prefix>/{home,tmp,shared}`.
+`foundry_prefix` (default `foundry`, `^[a-z][a-z0-9]{1,15}$`) names everything the role puts on a host: users `<prefix>-<name>`, group, `/usr/local/bin/<prefix>-shell` and its `/etc/shells` line, the `50-<prefix>*.conf` drop-ins (the oomd one is `50-sessions.conf`), the disk label and `/srv/<prefix>/{home,tmp,shared}`. `foundry_mount`, `foundry_root`, `foundry_group` and `foundry_shell` derive from it and are asserted to (server-config variables reach the play as host vars and win over role defaults; teardown deletes paths built from them), so they are not to be overridden.
 
 ## Undo
 
@@ -28,4 +28,4 @@ Stage 1 (SSH, ufw) is never touched. `playbooks/foundry-teardown.yml` takes the 
 3. removes `user.slice.d`, `system.slice.d`, `session-.scope.d` and the ops slice drop-ins named `50-<prefix>*.conf`, and the `user@UID.service.d` and `user-UID.slice.d` directories of the removed users, then reloads systemd;
 4. removes `/srv/<prefix>/{home,tmp,shared}` and `/srv/<prefix>` itself only if empty.
 
-It never touches `/srv`, the data disk and its mount, zram, systemd-oomd (its package, service and `oomd.conf.d/50-<prefix>.conf`), `/etc/cron.allow` and `/etc/at.allow` (they hold only root and the ops user), SSH, ufw or stage 1. By hand, if ever wanted: remove `/etc/systemd/zram-generator.conf`, `/etc/systemd/oomd.conf.d/50-<prefix>.conf`, `/etc/apparmor.d/usr.bin.rootlesskit` (`apparmor_parser -R` it first) and the two allow files; unmount the data disk by removing its `/etc/fstab` line and `chattr -i /srv`.
+It never touches `/srv`, the data disk and its mount, zram, systemd-oomd (package, service and `oomd.conf.d/50-sessions.conf`), SSH, ufw or stage 1; in `/etc/cron.allow` and `/etc/at.allow` (root and the ops user) it only removes lines of the form `<prefix>-*`. It also leaves what `foundry-site` installed: the vendor apt repositories (nodesource, github-cli, 1password, docker), Docker CE, Node, gh and `op`, the base and Playwright packages, `linux-image-generic` and the `linux-modules-extra` packages. By hand, if ever wanted: remove `/etc/systemd/zram-generator.conf`, `/etc/systemd/oomd.conf.d/50-sessions.conf`, `/etc/apparmor.d/usr.bin.rootlesskit` (`apparmor_parser -R` it first) and the two allow files; unmask `docker.service`, `docker.socket` and `containerd.service` if the system Docker is wanted back; unmount the data disk by removing its `/etc/fstab` line and `chattr -i /srv`.

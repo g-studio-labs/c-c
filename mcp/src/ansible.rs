@@ -2960,14 +2960,12 @@ playbooks:
                 "export TMPDIR={{ foundry_root }}/tmp/$(id -un)",
                 "export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock",
                 "export PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin",
-                "login=()",
-                r#"case "$0" in -*) login=(-l) ;; esac"#,
                 "scope_flag={{ foundry_prefix | upper }}_IN_SCOPE",
                 r#"if [ -z "${!scope_flag:-}" ]; then"#,
                 r#"export "$scope_flag=1""#,
-                r#"exec systemd-run --user --scope --quiet --collect -- /bin/bash "${login[@]}" "$@""#,
+                r#"exec systemd-run --user --scope --quiet --collect -- /bin/bash -l "$@""#,
                 "fi",
-                r#"exec /bin/bash "${login[@]}" "$@""#,
+                r#"exec /bin/bash -l "$@""#,
             ],
             "logins would stay outside the user's caps, loop, or lose their login shell"
         );
@@ -3019,7 +3017,7 @@ playbooks:
         assert_eq!(oomd["ansible.builtin.systemd_service"]["enabled"].as_bool(), Some(true), "oomd would not survive a reboot");
         assert_eq!(oomd["ansible.builtin.systemd_service"]["state"].as_str(), Some("{{ 'restarted' if foundry_oomd_conf is changed else 'started' }}"), "oomd is not left running");
         assert_eq!(
-            body_lines(copy_content(&memory, "oomd.conf.d/50-{{ foundry_prefix }}.conf")),
+            body_lines(copy_content(&memory, "oomd.conf.d/50-sessions.conf")),
             ["[OOM]", "SwapUsedLimit={{ foundry_oomd_swap_used_limit }}", "DefaultMemoryPressureDurationSec={{ foundry_oomd_pressure_duration }}"]
         );
         assert!(copy_content(&memory, "zram-generator.conf").contains("compression-algorithm = zstd"));
@@ -3520,7 +3518,15 @@ playbooks:
     #[test]
     fn the_prefix_is_checked_before_anything_else() {
         let prefix = foundry_tasks("prefix.yml");
-        assert_eq!(prefix[0]["ansible.builtin.assert"]["that"].as_str(), Some("foundry_prefix is regex('^[a-z][a-z0-9]{1,15}$')"));
+        assert_eq!(prefix.len(), 1);
+        let check = &prefix[0]["ansible.builtin.assert"];
+        assert_eq!(
+            check["that"],
+            yaml("[\"foundry_prefix is regex('^[a-z][a-z0-9]{1,15}$')\", \"foundry_mount == '/srv'\", \"foundry_root == foundry_mount ~ '/' ~ foundry_prefix\", \"foundry_group == foundry_prefix\", \"foundry_shell == '/usr/local/bin/' ~ foundry_prefix ~ '-shell'\"]"),
+            "teardown deletes paths built from these names, and host vars override the role defaults"
+        );
+        assert_eq!(task_keys(&prefix[0]), ["ansible.builtin.assert", "name"], "no ignore_errors, failed_when or when on the door");
+        assert_eq!(check["quiet"].as_bool(), Some(true));
         let main = yaml(&std::fs::read_to_string(ansible_root().join("roles/foundry/tasks/main.yml")).unwrap());
         assert_eq!(main[0]["ansible.builtin.import_tasks"].as_str(), Some("prefix.yml"));
         let teardown = foundry_tasks("teardown.yml");
@@ -3540,8 +3546,8 @@ playbooks:
             "only <prefix>-* users whose home is under the prefix directory"
         );
         let guard = task_named(&t, "Directories to remove are not mount points");
-        assert_eq!(guard["failed_when"].as_str(), Some("foundry_td_mounts.rc == 0"));
-        assert_eq!(guard["loop"], yaml("[\"{{ foundry_root }}\", \"{{ foundry_root }}/home\", \"{{ foundry_root }}/tmp\", \"{{ foundry_root }}/shared\"]"));
+        assert_eq!(guard["failed_when"].as_str(), Some("foundry_td_mounts.stdout | trim != ''"));
+        assert_eq!(cmd_of(guard), "findmnt -rn -o TARGET | awk -v root={{ foundry_root }} '$0 == root || index($0, root \"/\") == 1'");
 
         let allowed = ["{{ foundry_root }}/", "{{ foundry_shell }}", "/etc/systemd/system/", "{{ item.0.value[4] }}/", "{{ item }}"];
         let mut absent = 0;
@@ -3630,6 +3636,164 @@ playbooks:
 
     // A second run finds nothing: every task that acts either loops over the
     // users found on the host, or only runs when what it removes exists.
+
+    // The destructive tasks are compared whole, with their `when`, `loop`,
+    // `failed_when` and scripts: switching a guard off or changing what a task
+    // removes fails here even when the semantic tests above still hold.
+    #[test]
+    fn the_teardown_tasks_are_pinned_whole() {
+        let expected = ansible_tasks(r####"---
+# Takes the foundry users, their processes and what the role put on the host
+# away, in the opposite order it was built. It never touches /srv itself, the
+# data disk and its mount, zram, systemd-oomd (package, service, config), SSH,
+# ufw or anything of stage 1. Only users named <prefix>-* whose home is under
+# <foundry_root>/home are removed. Safe to run twice: the second run finds nothing.
+- name: Prefix of every name on the host
+  ansible.builtin.import_tasks: prefix.yml
+
+- name: Numeric ids and homes of every user
+  ansible.builtin.getent: {database: passwd}
+  check_mode: false
+
+- name: The users to remove
+  ansible.builtin.set_fact:
+    foundry_td_users: >-
+      {{ ansible_facts['getent_passwd'] | dict2items
+         | selectattr('key', 'match', '^' ~ foundry_prefix ~ '-')
+         | selectattr('value.4', 'match', '^' ~ foundry_root ~ '/home/') | list }}
+
+# file: state=absent walks into mounts (it does not stop at a device change):
+# nothing at or under the prefix directory may be mounted.
+- name: Directories to remove are not mount points
+  ansible.builtin.shell:
+    cmd: findmnt -rn -o TARGET | awk -v root={{ foundry_root }} '$0 == root || index($0, root "/") == 1'
+    executable: /bin/bash
+  register: foundry_td_mounts
+  changed_when: false
+  check_mode: false
+  failed_when: foundry_td_mounts.stdout | trim != ''
+
+- name: No linger
+  ansible.builtin.command: loginctl disable-linger {{ item.key }}
+  args: {removes: "/var/lib/systemd/linger/{{ item.key }}"}
+  loop: "{{ foundry_td_users }}"
+  loop_control: {label: "{{ item.key }}"}
+  when: not ansible_check_mode
+
+- name: User managers stopped
+  ansible.builtin.systemd_service:
+    name: "user@{{ item.value[1] }}.service"
+    state: stopped
+  loop: "{{ foundry_td_users }}"
+  loop_control: {label: "{{ item.key }}"}
+  when: not ansible_check_mode
+
+- name: Every process of the users is killed
+  ansible.builtin.shell:
+    cmd: |
+      loginctl terminate-user {{ item.key }} || true
+      pkill -KILL -u {{ item.key }} || true
+      for _ in $(seq 20); do pgrep -u {{ item.key }} >/dev/null || exit 0; sleep 0.5; done
+      echo "processes of {{ item.key }} survive" >&2; exit 1
+    executable: /bin/bash
+  loop: "{{ foundry_td_users }}"
+  loop_control: {label: "{{ item.key }}"}
+  when: not ansible_check_mode
+
+- name: Rootless Docker state is gone before the home
+  ansible.builtin.file:
+    path: "{{ item.0.value[4] }}/{{ item.1 }}"
+    state: absent
+  loop: "{{ foundry_td_users | product(['.local/share/docker', '.config/docker', '.config/systemd/user/docker.service']) | list }}"
+  loop_control: {label: "{{ item.0.key }}/{{ item.1 }}"}
+  when: not ansible_check_mode
+
+- name: Crontab and at jobs of the users
+  ansible.builtin.shell:
+    cmd: |
+      rm -f /var/spool/cron/crontabs/{{ item.key }}
+      find /var/spool/cron/atjobs -maxdepth 1 -type f -user {{ item.key }} -delete 2>/dev/null || true
+  loop: "{{ foundry_td_users }}"
+  loop_control: {label: "{{ item.key }}"}
+  when: not ansible_check_mode
+
+- name: Users and their homes
+  ansible.builtin.user: {name: "{{ item.key }}", state: absent, remove: true}
+  loop: "{{ foundry_td_users }}"
+  loop_control: {label: "{{ item.key }}"}
+  when: not ansible_check_mode
+
+- name: Group
+  ansible.builtin.group: {name: "{{ foundry_group }}", state: absent}
+  when: not ansible_check_mode
+
+- name: Login shell
+  ansible.builtin.file: {path: "{{ foundry_shell }}", state: absent}
+
+- name: Login shell is no longer listed
+  ansible.builtin.lineinfile: {path: /etc/shells, line: "{{ foundry_shell }}", state: absent}
+
+- name: Drop-ins of each user manager and user slice
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item.1 | replace('UID', item.0.value[1]) }}"
+    state: absent
+  loop: "{{ foundry_td_users | product(['user@UID.service.d', 'user-UID.slice.d']) | list }}"
+  loop_control: {label: "{{ item.0.key }} {{ item.1 }}"}
+
+# The ops login's slice drop-in directory is not ours: only our file goes.
+- name: Drop-in files of the slices and of the login scopes
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "/etc/systemd/system/user.slice.d/50-{{ foundry_prefix }}.conf"
+    - "/etc/systemd/system/system.slice.d/50-{{ foundry_prefix }}.conf"
+    - "/etc/systemd/system/session-.scope.d/50-{{ foundry_prefix }}.conf"
+    - "/etc/systemd/system/user-{{ (ansible_facts['getent_passwd'].get(foundry_ops_user) or ['', '0'])[1] }}.slice.d/50-{{ foundry_prefix }}-ops.conf"
+
+- name: No entry of the users in cron.allow or at.allow
+  ansible.builtin.lineinfile:
+    path: "{{ item }}"
+    regexp: "^{{ foundry_prefix }}-"
+    state: absent
+  loop: [/etc/cron.allow, /etc/at.allow]
+
+- name: Directories on the data disk
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ foundry_root }}/home"
+    - "{{ foundry_root }}/tmp"
+    - "{{ foundry_root }}/shared"
+
+# rmdir fails on a directory that still holds something: that is the guard.
+- name: The prefix directory goes only when empty
+  ansible.builtin.command: rmdir {{ foundry_root }}
+  args: {removes: "{{ foundry_root }}"}
+
+- name: systemd reads the units
+  ansible.builtin.systemd_service: {daemon_reload: true}
+  when: not ansible_check_mode
+"####);
+        let actual = foundry_tasks("teardown.yml");
+        assert_eq!(actual.len(), expected.len());
+        for (a, e) in actual.iter().zip(&expected) {
+            assert_eq!(a, e, "teardown task `{}` changed", e["name"].as_str().unwrap_or_default());
+        }
+        for task in &actual {
+            assert!(task.get("ignore_errors").is_none(), "`{}` ignores errors", task["name"].as_str().unwrap_or_default());
+            if let Some(f) = task.get("failed_when") {
+                let name = task["name"].as_str().unwrap_or_default();
+                assert!(name == "Directories to remove are not mount points", "`{name}` has a failed_when ({f:?})");
+            }
+            let cmd = cmd_of(task);
+            for line in cmd.lines().filter(|l| l.trim_start().starts_with("rm ")) {
+                assert_eq!(line.trim(), "rm -f /var/spool/cron/crontabs/{{ item.key }}");
+            }
+        }
+    }
+
     #[test]
     fn teardown_can_run_twice() {
         let t = foundry_tasks("teardown.yml");
@@ -3658,7 +3822,7 @@ playbooks:
         let that: Vec<&str> = verdict["ansible.builtin.assert"]["that"].as_sequence().unwrap().iter().map(|c| c.as_str().unwrap()).collect();
         assert_eq!(
             that,
-            ["'users=0' in left.stdout_lines", "'group=0' in left.stdout_lines", "'shell=0' in left.stdout_lines", "'shells=0' in left.stdout_lines", "'dropins=0' in left.stdout_lines", "'dirs=0' in left.stdout_lines", "'procs=0' in left.stdout_lines", "'srv=ext4' in left.stdout_lines"]
+            ["'users=0' in left.stdout_lines", "'group=0' in left.stdout_lines", "'shell=0' in left.stdout_lines", "'shells=0' in left.stdout_lines", "'dropins=0' in left.stdout_lines", "'dirs=0' in left.stdout_lines", "'orphan-slices=0' in left.stdout_lines", "'srv=ext4' in left.stdout_lines"]
         );
         let read = cmd_of(tasks.iter().find(|t| t["name"].as_str() == Some("What is left")).unwrap());
         for needle in [
@@ -3666,9 +3830,9 @@ playbooks:
             "getent group {{ foundry_group }}",
             "test -e {{ foundry_shell }}",
             "grep -c '^{{ foundry_shell }}$' /etc/shells",
-            "find /etc/systemd/system -path '*/oomd.conf.d' -prune -o -name '50-{{ foundry_prefix }}*.conf' -print",
+            "find /etc/systemd/system -name '50-{{ foundry_prefix }}*.conf'",
             "ls -d {{ foundry_root }}/home {{ foundry_root }}/tmp {{ foundry_root }}/shared",
-            "ps -eo user= | grep -c '^{{ foundry_prefix }}-'",
+            "getent passwd \"${u%.slice}\" >/dev/null || echo \"$d\"",
             "findmnt -n -o FSTYPE {{ foundry_mount }}",
         ] {
             assert!(read.contains(needle), "the read-back lost `{needle}`");
@@ -3684,7 +3848,10 @@ playbooks:
         assert_eq!(get("foundry-teardown").rollback.as_deref(), Some("foundry"));
         assert_eq!(get("foundry-teardown").verify.as_deref(), Some("foundry-teardown-verify"));
         assert_eq!(get("foundry-teardown").file, "playbooks/foundry-teardown.yml");
-        for id in ["foundry", "foundry-teardown"] {
+        assert_eq!(get("foundry-teardown").risk.as_deref(), Some("destructive"), "a change would not ask for the server's name");
+        assert_eq!(get("foundry-teardown-verify").risk.as_deref(), Some("read"));
+        assert_eq!(get("foundry").risk.as_deref(), Some("change"));
+        for id in ["foundry", "foundry-teardown", "foundry-teardown-verify"] {
             let prefix = get(id).vars.iter().find(|v| v.name == "foundry_prefix").unwrap_or_else(|| panic!("{id} has no foundry_prefix"));
             assert_eq!(prefix.default.as_ref().and_then(|d| d.as_str()), Some("foundry"));
         }
