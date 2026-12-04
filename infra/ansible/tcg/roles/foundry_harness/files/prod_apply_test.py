@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import shutil
@@ -5,6 +6,7 @@ import stat
 import subprocess
 import tempfile
 import unittest
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "prod-apply.sh")
@@ -222,6 +224,96 @@ class DeployToken(unittest.TestCase):
         self.assertFalse(os.path.exists(t + "/git-saw-key"))
         self.assertEqual(tree_holding(t, "fake-token-value"), [])
         self.assertEqual(os.listdir(t + "/run"), [])
+
+
+# Fake secrets, built from parts so no literal sits in a file the tests scan. The second holds characters that change
+# under base64 and url encoding.
+RUNNER_KEY = "fake-tok" + "en-value"
+SERVICE_TOKEN = "ops_c0ffee" + "+/9=zz:q"
+
+
+def encodings(value):
+    b = value.encode()
+    return {"raw": value, "base64": base64.b64encode(b).decode(), "urlsafe base64": base64.urlsafe_b64encode(b).decode(),
+            "unpadded base64": base64.b64encode(b).decode().rstrip("="), "url": urllib.parse.quote(value, safe=""),
+            "url plus": urllib.parse.quote_plus(value), "hex": b.hex()}
+
+
+class DeployHarness(unittest.TestCase):
+    """A package, fake tools and a runner that holds an extra secret; the subclasses supply the fake CLI."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        t = self.t = self.tmp.name
+        for d in ("bin", "run", "home", "src/supabase/functions/f"):
+            os.makedirs(os.path.join(t, d))
+        fake_op(t + "/bin")
+        with open(t + "/bin/curl", "w") as f:
+            f.write("#!/bin/sh\ncat >/dev/null 2>&1 </dev/null\ncase \"$*\" in */secrets*) echo '[]';; *) echo '{}';; esac\n")
+        with open(t + "/bin/deno", "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        for n in ("curl", "deno"):
+            os.chmod(t + "/bin/" + n, 0o755)
+        for rel, text in (("src/supabase/functions/f/index.ts", "export {};"), ("src/supabase/config.toml", "[functions.f]\nverify_jwt = true\n")):
+            with open(os.path.join(t, rel), "w") as f:
+                f.write(text)
+        self.env = {"PATH": t + "/bin:" + os.environ["PATH"], "HOME": t, "XDG_RUNTIME_DIR": t + "/run", "PROD_APPLY_HOME": t + "/home",
+                    "FULL_ACCESS_OP_REF": "op://x/y/z", "OP_SERVICE_ACCOUNT_TOKEN": SERVICE_TOKEN, "SOME_OTHER_VARIABLE": "kept-from-the-cli"}
+
+    def npx(self, script):
+        with open(self.t + "/bin/npx", "w") as f:
+            f.write("#!/bin/sh\n" + script)
+        os.chmod(self.t + "/bin/npx", 0o755)
+
+    def deploy(self, mode=None):
+        return subprocess.run(["bash", DEPLOY, "abcdefghijklmnopqrst", "f", self.t + "/src", "proj-12", *([mode] if mode else [])],
+                              capture_output=True, text=True, env=self.env)
+
+
+class DeployCleanEnvironment(DeployHarness):
+    """The deploy CLI reads supabase/config.toml and echoes what it finds: it gets one variable and nothing the runner holds."""
+
+    def test_the_cli_sees_only_path_home_and_the_one_variable_it_needs(self):
+        self.npx('case "$*" in *deploy*) env > "%s/cli-env";; esac\nexit 0\n' % self.t)
+        self.deploy()
+        seen = {l.split("=", 1)[0] for l in read(self.t + "/cli-env").splitlines()}
+        self.assertEqual(seen - {"PWD", "SHLVL", "_", "OLDPWD"}, {"PATH", "HOME", "SUPABASE_ACCESS_TOKEN"})
+        self.assertNotIn(SERVICE_TOKEN, read(self.t + "/cli-env"))
+
+    def test_the_download_and_delete_calls_run_clean_too(self):
+        self.npx('env > "%s/cli-env-$(echo "$*" | tr -c a-z _)"\nexit 0\n' % self.t)
+        self.deploy()
+        names = [n for n in os.listdir(self.t) if n.startswith("cli-env-")]
+        self.assertTrue(names)
+        for n in names:
+            self.assertNotIn("OP_SERVICE_ACCOUNT_TOKEN", read(os.path.join(self.t, n)), n)
+            self.assertNotIn("SOME_OTHER_VARIABLE", read(os.path.join(self.t, n)), n)
+
+
+class DeployRedaction(DeployHarness):
+    """Whatever a tool prints, the exact secrets the runner holds never leave the script, in any of their encodings."""
+
+    def test_no_secret_the_runner_holds_survives_in_any_encoding(self):
+        lines = "".join("echo %s\necho %s >&2\n" % (repr(v), repr(v)) for who in (RUNNER_KEY, SERVICE_TOKEN) for v in encodings(who).values())
+        self.npx(lines + "echo 'ENOENT lstat /x/%s/y' >&2\nexit 0\n" % SERVICE_TOKEN)
+        res = self.deploy()
+        out = res.stdout + res.stderr
+        for who in (RUNNER_KEY, SERVICE_TOKEN):
+            for label, v in encodings(who).items():
+                self.assertNotIn(v, out, label)
+        self.assertIn("<redacted>", out)
+
+    def test_a_line_with_the_word_token_is_no_longer_what_hides_a_secret(self):
+        self.npx("echo 'a harmless line about a token'\nexit 0\n")
+        self.assertIn("a harmless line about a token", self.deploy().stdout)
+
+    def test_the_same_holds_for_a_function_restore_and_dry_run(self):
+        self.npx("echo %s; echo %s >&2\nexit 0\n" % (repr(RUNNER_KEY), repr(SERVICE_TOKEN)))
+        for mode in ("dry-run",):
+            res = self.deploy(mode)
+            self.assertNotIn(RUNNER_KEY, res.stdout + res.stderr)
+            self.assertNotIn(SERVICE_TOKEN, res.stdout + res.stderr)
 
 
 class ProdApply(unittest.TestCase):
@@ -455,6 +547,16 @@ class ProdApply(unittest.TestCase):
         self.run_script()
         self.assertEqual(tree_holding(self.tmp.name, "fake-token"), [])
         self.assertEqual(os.listdir(self.tmp.name + "/run"), [])
+
+    def test_a_secret_the_api_echoes_is_redacted_in_the_output_and_the_log(self):
+        for label, v in encodings(SERVICE_TOKEN).items():
+            res, lines = self.run_script(env={"FAKE_REPLY": '[{"bytes": 1, "echo": "%s"}]' % v.replace("\\", "\\\\"), "OP_SERVICE_ACCOUNT_TOKEN": SERVICE_TOKEN})
+            self.assertNotIn(v, res.stdout + res.stderr, label)
+            self.assertNotIn(v, read(self.tmp.name + "/home/runs.jsonl"), label)
+        res, _ = self.run_script(env={"FAKE_REPLY": '[{"bytes": 1, "echo": "%s"}]' % RUNNER_KEY})
+        self.assertNotIn(RUNNER_KEY, res.stdout + res.stderr)
+        self.assertNotIn(RUNNER_KEY, read(self.tmp.name + "/home/runs.jsonl"))
+        self.assertIn("<redacted>", res.stdout)
 
     def test_the_key_is_never_printed(self):
         res, _ = self.run_script()

@@ -438,6 +438,41 @@ class Queue(Base):
         self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-deploy-fn.sh"))
         self.assertIn("config.toml", self.result("failed"))
 
+    def test_a_function_config_with_a_bad_second_static_file_is_refused(self):
+        self.fn_job('[functions.f]\nverify_jwt = true\nstatic_files = ["./functions/f/*.html", "../../../etc/apply.env"]\n')
+        self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-deploy-fn.sh"))
+        self.assertIn("outside the package", self.result("failed"))
+
+    def test_a_function_config_that_interpolates_the_environment_is_refused_wherever_it_hides(self):
+        # The supabase CLI replaces env(NAME) with the runner's environment in every text field and echoes it in errors.
+        canary = "env(SUPABASE_ACCESS_TOKEN)"
+        cases = {
+            "import_map": '[functions.f]\nverify_jwt = true\nimport_map = "%s"\n' % canary,
+            "entrypoint": '[functions.f]\nverify_jwt = true\nentrypoint = "%s"\n' % canary,
+            "static_files": '[functions.f]\nverify_jwt = true\nstatic_files = ["./functions/f/*.html", "%s"]\n' % canary,
+            "deferred field": '[functions.f]\nverify_jwt = true\n[auth.external.github]\nsecret = "%s"\n' % canary,
+            "api table": '[api]\nexternal_url = "%s"\n[functions.f]\nverify_jwt = true\n' % canary,
+            "upper case": '[functions.f]\nverify_jwt = true\nimport_map = "ENV(OP_SERVICE_ACCOUNT_TOKEN)"\n',
+            "mixed case and spaces": '[functions.f]\nverify_jwt = true\nimport_map = "x/eNv  (OP_SERVICE_ACCOUNT_TOKEN)"\n',
+            "literal string": "[functions.f]\nverify_jwt = true\nimport_map = 'env(OP_SERVICE_ACCOUNT_TOKEN)'\n",
+            "unicode escape": '[functions.f]\nverify_jwt = true\nimport_map = "\\u0065nv(OP_SERVICE_ACCOUNT_TOKEN)"\n',
+            "long unicode escape": '[functions.f]\nverify_jwt = true\nimport_map = "\\U00000065nv(OP_SERVICE_ACCOUNT_TOKEN)"\n',
+            "line continuation": '[functions.f]\nverify_jwt = true\nimport_map = """e\\\n    nv(OP_SERVICE_ACCOUNT_TOKEN)"""\n',
+            "table name": '[functions.f]\nverify_jwt = true\n[functions."env(OP_SERVICE_ACCOUNT_TOKEN)"]\nverify_jwt = true\n',
+            "key name": '[functions.f]\nverify_jwt = true\n"\\u0065nv(X)" = 1\n',
+            "comment": '[functions.f]\nverify_jwt = true\n# env(SUPABASE_ACCESS_TOKEN)\n',
+        }
+        for label, config in cases.items():
+            if os.path.exists(q.SCRIPTS + "/last-prod-deploy-fn.sh"):
+                os.remove(q.SCRIPTS + "/last-prod-deploy-fn.sh")
+            self.fn_job(config)
+            self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-deploy-fn.sh"), label)
+            self.assertIn("env(", self.result("failed"), label)
+
+    def test_the_refusal_of_env_does_not_print_the_value_or_the_field(self):
+        self.fn_job('[functions.f]\nverify_jwt = true\nimport_map = "env(SUPABASE_ACCESS_TOKEN)"\n')
+        self.assertNotIn("import_map", self.result("failed"))
+
     # --- links and special files
 
     def test_a_symlink_in_the_package_is_refused(self):
