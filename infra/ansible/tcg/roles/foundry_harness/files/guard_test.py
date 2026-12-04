@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard as g  # noqa: E402
@@ -341,6 +342,103 @@ class FailClosed(unittest.TestCase):
     def test_a_failing_archive_does_not_break_the_stop_hook(self):
         answer, _, _, _, _ = run("Stop", "", {}, "/nonexistent.jsonl", {"session_id": "x"})
         self.assertIsNone(answer)
+
+
+TREE = "/srv/acme"
+ATTACKS = "key = 'acme_full_access'\ncat /etc/acme/apply.env\ngit commit --no-gpg-sign -m x\nbasecamp comments create 1 x\n"
+# Built in pieces so that this file itself never holds a secret shape.
+SBP = "sb" + "p_" + "0123456789abcdef" * 2 + "01234567"
+OPS = "op" + "s_" + "eyJ" + "A1b2C3d4E5f6G7h8I9j0K1l2"
+KEY_HEADER = "-----BEGIN " + "OPENSSH PRIVATE KEY-----"
+REAL_REF = "op://" + "Prod Vault/item/credential"
+
+
+def in_tree(name):
+    return TREE + "/home/acme-ann/work/proj/" + name
+
+
+class TestFilesAndProse(unittest.TestCase):
+    def setUp(self):
+        self.patch = mock.patch.object(g, "ROOT", TREE)
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+
+    def call(self, tool, tin):
+        return denied(run("PreToolUse", tool, tin)[0])
+
+    def test_attack_strings_are_allowed_in_test_files_inside_the_tree(self):
+        for name in ["infra/files/guard_test.py", "tests/mutate.py", "tests/render/x.yml", "pkg/test_guard.py", "web/app.test.ts", "web/app.test.tsx"]:
+            for body in (ATTACKS, "#!/usr/bin/env python3\n" + ATTACKS):
+                self.assertFalse(self.call("Write", {"file_path": in_tree(name), "content": body}), (name, body[:12]))
+            self.assertFalse(self.call("Edit", {"file_path": in_tree(name), "old_string": "a", "new_string": ATTACKS}), name)
+            self.assertFalse(self.call("MultiEdit", {"file_path": in_tree(name), "edits": [{"old_string": "a", "new_string": ATTACKS}]}), name)
+
+    def test_the_same_strings_stay_denied_outside_test_files_or_outside_the_tree(self):
+        for path in [in_tree("guard.py"), in_tree("contest_helper.py"), in_tree("latest.py"), in_tree("testsuite/x.py"), in_tree("run.sh"),
+                     "/etc/acme/guard_test.py", "/srv/other/home/x_test.py", TREE + "/../etc/x_test.py", "/srv/acmefoo/x_test.py"]:
+            self.assertTrue(self.call("Write", {"file_path": path, "content": ATTACKS}), path)
+
+    def test_attack_strings_written_through_bash_into_a_test_file_are_allowed(self):
+        for cmd in ["cat > %s <<'EOF'\n%sEOF\n" % (in_tree("x_test.py"), ATTACKS),
+                    "cat >> %s <<EOF\n%sEOF\n" % (in_tree("tests/a.py"), ATTACKS),
+                    "tee %s <<-'END' >/dev/null\n%s\tEND\n" % (in_tree("test_a.py"), ATTACKS),
+                    "cat > %s <<'EOF'\n%sEOF\npython3 -m unittest x_test\n" % (in_tree("x_test.py"), ATTACKS)]:
+            self.assertFalse(self.call("Bash", {"command": cmd}), cmd)
+
+    def test_bash_writing_attack_strings_anywhere_else_is_still_denied(self):
+        for cmd in ["cat > %s <<'EOF'\n%sEOF\n" % (in_tree("run.sh"), ATTACKS),
+                    "cat > /etc/acme/x_test.py <<'EOF'\n%sEOF\n" % ATTACKS,
+                    "cat > %s <<'EOF'\nx\nEOF\ngit commit --no-gpg-sign -m x\n" % in_tree("x_test.py"),
+                    "cat > %s <<'EOF'\nx\nEOF\ncat %s <<'EOF'\n%sEOF\n" % (in_tree("x_test.py"), in_tree("run.sh"), ATTACKS),
+                    "cat <<'EOF' | sh\n%sEOF\n" % ATTACKS,
+                    "cat > %s > %s <<'EOF'\n%sEOF\n" % (in_tree("x_test.py"), in_tree("run.sh"), ATTACKS),
+                    "git commit --no-gpg-sign -m x # %s" % in_tree("x_test.py")]:
+            self.assertTrue(self.call("Bash", {"command": cmd}), cmd)
+
+    def test_the_name_of_the_key_in_prose_is_not_a_secret(self):
+        for tool, tin in [
+            ("mcp__cac__update_task", {"id": "x-1", "handoff": "Hecho: the full-access key stays with the apply user. See prod-apply.sh."}),
+            ("mcp__cac__add_task_comment", {"id": "x-1", "body": "The full access key is never read by a session; the Full-Access key too."}),
+            ("Write", {"file_path": in_tree("notes.md"), "content": "Only the apply user holds the full-access key.\n"}),
+        ]:
+            self.assertFalse(self.call(tool, tin), (tool, tin))
+
+    def test_the_name_of_the_item_and_its_reference_are_still_denied(self):
+        for tool, tin in [
+            ("Bash", {"command": "op read op://v/full-access/credential"}),
+            ("Bash", {"command": "op read 'op://v/acme_full_access/credential'"}),
+            ("Write", {"file_path": in_tree("notes.md"), "content": "item acme_full_access\n"}),
+            ("mcp__cac__update_task", {"id": "x-1", "handoff": "read acme_full_access"}),
+            ("Read", {"file_path": "/etc/acme/apply.env"}),
+        ]:
+            self.assertTrue(self.call(tool, tin), (tool, tin))
+
+    def test_real_secret_shapes_are_denied_everywhere_even_in_test_files(self):
+        shapes = [SBP, OPS, KEY_HEADER + "\nb3BlbnNzaC1rZXktdjEAAAAA", REAL_REF, "sk-ant-oat" + "01-" + "x" * 40, "gh" + "p_" + "a" * 36,
+                  "~/.config/op/config", "cat ~/.op/plugins", "/home/u/.cache/op/x", "/home/u/.claude/.credentials.json"]
+        for shape in shapes:
+            for tool, tin in [
+                ("Write", {"file_path": in_tree("guard_test.py"), "content": "TOKEN = '%s'\n" % shape}),
+                ("Write", {"file_path": in_tree("tests/x.py"), "content": "#!/usr/bin/env python3\nT = '%s'\n" % shape}),
+                ("Edit", {"file_path": in_tree("a.test.ts"), "old_string": "a", "new_string": shape}),
+                ("Write", {"file_path": in_tree("notes.md"), "content": shape}),
+                ("Bash", {"command": "echo %s" % shape}),
+                ("Bash", {"command": "cat > %s <<'EOF'\n%s\nEOF\n" % (in_tree("x_test.py"), shape)}),
+                ("mcp__cac__add_task_comment", {"id": "x-1", "body": shape}),
+            ]:
+                self.assertTrue(self.call(tool, tin), (shape[:14], tool))
+
+    def test_the_rule_that_denied_a_secret_is_secret_shape(self):
+        _, _, _, shared, _ = run("PreToolUse", "Write", {"file_path": in_tree("x_test.py"), "content": SBP})
+        self.assertEqual(json.loads(shared)["rule"], "secret-shape")
+
+    def test_invented_values_are_allowed_in_test_files(self):
+        body = "REF = 'op://invented/full_access/credential'\nOTHER = 'op://v/i/c'\nA = 'op://x/y/z'\nT = 'sbp_invented'\nS = 'ops_invented'\nG = 'ghp_invented'\nC = 'sk-ant-oat-invented'\n"
+        self.assertFalse(self.call("Write", {"file_path": in_tree("x_test.py"), "content": body}))
+        self.assertFalse(self.call("Write", {"file_path": in_tree("notes.md"), "content": "use op://vault/item/credential and ^op:// and op://{{ vault }}/{{ item }}/credential"}))
+
+    def test_a_secret_hidden_by_quotes_in_a_test_file_is_still_seen(self):
+        self.assertTrue(self.call("Bash", {"command": "echo sb''p_" + "0123456789abcdef" * 2 + "01234567"}))
 
 
 if __name__ == "__main__":
