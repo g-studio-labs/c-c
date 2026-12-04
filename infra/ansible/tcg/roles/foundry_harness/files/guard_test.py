@@ -488,6 +488,26 @@ class TestFilesAndProse(unittest.TestCase):
             self.assertTrue(self.call("Bash", {"command": cmd}), cmd)
         self.assertFalse(self.call("Bash", {"command": "cat > %sx_test.py <<\"EOF\"\ngit commit --no-gpg-sign -m x\nEOF\n" % w}))
 
+    def test_only_a_plain_head_and_the_end_line_bash_uses_drop_the_body(self):
+        w, b = in_tree(""), "git commit --no-gpg-sign -m x"
+        for cmd in ["cat > %sx_test.py <<<'EOF'\n%s\nEOF\n" % (w, b),
+                    "cat > %sx_test.py <<<'EOF'\ncat /etc/acme/apply.env\nEOF\n" % w,
+                    "cat > %sx_test.py <<<'EOF'\nbasecamp comments create 1 --content hi\nEOF\n" % w,
+                    "cat > %sx_test.py <<EOF <<'END'\n$(%s)\nEOF\nsafe\nEND\n" % (w, b),
+                    "cat > %sx_test.py <<\"E\"OF\nsafe\nEOF\n%s\nE\n" % (w, b),
+                    "cat > %sx_test.py <<'E'OF\nsafe\nEOF\n%s\nE\n" % (w, b),
+                    "cat > %sx_test.py <<'EOF'\r\nsafe\nEOF\r\n%s\nEOF\n" % (w, b),
+                    "cat > %sx_test.py <<'EOF'\nEOF\n%s\nEOF\n" % (w, b),
+                    "cat > %sx_test.py <<'EOF'\nsafe\nEOF\n%s\nEOF\n" % (w, b),
+                    "cat > %sx_test.py <<-'EOF'\nsafe\n\tEOF\n%s\nEOF\n" % (w, b),
+                    "cat > \"%sx_test.py\" <<'EOF'\n%s\nEOF\n" % (w, b),
+                    "cat > %sx_test.py  <<'EOF' \n%s\nEOF\n" % (w, b),
+                    "cat > %sx_test.py << 'EOF'\n%s\nEOF\n" % (w, b)]:
+            self.assertTrue(self.call("Bash", {"command": cmd}), cmd)
+        for cmd in ["cat > %sx_test.py <<'EOF'\n%s\n EOF\n\tEOF\nEOF \nEOF\n\n" % (w, b),
+                    "tee -a %sx_test.py <<-'EOF' >/dev/null 2>&1\n\t%s\n\tEOF\n" % (w, b)]:
+            self.assertFalse(self.call("Bash", {"command": cmd}), cmd)
+
     def test_every_tee_operand_must_be_a_test_file(self):
         w = in_tree("")
         body = "git commit --no-gpg-sign -m x\n"
