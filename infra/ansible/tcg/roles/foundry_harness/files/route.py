@@ -11,6 +11,10 @@ Reads the JSON lines of `cac-mcp listen follow --consumer <prefix>-router` from 
 An event is claimed by its id (mkdir is atomic), so a redelivery is skipped. A claimed event goes to its owner's
 inbox (shared/inbox/<owner>.jsonl); one nobody owns, and every cac:gap, goes to shared/inbox/attention.jsonl,
 which the outbox flush turns into a «Por atender» notice. The event is acknowledged only after it is placed.
+
+The ack runs the harness's own cac-mcp by its path: the unit's PATH does not carry <opt>/bin, and a bare name
+crashed on the first real event and restarted 814 times on the same unacked event (04-12). Without that binary
+nothing is claimed.
 """
 import json
 import os
@@ -20,6 +24,7 @@ import sys
 ROOT = os.environ.get("SESSION_ROOT") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SHARED = os.environ.get("SESSION_SHARED", ROOT + "/shared")
 CONSUMER = os.environ.get("SESSION_ROUTER_CONSUMER", os.path.basename(ROOT) + "-router")
+CAC_MCP = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "cac-mcp")
 
 
 def load_table(text):
@@ -80,9 +85,12 @@ def place(event, table, shared=None):
 
 
 def main(stdin=sys.stdin, ack=None):
+    if ack is None and not os.access(CAC_MCP, os.X_OK):
+        print("route: %s is missing or not executable; no event is claimed" % CAC_MCP, file=sys.stderr)
+        return 3
     with open(os.path.join(SHARED, "reparto.yml")) as f:
         table = load_table(f.read())
-    ack = ack or (lambda seq: subprocess.run(["cac-mcp", "listen", "ack", "--consumer", CONSUMER, str(seq)], check=True))
+    ack = ack or (lambda seq: subprocess.run([CAC_MCP, "listen", "ack", "--consumer", CONSUMER, str(seq)], check=True))
     for line in stdin:
         line = line.strip()
         if not line:

@@ -9,7 +9,7 @@
     owner: root
     group: root
     mode: "0755"
-  loop: [guard.py, route.py, watchdog.py, outbox.py, audit.py]
+  loop: [guard.py, route.py, watchdog.py, outbox.py, audit.py, unit_failed.py]
 
 - name: Launcher, round, audit run and onboarding
   ansible.builtin.copy:

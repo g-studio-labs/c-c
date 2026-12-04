@@ -144,7 +144,7 @@ class Rendered(unittest.TestCase):
         handler = read(self.out + "/units/unit-failed@.service")
         for line in ("Type=oneshot\n", "EnvironmentFile=/srv/acme/opt/env/harness.env\n", "ExecStart=/usr/bin/python3 -I /srv/acme/opt/hooks/unit_failed.py %i\n"):
             self.assertIn(line, handler)
-        self.assertNotIn("OnFailure", handler)
+        self.assertNotRegex(handler, r"(?m)^OnFailure=")
         units = read(os.path.join(ROLE, "tasks/units.yml"))
         self.assertRegex(units, r"unit-failed@\.service[^\n]*\n(?:[^\n]*\n){0,8}?\s*loop: \"\{\{ foundry_harness_unit_users")
         self.assertIn("unit_failed.py", read(os.path.join(ROLE, "tasks/profiles.yml")))

@@ -24,6 +24,12 @@ def notice(row):
         tool = row.get("tool", "?")
         return ("Una sesión de %s pidió permiso para %s y no se le dio" % (row.get("user", "?"), tool),
                 "Nadie contesta avisos de permiso en el servidor, así que se negó. Pedido: `%s`. Si hace falta, ajusta el perfil del rol." % row.get("detail", ""))
+    if row.get("kind") == "unit-failed":
+        unit = row.get("unit", "?")
+        retry = " Se vuelve a intentar sola en 30 min." if row.get("retry") else ""
+        return ("Una unidad del servidor se detuvo: %s" % unit,
+                "systemd la paró tras fallar varias veces seguidas (usuario %s).%s Para ver por qué: `journalctl --user -u %s` como ese usuario. "
+                "Para arrancarla ya: `systemctl --user reset-failed %s && systemctl --user start %s`." % (row.get("user", "?"), retry, unit, unit, unit))
     data = row.get("data") or {}
     return ("Un aviso de cac no tiene dueño en el reparto: %s" % row.get("type", "evento"),
             "Evento %s (%s). Añade su frente a reparto.yml o atiéndelo." % (row.get("id", "?"), json.dumps(data)[:200]))

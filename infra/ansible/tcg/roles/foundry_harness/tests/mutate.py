@@ -518,6 +518,23 @@ M = [
     ("ci: the gate runs the pull request's own script", WORKFLOWS, 'foundry-harness.yml', 'git show "$base:$ROLE/tests/ci_decide.py" > "$script" 2>/dev/null || cp "$ROLE/tests/ci_decide.py" "$script"\n          python3 "$script" gate', 'cp "$ROLE/tests/ci_decide.py" "$script"\n          python3 "$script" gate', 'workflows_test'),
     ('ci: the decision needs the base to have the script', WORKFLOWS, 'foundry-harness.yml', '2>/dev/null || cp "$ROLE/tests/ci_decide.py" "$script"\n          # Fails closed', '2>/dev/null\n          # Fails closed', 'workflows_test'),
     ('ci: the gate has no base to read the script from', WORKFLOWS, 'foundry-harness.yml', '          PR_BASE: ${{ github.event.pull_request.base.sha }}\n          GROUP_BASE: ${{ github.event.merge_group.base_sha }}\n          PUSH_BASE: ${{ github.event.before }}\n          HARNESS', '          HARNESS', 'workflows_test'),
+    ('router: the ack names cac-mcp bare', FILES, 'route.py', '[CAC_MCP, "listen", "ack"', '["cac-mcp", "listen", "ack"', 'route_test'),
+    ('router: no check for cac-mcp before claiming', FILES, 'route.py', '    if ack is None and not os.access(CAC_MCP, os.X_OK):', '    if False:', 'route_test'),
+    ('router: cac-mcp is looked for next to the hooks', FILES, 'route.py', 'os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "cac-mcp")', 'os.path.dirname(os.path.abspath(__file__)), "bin", "cac-mcp")', 'route_test'),
+    ('unit-failed: the notice is the generic one', FILES, 'outbox.py', '    if row.get("kind") == "unit-failed":', '    if False:', 'outbox_test'),
+    ('unit-failed: the notice always promises a retry', FILES, 'outbox.py', '" Se vuelve a intentar sola en 30 min." if row.get("retry") else ""', '" Se vuelve a intentar sola en 30 min."', 'outbox_test'),
+    ('unit-failed: every unit is retried', FILES, 'unit_failed.py', '        retry = run("show", unit) == "always"', '        retry = True', 'unit_failed_test'),
+    ('unit-failed: no unit is retried', FILES, 'unit_failed.py', '        retry = run("show", unit) == "always"', '        retry = False', 'unit_failed_test'),
+    ('unit-failed: any unit name is accepted', FILES, 'unit_failed.py', '    if not UNIT.fullmatch(unit) or ".." in unit:', '    if not unit:', 'unit_failed_test'),
+    ('unit-failed: the retry comes before the notice', FILES, 'unit_failed.py', '    os.makedirs(outbox, exist_ok=True)\n', '    if retry:\n        run("run", "--user", "--on-active=30min")\n    os.makedirs(outbox, exist_ok=True)\n', 'unit_failed_test'),
+    ('unit-failed: a failed retry fails the handler', FILES, 'unit_failed.py', '        except (OSError, subprocess.SubprocessError) as e:\n            print', '        except ZeroDivisionError as e:\n            print', 'unit_failed_test'),
+    ('render: the router has no PATH with the harness bin', TEMPLATES, 'router.service.j2', 'Environment=PATH={{ foundry_harness_opt }}/bin:/usr/local/bin:/usr/bin:/bin\n', '', 'render_test'),
+    ('render: the router has no start limit', TEMPLATES, 'router.service.j2', 'StartLimitBurst=5\n', '', 'render_test'),
+    ('render: the listener does not tell cac when it stops', TEMPLATES, 'cac-listen.service.j2', 'OnFailure={{ foundry_prefix }}-unit-failed@%n.service\n', '', 'render_test'),
+    ('render: the round does not tell cac when it stops', TEMPLATES, 'round.service.j2', 'OnFailure={{ foundry_prefix }}-unit-failed@%n.service\n', '', 'render_test'),
+    ('render: the handler runs another script', TEMPLATES, 'unit-failed@.service.j2', 'hooks/unit_failed.py %i', 'hooks/outbox.py %i', 'render_test'),
+    ('render: the handler is installed only for the listener', ROLE, 'tasks/units.yml', '{{ foundry_prefix }}-unit-failed@.service"\n    owner: "{{ foundry_prefix }}-{{ item }}"\n    group: "{{ foundry_group }}"\n    mode: "0644"\n  loop: "{{ foundry_harness_unit_users }}"', '{{ foundry_prefix }}-unit-failed@.service"\n    owner: "{{ foundry_prefix }}-{{ item }}"\n    group: "{{ foundry_group }}"\n    mode: "0644"\n  loop: "{{ [foundry_harness_listener_user] }}"', 'render_test'),
+    ('render: the handler script is not installed', ROLE, 'tasks/profiles.yml', 'audit.py, unit_failed.py]', 'audit.py]', 'render_test'),
 ]
 
 

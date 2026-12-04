@@ -31,6 +31,7 @@
         - {src: audit.timer.j2, dest: units/audit.timer}
         - {src: cac-listen.service.j2, dest: units/cac-listen.service}
         - {src: router.service.j2, dest: units/router.service}
+        - {src: unit-failed@.service.j2, dest: units/unit-failed@.service}
         - {src: outbox.service.j2, dest: units/outbox.service}
         - {src: outbox.timer.j2, dest: units/outbox.timer}
         - {src: harness.target.j2, dest: units/harness.target}
