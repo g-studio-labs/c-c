@@ -202,7 +202,7 @@ def restore_sql(tables, stamp):
     # The cascade list may not exist (a backup taken before it was kept): the query reads it only through EXECUTE.
     return """create schema if not exists %(backup)s;
 do $auto$
-declare r record; cols text; keep text; pairs text;
+declare r record; cols text; keep text; pairs text; lives text[] := '{}'; saveds text[] := '{}';
 begin
   pairs := case when to_regclass(%(list_lit)s) is null then %(named_only)s else %(pairs_lit)s end;
   for r in execute pairs loop
@@ -213,10 +213,17 @@ begin
     execute format('create table %(backup)s.%%I as select * from %%s', keep, r.live);
   end loop;
   for r in execute pairs loop
+    lives := lives || r.live::text;
+    saveds := saveds || r.saved::text;
+  end loop;
+  -- Children first, so a key that only cascades on update does not block emptying its parent.
+  for i in reverse coalesce(array_length(lives, 1), 0) .. 1 loop
+    execute 'delete from ' || lives[i];
+  end loop;
+  for i in 1 .. coalesce(array_length(lives, 1), 0) loop
     select string_agg(format('%%I', attname), ', ' order by attnum) into cols from pg_attribute
-     where attrelid = r.saved::regclass and attnum > 0 and not attisdropped;
-    execute 'delete from ' || r.live;
-    execute format('insert into %%s (%%s) overriding system value select %%s from %%s', r.live, cols, cols, r.saved);
+     where attrelid = saveds[i]::regclass and attnum > 0 and not attisdropped;
+    execute format('insert into %%s (%%s) overriding system value select %%s from %%s', lives[i], cols, cols, saveds[i]);
   end loop;
 end $auto$;
 """ % dict(backup=sqlcheck.BACKUP_SCHEMA, list_lit=literal(cascade_list(stamp)), pairs_lit=literal(pairs),

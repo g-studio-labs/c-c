@@ -415,7 +415,7 @@ def check_apply_sql(text):
         elif isinstance(stmt, ast.DropStmt) and stmt.behavior == DropBehavior.DROP_CASCADE and not (
                 stmt.removeType == ObjectType.OBJECT_TABLE and all(len(names(o)) > 1 and names(o)[0] == BACKUP_SCHEMA for o in stmt.objects)):
             reasons.append("cascade: DROP ... CASCADE drops what is not in the file; drop each object by name")
-        if isinstance(stmt, ast.AlterObjectSchemaStmt) and stmt.newschema == BACKUP_SCHEMA and not in_backup(stmt.relation):
+        if isinstance(stmt, ast.AlterObjectSchemaStmt) and stmt.newschema == BACKUP_SCHEMA:
             reasons.append("moves-into-backup: ALTER ... SET SCHEMA %s of a live object; copy it into %s instead" % (BACKUP_SCHEMA, BACKUP_SCHEMA))
         if isinstance(stmt, ast.TransactionStmt):
             reasons.append("transaction-control: the runner wraps apply.sql in one transaction; remove %s" % TransactionStmtKind(stmt.kind).name)

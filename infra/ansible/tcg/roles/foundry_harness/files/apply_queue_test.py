@@ -935,6 +935,22 @@ class EnsayoService(Base):
             q.main()
         self.assertIn("ensayo-error: the ensayo service did not answer", self.result("failed"))
 
+    def test_the_service_refuses_a_package_larger_than_its_limit(self):
+        out = io.StringIO()
+        with mock.patch.object(ensayo, "MAX_INPUT", 64):
+            ensayo.serve(io.StringIO(json.dumps({"files": {"apply.sql": "x" * 200}, "plan": None})), out, base=self.tmp.name,
+                         rehearse_fn=lambda *a, **k: {"mode": "dynamic", "reasons": []})
+        self.assertIn("larger than", json.loads(out.getvalue())["error"])
+
+    def test_an_answer_without_a_verdict_refuses_the_package(self):
+        path, _, thread = self.serve_once(lambda pkg, mig: {"mode": "dynamic"})
+        with mock.patch.object(q, "ENSAYO_SOCKET", path):
+            self.sql_job()
+            q.main()
+        thread.join(10)
+        self.assertIn("gave no verdict", self.result("failed"))
+        self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-apply.sh"))
+
     def test_the_service_takes_no_file_name_that_leaves_its_directory(self):
         for name in ("../x.sql", "migrations/../../x.sql", "a/b.sql", "/etc/x"):
             out = io.StringIO()
@@ -1269,6 +1285,32 @@ insert into public.items values (1, null), (2, null);
         self.assertEqual(engine.psql("show search_path", admin=True)[1].strip(), "pg_catalog,pg_temp")
         self.assertEqual(engine.psql(ensayo.ROWS, admin=True)[0], 0)
         self.assertFalse(os.path.exists(out), "the package ran code as the engine's superuser")
+
+    def test_dropping_a_foreign_table_is_caught(self):
+        self.MIGRATION = self.MIGRATION + "create foreign table public.ft (a int) server dummy_server;\n"
+        shim = ensayo.SHIM + "\ncreate foreign data wrapper dummy_fdw;\ncreate server dummy_server foreign data wrapper dummy_fdw;\ngrant usage on foreign server dummy_server to postgres;\n"
+        with mock.patch.object(ensayo, "SHIM", shim):
+            result = self.rehearse("drop foreign table public.ft;\n")
+        self.assertIn("ensayo-drop: foreign table public.ft", result["reasons"])
+
+    def test_children_an_update_cascade_reaches_are_backed_up_and_restored(self):
+        engine = ensayo.LocalPostgres(self.tmp.name)
+        self.addCleanup(engine.stop)
+        engine.start()
+        schema = (self.MIGRATION + "create table public.lines (id int primary key, item int references public.items (id) on update cascade);\n"
+                  "insert into public.lines values (100, 1);\n")
+        self.assertEqual(engine.psql(ensayo.SHIM, True, admin=True)[0], 0)
+        self.assertEqual(engine.psql(schema, True)[0], 0)
+        state = "select string_agg(id || ':' || item, ',' order by id) from public.lines"
+        before = engine.psql(state)[1]
+        apply = "update public.items set id = 50 where id = 1;\n"
+        plan = autobackup.plan(apply, "20990101000000")
+        rc, out = engine.psql(plan["backup"] + apply, True)
+        self.assertEqual(rc, 0, out)
+        self.assertNotEqual(engine.psql(state)[1], before)
+        rc, out = engine.psql(plan["restore"], True)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(engine.psql(state)[1], before)
 
     def test_children_a_cascade_reaches_are_backed_up_and_restored_after_their_parents(self):
         engine = ensayo.LocalPostgres(self.tmp.name)

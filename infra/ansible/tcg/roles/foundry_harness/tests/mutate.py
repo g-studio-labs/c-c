@@ -410,6 +410,11 @@ M = [
     ('autobackup: triggers on cascade children are not checked', FILES, 'autobackup.py', 'rels := roots || array(', 'rels := roots; perform array(', 'apply_queue_test'),
     ('autobackup: every trigger is skipped as an instrument', FILES, 'autobackup.py', "and t.tgfoid <> all(%(instruments)s) loop", 'and false loop', 'apply_queue_test'),
     ('ensayo: its own instrument trigger is not left out of the check', FILES, 'autobackup.py', '    return backup.replace("<> all(%s)" % skip_sql(()), "<> all(%s)" % skip_sql(instruments), 1)', '    return backup', 'apply_queue_test'),
+    ('ensayo: the service takes a package of any size', FILES, 'ensayo.py', '        if len(raw) > MAX_INPUT:', '        if False:', 'apply_queue_test'),
+    ('ensayo: an answer without reasons counts as a verdict', FILES, 'ensayo.py', '    if "error" in answer or "reasons" not in answer:', '    if "error" in answer:', 'apply_queue_test'),
+    ('ensayo: dropping a foreign table is not seen', FILES, 'ensayo.py', "'table', 'foreign table', 'schema', 'table column'", "'table', 'schema', 'table column'", 'apply_queue_test'),
+    ('autobackup: children an update cascade reaches are not backed up', FILES, 'autobackup.py', "       and (c.confdeltype in ('c', 'n', 'd') or c.confupdtype in ('c', 'n', 'd'))\n    union", "       and (c.confdeltype in ('c', 'n', 'd'))\n    union", 'apply_queue_test'),
+    ('autobackup: restore empties parents before their children', FILES, 'autobackup.py', 'for i in reverse coalesce(array_length(lives, 1), 0) .. 1 loop', 'for i in 1 .. coalesce(array_length(lives, 1), 0) loop', 'apply_queue_test'),
 ]
 
 
