@@ -304,6 +304,29 @@ class DeployRedaction(DeployHarness):
                 self.assertNotIn(v, out, label)
         self.assertIn("<redacted>", out)
 
+    def test_base64_inside_a_longer_string_is_redacted_at_any_alignment(self):
+        cores = []
+        for secret in (RUNNER_KEY, SERVICE_TOKEN):
+            n = len(secret)
+            for k in (1, 2):
+                full = base64.b64encode(b"ab"[:k] + secret.encode() + b"tail" * 2).decode()
+                cores.append(full[(2, 3)[k - 1]:(k + n) // 3 * 4])
+        self.npx("".join("echo %s\n" % repr(c) for c in cores) + "exit 0\n")
+        res = self.deploy()
+        for core in cores:
+            self.assertNotIn(core, res.stdout + res.stderr)
+
+    def test_no_tool_but_the_cli_receives_the_key_in_its_environment(self):
+        for n in ("curl", "deno"):
+            text = read(self.t + "/bin/" + n).replace("#!/bin/sh\n", '#!/bin/sh\nenv >> "%s/%s-env"\n' % (self.t, n), 1)
+            with open(self.t + "/bin/" + n, "w") as f:
+                f.write(text)
+        self.npx("exit 0\n")
+        self.deploy()
+        for n in ("curl", "deno"):
+            self.assertTrue(os.path.exists(self.t + "/%s-env" % n), n)
+            self.assertNotIn(RUNNER_KEY, read(self.t + "/%s-env" % n), n)
+
     def test_a_line_with_the_word_token_is_no_longer_what_hides_a_secret(self):
         self.npx("echo 'a harmless line about a token'\nexit 0\n")
         self.assertIn("a harmless line about a token", self.deploy().stdout)

@@ -55,7 +55,7 @@ for v in vals:
     for enc in (base64.b64encode, base64.urlsafe_b64encode):
         for pad, lead in ((0, 0), (1, 2), (2, 3)):
             e = enc(b"x" * pad + b).decode().rstrip("=")
-            forms |= {e[lead:], e[lead:-2]}
+            forms |= {e[lead:], e[lead:(pad + len(b)) // 3 * 4]}
 forms = sorted((f for f in forms if len(f) >= 6), key=len, reverse=True)
 for line in sys.stdin.buffer:
     text = line.decode("utf-8", "surrogateescape")
