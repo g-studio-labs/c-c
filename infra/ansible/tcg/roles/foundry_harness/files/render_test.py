@@ -270,7 +270,7 @@ class Rendered(unittest.TestCase):
             "an entry without an item": {"foundry_harness_claude_tokens": {"ann": {"vault": "v"}}},
             "an item that holds the full-access key": {"foundry_harness_claude_tokens": {"ann": {"vault": "v", "item": "acme_full_access"}}},
             "a service-account token handed to the publish user": {"foundry_harness_publish_env": {"OP_SERVICE_ACCOUNT_TOKEN": "x"}},
-            "a service-account token without the reference it reads": {"foundry_harness_apply_op_token": "ops_invented", "foundry_harness_full_access_ref": ""},
+            "production on without the reference the token reads": {"foundry_harness_prod_enabled": True, "foundry_harness_apply_op_token": "ops_invented", "foundry_harness_full_access_ref": ""},
             "a listener who is not a user": {"foundry_harness_listener_user": "zed"},
             "a secret for someone who is not a foundry user": {"foundry_harness_user_secrets": {"zed": {"github": "op://v/i/f"}}},
             "a secret that is neither github nor cac": {"foundry_harness_user_secrets": {"ann": {"aws": "op://v/i/f"}}},
@@ -283,12 +283,33 @@ class Rendered(unittest.TestCase):
             self.assertNotEqual(rc, 0, name)
             self.assertNotIn("ops_invented", out)
 
-    def render_with(self, **extra):
+    def render_run(self, *args, **extra):
         out = tempfile.mkdtemp(dir=self.out)
-        res = subprocess.run([ansible(), "-e", "out=" + out, "-e", json.dumps(extra), os.path.join(ROLE, "tests/render/render.yml")], capture_output=True, text=True,
+        res = subprocess.run([ansible(), *args, "-e", "out=" + out, "-e", json.dumps(extra), os.path.join(ROLE, "tests/render/render.yml")], capture_output=True, text=True,
                              env=dict(os.environ, ANSIBLE_NOCOLOR="1", ANSIBLE_LOCALHOST_WARNING="False", ANSIBLE_INVENTORY_UNPARSED_WARNING="False"))
+        return res, out
+
+    def render_with(self, **extra):
+        res, out = self.render_run(**extra)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         return {name: read(os.path.join(out, name)) for name in ("apply.env", "publish.env", "queue-state")}
+
+    def test_only_the_task_that_writes_the_apply_credentials_reads_the_token(self):
+        # A token lookup that fails stands for a locked 1Password: everything else must run without it.
+        locked = {"foundry_harness_prod_enabled": True, "foundry_harness_full_access_ref": "op://v/item/credential",
+                  "foundry_harness_apply_op_token": "{{ lookup('ansible.builtin.pipe', 'exit 3') }}"}
+        self.assertEqual(self.assertions(**locked)[0], 0, "the assertions resolve the token")
+        res, _ = self.render_run("--skip-tags", "apply-credentials", **locked)
+        self.assertEqual(res.returncode, 0, "something besides the credentials task reads the token")
+        res, _ = self.render_run(**locked)
+        self.assertNotEqual(res.returncode, 0, "the credentials task does not read the token")
+        apply = read(os.path.join(ROLE, "tasks/apply.yml"))
+        task = apply[apply.index("- name: Credentials of the apply user"):].split("\n- name:")[0]
+        self.assertIn("tags: [apply-credentials]", task)
+        self.assertNotIn("foundry_harness_apply_op_token", task.replace("{{ foundry_harness_apply_credentials }}", ""))
+        users = [f for f in glob.glob(os.path.join(ROLE, "**/*"), recursive=True)
+                 if os.path.isfile(f) and not f.endswith((".py", ".pyc")) and "foundry_harness_apply_op_token" in read(f)]
+        self.assertEqual(sorted(os.path.relpath(f, ROLE) for f in users), ["defaults/main.yml", "vars/main.yml"])
 
     def test_production_is_off_by_default_and_then_no_queue_user_gets_a_credential(self):
         secrets = {"foundry_harness_apply_op_token": "ops_invented", "foundry_harness_full_access_ref": "op://v/item/credential",
