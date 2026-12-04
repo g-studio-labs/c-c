@@ -380,7 +380,7 @@ class TestFilesAndProse(unittest.TestCase):
 
     def test_attack_strings_written_through_bash_into_a_test_file_are_allowed(self):
         for cmd in ["cat > %s <<'EOF'\n%sEOF\n" % (in_tree("x_test.py"), ATTACKS),
-                    "cat >> %s <<EOF\n%sEOF\n" % (in_tree("tests/a.py"), ATTACKS),
+                    "cat >> %s <<\"EOF\"\n%sEOF\n" % (in_tree("tests/a.py"), ATTACKS),
                     "tee %s <<-'END' >/dev/null\n%s\tEND\n" % (in_tree("test_a.py"), ATTACKS),
                     "cat > %s <<'EOF'\n%sEOF" % (in_tree("x_test.py"), ATTACKS)]:
             self.assertFalse(self.call("Bash", {"command": cmd}), cmd)
@@ -475,6 +475,19 @@ class TestFilesAndProse(unittest.TestCase):
                     "tee -a %stests/a.py <<'EOF' >/dev/null\n%sEOF\n" % (w, body)]:
             self.assertFalse(self.call("Bash", {"command": cmd}), cmd)
 
+    def test_an_unquoted_tag_or_a_continued_head_keeps_the_body_checked(self):
+        w = in_tree("")
+        for cmd in ["cat > %sx_test.py <<EOF\n$(git commit --no-gpg-sign -m x)\nEOF\n" % w,
+                    "cat > %sx_test.py <<EOF\n`basecamp comments create 1 --content hi`\nEOF\n" % w,
+                    "cat > %sx_test.py <<EOF\n$(cat /etc/acme/apply.env)\nEOF\n" % w,
+                    "tee %stests/a.py <<END\n$(git commit --no-gpg-sign -m x)\nEND\n" % w,
+                    "cat > %sx_test.py <<'EOF' \\\n&& sh %sx_test.py\ngit commit --no-gpg-sign -m x\nEOF\n" % (w, w),
+                    "bash -s cat > %sx_test.py <<'EOF'\ngit commit --no-gpg-sign -m x\nEOF\n" % w,
+                    "./cat > %sx_test.py <<'EOF'\ngit commit --no-gpg-sign -m x\nEOF\n" % w,
+                    "%stests/cat > %sx_test.py <<'EOF'\ngit commit --no-gpg-sign -m x\nEOF\n" % (w, w)]:
+            self.assertTrue(self.call("Bash", {"command": cmd}), cmd)
+        self.assertFalse(self.call("Bash", {"command": "cat > %sx_test.py <<\"EOF\"\ngit commit --no-gpg-sign -m x\nEOF\n" % w}))
+
     def test_every_tee_operand_must_be_a_test_file(self):
         w = in_tree("")
         body = "git commit --no-gpg-sign -m x\n"
@@ -487,7 +500,8 @@ class TestFilesAndProse(unittest.TestCase):
     def test_the_interpreter_word_of_a_shebang_decides_not_the_whole_line(self):
         cmd = "\ngit commit --no-gpg-sign -m x\n"
         for line in ["#!/usr/bin/env -S python_unused=1 sh", "#!/opt/python/bin/sh", "#!/usr/bin/env PYTHONPATH=/x bash",
-                     "#!/usr/bin/env -S -i sh -c python", "#!", "#!/usr/bin/env -S"]:
+                     "#!/usr/bin/env -S -i sh -c python", "#!", "#!/usr/bin/env -S", "#!/usr/bin/env -S -u python3 sh",
+                     "#!/usr/bin/env -S -C python3 sh", "#!/usr/bin/env -S -P python3 sh", "#!/usr/bin/env --unset python3 sh", "#!/usr/bin/python3sh"]:
             self.assertTrue(self.call("Write", {"file_path": in_tree("tests/t_test.py"), "content": line + cmd}), line)
             self.assertTrue(self.call("Bash", {"command": "cat > %s <<'EOF'\n%s%sEOF\n" % (in_tree("x_test.py"), line, cmd)}), line)
         for line in ["#!/usr/bin/env python3", "#!/usr/bin/python3.12", "#!/usr/bin/env -S python3 -u", "#! /usr/bin/env python", "#!/usr/bin/env -S PYTHONHASHSEED=0 python3"]:
