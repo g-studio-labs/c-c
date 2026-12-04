@@ -378,7 +378,17 @@
           env=$h/{{ foundry_harness_local_env_rel }}
           # Tokens travel in the environment or on stdin, never in argv, where other users could read them.
           get() { grep -m1 "^$1=" "$env" 2>/dev/null | cut -d= -f2-; }
-          claude=$(test -s $h/{{ foundry_harness_token_rel }} && echo present || echo "waiting for token")
+          claude_state() {
+            last=$(grep -E "hit your .*limit|Not logged in|Invalid API key|OAuth token has expired" | tail -n1)
+            case "$last" in
+              *limit*) echo "limit until ${last##*resets }" ;;
+              "") echo present ;;
+              *) echo "rejected: $last" ;;
+            esac
+          }
+          if test -s $h/{{ foundry_harness_token_rel }}; then
+            claude=$(journalctl _UID=$(id -u {{ foundry_prefix }}-{{ item.name }}) --since -24h -o cat --no-pager 2>/dev/null | claude_state)
+          else claude="waiting for token"; fi
           gh_token=$(get GH_TOKEN)
           if [ -n "$gh_token" ]; then
             github=$(GH_TOKEN="$gh_token" GH_CONFIG_DIR=$(mktemp -d) gh api user --jq .login 2>/dev/null || echo rejected)
@@ -399,3 +409,9 @@
     - name: Where each identity stands
       ansible.builtin.debug:
         msg: "{{ identities.results | map(attribute='stdout') | list }}"
+
+    # A usage limit passes (it resets on its own); a token claude refuses is a delivery problem.
+    - name: Claude accepts every delivered token
+      ansible.builtin.assert:
+        that: identities.results | map(attribute='stdout') | select('search', ' claude=rejected') | list | length == 0
+        fail_msg: "{{ identities.results | map(attribute='stdout') | select('search', ' claude=rejected') | list }}"

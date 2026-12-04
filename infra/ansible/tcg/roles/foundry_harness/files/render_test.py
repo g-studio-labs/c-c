@@ -54,9 +54,11 @@ class Rendered(unittest.TestCase):
             self.assertEqual(p["permissions"]["defaultMode"], "dontAsk")
             self.assertNotIn("hooks", p)
             self.assertEqual(p["env"], {"DISABLE_AUTOUPDATER": "1", "SESSION_ROLE": role})
-            for rule in ("Bash(sudo:*)", "Read(//etc/acme/**)", "Edit(//srv/acme/opt/**)", "Write(//srv/acme/opt/**)", "Bash(basecamp:*)", "Bash(git commit --no-gpg-sign:*)",
-                         "Write(//srv/acme/home/*/.claude/projects/**)", "Edit(//srv/acme/home/*/.claude/settings*.json)"):
+            for rule in ("Bash(sudo:*)", "Read(//etc/acme/**)", "Edit(//srv/acme/opt/**)", "Edit(//srv/acme/shared/claude/**)", "Bash(basecamp:*)", "Bash(git commit --no-gpg-sign:*)",
+                         "Edit(//srv/acme/home/*/.claude/projects/**)", "Edit(//srv/acme/home/*/.claude/settings*.json)"):
                 self.assertIn(rule, p["permissions"]["deny"], (role, rule))
+            ignored = [r for r in p["permissions"]["deny"] if re.match(r"(Write|MultiEdit|NotebookEdit)\(", r)]
+            self.assertEqual(ignored, [], "claude matches only Edit(path) rules for file edits")
 
     def test_the_hooks_come_from_managed_settings_that_a_session_cannot_override(self):
         m = json.loads(read(self.out + "/managed-settings.json"))
@@ -73,7 +75,7 @@ class Rendered(unittest.TestCase):
         for tool in ("Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"):
             self.assertNotIn(tool, p["allow"])
         self.assertIn("mcp__cac", p["allow"])
-        for rule in ("Write(//srv/acme/home/*/.claude/projects/**)", "Edit(//srv/acme/home/*/.claude/projects/**)", "Write(//srv/acme/opt/**)", "Write(//srv/acme/shared/claude/**)"):
+        for rule in ("Edit(//srv/acme/home/*/.claude/projects/**)", "Edit(//srv/acme/opt/**)", "Edit(//srv/acme/shared/claude/**)"):
             self.assertIn(rule, p["deny"])
 
     def test_the_weekly_audit_runs_with_the_audit_role(self):
@@ -181,6 +183,19 @@ class Rendered(unittest.TestCase):
                     f.write(token_body)
                 out = subprocess.run(["python3", "-I", "-c", code], capture_output=True, text=True)
                 self.assertEqual(out.stdout.strip(), expected, (env_body, token_body))
+
+    def test_verify_reports_a_usage_limit_and_flags_a_token_claude_refuses(self):
+        verify = read(os.path.join(ROLE, "../../playbooks/foundry-harness-verify.yml"))
+        fn = textwrap.dedent(re.search(r"\n( *claude_state\(\) \{\n.*?\n *\}\n)", verify, re.S).group(1))
+        cases = (("", "present"),
+                 ("started\nYou've hit your weekly limit · resets Dec 8, 7pm (UTC)\n", "limit until Dec 8, 7pm (UTC)"),
+                 ("Not logged in · Please run /login\nYou've hit your weekly limit · resets Dec 8, 7pm (UTC)\n", "limit until Dec 8, 7pm (UTC)"),
+                 ("You've hit your weekly limit · resets Dec 8\nNot logged in · Please run /login\n", "rejected: Not logged in · Please run /login"),
+                 ("Invalid API key · Fix external API key\n", "rejected: Invalid API key · Fix external API key"))
+        for journal, expected in cases:
+            out = subprocess.run(["bash", "-c", fn + "claude_state"], input=journal, capture_output=True, text=True)
+            self.assertEqual(out.stdout.strip(), expected, journal)
+        self.assertIn("select('search', ' claude=rejected') | list | length == 0", verify)
 
     def assertions(self, **extra):
         res = subprocess.run([ansible(), "-e", json.dumps(extra), os.path.join(ROLE, "tests/render/names.yml")], capture_output=True, text=True,
