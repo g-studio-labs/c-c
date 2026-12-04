@@ -1,0 +1,23 @@
+---
+# The verdict on ownership. Needs the getent facts and foundry_owned (the parsed
+# record, {} when there is none). A group or user of the role that exists must
+# be in the record with the same gid or uid; every user the record lists must
+# still have its uid if it exists.
+- name: Groups and users that exist and are not the role's
+  ansible.builtin.set_fact:
+    foundry_unowned: >-
+      {%- set pw = ansible_facts['getent_passwd'] -%}
+      {%- set gr = ansible_facts['getent_group'] -%}
+      {%- set rec_users = foundry_owned.users | default({}) -%}
+      {%- set bad = [] -%}
+      {%- if foundry_owned != {} and foundry_owned.prefix | default('') != foundry_prefix -%}{%- set _ = bad.append('record of another prefix') -%}{%- endif -%}
+      {%- if foundry_group in gr and (foundry_owned.group | default({})) != {'name': foundry_group, 'gid': gr[foundry_group][1] | int} -%}{%- set _ = bad.append('group ' ~ foundry_group) -%}{%- endif -%}
+      {%- for u in foundry_users -%}{%- set n = foundry_prefix ~ '-' ~ u.name -%}{%- if n in pw and rec_users.get(n) != pw[n][1] | int -%}{%- set _ = bad.append('user ' ~ n) -%}{%- endif -%}{%- endfor -%}
+      {%- for n, uid in rec_users.items() -%}{%- if not n.startswith(foundry_prefix ~ '-') or (n in pw and pw[n][1] | int != uid) -%}{%- set _ = bad.append('user ' ~ n) -%}{%- endif -%}{%- endfor -%}
+      {{- bad -}}
+
+- name: Everything that exists already is the role's
+  ansible.builtin.assert:
+    that: foundry_unowned | length == 0 or (foundry_adopt | default(false) | bool and ansible_check_mode)
+    fail_msg: "Not created by this role (no matching entry in {{ foundry_root }}/.{{ foundry_prefix }}-owned.json): {{ foundry_unowned }}. Nothing was changed. For a host built by an earlier version of the role, run once with -e foundry_adopt=true."
+    quiet: true

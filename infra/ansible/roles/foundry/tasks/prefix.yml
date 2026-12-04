@@ -1,9 +1,13 @@
 ---
-# Every name on the host comes from foundry_prefix, and teardown deletes paths
-# and a group built from the names derived from it. Server config vars reach
-# the play as host vars and win over the role defaults, so each derived name is
-# checked too, and so is the group: a prefix that is already a system group
-# (sudo, disk, docker...) must never be created, handed to users, or deleted.
+# Every name on the host comes from foundry_prefix, and teardown deletes paths,
+# users and a group built from it. Server config vars reach the play as host
+# vars and win over the role defaults, so each derived name is checked too.
+# What the role may delete is decided by an exact record, not by a guess about
+# the name: <root>/.<prefix>-owned.json (root, 0600) lists the group (name,
+# gid) and each user (name, uid) the role created. A group or user that
+# already exists and is not in the record with the same id is refused, and
+# teardown deletes only what the record lists. foundry_adopt=true writes the
+# record once for a host built before it existed (adopt.yml).
 # Checked before anything else runs.
 - name: Groups and users of the host
   ansible.builtin.getent: {database: group}
@@ -13,30 +17,38 @@
   ansible.builtin.getent: {database: passwd}
   check_mode: false
 
-- name: Who holds the group of the prefix, if it exists
-  ansible.builtin.set_fact:
-    foundry_group_gid: "{{ (ansible_facts['getent_group'].get(foundry_group) or ['', ''])[1] }}"
-    foundry_group_members: "{{ ((ansible_facts['getent_group'].get(foundry_group) or ['', '', ''])[2]).split(',') | reject('equalto', '') | list }}"
-
-- name: Users outside the prefix whose primary group is that group
-  ansible.builtin.set_fact:
-    foundry_group_outsiders: >-
-      {{ ansible_facts['getent_passwd'] | dict2items
-         | selectattr('value.2', 'equalto', foundry_group_gid)
-         | rejectattr('key', 'match', '^' ~ foundry_prefix ~ '-') | list if foundry_group_gid != '' else [] }}
-
-- name: The prefix is a short lowercase name, every name derives from it and the group is ours
+# The denylist is only an early, readable error: the record is the gate.
+- name: The prefix is a short lowercase name and every name derives from it
   ansible.builtin.assert:
     that:
-      - foundry_prefix is regex('^[a-z][a-z0-9]{1,15}$')
-      - foundry_prefix == foundry_prefix | trim
-      - foundry_prefix not in ['root', 'sudo', 'wheel', 'adm', 'admin', 'disk', 'docker', 'lxd', 'shadow', 'staff', 'kvm', 'users', 'video', 'audio', 'tty', 'dialout', 'cdrom', 'floppy', 'plugdev', 'netdev', 'operator', 'systemd', 'daemon', 'bin', 'sys', 'man', 'mail', 'lp', 'games', 'nobody', 'nogroup', 'render', 'input', 'libvirt', 'podman']
+      - foundry_prefix is regex('[a-z][a-z0-9]{1,15}', match_type='fullmatch')
+      - foundry_prefix not in ['root', 'sudo', 'wheel', 'adm', 'admin', 'disk', 'docker', 'lxd', 'shadow', 'staff', 'kvm', 'users', 'video', 'audio', 'tty', 'dialout', 'cdrom', 'floppy', 'plugdev', 'netdev', 'operator', 'systemd', 'daemon', 'bin', 'sys', 'man', 'mail', 'lp', 'games', 'nobody', 'nogroup', 'render', 'input', 'libvirt', 'podman', 'crontab', 'utmp', 'onepassword']
       - foundry_mount == '/srv'
       - foundry_root == foundry_mount ~ '/' ~ foundry_prefix
       - foundry_group == foundry_prefix
       - foundry_shell == '/usr/local/bin/' ~ foundry_prefix ~ '-shell'
-      - foundry_group_gid == '' or foundry_group_gid | int >= 900
-      - foundry_group_members | reject('match', '^' ~ foundry_prefix ~ '-') | list | length == 0
-      - foundry_group_outsiders | length == 0
-    fail_msg: "foundry_prefix must match ^[a-z][a-z0-9]{1,15}$, not be a system group, and foundry_mount, foundry_root, foundry_group and foundry_shell must be the ones derived from it; an existing group of that name must be a system-range group held only by <prefix>-* users."
+    fail_msg: "foundry_prefix must fully match [a-z][a-z0-9]{1,15}, not be a well-known system group, and foundry_mount, foundry_root, foundry_group and foundry_shell must be the ones derived from it."
     quiet: true
+
+- name: Adoption of a host the role built before the record existed
+  ansible.builtin.import_tasks: adopt.yml
+  when: foundry_adopt | default(false) | bool
+
+- name: Record of what the role created
+  ansible.builtin.stat: {path: "{{ foundry_root }}/.{{ foundry_prefix }}-owned.json"}
+  register: foundry_record_stat
+  check_mode: false
+
+- name: Read the record
+  ansible.builtin.slurp: {src: "{{ foundry_root }}/.{{ foundry_prefix }}-owned.json"}
+  register: foundry_record_raw
+  when: foundry_record_stat.stat.exists
+  check_mode: false
+
+- name: What the record says
+  ansible.builtin.set_fact:
+    foundry_owned: "{{ (foundry_record_raw.content | b64decode | from_json) if foundry_record_stat.stat.exists else {} }}"
+
+# Verdict on the record against the host (ownership.yml, read from foundry_owned).
+- name: Ownership of what exists already
+  ansible.builtin.import_tasks: ownership.yml

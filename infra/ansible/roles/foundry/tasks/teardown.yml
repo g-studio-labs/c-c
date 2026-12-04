@@ -2,21 +2,25 @@
 # Takes the foundry users, their processes and what the role put on the host
 # away, in the opposite order it was built. It never touches /srv itself, the
 # data disk and its mount, zram, systemd-oomd (package, service, config), SSH,
-# ufw or anything of stage 1. Only users named <prefix>-* whose home is under
-# <foundry_root>/home are removed. Safe to run twice: the second run finds nothing.
+# ufw or anything of stage 1. Only the group and the users listed in the
+# ownership record (prefix.yml) are removed, each only while its live gid or uid
+# is the recorded one; without the record it refuses. Safe to run twice: the second run finds nothing.
 - name: Prefix of every name on the host
   ansible.builtin.import_tasks: prefix.yml
 
-- name: Numeric ids and homes of every user
-  ansible.builtin.getent: {database: passwd}
-  check_mode: false
+# A second run, after the record went with the rest, finds no group and no
+# user of the prefix and has nothing to refuse.
+- name: The record is there, or there is nothing of the prefix left to delete
+  ansible.builtin.assert:
+    that: foundry_record_stat.stat.exists or (foundry_group not in ansible_facts['getent_group'] and ansible_facts['getent_passwd'] | dict2items | selectattr('key', 'match', '^' ~ foundry_prefix ~ '-') | list | length == 0)
+    fail_msg: "{{ foundry_root }}/.{{ foundry_prefix }}-owned.json is missing and the group or users of the prefix exist: nothing is deleted without the record of what the role created (for a host built before it, run foundry-site.yml once with -e foundry_adopt=true)."
+    quiet: true
 
 - name: The users to remove
   ansible.builtin.set_fact:
     foundry_td_users: >-
       {{ ansible_facts['getent_passwd'] | dict2items
-         | selectattr('key', 'match', '^' ~ foundry_prefix ~ '-')
-         | selectattr('value.4', 'match', '^' ~ foundry_root ~ '/home/') | list }}
+         | selectattr('key', 'in', foundry_owned.users | default({}) | list) | list }}
 
 # The session harness (a separate role) lives under <root>/opt and runs as
 # <prefix>-apply: this role must not pull it out from under it.
@@ -30,7 +34,7 @@
     that:
       - not foundry_td_harness_dir.stat.exists
       - (foundry_prefix ~ '-apply') not in ansible_facts['getent_passwd']
-    fail_msg: "{{ foundry_root }}/opt or the user {{ foundry_prefix }}-apply exists: tear the harness down first (this role does not remove its pieces)."
+    fail_msg: "{{ foundry_root }}/opt or the user {{ foundry_prefix }}-apply exists: tear the harness down first with playbooks/foundry-harness-teardown.yml (this role does not remove its pieces)."
     quiet: true
 
 # file: state=absent walks into mounts (it does not stop at a device change):
@@ -138,7 +142,22 @@
     - "{{ foundry_root }}/tmp"
     - "{{ foundry_root }}/shared"
 
-# rmdir fails on a directory that still holds something: that is the guard.
+- name: The record goes last, after everything it lists
+  ansible.builtin.file: {path: "{{ foundry_root }}/.{{ foundry_prefix }}-owned.json", state: absent}
+
+- name: What is left in the prefix directory
+  ansible.builtin.find: {paths: "{{ foundry_root }}", file_type: any, hidden: true}
+  register: foundry_td_left
+  check_mode: false
+
+# The directory is never emptied by force: anything else in it is not ours.
+- name: Nothing else is in the prefix directory
+  ansible.builtin.assert:
+    that: foundry_td_left.matched == 0
+    fail_msg: "Everything the role created is gone, but {{ foundry_root }} still holds {{ foundry_td_left.files | map(attribute='path') | list }}: it was left in place."
+    quiet: true
+  when: not ansible_check_mode
+
 - name: The prefix directory goes only when empty
   ansible.builtin.command: rmdir {{ foundry_root }}
   args: {removes: "{{ foundry_root }}"}

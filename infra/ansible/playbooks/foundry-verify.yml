@@ -38,6 +38,29 @@
           - "'label=' ~ foundry_disk_label in disk.stdout_lines"
         fail_msg: "{{ disk.stdout_lines }}"
 
+    - name: The ownership record is root's, private, and names the live group and users
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          f={{ foundry_root }}/.{{ foundry_prefix }}-owned.json
+          echo "record-mode=$(stat -c '%a %U' $f)"
+          echo "record-gid=$(jq -r .group.gid $f)"
+          echo "live-gid=$(getent group {{ foundry_group }} | cut -d: -f3)"
+          echo "record-users=$(jq -r '.users | to_entries[] | "\(.key):\(.value)"' $f | sort | tr '\n' ' ')"
+          echo "live-users=$(for u in $(jq -r '.users | keys[]' $f); do echo "$u:$(id -u $u)"; done | sort | tr '\n' ' ')"
+      register: record
+      changed_when: false
+      check_mode: false
+
+    - name: The record matches the host
+      ansible.builtin.assert:
+        that:
+          - "'record-mode=600 root' in record.stdout_lines"
+          - record.stdout_lines[1] | replace('record-gid=', '') == record.stdout_lines[2] | replace('live-gid=', '')
+          - record.stdout_lines[3] | replace('record-users=', '') == record.stdout_lines[4] | replace('live-users=', '')
+          - record.stdout_lines[3] | replace('record-users=', '') | trim != ''
+        fail_msg: "{{ record.stdout_lines }}"
+
     - name: zram swap with zstd, and systemd-oomd watching user.slice
       ansible.builtin.shell:
         cmd: |

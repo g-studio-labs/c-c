@@ -90,6 +90,21 @@
   loop_control: {label: "{{ item.name }}"}
   when: ansible_facts['getent_passwd'][foundry_prefix ~ '-' ~ item.name] is defined
 
+- name: Numeric id of the foundry group
+  ansible.builtin.getent: {database: group}
+  check_mode: false
+
+# What teardown may delete is only what this file lists. It keeps the users it
+# already had (a name taken out of foundry_users is still ours).
+- name: Record of what the role created
+  ansible.builtin.copy:
+    dest: "{{ foundry_root }}/.{{ foundry_prefix }}-owned.json"
+    owner: root
+    group: root
+    mode: "0600"
+    content: "{{ {'prefix': foundry_prefix, 'group': {'name': foundry_group, 'gid': ansible_facts['getent_group'][foundry_group][1] | int}, 'users': (foundry_owned.users | default({})) | combine(dict((foundry_uid | default({})).keys() | map('regex_replace', '^', foundry_prefix ~ '-') | zip((foundry_uid | default({})).values() | map('int')) | list))} | to_nice_json }}\n"
+  when: not ansible_check_mode
+
 - name: Rootless containers need subordinate ids
   ansible.builtin.shell:
     cmd: grep -q '^{{ foundry_prefix }}-{{ item.name }}:' /etc/subuid && grep -q '^{{ foundry_prefix }}-{{ item.name }}:' /etc/subgid
