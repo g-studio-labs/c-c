@@ -17,3 +17,4 @@ foundry_harness_user_secrets:
   ann: {github: "op://demo/gh-ann/credential", cac: "op://demo/cac-ann/credential"}
   bob: {cac: "op://demo/cac-ann/credential"}
 foundry_harness_client_pattern: '\b(?:quillon|marisol)\b'
+foundry_harness_round_spaces: ["Demo list"]
