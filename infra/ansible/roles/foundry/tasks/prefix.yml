@@ -1,0 +1,33 @@
+---
+# Every name on the host comes from foundry_prefix, and teardown deletes paths,
+# users and a group built from it. Server config vars reach the play as host
+# vars and win over the role defaults, so each derived name is checked too.
+# What the role may delete is decided by an exact record, not by a guess about
+# the name: <root>/.<prefix>-owned.json (root, 0600) lists the group (name,
+# gid) and each user (name, uid) the role created. A group or user that
+# already exists and is not in the record with the same id is refused, and
+# teardown deletes only what the record lists. foundry_adopt=true writes the
+# record once for a host built before it existed (adopt.yml, imported only by
+# main.yml, never by teardown or the teardown verify).
+# Checked before anything else runs.
+- name: Groups, accounts and names of the host
+  ansible.builtin.import_tasks: names.yml
+
+- name: Record of what the role created
+  ansible.builtin.stat: {path: "{{ foundry_root }}/.{{ foundry_prefix }}-owned.json"}
+  register: foundry_record_stat
+  check_mode: false
+
+- name: Read the record
+  ansible.builtin.slurp: {src: "{{ foundry_root }}/.{{ foundry_prefix }}-owned.json"}
+  register: foundry_record_raw
+  when: foundry_record_stat.stat.exists
+  check_mode: false
+
+- name: What the record says
+  ansible.builtin.set_fact:
+    foundry_owned: "{{ (foundry_record_raw.content | b64decode | from_json) if foundry_record_stat.stat.exists else {} }}"
+
+# Verdict on the record against the host (ownership.yml, read from foundry_owned).
+- name: Ownership of what exists already
+  ansible.builtin.import_tasks: ownership.yml

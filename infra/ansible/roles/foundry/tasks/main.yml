@@ -1,0 +1,28 @@
+---
+# The host for the team's unattended Claude Code sessions (command-and-control-622,
+# decision 2af4d538: plain Ansible + systemd, no Kubernetes). One Unix user per
+# person, every one of their processes under their user-UID.slice, capped per
+# person and in total (user.slice) for memory, CPU and tasks, zram +
+# systemd-oomd so pressure kills a session instead of freezing the host, and homes, tmp and container storage on the data disk, never on /.
+# SSH, ufw and the rest of stage 1 (server-baseline) are not touched here.
+# Adoption is an apply-only step: it runs on the checked names and before the
+# verdict on ownership (prefix.yml reads the names again, cheaply).
+- name: Groups, accounts and names of the host
+  ansible.builtin.import_tasks: names.yml
+- name: Adoption of a host the role built before the record existed
+  ansible.builtin.import_tasks: adopt.yml
+  when: foundry_adopt | default(false) | bool
+- name: Prefix of every name on the host
+  ansible.builtin.import_tasks: prefix.yml
+- name: Data disk on /srv
+  ansible.builtin.import_tasks: disk.yml
+- name: zram and systemd-oomd
+  ansible.builtin.import_tasks: memory.yml
+- name: Base packages and tools
+  ansible.builtin.import_tasks: tools.yml
+- name: Caps, users and linger
+  ansible.builtin.import_tasks: users.yml
+- name: Rootless Docker per user
+  ansible.builtin.import_tasks: containers.yml
+- name: Claude Code per user
+  ansible.builtin.import_tasks: claude.yml

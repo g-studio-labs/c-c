@@ -1,0 +1,11 @@
+---
+# Removes what foundry-site created for one prefix: users and their processes,
+# group, drop-ins, login shell, and <foundry_root>/{home,tmp,shared}. The data
+# disk, /srv, zram, systemd-oomd, SSH and ufw stay. Run it with
+# -e foundry_prefix=<old prefix> to retire an older naming. Idempotent.
+- name: Take the foundry off the host
+  hosts: all
+  become: true
+  tasks:
+    - name: Teardown
+      ansible.builtin.import_role: {name: foundry, tasks_from: teardown.yml}

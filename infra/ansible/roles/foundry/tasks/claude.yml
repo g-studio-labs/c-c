@@ -1,0 +1,17 @@
+---
+# The native installer, per user, rather than a global npm package: it is the
+# supported way to install Claude Code, it lives in the user's home on the data
+# disk, and it updates itself without root. A root-owned npm global would pin
+# every session to whatever version the last playbook run left.
+- name: Claude Code for each user
+  ansible.builtin.shell:
+    cmd: set -o pipefail && curl -fsSL https://claude.ai/install.sh | bash -s {{ foundry_claude_channel }}
+    executable: /bin/bash
+    creates: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.name }}/.local/bin/claude"
+  become_user: "{{ foundry_prefix }}-{{ item.name }}"
+  environment:
+    HOME: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.name }}"
+    TMPDIR: "{{ foundry_root }}/tmp/{{ foundry_prefix }}-{{ item.name }}"
+  loop: "{{ foundry_users }}"
+  loop_control: {label: "{{ item.name }}"}
+  when: not ansible_check_mode

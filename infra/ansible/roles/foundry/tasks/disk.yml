@@ -1,0 +1,148 @@
+---
+# The data disk is formatted only when it is blank: no partitions, and neither
+# blkid (probing the device, not its cache) nor wipefs finds any signature. A
+# disk that already carries our ext4 (label foundry_disk_label) is mounted as is.
+# Anything else stops the play and shows what is there: a wrong device name must
+# never cost data, and the disk holding / is refused outright.
+- name: The foundry disk is named
+  ansible.builtin.assert:
+    that: foundry_disk | default('') is regex('^/dev/[a-z0-9]+$')
+    fail_msg: "foundry_disk must be a whole disk such as /dev/sdb (got '{{ foundry_disk | default('') }}')."
+    quiet: true
+
+- name: Disks that hold /
+  ansible.builtin.shell:
+    cmd: set -o pipefail; lsblk -nslo NAME,TYPE "$(findmnt -nvo SOURCE /)" | awk '$2=="disk"{print $1}'
+    executable: /bin/bash
+  register: foundry_root_disk
+  changed_when: false
+  check_mode: false
+
+- name: Type of the foundry disk
+  ansible.builtin.command: lsblk -dno TYPE {{ foundry_disk }}
+  register: foundry_disk_type
+  changed_when: false
+  check_mode: false
+
+- name: The foundry disk is a whole disk and not the one holding /
+  ansible.builtin.assert:
+    that:
+      - foundry_root_disk.stdout_lines | length > 0
+      - foundry_disk_type.stdout | trim == 'disk'
+      - foundry_disk | basename not in foundry_root_disk.stdout_lines
+    fail_msg: "{{ foundry_disk }} is not a whole disk, or it holds / (root disks: {{ foundry_root_disk.stdout_lines }})."
+    quiet: true
+
+- name: What lsblk sees on the foundry disk
+  ansible.builtin.command: lsblk -J -o NAME,TYPE,FSTYPE,LABEL,UUID,MOUNTPOINTS {{ foundry_disk }}
+  register: foundry_disk_lsblk
+  changed_when: false
+  check_mode: false
+
+# blkid exits 2 when it finds nothing.
+- name: Signature blkid finds on the device itself
+  ansible.builtin.command: blkid -p -o export {{ foundry_disk }}
+  register: foundry_disk_blkid
+  changed_when: false
+  check_mode: false
+  failed_when: foundry_disk_blkid.rc not in [0, 2]
+
+- name: Every signature wipefs finds (lists only, erases nothing)
+  ansible.builtin.command: wipefs --no-act --noheadings {{ foundry_disk }}
+  register: foundry_disk_wipefs
+  changed_when: false
+  check_mode: false
+
+# Both verdicts are asserts whose `that` lists are the whole condition: every
+# line must hold. The facts after them only read the outcome.
+- name: Is the disk blank
+  ansible.builtin.assert:
+    that:
+      - (foundry_disk_lsblk.stdout | from_json).blockdevices[0].children | default([]) | length == 0
+      - foundry_disk_blkid.rc == 2
+      - foundry_disk_wipefs.stdout | trim == ''
+    quiet: true
+  register: foundry_disk_blank_check
+  ignore_errors: true
+
+- name: Is the disk our ext4
+  ansible.builtin.assert:
+    that:
+      - (foundry_disk_lsblk.stdout | from_json).blockdevices[0].children | default([]) | length == 0
+      - foundry_disk_blkid.rc == 0
+      - "'TYPE=ext4' in foundry_disk_blkid.stdout_lines"
+      - "('LABEL=' ~ foundry_disk_label) in foundry_disk_blkid.stdout_lines"
+    quiet: true
+  register: foundry_disk_ours_check
+  ignore_errors: true
+
+- name: Blank, ours, or neither
+  ansible.builtin.set_fact:
+    foundry_disk_blank: "{{ foundry_disk_blank_check is succeeded }}"
+    foundry_disk_ours: "{{ foundry_disk_ours_check is succeeded }}"
+
+- name: Stop when the disk holds something that is not ours
+  ansible.builtin.fail:
+    msg: |
+      {{ foundry_disk }} is neither blank nor our ext4 (label {{ foundry_disk_label }}). Nothing was changed.
+      lsblk: {{ foundry_disk_lsblk.stdout }}
+      blkid: {{ foundry_disk_blkid.stdout }}
+      wipefs: {{ foundry_disk_wipefs.stdout }}
+  when: not (foundry_disk_blank | bool) and not (foundry_disk_ours | bool)
+
+- name: ext4 on the blank disk
+  ansible.builtin.command: mkfs.ext4 -q -L {{ foundry_disk_label }} -m 1 {{ foundry_disk }}
+  when: foundry_disk_blank | bool
+
+- name: UUID of the foundry filesystem
+  ansible.builtin.command: blkid -p -s UUID -o value {{ foundry_disk }}
+  register: foundry_disk_uuid
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+- name: Is the mount point mounted
+  ansible.builtin.command: mountpoint -q {{ foundry_mount }}
+  register: foundry_mounted
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+# Mounting over files would hide them; an immutable mount point means nothing
+# lands on / if the disk is ever missing at boot (nofail keeps SSH reachable).
+- name: The mount point is empty before the first mount
+  ansible.builtin.shell:
+    cmd: test -z "$(find {{ foundry_mount }} -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)"
+  changed_when: false
+  check_mode: false
+  when: foundry_mounted.rc != 0
+
+- name: The bare mount point is immutable
+  ansible.builtin.shell:
+    cmd: mkdir -p {{ foundry_mount }} && { lsattr -d {{ foundry_mount }} | cut -d' ' -f1 | grep -q i || { chattr +i {{ foundry_mount }} && echo set; }; }
+  register: foundry_immutable
+  changed_when: "'set' in foundry_immutable.stdout"
+  when: foundry_mounted.rc != 0 and not ansible_check_mode
+
+- name: Mounted on /srv by UUID
+  ansible.posix.mount:
+    path: "{{ foundry_mount }}"
+    src: "UUID={{ foundry_disk_uuid.stdout | trim }}"
+    fstype: ext4
+    opts: defaults,noatime,nofail,x-systemd.device-timeout=30s
+    passno: 2
+    state: mounted
+  when: foundry_disk_uuid.stdout | trim | length > 0
+
+- name: Foundry directories on the disk
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ foundry_root }}"
+    - "{{ foundry_root }}/home"
+    - "{{ foundry_root }}/tmp"
+  when: not ansible_check_mode

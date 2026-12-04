@@ -36,6 +36,15 @@ Playbooks para dejar un servidor listo desde cero, por etapas:
    Y para cualquier servidor, el **aviso de disco lleno** (`disk-alert`): un
    timer que avisa en cac (con un token de sólo `notify:me`) cuando un disco
    pasa del 80 %.
+4. **La foundry de sesiones de Claude Code** (`foundry`, sin Kubernetes, encima de
+   la etapa 1; decisión 2af4d538): el disco de datos en `/srv` (sólo se
+   formatea si está en blanco), zram y systemd-oomd, topes para toda la foundry
+   en `user.slice` y uno por persona en `user-<uid>.slice` (fuera de ese nombre
+   Docker sin root no arranca contenedores), usuarios `<prefix>-*` (`foundry_prefix`, por defecto `foundry`) sin sudo con linger, Docker sin root por
+   usuario y las herramientas (Node 22, gh, op, Claude Code, lo que pide
+   Chromium). Entrar como uno: `sudo -iu <prefix>-<nombre>` (su shell lo mete en
+   su slice). `foundry-verify` mira los cgroups vivos, oomd y un Postgres en
+   contenedor de un usuario de la foundry. `foundry-teardown` la retira (con `-e foundry_prefix=<nombre>`, también un nombre anterior).
 
 Los dos emiten un certificado wildcard `*.<base_domain>` por reto DNS en
 Cloudflare, y dejan un `whoami.<base_domain>` como prueba de humo. En

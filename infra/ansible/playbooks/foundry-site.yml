@@ -1,0 +1,8 @@
+---
+# The host for the team's unattended Claude Code sessions (roles/foundry). Any
+# server with a spare data disk; stage 1 (server-baseline) first. Idempotent.
+- name: Foundry of Claude Code sessions
+  hosts: all
+  become: true
+  roles:
+    - {role: foundry, tags: [foundry]}

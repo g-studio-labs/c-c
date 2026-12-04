@@ -1,0 +1,59 @@
+---
+# Vendor apt repositories, each pinned to its own signing key: Node follows the
+# 22 LTS line, gh and op their stable channels. They update with apt, not by
+# hand-picked tarballs.
+- name: Base packages and Playwright's Chromium dependencies
+  ansible.builtin.apt:
+    name: "{{ foundry_base_packages + foundry_playwright_packages }}"
+    state: present
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+    lock_timeout: 180
+
+- name: Vendor repositories
+  ansible.builtin.deb822_repository:
+    name: "{{ item.name }}"
+    uris: "{{ item.uris }}"
+    suites: "{{ item.suites }}"
+    components: "{{ item.components }}"
+    architectures: amd64
+    signed_by: "{{ item.key }}"
+  loop:
+    - name: nodesource
+      uris: "https://deb.nodesource.com/node_{{ foundry_node_major }}.x"
+      suites: nodistro
+      components: main
+      key: https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key
+    - name: github-cli
+      uris: https://cli.github.com/packages
+      suites: stable
+      components: main
+      key: https://cli.github.com/packages/githubcli-archive-keyring.gpg
+    - name: 1password
+      uris: https://downloads.1password.com/linux/debian/amd64
+      suites: stable
+      components: main
+      key: https://downloads.1password.com/linux/keys/1password.asc
+    - name: docker
+      uris: https://download.docker.com/linux/ubuntu
+      suites: "{{ ansible_facts['distribution_release'] }}"
+      components: stable
+      key: https://download.docker.com/linux/ubuntu/gpg
+  loop_control: {label: "{{ item.name }}"}
+  register: foundry_repos
+
+- name: Package lists after a new repository
+  ansible.builtin.apt:
+    update_cache: true
+    lock_timeout: 180
+  when: foundry_repos is changed
+
+- name: Node, gh and op
+  ansible.builtin.apt:
+    name: [nodejs, gh, 1password-cli]
+    state: present
+    install_recommends: false
+    lock_timeout: 180
+  # In a rehearsal the repositories above are not added yet.
+  when: not (ansible_check_mode and foundry_repos is changed)

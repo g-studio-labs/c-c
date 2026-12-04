@@ -1,0 +1,47 @@
+---
+# Reads back that no user, group, shell or drop-in of the prefix is left, and
+# that /srv and its mount are still there.
+- name: Verify the foundry is gone
+  hosts: all
+  become: true
+  gather_facts: false
+  vars_files:
+    - ../roles/foundry/defaults/main.yml
+  tasks:
+    - name: Adoption is not part of a verify
+      ansible.builtin.assert:
+        that: not (foundry_adopt | default(false) | bool)
+        fail_msg: "foundry_adopt=true is only for playbooks/foundry-site.yml; a verify never writes anything."
+        quiet: true
+
+    - name: Prefix of every name on the host
+      ansible.builtin.import_tasks: ../roles/foundry/tasks/prefix.yml
+
+    - name: What is left
+      ansible.builtin.shell:
+        cmd: |
+          echo "users=$(getent passwd | cut -d: -f1 | grep -c '^{{ foundry_prefix }}-' || true)"
+          echo "group=$(getent group {{ foundry_group }} | wc -l)"
+          echo "shell=$(test -e {{ foundry_shell }} && echo 1 || echo 0)"
+          echo "shells=$(grep -c '^{{ foundry_shell }}$' /etc/shells || true)"
+          echo "dropins=$(find /etc/systemd/system \( -name '50-{{ foundry_prefix }}.conf' -o -name '50-{{ foundry_prefix }}-ops.conf' \) | wc -l)"
+          echo "dirs=$(ls -d {{ foundry_root }}/home {{ foundry_root }}/tmp {{ foundry_root }}/shared 2>/dev/null | wc -l)"
+          echo "orphan-slices=$(for d in /sys/fs/cgroup/user.slice/user-*.slice; do [ -e "$d" ] || continue; u=${d##*/user-}; getent passwd "${u%.slice}" >/dev/null || echo "$d"; done | wc -l)"
+          echo "srv=$(findmnt -n -o FSTYPE {{ foundry_mount }})"
+        executable: /bin/bash
+      register: left
+      changed_when: false
+      check_mode: false
+
+    - name: Nothing of the prefix is left and the data disk is mounted
+      ansible.builtin.assert:
+        that:
+          - "'users=0' in left.stdout_lines"
+          - "'group=0' in left.stdout_lines"
+          - "'shell=0' in left.stdout_lines"
+          - "'shells=0' in left.stdout_lines"
+          - "'dropins=0' in left.stdout_lines"
+          - "'dirs=0' in left.stdout_lines"
+          - "'orphan-slices=0' in left.stdout_lines"
+          - "'srv=ext4' in left.stdout_lines"
+        fail_msg: "{{ left.stdout_lines }}"

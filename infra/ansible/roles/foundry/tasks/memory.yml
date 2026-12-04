@@ -1,0 +1,73 @@
+---
+# The virtual kernel flavor ships no zram module; linux-image-generic pulls
+# linux-modules-extra for every future kernel. The ones already installed
+# (the running one and the fallback grub can boot) need theirs too.
+- name: zram-generator, systemd-oomd and the generic kernel
+  ansible.builtin.apt:
+    name:
+      - linux-image-generic
+      - systemd-zram-generator
+      - systemd-oomd
+    state: present
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+    lock_timeout: 180
+
+- name: Kernels installed on the host
+  ansible.builtin.shell:
+    cmd: dpkg-query -W -f='${Status} ${Package}\n' 'linux-image-[0-9]*' | sed -n 's/^install ok installed linux-image-//p'
+  register: foundry_kernels
+  changed_when: false
+  check_mode: false
+
+- name: zram module for every installed kernel
+  ansible.builtin.apt:
+    name: "{{ foundry_kernels.stdout_lines | map('regex_replace', '^(.*)$', 'linux-modules-extra-\\1') | list }}"
+    state: present
+    install_recommends: false
+    lock_timeout: 180
+
+- name: zram swap, compressed with zstd
+  ansible.builtin.copy:
+    dest: /etc/systemd/zram-generator.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible: c-c infra/ansible
+      [zram0]
+      zram-size = {{ foundry_zram_mb }}
+      compression-algorithm = zstd
+      swap-priority = 100
+  register: foundry_zram_conf
+
+- name: zram swap is on
+  ansible.builtin.systemd_service:
+    name: systemd-zram-setup@zram0.service
+    state: "{{ 'restarted' if foundry_zram_conf is changed else 'started' }}"
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: oomd drop-in directory
+  ansible.builtin.file: {path: /etc/systemd/oomd.conf.d, state: directory, owner: root, group: root, mode: "0755"}
+
+- name: oomd reacts to sustained pressure and to zram filling up
+  ansible.builtin.copy:
+    dest: /etc/systemd/oomd.conf.d/50-sessions.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible: c-c infra/ansible
+      [OOM]
+      SwapUsedLimit={{ foundry_oomd_swap_used_limit }}
+      DefaultMemoryPressureDurationSec={{ foundry_oomd_pressure_duration }}
+  register: foundry_oomd_conf
+
+- name: systemd-oomd running and enabled
+  ansible.builtin.systemd_service:
+    name: systemd-oomd.service
+    state: "{{ 'restarted' if foundry_oomd_conf is changed else 'started' }}"
+    enabled: true
+  when: not ansible_check_mode
