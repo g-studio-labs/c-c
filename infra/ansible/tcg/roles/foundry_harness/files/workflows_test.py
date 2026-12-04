@@ -83,7 +83,21 @@ class Workflows(unittest.TestCase):
         gate = load("foundry-harness")["jobs"]["harness"]
         self.assertEqual(sorted(gate["needs"]), ["changes", "mutations", "test"])
         self.assertEqual(gate["if"], "always()")
-        self.assertIn("MUTATIONS", gate["steps"][0]["run"])
+        run = gate["steps"][1]["run"]
+        self.assertIn('ci_decide.py" gate', run)
+        env = gate["steps"][1]["env"]
+        for flag, var, source in (("event", "EVENT", "github.event_name"), ("harness", "HARNESS", "needs.changes.outputs.harness"),
+                                  ("changes", "CHANGES", "needs.changes.result"), ("test", "TEST", "needs.test.result"),
+                                  ("mutations", "MUTATIONS", "needs.mutations.result")):
+            self.assertIn('--%s "$%s"' % (flag, var), run)
+            self.assertEqual(env[var], "${{ %s }}" % source)
+
+    def test_a_decision_that_fails_runs_the_tests(self):
+        jobs = load("foundry-harness")["jobs"]
+        run = [step for step in jobs["changes"]["steps"] if step.get("id") == "diff"][0]["run"]
+        self.assertIn('ci_decide.py" changes', run)
+        self.assertIn("|| out=harness=true", run)
+        self.assertEqual(jobs["test"]["if"], "needs.changes.outputs.harness != 'false'")
 
     def test_a_change_outside_the_harness_runs_nothing_heavy(self):
         doc = load("foundry-harness")

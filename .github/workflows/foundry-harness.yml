@@ -49,19 +49,16 @@ jobs:
             push) base=$PUSH_BASE ;;
             *) base= ;;
           esac
-          # No usable base (a dispatch, a first push): run everything.
-          if [ -z "$base" ] || [ "$base" = 0000000000000000000000000000000000000000 ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-            echo "harness=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          if git diff --name-only "$base" HEAD | grep -qE '^(infra/ansible/tcg/|\.github/workflows/foundry-harness\.yml$)'; then
-            echo "harness=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "harness=false" >> "$GITHUB_OUTPUT"
-          fi
+          # Fails closed (tests/ci_decide.py, tested in files/ci_decide_test.py): if the decision cannot be computed
+          # the output is harness=true, and if even the script cannot run, so is this.
+          out=$(python3 "$ROLE/tests/ci_decide.py" changes --event "$EVENT" --base "$base") || out=harness=true
+          echo "$out"
+          echo "$out" >> "$GITHUB_OUTPUT"
 
   test:
     needs: changes
-    if: needs.changes.outputs.harness == 'true'
+    # Not `== 'true'`: an empty output (a failed decision) must run the tests.
+    if: needs.changes.outputs.harness != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -115,24 +112,20 @@ jobs:
       - name: Mutation check
         run: PYTHONUNBUFFERED=1 MUTATE_SHARD=${{ matrix.shard }}/4 "$RUNNER_TEMP/venv/bin/python" "$ROLE/tests/mutate.py"
 
-  # The one check the main ruleset and the merge queue require. A skipped job counts as passing, and a skipped
-  # matrix reports under a name that does not exist (`mutations (0)` never arrives), so the gate speaks for them all.
+  # The one check the merge ruleset requires. A skipped job counts as passing, and a skipped matrix reports under a
+  # name that does not exist (`mutations (0)` never arrives), so the gate speaks for them all (tests/ci_decide.py).
   harness:
     needs: [changes, test, mutations]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v4
       - name: Every job that had to run passed
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-          MUTATIONS: ${{ needs.mutations.result }}
           EVENT: ${{ github.event_name }}
           HARNESS: ${{ needs.changes.outputs.harness }}
-        run: |
-          echo "$RESULTS"
-          case " $RESULTS " in *" failure "*|*" cancelled "*) exit 1 ;; esac
-          # Outside a pull request, a change to the harness needs its shards green, never skipped.
-          if [ "$EVENT" != pull_request ] && [ "$HARNESS" = true ] && [ "$MUTATIONS" != success ]; then
-            echo "the mutation shards did not pass ($MUTATIONS)"; exit 1
-          fi
+          CHANGES: ${{ needs.changes.result }}
+          TEST: ${{ needs.test.result }}
+          MUTATIONS: ${{ needs.mutations.result }}
+        run: python3 "$ROLE/tests/ci_decide.py" gate --event "$EVENT" --harness "$HARNESS" --changes "$CHANGES" --test "$TEST" --mutations "$MUTATIONS"
