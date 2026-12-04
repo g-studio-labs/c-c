@@ -1,0 +1,33 @@
+---
+# /usr/bin/git called by full path skipped the signing wrapper (command-and-control-639).
+# The real git moves aside with dpkg-divert (apt upgrades keep landing there) and
+# /usr/bin/git becomes a link to the wrapper, so every way of saying `git` meets it.
+# The wrapper is root's, outside this repo, and must already call the diverted path:
+# linking first would make it exec itself forever, so the link waits for the check.
+- name: Where the wrapper calls the real git
+  ansible.builtin.command:
+    argv: [grep, -c, "REAL_GIT = os.environ.get(\"GIT_WRAPPER_REAL\", \"{{ foundry_git_real }}\")", "{{ foundry_git_wrapper }}"]
+  register: foundry_git_wrapper_target
+  changed_when: false
+  failed_when: foundry_git_wrapper_target.stdout | trim != '1'
+  check_mode: false
+
+- name: Home of the diverted git
+  ansible.builtin.file:
+    path: "{{ foundry_git_real | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The real git moves out of /usr/bin
+  ansible.builtin.command:
+    argv: [dpkg-divert, --local, --rename, --divert, "{{ foundry_git_real }}", --add, /usr/bin/git]
+    creates: "{{ foundry_git_real }}"
+
+- name: /usr/bin/git is the wrapper
+  ansible.builtin.file:
+    src: "{{ foundry_git_wrapper }}"
+    dest: /usr/bin/git
+    state: link
+    force: true
