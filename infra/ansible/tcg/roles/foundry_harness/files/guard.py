@@ -64,6 +64,8 @@ SHEBANG = re.compile(r"\s*#!([^\n]*)")
 PYTHON = re.compile(r"python[\d.]*")
 # Only these commands write a heredoc without running it.
 HEREDOC_WRITERS = {"cat", "tee"}
+# env options that take no separate value; any other option could leave its value where the interpreter goes.
+ENV_FLAGS = {"-S", "-i", "-", "--ignore-environment"}
 # The head of a heredoc may only redirect it into a file: anything chained or piped could run the body.
 CHAINING = re.compile(r"[|;&`(]|\$\(")
 OUTSIDE_TESTS = {"opt", "shared", "etc"}
@@ -200,14 +202,19 @@ def is_test_file(path):
 def shell_shebang(code):
     """Any interpreter that is not python makes a file a script (#!/bin/busybox sh, #!/usr/bin/env -S x=1 sh).
 
-    The interpreter word decides, not the line: a python mention elsewhere on it proves nothing. env's options and
-    assignments are skipped; an option that takes a value leaves its value as the interpreter, which fails closed."""
+    The interpreter word decides, not the line: a python mention elsewhere on it proves nothing. env's assignments and
+    -S/-i are skipped; any other env option makes it a script (-u python3 sh would run sh)."""
     m = SHEBANG.match(code)
     if not m:
         return False
     words = m.group(1).split()
     if words and os.path.basename(words[0]) == "env":
-        words = [w for w in words[1:] if not w.startswith("-") and "=" not in w]
+        rest = words[1:]
+        while rest and (rest[0] in ENV_FLAGS or ("=" in rest[0] and not rest[0].startswith("-"))):
+            rest = rest[1:]
+        if rest and rest[0].startswith("-"):
+            return True
+        words = rest
     return not (words and PYTHON.fullmatch(os.path.basename(words[0])))
 
 
@@ -231,13 +238,15 @@ def without_test_file_heredocs(command):
 
     Only when the call is that one write and nothing else: any command before or after the heredoc could run the file
     (sh tests/a_*.py, a loop, find -exec). The body also stays when the head is not cat or tee (sh > x_test.py would run
-    it), when a file is a script, when the body starts as one, or when the head chains or pipes the stream."""
+    it), when the tag is unquoted (the shell expands $(...) in the body), when the head ends in a backslash (bash reads
+    the next line as command), when a file is a script, when the body starts as one, or when the head chains or pipes."""
     def drop(m):
         head = re.sub(r"\d*>&\d+", "", m.group("head"))
         targets = [t.strip("\"'") for t in redirect_targets(head)]
         alone = not (command[:m.start()] + command[m.end():]).strip()
         writer = head.split()[0] in HEREDOC_WRITERS
-        data = (targets and all(is_test_file(t) and not is_script(t, "") for t in targets) and not shell_shebang(m.group("body")) and writer
+        quoted = m.group("q") and not m.group("head").rstrip().endswith("\\")
+        data = (quoted and targets and all(is_test_file(t) and not is_script(t, "") for t in targets) and not shell_shebang(m.group("body")) and writer
                 and not CHAINING.search(re.sub(r"<<-?\s*['\"]?\w+['\"]?", "", head)) and alone)
         return m.group("head") + "\n" if data else m.group(0)
     return HEREDOC.sub(drop, command)
