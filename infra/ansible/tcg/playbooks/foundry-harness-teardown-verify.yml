@@ -19,9 +19,10 @@
         cmd: |
           echo "opt=$(test -e {{ foundry_harness_opt }} && echo 1 || echo 0)"
           echo "apply-home=$(test -e {{ foundry_harness_apply_home }} && echo 1 || echo 0)"
+          echo "ensayo-home=$(test -e {{ foundry_harness_ensayo_home }} && echo 1 || echo 0)"
           echo "publish-home=$(test -e {{ foundry_harness_publish_home }} && echo 1 || echo 0)"
           echo "credentials=$(ls {{ foundry_harness_apply_env }} {{ foundry_harness_publish_env_file }} 2>/dev/null | wc -l)"
-          echo "system-units=$(ls /etc/systemd/system/{{ foundry_prefix }}-apply.* /etc/systemd/system/{{ foundry_prefix }}-publish.* 2>/dev/null | wc -l)"
+          echo "system-units=$(ls /etc/systemd/system/{{ foundry_prefix }}-apply.* /etc/systemd/system/{{ foundry_prefix }}-publish.* /etc/systemd/system/{{ foundry_prefix }}-ensayo* 2>/dev/null | wc -l)"
           echo "queue-users=$(getent passwd {{ foundry_harness_apply_user }} {{ foundry_harness_publish_user }} | wc -l)"
           echo "queue-groups=$(getent group {{ foundry_harness_apply_group }} {{ foundry_harness_publish_group }} | wc -l)"
           echo "user-units=$(find {{ foundry_root }}/home -path '*/.config/systemd/user/{{ foundry_prefix }}-*' 2>/dev/null | wc -l)"
@@ -41,6 +42,7 @@
         that:
           - "'opt=0' in left.stdout_lines"
           - "'apply-home=0' in left.stdout_lines"
+          - "'ensayo-home=0' in left.stdout_lines"
           - "'publish-home=0' in left.stdout_lines"
           - "'credentials=0' in left.stdout_lines"
           - "'system-units=0' in left.stdout_lines"

@@ -62,12 +62,50 @@
     virtualenv_command: python3 -m venv
   when: not ansible_check_mode
 
+# The ensayo runs the package's SQL, so it gets its own copy of the code (public, root-owned) and its own venv, and runs
+# as a throwaway user in a unit of its own: the apply user only talks to its socket.
+- name: Directory of the ensayo, readable by its throwaway user
+  ansible.builtin.file: {path: "{{ foundry_harness_ensayo_home }}", state: directory, owner: root, group: root, mode: "0755"}
+
+- name: The ensayo and the checks it imports
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ foundry_harness_ensayo_home }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [ensayo.py, sqlcheck.py, autobackup.py]
+
+- name: pglast in the ensayo's venv
+  ansible.builtin.pip:
+    name: "pglast=={{ foundry_harness_pglast_version }}"
+    virtualenv: "{{ foundry_harness_ensayo_home }}/venv"
+    virtualenv_command: python3 -m venv
+  when: not ansible_check_mode
+
 - name: Where the server binaries are
   ansible.builtin.shell:
     cmd: ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1 || true
   register: foundry_harness_pg_bin
   changed_when: false
   check_mode: false
+
+- name: The ensayo socket and the service it starts for each package
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ foundry_prefix }}-{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [ensayo.socket, ensayo@.service]
+
+- name: The ensayo socket listens (it holds no credential; production off or on)
+  ansible.builtin.systemd_service:
+    name: "{{ foundry_prefix }}-ensayo.socket"
+    state: started
+    enabled: true
+    daemon_reload: true
+  when: not ansible_check_mode
 
 - name: Directory of the credentials file
   ansible.builtin.file: {path: "{{ foundry_harness_apply_dir }}", state: directory, owner: root, group: root, mode: "0755"}

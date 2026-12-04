@@ -14,8 +14,7 @@ Environment=XDG_RUNTIME_DIR=/run/{{ foundry_prefix }}-apply
 Environment=SESSION_APPLY_QUEUE={{ foundry_harness_queue }}
 Environment=SESSION_APPLY_SCRIPTS={{ foundry_harness_apply_home }}
 Environment=SESSION_APPLY_STAGE={{ foundry_root }}/home/{{ foundry_harness_apply_user }}/stage
-Environment=SESSION_ENSAYO_ENGINE={{ foundry_harness_ensayo_engine }}
-Environment=SESSION_PG_BIN={{ (foundry_harness_pg_bin | default({})).stdout | default('', true) or '/usr/lib/postgresql/17/bin' }}
+Environment=SESSION_ENSAYO_SOCKET={{ foundry_harness_ensayo_socket }}
 Environment=PROD_APPLY_HOME={{ foundry_harness_shared }}/prod-apply
 RuntimeDirectory={{ foundry_prefix }}-apply
 RuntimeDirectoryMode=0700

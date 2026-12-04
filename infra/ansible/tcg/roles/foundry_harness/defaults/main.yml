@@ -27,7 +27,6 @@ foundry_harness_publish_env: {}
 
 # The ensayo of an apply package runs on a throwaway PostgreSQL on this host (the same major as production).
 foundry_harness_pglast_version: "8.9"
-foundry_harness_ensayo_engine: local
 
 # Teardown keeps the records (transcripts, audit logs, the apply log and queue results, the owner table, skills and agents,
 # each user's token and local.env) unless this is true.

@@ -8,7 +8,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-SUITES = {"render_test": "Rendered", "apply_queue_test": "RealPostgres", "git_wrapper_test": "GitWrapper"}
+SUITES = {"render_test": ["Rendered"], "apply_queue_test": ["RealPostgres", "EnsayoIsolation"], "git_wrapper_test": ["GitWrapper"]}
 
 
 def load(name, ci):
@@ -25,12 +25,16 @@ def load(name, ci):
 
 class MissingTools(unittest.TestCase):
     def test_outside_ci_a_missing_tool_skips(self):
-        for name, cls in SUITES.items():
-            self.assertTrue(getattr(getattr(load(name, False), cls), "__unittest_skip__", False), name)
+        for name, classes in SUITES.items():
+            module = load(name, False)
+            for cls in classes:
+                self.assertTrue(getattr(getattr(module, cls), "__unittest_skip__", False), cls)
 
     def test_in_ci_a_missing_tool_does_not_skip(self):
-        for name, cls in SUITES.items():
-            self.assertFalse(getattr(getattr(load(name, True), cls), "__unittest_skip__", False), name)
+        for name, classes in SUITES.items():
+            module = load(name, True)
+            for cls in classes:
+                self.assertFalse(getattr(getattr(module, cls), "__unittest_skip__", False), cls)
 
     def test_in_ci_render_fails_loudly_without_ansible(self):
         module = load("render_test", True)

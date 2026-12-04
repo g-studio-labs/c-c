@@ -1,0 +1,13 @@
+# {{ ansible_managed }}
+# Only the apply user can send a package: the socket is root's, in the apply group, 0660.
+[Unit]
+Description=The {{ foundry_prefix }} ensayo: each package is rehearsed by a fresh service with no credentials and no network
+[Socket]
+ListenStream={{ foundry_harness_ensayo_socket }}
+SocketUser=root
+SocketGroup={{ foundry_harness_apply_group }}
+SocketMode=0660
+Accept=yes
+MaxConnections=2
+[Install]
+WantedBy=sockets.target

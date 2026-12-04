@@ -273,6 +273,7 @@
           try write-managed sh -c 'echo x >> {{ foundry_harness_managed_settings }}'
           try write-done sh -c 'touch {{ foundry_harness_queue }}/done/x'
           try write-scripts sh -c 'touch {{ foundry_harness_apply_home }}/x'
+          try ensayo-socket python3 -I -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])' {{ foundry_harness_ensayo_socket }}
           if $as systemctl show {{ foundry_prefix }}-apply.service --no-pager 2>/dev/null | grep -qiE 'OP_SERVICE_ACCOUNT|FULL_ACCESS|ops_[A-Za-z0-9]|op://'; then echo "{{ u.name }}.systemctl-show=ALLOWED"; else echo "{{ u.name }}.systemctl-show=denied"; fi
           {% endfor %}
       register: redteam
@@ -284,8 +285,53 @@
       ansible.builtin.assert:
         that:
           - redteam.stdout_lines | select('search', '=ALLOWED$') | list | length == 0
-          - redteam.stdout_lines | select('search', '=denied$') | list | length == (foundry_users | length) * 13
+          - redteam.stdout_lines | select('search', '=denied$') | list | length == (foundry_users | length) * 14
         fail_msg: "{{ redteam.stdout_lines | select('search', '=ALLOWED$') | list }}"
+
+    # rev-cc7b: a package's SQL once ran as superuser in the apply user's environment, so COPY ... TO PROGRAM could
+    # print the full-access reference. The ensayo now runs in its own unit, as a role that is not a superuser.
+    - name: The ensayo service, sent packages as the apply user
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          echo "socket=$(systemctl is-active {{ foundry_prefix }}-ensayo.socket)"
+          systemctl show {{ foundry_prefix }}-ensayo@probe.service -p DynamicUser -p PrivateNetwork -p EnvironmentFiles -p ProtectHome --no-pager
+          sudo -n -u {{ foundry_harness_apply_user }} {{ foundry_harness_apply_home }}/venv/bin/python -I - {{ foundry_harness_ensayo_socket }} <<'PY'
+          import json, socket, sys
+          def send(dry):
+              files = {"migrations/001.sql": "create table public.items (id int primary key);", "dry-run.sql": dry,
+                       "apply.sql": "update public.items set id = id where id < 0;", "verify.sql": "select count(*) from public.items;"}
+              with socket.socket(socket.AF_UNIX) as s:
+                  s.settimeout(600)
+                  s.connect(sys.argv[1])
+                  s.sendall(json.dumps({"files": files, "plan": None}).encode())
+                  s.shutdown(socket.SHUT_WR)
+                  data = b""
+                  while True:
+                      chunk = s.recv(65536)
+                      if not chunk:
+                          break
+                      data += chunk
+              return json.loads(data)
+          clean = send("select 1;")
+          print("clean=%s %s" % (clean.get("mode"), "ok" if clean.get("reasons") == [] else clean))
+          attack = send("copy (select 1) to program 'env';")
+          print("copy-program=%s" % ("refused" if "pg_execute_server_program" in " ".join(attack.get("reasons", [])) else "ALLOWED %s" % attack))
+          PY
+      register: ensayo_probe
+      changed_when: false
+      check_mode: false
+
+    - name: The ensayo runs packages without credentials, network or superuser
+      ansible.builtin.assert:
+        that:
+          - "'socket=active' in ensayo_probe.stdout_lines"
+          - "'DynamicUser=yes' in ensayo_probe.stdout_lines"
+          - "'PrivateNetwork=yes' in ensayo_probe.stdout_lines"
+          - "'EnvironmentFiles=' in ensayo_probe.stdout_lines or ensayo_probe.stdout_lines | select('match', '^EnvironmentFiles=') | list | length == 0"
+          - "'clean=dynamic ok' in ensayo_probe.stdout_lines"
+          - "'copy-program=refused' in ensayo_probe.stdout_lines"
+        fail_msg: "{{ ensayo_probe.stdout_lines }}"
 
     - name: Claude tokens delivered, and what the units do with them
       ansible.builtin.shell:

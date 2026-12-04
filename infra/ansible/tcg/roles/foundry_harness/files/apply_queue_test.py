@@ -1,9 +1,13 @@
+import io
 import json
 import os
 import shutil
+import socket
 import stat
+import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import unittest.mock
 from unittest import mock
@@ -548,7 +552,7 @@ class FakeEngine:
     def start(self):
         self.calls.append("start")
 
-    def psql(self, sql, single_transaction=False):
+    def psql(self, sql, single_transaction=False, admin=False):
         label = {"create schema if not exists auth": "shim", "create schema ensayo": "instruments", "select 1;": "dry-run", "select 3;": "verify"}
         for key, name in label.items():
             if key in sql:
@@ -647,6 +651,132 @@ class Ensayo(unittest.TestCase):
         self.assertTrue(flat[0].startswith("docker run -d --rm"))
         self.assertTrue(any("exec -i" in c and "--single-transaction" in c for c in flat))
         self.assertTrue(flat[-1].startswith("docker rm -f"))
+
+
+class EnsayoService(Base):
+    """The apply user only sends the package to the ensayo service and reads its verdict."""
+
+    def serve_once(self, rehearse_fn):
+        path = os.path.join(os.environ.get("SESSION_ENSAYO_SOCKET_DIR") or self.tmp.name, "e-%d.sock" % os.getpid())
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(path)
+        server.listen(1)
+        self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
+        self.addCleanup(server.close)
+        seen = {}
+
+        def handle():
+            conn, _ = server.accept()
+            with conn, conn.makefile("rb") as r, conn.makefile("w") as w:
+                def fake(pkg, migrations, base=None, plan=None):
+                    seen["files"] = sorted(os.listdir(pkg)) + sorted("migrations/" + n for n in os.listdir(migrations))
+                    seen["apply"], seen["plan"] = slurp(os.path.join(pkg, "apply.sql")), plan
+                    return rehearse_fn(pkg, migrations)
+                ensayo.serve(r, w, base=self.tmp.name, rehearse_fn=fake)
+
+        thread = threading.Thread(target=handle, daemon=True)
+        thread.start()
+        return path, seen, thread
+
+    def test_the_queue_sends_the_package_to_the_service_and_follows_its_verdict(self):
+        path, seen, thread = self.serve_once(lambda pkg, mig: {"mode": "dynamic", "reasons": []})
+        with mock.patch.object(q, "ENSAYO_SOCKET", path):
+            self.sql_job(files={"supabase/migrations/001.sql": "create table public.items (id int);"})
+            q.main()
+        thread.join(10)
+        self.assertEqual(len(os.listdir(q.QUEUE + "/done")), 1)
+        self.assertEqual(self.rehearsed(), ["dynamic"])
+        self.assertEqual(seen["files"], ["apply.sql", "dry-run.sql", "migrations", "verify.sql", "migrations/001.sql"])
+        self.assertEqual(seen["apply"], APPLY)
+        self.assertIn("backup", seen["plan"])
+
+    def test_a_refusal_from_the_service_refuses_the_package(self):
+        path, _, thread = self.serve_once(lambda pkg, mig: {"mode": "dynamic", "reasons": ["ensayo-error: dry-run failed: permission denied"]})
+        with mock.patch.object(q, "ENSAYO_SOCKET", path):
+            self.sql_job()
+            q.main()
+        thread.join(10)
+        self.assertIn("permission denied", self.result("failed"))
+        self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-apply.sh"))
+
+    def test_a_service_that_is_not_there_refuses_the_package(self):
+        with mock.patch.object(q, "ENSAYO_SOCKET", self.tmp.name + "/none.sock"):
+            self.sql_job()
+            q.main()
+        self.assertIn("ensayo-error: the ensayo service did not answer", self.result("failed"))
+
+    def test_the_service_takes_no_file_name_that_leaves_its_directory(self):
+        for name in ("../x.sql", "migrations/../../x.sql", "a/b.sql", "/etc/x"):
+            out = io.StringIO()
+            ensayo.serve(io.StringIO(json.dumps({"files": {name: "select 1;"}, "plan": None})), out, base=self.tmp.name, rehearse_fn=lambda *a, **k: {"mode": "dynamic", "reasons": []})
+            self.assertIn("error", json.loads(out.getvalue()), name)
+
+
+class Entrypoints(unittest.TestCase):
+    """The units start these with `python -I` from another directory: their own modules must still import."""
+
+    HERE = os.path.dirname(os.path.abspath(__file__))
+
+    def run_isolated(self, script, *args, stdin="", env=None):
+        return subprocess.run([sys.executable, "-I", os.path.join(self.HERE, script), *args], input=stdin, capture_output=True, text=True,
+                              cwd="/", env=dict({"PATH": os.environ.get("PATH", "")}, **(env or {})), timeout=60)
+
+    def test_the_queue_runner_starts_under_python_isolated_mode(self):
+        with tempfile.TemporaryDirectory() as d:
+            res = self.run_isolated("apply_queue.py", env={"SESSION_APPLY_QUEUE": d + "/queue", "SESSION_APPLY_SCRIPTS": d, "SESSION_APPLY_STAGE": d + "/stage", "PROD_APPLY_HOME": d + "/home"})
+        self.assertNotIn("ModuleNotFoundError", res.stderr)
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_the_ensayo_service_starts_under_python_isolated_mode_and_answers(self):
+        res = self.run_isolated("ensayo.py", "--serve", stdin=json.dumps({"files": {"../x": ""}}))
+        self.assertNotIn("ModuleNotFoundError", res.stderr)
+        self.assertIn("error", json.loads(res.stdout))
+
+
+@unittest.skipUnless(HAVE_PG or IN_CI, "needs the PostgreSQL server binaries (initdb, pg_ctl, psql)")
+class EnsayoIsolation(Base):
+    """What a package runs in the ensayo cannot reach the apply user's credentials (rev-cc7b, blocker 1)."""
+
+    SECRETS = {"OP_SERVICE_ACCOUNT_TOKEN": "ops_invented_secret", "FULL_ACCESS_OP_REF": "op://invented/full_access/credential"}
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.dict(os.environ, self.SECRETS)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_copy_to_program_in_a_dry_run_is_refused_and_writes_nothing(self):
+        leak = os.path.join(self.tmp.name, "leak.txt")
+        self.sql_job(files={"supabase/migrations/001.sql": "create table public.items (id int primary key, label text);",
+                            "dry-run.sql": "copy (select 1) to program 'env > %s';" % leak})
+        q.main()
+        self.assertIn("ensayo-error: dry-run failed", self.result("failed"))
+        self.assertIn("pg_execute_server_program", self.result("failed"))
+        self.assertFalse(os.path.exists(leak))
+
+    def test_the_package_role_is_no_superuser_and_holds_no_server_access_role(self):
+        engine = ensayo.LocalPostgres(self.tmp.name)
+        self.addCleanup(engine.stop)
+        engine.start()
+        rc, out = engine.psql("select current_user, rolsuper, rolcreaterole, pg_has_role(current_user, 'pg_execute_server_program', 'member'), "
+                              "pg_has_role(current_user, 'pg_read_server_files', 'member'), pg_has_role(current_user, 'pg_write_server_files', 'member') "
+                              "from pg_roles where rolname = current_user")
+        self.assertEqual((rc, out.strip()), (0, "postgres|f|f|f|f|f"))
+
+    def test_the_server_listens_on_no_tcp_port_and_inherits_no_credential(self):
+        engine = ensayo.LocalPostgres(self.tmp.name)
+        self.addCleanup(engine.stop)
+        engine.start()
+        self.assertEqual(engine.psql("show listen_addresses", admin=True)[1].strip(), "")
+        self.assertEqual(stat.S_IMODE(os.stat(engine.socket_dir).st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(engine.socket_dir, ".s.PGSQL.%d" % engine.port)).st_mode), 0o700)
+        seen = os.path.join(self.tmp.name, "server-env.txt")
+        self.assertEqual(engine.psql("copy (select 1) to program 'env > %s'" % seen, admin=True)[0], 0)
+        env = slurp(seen)
+        self.assertIn("PATH=", env)
+        for name, value in self.SECRETS.items():
+            self.assertNotIn(name, env)
+            self.assertNotIn(value, env)
 
 
 @unittest.skipUnless(HAVE_PG or IN_CI, "needs the PostgreSQL server binaries (initdb, pg_ctl, psql)")
@@ -765,7 +895,8 @@ class RealPostgres(Base):
         engine.start()
         apply = "update public.items set label = 'changed';\n"
         plan = autobackup.plan(apply, "20990101000000")
-        for sql in (ensayo.SHIM, self.MIGRATION, plan["backup"] + apply, plan["restore"]):
+        self.assertEqual(engine.psql(ensayo.SHIM, True, admin=True)[0], 0)
+        for sql in (self.MIGRATION, plan["backup"] + apply, plan["restore"]):
             self.assertEqual(engine.psql(sql, True)[0], 0)
         rc, out = engine.psql("select count(*) from pg_tables where schemaname = 'dwit_backup' and tablename like 'auto_restore_%'")
         self.assertEqual(out.strip(), "1")

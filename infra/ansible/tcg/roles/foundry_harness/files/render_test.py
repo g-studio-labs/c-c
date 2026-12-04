@@ -114,9 +114,9 @@ class Rendered(unittest.TestCase):
     def test_every_user_service_waits_for_the_claude_token(self):
         services = sorted(glob.glob(self.out + "/units/*.service"))
         names = {os.path.basename(s) for s in services}
-        self.assertEqual(names, {"round.service", "audit.service", "cac-listen.service", "router.service", "outbox.service", "apply.service", "publish.service"})
+        self.assertEqual(names, {"round.service", "audit.service", "cac-listen.service", "router.service", "outbox.service", "apply.service", "publish.service", "ensayo@.service"})
         for path in services:
-            if os.path.basename(path) in ("apply.service", "publish.service"):
+            if os.path.basename(path) in ("apply.service", "publish.service", "ensayo@.service"):
                 continue
             self.assertIn("ConditionPathExists=%h/.config/acme/claude-token\n", read(path), path)
 
@@ -136,9 +136,24 @@ class Rendered(unittest.TestCase):
 
     def test_the_apply_service_runs_as_its_own_user_and_reads_the_credentials_file(self):
         s = read(self.out + "/units/apply.service")
-        for line in ("User=acme-apply", "EnvironmentFile=-/etc/acme/apply.env", "NoNewPrivileges=true", "ProtectSystem=strict", "ExecStart=/opt/acme-apply/venv/bin/python -I /opt/acme-apply/apply_queue.py", "SESSION_ENSAYO_ENGINE=local", "SESSION_PG_BIN=/usr/lib/postgresql/"):
+        for line in ("User=acme-apply", "EnvironmentFile=-/etc/acme/apply.env", "NoNewPrivileges=true", "ProtectSystem=strict", "ExecStart=/opt/acme-apply/venv/bin/python -I /opt/acme-apply/apply_queue.py", "Environment=SESSION_ENSAYO_SOCKET=/run/acme-ensayo.sock\n"):
             self.assertIn(line, s)
         self.assertIn("PathExistsGlob=/srv/acme/shared/apply-queue/pending/*/READY", read(self.out + "/units/apply.path"))
+
+    def test_the_ensayo_runs_in_its_own_unit_without_credentials_network_or_view_of_the_harness(self):
+        sock = read(self.out + "/units/ensayo.socket")
+        for line in ("ListenStream=/run/acme-ensayo.sock\n", "SocketUser=root\n", "SocketGroup=acme-apply\n", "SocketMode=0660\n", "Accept=yes\n"):
+            self.assertIn(line, sock)
+        svc = read(self.out + "/units/ensayo@.service")
+        for line in ("DynamicUser=yes\n", "PrivateNetwork=yes\n", "ProtectHome=yes\n", "ProtectSystem=strict\n", "NoNewPrivileges=yes\n", "CapabilityBoundingSet=\n",
+                     "RestrictAddressFamilies=AF_UNIX\n", "StandardInput=socket\n", "StandardOutput=socket\n",
+                     "ExecStart=/opt/acme-ensayo/venv/bin/python -I /opt/acme-ensayo/ensayo.py --serve\n", "Environment=SESSION_PG_BIN=/usr/lib/postgresql/"):
+            self.assertIn(line, svc)
+        hidden = re.search(r"^InaccessiblePaths=(.*)$", svc, re.M).group(1).split()
+        for path in ("-/srv/acme", "-/etc/acme", "-/opt/acme-apply", "-/opt/acme-publish", "-/run/acme-apply"):
+            self.assertIn(path, hidden)
+        self.assertNotRegex(svc, r"(?m)^(EnvironmentFile|User|Group|SupplementaryGroups|LoadCredential|SetCredential)=")
+        self.assertNotRegex(svc, r"(?mi)^Environment=.*(token|op://|secret|password)")
 
     def test_no_rendered_file_names_a_literal_prefix_of_the_base(self):
         for path in glob.glob(self.out + "/**/*", recursive=True):

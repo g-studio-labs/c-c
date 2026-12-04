@@ -6,20 +6,39 @@ twice and verify.sql, and refuses when anything outside dwit_backup is dropped (
 truncated, when any of them errors, or when the second apply changes the schema or a row. Without migrations there
 is nothing to rehearse on: the static check is all there is and the answer says «static-only».
 
-Engines: `local` runs the PostgreSQL binaries as the calling user in a private directory (the apply user has no
-user manager, so no rootless docker of its own); `docker` runs the same steps in a throwaway container.
+Isolation: the package's SQL is code from a session. It runs as `postgres`, a role that is not a superuser (as on
+Supabase), so COPY ... PROGRAM and server files are out of reach; only the instruments run as the engine's own
+superuser. The server listens on a unix socket in a 0700 directory, never on TCP, and it and every client start with
+an environment of PATH and locale only. On a host the ensayo runs in its own service (`--serve` on a socket,
+DynamicUser, PrivateNetwork, no credentials file); the apply user only sends the package and reads the verdict.
+
+Engines: `local` runs the PostgreSQL binaries as the calling user in a private directory; `docker` runs the same
+steps in a throwaway container without a network.
 """
+import json
 import os
+import re
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
-import autobackup
-import sqlcheck
+# The units run `python -I`, which leaves the script's own directory (root-owned) off sys.path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import autobackup  # noqa: E402
+import sqlcheck  # noqa: E402
 
 TIMEOUT = 600
+ADMIN = "ensayo_admin"
+OWNER = "postgres"
+DATABASE = "app"
+MAX_INPUT = 64 * 1024 * 1024
+OWNER_ROLE = """
+create role postgres login nosuperuser nocreatedb nocreaterole noreplication nobypassrls;
+create database app owner postgres;
+"""
 SHIM = """
 do $$ begin
   if not exists (select from pg_roles where rolname = 'anon') then create role anon nologin; end if;
@@ -32,11 +51,13 @@ create schema if not exists dwit_backup;
 create or replace function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;
 create or replace function auth.role() returns text language sql stable as $$ select null::text $$;
 create or replace function auth.jwt() returns jsonb language sql stable as $$ select '{}'::jsonb $$;
+grant usage, create on schema auth, extensions to postgres;
+alter schema dwit_backup owner to postgres;
 """
 INSTRUMENT = """
 create schema ensayo;
 create table ensayo.log (at timestamptz default now(), kind text, object text);
-create function ensayo.on_drop() returns event_trigger language plpgsql as $$
+create function ensayo.on_drop() returns event_trigger language plpgsql security definer as $$
 declare r record;
 begin
   for r in select * from pg_event_trigger_dropped_objects() loop
@@ -49,7 +70,7 @@ begin
   end loop;
 end $$;
 create event trigger ensayo_drop on sql_drop execute function ensayo.on_drop();
-create function ensayo.on_truncate() returns trigger language plpgsql as $$
+create function ensayo.on_truncate() returns trigger language plpgsql security definer as $$
 begin
   insert into ensayo.log (kind, object) values ('truncate', tg_table_schema || '.' || tg_table_name);
   return null;
@@ -86,10 +107,9 @@ def stable(dump):
     return "\n".join(l for l in dump.splitlines() if not l.startswith(("\\restrict", "\\unrestrict")))
 
 
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+def clean_env():
+    """What the server and its clients inherit: nothing of the caller's (an apply user's credentials least of all)."""
+    return {"PATH": os.environ.get("PATH") or "/usr/bin:/bin", "LC_ALL": "C", "LANG": "C"}
 
 
 def find_bin(name, bin_dir=None):
@@ -106,42 +126,57 @@ class LocalPostgres:
     def __init__(self, base, bin_dir=None, run=subprocess.run):
         self.base, self.bin_dir, self.run = base, bin_dir, run
         self.dir = tempfile.mkdtemp(prefix="pg-", dir=base)
-        self.port = free_port()
+        # A unix socket path holds at most 107 bytes, so the socket may live in a shorter private directory.
+        self.socket_dir = tempfile.mkdtemp(prefix="pgs-", dir=os.environ.get("SESSION_ENSAYO_SOCKET_DIR") or base)
+        if len(self.socket_dir) > 80:
+            shutil.rmtree(self.socket_dir, ignore_errors=True)
+            shutil.rmtree(self.dir, ignore_errors=True)
+            raise EnsayoError("the socket directory %s is too long for a unix socket: set SESSION_ENSAYO_SOCKET_DIR" % self.socket_dir)
+        self.port = 5432
+        self.database = "postgres"
         self.started = False
 
     def tool(self, name):
         return find_bin(name, self.bin_dir)
 
-    def cmd(self, name, *args):
-        return [self.tool(name), "-h", "127.0.0.1", "-p", str(self.port), "-U", "postgres", *args]
+    def cmd(self, name, *args, admin=False):
+        return [self.tool(name), "-h", self.socket_dir, "-p", str(self.port), "-U", ADMIN if admin else OWNER, "-d", self.database, *args]
 
     def start(self):
         data = os.path.join(self.dir, "data")
-        res = self.run([self.tool("initdb"), "-D", data, "-U", "postgres", "--auth=trust", "-E", "UTF8", "--no-sync", "-A", "trust"], capture_output=True, text=True, timeout=TIMEOUT)
+        res = self.run([self.tool("initdb"), "-D", data, "-U", ADMIN, "-A", "trust", "-E", "UTF8", "--locale=C", "--no-sync"],
+                       capture_output=True, text=True, timeout=TIMEOUT, env=clean_env())
         if res.returncode != 0:
             raise EnsayoError("initdb failed: %s" % res.stderr.strip()[-300:])
-        opts = "-c listen_addresses=127.0.0.1 -p %d -c fsync=off -c unix_socket_directories=" % self.port
-        res = self.run([self.tool("pg_ctl"), "-D", data, "-o", opts, "-w", "-l", os.path.join(self.dir, "log"), "start"], capture_output=True, text=True, timeout=TIMEOUT)
+        opts = "-c listen_addresses='' -p %d -c fsync=off -c unix_socket_directories=%s -c unix_socket_permissions=0700" % (self.port, self.socket_dir)
+        res = self.run([self.tool("pg_ctl"), "-D", data, "-o", opts, "-w", "-l", os.path.join(self.dir, "log"), "start"],
+                       capture_output=True, text=True, timeout=TIMEOUT, env=clean_env())
         if res.returncode != 0:
             raise EnsayoError("pg_ctl start failed: %s" % res.stderr.strip()[-300:])
         self.started = True
+        rc, out = self.psql(OWNER_ROLE, admin=True)
+        if rc != 0:
+            raise EnsayoError("the owner role could not be made: %s" % out.strip()[-300:])
+        self.database = DATABASE
 
-    def psql(self, sql, single_transaction=False):
+    def psql(self, sql, single_transaction=False, admin=False):
         args = ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-tA", "-f", "-"] + (["--single-transaction"] if single_transaction else [])
-        res = self.run(self.cmd("psql", *args), input=sql, capture_output=True, text=True, timeout=TIMEOUT,
-                       env=dict(os.environ, PGOPTIONS="-c client_min_messages=warning"))
+        res = self.run(self.cmd("psql", *args, admin=admin), input=sql, capture_output=True, text=True, timeout=TIMEOUT,
+                       env=dict(clean_env(), PGOPTIONS="-c client_min_messages=warning"))
         return res.returncode, (res.stdout + res.stderr)
 
     def schema_dump(self):
-        res = self.run(self.cmd("pg_dump", "--schema-only", "--no-owner", "--exclude-schema=dwit_backup", "--exclude-schema=ensayo"), capture_output=True, text=True, timeout=TIMEOUT)
+        res = self.run(self.cmd("pg_dump", "--schema-only", "--no-owner", "--exclude-schema=dwit_backup", "--exclude-schema=ensayo", admin=True),
+                       capture_output=True, text=True, timeout=TIMEOUT, env=clean_env())
         if res.returncode != 0:
             raise EnsayoError("pg_dump failed: %s" % res.stderr.strip()[-300:])
         return stable(res.stdout)
 
     def stop(self):
         if self.started:
-            self.run([self.tool("pg_ctl"), "-D", os.path.join(self.dir, "data"), "-m", "immediate", "-w", "stop"], capture_output=True, text=True, timeout=120)
+            self.run([self.tool("pg_ctl"), "-D", os.path.join(self.dir, "data"), "-m", "immediate", "-w", "stop"], capture_output=True, text=True, timeout=120, env=clean_env())
         shutil.rmtree(self.dir, ignore_errors=True)
+        shutil.rmtree(self.socket_dir, ignore_errors=True)
 
 
 class DockerPostgres:
@@ -151,22 +186,26 @@ class DockerPostgres:
         self.run, self.name = run, "ensayo-%d-%d" % (os.getpid(), int(time.time()))
 
     def start(self):
-        res = self.run(["docker", "run", "-d", "--rm", "--name", self.name, "-e", "POSTGRES_HOST_AUTH_METHOD=trust", self.IMAGE], capture_output=True, text=True, timeout=TIMEOUT)
+        res = self.run(["docker", "run", "-d", "--rm", "--network", "none", "--name", self.name, "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
+                        "-e", "POSTGRES_USER=" + ADMIN, "-e", "POSTGRES_DB=postgres", self.IMAGE], capture_output=True, text=True, timeout=TIMEOUT)
         if res.returncode != 0:
             raise EnsayoError("docker run failed: %s" % res.stderr.strip()[-300:])
         for _ in range(60):
-            if self.run(["docker", "exec", self.name, "pg_isready", "-U", "postgres", "-q"], capture_output=True, timeout=30).returncode == 0:
+            if self.run(["docker", "exec", self.name, "pg_isready", "-U", ADMIN, "-q"], capture_output=True, timeout=30).returncode == 0:
+                rc, out = self.psql(OWNER_ROLE, admin=True, database="postgres")
+                if rc != 0:
+                    raise EnsayoError("the owner role could not be made: %s" % out.strip()[-300:])
                 return
             time.sleep(1)
         raise EnsayoError("the container never became ready")
 
-    def psql(self, sql, single_transaction=False):
-        args = ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-tA", "-U", "postgres", "-f", "-"] + (["--single-transaction"] if single_transaction else [])
+    def psql(self, sql, single_transaction=False, admin=False, database=DATABASE):
+        args = ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-tA", "-U", ADMIN if admin else OWNER, "-d", database, "-f", "-"] + (["--single-transaction"] if single_transaction else [])
         res = self.run(["docker", "exec", "-i", "-e", "PGOPTIONS=-c client_min_messages=warning", self.name, "psql", *args], input=sql, capture_output=True, text=True, timeout=TIMEOUT)
         return res.returncode, (res.stdout + res.stderr)
 
     def schema_dump(self):
-        res = self.run(["docker", "exec", self.name, "pg_dump", "-U", "postgres", "--schema-only", "--no-owner", "--exclude-schema=dwit_backup", "--exclude-schema=ensayo"], capture_output=True, text=True, timeout=TIMEOUT)
+        res = self.run(["docker", "exec", self.name, "pg_dump", "-U", ADMIN, "-d", DATABASE, "--schema-only", "--no-owner", "--exclude-schema=dwit_backup", "--exclude-schema=ensayo"], capture_output=True, text=True, timeout=TIMEOUT)
         if res.returncode != 0:
             raise EnsayoError("pg_dump failed: %s" % res.stderr.strip()[-300:])
         return stable(res.stdout)
@@ -187,7 +226,7 @@ def read(path):
 
 
 def table_print(engine, live, cols):
-    rc, out = engine.psql(PRINT % (cols, live))
+    rc, out = engine.psql(PRINT % (cols, live), admin=True)
     return out.strip() if rc == 0 else "error: " + out.strip()[-120:]
 
 
@@ -196,7 +235,7 @@ def before_prints(engine, plan):
     found = {}
     for schema, table in plan["tables"]:
         live = autobackup.qualified(schema, table)
-        rc, cols = engine.psql(COLUMNS % autobackup.literal(live))
+        rc, cols = engine.psql(COLUMNS % autobackup.literal(live), admin=True)
         if rc == 0 and cols.strip():
             found[(schema, table)] = (cols.strip(), table_print(engine, live, cols.strip()))
     return found
@@ -218,20 +257,20 @@ def rehearse(pkg, migrations, engine_factory=make_engine, base=None, plan=None):
     try:
         engine.start()
 
-        def step(label, sql, single=False):
-            rc, out = engine.psql(sql, single)
+        def step(label, sql, single=False, admin=False):
+            rc, out = engine.psql(sql, single, admin=admin)
             if rc != 0:
                 reasons.append("ensayo-error: %s failed: %s" % (label, out.strip()[-300:]))
             return rc == 0, out
 
-        ok, _ = step("the supabase shim", SHIM)
+        ok, _ = step("the supabase shim", SHIM, admin=True)
         for name in files:
             if not ok:
                 break
             ok, _ = step("migration %s" % name, read(os.path.join(migrations, name)))
         if not ok:
             return {"mode": "dynamic", "reasons": reasons}
-        ok, _ = step("the instruments", INSTRUMENT)
+        ok, _ = step("the instruments", INSTRUMENT, admin=True)
         if ok:
             ok, _ = step("dry-run", read(next(os.path.join(pkg, n) for n in ("dry-run.sql", "ensayo.sql") if os.path.isfile(os.path.join(pkg, n)))))
         apply_sql = read(os.path.join(pkg, "apply.sql"))
@@ -247,7 +286,7 @@ def rehearse(pkg, migrations, engine_factory=make_engine, base=None, plan=None):
                     if table_print(engine, saved, cols) != was:
                         reasons.append("auto-backup-not-old-rows: the backup of %s.%s does not hold the rows it had before apply" % (schema, table))
             if ok:
-                _, rows = engine.psql(ROWS)
+                _, rows = engine.psql(ROWS, admin=True)
                 states.append((engine.schema_dump(), rows.strip()))
         if ok and states[0] != states[1]:
             reasons.append("reapply-not-noop: the second apply changed the schema or a row outside dwit_backup")
@@ -258,10 +297,86 @@ def rehearse(pkg, migrations, engine_factory=make_engine, base=None, plan=None):
                 for (schema, table), (cols, was) in before.items():
                     if table_print(engine, autobackup.qualified(schema, table), cols) != was:
                         reasons.append("auto-restore-mismatch: restore-auto.sql does not bring %s.%s back to its rows before apply" % (schema, table))
-        rc, out = engine.psql("select kind || ': ' || object from ensayo.log order by at, object")
+        rc, out = engine.psql("select kind || ': ' || object from ensayo.log order by at, object", admin=True)
         if rc == 0:
             for line in sorted(set(l for l in out.splitlines() if l.strip())):
                 reasons.append("ensayo-%s: %s" % (line.split(":", 1)[0], line.split(":", 1)[1].strip()) if line.split(":", 1)[0] in ("drop", "truncate") else "ensayo: %s" % line)
         return {"mode": "dynamic", "reasons": reasons}
     finally:
         engine.stop()
+
+
+# The ensayo as a service. The apply user sends the package's files over a unix socket and reads the verdict; the
+# ensayo runs in a unit of its own (no credentials file, no network), so nothing the package runs can reach the apply
+# user's environment or files.
+NAME = re.compile(r"^(?:[A-Za-z0-9_.-]+|migrations/[A-Za-z0-9_.-]+)$")
+PACKAGE_FILES = ("dry-run.sql", "ensayo.sql", "apply.sql", "verify.sql")
+
+
+def pack(pkg, migrations, plan):
+    files = {}
+    for name in PACKAGE_FILES:
+        path = os.path.join(pkg, name)
+        if os.path.isfile(path):
+            files[name] = read(path)
+    if migrations and os.path.isdir(migrations):
+        for name in sorted(os.listdir(migrations)):
+            if name.endswith(".sql") and os.path.isfile(os.path.join(migrations, name)):
+                files["migrations/" + name] = read(os.path.join(migrations, name))
+    return {"files": files, "plan": plan}
+
+
+def unpack(request, base):
+    pkg = tempfile.mkdtemp(prefix="pkg-", dir=base)
+    os.mkdir(os.path.join(pkg, "migrations"))
+    for name, text in request["files"].items():
+        if not NAME.match(name) or ".." in name:
+            raise EnsayoError("a file name the ensayo does not take: %r" % name)
+        with open(os.path.join(pkg, name), "w", encoding="utf-8") as f:
+            f.write(text)
+    return pkg
+
+
+def serve(stdin, stdout, base=None, rehearse_fn=None):
+    raw = stdin.buffer.read(MAX_INPUT + 1) if hasattr(stdin, "buffer") else stdin.read(MAX_INPUT + 1)
+    try:
+        if len(raw) > MAX_INPUT:
+            raise EnsayoError("the package is larger than %d bytes" % MAX_INPUT)
+        request = json.loads(raw)
+        base = base or tempfile.mkdtemp(prefix="ensayo-")
+        pkg = unpack(request, base)
+        try:
+            result = (rehearse_fn or rehearse)(pkg, os.path.join(pkg, "migrations"), base=base, plan=request.get("plan"))
+        finally:
+            shutil.rmtree(pkg, ignore_errors=True)
+    except (EnsayoError, ValueError, KeyError, TypeError, OSError) as err:
+        result = {"error": "%s: %s" % (type(err).__name__, str(err)[:300])}
+    stdout.write(json.dumps(result))
+    stdout.flush()
+
+
+def rehearse_via(socket_path, pkg, migrations, plan=None, timeout=TIMEOUT * 3):
+    """The ensayo by its service. Same answer as rehearse(); an ensayo that cannot run raises EnsayoError."""
+    payload = json.dumps(pack(pkg, migrations, plan)).encode()
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            s.connect(socket_path)
+            s.sendall(payload)
+            s.shutdown(socket.SHUT_WR)
+            chunks = []
+            while True:
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+        answer = json.loads(b"".join(chunks) or b"{}")
+    except (OSError, ValueError) as err:
+        raise EnsayoError("the ensayo service did not answer: %s" % err)
+    if "error" in answer or "reasons" not in answer:
+        raise EnsayoError(answer.get("error") or "the ensayo service gave no verdict")
+    return answer
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["--serve"]:
+    serve(sys.stdin, sys.stdout)

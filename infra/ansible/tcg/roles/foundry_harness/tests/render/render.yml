@@ -37,6 +37,8 @@
         - {src: token.path.j2, dest: units/token.path}
         - {src: apply.service.j2, dest: units/apply.service}
         - {src: apply.path.j2, dest: units/apply.path}
+        - {src: ensayo.socket.j2, dest: units/ensayo.socket}
+        - {src: ensayo@.service.j2, dest: units/ensayo@.service}
       vars:
         home: /srv/acme/home/acme-ann
     - name: gitconfig of a user

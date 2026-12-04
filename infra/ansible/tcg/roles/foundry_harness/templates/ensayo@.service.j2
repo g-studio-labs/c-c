@@ -1,0 +1,26 @@
+# {{ ansible_managed }}
+# The package's SQL is a session's code. It runs here, as a throwaway user with no credentials file, no network, no view
+# of the harness, the apply user's files or the homes; ensayo.py also keeps it off superuser and off TCP.
+[Unit]
+Description=Ensayo of one package for the {{ foundry_prefix }} apply queue
+[Service]
+DynamicUser=yes
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+Environment=PATH=/usr/bin:/bin
+Environment=TMPDIR=/tmp
+Environment=SESSION_ENSAYO_SOCKET_DIR=/tmp
+Environment=SESSION_PG_BIN={{ (foundry_harness_pg_bin | default({})).stdout | default('', true) or '/usr/lib/postgresql/17/bin' }}
+ExecStart={{ foundry_harness_ensayo_home }}/venv/bin/python -I {{ foundry_harness_ensayo_home }}/ensayo.py --serve
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=-{{ foundry_root }} -{{ foundry_harness_apply_dir }} -{{ foundry_harness_apply_home }} -{{ foundry_harness_publish_home }} -/run/{{ foundry_prefix }}-apply
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+RuntimeMaxSec=2400
+TasksMax=256

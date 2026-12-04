@@ -12,9 +12,9 @@
 - name: System units of the queues are stopped and removed
   ansible.builtin.shell:
     cmd: |
-      for u in {{ foundry_prefix }}-apply.path {{ foundry_prefix }}-apply.service {{ foundry_prefix }}-publish.path {{ foundry_prefix }}-publish.service; do
+      for u in {{ foundry_prefix }}-apply.path {{ foundry_prefix }}-apply.service {{ foundry_prefix }}-publish.path {{ foundry_prefix }}-publish.service {{ foundry_prefix }}-ensayo.socket {{ foundry_prefix }}-ensayo@.service; do
         systemctl disable --now "${u:?}" 2>/dev/null || true
-        rm -f "/etc/systemd/system/${u:?}" "/etc/systemd/system/multi-user.target.wants/${u:?}"
+        rm -f "/etc/systemd/system/${u:?}" "/etc/systemd/system/multi-user.target.wants/${u:?}" "/etc/systemd/system/sockets.target.wants/${u:?}"
       done
       systemctl daemon-reload
     executable: /bin/bash
@@ -71,6 +71,7 @@
   ansible.builtin.file: {path: "{{ item }}", state: absent}
   loop:
     - "{{ foundry_harness_apply_home }}"
+    - "{{ foundry_harness_ensayo_home }}"
     - "{{ foundry_harness_publish_home }}"
     - "{{ foundry_harness_apply_env }}"
     - "{{ foundry_harness_publish_env_file }}"

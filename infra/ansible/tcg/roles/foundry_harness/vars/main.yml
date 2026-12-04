@@ -9,6 +9,9 @@ foundry_harness_apply_group: "{{ foundry_prefix }}-apply"
 foundry_harness_apply_home: "/opt/{{ foundry_prefix }}-apply"
 foundry_harness_apply_dir: "/etc/{{ foundry_prefix }}"
 foundry_harness_apply_env: "/etc/{{ foundry_prefix }}/apply.env"
+# The ensayo runs in its own socket-activated service (ensayo@.service.j2); its code is public and readable by it.
+foundry_harness_ensayo_home: "/opt/{{ foundry_prefix }}-ensayo"
+foundry_harness_ensayo_socket: "/run/{{ foundry_prefix }}-ensayo.sock"
 # Relative to the user's home. The token is created by a person (command-and-control-624); every user unit
 # waits for it with ConditionPathExists.
 foundry_harness_token_rel: ".config/{{ foundry_prefix }}/claude-token"

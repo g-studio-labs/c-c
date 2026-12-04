@@ -15,7 +15,8 @@ transaction control (the runner wraps the file in one), saves into dwit_backup.*
 previous definition of every function, view, policy and trigger it replaces or drops, and never drops, truncates or
 empties a live table: sqlcheck.py decides that on the parse tree. When the package brings the repo's migrations
 (supabase/migrations, or job["migrations"]), ensayo.py also rehearses dry-run.sql, apply.sql twice and verify.sql on a
-disposable Postgres; without them the log line says ensayo=static-only.
+disposable Postgres, in the ensayo service when SESSION_ENSAYO_SOCKET names it; without them the log line says
+ensayo=static-only.
 
 The runner also copies into dwit_backup.auto_<stamp>_* every table apply.sql changes, in the first apply's own
 transaction, and proves it in the ensayo (autobackup.py). A restore-auto job (mode restore-auto, stamp from the apply's
@@ -34,14 +35,18 @@ import sys
 import tempfile
 import time
 
-import autobackup
-import ensayo
-import sqlcheck
+# The units run `python -I`, which leaves the script's own directory (root-owned) off sys.path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import autobackup  # noqa: E402
+import ensayo  # noqa: E402
+import sqlcheck  # noqa: E402
 
 QUEUE = os.environ.get("SESSION_APPLY_QUEUE", "")
 SCRIPTS = os.environ.get("SESSION_APPLY_SCRIPTS", "")
 STAGE = os.environ.get("SESSION_APPLY_STAGE", "")
 AUTO_HOME = os.environ.get("PROD_APPLY_HOME", "")
+# On a host the ensayo is its own service (no credentials, no network); without it, it runs in this process.
+ENSAYO_SOCKET = os.environ.get("SESSION_ENSAYO_SOCKET", "")
 RUNNER_FILES = ("auto-backup.sql", "auto-size.sql", "restore-auto.sql")
 MODES = {"sql": {"apply", "restore", "restore-auto"}, "fn": {"deploy", "dry-run", "restore"}}
 REHEARSALS = ("dry-run.sql", "ensayo.sql")
@@ -99,7 +104,10 @@ def check_sql_package(job_dir, job, mode, plans=None):
             plan = autobackup.plan(f.read(), time.strftime("%Y%m%d%H%M%S", time.gmtime()))
         if plans is not None:
             plans["auto"] = plan
-        result = ensayo.rehearse(job_dir, migrations_of(job_dir, job), base=STAGE or None, plan=plan)
+        if ENSAYO_SOCKET:
+            result = ensayo.rehearse_via(ENSAYO_SOCKET, job_dir, migrations_of(job_dir, job), plan=plan)
+        else:
+            result = ensayo.rehearse(job_dir, migrations_of(job_dir, job), base=STAGE or None, plan=plan)
     except ensayo.EnsayoError as err:
         raise Refused("ensayo-error: %s" % err)
     if result["reasons"]:
