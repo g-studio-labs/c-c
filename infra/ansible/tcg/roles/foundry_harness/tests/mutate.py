@@ -386,6 +386,7 @@ M = [
     ('prod-apply: the run log takes the shared default ACL', FILES, 'prod-apply.sh', '[ -e "$log" ] || install -m 640 /dev/null "$log"\n', '', 'prod_apply_test'),
     ('render: the queue directories keep the default ACL', FILES, '../tasks/shared.yml', '          if [ "$1" = yes ]; then setfacl -Rk "$d"; else setfacl -k "$d"; fi\n', '', 'render_test'),
     ('render: the queue directories keep group write', FILES, '../tasks/shared.yml', '          find "$d" "${depth[@]}" -perm /022 -exec chmod g-w,o-w {} +\n', '', 'render_test'),
+    ('render: a non-recursive queue directory reads the default ACL of what it holds', FILES, '../tasks/shared.yml', '[ "$1" = yes ] || { depth=(-maxdepth 0); acl=(); }', '[ "$1" = yes ] || { depth=(-maxdepth 0); }', 'render_test'),
     ('render: verify passes a queue directory others can write', PLAYBOOKS, 'foundry-harness-verify.yml', "          - osperm.stdout_lines | select('match', '^queue-open\\\\.') | reject('search', '=0/0$') | list | length == 0\n", '', 'render_test'),
     ('prod-apply: any user may run the script', FILES, 'prod-apply.sh', 'if [ -e "$required_user_file" ] && [', 'if false && [', 'prod_apply_test'),
     ('prod-deploy-fn: any user may run the script', FILES, 'prod-deploy-fn.sh', 'if [ -e "$required_user_file" ] && [', 'if false && [', 'prod_apply_test'),

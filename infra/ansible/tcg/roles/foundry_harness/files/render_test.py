@@ -256,6 +256,8 @@ class Rendered(unittest.TestCase):
                 self.assertEqual(os.stat(p).st_mode & 0o022, 0, p)
             self.assertNotIn("default:", subprocess.run(["getfacl", "-Rpc", runner], capture_output=True, text=True).stdout)
             self.assertTrue(os.stat(queue + "/pending/job").st_mode & 0o020, "pending stays open to the sessions")
+            again = subprocess.run(["bash", "-c", fn + 'close_dir yes "$1"; close_dir no "$2"', "_", runner, queue], capture_output=True, text=True)
+            self.assertEqual(again.stdout, "", "a second apply reports nothing: the default ACL pending keeps is not the queue's own")
         verify = read(os.path.join(ROLE, "../../playbooks/foundry-harness-verify.yml"))
         self.assertIn("reject('search', '=0/0$') | list | length == 0", verify)
 
