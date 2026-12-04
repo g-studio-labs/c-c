@@ -466,6 +466,10 @@ M = [
     ('links: prod-apply caches the key in a file', FILES, 'prod-apply.sh', '[ -n "$token" ] || { echo "no key (1Password)" >&2; exit 2; }\n', '[ -n "$token" ] || { echo "no key (1Password)" >&2; exit 2; }\nprintf "%s" "$token" > "${XDG_RUNTIME_DIR}/prod-apply-full.token"\n', 'prod_apply_test'),
     ('links: prod-deploy-fn caches the key in a file', FILES, 'prod-deploy-fn.sh', '[ -n "$token" ] || { echo "no key (1Password)" >&2; exit 2; }\n', '[ -n "$token" ] || { echo "no key (1Password)" >&2; exit 2; }\nprintf "%s" "$token" > "${XDG_RUNTIME_DIR}/prod-apply-full.token"\n', 'prod_apply_test'),
     ('links: prod-deploy-fn exports the key to everything', FILES, 'prod-deploy-fn.sh', 'supa() { SUPABASE_ACCESS_TOKEN=$token "${cli[@]}" "$@"; }', 'export SUPABASE_ACCESS_TOKEN=$token\nsupa() { "${cli[@]}" "$@"; }', 'prod_apply_test'),
+    ('links: the function config paths are not checked', FILES, 'apply_queue.py', '        check_function_config(source)\n', '', 'apply_queue_test'),
+    ('links: a function config path may leave the package', FILES, 'apply_queue.py', ' or os.path.commonpath([root, os.path.normpath(os.path.join(base, item))]) != root:', ':', 'apply_queue_test'),
+    ('links: static_files is not checked', FILES, 'apply_queue.py', 'PATH_KEYS = ("import_map", "entrypoint", "static_files")', 'PATH_KEYS = ("import_map", "entrypoint")', 'apply_queue_test'),
+    ('links: a function config that is not TOML is run', FILES, 'apply_queue.py', '    except (OSError, ValueError) as err:\n        raise Refused("supabase/config.toml', '    except OSError as err:\n        raise Refused("supabase/config.toml', 'apply_queue_test'),
 ]
 
 

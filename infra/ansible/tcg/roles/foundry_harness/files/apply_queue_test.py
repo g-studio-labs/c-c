@@ -408,6 +408,36 @@ class Queue(Base):
         self.assertEqual((argv[0], argv[1], argv[3], argv[4]), (REF, "my-fn", "proj-12", "dry-run"))
         self.assertTrue(argv[2].startswith(os.path.realpath(q.STAGE)) and argv[2].endswith("/src"))
 
+    def fn_job(self, config, **files):
+        shutil.rmtree(q.QUEUE, ignore_errors=True)
+        pkg = {"src/supabase/functions/f/index.ts": "export {};", "src/supabase/config.toml": config}
+        pkg.update(files)
+        self.job("a", {"kind": "fn", "ref": REF, "task": "proj-12", "function": "f", "source": "src", "mode": "dry-run"}, files=[])
+        for rel, text in pkg.items():
+            path = os.path.join(q.QUEUE, "pending", "a", rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(text)
+        q.main()
+
+    def test_a_function_config_that_reaches_outside_the_package_is_refused(self):
+        for key, value in (("import_map", "../../../etc/apply.env"), ("entrypoint", "/etc/passwd"), ("static_files", '["../../../../etc/x"]'),
+                           ("import_map", "functions/../../../../x")):
+            if os.path.exists(q.SCRIPTS + "/last-prod-deploy-fn.sh"):
+                os.remove(q.SCRIPTS + "/last-prod-deploy-fn.sh")
+            self.fn_job("[functions.f]\nverify_jwt = true\n%s = %s\n" % (key, value if value.startswith("[") else '"%s"' % value))
+            self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-deploy-fn.sh"), key + value)
+            self.assertIn("outside the package", self.result("failed"), key + value)
+
+    def test_a_function_config_with_paths_inside_the_package_is_fine(self):
+        self.fn_job('[functions.f]\nverify_jwt = true\nimport_map = "./functions/f/deno.json"\nstatic_files = ["./functions/f/*.html"]\n', **{"src/supabase/functions/f/deno.json": "{}"})
+        self.assertTrue(os.path.exists(q.SCRIPTS + "/last-prod-deploy-fn.sh"))
+
+    def test_a_function_config_that_is_not_toml_is_refused(self):
+        self.fn_job("[functions.f\n")
+        self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-deploy-fn.sh"))
+        self.assertIn("config.toml", self.result("failed"))
+
     # --- links and special files
 
     def test_a_symlink_in_the_package_is_refused(self):
