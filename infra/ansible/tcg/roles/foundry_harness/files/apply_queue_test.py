@@ -492,17 +492,233 @@ class Queue(Base):
 
     def test_a_result_that_cannot_be_written_still_moves_the_job(self):
         d = self.sql_job()
-        real_open = open
+        real_open = os.open
 
         def refusing(path, *a, **k):
             if str(path).endswith("result.txt"):
                 raise OSError("read-only")
             return real_open(path, *a, **k)
 
-        with mock.patch("builtins.open", refusing):
+        with mock.patch.object(q.os, "open", refusing):
             q.settle(d, "refused", "x")
         self.assertFalse(os.path.exists(d))
         self.assertEqual(len(os.listdir(q.QUEUE + "/failed")), 1)
+
+
+class Links(Base):
+    """What a session can do with the files of its own job, once the runner looks at it (rev-cc7d #4): the runner copies the
+    job without following a link, and writes only paths it created itself."""
+
+    def alarm(self, seconds=10):
+        import signal
+
+        def timeout(*a):
+            raise AssertionError("the runner blocked on a pipe")
+
+        signal.signal(signal.SIGALRM, timeout)
+        signal.alarm(seconds)
+        self.addCleanup(signal.alarm, 0)
+
+    def precious(self, name="precious.json"):
+        path = os.path.join(self.tmp.name, name)
+        with open(path, "w") as f:
+            f.write("keep me")
+        return path
+
+    def test_a_result_link_to_a_runner_file_never_overwrites_it(self):
+        manifest = self.precious("auto-stamp.json")
+        d = self.sql_job()
+        os.symlink(manifest, d + "/result.txt")
+        q.main()
+        self.assertEqual(slurp(manifest), "keep me")
+        failed = os.path.join(q.QUEUE, "failed")
+        names = os.listdir(failed)
+        self.assertEqual(len(names), 1)
+        result = os.path.join(failed, names[0], "result.txt")
+        self.assertFalse(os.path.islink(result))
+        self.assertIn("REFUSED", slurp(result))
+
+    def test_a_result_link_that_points_nowhere_is_not_created_through(self):
+        target = self.tmp.name + "/new-file-from-a-link"
+        d = self.sql_job()
+        os.symlink(target, d + "/result.txt")
+        q.main()
+        self.assertFalse(os.path.lexists(target))
+
+    def test_a_result_that_is_a_hardlink_to_a_runner_file_never_overwrites_it(self):
+        manifest = self.precious("runs.jsonl")
+        d = self.sql_job()
+        os.link(manifest, d + "/result.txt")
+        q.main()
+        self.assertEqual(slurp(manifest), "keep me")
+        self.assertIn("hardlink", self.result("failed"))
+
+    def test_a_hardlink_in_the_package_is_refused_and_its_content_never_copied(self):
+        secret = self.precious("env-file")
+        d = self.sql_job()
+        os.link(secret, d + "/notes.txt")
+        q.main()
+        self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-apply.sh"))
+        self.assertIn("hardlink", self.result("failed"))
+        self.assertEqual(os.listdir(q.STAGE), [])
+        for root, _, files in os.walk(q.QUEUE):
+            self.assertNotIn("notes.txt", files, root)
+
+    def test_a_pipe_named_result_does_not_block_the_runner(self):
+        self.alarm()
+        d = self.sql_job()
+        os.mkfifo(d + "/result.txt")
+        q.main()
+        self.assertIn("regular files", self.result("failed"))
+
+    def test_a_pipe_named_job_json_does_not_block_the_runner(self):
+        self.alarm()
+        d = self.sql_job()
+        os.remove(d + "/job.json")
+        os.mkfifo(d + "/job.json")
+        q.main()
+        self.assertEqual(len(os.listdir(q.QUEUE + "/failed")), 1)
+        self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-apply.sh"))
+
+    def test_a_job_json_that_is_a_link_is_not_read_and_not_run(self):
+        real = self.tmp.name + "/elsewhere.json"
+        with open(real, "w") as f:
+            json.dump({"kind": "sql", "ref": REF, "task": "proj-12"}, f)
+        d = self.sql_job()
+        os.remove(d + "/job.json")
+        os.symlink(real, d + "/job.json")
+        q.main()
+        self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-apply.sh"))
+        self.assertIn("symlinks", self.result("failed"))
+
+    def test_a_socket_in_the_package_is_refused(self):
+        d = self.sql_job()
+        sock = socket.socket(socket.AF_UNIX)
+        self.addCleanup(sock.close)
+        sock.bind(d + "/s")
+        q.main()
+        self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-apply.sh"))
+        self.assertIn("REFUSED", self.result("failed"))
+
+    def test_job_json_is_read_from_the_copy_not_from_what_the_session_can_still_change(self):
+        d = self.sql_job()
+        original = q.stage
+
+        def swap(job_dir):
+            copy = original(job_dir)
+            with open(job_dir + "/job.json", "w") as f:
+                json.dump({"kind": "sql", "ref": REF, "task": "swapped-99"}, f)
+            return copy
+
+        with unittest.mock.patch.object(q, "stage", swap):
+            q.main()
+        self.assertEqual(self.last("prod-apply.sh")[2], "proj-12")
+
+    def test_a_job_directory_that_is_a_link_is_not_copied(self):
+        real = self.sql_job("real")
+        os.rename(real, self.tmp.name + "/outside")
+        os.symlink(self.tmp.name + "/outside", real)
+        with self.assertRaises(q.Refused):
+            q.copy_tree(real, self.tmp.name + "/copy")
+        self.assertFalse(os.path.exists(self.tmp.name + "/copy/job.json"))
+
+    def test_a_subdirectory_that_becomes_a_link_while_copying_is_not_followed(self):
+        d = self.tmp.name + "/job"
+        os.makedirs(d)
+        outside = self.tmp.name + "/outside"
+        os.makedirs(outside)
+        with open(outside + "/secret", "w") as f:
+            f.write("do not copy")
+        os.symlink(outside, d + "/sub")
+
+        class Entry:
+            name, path = "sub", d + "/sub"
+
+            def is_symlink(self):
+                return False
+
+            def is_dir(self, follow_symlinks=True):
+                return True
+
+        calls = []
+
+        class Scan:
+            def __enter__(self):
+                calls.append(1)
+                return iter([Entry()] if len(calls) == 1 else [])
+
+            def __exit__(self, *a):
+                return False
+
+        with unittest.mock.patch.object(q.os, "scandir", lambda path: Scan()):
+            with self.assertRaises(q.Refused):
+                q.copy_tree(d, self.tmp.name + "/copy")
+        self.assertFalse(os.path.exists(self.tmp.name + "/copy/sub/secret"))
+
+    def settled(self, folder="done"):
+        root = os.path.join(q.QUEUE, folder)
+        return [os.path.join(r, n) for r, ds, fs in os.walk(root) for n in ds + fs] + [root]
+
+    def test_a_settled_job_is_the_runners_and_nobody_else_can_write_it(self):
+        d = self.sql_job()
+        for r, ds, fs in os.walk(d):
+            for n in ds:
+                os.chmod(os.path.join(r, n), 0o777)
+            for n in fs:
+                os.chmod(os.path.join(r, n), 0o666)
+        os.chmod(d, 0o777)
+        q.main()
+        paths = self.settled("done")
+        self.assertGreater(len(paths), 3)
+        for p in paths:
+            st = os.lstat(p)
+            self.assertEqual(st.st_mode & 0o022, 0, p)
+            self.assertEqual(st.st_uid, os.getuid(), p)
+        self.assertFalse(os.path.exists(d))
+
+    def test_a_refused_job_is_the_runners_too(self):
+        d = self.sql_job()
+        os.symlink("/etc", d + "/link")
+        os.chmod(d, 0o777)
+        q.main()
+        for p in self.settled("failed"):
+            self.assertEqual(os.lstat(p).st_mode & 0o022, 0, p)
+        self.assertFalse(os.path.lexists(d))
+
+    @unittest.skipUnless(shutil.which("setfacl") or IN_CI, "setfacl is not installed")
+    def test_a_settled_job_under_a_default_acl_keeps_no_group_write(self):
+        os.makedirs(q.QUEUE + "/done")
+        os.makedirs(q.QUEUE + "/failed")
+        for f in ("done", "failed"):
+            subprocess.run(["setfacl", "-d", "-m", "g::rwx", q.QUEUE + "/" + f], check=True)
+        self.sql_job("a")
+        self.sql_job("b", apply="select 1;")
+        q.main()
+        found = self.settled("done") + self.settled("failed")
+        self.assertGreater(len(found), 6)
+        for p in found:
+            self.assertEqual(os.lstat(p).st_mode & 0o022, 0, p)
+
+    def test_a_session_directory_that_cannot_be_removed_still_loses_its_ready_marker(self):
+        d = self.sql_job()
+        with unittest.mock.patch.object(q.shutil, "rmtree", side_effect=OSError("busy")), unittest.mock.patch.object(q.os, "rename", side_effect=OSError("busy")):
+            with self.assertRaises(OSError):
+                q.settle(d, "refused", "x")
+        self.assertFalse(os.path.exists(d + "/READY"))
+
+    def test_two_jobs_with_the_same_name_in_the_same_second_both_land(self):
+        with unittest.mock.patch.object(q.time, "strftime", return_value="20990101T000000Z"):
+            for _ in range(2):
+                d = os.path.join(q.QUEUE, "pending", "same")
+                os.makedirs(d, exist_ok=True)
+                q.settle(d, "refused", "x")
+        self.assertEqual(len(os.listdir(q.QUEUE + "/failed")), 2)
+
+    def test_the_package_that_ran_is_kept_beside_its_result(self):
+        self.sql_job()
+        q.main()
+        name = os.listdir(q.QUEUE + "/done")[0]
+        self.assertEqual(slurp(os.path.join(q.QUEUE, "done", name, "package", "apply.sql")).split()[0], "create")
 
 
 class Protocol(Base):

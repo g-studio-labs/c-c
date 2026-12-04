@@ -39,6 +39,41 @@ def read(path):
         return f.read()
 
 
+DEPLOY = os.path.join(HERE, "prod-deploy-fn.sh")
+
+
+class DeployFiles(unittest.TestCase):
+    """prod-deploy-fn.sh uploads, diffs and greps «the files a function reaches through relative imports»: never one outside the tree."""
+
+    def files_of(self, root, fn="f"):
+        text = read(DEPLOY)
+        code = text.split("python3 -I - \"$1\" \"$fn\" <<'EOF'\n", 1)[1].split("\nEOF\n", 1)[0]
+        res = subprocess.run([shutil.which("python3"), "-I", "-c", code, root, fn], capture_output=True, text=True)
+        return res.stdout.split()
+
+    def tree(self, index):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = tmp.name + "/src"
+        os.makedirs(root + "/supabase/functions/f")
+        os.makedirs(root + "/supabase/functions/_shared")
+        with open(tmp.name + "/outside.txt", "w") as f:
+            f.write("not for the diff")
+        with open(root + "/supabase/functions/f/index.ts", "w") as f:
+            f.write(index)
+        with open(root + "/supabase/functions/_shared/util.ts", "w") as f:
+            f.write("export const x = 1;")
+        return root
+
+    def test_a_relative_import_inside_the_tree_is_uploaded(self):
+        root = self.tree('import { x } from "../_shared/util.ts";')
+        self.assertEqual(self.files_of(root), ["supabase/functions/_shared/util.ts", "supabase/functions/f/index.ts"])
+
+    def test_an_import_that_leaves_the_tree_is_never_read(self):
+        root = self.tree('import { x } from "../_shared/util.ts";\n// import "../../../../outside.txt"\n')
+        self.assertEqual(self.files_of(root), ["supabase/functions/_shared/util.ts", "supabase/functions/f/index.ts"])
+
+
 class ProdApply(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -248,6 +283,18 @@ class ProdApply(unittest.TestCase):
     def test_the_log_line_says_how_the_package_was_rehearsed(self):
         _, lines = self.run_script(env={"PROD_APPLY_ENSAYO": "static-only"})
         self.assertEqual(lines[0]["ensayo"], "static-only")
+
+    def test_a_package_file_that_is_a_link_is_refused_before_anything_is_sent(self):
+        for name in ("apply.sql", "verify.sql", "auto-backup.sql"):
+            real = self.tmp.name + "/real-" + name
+            os.rename(self.tmp.name + "/pkg/" + name, real)
+            os.symlink(real, self.tmp.name + "/pkg/" + name)
+            res, lines = self.run_script()
+            self.assertEqual(res.returncode, 2, name)
+            self.assertIn("REFUSED", res.stderr, name)
+            self.assertFalse(os.path.exists(self.tmp.name + "/calls.log"), name)
+            os.remove(self.tmp.name + "/pkg/" + name)
+            os.rename(real, self.tmp.name + "/pkg/" + name)
 
     def test_a_package_missing_a_file_is_refused_before_anything_is_sent(self):
         os.remove(self.tmp.name + "/pkg/restore.sql")

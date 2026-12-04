@@ -249,6 +249,14 @@ class Rendered(unittest.TestCase):
         verify = read(os.path.join(ROLE, "../../playbooks/foundry-harness-verify.yml"))
         self.assertIn("reject('search', '=0/0$') | list | length == 0", verify)
 
+    def test_verify_counts_what_a_queue_directory_holds_that_its_own_user_does_not_own(self):
+        verify = read(os.path.join(ROLE, "../../playbooks/foundry-harness-verify.yml"))
+        lines = [l for l in verify.splitlines() if 'echo "queue-open.$d=' in l]
+        self.assertEqual(len(lines), 2)
+        for line in lines:
+            self.assertIn("! -user $(stat -c %U $p)", line)
+            self.assertIn("-perm /022", line)
+
     def assertions(self, **extra):
         res = subprocess.run([ansible(), "-e", json.dumps(extra), os.path.join(ROLE, "tests/render/names.yml")], capture_output=True, text=True,
                              env=dict(os.environ, ANSIBLE_NOCOLOR="1", ANSIBLE_LOCALHOST_WARNING="False", ANSIBLE_INVENTORY_UNPARSED_WARNING="False"))

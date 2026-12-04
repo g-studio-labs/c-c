@@ -1,6 +1,8 @@
 import json
 import os
+import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -161,6 +163,101 @@ class Publish(unittest.TestCase):
         q.process(self.job(), run=run)
         self.assertEqual(os.listdir(q.STAGE), [])
         self.assertEqual(stat.S_IMODE(os.stat(q.STAGE).st_mode), 0o700)
+
+
+    # rev-cc7d #4: the runner writes only paths it created, and a settled job is its own.
+    def alarm(self):
+        import signal
+
+        def timeout(*a):
+            raise AssertionError("the runner blocked on a pipe")
+
+        signal.signal(signal.SIGALRM, timeout)
+        signal.alarm(10)
+        self.addCleanup(signal.alarm, 0)
+
+    def precious(self):
+        path = self.tmp.name + "/precious"
+        with open(path, "w") as f:
+            f.write("keep me")
+        return path
+
+    def test_a_result_link_never_overwrites_what_it_points_to(self):
+        target = self.precious()
+        d = self.job()
+        os.symlink(target, d + "/result.txt")
+        where, status = q.process(d, run=Fake())
+        self.assertEqual(status, "refused")
+        with open(target) as f:
+            self.assertEqual(f.read(), "keep me")
+        self.assertFalse(os.path.islink(where + "/result.txt"))
+
+    def test_a_result_hardlink_never_overwrites_what_it_points_to(self):
+        target = self.precious()
+        d = self.job()
+        os.link(target, d + "/result.txt")
+        where, status = q.process(d, run=Fake())
+        self.assertEqual(status, "refused")
+        self.assertIn("hardlink", self.result(where))
+        with open(target) as f:
+            self.assertEqual(f.read(), "keep me")
+
+    def test_a_hardlinked_draft_is_refused(self):
+        target = self.precious()
+        d = self.job(files={"draft.md": "Hola", "evidence.md": "ok"})
+        os.remove(d + "/draft.md")
+        os.link(target, d + "/draft.md")
+        run = Fake()
+        self.assertEqual(q.process(d, run=run)[1], "refused")
+        self.assertEqual(run.calls, [])
+
+    def test_a_pipe_named_result_does_not_block(self):
+        self.alarm()
+        d = self.job()
+        os.mkfifo(d + "/result.txt")
+        self.assertEqual(q.process(d, run=Fake())[1], "refused")
+
+    def test_a_job_directory_that_is_a_link_is_not_copied(self):
+        d = self.job("real")
+        os.rename(d, self.tmp.name + "/outside")
+        os.symlink(self.tmp.name + "/outside", d)
+        with self.assertRaises(q.Refused):
+            q.copy_tree(d, self.tmp.name + "/copy")
+
+    def test_a_settled_job_is_the_runners_and_not_writable_by_others(self):
+        d = self.job()
+        os.chmod(d, 0o777)
+        os.chmod(d + "/draft.md", 0o666)
+        where, _ = q.process(d, run=Fake())
+        for root, dirs, files in os.walk(where):
+            for n in [""] + dirs + files:
+                st = os.lstat(os.path.join(root, n))
+                self.assertEqual(st.st_mode & 0o022, 0, os.path.join(root, n))
+                self.assertEqual(st.st_uid, os.getuid())
+        self.assertFalse(os.path.exists(d))
+
+    @unittest.skipUnless(shutil.which("setfacl") or os.environ.get("CI") == "true", "setfacl is not installed")
+    def test_a_settled_job_under_a_default_acl_keeps_no_group_write(self):
+        for f in ("done", "failed"):
+            os.makedirs(q.QUEUE + "/" + f)
+            subprocess.run(["setfacl", "-d", "-m", "g::rwx", q.QUEUE + "/" + f], check=True)
+        q.process(self.job("a"), run=Fake())
+        q.process(self.job("b", job=[]), run=Fake())
+        count = 0
+        for folder in ("done", "failed"):
+            for root, dirs, files in os.walk(q.QUEUE + "/" + folder):
+                for n in [""] + dirs + files:
+                    count += 1
+                    self.assertEqual(os.lstat(os.path.join(root, n)).st_mode & 0o022, 0, os.path.join(root, n))
+        self.assertGreater(count, 6)
+
+    def test_two_jobs_with_the_same_name_in_the_same_second_both_land(self):
+        with unittest.mock.patch.object(q.time, "strftime", return_value="20990101T000000Z"):
+            for _ in range(2):
+                d = os.path.join(q.QUEUE, "pending", "same")
+                os.makedirs(d, exist_ok=True)
+                q.settle(d, "refused", "x")
+        self.assertEqual(len(os.listdir(q.QUEUE + "/failed")), 2)
 
 
 if __name__ == "__main__":
