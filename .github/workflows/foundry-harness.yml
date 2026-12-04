@@ -1,0 +1,65 @@
+name: foundry-harness
+
+# The TCG harness role (infra/ansible/tcg): every Python suite with ansible-core, pglast, the PostgreSQL server
+# binaries, git and ssh-keygen present, and then the mutation check. CI=true makes a missing tool fail a suite
+# instead of skipping it (ci_test.py holds that).
+on:
+  push:
+    paths:
+      - "infra/ansible/tcg/**"
+      - ".github/workflows/foundry-harness.yml"
+  pull_request:
+    paths:
+      - "infra/ansible/tcg/**"
+      - ".github/workflows/foundry-harness.yml"
+  workflow_dispatch:
+
+env:
+  CI: "true"
+  ROLE: infra/ansible/tcg/roles/foundry_harness
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: ansible-core, pglast and the PostgreSQL server binaries
+        run: |
+          command -v initdb >/dev/null || ls -d /usr/lib/postgresql/*/bin >/dev/null 2>&1 || sudo apt-get install -y --no-install-recommends postgresql
+          echo "$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -n1)" >> "$GITHUB_PATH"
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet "ansible-core>=2.20,<2.21" -r "$ROLE/tests/requirements.txt"
+          echo "ANSIBLE_PLAYBOOK=$RUNNER_TEMP/venv/bin/ansible-playbook" >> "$GITHUB_ENV"
+          echo "PYTHON=$RUNNER_TEMP/venv/bin/python" >> "$GITHUB_ENV"
+
+      - name: Behaviour tests
+        run: bash "$ROLE/tests/run.sh" -v
+
+  mutations:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: ansible-core, pglast and the PostgreSQL server binaries
+        run: |
+          command -v initdb >/dev/null || ls -d /usr/lib/postgresql/*/bin >/dev/null 2>&1 || sudo apt-get install -y --no-install-recommends postgresql
+          echo "$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -n1)" >> "$GITHUB_PATH"
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet "ansible-core>=2.20,<2.21" -r "$ROLE/tests/requirements.txt"
+          echo "ANSIBLE_PLAYBOOK=$RUNNER_TEMP/venv/bin/ansible-playbook" >> "$GITHUB_ENV"
+
+      # Each check broken on purpose must turn its tests red; the tree is restored after each one.
+      - name: Mutation check
+        run: PYTHONUNBUFFERED=1 "$RUNNER_TEMP/venv/bin/python" "$ROLE/tests/mutate.py"

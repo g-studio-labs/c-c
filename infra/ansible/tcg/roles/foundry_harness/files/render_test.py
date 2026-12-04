@@ -26,10 +26,12 @@ def read(path):
         return f.read()
 
 
-@unittest.skipUnless(ansible(), "ansible-playbook not found: set ANSIBLE_PLAYBOOK")
+@unittest.skipUnless(ansible() or os.environ.get("CI") == "true", "ansible-playbook not found: set ANSIBLE_PLAYBOOK")
 class Rendered(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if not ansible():
+            raise RuntimeError("ansible-playbook not found and CI=true: install ansible-core instead of skipping")
         cls.tmp = tempfile.TemporaryDirectory()
         cls.out = cls.tmp.name
         res = subprocess.run([ansible(), "-e", "out=" + cls.out, os.path.join(ROLE, "tests/render/render.yml")], capture_output=True, text=True,

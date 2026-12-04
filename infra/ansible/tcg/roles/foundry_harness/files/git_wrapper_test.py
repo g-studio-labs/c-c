@@ -20,7 +20,7 @@ def load():
     return module
 
 
-@unittest.skipUnless(shutil.which("git") and shutil.which("ssh-keygen"), "needs git and ssh-keygen")
+@unittest.skipUnless((shutil.which("git") and shutil.which("ssh-keygen")) or os.environ.get("CI") == "true", "needs git and ssh-keygen")
 class GitWrapper(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR"))

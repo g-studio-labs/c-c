@@ -33,6 +33,8 @@ drop policy if exists p on public.items;
 drop trigger if exists t on public.items;
 """
 BACKUP = "create table if not exists dwit_backup.items_20990101 as select * from public.items;\n"
+# In CI a missing tool fails these tests instead of skipping them.
+IN_CI = os.environ.get("CI") == "true"
 HAVE_PG = bool(ensayo.shutil.which("initdb") and ensayo.shutil.which("psql") and ensayo.shutil.which("pg_ctl"))
 
 
@@ -647,7 +649,7 @@ class Ensayo(unittest.TestCase):
         self.assertTrue(flat[-1].startswith("docker rm -f"))
 
 
-@unittest.skipUnless(HAVE_PG, "needs the PostgreSQL server binaries (initdb, pg_ctl, psql)")
+@unittest.skipUnless(HAVE_PG or IN_CI, "needs the PostgreSQL server binaries (initdb, pg_ctl, psql)")
 class RealPostgres(Base):
     """The ensayo against a real Postgres: the event trigger and the truncate trigger really fire."""
 
