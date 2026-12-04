@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -212,6 +213,19 @@ class Rendered(unittest.TestCase):
             out = subprocess.run(["bash", "-c", fn + "claude_state"], input=journal, capture_output=True, text=True)
             self.assertEqual(out.stdout.strip(), expected, journal)
         self.assertIn("select('search', ' claude=rejected') | list | length == 0", verify)
+
+    def test_verify_reads_claude_only_since_the_token_changed(self):
+        verify = read(os.path.join(ROLE, "../../playbooks/foundry-harness-verify.yml"))
+        fn = textwrap.dedent(re.search(r"\n( *token_since\(\) \{\n.*?\n *\}\n)", verify, re.S).group(1))
+        with tempfile.TemporaryDirectory() as tmp:
+            token = os.path.join(tmp, "token")
+            open(token, "w").close()
+            now = int(time.time())
+            for age, expected in ((3600, now - 3600), (3 * 86400, now - 86400)):
+                os.utime(token, (now - age, now - age))
+                out = subprocess.run(["bash", "-c", fn + 'token_since "$1"', "_", token], capture_output=True, text=True)
+                self.assertLessEqual(abs(int(out.stdout) - expected), 5, age)
+        self.assertRegex(verify, r'journalctl _UID=[^\n]+? --since "@\$\(token_since \$h/\{\{ foundry_harness_token_rel \}\}\)"')
 
     def assertions(self, **extra):
         res = subprocess.run([ansible(), "-e", json.dumps(extra), os.path.join(ROLE, "tests/render/names.yml")], capture_output=True, text=True,

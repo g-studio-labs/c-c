@@ -357,6 +357,8 @@ M = [
     ('audit: links count as questions', FILES, 'audit.py', 'QUESTION.search(URL.sub("", text))', 'QUESTION.search(text)', 'audit_test'),
     ('render: policy loses the TCG rule', FILES, 'policy.md', 'A message to TCG never asks for decisions', 'A message to TCG may ask', 'render_test'),
     ('render: verify calls a usage limit a rejected token', PLAYBOOKS, 'foundry-harness-verify.yml', '              *limit*) echo "limit until ${last##*resets }" ;;\n', '', 'render_test'),
+    ('render: verify reads claude from before the token changed', PLAYBOOKS, 'foundry-harness-verify.yml', '--since "@$(token_since $h/{{ foundry_harness_token_rel }})"', '--since -24h', 'render_test'),
+    ('render: a token older than a day reads its whole history', PLAYBOOKS, 'foundry-harness-verify.yml', 'echo $(( t > d ? t : d ))', 'echo $t', 'render_test'),
     ('render: verify takes the first claude answer, not the last', PLAYBOOKS, 'foundry-harness-verify.yml', 'OAuth token has expired" | tail -n1)', 'OAuth token has expired" | head -n1)', 'render_test'),
     ('render: verify passes a token claude refuses', PLAYBOOKS, 'foundry-harness-verify.yml', "        that: identities.results | map(attribute='stdout') | select('search', ' claude=rejected') | list | length == 0\n", "        that: true\n", 'render_test'),
     ('render: the check ignores a service-account token in a session file', PLAYBOOKS, 'foundry-harness-verify.yml', 'bad += 1 if re.search(r"^(?:export\\s+)?OP_SERVICE_ACCOUNT_TOKEN=", text, re.M) else 0', 'bad += 0', 'render_test'),

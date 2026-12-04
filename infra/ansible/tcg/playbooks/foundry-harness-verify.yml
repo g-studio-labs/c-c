@@ -436,8 +436,13 @@
               *) echo "rejected: $last" ;;
             esac
           }
+          # Only what claude said since the token file last changed: a new token must not inherit the old one's limit.
+          token_since() {
+            t=$(stat -c %Y "$1"); d=$(( $(date +%s) - 86400 ))
+            echo $(( t > d ? t : d ))
+          }
           if test -s $h/{{ foundry_harness_token_rel }}; then
-            claude=$(journalctl _UID=$(id -u {{ foundry_prefix }}-{{ item.name }}) --since -24h -o cat --no-pager 2>/dev/null | claude_state)
+            claude=$(journalctl _UID=$(id -u {{ foundry_prefix }}-{{ item.name }}) --since "@$(token_since $h/{{ foundry_harness_token_rel }})" -o cat --no-pager 2>/dev/null | claude_state)
           else claude="waiting for token"; fi
           gh_token=$(get GH_TOKEN)
           if [ -n "$gh_token" ]; then
