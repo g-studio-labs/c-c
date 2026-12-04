@@ -5,29 +5,31 @@ import stat
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import apply_queue as q  # noqa: E402
+import ensayo  # noqa: E402
 
 REF = "abcdefghijklmnopqrst"
 
 APPLY = """
-begin;
 create table if not exists dwit_backup.items_20990101 as select * from public.items;
 insert into dwit_backup.defs_20990101 (name, def) select 'f', pg_get_functiondef('public.f()'::regprocedure);
 insert into dwit_backup.defs_20990101 (name, def) select 'v', pg_get_viewdef('public.v'::regclass);
-insert into dwit_backup.defs_20990101 (name, def) select polname, 'policy' from pg_policies where tablename = 'items';
-insert into dwit_backup.defs_20990101 (name, def) select tgname, pg_get_triggerdef(oid) from pg_trigger where tgname = 't';
+insert into dwit_backup.defs_20990101 (name, def) select policyname, qual from pg_policies where tablename = 'items' and policyname = 'p';
+insert into dwit_backup.defs_20990101 (name, def) select tgname, pg_get_triggerdef(oid) from pg_trigger where tgname = 't' and tgrelid = 'public.items'::regclass;
 update public.items set label = 'x' where label is null;
-create or replace function public.f() returns int language sql as $$ select 1; $$;
+create or replace function public.f() returns int language sql as $$ select 1 $$;
 create or replace view public.v as select 1;
 drop policy if exists p on public.items;
 drop trigger if exists t on public.items;
-commit;
 """
+BACKUP = "create table if not exists dwit_backup.items_20990101 as select * from public.items;\n"
+HAVE_PG = bool(ensayo.shutil.which("initdb") and ensayo.shutil.which("psql") and ensayo.shutil.which("pg_ctl"))
 
 
-class Queue(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -38,7 +40,7 @@ class Queue(unittest.TestCase):
         for name in ("prod-apply.sh", "prod-deploy-fn.sh"):
             p = os.path.join(q.SCRIPTS, name)
             with open(p, "w") as f:
-                f.write('#!/bin/sh\necho "$@" > "$(dirname "$0")/last-%s"\n[ -z "$FAIL" ]\n' % name)
+                f.write('#!/bin/sh\necho "$@" > "$(dirname "$0")/last-%s"\necho "$PROD_APPLY_ENSAYO" > "$(dirname "$0")/ensayo-%s"\n[ -z "$FAIL" ]\n' % (name, name))
             os.chmod(p, os.stat(p).st_mode | stat.S_IXUSR)
 
     def job(self, name, job, ready=True, files=()):
@@ -53,12 +55,16 @@ class Queue(unittest.TestCase):
             open(d + "/READY", "w").close()
         return d
 
-    def sql_job(self, name="a", apply=APPLY, drop=(), mode="apply"):
-        files = {"dry-run.sql": "select 1;", "apply.sql": apply, "restore.sql": "select 2;", "verify.sql": "select 3;"}
+    def sql_job(self, name="a", apply=APPLY, drop=(), mode="apply", extra=None, files=None):
+        pkg = {"dry-run.sql": "select 1;", "apply.sql": apply, "restore.sql": "select 2;", "verify.sql": "select 3;"}
+        pkg.update(files or {})
         for f in drop:
-            files.pop(f)
-        d = self.job(name, {"kind": "sql", "ref": REF, "task": "proj-12", "mode": mode})
-        for rel, text in files.items():
+            pkg.pop(f)
+        job = {"kind": "sql", "ref": REF, "task": "proj-12", "mode": mode}
+        job.update(extra or {})
+        d = self.job(name, job)
+        for rel, text in pkg.items():
+            os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
             with open(os.path.join(d, rel), "w") as f:
                 f.write(text)
         return d
@@ -81,12 +87,22 @@ class Queue(unittest.TestCase):
         self.assertIn("REFUSED", text)
         self.assertIn(reason, text)
 
+    def accepted(self, **kw):
+        shutil.rmtree(q.QUEUE, ignore_errors=True)
+        self.sql_job(**kw)
+        q.main()
+        self.assertEqual(len(os.listdir(q.QUEUE + "/done")), 1, "refused: " + (self.result("failed") if os.path.isdir(q.QUEUE + "/failed") and os.listdir(q.QUEUE + "/failed") else ""))
+
     def last(self, script):
         with open(os.path.join(q.SCRIPTS, "last-" + script)) as f:
             return f.read().split()
 
-    # --- the queue itself
+    def rehearsed(self):
+        with open(os.path.join(q.SCRIPTS, "ensayo-prod-apply.sh")) as f:
+            return f.read().split()
 
+
+class Queue(Base):
     def test_a_ready_sql_package_runs_prod_apply_on_a_staged_copy_and_lands_in_done(self):
         d = self.sql_job()
         q.main()
@@ -97,6 +113,11 @@ class Queue(unittest.TestCase):
         self.assertEqual(len(os.listdir(q.QUEUE + "/done")), 1)
         self.assertFalse(os.path.exists(d))
         self.assertEqual(os.listdir(q.STAGE), [], "the staged copy is removed")
+
+    def test_without_migrations_the_script_is_told_the_ensayo_was_static_only(self):
+        self.sql_job()
+        q.main()
+        self.assertEqual(self.rehearsed(), ["static-only"])
 
     def test_a_restore_job_needs_only_restore_and_verify_and_passes_restore(self):
         self.sql_job(mode="restore", drop=("apply.sql", "dry-run.sql"))
@@ -132,13 +153,6 @@ class Queue(unittest.TestCase):
         self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-apply.sh"))
         self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-deploy-fn.sh"))
 
-    def test_a_symlink_in_the_package_is_refused(self):
-        d = self.job("a", {"kind": "fn", "ref": REF, "task": "proj-12", "function": "f", "source": "link"})
-        os.symlink("/etc", d + "/link")
-        q.main()
-        self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-deploy-fn.sh"))
-        self.assertIn("symlinks", self.result("failed"))
-
     def test_a_function_job_passes_function_source_and_mode(self):
         self.job("a", {"kind": "fn", "ref": REF, "task": "proj-12", "function": "my-fn", "source": "src", "mode": "dry-run"}, files=["src/x"])
         q.main()
@@ -146,17 +160,80 @@ class Queue(unittest.TestCase):
         self.assertEqual((argv[0], argv[1], argv[3], argv[4]), (REF, "my-fn", "proj-12", "dry-run"))
         self.assertTrue(argv[2].startswith(os.path.realpath(q.STAGE)) and argv[2].endswith("/src"))
 
-    # --- the production protocol: one test per refusal reason
+    # --- links and special files
+
+    def test_a_symlink_in_the_package_is_refused(self):
+        d = self.job("a", {"kind": "fn", "ref": REF, "task": "proj-12", "function": "f", "source": "link"})
+        os.symlink("/etc", d + "/link")
+        q.main()
+        self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-deploy-fn.sh"))
+        self.assertIn("symlinks", self.result("failed"))
+
+    def test_a_symlinked_file_inside_the_package_is_refused_and_its_target_never_copied(self):
+        secret = self.tmp.name + "/secret.txt"
+        with open(secret, "w") as f:
+            f.write("do not copy")
+        d = self.sql_job()
+        os.symlink(secret, d + "/notes.txt")
+        q.main()
+        self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-apply.sh"))
+        self.assertIn("symlinks", self.result("failed"))
+        self.assertEqual(os.listdir(q.STAGE), [])
+
+    def test_a_pipe_in_the_package_is_refused(self):
+        d = self.sql_job()
+        os.mkfifo(d + "/pipe")
+        q.main()
+        self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-apply.sh"))
+        self.assertIn("regular files", self.result("failed"))
+
+    def test_a_pending_entry_that_is_a_symlink_is_removed_so_the_queue_keeps_moving(self):
+        target = self.tmp.name + "/elsewhere"
+        os.makedirs(target)
+        open(target + "/READY", "w").close()
+        os.makedirs(q.QUEUE + "/pending")
+        os.symlink(target, q.QUEUE + "/pending/x")
+        self.sql_job("b")
+        q.main()
+        self.assertFalse(os.path.lexists(q.QUEUE + "/pending/x"))
+        self.assertTrue(os.path.exists(target + "/READY"), "the target is not touched")
+        self.assertEqual(len(os.listdir(q.QUEUE + "/done")), 1)
+
+    def test_a_job_that_cannot_be_settled_loses_its_ready_marker(self):
+        d = self.sql_job()
+        original = q.settle
+
+        def broken(*a, **k):
+            raise OSError("disk full")
+
+        q.settle = broken
+        self.addCleanup(setattr, q, "settle", original)
+        q.main()
+        self.assertFalse(os.path.exists(d + "/READY"))
+
+    def test_a_result_that_cannot_be_written_still_moves_the_job(self):
+        d = self.sql_job()
+        real_open = open
+
+        def refusing(path, *a, **k):
+            if str(path).endswith("result.txt"):
+                raise OSError("read-only")
+            return real_open(path, *a, **k)
+
+        with mock.patch("builtins.open", refusing):
+            q.settle(d, "refused", "x")
+        self.assertFalse(os.path.exists(d))
+        self.assertEqual(len(os.listdir(q.QUEUE + "/failed")), 1)
+
+
+class Protocol(Base):
+    """One test per refusal reason. The check reads the parse tree, so spelling tricks do not matter."""
 
     def test_refuses_a_package_without_a_dry_run(self):
         self.refused("missing-dry-run", drop=("dry-run.sql",))
 
     def test_an_ensayo_counts_as_the_dry_run(self):
-        d = self.sql_job(drop=("dry-run.sql",))
-        with open(d + "/ensayo.sql", "w") as f:
-            f.write("select 1;")
-        q.main()
-        self.assertEqual(len(os.listdir(q.QUEUE + "/done")), 1)
+        self.accepted(drop=("dry-run.sql",), files={"ensayo.sql": "select 1;"})
 
     def test_refuses_a_package_without_apply(self):
         self.refused("missing-apply", drop=("apply.sql",))
@@ -168,60 +245,279 @@ class Queue(unittest.TestCase):
         self.refused("missing-verify", drop=("verify.sql",))
 
     def test_refuses_an_apply_without_a_row_backup(self):
-        self.refused("no-row-backup", apply="begin;\nupdate public.items set a = 1;\ncommit;")
+        self.refused("no-row-backup", apply="update public.items set a = 1;")
 
     def test_a_backup_named_only_in_a_comment_or_a_string_is_not_a_backup(self):
-        self.refused("no-row-backup", apply="begin;\n-- insert into dwit_backup.x select 1;\nselect 'insert into dwit_backup.x';\nupdate public.items set a = 1;\ncommit;")
+        self.refused("no-row-backup", apply="-- insert into dwit_backup.x select 1;\nselect 'insert into dwit_backup.x';\nupdate public.items set a = 1;")
+
+    def test_refuses_apply_that_is_not_sql(self):
+        self.refused("parse-error", apply="this is not sql at all")
+
+    def test_refuses_apply_that_is_not_utf8(self):
+        d = self.sql_job()
+        with open(d + "/apply.sql", "wb") as f:
+            f.write(b"select '\xff\xfe';")
+        q.main()
+        self.assertIn("parse-error", self.result("failed"))
+
+    # transaction control: the runner owns the transaction
+
+    def test_refuses_transaction_control_of_any_kind(self):
+        for stmt in ("begin", "commit", "end", "rollback", "savepoint s", "start transaction", "prepare transaction 'x'"):
+            self.refused("transaction-control", apply=BACKUP + "update public.items set a = 1;\n" + stmt + ";")
+
+    def test_refuses_a_backup_in_one_transaction_and_the_change_in_another(self):
+        self.refused("transaction-control", apply="begin; " + BACKUP + " commit; begin; update public.items set a = 1; commit;")
+
+    # drops and truncates, whatever the spelling and wherever they hide
+
+    def test_refuses_dropping_a_live_table_however_it_is_written(self):
+        for stmt in ("drop table public.items", "DROP TABLE IF EXISTS items CASCADE", "drop/*x*/table public.items", 'drop table "public"."items"',
+                     "drop table dwit_backup.x, public.items", "drop schema public cascade", "drop schema dwit_backup cascade",
+                     "select E'\\'';drop table items;--'", "drop table items"):
+            self.refused("drops-live-table", apply=BACKUP + stmt + ";")
+
+    def test_refuses_truncating_a_live_table_with_or_without_the_word_table(self):
+        for stmt in ("truncate public.items", "TRUNCATE TABLE ONLY public.items RESTART IDENTITY", "truncate dwit_backup.x, public.items", 'truncate "items"'):
+            self.refused("drops-live-table", apply=BACKUP + stmt + ";")
+
+    def test_refuses_a_drop_inside_a_do_block_or_a_function_body(self):
+        self.refused("drops-live-table", apply=BACKUP + "do $$ begin drop table items; end $$;")
+        self.refused("drops-live-table", apply=BACKUP + "do language plpgsql $x$ begin if true then truncate public.items; end if; end $x$;")
+        self.refused("drops-live-table", apply=BACKUP + "create function pg_temp.g() returns void language plpgsql as $$ begin drop table public.items; end $$;")
+        self.refused("drops-live-table", apply=BACKUP + "create function pg_temp.g() returns void language sql as $$ truncate public.items $$;")
+
+    def test_refuses_dynamic_sql_it_cannot_read(self):
+        self.refused("dynamic-sql", apply=BACKUP + "do $$ begin execute 'drop table public.items'; end $$;")
+
+    def test_refuses_deleting_every_row_of_a_live_table(self):
+        for stmt in ("delete from public.items", "DELETE FROM public.items WHERE true", "delete from items"):
+            self.refused("empties-live-table", apply=BACKUP + stmt + ";")
+
+    def test_a_delete_with_a_real_where_is_fine(self):
+        self.accepted(apply=BACKUP + "delete from public.items where id = 3;")
+
+    def test_dropping_or_truncating_a_backup_table_is_allowed(self):
+        self.accepted(apply=BACKUP + 'drop table if exists dwit_backup.old_1, "dwit_backup"."old_2";\ntruncate dwit_backup.old_3;')
+
+    # definitions: per object, saved before the first change
 
     def test_refuses_a_replaced_function_without_its_definition_saved(self):
-        apply = APPLY.replace("pg_get_functiondef", "pg_get_functionargs")
-        self.refused("no-definition-backup: apply.sql replaces or drops a function", apply=apply)
+        self.refused("no-definition-backup: apply.sql replaces or drops function f", apply=APPLY.replace("pg_get_functiondef", "pg_get_functionargs"))
+
+    def test_refuses_two_replaced_functions_when_only_one_definition_is_saved(self):
+        apply = APPLY + "create or replace function public.g() returns int language sql as $$ select 2 $$;"
+        self.refused("function g without saving", apply=apply)
+
+    def test_refuses_a_dropped_function_without_its_definition_saved(self):
+        self.refused("function h without saving", apply=APPLY + "drop function if exists public.h(int);")
 
     def test_refuses_a_replaced_view_without_its_definition_saved(self):
-        self.refused("a view without saving pg_get_viewdef", apply=APPLY.replace("pg_get_viewdef", "pg_get_x"))
+        self.refused("view v without saving", apply=APPLY.replace("pg_get_viewdef", "pg_get_x"))
 
     def test_refuses_a_dropped_policy_without_its_definition_saved(self):
-        self.refused("a policy without saving pg_policies", apply=APPLY.replace("pg_policies", "pg_tables"))
+        self.refused("policy p on items without saving", apply=APPLY.replace("pg_policies", "pg_tables"))
+
+    def test_a_select_from_pg_policies_that_never_names_the_policy_is_not_its_backup(self):
+        apply = APPLY.replace("select policyname, qual from pg_policies where tablename = 'items' and policyname = 'p'", "select 1 from pg_policies where false")
+        self.refused("policy p on items without saving", apply=apply)
 
     def test_refuses_a_dropped_trigger_without_its_definition_saved(self):
-        self.refused("a trigger without saving pg_get_triggerdef", apply=APPLY.replace("pg_get_triggerdef", "pg_get_x"))
+        self.refused("trigger t on items without saving", apply=APPLY.replace("pg_get_triggerdef", "pg_get_x"))
+
+    def test_refuses_an_altered_policy_without_its_definition_saved(self):
+        self.refused("policy q on items without saving", apply=APPLY + "alter policy q on public.items using (true);")
 
     def test_refuses_a_backup_that_comes_after_the_first_change(self):
-        apply = "begin;\nupdate public.items set a = 1;\ncreate table dwit_backup.late as select * from public.items;\ncommit;"
-        self.refused("backup-after-change", apply=apply)
+        self.refused("backup-after-change", apply="update public.items set a = 1;\n" + BACKUP)
 
     def test_refuses_a_definition_saved_after_the_first_change(self):
-        apply = ("begin;\ncreate table dwit_backup.rows_1 as select * from public.items;\nupdate public.items set a = 1;\n"
+        apply = (BACKUP + "update public.items set a = 1;\n"
                  "insert into dwit_backup.defs_1 select pg_get_functiondef('public.f()'::regprocedure);\n"
-                 "create or replace function public.f() returns int language sql as $$ select 1; $$;\ncommit;")
-        self.refused("backup-after-change: the function definition", apply=apply)
+                 "create or replace function public.f() returns int language sql as $$ select 1 $$;")
+        self.refused("backup-after-change: the definition of function f", apply=apply)
 
-    def test_refuses_an_apply_without_begin_or_without_commit_alone(self):
-        self.refused("not-one-transaction", apply=APPLY.replace("begin;", ""))
+    def test_a_replaced_function_inside_a_do_block_still_needs_its_definition(self):
+        self.refused("no-definition-backup", apply=BACKUP + "do $$ begin create or replace function public.k() returns int language sql as 'select 1'; end $$;")
 
-    def test_refuses_an_apply_that_is_not_one_transaction(self):
-        self.refused("not-one-transaction", apply=APPLY.replace("begin;", "").replace("commit;", ""))
-        self.refused("not-one-transaction", apply=APPLY.replace("commit;", ""))
+    def test_the_full_good_package_is_accepted(self):
+        self.accepted()
 
-    def test_refuses_an_apply_that_drops_a_live_table(self):
-        for stmt in ("drop table public.items", "drop table if exists items cascade", "drop schema public cascade", "drop table dwit_backup.x, public.items"):
-            self.refused("drops-live-table", apply=APPLY.replace("commit;", stmt + ";\ncommit;"))
 
-    def test_refuses_an_apply_that_truncates_a_live_table(self):
-        self.refused("drops-live-table", apply=APPLY.replace("commit;", "truncate table public.items restart identity;\ncommit;"))
+class FakeEngine:
+    def __init__(self, fail_on=None, states=None, log_rows=""):
+        self.calls, self.fail_on, self.log_rows = [], fail_on, log_rows
+        self.states = iter(states or [("schema", "rows")] * 2)
+        self.stopped = False
 
-    def test_refuses_an_apply_that_deletes_every_row_of_a_live_table(self):
-        self.refused("empties-live-table", apply=APPLY.replace("commit;", "delete from public.items;\ncommit;"))
+    def start(self):
+        self.calls.append("start")
 
-    def test_dropping_a_backup_table_is_allowed(self):
-        self.sql_job(apply=APPLY.replace("begin;", "begin;\ndrop table if exists dwit_backup.old_20980101;"))
+    def psql(self, sql, single_transaction=False):
+        label = {"create schema if not exists auth": "shim", "create schema ensayo": "instruments", "select 1;": "dry-run", "select 3;": "verify"}
+        for key, name in label.items():
+            if key in sql:
+                self.calls.append(name)
+                break
+        else:
+            if "create table t" in sql:
+                self.calls.append("migration")
+            elif sql.strip().startswith("select kind"):
+                self.calls.append("log")
+                return 0, self.log_rows
+            elif "string_agg" in sql:
+                self.calls.append("rows")
+                return 0, next(self.states)[1]
+            else:
+                self.calls.append("apply-single" if single_transaction else "apply")
+        if self.fail_on and self.calls[-1] == self.fail_on:
+            return 3, "boom"
+        return 0, ""
+
+    def schema_dump(self):
+        return "schema"
+
+    def stop(self):
+        self.stopped = True
+
+
+class Ensayo(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.pkg, self.mig = self.tmp.name + "/pkg", self.tmp.name + "/mig"
+        os.makedirs(self.pkg)
+        os.makedirs(self.mig)
+        for name, text in {"dry-run.sql": "select 1;", "apply.sql": "update t set a = 1;", "verify.sql": "select 3;"}.items():
+            with open(os.path.join(self.pkg, name), "w") as f:
+                f.write(text)
+        with open(self.mig + "/001.sql", "w") as f:
+            f.write("create table t (a int);")
+
+    def run_ensayo(self, engine, migrations="default"):
+        return ensayo.rehearse(self.pkg, self.mig if migrations == "default" else migrations, lambda base: engine, base=self.tmp.name)
+
+    def test_without_migrations_it_is_static_only_and_starts_nothing(self):
+        engine = FakeEngine()
+        self.assertEqual(self.run_ensayo(engine, None), {"mode": "static-only", "reasons": []})
+        self.assertEqual(self.run_ensayo(engine, self.tmp.name + "/nope"), {"mode": "static-only", "reasons": []})
+        self.assertEqual(engine.calls, [])
+
+    def test_the_steps_run_in_order_and_the_engine_is_always_stopped(self):
+        engine = FakeEngine()
+        result = self.run_ensayo(engine)
+        self.assertEqual(result, {"mode": "dynamic", "reasons": []})
+        self.assertEqual(engine.calls, ["start", "shim", "migration", "instruments", "dry-run", "apply-single", "rows", "apply-single", "rows", "verify", "log"])
+        self.assertTrue(engine.stopped)
+
+    def test_a_failure_stops_the_steps_after_it_and_is_reported(self):
+        for step in ("shim", "migration", "instruments", "dry-run", "apply-single"):
+            engine = FakeEngine(fail_on=step)
+            result = self.run_ensayo(engine)
+            self.assertTrue(result["reasons"][0].startswith("ensayo-error"), (step, result))
+            self.assertNotIn("verify", engine.calls, step)
+            self.assertTrue(engine.stopped)
+
+    def test_a_second_apply_that_changes_the_state_is_refused(self):
+        engine = FakeEngine(states=[("schema", "rows-1"), ("schema", "rows-2")])
+        self.assertIn("reapply-not-noop", self.run_ensayo(engine)["reasons"][0])
+
+    def test_a_drop_or_truncate_the_triggers_saw_is_refused(self):
+        engine = FakeEngine(log_rows="drop: table public.items\ntruncate: public.items\n")
+        reasons = self.run_ensayo(engine)["reasons"]
+        self.assertIn("ensayo-drop: table public.items", reasons)
+        self.assertIn("ensayo-truncate: public.items", reasons)
+
+    def test_the_docker_engine_runs_the_same_steps_in_a_throwaway_container(self):
+        calls = []
+
+        class Done:
+            returncode, stdout, stderr = 0, "", ""
+
+        def run(argv, **kw):
+            calls.append(argv)
+            return Done()
+
+        engine = ensayo.DockerPostgres(run=run)
+        engine.start()
+        engine.psql("select 1;", single_transaction=True)
+        engine.stop()
+        flat = [" ".join(c) for c in calls]
+        self.assertTrue(flat[0].startswith("docker run -d --rm"))
+        self.assertTrue(any("exec -i" in c and "--single-transaction" in c for c in flat))
+        self.assertTrue(flat[-1].startswith("docker rm -f"))
+
+
+@unittest.skipUnless(HAVE_PG, "needs the PostgreSQL server binaries (initdb, pg_ctl, psql)")
+class RealPostgres(Base):
+    """The ensayo against a real Postgres: the event trigger and the truncate trigger really fire."""
+
+    MIGRATION = "create table public.items (id int primary key, label text);\ninsert into public.items values (1, 'a'), (2, null);\n"
+
+    def package(self, apply, dry="select 1;", verify="select count(*) from public.items;", migrations=True):
+        files = {"dry-run.sql": dry, "verify.sql": verify}
+        if migrations:
+            files["supabase/migrations/001_items.sql"] = self.MIGRATION
+        return self.sql_job(apply=apply, files=files)
+
+    def rehearse(self, apply, **kw):
+        pkg = self.tmp.name + "/direct"
+        os.makedirs(pkg + "/mig", exist_ok=True)
+        for name, text in {"dry-run.sql": kw.get("dry", "select 1;"), "apply.sql": apply, "verify.sql": kw.get("verify", "select 1;")}.items():
+            with open(os.path.join(pkg, name), "w") as f:
+                f.write(text)
+        with open(pkg + "/mig/001.sql", "w") as f:
+            f.write(self.MIGRATION)
+        return ensayo.rehearse(pkg, pkg + "/mig", base=q.STAGE if os.path.isdir(q.STAGE) else self.tmp.name)
+
+    def test_a_clean_package_goes_through_and_the_script_is_told_dynamic(self):
+        self.package(BACKUP + "update public.items set label = 'x' where label is null;\n")
         q.main()
-        self.assertEqual(len(os.listdir(q.QUEUE + "/done")), 1)
+        self.assertEqual(len(os.listdir(q.QUEUE + "/done")), 1, self.result("failed") if os.path.isdir(q.QUEUE + "/failed") else "")
+        self.assertEqual(self.rehearsed(), ["dynamic"])
 
-    def test_the_statement_splitter_ignores_semicolons_in_bodies_and_comments(self):
-        text = "begin; -- drop table public.x;\n/* truncate public.y; */ create function f() returns int as $$ select 1; drop table public.z; $$ language sql; commit;"
-        self.assertEqual(len(q.sql_statements(text)), 3)
-        self.assertFalse([r for r in q.check_apply_sql(text) if r.startswith("drops-live-table")])
+    def test_an_error_in_the_dry_run_is_refused(self):
+        self.package(BACKUP, dry="select * from public.no_such_table;")
+        q.main()
+        self.assertIn("ensayo-error: dry-run failed", self.result("failed"))
+
+    def test_a_migration_that_fails_is_refused(self):
+        d = self.package(BACKUP)
+        with open(d + "/supabase/migrations/002_bad.sql", "w") as f:
+            f.write("create table public.items (id int);")
+        q.main()
+        self.assertIn("ensayo-error: migration 002_bad.sql failed", self.result("failed"))
+
+    def test_an_apply_whose_second_run_changes_rows_is_refused(self):
+        self.package(BACKUP + "insert into public.items values ((select max(id) + 1 from public.items), 'new');\n")
+        q.main()
+        self.assertIn("reapply-not-noop", self.result("failed"))
+
+    def test_an_apply_that_errors_is_refused(self):
+        self.package(BACKUP + "update public.items set no_such_column = 1;\n")
+        q.main()
+        self.assertIn("ensayo-error: apply (run 1) failed", self.result("failed"))
+
+    def test_dropping_a_column_passes_the_static_check_and_the_event_trigger_catches_it(self):
+        self.package(BACKUP + "alter table public.items drop column if exists label;\n")
+        q.main()
+        self.assertIn("ensayo-drop: table column public.items.label", self.result("failed"))
+
+    def test_a_truncate_hidden_in_dynamic_sql_is_caught_by_the_truncate_trigger(self):
+        result = self.rehearse("do $$ begin execute 'truncate public.items'; end $$;")
+        self.assertIn("ensayo-truncate: public.items", result["reasons"])
+
+    def test_a_drop_hidden_in_dynamic_sql_is_caught_by_the_event_trigger(self):
+        result = self.rehearse("do $$ begin execute 'drop table public.items'; end $$;")
+        self.assertIn("ensayo-drop: table public.items", result["reasons"])
+
+    def test_dropping_a_backup_table_is_not_flagged(self):
+        result = self.rehearse("create table if not exists dwit_backup.old_1 (a int);\ndrop table dwit_backup.old_1;\ncreate table if not exists dwit_backup.old_1 (a int);")
+        self.assertNotIn("ensayo-drop", " ".join(result["reasons"]))
+
+    def test_the_engine_directory_is_removed_afterwards(self):
+        self.rehearse(BACKUP)
+        self.assertEqual([n for n in os.listdir(self.tmp.name) if n.startswith("pg-")], [])
 
 
 if __name__ == "__main__":

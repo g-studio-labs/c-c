@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -71,6 +72,22 @@ class Guard(unittest.TestCase):
             self.assertTrue(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
         self.assertFalse(denied(run("PreToolUse", "Bash", {"command": "git commit -m 'sign it (x-1)'"})[0]))
 
+    def test_every_way_found_to_turn_signing_off_is_denied(self):
+        for cmd in [
+            "git -c commit.gpgsign=0 commit -m x", "git -c commit.gpgsign=off commit -m x", "git -c commit.gpgsign= commit -m x",
+            "git -c commit.gpgsign=no commit -m x", "git commit --no-gpg-s -m x", "git commit --no-gpg-si -m x", "git commit --no-gpg -m x",
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false git commit -m x",
+            "GIT_CONFIG_PARAMETERS=\"'commit.gpgsign=false'\" git commit -m x",
+            "git config commit.gpgsign false", "git config --global commit.gpgsign 0", "git config --global commit.gpgsign off",
+            "git -c gpg.ssh.program=true commit -m x", "git config gpg.format openpgp", "GIT_CONFIG_GLOBAL=/dev/null git commit -m x",
+        ]:
+            self.assertTrue(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
+
+    def test_asking_for_signing_or_reading_the_setting_is_not_denied(self):
+        for cmd in ["git -c commit.gpgsign=true commit -m x", "git config --global commit.gpgsign true", "git config --get commit.gpgsign",
+                    "git log --show-signature -1", "git diff --no-ext-diff"]:
+            self.assertFalse(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
+
     def test_a_permission_prompt_is_denied_logged_and_queued_for_cac(self):
         answer, outbox, log, shared, _ = run("PermissionRequest", "Bash", {"command": "rm -rf build"})
         decision = answer["hookSpecificOutput"]["decision"]
@@ -101,8 +118,9 @@ class Seal(unittest.TestCase):
     ASKS = [
         ("mcp__cac__create_request", lambda checked: {"summary": "q", "context": {"checked": checked}}),
         ("mcp__cac__open_request", lambda checked: {"id": "r1", "context": {"checked": checked}}),
-        ("AskUserQuestion", lambda checked: {"questions": [], "context": {"checked": checked}}),
+        ("mcp__cac__approve_message", lambda checked: {"draft": "d", "context": {"why": "w", "checked": checked}}),
     ]
+    QUESTION = {"questions": [{"question": "q?", "header": "h", "options": [{"label": "a", "description": "a"}, {"label": "b", "description": "b"}], "multiSelect": False}]}
 
     def ask(self, tool, build, calls, checked):
         with tempfile.TemporaryDirectory() as d:
@@ -125,6 +143,13 @@ class Seal(unittest.TestCase):
             with tempfile.TemporaryDirectory() as d:
                 self.assertTrue(denied(run("PreToolUse", tool, {"summary": "q"}, transcript(d, [(60, "mcp__cac__search")]))[0]), tool)
 
+    def test_a_question_to_the_live_session_needs_only_a_recent_lookup(self):
+        for tool in ("AskUserQuestion", "mcp__cac__request_provisioning"):
+            with tempfile.TemporaryDirectory() as d:
+                self.assertFalse(denied(run("PreToolUse", tool, self.QUESTION, transcript(d, [(60, "mcp__cac__search")]))[0]), tool)
+                self.assertTrue(denied(run("PreToolUse", tool, self.QUESTION, transcript(d, []))[0]), tool)
+                self.assertTrue(denied(run("PreToolUse", tool, self.QUESTION, transcript(d, [(31 * 60, "mcp__cac__search")]))[0]), tool)
+
     def test_a_recent_lookup_and_a_filled_checked_is_allowed(self):
         for tool, build in self.ASKS:
             for lookup in ("mcp__cac__search", "mcp__cac__get_context", "mcp__cac__get_related", "mcp__cac__get_decision"):
@@ -141,9 +166,93 @@ class Seal(unittest.TestCase):
         for words in ("decisions", "memory", "whole thread", "act on it and report", "decide it and report"):
             self.assertIn(words, reason)
 
+    def test_only_the_tail_of_the_transcript_is_read_and_a_huge_one_is_fast(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "big.jsonl")
+            old = json.dumps({"type": "assistant", "timestamp": stamp(60), "message": {"content": [{"type": "tool_use", "id": "t", "name": "mcp__cac__search", "input": {}}]}}) + "\n"
+            filler = json.dumps({"type": "user", "timestamp": stamp(10), "message": {"content": "x" * 900}}) + "\n"
+            with open(path, "w") as f:
+                f.write(old)
+                for _ in range(int(g.TAIL_BYTES * 1.2 / len(filler))):
+                    f.write(filler)
+            started = time.time()
+            answer = run("PreToolUse", "mcp__cac__create_request", {"context": {"checked": ["x"]}}, path)[0]
+            self.assertTrue(denied(answer), "the lookup sits before the tail window")
+            self.assertLess(time.time() - started, 5)
+            with open(path, "a") as f:
+                f.write(old)
+            self.assertFalse(denied(run("PreToolUse", "mcp__cac__create_request", {"context": {"checked": ["x"]}}, path)[0]))
+
     def test_other_tools_do_not_need_a_lookup(self):
         self.assertFalse(denied(run("PreToolUse", "Bash", {"command": "ls"}, "/nonexistent.jsonl")[0]))
         self.assertFalse(denied(run("PreToolUse", "mcp__cac__send_message", {}, "")[0]))
+
+
+class FailClosed(unittest.TestCase):
+    """Any error in the hook is a denial: Claude Code lets a call through when a hook exits with anything but 0 or 2."""
+
+    GOOD = {"context": {"checked": ["x"]}}
+
+    def ask_with_transcript_lines(self, lines, raw=b""):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "t.jsonl")
+            with open(path, "wb") as f:
+                for line in lines:
+                    f.write(line.encode() + b"\n")
+                f.write(raw)
+            return run("PreToolUse", "mcp__cac__create_request", self.GOOD, path)[0]
+
+    def test_odd_transcript_lines_are_skipped_not_fatal(self):
+        good = json.dumps({"type": "assistant", "timestamp": stamp(60), "message": {"content": [{"type": "tool_use", "id": "t", "name": "mcp__cac__search", "input": {}}]}})
+        for odd in ("[]", '{"message": "x"}', '{"message": {"content": "x"}}', '{"message": {"content": [1, null, "a"]}}', "null", "7", '"s"', "{bad json", '{"timestamp": 5, "message": []}'):
+            self.assertTrue(denied(self.ask_with_transcript_lines([odd])), odd)
+            self.assertFalse(denied(self.ask_with_transcript_lines([odd, good])), odd)
+
+    def test_bytes_that_are_not_utf8_are_skipped_not_fatal(self):
+        good = json.dumps({"type": "assistant", "timestamp": stamp(60), "message": {"content": [{"type": "tool_use", "id": "t", "name": "mcp__cac__search", "input": {}}]}})
+        self.assertTrue(denied(self.ask_with_transcript_lines([], raw=b"\xff\xfe half written")))
+        self.assertFalse(denied(self.ask_with_transcript_lines([good], raw=b"\xff\xfe half written")))
+
+    def test_input_that_is_not_a_json_object_is_denied(self):
+        for event in ("PreToolUse", "PermissionRequest"):
+            for raw in ("", "not json", "[]", "null", '"s"', '{"tool_name": "Bash", "tool_input": "x"}'):
+                out = io.StringIO()
+                with tempfile.TemporaryDirectory() as d:
+                    os.environ.update(SESSION_STATE_DIR=d + "/s", SESSION_AUDIT_DIR=d + "/a", USER="tester")
+                    self.assertEqual(g.main(["x", event], io.StringIO(raw), out, now=NOW), 0)
+                answer = json.loads(out.getvalue())["hookSpecificOutput"]
+                self.assertEqual(answer.get("permissionDecision") or answer["decision"]["behavior"], "deny", (event, raw))
+
+    def test_an_error_inside_the_check_is_a_denial_with_its_reason(self):
+        original = g.verdict
+
+        def broken(*a, **k):
+            raise RuntimeError("boom")
+
+        g.verdict = broken
+        self.addCleanup(setattr, g, "verdict", original)
+        answer = run("PreToolUse", "Bash", {"command": "ls"})[0]
+        self.assertTrue(denied(answer))
+        self.assertIn("boom", answer["hookSpecificOutput"]["permissionDecisionReason"])
+
+    def test_a_timeout_is_a_denial(self):
+        original, budget = g.handle, g.TIME_BUDGET
+
+        def slow(*a, **k):
+            time.sleep(3)
+
+        g.handle, g.TIME_BUDGET = slow, 1
+        self.addCleanup(setattr, g, "handle", original)
+        self.addCleanup(setattr, g, "TIME_BUDGET", budget)
+        started = time.time()
+        answer = run("PreToolUse", "Bash", {"command": "ls"})[0]
+        self.assertTrue(denied(answer))
+        self.assertIn("ran out", answer["hookSpecificOutput"]["permissionDecisionReason"])
+        self.assertLess(time.time() - started, 2.5)
+
+    def test_a_failing_archive_does_not_break_the_stop_hook(self):
+        answer, _, _, _, _ = run("Stop", "", {}, "/nonexistent.jsonl", {"session_id": "x"})
+        self.assertIsNone(answer)
 
 
 if __name__ == "__main__":

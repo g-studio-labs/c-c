@@ -4,12 +4,18 @@
 PreToolUse denies what a session must never do; PermissionRequest turns every permission prompt into a denial that
 is logged and queued for cac, so a session never sits on a prompt nobody will answer; Stop and SessionEnd copy the
 transcript to the shared tree, where the weekly audit can read it.
+
+Threat model: these checks catch the plausible mistakes of a well-meaning model; they do not try to stop an
+adversary. A regex can always be evaded, so what must hold is held by structure (separate users, root-owned files,
+credentials a session cannot read) and the patterns here are only the first warning. The hook fails closed: any
+error, odd input or timeout is a denial with its reason, never a pass.
 """
 import datetime
 import json
 import os
 import re
 import shutil
+import signal
 import sys
 import time
 
@@ -18,12 +24,25 @@ PREFIX = os.path.basename(ROOT)
 
 FULL_ACCESS = re.compile(os.environ.get("SESSION_FULL_ACCESS_PATTERN", "supabase_full_access"), re.I)
 BASECAMP_COMMENT = re.compile(r"\bbasecamp\b[^|;&\n]*\bcomments?\s+create\b", re.I)
-NO_SIGN = re.compile(r"--no-gpg-sign|commit\.gpgsign\s*=\s*false|-c\s+gpg\.program\s*=\s*(?:true|false|/bin/true)", re.I)
+# Anything that turns signing off: the abbreviations git accepts for --no-gpg-sign, a gpgsign set to anything but
+# true (empty included), the env vars that inject config, and a different signer program.
+SIGN_BYPASS = [
+    re.compile(r"--no-g[\w-]*", re.I),
+    re.compile(r"gpgsign\s*=\s*(?!(?:true|yes|on|1)\b)", re.I),
+    re.compile(r"gpgsign\s+(?!(?:true|yes|on|1)\b)\S", re.I),
+    re.compile(r"GIT_CONFIG_(?:COUNT|KEY|VALUE|PARAMETERS|GLOBAL|SYSTEM|NOSYSTEM)", re.I),
+    re.compile(r"-c\s+gpg\.|\bgpg\.(?:program|ssh\.program|format)\b", re.I),
+]
 APPLY_FILES = re.compile(r"/etc/[\w.-]+/apply\.|prod-apply|apply\.env", re.I)
 
-ASKS = {"mcp__cac__create_request", "mcp__cac__open_request", "AskUserQuestion"}
+# A request for a person needs a recent cac lookup and a filled context.checked; a question put to the person in
+# the live session only needs the lookup.
+ASKS_WITH_CONTEXT = {"mcp__cac__create_request", "mcp__cac__open_request", "mcp__cac__approve_message"}
+ASKS_LOOKUP_ONLY = {"AskUserQuestion", "mcp__cac__request_provisioning"}
 LOOKUPS = {"mcp__cac__search", "mcp__cac__get_context", "mcp__cac__get_related", "mcp__cac__get_decision"}
 LOOKUP_WINDOW = 30 * 60
+TAIL_BYTES = 8 * 1024 * 1024
+TIME_BUDGET = 8
 LOOK_FIRST = ("Look first in cac: the decisions (get_decision, search), the memory and the whole thread, and put what you checked "
               "in context.checked. If the answer is already there, act on it and report. If it is a technical decision, "
               "decide it and report it: DWIT decides everything technical. Ask only about money, scope, deleting client "
@@ -38,19 +57,28 @@ def parse_time(value):
 
 
 def looked_first(transcript_path, now):
-    """True if the transcript shows a cac lookup in the last 30 minutes."""
+    """True if the transcript's tail shows a cac lookup in the last 30 minutes. Bad lines are skipped."""
     try:
-        with open(transcript_path, encoding="utf-8") as f:
-            lines = f.read().splitlines()
-    except (OSError, TypeError):
+        with open(transcript_path, "rb") as f:
+            size = f.seek(0, os.SEEK_END)
+            start = max(0, size - TAIL_BYTES)
+            f.seek(start)
+            raw = f.read()
+    except (OSError, TypeError, ValueError):
         return False
+    lines = raw.split(b"\n")
+    if start > 0:
+        lines = lines[1:]
     for line in lines:
         try:
-            entry = json.loads(line)
+            entry = json.loads(line.decode("utf-8", "replace"))
         except ValueError:
             continue
+        if not isinstance(entry, dict):
+            continue
         at = parse_time(entry.get("timestamp"))
-        content = (entry.get("message") or {}).get("content")
+        message = entry.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
         if at is None or at < now - LOOKUP_WINDOW or not isinstance(content, list):
             continue
         if any(isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") in LOOKUPS for c in content):
@@ -80,13 +108,13 @@ def verdict(tool, tool_input, transcript_path="", now=None):
             return "full-access-key", key
         if BASECAMP_COMMENT.search(command):
             return "basecamp-comment", "Basecamp comments go out only through publish.sh (lint, independent review, mention check)"
-        if NO_SIGN.search(command):
+        if any(p.search(command) for p in SIGN_BYPASS):
             return "unsigned-commit", "commits are always signed; fix the signing key instead of bypassing it"
-    if tool in ASKS:
+    if tool in ASKS_WITH_CONTEXT or tool in ASKS_LOOKUP_ONLY:
         now = time.time() if now is None else now
         if not looked_first(transcript_path, now):
             return "context-before-asking", "no cac lookup (search, get_context, get_related or get_decision) in the last 30 minutes. " + LOOK_FIRST
-        if not has_checked(tool_input):
+        if tool in ASKS_WITH_CONTEXT and not has_checked(tool_input):
             return "context-before-asking", "context.checked is empty. " + LOOK_FIRST
     return None
 
@@ -132,26 +160,70 @@ def archive(data):
     os.chmod(dest, 0o660)
 
 
-def main(argv, stdin=sys.stdin, stdout=sys.stdout, now=None):
-    event = argv[1] if len(argv) > 1 else "PreToolUse"
+def deny_output(event, reason, stdout):
+    if event == "PermissionRequest":
+        out = {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "deny", "message": reason, "interrupt": False}}}
+    else:
+        out = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}
+    json.dump(out, stdout)
+
+
+def handle(event, stdin, stdout, now):
     data = json.load(stdin)
+    if not isinstance(data, dict):
+        raise ValueError("the hook input is not an object")
     if event in ("Stop", "SessionEnd"):
         archive(data)
         return 0
     tool, tool_input = data.get("tool_name", ""), data.get("tool_input", {}) or {}
+    if not isinstance(tool_input, dict):
+        raise ValueError("tool_input is not an object")
     if event == "PermissionRequest":
         reason = "no one answers prompts on this host; the request was logged and sent to cac"
         log("permission-prompt", tool, "permission-prompt", reason, json.dumps(tool_input)[:300])
-        out = {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "deny", "message": reason, "interrupt": False}}}
-        json.dump(out, stdout)
+        deny_output(event, reason, stdout)
         return 0
     denial = verdict(tool, tool_input, data.get("transcript_path", ""), now)
     if denial is None:
         return 0
     rule, reason = denial
     log("denied", tool, rule, reason, json.dumps(tool_input)[:300])
-    json.dump({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}, stdout)
+    deny_output(event, reason, stdout)
     return 0
+
+
+def main(argv, stdin=sys.stdin, stdout=sys.stdout, now=None):
+    """Fails closed: an error, a timeout or an input it cannot read is a denial, never a pass."""
+    event = argv[1] if len(argv) > 1 else "PreToolUse"
+
+    def too_slow(signum, frame):
+        raise TimeoutError("the guard ran out of its %d s" % TIME_BUDGET)
+
+    old = None
+    try:
+        old = signal.signal(signal.SIGALRM, too_slow)
+        signal.alarm(TIME_BUDGET)
+    except (ValueError, AttributeError):
+        pass
+    try:
+        return handle(event, stdin, stdout, now)
+    except Exception as err:
+        if event in ("Stop", "SessionEnd"):
+            return 0
+        reason = "the guard could not check this call (%s: %s); denied" % (type(err).__name__, str(err)[:120])
+        try:
+            log("denied", "", "guard-error", reason, "")
+        except Exception:
+            pass
+        deny_output(event, reason, stdout)
+        return 0
+    finally:
+        try:
+            signal.alarm(0)
+            if old is not None:
+                signal.signal(signal.SIGALRM, old)
+        except (ValueError, AttributeError):
+            pass
 
 
 if __name__ == "__main__":

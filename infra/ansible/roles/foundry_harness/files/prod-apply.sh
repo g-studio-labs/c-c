@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # The only way an unattended session writes to a production Supabase database with the full-access key.
-# apply_queue.py has already refused what cannot be undone (see its docstring); the checks here are a second lock.
-# It runs apply twice: the second run must succeed and verify must report the same state after both runs. Then it
-# logs every run with file hashes. The key is read from 1Password and never printed.
+# apply_queue.py has already refused what cannot be undone (parse-tree check and ensayo, see its docstring); here the
+# file only has to exist. apply.sql carries no transaction control: every call wraps the whole file in one
+# transaction (BEGIN ... COMMIT in a single request, since the Management API takes no psql flags), so the backup
+# always shares the change's transaction. It runs apply twice: the second run must succeed and verify must report the
+# same state after both runs. Then it logs every run with file hashes and how the package was rehearsed
+# (PROD_APPLY_ENSAYO: dynamic or static-only). The key is read from 1Password and never printed.
 #
 #   prod-apply.sh <project-ref> <package-dir> <cac-task-ref>        apply + re-apply + verify
 #   prod-apply.sh <project-ref> <package-dir> <cac-task-ref> restore
@@ -10,10 +13,6 @@ set -euo pipefail
 ref=${1:?project ref}; dir=${2:?package dir}; task=${3:?cac task ref}; mode=${4:-apply}
 log=${PROD_APPLY_LOG:-${PROD_APPLY_HOME:?PROD_APPLY_HOME is not set}/runs.jsonl}
 for f in apply.sql restore.sql verify.sql; do [ -s "$dir/$f" ] || { echo "REFUSED: $dir/$f missing" >&2; exit 2; }; done
-grep -qi 'dwit_backup\.' "$dir/apply.sql" || { echo "REFUSED: apply.sql saves no backup into dwit_backup.*" >&2; exit 2; }
-if grep -Eiq '\b(drop|truncate)\s+(table|schema)?\s*(if\s+exists\s+)?(public|app|auth|storage)\.' "$dir/apply.sql"; then
-  echo "REFUSED: apply.sql drops or truncates a live table; that goes to José" >&2; exit 2
-fi
 
 cache="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/prod-apply-full.token"
 if [ -s "$cache" ] && [ $(( $(date +%s) - $(stat -c %Y "$cache") )) -lt 43200 ]; then token=$(cat "$cache")
@@ -24,9 +23,9 @@ else
   (umask 077; printf '%s' "$token" > "$cache")
 fi
 
-run() {  # $1 = sql file; prints the API answer, fails on an SQL error
+run() {  # $1 = sql file, wrapped in one transaction; prints the API answer, fails on an SQL error
   local out
-  out=$(python3 -I -c 'import json,sys; print(json.dumps({"query": open(sys.argv[1]).read()}))' "$1" |
+  out=$(python3 -I -c 'import json,sys; print(json.dumps({"query": "begin;\n" + open(sys.argv[1]).read() + "\n;\ncommit;"}))' "$1" |
     curl -sS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
       -X POST "https://api.supabase.com/v1/projects/$ref/database/query" --data-binary @-)
   printf '%s\n' "$out"
@@ -45,7 +44,7 @@ else
   v=$(run "$dir/verify.sql") || [ $status != ok ] || status=verify-failed
   [ $status != ok ] || [ "$v1" = "$v" ] || status=reapply-changed-state
 fi
-python3 -I -c 'import json,sys; print(json.dumps(dict(zip(["at","ref","dir","task","mode","status","sha256","apply","reapply","verify","restore"], sys.argv[1:]))))' \
-  "$stamp" "$ref" "$(cd "$dir" && pwd -P)" "$task" "$mode" "$status" "$hashes" "$a1" "$a2" "$v" "$r" >> "$log"
+python3 -I -c 'import json,sys; print(json.dumps(dict(zip(["at","ref","dir","task","mode","status","sha256","apply","reapply","verify","restore","ensayo"], sys.argv[1:]))))' \
+  "$stamp" "$ref" "$(cd "$dir" && pwd -P)" "$task" "$mode" "$status" "$hashes" "$a1" "$a2" "$v" "$r" "${PROD_APPLY_ENSAYO:-unknown}" >> "$log"
 echo "status: $status"; echo "apply: $a1"; echo "reapply: $a2"; echo "verify: $v"; [ -z "$r" ] || echo "restore: $r"
 [ $status = ok ]

@@ -77,13 +77,30 @@ class ProdApply(unittest.TestCase):
         self.assertNotIn("APPLYMARK", calls)
         self.assertEqual(lines[0]["mode"], "restore")
 
-    def test_the_script_itself_refuses_an_apply_without_backup_or_that_drops_a_live_table(self):
-        for text, why in (("select 1;", "dwit_backup"), ("-- dwit_backup.t\ndrop table public.items;", "drops or truncates")):
-            with open(self.tmp.name + "/pkg/apply.sql", "w") as f:
-                f.write(text)
-            res, _ = self.run_script()
-            self.assertEqual(res.returncode, 2)
-            self.assertIn(why, res.stderr)
+    def test_every_call_is_wrapped_in_one_transaction(self):
+        res, _ = self.run_script()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        calls = read(self.tmp.name + "/calls.log")
+        bodies = [json.loads(b)["query"] for b in calls.splitlines() if b.strip()]
+        self.assertEqual(len(bodies), 4)
+        for body in bodies:
+            self.assertTrue(body.startswith("begin;\n"), body)
+            self.assertTrue(body.rstrip().endswith("commit;"), body)
+            self.assertEqual(body.count("begin;"), 1)
+
+    def test_restore_is_wrapped_too(self):
+        self.run_script("restore")
+        for line in read(self.tmp.name + "/calls.log").splitlines():
+            self.assertTrue(json.loads(line)["query"].startswith("begin;\n"))
+
+    def test_the_log_line_says_how_the_package_was_rehearsed(self):
+        _, lines = self.run_script(env={"PROD_APPLY_ENSAYO": "static-only"})
+        self.assertEqual(lines[0]["ensayo"], "static-only")
+
+    def test_a_package_missing_a_file_is_refused_before_anything_is_sent(self):
+        os.remove(self.tmp.name + "/pkg/restore.sql")
+        res, _ = self.run_script()
+        self.assertEqual(res.returncode, 2)
         self.assertFalse(os.path.exists(self.tmp.name + "/calls.log"))
 
     def test_the_key_is_never_printed(self):
