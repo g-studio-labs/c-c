@@ -155,7 +155,8 @@ class Rendered(unittest.TestCase):
                            "02c04eea",
                            "do not ask again point by point",
                            "1. money", "2. scope", "3. deleting client data", "4. messages to the client", "5. accounts only TCG can open",
-                           "context.checked", "AskUserQuestion", "needs only the recent lookup", "What the guard is for", "read its reason, and do what it says", "Publishing to Basecamp", "A session holds no Basecamp login"):
+                           "context.checked", "AskUserQuestion", "needs only the recent lookup", "What the guard is for", "read its reason, and do what it says", "Publishing to Basecamp", "A session holds no Basecamp login",
+                           "A message to TCG never asks for decisions", "money they pay, deleting client data, an account or an access only they can open"):
                 self.assertIn(phrase, text, (name, phrase))
         self.assertIn("/srv/acme/shared/apply-queue/pending", read(self.out + "/CLAUDE.md"))
         self.assertIn("/srv/acme/shared/inbox", read(self.out + "/round.md"))
@@ -169,6 +170,14 @@ class Rendered(unittest.TestCase):
                 f.write("OP_SERVICE_ACCOUNT_TOKEN=tok-invented\nFULL_ACCESS_OP_REF=op://v/i/c\n")
             code = (code.replace("{{ foundry_harness_apply_env }}", d + "/apply.env").replace("{{ foundry_root }}", d)
                     .replace("{{ foundry_prefix }}", "acme").replace("{{ foundry_harness_local_env_rel }}", ".config/acme/local.env"))
+            with open(d + "/apply.env", "w") as f:
+                f.write("OP_SERVICE_ACCOUNT_TOKEN=\"tok-invented\"\n")
+            with open(d + "/home/acme-ann/.config/acme/local.env", "w") as f:
+                f.write("OP_SERVICE_ACCOUNT_TOKEN=tok-invented\n")
+            out = subprocess.run(["python3", "-I", "-c", code], capture_output=True, text=True)
+            self.assertEqual(out.stdout.strip(), "1", "a quoted value in apply.env still matches")
+            with open(d + "/apply.env", "w") as f:
+                f.write("OP_SERVICE_ACCOUNT_TOKEN=tok-invented\nFULL_ACCESS_OP_REF=op://v/i/c\n")
             for body, expected in (("CAC_TOKEN=x\n", "0"), ("", "0"), ("OP_SERVICE_ACCOUNT_TOKEN=tok-invented\n", "1"), ("FULL_ACCESS_OP_REF=op://other\n", "1"),
                                    ("export X=1\nOP_SERVICE_ACCOUNT_TOKEN=\"tok-invented\"\n", "1")):
                 with open(d + "/home/acme-ann/.config/acme/local.env", "w") as f:

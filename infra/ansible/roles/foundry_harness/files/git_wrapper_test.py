@@ -83,6 +83,14 @@ class GitWrapper(unittest.TestCase):
         for args in (("push", "-u", "origin", "HEAD"), ("-C", self.repo, "push", "origin", "main", "side")):
             self.assertEqual(self.wrapped(*args).returncode, 1, args)
 
+    def test_a_push_whose_commits_cannot_be_listed_is_refused(self):
+        bare = os.path.join(self.tmp.name, "norepo")
+        os.makedirs(bare)
+        env = dict(self.env, GIT_CEILING_DIRECTORIES=self.tmp.name)
+        out = subprocess.run(["python3", "-I", WRAPPER, "push", "origin", "main"], cwd=bare, env=env, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("could not list the commits", out.stderr)
+
     def test_what_is_not_a_push_passes_through(self):
         self.commit("a", False)
         out = self.wrapped("log", "--oneline")

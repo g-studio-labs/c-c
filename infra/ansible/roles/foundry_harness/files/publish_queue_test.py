@@ -78,6 +78,7 @@ class Publish(unittest.TestCase):
             "draft empty": dict(files={"draft.md": "", "evidence.md": "ok"}),
             "draft too large": dict(files={"draft.md": "x" * (q.MAX_BYTES + 1), "evidence.md": "ok"}),
             "job is a list": dict(job=[]),
+            "draft is an absolute path": dict(job={"url": URL, "draft": "/etc/hostname", "evidence": "evidence.md", "task": "proj-12"}),
         }
         for name, kw in cases.items():
             run = Fake()
@@ -140,8 +141,20 @@ class Publish(unittest.TestCase):
         os.symlink(target, q.QUEUE + "/pending/link")
         self.assertEqual(q.main(), 0)
         self.assertFalse(os.path.lexists(q.QUEUE + "/pending/link"))
+        self.assertEqual(os.listdir(q.QUEUE + "/failed") if os.path.isdir(q.QUEUE + "/failed") else [], [], "the link was removed, not processed")
         self.assertTrue(os.path.exists(q.QUEUE + "/pending/unready"))
         self.assertTrue(os.path.exists(target + "/READY"))
+
+    def test_a_folder_in_a_package_is_refused(self):
+        d = self.job()
+        os.makedirs(d + "/sub")
+        self.assertEqual(q.process(d, run=Fake())[1], "refused")
+
+    def test_a_job_that_cannot_be_settled_loses_its_ready_marker(self):
+        d = self.job()
+        with unittest.mock.patch.object(q, "settle", side_effect=OSError("disk full")):
+            q.main()
+        self.assertFalse(os.path.exists(d + "/READY"))
 
     def test_the_staging_copy_is_private_and_removed(self):
         run = Fake()

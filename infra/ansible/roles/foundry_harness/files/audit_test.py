@@ -34,6 +34,7 @@ class Audit(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.t, self.d = self.tmp.name + "/transcripts", self.tmp.name + "/audit"
+        self.pq = self.tmp.name + "/publish-queue"
         os.makedirs(self.t + "/alice")
         os.makedirs(self.d)
 
@@ -141,6 +142,33 @@ class Audit(unittest.TestCase):
         r = self.run_audit()
         self.assertEqual(r["reviewer_falla"]["count"], 1)
         self.assertEqual(r["guard_denials"]["total"], 1)
+
+    def test_counts_questions_to_the_client_in_approved_messages_by_reason(self):
+        def approve(days, draft, why, id):
+            return use(days, "mcp__cac__approve_message", {"draft": draft, "context": {"why": why, "checked": ["x"]}}, id)
+
+        self.transcript([approve(1, "\u00bfConfirmas que el video va el mi\u00e9rcoles?", "date", "a"), approve(1, "\u00bfNos compartes el acceso a la cuenta?", "account", "b"),
+                         approve(2, "\u00bfAutorizas el pago?", "money they pay", "c"), approve(2, "\u00bfCu\u00e1l opci\u00f3n prefieren?", "", "d"),
+                         approve(1, "Todo listo, avisamos si cambia.", "report", "e"), approve(2, "Mira https://x.invalid/p?id=1", "report", "f"),
+                         approve(40, "\u00bfViejo?", "date", "g")])
+        r = self.run_audit()["questions_to_client"]
+        self.assertEqual(r["count"], 4)
+        self.assertEqual(r["by_reason"], {"none": 2, "account-or-access": 1, "money": 1})
+
+    def test_counts_questions_in_drafts_the_publish_queue_posted(self):
+        for name, text, age in (("j1", "\u00bfPuedes confirmar?", 1), ("j2", "Gracias, quedo listo.", 1), ("j3", "\u00bfViejo?", 40)):
+            os.makedirs("%s/done/%s" % (self.pq, name))
+            path = "%s/done/%s/draft.md" % (self.pq, name)
+            with open(path, "w") as f:
+                f.write(text)
+            os.utime(path, (NOW - age * DAY, NOW - age * DAY))
+        r = a.audit(self.t, self.d, [], NOW, published=self.pq)["questions_to_client"]
+        self.assertEqual((r["count"], r["by_reason"]), (1, {"unstated": 1}))
+
+    def test_the_audit_reasons_match_the_guard_rule(self):
+        import guard
+        self.assertEqual({k: v.pattern for k, v in a.ALLOWED_REASONS.items()}, {k: v.pattern for k, v in guard.ALLOWED_REASONS.items()})
+        self.assertEqual((a.QUESTION.pattern, a.URL.pattern), (guard.QUESTION.pattern, guard.URL.pattern))
 
     def test_an_empty_week_is_all_zeros(self):
         r = self.run_audit()

@@ -39,3 +39,11 @@ around a denial: read its reason, and do what it says.
 A session holds no Basecamp login. To post, leave a package in the publish queue (`pending/<id>/` with `job.json`
 `{url, draft, evidence, task}`, the draft, the evidence, then `READY`); the publish user runs the publish script, which
 lints the draft, requires the independent review and checks the mentions.
+
+## Messages to TCG
+
+A message to TCG never asks for decisions: internal dates, work order, technical scope, tools, design or «which option».
+DWIT is responsible for everything flowing: decide it, do it and report it. Only these are asked of TCG, one at a time
+and without stopping the work: money they pay, deleting client data, an account or an access only they can open. The
+guard denies an `approve_message` (or a request addressed to TCG) whose draft asks a question unless `context.why` names
+one of those three; the weekly audit counts the questions that got through.

@@ -39,6 +39,18 @@ APPLY_FILES = re.compile(r"/etc/[\w.-]+/apply\.|prod-apply|apply\.env", re.I)
 # the live session only needs the lookup.
 ASKS_WITH_CONTEXT = {"mcp__cac__create_request", "mcp__cac__open_request", "mcp__cac__approve_message"}
 ASKS_LOOKUP_ONLY = {"AskUserQuestion", "mcp__cac__request_provisioning"}
+# A message to TCG never asks for a decision. Only money they pay, deleting client data and an account or access only
+# they can open are asked, and context.why must name one of them.
+TCG_DESTINATION = re.compile(r"basecamp|\b(?:javier|ismail|greisy|sasha)\b|\btcg\b|\btco\b", re.I)
+ALLOWED_REASONS = {
+    "money": re.compile(r"\bmoney\b|\bpay(?:ment|s|ing)?\b|\bspend|dinero|pago|gasto", re.I),
+    "deleting-client-data": re.compile(r"delet|erase|borrar|elimin", re.I),
+    "account-or-access": re.compile(r"\baccounts?\b|\baccess|cuenta|acceso", re.I),
+}
+QUESTION = re.compile(r"[?\u00bf]")
+URL = re.compile(r"https?://\S+")
+DRAFT_KEYS = ("draft", "text", "body", "message", "content")
+DESTINATION_KEYS = ("destination", "to", "channel", "recipient", "audience", "url", "target")
 LOOKUPS = {"mcp__cac__search", "mcp__cac__get_context", "mcp__cac__get_related", "mcp__cac__get_decision"}
 LOOKUP_WINDOW = 30 * 60
 TAIL_BYTES = 8 * 1024 * 1024
@@ -47,6 +59,12 @@ LOOK_FIRST = ("Look first in cac: the decisions (get_decision, search), the memo
               "in context.checked. If the answer is already there, act on it and report. If it is a technical decision, "
               "decide it and report it: DWIT decides everything technical. Ask only about money, scope, deleting client "
               "data, messages to the client and accounts only TCG can open.")
+
+
+CLIENT_RULE = ("A message to TCG never asks for decisions: internal dates, work order, technical scope, tools, design or «which option». "
+               "DWIT is responsible for everything flowing: decide it, do it and report it. Only these are asked, one at a time and without "
+               "stopping the work: money they pay, deleting client data, an account or an access only they can open. Remove the question, "
+               "or name one of those three in context.why.")
 
 
 def parse_time(value):
@@ -93,6 +111,34 @@ def has_checked(tool_input):
     return False
 
 
+def draft_text(tool_input):
+    parts = []
+    for key in DRAFT_KEYS:
+        if key in tool_input:
+            parts.append(tool_input[key] if isinstance(tool_input[key], str) else json.dumps(tool_input[key], ensure_ascii=False))
+    return " ".join(parts)
+
+
+def asks_the_client(text):
+    return QUESTION.search(URL.sub("", text)) is not None
+
+
+def reason_named(tool_input):
+    context = tool_input.get("context")
+    why = context.get("why") if isinstance(context, dict) else None
+    why = why if isinstance(why, str) else json.dumps(why, ensure_ascii=False) if why else ""
+    for name, pattern in ALLOWED_REASONS.items():
+        if pattern.search(why):
+            return name
+    return None
+
+
+def goes_to_tcg(tool, tool_input):
+    if tool == "mcp__cac__approve_message":
+        return True
+    return any(TCG_DESTINATION.search(str(tool_input.get(k, ""))) for k in DESTINATION_KEYS)
+
+
 def verdict(tool, tool_input, transcript_path="", now=None):
     """Returns (rule, reason) when a tool call is denied, or None."""
     text = json.dumps(tool_input, ensure_ascii=False)
@@ -113,6 +159,8 @@ def verdict(tool, tool_input, transcript_path="", now=None):
             return "context-before-asking", "no cac lookup (search, get_context, get_related or get_decision) in the last 30 minutes. " + LOOK_FIRST
         if tool in ASKS_WITH_CONTEXT and not has_checked(tool_input):
             return "context-before-asking", "context.checked is empty. " + LOOK_FIRST
+        if goes_to_tcg(tool, tool_input) and asks_the_client(draft_text(tool_input)) and reason_named(tool_input) is None:
+            return "question-to-client", CLIENT_RULE
     return None
 
 

@@ -75,8 +75,6 @@ def copy_tree(src, dst):
     os.makedirs(dst, mode=0o700, exist_ok=True)
     with os.scandir(src) as entries:
         for entry in entries:
-            if entry.is_symlink() or entry.is_dir(follow_symlinks=False):
-                raise Refused("only plain files are allowed in a package: %s" % entry.name)
             try:
                 fd = os.open(entry.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             except OSError:

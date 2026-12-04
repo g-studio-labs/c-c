@@ -64,7 +64,7 @@ class Guard(unittest.TestCase):
     def test_basecamp_comments_only_through_publish(self):
         for cmd in ["basecamp comments create --body x", "cd x && basecamp --json comment create 1", "BASECAMP=1 basecamp comments create"]:
             self.assertTrue(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
-        for cmd in ["/srv/acme/shared/tcg-reply/publish.sh https://x draft.md ev.md t --seen now", "basecamp comments list 1", "basecamp search foo"]:
+        for cmd in ["/srv/acme/shared/acme-reply/publish.sh https://x draft.md ev.md t --seen now", "basecamp comments list 1", "basecamp search foo"]:
             self.assertFalse(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
 
     def test_commits_are_always_signed(self):
@@ -188,6 +188,50 @@ class Seal(unittest.TestCase):
         self.assertFalse(denied(run("PreToolUse", "mcp__cac__send_message", {}, "")[0]))
 
 
+class ClientQuestions(unittest.TestCase):
+    """The rule of 04-12: a message to TCG never asks for decisions."""
+
+    def approve(self, draft, why, destination=None, tool="mcp__cac__approve_message"):
+        tool_input = {"draft": draft, "context": {"why": why, "checked": ["thread read"], "ifYes": "y", "ifNo": "n"}}
+        if destination:
+            tool_input["destination"] = destination
+        with tempfile.TemporaryDirectory() as d:
+            return run("PreToolUse", tool, tool_input, transcript(d, [(60, "mcp__cac__search")]))[0]
+
+    def test_a_question_about_a_date_is_denied_with_the_rule(self):
+        answer = self.approve("\u00bfConfirmas que el video va el mi\u00e9rcoles?", "confirm the delivery date")
+        self.assertTrue(denied(answer))
+        self.assertIn("never asks for decisions", answer["hookSpecificOutput"]["permissionDecisionReason"])
+
+    def test_a_question_for_an_account_with_the_reason_named_is_allowed(self):
+        self.assertFalse(denied(self.approve("\u00bfNos compartes el acceso a la cuenta de Vercel?", "account")))
+
+    def test_each_of_the_three_reasons_is_accepted_and_nothing_else(self):
+        for why in ("money they pay", "deleting client data", "an access only they can open"):
+            self.assertFalse(denied(self.approve("\u00bfAutorizas el pago?", why)), why)
+        for why in ("scope", "which option is better", "", "design choice"):
+            self.assertTrue(denied(self.approve("\u00bfCu\u00e1l opci\u00f3n prefieres?", why)), why)
+
+    def test_a_question_with_only_the_opening_mark_still_counts(self):
+        self.assertTrue(denied(self.approve("\u00bfConfirmas la fecha", "date")))
+
+    def test_a_message_without_a_question_is_not_checked(self):
+        self.assertFalse(denied(self.approve("El video va el mi\u00e9rcoles. Avisamos si cambia.", "report")))
+
+    def test_a_question_mark_inside_a_link_is_not_a_question(self):
+        self.assertFalse(denied(self.approve("Mira https://example.invalid/page?id=3 y dinos si algo falla.", "report")))
+
+    def test_a_request_is_checked_only_when_its_destination_is_tcg(self):
+        for destination in ("Basecamp thread", "email to Javier", "Ismail", "greisy"):
+            self.assertTrue(denied(self.approve("\u00bfCu\u00e1ndo lo entregamos?", "date", destination, tool="mcp__cac__create_request")), destination)
+        self.assertFalse(denied(self.approve("\u00bfCu\u00e1ndo lo entregamos?", "date", "Jose", tool="mcp__cac__create_request")))
+
+    def test_the_check_comes_after_the_lookup_rule(self):
+        with tempfile.TemporaryDirectory() as d:
+            answer = run("PreToolUse", "mcp__cac__approve_message", {"draft": "\u00bfOk?", "context": {"why": "date", "checked": ["x"]}}, transcript(d, []))[0]
+        self.assertIn("Look first in cac", answer["hookSpecificOutput"]["permissionDecisionReason"])
+
+
 class FailClosed(unittest.TestCase):
     """Any error in the hook is a denial: Claude Code lets a call through when a hook exits with anything but 0 or 2."""
 
@@ -211,7 +255,11 @@ class FailClosed(unittest.TestCase):
     def test_bytes_that_are_not_utf8_are_skipped_not_fatal(self):
         good = json.dumps({"type": "assistant", "timestamp": stamp(60), "message": {"content": [{"type": "tool_use", "id": "t", "name": "mcp__cac__search", "input": {}}]}})
         self.assertTrue(denied(self.ask_with_transcript_lines([], raw=b"\xff\xfe half written")))
-        self.assertFalse(denied(self.ask_with_transcript_lines([good], raw=b"\xff\xfe half written")))
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "t.jsonl")
+            with open(path, "wb") as f:
+                f.write(b"\xff\xfe half written\n" + good.encode() + b"\n")
+            self.assertFalse(denied(run("PreToolUse", "mcp__cac__create_request", self.GOOD, path)[0]))
 
     def test_input_that_is_not_a_json_object_is_denied(self):
         for event in ("PreToolUse", "PermissionRequest"):

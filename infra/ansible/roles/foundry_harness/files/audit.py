@@ -13,6 +13,8 @@ and prints one JSON object with the counts and a few examples of each, for promp
   guard_denials       by rule
   reviewer_falla      a reviewer verdict FALLA, by the cause it names
   usage_limit_stops   transcript lines where the run stopped on Claude's usage limit
+  questions_to_client a message published or approved for TCG that asks a question, by the reason named in context.why
+                      (money, deleting-client-data, account-or-access, or none: DWIT must not ask TCG for decisions)
   retractions         a session said done and later reopened it (a task moved back, or a «reopened» message)
 """
 import datetime
@@ -34,6 +36,13 @@ DONE_CLAIM = re.compile(r"estado:\s*listo|status:\s*done|\bdone\b|\blisto\b|\bhe
 REOPENED = re.compile(r"reabr(?:o|í|imos|ir)|reopen(?:ed|ing)?|me equivoqu|no estaba (?:listo|hecho|terminad[oa])|i was wrong|not actually done", re.I)
 OPEN_STATES = {"open", "pending", "in_progress"}
 DONE_STATES = {"done", "closed"}
+ALLOWED_REASONS = {
+    "money": re.compile(r"\bmoney\b|\bpay(?:ment|s|ing)?\b|\bspend|dinero|pago|gasto", re.I),
+    "deleting-client-data": re.compile(r"delet|erase|borrar|elimin", re.I),
+    "account-or-access": re.compile(r"\baccounts?\b|\baccess|cuenta|acceso", re.I),
+}
+QUESTION = re.compile(r"[?\u00bf]")
+URL = re.compile(r"https?://\S+")
 MIN_KEYWORDS, MIN_OVERLAP = 3, 0.6
 EXAMPLES = 5
 
@@ -92,9 +101,34 @@ def question_text(name, tool_input):
     return " ".join([str(tool_input.get("summary", "")), json.dumps(body, ensure_ascii=False) if body else ""])
 
 
+def asks_the_client(text):
+    return QUESTION.search(URL.sub("", text)) is not None
+
+
+def reason_of(why):
+    why = why if isinstance(why, str) else json.dumps(why, ensure_ascii=False) if why else ""
+    return next((name for name, pattern in ALLOWED_REASONS.items() if pattern.search(why)), "none")
+
+
+def scan_published(queue, since):
+    """Drafts the publish user posted in the window that ask TCG something. The queue does not record why."""
+    found = []
+    for path in sorted(glob.glob(os.path.join(queue, "done", "*", "draft.md"))):
+        try:
+            if os.path.getmtime(path) < since:
+                continue
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            continue
+        if asks_the_client(text):
+            found.append({"where": os.path.basename(os.path.dirname(path)), "reason": "unstated", "question": snippet(text)})
+    return found
+
+
 def scan_transcript(path, since):
     """Findings of one transcript, all of them inside the window."""
-    out = {"already_in_cac": [], "falla": [], "usage_limit": [], "retractions": []}
+    out = {"already_in_cac": [], "falla": [], "usage_limit": [], "retractions": [], "client_questions": []}
     lookups, results, done_claimed, done_tasks = {}, [], False, set()
     for entry in read_jsonl(path):
         at = parse_time(entry.get("timestamp"))
@@ -112,6 +146,11 @@ def scan_transcript(path, since):
                     words = keywords(question_text(name, tool_input))
                     if len(words) >= MIN_KEYWORDS and any(len(words & keywords(r)) / len(words) >= MIN_OVERLAP for r in results):
                         out["already_in_cac"].append(dict(where, question=snippet(question_text(name, tool_input))))
+                elif name == "mcp__cac__approve_message" and recent:
+                    draft = " ".join(str(tool_input.get(k, "")) for k in ("draft", "text", "body", "message", "content"))
+                    context = tool_input.get("context")
+                    if asks_the_client(draft):
+                        out["client_questions"].append(dict(where, reason=reason_of(context.get("why") if isinstance(context, dict) else None), question=snippet(draft)))
                 elif name == "mcp__cac__update_task":
                     task, status = tool_input.get("id"), tool_input.get("status")
                     if status in DONE_STATES:
@@ -178,14 +217,16 @@ def summarize(items):
     return {"count": len(items), "examples": items[:EXAMPLES]}
 
 
-def audit(transcripts, audit_dir, requests, now, days=7):
+def audit(transcripts, audit_dir, requests, now, days=7, published=""):
     since = now - days * 86400
-    found = {"already_in_cac": [], "falla": [], "usage_limit": [], "retractions": []}
+    found = {"already_in_cac": [], "falla": [], "usage_limit": [], "retractions": [], "client_questions": []}
     sessions = 0
     for path in sorted(glob.glob(os.path.join(transcripts, "*", "*.jsonl"))):
         sessions += 1
         for k, v in scan_transcript(path, since).items():
             found[k] += v
+    if published:
+        found["client_questions"] += scan_published(published, since)
     denials = []
     for path in sorted(glob.glob(os.path.join(audit_dir, "denials-*.jsonl"))):
         denials += [d for d in read_jsonl(path) if (parse_time(d.get("at")) or 0) >= since]
@@ -201,6 +242,7 @@ def audit(transcripts, audit_dir, requests, now, days=7):
         "reviewer_falla": {"count": len(found["falla"]), "by_cause": group(found["falla"], "cause"), "examples": found["falla"][:EXAMPLES]},
         "usage_limit_stops": summarize(found["usage_limit"]),
         "retractions": summarize(found["retractions"]),
+        "questions_to_client": {"count": len(found["client_questions"]), "by_reason": group(found["client_questions"], "reason"), "examples": found["client_questions"][:EXAMPLES]},
     }
 
 
@@ -217,7 +259,8 @@ def main(argv, env=os.environ, now=None, fetch=fetch_requests, out=sys.stdout):
     else:
         note = "CAC_TOKEN missing: the request counts are empty"
     report = audit(env.get("SESSION_TRANSCRIPTS", shared + "/transcripts"), env.get("SESSION_AUDIT_DIR", shared + "/audit"), requests,
-                   datetime.datetime.now(datetime.timezone.utc).timestamp() if now is None else now, days)
+                   datetime.datetime.now(datetime.timezone.utc).timestamp() if now is None else now, days,
+                   env.get("SESSION_PUBLISH_QUEUE", shared + "/publish-queue"))
     if note:
         report["notes"] = [note]
     json.dump(report, out, ensure_ascii=False, indent=1)

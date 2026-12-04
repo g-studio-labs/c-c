@@ -154,6 +154,38 @@ class Queue(Base):
         self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-apply.sh"))
         self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-deploy-fn.sh"))
 
+    def test_each_validation_failure_is_refused_for_its_own_reason(self):
+        cases = [
+            ("ref is not a project ref", {"ref": "x;rm -rf /"}),
+            ("task is not a cac ref", {"task": "not a task"}),
+            ("unknown mode", {"mode": "drop"}),
+            ("migrations is not a directory", {"migrations": "nope"}),
+            ("path leaves the job directory", {"migrations": "../../.."}),
+        ]
+        for i, (reason, extra) in enumerate(cases):
+            shutil.rmtree(q.QUEUE, ignore_errors=True)
+            self.sql_job("c%d" % i, extra=extra)
+            q.main()
+            self.assertIn(reason, self.result(), reason)
+        shutil.rmtree(q.QUEUE, ignore_errors=True)
+        self.job("f", {"kind": "fn", "ref": REF, "task": "proj-12", "function": "f", "source": "../../etc"}, files=["src/x"])
+        q.main()
+        self.assertIn("path leaves the job directory", self.result())
+
+    def test_a_crash_of_the_static_check_refuses_the_package(self):
+        with mock.patch.object(q.sqlcheck, "check_apply_sql", side_effect=RuntimeError("boom")):
+            self.sql_job()
+            q.main()
+        self.assertIn("check-error", self.result())
+        self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-apply.sh"))
+
+    def test_an_ensayo_that_cannot_run_refuses_the_package(self):
+        with mock.patch.object(q.ensayo, "rehearse", side_effect=ensayo.EnsayoError("no server")):
+            self.sql_job()
+            q.main()
+        self.assertIn("ensayo-error: no server", self.result())
+        self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-apply.sh"))
+
     def test_a_function_job_passes_function_source_and_mode(self):
         self.job("a", {"kind": "fn", "ref": REF, "task": "proj-12", "function": "my-fn", "source": "src", "mode": "dry-run"}, files=["src/x"])
         q.main()
@@ -229,6 +261,7 @@ class Queue(Base):
         self.assertFalse(os.path.lexists(q.QUEUE + "/pending/x"))
         self.assertTrue(os.path.exists(target + "/READY"), "the target is not touched")
         self.assertEqual(len(os.listdir(q.QUEUE + "/done")), 1)
+        self.assertEqual(os.listdir(q.QUEUE + "/failed") if os.path.isdir(q.QUEUE + "/failed") else [], [], "the link was removed, not processed")
 
     def test_a_job_that_cannot_be_settled_loses_its_ready_marker(self):
         d = self.sql_job()
@@ -357,6 +390,23 @@ class Protocol(Base):
     def test_refuses_a_dropped_trigger_without_its_definition_saved(self):
         self.refused("trigger t on items without saving", apply=APPLY.replace("pg_get_triggerdef", "pg_get_x"))
 
+    def test_a_definition_saved_without_naming_the_table_is_not_the_backup_of_a_trigger_on_it(self):
+        sneaky = APPLY.replace("where tgname = 't' and tgrelid = 'public.items'::regclass", "where tgname = 't'")
+        self.refused("trigger t on items without saving", apply=sneaky)
+
+    def test_refuses_an_altered_function_without_its_definition_saved(self):
+        self.refused("no-definition-backup", apply=BACKUP + "alter function public.f() security definer;")
+
+    def test_select_into_a_backup_table_counts_as_a_row_backup(self):
+        self.accepted(apply="select * into dwit_backup.items_1 from public.items;\nupdate public.items set label = 'x' where id = 1;")
+
+    def test_refuses_a_function_body_that_is_not_valid_sql(self):
+        self.refused("parse-error", apply=BACKUP + "create function pg_temp.g() returns void language sql as $$ selec 1 $$;")
+        self.refused("parse-error", apply=BACKUP + "do $$ begin selec 1; end $$;")
+
+    def test_refuses_a_file_with_only_comments(self):
+        self.refused("parse-error", apply="-- nothing to do\n")
+
     def test_refuses_an_altered_policy_without_its_definition_saved(self):
         self.refused("policy q on items without saving", apply=APPLY + "alter policy q on public.items using (true);")
 
@@ -452,6 +502,12 @@ class Ensayo(unittest.TestCase):
 
     def test_a_second_apply_that_changes_the_state_is_refused(self):
         engine = FakeEngine(states=[("schema", "rows-1"), ("schema", "rows-2")])
+        self.assertIn("reapply-not-noop", self.run_ensayo(engine)["reasons"][0])
+
+    def test_a_second_apply_that_changes_only_the_schema_is_refused(self):
+        engine = FakeEngine()
+        dumps = iter(["schema-1", "schema-2"])
+        engine.schema_dump = lambda: next(dumps)
         self.assertIn("reapply-not-noop", self.run_ensayo(engine)["reasons"][0])
 
     def test_a_drop_or_truncate_the_triggers_saw_is_refused(self):
