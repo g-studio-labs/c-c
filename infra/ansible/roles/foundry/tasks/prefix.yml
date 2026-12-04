@@ -7,32 +7,11 @@
 # gid) and each user (name, uid) the role created. A group or user that
 # already exists and is not in the record with the same id is refused, and
 # teardown deletes only what the record lists. foundry_adopt=true writes the
-# record once for a host built before it existed (adopt.yml).
+# record once for a host built before it existed (adopt.yml, imported only by
+# main.yml, never by teardown or the teardown verify).
 # Checked before anything else runs.
-- name: Groups and users of the host
-  ansible.builtin.getent: {database: group}
-  check_mode: false
-
-- name: Accounts of the host
-  ansible.builtin.getent: {database: passwd}
-  check_mode: false
-
-# The denylist is only an early, readable error: the record is the gate.
-- name: The prefix is a short lowercase name and every name derives from it
-  ansible.builtin.assert:
-    that:
-      - foundry_prefix is regex('[a-z][a-z0-9]{1,15}', match_type='fullmatch')
-      - foundry_prefix not in ['root', 'sudo', 'wheel', 'adm', 'admin', 'disk', 'docker', 'lxd', 'shadow', 'staff', 'kvm', 'users', 'video', 'audio', 'tty', 'dialout', 'cdrom', 'floppy', 'plugdev', 'netdev', 'operator', 'systemd', 'daemon', 'bin', 'sys', 'man', 'mail', 'lp', 'games', 'nobody', 'nogroup', 'render', 'input', 'libvirt', 'podman', 'crontab', 'utmp', 'onepassword']
-      - foundry_mount == '/srv'
-      - foundry_root == foundry_mount ~ '/' ~ foundry_prefix
-      - foundry_group == foundry_prefix
-      - foundry_shell == '/usr/local/bin/' ~ foundry_prefix ~ '-shell'
-    fail_msg: "foundry_prefix must fully match [a-z][a-z0-9]{1,15}, not be a well-known system group, and foundry_mount, foundry_root, foundry_group and foundry_shell must be the ones derived from it."
-    quiet: true
-
-- name: Adoption of a host the role built before the record existed
-  ansible.builtin.import_tasks: adopt.yml
-  when: foundry_adopt | default(false) | bool
+- name: Groups, accounts and names of the host
+  ansible.builtin.import_tasks: names.yml
 
 - name: Record of what the role created
   ansible.builtin.stat: {path: "{{ foundry_root }}/.{{ foundry_prefix }}-owned.json"}

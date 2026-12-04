@@ -56,6 +56,15 @@ jobs:
         with:
           workspaces: "./mcp -> target"
 
+      # The foundry role's behaviour tests run its task files with Ansible: in CI
+      # a missing ansible-playbook fails them instead of skipping them.
+      - name: ansible-core and collections for the foundry tests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ansible"
+          "$RUNNER_TEMP/ansible/bin/pip" install --quiet "ansible-core>=2.20,<2.21"
+          "$RUNNER_TEMP/ansible/bin/ansible-galaxy" collection install -r ../infra/ansible/requirements.yml -p ../infra/ansible/collections
+          echo "ANSIBLE_PLAYBOOK=$RUNNER_TEMP/ansible/bin/ansible-playbook" >> "$GITHUB_ENV"
+
       - name: Test
         run: cargo test --locked
 

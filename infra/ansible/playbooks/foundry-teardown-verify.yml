@@ -8,6 +8,12 @@
   vars_files:
     - ../roles/foundry/defaults/main.yml
   tasks:
+    - name: Adoption is not part of a verify
+      ansible.builtin.assert:
+        that: not (foundry_adopt | default(false) | bool)
+        fail_msg: "foundry_adopt=true is only for playbooks/foundry-site.yml; a verify never writes anything."
+        quiet: true
+
     - name: Prefix of every name on the host
       ansible.builtin.import_tasks: ../roles/foundry/tasks/prefix.yml
 

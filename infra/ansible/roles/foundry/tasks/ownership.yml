@@ -2,7 +2,8 @@
 # The verdict on ownership. Needs the getent facts and foundry_owned (the parsed
 # record, {} when there is none). A group or user of the role that exists must
 # be in the record with the same gid or uid; every user the record lists must
-# still have its uid if it exists.
+# still have its uid if it exists. A dry run with foundry_adopt=true forgives
+# the verdict only while there is no record (adopt.yml has checked the host).
 - name: Groups and users that exist and are not the role's
   ansible.builtin.set_fact:
     foundry_unowned: >-
@@ -18,6 +19,6 @@
 
 - name: Everything that exists already is the role's
   ansible.builtin.assert:
-    that: foundry_unowned | length == 0 or (foundry_adopt | default(false) | bool and ansible_check_mode)
+    that: foundry_unowned | length == 0 or (foundry_adopt | default(false) | bool and ansible_check_mode and not foundry_record_stat.stat.exists)
     fail_msg: "Not created by this role (no matching entry in {{ foundry_root }}/.{{ foundry_prefix }}-owned.json): {{ foundry_unowned }}. Nothing was changed. For a host built by an earlier version of the role, run once with -e foundry_adopt=true."
     quiet: true

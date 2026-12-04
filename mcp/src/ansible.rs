@@ -3541,32 +3541,11 @@ playbooks:
 # gid) and each user (name, uid) the role created. A group or user that
 # already exists and is not in the record with the same id is refused, and
 # teardown deletes only what the record lists. foundry_adopt=true writes the
-# record once for a host built before it existed (adopt.yml).
+# record once for a host built before it existed (adopt.yml, imported only by
+# main.yml, never by teardown or the teardown verify).
 # Checked before anything else runs.
-- name: Groups and users of the host
-  ansible.builtin.getent: {database: group}
-  check_mode: false
-
-- name: Accounts of the host
-  ansible.builtin.getent: {database: passwd}
-  check_mode: false
-
-# The denylist is only an early, readable error: the record is the gate.
-- name: The prefix is a short lowercase name and every name derives from it
-  ansible.builtin.assert:
-    that:
-      - foundry_prefix is regex('[a-z][a-z0-9]{1,15}', match_type='fullmatch')
-      - foundry_prefix not in ['root', 'sudo', 'wheel', 'adm', 'admin', 'disk', 'docker', 'lxd', 'shadow', 'staff', 'kvm', 'users', 'video', 'audio', 'tty', 'dialout', 'cdrom', 'floppy', 'plugdev', 'netdev', 'operator', 'systemd', 'daemon', 'bin', 'sys', 'man', 'mail', 'lp', 'games', 'nobody', 'nogroup', 'render', 'input', 'libvirt', 'podman', 'crontab', 'utmp', 'onepassword']
-      - foundry_mount == '/srv'
-      - foundry_root == foundry_mount ~ '/' ~ foundry_prefix
-      - foundry_group == foundry_prefix
-      - foundry_shell == '/usr/local/bin/' ~ foundry_prefix ~ '-shell'
-    fail_msg: "foundry_prefix must fully match [a-z][a-z0-9]{1,15}, not be a well-known system group, and foundry_mount, foundry_root, foundry_group and foundry_shell must be the ones derived from it."
-    quiet: true
-
-- name: Adoption of a host the role built before the record existed
-  ansible.builtin.import_tasks: adopt.yml
-  when: foundry_adopt | default(false) | bool
+- name: Groups, accounts and names of the host
+  ansible.builtin.import_tasks: names.yml
 
 - name: Record of what the role created
   ansible.builtin.stat: {path: "{{ foundry_root }}/.{{ foundry_prefix }}-owned.json"}
@@ -3587,11 +3566,38 @@ playbooks:
 - name: Ownership of what exists already
   ansible.builtin.import_tasks: ownership.yml
 "####);
+        pinned("names.yml", r####"---
+# Reads the groups and accounts of the host and checks the names every other
+# task builds paths, users and a group from. Server config vars reach the play
+# as host vars and win over the role defaults, so each derived name is checked.
+# The denylist is only an early, readable error: the record is the gate.
+- name: Groups and users of the host
+  ansible.builtin.getent: {database: group}
+  check_mode: false
+
+- name: Accounts of the host
+  ansible.builtin.getent: {database: passwd}
+  check_mode: false
+
+- name: The prefix is a short lowercase name and every name derives from it
+  ansible.builtin.assert:
+    that:
+      - foundry_prefix is regex('[a-z][a-z0-9]{1,15}', match_type='fullmatch')
+      - foundry_prefix not in ['root', 'sudo', 'wheel', 'adm', 'admin', 'disk', 'docker', 'lxd', 'shadow', 'staff', 'kvm', 'users', 'video', 'audio', 'tty', 'dialout', 'cdrom', 'floppy', 'plugdev', 'netdev', 'operator', 'systemd', 'daemon', 'bin', 'sys', 'man', 'mail', 'lp', 'games', 'nobody', 'nogroup', 'render', 'input', 'libvirt', 'podman', 'crontab', 'utmp', 'onepassword']
+      - foundry_mount == '/srv'
+      - foundry_root == foundry_mount ~ '/' ~ foundry_prefix
+      - foundry_group == foundry_prefix
+      - foundry_shell == '/usr/local/bin/' ~ foundry_prefix ~ '-shell'
+    fail_msg: "foundry_prefix must fully match [a-z][a-z0-9]{1,15}, not be a well-known system group, and foundry_mount, foundry_root, foundry_group and foundry_shell must be the ones derived from it."
+    quiet: true
+
+"####);
         pinned("ownership.yml", r####"---
 # The verdict on ownership. Needs the getent facts and foundry_owned (the parsed
 # record, {} when there is none). A group or user of the role that exists must
 # be in the record with the same gid or uid; every user the record lists must
-# still have its uid if it exists.
+# still have its uid if it exists. A dry run with foundry_adopt=true forgives
+# the verdict only while there is no record (adopt.yml has checked the host).
 - name: Groups and users that exist and are not the role's
   ansible.builtin.set_fact:
     foundry_unowned: >-
@@ -3607,7 +3613,7 @@ playbooks:
 
 - name: Everything that exists already is the role's
   ansible.builtin.assert:
-    that: foundry_unowned | length == 0 or (foundry_adopt | default(false) | bool and ansible_check_mode)
+    that: foundry_unowned | length == 0 or (foundry_adopt | default(false) | bool and ansible_check_mode and not foundry_record_stat.stat.exists)
     fail_msg: "Not created by this role (no matching entry in {{ foundry_root }}/.{{ foundry_prefix }}-owned.json): {{ foundry_unowned }}. Nothing was changed. For a host built by an earlier version of the role, run once with -e foundry_adopt=true."
     quiet: true
 "####);
@@ -3616,7 +3622,10 @@ playbooks:
 # existed. Only when the group and the users are exactly what the role would
 # create (prefix, foundry_users, foundry_shell) and nothing else; the one
 # tolerated extra is <prefix>-apply as a supplementary member, the session
-# harness account, which is never recorded. An existing record is left alone.
+# harness account, which is never recorded. The group must hold at least one of
+# those users: an empty or unrelated group (sgx, crontab...) is never adopted.
+# An existing record is left alone. Only main.yml imports this file, after
+# names.yml (the getent facts and the derived names it checks).
 - name: Record already there
   ansible.builtin.stat: {path: "{{ foundry_root }}/.{{ foundry_prefix }}-owned.json"}
   register: foundry_adopt_stat
@@ -3624,6 +3633,7 @@ playbooks:
 
 - name: The accounts the role would have created
   ansible.builtin.set_fact:
+    foundry_adopt_all: "{{ foundry_users | map(attribute='name') | map('regex_replace', '^', foundry_prefix ~ '-') | list }}"
     foundry_adopt_names: "{{ foundry_users | map(attribute='name') | map('regex_replace', '^', foundry_prefix ~ '-') | select('in', ansible_facts['getent_passwd']) | sort | list }}"
     foundry_adopt_gid: "{{ (ansible_facts['getent_group'].get(foundry_group) or ['', ''])[1] }}"
 
@@ -3631,11 +3641,12 @@ playbooks:
   ansible.builtin.assert:
     that:
       - foundry_adopt_gid != ''
-      - ansible_facts['getent_group'][foundry_group][2].split(',') | reject('equalto', '') | difference([foundry_prefix ~ '-apply']) | length == 0
+      - foundry_adopt_names | length > 0
+      - ansible_facts['getent_group'][foundry_group][2].split(',') | reject('equalto', '') | difference(foundry_adopt_all + [foundry_prefix ~ '-apply']) | length == 0
       - ansible_facts['getent_passwd'] | dict2items | selectattr('value.2', 'equalto', foundry_adopt_gid) | map(attribute='key') | sort | list == foundry_adopt_names
       - foundry_adopt_names | map('extract', ansible_facts['getent_passwd']) | map(attribute='5') | unique | difference([foundry_shell]) | length == 0
       - foundry_adopt_names | map('extract', ansible_facts['getent_passwd']) | map(attribute='4') | list == foundry_adopt_names | map('regex_replace', '^', foundry_root ~ '/home/') | list
-    fail_msg: "Nothing adopted: the group {{ foundry_group }} must exist, hold no member but {{ foundry_prefix }}-apply, be the primary group of exactly the {{ foundry_prefix }}-<name> users of foundry_users that exist, and those users must have shell {{ foundry_shell }} and home under {{ foundry_root }}/home."
+    fail_msg: "Nothing adopted: the group {{ foundry_group }} must exist, hold no member but those users and {{ foundry_prefix }}-apply, be the primary group of at least one and exactly the {{ foundry_prefix }}-<name> users of foundry_users that exist, and those users must have shell {{ foundry_shell }} and home under {{ foundry_root }}/home."
     quiet: true
   when: not foundry_adopt_stat.stat.exists
 
@@ -3653,18 +3664,28 @@ playbooks:
 
     #[test]
     fn the_prefix_is_checked_before_anything_else() {
+        let names = foundry_tasks("names.yml");
+        let door = task_named(&names, "The prefix is a short lowercase name and every name derives from it");
+        assert_eq!(task_keys(door), ["ansible.builtin.assert", "name"], "no ignore_errors, failed_when or when on the door");
+        assert!(that_of(door)[0].contains("match_type='fullmatch'"), "`$` lets a trailing newline through");
         let prefix = foundry_tasks("prefix.yml");
-        let names = task_named(&prefix, "The prefix is a short lowercase name and every name derives from it");
-        assert_eq!(task_keys(names), ["ansible.builtin.assert", "name"], "no ignore_errors, failed_when or when on the door");
-        assert!(that_of(names)[0].contains("match_type='fullmatch'"), "`$` lets a trailing newline through");
-        assert!(task_position(&prefix, "The prefix is a short lowercase name and every name derives from it") < task_position(&prefix, "Adoption of a host the role built before the record existed"));
+        assert_eq!(prefix[0]["ansible.builtin.import_tasks"].as_str(), Some("names.yml"));
         assert!(task_position(&prefix, "Read the record") < task_position(&prefix, "Ownership of what exists already"));
-        let main = yaml(&std::fs::read_to_string(ansible_root().join("roles/foundry/tasks/main.yml")).unwrap());
-        assert_eq!(main[0]["ansible.builtin.import_tasks"].as_str(), Some("prefix.yml"));
+        assert!(prefix.iter().all(|t| t["ansible.builtin.import_tasks"].as_str() != Some("adopt.yml")), "prefix.yml is shared with teardown and its verify: it never adopts");
+        let main = foundry_tasks("main.yml");
+        assert_eq!(main[0]["ansible.builtin.import_tasks"].as_str(), Some("names.yml"), "adoption writes under a root that names.yml has checked");
+        assert_eq!(main[1]["ansible.builtin.import_tasks"].as_str(), Some("adopt.yml"), "adoption comes before the verdict, in apply only");
+        assert_eq!(main[1]["when"].as_str(), Some("foundry_adopt | default(false) | bool"));
+        assert_eq!(main[2]["ansible.builtin.import_tasks"].as_str(), Some("prefix.yml"));
         let teardown = foundry_tasks("teardown.yml");
-        assert_eq!(teardown[0]["ansible.builtin.import_tasks"].as_str(), Some("prefix.yml"), "teardown builds paths from the prefix: check it first");
+        assert_eq!(teardown[0]["ansible.builtin.assert"]["that"].as_str(), Some("not (foundry_adopt | default(false) | bool)"), "a teardown never adopts");
+        assert_eq!(teardown[1]["ansible.builtin.import_tasks"].as_str(), Some("prefix.yml"), "teardown builds paths from the prefix: check it first");
         let verify = yaml(&std::fs::read_to_string(ansible_root().join("playbooks/foundry-teardown-verify.yml")).unwrap());
-        assert_eq!(verify[0]["tasks"][0]["ansible.builtin.import_tasks"].as_str(), Some("../roles/foundry/tasks/prefix.yml"));
+        assert_eq!(verify[0]["tasks"][0]["ansible.builtin.assert"]["that"].as_str(), Some("not (foundry_adopt | default(false) | bool)"));
+        assert_eq!(verify[0]["tasks"][1]["ansible.builtin.import_tasks"].as_str(), Some("../roles/foundry/tasks/prefix.yml"));
+        for file in ["prefix.yml", "ownership.yml", "names.yml", "teardown.yml"] {
+            assert!(foundry_tasks(file).iter().all(|t| t["ansible.builtin.import_tasks"].as_str() != Some("adopt.yml")), "{file} imports adopt.yml");
+        }
     }
 
     // Apply writes the record teardown relies on, after the group and the users
@@ -3724,6 +3745,8 @@ playbooks:
     // object of extra vars. Prefixes used here never exist under /srv.
     fn run_ansible(case: &str, tasks: &str, group: &str, passwd: &str, extra: serde_json::Value, check: bool) -> Option<Play> {
         let Some(bin) = ansible_playbook() else {
+            // CI installs ansible-core: there, a missing binary is a failure, never a skip.
+            assert!(std::env::var("CI").is_err(), "{case}: CI has no ansible-playbook (install ansible-core, or set ANSIBLE_PLAYBOOK)");
             eprintln!("SKIPPED {case}: no ansible-playbook (run `make setup` in infra/ansible)");
             return None;
         };
@@ -3806,7 +3829,8 @@ playbooks:
     const OWNERSHIP_PLAY: &str = "    - ansible.builtin.set_fact:\n        ansible_facts:\n          getent_group: \"{{ group_fixture }}\"\n          getent_passwd: \"{{ passwd_fixture }}\"\n    - ansible.builtin.import_tasks: ROLE/tasks/ownership.yml\n";
 
     fn ownership(case: &str, group: serde_json::Value, passwd: serde_json::Value, record: serde_json::Value, check: bool, extra: serde_json::Value) -> Option<Play> {
-        let mut vars = serde_json::json!({"foundry_prefix": "labteam", "foundry_owned": record, "group_fixture": group, "passwd_fixture": passwd, "foundry_users": [{"name": "jose"}]});
+        let exists = record.as_object().is_some_and(|r| !r.is_empty());
+        let mut vars = serde_json::json!({"foundry_prefix": "labteam", "foundry_owned": record, "foundry_record_stat": {"stat": {"exists": exists}}, "group_fixture": group, "passwd_fixture": passwd, "foundry_users": [{"name": "jose"}]});
         for (k, v) in extra.as_object().unwrap() {
             vars[k] = v.clone();
         }
@@ -3846,19 +3870,29 @@ playbooks:
     }
 
     #[test]
-    fn adopting_only_waives_the_verdict_in_a_dry_run() {
+    fn adopting_only_waives_the_verdict_in_a_dry_run_with_no_record() {
         let (g, u) = live("987", "1002");
         let extra = serde_json::json!({"foundry_adopt": true});
         passes(&ownership("rec-adopt-check", g.clone(), u.clone(), serde_json::json!({}), true, extra.clone()));
-        refuses(&ownership("rec-adopt-real", g.clone(), u.clone(), serde_json::json!({}), false, extra), "Not created by this role");
-        refuses(&ownership("rec-check-only", g, u, serde_json::json!({}), true, serde_json::json!({})), "Not created by this role");
+        refuses(&ownership("rec-adopt-real", g.clone(), u.clone(), serde_json::json!({}), false, extra.clone()), "Not created by this role");
+        refuses(&ownership("rec-check-only", g.clone(), u.clone(), serde_json::json!({}), true, serde_json::json!({})), "Not created by this role");
+        // A record that does not match is never forgiven by a dry run: the real run would refuse.
+        refuses(&ownership("rec-adopt-badrec", g, u, record(986, 1002), true, extra), "group labteam");
     }
 
-    const ADOPT_PLAY: &str = "    - ansible.builtin.set_fact:\n        ansible_facts:\n          getent_group: \"{{ group_fixture }}\"\n          getent_passwd: \"{{ passwd_fixture }}\"\n    - ansible.builtin.import_tasks: ROLE/tasks/adopt.yml\n";
+    const ADOPT_PLAY: &str = "    - ansible.builtin.getent: {database: group}\n    - ansible.builtin.getent: {database: passwd}\n    - ansible.builtin.import_tasks: ROLE/tasks/adopt.yml\n";
 
+    // The fixtures reach the role through the `getent` shim, like on a host.
     fn adopt(case: &str, group: serde_json::Value, passwd: serde_json::Value) -> Option<Play> {
-        let vars = serde_json::json!({"foundry_prefix": "labteam", "foundry_root": root_of(case), "foundry_users": [{"name": "jose"}, {"name": "ana"}], "group_fixture": group, "passwd_fixture": passwd});
-        run_ansible(case, ADOPT_PLAY, "", "", vars, true)
+        let groups: String = group.as_object().unwrap().iter().map(|(n, v)| format!("{n}:x:{}:{}\n", v[1].as_str().unwrap(), v[2].as_str().unwrap())).collect();
+        let users: String = passwd
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(n, v)| format!("{n}:x:{}:{}:{}:{}:{}\n", v[1].as_str().unwrap(), v[2].as_str().unwrap(), v[3].as_str().unwrap(), v[4].as_str().unwrap(), v[5].as_str().unwrap()))
+            .collect();
+        let vars = serde_json::json!({"foundry_prefix": "labteam", "foundry_root": root_of(case), "foundry_users": [{"name": "jose"}, {"name": "ana"}]});
+        run_ansible(case, ADOPT_PLAY, &groups, &format!("root:x:0:0:root:/root:/bin/bash\n{users}"), vars, true)
     }
 
     fn account(name: &str, uid: u32, gid: u32, root: &str, shell: &str) -> (String, serde_json::Value) {
@@ -3879,7 +3913,7 @@ playbooks:
     fn adoption_writes_the_record_only_for_exactly_what_the_role_creates() {
         let case = "adopt-ok";
         let root = root_of(case);
-        let (g, u) = fake_host(987, "labteam-apply", vec![account("jose", 1002, 987, &root, SHELL), account("ana", 1003, 987, &root, SHELL), account("apply", 999, 985, &root, "/usr/sbin/nologin")]);
+        let (g, u) = fake_host(987, "labteam-ana,labteam-apply", vec![account("jose", 1002, 987, &root, SHELL), account("ana", 1003, 987, &root, SHELL), account("apply", 999, 985, &root, "/usr/sbin/nologin")]);
         let p = adopt(case, g, u);
         passes(&p);
         if let Some(p) = &p {
@@ -3891,7 +3925,9 @@ playbooks:
 
     #[test]
     fn adoption_refuses_anything_the_role_would_not_have_created() {
-        let cases: [(&str, u32, &str, Vec<(&str, u32, u32, &str)>, &str); 5] = [
+        let cases: [(&str, u32, &str, Vec<(&str, u32, u32, &str)>, &str); 7] = [
+            ("adopt-empty-group", 994, "", vec![], "Nothing adopted"),
+            ("adopt-unrelated-members", 994, "somebody", vec![], "Nothing adopted"),
             ("adopt-member", 987, "labteam-apply,bob", vec![("jose", 1002, 987, SHELL)], "Nothing adopted"),
             ("adopt-extra-primary", 987, "", vec![("jose", 1002, 987, SHELL), ("stranger", 1500, 987, SHELL)], "Nothing adopted"),
             ("adopt-shell", 987, "", vec![("jose", 1002, 987, "/bin/bash")], "Nothing adopted"),
@@ -3911,6 +3947,80 @@ playbooks:
         let case = "adopt-home";
         let (g, u) = fake_host(987, "", vec![account("jose", 1002, 987, "/elsewhere", SHELL)]);
         refuses(&adopt(case, g, u), "Nothing adopted");
+    }
+
+    // `--list-tasks` of the real playbooks: adoption is a step of foundry-site
+    // only. A teardown or a verify that carried it could write the record and
+    // delete in the same run.
+    fn list_tasks(playbook: &str) -> Option<String> {
+        let bin = ansible_playbook()?;
+        let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/foundry-ansible/list-home");
+        std::fs::create_dir_all(&home).unwrap();
+        let inventory = home.join("inventory.json");
+        std::fs::write(&inventory, r#"{"all":{"hosts":{"x":{}}}}"#).unwrap();
+        let o = Command::new(bin)
+            .current_dir(ansible_root())
+            .args(["-i"])
+            .arg(&inventory)
+            .args(["--list-tasks", playbook, "-e", "foundry_adopt=true", "-e", "foundry_disk=/dev/null"])
+            .env("ANSIBLE_HOME", home)
+            .env("ANSIBLE_NOCOLOR", "1")
+            .output()
+            .expect("ansible-playbook did not start");
+        assert!(o.status.success(), "{playbook}: {}", String::from_utf8_lossy(&o.stderr));
+        Some(String::from_utf8_lossy(&o.stdout).into_owned())
+    }
+
+    #[test]
+    fn adoption_is_part_of_foundry_site_and_of_nothing_else() {
+        let Some(site) = list_tasks("playbooks/foundry-site.yml") else {
+            assert!(std::env::var("CI").is_err(), "CI has no ansible-playbook");
+            eprintln!("SKIPPED adoption_is_part_of_foundry_site_and_of_nothing_else: no ansible-playbook");
+            return;
+        };
+        assert!(site.contains("Record written"), "foundry-site lost its adoption step:\n{site}");
+        for pb in ["playbooks/foundry-teardown.yml", "playbooks/foundry-teardown-verify.yml", "playbooks/foundry-verify.yml"] {
+            let tasks = list_tasks(pb).unwrap();
+            assert!(!tasks.contains("Record written"), "{pb} carries the adoption:\n{tasks}");
+        }
+        let nobody = "root:x:0:0:root:/root:/bin/bash\n";
+        let vars = serde_json::json!({"foundry_prefix": "zzprobe", "foundry_users": [], "foundry_adopt": true});
+        refuses(&run_ansible("td-adopt", TEARDOWN_PLAY, "root:x:0:\n", nobody, vars, true), "only for playbooks/foundry-site.yml");
+    }
+
+    // The record task of foundry-verify is compared whole: a fixed echo or a
+    // dropped non-empty check would still hold the strings the older test looked for.
+    #[test]
+    fn the_verify_of_the_record_is_pinned_whole() {
+        let doc = yaml(&std::fs::read_to_string(ansible_root().join("playbooks/foundry-verify.yml")).unwrap());
+        let tasks = doc[0]["tasks"].as_sequence().unwrap();
+        let pinned = ansible_tasks(r####"---
+- name: The ownership record is root's, private, and names the live group and users
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      f={{ foundry_root }}/.{{ foundry_prefix }}-owned.json
+      echo "record-mode=$(stat -c '%a %U' $f)"
+      echo "record-gid=$(jq -r .group.gid $f)"
+      echo "live-gid=$(getent group {{ foundry_group }} | cut -d: -f3)"
+      echo "record-users=$(jq -r '.users | to_entries[] | "\(.key):\(.value)"' $f | sort | tr '\n' ' ')"
+      echo "live-users=$(for u in $(jq -r '.users | keys[]' $f); do echo "$u:$(id -u $u)"; done | sort | tr '\n' ' ')"
+  register: record
+  changed_when: false
+  check_mode: false
+
+- name: The record matches the host
+  ansible.builtin.assert:
+    that:
+      - "'record-mode=600 root' in record.stdout_lines"
+      - record.stdout_lines[1] | replace('record-gid=', '') == record.stdout_lines[2] | replace('live-gid=', '')
+      - record.stdout_lines[3] | replace('record-users=', '') == record.stdout_lines[4] | replace('live-users=', '')
+      - record.stdout_lines[3] | replace('record-users=', '') | trim != ''
+    fail_msg: "{{ record.stdout_lines }}"
+"####);
+        for e in &pinned {
+            assert_eq!(task_named(tasks, e["name"].as_str().unwrap()), e, "`{}` changed", e["name"].as_str().unwrap());
+        }
     }
 
     const TEARDOWN_PLAY: &str = "    - ansible.builtin.import_tasks: ROLE/tasks/teardown.yml\n";
@@ -3937,8 +4047,8 @@ playbooks:
         let t = foundry_tasks("teardown.yml");
         assert_eq!(
             task_named(&t, "The users to remove")["ansible.builtin.set_fact"]["foundry_td_users"].as_str().map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ")),
-            Some("{{ ansible_facts['getent_passwd'] | dict2items | selectattr('key', 'in', foundry_owned.users | default({}) | list) | list }}".to_string()),
-            "only the users the ownership record lists"
+            Some("{{ ansible_facts['getent_passwd'] | dict2items | selectattr('key', 'in', foundry_owned.users | default({}) | list) | selectattr('value.4', 'match', '^' ~ foundry_root ~ '/home/') | list }}".to_string()),
+            "only the users the ownership record lists, with their home under the prefix directory"
         );
         let guard = task_named(&t, "Directories to remove are not mount points");
         assert_eq!(guard["failed_when"].as_str(), Some("foundry_td_mounts.stdout | trim != ''"));
@@ -4047,6 +4157,12 @@ playbooks:
 # ufw or anything of stage 1. Only the group and the users listed in the
 # ownership record (prefix.yml) are removed, each only while its live gid or uid
 # is the recorded one; without the record it refuses. Safe to run twice: the second run finds nothing.
+- name: Adoption is not part of a teardown
+  ansible.builtin.assert:
+    that: not (foundry_adopt | default(false) | bool)
+    fail_msg: "foundry_adopt=true is only for playbooks/foundry-site.yml; a teardown never writes the ownership record."
+    quiet: true
+
 - name: Prefix of every name on the host
   ansible.builtin.import_tasks: prefix.yml
 
@@ -4062,7 +4178,8 @@ playbooks:
   ansible.builtin.set_fact:
     foundry_td_users: >-
       {{ ansible_facts['getent_passwd'] | dict2items
-         | selectattr('key', 'in', foundry_owned.users | default({}) | list) | list }}
+         | selectattr('key', 'in', foundry_owned.users | default({}) | list)
+         | selectattr('value.4', 'match', '^' ~ foundry_root ~ '/home/') | list }}
 
 # The session harness (a separate role) lives under <root>/opt and runs as
 # <prefix>-apply: this role must not pull it out from under it.
@@ -4280,6 +4397,12 @@ playbooks:
   vars_files:
     - ../roles/foundry/defaults/main.yml
   tasks:
+    - name: Adoption is not part of a verify
+      ansible.builtin.assert:
+        that: not (foundry_adopt | default(false) | bool)
+        fail_msg: "foundry_adopt=true is only for playbooks/foundry-site.yml; a verify never writes anything."
+        quiet: true
+
     - name: Prefix of every name on the host
       ansible.builtin.import_tasks: ../roles/foundry/tasks/prefix.yml
 
