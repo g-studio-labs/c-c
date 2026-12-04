@@ -41,6 +41,24 @@ APPLY_FILES = re.compile(r"/etc/[\w.-]+/apply\.|prod-apply|apply\.env", re.I)
 APPLY_FILES_IN_SHELL = re.compile(r"/etc/[\w.-]+/apply\.|\bapply\.env\b", re.I)
 WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 SCRIPT_PATH = re.compile(r"(?:\.(?:sh|bash|zsh|ksh)|(?:^|/)(?:Makefile|justfile|[^./]+))$")
+# A program in another language is a script too once it starts a process: os.system("basecamp ...") in a .py is the
+# same call as the command. Only files that spawn something are read, so ordinary code never trips the shell rules.
+PROGRAM_PATH = re.compile(r"\.(?:py|pl|rb|php|lua|js|mjs|cjs|ts|ps1)$", re.I)
+SPAWNS = re.compile(r"\bos\.(?:system|popen|exec\w*|spawn\w*)|\bsubprocess\b|\bpopen\b|\bpty\.spawn|\bchild_process\b|\bexecSync\b|\bspawnSync\b|\bshell_exec\b|\bpassthru\b|\bKernel\.system|\bsystem\s*\(|\bexec\s*\(|\bProcess\.Start|`[^`]*`|%x[\[({]", re.I)
+# A commit built by plumbing never goes through commit.gpgsign: commit-tree needs its own -S, and a commit object can
+# be written with hash-object or fast-import. update-ref then points a branch at it.
+COMMIT_PLUMBING = re.compile(r"\bgit\s+(?:-\S+\s+(?:\S+\s+)?)*(?:commit-tree|fast-import)\b|\bhash-object\b.*-t\s*commit", re.I | re.S)
+COMMIT_SIGNED = re.compile(r"\bcommit-tree\b.*(?:\s-S\S*|--gpg-sign)", re.I | re.S)
+# Text decoded and then run hides what runs from every pattern above: the decoder piped into a shell, eval, xargs or an
+# interpreter, or inside $( ) / <( ). Decoding to a file is fine. xargs feeding the basecamp CLI takes its arguments from
+# somewhere the guard cannot see.
+DECODER = r"(?:(?:\bbase64\b|\bbasenc\b|\bopenssl\s+(?:enc|base64))[^|;&\n]*?(?:\s-d\b|\s-D\b|--decode)|\bxxd\s+-\w*r\b)"
+EXECUTORS = r"(?:sudo\s+)?(?:\S*/)?(?:sh|bash|zsh|dash|ksh|eval|source|xargs|python3?|perl|ruby|node|php)\b"
+DECODED_RUN = [re.compile(DECODER + r"[^;&\n]*\|\s*" + EXECUTORS, re.I), re.compile(r"[$<]\([^)]*" + DECODER, re.I), re.compile(r"\beval\b.*" + DECODER, re.I | re.S)]
+XARGS_BASECAMP = re.compile(r"\bxargs\b[^|;&\n]*\bbasecamp\b", re.I)
+# The 1Password CLI reads secrets (op item get, op read, op inject, op run ...). No session holds a token for it, and
+# the vault of the apply key also holds other items.
+VAULT = [re.compile(r"(?<![\w./-])op\s+(?:item|read|inject|run|document|signin|account|vault|connect|user|group|service-account|events-api)\b", re.I), re.compile(r"\bop://|OP_SERVICE_ACCOUNT_TOKEN|OP_CONNECT_TOKEN", re.I)]
 
 # A request for a person needs a recent cac lookup and a filled context.checked; a question put to the person in
 # the live session only needs the lookup.
@@ -167,7 +185,9 @@ def shell_code(tool, tool_input):
     parts += [e.get("new_string") for e in tool_input.get("edits") or () if isinstance(e, dict)]
     code = "\n".join(p for p in parts if isinstance(p, str))
     path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
-    return code if code.startswith("#!") or SCRIPT_PATH.search(path) else None
+    if code.startswith("#!") or SCRIPT_PATH.search(path):
+        return code
+    return code if PROGRAM_PATH.search(path) and SPAWNS.search(code) else None
 
 
 def verdict(tool, tool_input, transcript_path="", now=None):
@@ -185,6 +205,12 @@ def verdict(tool, tool_input, transcript_path="", now=None):
             return "basecamp-comment", "Basecamp comments go out only through the publish queue (a package with url, draft, evidence and task; the publish user lints, requires the independent review and checks mentions)"
         if any(p.search(flat) for p in SIGN_BYPASS):
             return "unsigned-commit", "commits are always signed; fix the signing key instead of bypassing it"
+        if COMMIT_PLUMBING.search(flat) and not COMMIT_SIGNED.search(flat):
+            return "unsigned-commit", "commit-tree, hash-object -t commit and fast-import write commits that skip signing; use git commit (signed) or commit-tree with -S"
+        if XARGS_BASECAMP.search(flat) or any(p.search(flat) for p in DECODED_RUN):
+            return "decoded-command", "a command that is decoded (base64, xxd -r) and then run, or fed to basecamp through xargs, cannot be checked; write the command out. Basecamp comments go only through the publish queue"
+        if any(p.search(flat) for p in VAULT):
+            return "vault-read", "sessions do not read 1Password (op item get, op read, op inject, op run): the items they need arrive as per-tool tokens, and the apply user alone uses the vault"
     if tool in ASKS_WITH_CONTEXT or tool in ASKS_LOOKUP_ONLY:
         now = time.time() if now is None else now
         if not looked_first(transcript_path, now):
