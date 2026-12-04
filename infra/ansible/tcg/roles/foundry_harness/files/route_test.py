@@ -1,6 +1,8 @@
 import io
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -72,6 +74,44 @@ class Route(unittest.TestCase):
         r.main(io.StringIO(lines), ack)
         self.assertEqual(seen, [(1, 1), (2, 2)])
         self.assertEqual(len(self.inbox("attention")), 1)
+
+
+class RealCommand(unittest.TestCase):
+    """route.py as the unit runs it: no injected ack and a PATH without the harness bin (04-12: 814 restarts)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.opt = os.path.join(self.tmp.name, "opt")
+        self.shared = os.path.join(self.tmp.name, "shared")
+        for d in (self.opt + "/hooks", self.opt + "/bin", self.shared):
+            os.makedirs(d)
+        shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "route.py"), self.opt + "/hooks/route.py")
+        self.log = os.path.join(self.tmp.name, "acks.log")
+        self.cac_mcp = self.opt + "/bin/cac-mcp"
+        with open(self.cac_mcp, "w") as f:
+            f.write('#!/bin/sh\necho "$@" >> "$ACK_LOG"\n')
+        os.chmod(self.cac_mcp, 0o755)
+        with open(self.shared + "/reparto.yml", "w") as f:
+            f.write("default: attention\n")
+
+    def route(self, lines):
+        env = {"PATH": "/usr/bin:/bin", "SESSION_SHARED": self.shared, "SESSION_ROUTER_CONSUMER": "acme-router", "ACK_LOG": self.log}
+        return subprocess.run([sys.executable, "-I", self.opt + "/hooks/route.py"], input=lines, env=env, capture_output=True, text=True, timeout=30)
+
+    def test_the_ack_runs_the_harness_cac_mcp_even_when_it_is_not_on_path(self):
+        res = self.route(json.dumps(event(7)) + "\n")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        with open(self.log) as f:
+            self.assertEqual(f.read(), "listen ack --consumer acme-router 7\n")
+
+    def test_without_cac_mcp_it_stops_before_claiming_any_event(self):
+        os.remove(self.cac_mcp)
+        res = self.route(json.dumps(event(7)) + "\n")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn(self.cac_mcp, res.stderr)
+        self.assertNotIn("Traceback", res.stderr)
+        self.assertFalse(os.path.exists(self.shared + "/claims"))
 
 
 if __name__ == "__main__":

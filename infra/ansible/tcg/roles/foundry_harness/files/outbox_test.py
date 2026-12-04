@@ -49,6 +49,14 @@ class Outbox(unittest.TestCase):
         o.flush(self.outbox, self.tmp.name, send)
         self.assertEqual(len(sent), 2)
 
+    def test_a_unit_that_systemd_stopped_becomes_a_notice_that_says_how_to_look_and_restart(self):
+        title, body = o.notice({"kind": "unit-failed", "unit": "acme-router.service", "user": "acme-ann", "retry": True})
+        self.assertIn("acme-router.service", title)
+        for text in ("acme-ann", "journalctl --user -u acme-router.service", "systemctl --user reset-failed acme-router.service", "30 min"):
+            self.assertIn(text, body)
+        _, body = o.notice({"kind": "unit-failed", "unit": "acme-round.service", "user": "acme-ann", "retry": False})
+        self.assertNotIn("30 min", body)
+
 
 class Results(unittest.TestCase):
     REC = {"at": "2099-01-01T00:00:00Z", "job": "j1", "kind": "sql", "mode": "apply", "task": "proj-12", "ref": "abcdefghijklmnopqrst",
