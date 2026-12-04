@@ -48,3 +48,10 @@
         - {src: managed-settings.json.j2, dest: managed-settings.json}
         - {src: publish.service.j2, dest: units/publish.service}
         - {src: publish.path.j2, dest: units/publish.path}
+    - name: What the production switch writes and starts
+      ansible.builtin.copy: {content: "{{ item.content }}", dest: "{{ out }}/{{ item.dest }}"}
+      loop:
+        - {content: "{{ foundry_harness_apply_credentials }}", dest: apply.env}
+        - {content: "{{ foundry_harness_publish_login }}", dest: publish.env}
+        - {content: "{{ foundry_harness_queue_state }} {{ foundry_harness_prod_enabled | bool }}\n", dest: queue-state}
+      loop_control: {label: "{{ item.dest }}"}

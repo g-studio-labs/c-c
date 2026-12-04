@@ -14,4 +14,6 @@ for env_file in "$root/opt/env/harness.env" "$HOME/.config/$prefix/local.env"; d
 done
 CLAUDE_CODE_OAUTH_TOKEN=$(cat "$token_file")
 export CLAUDE_CODE_OAUTH_TOKEN
+# The native install lives in ~/.local/bin, which a systemd user unit does not have on its PATH.
+PATH=$HOME/.local/bin:$PATH
 exec claude --settings "$profile" --mcp-config "$HOME/.config/$prefix/mcp.json" "$@"

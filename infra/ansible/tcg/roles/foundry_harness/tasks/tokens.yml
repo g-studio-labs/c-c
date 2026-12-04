@@ -52,3 +52,74 @@
     msg: "{{ item.item.key }}: no item yet, stays waiting for token"
   loop: "{{ foundry_harness_token_lookup.results | selectattr('rc', 'equalto', 4) | list }}"
   loop_control: {label: "{{ item.item.key }}"}
+
+# GitHub and cac tokens: same path as the Claude token (controller only, whitespace stripped, a missing item skips),
+# looked up once per reference and written as lines of the user's local.env, which the launcher and the units load.
+- name: GitHub and cac tokens looked up on the controller
+  ansible.builtin.shell:
+    cmd: |
+      set -u
+      value=$(op read --account {{ foundry_harness_op_account | quote }} {{ item | quote }} 2>&1) || {
+        printf '%s' "$value" | grep -qiE "isn't an item|not found|no item|isn't a field" && exit 4
+        exit 6
+      }
+      printf '%s' "$value" | python3 -I -c 'import sys; sys.stdout.write(sys.stdin.read().strip())'
+    executable: /bin/bash
+  delegate_to: localhost
+  become: false
+  loop: "{{ foundry_harness_user_secrets.values() | map('dict2items') | flatten | map(attribute='value') | unique | list }}"
+  loop_control: {label: "{{ item | regex_replace('^op://[^/]+/', 'op://…/') }}"}
+  register: foundry_harness_secret_lookup
+  changed_when: false
+  failed_when: foundry_harness_secret_lookup.rc not in [0, 4]
+  no_log: true
+  check_mode: false
+
+- name: What each user gets
+  ansible.builtin.set_fact:
+    foundry_harness_secret_lines: >-
+      {%- set found = {} -%}
+      {%- for r in foundry_harness_secret_lookup.results | default([]) if r.rc == 0 -%}{%- set _ = found.update({r.item: r.stdout}) -%}{%- endfor -%}
+      {%- set l = [] -%}
+      {%- for user, refs in foundry_harness_user_secrets.items() -%}
+      {%- for kind, ref in refs.items() if ref in found -%}
+      {%- for key in ({'github': ['GH_TOKEN'], 'cac': ['CAC_TOKEN', 'CAC_NOTIFY_TOKEN']}[kind]) -%}
+      {%- set _ = l.append({'user': user, 'kind': kind, 'key': key, 'value': found[ref]}) -%}
+      {%- endfor -%}{%- endfor -%}{%- endfor -%}
+      {{- l -}}
+  no_log: true
+
+- name: Every GitHub token looks like one, every cac token too
+  ansible.builtin.assert:
+    that: item.value is match('^(ghp_|github_pat_|gho_)[A-Za-z0-9_]+$') if item.kind == 'github' else item.value is match('^cac_[A-Za-z0-9_-]+$')
+    fail_msg: "the 1Password item for {{ item.user }} {{ item.kind }} does not hold a {{ item.kind }} token"
+    quiet: true
+  loop: "{{ foundry_harness_secret_lines }}"
+  loop_control: {label: "{{ item.user }} {{ item.key }}"}
+  no_log: true
+
+- name: Each token is a line of the user's local.env
+  ansible.builtin.lineinfile:
+    path: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.user }}/{{ foundry_harness_local_env_rel }}"
+    regexp: "^{{ item.key }}="
+    line: "{{ item.key }}={{ item.value }}"
+    create: true
+    owner: "{{ foundry_prefix }}-{{ item.user }}"
+    group: "{{ foundry_group }}"
+    mode: "0600"
+  loop: "{{ foundry_harness_secret_lines }}"
+  loop_control: {label: "{{ item.user }} {{ item.key }}"}
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Users whose GitHub or cac item does not exist yet
+  ansible.builtin.debug:
+    msg: "{{ item.0 }}: waiting for {{ item.1.key }}"
+  loop: "{{ foundry_harness_secret_waiting }}"
+  vars:
+    foundry_harness_secret_waiting: >-
+      {%- set ok = foundry_harness_secret_lines | map(attribute='user') | zip(foundry_harness_secret_lines | map(attribute='kind')) | map('join', ':') | list -%}
+      {%- set l = [] -%}
+      {%- for user, refs in foundry_harness_user_secrets.items() -%}{%- for kind in refs if (user ~ ':' ~ kind) not in ok -%}{%- set _ = l.append([user, {'key': kind}]) -%}{%- endfor -%}{%- endfor -%}
+      {{- l -}}
+  loop_control: {label: "{{ item.0 }} {{ item.1.key }}"}

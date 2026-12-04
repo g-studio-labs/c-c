@@ -196,11 +196,57 @@ class Rendered(unittest.TestCase):
             "a service-account token handed to the publish user": {"foundry_harness_publish_env": {"OP_SERVICE_ACCOUNT_TOKEN": "x"}},
             "a service-account token without the reference it reads": {"foundry_harness_apply_op_token": "ops_invented", "foundry_harness_full_access_ref": ""},
             "a listener who is not a user": {"foundry_harness_listener_user": "zed"},
+            "a secret for someone who is not a foundry user": {"foundry_harness_user_secrets": {"zed": {"github": "op://v/i/f"}}},
+            "a secret that is neither github nor cac": {"foundry_harness_user_secrets": {"ann": {"aws": "op://v/i/f"}}},
+            "a secret that is not an op:// reference": {"foundry_harness_user_secrets": {"ann": {"github": "ghp_invented"}}},
+            "a secret reference to the full-access item": {"foundry_harness_user_secrets": {"ann": {"cac": "op://v/acme_full_access/credential"}}},
+            "a production switch that is not a boolean": {"foundry_harness_prod_enabled": "yes"},
         }
         for name, extra in bad.items():
             rc, out = self.assertions(**extra)
             self.assertNotEqual(rc, 0, name)
             self.assertNotIn("ops_invented", out)
+
+    def render_with(self, **extra):
+        out = tempfile.mkdtemp(dir=self.out)
+        res = subprocess.run([ansible(), "-e", "out=" + out, "-e", json.dumps(extra), os.path.join(ROLE, "tests/render/render.yml")], capture_output=True, text=True,
+                             env=dict(os.environ, ANSIBLE_NOCOLOR="1", ANSIBLE_LOCALHOST_WARNING="False", ANSIBLE_INVENTORY_UNPARSED_WARNING="False"))
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        return {name: read(os.path.join(out, name)) for name in ("apply.env", "publish.env", "queue-state")}
+
+    def test_production_is_off_by_default_and_then_no_queue_user_gets_a_credential(self):
+        secrets = {"foundry_harness_apply_op_token": "ops_invented", "foundry_harness_full_access_ref": "op://v/item/credential",
+                   "foundry_harness_publish_env": {"BASECAMP_TOKEN": "bc_invented"}}
+        off = self.render_with(**secrets)
+        self.assertEqual(off["queue-state"].strip(), "stopped False")
+        for name in ("apply.env", "publish.env"):
+            self.assertNotRegex(off[name], r"invented|op://|=", name)
+        on = self.render_with(foundry_harness_prod_enabled=True, **secrets)
+        self.assertEqual(on["queue-state"].strip(), "started True")
+        self.assertIn("OP_SERVICE_ACCOUNT_TOKEN=ops_invented\nFULL_ACCESS_OP_REF=op://v/item/credential", on["apply.env"])
+        self.assertIn("BASECAMP_TOKEN=bc_invented", on["publish.env"])
+
+    def test_the_production_switch_is_read_by_verify_and_the_queues(self):
+        verify = read(os.path.join(ROLE, "../../playbooks/foundry-harness-verify.yml"))
+        self.assertIn("(foundry_harness_prod_enabled | bool) == ('path=active' in apply.stdout_lines)", verify)
+        self.assertIn("(foundry_harness_prod_enabled | bool) == ('path=active' in publish.stdout_lines)", verify)
+        self.assertIn("foundry_harness_prod_enabled | bool or 'credentials=0' in apply.stdout_lines", verify)
+        self.assertIn("foundry_harness_prod_enabled | bool or 'login-lines=0' in publish.stdout_lines", verify)
+        self.assertNotRegex(verify.split("tasks:")[0], r"foundry_harness/defaults")
+        for name in ("apply.yml", "publish.yml"):
+            tasks = read(os.path.join(ROLE, "tasks", name))
+            self.assertIn('state: "{{ foundry_harness_queue_state }}"', tasks)
+            self.assertIn('enabled: "{{ foundry_harness_prod_enabled | bool }}"', tasks)
+
+    def test_github_goes_through_gh_and_the_tokens_only_through_local_env(self):
+        g = read(self.out + "/gitconfig")
+        self.assertRegex(g, r'\[credential "https://github.com"\]\s+helper =\s+helper = !/usr/bin/gh auth git-credential')
+        tokens = read(os.path.join(ROLE, "tasks/tokens.yml"))
+        self.assertIn("{'github': ['GH_TOKEN'], 'cac': ['CAC_TOKEN', 'CAC_NOTIFY_TOKEN']}", tokens)
+        self.assertIn('path: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.user }}/{{ foundry_harness_local_env_rel }}"', tokens)
+        self.assertIn('mode: "0600"', tokens)
+        self.assertEqual(tokens.count("delegate_to: localhost"), 2)
+        self.assertEqual(tokens.count("no_log: true"), 7)
 
     def test_the_audit_prompt_only_proposes(self):
         text = read(os.path.join(ROLE, "files/audit.md"))

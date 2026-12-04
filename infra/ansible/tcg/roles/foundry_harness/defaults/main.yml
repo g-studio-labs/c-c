@@ -9,6 +9,11 @@ foundry_harness_cac_url: https://cac.guz-studio.dev
 foundry_harness_cac_org_id: ""
 # {name, ref}: read-only Supabase MCP servers each profile can reach. Refs come from the server config in cac.
 foundry_harness_supabase_projects: []
+# Production stays off until the independent review of the queues passes: with false, the apply user's credentials file
+# and the publish user's login are written empty and both queues are stopped, so nothing on the host can write to
+# production or publish to Basecamp. Sessions still run; their packages wait in pending/ until this is true.
+foundry_harness_prod_enabled: false
+
 # op:// reference of the full-access key, and the 1Password service-account token that reads it. Both end up
 # only in the apply user's credentials file; empty means the queue installs but cannot run anything yet.
 foundry_harness_full_access_ref: ""
@@ -35,6 +40,11 @@ foundry_harness_destroy_records: false
 # vault holding the full-access key ever goes to a session user; only <prefix>-apply may have one.
 foundry_harness_op_account: ""
 foundry_harness_claude_tokens: {}
+# GitHub and cac tokens of each session user, as op:// references read on the controller like the Claude tokens:
+# {user: {github: "op://vault/item/field", cac: "op://..."}}. Two users may share a reference. They land as GH_TOKEN and
+# CAC_TOKEN in the user's local.env (0600), and git pushes through `gh auth git-credential`, so no other copy is on disk.
+# A missing item leaves that user «waiting for github» or «waiting for cac».
+foundry_harness_user_secrets: {}
 
 foundry_harness_round_calendar: "*:0/10"
 foundry_harness_audit_calendar: "Mon *-*-* 06:00:00 UTC"

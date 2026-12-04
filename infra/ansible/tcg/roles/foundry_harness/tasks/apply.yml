@@ -78,13 +78,8 @@
     owner: "{{ foundry_harness_apply_user }}"
     group: "{{ foundry_harness_apply_group }}"
     mode: "0400"
-    content: |
-      # Managed by Ansible: c-c infra/ansible
-      {% if foundry_harness_apply_op_token | length > 0 %}
-      OP_SERVICE_ACCOUNT_TOKEN={{ foundry_harness_apply_op_token }}
-      FULL_ACCESS_OP_REF={{ foundry_harness_full_access_ref }}
-      {% endif %}
-  no_log: "{{ foundry_harness_apply_op_token | length > 0 }}"
+    content: "{{ foundry_harness_apply_credentials }}"
+  no_log: "{{ foundry_harness_prod_enabled | bool and foundry_harness_apply_op_token | length > 0 }}"
   when: not ansible_check_mode
 
 - name: The queue service
@@ -104,10 +99,10 @@
     group: root
     mode: "0644"
 
-- name: The queue is watched
+- name: The queue is watched only while production is on
   ansible.builtin.systemd_service:
     name: "{{ foundry_prefix }}-apply.path"
-    state: started
-    enabled: true
+    state: "{{ foundry_harness_queue_state }}"
+    enabled: "{{ foundry_harness_prod_enabled | bool }}"
     daemon_reload: true
   when: not ansible_check_mode

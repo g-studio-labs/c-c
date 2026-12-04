@@ -17,5 +17,10 @@
       - foundry_harness_claude_tokens.values() | map(attribute='item') | select('search', '(?i)full.?access') | list | length == 0
       - foundry_harness_publish_env.keys() | select('search', '(?i)^OP_|SERVICE_ACCOUNT') | list | length == 0
       - foundry_harness_apply_op_token == '' or foundry_harness_full_access_ref is match('^op://')
-    fail_msg: "A session never gets a service-account token or an item holding the full-access key (only the apply user may), the token map names foundry users and items, and foundry_harness_* names must be the ones derived from foundry_prefix, the orchestrators, listener and audit user must be foundry_users, there are exactly five roles, and a service-account token needs the op:// reference it reads."
+      - foundry_harness_prod_enabled is boolean
+      - foundry_harness_user_secrets.keys() | difference(foundry_harness_users) | length == 0
+      - foundry_harness_user_secrets.values() | map('dict2items') | flatten | map(attribute='key') | difference(['github', 'cac']) | length == 0
+      - foundry_harness_user_secrets.values() | map('dict2items') | flatten | map(attribute='value') | reject('match', '^op://[^/]+/[^/]+/[^/]+$') | list | length == 0
+      - foundry_harness_user_secrets.values() | map('dict2items') | flatten | map(attribute='value') | select('search', '(?i)full.?access') | list | length == 0
+    fail_msg: "A session never gets a service-account token or an item holding the full-access key (only the apply user may), the token map names foundry users and items, the secrets map gives only github and cac op:// references of foundry users, and foundry_harness_* names must be the ones derived from foundry_prefix, the orchestrators, listener and audit user must be foundry_users, there are exactly five roles, and a service-account token needs the op:// reference it reads."
     quiet: true

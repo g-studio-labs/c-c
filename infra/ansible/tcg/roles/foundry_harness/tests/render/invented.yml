@@ -13,3 +13,6 @@ foundry_harness_claude_tokens:
   ann: {vault: demo, item: item-ann}
   bob: {vault: demo, item: item-bob, title: "claude token - bob"}
 foundry_harness_op_account: example.1password.invalid
+foundry_harness_user_secrets:
+  ann: {github: "op://demo/gh-ann/credential", cac: "op://demo/cac-ann/credential"}
+  bob: {cac: "op://demo/cac-ann/credential"}

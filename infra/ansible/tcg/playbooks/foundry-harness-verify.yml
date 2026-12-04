@@ -9,8 +9,6 @@
     ansible.builtin.shell: {executable: /bin/bash}
   vars_files:
     - ../../roles/foundry/defaults/main.yml
-    - ../roles/foundry_harness/defaults/main.yml
-    - ../roles/foundry_harness/vars/main.yml
   vars:
     verify_units: >-
       {%- set l = [] -%}
@@ -18,6 +16,11 @@
       {%- set _ = l.append({'user': foundry_harness_listener_user, 'units': ['cac-listen.service', 'router.service', 'outbox.service', 'outbox.timer', 'token.path']}) -%}
       {{- l | to_json -}}
   tasks:
+    # The harness defaults load as role defaults, so the host's own variables (who orchestrates, whether production is on)
+    # win over them; as vars_files they would beat the inventory and verify would check another host than the one applied.
+    - name: The harness names and defaults
+      ansible.builtin.import_role: {name: "{{ playbook_dir }}/../roles/foundry_harness", tasks_from: prefix.yml}
+
     - name: The apply user has no login, no extra groups, and is the only reader of the credentials file
       ansible.builtin.shell:
         cmd: |
@@ -40,8 +43,8 @@
           echo "{{ u.name }}.writes-failed=$(sudo -n -u {{ foundry_prefix }}-{{ u.name }} test -w {{ foundry_harness_queue }}/failed && echo yes || echo no)"
           {% endfor %}
           echo "credentials=$(grep -c '^FULL_ACCESS_OP_REF=' {{ foundry_harness_apply_env }} || true)"
-          echo "path=$(systemctl is-active {{ foundry_prefix }}-apply.path)"
-          echo "path-enabled=$(systemctl is-enabled {{ foundry_prefix }}-apply.path)"
+          echo "path=$(systemctl is-active {{ foundry_prefix }}-apply.path || true)"
+          echo "path-enabled=$(systemctl is-enabled {{ foundry_prefix }}-apply.path || true)"
       register: apply
       changed_when: false
       check_mode: false
@@ -61,9 +64,16 @@
           - apply.stdout_lines | select('search', '\.reads-env=yes$') | list | length == 0
           - apply.stdout_lines | select('search', '\.enters-scripts=yes$') | list | length == 0
           - apply.stdout_lines | select('search', '\.writes-queue=yes$') | list | length == foundry_users | length
-          - "'path=active' in apply.stdout_lines"
-          - "'path-enabled=enabled' in apply.stdout_lines"
+          - (foundry_harness_prod_enabled | bool) == ('path=active' in apply.stdout_lines)
+          - (foundry_harness_prod_enabled | bool) == ('path-enabled=enabled' in apply.stdout_lines)
+          - foundry_harness_prod_enabled | bool or 'credentials=0' in apply.stdout_lines
         fail_msg: "{{ apply.stdout_lines }}"
+
+    - name: Production
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'production: ON (apply and publish queues watched)' if foundry_harness_prod_enabled | bool else
+             'production: OFF (no full-access reference, no Basecamp login, apply and publish queues stopped; packages wait in pending/)' }}
 
     - name: The queue refuses what breaks the protocol, and the guard denies what a session must not do
       ansible.builtin.shell:
@@ -166,7 +176,8 @@
           echo "{{ u.name }}.enters-publish-scripts=$(sudo -n -u {{ foundry_prefix }}-{{ u.name }} test -x {{ foundry_harness_publish_home }} && echo yes || echo no)"
           echo "{{ u.name }}.writes-publish-queue=$(sudo -n -u {{ foundry_prefix }}-{{ u.name }} test -w {{ foundry_harness_publish_queue }}/pending && echo yes || echo no)"
           {% endfor %}
-          echo "path=$(systemctl is-active {{ foundry_prefix }}-publish.path)"
+          echo "path=$(systemctl is-active {{ foundry_prefix }}-publish.path || true)"
+          echo "login-lines=$(grep -vc '^#' {{ foundry_harness_publish_env_file }} || true)"
           # Two service accounts: no session file may carry a 1Password service-account token or the full-access reference,
           # and a session's Claude token file must not be one. Only counts are printed.
           echo "shared-token=$(python3 -I - <<'PY'
@@ -204,7 +215,8 @@
           - publish.stdout_lines | select('search', '\.reads-publish-env=yes$') | list | length == 0
           - publish.stdout_lines | select('search', '\.enters-publish-scripts=yes$') | list | length == 0
           - publish.stdout_lines | select('search', '\.writes-publish-queue=yes$') | list | length == foundry_users | length
-          - "'path=active' in publish.stdout_lines"
+          - (foundry_harness_prod_enabled | bool) == ('path=active' in publish.stdout_lines)
+          - foundry_harness_prod_enabled | bool or 'login-lines=0' in publish.stdout_lines
           - "'shared-token=0' in publish.stdout_lines"
         fail_msg: "{{ publish.stdout_lines }}"
 
@@ -355,3 +367,34 @@
         that:
           - records.stdout | trim is match('^late=0 *$')
         fail_msg: "Records cac never received (the outbox retries; check the listener's token and CAC_COMMENT_PATH): {{ records.stdout }}"
+
+    # Reported, not asserted: a person may still be creating an item. GitHub answers with the login the token belongs to,
+    # cac with the HTTP status of /api/v1/auth/me; neither prints the token.
+    - name: Claude, GitHub and cac of each user, and the public signing key to register
+      ansible.builtin.shell:
+        cmd: |
+          h={{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.name }}
+          env=$h/{{ foundry_harness_local_env_rel }}
+          # Tokens travel in the environment or on stdin, never in argv, where other users could read them.
+          get() { grep -m1 "^$1=" "$env" 2>/dev/null | cut -d= -f2-; }
+          claude=$(test -s $h/{{ foundry_harness_token_rel }} && echo present || echo "waiting for token")
+          gh_token=$(get GH_TOKEN)
+          if [ -n "$gh_token" ]; then
+            github=$(GH_TOKEN="$gh_token" GH_CONFIG_DIR=$(mktemp -d) gh api user --jq .login 2>/dev/null || echo rejected)
+          else github="waiting for github"; fi
+          cac_token=$(get CAC_TOKEN)
+          if [ -n "$cac_token" ]; then
+            code=$(printf 'Authorization: Bearer %s\n' "$cac_token" | curl -s -o /dev/null -w '%{http_code}' -H @- {{ foundry_harness_cac_url }}/api/v1/auth/me || true)
+            cac=$([ "$code" = 200 ] && echo ok || echo "rejected ($code)")
+          else cac="waiting for cac"; fi
+          echo "{{ item.name }}: claude=$claude github=$github cac=$cac signing-key=$h/{{ foundry_harness_signing_rel }}.pub"
+        executable: /bin/bash
+      register: identities
+      changed_when: false
+      check_mode: false
+      loop: "{{ foundry_users }}"
+      loop_control: {label: "{{ item.name }}"}
+
+    - name: Where each identity stands
+      ansible.builtin.debug:
+        msg: "{{ identities.results | map(attribute='stdout') | list }}"
