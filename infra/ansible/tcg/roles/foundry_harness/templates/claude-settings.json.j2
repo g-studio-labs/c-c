@@ -1,5 +1,6 @@
 {#- Permissions only. The hooks and the SESSION_* variables come from the managed settings (managed-settings.json.j2),
-    which a session cannot override from its own ~/.claude/settings.json or from a repo's .claude/. -#}
+    which a session cannot override from its own ~/.claude/settings.json or from a repo's .claude/. Path rules are Edit(...):
+    claude matches no Write(path) rule and Edit covers every file-editing tool. -#}
 {{ {
   'permissions': {
     'defaultMode': 'dontAsk',
@@ -9,13 +10,9 @@
       'Bash(su:*)',
       'Read(//etc/' ~ foundry_prefix ~ '/**)',
       'Edit(//' ~ foundry_harness_opt[1:] ~ '/**)',
-      'Write(//' ~ foundry_harness_opt[1:] ~ '/**)',
       'Edit(//' ~ foundry_harness_claude_source[1:] ~ '/**)',
-      'Write(//' ~ foundry_harness_claude_source[1:] ~ '/**)',
       'Edit(//' ~ foundry_root[1:] ~ '/home/*/.claude/projects/**)',
-      'Write(//' ~ foundry_root[1:] ~ '/home/*/.claude/projects/**)',
       'Edit(//' ~ foundry_root[1:] ~ '/home/*/.claude/settings*.json)',
-      'Write(//' ~ foundry_root[1:] ~ '/home/*/.claude/settings*.json)',
       'Bash(basecamp:*)',
       'Bash(git commit --no-gpg-sign:*)'
     ]
