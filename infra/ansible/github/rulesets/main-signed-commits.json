@@ -1,0 +1,8 @@
+{
+  "name": "signed-commits-on-default-branch",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+  "rules": [{"type": "required_signatures"}],
+  "bypass_actors": []
+}
