@@ -1,0 +1,31 @@
+{{ {
+  'permissions': {
+    'defaultMode': 'dontAsk',
+    'allow': (foundry_harness_roles[role].allow | reject('equalto', 'mcp__supabase') | list) + ((foundry_harness_supabase_projects | map(attribute='name') | map('regex_replace', '^', 'mcp__supabase-') | list) if 'mcp__supabase' in foundry_harness_roles[role].allow else []),
+    'deny': [
+      'Bash(sudo:*)',
+      'Bash(su:*)',
+      'Read(/etc/' ~ foundry_prefix ~ '/**)',
+      'Edit(' ~ foundry_harness_opt ~ '/**)',
+      'Write(' ~ foundry_harness_opt ~ '/**)',
+      'Edit(' ~ foundry_harness_claude_source ~ '/**)',
+      'Write(' ~ foundry_harness_claude_source ~ '/**)',
+      'Bash(basecamp comments create:*)',
+      'Bash(git commit --no-gpg-sign:*)'
+    ]
+  },
+  'hooks': {
+    'PreToolUse': [{'matcher': '*', 'hooks': [{'type': 'command', 'command': 'python3 -I ' ~ foundry_harness_opt ~ '/hooks/guard.py PreToolUse', 'timeout': 10}]}],
+    'PermissionRequest': [{'matcher': '*', 'hooks': [{'type': 'command', 'command': 'python3 -I ' ~ foundry_harness_opt ~ '/hooks/guard.py PermissionRequest', 'timeout': 10}]}],
+    'Stop': [{'hooks': [{'type': 'command', 'command': 'python3 -I ' ~ foundry_harness_opt ~ '/hooks/guard.py Stop', 'timeout': 20}]}],
+    'SessionEnd': [{'hooks': [{'type': 'command', 'command': 'python3 -I ' ~ foundry_harness_opt ~ '/hooks/guard.py SessionEnd', 'timeout': 20}]}]
+  },
+  'env': {
+    'DISABLE_AUTOUPDATER': '1',
+    'SESSION_ROLE': role,
+    'SESSION_ROOT': foundry_root,
+    'SESSION_OUTBOX': foundry_harness_shared ~ '/outbox',
+    'SESSION_AUDIT_DIR': foundry_harness_shared ~ '/audit',
+    'SESSION_TRANSCRIPTS': foundry_harness_shared ~ '/transcripts'
+  }
+} | to_nice_json }}

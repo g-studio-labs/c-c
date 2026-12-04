@@ -1,0 +1,28 @@
+---
+# The only identity that can read the full-access reference. No login, no sudo; it shares the foundry group
+# so it can move the packages sessions leave in the queue.
+- name: Group of the apply user
+  ansible.builtin.group: {name: "{{ foundry_harness_apply_group }}", system: true}
+
+- name: The apply user
+  ansible.builtin.user:
+    name: "{{ foundry_harness_apply_user }}"
+    group: "{{ foundry_harness_apply_group }}"
+    groups: "{{ foundry_group }}"
+    append: false
+    home: "{{ foundry_root }}/home/{{ foundry_harness_apply_user }}"
+    create_home: true
+    shell: /usr/sbin/nologin
+    password_lock: true
+    system: true
+    comment: "{{ foundry_prefix }} apply queue (no login)"
+  when: not ansible_check_mode
+
+- name: Its home is private
+  ansible.builtin.file:
+    path: "{{ foundry_root }}/home/{{ foundry_harness_apply_user }}"
+    state: directory
+    owner: "{{ foundry_harness_apply_user }}"
+    group: "{{ foundry_harness_apply_group }}"
+    mode: "0700"
+  when: not ansible_check_mode

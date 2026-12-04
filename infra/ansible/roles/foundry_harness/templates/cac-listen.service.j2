@@ -1,0 +1,10 @@
+# {{ ansible_managed }}
+[Unit]
+Description=cac event journal to a local file
+ConditionPathExists=%h/{{ foundry_harness_token_rel }}
+[Service]
+EnvironmentFile={{ foundry_harness_opt }}/env/harness.env
+EnvironmentFile=-%h/{{ foundry_harness_local_env_rel }}
+ExecStart={{ foundry_harness_opt }}/bin/cac-mcp listen run
+Restart=always
+RestartSec=10

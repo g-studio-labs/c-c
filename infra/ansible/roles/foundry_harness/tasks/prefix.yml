@@ -1,0 +1,16 @@
+---
+- name: Every name derives from the prefix, and the people named exist
+  ansible.builtin.assert:
+    that:
+      - foundry_harness_opt == foundry_root ~ '/opt'
+      - foundry_harness_shared == foundry_root ~ '/shared'
+      - foundry_harness_apply_user == foundry_prefix ~ '-apply'
+      - foundry_harness_apply_home == '/opt/' ~ foundry_prefix ~ '-apply'
+      - foundry_harness_apply_env == '/etc/' ~ foundry_prefix ~ '/apply.env'
+      - foundry_harness_orchestrators | difference(foundry_harness_users) | length == 0
+      - foundry_harness_listener_user in foundry_harness_users
+      - foundry_harness_audit_user in foundry_harness_orchestrators
+      - foundry_harness_roles.keys() | sort | list == ['builder', 'listener', 'orchestrator', 'reviewer']
+      - foundry_harness_apply_op_token == '' or foundry_harness_full_access_ref is match('^op://')
+    fail_msg: "foundry_harness_* names must be the ones derived from foundry_prefix, the orchestrators, listener and audit user must be foundry_users, there are exactly four roles, and a service-account token needs the op:// reference it reads."
+    quiet: true

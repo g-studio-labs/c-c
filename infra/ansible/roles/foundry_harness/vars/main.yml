@@ -1,0 +1,17 @@
+---
+# Every name derives from foundry_prefix (prefix.yml asserts it) and lives under foundry_root.
+foundry_harness_opt: "{{ foundry_root }}/opt"
+foundry_harness_shared: "{{ foundry_root }}/shared"
+foundry_harness_queue: "{{ foundry_harness_shared }}/apply-queue"
+foundry_harness_claude_source: "{{ foundry_harness_shared }}/claude"
+foundry_harness_apply_user: "{{ foundry_prefix }}-apply"
+foundry_harness_apply_group: "{{ foundry_prefix }}-apply"
+foundry_harness_apply_home: "/opt/{{ foundry_prefix }}-apply"
+foundry_harness_apply_dir: "/etc/{{ foundry_prefix }}"
+foundry_harness_apply_env: "/etc/{{ foundry_prefix }}/apply.env"
+# Relative to the user's home. The token is created by a person (command-and-control-624); every user unit
+# waits for it with ConditionPathExists.
+foundry_harness_token_rel: ".config/{{ foundry_prefix }}/claude-token"
+foundry_harness_local_env_rel: ".config/{{ foundry_prefix }}/local.env"
+foundry_harness_signing_rel: ".ssh/{{ foundry_prefix }}_signing"
+foundry_harness_users: "{{ foundry_users | map(attribute='name') | list }}"

@@ -1,0 +1,44 @@
+---
+# Renders every template of the role with an invented prefix, for render_test.py. Nothing leaves `out`.
+- name: Render the harness templates
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../../defaults/main.yml
+    - ../../vars/main.yml
+    - invented.yml
+  vars:
+    tpl: "{{ playbook_dir }}/../../templates"
+  tasks:
+    - name: Output directories
+      ansible.builtin.file: {path: "{{ out }}/{{ item }}", state: directory}
+      loop: [profiles, units]
+    - name: Profiles
+      ansible.builtin.template: {src: "{{ tpl }}/claude-settings.json.j2", dest: "{{ out }}/profiles/{{ item }}.json"}
+      vars: {role: "{{ item }}"}
+      loop: "{{ foundry_harness_roles.keys() | sort | list }}"
+    - name: Units and prompts
+      ansible.builtin.template: {src: "{{ tpl }}/{{ item.src }}", dest: "{{ out }}/{{ item.dest }}"}
+      loop:
+        - {src: mcp.json.j2, dest: mcp.json}
+        - {src: CLAUDE.md.j2, dest: CLAUDE.md}
+        - {src: round.md.j2, dest: round.md}
+        - {src: harness.env.j2, dest: harness.env}
+        - {src: round.service.j2, dest: units/round.service}
+        - {src: round.timer.j2, dest: units/round.timer}
+        - {src: audit.service.j2, dest: units/audit.service}
+        - {src: audit.timer.j2, dest: units/audit.timer}
+        - {src: cac-listen.service.j2, dest: units/cac-listen.service}
+        - {src: router.service.j2, dest: units/router.service}
+        - {src: outbox.service.j2, dest: units/outbox.service}
+        - {src: outbox.timer.j2, dest: units/outbox.timer}
+        - {src: harness.target.j2, dest: units/harness.target}
+        - {src: token.path.j2, dest: units/token.path}
+        - {src: apply.service.j2, dest: units/apply.service}
+        - {src: apply.path.j2, dest: units/apply.path}
+      vars:
+        home: /srv/acme/home/acme-ann
+    - name: gitconfig of a user
+      ansible.builtin.template: {src: "{{ tpl }}/gitconfig.j2", dest: "{{ out }}/gitconfig"}
+      vars: {home: /srv/acme/home/acme-ann, item: {name: ann}}

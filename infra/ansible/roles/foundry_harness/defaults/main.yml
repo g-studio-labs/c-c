@@ -1,0 +1,53 @@
+---
+# Who runs the orchestrator round, and who owns the cac listener and the weekly audit. Names are the
+# foundry_users names, not the host user names.
+foundry_harness_orchestrators: [jose, sistemas]
+foundry_harness_listener_user: jose
+foundry_harness_audit_user: jose
+
+foundry_harness_cac_url: https://cac.guz-studio.dev
+foundry_harness_cac_org_id: ""
+# {name, ref}: read-only Supabase MCP servers each profile can reach. Refs come from the server config in cac.
+foundry_harness_supabase_projects: []
+# op:// reference of the full-access key, and the 1Password service-account token that reads it. Both end up
+# only in the apply user's credentials file; empty means the queue installs but cannot run anything yet.
+foundry_harness_full_access_ref: ""
+foundry_harness_apply_op_token: ""
+
+foundry_harness_round_calendar: "*:0/10"
+foundry_harness_audit_calendar: "Mon *-*-* 06:00:00 UTC"
+foundry_harness_outbox_interval: 2min
+
+# Pinned on 02-12; checksums come from the vendor's own files at apply time.
+foundry_harness_versions:
+  basecamp: 0.31.0
+  cac_mcp: 1.42.0
+  deno: 2.5.6
+# Set to false to put cac-mcp in place by hand when the release needs a token the host does not have.
+foundry_harness_cac_mcp_download: true
+
+# What each role may do. Nothing waits for a prompt: dontAsk denies whatever is not here.
+foundry_harness_roles:
+  orchestrator:
+    allow: [Read, Glob, Grep, Bash, Skill, SendMessage, ListAgents, mcp__cac, mcp__supabase]
+  builder:
+    allow: [Read, Glob, Grep, Edit, Write, MultiEdit, NotebookEdit, Bash, Skill, mcp__cac, mcp__supabase]
+  reviewer:
+    allow:
+      - Read
+      - Glob
+      - Grep
+      - "Bash(git diff:*)"
+      - "Bash(git log:*)"
+      - "Bash(git show:*)"
+      - "Bash(git status:*)"
+      - "Bash(python3 -I:*)"
+      - "Bash(cargo test:*)"
+      - Skill
+      - mcp__cac
+      - mcp__supabase
+  listener:
+    allow:
+      - Read
+      - "Bash(cac-mcp listen:*)"
+      - mcp__cac

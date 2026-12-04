@@ -1,0 +1,13 @@
+# {{ ansible_managed }}
+# The only consumer of cac events: routes each one by {{ foundry_harness_shared }}/reparto.yml.
+[Unit]
+Description=Route cac events to the owner of their front
+After={{ foundry_prefix }}-cac-listen.service
+ConditionPathExists=%h/{{ foundry_harness_token_rel }}
+[Service]
+EnvironmentFile={{ foundry_harness_opt }}/env/harness.env
+EnvironmentFile=-%h/{{ foundry_harness_local_env_rel }}
+UMask=0007
+ExecStart=/bin/bash -c 'set -o pipefail; {{ foundry_harness_opt }}/bin/cac-mcp listen follow --consumer {{ foundry_prefix }}-router | /usr/bin/python3 -I {{ foundry_harness_opt }}/hooks/route.py'
+Restart=always
+RestartSec=10

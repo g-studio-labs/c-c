@@ -1,0 +1,4 @@
+# {{ ansible_managed }}
+[Unit]
+Description=cac listener and router
+Wants={{ foundry_prefix }}-cac-listen.service {{ foundry_prefix }}-router.service

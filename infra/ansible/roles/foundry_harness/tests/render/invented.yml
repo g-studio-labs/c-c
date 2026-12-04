@@ -1,0 +1,11 @@
+---
+# Wins over the role's defaults: vars_files beat play vars.
+foundry_prefix: acme
+foundry_root: /srv/acme
+foundry_group: acme
+foundry_users: [{name: ann}, {name: bob}, {name: cy}]
+foundry_harness_orchestrators: [ann, bob]
+foundry_harness_listener_user: ann
+foundry_harness_audit_user: ann
+foundry_harness_supabase_projects: [{name: demo, ref: abcdefghijklmnopqrst}]
+ansible_managed: Managed by Ansible

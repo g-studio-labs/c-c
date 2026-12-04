@@ -1,0 +1,66 @@
+---
+# Under {{ foundry_root }}/opt/bin, root-owned: the sessions cannot swap a binary the units run.
+- name: Directories under opt
+  ansible.builtin.file:
+    path: "{{ foundry_harness_opt }}{{ item.path }}"
+    state: directory
+    owner: root
+    group: "{{ foundry_group }}"
+    mode: "{{ item.mode | default('0755') }}"
+  loop:
+    - {path: ""}
+    - {path: /bin}
+    - {path: /hooks}
+    - {path: /profiles}
+    - {path: /env}
+    - {path: /dl, mode: "0750"}
+  loop_control: {label: "{{ item.path }}"}
+
+- name: basecamp CLI
+  ansible.builtin.get_url:
+    url: "https://github.com/basecamp/basecamp-cli/releases/download/v{{ foundry_harness_versions.basecamp }}/basecamp_{{ foundry_harness_versions.basecamp }}_linux_amd64.tar.gz"
+    dest: "{{ foundry_harness_opt }}/dl/basecamp-{{ foundry_harness_versions.basecamp }}.tar.gz"
+    checksum: "sha256:https://github.com/basecamp/basecamp-cli/releases/download/v{{ foundry_harness_versions.basecamp }}/checksums.txt"
+    mode: "0644"
+
+- name: basecamp CLI unpacked and linked
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      d={{ foundry_harness_opt }}/basecamp-{{ foundry_harness_versions.basecamp }}
+      mkdir -p "$d" && tar -xzf {{ foundry_harness_opt }}/dl/basecamp-{{ foundry_harness_versions.basecamp }}.tar.gz -C "$d"
+      ln -sfn "$d/basecamp" {{ foundry_harness_opt }}/bin/basecamp
+    executable: /bin/bash
+    creates: "{{ foundry_harness_opt }}/basecamp-{{ foundry_harness_versions.basecamp }}/basecamp"
+  when: not ansible_check_mode
+
+- name: cac-mcp
+  ansible.builtin.get_url:
+    url: "https://github.com/g-studio-labs/c-c/releases/download/mcp-v{{ foundry_harness_versions.cac_mcp }}/cac-mcp-linux-x86_64"
+    dest: "{{ foundry_harness_opt }}/bin/cac-mcp-{{ foundry_harness_versions.cac_mcp }}"
+    checksum: "sha256:https://github.com/g-studio-labs/c-c/releases/download/mcp-v{{ foundry_harness_versions.cac_mcp }}/SHA256SUMS"
+    mode: "0755"
+  when: foundry_harness_cac_mcp_download | bool
+
+- name: cac-mcp linked
+  ansible.builtin.file: {src: "{{ foundry_harness_opt }}/bin/cac-mcp-{{ foundry_harness_versions.cac_mcp }}", dest: "{{ foundry_harness_opt }}/bin/cac-mcp", state: link}
+  when: foundry_harness_cac_mcp_download | bool and not ansible_check_mode
+
+# prod-deploy-fn.sh refuses a function that does not type-check.
+- name: deno
+  ansible.builtin.get_url:
+    url: "https://github.com/denoland/deno/releases/download/v{{ foundry_harness_versions.deno }}/deno-x86_64-unknown-linux-gnu.zip"
+    dest: "{{ foundry_harness_opt }}/dl/deno-{{ foundry_harness_versions.deno }}.zip"
+    checksum: "sha256:https://github.com/denoland/deno/releases/download/v{{ foundry_harness_versions.deno }}/deno-x86_64-unknown-linux-gnu.zip.sha256sum"
+    mode: "0644"
+
+- name: deno unpacked and linked
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      d={{ foundry_harness_opt }}/deno-{{ foundry_harness_versions.deno }}
+      mkdir -p "$d" && unzip -oq {{ foundry_harness_opt }}/dl/deno-{{ foundry_harness_versions.deno }}.zip -d "$d"
+      ln -sfn "$d/deno" {{ foundry_harness_opt }}/bin/deno
+    executable: /bin/bash
+    creates: "{{ foundry_harness_opt }}/deno-{{ foundry_harness_versions.deno }}/deno"
+  when: not ansible_check_mode

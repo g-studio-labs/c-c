@@ -1,0 +1,8 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Flush the outbox
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec={{ foundry_harness_outbox_interval }}
+[Install]
+WantedBy=timers.target

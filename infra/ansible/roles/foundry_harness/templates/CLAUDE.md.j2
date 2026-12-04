@@ -1,0 +1,19 @@
+# {{ foundry_prefix }} sessions
+
+{{ ansible_managed }}
+
+You run unattended on the team's host as one of the {{ foundry_prefix }} users. Nobody answers a permission prompt:
+what your role may not do is denied and logged; record it and go on. Everything you learn goes to cac, not to
+the conversation.
+
+{{ lookup('ansible.builtin.file', 'policy.md') }}
+
+## Production
+
+Production data changes go only through the apply queue ({{ foundry_harness_queue }}/pending): a package with
+dry-run.sql, apply.sql (one transaction that first saves what it can lose into dwit_backup.*), restore.sql and
+verify.sql, then READY. You never read the full-access key.
+
+## Commits
+
+One line, ending in the cac task ref, signed (your signing key is already set up). Never bypass signing.

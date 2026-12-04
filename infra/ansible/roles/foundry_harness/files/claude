@@ -1,0 +1,17 @@
+#!/bin/bash
+# <prefix>-claude <role> [claude args...]: claude with the role's permission profile and the MCP config.
+# The Claude token is read from the user's token file; without it the run does not start.
+set -eu
+root=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+prefix=${root##*/}
+role=${1:?role: orchestrator|builder|reviewer|listener}; shift
+profile=$root/opt/profiles/$role.json
+[ -r "$profile" ] || { echo "no profile for role $role" >&2; exit 2; }
+token_file=$HOME/.config/$prefix/claude-token
+[ -r "$token_file" ] || { echo "waiting for token: $token_file does not exist" >&2; exit 3; }
+for env_file in "$root/opt/env/harness.env" "$HOME/.config/$prefix/local.env"; do
+  if [ -r "$env_file" ]; then set -a; . "$env_file"; set +a; fi
+done
+CLAUDE_CODE_OAUTH_TOKEN=$(cat "$token_file")
+export CLAUDE_CODE_OAUTH_TOKEN
+exec claude --settings "$profile" --mcp-config "$HOME/.config/$prefix/mcp.json" "$@"

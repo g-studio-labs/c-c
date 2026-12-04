@@ -1,0 +1,13 @@
+# {{ ansible_managed }}
+[user]
+	name = {{ item.git_name | default(foundry_prefix ~ '-' ~ item.name) }}
+	email = {{ item.git_email | default(foundry_prefix ~ '-' ~ item.name ~ '@users.noreply.invalid') }}
+	signingkey = {{ home }}/{{ foundry_harness_signing_rel }}.pub
+[gpg]
+	format = ssh
+[gpg "ssh"]
+	allowedSignersFile = {{ home }}/.ssh/allowed_signers
+[commit]
+	gpgsign = true
+[tag]
+	gpgsign = true

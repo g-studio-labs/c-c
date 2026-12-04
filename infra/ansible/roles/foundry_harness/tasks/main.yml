@@ -1,0 +1,21 @@
+---
+# The harness of the foundry (command-and-control-623): what turns the base host into unattended team sessions.
+# Runs after the foundry role and reuses its variables. Nothing here touches slices, memory caps or disks.
+- name: Names and people
+  ansible.builtin.import_tasks: prefix.yml
+- name: The apply user
+  ansible.builtin.import_tasks: apply_user.yml
+- name: Shared tree
+  ansible.builtin.import_tasks: shared.yml
+- name: cac-mcp, basecamp and deno
+  ansible.builtin.import_tasks: tools.yml
+- name: Apply queue and its service
+  ansible.builtin.import_tasks: apply.yml
+- name: Hooks, launcher and role profiles
+  ansible.builtin.import_tasks: profiles.yml
+- name: Signing key and git config per user
+  ansible.builtin.import_tasks: signing.yml
+- name: Skills, agents and CLAUDE.md from one source
+  ansible.builtin.import_tasks: sync.yml
+- name: Timers and services
+  ansible.builtin.import_tasks: units.yml

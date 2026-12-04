@@ -1,0 +1,10 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Orchestrator round
+ConditionPathExists=%h/{{ foundry_harness_token_rel }}
+[Service]
+Type=oneshot
+EnvironmentFile={{ foundry_harness_opt }}/env/harness.env
+EnvironmentFile=-%h/{{ foundry_harness_local_env_rel }}
+ExecStart=/usr/bin/python3 -I {{ foundry_harness_opt }}/hooks/watchdog.py -- {{ foundry_harness_opt }}/bin/{{ foundry_prefix }}-round
+TimeoutStartSec=3000

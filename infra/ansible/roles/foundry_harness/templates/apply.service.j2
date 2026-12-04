@@ -1,0 +1,25 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Run the packages in the {{ foundry_prefix }} apply queue
+RequiresMountsFor={{ foundry_root }}
+[Service]
+Type=oneshot
+User={{ foundry_harness_apply_user }}
+Group={{ foundry_harness_apply_group }}
+UMask=0027
+EnvironmentFile=-{{ foundry_harness_apply_env }}
+Environment=HOME={{ foundry_root }}/home/{{ foundry_harness_apply_user }}
+Environment=PATH={{ foundry_harness_opt }}/bin:/usr/bin:/bin
+Environment=XDG_RUNTIME_DIR=/run/{{ foundry_prefix }}-apply
+Environment=SESSION_APPLY_QUEUE={{ foundry_harness_queue }}
+Environment=SESSION_APPLY_SCRIPTS={{ foundry_harness_apply_home }}
+Environment=SESSION_APPLY_STAGE={{ foundry_root }}/home/{{ foundry_harness_apply_user }}/stage
+Environment=PROD_APPLY_HOME={{ foundry_harness_shared }}/prod-apply
+RuntimeDirectory={{ foundry_prefix }}-apply
+RuntimeDirectoryMode=0700
+ExecStart=/usr/bin/python3 -I {{ foundry_harness_apply_home }}/apply_queue.py
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths={{ foundry_harness_queue }} {{ foundry_harness_shared }}/prod-apply {{ foundry_root }}/home/{{ foundry_harness_apply_user }}
+TimeoutStartSec=2000

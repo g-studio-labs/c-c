@@ -1,0 +1,80 @@
+---
+# The shared tree of the base role (setgid, group foundry) gets what the harness reads and writes. People-sessions
+# write the queue, the outbox, the audit logs and the transcripts; they only read prompts and the claude source.
+- name: Directories of the harness
+  ansible.builtin.file:
+    path: "{{ foundry_harness_shared }}{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner | default('root') }}"
+    group: "{{ foundry_group }}"
+    mode: "{{ item.mode | default('2770') }}"
+  loop:
+    - {path: /prompts, mode: "2755"}
+    - {path: /claude, mode: "2755"}
+    - {path: /claude/skills, mode: "2755"}
+    - {path: /claude/agents, mode: "2755"}
+    - {path: /claims}
+    - {path: /inbox}
+    - {path: /outbox}
+    - {path: /audit}
+    - {path: /transcripts}
+    - {path: /signing-keys, mode: "2775"}
+    - {path: /prod-apply, owner: "{{ foundry_harness_apply_user }}", mode: "2750"}
+    - {path: /apply-queue, owner: "{{ foundry_harness_apply_user }}"}
+    - {path: /apply-queue/pending, owner: "{{ foundry_harness_apply_user }}"}
+    - {path: /apply-queue/done, owner: "{{ foundry_harness_apply_user }}"}
+    - {path: /apply-queue/failed, owner: "{{ foundry_harness_apply_user }}"}
+  loop_control: {label: "{{ item.path }}"}
+  when: not ansible_check_mode
+
+# `force: false`: the orchestrators edit the table and apply must not undo it.
+- name: Owner table for the cac listener
+  ansible.builtin.copy:
+    dest: "{{ foundry_harness_shared }}/reparto.yml"
+    owner: root
+    group: "{{ foundry_group }}"
+    mode: "0664"
+    force: false
+    content: |
+      # Who owns which front. The cac listener routes each event to this owner's inbox;
+      # what has no owner goes to «Por atender».
+      default: attention
+      routes:
+        # <space or project id, name or basecamp group, lowercase>: {{ foundry_prefix }}-<user>
+
+# Managed, root-owned: the policy in these two files must hold, so a session cannot edit it away.
+- name: The round prompt
+  ansible.builtin.template:
+    src: round.md.j2
+    dest: "{{ foundry_harness_shared }}/prompts/round.md"
+    owner: root
+    group: "{{ foundry_group }}"
+    mode: "0644"
+
+- name: The audit prompt
+  ansible.builtin.copy:
+    src: audit.md
+    dest: "{{ foundry_harness_shared }}/prompts/audit.md"
+    owner: root
+    group: "{{ foundry_group }}"
+    mode: "0644"
+
+- name: CLAUDE.md of every foundry user
+  ansible.builtin.template:
+    src: CLAUDE.md.j2
+    dest: "{{ foundry_harness_claude_source }}/CLAUDE.md"
+    owner: root
+    group: "{{ foundry_group }}"
+    mode: "0644"
+
+- name: Where skills and agents go
+  ansible.builtin.copy:
+    dest: "{{ foundry_harness_claude_source }}/README.md"
+    owner: root
+    group: "{{ foundry_group }}"
+    mode: "0644"
+    force: false
+    content: |
+      One source for every {{ foundry_prefix }} user: ~/.claude/skills, ~/.claude/agents and ~/.claude/CLAUDE.md
+      are links to this directory. Put a skill in skills/<name>/SKILL.md and an agent in agents/<name>.md
+      (as the ops user: the directory is read-only for the sessions); every user sees it at once.

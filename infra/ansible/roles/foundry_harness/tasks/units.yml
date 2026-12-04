@@ -1,0 +1,94 @@
+---
+# User services and timers, installed as files and wired by symlink so no user session is needed during apply.
+# The user manager (linger) reads them; every unit waits for that user's Claude token with ConditionPathExists, so
+# the units install now and start on their own once a person puts the token there (command-and-control-624).
+#   - orchestrator round: a timer per orchestrator, run through the usage-limit watchdog;
+#   - weekly behavior audit: one orchestrator, same watchdog;
+#   - the cac listener: ONE user runs `cac-mcp listen run` and the router that sends each event to the owner of
+#     its front; a second consumer would double-deliver;
+#   - outbox flush: turns denied permission prompts and unowned events into cac notices.
+- name: Who runs what
+  ansible.builtin.set_fact:
+    foundry_harness_unit_users: "{{ (foundry_harness_orchestrators + [foundry_harness_listener_user]) | unique | list }}"
+    foundry_harness_wired: >-
+      {%- set l = [] -%}
+      {%- for u in foundry_harness_orchestrators -%}{%- set _ = l.append({'user': u, 'unit': 'round.timer', 'wants': 'timers.target.wants'}) -%}{%- endfor -%}
+      {%- set _ = l.append({'user': foundry_harness_audit_user, 'unit': 'audit.timer', 'wants': 'timers.target.wants'}) -%}
+      {%- set _ = l.append({'user': foundry_harness_listener_user, 'unit': 'outbox.timer', 'wants': 'timers.target.wants'}) -%}
+      {%- set _ = l.append({'user': foundry_harness_listener_user, 'unit': 'token.path', 'wants': 'default.target.wants'}) -%}
+      {{- l | to_json -}}
+
+- name: Unit directories
+  ansible.builtin.file:
+    path: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.0 }}/.config/systemd/user{{ item.1 }}"
+    state: directory
+    owner: "{{ foundry_prefix }}-{{ item.0 }}"
+    group: "{{ foundry_group }}"
+    mode: "0700"
+  loop: "{{ foundry_harness_unit_users | product(['', '/timers.target.wants', '/default.target.wants']) | list }}"
+  loop_control: {label: "{{ item.0 }}{{ item.1 }}"}
+  when: not ansible_check_mode
+
+- name: Round service and timer of each orchestrator
+  ansible.builtin.template:
+    src: "{{ item.1 }}.j2"
+    dest: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.0 }}/.config/systemd/user/{{ foundry_prefix }}-{{ item.1 }}"
+    owner: "{{ foundry_prefix }}-{{ item.0 }}"
+    group: "{{ foundry_group }}"
+    mode: "0644"
+  loop: "{{ foundry_harness_orchestrators | product(['round.service', 'round.timer']) | list }}"
+  loop_control: {label: "{{ item.0 }} {{ item.1 }}"}
+  when: not ansible_check_mode
+
+- name: Audit service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ foundry_harness_audit_user }}/.config/systemd/user/{{ foundry_prefix }}-{{ item }}"
+    owner: "{{ foundry_prefix }}-{{ foundry_harness_audit_user }}"
+    group: "{{ foundry_group }}"
+    mode: "0644"
+  loop: [audit.service, audit.timer]
+  when: not ansible_check_mode
+
+- name: Listener, router, outbox flush and the token watch of the listener user
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ foundry_harness_listener_user }}/.config/systemd/user/{{ foundry_prefix }}-{{ item }}"
+    owner: "{{ foundry_prefix }}-{{ foundry_harness_listener_user }}"
+    group: "{{ foundry_group }}"
+    mode: "0644"
+  loop: [cac-listen.service, router.service, outbox.service, outbox.timer, harness.target, token.path]
+  when: not ansible_check_mode
+
+- name: Timers and the token watch start with the user manager
+  ansible.builtin.file:
+    src: "../{{ foundry_prefix }}-{{ item.unit }}"
+    dest: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.user }}/.config/systemd/user/{{ item.wants }}/{{ foundry_prefix }}-{{ item.unit }}"
+    state: link
+    owner: "{{ foundry_prefix }}-{{ item.user }}"
+    group: "{{ foundry_group }}"
+  loop: "{{ foundry_harness_wired | from_json }}"
+  loop_control: {label: "{{ item.user }} {{ item.unit }}"}
+  when: not ansible_check_mode
+
+# The manager runs because of linger (base role); the commands run as the user, on the manager's bus.
+- name: The user managers read the units
+  ansible.builtin.command: systemctl --user daemon-reload
+  become_user: "{{ foundry_prefix }}-{{ item }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ foundry_uid[item] }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ foundry_uid[item] }}/bus"
+  loop: "{{ foundry_harness_unit_users }}"
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Timers and the token watch are started
+  ansible.builtin.command: "systemctl --user start {{ foundry_prefix }}-{{ item.unit }}"
+  become_user: "{{ foundry_prefix }}-{{ item.user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ foundry_uid[item.user] }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ foundry_uid[item.user] }}/bus"
+  loop: "{{ foundry_harness_wired | from_json }}"
+  loop_control: {label: "{{ item.user }} {{ item.unit }}"}
+  changed_when: false
+  when: not ansible_check_mode

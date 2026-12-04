@@ -1,0 +1,13 @@
+---
+# The same skills, agents and CLAUDE.md for every user, from the one source in the shared tree (shared.yml).
+- name: ~/.claude of each user points at the shared source
+  ansible.builtin.file:
+    src: "{{ foundry_harness_claude_source }}/{{ item.1 }}"
+    dest: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.0.name }}/.claude/{{ item.1 }}"
+    state: link
+    force: true
+    owner: "{{ foundry_prefix }}-{{ item.0.name }}"
+    group: "{{ foundry_group }}"
+  loop: "{{ foundry_users | product(['skills', 'agents', 'CLAUDE.md']) | list }}"
+  loop_control: {label: "{{ item.0.name }} {{ item.1 }}"}
+  when: not ansible_check_mode

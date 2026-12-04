@@ -1,0 +1,64 @@
+---
+# Production changes with protocol (prod-apply.sh, prod-deploy-fn.sh) run here and nowhere else. A session leaves a
+# package in the queue; this service, as its own user, validates it (apply_queue.py refuses what breaks the protocol)
+# and runs it. The full-access reference and the 1Password service-account token live in the credentials file,
+# readable by the apply user only; the scripts sit in a directory only that user can enter.
+- name: Scripts only the apply user can read
+  ansible.builtin.file:
+    path: "{{ foundry_harness_apply_home }}"
+    state: directory
+    owner: root
+    group: "{{ foundry_harness_apply_group }}"
+    mode: "0750"
+
+- name: The vendored scripts and the queue runner
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ foundry_harness_apply_home }}/{{ item }}"
+    owner: root
+    group: "{{ foundry_harness_apply_group }}"
+    mode: "0750"
+  loop: [prod-apply.sh, prod-deploy-fn.sh, apply_queue.py]
+
+- name: Directory of the credentials file
+  ansible.builtin.file: {path: "{{ foundry_harness_apply_dir }}", state: directory, owner: root, group: root, mode: "0755"}
+
+- name: Credentials of the apply user
+  ansible.builtin.copy:
+    dest: "{{ foundry_harness_apply_env }}"
+    owner: "{{ foundry_harness_apply_user }}"
+    group: "{{ foundry_harness_apply_group }}"
+    mode: "0400"
+    content: |
+      # {{ ansible_managed }}
+      {% if foundry_harness_apply_op_token | length > 0 %}
+      OP_SERVICE_ACCOUNT_TOKEN={{ foundry_harness_apply_op_token }}
+      FULL_ACCESS_OP_REF={{ foundry_harness_full_access_ref }}
+      {% endif %}
+  no_log: true
+  when: not ansible_check_mode
+
+- name: The queue service
+  ansible.builtin.template:
+    src: apply.service.j2
+    dest: "/etc/systemd/system/{{ foundry_prefix }}-apply.service"
+    owner: root
+    group: root
+    mode: "0644"
+
+# Fires while any package is marked READY; the service moves the package away, so it does not loop.
+- name: The path unit that wakes it
+  ansible.builtin.template:
+    src: apply.path.j2
+    dest: "/etc/systemd/system/{{ foundry_prefix }}-apply.path"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: The queue is watched
+  ansible.builtin.systemd_service:
+    name: "{{ foundry_prefix }}-apply.path"
+    state: started
+    enabled: true
+    daemon_reload: true
+  when: not ansible_check_mode
