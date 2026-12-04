@@ -1,6 +1,20 @@
 {#- /etc/claude-code/managed-settings.json: highest precedence, so a session cannot turn the hooks off or add its own. -#}
 {{ {
   'allowManagedHooksOnly': true,
+  'permissions': {
+    'disableBypassPermissionsMode': 'disable',
+    'deny': [
+      'Bash(sudo:*)',
+      'Bash(su:*)',
+      'Read(//etc/' ~ foundry_prefix ~ '/**)',
+      'Edit(//' ~ foundry_harness_opt[1:] ~ '/**)',
+      'Edit(//' ~ foundry_harness_claude_source[1:] ~ '/**)',
+      'Edit(//' ~ foundry_root[1:] ~ '/home/*/.claude/projects/**)',
+      'Edit(//' ~ foundry_root[1:] ~ '/home/*/.claude/settings*.json)',
+      'Bash(basecamp:*)',
+      'Bash(git commit --no-gpg-sign:*)'
+    ]
+  },
   'hooks': {
     'PreToolUse': [{'matcher': '*', 'hooks': [{'type': 'command', 'command': 'python3 -I ' ~ foundry_harness_opt ~ '/hooks/guard.py PreToolUse', 'timeout': 10}]}],
     'PermissionRequest': [{'matcher': '*', 'hooks': [{'type': 'command', 'command': 'python3 -I ' ~ foundry_harness_opt ~ '/hooks/guard.py PermissionRequest', 'timeout': 10}]}],

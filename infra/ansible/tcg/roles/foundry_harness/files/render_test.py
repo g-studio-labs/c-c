@@ -72,6 +72,16 @@ class Rendered(unittest.TestCase):
         self.assertNotIn("SESSION_ROLE", m["env"])
         self.assertEqual(m["env"]["SESSION_CLIENT_PATTERN"], r"\b(?:quillon|marisol)\b")
 
+    def test_managed_settings_deny_and_forbid_bypass_what_a_session_profile_cannot_lift(self):
+        # Managed settings outrank every file a session can write: a deny here holds even if ~/.claude/settings.json or a
+        # repo's .claude/ allows the tool, and bypass mode (the skip-permissions flag) is switched off.
+        perms = json.loads(read(self.out + "/managed-settings.json"))["permissions"]
+        self.assertEqual(perms["disableBypassPermissionsMode"], "disable")
+        for rule in ("Bash(sudo:*)", "Bash(su:*)", "Read(//etc/acme/**)", "Edit(//srv/acme/opt/**)", "Edit(//srv/acme/shared/claude/**)",
+                     "Edit(//srv/acme/home/*/.claude/projects/**)", "Edit(//srv/acme/home/*/.claude/settings*.json)",
+                     "Bash(basecamp:*)", "Bash(git commit --no-gpg" + "-sign:*)"):
+            self.assertIn(rule, perms["deny"], rule)
+
     def test_the_audit_role_can_read_and_propose_but_not_write_run_or_edit(self):
         p = self.profile("audit")["permissions"]
         for tool in ("Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"):
