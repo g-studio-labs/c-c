@@ -11736,9 +11736,51 @@ mod tests {
     /// salir de la máquina: `get` no mira el esquema, eso lo hace
     /// `vet_destination` antes.
     fn local_server(ip: &str, port: u16, reply: Vec<u8>) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
-        use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind((ip, port)).unwrap();
         let port = listener.local_addr().unwrap().port();
+        (port, serve(listener, reply))
+    }
+
+    /// Dos listeners con el mismo puerto en dos IP. El puerto lo elige `first`
+    /// (el SO, con el puerto 0) para `ip_a`; en `ip_b` ese puerto puede estar
+    /// ya ocupado por otro proceso (AddrInUse), así que se vuelve a elegir
+    /// hasta `attempts` veces en vez de fallar la prueba.
+    fn bind_pair(
+        ip_a: &str,
+        ip_b: &str,
+        attempts: usize,
+        mut first: impl FnMut(&str) -> std::io::Result<std::net::TcpListener>,
+    ) -> (std::net::TcpListener, std::net::TcpListener) {
+        let mut last = None;
+        for _ in 0..attempts {
+            let a = first(ip_a).unwrap();
+            let port = a.local_addr().unwrap().port();
+            match std::net::TcpListener::bind((ip_b, port)) {
+                Ok(b) => return (a, b),
+                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => last = Some(e),
+                Err(e) => panic!("{ip_b}:{port}: {e}"),
+            }
+        }
+        panic!("no free port on both {ip_a} and {ip_b} after {attempts} tries: {:?}", last);
+    }
+
+    #[test]
+    fn bind_pair_picks_another_port_when_the_second_ip_has_it_taken() {
+        // Primer puerto: ocupado en 127.0.0.1 por otro dueño. Segundo: libre.
+        let busy = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let busy_port = busy.local_addr().unwrap().port();
+        let mut calls = 0;
+        let (a, b) = bind_pair("127.0.0.2", "127.0.0.1", 2, |ip| {
+            calls += 1;
+            std::net::TcpListener::bind((ip, if calls == 1 { busy_port } else { 0 }))
+        });
+        assert_eq!(calls, 2);
+        assert_eq!(a.local_addr().unwrap().port(), b.local_addr().unwrap().port());
+        assert_ne!(a.local_addr().unwrap().port(), busy_port);
+    }
+
+    fn serve(listener: std::net::TcpListener, reply: Vec<u8>) -> std::sync::Arc<std::sync::Mutex<Vec<String>>> {
+        use std::io::{Read, Write};
         let seen = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
         let log = seen.clone();
         std::thread::spawn(move || {
@@ -11755,7 +11797,7 @@ mod tests {
                 let _ = conn.shutdown(std::net::Shutdown::Both);
             }
         });
-        (port, seen)
+        seen
     }
 
     fn ok_reply(body: &[u8]) -> Vec<u8> {
@@ -11771,8 +11813,10 @@ mod tests {
     /// vuelve a resolver el nombre por su cuenta al conectar.
     #[test]
     fn the_real_transport_connects_to_the_checked_ip_not_to_what_the_name_resolves_to_now() {
-        let (port, checked) = local_server("127.0.0.2", 0, ok_reply(PNG));
-        let (_, rebound) = local_server("127.0.0.1", port, ok_reply(b"intranet"));
+        let (a, b) = bind_pair("127.0.0.2", "127.0.0.1", 20, |ip| std::net::TcpListener::bind((ip, 0)));
+        let port = a.local_addr().unwrap().port();
+        let checked = serve(a, ok_reply(PNG));
+        let rebound = serve(b, ok_reply(b"intranet"));
         let url = reqwest::Url::parse(&format!("http://localhost:{port}/a.png")).unwrap();
         let got = (real_net().get)(&url, "127.0.0.2".parse().unwrap(), 1024);
         assert!(matches!(&got, Ok(Hop::Body(b)) if b == PNG), "{:?}", got.as_ref().map(|_| ()));
