@@ -382,7 +382,7 @@ class TestFilesAndProse(unittest.TestCase):
         for cmd in ["cat > %s <<'EOF'\n%sEOF\n" % (in_tree("x_test.py"), ATTACKS),
                     "cat >> %s <<EOF\n%sEOF\n" % (in_tree("tests/a.py"), ATTACKS),
                     "tee %s <<-'END' >/dev/null\n%s\tEND\n" % (in_tree("test_a.py"), ATTACKS),
-                    "cat > %s <<'EOF'\n%sEOF\npython3 -m unittest x_test\n" % (in_tree("x_test.py"), ATTACKS)]:
+                    "cat > %s <<'EOF'\n%sEOF" % (in_tree("x_test.py"), ATTACKS)]:
             self.assertFalse(self.call("Bash", {"command": cmd}), cmd)
 
     def test_bash_writing_attack_strings_anywhere_else_is_still_denied(self):
@@ -391,6 +391,7 @@ class TestFilesAndProse(unittest.TestCase):
                     "cat > %s <<'EOF'\nx\nEOF\ngit commit --no-gpg-sign -m x\n" % in_tree("x_test.py"),
                     "cat > %s <<'EOF'\nx\nEOF\ncat %s <<'EOF'\n%sEOF\n" % (in_tree("x_test.py"), in_tree("run.sh"), ATTACKS),
                     "cat <<'EOF' | sh\n%sEOF\n" % ATTACKS,
+                    "cat <<'EOF'\n%sEOF\n" % ATTACKS,
                     "cat > %s > %s <<'EOF'\n%sEOF\n" % (in_tree("x_test.py"), in_tree("run.sh"), ATTACKS),
                     "git commit --no-gpg-sign -m x # %s" % in_tree("x_test.py")]:
             self.assertTrue(self.call("Bash", {"command": cmd}), cmd)
@@ -448,6 +449,13 @@ class TestFilesAndProse(unittest.TestCase):
                     "cat > %stests/t.py <<'EOF'\nimport os; os.system('git commit --no-gpg-sign -m x')\nEOF\npython3 %stests/t.py\n" % (w, w),
                     "cat > %stests/t.py <<'EOF'\nimport os; os.system('git commit --no-gpg-sign -m x')\nEOF\ncd %stests && python3 t.py\n" % (w, w),
                     "cat > %sx_test.py <<'EOF'\n#!/bin/sh\n%sEOF\n" % (w, body),
+                    "cat > %sx_test.py <<'EOF'\n#!/bin/busybox sh\n%sEOF\n" % (w, body),
+                    "cat > %sx_test.py <<'EOF'\n%sEOF\nsh %stests/a_*.py\n" % (w, body, w),
+                    "cat > %stests/a_t.py <<'EOF'\n%sEOF\nfor f in %stests/*; do bash $f; done\n" % (w, body, w),
+                    "cat > %stests/a_test.py <<'EOF'\n%sEOF\nf=a_te; sh %stests/${f}st.py\n" % (w, body, w),
+                    "cat > %stests/a_test.py <<'EOF'\n%sEOF\nfind %stests -exec sh {} +\n" % (w, body, w),
+                    "echo hi\ncat > %sx_test.py <<'EOF'\n%sEOF\n" % (w, body),
+                    "cat > %sx_test.py <<'EOF'\n%sEOF\ncat > %sy_test.py <<'EOF'\nz\nEOF\n" % (w, body, w),
                     "cat > %stests/gen.sh <<'EOF'\n%sEOF\n" % (w, body)]:
             self.assertTrue(self.call("Bash", {"command": cmd}), cmd)
         self.assertFalse(self.call("Bash", {"command": "cat > %sx_test.py <<'EOF' 2>&1\n%sEOF\n" % (w, body)}))
@@ -455,7 +463,7 @@ class TestFilesAndProse(unittest.TestCase):
     def test_a_shell_script_is_checked_even_when_it_sits_in_a_test_directory_or_has_a_test_name(self):
         for name, body in [("tests/release.sh", "#!/bin/sh\ngit commit --no-gpg-sign -m x"), ("tests/ship", "git commit --no-gpg-sign -m x\n"),
                            ("tests/Makefile", "ship:\n\tgit commit --no-gpg-sign -m x\n"), ("x_test.py", "#!/bin/sh\nbasecamp comments create 1 x"),
-                           ("test_a.py", "#!/usr/bin/env bash\ncat /etc/acme/apply.env"), ("tests/run.sh", "echo acme_full_access\n")]:
+                           ("test_a.py", "#!/usr/bin/env bash\ncat /etc/acme/apply.env"), ("tests/b.py", "#!/bin/busybox sh\ngit commit --no-gpg-sign -m x"), ("tests/c.js", "#!/usr/bin/env node\nrequire('child_process').execSync('git commit --no-gpg-sign -m x')"), ("tests/run.sh", "echo acme_full_access\n")]:
             self.assertTrue(self.call("Write", {"file_path": in_tree(name), "content": body}), name)
         self.assertFalse(self.call("Write", {"file_path": in_tree("tests/mutate.py"), "content": "#!/usr/bin/env python3\n" + ATTACKS}))
 
