@@ -1,0 +1,8 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Weekly behavior audit
+[Timer]
+OnCalendar={{ foundry_harness_audit_calendar }}
+Persistent=true
+[Install]
+WantedBy=timers.target

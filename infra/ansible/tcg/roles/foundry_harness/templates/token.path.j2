@@ -1,0 +1,9 @@
+# {{ ansible_managed }}
+# Starts the listener and router the moment the Claude token file appears.
+[Unit]
+Description=Waiting for the Claude token
+[Path]
+PathExists=%h/{{ foundry_harness_token_rel }}
+Unit={{ foundry_prefix }}-harness.target
+[Install]
+WantedBy=default.target

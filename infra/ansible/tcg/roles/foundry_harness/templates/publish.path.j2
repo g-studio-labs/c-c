@@ -1,0 +1,8 @@
+# {{ ansible_managed }}
+[Unit]
+Description=A package is ready in the {{ foundry_prefix }} publish queue
+[Path]
+PathExistsGlob={{ foundry_harness_publish_queue }}/pending/*/READY
+Unit={{ foundry_prefix }}-publish.service
+[Install]
+WantedBy=multi-user.target

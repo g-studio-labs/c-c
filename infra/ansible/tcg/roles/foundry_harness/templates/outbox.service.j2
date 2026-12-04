@@ -1,0 +1,10 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Send what the sessions cannot decide to cac
+ConditionPathExists=%h/{{ foundry_harness_token_rel }}
+[Service]
+Type=oneshot
+EnvironmentFile={{ foundry_harness_opt }}/env/harness.env
+EnvironmentFile=-%h/{{ foundry_harness_local_env_rel }}
+UMask=0007
+ExecStart=/usr/bin/python3 -I {{ foundry_harness_opt }}/hooks/outbox.py

@@ -1,0 +1,8 @@
+# {{ ansible_managed }}
+[Unit]
+Description=A package is ready in the {{ foundry_prefix }} apply queue
+[Path]
+PathExistsGlob={{ foundry_harness_queue }}/pending/*/READY
+Unit={{ foundry_prefix }}-apply.service
+[Install]
+WantedBy=multi-user.target

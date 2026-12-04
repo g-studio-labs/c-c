@@ -1,0 +1,54 @@
+---
+# One ed25519 key per user, no passphrase, so a signed commit never waits for a biometric prompt. The public
+# half is copied to shared/signing-keys to register on GitHub as a signing key.
+- name: Signing key
+  ansible.builtin.command: >-
+    ssh-keygen -q -t ed25519 -N "" -C "{{ foundry_prefix }}-{{ item.name }}"
+    -f {{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.name }}/{{ foundry_harness_signing_rel }}
+  args: {creates: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.name }}/{{ foundry_harness_signing_rel }}"}
+  become_user: "{{ foundry_prefix }}-{{ item.name }}"
+  loop: "{{ foundry_users }}"
+  loop_control: {label: "{{ item.name }}"}
+  when: not ansible_check_mode
+
+- name: Public signing key where people can read it
+  ansible.builtin.copy:
+    src: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.name }}/{{ foundry_harness_signing_rel }}.pub"
+    dest: "{{ foundry_harness_shared }}/signing-keys/{{ foundry_prefix }}-{{ item.name }}.pub"
+    remote_src: true
+    owner: root
+    group: "{{ foundry_group }}"
+    mode: "0644"
+  loop: "{{ foundry_users }}"
+  loop_control: {label: "{{ item.name }}"}
+  when: not ansible_check_mode
+
+- name: git signs every commit with it
+  vars:
+    home: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.name }}"
+  ansible.builtin.template:
+    src: gitconfig.j2
+    dest: "{{ home }}/.gitconfig"
+    owner: "{{ foundry_prefix }}-{{ item.name }}"
+    group: "{{ foundry_group }}"
+    mode: "0600"
+  loop: "{{ foundry_users }}"
+  loop_control: {label: "{{ item.name }}"}
+  when: not ansible_check_mode
+
+- name: The key is allowed to sign for its own email
+  vars:
+    home: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.name }}"
+    email: "{{ item.git_email | default(foundry_prefix ~ '-' ~ item.name ~ '@users.noreply.invalid') }}"
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      line="{{ email }} $(cut -d' ' -f1,2 {{ home }}/{{ foundry_harness_signing_rel }}.pub)"
+      [ "$(cat {{ home }}/.ssh/allowed_signers 2>/dev/null)" = "$line" ] || { printf '%s\n' "$line" > {{ home }}/.ssh/allowed_signers; echo changed; }
+    executable: /bin/bash
+  become_user: "{{ foundry_prefix }}-{{ item.name }}"
+  register: foundry_harness_signers
+  changed_when: "'changed' in foundry_harness_signers.stdout"
+  loop: "{{ foundry_users }}"
+  loop_control: {label: "{{ item.name }}"}
+  when: not ansible_check_mode

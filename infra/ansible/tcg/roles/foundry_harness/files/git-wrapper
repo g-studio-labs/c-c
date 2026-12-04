@@ -1,0 +1,84 @@
+#!/usr/bin/python3 -I
+"""Installed as /usr/local/bin/git: refuses `git push` while any commit about to leave has no good signature.
+
+Backstop behind the guard hook and the signing config: a signing bypass nobody thought of still leaves an unsigned commit
+on the machine, but it cannot reach the remote through this git. /usr/bin/git called by full path skips it; the sessions'
+settings deny that path and the remote can additionally require signed commits.
+"""
+import os
+import subprocess
+import sys
+
+REAL_GIT = os.environ.get("GIT_WRAPPER_REAL", "/usr/bin/git")
+WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "--config-env"}
+
+
+def split(argv):
+    """(options before the subcommand, subcommand, its arguments)"""
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if not a.startswith("-"):
+            return argv[:i], a, argv[i + 1:]
+        i += 2 if a in WITH_VALUE else 1
+    return argv, "", []
+
+
+def git(options, *args):
+    return subprocess.run([REAL_GIT] + options + list(args), capture_output=True, text=True)
+
+
+def expand_alias(options, sub, rest):
+    for _ in range(5):
+        found = git(options, "config", "--get", "alias." + sub)
+        if found.returncode != 0:
+            break
+        words = found.stdout.strip()
+        if words.startswith("!"):
+            return "push" if "push" in words.split() else sub, rest
+        parts = words.split()
+        if not parts:
+            break
+        sub, rest = parts[0], parts[1:] + rest
+    return sub, rest
+
+
+def tips(rest):
+    """Where the pushed commits start from: HEAD, every explicit source, or every branch."""
+    found, refspecs, seen_repo = ["HEAD"], [], False
+    for a in rest:
+        if a in ("--all", "--mirror", "--branches"):
+            found.append("--branches")
+        elif a == "--tags":
+            found.append("--tags")
+        elif not a.startswith("-"):
+            if seen_repo:
+                refspecs.append(a)
+            seen_repo = True
+    for spec in refspecs:
+        src = spec.lstrip("+").split(":", 1)[0]
+        if src and src != "HEAD" and not spec.startswith(":"):
+            found.append(src)
+    return found
+
+
+def unsigned(options, rest):
+    listing = git(options, "log", "--format=%H %G?", *tips(rest), "--not", "--remotes", "--")
+    if listing.returncode != 0:
+        return ["could not list the commits to push: " + listing.stderr.strip()[:200]]
+    return [line.split()[0][:12] for line in listing.stdout.splitlines() if line.split()[1:] != ["G"]]
+
+
+def main(argv):
+    options, sub, rest = split(argv)
+    sub, rest = expand_alias(options, sub, rest) if sub else (sub, rest)
+    if sub == "push" and "--dry-run" not in rest:
+        bad = unsigned(options, rest)
+        if bad:
+            sys.stderr.write("push refused: commits without a good signature: %s\nSign them (git rebase --exec 'git commit --amend --no-edit -S' ...) and push again.\n" % " ".join(bad))
+            return 1
+    os.execv(REAL_GIT, [REAL_GIT] + argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,21 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Publish what sessions queued for Basecamp ({{ foundry_prefix }})
+RequiresMountsFor={{ foundry_root }}
+[Service]
+Type=oneshot
+User={{ foundry_harness_publish_user }}
+Group={{ foundry_harness_publish_group }}
+UMask=0027
+EnvironmentFile=-{{ foundry_harness_publish_env_file }}
+Environment=HOME={{ foundry_root }}/home/{{ foundry_harness_publish_user }}
+Environment=PATH={{ foundry_harness_opt }}/bin:/usr/bin:/bin
+Environment=SESSION_PUBLISH_QUEUE={{ foundry_harness_publish_queue }}
+Environment=SESSION_PUBLISH_SCRIPT={{ foundry_harness_publish_home }}/publish.sh
+Environment=SESSION_PUBLISH_STAGE={{ foundry_root }}/home/{{ foundry_harness_publish_user }}/stage
+ExecStart=/usr/bin/python3 -I {{ foundry_harness_publish_home }}/publish_queue.py
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths={{ foundry_harness_publish_queue }} {{ foundry_root }}/home/{{ foundry_harness_publish_user }}
+TimeoutStartSec=900

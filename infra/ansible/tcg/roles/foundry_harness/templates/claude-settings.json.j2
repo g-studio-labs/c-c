@@ -1,0 +1,24 @@
+{#- Permissions only. The hooks and the SESSION_* variables come from the managed settings (managed-settings.json.j2),
+    which a session cannot override from its own ~/.claude/settings.json or from a repo's .claude/. Path rules are Edit(...):
+    claude matches no Write(path) rule and Edit covers every file-editing tool. -#}
+{{ {
+  'permissions': {
+    'defaultMode': 'dontAsk',
+    'allow': (foundry_harness_roles[role].allow | reject('equalto', 'mcp__supabase') | list) + ((foundry_harness_supabase_projects | map(attribute='name') | map('regex_replace', '^', 'mcp__supabase-') | list) if 'mcp__supabase' in foundry_harness_roles[role].allow else []),
+    'deny': [
+      'Bash(sudo:*)',
+      'Bash(su:*)',
+      'Read(//etc/' ~ foundry_prefix ~ '/**)',
+      'Edit(//' ~ foundry_harness_opt[1:] ~ '/**)',
+      'Edit(//' ~ foundry_harness_claude_source[1:] ~ '/**)',
+      'Edit(//' ~ foundry_root[1:] ~ '/home/*/.claude/projects/**)',
+      'Edit(//' ~ foundry_root[1:] ~ '/home/*/.claude/settings*.json)',
+      'Bash(basecamp:*)',
+      'Bash(git commit --no-gpg-sign:*)'
+    ]
+  },
+  'env': {
+    'DISABLE_AUTOUPDATER': '1',
+    'SESSION_ROLE': role
+  }
+} | to_nice_json }}

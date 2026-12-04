@@ -1,0 +1,42 @@
+---
+# Every name derives from foundry_prefix (prefix.yml asserts it) and lives under foundry_root.
+foundry_harness_opt: "{{ foundry_root }}/opt"
+foundry_harness_shared: "{{ foundry_root }}/shared"
+foundry_harness_queue: "{{ foundry_harness_shared }}/apply-queue"
+foundry_harness_claude_source: "{{ foundry_harness_shared }}/claude"
+foundry_harness_apply_user: "{{ foundry_prefix }}-apply"
+foundry_harness_apply_group: "{{ foundry_prefix }}-apply"
+foundry_harness_apply_home: "/opt/{{ foundry_prefix }}-apply"
+foundry_harness_apply_dir: "/etc/{{ foundry_prefix }}"
+foundry_harness_apply_env: "/etc/{{ foundry_prefix }}/apply.env"
+# The ensayo runs in its own socket-activated service (ensayo@.service.j2); its code is public and readable by it.
+foundry_harness_ensayo_home: "/opt/{{ foundry_prefix }}-ensayo"
+foundry_harness_ensayo_socket: "/run/{{ foundry_prefix }}-ensayo.sock"
+# Relative to the user's home. The token is created by a person (command-and-control-624); every user unit
+# waits for it with ConditionPathExists.
+foundry_harness_token_rel: ".config/{{ foundry_prefix }}/claude-token"
+foundry_harness_local_env_rel: ".config/{{ foundry_prefix }}/local.env"
+foundry_harness_signing_rel: ".ssh/{{ foundry_prefix }}_signing"
+foundry_harness_users: "{{ foundry_users | map(attribute='name') | list }}"
+foundry_harness_publish_user: "{{ foundry_prefix }}-publish"
+foundry_harness_publish_group: "{{ foundry_prefix }}-publish"
+foundry_harness_publish_home: "/opt/{{ foundry_prefix }}-publish"
+foundry_harness_publish_env_file: "/etc/{{ foundry_prefix }}/publish.env"
+foundry_harness_publish_queue: "{{ foundry_harness_shared }}/publish-queue"
+foundry_harness_managed_settings: /etc/claude-code/managed-settings.json
+foundry_harness_git_wrapper: "{{ foundry_harness_opt }}/bin/{{ foundry_prefix }}-git"
+foundry_harness_git_link: /usr/local/bin/git
+# What the production switch decides (foundry_harness_prod_enabled): the apply and publish queues run, and their users
+# get the full-access reference and the Basecamp login, only while it is true.
+foundry_harness_queue_state: "{{ 'started' if foundry_harness_prod_enabled | bool else 'stopped' }}"
+foundry_harness_apply_credentials: |
+  # Managed by Ansible: c-c infra/ansible
+  {% if foundry_harness_prod_enabled | bool and foundry_harness_apply_op_token | length > 0 %}
+  OP_SERVICE_ACCOUNT_TOKEN={{ foundry_harness_apply_op_token }}
+  FULL_ACCESS_OP_REF={{ foundry_harness_full_access_ref }}
+  {% endif %}
+foundry_harness_publish_login: |
+  # Managed by Ansible: c-c infra/ansible
+  {% for k, v in (foundry_harness_publish_env if foundry_harness_prod_enabled | bool else {}).items() %}
+  {{ k }}={{ v }}
+  {% endfor %}

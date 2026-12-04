@@ -1,0 +1,19 @@
+---
+# Wins over the role's defaults: vars_files beat play vars.
+foundry_prefix: acme
+foundry_root: /srv/acme
+foundry_group: acme
+foundry_users: [{name: ann}, {name: bob}, {name: cy}]
+foundry_harness_orchestrators: [ann, bob]
+foundry_harness_listener_user: ann
+foundry_harness_audit_user: ann
+foundry_harness_supabase_projects: [{name: demo, ref: abcdefghijklmnopqrst}]
+ansible_managed: Managed by Ansible
+foundry_harness_claude_tokens:
+  ann: {vault: demo, item: item-ann}
+  bob: {vault: demo, item: item-bob, title: "claude token - bob"}
+foundry_harness_op_account: example.1password.invalid
+foundry_harness_user_secrets:
+  ann: {github: "op://demo/gh-ann/credential", cac: "op://demo/cac-ann/credential"}
+  bob: {cac: "op://demo/cac-ann/credential"}
+foundry_harness_client_pattern: '\b(?:quillon|marisol)\b'

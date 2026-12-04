@@ -1,0 +1,59 @@
+---
+# Reads back that nothing of the harness is left and that the base foundry is intact.
+- name: Verify the harness is gone and the base remains
+  hosts: all
+  become: true
+  gather_facts: false
+  module_defaults:
+    ansible.builtin.shell: {executable: /bin/bash}
+  vars_files:
+    - ../../roles/foundry/defaults/main.yml
+    - ../roles/foundry_harness/defaults/main.yml
+    - ../roles/foundry_harness/vars/main.yml
+  tasks:
+    - name: Prefix of every name on the host
+      ansible.builtin.import_tasks: ../../roles/foundry/tasks/prefix.yml
+
+    - name: What is left of the harness, and what must remain of the base
+      ansible.builtin.shell:
+        cmd: |
+          echo "opt=$(test -e {{ foundry_harness_opt }} && echo 1 || echo 0)"
+          echo "apply-home=$(test -e {{ foundry_harness_apply_home }} && echo 1 || echo 0)"
+          echo "ensayo-home=$(test -e {{ foundry_harness_ensayo_home }} && echo 1 || echo 0)"
+          echo "publish-home=$(test -e {{ foundry_harness_publish_home }} && echo 1 || echo 0)"
+          echo "credentials=$(ls {{ foundry_harness_apply_env }} {{ foundry_harness_publish_env_file }} 2>/dev/null | wc -l)"
+          echo "system-units=$(ls /etc/systemd/system/{{ foundry_prefix }}-apply.* /etc/systemd/system/{{ foundry_prefix }}-publish.* /etc/systemd/system/{{ foundry_prefix }}-ensayo* 2>/dev/null | wc -l)"
+          echo "queue-users=$(getent passwd {{ foundry_harness_apply_user }} {{ foundry_harness_publish_user }} | wc -l)"
+          echo "queue-groups=$(getent group {{ foundry_harness_apply_group }} {{ foundry_harness_publish_group }} | wc -l)"
+          echo "user-units=$(find {{ foundry_root }}/home -path '*/.config/systemd/user/{{ foundry_prefix }}-*' 2>/dev/null | wc -l)"
+          echo "links=$(find {{ foundry_root }}/home -maxdepth 3 \( -path '*/.claude/skills' -o -path '*/.claude/agents' -o -path '*/.claude/CLAUDE.md' \) -type l 2>/dev/null | wc -l)"
+          echo "managed=$(grep -lF {{ foundry_harness_opt }}/hooks/guard.py {{ foundry_harness_managed_settings }} 2>/dev/null | wc -l)"
+          echo "git-wrapper=$([ "$(readlink {{ foundry_harness_git_link }} 2>/dev/null)" = {{ foundry_harness_git_wrapper }} ] && echo 1 || echo 0)"
+          echo "base-users=$(getent passwd | cut -d: -f1 | grep '^{{ foundry_prefix }}-' | grep -vc '^{{ foundry_harness_apply_user }}$\|^{{ foundry_harness_publish_user }}$' || true)"
+          echo "base-group=$(getent group {{ foundry_group }} | wc -l)"
+          echo "base-dirs=$(ls -d {{ foundry_root }}/home {{ foundry_root }}/tmp {{ foundry_root }}/shared 2>/dev/null | wc -l)"
+          echo "srv=$(findmnt -n -o FSTYPE {{ foundry_mount }})"
+      register: left
+      changed_when: false
+      check_mode: false
+
+    - name: Nothing of the harness is left; the base is untouched
+      ansible.builtin.assert:
+        that:
+          - "'opt=0' in left.stdout_lines"
+          - "'apply-home=0' in left.stdout_lines"
+          - "'ensayo-home=0' in left.stdout_lines"
+          - "'publish-home=0' in left.stdout_lines"
+          - "'credentials=0' in left.stdout_lines"
+          - "'system-units=0' in left.stdout_lines"
+          - "'queue-users=0' in left.stdout_lines"
+          - "'queue-groups=0' in left.stdout_lines"
+          - "'user-units=0' in left.stdout_lines"
+          - "'links=0' in left.stdout_lines"
+          - "'managed=0' in left.stdout_lines"
+          - "'git-wrapper=0' in left.stdout_lines"
+          - "'base-users=' ~ (foundry_users | length) in left.stdout_lines"
+          - "'base-group=1' in left.stdout_lines"
+          - "'base-dirs=3' in left.stdout_lines"
+          - "'srv=ext4' in left.stdout_lines"
+        fail_msg: "{{ left.stdout_lines }}"

@@ -1,0 +1,17 @@
+{#- /etc/claude-code/managed-settings.json: highest precedence, so a session cannot turn the hooks off or add its own. -#}
+{{ {
+  'allowManagedHooksOnly': true,
+  'hooks': {
+    'PreToolUse': [{'matcher': '*', 'hooks': [{'type': 'command', 'command': 'python3 -I ' ~ foundry_harness_opt ~ '/hooks/guard.py PreToolUse', 'timeout': 10}]}],
+    'PermissionRequest': [{'matcher': '*', 'hooks': [{'type': 'command', 'command': 'python3 -I ' ~ foundry_harness_opt ~ '/hooks/guard.py PermissionRequest', 'timeout': 10}]}],
+    'Stop': [{'hooks': [{'type': 'command', 'command': 'python3 -I ' ~ foundry_harness_opt ~ '/hooks/guard.py Stop', 'timeout': 20}]}],
+    'SessionEnd': [{'hooks': [{'type': 'command', 'command': 'python3 -I ' ~ foundry_harness_opt ~ '/hooks/guard.py SessionEnd', 'timeout': 20}]}]
+  },
+  'env': {
+    'SESSION_ROOT': foundry_root,
+    'SESSION_OUTBOX': foundry_harness_shared ~ '/outbox',
+    'SESSION_AUDIT_DIR': foundry_harness_shared ~ '/audit',
+    'SESSION_TRANSCRIPTS': foundry_harness_shared ~ '/transcripts',
+    'SESSION_CLIENT_PATTERN': foundry_harness_client_pattern
+  }
+} | to_nice_json }}

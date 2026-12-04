@@ -1,0 +1,10 @@
+#!/bin/bash
+# Weekly behavior audit: the extractor's JSON appended to the audit prompt, run with the orchestrator profile.
+# The audit profile has no Bash, Write or Edit: it proposes through cac and cannot touch memory, hooks or skills.
+set -eu
+root=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+prefix=${root##*/}
+report=$(python3 -I "$root/opt/hooks/audit.py")
+exec "$root/opt/bin/$prefix-claude" audit -p "$(cat "$root/shared/prompts/audit.md")
+
+$report"

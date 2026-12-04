@@ -1,0 +1,92 @@
+---
+# Who runs the orchestrator round, and who owns the cac listener and the weekly audit. Names are the
+# foundry_users names, not the host user names.
+foundry_harness_orchestrators: [jose, sistemas]
+foundry_harness_listener_user: jose
+foundry_harness_audit_user: jose
+
+foundry_harness_cac_url: https://cac.guz-studio.dev
+foundry_harness_cac_org_id: ""
+# {name, ref}: read-only Supabase MCP servers each profile can reach. Refs come from the server config in cac.
+foundry_harness_supabase_projects: []
+# Production stays off until the independent review of the queues passes: with false, the apply user's credentials file
+# and the publish user's login are written empty and both queues are stopped, so nothing on the host can write to
+# production or publish to Basecamp. Sessions still run; their packages wait in pending/ until this is true.
+foundry_harness_prod_enabled: false
+
+# op:// reference of the full-access key, and the 1Password service-account token that reads it. Both end up
+# only in the apply user's credentials file; empty means the queue installs but cannot run anything yet.
+foundry_harness_full_access_ref: ""
+foundry_harness_apply_op_token: ""
+
+# Basecamp is published by structure: only the <prefix>-publish user can read this login, and it runs the publish script
+# the sessions' packages ask for. `foundry_harness_publish_script` is a path on the controller (empty: the queue installs
+# and refuses every job until a script is put in place). The env map is written 0400 for that user alone.
+foundry_harness_publish_script: ""
+foundry_harness_publish_env: {}
+
+# The ensayo of an apply package runs on a throwaway PostgreSQL on this host (the same major as production).
+foundry_harness_pglast_version: "8.9"
+
+# Teardown keeps the records (transcripts, audit logs, the apply log and queue results, the owner table, skills and agents,
+# each user's token and local.env) unless this is true.
+foundry_harness_destroy_records: false
+
+# The Claude token of each session user, read on the controller at apply time (1Password must be unlocked there) and
+# written, no_log, to the token file the units wait for (0600, the user's own). The map and the account come from the host
+# vars, never from the repo: {user: {vault, item, title (optional, must match exactly)}}. An item that does not exist yet
+# skips that user, who stays «waiting for token». Sessions get ONLY this file: no service-account token that can read the
+# vault holding the full-access key ever goes to a session user; only <prefix>-apply may have one.
+foundry_harness_op_account: ""
+foundry_harness_claude_tokens: {}
+# GitHub and cac tokens of each session user, as op:// references read on the controller like the Claude tokens:
+# {user: {github: "op://vault/item/field", cac: "op://..."}}. Two users may share a reference. They land as GH_TOKEN and
+# CAC_TOKEN in the user's local.env (0600), and git pushes through `gh auth git-credential`, so no other copy is on disk.
+# A missing item leaves that user «waiting for github» or «waiting for cac».
+foundry_harness_user_secrets: {}
+
+foundry_harness_round_calendar: "*:0/10"
+foundry_harness_audit_calendar: "Mon *-*-* 06:00:00 UTC"
+foundry_harness_outbox_interval: 2min
+
+# Pinned on 02-12; checksums come from the vendor's own files at apply time.
+foundry_harness_versions:
+  basecamp: 0.31.0
+  cac_mcp: 1.42.0
+  deno: 2.5.6
+# Set to false to put cac-mcp in place by hand when the release needs a token the host does not have.
+foundry_harness_cac_mcp_download: true
+
+# What each role may do. Nothing waits for a prompt: dontAsk denies whatever is not here.
+foundry_harness_roles:
+  orchestrator:
+    allow: [Read, Glob, Grep, Bash, Skill, SendMessage, ListAgents, mcp__cac, mcp__supabase]
+  builder:
+    allow: [Read, Glob, Grep, Edit, Write, MultiEdit, NotebookEdit, Bash, Skill, mcp__cac, mcp__supabase]
+  reviewer:
+    allow:
+      - Read
+      - Glob
+      - Grep
+      - "Bash(git diff:*)"
+      - "Bash(git log:*)"
+      - "Bash(git show:*)"
+      - "Bash(git status:*)"
+      - "Bash(python3 -I:*)"
+      - "Bash(cargo test:*)"
+      - Skill
+      - mcp__cac
+      - mcp__supabase
+  # The weekly audit reads and proposes through cac; it has no Bash, Write or Edit, so it cannot touch memory,
+  # hooks or skills even if its prompt is bent.
+  audit:
+    allow: [Read, Glob, Grep, Skill, mcp__cac]
+  listener:
+    allow:
+      - Read
+      - "Bash(cac-mcp listen:*)"
+      - mcp__cac
+
+# Regex of who counts as the client in a request's destination (its people, its company); Basecamp always counts.
+# Set it in the host inventory: real names never go in this public repository.
+foundry_harness_client_pattern: ""

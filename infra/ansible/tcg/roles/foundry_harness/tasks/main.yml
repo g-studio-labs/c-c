@@ -1,0 +1,28 @@
+---
+# The harness of the foundry (command-and-control-623): what turns the base host into unattended team sessions.
+# Runs after the foundry role and reuses its variables. Nothing here touches slices, memory caps or disks.
+# The base role's defaults (prefix, root, group, users) and its prefix assertions, without running the base.
+- name: The base role's variables
+  ansible.builtin.include_role: {name: "{{ role_path }}/../../../roles/foundry", tasks_from: prefix.yml, public: true}
+- name: Names and people
+  ansible.builtin.import_tasks: prefix.yml
+- name: The apply user
+  ansible.builtin.import_tasks: apply_user.yml
+- name: Shared tree
+  ansible.builtin.import_tasks: shared.yml
+- name: cac-mcp, basecamp and deno
+  ansible.builtin.import_tasks: tools.yml
+- name: Apply queue and its service
+  ansible.builtin.import_tasks: apply.yml
+- name: Publish queue and its user
+  ansible.builtin.import_tasks: publish.yml
+- name: Hooks, launcher and role profiles
+  ansible.builtin.import_tasks: profiles.yml
+- name: Signing key and git config per user
+  ansible.builtin.import_tasks: signing.yml
+- name: Claude token of each session user
+  ansible.builtin.import_tasks: tokens.yml
+- name: Skills, agents and CLAUDE.md from one source
+  ansible.builtin.import_tasks: sync.yml
+- name: Timers and services
+  ansible.builtin.import_tasks: units.yml

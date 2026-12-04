@@ -1,0 +1,93 @@
+---
+# Permission profiles per role, the hooks that enforce them, the launcher and the MCP config. No file here carries a
+# secret: tokens live in each user's own files and the MCP configs reference them as ${VAR}. Profiles, hooks and
+# the launcher are root-owned and shared, so a session cannot loosen its own.
+- name: Hooks and the scripts the units run
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ foundry_harness_opt }}/hooks/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [guard.py, route.py, watchdog.py, outbox.py, audit.py]
+
+- name: Launcher, round, audit run and onboarding
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ foundry_harness_opt }}/bin/{{ foundry_prefix }}-{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - {src: claude, dest: claude}
+    - {src: round, dest: round}
+    - {src: audit-run, dest: audit-run}
+    - {src: onboard, dest: onboard}
+  loop_control: {label: "{{ item.dest }}"}
+
+- name: Environment the units read (no secrets)
+  ansible.builtin.template:
+    src: harness.env.j2
+    dest: "{{ foundry_harness_opt }}/env/harness.env"
+    owner: root
+    group: "{{ foundry_group }}"
+    mode: "0644"
+
+- name: One settings profile per role
+  ansible.builtin.template:
+    src: claude-settings.json.j2
+    dest: "{{ foundry_harness_opt }}/profiles/{{ item }}.json"
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    role: "{{ item }}"
+  loop: "{{ foundry_harness_roles.keys() | sort | list }}"
+
+- name: Config directory of each user
+  ansible.builtin.file:
+    path: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.0.name }}/{{ item.1 }}"
+    state: directory
+    owner: "{{ foundry_prefix }}-{{ item.0.name }}"
+    group: "{{ foundry_group }}"
+    mode: "0700"
+  loop: "{{ foundry_users | product(['.config/' ~ foundry_prefix, '.claude']) | list }}"
+  loop_control: {label: "{{ item.0.name }} {{ item.1 }}"}
+  when: not ansible_check_mode
+
+- name: MCP config of each user (cac, and supabase read-only per project)
+  ansible.builtin.template:
+    src: mcp.json.j2
+    dest: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item.name }}/.config/{{ foundry_prefix }}/mcp.json"
+    owner: "{{ foundry_prefix }}-{{ item.name }}"
+    group: "{{ foundry_group }}"
+    mode: "0600"
+  loop: "{{ foundry_users }}"
+  loop_control: {label: "{{ item.name }}"}
+  when: not ansible_check_mode
+
+# Managed settings win over everything a session can write (~/.claude/settings.json, a repo's .claude/): the hooks cannot be
+# switched off or replaced, and `allowManagedHooksOnly` ignores any other hook.
+- name: Managed settings directory
+  ansible.builtin.file: {path: "{{ foundry_harness_managed_settings | dirname }}", state: directory, owner: root, group: root, mode: "0755"}
+
+- name: Managed settings with the hooks
+  ansible.builtin.template:
+    src: managed-settings.json.j2
+    dest: "{{ foundry_harness_managed_settings }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+# Backstop behind the guard and the signing config: this git refuses a push while an unsigned commit would leave.
+- name: git that checks signatures before a push
+  ansible.builtin.copy:
+    src: git-wrapper
+    dest: "{{ foundry_harness_git_wrapper }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+# force only in check mode, where the wrapper is not copied yet; for real it must exist before git points at it.
+- name: It is the git on PATH
+  ansible.builtin.file: {src: "{{ foundry_harness_git_wrapper }}", dest: "{{ foundry_harness_git_link }}", state: link, force: "{{ ansible_check_mode }}"}

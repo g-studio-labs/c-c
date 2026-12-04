@@ -1,0 +1,57 @@
+---
+# Basecamp by structure (rev-cc7): a regex on a command line cannot keep a session from posting when the session holds
+# the login. So sessions hold none: the login belongs to <prefix>-publish, which only runs the publish script on a package
+# a session left in the queue. The script is the one place that lints, requires the independent review and checks mentions.
+- name: Scripts only the publish user can read
+  ansible.builtin.file: {path: "{{ foundry_harness_publish_home }}", state: directory, owner: root, group: "{{ foundry_harness_publish_group }}", mode: "0750"}
+
+- name: The queue runner
+  ansible.builtin.copy:
+    src: publish_queue.py
+    dest: "{{ foundry_harness_publish_home }}/publish_queue.py"
+    owner: root
+    group: "{{ foundry_harness_publish_group }}"
+    mode: "0750"
+
+- name: The publish script, when the controller has one
+  ansible.builtin.copy:
+    src: "{{ foundry_harness_publish_script }}"
+    dest: "{{ foundry_harness_publish_home }}/publish.sh"
+    owner: root
+    group: "{{ foundry_harness_publish_group }}"
+    mode: "0750"
+  when: foundry_harness_publish_script | length > 0
+
+- name: Login of the publish user
+  ansible.builtin.copy:
+    dest: "{{ foundry_harness_publish_env_file }}"
+    owner: "{{ foundry_harness_publish_user }}"
+    group: "{{ foundry_harness_publish_group }}"
+    mode: "0400"
+    content: "{{ foundry_harness_publish_login }}"
+  no_log: "{{ foundry_harness_prod_enabled | bool and foundry_harness_publish_env | length > 0 }}"
+  when: not ansible_check_mode
+
+- name: The queue service
+  ansible.builtin.template:
+    src: publish.service.j2
+    dest: "/etc/systemd/system/{{ foundry_prefix }}-publish.service"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: The path unit that wakes it
+  ansible.builtin.template:
+    src: publish.path.j2
+    dest: "/etc/systemd/system/{{ foundry_prefix }}-publish.path"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: The publish queue is watched only while production is on
+  ansible.builtin.systemd_service:
+    name: "{{ foundry_prefix }}-publish.path"
+    state: "{{ foundry_harness_queue_state }}"
+    enabled: "{{ foundry_harness_prod_enabled | bool }}"
+    daemon_reload: true
+  when: not ansible_check_mode

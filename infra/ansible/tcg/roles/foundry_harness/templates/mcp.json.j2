@@ -1,0 +1,5 @@
+{% set servers = {'cac': {'command': foundry_harness_opt ~ '/bin/cac-mcp', 'args': [], 'env': {'CAC_TOKEN': '${CAC_TOKEN}', 'CAC_URL': '${CAC_URL}'}}} %}
+{% for project in foundry_harness_supabase_projects %}
+{% set _ = servers.update({'supabase-' ~ project.name: {'type': 'http', 'url': 'https://mcp.supabase.com/mcp?project_ref=' ~ project.ref ~ '&read_only=true', 'headers': {'Authorization': 'Bearer ${SUPABASE_READ_TOKEN}'}}}) %}
+{% endfor %}
+{{ {'mcpServers': servers} | to_nice_json }}
