@@ -70,11 +70,17 @@ def touched_tables(sql):
 
 
 def relations(sql):
-    """(written, read): the tables outside dwit_backup whose rows any statement writes (a plain INSERT, a CTE or DO body
+    """(written, read, created): the tables outside dwit_backup whose rows any statement writes (a plain INSERT, a CTE or DO body
     included), and every other relation outside dwit_backup it names, as sorted lists of (schema, table)."""
     every, _ = sqlcheck.expand([r.stmt for r in pglast.parse_sql(sql)])
-    written, named = [], []
+    written, named, created = [], [], []
     for stmt in every:
+        if isinstance(stmt, ast.CreateStmt):
+            created.append(stmt.relation)
+        elif isinstance(stmt, ast.CreateTableAsStmt):
+            created.append(stmt.into.rel)
+        elif isinstance(stmt, ast.SelectStmt) and stmt.intoClause is not None:
+            created.append(stmt.intoClause.rel)
         if isinstance(stmt, sqlcheck.DML + (ast.AlterTableStmt,)) and stmt.relation is not None:
             written.append(stmt.relation)
         elif isinstance(stmt, ast.TruncateStmt):
@@ -82,7 +88,7 @@ def relations(sql):
         named.extend(n for n in sqlcheck.walk(stmt) if isinstance(n, ast.RangeVar))
     keys = lambda rels: {(r.schemaname or DEFAULT_SCHEMA, r.relname) for r in rels if not sqlcheck.in_backup(r)}
     w = keys(written)
-    return sorted(w), sorted(keys(named) - w)
+    return sorted(w), sorted(keys(named) - w), sorted(keys(created))
 
 
 def backup_name(stamp, schema, table):
@@ -117,6 +123,8 @@ def cascade_list(stamp):
 
 # What the copy cannot carry faithfully, or code it cannot read, is refused in apply's own transaction before anything
 # changes (fail closed). Each refusal names its class and the object, so the change can go another way:
+#   missing-table      DML on a table that does not exist when the backup is taken and that apply.sql does not create
+#                      (it got there under another name: a renamed schema, say, whose rows the copy cannot see)
 #   not-a-table        DML on a view, materialized view or foreign table (the copy would hold the wrong columns)
 #   inheritance-parent DML on a table with inheritance children (the copy folds their rows into the parent)
 #   rule               a rule on a written table (it turns the change into others)
@@ -133,6 +141,9 @@ begin
            where c.relkind not in ('r', 'p') loop
     raise exception 'auto-backup refused: not-a-table %% (a %%); change its base table by name', r.x,
       case r.relkind when 'v' then 'view' when 'm' then 'materialized view' when 'f' then 'foreign table' else 'relation of kind ' || r.relkind::text end;
+  end loop;
+  for r in select x from unnest(%(written)s) as x where to_regclass(x) is null and x <> all(%(created)s) loop
+    raise exception 'auto-backup refused: missing-table %%; apply.sql changes it but it does not exist before, nor does apply.sql create it', r.x;
   end loop;
   writes := array(select to_regclass(x)::oid from unnest(%(written)s) as x where to_regclass(x) is not null)
             || array(select format('%%I.%%I', k.schema_name, k.table_name)::regclass::oid from (%(children)s) k);
@@ -199,17 +210,17 @@ def names_array(pairs):
     return "array[%s]::text[]" % ", ".join(literal(qualified(s, t)) for s, t in pairs)
 
 
-def guard_sql(tables, written=None, read=()):
+def guard_sql(tables, written=None, read=(), created=()):
     """written: every table apply.sql changes rows of, a plain INSERT's too (its triggers fire); read: every other
     relation it names."""
     written = sorted(set(tables) | set(written or ()))
-    return GUARD % dict(written=names_array(written), read=names_array(read), instruments=skip_sql(()),
+    return GUARD % dict(written=names_array(written), read=names_array(read), created=names_array(created), instruments=skip_sql(()),
                         trusted="array[%s]::text[]" % ", ".join(literal(w) for w in sorted(sqlcheck.SUPABASE_READ_ONLY)),
                         children=CHILDREN % dict(roots=roots_sql(tables), backup=sqlcheck.BACKUP_SCHEMA))
 
 
-def backup_sql(tables, stamp, written=None, read=()):
-    out = ["create schema if not exists %s;" % sqlcheck.BACKUP_SCHEMA, guard_sql(tables, written, read)]
+def backup_sql(tables, stamp, written=None, read=(), created=()):
+    out = ["create schema if not exists %s;" % sqlcheck.BACKUP_SCHEMA, guard_sql(tables, written, read, created)]
     for schema, table in tables:
         name = backup_name(stamp, schema, table)
         out.append(
@@ -286,11 +297,11 @@ end $auto$;
 
 def plan(apply_sql, stamp):
     tables = touched_tables(apply_sql)
-    written, read = relations(apply_sql)
+    written, read, created = relations(apply_sql)
     return {
         "stamp": stamp,
         "tables": tables,
-        "backup": backup_sql(tables, stamp, written, read),
+        "backup": backup_sql(tables, stamp, written, read, created),
         "restore": restore_sql(tables, stamp),
         "size": size_sql(tables),
     }

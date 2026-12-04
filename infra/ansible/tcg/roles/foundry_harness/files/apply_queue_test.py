@@ -952,6 +952,8 @@ class Protocol(Base):
         for move in ("alter table if exists public.items set schema app;", "alter table public.items rename to things;"):
             self.refused("moves-and-changes", apply=BACKUP + move + "\ndelete from app.items where id > 0;\n")
         self.accepted(apply=BACKUP + "alter table public.items rename to things;\n", files={"supabase/migrations/001.sql": "create table public.items (id int);"})
+        for move in ("alter schema app rename to app_old;", "do $$ begin alter schema app rename to app_old; end $$;"):
+            self.refused("moves-and-changes: apply.sql renames or moves schema app", apply=BACKUP + move + "\ndelete from app_old.items where id > 0;\n")
 
     def test_refuses_defining_or_naming_a_user_operator_or_cast(self):
         self.refused("defines-operator", apply=BACKUP + "create operator public.=== (leftarg = int, rightarg = int, function = int4eq);\n")
@@ -1456,6 +1458,11 @@ class RealPostgres(Base):
         self.refused_at_backup("update public.orders set secret = 'x' where id = 5;\n", stamp, "user-trigger orders.stamp")
         internal = "create trigger v before update on public.orders for each row execute function suppress_redundant_updates_trigger();\n"
         self.refused_at_backup("update public.orders set secret = 'x' where id = 5;\n", internal, "user-trigger orders.v")
+
+    def test_a_written_table_missing_before_the_change_is_refused_unless_the_file_creates_it(self):
+        self.refused_at_backup("delete from public.ghost where id > 0;\n", "", "auto-backup refused: missing-table \"public\".\"ghost\"")
+        self.assertEqual(self.with_plan("create table if not exists public.fresh (id int primary key);\ninsert into public.fresh values (1) on conflict do nothing;\n",
+                                        migration=self.MIGRATION + self.ORDERS)["reasons"], [])
 
     def test_a_table_with_inheritance_children_is_refused(self):
         inh = ("create table public.parent (id int, note text);\ncreate table public.child (extra text) inherits (public.parent);\n"

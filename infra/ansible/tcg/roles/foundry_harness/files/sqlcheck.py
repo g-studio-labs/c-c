@@ -29,7 +29,7 @@ it must have saved first, is decided on the parse tree: every statement, the dat
   copy                   COPY
   rule                   CREATE RULE
   defines-operator       CREATE OPERATOR or CREATE CAST
-  moves-and-changes      a table renamed or moved (RENAME, SET SCHEMA) in a file that also changes rows
+  moves-and-changes      a table or schema renamed or moved (RENAME, SET SCHEMA) in a file that also changes rows
   parse-error            the file is not valid SQL
 
 What the parser cannot see is refused, not guessed: views, rules and triggers on the tables a package changes are
@@ -389,11 +389,16 @@ def check_apply_sql(text):
     if dynamic:
         reasons.append("dynamic-sql: EXECUTE inside a DO block or function body cannot be checked; write the statements out")
     defined = defined_functions(every)
-    moved = [stmt.relation for stmt in every if isinstance(stmt, (ast.RenameStmt, ast.AlterObjectSchemaStmt)) and stmt.relation is not None
-             and getattr(stmt, "renameType", getattr(stmt, "objectType", None)) in (ObjectType.OBJECT_TABLE, ObjectType.OBJECT_FOREIGN_TABLE)]
+    moved = []
+    for stmt in every:
+        if isinstance(stmt, ast.RenameStmt) and stmt.renameType == ObjectType.OBJECT_SCHEMA:
+            moved.append("schema %s" % stmt.subname)
+        elif isinstance(stmt, (ast.RenameStmt, ast.AlterObjectSchemaStmt)) and stmt.relation is not None \
+                and getattr(stmt, "renameType", getattr(stmt, "objectType", None)) in (ObjectType.OBJECT_TABLE, ObjectType.OBJECT_FOREIGN_TABLE):
+            moved.append(".".join(p for p in (stmt.relation.schemaname, stmt.relation.relname) if p))
     if moved and any(isinstance(stmt, DML) and not in_backup(stmt.relation) or isinstance(stmt, ast.TruncateStmt) for stmt in every):
         reasons.append("moves-and-changes: apply.sql renames or moves %s and also changes rows; the runner backup reads tables by "
-                       "the names they have before it, so do the move in its own package" % ", ".join(".".join(p for p in (r.schemaname, r.relname) if p) for r in moved))
+                       "the names they have before it, so do the move in its own package" % ", ".join(moved))
     for stmt in every:
         for name in opaque_calls(stmt, defined):
             reasons.append("opaque-call: %s() is not a read-only built-in nor defined in this file, so what it does cannot be read; "
