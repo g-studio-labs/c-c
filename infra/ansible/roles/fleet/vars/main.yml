@@ -1,0 +1,58 @@
+---
+fleet_group: fleet
+fleet_apply_user: fleet-apply
+fleet_mount_unit: srv-fleet.mount
+fleet_opt: "{{ fleet_root }}/opt"
+fleet_shared: "{{ fleet_root }}/shared"
+fleet_queue: "{{ fleet_shared }}/apply-queue"
+fleet_apply_home: /opt/fleet-apply
+fleet_shell: "{{ fleet_opt }}/bin/fleet-shell"
+
+# Pinned on 02-12. Checksums come from the vendor's own files at apply time.
+fleet_versions:
+  claude: 2.1.334
+  node: 26.14.0
+  pnpm: 12.25.1
+  gh: 2.106.0
+  op: 2.43.0
+  basecamp: 0.31.0
+  cac_mcp: 1.42.0
+  deno: 2.5.6
+fleet_op_gpg_fingerprint: 3FEF9748469ADBE15DA7CA80AC2D62742012EA22
+
+fleet_apt_packages: [git, jq, python3, tmux, curl, ca-certificates, xz-utils, unzip, gnupg, e2fsprogs, util-linux]
+
+# What each role may do. Nothing waits for a prompt: dontAsk denies whatever is not here.
+fleet_deny_always:
+  - "Bash(sudo:*)"
+  - "Bash(su:*)"
+  - "Read(/etc/fleet/**)"
+  - "Edit(/srv/fleet/opt/**)"
+  - "Write(/srv/fleet/opt/**)"
+  - "Bash(basecamp comments create:*)"
+  - "Bash(git commit --no-gpg-sign:*)"
+fleet_roles:
+  orchestrator:
+    allow: [Read, Glob, Grep, Bash, Skill, SendMessage, ListAgents, mcp__cac, mcp__supabase]
+  builder:
+    allow: [Read, Glob, Grep, Edit, Write, MultiEdit, NotebookEdit, Bash, Skill, mcp__cac, mcp__supabase]
+  reviewer:
+    allow:
+      - Read
+      - Glob
+      - Grep
+      - "Bash(git diff:*)"
+      - "Bash(git log:*)"
+      - "Bash(git show:*)"
+      - "Bash(git status:*)"
+      - "Bash(python3 -I:*)"
+      - "Bash(cargo test:*)"
+      - Skill
+      - mcp__cac
+      - mcp__supabase
+  listener:
+    allow:
+      - Read
+      - "Bash(cac-mcp listen:*)"
+      - "Bash(python3 -I /srv/fleet/opt/hooks/fleet_route.py)"
+      - mcp__cac

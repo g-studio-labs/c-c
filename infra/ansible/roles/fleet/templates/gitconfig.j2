@@ -1,0 +1,13 @@
+# {{ ansible_managed }}
+[user]
+	name = {{ item.git_name | default('fleet-' ~ item.name) }}
+	email = {{ item.git_email | default('fleet-' ~ item.name ~ '@users.noreply.invalid') }}
+	signingkey = {{ home }}/.ssh/fleet_signing.pub
+[gpg]
+	format = ssh
+[gpg "ssh"]
+	allowedSignersFile = {{ home }}/.ssh/allowed_signers
+[commit]
+	gpgsign = true
+[tag]
+	gpgsign = true

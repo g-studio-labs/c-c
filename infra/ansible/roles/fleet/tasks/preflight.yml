@@ -1,0 +1,22 @@
+---
+- name: A systemd host with the tools the role needs
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['service_mgr'] == 'systemd'
+      - fleet_image_gb | int >= 10
+      - fleet_users | length > 0
+      - fleet_users | map(attribute='name') | list | unique | length == fleet_users | length
+      - fleet_users | map(attribute='name') | select('match', '^[a-z][a-z0-9]*$') | list | length == fleet_users | length
+      - fleet_listener_user in (fleet_users | map(attribute='name') | list)
+    fail_msg: >-
+      fleet needs systemd, an image of at least 10 GiB, unique lowercase user
+      names, and fleet_listener_user among them.
+    quiet: true
+
+- name: Without a token the full-access reference is useless, and the other way round
+  ansible.builtin.assert:
+    that: (fleet_apply_op_token | default('') | length > 0) == (fleet_full_access_ref | length > 0)
+    fail_msg: >-
+      fleet_apply_op_token (FLEET_APPLY_OP_SERVICE_ACCOUNT_TOKEN) and
+      fleet_full_access_ref go together: set both or neither.
+    quiet: true

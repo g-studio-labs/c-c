@@ -1,0 +1,130 @@
+---
+# One Linux user per person/front plus fleet-apply. A user with no Claude token
+# is created but disabled (locked, nologin, no linger, no slice drop-in): the
+# slot is ready for the day the token lands in 1Password and this runs again.
+# No sudo, no docker/kubeconfig/containerd groups: `groups: ''` with
+# `append: false` strips any supplementary group.
+- name: Group fleet
+  ansible.builtin.group: {name: "{{ fleet_group }}", system: true}
+
+- name: Which users have a token
+  ansible.builtin.set_fact:
+    fleet_enabled: "{{ fleet_enabled | default([]) + ([item.name] if (lookup('ansible.builtin.vars', 'fleet_claude_token_' ~ item.name, default='') | length > 0) else []) }}"
+  loop: "{{ fleet_users }}"
+  loop_control: {label: "{{ item.name }}"}
+  no_log: true
+
+- name: Users (disabled when they have no token)
+  ansible.builtin.user:
+    name: "fleet-{{ item.name }}"
+    group: "{{ fleet_group }}"
+    groups: ""
+    append: false
+    home: "{{ fleet_root }}/home/fleet-{{ item.name }}"
+    create_home: true
+    shell: "{{ fleet_shell if item.name in fleet_enabled else '/usr/sbin/nologin' }}"
+    password_lock: true
+    comment: "fleet session user ({{ item.name }})"
+  loop: "{{ fleet_users }}"
+  loop_control: {label: "{{ item.name }}"}
+  # The login shell file does not exist before tools.yml; the user module does
+  # not check it, but /etc/shells must list it for ssh to accept it.
+
+- name: The login shell is a valid shell
+  ansible.builtin.lineinfile: {path: /etc/shells, line: "{{ fleet_shell }}", create: true}
+
+- name: Homes are private
+  ansible.builtin.file:
+    path: "{{ fleet_root }}/home/fleet-{{ item.name }}"
+    state: directory
+    owner: "fleet-{{ item.name }}"
+    group: "{{ fleet_group }}"
+    mode: "0700"
+  loop: "{{ fleet_users }}"
+  loop_control: {label: "{{ item.name }}"}
+
+- name: Per-user directories (tmp, caches, config, ssh)
+  ansible.builtin.file:
+    path: "{{ item.0.path | replace('@', 'fleet-' ~ item.1.name) }}"
+    state: directory
+    owner: "fleet-{{ item.1.name }}"
+    group: "{{ fleet_group }}"
+    mode: "0700"
+  loop: "{{ [{'path': fleet_root ~ '/tmp/@'}, {'path': fleet_root ~ '/home/@/.cache'}, {'path': fleet_root ~ '/home/@/.config'}, {'path': fleet_root ~ '/home/@/.config/fleet'}, {'path': fleet_root ~ '/home/@/.ssh'}] | product(fleet_users) | list }}"
+  loop_control: {label: "{{ item.0.path }} {{ item.1.name }}"}
+
+- name: Environment of each user (tokens only for enabled users)
+  vars:
+    home: "{{ fleet_root }}/home/fleet-{{ item.name }}"
+    claude_token: "{{ lookup('ansible.builtin.vars', 'fleet_claude_token_' ~ item.name, default='') }}"
+  ansible.builtin.copy:
+    dest: "{{ home }}/.config/fleet/env"
+    owner: "fleet-{{ item.name }}"
+    group: "{{ fleet_group }}"
+    mode: "0600"
+    content: |
+      # {{ ansible_managed }}
+      PATH={{ fleet_opt }}/bin:{{ home }}/.local/bin:/usr/local/bin:/usr/bin:/bin
+      TMPDIR={{ fleet_root }}/tmp/fleet-{{ item.name }}
+      TMUX_TMPDIR={{ fleet_root }}/tmp/fleet-{{ item.name }}
+      XDG_CACHE_HOME={{ home }}/.cache
+      DISABLE_AUTOUPDATER=1
+      CAC_URL={{ fleet_cac_url }}
+      CAC_ORG_ID={{ fleet_cac_org_id }}
+      FLEET_SHARED={{ fleet_shared }}
+      FLEET_OUTBOX={{ fleet_shared }}/outbox
+      FLEET_USER=fleet-{{ item.name }}
+      {% if claude_token | length > 0 %}
+      CLAUDE_CODE_OAUTH_TOKEN={{ claude_token }}
+      {% endif %}
+      {% if fleet_op_service_account_token | default('') | length > 0 %}
+      OP_SERVICE_ACCOUNT_TOKEN={{ fleet_op_service_account_token }}
+      {% endif %}
+      {% if fleet_cac_notify_token | default('') | length > 0 and item.name == fleet_listener_user %}
+      CAC_NOTIFY_TOKEN={{ fleet_cac_notify_token }}
+      {% endif %}
+  loop: "{{ fleet_users }}"
+  loop_control: {label: "{{ item.name }}"}
+  no_log: true
+
+- name: local.env exists, for what each person logs in to by hand
+  ansible.builtin.copy:
+    dest: "{{ fleet_root }}/home/fleet-{{ item.name }}/.config/fleet/local.env"
+    owner: "fleet-{{ item.name }}"
+    group: "{{ fleet_group }}"
+    mode: "0600"
+    force: false
+    content: |
+      # CAC_TOKEN=...   (fleet-onboard --check reads it)
+  loop: "{{ fleet_users }}"
+  loop_control: {label: "{{ item.name }}"}
+
+- name: Who may log in over ssh
+  ansible.builtin.copy:
+    dest: "{{ fleet_root }}/home/fleet-{{ item.name }}/.ssh/authorized_keys"
+    owner: "fleet-{{ item.name }}"
+    group: "{{ fleet_group }}"
+    mode: "0600"
+    content: "{{ (item.authorized_keys | default([])) | join('\n') }}\n"
+  loop: "{{ fleet_users }}"
+  loop_control: {label: "{{ item.name }}"}
+  when: item.name in fleet_enabled
+
+# The baseline playbook allows only the ops user over ssh; sshd accumulates
+# AllowUsers across files, so this adds the fleet users without touching it.
+- name: sshd accepts the enabled fleet users
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/60-fleet.conf
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+    content: |
+      # {{ ansible_managed }}
+      {% for name in fleet_enabled %}
+      AllowUsers fleet-{{ name }}
+      {% endfor %}
+  register: fleet_sshd
+  when: fleet_enabled | length > 0
+
+- name: Reload sshd
+  ansible.builtin.systemd: {name: ssh, state: reloaded}
+  when: fleet_sshd is changed and not ansible_check_mode

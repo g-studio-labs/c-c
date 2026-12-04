@@ -124,6 +124,9 @@ def local_plan(changed):
         steps.append("python3 -I scripts/box_sweep_test.py")
     if touched("infra/ansible/roles/disk_alert/"):
         steps.append("python3 -I infra/ansible/roles/disk_alert/files/disk_alert_test.py")
+    if touched("infra/ansible/roles/fleet/"):
+        for name in ("fleet_guard", "fleet_apply_queue", "fleet_route", "fleet_watchdog", "fleet_outbox"):
+            steps.append(f"python3 -I infra/ansible/roles/fleet/files/{name}_test.py")
     return steps
 
 

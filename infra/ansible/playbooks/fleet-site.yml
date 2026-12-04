@@ -1,0 +1,10 @@
+---
+# The fleet: where the team's unattended sessions run, in their own users, slice
+# and fixed-size volume. Any host. Idempotent; a user without a token is created
+# disabled. Needs the 1Password-backed secrets only for the people who already
+# have one. See roles/fleet/tasks/main.yml for what it builds and why.
+- name: Fleet
+  hosts: all
+  become: true
+  roles:
+    - {role: fleet, tags: [fleet]}

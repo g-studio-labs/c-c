@@ -1,0 +1,114 @@
+---
+# Production changes with protocol (prod-apply.sh, prod-deploy-fn.sh) run here
+# and nowhere else. A session leaves a package in the queue; this service, as
+# its own user, validates and runs it. The full-access reference and the 1Password
+# service-account token live in /etc/fleet/apply.env, readable by fleet-apply only;
+# the scripts sit in a directory only fleet-apply can enter.
+- name: The fleet-apply user
+  ansible.builtin.user:
+    name: "{{ fleet_apply_user }}"
+    group: "{{ fleet_group }}"
+    groups: ""
+    append: false
+    home: "{{ fleet_root }}/home/{{ fleet_apply_user }}"
+    create_home: true
+    shell: /usr/sbin/nologin
+    password_lock: true
+    system: true
+
+- name: Its home is private
+  ansible.builtin.file:
+    path: "{{ fleet_root }}/home/{{ fleet_apply_user }}"
+    state: directory
+    owner: "{{ fleet_apply_user }}"
+    group: "{{ fleet_group }}"
+    mode: "0700"
+
+- name: Scripts only fleet-apply can read
+  ansible.builtin.file:
+    path: "{{ fleet_apply_home }}"
+    state: directory
+    owner: root
+    group: "{{ fleet_apply_user }}"
+    mode: "0750"
+
+- name: The vendored scripts and the queue runner
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ fleet_apply_home }}/{{ item }}"
+    owner: root
+    group: "{{ fleet_apply_user }}"
+    mode: "0750"
+  loop: [prod-apply.sh, prod-deploy-fn.sh, fleet_apply_queue.py]
+
+- name: Directory of the credentials file
+  ansible.builtin.file: {path: /etc/fleet, state: directory, owner: root, group: root, mode: "0755"}
+
+- name: Credentials of fleet-apply
+  ansible.builtin.copy:
+    dest: /etc/fleet/apply.env
+    owner: "{{ fleet_apply_user }}"
+    group: "{{ fleet_apply_user }}"
+    mode: "0400"
+    content: |
+      # {{ ansible_managed }}
+      {% if fleet_apply_op_token | default('') | length > 0 %}
+      OP_SERVICE_ACCOUNT_TOKEN={{ fleet_apply_op_token }}
+      FULL_ACCESS_OP_REF={{ fleet_full_access_ref }}
+      {% endif %}
+  no_log: true
+
+- name: The queue service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/fleet-apply.service
+    mode: "0644"
+    content: |
+      # {{ ansible_managed }}
+      [Unit]
+      Description=Run the packages in the fleet apply queue
+      RequiresMountsFor={{ fleet_root }}
+      [Service]
+      Type=oneshot
+      User={{ fleet_apply_user }}
+      Group={{ fleet_group }}
+      Slice=fleet-apply.slice
+      UMask=0027
+      EnvironmentFile=-/etc/fleet/apply.env
+      Environment=HOME={{ fleet_root }}/home/{{ fleet_apply_user }}
+      Environment=PATH={{ fleet_opt }}/bin:/usr/bin:/bin
+      Environment=XDG_RUNTIME_DIR=/run/fleet-apply
+      Environment=FLEET_APPLY_QUEUE={{ fleet_queue }}
+      Environment=FLEET_APPLY_SCRIPTS={{ fleet_apply_home }}
+      Environment=PROD_APPLY_HOME={{ fleet_shared }}/prod-apply
+      RuntimeDirectory=fleet-apply
+      RuntimeDirectoryMode=0700
+      ExecStart=/usr/bin/python3 -I {{ fleet_apply_home }}/fleet_apply_queue.py
+      NoNewPrivileges=true
+      PrivateTmp=true
+      ProtectSystem=strict
+      ReadWritePaths={{ fleet_queue }} {{ fleet_shared }}/prod-apply {{ fleet_root }}/home/{{ fleet_apply_user }}
+      TimeoutStartSec=2000
+
+# A path unit that fires while any package is marked READY. The service moves
+# the package away, so it does not loop.
+- name: The path unit that wakes it
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/fleet-apply.path
+    mode: "0644"
+    content: |
+      # {{ ansible_managed }}
+      [Unit]
+      Description=A package is ready in the fleet apply queue
+      [Path]
+      PathExistsGlob={{ fleet_queue }}/pending/*/READY
+      Unit=fleet-apply.service
+      [Install]
+      WantedBy=multi-user.target
+
+- name: The queue is watched
+  ansible.builtin.systemd:
+    name: fleet-apply.path
+    state: started
+    enabled: true
+    daemon_reload: true
+  when: not ansible_check_mode

@@ -1,0 +1,35 @@
+---
+# Where the team's unattended sessions (rounds, listeners, builders, reviewers,
+# reviewed publishing, production changes with protocol) run, instead of
+# somebody's laptop (command-and-control-622, plan v2). Any host: nothing here
+# is tied to gstd.
+#
+# What bounds it, and why:
+#   - a fixed-size image mounted on /srv/fleet holds every home, tmp and cache,
+#     so a runaway session fills its own volume and not the host's disk (the
+#     28-nov-2026 incident, command-and-control-580);
+#   - fleet.slice caps memory, CPU and tasks of every fleet process, and the
+#     login shell moves each session into it;
+#   - the users have no sudo, no kubeconfig and no containerd socket; only the
+#     fleet-apply service reads the full-access reference.
+# Teardown, verify and the order of these files: see playbooks/fleet-*.yml.
+- name: Preflight
+  ansible.builtin.import_tasks: preflight.yml
+- name: Fixed-size volume
+  ansible.builtin.import_tasks: disk.yml
+- name: Users, group and per-user environment
+  ansible.builtin.import_tasks: users.yml
+- name: Slices and user manager drop-ins
+  ansible.builtin.import_tasks: slice.yml
+- name: Shared directory and queue
+  ansible.builtin.import_tasks: shared.yml
+- name: Pinned tools
+  ansible.builtin.import_tasks: tools.yml
+- name: Claude profiles, hooks, MCP config, signing keys
+  ansible.builtin.import_tasks: claude.yml
+- name: fleet-apply and its queue service
+  ansible.builtin.import_tasks: apply.yml
+- name: User services and timers
+  ansible.builtin.import_tasks: units.yml
+- name: Baseline
+  ansible.builtin.import_tasks: baseline.yml

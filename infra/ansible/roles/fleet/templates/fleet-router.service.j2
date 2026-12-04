@@ -1,0 +1,14 @@
+# {{ ansible_managed }}
+# The only consumer of cac events: routes each one by {{ fleet_shared }}/reparto.yml.
+[Unit]
+Description=Route cac events to the owner of their front
+After=fleet-cac-listen.service
+[Service]
+EnvironmentFile=%h/.config/fleet/env
+EnvironmentFile=-%h/.config/fleet/local.env
+UMask=0007
+ExecStart=/bin/bash -c 'set -o pipefail; {{ fleet_opt }}/bin/cac-mcp listen follow --consumer fleet-router | /usr/bin/python3 -I {{ fleet_opt }}/hooks/fleet_route.py'
+Restart=always
+RestartSec=10
+[Install]
+WantedBy=default.target

@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+[Unit]
+Description=cac event journal to a local file
+[Service]
+EnvironmentFile=%h/.config/fleet/env
+EnvironmentFile=-%h/.config/fleet/local.env
+ExecStart={{ fleet_opt }}/bin/cac-mcp listen run
+Restart=always
+RestartSec=10
+[Install]
+WantedBy=default.target

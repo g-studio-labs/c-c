@@ -1,0 +1,54 @@
+---
+# /srv/fleet/shared is the one source for what the people-sessions share: the
+# notes, the owner table, the claims, the apply queue and the outbox. A person's
+# laptop reads it (sshfs/rsync); nothing is written the other way.
+# Setgid keeps the group `fleet` on everything created inside.
+- name: Shared directories
+  ansible.builtin.file:
+    path: "{{ fleet_shared }}{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner | default('root') }}"
+    group: "{{ fleet_group }}"
+    mode: "{{ item.mode | default('2770') }}"
+  loop:
+    - {path: "", mode: "2775"}
+    - {path: /notas-sesiones}
+    - {path: /reparto}
+    - {path: /prompts, mode: "2775"}
+    - {path: /claims}
+    - {path: /inbox}
+    - {path: /outbox}
+    - {path: /signing-keys, mode: "2775"}
+    - {path: /prod-apply, owner: "{{ fleet_apply_user }}", mode: "2750"}
+    - {path: /apply-queue, owner: "{{ fleet_apply_user }}"}
+    - {path: /apply-queue/pending, owner: "{{ fleet_apply_user }}"}
+    - {path: /apply-queue/done, owner: "{{ fleet_apply_user }}"}
+    - {path: /apply-queue/failed, owner: "{{ fleet_apply_user }}"}
+  loop_control: {label: "{{ item.path }}"}
+
+# `force: false`: the table is edited by the orchestrators and apply must not undo it.
+- name: Owner table for the cac listener
+  ansible.builtin.copy:
+    dest: "{{ fleet_shared }}/reparto.yml"
+    owner: root
+    group: "{{ fleet_group }}"
+    mode: "0664"
+    force: false
+    content: |
+      # Who owns which front. The cac listener routes each event to this owner's inbox;
+      # what has no owner goes to «Por atender».
+      default: attention
+      routes:
+        # <space or project id, name or basecamp group, lowercase>: fleet-<user>
+
+- name: Round prompt
+  ansible.builtin.copy:
+    dest: "{{ fleet_shared }}/prompts/round.md"
+    owner: root
+    group: "{{ fleet_group }}"
+    mode: "0664"
+    force: false
+    content: |
+      Run one orchestrator round: read your inbox in {{ fleet_shared }}/inbox, bring the cac board up to date,
+      hand work to sessions, and leave every decision in cac. Do not wait for anybody: whatever you may not do
+      is denied; record it and go on.

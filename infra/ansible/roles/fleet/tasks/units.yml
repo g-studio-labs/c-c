@@ -1,0 +1,89 @@
+---
+# User services and timers, installed as files and wired by symlink so no
+# user DBus session is needed during apply. The user manager (linger) picks
+# them up; `systemctl --machine` reloads and starts them when it is running.
+#   - orchestrator round: a timer per orchestrator user, run through the
+#     usage-limit watchdog;
+#   - the cac listener: ONE user (fleet_listener_user) runs `cac-mcp listen run`
+#     and the router that sends each event to the owner of its front; a second
+#     consumer would double-deliver;
+#   - outbox flush: turns denied permission prompts and unowned events into
+#     cac notices.
+- name: Who runs what
+  ansible.builtin.set_fact:
+    fleet_round_users: "{{ fleet_users | selectattr('orchestrator', 'defined') | selectattr('orchestrator') | map(attribute='name') | select('in', fleet_enabled) | list }}"
+    fleet_unit_users: "{{ fleet_enabled | list }}"
+    fleet_listener_enabled: "{{ fleet_listener_user in fleet_enabled }}"
+
+- name: Unit directories
+  ansible.builtin.file:
+    path: "{{ fleet_root }}/home/fleet-{{ item.0 }}/.config/systemd/user{{ item.1 }}"
+    state: directory
+    owner: "fleet-{{ item.0 }}"
+    group: "{{ fleet_group }}"
+    mode: "0700"
+  loop: "{{ fleet_unit_users | product(['', '/timers.target.wants', '/default.target.wants']) | list }}"
+  loop_control: {label: "{{ item.0 }}{{ item.1 }}"}
+
+- name: Round service and timer of each orchestrator
+  ansible.builtin.template:
+    src: "{{ item.1 }}.j2"
+    dest: "{{ fleet_root }}/home/fleet-{{ item.0 }}/.config/systemd/user/{{ item.1 }}"
+    owner: "fleet-{{ item.0 }}"
+    group: "{{ fleet_group }}"
+    mode: "0644"
+  loop: "{{ fleet_round_users | product(['fleet-round.service', 'fleet-round.timer']) | list }}"
+  loop_control: {label: "{{ item.0 }} {{ item.1 }}"}
+
+- name: Listener, router and outbox flush of the listener user
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ fleet_root }}/home/fleet-{{ fleet_listener_user }}/.config/systemd/user/{{ item }}"
+    owner: "fleet-{{ fleet_listener_user }}"
+    group: "{{ fleet_group }}"
+    mode: "0644"
+  loop: [fleet-cac-listen.service, fleet-router.service, fleet-outbox.service, fleet-outbox.timer]
+  when: fleet_listener_enabled | bool
+
+- name: Round timers start with the user manager
+  ansible.builtin.file:
+    src: ../fleet-round.timer
+    dest: "{{ fleet_root }}/home/fleet-{{ item }}/.config/systemd/user/timers.target.wants/fleet-round.timer"
+    state: link
+    owner: "fleet-{{ item }}"
+    group: "{{ fleet_group }}"
+  loop: "{{ fleet_round_users }}"
+
+- name: Listener units start with the user manager
+  ansible.builtin.file:
+    src: "../{{ item.unit }}"
+    dest: "{{ fleet_root }}/home/fleet-{{ fleet_listener_user }}/.config/systemd/user/{{ item.wants }}/{{ item.unit }}"
+    state: link
+    owner: "fleet-{{ fleet_listener_user }}"
+    group: "{{ fleet_group }}"
+  loop:
+    - {unit: fleet-cac-listen.service, wants: default.target.wants}
+    - {unit: fleet-router.service, wants: default.target.wants}
+    - {unit: fleet-outbox.timer, wants: timers.target.wants}
+  loop_control: {label: "{{ item.unit }}"}
+  when: fleet_listener_enabled | bool
+
+# The user manager runs because of linger (slice.yml); `--machine` talks to it
+# without a login session.
+- name: The user managers read the units
+  ansible.builtin.command: systemctl --user --machine=fleet-{{ item }}@.host daemon-reload
+  loop: "{{ fleet_unit_users }}"
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Round timers are started
+  ansible.builtin.command: systemctl --user --machine=fleet-{{ item }}@.host start fleet-round.timer
+  loop: "{{ fleet_round_users }}"
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Listener, router and outbox flush are started
+  ansible.builtin.command: systemctl --user --machine=fleet-{{ fleet_listener_user }}@.host start {{ item }}
+  loop: [fleet-cac-listen.service, fleet-router.service, fleet-outbox.timer]
+  changed_when: false
+  when: fleet_listener_enabled | bool and not ansible_check_mode

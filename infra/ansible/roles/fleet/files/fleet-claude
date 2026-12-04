@@ -1,0 +1,7 @@
+#!/bin/bash
+# fleet-claude <role> [claude args...]: claude with the role's permission profile and the fleet MCP config.
+set -eu
+role=${1:?role: orchestrator|builder|reviewer|listener}; shift
+profile=/srv/fleet/opt/profiles/$role.json
+[ -r "$profile" ] || { echo "no profile for role $role" >&2; exit 2; }
+exec claude --settings "$profile" --mcp-config "$HOME/.config/fleet/mcp.json" "$@"

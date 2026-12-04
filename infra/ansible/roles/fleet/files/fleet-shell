@@ -1,0 +1,14 @@
+#!/bin/bash
+# Login shell of the fleet users: every session, ssh command and `claude --bg` lives in the user's own slice.
+# Logins land in user-UID.slice, outside fleet.slice; the user manager runs in fleet-<n>.slice (drop-in on
+# user@UID.service), so a scope created through it is inside the caps. If the manager does not answer, the login
+# fails: better than a session that escapes the limits.
+set -u
+for env_file in "$HOME/.config/fleet/env" "$HOME/.config/fleet/local.env"; do
+  if [ -r "$env_file" ]; then set -a; . "$env_file"; set +a; fi
+done
+if [ -z "${FLEET_IN_SCOPE:-}" ]; then
+  export FLEET_IN_SCOPE=1
+  exec systemd-run --user --scope --quiet --collect --setenv=FLEET_IN_SCOPE=1 -- /bin/bash "$@"
+fi
+exec /bin/bash "$@"

@@ -543,6 +543,83 @@ playbooks:
     vars:
       - { name: cac_namespace, default: cac }
 
+  - id: fleet
+    file: playbooks/fleet-site.yml
+    name: Fleet de sesiones automáticas
+    description: >-
+      Donde corren las sesiones automáticas del equipo (rondas, escucha de cac,
+      builders, revisores, cambios de producción con protocolo) en vez de una
+      compu: un usuario por persona sin sudo ni acceso al clúster, todo bajo
+      fleet.slice con topes, una imagen de tamaño fijo en /srv/fleet con homes y
+      cachés, una carpeta compartida con la cola de apply, el servicio que corre
+      prod-apply y prod-deploy-fn (el único que ve la llave full access), perfiles
+      de permisos por rol con hooks que niegan en vez de esperar, y los timers
+      de ronda, escucha y reanudación por límite de uso. Un usuario sin token se
+      crea desactivado. Para cualquier servidor. Idempotente.
+    hosts: all
+    risk: change
+    verify: fleet-verify
+    rollback: fleet-teardown
+    become: true
+    become_password_from: OPS_PASSWORD
+    vars:
+      - { name: fleet_users, description: "Una entrada por persona: name (jose), orchestrator (true si corre rondas), git_name, git_email y authorized_keys (llaves públicas). El usuario de Linux es fleet-<name>.", type: list, default: [{name: jose, orchestrator: true}, {name: sistemas, orchestrator: true}, {name: diego}, {name: itzel}] }
+      - { name: fleet_listener_user, description: "Quién corre la única escucha de cac (uno solo: dos consumidores entregarían doble).", default: jose }
+      - { name: fleet_image_gb, description: "GiB de la imagen: un fichero reservado entero y montado en /srv/fleet, y el tope de verdad del disco que usan las sesiones. Puede crecer; encoger, no. gstd tenía 167 GiB libres el 02-12: con 100 se acerca al umbral de desalojo del kubelet.", default: 50 }
+      - { name: fleet_host_free_percent, description: "Porcentaje del disco del servidor que tiene que quedar libre después de reservar la imagen; si no, falla antes de reservar.", default: 25 }
+      - { name: fleet_memory_max, description: "Techo de memoria de todo el fleet (fleet.slice).", default: "16G" }
+      - { name: fleet_cpu_quota, description: "Techo de CPU de todo el fleet (400% = cuatro núcleos).", default: "400%" }
+      - { name: fleet_tasks_max, description: "Procesos e hilos de todo el fleet.", default: 4096 }
+      - { name: fleet_user_tasks_max, description: "Procesos e hilos de cada usuario.", default: 1024 }
+      - { name: fleet_round_calendar, description: "Cuándo corre la ronda del orquestador (calendario de systemd).", default: "*:0/10" }
+      - { name: fleet_cac_url, default: "https://cac.guz-studio.dev" }
+      - { name: fleet_cac_org_id, description: "La organización en cuya campana caen los avisos del fleet; obligatoria si el dueño del token está en más de una.", default: "" }
+      - { name: fleet_supabase_projects, description: "Proyectos de Supabase que las sesiones leen (MCP de solo lectura): name y ref. Los refs viven en la config de cac, no en el repo.", type: list, default: [] }
+      - { name: fleet_full_access_ref, description: "La referencia de 1Password de la llave full access, que sólo lee fleet-apply. Va con fleet_apply_op_token o ninguna.", default: "" }
+      - { name: fleet_claude_token_jose, description: "Token de Claude de jose (claude setup-token). Sin él, el usuario queda creado y desactivado.", secret: true, from: FLEET_CLAUDE_TOKEN_JOSE, optional: true }
+      - { name: fleet_claude_token_sistemas, description: "Token de Claude de sistemas.", secret: true, from: FLEET_CLAUDE_TOKEN_SISTEMAS, optional: true }
+      - { name: fleet_claude_token_diego, description: "Token de Claude de diego.", secret: true, from: FLEET_CLAUDE_TOKEN_DIEGO, optional: true }
+      - { name: fleet_claude_token_itzel, description: "Token de Claude de itzel.", secret: true, from: FLEET_CLAUDE_TOKEN_ITZEL, optional: true }
+      - { name: fleet_op_service_account_token, description: "Service account de 1Password de las sesiones (bóveda sin la llave full access).", secret: true, from: FLEET_OP_SERVICE_ACCOUNT_TOKEN, optional: true }
+      - { name: fleet_apply_op_token, description: "Service account de 1Password de fleet-apply, la única que ve la llave full access.", secret: true, from: FLEET_APPLY_OP_SERVICE_ACCOUNT_TOKEN, optional: true }
+      - { name: fleet_cac_notify_token, description: "Token de cac con sólo notify:me, para los avisos de lo que el fleet no puede decidir.", secret: true, from: FLEET_CAC_NOTIFY_TOKEN, optional: true }
+
+  - id: fleet-verify
+    file: playbooks/fleet-verify.yml
+    name: Verificar el fleet
+    description: >-
+      La imagen está montada, fleet.slice tiene topes, el gestor de cada usuario
+      y todos sus procesos están en su slice, nadie tiene sudo ni toca el
+      kubeconfig ni el socket de containerd, sólo fleet-apply lee la llave y sus
+      scripts, y a / no le falta más espacio que la línea base. Los inicios de
+      sesión y tokens que no contestan salen como hallazgos, sin fallar. No
+      cambia nada.
+    hosts: all
+    risk: read
+    become: true
+    become_password_from: OPS_PASSWORD
+    vars:
+      - { name: fleet_image_gb, default: 50 }
+      - { name: fleet_baseline_tolerance_gb, description: "GiB que puede perder / respecto a la línea base antes de fallar.", default: 2 }
+
+  - id: fleet-teardown
+    file: playbooks/fleet-teardown.yml
+    name: Desmontar el fleet
+    description: >-
+      Detiene los gestores de usuario de todo usuario con home en /srv/fleet,
+      quita linger, borra los ficheros con tokens, los usuarios, drop-ins,
+      slices, el servicio de la cola y la unidad de montaje, y desmonta. La
+      imagen (y los homes que trae) sólo se borra con fleet_destroy_image.
+      Destructivo.
+    hosts: all
+    risk: destructive
+    verify: test
+    rollback: fleet
+    become: true
+    become_password_from: OPS_PASSWORD
+    vars:
+      - { name: fleet_destroy_image, description: "Borrar también la imagen y los homes que trae. Sin esto se conservan.", default: false }
+
   - id: k8s-teardown
     file: playbooks/k8s-teardown.yml
     name: Desmontar Kubernetes

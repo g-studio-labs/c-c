@@ -1,0 +1,28 @@
+---
+# Everything a host can tune lives in the server's config in cac; these are the
+# defaults the playbook manifest also declares.
+fleet_root: /srv/fleet
+fleet_image_path: /var/lib/fleet/fleet.img
+fleet_image_gb: 50
+fleet_host_free_percent: 25
+fleet_destroy_image: false
+fleet_baseline_tolerance_gb: 2
+
+fleet_users:
+  - {name: jose, orchestrator: true}
+  - {name: sistemas, orchestrator: true}
+  - {name: diego}
+  - {name: itzel}
+fleet_listener_user: jose
+fleet_cac_url: https://cac.guz-studio.dev
+fleet_cac_org_id: ""
+fleet_supabase_projects: []
+fleet_full_access_ref: ""
+
+fleet_memory_max: 16G
+fleet_cpu_quota: 400%
+fleet_tasks_max: 4096
+fleet_user_tasks_max: 1024
+fleet_cpu_weight: 20
+fleet_io_weight: 20
+fleet_round_calendar: "*:0/10"

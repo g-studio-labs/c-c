@@ -130,6 +130,12 @@ class Planner(unittest.TestCase):
             ["python3 -I infra/ansible/roles/disk_alert/files/disk_alert_test.py"],
         )
 
+    def test_the_fleet_scripts_run_their_tests_when_the_role_changes(self):
+        steps = self.plan("infra/ansible/roles/fleet/files/fleet_guard.py", local=True).splitlines()
+        self.assertEqual(len(steps), 5)
+        for name in ("fleet_guard", "fleet_apply_queue", "fleet_route", "fleet_watchdog", "fleet_outbox"):
+            self.assertIn(f"python3 -I infra/ansible/roles/fleet/files/{name}_test.py", steps)
+
     def test_what_tauri_links_checks_tauri(self):
         for crate in ("core/src/chat.rs", "mcp/src/lib.rs", "ops/src/lib.rs"):
             self.assertIn("cd app/src-tauri && cargo check", self.plan(crate, local=True), crate)
