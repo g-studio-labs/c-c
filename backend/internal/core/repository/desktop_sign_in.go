@@ -12,7 +12,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 var (
@@ -98,67 +97,80 @@ func (r *DesktopSignInRepository) Approve(id, userID string, codeHash []byte, no
 	return nil
 }
 
-// Redeemed: lo que deja un canje. ReplayOf trae la familia de refresh que hay
-// que revocar cuando el código ya se había usado.
-type Redeemed struct {
-	ReplayOf string
+// FindByCode: el pedido de un código, sin bloquear nada. El canje lo lee antes
+// de quemarlo para preparar la sesión fuera del bloqueo; lo que mira de él
+// (usuario, challenge, caducidad) no cambia después de aprobar.
+func (r *DesktopSignInRepository) FindByCode(code string) (*domain.DesktopSignInRequest, error) {
+	var req domain.DesktopSignInRequest
+	err := r.db.Where("code_hash = ?", HashDesktopCode(code)).First(&req).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrDesktopCodeInvalid
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &req, nil
 }
 
-// Redeem canjea un código, con la fila bloqueada de principio a fin.
+// Redeem canjea un código: lo quema y, si trae `session`, apunta su refresh,
+// todo en una transacción corta por **una sola conexión**. La sesión llega ya
+// preparada (tokens generados, organizaciones leídas) y el verifier y la
+// caducidad ya mirados: con la fila bloqueada no se pide nada más al pool. Si
+// se pidiera, N canjes a la vez del mismo código ocuparían N conexiones
+// esperando el bloqueo, y quien lo tiene no encontraría una libre: con el pool
+// lleno se cuelga toda la API (la revisión lo midió con 25 canjes y un pool de
+// 20).
 //
-// Dentro: si ya se canjeó, es una repetición (y se devuelve la familia que
-// salió de él para revocarla); si no, se quema **antes** de mirar el verifier,
-// y `issue` decide. Si `issue` dice que el verifier no casa, la quema se
-// queda: un código robado no admite probar verifiers. Si `issue` falla por
-// otra cosa (la base), no se quema nada.
+// Sin `session` (el verifier no casa, caducó) el código se quema igual: uno
+// robado no admite probar verifiers.
 //
-// El bloqueo es lo que hace que de dos canjes a la vez salga una sola sesión,
-// y que el segundo vea ya la familia del primero y la revoque.
-func (r *DesktopSignInRepository) Redeem(code string, now time.Time,
-	issue func(*domain.DesktopSignInRequest) (refreshID string, err error)) (Redeemed, error) {
+// Apuntar el refresh en la misma transacción que `refresh_id` es lo que hace
+// que una repetición nunca llegue antes que la sesión que tiene que revocar:
+// su UPDATE espera a que esto confirme.
+//
+// Devuelve ReplayOf cuando el código ya se había canjeado: la familia que hay
+// que revocar.
+func (r *DesktopSignInRepository) Redeem(code string, now time.Time, session *domain.TokenPair, userID string) (Redeemed, error) {
 	var out Redeemed
-	// burned: el código se quemó y hay que contestar que no vale, pero la
-	// transacción tiene que confirmarse. Una bandera y no un error devuelto
-	// desde dentro, porque eso desharía la quema (como en ClaimRefresh).
+	refreshID := ""
+	if session != nil {
+		refreshID = session.RefreshID
+	}
 	burned := false
 	err := r.db.Transaction(func(tx *gorm.DB) error {
-		var req domain.DesktopSignInRequest
-		e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("code_hash = ?", HashDesktopCode(code)).First(&req).Error
-		if errors.Is(e, gorm.ErrRecordNotFound) {
-			burned = true
+		res := tx.Exec(`UPDATE desktop_sign_in_requests SET exchanged_at = ?, refresh_id = ?
+			WHERE code_hash = ? AND exchanged_at IS NULL`, now, refreshID, HashDesktopCode(code))
+		if res.Error != nil {
+			return res.Error
+		}
+		burned = res.RowsAffected == 1
+		if !burned || session == nil {
 			return nil
 		}
-		if e != nil {
-			return e
-		}
-		if req.ExchangedAt != nil {
-			out.ReplayOf = req.RefreshID
-			burned = true
-			return nil
-		}
-		if err := tx.Model(&req).Update("exchanged_at", now).Error; err != nil {
-			return err
-		}
-		if req.CodeExpiresAt == nil || now.After(*req.CodeExpiresAt) {
-			burned = true
-			return nil
-		}
-		refreshID, err := issue(&req)
-		if errors.Is(err, ErrDesktopCodeInvalid) {
-			burned = true
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		return tx.Model(&req).Update("refresh_id", refreshID).Error
+		return saveRefreshIn(tx, userID, "", session)
 	})
 	if err != nil {
 		return out, err
 	}
-	if burned {
-		return out, ErrDesktopCodeInvalid
+	if burned && session != nil {
+		return out, nil
 	}
-	return out, nil
+	if !burned {
+		// Ya se había canjeado. Se lee después de que el UPDATE esperara al
+		// bloqueo: el refresh_id del primero ya está confirmado, y su sesión
+		// apuntada.
+		var prev domain.DesktopSignInRequest
+		if e := r.db.Where("code_hash = ?", HashDesktopCode(code)).First(&prev).Error; e == nil {
+			out.ReplayOf = prev.RefreshID
+		} else if !errors.Is(e, gorm.ErrRecordNotFound) {
+			return out, e
+		}
+	}
+	return out, ErrDesktopCodeInvalid
+}
+
+// Redeemed: lo que deja un canje. ReplayOf trae la familia de refresh que hay
+// que revocar cuando el código ya se había usado.
+type Redeemed struct {
+	ReplayOf string
 }

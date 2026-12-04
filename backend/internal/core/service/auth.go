@@ -96,30 +96,31 @@ func (s *AuthService) Authenticate(username, password string) (*domain.User, err
 // SessionFor abre una sesión para alguien que ya demostró quién es: con su
 // contraseña (Login) o con un enlace del correo (bienvenida, restablecer).
 func (s *AuthService) SessionFor(user *domain.User, web bool) (*domain.AuthResponse, error) {
-	out, _, err := s.sessionFor(user, web)
-	return out, err
-}
-
-// sessionFor: SessionFor, y además el id de la familia de refresh que abre,
-// para poder revocarla después (un código de la nativa que se repite).
-func (s *AuthService) sessionFor(user *domain.User, web bool) (*domain.AuthResponse, string, error) {
-	orgs, err := s.repo.OrgClaimsForUser(user.ID)
+	out, tokens, err := s.prepareSession(user, web)
 	if err != nil {
-		return nil, "", err
-	}
-
-	tokens, err := repository.GenerateTokensFor(user.ID, user.Username, user.IsSuperadmin, orgs, web)
-	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	// Un login abre una familia de refresh nueva. Ver domain.RefreshSession.
 	if err := s.repo.SaveRefresh(user.ID, "", tokens); err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	// Barrer lo caducado aquí y no en un reloj: entrar es poco frecuente y
-	// basta para que la tabla no crezca sin fin. Un fallo no impide entrar.
-	_ = s.repo.PruneRefresh(s.now())
+	s.pruneRefresh()
+	return out, nil
+}
 
+// prepareSession: la sesión y sus tokens, sin apuntar todavía el refresh. El
+// canje de la nativa la prepara antes de quemar el código y apunta el refresh
+// dentro de esa misma transacción, sin pedir otra conexión al pool con la fila
+// bloqueada (command-and-control-632).
+func (s *AuthService) prepareSession(user *domain.User, web bool) (*domain.AuthResponse, *domain.TokenPair, error) {
+	orgs, err := s.repo.OrgClaimsForUser(user.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	tokens, err := repository.GenerateTokensFor(user.ID, user.Username, user.IsSuperadmin, orgs, web)
+	if err != nil {
+		return nil, nil, err
+	}
 	return &domain.AuthResponse{
 		AccessToken:  tokens.AccessToken,
 		RefreshToken: tokens.RefreshToken,
@@ -133,8 +134,13 @@ func (s *AuthService) sessionFor(user *domain.User, web bool) (*domain.AuthRespo
 			MustChangePassword: user.MustChangePassword,
 			Locale:             user.Locale,
 		},
-	}, tokens.RefreshID, nil
+	}, tokens, nil
 }
+
+// pruneRefresh: barrer lo caducado al entrar y no en un reloj: entrar es poco
+// frecuente y basta para que la tabla no crezca sin fin. Un fallo no impide
+// entrar.
+func (s *AuthService) pruneRefresh() { _ = s.repo.PruneRefresh(s.now()) }
 
 // RevokeSessions cierra todas las sesiones de alguien y sus streams: lo que
 // hace cambiar la contraseña, y también restablecerla por correo.

@@ -147,25 +147,30 @@ func LoopbackRedirect(port int, code, state string) string {
 // Exchange: la app canjea el código con su verifier y recibe la misma sesión
 // que da `Login` desde el escritorio. Un código que se repite revoca la sesión
 // que salió de él: si llega dos veces, alguien más lo tiene.
+//
+// Todo lo que lee la base para preparar la sesión va **antes** de quemar el
+// código, fuera del bloqueo; ver DesktopSignInRepository.Redeem.
 func (s *DesktopSignInService) Exchange(req domain.ExchangeDesktopCodeRequest) (*domain.AuthResponse, error) {
-	var out *domain.AuthResponse
 	now := s.now()
-	redeemed, err := s.repo.Redeem(req.Code, now, func(row *domain.DesktopSignInRequest) (string, error) {
-		if !domain.ValidPKCEVerifier(req.CodeVerifier) ||
-			subtle.ConstantTimeCompare([]byte(domain.PKCEChallengeS256(req.CodeVerifier)), []byte(row.CodeChallenge)) != 1 {
-			return "", repository.ErrDesktopCodeInvalid
+	row, err := s.repo.FindByCode(req.Code)
+	if err != nil {
+		return nil, err
+	}
+	var (
+		out    *domain.AuthResponse
+		tokens *domain.TokenPair
+	)
+	// Challenge y caducidad no cambian después de aprobar: mirarlos en la
+	// lectura vale lo mismo que en la fila quemada. Ya canjeado, no se prepara
+	// nada: Redeem lo verá y dirá qué familia revocar.
+	if row.ExchangedAt == nil && s.verifierAndTimeHold(row, req.CodeVerifier, now) {
+		if user, uerr := s.auth.repo.FindByID(row.ApprovedUserID); uerr == nil {
+			if out, tokens, err = s.auth.prepareSession(user, false); err != nil {
+				return nil, err
+			}
 		}
-		user, err := s.auth.repo.FindByID(row.ApprovedUserID)
-		if err != nil {
-			return "", repository.ErrDesktopCodeInvalid
-		}
-		session, refreshID, err := s.auth.sessionFor(user, false)
-		if err != nil {
-			return "", err
-		}
-		out = session
-		return refreshID, nil
-	})
+	}
+	redeemed, err := s.repo.Redeem(req.Code, now, tokens, row.ApprovedUserID)
 	if redeemed.ReplayOf != "" {
 		if rerr := s.auth.repo.RevokeRefreshFamily(redeemed.ReplayOf, now); rerr != nil {
 			return nil, rerr
@@ -174,5 +179,14 @@ func (s *DesktopSignInService) Exchange(req domain.ExchangeDesktopCodeRequest) (
 	if err != nil {
 		return nil, err
 	}
+	s.auth.pruneRefresh()
 	return out, nil
+}
+
+func (s *DesktopSignInService) verifierAndTimeHold(row *domain.DesktopSignInRequest, verifier string, now time.Time) bool {
+	if row.CodeExpiresAt == nil || now.After(*row.CodeExpiresAt) {
+		return false
+	}
+	return domain.ValidPKCEVerifier(verifier) &&
+		subtle.ConstantTimeCompare([]byte(domain.PKCEChallengeS256(verifier)), []byte(row.CodeChallenge)) == 1
 }
