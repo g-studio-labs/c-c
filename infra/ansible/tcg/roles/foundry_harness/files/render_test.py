@@ -137,10 +137,14 @@ class Rendered(unittest.TestCase):
         self.assertIn("--consumer acme-router", read(self.out + "/units/router.service"))
 
     def test_a_unit_in_a_restart_loop_is_stopped_and_told_in_cac(self):
-        for name in ("router.service", "cac-listen.service", "round.service"):
+        for name in ("router.service", "cac-listen.service"):
             unit = read(self.out + "/units/" + name).split("[Service]")[0]
             for line in ("StartLimitIntervalSec=900\n", "StartLimitBurst=5\n", "OnFailure=acme-unit-failed@%n.service\n"):
                 self.assertIn(line, unit, name)
+        # A oneshot on a timer never restarts, so a start limit on it would never trip.
+        round_unit = read(self.out + "/units/round.service").split("[Service]")[0]
+        self.assertIn("OnFailure=acme-unit-failed@%n.service\n", round_unit)
+        self.assertNotIn("StartLimit", round_unit)
         handler = read(self.out + "/units/unit-failed@.service")
         for line in ("Type=oneshot\n", "EnvironmentFile=/srv/acme/opt/env/harness.env\n", "ExecStart=/usr/bin/python3 -I /srv/acme/opt/hooks/unit_failed.py %i\n"):
             self.assertIn(line, handler)
