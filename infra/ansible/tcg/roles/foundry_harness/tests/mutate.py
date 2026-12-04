@@ -444,6 +444,10 @@ M = [
     ('links: prod-apply runs a package file that is a link', FILES, 'prod-apply.sh', ' && [ ! -L "$dir/$f" ]', '', 'prod_apply_test'),
     ('links: prod-deploy-fn reads an import that leaves the tree', FILES, 'prod-deploy-fn.sh', 'not p.startswith(root.rstrip("/") + "/") or ', '', 'prod_apply_test'),
     ('links: verify ignores who owns what the queue holds', PLAYBOOKS, 'foundry-harness-verify.yml', 'find $p -maxdepth 0 \\( -perm /022 -o ! -user $(stat -c %U $p) \\)', 'find $p -maxdepth 0 -perm /022', 'render_test'),
+    ('links: git runs on the package with the key and its hooks', FILES, 'prod-deploy-fn.sh', 'safe_git() { env -i PATH="$PATH" HOME=/nonexistent GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$src" "$@"; }', 'safe_git() { git -C "$src" "$@"; }', 'prod_apply_test'),
+    ('links: a package may bring tool configuration', FILES, 'apply_queue.py', '            if entry.name in TOOL_CONFIG:', '            if False:', 'apply_queue_test'),
+    ('links: .npmrc is not tool configuration', FILES, 'apply_queue.py', '".gitmodules", ".gitconfig", ".npmrc", ', '".gitmodules", ".gitconfig", ', 'apply_queue_test'),
+    ('links: .git is not tool configuration', FILES, 'apply_queue.py', 'TOOL_CONFIG = {".git", ', 'TOOL_CONFIG = {', 'apply_queue_test'),
 ]
 
 

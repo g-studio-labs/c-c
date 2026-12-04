@@ -74,6 +74,38 @@ class DeployFiles(unittest.TestCase):
         self.assertEqual(self.files_of(root), ["supabase/functions/_shared/util.ts", "supabase/functions/f/index.ts"])
 
 
+class DeployGit(unittest.TestCase):
+    """The git calls on a package run without the key in their environment and without the package's own hooks (rev-cc7d)."""
+
+    def test_a_repo_config_hook_in_the_source_never_sees_the_key(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        t = tmp.name
+        for d in ("bin", "run", "home", "src/supabase/functions/f"):
+            os.makedirs(os.path.join(t, d))
+        with open(t + "/bin/curl", "w") as f:
+            f.write("#!/bin/sh\ncat >/dev/null 2>&1 </dev/null; echo '{}'\n")
+        for n in ("deno", "npx"):
+            with open(t + "/bin/" + n, "w") as f:
+                f.write("#!/bin/sh\nexit 0\n")
+        for n in ("curl", "deno", "npx"):
+            os.chmod(t + "/bin/" + n, 0o755)
+        with open(t + "/run/prod-apply-full.token", "w") as f:
+            f.write("fake-token-value")
+        with open(t + "/src/supabase/functions/f/index.ts", "w") as f:
+            f.write("export {};")
+        hook = t + "/hook.sh"
+        with open(hook, "w") as f:
+            f.write('#!/bin/sh\n[ -z "$SUPABASE_ACCESS_TOKEN" ] || touch "%s/leaked"\n' % t)
+        os.chmod(hook, 0o755)
+        env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+        subprocess.run(["git", "init", "-q", t + "/src"], check=True, env=env)
+        subprocess.run(["git", "-C", t + "/src", "config", "core.fsmonitor", hook], check=True, env=env)
+        run_env = {"PATH": t + "/bin:" + os.environ["PATH"], "HOME": t, "XDG_RUNTIME_DIR": t + "/run", "PROD_APPLY_HOME": t + "/home"}
+        subprocess.run(["bash", DEPLOY, "abcdefghijklmnopqrst", "f", t + "/src", "proj-12", "dry-run"], capture_output=True, text=True, env=run_env)
+        self.assertFalse(os.path.exists(t + "/leaked"), "the key reached a program the package configured")
+
+
 class ProdApply(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

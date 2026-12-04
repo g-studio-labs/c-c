@@ -614,6 +614,15 @@ class Links(Base):
             q.main()
         self.assertEqual(self.last("prod-apply.sh")[2], "proj-12")
 
+    def test_tool_configuration_files_are_not_copied_at_any_depth(self):
+        for rel in (".git/config", "src/.git/config", ".npmrc", "src/deep/.npmrc", ".gitattributes", "src/.gitmodules", ".yarnrc.yml"):
+            shutil.rmtree(q.QUEUE, ignore_errors=True)
+            d = self.sql_job(files={rel: "x"})
+            q.main()
+            self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-apply.sh"), rel)
+            self.assertIn("configuration", self.result("failed"), rel)
+            self.assertEqual(os.listdir(q.STAGE), [], rel)
+
     def test_a_job_directory_that_is_a_link_is_not_copied(self):
         real = self.sql_job("real")
         os.rename(real, self.tmp.name + "/outside")
