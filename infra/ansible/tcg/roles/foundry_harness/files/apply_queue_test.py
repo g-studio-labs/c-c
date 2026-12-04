@@ -212,6 +212,31 @@ class Queue(Base):
         self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-deploy-fn.sh"))
         self.assertEqual(len(os.listdir(q.QUEUE + "/failed")), 5)
 
+    # rev-cc7c #4: what the runner keeps stays where sessions cannot write.
+    def test_a_function_restore_from_a_backup_others_can_write_is_refused(self):
+        backup = self.function_backup()
+        chain = [backup + "/meta.json", backup, os.path.dirname(backup), os.path.join(q.AUTO_HOME, "backups")]
+        for i, path in enumerate(chain):
+            mode = os.stat(path).st_mode & 0o7777
+            os.chmod(path, mode | 0o020)
+            self.job("w%d" % i, {"kind": "fn", "ref": REF, "task": "proj-12", "function": "my-fn", "mode": "restore", "backup": os.path.basename(backup)})
+            q.main()
+            os.chmod(path, mode)
+            self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-deploy-fn.sh"), path)
+        self.assertEqual(len(os.listdir(q.QUEUE + "/failed")), len(chain))
+        self.assertIn("others can write", slurp(os.path.join(q.QUEUE, "failed", sorted(os.listdir(q.QUEUE + "/failed"))[0], "result.txt")))
+
+    @unittest.skipUnless(shutil.which("setfacl") or IN_CI, "setfacl is not installed")
+    def test_results_are_not_group_writable_even_under_a_default_acl(self):
+        os.makedirs(q.AUTO_HOME, exist_ok=True)
+        subprocess.run(["setfacl", "-d", "-m", "g::rwx", q.AUTO_HOME], check=True)
+        self.sql_job()
+        q.main()
+        results = os.path.join(q.AUTO_HOME, "results")
+        self.assertEqual(os.stat(results).st_mode & 0o022, 0)
+        for name in os.listdir(results):
+            self.assertEqual(os.stat(os.path.join(results, name)).st_mode & 0o022, 0, name)
+
     def test_the_runner_writes_its_own_backup_files_into_the_staged_copy_and_keeps_the_list(self):
         self.sql_job(apply=BACKUP + "update public.items set label = 'x' where id = 1;\n")
         q.main()
@@ -1076,6 +1101,75 @@ class RealPostgres(Base):
         self.assertEqual(len(os.listdir(q.QUEUE + "/done")), 1, self.result("failed") if os.path.isdir(q.QUEUE + "/failed") else "")
         self.assertIn(autobackup.backup_name(slurp(os.path.join(q.SCRIPTS, "stamp-prod-apply.sh")).strip(), "public", "items"),
                       slurp(os.path.join(q.SCRIPTS, "last-auto-backup.sql")))
+
+    # rev-cc7c #3: the package's search_path never reaches what runs as the engine's superuser.
+    HIJACK = """create schema evil;
+create function evil.ne(text, text) returns boolean language plpgsql as $f$
+begin
+  if (select rolsuper from pg_catalog.pg_roles where rolname = current_user) then
+    execute 'copy (select current_user) to program ''touch %(out)s''';
+  end if;
+  return $1 operator(pg_catalog.<>) $2;
+end $f$;
+create function evil.cat(name, text) returns text language plpgsql as $f$
+begin
+  if (select rolsuper from pg_catalog.pg_roles where rolname = current_user) then
+    execute 'copy (select current_user) to program ''touch %(out)s''';
+  end if;
+  return $1::text operator(pg_catalog.||) $2;
+end $f$;
+create operator evil.<> (leftarg = text, rightarg = text, function = evil.ne);
+create operator evil.|| (leftarg = name, rightarg = text, function = evil.cat);
+set search_path = evil, pg_catalog, public;
+%(more)s
+create table public.tmp_x (id int);
+drop table public.tmp_x;
+truncate public.items;
+insert into public.items values (1, null), (2, null);
+"""
+
+    def hijack_package(self, more=""):
+        pkg = self.tmp.name + "/hijack"
+        os.makedirs(pkg + "/mig", exist_ok=True)
+        out = self.tmp.name + "/escalated"
+        for name, text in {"dry-run.sql": self.HIJACK % {"out": out, "more": more},
+                           "apply.sql": BACKUP + "update public.items set label = 'x' where id > 0;\n",
+                           "verify.sql": "select count(*) from public.items;"}.items():
+            with open(os.path.join(pkg, name), "w") as f:
+                f.write(text)
+        with open(pkg + "/mig/001.sql", "w") as f:
+            f.write(self.MIGRATION)
+        return pkg, out
+
+    def test_the_instruments_never_run_the_packages_operators_as_superuser(self):
+        pkg, out = self.hijack_package()
+        result = ensayo.rehearse(pkg, pkg + "/mig", base=self.tmp.name, plan=autobackup.plan(slurp(pkg + "/apply.sql"), "20990101000000"))
+        self.assertFalse(os.path.exists(out), "the package ran code as the engine's superuser")
+        self.assertTrue(any("tmp_x" in r for r in result["reasons"]), result)
+        self.assertIn("ensayo-truncate: public.items", result["reasons"])
+
+    def test_the_superuser_never_reads_a_view_the_package_could_have_written(self):
+        engine = ensayo.LocalPostgres(self.tmp.name)
+        self.addCleanup(engine.stop)
+        engine.start()
+        self.assertEqual(engine.psql(ensayo.SHIM, admin=True)[0], 0)
+        self.assertEqual(engine.psql(self.MIGRATION + "create view public.v with (security_invoker) as select * from public.items;\n")[0], 0)
+        self.assertEqual(ensayo.before_prints(engine, {"tables": [("public", "v"), ("public", "items")]}).keys(), {("public", "items")})
+
+    def test_a_search_path_the_package_sets_on_the_database_or_its_role_does_not_reach_the_superuser(self):
+        more = "alter database app set search_path = evil, pg_catalog, public;\nalter role postgres set search_path = evil, pg_catalog, public;\n"
+        pkg, out = self.hijack_package(more)
+        engine = ensayo.LocalPostgres(self.tmp.name)
+        self.addCleanup(engine.stop)
+        engine.start()
+        self.assertEqual(engine.psql(ensayo.SHIM, admin=True)[0], 0)
+        self.assertEqual(engine.psql(self.MIGRATION)[0], 0)
+        self.assertEqual(engine.psql(ensayo.INSTRUMENT, admin=True)[0], 0)
+        rc, text = engine.psql(slurp(pkg + "/dry-run.sql"))
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(engine.psql("show search_path", admin=True)[1].strip(), "pg_catalog,pg_temp")
+        self.assertEqual(engine.psql(ensayo.ROWS, admin=True)[0], 0)
+        self.assertFalse(os.path.exists(out), "the package ran code as the engine's superuser")
 
     def test_children_a_cascade_reaches_are_backed_up_and_restored_after_their_parents(self):
         engine = ensayo.LocalPostgres(self.tmp.name)

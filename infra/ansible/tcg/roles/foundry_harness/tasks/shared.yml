@@ -31,6 +31,48 @@
   loop_control: {label: "{{ item.path }}"}
   when: not ansible_check_mode
 
+# Inside the shared tree a default ACL gives the group write on everything created below it, and the umask does not
+# apply. What only a queue user writes (the runner's records and backups, finished jobs) must not inherit it: a
+# session could forge a record or leave a «backup» a restore would deploy. Pending stays open: sessions write there.
+- name: Directories of the runner's records and backups
+  ansible.builtin.file:
+    path: "{{ foundry_harness_shared }}/prod-apply/{{ item.path }}"
+    state: directory
+    owner: "{{ foundry_harness_apply_user }}"
+    group: "{{ foundry_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: results, mode: "2750"}
+    - {path: backups, mode: "2750"}
+    - {path: auto, mode: "0700"}
+  loop_control: {label: "{{ item.path }}"}
+  when: not ansible_check_mode
+
+- name: What only a queue user writes keeps no default ACL and no group write
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      close_dir() {  # <recursive: yes|no> <dir>
+        local depth=() d=$2
+        [ "$1" = yes ] || depth=(-maxdepth 0)
+        if [ -n "$(getfacl -Rpc "$d" 2>/dev/null | grep -m1 '^default:' || true)" ] || [ -n "$(find "$d" "${depth[@]}" -perm /022 -print -quit)" ]; then
+          if [ "$1" = yes ]; then setfacl -Rk "$d"; else setfacl -k "$d"; fi
+          find "$d" "${depth[@]}" -perm /022 -exec chmod g-w,o-w {} +
+          echo "closed $d"
+        fi
+      }
+      close_dir yes {{ foundry_harness_shared }}/prod-apply
+      close_dir no {{ foundry_harness_shared }}/apply-queue
+      close_dir yes {{ foundry_harness_shared }}/apply-queue/done
+      close_dir yes {{ foundry_harness_shared }}/apply-queue/failed
+      close_dir no {{ foundry_harness_shared }}/publish-queue
+      close_dir yes {{ foundry_harness_shared }}/publish-queue/done
+      close_dir yes {{ foundry_harness_shared }}/publish-queue/failed
+    executable: /bin/bash
+  register: foundry_harness_closed
+  changed_when: foundry_harness_closed.stdout | length > 0
+  when: not ansible_check_mode
+
 # `force: false`: the orchestrators edit the table and apply must not undo it.
 - name: Owner table for the cac listener
   ansible.builtin.copy:

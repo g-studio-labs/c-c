@@ -22,6 +22,8 @@ if [ -e "$required_user_file" ] && [ "$(id -un)" != "$(cat "$required_user_file"
 fi
 ref=${1:?project ref}; dir=${2:?package dir}; task=${3:?cac task ref}; mode=${4:-apply}
 log=${PROD_APPLY_LOG:-${PROD_APPLY_HOME:?PROD_APPLY_HOME is not set}/runs.jsonl}
+# An explicit mode: under the shared tree's default ACL the umask does not apply.
+[ -e "$log" ] || install -m 640 /dev/null "$log"
 # A restore is a change like any other: apply_queue.py checked restore.sql as it checks apply.sql, and it runs the same
 # way (backup in its transaction, twice, verify unchanged).
 case $mode in
@@ -42,13 +44,18 @@ else
   (umask 077; printf '%s' "$token" > "$cache")
 fi
 
-run() {  # sql files, joined and wrapped in one transaction; prints the API answer, fails on an SQL error
-  local out
+# sql files, joined and wrapped in one transaction; prints the API answer. It succeeds only on a 2xx whose body is the
+# JSON list of rows the query endpoint returns: a dead network, a 401, an HTML error page or an empty body all fail.
+run() {
+  local out code
   out=$(python3 -I -c 'import json,sys; print(json.dumps({"query": "begin;\n" + "\n;\n".join(open(f).read() for f in sys.argv[1:]) + "\n;\ncommit;"}))' "$@" |
-    curl -sS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-      -X POST "https://api.supabase.com/v1/projects/$ref/database/query" --data-binary @-)
+    curl -sS -w '\n%{http_code}' -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+      -X POST "https://api.supabase.com/v1/projects/$ref/database/query" --data-binary @-) || true
+  code=${out##*$'\n'}; out=${out%$'\n'*}
+  [ "$code" != "$out" ] || out=
   printf '%s\n' "$out"
-  if printf '%s' "$out" | grep -q '"message"' && printf '%s' "$out" | grep -qi 'error'; then return 1; fi
+  [[ $code =~ ^2[0-9][0-9]$ ]] || return 1
+  printf '%s' "$out" | python3 -I -c 'import json,sys; sys.exit(0 if isinstance(json.load(sys.stdin), list) else 1)' 2>/dev/null
 }
 
 stamp=$(date -u +%FT%TZ)
@@ -62,7 +69,7 @@ else
   elif [ "$size" -gt "$max_bytes" ]; then status=backup-too-large
   fi
   if [ $status = ok ]; then a1=$(run "$dir/auto-backup.sql" "$dir/$change") || status=apply-failed; fi
-  if [ $status = ok ]; then v1=$(run "$dir/verify.sql" || true); fi
+  if [ $status = ok ]; then v1=$(run "$dir/verify.sql") || status=verify-failed; fi
   if [ $status = ok ]; then a2=$(run "$dir/$change") || status=reapply-failed; fi
   if [ $status = ok ]; then v=$(run "$dir/verify.sql") || status=verify-failed; fi
   [ $status != ok ] || [ "$v1" = "$v" ] || status=reapply-changed-state

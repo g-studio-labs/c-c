@@ -125,6 +125,19 @@ def inside(root, rel):
     return path
 
 
+def writable_by_others(dirs, tree):
+    """The first path among dirs and everything under tree that is not this user's or that group or others can write
+    (with an ACL the group bits are its mask, so they cover every extra entry too)."""
+    paths = list(dirs) + [tree]
+    for root, subdirs, files in os.walk(tree):
+        paths += [os.path.join(root, n) for n in subdirs + files]
+    for path in paths:
+        st = os.lstat(path)
+        if st.st_uid != os.getuid() or st.st_mode & 0o022:
+            return path
+    return ""
+
+
 def manifest_path(stamp):
     return os.path.join(AUTO_HOME, "auto", "%s.json" % stamp)
 
@@ -184,6 +197,9 @@ def command(job_dir, job):
         source = os.path.join(AUTO_HOME, "backups", job["ref"], job["function"], backup)
         if not AUTO_HOME or not os.path.isfile(os.path.join(source, "meta.json")):
             raise Refused("no backup %s of %s" % (backup, job["function"]))
+        shared = writable_by_others([os.path.join(AUTO_HOME, "backups"), os.path.dirname(os.path.dirname(source)), os.path.dirname(source)], source)
+        if shared:
+            raise Refused("others can write the backup (%s): only a backup no session can change is restored" % shared)
     else:
         source = inside(job_dir, str(job.get("source", "")))
         if not os.path.isdir(source):
@@ -212,9 +228,11 @@ def record_result(job_dir, job, status, rehearsed, extra, reason=""):
     if not AUTO_HOME:
         return
     try:
-        os.makedirs(os.path.join(AUTO_HOME, "results"), exist_ok=True)
+        # Explicit modes: under the shared tree's default ACL the umask does not apply.
+        os.makedirs(os.path.join(AUTO_HOME, "results"), mode=0o750, exist_ok=True)
         name = "%s-%s.json" % (time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()), re.sub(r"[^A-Za-z0-9_.-]", "_", record["job"]))
-        with open(os.path.join(AUTO_HOME, "results", name), "w", encoding="utf-8") as f:
+        fd = os.open(os.path.join(AUTO_HOME, "results", name), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(record, f)
     except OSError:
         pass
@@ -227,7 +245,7 @@ def settle(job_dir, status, text):
     except OSError:
         pass
     target = os.path.join(QUEUE, "done" if status == "ok" else "failed")
-    os.makedirs(target, exist_ok=True)
+    os.makedirs(target, mode=0o750, exist_ok=True)
     name = "%s-%s" % (time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()), os.path.basename(job_dir))
     shutil.move(job_dir, os.path.join(target, name))
     return os.path.join(target, name)

@@ -57,22 +57,22 @@ alter schema dwit_backup owner to postgres;
 INSTRUMENT = """
 create schema ensayo;
 create table ensayo.log (at timestamptz default now(), kind text, object text);
-create function ensayo.on_drop() returns event_trigger language plpgsql security definer as $$
+create function ensayo.on_drop() returns event_trigger language plpgsql security definer set search_path = pg_catalog, pg_temp as $$
 declare r record;
 begin
-  for r in select * from pg_event_trigger_dropped_objects() loop
-    if r.object_type in ('table', 'foreign table', 'schema', 'table column')
-       and coalesce(r.schema_name, '') <> 'dwit_backup'
-       and r.object_identity <> 'dwit_backup'
+  for r in select * from pg_catalog.pg_event_trigger_dropped_objects() loop
+    if r.object_type operator(pg_catalog.=) any (array['table', 'foreign table', 'schema', 'table column']::text[])
+       and coalesce(r.schema_name, '') operator(pg_catalog.<>) 'dwit_backup'::text
+       and r.object_identity operator(pg_catalog.<>) 'dwit_backup'::text
        and not r.is_temporary then
-      insert into ensayo.log (kind, object) values ('drop', r.object_type || ' ' || coalesce(r.object_identity, ''));
+      insert into ensayo.log (kind, object) values ('drop', pg_catalog.concat_ws(' ', r.object_type, r.object_identity));
     end if;
   end loop;
 end $$;
 create event trigger ensayo_drop on sql_drop execute function ensayo.on_drop();
-create function ensayo.on_truncate() returns trigger language plpgsql security definer as $$
+create function ensayo.on_truncate() returns trigger language plpgsql security definer set search_path = pg_catalog, pg_temp as $$
 begin
-  insert into ensayo.log (kind, object) values ('truncate', tg_table_schema || '.' || tg_table_name);
+  insert into ensayo.log (kind, object) values ('truncate', pg_catalog.concat_ws('.', tg_table_schema, tg_table_name));
   return null;
 end $$;
 do $$
@@ -93,8 +93,10 @@ select coalesce(string_agg(t, '|' order by t), '') from (
 """
 
 
-COLUMNS = """select coalesce(string_agg(format('%%I', attname), ', ' order by attnum), '') from pg_attribute
- where attrelid = to_regclass(%s) and attnum > 0 and not attisdropped and attgenerated = ''"""
+# Read as the superuser, so only from a plain or partitioned table: a view (security_invoker) would run its owner's code.
+COLUMNS = """select coalesce(string_agg(format('%%I', attname), ', ' order by attnum), '') from pg_attribute a
+ join pg_class c on c.oid = a.attrelid and c.relkind in ('r', 'p')
+ where a.attrelid = to_regclass(%s) and attnum > 0 and not attisdropped and attgenerated = ''"""
 PRINT = "select md5(coalesce(string_agg(r::text, ',' order by r::text), '')) from (select %s from %s) r"
 
 
@@ -110,6 +112,12 @@ def stable(dump):
 def clean_env():
     """What the server and its clients inherit: nothing of the caller's (an apply user's credentials least of all)."""
     return {"PATH": os.environ.get("PATH") or "/usr/bin:/bin", "LC_ALL": "C", "LANG": "C"}
+
+
+def options(admin):
+    """The superuser's search_path is pinned at connect time, above any the package set on the database or its role, so
+    no function or operator the package created can stand in for a catalog one in what the instruments run."""
+    return "-c client_min_messages=warning" + (" -c search_path=pg_catalog,pg_temp" if admin else "")
 
 
 def find_bin(name, bin_dir=None):
@@ -162,7 +170,7 @@ class LocalPostgres:
     def psql(self, sql, single_transaction=False, admin=False):
         args = ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-tA", "-f", "-"] + (["--single-transaction"] if single_transaction else [])
         res = self.run(self.cmd("psql", *args, admin=admin), input=sql, capture_output=True, text=True, timeout=TIMEOUT,
-                       env=dict(clean_env(), PGOPTIONS="-c client_min_messages=warning"))
+                       env=dict(clean_env(), PGOPTIONS=options(admin)))
         return res.returncode, (res.stdout + res.stderr)
 
     def schema_dump(self):
@@ -201,7 +209,7 @@ class DockerPostgres:
 
     def psql(self, sql, single_transaction=False, admin=False, database=DATABASE):
         args = ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-tA", "-U", ADMIN if admin else OWNER, "-d", database, "-f", "-"] + (["--single-transaction"] if single_transaction else [])
-        res = self.run(["docker", "exec", "-i", "-e", "PGOPTIONS=-c client_min_messages=warning", self.name, "psql", *args], input=sql, capture_output=True, text=True, timeout=TIMEOUT)
+        res = self.run(["docker", "exec", "-i", "-e", "PGOPTIONS=" + options(admin), self.name, "psql", *args], input=sql, capture_output=True, text=True, timeout=TIMEOUT)
         return res.returncode, (res.stdout + res.stderr)
 
     def schema_dump(self):

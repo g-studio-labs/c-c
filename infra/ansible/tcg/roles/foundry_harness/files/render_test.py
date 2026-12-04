@@ -227,6 +227,28 @@ class Rendered(unittest.TestCase):
                 self.assertLessEqual(abs(int(out.stdout) - expected), 5, age)
         self.assertRegex(verify, r'journalctl _UID=[^\n]+? --since "@\$\(token_since \$h/\{\{ foundry_harness_token_rel \}\}\)"')
 
+    @unittest.skipUnless(shutil.which("setfacl") or os.environ.get("CI") == "true", "setfacl is not installed")
+    def test_what_only_a_queue_user_writes_loses_the_shared_default_acl(self):
+        tasks = read(os.path.join(ROLE, "tasks/shared.yml"))
+        fn = textwrap.dedent(re.search(r"\n( *close_dir\(\) \{.*?\n      \}\n)", tasks, re.S).group(1))
+        with tempfile.TemporaryDirectory() as tmp:
+            shared, runner, queue = tmp + "/shared", tmp + "/shared/prod-apply", tmp + "/shared/queue"
+            os.makedirs(shared)
+            subprocess.run(["setfacl", "-d", "-m", "g::rwx", shared], check=True)
+            os.makedirs(runner + "/results")
+            os.makedirs(queue + "/pending/job")
+            open(runner + "/results/x.json", "w").close()
+            for p in (runner, queue):
+                os.chmod(p, 0o2750)
+            out = subprocess.run(["bash", "-c", fn + 'close_dir yes "$1"; close_dir no "$2"; close_dir yes "$1"', "_", runner, queue], capture_output=True, text=True)
+            self.assertEqual(out.stdout.strip().splitlines(), ["closed " + runner, "closed " + queue], out.stderr)
+            for p in (runner, runner + "/results", runner + "/results/x.json", queue):
+                self.assertEqual(os.stat(p).st_mode & 0o022, 0, p)
+            self.assertNotIn("default:", subprocess.run(["getfacl", "-Rpc", runner], capture_output=True, text=True).stdout)
+            self.assertTrue(os.stat(queue + "/pending/job").st_mode & 0o020, "pending stays open to the sessions")
+        verify = read(os.path.join(ROLE, "../../playbooks/foundry-harness-verify.yml"))
+        self.assertIn("reject('search', '=0/0$') | list | length == 0", verify)
+
     def assertions(self, **extra):
         res = subprocess.run([ansible(), "-e", json.dumps(extra), os.path.join(ROLE, "tests/render/names.yml")], capture_output=True, text=True,
                              env=dict(os.environ, ANSIBLE_NOCOLOR="1", ANSIBLE_LOCALHOST_WARNING="False", ANSIBLE_INVENTORY_UNPARSED_WARNING="False"))

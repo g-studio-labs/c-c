@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -9,17 +10,26 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "prod-apply.sh")
 
 FAKE_CURL = r"""#!/bin/bash
+fmt=
+while [ $# -gt 0 ]; do [ "$1" = -w ] && { fmt=$2; shift; }; shift; done
 body=$(cat)
 echo "$body" >> "$FAKE_DIR/calls.log"
+calls=$(wc -l < "$FAKE_DIR/calls.log")
+code=${FAKE_CODE:-201}
+reply() { printf '%s\n' "$1"; [ -z "$fmt" ] || printf "${fmt//%\{http_code\}/$code}"; }
+if [ -n "${FAKE_DOWN:-}" ] || { [ -n "${FAKE_DOWN_AFTER:-}" ] && [ "$calls" -gt "$FAKE_DOWN_AFTER" ]; }; then
+  echo "curl: (7) Failed to connect" >&2; [ -z "$fmt" ] || printf "${fmt//%\{http_code\}/000}"; exit 7
+fi
+[ -z "${FAKE_REPLY+set}" ] || { reply "$FAKE_REPLY"; exit 0; }
 case "$body" in
   *APPLYMARK*)
     n=$(cat "$FAKE_DIR/applied" 2>/dev/null || echo 0)
-    if [ "$n" -ge 1 ] && [ -n "${FAIL_REAPPLY:-}" ]; then echo '{"message":"relation already exists, error"}'; exit 0; fi
+    if [ "$n" -ge 1 ] && [ -n "${FAIL_REAPPLY:-}" ]; then code=400; reply '{"message":"relation already exists, error"}'; exit 0; fi
     if [ "$n" -eq 0 ] || [ -n "${CHANGE_ON_REAPPLY:-}" ]; then echo $((n + 1)) > "$FAKE_DIR/applied"; else echo "$n" > "$FAKE_DIR/applied"; fi
-    echo '[]';;
-  *SIZEMARK*) echo "[{\"bytes\": ${FAKE_BYTES-100}}]";;
-  *VERIFYMARK*) echo "[{\"rows\": $(cat "$FAKE_DIR/applied" 2>/dev/null || echo 0)}]";;
-  *) echo '[]';;
+    reply '[]';;
+  *SIZEMARK*) reply "[{\"bytes\": ${FAKE_BYTES-100}}]";;
+  *VERIFYMARK*) reply "[{\"rows\": $(cat "$FAKE_DIR/applied" 2>/dev/null || echo 0)}]";;
+  *) reply '[]';;
 esac
 """
 
@@ -169,6 +179,55 @@ class ProdApply(unittest.TestCase):
             self.assertEqual(res.returncode, 2, src)
             self.assertIn("restore takes only a backup", res.stderr)
         self.assertFalse(os.path.exists(self.tmp.name + "/calls.log"))
+
+    # rev-cc7c #5: a call that did not run is never «ok».
+    def test_a_network_that_is_down_fails_every_mode(self):
+        for mode in ((), ("restore",), ("restore-auto",)):
+            os.path.exists(self.tmp.name + "/home/runs.jsonl") and os.remove(self.tmp.name + "/home/runs.jsonl")
+            res, lines = self.run_script(*mode, env={"FAKE_DOWN": "1"})
+            self.assertNotEqual(res.returncode, 0, mode)
+            self.assertNotEqual(lines[0]["status"], "ok", mode)
+
+    def test_a_network_that_drops_after_the_size_query_fails_the_apply(self):
+        res, lines = self.run_script(env={"FAKE_DOWN_AFTER": "1"})
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(lines[0]["status"], "apply-failed")
+
+    def test_a_verify_that_fails_between_the_applies_fails_the_run(self):
+        res, lines = self.run_script(env={"FAKE_DOWN_AFTER": "2"})
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(lines[0]["status"], "verify-failed")
+
+    def test_an_unauthorized_or_html_answer_fails_the_run(self):
+        for code, reply in (("401", '{"message":"Unauthorized"}'), ("500", "[]"), ("502", "<html><body>Bad gateway</body></html>"), ("201", ""), ("200", "<html>ok</html>"), ("201", '{"rows": 1}')):
+            os.path.exists(self.tmp.name + "/home/runs.jsonl") and os.remove(self.tmp.name + "/home/runs.jsonl")
+            for mode in ((), ("restore-auto",)):
+                res, lines = self.run_script(*mode, env={"FAKE_CODE": code, "FAKE_REPLY": reply})
+                self.assertNotEqual(res.returncode, 0, (code, reply, mode))
+                self.assertNotEqual(lines[-1]["status"], "ok", (code, reply, mode))
+
+    def test_a_function_restore_from_a_backup_others_can_write_is_refused_before_anything_is_sent(self):
+        home = self.tmp.name + "/home"
+        src = home + "/backups/abcdefghijklmnopqrst/fn/20990101T000000Z-v3"
+        os.makedirs(src)
+        with open(src + "/meta.json", "w") as f:
+            f.write("{}")
+        for path in (src + "/meta.json", src, os.path.dirname(src), home + "/backups"):
+            mode = os.stat(path).st_mode & 0o7777
+            os.chmod(path, mode | 0o020)
+            res = subprocess.run(["bash", os.path.join(HERE, "prod-deploy-fn.sh"), "abcdefghijklmnopqrst", "fn", src, "proj-12", "restore"],
+                                 capture_output=True, text=True, env=dict(self.env, PROD_APPLY_HOME=home), stdin=subprocess.DEVNULL, timeout=60)
+            os.chmod(path, mode)
+            self.assertEqual(res.returncode, 2, (path, res.stderr))
+            self.assertIn("others can write", res.stderr)
+        self.assertFalse(os.path.exists(self.tmp.name + "/calls.log"))
+
+    @unittest.skipUnless(shutil.which("setfacl") or os.environ.get("CI") == "true", "setfacl is not installed")
+    def test_the_run_log_is_not_group_writable_even_under_a_default_acl(self):
+        subprocess.run(["setfacl", "-d", "-m", "g::rwx", self.tmp.name + "/home"], check=True)
+        res, _ = self.run_script()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(os.stat(self.tmp.name + "/home/runs.jsonl").st_mode & 0o022, 0)
 
     def test_every_call_is_wrapped_in_one_transaction(self):
         res, _ = self.run_script()

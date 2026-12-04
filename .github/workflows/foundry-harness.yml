@@ -32,6 +32,7 @@ jobs:
       - name: ansible-core, pglast and the PostgreSQL server binaries
         run: |
           command -v initdb >/dev/null || ls -d /usr/lib/postgresql/*/bin >/dev/null 2>&1 || sudo apt-get install -y --no-install-recommends postgresql
+          command -v setfacl >/dev/null || sudo apt-get install -y --no-install-recommends acl
           echo "$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -n1)" >> "$GITHUB_PATH"
           python -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet "ansible-core>=2.20,<2.21" -r "$ROLE/tests/requirements.txt"
@@ -55,6 +56,7 @@ jobs:
       - name: ansible-core, pglast and the PostgreSQL server binaries
         run: |
           command -v initdb >/dev/null || ls -d /usr/lib/postgresql/*/bin >/dev/null 2>&1 || sudo apt-get install -y --no-install-recommends postgresql
+          command -v setfacl >/dev/null || sudo apt-get install -y --no-install-recommends acl
           echo "$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -n1)" >> "$GITHUB_PATH"
           python -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet "ansible-core>=2.20,<2.21" -r "$ROLE/tests/requirements.txt"

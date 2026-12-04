@@ -24,12 +24,16 @@ ref=${1:?project ref}; fn=${2:?function slug}; src=${3:?source or backup dir}; t
 case "$mode" in deploy|dry-run|restore) ;; *) echo "unknown mode: $mode" >&2; exit 2;; esac
 here=${PROD_APPLY_HOME:?PROD_APPLY_HOME is not set}
 log=${PROD_APPLY_LOG:-$here/runs.jsonl}
+[ -e "$log" ] || install -m 640 /dev/null "$log"
 cli=(npx -y supabase@3.5.0)
 src=$(cd "$src" && pwd -P)
 stamp=$(date -u +%FT%TZ)
 # A restore puts back only a backup this script took: any other directory could delete or replace a live function.
 if [ "$mode" = restore ]; then
   case "$src/" in "$(cd "$here" && pwd -P)/backups/$ref/$fn/"?*) ;; *) echo "REFUSED: restore takes only a backup under $here/backups/$ref/$fn" >&2; exit 2;; esac
+  # Only what this user wrote and nobody else can change: a group-writable backup could be a session's.
+  open=$(find "$here/backups" "$here/backups/$ref" "$here/backups/$ref/$fn" -maxdepth 0 \( ! -user "$(id -u)" -o -perm /022 \) -print; find "$src" \( ! -user "$(id -u)" -o -perm /022 \) -print)
+  [ -z "$open" ] || { echo "REFUSED: others can write this backup: $(printf '%s' "$open" | head -n1)" >&2; exit 2; }
 fi
 
 cache="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/prod-apply-full.token"
@@ -134,12 +138,14 @@ else
 fi
 
 bdir=$here/backups/$ref/$fn/$(date -u +%Y%m%dT%H%M%SZ)-v${v_before:-none}
-mkdir -p "$bdir"
+# Explicit modes: under the shared tree's default ACL the umask does not apply.
+for d in "$here/backups" "$here/backups/$ref" "$here/backups/$ref/$fn" "$bdir"; do [ -d "$d" ] || mkdir -m 750 "$d"; done
 if [ "$before" = "{}" ]; then absent=True; else absent=False; download "$bdir" || { echo "could not download the live version; nothing deployed" >&2; exit 1; }; fi
 python3 -I -c 'import json,sys; m=json.loads(sys.argv[1]); json.dump({"absent": sys.argv[2]=="True", "verify_jwt": m.get("verify_jwt", sys.argv[3]=="true"), "version": m.get("version"), "taken_at": sys.argv[4]}, open(sys.argv[5],"w"), indent=1)' \
   "$before" "$absent" "$jwt" "$stamp" "$bdir/meta.json"
 (cd "$bdir" && find . -type f ! -name SHA256SUMS -exec sha256sum {} + > SHA256SUMS)
 : > "$bdir/changes.diff"
+chmod -R g-w,o-w "$bdir"
 while read -r f; do diff -u --label "live/$f" --label "new/$f" "$bdir/$f" "$src/$f" 2>/dev/null >> "$bdir/changes.diff" || true; done < <(files_of "$src")
 echo "backup: $bdir · verify_jwt=$jwt · $(grep -c '^[-+][^-+]' "$bdir/changes.diff" || true) changed lines (changes.diff)"
 

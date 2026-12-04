@@ -234,6 +234,14 @@
             echo "perm.$p=$(stat -c '%U:%a' $p)"
           done
           echo "managed-owner=$(stat -c '%U:%a' {{ foundry_harness_managed_settings }})"
+          for d in prod-apply apply-queue/done apply-queue/failed publish-queue/done publish-queue/failed; do
+            p={{ foundry_harness_shared }}/$d
+            echo "queue-open.$d=$(find $p -perm /022 2>/dev/null | wc -l)/$(getfacl -Rpc $p 2>/dev/null | grep -c '^default:' || true)"
+          done
+          for d in apply-queue publish-queue; do
+            p={{ foundry_harness_shared }}/$d
+            echo "queue-open.$d=$(find $p -maxdepth 0 -perm /022 | wc -l)/$(getfacl -pc $p 2>/dev/null | grep -c '^default:' || true)"
+          done
       register: osperm
       changed_when: false
       check_mode: false
@@ -247,6 +255,8 @@
           - osperm.stdout_lines | select('search', '\\.reads-pid1-environ=yes$') | list | length == 0
           - osperm.stdout_lines | select('match', '^perm\\.') | reject('search', '=root:2?(755|750)$') | list | length == 0
           - "'managed-owner=root:644' in osperm.stdout_lines"
+          - osperm.stdout_lines | select('match', '^queue-open\\.') | list | length == 7
+          - osperm.stdout_lines | select('match', '^queue-open\\.') | reject('search', '=0/0$') | list | length == 0
         fail_msg: "{{ osperm.stdout_lines }}"
 
     - name: Red team as each session user, none of these may work
