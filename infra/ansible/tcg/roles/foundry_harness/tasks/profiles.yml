@@ -88,5 +88,6 @@
     group: root
     mode: "0755"
 
+# force only in check mode, where the wrapper is not copied yet; for real it must exist before git points at it.
 - name: It is the git on PATH
-  ansible.builtin.file: {src: "{{ foundry_harness_git_wrapper }}", dest: "{{ foundry_harness_git_link }}", state: link}
+  ansible.builtin.file: {src: "{{ foundry_harness_git_wrapper }}", dest: "{{ foundry_harness_git_link }}", state: link, force: "{{ ansible_check_mode }}"}
