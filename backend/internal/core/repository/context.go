@@ -138,16 +138,16 @@ func (r *ContextRepository) ChangedTasks(spaceID string, since time.Time, limit 
 // un struct con un `[]string` (los responsables), que se rellenan después.
 func (r *ContextRepository) tasks(q *gorm.DB, withStatus, withKeys bool) ([]domain.ContextTask, error) {
 	type row struct {
-		ID, Title, ListID, ProjectID, Handoff, HandoffByID, Status, Description string
-		HandoffVia, HandoffAgentRole, HandoffAgentModel, HandoffAgentSession    string
-		Seq                                                                     int
-		UpdatedAt                                                               time.Time
-		HandoffAt                                                               *time.Time
+		ID, Title, ListID, ProjectID, Handoff, HandoffByID, Status, Description                string
+		HandoffVia, HandoffAgentName, HandoffAgentRole, HandoffAgentModel, HandoffAgentSession string
+		Seq                                                                                    int
+		UpdatedAt                                                                              time.Time
+		HandoffAt                                                                              *time.Time
 	}
 	var rows []row
 	err := q.Table("items").
 		Select("id, seq, title, list_id, project_id, status, updated_at, handoff, handoff_at, handoff_by_id, description, " +
-			"COALESCE(handoff_via, '') AS handoff_via, COALESCE(handoff_agent_role, '') AS handoff_agent_role, " +
+			"COALESCE(handoff_via, '') AS handoff_via, COALESCE(handoff_agent_name, '') AS handoff_agent_name, COALESCE(handoff_agent_role, '') AS handoff_agent_role, " +
 			"COALESCE(handoff_agent_model, '') AS handoff_agent_model, COALESCE(handoff_agent_session, '') AS handoff_agent_session").
 		Where("parent_id IS NULL AND archived_at IS NULL AND deleted_at IS NULL").
 		Order("updated_at DESC").Scan(&rows).Error
@@ -156,7 +156,7 @@ func (r *ContextRepository) tasks(q *gorm.DB, withStatus, withKeys bool) ([]doma
 		out[i] = domain.ContextTask{
 			ID: x.ID, Seq: x.Seq, Title: x.Title, ListID: x.ListID, ProjectID: x.ProjectID, UpdatedAt: x.UpdatedAt,
 			Handoff: x.Handoff, HandoffAt: x.HandoffAt, HandoffByID: x.HandoffByID, HandoffVia: x.HandoffVia,
-			HandoffStamp: domain.AgentStamp{Role: x.HandoffAgentRole, Model: x.HandoffAgentModel, Session: x.HandoffAgentSession},
+			HandoffStamp: domain.AgentStamp{Name: x.HandoffAgentName, Role: x.HandoffAgentRole, Model: x.HandoffAgentModel, Session: x.HandoffAgentSession},
 		}
 		if withStatus {
 			out[i].Status = x.Status
