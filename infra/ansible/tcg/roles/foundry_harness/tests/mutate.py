@@ -3,6 +3,7 @@
 
   python3 tests/mutate.py            run every mutation
   python3 tests/mutate.py apply      only those whose name contains «apply»
+  MUTATE_SHARD=1/4 python3 tests/mutate.py   every 4th mutation, from the second
 
 Each file is restored from the text read before the mutation, in a finally block (never with git).
 Exit 1 if a mutation survives (its tests stayed green) or does not apply (the text to break is gone).
@@ -476,8 +477,10 @@ def main(argv):
     PYTHON = interpreter(env["TMPDIR"])
     bad = []
     ran = 0
-    for name, directory, file, old, new, module in M:
-        if only not in name:
+    # MUTATE_SHARD=k/n runs every n-th mutation from the k-th (CI splits the check across n jobs).
+    k, n = (int(x) for x in os.environ.get("MUTATE_SHARD", "0/1").split("/"))
+    for i, (name, directory, file, old, new, module) in enumerate(M):
+        if only not in name or i % n != k:
             continue
         path = os.path.join(directory, file)
         with open(path) as f:

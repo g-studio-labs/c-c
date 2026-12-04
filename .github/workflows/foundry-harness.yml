@@ -46,6 +46,11 @@ jobs:
     needs: test
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    # Four shards: the whole check takes over two hours in one job.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
 
@@ -64,4 +69,4 @@ jobs:
 
       # Each check broken on purpose must turn its tests red; the tree is restored after each one.
       - name: Mutation check
-        run: PYTHONUNBUFFERED=1 "$RUNNER_TEMP/venv/bin/python" "$ROLE/tests/mutate.py"
+        run: PYTHONUNBUFFERED=1 MUTATE_SHARD=${{ matrix.shard }}/4 "$RUNNER_TEMP/venv/bin/python" "$ROLE/tests/mutate.py"
