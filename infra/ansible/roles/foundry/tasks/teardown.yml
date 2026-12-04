@@ -41,7 +41,7 @@
     that:
       - not foundry_td_harness_dir.stat.exists
       - (foundry_prefix ~ '-apply') not in ansible_facts['getent_passwd']
-    fail_msg: "{{ foundry_root }}/opt or the user {{ foundry_prefix }}-apply exists: tear the harness down first with playbooks/foundry-harness-teardown.yml (this role does not remove its pieces)."
+    fail_msg: "{{ foundry_root }}/opt or the user {{ foundry_prefix }}-apply exists: tear the harness down first with tcg/playbooks/foundry-harness-teardown.yml (this role does not remove its pieces)."
     quiet: true
 
 # file: state=absent walks into mounts (it does not stop at a device change):
