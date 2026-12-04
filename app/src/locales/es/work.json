@@ -799,12 +799,12 @@
         "share-invalid": "Este enlace ya no abre nada: caducó o lo revocaron.",
         "generic": "No se pudo enviar. Inténtalo de nuevo en un momento.",
         "too-many-files": "Caben hasta 8 archivos por respuesta.",
-        "file-type": "Sólo se aceptan fotos (PNG, JPEG, WebP) y PDF.",
+        "file-type": "Sólo se aceptan fotos (PNG, JPEG, WebP, HEIC) y PDF.",
         "upload-rate": "Se subieron demasiados archivos con este enlace en la última hora. Espera un rato.",
         "files-too-large": "Cada archivo puede pesar hasta 30 MB, y todos juntos hasta 50 MB."
       },
       "attachOptional": "Adjuntar archivo (opcional)",
-      "attachHint": "Fotos (PNG, JPEG, WebP) o PDF: hasta 8 por respuesta, de 30 MB cada una y 50 MB entre todas.",
+      "attachHint": "Fotos (PNG, JPEG, WebP, HEIC) o PDF: hasta 8 por respuesta, de 30 MB cada una y 50 MB entre todas.",
       "attachBeforeName": "Al elegir tu nombre podrás contestar y adjuntar fotos o PDF.",
       "removeFile": "Quitar {{name}}",
       "pointAsked": "Lo que se pregunta"

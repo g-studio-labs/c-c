@@ -230,13 +230,13 @@ func (h *taskHandler) UploadDMAttachment(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	res, err := h.images.UploadFile(r.Context(), header.Filename, header.Header.Get("Content-Type"), data, "dm/"+id)
+	res, err := storeAttachment(r.Context(), h.images, attachmentUpload{Name: header.Filename, Data: data, Folder: "dm/" + id})
 	if err != nil {
 		SendErrorResponse(w, http.StatusBadRequest, "Upload rejected", err.Error())
 		return
 	}
 	att := &domain.DMAttachment{
-		Path: res.Key, FileName: header.Filename, ContentType: res.ContentType, Bytes: res.Bytes,
+		Path: res.Key, FileName: res.FileName, ContentType: res.ContentType, Bytes: res.Bytes,
 	}
 	att.ID = uuid.NewString()
 	att.URL = domain.DMAttachmentRef(id, att.ID)

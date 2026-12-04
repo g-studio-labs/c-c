@@ -343,7 +343,7 @@
   "reason-required": "Discarding a piece without a verdict needs a reason: it stays in the goal's registry.",
   "upload-rate": "Too many files were uploaded with this link in the last hour. Wait a while.",
   "too-many-files": "An answer takes up to 8 files.",
-  "file-type": "Only photos (PNG, JPEG, WebP) and PDF are accepted.",
+  "file-type": "Only photos (PNG, JPEG, WebP, HEIC) and PDF are accepted.",
   "changes-needs-a-person": "Changes are requested by a person, in the app. A token cannot request them.",
   "changes-needs-superadmin": "Only a superadmin can request changes on a document.",
   "changes-need-a-note": "To request changes, say what to fix.",

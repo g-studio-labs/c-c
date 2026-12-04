@@ -144,8 +144,8 @@ func TestOnlyCheckedFilesWithinTheCapsGetThrough(t *testing.T) {
 
 // Lo que pasa: un PDF que el navegador llama `.html` y manda como texto, y un
 // PNG con una ruta por nombre. Al almacén van con una llave aleatoria y el
-// tipo de sus bytes; el nombre que se enseña sale limpio; y el tipo que diga
-// image-service no se cree.
+// tipo de sus bytes (la foto, ya en WebP: command-and-control-629); el nombre
+// que se enseña sale limpio; y el tipo que diga image-service no se cree.
 //
 // Roturas que atrapa: subir con el nombre que llega; guardar el Content-Type
 // del navegador o el de image-service; enseñar la ruta.
@@ -167,7 +167,7 @@ func TestAcceptedFilesAreStoredUnderARandomKeyWithTheirCheckedType(t *testing.T)
 		stored = append(stored, f)
 	}
 	if stored[0].FileName != "informe.pdf" || stored[0].ContentType != "application/pdf" ||
-		stored[1].FileName != "portada.png" || stored[1].ContentType != "image/png" {
+		stored[1].FileName != "portada.webp" || stored[1].ContentType != "image/webp" {
 		t.Errorf("what is shown: %+v %+v", stored[0], stored[1])
 	}
 	for i, name := range images.names {

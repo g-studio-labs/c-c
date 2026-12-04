@@ -349,7 +349,7 @@ func (h *noteHandler) UploadAttachment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := h.images.UploadFile(r.Context(), header.Filename, header.Header.Get("Content-Type"), data, "notes/"+n.ID)
+	res, err := storeAttachment(r.Context(), h.images, attachmentUpload{Name: header.Filename, Data: data, Folder: "notes/" + n.ID})
 	if err != nil {
 		SendErrorResponse(w, http.StatusBadRequest, "Upload rejected", err.Error())
 		return
@@ -358,7 +358,7 @@ func (h *noteHandler) UploadAttachment(w http.ResponseWriter, r *http.Request) {
 	att := &domain.NoteAttachment{
 		NoteID:      n.ID,
 		Path:        res.Key,
-		FileName:    header.Filename,
+		FileName:    res.FileName,
 		ContentType: res.ContentType,
 		Bytes:       res.Bytes,
 		UploadedBy:  user.UserID,

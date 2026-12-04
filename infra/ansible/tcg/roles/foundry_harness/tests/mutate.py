@@ -17,6 +17,7 @@ PYTHON = sys.executable
 FILES = os.path.join(ROLE, "files")
 TEMPLATES = os.path.join(ROLE, "templates")
 PLAYBOOKS = os.path.join(ROLE, "..", "..", "playbooks")
+WORKFLOWS = os.path.join(ROLE, "..", "..", "..", "..", "..", ".github", "workflows")
 
 # (name, directory, file, text to break, replacement, test module)
 M = [
@@ -260,6 +261,9 @@ M = [
     ('audit: lines that are not objects stop the audit', FILES, 'audit.py', '        if isinstance(row, dict):\n            rows.append(row)', '        rows.append(row)', 'audit_test'),
     ('audit: a message that is not an object stops the audit', FILES, 'audit.py', 'content = message.get("content") if isinstance(message, dict) else None', 'content = message.get("content")', 'audit_test'),
     ('render: managed hooks are not exclusive', TEMPLATES, 'managed-settings.json.j2', "'allowManagedHooksOnly': true", "'allowManagedHooksOnly': false", 'render_test'),
+    ('render: managed settings allow bypass mode', TEMPLATES, 'managed-settings.json.j2', "'disableBypassPermissionsMode': 'disable'", "'disableBypassPermissionsMode': 'allow'", 'render_test'),
+    ('render: managed settings lose the sudo deny', TEMPLATES, 'managed-settings.json.j2', "      'Bash(sudo:*)',\n", "      'Bash(sudoX:*)',\n", 'render_test'),
+    ('render: managed settings lose the opt deny', TEMPLATES, 'managed-settings.json.j2', "      'Edit(//' ~ foundry_harness_opt[1:] ~ '/**)',\n", "", 'render_test'),
     ('render: managed settings have no PermissionRequest hook', TEMPLATES, 'managed-settings.json.j2', "'PermissionRequest': [", "'PermissionRequestX': [", 'render_test'),
     ('render: managed settings have no PreToolUse hook', TEMPLATES, 'managed-settings.json.j2', "'PreToolUse': [", "'PreToolUseX': [", 'render_test'),
     ('render: managed settings do not archive transcripts', TEMPLATES, 'managed-settings.json.j2', "'SessionEnd': [", "'SessionEndX': [", 'render_test'),
@@ -382,6 +386,7 @@ M = [
     ('prod-apply: the run log takes the shared default ACL', FILES, 'prod-apply.sh', '[ -e "$log" ] || install -m 640 /dev/null "$log"\n', '', 'prod_apply_test'),
     ('render: the queue directories keep the default ACL', FILES, '../tasks/shared.yml', '          if [ "$1" = yes ]; then setfacl -Rk "$d"; else setfacl -k "$d"; fi\n', '', 'render_test'),
     ('render: the queue directories keep group write', FILES, '../tasks/shared.yml', '          find "$d" "${depth[@]}" -perm /022 -exec chmod g-w,o-w {} +\n', '', 'render_test'),
+    ('render: a non-recursive queue directory reads the default ACL of what it holds', FILES, '../tasks/shared.yml', '[ "$1" = yes ] || { depth=(-maxdepth 0); acl=(); }', '[ "$1" = yes ] || { depth=(-maxdepth 0); }', 'render_test'),
     ('render: verify passes a queue directory others can write', PLAYBOOKS, 'foundry-harness-verify.yml', "          - osperm.stdout_lines | select('match', '^queue-open\\\\.') | reject('search', '=0/0$') | list | length == 0\n", '', 'render_test'),
     ('prod-apply: any user may run the script', FILES, 'prod-apply.sh', 'if [ -e "$required_user_file" ] && [', 'if false && [', 'prod_apply_test'),
     ('prod-deploy-fn: any user may run the script', FILES, 'prod-deploy-fn.sh', 'if [ -e "$required_user_file" ] && [', 'if false && [', 'prod_apply_test'),
@@ -479,6 +484,7 @@ M = [
     ('envtoml: the deploy CLI also gets the 1Password token', FILES, 'prod-deploy-fn.sh', 'SUPABASE_ACCESS_TOKEN="$token" "${cli[@]}" "$@"; }', 'SUPABASE_ACCESS_TOKEN="$token" OP_SERVICE_ACCOUNT_TOKEN="${OP_SERVICE_ACCOUNT_TOKEN-}" "${cli[@]}" "$@"; }', 'prod_apply_test'),
     ('envtoml: the deploy output is not redacted', FILES, 'prod-deploy-fn.sh', '        text = text.replace(f, "<redacted>")', '        pass', 'prod_apply_test'),
     ('envtoml: the apply output is not redacted', FILES, 'prod-apply.sh', '        text = text.replace(f, "<redacted>")', '        pass', 'prod_apply_test'),
+    ('redact: what a tool under prod-apply.sh prints by itself is not redacted', FILES, 'prod-apply.sh', 'exec > >(redact) 2> >(redact >&2)\n', '', 'prod_apply_test'),
     ('envtoml: the deploy filter drops lines by the word token again', FILES, 'prod-deploy-fn.sh', 'workdir "$1" "${flag[@]}" 2>&1)', 'workdir "$1" "${flag[@]}" 2>&1 | grep -vi token)', 'prod_apply_test'),
     ('envtoml: base64 forms are not redacted', FILES, 'prod-deploy-fn.sh', '    for enc in (base64.b64encode, base64.urlsafe_b64encode):', '    for enc in ():', 'prod_apply_test'),
     ('envtoml: base64 is redacted only when aligned', FILES, 'prod-deploy-fn.sh', '        for pad, lead in ((0, 0), (1, 2), (2, 3)):', '        for pad, lead in ((0, 0),):', 'prod_apply_test'),
@@ -487,6 +493,44 @@ M = [
     ('envtoml: the runner key is not redacted', FILES, 'prod-apply.sh', 'vals = {v for k, v in os.environ.items() if re.search(r"TOKEN|SECRET|PASSWORD|KEY|CREDENTIAL", k, re.I) and len(v) >= 6}', 'vals = {v for k, v in os.environ.items() if k == "OP_SERVICE_ACCOUNT_TOKEN"}', 'prod_apply_test'),
     ('envtoml: the apply log keeps secrets', FILES, 'prod-apply.sh', 'a1=$(printf \'%s\' "$a1" | redact);', 'a1=$a1;', 'prod_apply_test'),
     ('envtoml: the key reaches every child of the deploy script', FILES, 'prod-deploy-fn.sh', 'redact() {\n  RUNNER_SECRET=$token python3', 'export RUNNER_SECRET=$token\nredact() {\n  python3', 'prod_apply_test'),
+    ('spawn: a running name is started again', FILES, 'spawn', 'if systemctl --user is-active --quiet "$unit"; then echo "already running: $unit" >&2; exit 4; fi\n', '', 'spawn_test'),
+    ("spawn: the session stays in the round's cgroup", FILES, 'spawn', 'systemd-run --user --unit="$unit" --collect', 'systemd-run --user --scope --unit="$unit" --collect', 'spawn_test'),
+    ('spawn: a failed unit of the same name blocks a new start', FILES, 'spawn', 'systemctl --user reset-failed "$unit" 2>/dev/null || true\n', '', 'spawn_test'),
+    ('spawn: a stuck session has no runtime bound', FILES, 'spawn', ' --property=RuntimeMaxSec=3000', '', 'spawn_test'),
+    ('spawn: the session runs in the system slice', FILES, 'spawn', 'systemd-run --user --unit="$unit" --collect', 'systemd-run --user --slice=system.slice --unit="$unit" --collect', 'spawn_test'),
+    ('spawn: any role may be started', FILES, 'spawn', 'case $role in builder|reviewer) ;; *) echo "role must be builder or reviewer" >&2; exit 2;; esac\n', '', 'spawn_test'),
+    ('spawn: any name is accepted', FILES, 'spawn', '[[ $name =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]] || { echo "name must be lowercase letters, digits and dashes" >&2; exit 2; }\n', '', 'spawn_test'),
+    ('spawn: the round prompt does not say how to start sessions', FILES, 'policy.md', 'Start every builder or reviewer with `<prefix>-spawn <role> <name> <brief-file>`', 'Start every builder or reviewer', 'spawn_test'),
+    ('ci: the mutation shards run on a pull request', WORKFLOWS, 'foundry-harness.yml', "    if: github.event_name != 'pull_request'\n", '', 'workflows_test'),
+    ('ci: the mutation shards do not wait for the tests', WORKFLOWS, 'foundry-harness.yml', '  mutations:\n    needs: test\n', '  mutations:\n', 'workflows_test'),
+    ('ci: a new push to a pull request does not cancel the old run', WORKFLOWS, 'foundry-harness.yml', "cancel-in-progress: ${{ github.event_name == 'pull_request' }}", 'cancel-in-progress: false', 'workflows_test'),
+    ('ci: a run on main may be cancelled', WORKFLOWS, 'foundry-harness.yml', "cancel-in-progress: ${{ github.event_name == 'pull_request' }}", 'cancel-in-progress: true', 'workflows_test'),
+    ('ci: runs outside a pull request share a group', WORKFLOWS, 'mcp.yml', 'github.event.pull_request.number || github.run_id', 'github.event.pull_request.number || github.ref', 'workflows_test'),
+    ('ci: the harness workflow ignores the merge queue', WORKFLOWS, 'foundry-harness.yml', '  merge_group:\n', '', 'workflows_test'),
+    ('ci: push runs on every branch', WORKFLOWS, 'ops.yml', '    branches: [main]\n', '', 'workflows_test'),
+    ('ci: a change outside the harness starts the shards', WORKFLOWS, 'foundry-harness.yml', "    if: needs.changes.outputs.harness != 'false'\n", '', 'workflows_test'),
+    ('ci: the gate ignores the mutation shards', WORKFLOWS, 'foundry-harness.yml', 'needs: [changes, test, mutations]', 'needs: [changes, test]', 'workflows_test'),
+    ('ci: the gate stops running when a job fails', WORKFLOWS, 'foundry-harness.yml', '    if: always()\n', '', 'workflows_test'),
+    ('ci: the decision never says the harness changed', FILES, '../tests/ci_decide.py', 'return any(HARNESS_PATHS.match(p) for p in changed_paths(base))', 'return False', 'ci_decide_test'),
+    ('ci: the decision ignores the role', FILES, '../tests/ci_decide.py', '(infra/ansible/tcg/|', '(', 'ci_decide_test'),
+    ('ci: the decision ignores the workflows', FILES, '../tests/ci_decide.py', '|\\.github/workflows/)', ')', 'ci_decide_test'),
+    ('ci: no usable base means skip', FILES, '../tests/ci_decide.py', 'or not re.fullmatch(r"[0-9a-f]{40}", base):\n        return True', 'or not re.fullmatch(r"[0-9a-f]{40}", base):\n        return False', 'ci_decide_test'),
+    ('ci: an event that is not diffed means skip', FILES, '../tests/ci_decide.py', 'if event not in DIFFED or', 'if False or', 'ci_decide_test'),
+    ('ci: a git failure means skip', FILES, '../tests/ci_decide.py', 'except Exception:\n        return True', 'except Exception:\n        return False', 'ci_decide_test'),
+    ('ci: renames hide the old path', FILES, '../tests/ci_decide.py', '"--no-renames", ', '', 'ci_decide_test'),
+    ('ci: the gate accepts skipped shards', FILES, '../tests/ci_decide.py', 'return event == "pull_request" or mutations == "success"', 'return event == "pull_request" or mutations != "failure"', 'ci_decide_test'),
+    ('ci: the gate accepts skipped tests', FILES, '../tests/ci_decide.py', '    if test != "success":\n        return False\n', '', 'ci_decide_test'),
+    ('ci: the gate ignores cancelled jobs', FILES, '../tests/ci_decide.py', '("failure", "cancelled")', '("failure",)', 'ci_decide_test'),
+    ('ci: the gate treats a missing decision as no change', FILES, '../tests/ci_decide.py', 'if harness == "false":', 'if harness != "true":', 'ci_decide_test'),
+    ('ci: the gate passes when the decision job did not succeed', FILES, '../tests/ci_decide.py', ' or changes != "success"', '', 'ci_decide_test'),
+    ('ci: bad arguments for the decision mean skip', FILES, '../tests/ci_decide.py', '        if argv[:1] == ["changes"]:\n            print("harness=true")\n            return 0\n', '', 'ci_decide_test'),
+    ('ci: the workflow does not fall back when the decision fails', WORKFLOWS, 'foundry-harness.yml', ' || out=harness=true', '', 'workflows_test'),
+    ('ci: an empty decision skips the tests', WORKFLOWS, 'foundry-harness.yml', "harness != 'false'\n", "harness == 'true'\n", 'workflows_test'),
+    ('ci: the gate step does not pass the shards result', WORKFLOWS, 'foundry-harness.yml', '--mutations "$MUTATIONS"', '--mutations success', 'workflows_test'),
+    ("ci: the decision runs the pull request's own script", WORKFLOWS, 'foundry-harness.yml', 'git show "$base:$ROLE/tests/ci_decide.py" > "$script" 2>/dev/null || cp "$ROLE/tests/ci_decide.py" "$script"\n          # Fails closed', 'cp "$ROLE/tests/ci_decide.py" "$script"\n          # Fails closed', 'workflows_test'),
+    ("ci: the gate runs the pull request's own script", WORKFLOWS, 'foundry-harness.yml', 'git show "$base:$ROLE/tests/ci_decide.py" > "$script" 2>/dev/null || cp "$ROLE/tests/ci_decide.py" "$script"\n          python3 "$script" gate', 'cp "$ROLE/tests/ci_decide.py" "$script"\n          python3 "$script" gate', 'workflows_test'),
+    ('ci: the decision needs the base to have the script', WORKFLOWS, 'foundry-harness.yml', '2>/dev/null || cp "$ROLE/tests/ci_decide.py" "$script"\n          # Fails closed', '2>/dev/null\n          # Fails closed', 'workflows_test'),
+    ('ci: the gate has no base to read the script from', WORKFLOWS, 'foundry-harness.yml', '          PR_BASE: ${{ github.event.pull_request.base.sha }}\n          GROUP_BASE: ${{ github.event.merge_group.base_sha }}\n          PUSH_BASE: ${{ github.event.before }}\n          HARNESS', '          HARNESS', 'workflows_test'),
 ]
 
 
