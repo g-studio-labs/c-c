@@ -53,6 +53,22 @@ class Spawn(unittest.TestCase):
         self.assertIn(os.path.join(self.tmp.name, "acme/opt/bin/acme-claude") + " builder " + self.brief, run[0],
                       "the launcher with the role, and the brief path on the command line, so the session can be found by it")
 
+    def test_a_unit_has_the_same_runtime_bound_the_round_had_and_a_bounded_stop(self):
+        round_unit = open(os.path.join(HERE, "..", "templates", "round.service.j2")).read()
+        bound = [l.split("=", 1)[1] for l in round_unit.splitlines() if l.startswith("TimeoutStartSec=")][0]
+        res, calls = self.run_spawn("builder", "636", self.brief)
+        run = [c for c in calls if c.startswith("systemd-run ")][0]
+        self.assertIn("--property=RuntimeMaxSec=" + bound, run, "a stuck session must hit the bound and leave the name free")
+        self.assertRegex(run, r"--property=TimeoutStopSec=\d+", "a unit that ignores SIGTERM must not stay deactivating forever")
+
+    def test_the_unit_stays_in_the_user_manager_and_its_default_slice(self):
+        res, calls = self.run_spawn("builder", "636", self.brief)
+        run = [c for c in calls if c.startswith("systemd-run ")][0]
+        self.assertIn("systemd-run --user ", run)
+        self.assertNotIn("--slice", run)
+        self.assertNotIn("--system", run)
+        self.assertNotIn("--scope", run)
+
     def test_a_name_already_running_is_not_started_again(self):
         res, calls = self.run_spawn("builder", "636", self.brief, state="active")
         self.assertEqual(res.returncode, 4)

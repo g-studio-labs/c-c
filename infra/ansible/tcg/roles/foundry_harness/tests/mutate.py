@@ -490,6 +490,8 @@ M = [
     ('spawn: a running name is started again', FILES, 'spawn', 'if systemctl --user is-active --quiet "$unit"; then echo "already running: $unit" >&2; exit 4; fi\n', '', 'spawn_test'),
     ("spawn: the session stays in the round's cgroup", FILES, 'spawn', 'systemd-run --user --unit="$unit" --collect', 'systemd-run --user --scope --unit="$unit" --collect', 'spawn_test'),
     ('spawn: a failed unit of the same name blocks a new start', FILES, 'spawn', 'systemctl --user reset-failed "$unit" 2>/dev/null || true\n', '', 'spawn_test'),
+    ('spawn: a stuck session has no runtime bound', FILES, 'spawn', ' --property=RuntimeMaxSec=3000', '', 'spawn_test'),
+    ('spawn: the session runs in the system slice', FILES, 'spawn', 'systemd-run --user --unit="$unit" --collect', 'systemd-run --user --slice=system.slice --unit="$unit" --collect', 'spawn_test'),
     ('spawn: any role may be started', FILES, 'spawn', 'case $role in builder|reviewer) ;; *) echo "role must be builder or reviewer" >&2; exit 2;; esac\n', '', 'spawn_test'),
     ('spawn: any name is accepted', FILES, 'spawn', '[[ $name =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]] || { echo "name must be lowercase letters, digits and dashes" >&2; exit 2; }\n', '', 'spawn_test'),
     ('spawn: the round prompt does not say how to start sessions', FILES, 'policy.md', 'Start every builder or reviewer with `<prefix>-spawn <role> <name> <brief-file>`', 'Start every builder or reviewer', 'spawn_test'),
