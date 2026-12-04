@@ -631,6 +631,7 @@ type ReportCommentResponse struct {
 	// Via: por dónde entró (ItemComment.Via). Sólo para el tablero del equipo.
 	Via string `json:"-"`
 	// AgentRole, AgentModel, AgentSession: ItemComment.Agent, scan-only.
+	AgentName    string `json:"-"`
 	AgentRole    string `json:"-"`
 	AgentModel   string `json:"-"`
 	AgentSession string `json:"-"`

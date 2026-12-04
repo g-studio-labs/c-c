@@ -69,10 +69,7 @@ func (h *taskHandler) UploadAttachment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	user, _ := currentUser(r)
-	res, err := h.images.UploadFile(
-		r.Context(), header.Filename, header.Header.Get("Content-Type"), data,
-		"tasks/"+t.ID,
-	)
+	res, err := storeAttachment(r.Context(), h.images, attachmentUpload{Name: header.Filename, Data: data, Folder: "tasks/" + t.ID})
 	if err != nil {
 		// image-service owns the allowlist; pass its reason through so the user
 		// learns *which* types are accepted instead of a generic failure.
@@ -86,7 +83,7 @@ func (h *taskHandler) UploadAttachment(w http.ResponseWriter, r *http.Request) {
 	att := &domain.TaskAttachment{
 		ItemID:      t.ID,
 		Path:        res.Key,
-		FileName:    header.Filename,
+		FileName:    res.FileName,
 		ContentType: res.ContentType,
 		Bytes:       res.Bytes,
 		UploadedBy:  user.UserID,

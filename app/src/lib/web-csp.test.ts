@@ -27,7 +27,9 @@ const csp = new Map(
 
 describe("la CSP de la web", () => {
   it("sólo corre el código de la web", () => {
-    expect(csp.get("script-src")).toEqual(["'self'"]);
+    // `'wasm-unsafe-eval'` sólo deja compilar WebAssembly: lo pide libheif,
+    // que pasa un HEIC a JPEG antes de subirlo (lib/heic-decode.ts).
+    expect(csp.get("script-src")).toEqual(["'self'", "'wasm-unsafe-eval'"]);
     expect(csp.get("object-src")).toEqual(["'none'"]);
     expect(csp.get("frame-ancestors")).toEqual(["'none'"]);
   });

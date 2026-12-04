@@ -56,9 +56,13 @@ pub struct CompressResult {
     pub compressed_bytes: usize,
 }
 
+/// La calidad si no se pide otra: la misma con la que el servidor de cac
+/// recodifica las fotos adjuntas (`IMAGE_QUALITY`, command-and-control-629).
+pub const DEFAULT_QUALITY: u8 = 90;
+
 pub fn compress(raw: &[u8], opts: &CompressOptions) -> Result<CompressResult, String> {
     let original_bytes = raw.len();
-    let quality = opts.quality.unwrap_or(85).clamp(1, 100);
+    let quality = opts.quality.unwrap_or(DEFAULT_QUALITY).clamp(1, 100);
 
     let img = image::load_from_memory(raw).map_err(|e| format!("Unsupported format: {e}"))?;
 
@@ -134,5 +138,30 @@ fn encode(img: &DynamicImage, format: &OutputFormat, quality: u8) -> Result<Vec<
                 .map_err(|e| format!("AVIF encoder: {e}"))?;
             Ok(buf.into_inner())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{ImageBuffer, Rgb};
+
+    fn photo() -> Vec<u8> {
+        let img = ImageBuffer::from_fn(96, 64, |x, y| Rgb([(x * 7 % 256) as u8, (y * 13 % 256) as u8, ((x + y) * 3 % 256) as u8]));
+        let mut buf = std::io::Cursor::new(Vec::new());
+        DynamicImage::ImageRgb8(img).write_to(&mut buf, image::ImageFormat::Png).unwrap();
+        buf.into_inner()
+    }
+
+    fn webp(quality: Option<u8>) -> Vec<u8> {
+        compress(&photo(), &CompressOptions { quality, max_width: None, format: OutputFormat::Webp }).unwrap().data
+    }
+
+    // Sin calidad pedida, la 90 del servidor. Rotura que atrapa: volver a la 85.
+    #[test]
+    fn without_a_quality_it_compresses_like_the_server() {
+        assert_eq!(DEFAULT_QUALITY, 90);
+        assert_eq!(webp(None), webp(Some(90)));
+        assert_ne!(webp(None), webp(Some(85)));
     }
 }

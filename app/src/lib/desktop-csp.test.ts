@@ -35,7 +35,10 @@ for (const [nombre, csp] of [
 
     it("existe, y sólo corre el código de la app", () => {
       expect(csp).toBeTruthy();
-      expect(d.get("script-src")).toEqual(["'self'"]);
+      // `'wasm-unsafe-eval'` deja compilar WebAssembly y nada más (ni `eval`
+      // ni scripts en línea): lo pide libheif, que pasa un HEIC a JPEG antes
+      // de subirlo (lib/heic-decode.ts, command-and-control-629).
+      expect(d.get("script-src")).toEqual(["'self'", "'wasm-unsafe-eval'"]);
       expect(d.get("object-src")).toEqual(["'none'"]);
       expect(d.get("frame-src")).toEqual(["'none'"]);
     });

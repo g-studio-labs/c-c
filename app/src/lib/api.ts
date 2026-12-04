@@ -1,5 +1,6 @@
 import { isTauri } from "@/lib/platform";
 import { phraseFor } from "@/lib/server-errors";
+import { convertHeicInForm } from "@/lib/heic";
 
 import type { APIResponse, AuthRefreshResponse } from "@/types/auth";
 import { useAuthStore } from "@/store/auth.store";
@@ -271,13 +272,17 @@ async function settle<T>(
 // Rust transport exists to solve, and pushing 30 MB through the IPC bridge would
 // cost more than it buys. Does NOT set Content-Type so the browser adds the
 // boundary.
+//
+// Every upload passes here, so this is where HEIC becomes JPEG (lib/heic.ts):
+// the server stores a HEIC as a plain file and never decodes it. Once, before
+// the first attempt, not on every retry.
 async function postForm<T>(path: string, form: FormData, retry = true): Promise<T> {
-  return sendForm<T>("POST", path, form, retry);
+  return sendForm<T>("POST", path, await convertHeicInForm(form), retry);
 }
 
 /** Same transport, for endpoints that edit rather than create. */
 async function patchForm<T>(path: string, form: FormData, retry = true): Promise<T> {
-  return sendForm<T>("PATCH", path, form, retry);
+  return sendForm<T>("PATCH", path, await convertHeicInForm(form), retry);
 }
 
 async function sendForm<T>(

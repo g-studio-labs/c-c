@@ -821,6 +821,7 @@ func (s *TaskService) UpdateTask(ctx context.Context, id, actorID string, req do
 		fields["handoff_via"] = via
 		fields["handoff_agent_role"], fields["handoff_agent_model"], fields["handoff_agent_session"] =
 			agent.Role, agent.Model, agent.Session
+		fields["handoff_agent_name"] = agent.Name
 		if text == "" {
 			fields["handoff_at"], fields["handoff_by_id"] = nil, ""
 		} else {

@@ -9,29 +9,99 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
+	"os"
+	"strconv"
 	"time"
 )
 
 type Client struct {
-	baseURL string
-	certCN  string
-	apiKey  string
-	http    *http.Client
+	baseURL  string
+	certCN   string
+	apiKey   string
+	encoding Encoding
+	http     *http.Client
 }
 
 // New builds a client. When apiKey is empty the client is disabled (Enabled()
-// reports false and uploads return ErrDisabled).
+// reports false and uploads return ErrDisabled). La calidad y el ancho salen
+// del entorno; un valor malo ya paró el arranque (`main`), así que aquí sólo
+// puede faltar, y entonces vale el de siempre.
 func New(baseURL, certCN, apiKey string) *Client {
-	return &Client{
-		baseURL: baseURL,
-		certCN:  certCN,
-		apiKey:  apiKey,
-		http:    &http.Client{Timeout: 60 * time.Second},
+	enc, err := EncodingFromEnv(os.Getenv)
+	if err != nil {
+		enc = DefaultEncoding
 	}
+	return &Client{
+		baseURL:  baseURL,
+		certCN:   certCN,
+		apiKey:   apiKey,
+		encoding: enc,
+		http:     &http.Client{Timeout: 60 * time.Second},
+	}
+}
+
+// Encoding: cómo se recodifica una imagen (command-and-control-629).
+type Encoding struct {
+	Quality  int
+	MaxWidth int
+}
+
+// DefaultEncoding: calidad 90 (la 85 de antes se notaba en las fotos que se
+// mandan para revisar) y 2048 de ancho.
+var DefaultEncoding = Encoding{Quality: 90, MaxWidth: 2048}
+
+const (
+	minMaxWidth = 64
+	maxMaxWidth = 8192
+)
+
+// EncodingFromEnv lee IMAGE_QUALITY (1–100) e IMAGE_MAX_WIDTH (64–8192). Lo
+// que no está vale el de por defecto; lo que está y no sirve es un error, para
+// que el servidor no arranque comprimiendo con un valor que nadie pidió.
+func EncodingFromEnv(getenv func(string) string) (Encoding, error) {
+	enc := DefaultEncoding
+	read := func(name string, lo, hi int, into *int) error {
+		raw := getenv(name)
+		if raw == "" {
+			return nil
+		}
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < lo || n > hi {
+			return fmt.Errorf("%s must be a whole number from %d to %d, got %q", name, lo, hi, raw)
+		}
+		*into = n
+		return nil
+	}
+	if err := read("IMAGE_QUALITY", 1, 100, &enc.Quality); err != nil {
+		return Encoding{}, err
+	}
+	if err := read("IMAGE_MAX_WIDTH", minMaxWidth, maxMaxWidth, &enc.MaxWidth); err != nil {
+		return Encoding{}, err
+	}
+	return enc, nil
+}
+
+// Encoding: la que usa este cliente.
+func (c *Client) Encoding() Encoding { return c.encoding }
+
+// StatusError: image-service contestó, y dijo que no.
+type StatusError struct {
+	Code int
+	Body string
+}
+
+func (e *StatusError) Error() string { return fmt.Sprintf("image-service %d: %s", e.Code, e.Body) }
+
+// Refused: el servicio vio el fichero y no lo quiso (un 4xx: no lo pudo leer,
+// no es de su lista). Lo contrario de no haber podido preguntarle.
+func Refused(err error) bool {
+	var se *StatusError
+	return errors.As(err, &se) && se.Code >= 400 && se.Code < 500
 }
 
 func (c *Client) Enabled() bool { return c != nil && c.apiKey != "" }
@@ -72,7 +142,7 @@ func (c *Client) UploadImage(ctx context.Context, filename, contentType string, 
 		return Result{}, err
 	}
 
-	opts, _ := json.Marshal(uploadOptions{Folder: folder, Format: "webp", Quality: 85, MaxWidth: 2048})
+	opts, _ := json.Marshal(uploadOptions{Folder: folder, Format: "webp", Quality: c.encoding.Quality, MaxWidth: c.encoding.MaxWidth})
 	if err := w.WriteField("options", string(opts)); err != nil {
 		return Result{}, err
 	}
@@ -96,7 +166,7 @@ func (c *Client) UploadImage(ctx context.Context, filename, contentType string, 
 
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
-		return Result{}, fmt.Errorf("image-service %d: %s", resp.StatusCode, string(raw))
+		return Result{}, &StatusError{Code: resp.StatusCode, Body: string(raw)}
 	}
 	var out Result
 	if err := json.Unmarshal(raw, &out); err != nil {
@@ -158,7 +228,7 @@ func (c *Client) UploadFile(ctx context.Context, filename, contentType string, d
 
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
-		return FileResult{}, fmt.Errorf("image-service %d: %s", resp.StatusCode, string(raw))
+		return FileResult{}, &StatusError{Code: resp.StatusCode, Body: string(raw)}
 	}
 	var out FileResult
 	if err := json.Unmarshal(raw, &out); err != nil {

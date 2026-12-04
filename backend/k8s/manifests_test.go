@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -222,6 +223,38 @@ func TestTheBackendReservesWhatItNeeds(t *testing.T) {
 		if v, _ := m(api["resources"], path...).(string); v == "" {
 			t.Errorf("cac-service sin resources.%s: es BestEffort y cede ante el CI", strings.Join(path, "."))
 		}
+	}
+}
+
+// GOMEMLIMIT está puesto y por debajo del límite de memoria del pod: el tope
+// de las JPEG que el backend endereza (maxDecodeBytes, en
+// imageservice/prepare.go) se midió con 700MiB y un pod de 1Gi
+// (command-and-control-629). Sin él, el recolector deja crecer el montón hasta
+// que el kubelet mata el pod.
+//
+// Roturas que atrapa: quitar GOMEMLIMIT; ponerlo igual o por encima del
+// límite; subir el límite sin volver a medir.
+func TestTheBackendHeapStaysUnderItsMemoryLimit(t *testing.T) {
+	var dep doc
+	for _, d := range docs(t, "2-deployment.yaml") {
+		if d["kind"] == "Deployment" {
+			dep = d
+		}
+	}
+	api := m(dep, "spec", "template", "spec").(doc)["containers"].([]any)[0].(doc)
+	if limit, _ := m(api["resources"], "limits", "memory").(string); limit != "1Gi" {
+		t.Fatalf("the memory limit is %q: maxDecodeBytes was measured against 1Gi, measure again", limit)
+	}
+	var gomemlimit string
+	for _, e := range api["env"].([]any) {
+		if m(e, "name") == "GOMEMLIMIT" {
+			gomemlimit, _ = m(e, "value").(string)
+		}
+	}
+	mib, ok := strings.CutSuffix(gomemlimit, "MiB")
+	n, err := strconv.Atoi(mib)
+	if !ok || err != nil || n <= 0 || n >= 1024 {
+		t.Fatalf("GOMEMLIMIT is %q: it must be set in MiB, under the 1Gi limit", gomemlimit)
 	}
 }
 
