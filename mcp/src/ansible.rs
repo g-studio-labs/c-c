@@ -2849,4 +2849,219 @@ playbooks:
         assert!(verify.contains("disk_alert.py --check"), "la verificación avisaría de verdad");
         assert!(verify.contains("'aviso: se puede mandar' not in check.stdout"), "la verificación sólo mira el token");
     }
+
+    // ── fleet (command-and-control-623) ────────────────────────────────────
+
+    fn fleet_file(rel: &str) -> String {
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible").join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
+    }
+
+    fn fleet_task_text(file: &str) -> Vec<(String, String)> {
+        ansible_tasks(&fleet_file(file))
+            .into_iter()
+            .map(|t| (t.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string(), serde_yaml::to_string(&t).unwrap()))
+            .collect()
+    }
+
+    fn fleet_task<'a>(tasks: &'a [(String, String)], needle: &str) -> &'a str {
+        tasks.iter().find(|(n, _)| n.contains(needle)).map(|(_, t)| t.as_str()).unwrap_or_else(|| panic!("no task «{needle}»"))
+    }
+
+    fn fleet_pos(tasks: &[(String, String)], needle: &str) -> usize {
+        tasks.iter().position(|(_, t)| t.contains(needle)).unwrap_or_else(|| panic!("no task runs «{needle}»"))
+    }
+
+    // The fleet registers three playbooks with the right risk and pairs; the
+    // per-person tokens are optional secrets (a person without one is a
+    // disabled user, not a gap). Breakages caught: a token that stops being
+    // optional (apply would refuse to run until everybody has one); a token
+    // without `secret` (it would not be redacted); verify that is not a read;
+    // teardown that does not roll back to fleet; destroying the image by default.
+    #[test]
+    fn the_fleet_playbooks_are_registered_and_its_tokens_are_optional_secrets() {
+        let m = parse_manifest(&fleet_file(MANIFEST_FILE)).unwrap();
+        let get = |id: &str| m.playbooks.iter().find(|p| p.id == id).unwrap_or_else(|| panic!("no playbook {id}"));
+        let fleet = get("fleet");
+        assert_eq!((fleet.risk.as_deref(), fleet.verify.as_deref(), fleet.rollback.as_deref()), (Some("change"), Some("fleet-verify"), Some("fleet-teardown")));
+        assert_eq!(get("fleet-verify").risk.as_deref(), Some("read"));
+        let tear = get("fleet-teardown");
+        assert_eq!((tear.risk.as_deref(), tear.rollback.as_deref()), (Some("destructive"), Some("fleet")));
+        for p in [fleet, get("fleet-verify"), tear] {
+            assert_eq!(p.hosts.as_deref(), Some("all"), "{} is tied to a group of hosts", p.id);
+        }
+        let tokens: Vec<&VarDef> = fleet.vars.iter().filter(|v| v.from.is_some()).collect();
+        assert!(tokens.len() >= 6);
+        for v in tokens {
+            assert!(v.secret && v.optional, "{} must be an optional secret", v.name);
+        }
+        for who in ["JOSE", "SISTEMAS", "DIEGO", "ITZEL"] {
+            assert!(fleet.vars.iter().any(|v| v.from.as_deref() == Some(&format!("FLEET_CLAUDE_TOKEN_{who}"))), "no token for {who}");
+        }
+        let image = fleet.vars.iter().find(|v| v.name == "fleet_image_gb").unwrap();
+        assert_eq!(image.default, Some(serde_json::json!(50)), "the fleet volume defaults to 50 GiB, gstd cannot take 100");
+        assert_eq!(tear.vars.iter().find(|v| v.name == "fleet_destroy_image").unwrap().default, Some(serde_json::json!(false)));
+    }
+
+    // The fleet volume is a fixed-size image, and the room check comes before
+    // reserving it. Breakages caught: the free-space assert moved after
+    // `fallocate`; reserving a sparse image; mkfs without looking for a
+    // filesystem (apply would wipe every home); a mount without `loop`; writing
+    // under /srv/fleet before the mountpoint is proven (it would land on the
+    // host disk with no cap).
+    #[test]
+    fn the_fleet_volume_is_a_fixed_image_and_room_is_checked_before_reserving() {
+        let tasks = fleet_task_text("roles/fleet/tasks/disk.yml");
+        let room = tasks.iter().position(|(_, t)| t.contains("assert") && ["avail", "want", ">=", "fleet_host_free_percent"].iter().all(|w| t.contains(w))).expect("nobody checks the host keeps its free margin");
+        assert!(room < fleet_pos(&tasks, "fallocate -l"), "the room check must come before reserving");
+        let mkfs = fleet_task(&tasks, "Filesystem of the image");
+        assert!(mkfs.find("blkid").is_some_and(|b| b < mkfs.find("mkfs.ext4").unwrap()), "mkfs without looking for a filesystem");
+        let unit = fleet_task(&tasks, "Mount unit");
+        assert!(unit.contains("Where={{ fleet_root }}") && unit.contains("Options=loop,nodev,nosuid"), "{unit}");
+        let mounted = fleet_pos(&tasks, "mountpoint -q {{ fleet_root }}");
+        let layout = fleet_pos(&tasks, "{{ fleet_root }}/{{ item.path }}");
+        assert!(mounted < layout, "directories are created before the volume is proven mounted");
+        let vars = fleet_file("roles/fleet/vars/main.yml");
+        assert!(vars.contains("fleet_mount_unit: srv-fleet.mount"), "the unit name is the escaped mount path");
+        assert!(fleet_file("roles/fleet/defaults/main.yml").contains("fleet_image_path: /var/lib/fleet/fleet.img"));
+    }
+
+    // Every fleet process is capped and the capped slice is where sessions
+    // really land. Breakages caught: a missing cap on fleet.slice; the user@
+    // drop-in not naming the slice; a login shell that falls back to a bare
+    // bash when the scope fails (a session outside the caps); linger for users
+    // without a token; a verify that does not read each process's cgroup.
+    #[test]
+    fn every_fleet_session_lives_inside_the_capped_slice() {
+        let tasks = fleet_task_text("roles/fleet/tasks/slice.yml");
+        let parent = fleet_task(&tasks, "The parent slice");
+        for cap in ["MemoryMax=", "CPUQuota=", "CPUWeight=", "IOWeight=", "TasksMax="] {
+            assert!(parent.contains(cap), "fleet.slice lacks {cap}");
+        }
+        let dropin = fleet_task(&tasks, "starts in its slice");
+        assert!(dropin.contains("user@") && dropin.contains("Slice=fleet-{{ item }}.slice"), "{dropin}");
+        let linger = fleet_task(&tasks, "Linger");
+        assert!(linger.contains("fleet_enabled") && !linger.contains("fleet_users"), "linger for people without a token: {linger}");
+        let shell = fleet_file("roles/fleet/files/fleet-shell");
+        assert!(shell.contains("systemd-run --user --scope"), "the login shell does not enter a scope");
+        assert_eq!(shell.matches("exec ").count(), 2, "one exec into the scope, one once inside: no fallback outside it");
+        assert!(!shell.contains("||"), "a failing scope must fail the login, not fall back");
+        let verify = fleet_file("playbooks/fleet-verify.yml");
+        assert!(verify.contains("/proc/$pid/cgroup") && verify.contains("ControlGroup") && verify.contains("/fleet.slice/"), "verify does not read the cgroups");
+    }
+
+    // A user without a token is created and disabled; nobody gets privileges.
+    // Breakages caught: dropping `groups: ""` / `append: false` (a stale sudo
+    // group would stay); an unlocked password; an enabled shell for a
+    // disabled user; an env file that is not 0600 or that logs the token.
+    #[test]
+    fn a_fleet_user_without_a_token_is_created_disabled_and_nobody_has_privileges() {
+        let tasks = fleet_task_text("roles/fleet/tasks/users.yml");
+        let user = fleet_task(&tasks, "Users (disabled");
+        assert!(user.contains("groups: ''") || user.contains("groups: \"\""), "{user}");
+        assert!(user.contains("append: false") && user.contains("password_lock: true"), "{user}");
+        assert!(user.contains("fleet_enabled") && user.contains("/usr/sbin/nologin"), "a user without token keeps a login shell: {user}");
+        let env = fleet_task(&tasks, "Environment of each user");
+        assert!(env.contains("no_log: true") && env.contains("'0600'") || env.contains("\"0600\"") || env.contains("mode: '0600'"), "{env}");
+        assert!(env.contains("claude_token | length > 0"), "the token is written even when empty");
+        let role = ["tasks/users.yml", "tasks/apply.yml", "tasks/slice.yml"].map(|f| fleet_file(&format!("roles/fleet/{f}"))).join("\n");
+        for bad in ["sudo", "wheel", "docker", "kubeconfig", "containerd"] {
+            assert!(!role.lines().any(|l| !l.trim_start().starts_with('#') && l.contains(bad) && l.contains("groups")), "a fleet user joins {bad}");
+        }
+        let verify = fleet_file("playbooks/fleet-verify.yml");
+        assert!(verify.contains("id -nG") && verify.contains("/etc/kubernetes/admin.conf") && verify.contains("containerd.sock") && verify.contains("sudo -n true"), "verify does not prove the absence of privileges");
+    }
+
+    // Only fleet-apply sees the full-access key. Breakages caught: apply.env
+    // readable by the group; the scripts directory open to the group; the
+    // service running as another user; a hard-coded reference or home path
+    // vendored in a script; verify that does not try to read as each user.
+    #[test]
+    fn only_fleet_apply_reads_the_full_access_key() {
+        let tasks = fleet_task_text("roles/fleet/tasks/apply.yml");
+        let creds = fleet_task(&tasks, "Credentials of fleet-apply");
+        assert!(creds.contains("0400") && creds.contains("owner: '{{ fleet_apply_user }}'") && creds.contains("no_log: true"), "{creds}");
+        let dir = fleet_task(&tasks, "Scripts only fleet-apply can read");
+        assert!(dir.contains("0750") && dir.contains("group: '{{ fleet_apply_user }}'"), "{dir}");
+        let service = fleet_task(&tasks, "The queue service");
+        assert!(service.contains("User={{ fleet_apply_user }}") && service.contains("EnvironmentFile=-/etc/fleet/apply.env"), "{service}");
+        assert!(service.contains("ProtectSystem=strict") && service.contains("NoNewPrivileges=true"));
+        let path = fleet_task(&tasks, "path unit");
+        assert!(path.contains("PathExistsGlob={{ fleet_queue }}/pending/*/READY"), "{path}");
+        for f in ["prod-apply.sh", "prod-deploy-fn.sh"] {
+            let text = fleet_file(&format!("roles/fleet/files/{f}"));
+            assert!(text.contains("FULL_ACCESS_OP_REF") && !text.contains("op://"), "{f} carries a reference");
+            assert!(!text.contains("/home/"), "{f} carries a home path");
+        }
+        let verify = fleet_file("playbooks/fleet-verify.yml");
+        assert!(verify.contains("runuser -u \"$u\" -- test -r /etc/fleet/apply.env") && verify.contains("runuser -u fleet-apply -- test -r /etc/fleet/apply.env"), "verify does not read as each user");
+        let all = ["tasks/apply.yml", "tasks/users.yml", "tasks/claude.yml", "templates/claude-settings.json.j2"].map(|f| fleet_file(&format!("roles/fleet/{f}"))).join("\n");
+        assert!(!all.contains("op://") && !all.contains("supabase_full_access"), "the key reference leaked into the role");
+    }
+
+    // Profiles deny instead of asking, and the hooks they name are installed.
+    // Breakages caught: a profile that can prompt (not dontAsk); a missing
+    // PermissionRequest hook; the reviewer able to edit; a deny list without
+    // sudo or the Basecamp comment; hooks that are not copied to the host.
+    #[test]
+    fn the_fleet_profiles_deny_instead_of_waiting_for_a_prompt() {
+        let template = fleet_file("roles/fleet/templates/claude-settings.json.j2");
+        for needle in ["'defaultMode': 'dontAsk'", "'PermissionRequest': [", "'PreToolUse': [", "fleet_guard.py PermissionRequest", "fleet_guard.py PreToolUse"] {
+            assert!(template.contains(needle), "the profile template lacks {needle}");
+        }
+        let vars: serde_yaml::Value = serde_yaml::from_str(&fleet_file("roles/fleet/vars/main.yml")).unwrap();
+        let roles = &vars["fleet_roles"];
+        for role in ["orchestrator", "builder", "reviewer", "listener"] {
+            assert!(roles[role]["allow"].is_sequence(), "no profile for {role}");
+        }
+        let allow = |r: &str| roles[r]["allow"].as_sequence().unwrap().iter().filter_map(|v| v.as_str()).map(String::from).collect::<Vec<_>>();
+        for edit in ["Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"] {
+            assert!(!allow("reviewer").iter().any(|a| a == edit), "the reviewer may {edit}");
+        }
+        assert!(allow("builder").iter().any(|a| a == "Edit"), "the builder cannot edit");
+        let deny: Vec<&str> = vars["fleet_deny_always"].as_sequence().unwrap().iter().filter_map(|v| v.as_str()).collect();
+        for needle in ["Bash(sudo:*)", "Read(/etc/fleet/**)", "Bash(basecamp comments create:*)"] {
+            assert!(deny.contains(&needle), "{needle} is not denied");
+        }
+        let claude = fleet_file("roles/fleet/tasks/claude.yml");
+        assert!(claude.contains("fleet_guard.py") && claude.contains("mode: \"0644\"") && claude.contains("owner: root"), "hooks and profiles must be root-owned and installed");
+        assert!(fleet_file("roles/fleet/templates/gitconfig.j2").contains("gpgsign = true"), "commits are not signed by default");
+        assert!(fleet_file("roles/fleet/templates/gitconfig.j2").contains("format = ssh"), "commits are not signed with the per-user ssh key");
+    }
+
+    // Teardown undoes what apply did and keeps the data unless told.
+    // Breakages caught: tokens left on disk; the image deleted without
+    // fleet_destroy_image; users removed with their home; linger left on.
+    #[test]
+    fn the_fleet_teardown_removes_tokens_and_keeps_the_image_unless_asked() {
+        let tasks = fleet_task_text("playbooks/fleet-teardown.yml");
+        let tokens = fleet_task(&tasks, "files that carry tokens");
+        assert!(tokens.contains("state: absent") && ["env", "local.env", "mcp.json"].iter().all(|f| tokens.contains(f)), "{tokens}");
+        let image = fleet_task(&tasks, "The image, only when asked");
+        assert!(image.contains("v_destroy_image | bool"), "{image}");
+        assert!(fleet_file("playbooks/fleet-teardown.yml").contains("v_destroy_image: \"{{ fleet_destroy_image | default(false) }}\""), "the image is destroyed by default");
+        let users = fleet_task(&tasks, "Remove the users");
+        assert!(users.contains("remove: false") && users.contains("state: absent"), "{users}");
+        assert!(fleet_pos(&tasks, "disable-linger") < fleet_pos(&tasks, "state: absent"), "linger must go before the users");
+        let stop = fleet_task(&tasks, "Stop their user managers");
+        assert!(stop.contains("terminate-user") && stop.contains("user@"), "{stop}");
+        let unmount = fleet_pos(&tasks, "{{ v_mount_unit }}");
+        assert!(fleet_pos(&tasks, "files that carry tokens") < unmount, "the tokens must be deleted while the volume is still mounted");
+    }
+
+    // Verify fails on broken isolation and only reports missing logins.
+    // Breakages caught: a login check that fails the play; an isolation check
+    // that stops failing.
+    #[test]
+    fn fleet_verify_fails_on_isolation_and_only_reports_logins() {
+        let tasks = fleet_task_text("playbooks/fleet-verify.yml");
+        let logins = fleet_task(&tasks, "Logins, MCPs and tokens");
+        assert!(logins.contains("failed_when: false") && logins.contains("fleet-onboard --check"), "{logins}");
+        for name in ["volume is mounted", "caps memory", "Every process", "No sudo", "Only fleet-apply", "free space"] {
+            let t = fleet_task(&tasks, name);
+            assert!(!t.contains("failed_when: false"), "«{name}» can no longer fail the play");
+            assert!(t.contains("check_mode: false"), "«{name}» is skipped in a rehearsal");
+        }
+        assert!(fleet_task(&tasks, "Findings").contains("FINDING"), "findings are not reported");
+        assert!(fleet_pos(&tasks, "Logins") > fleet_pos(&tasks, "baseline-free-bytes"), "logins are checked before the isolation");
+    }
 }
