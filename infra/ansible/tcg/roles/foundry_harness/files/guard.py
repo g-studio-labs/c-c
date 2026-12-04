@@ -58,16 +58,15 @@ SECRET_SHAPES = [
 OP_REFERENCE = re.compile(r"op://([^/'\"\n]+)/([^/'\"\n]+)/([^\s'\"]+)")
 PLACEHOLDER_VAULTS = {"x", "v", "vault", "invented", "example", "test", "fake", "demo", "acme"}
 TEST_FILE = re.compile(r"(?:_test\.py|(?:^|/)test_[^/]*\.py|\.test\.[^/]+)$")
-HEREDOC = re.compile(r"^(?P<head>[^\n]*<<-?\s*(?P<q>['\"]?)(?P<tag>\w+)(?P=q)[^\n]*)\n(?P<body>.*?)\n[ \t]*(?P=tag)[ \t]*$", re.M | re.S)
+# The one heredoc shape read here: cat or tee, plain path words and redirects, one quoted tag as its own word.
+# Anything bash could read another way (<<<, two heredocs, a tag quoted in part, a CR, quotes, $) does not match.
+HEREDOC_WORDS = r"(?: (?:>>? ?)?[A-Za-z0-9_./+-]+| 2>&1)*"
+HEREDOC_HEAD = re.compile(r"(?:cat|tee(?: -a)?)%s <<(?P<dash>-?)(?P<q>['\"])(?P<tag>[A-Za-z0-9_]+)(?P=q)%s" % (HEREDOC_WORDS, HEREDOC_WORDS))
 SCRIPT_PATH = re.compile(r"(?:\.(?:sh|bash|zsh|ksh)|(?:^|/)(?:Makefile|justfile|[^./]+))$")
 SHEBANG = re.compile(r"\s*#!([^\n]*)")
 PYTHON = re.compile(r"python[\d.]*")
-# Only these commands write a heredoc without running it.
-HEREDOC_WRITERS = {"cat", "tee"}
 # env options that take no separate value; any other option could leave its value where the interpreter goes.
 ENV_FLAGS = {"-S", "-i", "-", "--ignore-environment"}
-# The head of a heredoc may only redirect it into a file: anything chained or piped could run the body.
-CHAINING = re.compile(r"[|;&`(]|\$\(")
 OUTSIDE_TESTS = {"opt", "shared", "etc"}
 
 # A request for a person needs a recent cac lookup and a filled context.checked; a question put to the person in
@@ -234,22 +233,22 @@ def redirect_targets(head):
 
 
 def without_test_file_heredocs(command):
-    """The command with the body of every heredoc removed that only writes test data into a test file inside the tree.
+    """The command without its heredoc body, when the whole call is one cat or tee writing test data into test files.
 
-    Only when the call is that one write and nothing else: any command before or after the heredoc could run the file
-    (sh tests/a_*.py, a loop, find -exec). The body also stays when the head is not cat or tee (sh > x_test.py would run
-    it), when the tag is unquoted (the shell expands $(...) in the body), when the head ends in a backslash (bash reads
-    the next line as command), when a file is a script, when the body starts as one, or when the head chains or pipes."""
-    def drop(m):
-        head = re.sub(r"\d*>&\d+", "", m.group("head"))
-        targets = [t.strip("\"'") for t in redirect_targets(head)]
-        alone = not (command[:m.start()] + command[m.end():]).strip()
-        writer = head.split()[0] in HEREDOC_WRITERS
-        quoted = m.group("q") and not m.group("head").rstrip().endswith("\\")
-        data = (quoted and targets and all(is_test_file(t) and not is_script(t, "") for t in targets) and not shell_shebang(m.group("body")) and writer
-                and not CHAINING.search(re.sub(r"<<-?\s*['\"]?\w+['\"]?", "", head)) and alone)
-        return m.group("head") + "\n" if data else m.group(0)
-    return HEREDOC.sub(drop, command)
+    The head must be the plain shape of HEREDOC_HEAD, and the body ends where bash ends it: the first line that is
+    exactly the tag (after leading tabs with <<-). Nothing may follow that line, since it could run the file. The body
+    also stays when a target is not a test file inside the tree, is a script, or the body starts as one."""
+    head, _, rest = command.partition("\n")
+    m = HEREDOC_HEAD.fullmatch(head)
+    if not m:
+        return command
+    lines = rest.split("\n")
+    ends = [i for i, line in enumerate(lines) if (line.lstrip("\t") if m.group("dash") else line) == m.group("tag")]
+    if not ends or "".join(lines[ends[0] + 1:]).strip():
+        return command
+    targets = redirect_targets(head)
+    data = targets and all(is_test_file(t) and not is_script(t, "") for t in targets) and not shell_shebang("\n".join(lines[:ends[0]]))
+    return head + "\n" if data else command
 
 
 def secret_shape(text):
