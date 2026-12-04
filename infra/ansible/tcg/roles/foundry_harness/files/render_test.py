@@ -276,7 +276,7 @@ class Rendered(unittest.TestCase):
             "a secret that is neither github nor cac": {"foundry_harness_user_secrets": {"ann": {"aws": "op://v/i/f"}}},
             "a secret that is not an op:// reference": {"foundry_harness_user_secrets": {"ann": {"github": "ghp_invented"}}},
             "a secret reference to the full-access item": {"foundry_harness_user_secrets": {"ann": {"cac": "op://v/acme_full_access/credential"}}},
-            "a production switch that is not a boolean": {"foundry_harness_prod_enabled": "yes"},
+            "a production switch that is not a boolean": {"foundry_harness_prod_enabled": "yes", "foundry_harness_full_access_ref": "op://v/item/credential"},
         }
         for name, extra in bad.items():
             rc, out = self.assertions(**extra)
