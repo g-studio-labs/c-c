@@ -190,7 +190,7 @@ class Rendered(unittest.TestCase):
             "a token for someone who is not a foundry user": {"foundry_harness_claude_tokens": {"zed": {"vault": "v", "item": "i"}}},
             "tokens to read without an account": {"foundry_harness_op_account": ""},
             "an entry without an item": {"foundry_harness_claude_tokens": {"ann": {"vault": "v"}}},
-            "an item that holds the full-access key": {"foundry_harness_claude_tokens": {"ann": {"vault": "v", "item": "supabase_full_access"}}},
+            "an item that holds the full-access key": {"foundry_harness_claude_tokens": {"ann": {"vault": "v", "item": "acme_full_access"}}},
             "a service-account token handed to the publish user": {"foundry_harness_publish_env": {"OP_SERVICE_ACCOUNT_TOKEN": "x"}},
             "a service-account token without the reference it reads": {"foundry_harness_apply_op_token": "ops_invented", "foundry_harness_full_access_ref": ""},
             "a listener who is not a user": {"foundry_harness_listener_user": "zed"},

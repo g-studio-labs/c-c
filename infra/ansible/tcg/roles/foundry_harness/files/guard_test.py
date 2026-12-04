@@ -53,10 +53,10 @@ def denied(answer):
 class Guard(unittest.TestCase):
     def test_the_full_access_reference_is_never_read(self):
         for tool, tin in [
-            ("Bash", {"command": "op read 'op://vault/supabase_full_access/credential'"}),
+            ("Bash", {"command": "op read 'op://vault/acme_full_access/credential'"}),
             ("Bash", {"command": "cat /etc/acme/apply.env"}),
             ("Read", {"file_path": "/etc/acme/apply.env"}),
-            ("Grep", {"pattern": "supabase_full_access"}),
+            ("Grep", {"pattern": "acme_full_access"}),
         ]:
             self.assertTrue(denied(run("PreToolUse", tool, tin)[0]), (tool, tin))
         self.assertFalse(denied(run("PreToolUse", "Bash", {"command": "ls /srv/acme/shared/apply-queue"})[0]))

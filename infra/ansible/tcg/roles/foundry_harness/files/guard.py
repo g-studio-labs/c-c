@@ -22,7 +22,7 @@ import time
 ROOT = os.environ.get("SESSION_ROOT") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PREFIX = os.path.basename(ROOT)
 
-FULL_ACCESS = re.compile(os.environ.get("SESSION_FULL_ACCESS_PATTERN", "supabase_full_access"), re.I)
+FULL_ACCESS = re.compile(os.environ.get("SESSION_FULL_ACCESS_PATTERN", "full[_ -]?access"), re.I)
 BASECAMP_COMMENT = re.compile(r"\bbasecamp\b[^|;&\n]*\bcomments?\s+create\b", re.I)
 # Anything that turns signing off: the abbreviations git accepts for --no-gpg-sign, a gpgsign set to anything but
 # true (empty included), the env vars that inject config, and a different signer program.
