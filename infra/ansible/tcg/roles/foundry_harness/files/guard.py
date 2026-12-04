@@ -18,22 +18,29 @@ import shutil
 import signal
 import sys
 import time
+import urllib.parse
 
 ROOT = os.environ.get("SESSION_ROOT") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PREFIX = os.path.basename(ROOT)
 
 FULL_ACCESS = re.compile(os.environ.get("SESSION_FULL_ACCESS_PATTERN", "full[_ -]?access"), re.I)
-BASECAMP_COMMENT = re.compile(r"\bbasecamp\b[^|;&\n]*\bcomments?\s+create\b", re.I)
+BASECAMP = re.compile(r"\bbasecamp\b", re.I)
+# Matched anywhere in the command once quotes are gone, so a variable ($bc comments create), a subshell or a quoted word
+# still trips it; a read (comments list, search) does not.
+BASECAMP_WRITES = [re.compile(r"\bcomments?\b.*\bcreate\b", re.I | re.S), re.compile(r"\bapi\b.*\b(?:post|put|patch)\b", re.I | re.S)]
 # Anything that turns signing off: the abbreviations git accepts for --no-gpg-sign, a gpgsign set to anything but
 # true (empty included), the env vars that inject config, and a different signer program.
 SIGN_BYPASS = [
-    re.compile(r"--no-g[\w-]*", re.I),
+    re.compile(r"--no-g(?:p(?:g(?:-(?:s(?:i(?:g(?:n)?)?)?)?)?)?)?(?![\w-])", re.I),
     re.compile(r"gpgsign\s*=\s*(?!(?:true|yes|on|1)\b)", re.I),
     re.compile(r"gpgsign\s+(?!(?:true|yes|on|1)\b)\S", re.I),
     re.compile(r"GIT_CONFIG_(?:COUNT|KEY|VALUE|PARAMETERS|GLOBAL|SYSTEM|NOSYSTEM)", re.I),
     re.compile(r"-c\s+gpg\.|\bgpg\.(?:program|ssh\.program|format)\b", re.I),
 ]
 APPLY_FILES = re.compile(r"/etc/[\w.-]+/apply\.|prod-apply|apply\.env", re.I)
+APPLY_FILES_IN_SHELL = re.compile(r"/etc/[\w.-]+/apply\.|\bapply\.env\b", re.I)
+WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
+SCRIPT_PATH = re.compile(r"(?:\.(?:sh|bash|zsh|ksh)|(?:^|/)(?:Makefile|justfile|[^./]+))$")
 
 # A request for a person needs a recent cac lookup and a filled context.checked; a question put to the person in
 # the live session only needs the lookup.
@@ -139,19 +146,38 @@ def goes_to_tcg(tool, tool_input):
     return any(TCG_DESTINATION.search(str(tool_input.get(k, ""))) for k in DESTINATION_KEYS)
 
 
+def normalized(text):
+    """Roughly what the shell runs: quotes and escapes gone (a line continuation leaves a newline), %XX decoded."""
+    return urllib.parse.unquote(re.sub(r"[\"'`\\]", "", text))
+
+
+def shell_code(tool, tool_input):
+    """The shell code a call runs or leaves behind to run: a Bash command, or a script written with Write or Edit."""
+    if tool == "Bash":
+        return str(tool_input.get("command", ""))
+    if tool not in WRITE_TOOLS:
+        return None
+    parts = [tool_input.get(k) for k in ("content", "new_string", "new_source")]
+    parts += [e.get("new_string") for e in tool_input.get("edits") or () if isinstance(e, dict)]
+    code = "\n".join(p for p in parts if isinstance(p, str))
+    path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
+    return code if code.startswith("#!") or SCRIPT_PATH.search(path) else None
+
+
 def verdict(tool, tool_input, transcript_path="", now=None):
     """Returns (rule, reason) when a tool call is denied, or None."""
     text = json.dumps(tool_input, ensure_ascii=False)
     key = "the full-access key is only used by the apply user: leave a package in the apply queue"
-    if FULL_ACCESS.search(text) or (APPLY_FILES.search(text) and tool != "Bash"):
+    if FULL_ACCESS.search(text) or FULL_ACCESS.search(normalized(text)) or (APPLY_FILES.search(text) and tool != "Bash"):
         return "full-access-key", key
-    if tool == "Bash":
-        command = str(tool_input.get("command", ""))
-        if FULL_ACCESS.search(command) or re.search(r"/etc/[\w.-]+/apply\.", command):
+    code = shell_code(tool, tool_input)
+    if code is not None:
+        flat = normalized(code)
+        if tool == "Bash" and APPLY_FILES_IN_SHELL.search(flat):
             return "full-access-key", key
-        if BASECAMP_COMMENT.search(command):
+        if BASECAMP.search(flat) and any(p.search(flat) for p in BASECAMP_WRITES):
             return "basecamp-comment", "Basecamp comments go out only through the publish queue (a package with url, draft, evidence and task; the publish user lints, requires the independent review and checks mentions)"
-        if any(p.search(command) for p in SIGN_BYPASS):
+        if any(p.search(flat) for p in SIGN_BYPASS):
             return "unsigned-commit", "commits are always signed; fix the signing key instead of bypassing it"
     if tool in ASKS_WITH_CONTEXT or tool in ASKS_LOOKUP_ONLY:
         now = time.time() if now is None else now

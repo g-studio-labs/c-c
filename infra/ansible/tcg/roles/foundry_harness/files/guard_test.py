@@ -75,7 +75,7 @@ class Guard(unittest.TestCase):
     def test_every_way_found_to_turn_signing_off_is_denied(self):
         for cmd in [
             "git -c commit.gpgsign=0 commit -m x", "git -c commit.gpgsign=off commit -m x", "git -c commit.gpgsign= commit -m x",
-            "git -c commit.gpgsign=no commit -m x", "git commit --no-gpg-s -m x", "git commit --no-gpg-si -m x", "git commit --no-gpg -m x",
+            "git -c commit.gpgsign=no commit -m x", "git commit --no-gpg-''sign -m x", "git -c commit.gpg''sign=false commit -m x", 'GIT_CONFIG_"COUNT"=1 git commit -m x', "git commit --no-gpg-s -m x", "git commit --no-gpg-si -m x", "git commit --no-gpg -m x",
             "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false git commit -m x",
             "GIT_CONFIG_PARAMETERS=\"'commit.gpgsign=false'\" git commit -m x",
             "git config commit.gpgsign false", "git config --global commit.gpgsign 0", "git config --global commit.gpgsign off",
@@ -87,6 +87,39 @@ class Guard(unittest.TestCase):
         for cmd in ["git -c commit.gpgsign=true commit -m x", "git config --global commit.gpgsign true", "git config --get commit.gpgsign",
                     "git log --show-signature -1", "git diff --no-ext-diff"]:
             self.assertFalse(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
+
+    def test_basecamp_writes_hidden_by_a_variable_quotes_a_subshell_or_the_api_are_denied(self):
+        for cmd in ["bc=basecamp; $bc comments create 1 x", 'basecamp "comments" "create" 1 x', "basecamp comments \\\n create 1 x",
+                    "basecamp $(echo comments) create 1 x", "basecamp api post /buckets/1/recordings/2/comments.json -d @c.json",
+                    "basecamp api put /buckets/1/recordings/2.json"]:
+            self.assertTrue(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
+        for cmd in ["basecamp api get /buckets/1/recordings/2/comments.json", "basecamp todos list --json"]:
+            self.assertFalse(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
+
+    def test_the_full_access_reference_hidden_by_quotes_or_encoding_is_denied(self):
+        for cmd in ["op read op://v/acme_full_''access/credential", "curl -s https://x/acme_full%5Faccess", "cd /etc/acme && cat apply.env"]:
+            self.assertTrue(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
+
+    def test_a_script_written_to_disk_is_checked_like_a_command(self):
+        for tool, tin in [
+            ("Write", {"file_path": "/w/c.sh", "content": "git commit --no-gpg-sign -m x\n"}),
+            ("Write", {"file_path": "/w/run.py", "content": "#!/bin/sh\nbasecamp comments create 1 x\n"}),
+            ("Write", {"file_path": "/w/bin/ship", "content": "git -c commit.gpgsign=false commit -m x\n"}),
+            ("Edit", {"file_path": "/w/c.sh", "old_string": "x", "new_string": "git commit --no-gpg-s -m x"}),
+            ("MultiEdit", {"file_path": "/w/c.sh", "edits": [{"old_string": "a", "new_string": "b"}, {"old_string": "x", "new_string": "basecamp api post /x/comments.json"}]}),
+        ]:
+            self.assertTrue(denied(run("PreToolUse", tool, tin)[0]), (tool, tin))
+        for tool, tin in [
+            ("Write", {"file_path": "/w/notes.md", "content": "Never use --no-gpg-sign or basecamp comments create.\n"}),
+            ("Write", {"file_path": "/w/c.sh", "content": "git commit -S -m x\n"}),
+        ]:
+            self.assertFalse(denied(run("PreToolUse", tool, tin)[0]), (tool, tin))
+
+    def test_options_of_other_tools_that_start_like_no_gpg_are_not_signing(self):
+        for cmd in ["npm version patch --no-git-tag-version", "pnpm install --no-git-checks"]:
+            self.assertFalse(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
+        for cmd in ["git commit --no-g -m x", "git commit --no-gp -m x", "git commit --no-gpg- -m x", "git commit --no-gpg-sig -m x"]:
+            self.assertTrue(denied(run("PreToolUse", "Bash", {"command": cmd})[0]), cmd)
 
     def test_a_permission_prompt_is_denied_logged_and_queued_for_cac(self):
         answer, outbox, log, shared, _ = run("PermissionRequest", "Bash", {"command": "rm -rf build"})
