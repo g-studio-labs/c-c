@@ -14,7 +14,7 @@
       - foundry_harness_claude_tokens | length == 0 or foundry_harness_op_account | length > 0
       - foundry_harness_claude_tokens.keys() | difference(foundry_harness_users) | length == 0
       - foundry_harness_claude_tokens.values() | selectattr('item', 'defined') | list | length == foundry_harness_claude_tokens | length
-      - foundry_harness_claude_tokens.values() | map(attribute='item') | select('search', '(?i)full.?access') | list | length == 0
+      - foundry_harness_claude_tokens.values() | map(attribute='item', default='') | select('search', '(?i)full.?access') | list | length == 0
       - foundry_harness_publish_env.keys() | select('search', '(?i)^OP_|SERVICE_ACCOUNT') | list | length == 0
       - foundry_harness_apply_op_token == '' or foundry_harness_full_access_ref is match('^op://')
       - foundry_harness_prod_enabled is boolean
