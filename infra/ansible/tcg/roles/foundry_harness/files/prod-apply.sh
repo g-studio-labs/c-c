@@ -32,7 +32,7 @@ case $mode in
   restore-auto) needed="restore-auto.sql" ;;
   *) echo "REFUSED: unknown mode $mode" >&2; exit 2 ;;
 esac
-for f in $needed; do [ -s "$dir/$f" ] || { echo "REFUSED: $dir/$f missing" >&2; exit 2; }; done
+for f in $needed; do [ -s "$dir/$f" ] && [ ! -L "$dir/$f" ] || { echo "REFUSED: $dir/$f missing or a link" >&2; exit 2; }; done
 max_bytes=${PROD_APPLY_BACKUP_MAX_BYTES:-268435456}
 
 cache="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/prod-apply-full.token"

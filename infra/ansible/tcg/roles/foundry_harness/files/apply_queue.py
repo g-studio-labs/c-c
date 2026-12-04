@@ -241,37 +241,116 @@ def record_result(job_dir, job, status, rehearsed, extra, reason=""):
         pass
 
 
-def settle(job_dir, status, text):
-    try:
-        with open(os.path.join(job_dir, "result.txt"), "w") as f:
-            f.write(text)
-    except OSError:
-        pass
+def settle(job_dir, status, text, copy=None):
+    """The record is a new directory of the runner's own in done/ or failed/, never the session's: nothing is written
+    into the session's directory (a result.txt it links elsewhere would overwrite what the runner can write), and that
+    directory is then removed. What ran (the staged copy) is kept beside the result, closed to the group."""
     target = os.path.join(QUEUE, "done" if status == "ok" else "failed")
     os.makedirs(target, mode=0o750, exist_ok=True)
     name = "%s-%s" % (time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()), os.path.basename(job_dir))
-    shutil.move(job_dir, os.path.join(target, name))
-    return os.path.join(target, name)
+    where, n = os.path.join(target, name), 1
+    while True:
+        try:
+            os.mkdir(where, 0o750)
+            break
+        except FileExistsError:
+            n += 1
+            where = os.path.join(target, "%s-%d" % (name, n))
+    # Explicit modes: under the shared tree's default ACL the umask does not apply, the mode given here is the limit.
+    try:
+        if copy:
+            keep(copy, os.path.join(where, "package"))
+        fd = os.open(os.path.join(where, "result.txt"), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+    except OSError:
+        pass
+    discard(job_dir)
+    return where
+
+
+def keep(src, dst):
+    """The runner's own copy of its staged tree (regular files only), closed to the group even under a default ACL."""
+    os.mkdir(dst, 0o750)
+    for entry in os.scandir(src):
+        target = os.path.join(dst, entry.name)
+        if entry.is_symlink():
+            continue
+        if entry.is_dir(follow_symlinks=False):
+            keep(entry.path, target)
+        else:
+            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
+            with os.fdopen(fd, "wb") as out, open(entry.path, "rb") as f:
+                shutil.copyfileobj(f, out)
+
+
+def discard(job_dir):
+    """Moves the session's directory into the runner's private stage first, so nothing in it is reached by a path a
+    session can swap, then removes it. When it cannot be removed the job loses its READY and the error surfaces."""
+    gone = None
+    try:
+        base = STAGE or os.path.join(QUEUE, ".stage")
+        os.makedirs(base, mode=0o700, exist_ok=True)
+        gone = tempfile.mkdtemp(prefix="gone-", dir=base)
+        os.rename(job_dir, os.path.join(gone, "job"))
+    except OSError:
+        try:
+            shutil.rmtree(job_dir)
+        except OSError:
+            pass
+    if gone:
+        try:
+            shutil.rmtree(gone, ignore_errors=True)
+        except OSError:
+            pass
+    if os.path.lexists(job_dir):
+        try:
+            os.remove(os.path.join(job_dir, "READY"))
+        except OSError:
+            pass
+        raise OSError("cannot remove %s" % job_dir)
 
 
 def copy_tree(src, dst):
-    """Regular files and directories only, opened without following links: a link, a pipe or a device is refused."""
+    """Regular files and directories only, with one link to one name, opened without following links (the directory
+    itself too, and everything below it by descriptor): a link, a pipe, a socket or a device is refused."""
+    try:
+        dfd = os.open(src, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        raise Refused("cannot open the job directory without following links")
+    try:
+        _copy_fd(dfd, src, dst)
+    finally:
+        os.close(dfd)
+
+
+def _copy_fd(dfd, src, dst):
     os.makedirs(dst, mode=0o700, exist_ok=True)
-    with os.scandir(src) as entries:
+    with os.scandir(dfd) as entries:
         for entry in entries:
             target = os.path.join(dst, entry.name)
             if entry.is_symlink():
                 raise Refused("symlinks are not allowed in a package: %s" % entry.name)
             if entry.is_dir(follow_symlinks=False):
-                copy_tree(entry.path, target)
+                try:
+                    sub = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dfd)
+                except OSError:
+                    raise Refused("cannot open %s without following links" % entry.name)
+                try:
+                    _copy_fd(sub, os.path.join(src, entry.name), target)
+                finally:
+                    os.close(sub)
                 continue
             try:
-                fd = os.open(entry.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                fd = os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
             except OSError:
                 raise Refused("cannot open %s without following links" % entry.name)
             with os.fdopen(fd, "rb") as f:
-                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                st = os.fstat(f.fileno())
+                if not stat.S_ISREG(st.st_mode):
                     raise Refused("only regular files are allowed in a package: %s" % entry.name)
+                if st.st_nlink > 1:
+                    raise Refused("hardlinks are not allowed in a package: %s" % entry.name)
                 with open(target, "wb") as out:
                     shutil.copyfileobj(f, out)
 
@@ -291,27 +370,30 @@ def stage(job_dir):
 def process(job_dir, run=subprocess.run):
     copy, job = None, None
     try:
-        with open(os.path.join(job_dir, "job.json"), encoding="utf-8") as f:
+        copy = stage(job_dir)
+        with open(os.path.join(copy, "job.json"), encoding="utf-8") as f:
             job = json.load(f)
         if not isinstance(job, dict):
             raise Refused("job.json is not an object")
-        copy = stage(job_dir)
         argv, rehearsed, extra = command(copy, job)
     except (Refused, ValueError, OSError) as err:
-        if copy:
-            shutil.rmtree(copy, ignore_errors=True)
-        record_result(job_dir, job, "refused", "", {}, str(err))
-        return settle(job_dir, "refused", "REFUSED: %s\n" % err), "refused"
+        try:
+            record_result(job_dir, job, "refused", "", {}, str(err))
+            return settle(job_dir, "refused", "REFUSED: %s\n" % err, copy), "refused"
+        finally:
+            if copy:
+                shutil.rmtree(copy, ignore_errors=True)
     try:
-        res = run(argv, capture_output=True, text=True, timeout=1800, env=dict(os.environ, PROD_APPLY_ENSAYO=rehearsed, **extra))
-    except subprocess.TimeoutExpired:
-        record_result(job_dir, job, "failed", rehearsed, extra, "the script did not finish in 30 minutes; check what it left in production")
-        return settle(job_dir, "failed", "the script did not finish in 30 minutes\n"), "failed"
+        try:
+            res = run(argv, capture_output=True, text=True, timeout=1800, env=dict(os.environ, PROD_APPLY_ENSAYO=rehearsed, **extra))
+        except subprocess.TimeoutExpired:
+            record_result(job_dir, job, "failed", rehearsed, extra, "the script did not finish in 30 minutes; check what it left in production")
+            return settle(job_dir, "failed", "the script did not finish in 30 minutes\n", copy), "failed"
+        status = "ok" if res.returncode == 0 else "failed"
+        record_result(job_dir, job, status, rehearsed, extra)
+        return settle(job_dir, status, res.stdout + res.stderr, copy), status
     finally:
         shutil.rmtree(copy, ignore_errors=True)
-    status = "ok" if res.returncode == 0 else "failed"
-    record_result(job_dir, job, status, rehearsed, extra)
-    return settle(job_dir, status, res.stdout + res.stderr), status
 
 
 def main():

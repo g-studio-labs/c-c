@@ -236,11 +236,11 @@
           echo "managed-owner=$(stat -c '%U:%a' {{ foundry_harness_managed_settings }})"
           for d in prod-apply apply-queue/done apply-queue/failed publish-queue/done publish-queue/failed; do
             p={{ foundry_harness_shared }}/$d
-            echo "queue-open.$d=$(find $p -perm /022 2>/dev/null | wc -l)/$(getfacl -Rpc $p 2>/dev/null | grep -c '^default:' || true)"
+            echo "queue-open.$d=$(find $p \( -perm /022 -o ! -user $(stat -c %U $p) \) 2>/dev/null | wc -l)/$(getfacl -Rpc $p 2>/dev/null | grep -c '^default:' || true)"
           done
           for d in apply-queue publish-queue; do
             p={{ foundry_harness_shared }}/$d
-            echo "queue-open.$d=$(find $p -maxdepth 0 -perm /022 | wc -l)/$(getfacl -pc $p 2>/dev/null | grep -c '^default:' || true)"
+            echo "queue-open.$d=$(find $p -maxdepth 0 \( -perm /022 -o ! -user $(stat -c %U $p) \) | wc -l)/$(getfacl -pc $p 2>/dev/null | grep -c '^default:' || true)"
           done
       register: osperm
       changed_when: false

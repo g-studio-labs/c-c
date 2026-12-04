@@ -77,7 +77,7 @@ seen, todo = set(), [os.path.join(base, fn, f) for f in os.listdir(os.path.join(
 imp = re.compile(r"""(?:from|import)\s*\(?\s*["'](\.{1,2}/[^"']+)["']""")
 while todo:
     p = os.path.normpath(todo.pop())
-    if p in seen or not os.path.isfile(p): continue
+    if p in seen or not p.startswith(root.rstrip("/") + "/") or os.path.islink(p) or not os.path.isfile(p): continue
     seen.add(p)
     if p.endswith((".ts", ".js", ".tsx", ".mjs")):
         for m in imp.findall(open(p, encoding="utf-8").read()):

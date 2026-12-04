@@ -58,32 +58,90 @@ def command(copy, job, now=now_iso):
     return [SCRIPT, url, paths[0], paths[1], task, "--seen", now()]
 
 
-def settle(job_dir, status, text):
+def settle(job_dir, status, text, copy=None):
+    """The record is a new directory of the runner's own in done/ or failed/; nothing is written into the session's
+    directory (a result.txt it links elsewhere would overwrite what the runner can write), and that directory is removed."""
+    target = os.path.join(QUEUE, "done" if status == "ok" else "failed")
+    os.makedirs(target, mode=0o750, exist_ok=True)
+    name = "%s-%s" % (time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()), os.path.basename(job_dir))
+    where, n = os.path.join(target, name), 1
+    while True:
+        try:
+            os.mkdir(where, 0o750)
+            break
+        except FileExistsError:
+            n += 1
+            where = os.path.join(target, "%s-%d" % (name, n))
+    # Explicit modes: under the shared tree's default ACL the umask does not apply, the mode given here is the limit.
     try:
-        with open(os.path.join(job_dir, "result.txt"), "w") as f:
+        for entry in (os.scandir(copy) if copy else []):
+            if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+                continue
+            path = os.path.join(where, entry.name)
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
+            with os.fdopen(fd, "wb") as out, open(entry.path, "rb") as f:
+                shutil.copyfileobj(f, out)
+        fd = os.open(os.path.join(where, "result.txt"), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
     except OSError:
         pass
-    target = os.path.join(QUEUE, "done" if status == "ok" else "failed")
-    os.makedirs(target, exist_ok=True)
-    name = "%s-%s" % (time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()), os.path.basename(job_dir))
-    shutil.move(job_dir, os.path.join(target, name))
-    return os.path.join(target, name)
+    discard(job_dir)
+    return where
+
+
+def discard(job_dir):
+    """Moves the session's directory into the runner's private stage first, then removes it; when it cannot be removed
+    the job loses its READY and the error surfaces."""
+    gone = None
+    try:
+        base = STAGE or os.path.join(QUEUE, ".stage")
+        os.makedirs(base, mode=0o700, exist_ok=True)
+        gone = tempfile.mkdtemp(prefix="gone-", dir=base)
+        os.rename(job_dir, os.path.join(gone, "job"))
+    except OSError:
+        try:
+            shutil.rmtree(job_dir)
+        except OSError:
+            pass
+    if gone:
+        try:
+            shutil.rmtree(gone, ignore_errors=True)
+        except OSError:
+            pass
+    if os.path.lexists(job_dir):
+        try:
+            os.remove(os.path.join(job_dir, "READY"))
+        except OSError:
+            pass
+        raise OSError("cannot remove %s" % job_dir)
 
 
 def copy_tree(src, dst):
-    os.makedirs(dst, mode=0o700, exist_ok=True)
-    with os.scandir(src) as entries:
-        for entry in entries:
-            try:
-                fd = os.open(entry.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            except OSError:
-                raise Refused("cannot open %s without following links" % entry.name)
-            with os.fdopen(fd, "rb") as f:
-                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                    raise Refused("only regular files are allowed in a package: %s" % entry.name)
-                with open(os.path.join(dst, entry.name), "wb") as out:
-                    shutil.copyfileobj(f, out)
+    """Regular files with one link to one name, opened without following links (the directory too, and each file by
+    descriptor); a folder, link, pipe or device is refused."""
+    try:
+        dfd = os.open(src, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        raise Refused("cannot open the job directory without following links")
+    try:
+        os.makedirs(dst, mode=0o700, exist_ok=True)
+        with os.scandir(dfd) as entries:
+            for entry in entries:
+                try:
+                    fd = os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+                except OSError:
+                    raise Refused("cannot open %s without following links" % entry.name)
+                with os.fdopen(fd, "rb") as f:
+                    st = os.fstat(f.fileno())
+                    if not stat.S_ISREG(st.st_mode):
+                        raise Refused("only regular files are allowed in a package: %s" % entry.name)
+                    if st.st_nlink > 1:
+                        raise Refused("hardlinks are not allowed in a package: %s" % entry.name)
+                    with open(os.path.join(dst, entry.name), "wb") as out:
+                        shutil.copyfileobj(f, out)
+    finally:
+        os.close(dfd)
 
 
 def process(job_dir, run=subprocess.run, now=now_iso):
@@ -99,14 +157,17 @@ def process(job_dir, run=subprocess.run, now=now_iso):
             raise Refused("job.json is not an object")
         argv = command(copy, job, now)
     except (Refused, ValueError, OSError) as err:
-        if copy:
-            shutil.rmtree(copy, ignore_errors=True)
-        return settle(job_dir, "refused", "REFUSED: %s\n" % err), "refused"
+        try:
+            return settle(job_dir, "refused", "REFUSED: %s\n" % err, copy), "refused"
+        finally:
+            if copy:
+                shutil.rmtree(copy, ignore_errors=True)
     try:
         res = run(argv, capture_output=True, text=True, timeout=600)
+        status = "ok" if res.returncode == 0 else "failed"
+        return settle(job_dir, status, res.stdout + res.stderr, copy), status
     finally:
         shutil.rmtree(copy, ignore_errors=True)
-    return settle(job_dir, "ok" if res.returncode == 0 else "failed", res.stdout + res.stderr), "ok" if res.returncode == 0 else "failed"
 
 
 def main():
