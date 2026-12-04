@@ -3518,15 +3518,42 @@ playbooks:
     #[test]
     fn the_prefix_is_checked_before_anything_else() {
         let prefix = foundry_tasks("prefix.yml");
-        assert_eq!(prefix.len(), 1);
-        let check = &prefix[0]["ansible.builtin.assert"];
+        let check = task_named(&prefix, "The prefix is a short lowercase name, every name derives from it and the group is ours");
+        let that = that_of(check);
         assert_eq!(
-            check["that"],
-            yaml("[\"foundry_prefix is regex('^[a-z][a-z0-9]{1,15}$')\", \"foundry_mount == '/srv'\", \"foundry_root == foundry_mount ~ '/' ~ foundry_prefix\", \"foundry_group == foundry_prefix\", \"foundry_shell == '/usr/local/bin/' ~ foundry_prefix ~ '-shell'\"]"),
-            "teardown deletes paths built from these names, and host vars override the role defaults"
+            that,
+            [
+                "foundry_prefix is regex('^[a-z][a-z0-9]{1,15}$')",
+                "foundry_prefix == foundry_prefix | trim",
+                "foundry_prefix not in ['root', 'sudo', 'wheel', 'adm', 'admin', 'disk', 'docker', 'lxd', 'shadow', 'staff', 'kvm', 'users', 'video', 'audio', 'tty', 'dialout', 'cdrom', 'floppy', 'plugdev', 'netdev', 'operator', 'systemd', 'daemon', 'bin', 'sys', 'man', 'mail', 'lp', 'games', 'nobody', 'nogroup', 'render', 'input', 'libvirt', 'podman']",
+                "foundry_mount == '/srv'",
+                "foundry_root == foundry_mount ~ '/' ~ foundry_prefix",
+                "foundry_group == foundry_prefix",
+                "foundry_shell == '/usr/local/bin/' ~ foundry_prefix ~ '-shell'",
+                "foundry_group_gid == '' or foundry_group_gid | int >= 900",
+                "foundry_group_members | reject('match', '^' ~ foundry_prefix ~ '-') | list | length == 0",
+                "foundry_group_outsiders | length == 0",
+            ],
+            "teardown deletes paths and a group built from these names, and host vars override the role defaults"
         );
-        assert_eq!(task_keys(&prefix[0]), ["ansible.builtin.assert", "name"], "no ignore_errors, failed_when or when on the door");
-        assert_eq!(check["quiet"].as_bool(), Some(true));
+        assert_eq!(task_keys(check), ["ansible.builtin.assert", "name"], "no ignore_errors, failed_when or when on the door");
+        assert_eq!(check["ansible.builtin.assert"]["quiet"].as_bool(), Some(true));
+        assert_eq!(task_position(&prefix, "The prefix is a short lowercase name, every name derives from it and the group is ours"), prefix.len() - 1, "the verdict comes after the reads it needs");
+        for t in &prefix[..prefix.len() - 1] {
+            assert!(t.get("ansible.builtin.getent").is_some() || t.get("ansible.builtin.set_fact").is_some(), "only reads before the verdict");
+            assert!(t.get("ignore_errors").is_none() && t.get("failed_when").is_none() && t.get("when").is_none());
+        }
+        let squash = |v: &serde_yaml::Value| v.as_str().unwrap().split_whitespace().collect::<Vec<_>>().join(" ");
+        let held = &task_named(&prefix, "Who holds the group of the prefix, if it exists")["ansible.builtin.set_fact"];
+        assert_eq!(squash(&held["foundry_group_gid"]), "{{ (ansible_facts['getent_group'].get(foundry_group) or ['', ''])[1] }}");
+        assert_eq!(squash(&held["foundry_group_members"]), "{{ ((ansible_facts['getent_group'].get(foundry_group) or ['', '', ''])[2]).split(',') | reject('equalto', '') | list }}");
+        let outsiders = &task_named(&prefix, "Users outside the prefix whose primary group is that group")["ansible.builtin.set_fact"];
+        assert_eq!(
+            squash(&outsiders["foundry_group_outsiders"]),
+            "{{ ansible_facts['getent_passwd'] | dict2items | selectattr('value.2', 'equalto', foundry_group_gid) | rejectattr('key', 'match', '^' ~ foundry_prefix ~ '-') | list if foundry_group_gid != '' else [] }}"
+        );
+        assert_eq!(task_named(&prefix, "Groups and users of the host")["ansible.builtin.getent"], yaml("{database: group}"));
+        assert_eq!(task_named(&prefix, "Accounts of the host")["ansible.builtin.getent"], yaml("{database: passwd}"));
         let main = yaml(&std::fs::read_to_string(ansible_root().join("roles/foundry/tasks/main.yml")).unwrap());
         assert_eq!(main[0]["ansible.builtin.import_tasks"].as_str(), Some("prefix.yml"));
         let teardown = foundry_tasks("teardown.yml");
@@ -3662,6 +3689,21 @@ playbooks:
          | selectattr('key', 'match', '^' ~ foundry_prefix ~ '-')
          | selectattr('value.4', 'match', '^' ~ foundry_root ~ '/home/') | list }}
 
+# The session harness (a separate role) lives under <root>/opt and runs as
+# <prefix>-apply: this role must not pull it out from under it.
+- name: Anything of the harness is gone first
+  ansible.builtin.stat: {path: "{{ foundry_root }}/opt"}
+  register: foundry_td_harness_dir
+  check_mode: false
+
+- name: The harness is not installed
+  ansible.builtin.assert:
+    that:
+      - not foundry_td_harness_dir.stat.exists
+      - (foundry_prefix ~ '-apply') not in ansible_facts['getent_passwd']
+    fail_msg: "{{ foundry_root }}/opt or the user {{ foundry_prefix }}-apply exists: tear the harness down first (this role does not remove its pieces)."
+    quiet: true
+
 # file: state=absent walks into mounts (it does not stop at a device change):
 # nothing at or under the prefix directory may be mounted.
 - name: Directories to remove are not mount points
@@ -3795,6 +3837,18 @@ playbooks:
     }
 
     #[test]
+    fn teardown_refuses_while_the_harness_is_installed() {
+        let t = foundry_tasks("teardown.yml");
+        let stat = task_named(&t, "Anything of the harness is gone first");
+        assert_eq!(stat["ansible.builtin.stat"]["path"].as_str(), Some("{{ foundry_root }}/opt"));
+        let guard = task_named(&t, "The harness is not installed");
+        assert_eq!(that_of(guard), ["not foundry_td_harness_dir.stat.exists", "(foundry_prefix ~ '-apply') not in ansible_facts['getent_passwd']"]);
+        assert!(guard["ansible.builtin.assert"]["fail_msg"].as_str().unwrap().contains("tear the harness down first"));
+        assert!(task_position(&t, "The harness is not installed") < task_position(&t, "No linger"), "nothing is removed before the guard");
+        assert!(task_keys(guard) == ["ansible.builtin.assert", "name"]);
+    }
+
+    #[test]
     fn teardown_can_run_twice() {
         let t = foundry_tasks("teardown.yml");
         for task in &t {
@@ -3824,19 +3878,53 @@ playbooks:
             that,
             ["'users=0' in left.stdout_lines", "'group=0' in left.stdout_lines", "'shell=0' in left.stdout_lines", "'shells=0' in left.stdout_lines", "'dropins=0' in left.stdout_lines", "'dirs=0' in left.stdout_lines", "'orphan-slices=0' in left.stdout_lines", "'srv=ext4' in left.stdout_lines"]
         );
+        // The read-back script is compared whole, line by line: a `contains`
+        // would still pass with a line that always prints `users=0`.
+        let pinned = yaml(r####"---
+# Reads back that no user, group, shell or drop-in of the prefix is left, and
+# that /srv and its mount are still there.
+- name: Verify the foundry is gone
+  hosts: all
+  become: true
+  gather_facts: false
+  vars_files:
+    - ../roles/foundry/defaults/main.yml
+  tasks:
+    - name: Prefix of every name on the host
+      ansible.builtin.import_tasks: ../roles/foundry/tasks/prefix.yml
+
+    - name: What is left
+      ansible.builtin.shell:
+        cmd: |
+          echo "users=$(getent passwd | cut -d: -f1 | grep -c '^{{ foundry_prefix }}-' || true)"
+          echo "group=$(getent group {{ foundry_group }} | wc -l)"
+          echo "shell=$(test -e {{ foundry_shell }} && echo 1 || echo 0)"
+          echo "shells=$(grep -c '^{{ foundry_shell }}$' /etc/shells || true)"
+          echo "dropins=$(find /etc/systemd/system \( -name '50-{{ foundry_prefix }}.conf' -o -name '50-{{ foundry_prefix }}-ops.conf' \) | wc -l)"
+          echo "dirs=$(ls -d {{ foundry_root }}/home {{ foundry_root }}/tmp {{ foundry_root }}/shared 2>/dev/null | wc -l)"
+          echo "orphan-slices=$(for d in /sys/fs/cgroup/user.slice/user-*.slice; do [ -e "$d" ] || continue; u=${d##*/user-}; getent passwd "${u%.slice}" >/dev/null || echo "$d"; done | wc -l)"
+          echo "srv=$(findmnt -n -o FSTYPE {{ foundry_mount }})"
+        executable: /bin/bash
+      register: left
+      changed_when: false
+      check_mode: false
+
+    - name: Nothing of the prefix is left and the data disk is mounted
+      ansible.builtin.assert:
+        that:
+          - "'users=0' in left.stdout_lines"
+          - "'group=0' in left.stdout_lines"
+          - "'shell=0' in left.stdout_lines"
+          - "'shells=0' in left.stdout_lines"
+          - "'dropins=0' in left.stdout_lines"
+          - "'dirs=0' in left.stdout_lines"
+          - "'orphan-slices=0' in left.stdout_lines"
+          - "'srv=ext4' in left.stdout_lines"
+        fail_msg: "{{ left.stdout_lines }}"
+"####);
+        assert_eq!(doc, pinned, "foundry-teardown-verify changed");
         let read = cmd_of(tasks.iter().find(|t| t["name"].as_str() == Some("What is left")).unwrap());
-        for needle in [
-            "getent passwd | cut -d: -f1 | grep -c '^{{ foundry_prefix }}-'",
-            "getent group {{ foundry_group }}",
-            "test -e {{ foundry_shell }}",
-            "grep -c '^{{ foundry_shell }}$' /etc/shells",
-            "find /etc/systemd/system -name '50-{{ foundry_prefix }}*.conf'",
-            "ls -d {{ foundry_root }}/home {{ foundry_root }}/tmp {{ foundry_root }}/shared",
-            "getent passwd \"${u%.slice}\" >/dev/null || echo \"$d\"",
-            "findmnt -n -o FSTYPE {{ foundry_mount }}",
-        ] {
-            assert!(read.contains(needle), "the read-back lost `{needle}`");
-        }
+        assert_eq!(read.lines().count(), 8);
     }
 
     #[test]
@@ -3851,7 +3939,7 @@ playbooks:
         assert_eq!(get("foundry-teardown").risk.as_deref(), Some("destructive"), "a change would not ask for the server's name");
         assert_eq!(get("foundry-teardown-verify").risk.as_deref(), Some("read"));
         assert_eq!(get("foundry").risk.as_deref(), Some("change"));
-        for id in ["foundry", "foundry-teardown", "foundry-teardown-verify"] {
+        for id in ["foundry", "foundry-verify", "foundry-teardown", "foundry-teardown-verify"] {
             let prefix = get(id).vars.iter().find(|v| v.name == "foundry_prefix").unwrap_or_else(|| panic!("{id} has no foundry_prefix"));
             assert_eq!(prefix.default.as_ref().and_then(|d| d.as_str()), Some("foundry"));
         }

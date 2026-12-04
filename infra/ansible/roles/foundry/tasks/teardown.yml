@@ -18,6 +18,21 @@
          | selectattr('key', 'match', '^' ~ foundry_prefix ~ '-')
          | selectattr('value.4', 'match', '^' ~ foundry_root ~ '/home/') | list }}
 
+# The session harness (a separate role) lives under <root>/opt and runs as
+# <prefix>-apply: this role must not pull it out from under it.
+- name: Anything of the harness is gone first
+  ansible.builtin.stat: {path: "{{ foundry_root }}/opt"}
+  register: foundry_td_harness_dir
+  check_mode: false
+
+- name: The harness is not installed
+  ansible.builtin.assert:
+    that:
+      - not foundry_td_harness_dir.stat.exists
+      - (foundry_prefix ~ '-apply') not in ansible_facts['getent_passwd']
+    fail_msg: "{{ foundry_root }}/opt or the user {{ foundry_prefix }}-apply exists: tear the harness down first (this role does not remove its pieces)."
+    quiet: true
+
 # file: state=absent walks into mounts (it does not stop at a device change):
 # nothing at or under the prefix directory may be mounted.
 - name: Directories to remove are not mount points

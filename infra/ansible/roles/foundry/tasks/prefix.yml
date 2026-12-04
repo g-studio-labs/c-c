@@ -1,15 +1,42 @@
 ---
 # Every name on the host comes from foundry_prefix, and teardown deletes paths
-# built from the names derived from it. Server config vars reach the play as
-# host vars and win over the role defaults, so each derived name is checked
-# too: before anything else runs.
-- name: The prefix is a short lowercase name and every name derives from it
+# and a group built from the names derived from it. Server config vars reach
+# the play as host vars and win over the role defaults, so each derived name is
+# checked too, and so is the group: a prefix that is already a system group
+# (sudo, disk, docker...) must never be created, handed to users, or deleted.
+# Checked before anything else runs.
+- name: Groups and users of the host
+  ansible.builtin.getent: {database: group}
+  check_mode: false
+
+- name: Accounts of the host
+  ansible.builtin.getent: {database: passwd}
+  check_mode: false
+
+- name: Who holds the group of the prefix, if it exists
+  ansible.builtin.set_fact:
+    foundry_group_gid: "{{ (ansible_facts['getent_group'].get(foundry_group) or ['', ''])[1] }}"
+    foundry_group_members: "{{ ((ansible_facts['getent_group'].get(foundry_group) or ['', '', ''])[2]).split(',') | reject('equalto', '') | list }}"
+
+- name: Users outside the prefix whose primary group is that group
+  ansible.builtin.set_fact:
+    foundry_group_outsiders: >-
+      {{ ansible_facts['getent_passwd'] | dict2items
+         | selectattr('value.2', 'equalto', foundry_group_gid)
+         | rejectattr('key', 'match', '^' ~ foundry_prefix ~ '-') | list if foundry_group_gid != '' else [] }}
+
+- name: The prefix is a short lowercase name, every name derives from it and the group is ours
   ansible.builtin.assert:
     that:
       - foundry_prefix is regex('^[a-z][a-z0-9]{1,15}$')
+      - foundry_prefix == foundry_prefix | trim
+      - foundry_prefix not in ['root', 'sudo', 'wheel', 'adm', 'admin', 'disk', 'docker', 'lxd', 'shadow', 'staff', 'kvm', 'users', 'video', 'audio', 'tty', 'dialout', 'cdrom', 'floppy', 'plugdev', 'netdev', 'operator', 'systemd', 'daemon', 'bin', 'sys', 'man', 'mail', 'lp', 'games', 'nobody', 'nogroup', 'render', 'input', 'libvirt', 'podman']
       - foundry_mount == '/srv'
       - foundry_root == foundry_mount ~ '/' ~ foundry_prefix
       - foundry_group == foundry_prefix
       - foundry_shell == '/usr/local/bin/' ~ foundry_prefix ~ '-shell'
-    fail_msg: "foundry_prefix must match ^[a-z][a-z0-9]{1,15} and foundry_mount, foundry_root, foundry_group and foundry_shell must be the ones derived from it."
+      - foundry_group_gid == '' or foundry_group_gid | int >= 900
+      - foundry_group_members | reject('match', '^' ~ foundry_prefix ~ '-') | list | length == 0
+      - foundry_group_outsiders | length == 0
+    fail_msg: "foundry_prefix must match ^[a-z][a-z0-9]{1,15}$, not be a system group, and foundry_mount, foundry_root, foundry_group and foundry_shell must be the ones derived from it; an existing group of that name must be a system-range group held only by <prefix>-* users."
     quiet: true
