@@ -8,7 +8,8 @@ staging directory first (no symlink, no special file), so what is validated is
 what runs.
 
 job.json  {"kind": "sql", "ref": "<project ref>", "task": "<cac ref>", "mode": "apply|restore|restore-auto", "stamp": "<restore-auto only>", "migrations": "<subdir, optional>"}
-          {"kind": "fn", "ref": ..., "task": ..., "function": "<slug>", "source": "<subdir>", "mode": "deploy|dry-run|restore"}
+          {"kind": "fn", "ref": ..., "task": ..., "function": "<slug>", "source": "<subdir>", "mode": "deploy|dry-run"}
+          {"kind": "fn", "ref": ..., "task": ..., "function": "<slug>", "mode": "restore", "backup": "<stamp>-v<version>"}
 
 An sql apply package carries dry-run.sql (or ensayo.sql), apply.sql, restore.sql and verify.sql. apply.sql holds no
 transaction control (the runner wraps the file in one), saves into dwit_backup.* the rows it can lose and the
@@ -50,6 +51,8 @@ ENSAYO_SOCKET = os.environ.get("SESSION_ENSAYO_SOCKET", "")
 RUNNER_FILES = ("auto-backup.sql", "auto-size.sql", "restore-auto.sql")
 MODES = {"sql": {"apply", "restore", "restore-auto"}, "fn": {"deploy", "dry-run", "restore"}}
 REHEARSALS = ("dry-run.sql", "ensayo.sql")
+CHANGE_FILE = {"apply": "apply.sql", "restore": "restore.sql"}
+BACKUP_NAME = re.compile(r"\d{8}T\d{6}Z-v[0-9a-z]+")
 
 
 class Refused(Exception):
@@ -76,38 +79,35 @@ def migrations_of(job_dir, job):
 
 
 def check_sql_package(job_dir, job, mode, plans=None):
-    """Refuses a package that breaks the protocol. Returns how it was rehearsed: static-only, dynamic or restore."""
+    """Refuses a package that breaks the protocol. Returns how it was rehearsed: static-only or dynamic. A restore is a
+    change like any other (rev-cc7b): restore.sql goes through the same check, backup and ensayo as apply.sql."""
     if mode == "restore-auto":
         return "restore-auto"
-    if mode == "restore":
-        needed = ["restore.sql", "verify.sql"]
-    else:
-        needed = ["apply.sql", "restore.sql", "verify.sql"]
+    change = CHANGE_FILE[mode]
+    needed = ["apply.sql", "restore.sql", "verify.sql"] if mode == "apply" else ["restore.sql", "verify.sql"]
     for name in needed:
         if not nonempty(os.path.join(job_dir, name)):
             raise Refused("missing-%s: %s is missing or empty" % (name.split(".")[0], name))
-    if mode == "restore":
-        return "restore"
     if not any(nonempty(os.path.join(job_dir, name)) for name in REHEARSALS):
         raise Refused("missing-dry-run: the package needs dry-run.sql (or ensayo.sql)")
     try:
-        with open(os.path.join(job_dir, "apply.sql"), encoding="utf-8") as f:
-            reasons = sqlcheck.check_apply_sql(f.read())
+        with open(os.path.join(job_dir, change), encoding="utf-8") as f:
+            text = f.read()
+        reasons = sqlcheck.check_apply_sql(text)
     except UnicodeDecodeError:
-        raise Refused("parse-error: apply.sql is not UTF-8")
+        raise Refused("parse-error: %s is not UTF-8" % change)
     except Exception as err:
         raise Refused("check-error: the static check could not run (%s: %s)" % (type(err).__name__, str(err)[:120]))
     if reasons:
-        raise Refused("; ".join(reasons))
+        raise Refused("; ".join(reasons if change == "apply.sql" else ["%s: %s" % (change, r) for r in reasons]))
     try:
-        with open(os.path.join(job_dir, "apply.sql"), encoding="utf-8") as f:
-            plan = autobackup.plan(f.read(), time.strftime("%Y%m%d%H%M%S", time.gmtime()))
+        plan = autobackup.plan(text, time.strftime("%Y%m%d%H%M%S", time.gmtime()))
         if plans is not None:
             plans["auto"] = plan
         if ENSAYO_SOCKET:
-            result = ensayo.rehearse_via(ENSAYO_SOCKET, job_dir, migrations_of(job_dir, job), plan=plan)
+            result = ensayo.rehearse_via(ENSAYO_SOCKET, job_dir, migrations_of(job_dir, job), plan=plan, change=change)
         else:
-            result = ensayo.rehearse(job_dir, migrations_of(job_dir, job), base=STAGE or None, plan=plan)
+            result = ensayo.rehearse(job_dir, migrations_of(job_dir, job), base=STAGE or None, plan=plan, change=change)
     except ensayo.EnsayoError as err:
         raise Refused("ensayo-error: %s" % err)
     if result["reasons"]:
@@ -160,7 +160,7 @@ def command(job_dir, job):
             except (OSError, ValueError, KeyError, TypeError):
                 raise Refused("no automatic backup with stamp %s" % stamp)
             write_runner_files(job_dir, plan)
-        elif mode == "apply":
+        else:
             plan = plans["auto"]
             write_runner_files(job_dir, plan)
             try:
@@ -173,9 +173,18 @@ def command(job_dir, job):
         return argv + ([] if mode == "apply" else [mode]), rehearsed, env
     if not re.fullmatch(r"[a-z0-9_-]+", str(job.get("function", ""))):
         raise Refused("function is not a slug")
-    source = inside(job_dir, str(job.get("source", "")))
-    if not os.path.isdir(source):
-        raise Refused("source is not a directory")
+    if mode == "restore":
+        # Only a backup prod-deploy-fn.sh took itself: a directory from the package could delete a live function.
+        backup = str(job.get("backup", ""))
+        if not BACKUP_NAME.fullmatch(backup):
+            raise Refused("backup is not the name of a function backup (<stamp>-v<version>)")
+        source = os.path.join(AUTO_HOME, "backups", job["ref"], job["function"], backup)
+        if not AUTO_HOME or not os.path.isfile(os.path.join(source, "meta.json")):
+            raise Refused("no backup %s of %s" % (backup, job["function"]))
+    else:
+        source = inside(job_dir, str(job.get("source", "")))
+        if not os.path.isdir(source):
+            raise Refused("source is not a directory")
     return [os.path.join(SCRIPTS, "prod-deploy-fn.sh"), job["ref"], job["function"], source, job["task"], mode], "not-sql", {}
 
 

@@ -241,7 +241,7 @@ def before_prints(engine, plan):
     return found
 
 
-def rehearse(pkg, migrations, engine_factory=make_engine, base=None, plan=None):
+def rehearse(pkg, migrations, engine_factory=make_engine, base=None, plan=None, change="apply.sql"):
     """Runs the ensayo. Returns {"mode": "dynamic" | "static-only", "reasons": [...]}. With a plan from
     autobackup.plan, the first apply runs after the runner's backup and the ensayo proves that backup holds the rows
     the tables had before it, and that restore-auto.sql brings them back."""
@@ -273,7 +273,7 @@ def rehearse(pkg, migrations, engine_factory=make_engine, base=None, plan=None):
         ok, _ = step("the instruments", INSTRUMENT, admin=True)
         if ok:
             ok, _ = step("dry-run", read(next(os.path.join(pkg, n) for n in ("dry-run.sql", "ensayo.sql") if os.path.isfile(os.path.join(pkg, n)))))
-        apply_sql = read(os.path.join(pkg, "apply.sql"))
+        apply_sql = read(os.path.join(pkg, change))
         before = before_prints(engine, plan) if plan and ok else {}
         states = []
         for n in (1, 2):
@@ -313,10 +313,11 @@ NAME = re.compile(r"^(?:[A-Za-z0-9_.-]+|migrations/[A-Za-z0-9_.-]+)$")
 PACKAGE_FILES = ("dry-run.sql", "ensayo.sql", "apply.sql", "verify.sql")
 
 
-def pack(pkg, migrations, plan):
+def pack(pkg, migrations, plan, change="apply.sql"):
+    """The service always rehearses its apply.sql: for a restore that is the package's restore.sql."""
     files = {}
     for name in PACKAGE_FILES:
-        path = os.path.join(pkg, name)
+        path = os.path.join(pkg, change if name == "apply.sql" else name)
         if os.path.isfile(path):
             files[name] = read(path)
     if migrations and os.path.isdir(migrations):
@@ -355,9 +356,9 @@ def serve(stdin, stdout, base=None, rehearse_fn=None):
     stdout.flush()
 
 
-def rehearse_via(socket_path, pkg, migrations, plan=None, timeout=TIMEOUT * 3):
+def rehearse_via(socket_path, pkg, migrations, plan=None, change="apply.sql", timeout=TIMEOUT * 3):
     """The ensayo by its service. Same answer as rehearse(); an ensayo that cannot run raises EnsayoError."""
-    payload = json.dumps(pack(pkg, migrations, plan)).encode()
+    payload = json.dumps(pack(pkg, migrations, plan, change)).encode()
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(timeout)

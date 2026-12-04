@@ -9,7 +9,7 @@
 #
 #   prod-deploy-fn.sh <project-ref> <function> <source-dir> <cac-task-ref>             back up, deploy, verify
 #   prod-deploy-fn.sh <project-ref> <function> <source-dir> <cac-task-ref> dry-run     back up and show the diff only
-#   prod-deploy-fn.sh <project-ref> <function> <backup-dir> <cac-task-ref> restore     put a backup back (or delete)
+#   prod-deploy-fn.sh <project-ref> <function> <backup-dir> <cac-task-ref> restore     put back a backup of backups/ (or delete)
 #
 # <source-dir> holds supabase/functions/<function>/index.ts (a repo checkout or a package tree). Read the diff the
 # dry-run writes before deploying: main can carry more than the piece you are shipping.
@@ -27,6 +27,10 @@ log=${PROD_APPLY_LOG:-$here/runs.jsonl}
 cli=(npx -y supabase@3.5.0)
 src=$(cd "$src" && pwd -P)
 stamp=$(date -u +%FT%TZ)
+# A restore puts back only a backup this script took: any other directory could delete or replace a live function.
+if [ "$mode" = restore ]; then
+  case "$src/" in "$(cd "$here" && pwd -P)/backups/$ref/$fn/"?*) ;; *) echo "REFUSED: restore takes only a backup under $here/backups/$ref/$fn" >&2; exit 2;; esac
+fi
 
 cache="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/prod-apply-full.token"
 if [ -s "$cache" ] && [ $(( $(date +%s) - $(stat -c %Y "$cache") )) -lt 43200 ]; then token=$(cat "$cache")

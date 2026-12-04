@@ -145,12 +145,30 @@ class ProdApply(unittest.TestCase):
         self.assertNotEqual(res.returncode, 0)
         self.assertEqual(lines[0]["status"], "reapply-changed-state")
 
-    def test_restore_runs_restore_then_verify_and_never_apply(self):
+    def test_restore_runs_like_an_apply_with_the_runner_backup_and_never_runs_apply(self):
         res, lines = self.run_script("restore")
         self.assertEqual(res.returncode, 0, res.stderr)
-        calls = read(self.tmp.name + "/calls.log")
-        self.assertNotIn("APPLYMARK", calls)
+        bodies = [json.loads(b)["query"] for b in read(self.tmp.name + "/calls.log").splitlines() if b.strip()]
+        self.assertNotIn("APPLYMARK", " ".join(bodies))
+        self.assertIn("SIZEMARK", bodies[0])
+        self.assertLess(bodies[1].index("AUTOBACKUPMARK"), bodies[1].index("RESTOREMARK"))
+        self.assertEqual(["RESTOREMARK" in b for b in bodies], [False, True, False, True, False])
         self.assertEqual(lines[0]["mode"], "restore")
+
+    def test_a_restore_without_the_runner_backup_is_refused_before_anything_is_sent(self):
+        os.remove(self.tmp.name + "/pkg/auto-backup.sql")
+        res, _ = self.run_script("restore")
+        self.assertEqual(res.returncode, 2)
+        self.assertFalse(os.path.exists(self.tmp.name + "/calls.log"))
+
+    def test_a_function_restore_from_outside_the_runner_backups_is_refused_before_anything_is_sent(self):
+        os.makedirs(self.tmp.name + "/home/backups/abcdefghijklmnopqrst/fn")
+        for src in (self.tmp.name + "/pkg", self.tmp.name + "/home/backups/abcdefghijklmnopqrst/other", self.tmp.name + "/home/backups/abcdefghijklmnopqrst/fn"):
+            os.makedirs(src, exist_ok=True)
+            res = subprocess.run(["bash", os.path.join(HERE, "prod-deploy-fn.sh"), "abcdefghijklmnopqrst", "fn", src, "proj-12", "restore"], capture_output=True, text=True, env=self.env)
+            self.assertEqual(res.returncode, 2, src)
+            self.assertIn("restore takes only a backup", res.stderr)
+        self.assertFalse(os.path.exists(self.tmp.name + "/calls.log"))
 
     def test_every_call_is_wrapped_in_one_transaction(self):
         res, _ = self.run_script()

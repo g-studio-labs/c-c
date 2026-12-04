@@ -322,6 +322,10 @@
       changed_when: false
       check_mode: false
 
+    - name: What the ensayo answered
+      ansible.builtin.debug:
+        msg: "{{ ensayo_probe.stdout_lines }}"
+
     - name: The ensayo runs packages without credentials, network or superuser
       ansible.builtin.assert:
         that:

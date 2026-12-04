@@ -8,7 +8,7 @@
 # (PROD_APPLY_ENSAYO: dynamic or static-only). The key is read from 1Password and never printed.
 #
 #   prod-apply.sh <project-ref> <package-dir> <cac-task-ref>        apply + re-apply + verify
-#   prod-apply.sh <project-ref> <package-dir> <cac-task-ref> restore
+#   prod-apply.sh <project-ref> <package-dir> <cac-task-ref> restore         restore.sql the same way as apply.sql
 #   prod-apply.sh <project-ref> <package-dir> <cac-task-ref> restore-auto
 # apply_queue.py writes auto-backup.sql, auto-size.sql and restore-auto.sql into the staged package (autobackup.py):
 # the first apply runs auto-backup.sql and apply.sql in one transaction, after auto-size.sql shows the copies fit
@@ -22,9 +22,11 @@ if [ -e "$required_user_file" ] && [ "$(id -un)" != "$(cat "$required_user_file"
 fi
 ref=${1:?project ref}; dir=${2:?package dir}; task=${3:?cac task ref}; mode=${4:-apply}
 log=${PROD_APPLY_LOG:-${PROD_APPLY_HOME:?PROD_APPLY_HOME is not set}/runs.jsonl}
+# A restore is a change like any other: apply_queue.py checked restore.sql as it checks apply.sql, and it runs the same
+# way (backup in its transaction, twice, verify unchanged).
 case $mode in
-  apply) needed="apply.sql restore.sql verify.sql auto-backup.sql auto-size.sql" ;;
-  restore) needed="restore.sql verify.sql" ;;
+  apply) change=apply.sql; needed="apply.sql restore.sql verify.sql auto-backup.sql auto-size.sql" ;;
+  restore) change=restore.sql; needed="restore.sql verify.sql auto-backup.sql auto-size.sql" ;;
   restore-auto) needed="restore-auto.sql" ;;
   *) echo "REFUSED: unknown mode $mode" >&2; exit 2 ;;
 esac
@@ -54,17 +56,14 @@ hashes=$(cd "$dir" && sha256sum $(ls $needed apply.sql 2>/dev/null | sort -u) | 
 status=ok; a1=; a2=; v=; r=
 if [ "$mode" = restore-auto ]; then
   r=$(run "$dir/restore-auto.sql") || status=restore-failed
-elif [ "$mode" = restore ]; then
-  r=$(run "$dir/restore.sql") || status=restore-failed
-  v=$(run "$dir/verify.sql" || true)
 else
   size=$(run "$dir/auto-size.sql" | grep -o '"bytes": *"\?[0-9]*' | grep -o '[0-9]*$' | head -n1 || true)
   if ! [[ "${size:-}" =~ ^[0-9]+$ ]]; then status=backup-size-unknown
   elif [ "$size" -gt "$max_bytes" ]; then status=backup-too-large
   fi
-  if [ $status = ok ]; then a1=$(run "$dir/auto-backup.sql" "$dir/apply.sql") || status=apply-failed; fi
+  if [ $status = ok ]; then a1=$(run "$dir/auto-backup.sql" "$dir/$change") || status=apply-failed; fi
   if [ $status = ok ]; then v1=$(run "$dir/verify.sql" || true); fi
-  if [ $status = ok ]; then a2=$(run "$dir/apply.sql") || status=reapply-failed; fi
+  if [ $status = ok ]; then a2=$(run "$dir/$change") || status=reapply-failed; fi
   if [ $status = ok ]; then v=$(run "$dir/verify.sql") || status=verify-failed; fi
   [ $status != ok ] || [ "$v1" = "$v" ] || status=reapply-changed-state
 fi

@@ -134,10 +134,57 @@ class Queue(Base):
         q.main()
         self.assertEqual(self.rehearsed(), ["static-only"])
 
-    def test_a_restore_job_needs_only_restore_and_verify_and_passes_restore(self):
-        self.sql_job(mode="restore", drop=("apply.sql", "dry-run.sql"))
+    def test_a_restore_job_is_checked_and_backed_up_like_an_apply(self):
+        self.sql_job(mode="restore", drop=("apply.sql",), files={"restore.sql": BACKUP + "update public.items set label = null where id = 1;\n"})
         q.main()
         self.assertEqual(self.last("prod-apply.sh")[-1], "restore")
+        self.assertIn(autobackup.backup_name(slurp(os.path.join(q.SCRIPTS, "stamp-prod-apply.sh")).strip(), "public", "items"),
+                      slurp(os.path.join(q.SCRIPTS, "last-auto-backup.sql")))
+
+    def test_a_restore_that_drops_or_empties_a_live_table_is_refused(self):
+        self.refused("restore.sql: drops-live-table", mode="restore", files={"restore.sql": "truncate public.items;\ndrop table public.items;\n"})
+        self.refused("restore.sql: no-row-backup", mode="restore", files={"restore.sql": "update public.items set label = null where id = 1;\n"})
+
+    def test_a_restore_needs_its_dry_run_too(self):
+        self.refused("missing-dry-run", mode="restore", drop=("dry-run.sql",), files={"restore.sql": BACKUP})
+
+    def test_a_restore_is_rehearsed_with_restore_sql_as_its_change(self):
+        seen = {}
+
+        def fake(pkg, migrations, base=None, plan=None, change="apply.sql"):
+            seen["change"] = change
+            return {"mode": "dynamic", "reasons": []}
+
+        with mock.patch.object(q.ensayo, "rehearse", side_effect=fake):
+            self.sql_job(mode="restore", files={"restore.sql": BACKUP})
+            q.main()
+        self.assertEqual(seen["change"], "restore.sql")
+
+    def function_backup(self, name="20990101T000000Z-v3", absent=False, function="my-fn"):
+        d = os.path.join(q.AUTO_HOME, "backups", REF, function, name)
+        os.makedirs(d)
+        with open(d + "/meta.json", "w") as f:
+            json.dump({"absent": absent, "verify_jwt": True}, f)
+        return d
+
+    def test_a_function_restore_takes_only_a_backup_the_runner_took(self):
+        backup = self.function_backup()
+        self.job("a", {"kind": "fn", "ref": REF, "task": "proj-12", "function": "my-fn", "mode": "restore", "backup": os.path.basename(backup), "source": "src"}, files=["src/meta.json"])
+        q.main()
+        argv = self.last("prod-deploy-fn.sh")
+        self.assertEqual((argv[2], argv[4]), (backup, "restore"))
+
+    def test_a_function_restore_from_the_package_or_an_unknown_backup_is_refused(self):
+        self.function_backup()
+        self.function_backup(function="other-fn", absent=True)
+        for i, extra in enumerate(({"source": "src"}, {"backup": "../../../etc"}, {"backup": "20990101T000000Z-v9"}, {"backup": "20990101T000000Z-v3/.."},
+                                   {"backup": "../other-fn/20990101T000000Z-v3"})):
+            job = {"kind": "fn", "ref": REF, "task": "proj-12", "function": "my-fn", "mode": "restore"}
+            job.update(extra)
+            self.job("r%d" % i, job, files=["src/meta.json"])
+        q.main()
+        self.assertFalse(os.path.exists(q.SCRIPTS + "/last-prod-deploy-fn.sh"))
+        self.assertEqual(len(os.listdir(q.QUEUE + "/failed")), 5)
 
     def test_the_runner_writes_its_own_backup_files_into_the_staged_copy_and_keeps_the_list(self):
         self.sql_job(apply=BACKUP + "update public.items set label = 'x' where id = 1;\n")
@@ -689,6 +736,15 @@ class EnsayoService(Base):
         self.assertEqual(seen["files"], ["apply.sql", "dry-run.sql", "migrations", "verify.sql", "migrations/001.sql"])
         self.assertEqual(seen["apply"], APPLY)
         self.assertIn("backup", seen["plan"])
+
+    def test_for_a_restore_the_service_rehearses_restore_sql(self):
+        path, seen, thread = self.serve_once(lambda pkg, mig: {"mode": "dynamic", "reasons": []})
+        restore = BACKUP + "update public.items set label = null where id = 2;\n"
+        with mock.patch.object(q, "ENSAYO_SOCKET", path):
+            self.sql_job(mode="restore", files={"restore.sql": restore})
+            q.main()
+        thread.join(10)
+        self.assertEqual(seen["apply"], restore)
 
     def test_a_refusal_from_the_service_refuses_the_package(self):
         path, _, thread = self.serve_once(lambda pkg, mig: {"mode": "dynamic", "reasons": ["ensayo-error: dry-run failed: permission denied"]})
