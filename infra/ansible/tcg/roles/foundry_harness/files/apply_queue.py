@@ -124,6 +124,38 @@ def check_sql_package(job_dir, job, mode, plans=None):
     return result["mode"]
 
 
+PATH_KEYS = ("import_map", "entrypoint", "static_files")
+
+
+def check_function_config(source):
+    """The CLI uploads whatever supabase/config.toml points at: every path of [functions.*] must stay inside the package."""
+    path = os.path.join(source, "supabase", "config.toml")
+    if not os.path.isfile(path):
+        return
+    try:
+        import tomllib
+
+        with open(path, "rb") as f:
+            config = tomllib.load(f)
+    except ImportError:
+        raise Refused("cannot read supabase/config.toml here (no TOML parser): refused")
+    except (OSError, ValueError) as err:
+        raise Refused("supabase/config.toml is not readable TOML: %s" % type(err).__name__)
+    base = os.path.join(os.path.realpath(source), "supabase")
+    root = os.path.realpath(source)
+    for name, section in (config.get("functions") or {}).items():
+        if not isinstance(section, dict):
+            continue
+        for key in PATH_KEYS:
+            value = section.get(key)
+            values = value if isinstance(value, list) else [value]
+            for item in values:
+                if item is None:
+                    continue
+                if not isinstance(item, str) or os.path.isabs(item) or os.path.commonpath([root, os.path.normpath(os.path.join(base, item))]) != root:
+                    raise Refused("functions.%s.%s points outside the package: %s" % (name, key, str(item)[:80]))
+
+
 def inside(root, rel):
     path = os.path.realpath(os.path.join(root, rel))
     if os.path.commonpath([os.path.realpath(root), path]) != os.path.realpath(root):
@@ -210,6 +242,7 @@ def command(job_dir, job):
         source = inside(job_dir, str(job.get("source", "")))
         if not os.path.isdir(source):
             raise Refused("source is not a directory")
+        check_function_config(source)
     return [os.path.join(SCRIPTS, "prod-deploy-fn.sh"), job["ref"], job["function"], source, job["task"], mode], "not-sql", {}
 
 
