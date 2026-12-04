@@ -350,7 +350,7 @@ class ProdApply(unittest.TestCase):
             f.write(FAKE_CURL)
         os.chmod(t + "/bin/curl", 0o755)
         for name, text in {"apply.sql": "-- APPLYMARK dwit_backup.t\nselect 1;", "restore.sql": "select 'RESTOREMARK';", "verify.sql": "select 'VERIFYMARK';",
-                     "auto-backup.sql": "select 'AUTOBACKUPMARK';", "auto-size.sql": "select 1 as bytes, 'SIZEMARK';", "restore-auto.sql": "select 'RESTOREAUTOMARK';"}.items():
+                     "auto-backup.sql": "select 'AUTOBACKUPMARK';", "auto-backup2.sql": "select 'SECONDBACKUPMARK';", "auto-size.sql": "select 1 as bytes, 'SIZEMARK';", "restore-auto.sql": "select 'RESTOREAUTOMARK';"}.items():
             with open(os.path.join(t, "pkg", name), "w") as f:
                 f.write(text)
         fake_op(t + "/bin")
@@ -397,7 +397,7 @@ class ProdApply(unittest.TestCase):
         self.assertEqual(calls.count("APPLYMARK"), 2)
         self.assertEqual(len(lines), 1)
         self.assertEqual(lines[0]["status"], "ok")
-        self.assertEqual(len(lines[0]["sha256"].split(",")), 5)
+        self.assertEqual(len(lines[0]["sha256"].split(",")), 6)
 
     def test_the_runner_backup_shares_the_first_applys_transaction_and_comes_first(self):
         res, lines = self.run_script(env={"PROD_APPLY_AUTO_STAMP": "20990101000000"})
@@ -405,8 +405,24 @@ class ProdApply(unittest.TestCase):
         bodies = [json.loads(b)["query"] for b in read(self.tmp.name + "/calls.log").splitlines() if b.strip()]
         first = [b for b in bodies if "APPLYMARK" in b][0]
         self.assertLess(first.index("AUTOBACKUPMARK"), first.index("APPLYMARK"))
-        self.assertEqual(sum("AUTOBACKUPMARK" in b for b in bodies), 1, "the second apply must not copy again")
+        self.assertEqual(sum("AUTOBACKUPMARK" in b for b in bodies), 1, "the second apply must not reuse the first copy")
         self.assertEqual(lines[0]["auto"], "20990101000000")
+
+    def test_the_second_apply_takes_its_own_backup_in_its_own_transaction_before_the_package(self):
+        res, _ = self.run_script()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        bodies = [json.loads(b)["query"] for b in read(self.tmp.name + "/calls.log").splitlines() if b.strip()]
+        applies = [b for b in bodies if "APPLYMARK" in b]
+        self.assertEqual(len(applies), 2)
+        self.assertLess(applies[1].index("SECONDBACKUPMARK"), applies[1].index("APPLYMARK"))
+        self.assertEqual(sum("SECONDBACKUPMARK" in b for b in bodies), 1)
+        self.assertNotIn("SECONDBACKUPMARK", applies[0])
+
+    def test_a_package_without_the_second_backup_is_refused_before_anything_is_sent(self):
+        os.remove(self.tmp.name + "/pkg/auto-backup2.sql")
+        res, lines = self.run_script()
+        self.assertEqual(res.returncode, 2)
+        self.assertFalse(os.path.exists(self.tmp.name + "/calls.log"))
 
     def test_a_backup_over_the_limit_refuses_before_the_package_runs(self):
         res, lines = self.run_script(env={"FAKE_BYTES": "1000", "PROD_APPLY_BACKUP_MAX_BYTES": "999"})

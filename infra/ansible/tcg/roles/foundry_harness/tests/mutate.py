@@ -149,7 +149,7 @@ M = [
     ('prod-apply: a backup at the limit is refused', FILES, 'prod-apply.sh', 'elif [ "$size" -gt "$max_bytes" ]; then', 'elif [ "$size" -ge "$max_bytes" ]; then', 'prod_apply_test'),
     ('prod-apply: an unknown size runs anyway', FILES, 'prod-apply.sh', 'then status=backup-size-unknown', 'then status=ok', 'prod_apply_test'),
     ('prod-apply: the backup is not in the first apply transaction', FILES, 'prod-apply.sh', 'a1=$(run "$dir/auto-backup.sql" "$dir/$change")', 'a1=$(run "$dir/$change")', 'prod_apply_test'),
-    ('prod-apply: the second apply copies again', FILES, 'prod-apply.sh', 'a2=$(run "$dir/$change")', 'a2=$(run "$dir/auto-backup.sql" "$dir/$change")', 'prod_apply_test'),
+    ('prod-apply: the second apply has no backup of its own', FILES, 'prod-apply.sh', 'a2=$(run "$dir/auto-backup2.sql" "$dir/$change")', 'a2=$(run "$dir/$change")', 'prod_apply_test'),
     ('prod-apply: the runner backup is optional', FILES, 'prod-apply.sh', 'verify.sql auto-backup.sql auto-size.sql"', 'verify.sql auto-size.sql"', 'prod_apply_test'),
     ('prod-apply: an unknown mode is accepted', FILES, 'prod-apply.sh', '*) echo "REFUSED: unknown mode $mode" >&2; exit 2 ;;', '*) needed="apply.sql" ;;', 'prod_apply_test'),
     ('prod-apply: restore-auto needs verify', FILES, 'prod-apply.sh', 'restore-auto) needed="restore-auto.sql" ;;', 'restore-auto) needed="restore-auto.sql verify.sql" ;;', 'prod_apply_test'),
