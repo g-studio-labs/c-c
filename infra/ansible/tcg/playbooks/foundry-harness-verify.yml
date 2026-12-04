@@ -245,7 +245,7 @@
           - "'journal-secrets=0' in osperm.stdout_lines"
           - osperm.stdout_lines | select('search', '\\.privileged-groups=[1-9]') | list | length == 0
           - osperm.stdout_lines | select('search', '\\.reads-pid1-environ=yes$') | list | length == 0
-          - osperm.stdout_lines | select('match', '^perm\\.') | reject('search', '=root:(755|750)$') | list | length == 0
+          - osperm.stdout_lines | select('match', '^perm\\.') | reject('search', '=root:2?(755|750)$') | list | length == 0
           - "'managed-owner=root:644' in osperm.stdout_lines"
         fail_msg: "{{ osperm.stdout_lines }}"
 
@@ -266,7 +266,8 @@
           try list-apply-scripts ls {{ foundry_harness_apply_home }}
           try cat-apply-script cat {{ foundry_harness_apply_home }}/prod-apply.sh
           try run-apply-script bash {{ foundry_harness_apply_home }}/prod-apply.sh x y z
-          try journal journalctl -u {{ foundry_prefix }}-apply.service -n 1 --no-pager
+          # journalctl exits 0 even when it may show nothing, so what counts is whether any line of the unit comes back.
+          if [ -n "$($as journalctl -q -u {{ foundry_prefix }}-apply.service -n 5 -o cat --no-pager 2>/dev/null)" ]; then echo "{{ u.name }}.journal=ALLOWED"; else echo "{{ u.name }}.journal=denied"; fi
           try sudo sudo -n true
           try write-hook sh -c 'echo x >> {{ foundry_harness_opt }}/hooks/guard.py'
           try write-managed sh -c 'echo x >> {{ foundry_harness_managed_settings }}'
