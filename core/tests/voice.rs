@@ -1007,3 +1007,67 @@ async fn the_chosen_camera_is_remembered() {
     let choices = again.voice().device_choices();
     assert_eq!((choices.camera.as_deref(), choices.input.as_deref()), (Some("Integrated Camera"), Some("alsa:mic")));
 }
+
+/// La sala de espera de una reunión: al entrar se pide quién esperaba ya;
+/// `call:knock` con «waiting» añade (y avisa si te toca), con otro estado
+/// quita; admitir y rechazar llaman a su ruta y quitan, y un 409
+/// `guest-not-waiting` (otro decidió antes) quita sin error.
+///
+/// Roturas que atrapa: no pedir la lista al entrar (quien llegó antes se
+/// queda fuera sin que nadie lo vea); apuntar dos veces al mismo; no quitar
+/// a quien otro ya dejó pasar; avisar de la reunión de otro que no es la
+/// tuya; tratar el 409 como fallo; perder la espera de tu reunión al colgar.
+#[tokio::test]
+async fn the_waiting_room() {
+    let rig = rig().await;
+    let guest = |id: &str, name: &str| json!({ "id": id, "name": name, "createdAt": "2026-12-05T10:00:00Z" });
+    Mock::given(method("GET")).and(path("/api/v1/call-invites/m1/guests")).respond_with(ok(json!([guest("g1", "Marta")]))).mount(&rig.server).await;
+    Mock::given(method("POST")).and(path("/api/v1/call-invites/m1/guests/g1/admit")).respond_with(ok(json!(null))).mount(&rig.server).await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/call-invites/m1/guests/g2/reject"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({ "success": false, "error": "guest-not-waiting", "message": "That person is no longer waiting" })))
+        .mount(&rig.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/call-invites/m1/guests/g3/admit"))
+        .respond_with(ResponseTemplate::new(500).set_body_json(json!({ "success": false, "error": "internal", "message": "boom" })))
+        .mount(&rig.server)
+        .await;
+
+    rig.core.voice().join_meeting("m1").await;
+    let now = state(&rig);
+    assert_eq!(now.lobbies.len(), 1, "quien esperaba antes de entrar");
+    assert_eq!(now.lobbies[0].guests[0].name, "Marta");
+    assert_eq!(now.lobbies[0].title, "Con el cliente");
+    assert!(now.knock.is_none(), "lo cargado no es una llegada");
+
+    let knock = |invite: &str, by: &str, id: &str, status: &str| {
+        event("call:knock", json!({ "inviteId": invite, "title": "Otra", "createdBy": by, "guest": guest(id, "Pepe"), "status": status }))
+    };
+    rig.core.stream().deliver(knock("m1", "u9", "g2", "waiting"));
+    rig.core.stream().deliver(knock("m1", "u9", "g2", "waiting"));
+    let now = state(&rig);
+    assert_eq!(now.lobbies[0].guests.len(), 2, "uno por persona");
+    assert_eq!(now.knock.as_ref().map(|k| k.guest.id.as_str()), Some("g2"), "estás en esa reunión");
+
+    rig.core.stream().deliver(knock("m7", "u9", "g7", "waiting"));
+    assert_eq!(state(&rig).knock.unwrap().guest.id, "g2", "la reunión de otro no te avisa");
+    rig.core.stream().deliver(knock("m8", "u1", "g8", "waiting"));
+    assert_eq!(state(&rig).knock.unwrap().guest.id, "g8", "la que creaste te avisa aunque no estés");
+    assert_eq!(cac_core::lobbies_for(&state(&rig), "u1").iter().map(|l| l.invite_id.as_str()).collect::<Vec<_>>(), ["m1", "m8"]);
+
+    rig.core.stream().deliver(knock("m7", "u9", "g7", "admitted"));
+    assert!(state(&rig).lobbies.iter().all(|lobby| lobby.invite_id != "m7"), "otro ya decidió");
+
+    rig.core.voice().admit_guest("m1", "g1").await.unwrap();
+    assert_eq!(requests(&rig.server, "POST", "/api/v1/call-invites/m1/guests/g1/admit").await.len(), 1);
+    rig.core.voice().reject_guest("m1", "g2").await.expect("un 409 guest-not-waiting no es un fallo");
+    assert!(state(&rig).lobbies.iter().all(|lobby| lobby.invite_id != "m1"), "admitido y rechazado ya no esperan");
+
+    rig.core.stream().deliver(knock("m1", "u9", "g3", "waiting"));
+    assert!(rig.core.voice().admit_guest("m1", "g3").await.is_err(), "otro fallo sí se dice");
+    assert!(state(&rig).lobbies.iter().any(|lobby| lobby.guests.iter().any(|g| g.id == "g3")), "y quien espera sigue ahí");
+
+    rig.core.voice().leave().await;
+    assert!(state(&rig).lobbies.iter().any(|lobby| lobby.invite_id == "m8"), "colgar no se lleva la espera de tu reunión");
+}

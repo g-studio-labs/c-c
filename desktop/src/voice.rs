@@ -812,6 +812,8 @@ pub struct StageExtras {
     pub invite_button: Option<AnyElement>,
     pub invite_panel: Option<AnyElement>,
     pub ring_row: Option<AnyElement>,
+    /// Quién espera para entrar a esta reunión, encima de los mandos.
+    pub lobby_row: Option<AnyElement>,
     /// Qué pantalla o ventana compartir (`voice_screen_picker.rs`).
     pub screen_picker: Option<AnyElement>,
     /// Los vídeos de la sala (`voice_video.rs`).
@@ -983,6 +985,7 @@ pub fn stage(extras: StageExtras, cx: &App) -> AnyElement {
         .child(div().relative().flex_1().min_h_0().p_5().child(body))
         .children(listening)
         .children(error)
+        .children(extras.lobby_row)
         .children(extras.ring_row)
         .child(controls(&state, extras.settings_button, cx))
         .children(extras.invite_panel)
@@ -1742,6 +1745,59 @@ mod tests {
         // La sala sale al empezar a entrar, antes de que el motor reciba el
         // «join»: con la caja cargada se miraba antes de que llegara.
         wait_until(cx, "entra con el motor", |_| *engine.calls.lock().unwrap() == ["join t-a"]);
+        stop(cx);
+    }
+
+    fn knock(invite: &str, by: &str, guest: &str, name: &str, status: &str, cx: &mut TestAppContext) {
+        let data = json!({ "inviteId": invite, "title": "Con el cliente", "createdBy": by, "guest": { "id": guest, "name": name, "createdAt": "2026-12-05T10:00:00Z" }, "status": status });
+        cx.update(|cx| Backend::run(cx, move |core| async move { core.stream().deliver(cac_core::ServerEvent { event: "call:knock".into(), data: data.to_string() }) }));
+    }
+
+    /// La sala de espera. Fuera de la sala, quien pide entrar a una reunión
+    /// que creaste sale en una tarjeta con un aviso del sistema, y «Dejar
+    /// entrar» llama a su ruta y la quita; la reunión de otro no se enseña.
+    /// Dentro de la reunión, quien esperaba antes de entrar sale en la sala,
+    /// y si otro ya decidió, se va solo.
+    ///
+    /// Roturas que atrapa: avisar sólo dentro de la sala; enseñar la reunión
+    /// de cualquiera; un aviso del sistema por pintado; un botón que no llama
+    /// al servidor; no pedir al entrar quién esperaba ya; quedarse con quien
+    /// otro ya dejó pasar.
+    #[gpui_kit::test]
+    fn the_waiting_room(cx: &mut TestAppContext) {
+        let server = server();
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/call-invites/m9/guests/g1/admit")).respond_with(ok(json!(null))));
+        let meet = json!({ "url": "wss://sfu", "token": "t-meet", "room": "meet:m1", "orgId": "o1", "spaceId": "a", "inviteId": "m1", "title": "Con el cliente" });
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/call-invites/m1/voice/token")).respond_with(ok(meet)));
+        server.mount(get("/api/v1/call-invites/m1/guests").respond_with(ok(json!([{ "id": "g5", "name": "Marta", "createdAt": "2026-12-05T10:00:00Z" }]))));
+        let (window, _) = open(&server, cx);
+        wait_until(cx, "el árbol", |cx| on_screen(window, "tree-a", cx));
+
+        knock("m7", "u9", "g7", "Pepe", "waiting", cx);
+        knock("m9", "u1", "g1", "Lola", "waiting", cx);
+        wait_until(cx, "la tarjeta", |cx| on_screen(window, "voice-lobby-card", cx));
+        assert_eq!(label(window, "voice-lobby-name-g1", cx), "Lola");
+        assert!(!on_screen(window, "voice-lobby-name-g7", cx), "la reunión de otro no");
+        for _ in 0..3 {
+            cx.run_until_parked();
+            let _ = on_screen(window, "voice-lobby-card", cx);
+        }
+        let shown = cx.shown_system_notifications();
+        assert_eq!(shown.iter().filter(|notice| notice.title.as_ref() == "Lola quiere entrar").count(), 1, "un aviso, no uno por pintado");
+        assert!(!shown.iter().any(|notice| notice.title.as_ref() == "Pepe quiere entrar"));
+
+        click(window, "voice-lobby-admit-g1", cx);
+        wait_until(cx, "se le pide al servidor", |_| requests(&server, "POST", "/api/v1/call-invites/m9/guests/g1/admit") == 1);
+        wait_until(cx, "sin tarjeta", |cx| !on_screen(window, "voice-lobby-card", cx));
+
+        cx.update(|cx| {
+            Backend::core(cx).comms().enter();
+            Backend::run(cx, |core| async move { core.voice().join_meeting("m1").await });
+        });
+        wait_until(cx, "quien esperaba antes, en la sala", |cx| on_screen(window, "voice-stage", cx) && label(window, "voice-lobby-name-g5", cx) == "Marta");
+        assert!(!on_screen(window, "voice-lobby-card", cx), "en la sala no hay tarjeta aparte");
+        knock("m1", "u9", "g5", "", "admitted", cx);
+        wait_until(cx, "otro ya decidió", |cx| !on_screen(window, "voice-lobby", cx));
         stop(cx);
     }
 

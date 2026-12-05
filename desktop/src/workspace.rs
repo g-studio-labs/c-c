@@ -255,6 +255,9 @@ pub struct Workspace {
     pub(crate) voice_settings: crate::voice_settings::SettingsState,
     /// El timbre: a quién llamar, el aviso de uno nuevo, el reloj.
     pub(crate) ring: crate::voice_ring::RingUi,
+    /// La sala de espera de las reuniones: el aviso de cada llegada y el
+    /// fallo de una decisión.
+    pub(crate) lobby: crate::voice_lobby::LobbyUi,
     /// El foco del selector de pantalla, que se le da al abrirse.
     picker_focus: FocusHandle,
     /// Las pestañas del canal que se mira, con la conversación dentro.
@@ -353,6 +356,7 @@ impl Workspace {
             folded_for_call: false,
             voice_settings: Default::default(),
             ring: Default::default(),
+            lobby: Default::default(),
             picker_focus: cx.focus_handle(),
             was_picking: false,
             connect,
@@ -2288,6 +2292,7 @@ impl Render for Workspace {
         }
         let screen_picker = self.render_screen_picker(&voice, stage_shown, window, cx);
         self.sync_ring(&voice, cx);
+        self.sync_lobby(&voice, cx);
         self.video.update(cx, |wall, cx| wall.sync(&voice, stage_shown, cx));
         let stage: Option<AnyElement> = if stage_shown {
             let settings_button = crate::voice_settings::available(cx).then(|| {
@@ -2303,6 +2308,7 @@ impl Render for Workspace {
                 invite_button: (voice.space_id.is_some() || voice.meet_id.is_some()).then(|| self.invite_button(cx)),
                 invite_panel: self.render_invite(cx),
                 ring_row: self.render_ring_row(&voice, cx),
+                lobby_row: self.render_lobby_row(&voice, cx),
                 screen_picker,
                 video: Some(self.video.clone()),
             };
@@ -2311,6 +2317,7 @@ impl Render for Workspace {
             None
         };
         let incoming = self.render_incoming(&voice, cx);
+        let lobby_card = self.render_lobby_card(&voice, stage_shown, cx);
         let password = self.password.as_ref().map(|(dialog, _)| dialog.clone());
         // Un clic en el panel que lleva a otra cosa cierra la pantalla de al
         // lado; cambiar de organización no.
@@ -2470,6 +2477,9 @@ impl Render for Workspace {
                     .children(password.map(|dialog| div().id("password-over").absolute().inset_0().child(dialog)))
                     .children(picker.map(|picker| div().id("new-conversation-over").absolute().inset_0().child(picker)))
                     .children(guest.map(|guest| div().id("guest-call-over").absolute().inset_0().child(guest)))
+                    // Quien espera para entrar a una reunión que te toca,
+                    // fuera de la sala: en la esquina, sin tapar nada más.
+                    .children(lobby_card)
                     // Quien te llama, encima de todo, estés donde estés.
                     .children(incoming),
             )
