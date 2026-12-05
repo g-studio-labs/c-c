@@ -124,6 +124,14 @@ describe("autorizar la app de escritorio", () => {
     expect(screen.queryByLabelText(/Password/)).toBeNull();
   });
 
+  it("un pedido ya autorizado dice eso, no que caducó", async () => {
+    post.mockResolvedValue(info("approved"));
+    montar();
+    expect(await screen.findByText(/This request was already authorized/)).toBeTruthy();
+    expect(screen.queryByText(/This request expired/)).toBeNull();
+    expect(screen.queryByLabelText(/Password/)).toBeNull();
+  });
+
   it("un pedido desconocido enseña el aviso y no el formulario", async () => {
     post.mockRejectedValue(apiError("request-unknown"));
     montar();
