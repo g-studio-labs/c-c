@@ -517,6 +517,27 @@ class TestFilesAndProse(unittest.TestCase):
             self.assertTrue(self.call("Bash", {"command": cmd}), cmd)
         self.assertFalse(self.call("Bash", {"command": "tee %sx_test.py %stests/b_test.py <<'EOF'\n%sEOF\n" % (w, w, body)}))
 
+    def test_a_file_operand_anywhere_on_the_head_counts_as_a_target(self):
+        w = in_tree("")
+        body = "git commit --no-gpg-sign -m x\n"
+        for cmd in ["tee %stests/a_test.py <<'EOF' /home/acme-ann/.bashrc\n%sEOF\n" % (w, body),
+                    "tee >%stests/a_test.py /home/acme-ann/.bashrc <<'EOF'\n%sEOF\n" % (w, body),
+                    "tee > %stests/a_test.py %srun.sh <<'EOF'\n%sEOF\n" % (w, w, body),
+                    "tee -a %stests/a_test.py <<'EOF' %sscripts/x.sh\n%sEOF\n" % (w, w, body),
+                    "tee -a %stests/a_test.py <<'EOF' >/dev/null %sscripts/x.sh\n%sEOF\n" % (w, w, body),
+                    "cat %sscripts/x.sh > %stests/a_test.py <<'EOF'\n%sEOF\n" % (w, w, body)]:
+            self.assertTrue(self.call("Bash", {"command": cmd}), cmd)
+        for cmd in ["tee %stests/a_test.py <<'EOF' %stests/b_test.py >/dev/null\n%sEOF\n" % (w, w, body),
+                    "tee > %stests/a_test.py %stests/b_test.py <<'EOF'\n%sEOF\n" % (w, w, body)]:
+            self.assertFalse(self.call("Bash", {"command": cmd}), cmd)
+
+    def test_anything_but_newlines_after_the_end_line_keeps_the_body(self):
+        w, b = in_tree(""), "git commit --no-gpg-sign -m x"
+        for tail in ("\f", "\v", "\x1c", "\u00a0", "\r", " ", "\t", "\x1c" + b):
+            cmd = "cat > %sx_test.py <<'EOF'\n%s\nEOF\n%s\n" % (w, b, tail)
+            self.assertTrue(self.call("Bash", {"command": cmd}), repr(tail))
+        self.assertFalse(self.call("Bash", {"command": "cat > %sx_test.py <<'EOF'\n%s\nEOF\n\n\n" % (w, b)}))
+
     def test_the_interpreter_word_of_a_shebang_decides_not_the_whole_line(self):
         cmd = "\ngit commit --no-gpg-sign -m x\n"
         for line in ["#!/usr/bin/env -S python_unused=1 sh", "#!/opt/python/bin/sh", "#!/usr/bin/env PYTHONPATH=/x bash",
