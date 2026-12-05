@@ -12,6 +12,7 @@ import { useDMStore } from "@/store/dm.store";
 import { useTasksStore } from "@/store/tasks.store";
 import { useServers } from "@/hooks/use-servers";
 import { desde, iniciales } from "@/lib/desde";
+import InstallAppCard from "@/components/InstallAppCard";
 
 import { normalizeStatus, STATUS_LABEL_KEYS } from "@/types/report";
 import type { APIResponse } from "@/types/auth";
@@ -130,6 +131,8 @@ export default function Overview() {
             {fechaLarga(new Date())}
           </span>
         </div>
+
+        <InstallAppCard />
 
         <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(320px,1fr))]">
           <Tarjeta

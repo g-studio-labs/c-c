@@ -303,6 +303,14 @@ var catalogo = map[string]map[Locale]string{
 		EN: "The link is valid for 7 days and works once.",
 		ES: "El enlace vale 7 días y funciona una sola vez.",
 	},
+	"email.welcome.download": {
+		EN: "Prefer the desktop app?",
+		ES: "¿Prefieres la app de escritorio?",
+	},
+	"email.welcome.downloadLink": {
+		EN: "Download it",
+		ES: "Descárgala",
+	},
 	"email.invited.subject": {
 		EN: "{{inviter}} invited you to {{org}} on cac",
 		ES: "{{inviter}} te invitó a {{org}} en cac",
