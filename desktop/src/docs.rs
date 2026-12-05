@@ -351,6 +351,8 @@ pub struct DocsView {
     active_entry: Option<u32>,
     /// «Compartir con enlace» de la página que se lee, mientras está abierto.
     share_link: Option<(Entity<PageShare>, Subscription)>,
+    /// «Registrar una decisión», mientras está abierto.
+    decision: Option<(Entity<crate::decision_form::DecisionForm>, Subscription)>,
     /// El panel de respuestas de la página que se lee.
     responses: Option<(Entity<PointsPanel>, Subscription)>,
     /// Los gestos de la revisión, bajo la cabecera. Se crea la primera vez
@@ -445,12 +447,23 @@ impl DocsView {
             readings_of: String::new(),
             active_entry: None,
             share_link: None,
+            decision: None,
             responses: None,
             review: None,
         }
     }
 
     /// Abre «Compartir con enlace» para la página que se lee.
+    fn open_decision_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let form = cx.new(|cx| crate::decision_form::DecisionForm::new(crate::decision_form::DecisionTarget::Doc, window, cx));
+        let closed = cx.subscribe(&form, |this, _, _: &crate::decision_form::DecisionClosed, cx| {
+            this.decision = None;
+            cx.notify();
+        });
+        self.decision = Some((form, closed));
+        cx.notify();
+    }
+
     fn open_share_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let docs = Backend::snapshot(cx).read(cx).docs.clone();
         // La tarea que cita la página, si es una sola: a su gente se le avisa.
@@ -1904,7 +1917,7 @@ impl Render for DocsView {
         } else if on_page {
             None
         } else if on_decisions {
-            Some(foot_bar().child(ghost_button("doc-record-decision", Lucide::Gavel, tr(cx, "work:decisions.record"), cx).tooltip(not_yet(cx)).test_support()))
+            Some(foot_bar().child(ghost_button("doc-record-decision", Lucide::Gavel, tr(cx, "work:decisions.record"), cx).cursor_pointer().on_click(cx.listener(|this, _, window, cx| this.open_decision_form(window, cx))).test_support()))
         } else if has_text && editable {
             Some(foot_bar().child(edit_button()))
         } else {
@@ -2026,6 +2039,7 @@ impl Render for DocsView {
             .children(responses_panel)
             .children(question)
             .children(share_link)
+            .children(self.decision.as_ref().map(|(form, _)| div().id("doc-decision-over").absolute().inset_0().child(form.clone())))
     }
 }
 

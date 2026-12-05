@@ -29,6 +29,7 @@ pub mod doc_reading;
 pub mod doc_points;
 pub mod doc_responses;
 pub mod doc_share;
+pub mod decisions;
 pub mod docs;
 pub mod docs_panel;
 pub mod events;
@@ -51,6 +52,7 @@ pub mod prefs;
 pub mod prose;
 pub mod request_links;
 pub mod requests;
+pub mod search;
 pub mod session;
 pub mod storage;
 pub mod stream;
@@ -112,6 +114,8 @@ pub use doc_links::{doc_link, heading_slug, DocJump, DocLink, DocLinkFailure};
 pub use doc_pages::{DocBacklink, DocBacklinkRow, DocPage, DocPageCrumb, DocPageItem, DocPageLink, DocPageRow, DocPageView};
 pub use doc_reading::{decision_record_link, doc_active_entry, doc_headings, doc_pieces, DocEntryPlace, DocHeading, DocPiece, DocPieceEnd};
 pub use docs_panel::{doc_index, DocIndex, DocIndexRow, DocTreeItem, DocTreeRow};
+pub use decisions::DecisionDraft;
+pub use search::{search_ready, search_route, search_sections, snippet_parts, SearchHit, SearchKind, SearchResults, SearchRow, SearchSection, SnippetPart, SEARCH_MIN_CHARS};
 pub use docs::{doc_blocks, DocBlock, DocDecision, DocSection, DocTab, DocTarget, Docs, DocsState, DOC_TABS};
 pub use error::ApiError;
 pub use events::{Listener, NoListener};
@@ -175,7 +179,7 @@ pub use requests::{
     because_line, build_answer, class_is_shadow, class_label, elsewhere_label, request_outcome, waiting_label, ActionRecord, AgentRequest, AnswerDraft, AuthorityRule, rule_change, rule_replacement, RuleChange, MisroutedReason, PolicyMode, RequestContext, RequestMisrouted, RequestAnswer, RequestBody, RequestFile, RequestFileSlot, RequestFilter, RequestKind, RequestOption, RequestPaging, RequestPerson, RequestScope, RequestStatus, RequestStatusFilter,
     RequestTask, Requests, RequestsElsewhere, RequestsState,
 };
-pub use prefs::{first_spoken, folds_panel, is_dark, rail_slot, shortcut_text, KeysHeld, ThemePreference, WorkLayout};
+pub use prefs::{first_spoken, folds_panel, is_dark, opens_search, rail_slot, shortcut_text, KeysHeld, ThemePreference, WorkLayout};
 pub use session::Session;
 pub use tree::{
     can_edit_tree, clean_node_name, delete_notice, find_list, node_menu, tree_edit_phrase, DeleteNotice, NodeAction, TreeEditError, MAX_NODE_NAME,

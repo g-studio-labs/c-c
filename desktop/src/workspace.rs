@@ -224,6 +224,9 @@ pub struct Workspace {
     /// nueva, y eso enciende el punto del menú de la cuenta.
     pub(crate) connect: Entity<ConnectView>,
     connect_open: bool,
+    /// El buscador de la barra (⌘K), mientras está abierto.
+    palette: Option<Entity<crate::search::SearchPalette>>,
+    _on_palette: Option<Subscription>,
     /// El aviso de versión nueva de la app (`updater.rs`).
     updater: Entity<UpdateNotice>,
     /// El menú de la cuenta, abierto. Lo lleva esta vista y no el menú para
@@ -365,12 +368,34 @@ impl Workspace {
             was_picking: false,
             connect,
             connect_open: false,
+            palette: None,
+            _on_palette: None,
             updater,
             account_menu_open: false,
             _on_connect: on_connect,
             password: None,
             account_notice: None,
         }
+    }
+
+    /// Abre el buscador encima de todo, o lo cierra si ya estaba.
+    pub(crate) fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            self.close_search(window, cx);
+            return;
+        }
+        let palette = cx.new(|cx| crate::search::SearchPalette::new(window, cx));
+        self._on_palette = Some(cx.subscribe_in(&palette, window, |this, _, _: &crate::search::PaletteClosed, window, cx| this.close_search(window, cx)));
+        palette.update(cx, |palette, cx| palette.opened(window, cx));
+        self.palette = Some(palette);
+        cx.notify();
+    }
+
+    fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette = None;
+        self._on_palette = None;
+        window.focus(&self.focus_anchor, cx);
+        cx.notify();
     }
 
     /// Abre «Conectar Claude Code» encima de todo, y cierra el menú desde el
@@ -1507,15 +1532,14 @@ impl Workspace {
     }
 
     /// La barra de arriba de la app de siempre: el buscador en el centro y
-    /// la campana a la derecha (`AppLayout.tsx`). El buscador todavía no
-    /// abre nada en esta app, y lo dice al pasar el ratón; la campana cuenta
+    /// la campana a la derecha (`AppLayout.tsx`). El buscador abre el
+    /// de `search.rs`; la campana cuenta
     /// lo que hay sin leer y abre su panel (`inbox.rs`).
     fn render_top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (border, muted, surface, hover, foreground) = (theme.border, theme.muted_foreground, theme.muted, theme.accent, theme.foreground);
         let (primary, on_primary) = (theme.primary, theme.primary_foreground);
         let mono = theme.mono_font_family.clone();
-        let not_yet = tr(cx, "common:misc.notInThisApp");
         let unread = Backend::snapshot(cx).read(cx).counters.notifications;
         let bell_hint = counted_label(&tr(cx, "common:last.notifications"), unread);
         let inbox_open = self.inbox.open;
@@ -1574,7 +1598,8 @@ impl Workspace {
                     .child(Icon::new(IconName::Search).size_3p5().flex_none())
                     .child(div().flex_1().min_w_0().truncate().child(tr(cx, "common:palette.searchPlaceholder")))
                     .child(div().font_family(mono).text_size(px(10.)).opacity(0.7).child("⌘K"))
-                    .tooltip(move |window, cx| Tooltip::new(not_yet.clone()).build(window, cx))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_search(window, cx)))
                     .test_support(),
             )
             .child(div().flex_1())
@@ -2404,7 +2429,10 @@ impl Render for Workspace {
                 }
                 let held = event.keystroke.modifiers;
                 let held = cac_core::KeysHeld { secondary: held.secondary(cx), shift: held.shift, alt: held.alt };
-                if cac_core::folds_panel(&event.keystroke.key, held) {
+                if cac_core::opens_search(&event.keystroke.key, held) {
+                    this.toggle_search(window, cx);
+                    cx.stop_propagation();
+                } else if cac_core::folds_panel(&event.keystroke.key, held) {
                     this.toggle_panel(cx);
                     cx.stop_propagation();
                 } else if let Some(slot) = cac_core::rail_slot(&event.keystroke.key, held) {
@@ -2479,6 +2507,7 @@ impl Render for Workspace {
                     .children(task.map(|task| div().id("task-over").absolute().inset_0().occlude().child(task)))
                     // «Conectar Claude Code», encima de todo lo demás.
                     .children(self.connect_open.then(|| div().id("connect-over").absolute().inset_0().child(self.connect.clone())))
+                    .children(self.palette.clone().map(|palette| div().id("search-over").absolute().inset_0().child(palette)))
                     // «Hay una versión nueva», sin tapar nada: una tarjeta en la
                     // esquina, debajo de lo que se abre encima.
                     .child(self.updater.clone())
