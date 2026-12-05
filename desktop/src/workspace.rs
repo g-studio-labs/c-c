@@ -224,6 +224,9 @@ pub struct Workspace {
     /// nueva, y eso enciende el punto del menú de la cuenta.
     pub(crate) connect: Entity<ConnectView>,
     connect_open: bool,
+    /// El buscador de la barra (⌘K), mientras está abierto.
+    palette: Option<Entity<crate::search::SearchPalette>>,
+    _on_palette: Option<Subscription>,
     /// El aviso de versión nueva de la app (`updater.rs`).
     updater: Entity<UpdateNotice>,
     /// El menú de la cuenta, abierto. Lo lleva esta vista y no el menú para
@@ -258,6 +261,8 @@ pub struct Workspace {
     /// La sala de espera de las reuniones: el aviso de cada llegada y el
     /// fallo de una decisión.
     pub(crate) lobby: crate::voice_lobby::LobbyUi,
+    pub(crate) recording_ui: crate::voice_recording::RecordingUi,
+    pub(crate) audio_report: Option<(Entity<crate::voice_report::ReportDialog>, Subscription)>,
     /// El foco del selector de pantalla, que se le da al abrirse.
     picker_focus: FocusHandle,
     /// Las pestañas del canal que se mira, con la conversación dentro.
@@ -357,16 +362,40 @@ impl Workspace {
             voice_settings: Default::default(),
             ring: Default::default(),
             lobby: Default::default(),
+            recording_ui: Default::default(),
+            audio_report: None,
             picker_focus: cx.focus_handle(),
             was_picking: false,
             connect,
             connect_open: false,
+            palette: None,
+            _on_palette: None,
             updater,
             account_menu_open: false,
             _on_connect: on_connect,
             password: None,
             account_notice: None,
         }
+    }
+
+    /// Abre el buscador encima de todo, o lo cierra si ya estaba.
+    pub(crate) fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            self.close_search(window, cx);
+            return;
+        }
+        let palette = cx.new(|cx| crate::search::SearchPalette::new(window, cx));
+        self._on_palette = Some(cx.subscribe_in(&palette, window, |this, _, _: &crate::search::PaletteClosed, window, cx| this.close_search(window, cx)));
+        palette.update(cx, |palette, cx| palette.opened(window, cx));
+        self.palette = Some(palette);
+        cx.notify();
+    }
+
+    fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette = None;
+        self._on_palette = None;
+        window.focus(&self.focus_anchor, cx);
+        cx.notify();
     }
 
     /// Abre «Conectar Claude Code» encima de todo, y cierra el menú desde el
@@ -438,7 +467,7 @@ impl Workspace {
 
     /// Pone un aviso junto a la cuenta; el que no hace falta leer con calma se
     /// va solo.
-    fn say(&mut self, notice: AccountNotice, cx: &mut Context<Self>) {
+    pub(crate) fn say(&mut self, notice: AccountNotice, cx: &mut Context<Self>) {
         let fades = notice.fades;
         self.account_notice = Some(notice.clone());
         cx.notify();
@@ -1503,15 +1532,14 @@ impl Workspace {
     }
 
     /// La barra de arriba de la app de siempre: el buscador en el centro y
-    /// la campana a la derecha (`AppLayout.tsx`). El buscador todavía no
-    /// abre nada en esta app, y lo dice al pasar el ratón; la campana cuenta
+    /// la campana a la derecha (`AppLayout.tsx`). El buscador abre el
+    /// de `search.rs`; la campana cuenta
     /// lo que hay sin leer y abre su panel (`inbox.rs`).
     fn render_top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (border, muted, surface, hover, foreground) = (theme.border, theme.muted_foreground, theme.muted, theme.accent, theme.foreground);
         let (primary, on_primary) = (theme.primary, theme.primary_foreground);
         let mono = theme.mono_font_family.clone();
-        let not_yet = tr(cx, "common:misc.notInThisApp");
         let unread = Backend::snapshot(cx).read(cx).counters.notifications;
         let bell_hint = counted_label(&tr(cx, "common:last.notifications"), unread);
         let inbox_open = self.inbox.open;
@@ -1570,7 +1598,8 @@ impl Workspace {
                     .child(Icon::new(IconName::Search).size_3p5().flex_none())
                     .child(div().flex_1().min_w_0().truncate().child(tr(cx, "common:palette.searchPlaceholder")))
                     .child(div().font_family(mono).text_size(px(10.)).opacity(0.7).child("⌘K"))
-                    .tooltip(move |window, cx| Tooltip::new(not_yet.clone()).build(window, cx))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_search(window, cx)))
                     .test_support(),
             )
             .child(div().flex_1())
@@ -2293,6 +2322,7 @@ impl Render for Workspace {
         let screen_picker = self.render_screen_picker(&voice, stage_shown, window, cx);
         self.sync_ring(&voice, cx);
         self.sync_lobby(&voice, cx);
+        self.sync_recording(&voice, stage_shown, cx);
         self.video.update(cx, |wall, cx| wall.sync(&voice, stage_shown, cx));
         let stage: Option<AnyElement> = if stage_shown {
             let settings_button = crate::voice_settings::available(cx).then(|| {
@@ -2309,6 +2339,9 @@ impl Render for Workspace {
                 invite_panel: self.render_invite(cx),
                 ring_row: self.render_ring_row(&voice, cx),
                 lobby_row: self.render_lobby_row(&voice, cx),
+                recording_row: self.render_recording_row(&voice, cx),
+                record_button: self.render_record_button(&voice, cx),
+                report_button: Some(self.render_report_button(cx)),
                 screen_picker,
                 video: Some(self.video.clone()),
             };
@@ -2319,6 +2352,7 @@ impl Render for Workspace {
         let incoming = self.render_incoming(&voice, cx);
         let lobby_card = self.render_lobby_card(&voice, stage_shown, cx);
         let password = self.password.as_ref().map(|(dialog, _)| dialog.clone());
+        let audio_report = self.audio_report.as_ref().map(|(dialog, _)| dialog.clone());
         // Un clic en el panel que lleva a otra cosa cierra la pantalla de al
         // lado; cambiar de organización no.
         if self.aside.is_some() {
@@ -2395,7 +2429,10 @@ impl Render for Workspace {
                 }
                 let held = event.keystroke.modifiers;
                 let held = cac_core::KeysHeld { secondary: held.secondary(cx), shift: held.shift, alt: held.alt };
-                if cac_core::folds_panel(&event.keystroke.key, held) {
+                if cac_core::opens_search(&event.keystroke.key, held) {
+                    this.toggle_search(window, cx);
+                    cx.stop_propagation();
+                } else if cac_core::folds_panel(&event.keystroke.key, held) {
                     this.toggle_panel(cx);
                     cx.stop_propagation();
                 } else if let Some(slot) = cac_core::rail_slot(&event.keystroke.key, held) {
@@ -2470,11 +2507,13 @@ impl Render for Workspace {
                     .children(task.map(|task| div().id("task-over").absolute().inset_0().occlude().child(task)))
                     // «Conectar Claude Code», encima de todo lo demás.
                     .children(self.connect_open.then(|| div().id("connect-over").absolute().inset_0().child(self.connect.clone())))
+                    .children(self.palette.clone().map(|palette| div().id("search-over").absolute().inset_0().child(palette)))
                     // «Hay una versión nueva», sin tapar nada: una tarjeta en la
                     // esquina, debajo de lo que se abre encima.
                     .child(self.updater.clone())
                     .children(self.render_account_notice(cx))
                     .children(password.map(|dialog| div().id("password-over").absolute().inset_0().child(dialog)))
+                    .children(audio_report.map(|dialog| div().id("voice-report-over").absolute().inset_0().child(dialog)))
                     .children(picker.map(|picker| div().id("new-conversation-over").absolute().inset_0().child(picker)))
                     .children(guest.map(|guest| div().id("guest-call-over").absolute().inset_0().child(guest)))
                     // Quien espera para entrar a una reunión que te toca,

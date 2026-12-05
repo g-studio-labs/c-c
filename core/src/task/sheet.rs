@@ -385,6 +385,18 @@ impl Tasks {
         self.add_comment(body, (to_the_client && internal).then_some("internal")).await
     }
 
+    /// Comenta y registra una decisión en un gesto («Registrar una decisión»
+    /// junto a «Comentar»). El origen lo pone el servidor.
+    pub async fn say_and_decide(&self, body: &str, internal: bool, draft: &crate::decisions::DecisionDraft) -> Result<(), crate::ApiError> {
+        let body = body.trim();
+        if !says_something(body) {
+            return Err(super::refused("empty-comment", "A comment needs some text"));
+        }
+        let decision = draft.payload()?;
+        let to_the_client = self.state().detail.as_ref().is_some_and(client_reads);
+        self.add_comment_with(body, (to_the_client && internal).then_some("internal"), Some(decision)).await
+    }
+
     /// El detalle de la tarea abierta, dicho; `None` mientras no ha llegado.
     ///
     /// «Hoy» es el de la organización que se mira, no el de la máquina.

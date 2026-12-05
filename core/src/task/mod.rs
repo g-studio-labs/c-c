@@ -470,10 +470,19 @@ impl Tasks {
     /// Escribe un comentario en la tarea abierta. `visibility` sólo cuando
     /// alguien eligió (`internal` o `public`): sin ella decide el servidor.
     pub async fn add_comment(&self, body: &str, visibility: Option<&str>) -> Result<(), ApiError> {
+        self.add_comment_with(body, visibility, None).await
+    }
+
+    /// Lo mismo, con una decisión que viaja en la misma petición: son un solo
+    /// gesto, y partirlo deja a medias un registro del que no se puede borrar.
+    pub(crate) async fn add_comment_with(&self, body: &str, visibility: Option<&str>, decision: Option<serde_json::Value>) -> Result<(), ApiError> {
         let task_id = self.open_id()?;
         let mut payload = json!({ "body": body });
         if let Some(visibility) = visibility {
             payload["visibility"] = json!(visibility);
+        }
+        if let Some(decision) = decision {
+            payload["decision"] = decision;
         }
         let detail: TaskDetail =
             self.core.call("POST", &format!("/api/v1/tasks/{task_id}/comments"), Some(payload)).await?;

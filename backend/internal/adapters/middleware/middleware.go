@@ -452,6 +452,9 @@ var patWritable = []struct {
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/task-spaces/[^/]+/chat/?$`), domain.ScopeChatWrite},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/dm/open/?$`), domain.ScopeChatWrite},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/dm/[^/]+/messages/?$`), domain.ScopeChatWrite},
+	// Subir el fichero que el mensaje cita: sin esto send_message no adjunta.
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/task-spaces/[^/]+/chat/attachments/?$`), domain.ScopeChatWrite},
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/dm/[^/]+/attachments/?$`), domain.ScopeChatWrite},
 	// Corregir y retirar un mensaje propio de canal o de directo
 	// (command-and-control-547). Manage: pisa lo que ya se dijo. El servicio
 	// sigue exigiendo la autoría —también al token de un superadmin— y, para

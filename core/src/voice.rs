@@ -94,6 +94,11 @@ pub trait VoiceEngine: Send + Sync {
     /// Comparte esa fuente, o la que elija el sistema con `None`.
     fn share_screen(&self, _source: Option<ScreenSource>) {}
     fn stop_share(&self) {}
+    /// Lo que sabe el motor del audio ahora mismo, para «Reportar audio».
+    /// Un motor sin diagnóstico no lo da y el reporte lo dice.
+    fn audio_snapshot(&self) -> Option<crate::voice_report::AudioSnapshot> {
+        None
+    }
 }
 
 /// Una pantalla o una ventana que se puede compartir. `id` es del motor y
@@ -351,6 +356,19 @@ pub struct VoiceState {
     pub listen_only: Option<String>,
     pub deaf: bool,
     pub recording: Option<VoiceRecording>,
+    /// El servidor tiene la grabación montada para esta sala: sin ello no hay
+    /// botón (`call_recording`).
+    pub recording_enabled: bool,
+    /// Empezar o parar está en camino.
+    pub recording_busy: bool,
+    /// Por qué no se pudo empezar o parar (el código del servidor).
+    pub recording_error: Option<String>,
+    /// Pulsaste empezar y otra persona ya lo había hecho.
+    pub recording_note: Option<crate::call_recording::RecordingNote>,
+    /// La grabación cuya franja de aviso ya se leyó.
+    pub recording_seen: Option<String>,
+    /// Sube con cada `call:status`: quien lista grabaciones las vuelve a pedir.
+    pub recordings_rev: u64,
     pub error: Option<VoiceError>,
     /// A quién estás llamando.
     pub outgoing: Option<OutgoingRing>,
@@ -416,6 +434,12 @@ impl Default for VoiceState {
             listen_only: None,
             deaf: false,
             recording: None,
+            recording_enabled: false,
+            recording_busy: false,
+            recording_error: None,
+            recording_note: None,
+            recording_seen: None,
+            recordings_rev: 0,
             error: None,
             outgoing: None,
             incoming: None,
@@ -451,6 +475,7 @@ impl VoiceState {
             noise_suppression: self.noise_suppression,
             lobbies: self.lobbies.clone(),
             knocks: self.knocks.clone(),
+            recordings_rev: self.recordings_rev,
             ..VoiceState::default()
         }
     }
@@ -820,7 +845,7 @@ impl Voice {
         self.core.inner.listener.voice_changed(self.state());
     }
 
-    fn engine(&self) -> Option<Arc<dyn VoiceEngine>> {
+    pub(crate) fn engine(&self) -> Option<Arc<dyn VoiceEngine>> {
         self.data().engine.clone()
     }
 
@@ -961,6 +986,8 @@ impl Voice {
                 });
                 engine.watch_video(self.state().stage_open);
                 self.occupancy_soon();
+                // De esto depende que el botón de grabar exista.
+                self.load_recording_policy().await;
             }
             Err(code) => {
                 self.change(|state| *state = VoiceState { error: Some(VoiceError { code: code.clone(), message: code, space_id }), ..state.outside() });
