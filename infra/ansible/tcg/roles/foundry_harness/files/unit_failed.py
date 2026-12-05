@@ -28,16 +28,21 @@ def systemctl(action, *args):
     return {}
 
 
-def told_lately(outbox, unit, now):
-    stamp = os.path.join(outbox, ".unit-failed-" + unit)
+def told_lately(outbox, user, unit, now):
+    """The stamp holds the time of the last notice, per user: the same unit name exists for every orchestrator, and
+    one user can neither rewrite nor re-time another's file. A stamp that cannot be used means «not told»."""
+    stamp = os.path.join(outbox, ".unit-failed-%s-%s" % (re.sub(r"[^A-Za-z0-9_.-]", "_", user), unit))
     try:
-        if now - os.path.getmtime(stamp) < QUIET:
-            return True
+        with open(stamp) as f:
+            if now - float(f.read()) < QUIET:
+                return True
+    except (OSError, ValueError):
+        pass
+    try:
+        with open(stamp, "w") as f:
+            f.write(repr(now))
     except OSError:
         pass
-    with open(stamp, "w"):
-        pass
-    os.utime(stamp, (now, now))
     return False
 
 
@@ -64,9 +69,10 @@ def main(argv, outbox=None, user=None, run=systemctl, now=None):
         except (OSError, subprocess.SubprocessError) as e:
             print("unit_failed: could not schedule the retry: %s" % e, file=sys.stderr)
     os.makedirs(outbox, exist_ok=True)
-    if told_lately(outbox, unit, now):
+    user = user or os.environ.get("USER", "?")
+    if told_lately(outbox, user, unit, now):
         return 0
-    row = {"kind": "unit-failed", "unit": unit, "user": user or os.environ.get("USER", "?"), "stopped": stopped, "retry": retry,
+    row = {"kind": "unit-failed", "unit": unit, "user": user, "stopped": stopped, "retry": retry,
            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))}
     with open(os.path.join(outbox, "unit-failed-%d-%s.json" % (time.time_ns(), unit)), "w") as f:
         json.dump(row, f)
