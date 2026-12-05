@@ -408,7 +408,7 @@ M = [
     ('queue: migrations may come from any folder', FILES, 'apply_queue.py', 'if str(rel).strip("/") != "supabase/migrations":', 'if False:', 'apply_queue_test'),
     ('autobackup: DML through a view is backed up as the view', FILES, 'autobackup.py', "where c.relkind not in ('r', 'p') loop", 'where false loop', 'apply_queue_test'),
     ('autobackup: a rule on a touched table is not refused', FILES, 'autobackup.py', "and ru.rulename <> '_RETURN' loop", 'and false loop', 'apply_queue_test'),
-    ('autobackup: every trigger is skipped as an instrument', FILES, 'autobackup.py', "and t.tgfoid <> all(%(instruments)s) loop", 'and false loop', 'apply_queue_test'),
+    ('autobackup: every trigger is skipped as an instrument', FILES, 'autobackup.py', "and t.tgfoid <> all(%(instruments)s)\n", 'and false\n', 'apply_queue_test'),
     ('ensayo: its own instrument trigger is not left out of the check', FILES, 'autobackup.py', '    return backup.replace("<> all(%s)" % skip_sql(()), "<> all(%s)" % skip_sql(instruments), 1)', '    return backup', 'apply_queue_test'),
     ('ensayo: the service takes a package of any size', FILES, 'ensayo.py', '        if len(raw) > MAX_INPUT:', '        if False:', 'apply_queue_test'),
     ('ensayo: an answer without reasons counts as a verdict', FILES, 'ensayo.py', '    if "error" in answer or "reasons" not in answer:', '    if "error" in answer:', 'apply_queue_test'),
