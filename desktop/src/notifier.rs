@@ -53,6 +53,12 @@ pub(crate) fn show_knock(knock: &cac_core::GuestKnock, cx: &mut App) {
     });
 }
 
+/// Alguien empezó a grabar la llamada y quien la tiene minimizada no ve la
+/// franja ni el chip: es justo quien sigue hablando sin saberlo.
+pub(crate) fn show_recording_started(recording_id: &str, title: String, body: String, cx: &mut App) {
+    cx.show_system_notification(SystemNotification { tag: SharedString::from(format!("recording:{recording_id}")), title: title.into(), body: body.into(), actions: Vec::new() });
+}
+
 impl Global for Notifier {}
 
 /// Cuántas veces se trajo la ventana al frente: la plataforma de pruebas no

@@ -307,6 +307,23 @@ impl VoiceEngine for LiveVoice {
             })
         });
     }
+
+    fn audio_snapshot(&self) -> Option<cac_core::AudioSnapshot> {
+        let level = self.live()?.call.mic_level();
+        Some(cac_core::AudioSnapshot {
+            publishing: level.publishing,
+            frames_published: level.frames_published,
+            peak_permille: level.peak_permille,
+            last_capture_error: level.error,
+            input: level.input.map(|input| cac_core::InputFormatSnapshot {
+                device: input.device,
+                rate_hz: input.rate_hz,
+                channels: input.channels,
+                sample_format: input.sample_format,
+                matches_rate: input.matches_rate,
+            }),
+        })
+    }
 }
 
 impl Feeds for LiveVoice {

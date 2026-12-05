@@ -628,6 +628,21 @@ pub(crate) fn round_button(id: &'static str, icon: Lucide, label: String, active
     round(id, icon, label, active, cx)
 }
 
+/// El botón de grabar: un círculo relleno, y un cuadrado mientras se graba
+/// (como el de `VoiceControls.tsx`, que se dibuja porque el de lucide va en
+/// trazo). Gira mientras empezar o parar está en camino.
+pub(crate) fn record_button(recording: bool, busy: bool, cx: &App) -> Stateful<Div> {
+    let danger = cx.theme().danger;
+    let content = if busy {
+        div().id("voice-record-busy").child(Spinner::new().with_size(px(20.))).test_support().into_any_element()
+    } else if recording {
+        div().size(px(14.)).rounded(px(3.)).bg(danger).into_any_element()
+    } else {
+        div().size(px(16.)).rounded_full().bg(danger).into_any_element()
+    };
+    round_with("voice-record", content, tr(cx, if recording { "recordings:stop" } else { "recordings:record" }), recording, Tone::Danger, cx)
+}
+
 fn round(id: &'static str, icon: Lucide, label: String, active: bool, cx: &App) -> Stateful<Div> {
     round_with(id, Icon::new(icon).size_5().into_any_element(), label, active, Tone::Danger, cx)
 }
@@ -724,7 +739,7 @@ fn resolve_publishable(set: Option<Publishable>, system: impl FnOnce() -> Option
 }
 
 /// La barra de mandos: lo tuyo (micrófono, oír, ajustes) y colgar, aparte.
-fn controls(state: &VoiceState, settings: Option<AnyElement>, cx: &App) -> AnyElement {
+fn controls(state: &VoiceState, settings: Option<AnyElement>, record: Option<AnyElement>, report: Option<AnyElement>, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let (border, sidebar, danger, background) = (theme.border, theme.sidebar, theme.danger, theme.background);
     let (mic, deaf) = (state.mic, state.deaf);
@@ -780,6 +795,8 @@ fn controls(state: &VoiceState, settings: Option<AnyElement>, cx: &App) -> AnyEl
                 .on_click(|_, _, cx| Backend::core(cx).voice().toggle_share())
                 .test_support()
         }))
+        .children(record)
+        .children(report)
         .children(settings)
         .child(div().mx_1p5().h_7().w(px(1.)).bg(border))
         .child(
@@ -817,6 +834,12 @@ pub struct StageExtras {
     pub ring_row: Option<AnyElement>,
     /// Quién espera para entrar a esta reunión, encima de los mandos.
     pub lobby_row: Option<AnyElement>,
+    /// El aviso de que se graba, y lo que contestó empezar o parar
+    /// (`voice_recording.rs`).
+    pub recording_row: Option<AnyElement>,
+    /// Grabar y «Reportar audio», entre los mandos.
+    pub record_button: Option<AnyElement>,
+    pub report_button: Option<AnyElement>,
     /// Qué pantalla o ventana compartir (`voice_screen_picker.rs`).
     pub screen_picker: Option<AnyElement>,
     /// Los vídeos de la sala (`voice_video.rs`).
@@ -989,8 +1012,9 @@ pub fn stage(extras: StageExtras, cx: &App) -> AnyElement {
         .children(listening)
         .children(error)
         .children(extras.lobby_row)
+        .children(extras.recording_row)
         .children(extras.ring_row)
-        .child(controls(&state, extras.settings_button, cx))
+        .child(controls(&state, extras.settings_button, extras.record_button, extras.report_button, cx))
         .children(extras.invite_panel)
         .children(extras.settings_panel)
         .children(extras.screen_picker)
