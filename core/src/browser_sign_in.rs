@@ -17,6 +17,7 @@
 //! la tarea. Lo que vigila cada regla, en las pruebas de aquí abajo y en
 //! `tests/browser_sign_in.rs`.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -40,6 +41,11 @@ pub const MAX_REQUEST_LINE: usize = 8 * 1024;
 /// Cuánto espera una conexión a que llegue su línea. Una que se abre y no
 /// manda nada no puede tapar la vuelta de verdad.
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Cuántas conexiones se atienden a la vez. Con más abiertas, se deja de
+/// aceptar hasta que alguna acabe: nadie puede llenar la memoria abriendo
+/// sockets.
+const MAX_OPEN_VISITS: usize = 16;
 
 const BASE64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -134,39 +140,51 @@ impl Loopback {
     /// `deadline`. Una ruta que no es, un `state` ajeno o una línea sin fin
     /// se rechazan **sin dejar de escuchar**: una web cualquiera que dispare
     /// `127.0.0.1:<puerto>/callback?...` no tumba el intento.
+    ///
+    /// Cada conexión se atiende aparte: los navegadores abren sockets de más
+    /// (el *preconnect* de Chrome) que no mandan nada, y atendidas en fila
+    /// una muda retenía la vuelta de verdad hasta `CONNECTION_TIMEOUT`. Al
+    /// volver, las que queden se cortan con el `JoinSet`.
     pub async fn wait(self, state: &str, deadline: Instant) -> Result<String, LoopbackError> {
+        let Loopback { listener, done_page, .. } = self;
+        let page: Arc<str> = done_page.into();
+        let state: Arc<str> = state.into();
+        let mut visits = tokio::task::JoinSet::new();
         loop {
-            let accepted = tokio::time::timeout_at(deadline, self.listener.accept()).await;
-            let (stream, _) = match accepted {
-                Err(_) => return Err(LoopbackError::Expired),
-                Ok(Err(error)) => return Err(LoopbackError::Io(error.to_string())),
-                Ok(Ok(accepted)) => accepted,
-            };
-            let visit = tokio::time::timeout(CONNECTION_TIMEOUT, self.visit(stream, state)).await;
-            if let Ok(Visit::Code(code)) = visit {
-                return Ok(code);
+            tokio::select! {
+                Some(done) = visits.join_next(), if !visits.is_empty() => {
+                    if let Ok(Ok(Visit::Code(code))) = done {
+                        return Ok(code);
+                    }
+                }
+                accepted = listener.accept(), if visits.len() < MAX_OPEN_VISITS => {
+                    let (stream, _) = accepted.map_err(|error| LoopbackError::Io(error.to_string()))?;
+                    let (page, state) = (page.clone(), state.clone());
+                    visits.spawn(async move { tokio::time::timeout(CONNECTION_TIMEOUT, visit(stream, &state, &page)).await });
+                }
+                _ = tokio::time::sleep_until(deadline) => return Err(LoopbackError::Expired),
             }
         }
     }
+}
 
-    async fn visit(&self, mut stream: TcpStream, state: &str) -> Visit {
-        let Some(line) = read_request_line(&mut stream).await else {
+async fn visit(mut stream: TcpStream, state: &str, done_page: &str) -> Visit {
+    let Some(line) = read_request_line(&mut stream).await else {
+        respond(&mut stream, "400 Bad Request", "").await;
+        return Visit::Refused;
+    };
+    match callback_code(&line, state) {
+        Callback::Code(code) => {
+            respond(&mut stream, "200 OK", done_page).await;
+            Visit::Code(code)
+        }
+        Callback::NotHere => {
+            respond(&mut stream, "404 Not Found", "").await;
+            Visit::Refused
+        }
+        Callback::Refused => {
             respond(&mut stream, "400 Bad Request", "").await;
-            return Visit::Refused;
-        };
-        match callback_code(&line, state) {
-            Callback::Code(code) => {
-                respond(&mut stream, "200 OK", &self.done_page).await;
-                Visit::Code(code)
-            }
-            Callback::NotHere => {
-                respond(&mut stream, "404 Not Found", "").await;
-                Visit::Refused
-            }
-            Callback::Refused => {
-                respond(&mut stream, "400 Bad Request", "").await;
-                Visit::Refused
-            }
+            Visit::Refused
         }
     }
 }
@@ -517,6 +535,30 @@ mod tests {
         let mut answer = String::new();
         let _ = stream.read_to_string(&mut answer).await;
         assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
+
+        assert!(get(port, "/callback?code=ok&state=s").await.unwrap().starts_with("HTTP/1.1 200"));
+        assert_eq!(waiting.await.unwrap(), Ok("ok".into()));
+    }
+
+    /// Rotura que atrapa: atender las conexiones en fila. Una que se abre y
+    /// no manda nada (el *preconnect* de un navegador) retenía a las demás
+    /// hasta que vencía su plazo, y la vuelta de verdad esperaba con ella.
+    /// En fila, la muda se suelta (se cierra) antes de contestar a la
+    /// siguiente; atendidas aparte, sigue abierta cuando la otra ya tiene
+    /// respuesta.
+    #[tokio::test]
+    async fn a_silent_connection_does_not_hold_up_the_way_back() {
+        let loopback = Loopback::bind().await.unwrap();
+        let port = loopback.port();
+        let waiting = tokio::spawn(async move { loopback.wait("s", soon()).await });
+
+        let silent = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        assert!(get(port, "/callback?code=evil&state=other").await.unwrap().starts_with("HTTP/1.1 400"));
+        let mut byte = [0u8; 1];
+        match silent.try_read(&mut byte) {
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            other => panic!("la muda ya se había soltado cuando la otra tuvo respuesta: {other:?}"),
+        }
 
         assert!(get(port, "/callback?code=ok&state=s").await.unwrap().starts_with("HTTP/1.1 200"));
         assert_eq!(waiting.await.unwrap(), Ok("ok".into()));
