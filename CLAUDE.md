@@ -463,7 +463,7 @@ donde se abre; los scripts buscan la raíz con git.
 orquestador reparte y no implementa, `builder` escribe en Sonnet (en Opus si
 toca auth, las máquinas de estados, migraciones o concurrencia del core) en su
 propio worktree, `reviewer` revisa en Opus sin ver el resumen del builder, y
-sólo con PASA entra en el lote que el orquestador junta y compila **una sola vez** antes de subir a `main` (builders y reviewers sólo corren sus propias pruebas: varias suites a la vez saturan la CPU). Los dos dejan su informe en la tarea. Los de
+sólo con PASA entra en el lote que el orquestador junta y compila **una sola vez** antes de encolar sus PR hacia `main` (builders y reviewers sólo corren sus propias pruebas: varias suites a la vez saturan la CPU). Los dos dejan su informe en la tarea. Los de
 `.claude/agents/` ganan a los globales del mismo nombre (`~/.claude/agents/`).
 
 ## Soltar una release
@@ -506,7 +506,7 @@ la `ref` lista). `cac#N` se sigue entendiendo, pero ya no se escribe.
 - **El texto que lee una persona no es código**: va en su idioma, y vive en los
   catálogos de `app/src/locales/`, nunca en un identificador.
 - Commits de una sola línea, sin trailers ni líneas de atribución, firmados.
-- Se commitea directo a `main`.
+- Nada entra a `main` sin PR: el ruleset «main merge gate» rechaza el push directo y pide el check `harness`; se fusiona por la cola de fusión (squash), que corre las mutaciones una vez por tanda. Quitarlo es borrar ese ruleset en la configuración del repo.
 - `STATUS.md` es el doc de seguimiento: actualízalo al empezar o terminar algo,
   o al cambiar de rumbo.
 

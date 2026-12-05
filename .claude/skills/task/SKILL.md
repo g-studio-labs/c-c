@@ -91,16 +91,20 @@ git worktree add .claude/worktrees/integrate -b integrate origin/main
 cd .claude/worktrees/integrate
 git cherry-pick <commits de cada rama con PASA, en orden>   # o merge de cada rama
 scripts/test-changed.sh --since origin/main                 # una sola corrida
-git push origin HEAD:main
+# `main` no acepta push directo (ruleset «main merge gate»): cada rama con PASA entra por su PR y la cola de fusión.
+git push origin <rama>                                                                # una vez por rama del lote: el builder no empuja
+gh pr create --base main --head <rama> --title "<su commit de una línea>" --body ""
+gh pr merge <PR> --squash --auto                                                       # entra a la cola al quedar verde
 ```
 
+- La cola agrupa los PR encolados, corre el check `harness` sobre el grupo y fusiona con squash; el que rompe el grupo sale solo de la cola y vuelve a su builder. Con `--auto` el PR entra a la cola solo cuando sus checks quedan en verde (auto-merge está activo en el repo desde el 05-dic-2026; si se apaga, `gh pr merge --squash` sólo encola uno que ya está verde).
 - Junta lo que haya con PASA en ese momento; no esperes a una tarea lenta si las demás ya están.
 - Si la puerta sale en rojo, `test-changed.sh` dice qué suite: averigua de qué rama viene (`git log` de los ficheros), quita esa rama del lote y devuélvesela a su builder con el fallo; el resto sale.
 - Si un cherry-pick choca, esa rama vuelve a su builder para rebasarla; el resto sale.
 - Go necesita su base desechable; para la puerta, una rápida: `docker run -d --rm --name cac-gate-pg --tmpfs /var/lib/postgresql/data -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=cac -p 127.0.0.1:55499:5432 postgres:16 -c fsync=off -c synchronous_commit=off -c full_page_writes=off` (en disco, `service` tarda ~10 min aquí; en CI, 72 s).
 - Un worktree nuevo no tiene `app/node_modules`: enlázalo antes (`ln -s ~/projects/personal/guz-studio/cac/app/node_modules app/node_modules`) o la app sale en rojo por entorno (`tsc` no existe), no por código. Bórralo antes de subir.
 - Si la puerta sale en rojo por algo de una línea (un log en castellano que atrapa `TestElServidorNoEscribeEnCastellano`), arréglalo en la rama de su tarea con un commit propio y repite la puerta con lo que haya aprobado entretanto: una corrida más, no una sesión más.
-- Después borra los worktrees y ramas de lo que salió, y para la base de la puerta.
+- Cuando la cola ya fusionó cada PR (`gh pr view <PR> --json state` dice `MERGED`), borra los worktrees y ramas de lo que salió, y para la base de la puerta. Borrar la rama de un PR que sigue en la cola lo cierra.
 
 ## 7. Cerrar
 

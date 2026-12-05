@@ -30,14 +30,19 @@ no tiene pruebas en el CI: `cargo check` es la única red. Ojo también: en loca
 las pruebas del backend que necesitan Postgres se *saltan* sin `DB_HOST`, así que
 un verde no quiere decir que se hayan corrido todas.
 
-## 2 · Empujar, y esperar el verde del backend
+## 2 · Entrar a `main` por la cola, y esperar el verde del backend
+
+`main` no acepta push directo (ruleset «main merge gate»): lo que va en la release entra por un PR y la cola de fusión.
 
 ```sh
-git push
-gh run watch --exit-status
+git push origin HEAD:<rama>
+gh pr create --base main --head <rama> --title "<el commit de una línea>" --body ""
+gh pr merge <PR> --squash --auto     # entra a la cola al quedar verde
+gh pr view <PR> --json state         # hasta que diga MERGED
+gh run watch --exit-status           # la corrida de `backend.yml` sobre main
 ```
 
-Si el push tocó `backend/**`, `backend.yml` construye la imagen y **despliega a
+Si el PR tocó `backend/**`, al fusionarlo la cola `backend.yml` construye la imagen y **despliega a
 k8s**. Hay que esperar a que termine en verde antes de seguir. Cortar la release
 de la app mientras el backend está a medias es exactamente el fallo que este
 orden evita.
@@ -64,7 +69,7 @@ migración de GORM hubiera reventado, el pod no estaría contestando.
 **Antes de cortar, se pregunta a jose. Siempre.** Di qué versión sería y qué
 lleva, y espera el sí. Mientras se trabaja van saliendo cosas pequeñas, y una
 release cortada sin preguntar las deja fuera y obliga a otra de ~40 min (así
-salió la v1.25.0, el 29-oct-2026). Commit, push y el despliegue del backend no
+salió la v1.25.0, el 29-oct-2026). Commit, PR, encolarlo y el despliegue del backend no
 se preguntan; el corte, sí.
 
 **Cuándo:** con una feature (o un plan de tandas) **terminada**, juntando lo
