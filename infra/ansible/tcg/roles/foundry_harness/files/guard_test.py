@@ -544,7 +544,8 @@ class TestFilesAndProse(unittest.TestCase):
                     "tee -p %sx_test.py <<'EOF'\n%s\nEOF\n" % (w, b),
                     "tee -i %sx_test.py <<'EOF'\n%s\nEOF\n" % (w, b),
                     "tee -- %sx_test.py -/../run <<'EOF'\n%s\nEOF\n" % (w, b),
-                    "tee %sx_test.py <<'EOF' 1>&2\n%s\nEOF\n" % (w, b)]:
+                    "tee %sx_test.py <<'EOF' 1>&2\n%s\nEOF\n" % (w, b),
+                    "env %sx_test.py > %sy_test.py <<'EOF'\n%s\nEOF\n" % (w, w, b)]:
             self.assertTrue(self.call("Bash", {"command": cmd}), repr(cmd))
 
     def test_the_interpreter_word_of_a_shebang_decides_not_the_whole_line(self):
