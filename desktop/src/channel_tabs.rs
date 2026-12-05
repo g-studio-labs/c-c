@@ -77,6 +77,9 @@ pub struct ChannelTabsView {
     links: PagedTab<ChatLinkItem>,
     hits: PagedTab<ChatMessage>,
     recordings: RecordingList,
+    /// Cuántos `call:status` se han visto: si sube con Grabaciones abierto,
+    /// «procesando…» pasa a reproducible sin recargar.
+    recordings_rev: u64,
     thumbs: Thumbs,
     notice: Option<(u64, String)>,
     notices: u64,
@@ -112,6 +115,7 @@ impl ChannelTabsView {
             links: PagedTab::default(),
             hits: PagedTab::default(),
             recordings: RecordingList::default(),
+            recordings_rev: Backend::core(cx).voice().state().recordings_rev,
             thumbs: Thumbs::default(),
             notice: None,
             notices: 0,
@@ -815,6 +819,13 @@ impl Render for ChannelTabsView {
         };
         if space_id != self.space_id {
             self.follow_channel(space_id, window, cx);
+        }
+        let rev = Backend::core(cx).voice().state().recordings_rev;
+        if rev != self.recordings_rev {
+            self.recordings_rev = rev;
+            if self.tab == ChannelTab::Recordings {
+                self.load_recordings(cx);
+            }
         }
         // Si deja de grabar estando en su pestaña, se vuelve a la conversación.
         if self.tab == ChannelTab::Recordings && !self.recordings_enabled {

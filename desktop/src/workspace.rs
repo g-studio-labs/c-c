@@ -258,6 +258,8 @@ pub struct Workspace {
     /// La sala de espera de las reuniones: el aviso de cada llegada y el
     /// fallo de una decisión.
     pub(crate) lobby: crate::voice_lobby::LobbyUi,
+    pub(crate) recording_ui: crate::voice_recording::RecordingUi,
+    pub(crate) audio_report: Option<(Entity<crate::voice_report::ReportDialog>, Subscription)>,
     /// El foco del selector de pantalla, que se le da al abrirse.
     picker_focus: FocusHandle,
     /// Las pestañas del canal que se mira, con la conversación dentro.
@@ -357,6 +359,8 @@ impl Workspace {
             voice_settings: Default::default(),
             ring: Default::default(),
             lobby: Default::default(),
+            recording_ui: Default::default(),
+            audio_report: None,
             picker_focus: cx.focus_handle(),
             was_picking: false,
             connect,
@@ -438,7 +442,7 @@ impl Workspace {
 
     /// Pone un aviso junto a la cuenta; el que no hace falta leer con calma se
     /// va solo.
-    fn say(&mut self, notice: AccountNotice, cx: &mut Context<Self>) {
+    pub(crate) fn say(&mut self, notice: AccountNotice, cx: &mut Context<Self>) {
         let fades = notice.fades;
         self.account_notice = Some(notice.clone());
         cx.notify();
@@ -2293,6 +2297,7 @@ impl Render for Workspace {
         let screen_picker = self.render_screen_picker(&voice, stage_shown, window, cx);
         self.sync_ring(&voice, cx);
         self.sync_lobby(&voice, cx);
+        self.sync_recording(&voice, stage_shown, cx);
         self.video.update(cx, |wall, cx| wall.sync(&voice, stage_shown, cx));
         let stage: Option<AnyElement> = if stage_shown {
             let settings_button = crate::voice_settings::available(cx).then(|| {
@@ -2309,6 +2314,9 @@ impl Render for Workspace {
                 invite_panel: self.render_invite(cx),
                 ring_row: self.render_ring_row(&voice, cx),
                 lobby_row: self.render_lobby_row(&voice, cx),
+                recording_row: self.render_recording_row(&voice, cx),
+                record_button: self.render_record_button(&voice, cx),
+                report_button: Some(self.render_report_button(cx)),
                 screen_picker,
                 video: Some(self.video.clone()),
             };
@@ -2319,6 +2327,7 @@ impl Render for Workspace {
         let incoming = self.render_incoming(&voice, cx);
         let lobby_card = self.render_lobby_card(&voice, stage_shown, cx);
         let password = self.password.as_ref().map(|(dialog, _)| dialog.clone());
+        let audio_report = self.audio_report.as_ref().map(|(dialog, _)| dialog.clone());
         // Un clic en el panel que lleva a otra cosa cierra la pantalla de al
         // lado; cambiar de organización no.
         if self.aside.is_some() {
@@ -2475,6 +2484,7 @@ impl Render for Workspace {
                     .child(self.updater.clone())
                     .children(self.render_account_notice(cx))
                     .children(password.map(|dialog| div().id("password-over").absolute().inset_0().child(dialog)))
+                    .children(audio_report.map(|dialog| div().id("voice-report-over").absolute().inset_0().child(dialog)))
                     .children(picker.map(|picker| div().id("new-conversation-over").absolute().inset_0().child(picker)))
                     .children(guest.map(|guest| div().id("guest-call-over").absolute().inset_0().child(guest)))
                     // Quien espera para entrar a una reunión que te toca,

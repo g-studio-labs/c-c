@@ -70,6 +70,8 @@ mod thumbs;
 mod voice;
 mod voice_engine;
 mod voice_lobby;
+mod voice_recording;
+mod voice_report;
 mod voice_ring;
 mod voice_screen_picker;
 mod voice_settings;
