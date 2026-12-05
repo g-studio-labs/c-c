@@ -1071,3 +1071,84 @@ async fn the_waiting_room() {
     rig.core.voice().leave().await;
     assert!(state(&rig).lobbies.iter().any(|lobby| lobby.invite_id == "m8"), "colgar no se lleva la espera de tu reunión");
 }
+
+/// El chat de la llamada: al entrar se pide, `call:message` de esta llamada
+/// lo vuelve a pedir (sin duplicar) y cuenta lo que no es tuyo mientras el
+/// panel está cerrado, el de otra llamada no hace nada, escribir y retirar
+/// llaman a su ruta, y colgar lo vacía.
+///
+/// Roturas que atrapa: no pedir el chat al entrar; atender el aviso de otra
+/// llamada; duplicar al repetirse el aviso; contar el historial o lo tuyo como
+/// no leído; no vaciar el chat al colgar; escribir sin recargar.
+#[tokio::test]
+async fn the_call_chat() {
+    let rig = rig().await;
+    let message = |id: &str, by: &str, body: &str| json!({ "id": id, "sessionId": "cs1", "authorUserId": by, "authorName": by, "body": body, "createdAt": "2026-12-05T10:00:00Z" });
+    let first = json!([message("c1", "u2", "hola")]);
+    let later = json!([message("c1", "u2", "hola"), message("c2", "u2", "¿me oyen?"), message("c3", "u1", "sí")]);
+    Mock::given(method("GET")).and(path("/api/v1/call-sessions/cs1/messages")).respond_with(ok(first)).up_to_n_times(1).mount(&rig.server).await;
+    Mock::given(method("GET")).and(path("/api/v1/call-sessions/cs1/messages")).respond_with(ok(later)).mount(&rig.server).await;
+    Mock::given(method("POST")).and(path("/api/v1/call-sessions/cs1/messages")).respond_with(ok(json!(null))).mount(&rig.server).await;
+    Mock::given(method("DELETE")).and(path("/api/v1/call-sessions/cs1/messages/c3")).respond_with(ok(json!(null))).mount(&rig.server).await;
+    async fn reads(rig: &Rig) -> usize {
+        requests(&rig.server, "GET", "/api/v1/call-sessions/cs1/messages").await.len()
+    }
+
+    rig.core.voice().join_meeting("m1").await;
+    let now = state(&rig);
+    assert_eq!(now.chat.messages.len(), 1, "se pide al entrar");
+    assert_eq!(now.chat.unread, 0, "el historial no es una novedad");
+
+    rig.core.stream().deliver(event("call:message", json!({ "sessionId": "otra" })));
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert_eq!(reads(&rig).await, 1, "el aviso de otra llamada no se atiende");
+
+    rig.core.stream().deliver(event("call:message", json!({ "sessionId": "cs1" })));
+    wait_until("el chat nuevo", || state(&rig).chat.messages.len() == 3).await;
+    rig.core.stream().deliver(event("call:message", json!({ "sessionId": "cs1" })));
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(reads(&rig).await >= 3, "se volvió a pedir");
+    let now = state(&rig);
+    assert_eq!(now.chat.messages.len(), 3, "repetir el aviso no duplica");
+    assert_eq!(now.chat.unread, 1, "uno de otro; el tuyo y el historial no");
+
+    rig.core.voice().set_chat_open(true);
+    assert_eq!(state(&rig).chat.unread, 0, "abrir el panel lo deja leído");
+
+    rig.core.voice().send_chat("  buenas  ").await.unwrap();
+    assert_eq!(requests(&rig.server, "POST", "/api/v1/call-sessions/cs1/messages").await, [json!({ "body": "buenas" })]);
+    rig.core.voice().send_chat("   ").await.unwrap();
+    assert_eq!(requests(&rig.server, "POST", "/api/v1/call-sessions/cs1/messages").await.len(), 1, "lo vacío no se manda");
+    rig.core.voice().withdraw_chat("c3").await.unwrap();
+    assert_eq!(requests(&rig.server, "DELETE", "/api/v1/call-sessions/cs1/messages/c3").await.len(), 1);
+
+    rig.core.voice().leave().await;
+    assert!(state(&rig).chat.messages.is_empty(), "colgar vacía el chat");
+}
+
+/// Reaccionar se ve al momento y, si el servidor dice que no, vuelve atrás.
+///
+/// Roturas que atrapa: esperar al servidor para pintarla; no deshacerla al
+/// fallar; mandar un emoji que el servidor no acepta.
+#[tokio::test]
+async fn a_call_chat_reaction_is_instant_and_undone_on_failure() {
+    let rig = rig().await;
+    let hello = json!([{ "id": "c1", "sessionId": "cs1", "authorUserId": "u2", "authorName": "Luis", "body": "hola", "createdAt": "2026-12-05T10:00:00Z" }]);
+    Mock::given(method("GET")).and(path("/api/v1/call-sessions/cs1/messages")).respond_with(ok(hello)).mount(&rig.server).await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/call-sessions/cs1/messages/c1/reactions"))
+        .respond_with(ResponseTemplate::new(500).set_body_json(json!({ "success": false, "error": "internal", "message": "boom" })))
+        .up_to_n_times(1)
+        .mount(&rig.server)
+        .await;
+    Mock::given(method("POST")).and(path("/api/v1/call-sessions/cs1/messages/c1/reactions")).respond_with(ok(json!(null))).mount(&rig.server).await;
+    rig.core.voice().join_meeting("m1").await;
+
+    assert!(rig.core.voice().react_chat("c1", "👍", true).await.is_err());
+    assert!(state(&rig).chat.messages[0].reactions.is_empty(), "el servidor dijo que no");
+    rig.core.voice().react_chat("c1", "👍", true).await.unwrap();
+    let mine = &state(&rig).chat.messages[0].reactions;
+    assert_eq!((mine[0].emoji.as_str(), mine[0].count, mine[0].mine), ("👍", 1, true));
+    rig.core.voice().react_chat("c1", "💩", true).await.unwrap();
+    assert_eq!(requests(&rig.server, "POST", "/api/v1/call-sessions/cs1/messages/c1/reactions").await.len(), 2, "un emoji fuera del juego no sale");
+}

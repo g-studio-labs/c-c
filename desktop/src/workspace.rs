@@ -258,6 +258,8 @@ pub struct Workspace {
     /// La sala de espera de las reuniones: el aviso de cada llegada y el
     /// fallo de una decisión.
     pub(crate) lobby: crate::voice_lobby::LobbyUi,
+    /// El chat de la llamada: la caja, la reacción en elección, el fallo.
+    pub(crate) call_chat: crate::voice_chat::CallChatUi,
     /// El foco del selector de pantalla, que se le da al abrirse.
     picker_focus: FocusHandle,
     /// Las pestañas del canal que se mira, con la conversación dentro.
@@ -357,6 +359,7 @@ impl Workspace {
             voice_settings: Default::default(),
             ring: Default::default(),
             lobby: Default::default(),
+            call_chat: Default::default(),
             picker_focus: cx.focus_handle(),
             was_picking: false,
             connect,
@@ -2294,6 +2297,7 @@ impl Render for Workspace {
         self.sync_ring(&voice, cx);
         self.sync_lobby(&voice, cx);
         self.video.update(cx, |wall, cx| wall.sync(&voice, stage_shown, cx));
+        let chat_panel = self.render_call_chat(&voice, stage_shown, window, cx);
         let stage: Option<AnyElement> = if stage_shown {
             let settings_button = crate::voice_settings::available(cx).then(|| {
                 // Sin el rojo de «activo»: abierto no es silenciado.
@@ -2309,6 +2313,7 @@ impl Render for Workspace {
                 invite_panel: self.render_invite(cx),
                 ring_row: self.render_ring_row(&voice, cx),
                 lobby_row: self.render_lobby_row(&voice, cx),
+                chat_panel,
                 screen_picker,
                 video: Some(self.video.clone()),
             };

@@ -69,6 +69,7 @@ mod ui_rules;
 mod thumbs;
 mod voice;
 mod voice_engine;
+mod voice_chat;
 mod voice_lobby;
 mod voice_ring;
 mod voice_screen_picker;
