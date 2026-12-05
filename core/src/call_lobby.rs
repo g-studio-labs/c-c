@@ -10,6 +10,8 @@
 //! Lo que llegó antes de entrar no vino por evento: al entrar a la reunión (y
 //! al volver el stream) se pide la lista al servidor.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
@@ -39,6 +41,8 @@ pub struct MeetingLobby {
 
 /// Alguien acaba de llamar a la puerta de una reunión que te toca (estás en
 /// ella o la creaste). Quien pinta da un aviso del sistema por cada `guest.id`.
+/// Van en una lista (`VoiceState.knocks`) y no en un solo hueco: dos
+/// llegadas antes de un pintado darían un solo aviso.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct GuestKnock {
@@ -58,8 +62,14 @@ struct Knock {
     status: String,
 }
 
+/// Cuántas llegadas sin pintar se guardan. Quien pinta se queda con las que
+/// no ha anunciado; el tope sólo evita que crezca sin fin con la app sin
+/// pintar.
+const KNOCKS_KEPT: usize = 16;
+
 /// Quitar a alguien de la espera. Una reunión que se queda sin nadie se va.
 fn drop_guest(state: &mut VoiceState, invite_id: &str, guest_id: &str) {
+    state.knocks.retain(|knock| knock.invite_id != invite_id || knock.guest.id != guest_id);
     for lobby in state.lobbies.iter_mut().filter(|lobby| lobby.invite_id == invite_id) {
         lobby.guests.retain(|guest| guest.id != guest_id);
     }
@@ -81,18 +91,28 @@ pub fn lobbies_for(state: &VoiceState, me: &str) -> Vec<MeetingLobby> {
 }
 
 impl Voice {
-    /// Pide quién espera en la reunión en la que estás. Reemplaza la lista:
-    /// es la del servidor, y lo que se decidió durante un corte ya no está.
+    /// Pide quién espera en la reunión en la que estás. Reemplaza la lista
+    /// por la del servidor (lo que se decidió durante un corte ya no está),
+    /// más quien llamó a la puerta mientras la petición iba de camino: la
+    /// respuesta se calculó antes de que llegara.
     pub async fn load_lobby(&self) {
         let state = self.state();
         let Some(invite) = state.meet_id.clone().filter(|_| state.phase != VoicePhase::Out) else {
             return;
         };
-        let Ok(guests) = self.core.get_list::<WaitingGuest>(&format!("/api/v1/call-invites/{invite}/guests")).await else {
+        let before: HashSet<String> = state.lobbies.iter().filter(|lobby| lobby.invite_id == invite).flat_map(|lobby| lobby.guests.iter().map(|guest| guest.id.clone())).collect();
+        let Ok(mut guests) = self.core.get_list::<WaitingGuest>(&format!("/api/v1/call-invites/{invite}/guests")).await else {
             return;
         };
         self.change(|state| {
             let known = state.lobbies.iter().find(|lobby| lobby.invite_id == invite).cloned();
+            if let Some(lobby) = &known {
+                for guest in &lobby.guests {
+                    if !before.contains(&guest.id) && !guests.iter().any(|known| known.id == guest.id) {
+                        guests.push(guest.clone());
+                    }
+                }
+            }
             state.lobbies.retain(|lobby| lobby.invite_id != invite);
             if guests.is_empty() {
                 return;
@@ -155,7 +175,9 @@ impl Voice {
             }
             lobby.guests.push(knock.guest.clone());
             if here || (!me.is_empty() && knock.created_by == me) {
-                state.knock = Some(GuestKnock { invite_id: knock.invite_id, title: knock.title, guest: knock.guest });
+                state.knocks.push(GuestKnock { invite_id: knock.invite_id, title: knock.title, guest: knock.guest });
+                let extra = state.knocks.len().saturating_sub(KNOCKS_KEPT);
+                state.knocks.drain(..extra);
             }
         });
     }

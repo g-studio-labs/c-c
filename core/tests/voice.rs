@@ -10,6 +10,10 @@ use serde_json::{json, Value};
 use wiremock::matchers::{method, path, path_regex};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+#[path = "support/gated.rs"]
+mod gated;
+use gated::{Gate, GatedProxy};
+
 #[derive(Default)]
 struct MemoryStorage(Mutex<HashMap<String, String>>);
 
@@ -109,6 +113,7 @@ fn source(id: &str) -> ScreenSource {
 
 struct Rig {
     server: MockServer,
+    _proxy: Option<GatedProxy>,
     core: Core,
     engine: Arc<FakeEngine>,
     storage: Arc<MemoryStorage>,
@@ -130,6 +135,15 @@ async fn rig() -> Rig {
 }
 
 async fn rig_polling_every(every: Duration) -> Rig {
+    rig_with(every, false).await
+}
+
+/// Con un proxy delante que retiene las respuestas que la prueba pida.
+async fn rig_through_gate() -> Rig {
+    rig_with(Duration::from_millis(60), true).await
+}
+
+async fn rig_with(every: Duration, gated: bool) -> Rig {
     let server = MockServer::start().await;
     let org = json!({ "id": "o1", "name": "Org", "slug": "o1", "role": "member", "memberCount": 2, "createdAt": "2026-06-09T12:00:00Z" });
     Mock::given(method("GET")).and(path("/api/v1/organizations/")).respond_with(ok(json!([org]))).mount(&server).await;
@@ -146,7 +160,8 @@ async fn rig_polling_every(every: Duration) -> Rig {
         .mount(&server)
         .await;
 
-    let mut config = Config::new(server.uri());
+    let proxy = gated.then(|| GatedProxy::start(server.uri()));
+    let mut config = Config::new(proxy.as_ref().map_or_else(|| server.uri(), GatedProxy::uri));
     config.voice_presence_every = every;
     config.ring_for = RING_FOR;
     let storage = Arc::new(MemoryStorage::default());
@@ -156,7 +171,7 @@ async fn rig_polling_every(every: Duration) -> Rig {
     core.orgs().load().await;
     let engine = Arc::new(FakeEngine::default());
     core.set_voice_engine(engine.clone());
-    Rig { server, core, engine, storage }
+    Rig { server, _proxy: proxy, core, engine, storage }
 }
 
 fn state(rig: &Rig) -> VoiceState {
@@ -1008,13 +1023,19 @@ async fn the_chosen_camera_is_remembered() {
     assert_eq!((choices.camera.as_deref(), choices.input.as_deref()), (Some("Integrated Camera"), Some("alsa:mic")));
 }
 
+fn knocked(state: &VoiceState) -> Vec<String> {
+    state.knocks.iter().map(|knock| knock.guest.id.clone()).collect()
+}
+
 /// La sala de espera de una reunión: al entrar se pide quién esperaba ya;
 /// `call:knock` con «waiting» añade (y avisa si te toca), con otro estado
 /// quita; admitir y rechazar llaman a su ruta y quitan, y un 409
 /// `guest-not-waiting` (otro decidió antes) quita sin error.
 ///
 /// Roturas que atrapa: no pedir la lista al entrar (quien llegó antes se
-/// queda fuera sin que nadie lo vea); apuntar dos veces al mismo; no quitar
+/// queda fuera sin que nadie lo vea); apuntar dos veces al mismo; que una
+/// llegada pise a la anterior (dos llegadas antes de un pintado darían un
+/// solo aviso); no quitar
 /// a quien otro ya dejó pasar; avisar de la reunión de otro que no es la
 /// tuya; tratar el 409 como fallo; perder la espera de tu reunión al colgar.
 #[tokio::test]
@@ -1039,7 +1060,7 @@ async fn the_waiting_room() {
     assert_eq!(now.lobbies.len(), 1, "quien esperaba antes de entrar");
     assert_eq!(now.lobbies[0].guests[0].name, "Marta");
     assert_eq!(now.lobbies[0].title, "Con el cliente");
-    assert!(now.knock.is_none(), "lo cargado no es una llegada");
+    assert!(now.knocks.is_empty(), "lo cargado no es una llegada");
 
     let knock = |invite: &str, by: &str, id: &str, status: &str| {
         event("call:knock", json!({ "inviteId": invite, "title": "Otra", "createdBy": by, "guest": guest(id, "Pepe"), "status": status }))
@@ -1048,12 +1069,12 @@ async fn the_waiting_room() {
     rig.core.stream().deliver(knock("m1", "u9", "g2", "waiting"));
     let now = state(&rig);
     assert_eq!(now.lobbies[0].guests.len(), 2, "uno por persona");
-    assert_eq!(now.knock.as_ref().map(|k| k.guest.id.as_str()), Some("g2"), "estás en esa reunión");
+    assert_eq!(knocked(&now), ["g2"], "estás en esa reunión, y una vez por persona");
 
     rig.core.stream().deliver(knock("m7", "u9", "g7", "waiting"));
-    assert_eq!(state(&rig).knock.unwrap().guest.id, "g2", "la reunión de otro no te avisa");
+    assert_eq!(knocked(&state(&rig)), ["g2"], "la reunión de otro no te avisa");
     rig.core.stream().deliver(knock("m8", "u1", "g8", "waiting"));
-    assert_eq!(state(&rig).knock.unwrap().guest.id, "g8", "la que creaste te avisa aunque no estés");
+    assert_eq!(knocked(&state(&rig)), ["g2", "g8"], "la que creaste te avisa aunque no estés, y no pisa la anterior");
     assert_eq!(cac_core::lobbies_for(&state(&rig), "u1").iter().map(|l| l.invite_id.as_str()).collect::<Vec<_>>(), ["m1", "m8"]);
 
     rig.core.stream().deliver(knock("m7", "u9", "g7", "admitted"));
@@ -1070,4 +1091,35 @@ async fn the_waiting_room() {
 
     rig.core.voice().leave().await;
     assert!(state(&rig).lobbies.iter().any(|lobby| lobby.invite_id == "m8"), "colgar no se lleva la espera de tu reunión");
+}
+
+/// Quien llama a la puerta mientras la lista va de camino sigue en la sala
+/// cuando llega la respuesta, calculada antes de que él llegara; quien ya
+/// estaba y el servidor ya no tiene (se decidió durante un corte) se va.
+///
+/// Rotura que atrapa: aplicar la respuesta tal cual, que borra de la sala a
+/// quien acaba de llegar aunque siga esperando, sin que nadie lo vuelva a
+/// ver hasta otra reconexión.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_knock_during_the_lobby_request_is_kept() {
+    let rig = rig_through_gate().await;
+    let guest = |id: &str, name: &str| json!({ "id": id, "name": name, "createdAt": "2026-12-05T10:00:00Z" });
+    let route = "/api/v1/call-invites/m1/guests";
+    Mock::given(method("GET")).and(path(route)).respond_with(ok(json!([guest("g1", "Marta"), guest("g2", "Luis")]))).up_to_n_times(1).mount(&rig.server).await;
+    let late = Gate::default();
+    Mock::given(method("GET")).and(path(route)).respond_with(late.hold(ok(json!([guest("g1", "Marta")])))).mount(&rig.server).await;
+    rig.core.voice().join_meeting("m1").await;
+    assert_eq!(state(&rig).lobbies[0].guests.len(), 2);
+
+    let asking = tokio::spawn({
+        let core = rig.core.clone();
+        async move { core.voice().load_lobby().await }
+    });
+    wait_until("la lista va de camino", || late.held() == 1).await;
+    rig.core.stream().deliver(event("call:knock", json!({ "inviteId": "m1", "title": "Con el cliente", "createdBy": "u9", "guest": guest("g3", "Pepe"), "status": "waiting" })));
+    late.open();
+    asking.await.unwrap();
+
+    let ids: Vec<String> = state(&rig).lobbies[0].guests.iter().map(|guest| guest.id.clone()).collect();
+    assert_eq!(ids, ["g1", "g3"], "quien llegó durante la petición sigue; quien se decidió en el corte se va");
 }

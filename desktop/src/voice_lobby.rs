@@ -39,10 +39,11 @@ fn me(cx: &App) -> String {
 }
 
 impl Workspace {
-    /// El aviso del sistema de quien acaba de llegar a una reunión que te
-    /// toca. El core sólo pone `knock` si te toca.
+    /// El aviso del sistema de cada llegada a una reunión que te toca. El
+    /// core sólo apunta en `knocks` las que te tocan, y las guarda todas:
+    /// varias pueden llegar entre dos pintados.
     pub(crate) fn sync_lobby(&mut self, voice: &VoiceState, cx: &mut Context<Self>) {
-        if let Some(knock) = &voice.knock {
+        for knock in &voice.knocks {
             let key = format!("{}:{}", knock.invite_id, knock.guest.id);
             if self.lobby.announced.insert(key) {
                 crate::notifier::show_knock(knock, cx);
