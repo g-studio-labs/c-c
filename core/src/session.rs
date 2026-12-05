@@ -85,10 +85,10 @@ struct Envelope<T> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct AuthData {
-    access_token: String,
-    refresh_token: String,
-    session: Session,
+pub(crate) struct AuthData {
+    pub access_token: String,
+    pub refresh_token: String,
+    pub session: Session,
 }
 
 #[derive(Deserialize)]

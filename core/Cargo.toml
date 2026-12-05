@@ -17,7 +17,10 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time", "net", "io-util"] }
+# El `code_verifier` y el `state` de entrar con el navegador
+# (`browser_sign_in.rs`). Ya estaba en el `Cargo.lock`.
+getrandom = "0.2"
 # Fechas. `chrono-tz` lleva la base de zonas dentro: «hoy» en la zona de una
 # organización no puede depender de qué zonas conozca cada teléfono.
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
@@ -41,7 +44,7 @@ uniffi = ["dep:uniffi"]
 
 [dev-dependencies]
 tempfile = "3"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "net", "io-util"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "net", "io-util", "test-util"] }
 wiremock = "0.6"
 # El proxy que retiene respuestas hasta que la prueba lo dice
 # (`tests/support/gated.rs`). Los mismos que ya trae wiremock.
