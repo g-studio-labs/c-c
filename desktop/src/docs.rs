@@ -790,7 +790,7 @@ impl DocsView {
                         .flex_col()
                         .gap_1()
                         .child(pane_label("doc-edit-box-label", tr(cx, "work:docs.write"), muted))
-                        .child(MarkdownEditor::new("doc-edit", &body_box).fill().placeholder(placeholder))
+                        .child(MarkdownEditor::new("doc-edit", &body_box).menus(cac_core::MenuKinds::ALL).fill().placeholder(placeholder))
                         .test_support(),
                 )
             })

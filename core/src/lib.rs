@@ -22,6 +22,7 @@ pub mod counters;
 pub mod dates;
 pub mod error;
 pub mod doc_edit;
+pub mod editor_menu;
 pub mod doc_header;
 pub mod doc_links;
 pub mod doc_manage;
@@ -207,6 +208,7 @@ pub use task::{
     mention_closed, mention_highlighted, mention_mark_kept, mention_menu, mention_moved, MentionEdit, MentionMark, MentionMenu, MentionPerson, MentionQuery,
 };
 pub use task::{compose, continue_list, ComposeAction, ComposeEdit};
+pub use editor_menu::{card_links, link_apply, link_markdown, menu_trigger, page_links, slash_apply, slash_rows, MenuKind, MenuKinds, MenuLink, MenuTrigger, SlashCommand, SlashRow, MENU_LIMIT};
 pub use task::{assignee_choices, retitled, shown_name, tag_choices, tag_color_for, title_line, Choice, MAX_TAG_NAME, TAG_PALETTE};
 pub use task::{can_change_comment, is_agent_note, says_something, task_sheet, SheetActivity, SheetBlocker, SheetComment, SheetFile, SheetSubtask, SheetTag, StatusChoice, TaskSheet};
 pub use texts::{error_phrase, pick_locale, text, text_count, text_count_unit, text_with, Locale};
