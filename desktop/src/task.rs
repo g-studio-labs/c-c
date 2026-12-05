@@ -172,6 +172,8 @@ pub struct TaskView {
     copied: Option<&'static str>,
     /// La pregunta que hay a la vista, si hay alguna.
     asking: Option<Asking>,
+    /// «Registrar una decisión» con lo que se escribía en la caja de comentar.
+    decision: Option<(Entity<crate::decision_form::DecisionForm>, Subscription)>,
     /// El foco mientras se pregunta: Escape la cancela y Enter la acepta.
     confirm_focus: FocusHandle,
     /// La meta de la que es pieza la tarea abierta, para nombrarla en su
@@ -241,13 +243,6 @@ fn section_action(id: &'static str, label: String, cx: &App) -> Stateful<Div> {
 /// items-center gap-1.5 text-xs text-muted-foreground`, icono `size-3.5`).
 fn rail_label(icon: impl Into<Icon>, text: String, cx: &App) -> Div {
     div().flex().items_center().gap_1p5().leading_xs().text_color(cx.theme().muted_foreground).child(icon.into().size_3p5().flex_none()).child(text)
-}
-
-/// Lo que dice al pasar el ratón una pieza que la app de siempre tiene y
-/// ésta todavía no: está en su sitio, y no calla.
-fn not_yet(cx: &App) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let phrase = tr(cx, "common:misc.notInThisApp");
-    move |window, cx| Tooltip::new(phrase.clone()).build(window, cx)
 }
 
 /// El color de una etiqueta: el suyo o, sin él, el violeta de `TagChip.tsx`.
@@ -333,6 +328,7 @@ impl TaskView {
             thumbs: Thumbs::default(),
             copied: None,
             asking: None,
+            decision: None,
             confirm_focus: cx.focus_handle(),
             // Cerrada la página ya no se pinta, así que no es al pintar
             // donde se tiran sus imágenes: una captura decodificada pesa.
@@ -1313,6 +1309,26 @@ impl TaskView {
     /// deja cambiarlo antes de mandar. La fila de debajo es la de
     /// `TaskDetailDrawer.tsx`: comentar (con su avión), registrar una
     /// decisión y, donde un cliente lee, el interruptor de para quién es.
+    /// Abre el formulario de la decisión. Se guarda con el comentario, en un
+    /// solo gesto: sin comentario no hay con qué, y el botón está apagado.
+    fn open_decision(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let comment = self.comment.read(cx).value().to_string();
+        if !cac_core::says_something(&comment) {
+            return;
+        }
+        let target = crate::decision_form::DecisionTarget::Task { comment, internal: self.internal };
+        let form = cx.new(|cx| crate::decision_form::DecisionForm::new(target, window, cx));
+        let closed = cx.subscribe_in(&form, window, |this, _, event: &crate::decision_form::DecisionClosed, window, cx| {
+            if matches!(event, crate::decision_form::DecisionClosed::Saved) {
+                this.comment.update(cx, |comment, cx| comment.set_value("", window, cx));
+            }
+            this.decision = None;
+            cx.notify();
+        });
+        self.decision = Some((form, closed));
+        cx.notify();
+    }
+
     fn render_composer(&self, client_reads: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let internal = client_reads && self.internal;
         let theme = cx.theme();
@@ -1398,7 +1414,7 @@ impl TaskView {
                             .disabled(empty)
                             .on_click(cx.listener(|this, _, window, cx| this.send_comment(window, cx))),
                     )
-                    // Publicar y registrar en un gesto: todavía no está aquí.
+                    // Publicar y registrar en un gesto.
                     .child(
                         div()
                             .id("comment-decision")
@@ -1414,10 +1430,13 @@ impl TaskView {
                             // `disabled={sending || !comment.trim()}`, con
                             // su `disabled:opacity-50`: apagado como «Comentar».
                             .when(empty, |this| this.opacity(0.5))
-                            .when(!empty, |this| this.hover(move |style| style.text_color(foreground)))
+                            .when(!empty, |this| {
+                                this.cursor_pointer()
+                                    .hover(move |style| style.text_color(foreground))
+                                    .on_click(cx.listener(|this, _, window, cx| this.open_decision(window, cx)))
+                            })
                             .child(Icon::new(Lucide::Gavel).size_3())
                             .child(tr(cx, "work:decisions.record"))
-                            .tooltip(not_yet(cx))
                             .test_support(),
                     )
                     .children(audience),
@@ -3053,6 +3072,7 @@ impl Render for TaskView {
             .child(body)
             .children(foot)
             .children(self.render_question(cx))
+            .children(self.decision.as_ref().map(|(form, _)| div().id("task-decision-over").absolute().inset_0().child(form.clone())))
     }
 }
 

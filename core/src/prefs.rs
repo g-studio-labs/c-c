@@ -46,6 +46,12 @@ pub fn folds_panel(key: &str, held: KeysHeld) -> bool {
     held.secondary && !held.shift && !held.alt && key.eq_ignore_ascii_case(PANEL_SHORTCUT_KEY)
 }
 
+/// Si esa pulsación abre el buscador: ⌘K o Ctrl+K, sin nada más
+/// (`AppLayout.tsx`).
+pub fn opens_search(key: &str, held: KeysHeld) -> bool {
+    held.secondary && !held.shift && !held.alt && key.eq_ignore_ascii_case("k")
+}
+
 /// A qué puesto del riel lleva esa pulsación: ⌘1–⌘9 (Ctrl fuera del Mac),
 /// sin nada más, como `AppRail.tsx`. El puesto, contado desde 1, no el
 /// módulo. Con Alt o Mayúsculas no: el editor usa ⌘⌥1 para los títulos.
@@ -186,6 +192,17 @@ impl Core {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_the_plain_secondary_k_opens_the_search() {
+        let held = |secondary, shift, alt| KeysHeld { secondary, shift, alt };
+        assert!(opens_search("k", held(true, false, false)));
+        assert!(opens_search("K", held(true, false, false)));
+        assert!(!opens_search("k", held(false, false, false)));
+        assert!(!opens_search("k", held(true, true, false)));
+        assert!(!opens_search("k", held(true, false, true)));
+        assert!(!opens_search("j", held(true, false, false)));
+    }
+
     use super::*;
 
     /// Roturas que atrapa: que Ctrl+Alt+1 (el título del editor) o un 1 sin

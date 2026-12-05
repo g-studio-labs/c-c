@@ -116,6 +116,15 @@ impl Chat {
         self.core.call_ok("POST", &path, Some(serde_json::json!({ "body": paragraph }))).await
     }
 
+    /// Registra una decisión en la lista, con el mensaje como procedencia.
+    pub async fn save_message_as_decision(&self, conversation: Conversation, message_id: String, list_id: String, draft: &crate::decisions::DecisionDraft) -> Result<(), ApiError> {
+        self.target(&conversation, &list_id)?;
+        let Conversation::Channel { space_id } = &conversation else { return Err(refused("not-a-channel", "Only a channel message can be recorded")) };
+        let payload = draft.payload_from("message", Some((&message_id, space_id)))?;
+        let path = format!("/api/v1/docs/list/{list_id}/decisions");
+        self.core.call_ok("POST", &path, Some(payload)).await
+    }
+
     /// La pregunta de visibilidad, la misma que hace el tablero.
     pub fn client_sees_question(&self, locale: Locale) -> crate::task::Question {
         crate::task::Question {
