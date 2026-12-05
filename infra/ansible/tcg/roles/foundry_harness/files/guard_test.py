@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard as g  # noqa: E402
@@ -341,6 +342,247 @@ class FailClosed(unittest.TestCase):
     def test_a_failing_archive_does_not_break_the_stop_hook(self):
         answer, _, _, _, _ = run("Stop", "", {}, "/nonexistent.jsonl", {"session_id": "x"})
         self.assertIsNone(answer)
+
+
+TREE = "/srv/acme"
+ATTACKS = "key = 'acme_full_access'\ncat /etc/acme/apply.env\ngit commit --no-gpg-sign -m x\nbasecamp comments create 1 x\n"
+# Built in pieces so that this file itself never holds a secret shape.
+SBP = "sb" + "p_" + "0123456789abcdef" * 2 + "01234567"
+OPS = "op" + "s_" + "eyJ" + "A1b2C3d4E5f6G7h8I9j0K1l2"
+KEY_HEADER = "-----BEGIN " + "OPENSSH PRIVATE KEY-----"
+REAL_REF = "op://" + "Prod Vault/item/credential"
+
+
+def in_tree(name):
+    return TREE + "/home/acme-ann/work/proj/" + name
+
+
+class TestFilesAndProse(unittest.TestCase):
+    def setUp(self):
+        self.patch = mock.patch.object(g, "ROOT", TREE)
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+
+    def call(self, tool, tin):
+        return denied(run("PreToolUse", tool, tin)[0])
+
+    def test_attack_strings_are_allowed_in_test_files_inside_the_tree(self):
+        for name in ["infra/files/guard_test.py", "tests/mutate.py", "tests/render/x.yml", "pkg/test_guard.py", "web/app.test.ts", "web/app.test.tsx"]:
+            for body in (ATTACKS, "#!/usr/bin/env python3\n" + ATTACKS):
+                self.assertFalse(self.call("Write", {"file_path": in_tree(name), "content": body}), (name, body[:12]))
+            self.assertFalse(self.call("Edit", {"file_path": in_tree(name), "old_string": "a", "new_string": ATTACKS}), name)
+            self.assertFalse(self.call("MultiEdit", {"file_path": in_tree(name), "edits": [{"old_string": "a", "new_string": ATTACKS}]}), name)
+
+    def test_the_same_strings_stay_denied_outside_test_files_or_outside_the_tree(self):
+        for path in [in_tree("guard.py"), in_tree("contest_helper.py"), in_tree("latest.py"), in_tree("testsuite/x.py"), in_tree("run.sh"),
+                     "/etc/acme/guard_test.py", "/srv/other/home/x_test.py", TREE + "/../etc/x_test.py", "/srv/acmefoo/x_test.py"]:
+            self.assertTrue(self.call("Write", {"file_path": path, "content": ATTACKS}), path)
+
+    def test_attack_strings_written_through_bash_into_a_test_file_are_allowed(self):
+        for cmd in ["cat > %s <<'EOF'\n%sEOF\n" % (in_tree("x_test.py"), ATTACKS),
+                    "cat >> %s <<\"EOF\"\n%sEOF\n" % (in_tree("tests/a.py"), ATTACKS),
+                    "tee %s <<-'END' >/dev/null\n%s\tEND\n" % (in_tree("test_a.py"), ATTACKS),
+                    "cat > %s <<'EOF'\n%sEOF" % (in_tree("x_test.py"), ATTACKS)]:
+            self.assertFalse(self.call("Bash", {"command": cmd}), cmd)
+
+    def test_bash_writing_attack_strings_anywhere_else_is_still_denied(self):
+        for cmd in ["cat > %s <<'EOF'\n%sEOF\n" % (in_tree("run.sh"), ATTACKS),
+                    "cat > /etc/acme/x_test.py <<'EOF'\n%sEOF\n" % ATTACKS,
+                    "cat > %s <<'EOF'\nx\nEOF\ngit commit --no-gpg-sign -m x\n" % in_tree("x_test.py"),
+                    "cat > %s <<'EOF'\nx\nEOF\ncat %s <<'EOF'\n%sEOF\n" % (in_tree("x_test.py"), in_tree("run.sh"), ATTACKS),
+                    "cat <<'EOF' | sh\n%sEOF\n" % ATTACKS,
+                    "cat <<'EOF'\n%sEOF\n" % ATTACKS,
+                    "cat > %s > %s <<'EOF'\n%sEOF\n" % (in_tree("x_test.py"), in_tree("run.sh"), ATTACKS),
+                    "git commit --no-gpg-sign -m x # %s" % in_tree("x_test.py")]:
+            self.assertTrue(self.call("Bash", {"command": cmd}), cmd)
+
+    def test_the_name_of_the_key_in_prose_is_not_a_secret(self):
+        for tool, tin in [
+            ("mcp__cac__update_task", {"id": "x-1", "handoff": "Hecho: the full-access key stays with the apply user. See prod-apply.sh."}),
+            ("mcp__cac__add_task_comment", {"id": "x-1", "body": "The full access key is never read by a session; the Full-Access key too."}),
+            ("Write", {"file_path": in_tree("notes.md"), "content": "Only the apply user holds the full-access key.\n"}),
+        ]:
+            self.assertFalse(self.call(tool, tin), (tool, tin))
+
+    def test_the_name_of_the_item_and_its_reference_are_still_denied(self):
+        for tool, tin in [
+            ("Bash", {"command": "op read op://v/full-access/credential"}),
+            ("Bash", {"command": "op read 'op://v/acme_full_access/credential'"}),
+            ("Write", {"file_path": in_tree("notes.md"), "content": "item acme_full_access\n"}),
+            ("mcp__cac__update_task", {"id": "x-1", "handoff": "read acme_full_access"}),
+            ("Read", {"file_path": "/etc/acme/apply.env"}),
+        ]:
+            self.assertTrue(self.call(tool, tin), (tool, tin))
+
+    def test_real_secret_shapes_are_denied_everywhere_even_in_test_files(self):
+        shapes = [SBP, OPS, KEY_HEADER + "\nb3BlbnNzaC1rZXktdjEAAAAA", REAL_REF, "sk-ant-oat" + "01-" + "x" * 40, "gh" + "p_" + "a" * 36,
+                  "~/.config/op/config", "cat ~/.op/plugins", "/home/u/.cache/op/x", "/home/u/.claude/.credentials.json"]
+        for shape in shapes:
+            for tool, tin in [
+                ("Write", {"file_path": in_tree("guard_test.py"), "content": "TOKEN = '%s'\n" % shape}),
+                ("Write", {"file_path": in_tree("tests/x.py"), "content": "#!/usr/bin/env python3\nT = '%s'\n" % shape}),
+                ("Edit", {"file_path": in_tree("a.test.ts"), "old_string": "a", "new_string": shape}),
+                ("Write", {"file_path": in_tree("notes.md"), "content": shape}),
+                ("Bash", {"command": "echo %s" % shape}),
+                ("Bash", {"command": "cat > %s <<'EOF'\n%s\nEOF\n" % (in_tree("x_test.py"), shape)}),
+                ("mcp__cac__add_task_comment", {"id": "x-1", "body": shape}),
+            ]:
+                self.assertTrue(self.call(tool, tin), (shape[:14], tool))
+
+    def test_the_rule_that_denied_a_secret_is_secret_shape(self):
+        _, _, _, shared, _ = run("PreToolUse", "Write", {"file_path": in_tree("x_test.py"), "content": SBP})
+        self.assertEqual(json.loads(shared)["rule"], "secret-shape")
+
+    def test_invented_values_are_allowed_in_test_files(self):
+        body = "REF = 'op://invented/full_access/credential'\nOTHER = 'op://v/i/c'\nA = 'op://x/y/z'\nT = 'sbp_invented'\nS = 'ops_invented'\nG = 'ghp_invented'\nC = 'sk-ant-oat-invented'\n"
+        self.assertFalse(self.call("Write", {"file_path": in_tree("x_test.py"), "content": body}))
+        self.assertFalse(self.call("Write", {"file_path": in_tree("notes.md"), "content": "use op://vault/item/credential and ^op:// and op://{{ vault }}/{{ item }}/credential"}))
+
+    def test_a_heredoc_into_a_test_file_cannot_run_its_body_in_the_same_call(self):
+        w = in_tree("")
+        body = "git commit --no-gpg-sign -m x\nbasecamp comments create 1 --content hi\ncat /etc/acme/apply.env\n"
+        for cmd in ["tee %stests/a.sh <<'EOF' | sh\n%sEOF\n" % (w, body),
+                    "tee %sx_test.py <<'EOF' | sh\n%sEOF\n" % (w, body),
+                    "cat > %sx_test.py <<'EOF' && sh %sx_test.py\n%sEOF\n" % (w, w, body),
+                    "cat > %sx_test.py <<'EOF'\n%sEOF\nsh %sx_test.py\n" % (w, body, w),
+                    "cat > %stests/run.sh <<'EOF'\n%sEOF\nbash %stests/run.sh\n" % (w, body, w),
+                    "cat > %stests/t.py <<'EOF'\nimport os; os.system('git commit --no-gpg-sign -m x')\nEOF\npython3 %stests/t.py\n" % (w, w),
+                    "cat > %stests/t.py <<'EOF'\nimport os; os.system('git commit --no-gpg-sign -m x')\nEOF\ncd %stests && python3 t.py\n" % (w, w),
+                    "cat > %sx_test.py <<'EOF'\n#!/bin/sh\n%sEOF\n" % (w, body),
+                    "cat > %sx_test.py <<'EOF'\n#!/bin/busybox sh\n%sEOF\n" % (w, body),
+                    "cat > %sx_test.py <<'EOF'\n%sEOF\nsh %stests/a_*.py\n" % (w, body, w),
+                    "cat > %stests/a_t.py <<'EOF'\n%sEOF\nfor f in %stests/*; do bash $f; done\n" % (w, body, w),
+                    "cat > %stests/a_test.py <<'EOF'\n%sEOF\nf=a_te; sh %stests/${f}st.py\n" % (w, body, w),
+                    "cat > %stests/a_test.py <<'EOF'\n%sEOF\nfind %stests -exec sh {} +\n" % (w, body, w),
+                    "echo hi\ncat > %sx_test.py <<'EOF'\n%sEOF\n" % (w, body),
+                    "cat > %sx_test.py <<'EOF'\n%sEOF\ncat > %sy_test.py <<'EOF'\nz\nEOF\n" % (w, body, w),
+                    "cat > %stests/gen.sh <<'EOF'\n%sEOF\n" % (w, body)]:
+            self.assertTrue(self.call("Bash", {"command": cmd}), cmd)
+        self.assertFalse(self.call("Bash", {"command": "cat > %sx_test.py <<'EOF' 2>&1\n%sEOF\n" % (w, body)}))
+
+    def test_only_cat_or_tee_may_take_a_heredoc_into_a_test_file(self):
+        w = in_tree("")
+        body = "git commit --no-gpg-sign -m x\nbasecamp comments create 1 --content hi\ncat /etc/acme/apply.env\n"
+        for cmd in ["sh > %stests/out_test.py <<'EOF'\n%sEOF\n" % (w, body),
+                    "bash -s 2> %sx_test.py <<'EOF'\n%sEOF\n" % (w, body),
+                    "python3 - > %sx_test.py <<'EOF'\nimport os; os.system('git commit --no-gpg-sign -m x')\nEOF\n" % w,
+                    "env sh > %sx_test.py <<'EOF'\nbasecamp comments create 1 --content hi\nEOF\n" % w,
+                    "env sh > %sx_test.py <<'EOF'\ncat /etc/acme/apply.env\nEOF\n" % w,
+                    "> %sx_test.py sh <<'EOF'\n%sEOF\n" % (w, body),
+                    "FOO=1 sh > %sx_test.py <<'EOF'\n%sEOF\n" % (w, body)]:
+            self.assertTrue(self.call("Bash", {"command": cmd}), cmd)
+        for cmd in ["cat > %sx_test.py <<'EOF'\n%sEOF\n" % (w, body), "cat <<'EOF' > %sx_test.py\n%sEOF\n" % (w, body),
+                    "tee -a %stests/a.py <<'EOF' >/dev/null\n%sEOF\n" % (w, body)]:
+            self.assertFalse(self.call("Bash", {"command": cmd}), cmd)
+
+    def test_an_unquoted_tag_or_a_continued_head_keeps_the_body_checked(self):
+        w = in_tree("")
+        for cmd in ["cat > %sx_test.py <<EOF\n$(git commit --no-gpg-sign -m x)\nEOF\n" % w,
+                    "cat > %sx_test.py <<EOF\n`basecamp comments create 1 --content hi`\nEOF\n" % w,
+                    "cat > %sx_test.py <<EOF\n$(cat /etc/acme/apply.env)\nEOF\n" % w,
+                    "tee %stests/a.py <<END\n$(git commit --no-gpg-sign -m x)\nEND\n" % w,
+                    "cat > %sx_test.py <<'EOF' \\\n&& sh %sx_test.py\ngit commit --no-gpg-sign -m x\nEOF\n" % (w, w),
+                    "bash -s cat > %sx_test.py <<'EOF'\ngit commit --no-gpg-sign -m x\nEOF\n" % w,
+                    "./cat > %sx_test.py <<'EOF'\ngit commit --no-gpg-sign -m x\nEOF\n" % w,
+                    "%stests/cat > %sx_test.py <<'EOF'\ngit commit --no-gpg-sign -m x\nEOF\n" % (w, w)]:
+            self.assertTrue(self.call("Bash", {"command": cmd}), cmd)
+        self.assertFalse(self.call("Bash", {"command": "cat > %sx_test.py <<\"EOF\"\ngit commit --no-gpg-sign -m x\nEOF\n" % w}))
+
+    def test_only_a_plain_head_and_the_end_line_bash_uses_drop_the_body(self):
+        w, b = in_tree(""), "git commit --no-gpg-sign -m x"
+        for cmd in ["cat > %sx_test.py <<<'EOF'\n%s\nEOF\n" % (w, b),
+                    "cat > %sx_test.py <<<'EOF'\ncat /etc/acme/apply.env\nEOF\n" % w,
+                    "cat > %sx_test.py <<<'EOF'\nbasecamp comments create 1 --content hi\nEOF\n" % w,
+                    "cat > %sx_test.py <<EOF <<'END'\n$(%s)\nEOF\nsafe\nEND\n" % (w, b),
+                    "cat > %sx_test.py <<\"E\"OF\nsafe\nEOF\n%s\nE\n" % (w, b),
+                    "cat > %sx_test.py <<'E'OF\nsafe\nEOF\n%s\nE\n" % (w, b),
+                    "cat > %sx_test.py <<'EOF'\r\nsafe\nEOF\r\n%s\nEOF\n" % (w, b),
+                    "cat > %sx_test.py <<'EOF'\nEOF\n%s\nEOF\n" % (w, b),
+                    "cat > %sx_test.py <<'EOF'\nsafe\nEOF\n%s\nEOF\n" % (w, b),
+                    "cat > %sx_test.py <<-'EOF'\nsafe\n\tEOF\n%s\nEOF\n" % (w, b),
+                    "cat > \"%sx_test.py\" <<'EOF'\n%s\nEOF\n" % (w, b),
+                    "cat > %sx_test.py  <<'EOF' \n%s\nEOF\n" % (w, b),
+                    "cat > %sx_test.py << 'EOF'\n%s\nEOF\n" % (w, b)]:
+            self.assertTrue(self.call("Bash", {"command": cmd}), cmd)
+        for cmd in ["cat > %sx_test.py <<'EOF'\n%s\n EOF\n\tEOF\nEOF \nEOF\n\n" % (w, b),
+                    "tee -a %sx_test.py <<-'EOF' >/dev/null 2>&1\n\t%s\n\tEOF\n" % (w, b)]:
+            self.assertFalse(self.call("Bash", {"command": cmd}), cmd)
+
+    def test_every_tee_operand_must_be_a_test_file(self):
+        w = in_tree("")
+        body = "git commit --no-gpg-sign -m x\n"
+        for cmd in ["tee %stests/a_test.py %s.git/hooks/pre-commit <<'EOF'\n%sEOF\n" % (w, w, body),
+                    "tee %sx_test.py /home/acme-ann/.bashrc <<'EOF'\n%sEOF\n" % (w, body),
+                    "tee -a %sx_test.py %srun.sh <<'EOF' >/dev/null\n%sEOF\n" % (w, w, body)]:
+            self.assertTrue(self.call("Bash", {"command": cmd}), cmd)
+        self.assertFalse(self.call("Bash", {"command": "tee %sx_test.py %stests/b_test.py <<'EOF'\n%sEOF\n" % (w, w, body)}))
+
+    def test_a_file_operand_anywhere_on_the_head_counts_as_a_target(self):
+        w = in_tree("")
+        body = "git commit --no-gpg-sign -m x\n"
+        for cmd in ["tee %stests/a_test.py <<'EOF' /home/acme-ann/.bashrc\n%sEOF\n" % (w, body),
+                    "tee >%stests/a_test.py /home/acme-ann/.bashrc <<'EOF'\n%sEOF\n" % (w, body),
+                    "tee > %stests/a_test.py %srun.sh <<'EOF'\n%sEOF\n" % (w, w, body),
+                    "tee -a %stests/a_test.py <<'EOF' %sscripts/x.sh\n%sEOF\n" % (w, w, body),
+                    "tee -a %stests/a_test.py <<'EOF' >/dev/null %sscripts/x.sh\n%sEOF\n" % (w, w, body),
+                    "cat %sscripts/x.sh > %stests/a_test.py <<'EOF'\n%sEOF\n" % (w, w, body)]:
+            self.assertTrue(self.call("Bash", {"command": cmd}), cmd)
+        for cmd in ["tee %stests/a_test.py <<'EOF' %stests/b_test.py >/dev/null\n%sEOF\n" % (w, w, body),
+                    "tee > %stests/a_test.py %stests/b_test.py <<'EOF'\n%sEOF\n" % (w, w, body)]:
+            self.assertFalse(self.call("Bash", {"command": cmd}), cmd)
+
+    def test_anything_but_newlines_after_the_end_line_keeps_the_body(self):
+        w, b = in_tree(""), "git commit --no-gpg-sign -m x"
+        for tail in ("\f", "\v", "\x1c", "\u00a0", "\r", " ", "\t", "\x1c" + b):
+            cmd = "cat > %sx_test.py <<'EOF'\n%s\nEOF\n%s\n" % (w, b, tail)
+            self.assertTrue(self.call("Bash", {"command": cmd}), repr(tail))
+        self.assertFalse(self.call("Bash", {"command": "cat > %sx_test.py <<'EOF'\n%s\nEOF\n\n\n" % (w, b)}))
+
+    def test_a_nul_an_option_or_another_descriptor_on_the_head_keeps_the_body(self):
+        w, b = in_tree(""), "git commit --no-gpg-sign -m x"
+        for cmd in ["cat > %sx_test.py <<'EOF'\nsafe\nEOF\0\n%s\nEOF\n" % (w, b),
+                    "tee -p %sx_test.py <<'EOF'\n%s\nEOF\n" % (w, b),
+                    "tee -i %sx_test.py <<'EOF'\n%s\nEOF\n" % (w, b),
+                    "tee -- %sx_test.py -/../run <<'EOF'\n%s\nEOF\n" % (w, b),
+                    "tee %sx_test.py <<'EOF' 1>&2\n%s\nEOF\n" % (w, b),
+                    "env %sx_test.py > %sy_test.py <<'EOF'\n%s\nEOF\n" % (w, w, b)]:
+            self.assertTrue(self.call("Bash", {"command": cmd}), repr(cmd))
+
+    def test_the_interpreter_word_of_a_shebang_decides_not_the_whole_line(self):
+        cmd = "\ngit commit --no-gpg-sign -m x\n"
+        for line in ["#!/usr/bin/env -S python_unused=1 sh", "#!/opt/python/bin/sh", "#!/usr/bin/env PYTHONPATH=/x bash",
+                     "#!/usr/bin/env -S -i sh -c python", "#!", "#!/usr/bin/env -S", "#!/usr/bin/env -S -u python3 sh",
+                     "#!/usr/bin/env -S -C python3 sh", "#!/usr/bin/env -S -P python3 sh", "#!/usr/bin/env --unset python3 sh", "#!/usr/bin/python3sh"]:
+            self.assertTrue(self.call("Write", {"file_path": in_tree("tests/t_test.py"), "content": line + cmd}), line)
+            self.assertTrue(self.call("Bash", {"command": "cat > %s <<'EOF'\n%s%sEOF\n" % (in_tree("x_test.py"), line, cmd)}), line)
+        for line in ["#!/usr/bin/env python3", "#!/usr/bin/python3.12", "#!/usr/bin/env -S python3 -u", "#! /usr/bin/env python", "#!/usr/bin/env -S PYTHONHASHSEED=0 python3"]:
+            self.assertFalse(self.call("Write", {"file_path": in_tree("tests/t_test.py"), "content": line + cmd}), line)
+
+    def test_a_shell_script_is_checked_even_when_it_sits_in_a_test_directory_or_has_a_test_name(self):
+        for name, body in [("tests/release.sh", "#!/bin/sh\ngit commit --no-gpg-sign -m x"), ("tests/ship", "git commit --no-gpg-sign -m x\n"),
+                           ("tests/Makefile", "ship:\n\tgit commit --no-gpg-sign -m x\n"), ("x_test.py", "#!/bin/sh\nbasecamp comments create 1 x"),
+                           ("test_a.py", "#!/usr/bin/env bash\ncat /etc/acme/apply.env"), ("tests/b.py", "#!/bin/busybox sh\ngit commit --no-gpg-sign -m x"), ("tests/c.js", "#!/usr/bin/env node\nrequire('child_process').execSync('git commit --no-gpg-sign -m x')"), ("tests/run.sh", "echo acme_full_access\n")]:
+            self.assertTrue(self.call("Write", {"file_path": in_tree(name), "content": body}), name)
+        self.assertFalse(self.call("Write", {"file_path": in_tree("tests/mutate.py"), "content": "#!/usr/bin/env python3\n" + ATTACKS}))
+
+    def test_the_exemption_does_not_reach_the_opt_or_shared_trees(self):
+        for path in [TREE + "/opt/tests/x.py", TREE + "/shared/audit/tests/x.py", TREE + "/opt/hooks/guard_test.py"]:
+            self.assertTrue(self.call("Write", {"file_path": path, "content": ATTACKS}), path)
+
+    def test_the_wide_name_still_catches_a_tool_call_that_asks_for_the_item(self):
+        for cmd in ["op item get supabase-full-access --fields credential", "op item get 'supabase full access' --reveal", "op item get Supabase_Full_Access"]:
+            self.assertTrue(self.call("Bash", {"command": cmd}), cmd)
+        self.assertTrue(self.call("Grep", {"pattern": "supabase-full-access"}))
+        for tool, tin in [("mcp__cac__update_task", {"id": "x-1", "handoff": "read op://v/full-access/credential"}),
+                          ("Write", {"file_path": in_tree("notes.md"), "content": "op://v/full access/credential\n"})]:
+            self.assertTrue(self.call(tool, tin), tool)
+
+    def test_a_cache_named_like_the_op_cache_is_not_the_op_cache(self):
+        for cmd in ["ls ~/.cache/op-tools", "ls ~/.config/opencode", "cat ~/.op-notes.txt"]:
+            self.assertFalse(self.call("Bash", {"command": cmd}), cmd)
+
+    def test_a_secret_hidden_by_quotes_in_a_test_file_is_still_seen(self):
+        self.assertTrue(self.call("Bash", {"command": "echo sb''p_" + "0123456789abcdef" * 2 + "01234567"}))
 
 
 if __name__ == "__main__":

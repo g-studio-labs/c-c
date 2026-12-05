@@ -23,7 +23,12 @@ import urllib.parse
 ROOT = os.environ.get("SESSION_ROOT") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PREFIX = os.path.basename(ROOT)
 
-FULL_ACCESS = re.compile(os.environ.get("SESSION_FULL_ACCESS_PATTERN", "full[_ -]?access"), re.I)
+# The item's name. In prose (a cac comment or handoff, a document written to disk) the phrase «the full-access key» is not
+# a secret, so only the identifier form counts there; a command or a script keeps the wide pattern (op item get
+# supabase-full-access), and an op:// reference is caught in both.
+FULL_ACCESS_WIDE = re.compile(os.environ.get("SESSION_FULL_ACCESS_PATTERN", "full[_ -]?access"), re.I)
+FULL_ACCESS = re.compile(os.environ.get("SESSION_FULL_ACCESS_PATTERN", "full_?access"), re.I)
+FULL_ACCESS_REF = re.compile(r"op://\S*full[_ -]?access", re.I)
 BASECAMP = re.compile(r"\bbasecamp\b", re.I)
 # Matched anywhere in the command once quotes are gone, so a variable ($bc comments create), a subshell or a quoted word
 # still trips it; a read (comments list, search) does not.
@@ -40,7 +45,29 @@ SIGN_BYPASS = [
 APPLY_FILES = re.compile(r"/etc/[\w.-]+/apply\.|prod-apply|apply\.env", re.I)
 APPLY_FILES_IN_SHELL = re.compile(r"/etc/[\w.-]+/apply\.|\bapply\.env\b", re.I)
 WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
+
+# Shapes of real secrets, denied everywhere, test files included: a test uses invented values (sbp_invented, op://v/i/c).
+SECRET_SHAPES = [
+    re.compile(r"sbp_[0-9a-f]{40}(?![0-9a-f])"),
+    re.compile(r"ops_eyJ[A-Za-z0-9+/=_-]{16,}"),
+    re.compile(r"sk-ant-oat[0-9]*-[A-Za-z0-9_-]{30,}"),
+    re.compile(r"gh[pousr]_[A-Za-z0-9]{36,}"),
+    re.compile(r"-----BEGIN(?: [A-Z]+)* PRIVATE KEY-----"),
+    re.compile(r"(?:^|[/\s=:~])\.(?:config|cache)/op(?:/|$|[\s'\"\\])|(?:^|[/\s=:~])\.op/|\.claude/\.credentials\.json"),
+]
+OP_REFERENCE = re.compile(r"op://([^/'\"\n]+)/([^/'\"\n]+)/([^\s'\"]+)")
+PLACEHOLDER_VAULTS = {"x", "v", "vault", "invented", "example", "test", "fake", "demo", "acme"}
+TEST_FILE = re.compile(r"(?:_test\.py|(?:^|/)test_[^/]*\.py|\.test\.[^/]+)$")
+# The one heredoc shape read here: cat or tee, plain path words and redirects, one quoted tag as its own word.
+# Anything bash could read another way (<<<, two heredocs, a tag quoted in part, a CR, quotes, $) does not match.
+HEREDOC_WORDS = r"(?: (?:>>? ?)?[A-Za-z0-9_./+-]+| 2>&1)*"
+HEREDOC_HEAD = re.compile(r"(?:cat|tee(?: -a)?)%s <<(?P<dash>-?)(?P<q>['\"])(?P<tag>[A-Za-z0-9_]+)(?P=q)%s" % (HEREDOC_WORDS, HEREDOC_WORDS))
 SCRIPT_PATH = re.compile(r"(?:\.(?:sh|bash|zsh|ksh)|(?:^|/)(?:Makefile|justfile|[^./]+))$")
+SHEBANG = re.compile(r"\s*#!([^\n]*)")
+PYTHON = re.compile(r"python[\d.]*")
+# env options that take no separate value; any other option could leave its value where the interpreter goes.
+ENV_FLAGS = {"-S", "-i", "-", "--ignore-environment"}
+OUTSIDE_TESTS = {"opt", "shared", "etc"}
 
 # A request for a person needs a recent cac lookup and a filled context.checked; a question put to the person in
 # the live session only needs the lookup.
@@ -157,24 +184,114 @@ def normalized(text):
     return urllib.parse.unquote(re.sub(r"[\"'`\\]", "", text))
 
 
+def is_test_file(path):
+    """A test file inside the session tree (a path outside it, or one that climbs out with .., never counts)."""
+    if not path or not os.path.isabs(path):
+        return False
+    path = os.path.normpath(path)
+    root = os.path.normpath(ROOT)
+    if not path.startswith(root + os.sep):
+        return False
+    parts = path[len(root) + 1:].split(os.sep)
+    if parts[0] in OUTSIDE_TESTS:
+        return False
+    return TEST_FILE.search(path) is not None or "tests" in parts[:-1]
+
+
+def shell_shebang(code):
+    """Any interpreter that is not python makes a file a script (#!/bin/busybox sh, #!/usr/bin/env -S x=1 sh).
+
+    The interpreter word decides, not the line: a python mention elsewhere on it proves nothing. env's assignments and
+    -S/-i are skipped; any other env option makes it a script (-u python3 sh would run sh)."""
+    m = SHEBANG.match(code)
+    if not m:
+        return False
+    words = m.group(1).split()
+    if words and os.path.basename(words[0]) == "env":
+        rest = words[1:]
+        while rest and (rest[0] in ENV_FLAGS or ("=" in rest[0] and not rest[0].startswith("-"))):
+            rest = rest[1:]
+        if rest and rest[0].startswith("-"):
+            return True
+        words = rest
+    return not (words and PYTHON.fullmatch(os.path.basename(words[0])))
+
+
+def is_script(path, code):
+    return SCRIPT_PATH.search(path) is not None or shell_shebang(code)
+
+
+def written_path(tool_input):
+    return str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
+
+
+def head_targets(head):
+    """Every file word of a HEREDOC_HEAD head, wherever it sits: bash writes to a tee operand after the tag too."""
+    words = [w.lstrip(">") for w in head.split(" ")[1:] if w != "2>&1" and not w.startswith("<<")]
+    return [w for w in words if w not in ("", "-a", "/dev/null")]
+
+
+def without_test_file_heredocs(command):
+    """The command without its heredoc body, when the whole call is one cat or tee writing test data into test files.
+
+    The head must be the plain shape of HEREDOC_HEAD, and the body ends where bash ends it: the first line that is
+    exactly the tag (after leading tabs with <<-). Only newlines may follow that line: bash runs anything else. The body
+    also stays when a target is not a test file inside the tree, is a script, or the body starts as one, and with a NUL,
+    which bash drops when it reads the command from stdin."""
+    head, _, rest = command.partition("\n")
+    m = HEREDOC_HEAD.fullmatch(head)
+    if not m or "\0" in command:
+        return command
+    lines = rest.split("\n")
+    ends = [i for i, line in enumerate(lines) if (line.lstrip("\t") if m.group("dash") else line) == m.group("tag")]
+    if not ends or "".join(lines[ends[0] + 1:]):
+        return command
+    targets = head_targets(head)
+    data = targets and all(is_test_file(t) and not is_script(t, "") for t in targets) and not shell_shebang("\n".join(lines[:ends[0]]))
+    return head + "\n" if data else command
+
+
+def secret_shape(text):
+    for candidate in (text, normalized(text)):
+        if any(p.search(candidate) for p in SECRET_SHAPES):
+            return True
+        for vault, _, _ in OP_REFERENCE.findall(candidate):
+            if not (set(vault) & set("{$<>") or vault.strip().lower() in PLACEHOLDER_VAULTS):
+                return True
+    return False
+
+
 def shell_code(tool, tool_input):
     """The shell code a call runs or leaves behind to run: a Bash command, or a script written with Write or Edit."""
     if tool == "Bash":
         return str(tool_input.get("command", ""))
     if tool not in WRITE_TOOLS:
         return None
+    code = written_code(tool_input)
+    return code if code.startswith("#!") or SCRIPT_PATH.search(written_path(tool_input)) else None
+
+
+def written_code(tool_input):
     parts = [tool_input.get(k) for k in ("content", "new_string", "new_source")]
     parts += [e.get("new_string") for e in tool_input.get("edits") or () if isinstance(e, dict)]
-    code = "\n".join(p for p in parts if isinstance(p, str))
-    path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
-    return code if code.startswith("#!") or SCRIPT_PATH.search(path) else None
+    return "\n".join(p for p in parts if isinstance(p, str))
 
 
 def verdict(tool, tool_input, transcript_path="", now=None):
     """Returns (rule, reason) when a tool call is denied, or None."""
     text = json.dumps(tool_input, ensure_ascii=False)
+    if secret_shape(text):
+        return "secret-shape", "this looks like a real secret (a token, a private key, an op:// reference or the path of a credential cache); use an invented value in a test and never write a real one"
+    if tool in WRITE_TOOLS and is_test_file(written_path(tool_input)) and not is_script(written_path(tool_input), written_code(tool_input)):
+        return None
+    if tool == "Bash" and "<<" in str(tool_input.get("command", "")):
+        tool_input = dict(tool_input, command=without_test_file_heredocs(str(tool_input["command"])))
+        text = json.dumps(tool_input, ensure_ascii=False)
     key = "the full-access key is only used by the apply user: leave a package in the apply queue"
-    if FULL_ACCESS.search(text) or FULL_ACCESS.search(normalized(text)) or (APPLY_FILES.search(text) and tool != "Bash"):
+    prose = tool.startswith("mcp__") or (tool in WRITE_TOOLS and shell_code(tool, tool_input) is None)
+    pattern = FULL_ACCESS if prose else FULL_ACCESS_WIDE
+    named = pattern.search(text) or pattern.search(normalized(text)) or FULL_ACCESS_REF.search(normalized(text))
+    if named or (APPLY_FILES.search(text) and tool != "Bash" and not tool.startswith("mcp__")):
         return "full-access-key", key
     code = shell_code(tool, tool_input)
     if code is not None:

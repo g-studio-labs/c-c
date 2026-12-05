@@ -71,6 +71,7 @@ class Rendered(unittest.TestCase):
         self.assertEqual(m["env"]["SESSION_AUDIT_DIR"], "/srv/acme/shared/audit")
         self.assertNotIn("SESSION_ROLE", m["env"])
         self.assertEqual(m["env"]["SESSION_CLIENT_PATTERN"], r"\b(?:quillon|marisol)\b")
+        self.assertEqual(m["env"]["FOUNDRY_HARNESS_TEST_PYTHON"], "/srv/acme/opt/test-venv/bin/python")
 
     def test_managed_settings_deny_and_forbid_bypass_what_a_session_profile_cannot_lift(self):
         # Managed settings outrank every file a session can write: a deny here holds even if ~/.claude/settings.json or a
@@ -404,6 +405,30 @@ class Rendered(unittest.TestCase):
     def test_the_env_file_carries_no_secret(self):
         env = read(self.out + "/harness.env")
         self.assertNotRegex(env, r"(?i)token=|password|secret|op://")
+
+
+class TestsFindPglast(unittest.TestCase):
+    def test_the_role_installs_pglast_in_a_venv_the_session_users_can_run(self):
+        apply = read(os.path.join(ROLE, "tasks/apply.yml"))
+        task = apply[apply.index("- name: pglast for the role's own tests"):]
+        task = task.split("\n\n")[0]
+        for text in ('"pglast=={{ foundry_harness_pglast_version }}"', 'virtualenv: "{{ foundry_harness_opt }}/test-venv"', "virtualenv_command: python3 -m venv"):
+            self.assertIn(text, task)
+
+    def test_the_test_runner_uses_the_python_the_host_names_when_pglast_is_missing(self):
+        with tempfile.TemporaryDirectory(dir=os.path.join(ROLE, "../../../../../.tmp") if os.path.isdir(os.path.join(ROLE, "../../../../../.tmp")) else None) as d:
+            stub = os.path.join(d, "python")
+            with open(stub, "w") as f:
+                f.write("#!/bin/sh\ncase \"$1\" in -c) exit 0;; esac\necho STUB-RAN \"$@\"\n")
+            os.chmod(stub, 0o755)
+            plain = os.path.join(d, "plain")
+            with open(plain, "w") as f:
+                f.write("#!/bin/sh\ncase \"$1\" in -c) exit 1;; esac\nexit 9\n")
+            os.chmod(plain, 0o755)
+            env = dict(os.environ, PYTHON=plain, FOUNDRY_HARNESS_TEST_PYTHON=stub, TMPDIR_FOR_TESTS=d)
+            res = subprocess.run(["bash", os.path.join(ROLE, "tests/run.sh")], capture_output=True, text=True, env=env, timeout=60)
+            self.assertIn("STUB-RAN", res.stdout + res.stderr)
+            self.assertFalse(os.path.exists(os.path.join(d, "venv")), "no venv is made when the host names a python with pglast")
 
 
 if __name__ == "__main__":

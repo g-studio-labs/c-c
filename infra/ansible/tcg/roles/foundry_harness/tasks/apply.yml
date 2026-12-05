@@ -62,6 +62,15 @@
     virtualenv_command: python3 -m venv
   when: not ansible_check_mode
 
+# The role's own tests (tests/run.sh) import pglast too; a venv under opt that every session user can run, named in the managed
+# settings as FOUNDRY_HARNESS_TEST_PYTHON, so no session builds one under /tmp.
+- name: pglast for the role's own tests
+  ansible.builtin.pip:
+    name: "pglast=={{ foundry_harness_pglast_version }}"
+    virtualenv: "{{ foundry_harness_opt }}/test-venv"
+    virtualenv_command: python3 -m venv
+  when: not ansible_check_mode
+
 # The ensayo runs the package's SQL, so it gets its own copy of the code (public, root-owned) and its own venv, and runs
 # as a throwaway user in a unit of its own: the apply user only talks to its socket.
 - name: Directory of the ensayo, readable by its throwaway user
