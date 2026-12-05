@@ -94,10 +94,10 @@ scripts/test-changed.sh --since origin/main                 # una sola corrida
 # `main` no acepta push directo (ruleset «main merge gate»): cada rama con PASA entra por su PR y la cola de fusión.
 git push origin <rama>                                                                # una vez por rama del lote: el builder no empuja
 gh pr create --base main --head <rama> --title "<su commit de una línea>" --body ""
-gh pr merge <PR> --squash                                                              # con sus checks en verde, la encola
+gh pr merge <PR> --squash --auto                                                       # entra a la cola al quedar verde
 ```
 
-- La cola agrupa los PR encolados, corre el check `harness` sobre el grupo y fusiona con squash; el que rompe el grupo sale solo de la cola y vuelve a su builder. El repo no tiene auto-merge: `gh pr merge` encola un PR que ya está en verde; con checks pendientes, se espera.
+- La cola agrupa los PR encolados, corre el check `harness` sobre el grupo y fusiona con squash; el que rompe el grupo sale solo de la cola y vuelve a su builder. Con `--auto` el PR entra a la cola solo cuando sus checks quedan en verde (auto-merge está activo en el repo desde el 05-dic-2026; si se apaga, `gh pr merge --squash` sólo encola uno que ya está verde).
 - Junta lo que haya con PASA en ese momento; no esperes a una tarea lenta si las demás ya están.
 - Si la puerta sale en rojo, `test-changed.sh` dice qué suite: averigua de qué rama viene (`git log` de los ficheros), quita esa rama del lote y devuélvesela a su builder con el fallo; el resto sale.
 - Si un cherry-pick choca, esa rama vuelve a su builder para rebasarla; el resto sale.

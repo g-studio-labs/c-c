@@ -37,7 +37,7 @@ un verde no quiere decir que se hayan corrido todas.
 ```sh
 git push origin HEAD:<rama>
 gh pr create --base main --head <rama> --title "<el commit de una línea>" --body ""
-gh pr merge <PR> --squash            # con sus checks en verde, lo encola
+gh pr merge <PR> --squash --auto     # entra a la cola al quedar verde
 gh pr view <PR> --json state         # hasta que diga MERGED
 gh run watch --exit-status           # la corrida de `backend.yml` sobre main
 ```
