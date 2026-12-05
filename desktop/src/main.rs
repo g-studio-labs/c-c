@@ -36,6 +36,7 @@ mod drop_wake;
 mod docs;
 mod docs_module;
 mod editor;
+mod editor_menu;
 mod file_log;
 mod files;
 mod goals;

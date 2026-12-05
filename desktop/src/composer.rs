@@ -23,7 +23,7 @@
 
 use std::rc::Rc;
 
-use cac_core::{ApiError, ComposerToken, Conversation, MentionMenu, MentionPerson, ThreadLine};
+use cac_core::{ApiError, ComposerToken, Conversation, MentionMenu, MentionPerson, MenuKinds, ThreadLine};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Enter, Escape, IndentInline, InlineToken, InlineTokenError, InputContent, InputEvent, MoveDown, MoveUp, Textarea, TextareaState};
@@ -35,6 +35,7 @@ use gpui_kit::*;
 use crate::backend::Backend;
 use crate::chat::ChatView;
 use crate::editor::{pasted, read_incoming, Incoming};
+use crate::editor_menu::EditorMenu;
 use crate::lang::{error_text, locale, tr};
 use crate::mentions::{render_mentions, MentionList};
 use crate::theme::Leading as _;
@@ -114,6 +115,8 @@ pub struct Composer {
     /// A qué se responde en la conversación de la caja.
     pub(crate) reply: Option<ReplyTo>,
     mentions: MentionList,
+    /// La lista de `[[` y `#`, que enlaza una página o cita una tarea.
+    links: Entity<EditorMenu>,
     /// Lo que salió mal al mandar en la conversación de la caja.
     error: Option<String>,
     /// El texto de ayuda puesto: cambia con la conversación.
@@ -144,7 +147,8 @@ impl Composer {
                 cx.notify();
             }
         });
-        Self { field, of: None, owner: None, drafts: Vec::new(), reply: None, mentions: MentionList::default(), error: None, placeholder: String::new(), uploading: Vec::new(), landed: Vec::new(), uploads: 0, _on_change: on_change }
+        let links = cx.new(|cx| EditorMenu::new(&field, MenuKinds::LINKS, cx));
+        Self { field, of: None, owner: None, drafts: Vec::new(), reply: None, mentions: MentionList::default(), links, error: None, placeholder: String::new(), uploading: Vec::new(), landed: Vec::new(), uploads: 0, _on_change: on_change }
     }
 
     /// Lo escrito y dónde está el cursor, en bytes.
@@ -276,6 +280,21 @@ impl ChatView {
         let Some(person) = cac_core::mention_highlighted(&menu).cloned() else { return false };
         self.pick_mention(&person, window, cx);
         true
+    }
+
+    fn pick_highlighted_link(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let links = self.composer.links.clone();
+        links.update(cx, |links, cx| links.pick_highlighted(window, cx))
+    }
+
+    fn move_link(&mut self, by: i32, cx: &mut Context<Self>) -> bool {
+        let links = self.composer.links.clone();
+        links.update(cx, |links, cx| links.move_by(by, cx))
+    }
+
+    fn close_links(&mut self, cx: &mut Context<Self>) -> bool {
+        let links = self.composer.links.clone();
+        links.update(cx, |links, cx| links.close(cx))
     }
 
     fn close_mentions(&mut self, cx: &mut Context<Self>) -> bool {
@@ -413,7 +432,7 @@ impl ChatView {
         if enter.shift || enter.secondary {
             return;
         }
-        if self.pick_highlighted_mention(window, cx) {
+        if self.pick_highlighted_mention(window, cx) || self.pick_highlighted_link(window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -493,7 +512,7 @@ impl ChatView {
             self.composer.uploading.iter().filter(|upload| conversation.as_ref() == Some(&upload.conversation)).map(|upload| (upload.serial, upload.name.clone())).collect();
         let can_send = !sending && uploading.is_empty() && cac_core::message_to_send(&field.read(cx).value()).is_ok();
         let menu = self.mention_menu(cx);
-        let menu_open = menu.is_some();
+        let menu_open = menu.is_some() || self.composer.links.read(cx).is_open(cx);
 
         let replying = self.composer.reply.clone().map(|reply| {
             let said = cac_core::text_with(locale(cx), "chat:replyingTo", &[("name", &reply.author)]);
@@ -585,23 +604,23 @@ impl ChatView {
                     // Con la lista abierta, las flechas y Tab son suyas.
                     .capture_action(cx.listener(|this, enter: &Enter, window, cx| this.pressed_enter(enter, window, cx)))
                     .capture_action(cx.listener(|this, _: &Escape, _, cx| {
-                        if this.close_mentions(cx) || this.cancel_reply(cx) {
+                        if this.close_mentions(cx) || this.close_links(cx) || this.cancel_reply(cx) {
                             cx.stop_propagation();
                         }
                     }))
                     .when(menu_open, |this| {
                         this.capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
-                            if this.move_mention(-1, cx) {
+                            if this.move_mention(-1, cx) || this.move_link(-1, cx) {
                                 cx.stop_propagation();
                             }
                         }))
                         .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
-                            if this.move_mention(1, cx) {
+                            if this.move_mention(1, cx) || this.move_link(1, cx) {
                                 cx.stop_propagation();
                             }
                         }))
                         .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
-                            if this.pick_highlighted_mention(window, cx) {
+                            if this.pick_highlighted_mention(window, cx) || this.pick_highlighted_link(window, cx) {
                                 cx.stop_propagation();
                             }
                         }))
@@ -652,6 +671,8 @@ impl ChatView {
                 ),
             )
             .children(mentions)
+            // Encima de la caja, como la de menciones.
+            .child(div().absolute().bottom_full().left_2().w(px(320.)).mb_1().child(self.composer.links.clone()))
             .test_support()
             .into_any_element()
     }
