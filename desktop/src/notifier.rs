@@ -41,6 +41,18 @@ pub(crate) fn show_ring(ring: &cac_core::IncomingRing, cx: &mut App) {
     });
 }
 
+/// Alguien pide entrar a una reunión que te toca. Pulsarlo trae la app al
+/// frente, donde están «Dejar entrar» y «Rechazar».
+pub(crate) fn show_knock(knock: &cac_core::GuestKnock, cx: &mut App) {
+    let language = locale(cx);
+    cx.show_system_notification(SystemNotification {
+        tag: SharedString::from(format!("knock:{}:{}", knock.invite_id, knock.guest.id)),
+        title: cac_core::text_with(language, "calls:knockTitle", &[("name", &knock.guest.name)]).into(),
+        body: knock.title.clone().into(),
+        actions: Vec::new(),
+    });
+}
+
 impl Global for Notifier {}
 
 /// Cuántas veces se trajo la ventana al frente: la plataforma de pruebas no
@@ -96,7 +108,7 @@ pub(crate) fn bring_to_front(cx: &mut App) {
 
 /// Se pulsó un aviso: la ventana al frente, y su conversación delante.
 fn respond(response: SystemNotificationResponse, cx: &mut App) {
-    let ring = response.tag.starts_with("ring:");
+    let ring = response.tag.starts_with("ring:") || response.tag.starts_with("knock:");
     let target = cx.try_global::<Notifier>().and_then(|notifier| notifier.targets.get(&response.tag).cloned());
     if target.is_none() && !ring {
         return;

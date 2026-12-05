@@ -322,6 +322,9 @@ impl Stream {
         tokio::spawn(async move { core.wall().refresh().await });
         let core = self.core.clone();
         tokio::spawn(async move { core.overview().refresh().await });
+        // Y quien llamó a la puerta de la reunión en la que estás.
+        let core = self.core.clone();
+        tokio::spawn(async move { core.voice().load_lobby().await });
     }
 
     /// Un evento que llegó por otro camino que este stream: un push al

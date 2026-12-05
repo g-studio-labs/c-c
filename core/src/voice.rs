@@ -364,6 +364,13 @@ pub struct VoiceState {
     /// Las caras del escenario como tira al lado, en vez de la píldora de
     /// iniciales. Se olvida al acabar el escenario.
     pub faces_out: bool,
+    /// Quién espera para entrar a cada reunión de la organización
+    /// (`call_lobby`). Sobrevive a colgar: a quien creó una reunión se le
+    /// avisa aunque no esté dentro.
+    pub lobbies: Vec<crate::call_lobby::MeetingLobby>,
+    /// El último que llamó a la puerta de una reunión que te toca, para el
+    /// aviso del sistema.
+    pub knock: Option<crate::call_lobby::GuestKnock>,
 }
 
 impl Default for VoiceState {
@@ -401,6 +408,8 @@ impl Default for VoiceState {
             screens: Vec::new(),
             focus: None,
             faces_out: false,
+            lobbies: Vec::new(),
+            knock: None,
         }
     }
 }
@@ -417,6 +426,8 @@ impl VoiceState {
             moved: self.moved.clone(),
             occupancy: self.occupancy.clone(),
             noise_suppression: self.noise_suppression,
+            lobbies: self.lobbies.clone(),
+            knock: self.knock.clone(),
             ..VoiceState::default()
         }
     }
@@ -889,6 +900,7 @@ impl Voice {
             state.session_id = Some(entry.session_id.clone()).filter(|id| !id.is_empty());
         });
         self.connect(entry.url, entry.token, turn, None).await;
+        self.load_lobby().await;
     }
 
     /// Sin motor (la app nativa en macOS y Windows, hoy) se dice en el acto:

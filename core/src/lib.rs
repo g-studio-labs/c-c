@@ -64,6 +64,7 @@ pub mod inbox;
 pub mod inbox_peek;
 pub mod tree_rows;
 pub mod ring_tone;
+pub mod call_lobby;
 pub mod voice;
 pub mod voice_ring;
 pub mod wall;
@@ -203,6 +204,7 @@ pub use task::{can_change_comment, is_agent_note, says_something, task_sheet, Sh
 pub use texts::{error_phrase, pick_locale, text, text_count, text_count_unit, text_with, Locale};
 pub use transport::Reply;
 pub use ring_tone::{render_ring, ring_cycle, RingTone};
+pub use call_lobby::{lobbies_for, GuestKnock, MeetingLobby, WaitingGuest};
 pub use voice_ring::{ring_clock, ring_tone_now};
 pub use voice::{
     disconnect_reason, join_names, DeviceChoices, person_initials, voice_error_phrase, voice_layout, voice_room_name, voice_status, voice_tiles, Publishing, ScreenSource, ScreenSources, StageItem, VideoSource, VoiceFocus, VoiceLayout, VoiceTile, IncomingRing, MeetToken, MovedCall, OccupancyWatch, OutgoingRing, Voice, VoiceCaller, VoiceEngine, VoiceError, VoiceEvent, VoiceFuture,
