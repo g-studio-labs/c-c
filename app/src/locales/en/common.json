@@ -87,6 +87,7 @@
     "enableMic": "Turn on microphone",
     "enableCamera": "Turn on camera",
     "plugMic": "Plug in a microphone and join again.",
+    "noMicWindows": "Plug in a microphone and join again. If one is already plugged in, turn on “Let desktop apps access your microphone” on that page: without it, Windows hides it.",
     "micDeniedWindows": "On that page, also turn on “Let desktop apps access your microphone”.",
     "micHelpLinux": "Check that a microphone is plugged in and that the sound system sees it and hasn't muted it (in pavucontrol, for instance). Then join again.",
     "notInThisAppHelp": "This version of the app doesn't include voice. Update it or, meanwhile, join the call from the previous cac app or the web.",

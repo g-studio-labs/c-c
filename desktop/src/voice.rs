@@ -291,6 +291,9 @@ pub(crate) fn help_key(code: &str, os: Os) -> Option<&'static str> {
         // La página abre, pero el interruptor que cuenta para cac (las apps
         // de escritorio) está abajo del todo y se pasa por alto.
         "voice-mic-denied" if os == Os::Windows => Some("common:voice.micDeniedWindows"),
+        // Con el permiso quitado Windows esconde los micrófonos: conectar uno
+        // no basta, y el botón abre la página sin decir cuál interruptor.
+        "voice-no-mic" | "voice-mic-open" if os == Os::Windows => Some("common:voice.noMicWindows"),
         "voice-no-mic" => Some("common:voice.plugMic"),
         "voice-not-in-this-app" => Some("common:voice.notInThisAppHelp"),
         _ => None,
@@ -1934,8 +1937,10 @@ mod tests {
             assert_eq!(settings_label(code), "common:voice.enableMic", "{code}");
             assert_eq!(help_key(code, Os::Linux), Some("common:voice.micHelpLinux"), "{code}");
         }
-        assert_eq!(help_key("voice-no-mic", Os::Windows), Some("common:voice.plugMic"));
-        assert_eq!(help_key("voice-mic-open", Os::Windows), None, "con botón, sin instrucciones");
+        assert_eq!(help_key("voice-no-mic", Os::Windows), Some("common:voice.noMicWindows"), "Windows esconde los micrófonos sin el permiso de las apps de escritorio");
+        assert_eq!(help_key("voice-mic-open", Os::Windows), Some("common:voice.noMicWindows"));
+        assert_eq!(help_key("voice-no-mic", Os::MacOs), Some("common:voice.plugMic"));
+        assert_eq!(help_key("voice-mic-open", Os::MacOs), None, "con botón, sin instrucciones");
         assert_eq!(help_key("voice-mic-denied", Os::Windows), Some("common:voice.micDeniedWindows"), "sin decir qué interruptor, se enciende el de las apps de la tienda");
         assert_eq!(help_key("voice-mic-denied", Os::MacOs), None, "en macOS la página ya enseña a cac con su interruptor");
         assert_eq!(help_key("voice-not-in-this-app", Os::Windows), Some("common:voice.notInThisAppHelp"));
