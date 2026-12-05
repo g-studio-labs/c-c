@@ -53,6 +53,23 @@ class UnitFailed(unittest.TestCase):
         self.run_for("acme-router.service", "always", now=1000.0 + 3601)
         self.assertEqual(len(self.rows()), 3)
 
+    def test_the_quiet_hour_of_one_user_does_not_silence_the_same_unit_of_another(self):
+        def systemctl(*args):
+            return {"Restart": "no", "Result": "exit-code"}
+        for user in ("acme-ann", "acme-bob", "acme-ann"):
+            self.assertEqual(u.main(["unit_failed.py", "acme-round.service"], outbox=self.tmp.name, user=user, run=systemctl, now=1000.0), 0)
+        self.assertEqual(sorted(r["user"] for r in self.rows()), ["acme-ann", "acme-bob"])
+
+    def test_a_stamp_that_cannot_be_read_or_written_never_costs_the_notice(self):
+        os.mkdir(os.path.join(self.tmp.name, ".unit-failed-acme-ann-acme-router.service"))
+        self.assertEqual(self.run_for("acme-router.service", "always"), 0)
+        self.assertEqual(self.run_for("acme-router.service", "always", now=1000.0 + 60), 0)
+        self.assertEqual(len(self.rows()), 2)
+        with open(os.path.join(self.tmp.name, ".unit-failed-acme-ann-acme-cac-listen.service"), "w") as f:
+            f.write("not a time")
+        self.assertEqual(self.run_for("acme-cac-listen.service", "always"), 0)
+        self.assertEqual(len(self.rows()), 3)
+
     def test_a_failed_round_is_told_as_one_failed_run_without_a_retry(self):
         self.run_for("acme-round.service", "no", "exit-code")
         self.run_for("acme-round.service", "no", "exit-code", now=1000.0 + 600)
