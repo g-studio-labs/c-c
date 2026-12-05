@@ -57,6 +57,12 @@ afterEach(() => {
 });
 
 describe("la barra «Abrir en la app»", () => {
+  it("enseña el enlace de descarga desde el principio, antes de pulsar", () => {
+    mount();
+    const link = screen.getByRole("link", { name: /Descárgala|Download it/ });
+    expect(link.getAttribute("href")).toMatch(/download$/);
+  });
+
   it("sale en escritorio y abre el cac:// de la ruta actual", () => {
     mount();
     fireEvent.click(screen.getByRole("button", { name: /Open in the app|Abrir en la app/ }));
@@ -143,7 +149,6 @@ describe("la barra «Abrir en la app»", () => {
 
   it("tras pulsar, la barra sigue y ofrece instalar la app", () => {
     mount();
-    expect(screen.queryByRole("link")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Open in the app|Abrir en la app/ }));
     expect(screen.getByRole("region")).toBeTruthy();
     const link = screen.getByRole("link", { name: /install the app|instala la app/ });

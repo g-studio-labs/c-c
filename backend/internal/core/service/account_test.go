@@ -201,6 +201,9 @@ func TestANewAccountIsPendingAndGetsItsLinkByEmail(t *testing.T) {
 	if !strings.Contains(e.HTML, "/app/welcome#") || tokenOf(t, e, "/app/welcome") == "" {
 		t.Fatal("el correo no lleva el enlace")
 	}
+	if !strings.Contains(e.HTML, `href="https://cac.test/app/download"`) || !strings.Contains(e.Text, "https://cac.test/app/download") {
+		t.Fatal("el correo no lleva el enlace de descarga")
+	}
 	// No entra, y no porque su contraseña sea un secreto: ni sabiéndola.
 	known, _ := repository.HashPassword("la-sabemos-8")
 	f.db.Model(&domain.User{}).Where("id = ?", u.ID).Update("password", known)

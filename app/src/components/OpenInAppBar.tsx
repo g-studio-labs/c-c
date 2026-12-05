@@ -44,6 +44,11 @@ export default function OpenInAppBar() {
         <ExternalLink className="size-3.5" />
         {t("common:openInApp.open")}
       </Button>
+      {!launched && (
+        <a href={NATIVE_RELEASES_URL} className="text-xs text-muted-foreground underline">
+          {t("common:openInApp.getIt")}
+        </a>
+      )}
       {launched && (
         <span className="text-xs text-muted-foreground">
           {t("common:openInApp.notOpened")}{" "}

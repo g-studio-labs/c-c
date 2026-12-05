@@ -1590,12 +1590,20 @@
       "encodePlaceholder": "Texto para codificar o decodificar…"
     }
   },
+  "installApp": {
+    "title": "Instala cac en tu computadora",
+    "download": "Descargar para {{os}}",
+    "others": "Otras plataformas",
+    "dismiss": "No, gracias",
+    "os": { "windows": "Windows", "mac": "macOS", "linux": "Linux" }
+  },
   "openInApp": {
     "title": "¿Abrir esto en la app de escritorio?",
     "open": "Abrir en la app",
     "stay": "No, seguir en la web",
     "notOpened": "Si no se abrió,",
     "alwaysAllow": "Para que no pregunte cada vez, marca «Always allow … cac links» en el diálogo del navegador.",
+    "getIt": "¿No la tienes? Descárgala",
     "install": "instala la app",
     "remember": "Recordar mi elección",
     "setting": "Abrir enlaces en",
