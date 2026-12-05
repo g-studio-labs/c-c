@@ -1204,3 +1204,116 @@ async fn a_knock_during_the_lobby_request_is_kept() {
     let ids: Vec<String> = state(&rig).lobbies[0].guests.iter().map(|guest| guest.id.clone()).collect();
     assert_eq!(ids, ["g1", "g3"], "quien llegó durante la petición sigue; quien se decidió en el corte se va");
 }
+
+/// Dentro de un canal se pregunta si se puede grabar; empezar no enciende el
+/// chip (lo hace el metadata de la sala); si otra persona se adelantó (409)
+/// se dice quién; parar usa la grabación en curso.
+///
+/// Roturas que atrapa: no preguntar la política al entrar (sin botón nunca);
+/// pintar el chip al pulsar; tratar el 409 como un fallo en rojo; perder
+/// quién se adelantó; parar sin tener la grabación del metadata.
+#[tokio::test]
+async fn recording_asks_first_never_lights_the_chip_itself_and_names_who_got_there_first() {
+    let rig = rig().await;
+    Mock::given(method("GET")).and(path("/api/v1/task-spaces/a/recordings/policy")).respond_with(ok(json!({ "enabled": true, "active": null }))).up_to_n_times(1).mount(&rig.server).await;
+    rig.core.voice().join_channel("a", None, None).await;
+    assert!(state(&rig).recording_enabled, "el botón existe porque el servidor lo ofrece");
+
+    Mock::given(method("POST")).and(path("/api/v1/task-spaces/a/recordings")).respond_with(ok(json!({ "id": "r1" }))).up_to_n_times(1).mount(&rig.server).await;
+    rig.core.voice().start_recording().await.unwrap();
+    assert!(state(&rig).recording.is_none(), "el chip lo enciende el metadata de la sala, no el botón");
+    assert!(!state(&rig).recording_busy);
+
+    Mock::given(method("GET")).and(path("/api/v1/task-spaces/a/recordings/policy")).respond_with(ok(json!({ "enabled": true, "active": { "id": "r0", "startedBy": "u2" } }))).mount(&rig.server).await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/task-spaces/a/recordings"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({ "success": false, "error": "already-recording", "message": "ya" })))
+        .mount(&rig.server)
+        .await;
+    rig.core.voice().start_recording().await.unwrap();
+    let now = state(&rig);
+    assert_eq!(now.recording_note.map(|note| note.by), Some("u2".to_string()), "quién se adelantó");
+    assert!(now.recording_error.is_none(), "no es un fallo");
+
+    rig.core.voice().engine_event(VoiceEvent::Recording { active: true, id: "r0".into(), by: "u2".into(), since: String::new() });
+    Mock::given(method("POST")).and(path("/api/v1/recordings/r0/stop")).respond_with(ok(json!({}))).mount(&rig.server).await;
+    rig.core.voice().stop_recording().await.unwrap();
+    assert_eq!(requests(&rig.server, "POST", "/api/v1/recordings/r0/stop").await.len(), 1);
+    assert!(state(&rig).recording.is_some(), "tampoco al parar se apaga el chip: lo apaga el metadata");
+}
+
+/// Una reunión se graba por su propia sala, y un fallo del servidor queda
+/// dicho; sin sala no se pide nada.
+///
+/// Roturas que atrapa: grabar una reunión por el canal del que cuelga; tragarse
+/// el código de un rechazo; olvidar la política al colgar (el botón de la
+/// llamada siguiente).
+#[tokio::test]
+async fn a_meeting_is_recorded_by_its_own_room_and_a_refusal_is_kept() {
+    let rig = rig().await;
+    Mock::given(method("GET")).and(path("/api/v1/call-invites/m1/recordings/policy")).respond_with(ok(json!({ "enabled": true }))).mount(&rig.server).await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/call-invites/m1/recordings"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({ "success": false, "error": "recordings-disabled", "message": "no" })))
+        .mount(&rig.server)
+        .await;
+    rig.core.voice().start_recording().await.unwrap();
+    assert!(requests(&rig.server, "POST", "/api/v1/call-invites/m1/recordings").await.is_empty(), "fuera de una sala no se pide nada");
+
+    rig.core.voice().join_meeting("m1").await;
+    assert!(state(&rig).recording_enabled);
+    assert!(rig.core.voice().start_recording().await.is_err());
+    assert_eq!(state(&rig).recording_error.as_deref(), Some("recordings-disabled"));
+
+    rig.core.voice().leave().await;
+    assert!(!state(&rig).recording_enabled && state(&rig).recording_error.is_none());
+}
+
+/// Un `call:status` de la sala en la que estás vuelve a preguntar la
+/// política; uno de otra sala sólo avisa a quien lista grabaciones.
+///
+/// Rotura que atrapa: no subir `recordings_rev` (la lista de «procesando…»
+/// nunca se refresca); refrescar la política por el estado de otro canal.
+#[tokio::test]
+async fn a_call_status_refreshes_this_room_and_tells_the_recordings_list() {
+    let rig = rig().await;
+    Mock::given(method("GET")).and(path("/api/v1/task-spaces/a/recordings/policy")).respond_with(ok(json!({ "enabled": true }))).mount(&rig.server).await;
+    rig.core.voice().join_channel("a", None, None).await;
+    let before = state(&rig).recordings_rev;
+    let asked = || async { requests(&rig.server, "GET", "/api/v1/task-spaces/a/recordings/policy").await.len() };
+    let at_join = asked().await;
+
+    rig.core.stream().deliver(event("call:status", json!({ "spaceId": "b", "recording": null })));
+    assert_eq!(state(&rig).recordings_rev, before + 1);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(asked().await, at_join, "otro canal no es esta sala");
+
+    rig.core.stream().deliver(event("call:status", json!({ "spaceId": "a", "recording": null })));
+    wait_until("la política de esta sala se vuelve a pedir", || state(&rig).recordings_rev == before + 2).await;
+    for _ in 0..100 {
+        if asked().await > at_join {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no volvió a preguntar la política de esta sala");
+}
+
+/// «Reportar audio» manda la tarjeta a la lista de fallos, interna, con su
+/// clave para que mandarla tres veces sea una tarjeta.
+///
+/// Roturas que atrapa: ficharla visible a clientes; perder la clave de
+/// idempotencia; mandar otra lista; no incluir lo que enseñó el diálogo.
+#[tokio::test]
+async fn an_audio_report_is_filed_internal_and_keyed() {
+    let rig = rig().await;
+    Mock::given(method("POST")).and(path("/api/v1/task-lists/ca0bfd49-0909-43eb-8135-bc8ecd0f282c/tasks")).respond_with(ok(json!({ "id": "t1" }))).mount(&rig.server).await;
+    rig.core.voice().join_channel("a", None, None).await;
+    let draft = rig.core.voice().audio_draft("no se me oye", "cac-desktop test", &["línea".to_string()]);
+    assert!(draft.verdict.contains("No se pudo leer"), "el motor de mentira no da diagnóstico");
+    rig.core.voice().file_audio_report(&draft).await.unwrap();
+    let sent = requests(&rig.server, "POST", "/api/v1/task-lists/ca0bfd49-0909-43eb-8135-bc8ecd0f282c/tasks").await;
+    assert_eq!(sent.len(), 1);
+    assert_eq!((sent[0]["visibility"].as_str(), sent[0]["idempotencyKey"].as_str(), sent[0]["priority"].as_str()), (Some("internal"), Some(draft.key.as_str()), Some("high")));
+    assert_eq!(sent[0]["description"].as_str(), Some(draft.body.as_str()));
+}

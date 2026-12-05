@@ -299,6 +299,7 @@ impl Voice {
     pub(crate) fn server_event(&self, event: &ServerEvent) {
         self.lobby_event(event);
         self.chat_event(event);
+        self.recording_status_event(event);
         match event.event.as_str() {
             "voice.ring" => {
                 if let Ok(ring) = serde_json::from_str::<IncomingRing>(&event.data) {
