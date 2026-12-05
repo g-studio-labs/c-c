@@ -1,0 +1,8 @@
+# {{ ansible_managed }}
+# OnFailure= of the listener, the router and the round: a unit systemd stopped becomes a «Por atender» notice in cac.
+[Unit]
+Description=Tell cac that %i stopped
+[Service]
+Type=oneshot
+EnvironmentFile={{ foundry_harness_opt }}/env/harness.env
+ExecStart=/usr/bin/python3 -I {{ foundry_harness_opt }}/hooks/unit_failed.py %i

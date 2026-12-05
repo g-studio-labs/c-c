@@ -70,6 +70,16 @@
   loop: [cac-listen.service, router.service, outbox.service, outbox.timer, harness.target, token.path]
   when: not ansible_check_mode
 
+- name: The handler that tells cac when a unit stops, for every user that runs units
+  ansible.builtin.template:
+    src: unit-failed@.service.j2
+    dest: "{{ foundry_root }}/home/{{ foundry_prefix }}-{{ item }}/.config/systemd/user/{{ foundry_prefix }}-unit-failed@.service"
+    owner: "{{ foundry_prefix }}-{{ item }}"
+    group: "{{ foundry_group }}"
+    mode: "0644"
+  loop: "{{ foundry_harness_unit_users }}"
+  when: not ansible_check_mode
+
 - name: Timers and the token watch start with the user manager
   ansible.builtin.file:
     src: "../{{ foundry_prefix }}-{{ item.unit }}"

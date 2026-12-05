@@ -4,10 +4,14 @@
 Description=Route cac events to the owner of their front
 After={{ foundry_prefix }}-cac-listen.service
 ConditionPathExists=%h/{{ foundry_harness_token_rel }}
+StartLimitIntervalSec=900
+StartLimitBurst=5
+OnFailure={{ foundry_prefix }}-unit-failed@%n.service
 [Service]
 EnvironmentFile={{ foundry_harness_opt }}/env/harness.env
 EnvironmentFile=-%h/{{ foundry_harness_local_env_rel }}
 UMask=0007
+Environment=PATH={{ foundry_harness_opt }}/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/bin/bash -c 'set -o pipefail; {{ foundry_harness_opt }}/bin/cac-mcp listen follow --consumer {{ foundry_prefix }}-router | /usr/bin/python3 -I {{ foundry_harness_opt }}/hooks/route.py'
 Restart=always
 RestartSec=10

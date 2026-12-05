@@ -125,9 +125,10 @@ class Rendered(unittest.TestCase):
     def test_every_user_service_waits_for_the_claude_token(self):
         services = sorted(glob.glob(self.out + "/units/*.service"))
         names = {os.path.basename(s) for s in services}
-        self.assertEqual(names, {"round.service", "audit.service", "cac-listen.service", "router.service", "outbox.service", "apply.service", "publish.service", "ensayo@.service"})
+        self.assertEqual(names, {"round.service", "audit.service", "cac-listen.service", "router.service", "outbox.service", "apply.service", "publish.service", "ensayo@.service",
+                                 "unit-failed@.service"})
         for path in services:
-            if os.path.basename(path) in ("apply.service", "publish.service", "ensayo@.service"):
+            if os.path.basename(path) in ("apply.service", "publish.service", "ensayo@.service", "unit-failed@.service"):
                 continue
             self.assertIn("ConditionPathExists=%h/.config/acme/claude-token\n", read(path), path)
 
@@ -144,6 +145,26 @@ class Rendered(unittest.TestCase):
         self.assertIn("watchdog.py -- /srv/acme/opt/bin/acme-audit-run", read(self.out + "/units/audit.service"))
         self.assertIn("OnCalendar=Mon *-*-* 06:00:00 UTC", read(self.out + "/units/audit.timer"))
         self.assertIn("--consumer acme-router", read(self.out + "/units/router.service"))
+
+    def test_a_unit_in_a_restart_loop_is_stopped_and_told_in_cac(self):
+        for name in ("router.service", "cac-listen.service"):
+            unit = read(self.out + "/units/" + name).split("[Service]")[0]
+            for line in ("StartLimitIntervalSec=900\n", "StartLimitBurst=5\n", "OnFailure=acme-unit-failed@%n.service\n"):
+                self.assertIn(line, unit, name)
+        # A oneshot on a timer never restarts, so a start limit on it would never trip.
+        round_unit = read(self.out + "/units/round.service").split("[Service]")[0]
+        self.assertIn("OnFailure=acme-unit-failed@%n.service\n", round_unit)
+        self.assertNotIn("StartLimit", round_unit)
+        handler = read(self.out + "/units/unit-failed@.service")
+        for line in ("Type=oneshot\n", "EnvironmentFile=/srv/acme/opt/env/harness.env\n", "ExecStart=/usr/bin/python3 -I /srv/acme/opt/hooks/unit_failed.py %i\n"):
+            self.assertIn(line, handler)
+        self.assertNotRegex(handler, r"(?m)^OnFailure=")
+        units = read(os.path.join(ROLE, "tasks/units.yml"))
+        self.assertRegex(units, r"unit-failed@\.service[^\n]*\n(?:[^\n]*\n){0,8}?\s*loop: \"\{\{ foundry_harness_unit_users")
+        self.assertIn("unit_failed.py", read(os.path.join(ROLE, "tasks/profiles.yml")))
+
+    def test_the_router_finds_cac_mcp_even_if_route_py_names_it_bare(self):
+        self.assertIn("Environment=PATH=/srv/acme/opt/bin:/usr/local/bin:/usr/bin:/bin\n", read(self.out + "/units/router.service"))
 
     def test_the_apply_service_runs_as_its_own_user_and_reads_the_credentials_file(self):
         s = read(self.out + "/units/apply.service")
