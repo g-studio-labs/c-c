@@ -193,6 +193,13 @@ class Rendered(unittest.TestCase):
         self.assertIn("/srv/acme/shared/apply-queue/pending", read(self.out + "/CLAUDE.md"))
         self.assertIn("/srv/acme/shared/inbox", read(self.out + "/round.md"))
 
+    def test_the_round_reads_every_list_it_owns_and_leaves_handoffs(self):
+        text = read(self.out + "/round.md")
+        for phrase in ("## The board", "/srv/acme/shared/reparto.yml", "not only the space of the folder you run in", "spaceId",
+                       "Demo list", "read the handoff of every task in progress", "move to done the ones whose work has shipped, saying how you checked",
+                       "take the tasks listed as ready and hand each one to a session", "one builder session per task", "`update_task` with `handoff`"):
+            self.assertIn(phrase, text, phrase)
+
     def test_the_two_service_account_check_of_verify_counts_a_service_account_token_or_the_reference_in_a_session_file(self):
         verify = read(os.path.join(ROLE, "../../playbooks/foundry-harness-verify.yml"))
         code = textwrap.dedent(re.search(r"<<'PY'\n(.*?)\n\s*PY\n", verify, re.S).group(1))
