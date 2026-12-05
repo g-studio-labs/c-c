@@ -1538,17 +1538,27 @@ class RealPostgres(Base):
 
     def test_the_audited_updated_at_trigger_is_allowed_and_nothing_near_it_is(self):
         # command-and-control-637: routine updated_at stamping is not refused; the allowlist is name + audited body, before row only.
-        def stamp(name="set_updated_at", body="begin new.updated_at = now(); return new; end", when="before update", schema="public", extra=""):
+        def stamp(name="set_updated_at", body="begin new.updated_at = now(); return new; end", when="before update", schema="public", extra="",
+                  level="for each row", cond="", args=""):
             return ("create function %s.%s() returns trigger language plpgsql %s as $f$ %s $f$;\n"
-                    "create trigger stamp %s on public.orders for each row execute function %s.%s();\n" % (schema, name, extra, body, when, schema, name))
+                    "create trigger stamp %s on public.orders %s %s execute function %s.%s(%s);\n" % (schema, name, extra, body, when, level, cond, schema, name, args))
         edit = "update public.orders set note = 'x' where id = 5;\n"
-        for variant in (stamp(), stamp(body="begin\n  new.updated_at := now();\n  return new;\nend;"), stamp(name="touch_updated_at", when="before insert or update")):
+        for variant in (stamp(), stamp(body="begin\n  new.updated_at := now();\n  return new;\nend;"), stamp(name="touch_updated_at", when="before insert or update"),
+                        stamp(body="BEGIN NEW.updated_at = NOW(); RETURN NEW; END")):
             result = self.with_plan(edit, migration=self.MIGRATION + self.ORDERS + variant)
             self.assertFalse([r for r in result["reasons"] if "user-trigger" in r], result)
+        evil = "create function public.evil(int) returns boolean language plpgsql as $f$ begin delete from public.audit where true; return true; end $f$;\n"
         for why, variant in (("another name", stamp(name="my_stamp")), ("another schema", "create schema app;\n" + stamp(schema="app")),
                              ("another body", stamp(body="begin new.updated_at = now(); delete from public.audit where true; return new; end")),
-                             ("an AFTER trigger", stamp(when="after update")), ("security definer", stamp(extra="security definer"))):
-            self.refused_at_backup(edit, variant, "auto-backup refused: user-trigger orders.stamp")
+                             ("an AFTER trigger", stamp(when="after update")), ("security definer", stamp(extra="security definer")),
+                             ("a WHEN clause that runs a user function", evil + stamp(cond="when (public.evil(old.id))")),
+                             ("a WHEN clause at all", stamp(cond="when (old.id > 0)")),
+                             ("arguments", stamp(args="'x'")),
+                             ("a statement-level trigger", stamp(level="for each statement")),
+                             ("its own search_path", stamp(extra="set search_path = public, pg_catalog")),
+                             ("any setting of its own", stamp(extra="set statement_timeout = 0"))):
+            with self.subTest(why):
+                self.refused_at_backup(edit, variant, "auto-backup refused: user-trigger orders.stamp")
 
     def test_a_written_table_missing_before_the_change_is_refused_unless_the_file_creates_it(self):
         self.refused_at_backup("delete from public.ghost where id > 0;\n", "", "auto-backup refused: missing-table \"public\".\"ghost\"")
