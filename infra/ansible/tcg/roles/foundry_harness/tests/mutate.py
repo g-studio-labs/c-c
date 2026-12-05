@@ -459,6 +459,7 @@ M = [
     ('autobackup: any trigger function name is audited', FILES, 'autobackup.py', "|| p.proname || ':' ||", "|| 'set_updated_at' || ':' ||", 'apply_queue_test'),
     ('autobackup: an audited name in any schema passes', FILES, 'autobackup.py', "p.pronamespace::regnamespace::text || '.'", "'public' || '.'", 'apply_queue_test'),
     ('autobackup: any body under an audited name passes', FILES, 'autobackup.py', "md5(btrim(regexp_replace(lower(p.prosrc), '\\s+', ' ', 'g'), ' ;'))", "md5('begin new.updated_at = now(); return new; end')", 'apply_queue_test'),
+    ('autobackup: the audited body is normalized with the database locale', FILES, 'autobackup.py', 'lower(p.prosrc)', 'lower(p.prosrc collate "default")', 'apply_queue_test'),
     ('autobackup: the audited body is compared with its case', FILES, 'autobackup.py', 'lower(p.prosrc)', 'p.prosrc', 'apply_queue_test'),
     ('autobackup: an AFTER trigger with the audited function passes', FILES, 'autobackup.py', 't.tgtype & 3 = 3', 't.tgtype & 1 = 1', 'apply_queue_test'),
     ('autobackup: a statement trigger with the audited function passes', FILES, 'autobackup.py', 't.tgtype & 3 = 3', 't.tgtype & 2 = 2', 'apply_queue_test'),

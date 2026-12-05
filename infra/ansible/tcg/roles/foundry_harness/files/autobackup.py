@@ -139,6 +139,7 @@ def cascade_list(stamp):
 # Known limit: function defaults that call user functions are refused until they are audited too.
 # Audited trigger functions: schema.name:md5 of the body, lowercased, whitespace collapsed, trimmed of spaces and ';'.
 # Only the plain «stamp updated_at» bodies, which read and write nothing but NEW. Adding one means reading its body.
+# prosrc is a catalog column, so its collation is C: \s and lower() see ASCII only, whatever the database locale.
 STAMP_NAMES = ("set_updated_at", "touch_updated_at", "handle_updated_at", "update_updated_at_column", "trigger_set_updated_at")
 STAMP_BODIES = ("begin new.updated_at = now(); return new; end", "begin new.updated_at := now(); return new; end",
                 "begin new.updated_at = current_timestamp; return new; end", "begin new.updated_at := current_timestamp; return new; end")

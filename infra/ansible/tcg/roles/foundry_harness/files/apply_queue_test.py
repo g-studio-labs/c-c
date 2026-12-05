@@ -1560,6 +1560,21 @@ class RealPostgres(Base):
             with self.subTest(why):
                 self.refused_at_backup(edit, variant, "auto-backup refused: user-trigger orders.stamp")
 
+    def test_a_unicode_space_does_not_pass_another_function_as_the_audited_body(self):
+        # In a UTF-8 database U+2003 is a space for \\s, and the lexer reads =<U+2003>now() as a call to another function.
+        # The ensayo cluster is LC_CTYPE C, so this needs its own database.
+        utf8 = ensayo.OWNER_ROLE.replace("create database app owner postgres;",
+                                         "create database app owner postgres template template0 lc_collate 'C' lc_ctype 'C.UTF-8';")
+        self.assertNotEqual(utf8, ensayo.OWNER_ROLE)
+        trigger = ("create function public.set_updated_at() returns trigger language plpgsql as $f$ %s $f$;\n"
+                   "create trigger stamp before update on public.orders for each row execute function public.set_updated_at();\n")
+        other_now = 'create function public."\u2003now"() returns timestamptz language sql as $f$ select pg_catalog.now() $f$;\n'
+        edit = "update public.orders set note = 'x' where id = 5;\n"
+        with mock.patch.object(ensayo, "OWNER_ROLE", utf8):
+            result = self.with_plan(edit, migration=self.MIGRATION + self.ORDERS + trigger % "begin\n\tnew.updated_at = now();\r\n  return new;\nend;")
+            self.assertFalse([r for r in result["reasons"] if "user-trigger" in r], result)
+            self.refused_at_backup(edit, other_now + trigger % "begin new.updated_at =\u2003now(); return new; end", "auto-backup refused: user-trigger orders.stamp")
+
     def test_a_written_table_missing_before_the_change_is_refused_unless_the_file_creates_it(self):
         self.refused_at_backup("delete from public.ghost where id > 0;\n", "", "auto-backup refused: missing-table \"public\".\"ghost\"")
         self.assertEqual(self.with_plan("create table if not exists public.fresh (id int primary key);\ninsert into public.fresh values (1) on conflict do nothing;\n",
