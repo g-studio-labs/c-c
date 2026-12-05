@@ -47,6 +47,9 @@ foundry_harness_user_secrets: {}
 
 # cac spaces the round reads besides the ones reparto.yml routes to its orchestrator (names or ids, as list_task_spaces shows them).
 foundry_harness_round_spaces: []
+# Repos whose open PRs and cac tasks decide whether a round has anything to do (owner/name). Empty: only the inbox,
+# hooks and running sessions are compared.
+foundry_harness_round_repos: [g-studio-labs/c-c]
 foundry_harness_round_calendar: "*:0/10"
 foundry_harness_audit_calendar: "Mon *-*-* 06:00:00 UTC"
 foundry_harness_outbox_interval: 2min
