@@ -26,7 +26,8 @@ export default function DesktopAuthorize() {
   const { t } = useT();
   const [requestId] = useState(() => tokenFromHash(window.location.hash));
   const [info, setInfo] = useState<DesktopSignInInfo | null>(null);
-  const [gone, setGone] = useState(false);
+  // La clave del aviso cuando el pedido ya no sirve.
+  const [gone, setGone] = useState<"errors:request-expired" | "errors:already-approved" | null>(null);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -39,13 +40,17 @@ export default function DesktopAuthorize() {
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
     }
     if (!requestId) {
-      setGone(true);
+      setGone("errors:request-expired");
       return;
     }
     desktopSignIn
       .inspect(requestId)
-      .then((i) => (i.status === "pending" ? setInfo(i) : setGone(true)))
-      .catch(() => setGone(true));
+      .then((i) =>
+        i.status === "pending"
+          ? setInfo(i)
+          : setGone(i.status === "approved" ? "errors:already-approved" : "errors:request-expired"),
+      )
+      .catch(() => setGone("errors:request-expired"));
   }, [requestId]);
 
   const ready = username.trim() !== "" && password !== "";
@@ -64,7 +69,8 @@ export default function DesktopAuthorize() {
       window.location.replace(redirect);
     } catch (err) {
       const code = codigoDe(err) || (err instanceof Error ? err.message : "");
-      if (code === "request-expired" || code === "request-unknown") setGone(true);
+      if (code === "request-expired" || code === "request-unknown") setGone("errors:request-expired");
+      else if (code === "already-approved") setGone("errors:already-approved");
       else setError(phraseFor(code, t("common:misc.authFailed")));
     } finally {
       setBusy(false);
@@ -83,7 +89,7 @@ export default function DesktopAuthorize() {
           {gone ? (
             <div role="alert" className="space-y-3">
               <p className="font-medium">{t("common:account.authorizeGoneTitle")}</p>
-              <p className="text-sm text-muted-foreground">{t("errors:request-expired")}</p>
+              <p className="text-sm text-muted-foreground">{t(gone)}</p>
             </div>
           ) : done ? (
             <p role="status" className="text-sm">
