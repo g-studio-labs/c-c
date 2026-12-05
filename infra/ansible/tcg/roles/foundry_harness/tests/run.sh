@@ -13,7 +13,7 @@ host_py=${FOUNDRY_HARNESS_TEST_PYTHON:-}
 if ! "$py" -c 'import pglast' 2>/dev/null && [ -n "$host_py" ] && [ -x "$host_py" ] && "$host_py" -c 'import pglast' 2>/dev/null; then
   py=$host_py
 fi
-if ! "$py" -c 'import pglast' 2>/dev/null; then
+if true; then
   [ -x "$TMPDIR/venv/bin/python" ] || { python3 -m venv "$TMPDIR/venv" && "$TMPDIR/venv/bin/pip" install -q -r "$here/tests/requirements.txt"; }
   py=$TMPDIR/venv/bin/python
 fi

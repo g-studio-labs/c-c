@@ -225,28 +225,28 @@ def written_path(tool_input):
     return str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
 
 
-def redirect_targets(head):
-    found = re.findall(r">>?\s*([^\s;|&<>]+)", head)
-    for operands in re.findall(r"\btee((?:\s+[^\s;|&<>]+)*)", head):
-        found += [w for w in operands.split() if not w.startswith("-")]
-    return [t for t in found if t.strip("\"'") != "/dev/null"]
+def head_targets(head):
+    """Every file word of a HEREDOC_HEAD head, wherever it sits: bash writes to a tee operand after the tag too."""
+    words = [w.lstrip(">") for w in head.split(" ")[1:] if w != "2>&1" and not w.startswith("<<")]
+    return [w for w in words if w not in ("", "-a", "/dev/null")]
 
 
 def without_test_file_heredocs(command):
     """The command without its heredoc body, when the whole call is one cat or tee writing test data into test files.
 
     The head must be the plain shape of HEREDOC_HEAD, and the body ends where bash ends it: the first line that is
-    exactly the tag (after leading tabs with <<-). Nothing may follow that line, since it could run the file. The body
-    also stays when a target is not a test file inside the tree, is a script, or the body starts as one."""
+    exactly the tag (after leading tabs with <<-). Only newlines may follow that line: bash runs anything else. The body
+    also stays when a target is not a test file inside the tree, is a script, or the body starts as one, and with a NUL,
+    which bash drops when it reads the command from stdin."""
     head, _, rest = command.partition("\n")
     m = HEREDOC_HEAD.fullmatch(head)
-    if not m:
+    if not m or "\0" in command:
         return command
     lines = rest.split("\n")
     ends = [i for i, line in enumerate(lines) if (line.lstrip("\t") if m.group("dash") else line) == m.group("tag")]
-    if not ends or "".join(lines[ends[0] + 1:]).strip():
+    if not ends or "".join(lines[ends[0] + 1:]):
         return command
-    targets = redirect_targets(head)
+    targets = head_targets(head)
     data = targets and all(is_test_file(t) and not is_script(t, "") for t in targets) and not shell_shebang("\n".join(lines[:ends[0]]))
     return head + "\n" if data else command
 
