@@ -18,7 +18,39 @@
 - name: Namespace del scale set
   ansible.builtin.set_fact:
     runner_isolated_namespace: "arc-runners-{{ runner_isolated_name }}"
-    runner_isolated_values: "/etc/cac/runner-isolated-{{ runner_isolated_name }}-values.yaml"
+
+# The `local-ram` work volumes live in /dev/shm owned by the runner uid (1001),
+# which on the host is the ops user. With logind's default RemoveIPC=yes, the
+# end of the ops user's last SSH session deletes every /dev/shm file of that
+# uid, live jobs' `_work/_temp` scripts and `externals` included (incident
+# cb9d3f27). The drop-in applies on logind's next restart; linger keeps the
+# user's session alive until then.
+- name: The logind drop-in directory exists
+  ansible.builtin.file:
+    path: "{{ runner_isolated_logind_dropin | dirname }}"
+    state: directory
+    mode: "0755"
+
+- name: logind keeps the ops user's /dev/shm files
+  ansible.builtin.copy:
+    dest: "{{ runner_isolated_logind_dropin }}"
+    content: |
+      [Login]
+      RemoveIPC=no
+    mode: "0644"
+
+- name: Is the ops user lingering
+  ansible.builtin.command:
+    cmd: loginctl show-user {{ ops_user }} -p Linger --value
+  register: ops_linger
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+- name: The ops user lingers
+  ansible.builtin.command:
+    cmd: loginctl enable-linger {{ ops_user }}
+  when: ops_linger.stdout | trim != 'yes'
 
 - name: Hay imagen del runner
   ansible.builtin.assert:
@@ -27,6 +59,41 @@
       Falta runner_image: la misma que la del runner de cac
       (ghcr.io/g-studio-labs/actions-runner:<fecha>-<sha>).
     quiet: true
+
+# Two scale sets share the namespace, the App and the network policy: the
+# default lane for short jobs and a heavy lane (`runs-on: <name>-heavy`) sized
+# for one Playwright shard. Requests are real so the scheduler admits only what
+# fits on the node; the rest waits as Pending pods, queued in GitHub.
+- name: Lanes of the scale set
+  ansible.builtin.set_fact:
+    runner_isolated_lanes:
+      - name: "{{ runner_isolated_name }}"
+        max: "{{ runner_isolated_max | int }}"
+        cpu: 0.5
+        memory_gi: 2
+        memory_limit_gi: 6
+      - name: "{{ runner_isolated_name }}-heavy"
+        max: "{{ runner_isolated_heavy_max | int }}"
+        cpu: "{{ runner_isolated_heavy_cpu | float }}"
+        memory_gi: "{{ runner_isolated_heavy_memory_gi | float }}"
+        memory_limit_gi: "{{ runner_isolated_heavy_memory_limit_gi | float }}"
+    # What the LimitRange gives a service container the hook template cannot
+    # name (`$<service>` only matches by the workflow's own service name).
+    runner_isolated_service_cpu: 0.25
+    runner_isolated_service_memory_gi: 0.5
+
+# The quota covers every runner busy with a job pod of its own (job container
+# plus two services). A runner or job pod the quota rejects does not queue:
+# ARC retries its pod with a backoff of up to ~16 min, and the hook fails the
+# job. The node, not the quota, is what makes jobs wait.
+- name: Worst-case reservation of the lanes
+  ansible.builtin.set_fact:
+    runner_isolated_quota_cpu: >-
+      {% set t = namespace(sum=0) %}{% for l in runner_isolated_lanes %}{% set t.sum = t.sum + l.max | int
+      * (l.cpu | float + runner_isolated_job_cpu | float + 2 * runner_isolated_service_cpu) %}{% endfor %}{{ (t.sum * 1000) | round | int }}m
+    runner_isolated_quota_memory: >-
+      {% set t = namespace(sum=0) %}{% for l in runner_isolated_lanes %}{% set t.sum = t.sum + l.max | int
+      * (l.memory_gi | float + runner_isolated_job_memory_gi | float + 2 * runner_isolated_service_memory_gi) %}{% endfor %}{{ (t.sum * 1024) | round | int }}Mi
 
 # El controlador es de `runner`: uno por clúster, y su versión manda. Aquí sólo
 # se comprueba que está y que es la misma que la del chart del scale set (ARC no
@@ -52,6 +119,16 @@
   ansible.builtin.shell:
     cmd: kubectl apply --server-side --force-conflicts -f -
     stdin: |
+      # Same as roles/build_box declares it, so this role does not depend on
+      # build-box having been applied first.
+      apiVersion: scheduling.k8s.io/v1
+      kind: PriorityClass
+      metadata: {name: build-low}
+      value: -100
+      preemptionPolicy: Never
+      globalDefault: false
+      description: Compilaciones de desarrollo. Ceden ante todo lo demás.
+      ---
       apiVersion: v1
       kind: Namespace
       metadata:
@@ -70,9 +147,9 @@
       metadata: {name: ci, namespace: {{ runner_isolated_namespace }}}
       spec:
         hard:
-          requests.cpu: "{{ runner_isolated_cpu }}"
-          requests.memory: "{{ runner_isolated_memory }}"
-          persistentvolumeclaims: "{{ runner_isolated_max | int * 2 }}"
+          requests.cpu: "{{ runner_isolated_quota_cpu }}"
+          requests.memory: "{{ runner_isolated_quota_memory }}"
+          persistentvolumeclaims: "{{ runner_isolated_pvc_quota | default((runner_isolated_lanes | map(attribute='max') | map('int') | sum) * 2, true) }}"
       ---
       # Los pods del job los crea el hook de ARC sin recursos: esto les pone
       # reserva y tope, y nadie pasa de 8Gi.
@@ -82,9 +159,24 @@
       spec:
         limits:
           - type: Container
-            defaultRequest: {cpu: 250m, memory: 512Mi}
+            defaultRequest: {cpu: "{{ (runner_isolated_service_cpu * 1000) | int }}m", memory: "{{ (runner_isolated_service_memory_gi * 1024) | int }}Mi"}
             default: {memory: 4Gi}
             max: {memory: 8Gi}
+      ---
+      # Mounted in every runner pod (ACTIONS_RUNNER_CONTAINER_HOOK_TEMPLATE):
+      # the ARC hook merges it into the job pods it creates.
+      apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: hook-template, namespace: {{ runner_isolated_namespace }}}
+      data:
+        job.yaml: |
+          spec:
+            priorityClassName: build-low
+            containers:
+              - name: $job
+                resources:
+                  requests: {cpu: "{{ (runner_isolated_job_cpu | float * 1000) | int }}m", memory: "{{ (runner_isolated_job_memory_gi | float * 1024) | int }}Mi"}
+                  limits: {memory: "{{ (runner_isolated_job_memory_limit_gi | float * 1024) | int }}Mi"}
     stdin_add_newline: false
   register: isolated_ns
   changed_when: "'serverside-applied' in isolated_ns.stdout and 'unchanged' not in isolated_ns.stdout"
@@ -137,14 +229,103 @@
 - name: Values del scale set
   ansible.builtin.template:
     src: runner-isolated-values.yaml.j2
-    dest: "{{ runner_isolated_values }}"
+    dest: "/etc/cac/runner-isolated-{{ lane.name }}-values.yaml"
     mode: "0600"
+  loop: "{{ runner_isolated_lanes }}"
+  loop_control: {loop_var: lane, label: "{{ lane.name }}"}
 
-- name: Scale set {{ runner_isolated_name }} (ARC {{ runner_arc_version }}, modo kubernetes)
+- name: Scale sets (ARC {{ runner_arc_version }}, modo kubernetes)
   kubernetes.core.helm:
-    name: "{{ runner_isolated_name }}"
+    name: "{{ lane.name }}"
     chart_ref: oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set
     chart_version: "{{ runner_arc_version }}"
     release_namespace: "{{ runner_isolated_namespace }}"
-    values_files: ["{{ runner_isolated_values }}"]
+    values_files: ["/etc/cac/runner-isolated-{{ lane.name }}-values.yaml"]
     wait: true
+  loop: "{{ runner_isolated_lanes }}"
+  loop_control: {loop_var: lane, label: "{{ lane.name }}"}
+
+# Runners that were mid-job when helm changed the template keep their pod (and
+# the job pod it created) without a priority until the job ends; ARC patches the
+# runner set in place and only busy runners are spared. The quota below would
+# refuse their next pod. The wait also covers EphemeralRunners, whose
+# spec.spec.priorityClassName is what ARC uses for the pods it recreates: a
+# Failed pod is outside the pod filter but its runner object is not.
+# A `-workflow` job pod has no ownerReferences, so one orphaned by a dead runner
+# stays Running forever: past the job timeout it is left out of the wait and
+# reported on stderr (also in the failure of an exhausted wait), never deleted. Nothing on this task may swallow a failure
+# (failed_when, ignore_errors): an exhausted wait must stop the play before the
+# quota, which would refuse the pods of runners still on the old template.
+- name: Wait scan of the namespace
+  ansible.builtin.set_fact:
+    runner_isolated_wait_scan: |
+      set -eo pipefail
+      now=$(date +%s)
+      kubectl -n {{ runner_isolated_namespace }} get pods --field-selector=status.phase!=Succeeded,status.phase!=Failed -o custom-columns=NAME:.metadata.name,PRIO:.spec.priorityClassName,CREATED:.metadata.creationTimestamp --no-headers | while read -r name prio created; do
+        [ "$prio" = build-low ] && continue
+        if [[ $name == *-workflow ]] && [ $((now - $(date -d "$created" +%s))) -gt {{ runner_isolated_job_timeout_min | int * 60 }} ]; then
+          echo "orphan $name" >&2
+          continue
+        fi
+        echo "pod $name $prio"
+      done
+      kubectl -n {{ runner_isolated_namespace }} get ephemeralrunners -o custom-columns=NAME:.metadata.name,PRIO:.spec.spec.priorityClassName --no-headers | awk '$2 != "build-low" {print "ephemeralrunner", $1, $2}'
+
+- name: Pods and runners the apply will wait for (--check only reads them)
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: "{{ runner_isolated_wait_scan }}"
+  register: wait_preview
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  when: ansible_check_mode
+
+- name: What the apply will wait for
+  ansible.builtin.debug:
+    msg: >-
+      The apply waits up to 30 min before only-build-low until no pod or EphemeralRunner is
+      left without build-low. Today: {{ (wait_preview.stdout | trim) or 'nothing' }}
+      (read failed: {{ wait_preview.rc != 0 }}). Orphan job pods left out:
+      {{ wait_preview.stderr_lines | select('match', '^orphan ') | list | join('; ') or 'none' }}.
+  when: ansible_check_mode
+
+- name: No pod or EphemeralRunner is left without build-low
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: "{{ runner_isolated_wait_scan }}"
+  register: pods_without_low
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+  until: pods_without_low.rc == 0 and pods_without_low.stdout | trim == ''
+  retries: 60
+  delay: 30
+
+- name: Orphan job pods are reported, never deleted
+  ansible.builtin.debug:
+    msg: >-
+      Left out of the wait, older than {{ runner_isolated_job_timeout_min }} min and owned by no runner
+      (kubectl -n {{ runner_isolated_namespace }} delete pod <name> once confirmed): {{ pods_without_low.stderr_lines | select('match', '^orphan ') | list | join('; ') }}
+  when: not ansible_check_mode and (pods_without_low.stderr_lines | select('match', '^orphan ') | list | length) > 0
+
+# Last, once helm has put build-low on the runner pods and the hook template:
+# applied earlier it would refuse the pods of a job that starts in between.
+- name: Refuse every pod that is not build-low
+  ansible.builtin.shell:
+    cmd: kubectl apply --server-side --force-conflicts -f -
+    stdin: |
+      # A pod without build-low (or one claiming cac-production) is refused
+      # instead of competing with production.
+      apiVersion: v1
+      kind: ResourceQuota
+      metadata: {name: only-build-low, namespace: {{ runner_isolated_namespace }}}
+      spec:
+        hard:
+          pods: "0"
+        scopeSelector:
+          matchExpressions:
+            - {scopeName: PriorityClass, operator: NotIn, values: [build-low]}
+    stdin_add_newline: false
+  register: isolated_only_low
+  changed_when: "'serverside-applied' in isolated_only_low.stdout and 'unchanged' not in isolated_only_low.stdout"
