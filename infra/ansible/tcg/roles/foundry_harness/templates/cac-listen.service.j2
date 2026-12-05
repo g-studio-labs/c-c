@@ -2,6 +2,9 @@
 [Unit]
 Description=cac event journal to a local file
 ConditionPathExists=%h/{{ foundry_harness_token_rel }}
+StartLimitIntervalSec=900
+StartLimitBurst=5
+OnFailure={{ foundry_prefix }}-unit-failed@%n.service
 [Service]
 EnvironmentFile={{ foundry_harness_opt }}/env/harness.env
 EnvironmentFile=-%h/{{ foundry_harness_local_env_rel }}

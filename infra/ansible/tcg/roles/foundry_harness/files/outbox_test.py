@@ -49,6 +49,31 @@ class Outbox(unittest.TestCase):
         o.flush(self.outbox, self.tmp.name, send)
         self.assertEqual(len(sent), 2)
 
+    def test_only_json_rows_are_notices_and_the_handler_stamp_stays(self):
+        self.put("1.json", {"kind": "unit-failed", "unit": "acme-router.service", "user": "acme-ann", "stopped": True, "retry": True})
+        with open(os.path.join(self.outbox, ".unit-failed-acme-router.service"), "w"):
+            pass
+        sent = []
+        self.assertEqual(o.flush(self.outbox, self.tmp.name, lambda t, b: sent.append(t) or True), 1)
+        self.assertEqual(os.listdir(self.outbox), [".unit-failed-acme-router.service"])
+
+    def test_a_unit_that_systemd_stopped_becomes_a_notice_that_says_how_to_look_and_restart(self):
+        title, body = o.notice({"kind": "unit-failed", "unit": "acme-router.service", "user": "acme-ann", "stopped": True, "retry": True})
+        self.assertIn("acme-router.service", title)
+        for text in ("acme-ann", "journalctl --user -u acme-router.service", "systemctl --user reset-failed acme-router.service", "30 min", "varias veces"):
+            self.assertIn(text, body)
+        _, body = o.notice({"kind": "unit-failed", "unit": "acme-router.service", "user": "acme-ann", "stopped": True, "retry": False})
+        self.assertNotIn("30 min", body)
+        self.assertIn("reset-failed", body)
+
+    def test_a_failed_run_of_a_timer_unit_is_not_told_as_a_stopped_unit(self):
+        title, body = o.notice({"kind": "unit-failed", "unit": "acme-round.service", "user": "acme-ann", "stopped": False, "retry": False})
+        self.assertIn("acme-round.service", title)
+        for text in ("acme-ann", "journalctl --user -u acme-round.service", "timer"):
+            self.assertIn(text, body)
+        for text in ("varias veces", "30 min", "reset-failed", "se detuvo"):
+            self.assertNotIn(text, title + body)
+
 
 class Results(unittest.TestCase):
     REC = {"at": "2099-01-01T00:00:00Z", "job": "j1", "kind": "sql", "mode": "apply", "task": "proj-12", "ref": "abcdefghijklmnopqrst",

@@ -53,9 +53,9 @@
     cmd: |
       set -eu
       close_dir() {  # <recursive: yes|no> <dir>
-        local depth=() d=$2
-        [ "$1" = yes ] || depth=(-maxdepth 0)
-        if [ -n "$(getfacl -Rpc "$d" 2>/dev/null | grep -m1 '^default:' || true)" ] || [ -n "$(find "$d" "${depth[@]}" -perm /022 -print -quit)" ]; then
+        local depth=() acl=(-R) d=$2
+        [ "$1" = yes ] || { depth=(-maxdepth 0); acl=(); }
+        if [ -n "$(getfacl "${acl[@]}" -pc "$d" 2>/dev/null | grep -m1 '^default:' || true)" ] || [ -n "$(find "$d" "${depth[@]}" -perm /022 -print -quit)" ]; then
           if [ "$1" = yes ]; then setfacl -Rk "$d"; else setfacl -k "$d"; fi
           find "$d" "${depth[@]}" -perm /022 -exec chmod g-w,o-w {} +
           echo "closed $d"

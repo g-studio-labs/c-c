@@ -356,5 +356,11 @@
   "roster-required": "Falta la lista de nombres: para dejarla vacía, manda una lista vacía.",
   "acceptance-test-required": "Una pieza que trabaja sola no se queda sin prueba de aceptación con un token: sólo una persona en persona puede vaciarla.",
   "touch-invalid": "Las rutas de una pieza y del alcance son relativas al repositorio: sin rutas absolutas ni tramos «.» o «..».",
-  "piece-autonomy-invalid": "El techo de una meta es manual, approve o auto; para dejarlo como está, no lo mandes."
+  "piece-autonomy-invalid": "El techo de una meta es manual, approve o auto; para dejarlo como está, no lo mandes.",
+  "request-expired": "El pedido caducó. Vuelve a pulsar «Entrar con el navegador» en la app.",
+  "request-unknown": "El pedido caducó. Vuelve a pulsar «Entrar con el navegador» en la app.",
+  "already-approved": "Este pedido ya se autorizó.",
+  "code-invalid": "No se pudo terminar de entrar. Vuelve a intentarlo.",
+  "pkce-method": "La app pidió entrar de una forma que el servidor no acepta. Actualiza la app.",
+  "desktop-sign-in-failed": "No se pudo terminar de entrar. Vuelve a intentarlo."
 }

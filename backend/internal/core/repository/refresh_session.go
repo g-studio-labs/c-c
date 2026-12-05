@@ -17,10 +17,17 @@ var ErrRefreshRevoked = errors.New("revoked-token")
 // SaveRefresh apunta un refresh recién emitido. `familyID` vacío abre una
 // familia nueva (un login); si no, continúa la de quien lo canjeó.
 func (r *AuthRepository) SaveRefresh(userID, familyID string, pair *domain.TokenPair) error {
+	return saveRefreshIn(r.db, userID, familyID, pair)
+}
+
+// saveRefreshIn: SaveRefresh por la conexión que se le dé. Dentro de una
+// transacción va su `tx`: pedir otra al pool con una fila bloqueada es como se
+// agota el pool entero (command-and-control-632).
+func saveRefreshIn(db *gorm.DB, userID, familyID string, pair *domain.TokenPair) error {
 	if familyID == "" {
 		familyID = pair.RefreshID
 	}
-	return r.db.Create(&domain.RefreshSession{
+	return db.Create(&domain.RefreshSession{
 		ID: pair.RefreshID, UserID: userID, FamilyID: familyID, ExpiresAt: pair.RefreshExpiresAt,
 	}).Error
 }

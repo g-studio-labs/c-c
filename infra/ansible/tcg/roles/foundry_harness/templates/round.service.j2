@@ -2,6 +2,7 @@
 [Unit]
 Description=Orchestrator round
 ConditionPathExists=%h/{{ foundry_harness_token_rel }}
+OnFailure={{ foundry_prefix }}-unit-failed@%n.service
 [Service]
 Type=oneshot
 EnvironmentFile={{ foundry_harness_opt }}/env/harness.env

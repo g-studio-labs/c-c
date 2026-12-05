@@ -73,6 +73,16 @@ class Rendered(unittest.TestCase):
         self.assertEqual(m["env"]["SESSION_CLIENT_PATTERN"], r"\b(?:quillon|marisol)\b")
         self.assertEqual(m["env"]["FOUNDRY_HARNESS_TEST_PYTHON"], "/srv/acme/opt/test-venv/bin/python")
 
+    def test_managed_settings_deny_and_forbid_bypass_what_a_session_profile_cannot_lift(self):
+        # Managed settings outrank every file a session can write: a deny here holds even if ~/.claude/settings.json or a
+        # repo's .claude/ allows the tool, and bypass mode (the skip-permissions flag) is switched off.
+        perms = json.loads(read(self.out + "/managed-settings.json"))["permissions"]
+        self.assertEqual(perms["disableBypassPermissionsMode"], "disable")
+        for rule in ("Bash(sudo:*)", "Bash(su:*)", "Read(//etc/acme/**)", "Edit(//srv/acme/opt/**)", "Edit(//srv/acme/shared/claude/**)",
+                     "Edit(//srv/acme/home/*/.claude/projects/**)", "Edit(//srv/acme/home/*/.claude/settings*.json)",
+                     "Bash(basecamp:*)", "Bash(git commit --no-gpg" + "-sign:*)"):
+            self.assertIn(rule, perms["deny"], rule)
+
     def test_the_audit_role_can_read_and_propose_but_not_write_run_or_edit(self):
         p = self.profile("audit")["permissions"]
         for tool in ("Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"):
@@ -116,9 +126,10 @@ class Rendered(unittest.TestCase):
     def test_every_user_service_waits_for_the_claude_token(self):
         services = sorted(glob.glob(self.out + "/units/*.service"))
         names = {os.path.basename(s) for s in services}
-        self.assertEqual(names, {"round.service", "audit.service", "cac-listen.service", "router.service", "outbox.service", "apply.service", "publish.service", "ensayo@.service"})
+        self.assertEqual(names, {"round.service", "audit.service", "cac-listen.service", "router.service", "outbox.service", "apply.service", "publish.service", "ensayo@.service",
+                                 "unit-failed@.service"})
         for path in services:
-            if os.path.basename(path) in ("apply.service", "publish.service", "ensayo@.service"):
+            if os.path.basename(path) in ("apply.service", "publish.service", "ensayo@.service", "unit-failed@.service"):
                 continue
             self.assertIn("ConditionPathExists=%h/.config/acme/claude-token\n", read(path), path)
 
@@ -135,6 +146,26 @@ class Rendered(unittest.TestCase):
         self.assertIn("watchdog.py -- /srv/acme/opt/bin/acme-audit-run", read(self.out + "/units/audit.service"))
         self.assertIn("OnCalendar=Mon *-*-* 06:00:00 UTC", read(self.out + "/units/audit.timer"))
         self.assertIn("--consumer acme-router", read(self.out + "/units/router.service"))
+
+    def test_a_unit_in_a_restart_loop_is_stopped_and_told_in_cac(self):
+        for name in ("router.service", "cac-listen.service"):
+            unit = read(self.out + "/units/" + name).split("[Service]")[0]
+            for line in ("StartLimitIntervalSec=900\n", "StartLimitBurst=5\n", "OnFailure=acme-unit-failed@%n.service\n"):
+                self.assertIn(line, unit, name)
+        # A oneshot on a timer never restarts, so a start limit on it would never trip.
+        round_unit = read(self.out + "/units/round.service").split("[Service]")[0]
+        self.assertIn("OnFailure=acme-unit-failed@%n.service\n", round_unit)
+        self.assertNotIn("StartLimit", round_unit)
+        handler = read(self.out + "/units/unit-failed@.service")
+        for line in ("Type=oneshot\n", "EnvironmentFile=/srv/acme/opt/env/harness.env\n", "ExecStart=/usr/bin/python3 -I /srv/acme/opt/hooks/unit_failed.py %i\n"):
+            self.assertIn(line, handler)
+        self.assertNotRegex(handler, r"(?m)^OnFailure=")
+        units = read(os.path.join(ROLE, "tasks/units.yml"))
+        self.assertRegex(units, r"unit-failed@\.service[^\n]*\n(?:[^\n]*\n){0,8}?\s*loop: \"\{\{ foundry_harness_unit_users")
+        self.assertIn("unit_failed.py", read(os.path.join(ROLE, "tasks/profiles.yml")))
+
+    def test_the_router_finds_cac_mcp_even_if_route_py_names_it_bare(self):
+        self.assertIn("Environment=PATH=/srv/acme/opt/bin:/usr/local/bin:/usr/bin:/bin\n", read(self.out + "/units/router.service"))
 
     def test_the_apply_service_runs_as_its_own_user_and_reads_the_credentials_file(self):
         s = read(self.out + "/units/apply.service")
@@ -183,6 +214,13 @@ class Rendered(unittest.TestCase):
                 self.assertIn(phrase, text, (name, phrase))
         self.assertIn("/srv/acme/shared/apply-queue/pending", read(self.out + "/CLAUDE.md"))
         self.assertIn("/srv/acme/shared/inbox", read(self.out + "/round.md"))
+
+    def test_the_round_reads_every_list_it_owns_and_leaves_handoffs(self):
+        text = read(self.out + "/round.md")
+        for phrase in ("## The board", "/srv/acme/shared/reparto.yml", "not only the space of the folder you run in", "spaceId",
+                       "Demo list", "read the handoff of every task in progress", "move to done the ones whose work has shipped, saying how you checked",
+                       "take the tasks listed as ready and hand each one to a session", "one builder session per task", "`update_task` with `handoff`"):
+            self.assertIn(phrase, text, phrase)
 
     def test_the_two_service_account_check_of_verify_counts_a_service_account_token_or_the_reference_in_a_session_file(self):
         verify = read(os.path.join(ROLE, "../../playbooks/foundry-harness-verify.yml"))
@@ -247,6 +285,8 @@ class Rendered(unittest.TestCase):
                 self.assertEqual(os.stat(p).st_mode & 0o022, 0, p)
             self.assertNotIn("default:", subprocess.run(["getfacl", "-Rpc", runner], capture_output=True, text=True).stdout)
             self.assertTrue(os.stat(queue + "/pending/job").st_mode & 0o020, "pending stays open to the sessions")
+            again = subprocess.run(["bash", "-c", fn + 'close_dir yes "$1"; close_dir no "$2"', "_", runner, queue], capture_output=True, text=True)
+            self.assertEqual(again.stdout, "", "a second apply reports nothing: the default ACL pending keeps is not the queue's own")
         verify = read(os.path.join(ROLE, "../../playbooks/foundry-harness-verify.yml"))
         self.assertIn("reject('search', '=0/0$') | list | length == 0", verify)
 
@@ -271,25 +311,46 @@ class Rendered(unittest.TestCase):
             "an entry without an item": {"foundry_harness_claude_tokens": {"ann": {"vault": "v"}}},
             "an item that holds the full-access key": {"foundry_harness_claude_tokens": {"ann": {"vault": "v", "item": "acme_full_access"}}},
             "a service-account token handed to the publish user": {"foundry_harness_publish_env": {"OP_SERVICE_ACCOUNT_TOKEN": "x"}},
-            "a service-account token without the reference it reads": {"foundry_harness_apply_op_token": "ops_invented", "foundry_harness_full_access_ref": ""},
+            "production on without the reference the token reads": {"foundry_harness_prod_enabled": True, "foundry_harness_apply_op_token": "ops_invented", "foundry_harness_full_access_ref": ""},
             "a listener who is not a user": {"foundry_harness_listener_user": "zed"},
             "a secret for someone who is not a foundry user": {"foundry_harness_user_secrets": {"zed": {"github": "op://v/i/f"}}},
             "a secret that is neither github nor cac": {"foundry_harness_user_secrets": {"ann": {"aws": "op://v/i/f"}}},
             "a secret that is not an op:// reference": {"foundry_harness_user_secrets": {"ann": {"github": "ghp_invented"}}},
             "a secret reference to the full-access item": {"foundry_harness_user_secrets": {"ann": {"cac": "op://v/acme_full_access/credential"}}},
-            "a production switch that is not a boolean": {"foundry_harness_prod_enabled": "yes"},
+            "a production switch that is not a boolean": {"foundry_harness_prod_enabled": "yes", "foundry_harness_full_access_ref": "op://v/item/credential"},
         }
         for name, extra in bad.items():
             rc, out = self.assertions(**extra)
             self.assertNotEqual(rc, 0, name)
             self.assertNotIn("ops_invented", out)
 
-    def render_with(self, **extra):
+    def render_run(self, *args, **extra):
         out = tempfile.mkdtemp(dir=self.out)
-        res = subprocess.run([ansible(), "-e", "out=" + out, "-e", json.dumps(extra), os.path.join(ROLE, "tests/render/render.yml")], capture_output=True, text=True,
+        res = subprocess.run([ansible(), *args, "-e", "out=" + out, "-e", json.dumps(extra), os.path.join(ROLE, "tests/render/render.yml")], capture_output=True, text=True,
                              env=dict(os.environ, ANSIBLE_NOCOLOR="1", ANSIBLE_LOCALHOST_WARNING="False", ANSIBLE_INVENTORY_UNPARSED_WARNING="False"))
+        return res, out
+
+    def render_with(self, **extra):
+        res, out = self.render_run(**extra)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         return {name: read(os.path.join(out, name)) for name in ("apply.env", "publish.env", "queue-state")}
+
+    def test_only_the_task_that_writes_the_apply_credentials_reads_the_token(self):
+        # A token lookup that fails stands for a locked 1Password: everything else must run without it.
+        locked = {"foundry_harness_prod_enabled": True, "foundry_harness_full_access_ref": "op://v/item/credential",
+                  "foundry_harness_apply_op_token": "{{ lookup('ansible.builtin.pipe', 'exit 3') }}"}
+        self.assertEqual(self.assertions(**locked)[0], 0, "the assertions resolve the token")
+        res, _ = self.render_run("--skip-tags", "apply-credentials", **locked)
+        self.assertEqual(res.returncode, 0, "something besides the credentials task reads the token")
+        res, _ = self.render_run(**locked)
+        self.assertNotEqual(res.returncode, 0, "the credentials task does not read the token")
+        apply = read(os.path.join(ROLE, "tasks/apply.yml"))
+        task = apply[apply.index("- name: Credentials of the apply user"):].split("\n- name:")[0]
+        self.assertIn("tags: [apply-credentials]", task)
+        self.assertNotIn("foundry_harness_apply_op_token", task.replace("{{ foundry_harness_apply_credentials }}", ""))
+        users = [f for f in glob.glob(os.path.join(ROLE, "**/*"), recursive=True)
+                 if os.path.isfile(f) and not f.endswith((".py", ".pyc")) and "foundry_harness_apply_op_token" in read(f)]
+        self.assertEqual(sorted(os.path.relpath(f, ROLE) for f in users), ["defaults/main.yml", "vars/main.yml"])
 
     def test_production_is_off_by_default_and_then_no_queue_user_gets_a_credential(self):
         secrets = {"foundry_harness_apply_op_token": "ops_invented", "foundry_harness_full_access_ref": "op://v/item/credential",

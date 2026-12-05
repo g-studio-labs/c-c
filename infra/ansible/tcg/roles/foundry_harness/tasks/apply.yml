@@ -119,6 +119,8 @@
 - name: Directory of the credentials file
   ansible.builtin.file: {path: "{{ foundry_harness_apply_dir }}", state: directory, owner: root, group: root, mode: "0755"}
 
+# The only task that reads the token: the inventory may resolve it from a 1Password session that is locked, so every
+# other task and verify run without it, and `--skip-tags apply-credentials` applies the rest.
 - name: Credentials of the apply user
   ansible.builtin.copy:
     dest: "{{ foundry_harness_apply_env }}"
@@ -126,8 +128,9 @@
     group: "{{ foundry_harness_apply_group }}"
     mode: "0400"
     content: "{{ foundry_harness_apply_credentials }}"
-  no_log: "{{ foundry_harness_prod_enabled | bool and foundry_harness_apply_op_token | length > 0 }}"
+  no_log: "{{ foundry_harness_prod_enabled | bool }}"
   when: not ansible_check_mode
+  tags: [apply-credentials]
 
 - name: The queue service
   ansible.builtin.template:

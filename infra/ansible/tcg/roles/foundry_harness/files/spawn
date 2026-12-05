@@ -1,0 +1,20 @@
+#!/bin/bash
+# <prefix>-spawn <builder|reviewer> <name> <brief-file>: one session as its own systemd user unit <prefix>-<role>-<name>.
+# A child of the round would live in the round's cgroup and die when the oneshot round ends; a unit of its own outlives
+# it, logs to the journal, and its name says whether that session is already running. RuntimeMaxSec is the bound the
+# round's TimeoutStartSec=3000 gave its builders: a stuck session is stopped and ends failed, so its name is free again.
+set -eu
+root=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+prefix=${root##*/}
+role=${1:-}; name=${2:-}; brief=${3:-}
+case $role in builder|reviewer) ;; *) echo "role must be builder or reviewer" >&2; exit 2;; esac
+[[ $name =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]] || { echo "name must be lowercase letters, digits and dashes" >&2; exit 2; }
+[ -f "$brief" ] && [ -r "$brief" ] || { echo "no brief file: $brief" >&2; exit 2; }
+brief=$(readlink -f "$brief")
+unit=$prefix-$role-$name
+if systemctl --user is-active --quiet "$unit"; then echo "already running: $unit" >&2; exit 4; fi
+systemctl --user reset-failed "$unit" 2>/dev/null || true
+systemd-run --user --unit="$unit" --collect --property=WorkingDirectory="$PWD" \
+  --property=RuntimeMaxSec=3000 --property=TimeoutStopSec=60 \
+  /bin/bash -c 'exec "$1" "$2" -p "$(cat "$3")"' _ "$root/opt/bin/$prefix-claude" "$role" "$brief"
+echo "started $unit (journalctl --user -u $unit)"
