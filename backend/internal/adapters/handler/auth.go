@@ -116,10 +116,6 @@ type authHandler struct {
 	limiter     *loginLimiter
 }
 
-func NewAuthHandler(authService *service.AuthService) AuthHandler {
-	return &authHandler{authService: authService, limiter: newLoginLimiter()}
-}
-
 func (h *authHandler) Login(w http.ResponseWriter, r *http.Request) {
 	req, err := ValidateRequest[domain.LoginRequest](r)
 	if err != nil {

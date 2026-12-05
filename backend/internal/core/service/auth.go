@@ -58,34 +58,45 @@ func (s *AuthService) Logout(refreshToken string) error {
 	return s.repo.RevokeRefreshFamily(claims.TokenID, s.now())
 }
 
+// ErrInvalidCredentials: usuario o contraseña que no valen. El mismo texto
+// para todo (no existe, pendiente, contraseña mala): distinguirlos le diría a
+// quien prueba qué cuentas hay.
+var ErrInvalidCredentials = errors.New("invalid credentials")
+
 func (s *AuthService) Login(req domain.LoginRequest) (*domain.AuthResponse, error) {
-	user, err := s.repo.FindByUsername(req.Username)
+	user, err := s.Authenticate(req.Username, req.Password)
 	if err != nil {
-		return nil, errors.New("invalid credentials")
+		return nil, err
+	}
+	return s.SessionFor(user, req.Client == "web")
+}
+
+// Authenticate: la puerta de usuario y contraseña. La usan `Login` y aprobar
+// la entrada de la nativa desde el navegador (command-and-control-632): una
+// regla nueva aquí vale para las dos, y no hay una segunda puerta más floja.
+func (s *AuthService) Authenticate(username, password string) (*domain.User, error) {
+	user, err := s.repo.FindByUsername(username)
+	if err != nil {
+		return nil, ErrInvalidCredentials
 	}
 
 	// Una cuenta pendiente no entra: su usuario es provisional y su contraseña
 	// no la sabe nadie, pero que no entre no puede depender de eso.
 	if user.SetupPending {
-		return nil, errors.New("invalid credentials")
+		return nil, ErrInvalidCredentials
 	}
 
-	match, err := repository.CompareHash(req.Password, user.Password)
+	match, err := repository.CompareHash(password, user.Password)
 	if err != nil || !match {
-		return nil, errors.New("invalid credentials")
+		return nil, ErrInvalidCredentials
 	}
-	return s.SessionFor(user, req.Client == "web")
+	return user, nil
 }
 
 // SessionFor abre una sesión para alguien que ya demostró quién es: con su
 // contraseña (Login) o con un enlace del correo (bienvenida, restablecer).
 func (s *AuthService) SessionFor(user *domain.User, web bool) (*domain.AuthResponse, error) {
-	orgs, err := s.repo.OrgClaimsForUser(user.ID)
-	if err != nil {
-		return nil, err
-	}
-
-	tokens, err := repository.GenerateTokensFor(user.ID, user.Username, user.IsSuperadmin, orgs, web)
+	out, tokens, err := s.prepareSession(user, web)
 	if err != nil {
 		return nil, err
 	}
@@ -93,10 +104,23 @@ func (s *AuthService) SessionFor(user *domain.User, web bool) (*domain.AuthRespo
 	if err := s.repo.SaveRefresh(user.ID, "", tokens); err != nil {
 		return nil, err
 	}
-	// Barrer lo caducado aquí y no en un reloj: entrar es poco frecuente y
-	// basta para que la tabla no crezca sin fin. Un fallo no impide entrar.
-	_ = s.repo.PruneRefresh(s.now())
+	s.pruneRefresh()
+	return out, nil
+}
 
+// prepareSession: la sesión y sus tokens, sin apuntar todavía el refresh. El
+// canje de la nativa la prepara antes de quemar el código y apunta el refresh
+// dentro de esa misma transacción, sin pedir otra conexión al pool con la fila
+// bloqueada (command-and-control-632).
+func (s *AuthService) prepareSession(user *domain.User, web bool) (*domain.AuthResponse, *domain.TokenPair, error) {
+	orgs, err := s.repo.OrgClaimsForUser(user.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	tokens, err := repository.GenerateTokensFor(user.ID, user.Username, user.IsSuperadmin, orgs, web)
+	if err != nil {
+		return nil, nil, err
+	}
 	return &domain.AuthResponse{
 		AccessToken:  tokens.AccessToken,
 		RefreshToken: tokens.RefreshToken,
@@ -110,8 +134,13 @@ func (s *AuthService) SessionFor(user *domain.User, web bool) (*domain.AuthRespo
 			MustChangePassword: user.MustChangePassword,
 			Locale:             user.Locale,
 		},
-	}, nil
+	}, tokens, nil
 }
+
+// pruneRefresh: barrer lo caducado al entrar y no en un reloj: entrar es poco
+// frecuente y basta para que la tabla no crezca sin fin. Un fallo no impide
+// entrar.
+func (s *AuthService) pruneRefresh() { _ = s.repo.PruneRefresh(s.now()) }
 
 // RevokeSessions cierra todas las sesiones de alguien y sus streams: lo que
 // hace cambiar la contraseña, y también restablecerla por correo.
