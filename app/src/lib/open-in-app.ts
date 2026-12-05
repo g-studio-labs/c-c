@@ -141,4 +141,7 @@ export function launchApp(url: string): void {
   windowNav.to(url);
 }
 
-export const NATIVE_RELEASES_URL = "https://github.com/g-studio-labs/c-c/releases?q=desktop-v";
+// La página de descarga elige la última `desktop-v*`. Una búsqueda en GitHub
+// (`releases?q=desktop-v`) no encuentra nada: busca en el título, y las
+// releases se titulan «CAC Nativa X».
+export const NATIVE_RELEASES_URL = `${import.meta.env.BASE_URL}download`;
