@@ -1,8 +1,10 @@
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import unit_failed as u  # noqa: E402
@@ -50,7 +52,7 @@ class UnitFailed(unittest.TestCase):
         self.assertEqual(len([c for c in self.calls if c[0] == "run"]), 2)
         self.run_for("acme-cac-listen.service", "always", now=1000.0 + 1800)
         self.assertEqual(len(self.rows()), 2)
-        self.run_for("acme-router.service", "always", now=1000.0 + 3601)
+        self.run_for("acme-router.service", "always", now=1000.0 + 3600)
         self.assertEqual(len(self.rows()), 3)
 
     def test_the_quiet_hour_of_one_user_does_not_silence_the_same_unit_of_another(self):
@@ -83,6 +85,7 @@ class UnitFailed(unittest.TestCase):
         retry = [c for c in self.calls if c[0] == "run"]
         self.assertEqual(len(retry), 1)
         self.assertIn("--on-active=30min", retry[0])
+        self.assertIn("--unit=retry-acme-router", retry[0])
         self.assertIn("systemctl --user reset-failed acme-router.service; systemctl --user start acme-router.service", " ".join(retry[0]))
         self.calls.clear()
         self.run_for("acme-round.service", "no")
@@ -102,6 +105,33 @@ class UnitFailed(unittest.TestCase):
             raise OSError("no bus")
         self.assertEqual(u.main(["unit_failed.py", "acme-router.service"], outbox=self.tmp.name, user="acme-ann", run=systemctl, now=1000.0), 0)
         self.assertEqual(len(self.rows()), 1)
+
+    def test_a_state_read_that_times_out_is_still_told(self):
+        def systemctl(*args):
+            raise subprocess.TimeoutExpired("systemctl", 10)
+        self.assertEqual(u.main(["unit_failed.py", "acme-router.service"], outbox=self.tmp.name, user="acme-ann", run=systemctl, now=1000.0), 0)
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_the_state_is_read_from_what_systemctl_show_really_prints(self):
+        state = {"Restart": "always", "Result": "exit-code", "NRestarts": "2"}
+        calls = []
+
+        def fake_run(argv, **kw):
+            calls.append(argv)
+            out = ""
+            if argv[:3] == ["systemctl", "--user", "show"]:
+                asked = [argv[i + 1] for i, a in enumerate(argv) if a == "-p"]
+                out = "".join((state[k] if "--value" in argv else "%s=%s" % (k, state[k])) + "\n" for k in asked)
+            return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+
+        with mock.patch.object(u.subprocess, "run", fake_run):
+            self.assertEqual(u.main(["unit_failed.py", "acme-router.service"], outbox=self.tmp.name, user="acme-ann", now=1000.0), 0)
+            self.assertEqual(self.rows(), [])
+            self.assertEqual(calls[0][-1], "acme-router.service")
+            state["Result"] = "start-limit-hit"
+            self.assertEqual(u.main(["unit_failed.py", "acme-router.service"], outbox=self.tmp.name, user="acme-ann", now=1000.0), 0)
+        self.assertEqual([(r["stopped"], r["retry"]) for r in self.rows()], [(True, True)])
+        self.assertEqual([c[0] for c in calls], ["systemctl", "systemctl", "systemd-run"])
 
     def test_an_unsafe_unit_name_is_refused(self):
         for bad in ("../x.service", "a b.service", "", "x;rm.service"):
