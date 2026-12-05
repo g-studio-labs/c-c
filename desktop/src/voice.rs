@@ -1760,7 +1760,8 @@ mod tests {
     /// y si otro ya decidió, se va solo.
     ///
     /// Roturas que atrapa: avisar sólo dentro de la sala; enseñar la reunión
-    /// de cualquiera; un aviso del sistema por pintado; un botón que no llama
+    /// de cualquiera; un aviso del sistema por pintado; un solo aviso para
+    /// dos que llegan entre dos pintados; un botón que no llama
     /// al servidor; no pedir al entrar quién esperaba ya; quedarse con quien
     /// otro ya dejó pasar.
     #[gpui_kit::test]
@@ -1770,7 +1771,7 @@ mod tests {
         let meet = json!({ "url": "wss://sfu", "token": "t-meet", "room": "meet:m1", "orgId": "o1", "spaceId": "a", "inviteId": "m1", "title": "Con el cliente" });
         server.mount(Mock::given(method("POST")).and(path("/api/v1/call-invites/m1/voice/token")).respond_with(ok(meet)));
         server.mount(get("/api/v1/call-invites/m1/guests").respond_with(ok(json!([{ "id": "g5", "name": "Marta", "createdAt": "2026-12-05T10:00:00Z" }]))));
-        let (window, _) = open(&server, cx);
+        let (window, _, workspace) = open_workspace(&server, cx);
         wait_until(cx, "el árbol", |cx| on_screen(window, "tree-a", cx));
 
         knock("m7", "u9", "g7", "Pepe", "waiting", cx);
@@ -1785,6 +1786,22 @@ mod tests {
         let shown = cx.shown_system_notifications();
         assert_eq!(shown.iter().filter(|notice| notice.title.as_ref() == "Lola quiere entrar").count(), 1, "un aviso, no uno por pintado");
         assert!(!shown.iter().any(|notice| notice.title.as_ref() == "Pepe quiere entrar"));
+
+        // Dos llegadas entre dos pintados llegan juntas en un mismo estado (en
+        // producción el bucle de `Backend::install` aplica la cola entera
+        // antes del siguiente fotograma; la plataforma de pruebas pinta cada
+        // una por separado, así que se le da el estado ya junto).
+        let arrived = |guest: &str, name: &str| cac_core::GuestKnock {
+            invite_id: "m9".into(),
+            title: "Con el cliente".into(),
+            guest: cac_core::WaitingGuest { id: guest.into(), name: name.into(), created_at: String::new() },
+        };
+        let together = cac_core::VoiceState { knocks: vec![arrived("g2", "Rosa"), arrived("g3", "Lupe")], ..cac_core::VoiceState::default() };
+        workspace.update(cx, |workspace, cx| workspace.sync_lobby(&together, cx));
+        let shown = cx.shown_system_notifications();
+        for name in ["Rosa", "Lupe"] {
+            assert_eq!(shown.iter().filter(|notice| notice.title.as_ref() == format!("{name} quiere entrar")).count(), 1, "el aviso de {name}");
+        }
 
         click(window, "voice-lobby-admit-g1", cx);
         wait_until(cx, "se le pide al servidor", |_| requests(&server, "POST", "/api/v1/call-invites/m9/guests/g1/admit") == 1);
