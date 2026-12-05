@@ -147,7 +147,8 @@ describe("la barra «Abrir en la app»", () => {
     fireEvent.click(screen.getByRole("button", { name: /Open in the app|Abrir en la app/ }));
     expect(screen.getByRole("region")).toBeTruthy();
     const link = screen.getByRole("link", { name: /install the app|instala la app/ });
-    expect(link.getAttribute("href")).toBe("https://github.com/g-studio-labs/c-c/releases?q=desktop-v");
+    expect(link.getAttribute("href")).toMatch(/\/download$/);
+    expect(link.getAttribute("href")).not.toContain("github.com");
   });
 
   it("tras pulsar, dice cómo no preguntar cada vez en el diálogo del navegador", () => {
