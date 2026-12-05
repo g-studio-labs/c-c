@@ -1426,7 +1426,13 @@
     "pending": "Pending",
     "pendingHint": "Hasn't opened the email link yet",
     "resend": "Resend the link",
-    "resent": "We sent another link. The previous one no longer works."
+    "resent": "We sent another link. The previous one no longer works.",
+    "authorizeTitle": "Authorize the desktop app",
+    "authorizeBody": "The cac app on “{{device}}” ({{os}}) wants to sign in with your account.",
+    "authorizeWarning": "If you didn't just click “Sign in with your browser” in that app, close this page.",
+    "authorizeSubmit": "Authorize and return to the app",
+    "authorizeDone": "Returning to the app… You can close this tab.",
+    "authorizeGoneTitle": "This request no longer works"
   },
   "feedback": {
     "title": "Feed",

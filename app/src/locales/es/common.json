@@ -1426,7 +1426,13 @@
     "pending": "Pendiente",
     "pendingHint": "Todavía no abrió el enlace del correo",
     "resend": "Reenviar el enlace",
-    "resent": "Le mandamos otro enlace. El anterior ya no vale."
+    "resent": "Le mandamos otro enlace. El anterior ya no vale.",
+    "authorizeTitle": "Autorizar la app de escritorio",
+    "authorizeBody": "La app de cac en «{{device}}» ({{os}}) pide entrar con tu cuenta.",
+    "authorizeWarning": "Si no acabas de pulsar «Entrar con el navegador» en esa app, cierra esta página.",
+    "authorizeSubmit": "Autorizar y volver a la app",
+    "authorizeDone": "Volviendo a la app… Ya puedes cerrar esta pestaña.",
+    "authorizeGoneTitle": "Este pedido ya no vale"
   },
   "feedback": {
     "title": "Feed",
