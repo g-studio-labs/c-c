@@ -72,7 +72,7 @@ class Base(unittest.TestCase):
         for name in ("prod-apply.sh", "prod-deploy-fn.sh"):
             p = os.path.join(q.SCRIPTS, name)
             with open(p, "w") as f:
-                f.write('#!/bin/sh\necho "$@" > "$(dirname "$0")/last-%s"\necho "$PROD_APPLY_ENSAYO" > "$(dirname "$0")/ensayo-%s"\necho "$PROD_APPLY_AUTO_STAMP" > "$(dirname "$0")/stamp-%s"\nfor f in auto-backup.sql restore-auto.sql auto-size.sql; do [ -f "$2/$f" ] && cp "$2/$f" "$(dirname "$0")/last-$f"; done\n[ -z "$FAIL" ]\n' % (name, name, name))
+                f.write('#!/bin/sh\necho "$@" > "$(dirname "$0")/last-%s"\necho "$PROD_APPLY_ENSAYO" > "$(dirname "$0")/ensayo-%s"\necho "$PROD_APPLY_AUTO_STAMP" > "$(dirname "$0")/stamp-%s"\nfor f in auto-backup.sql auto-backup2.sql restore-auto.sql auto-size.sql; do [ -f "$2/$f" ] && cp "$2/$f" "$(dirname "$0")/last-$f"; done\n[ -z "$FAIL" ]\n' % (name, name, name))
             os.chmod(p, os.stat(p).st_mode | stat.S_IXUSR)
 
     def job(self, name, job, ready=True, files=()):
@@ -244,14 +244,17 @@ class Queue(Base):
         stamp = slurp(os.path.join(q.SCRIPTS, "stamp-prod-apply.sh")).strip()
         self.assertRegex(stamp, r"^\d{14}$")
         self.assertIn(autobackup.backup_name(stamp, "public", "items"), backup)
+        second = slurp(os.path.join(q.SCRIPTS, "last-auto-backup2.sql"))
+        self.assertIn(autobackup.backup_name(stamp + autobackup.REAPPLY_SUFFIX, "public", "items"), second)
+        self.assertNotIn(autobackup.backup_name(stamp, "public", "items"), second)
         self.assertIn("pg_total_relation_size", slurp(os.path.join(q.SCRIPTS, "last-auto-size.sql")))
         with open(os.path.join(q.AUTO_HOME, "auto", stamp + ".json")) as f:
             self.assertEqual(json.load(f)["tables"], [["public", "items"]])
 
     def test_backup_files_a_session_leaves_in_the_package_are_replaced(self):
-        self.sql_job(files={"auto-backup.sql": "select 'mine';", "restore-auto.sql": "select 'mine';", "auto-size.sql": "select 'mine';"})
+        self.sql_job(files={"auto-backup.sql": "select 'mine';", "restore-auto.sql": "select 'mine';", "auto-size.sql": "select 'mine';", "auto-backup2.sql": "select 'mine';"})
         q.main()
-        for name in ("auto-backup.sql", "restore-auto.sql", "auto-size.sql"):
+        for name in ("auto-backup.sql", "auto-backup2.sql", "restore-auto.sql", "auto-size.sql"):
             self.assertNotIn("mine", slurp(os.path.join(q.SCRIPTS, "last-" + name)))
 
     def test_a_restore_auto_job_builds_its_restore_from_the_saved_list(self):

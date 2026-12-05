@@ -2,7 +2,7 @@
 
 For every table apply.sql updates, deletes from, merges into, alters, renames or upserts into (read on the parse tree,
 bodies of DO blocks and functions included), the runner copies the whole table into dwit_backup.auto_<stamp>_<table>
-in the same transaction as the first apply, before the package's first statement. restore-auto.sql, built from the
+in the same transaction as the first apply (and again, under the stamp's "_r2" names, in the re-apply's), before the package's first statement. restore-auto.sql, built from the
 same list, puts those rows back and first keeps the rows it replaces in another dwit_backup table: nothing is ever
 overwritten without a copy.
 
@@ -30,6 +30,7 @@ MAX_BYTES = int(os.environ.get("PROD_APPLY_BACKUP_MAX_BYTES", 256 * 1024 * 1024)
 DEFAULT_SCHEMA = "public"
 ROW_CHANGING_RENAMES = {ObjectType.OBJECT_TABLE, ObjectType.OBJECT_COLUMN}
 STAMP = re.compile(r"\d{14}")
+REAPPLY_SUFFIX = "_r2"  # dwit_backup.auto_<stamp>_r2_<table>: the second run's own copy, never the first's
 
 
 def ident(name):
@@ -309,13 +310,23 @@ end $auto$;
            named_only=literal("select live, saved from unnest(%s) with ordinality as t(live, saved, ord) where to_regclass(saved) is not null order by ord" % named))
 
 
+def second_stamp(stamp):
+    """The stamp of the second run's own backup: another 14 digits, so its dwit_backup tables never collide with the first's."""
+    return "%014d" % (int(hashlib.sha256(("second-run-" + stamp).encode()).hexdigest(), 16) % 10 ** 14)
+
+
 def plan(apply_sql, stamp):
     tables = touched_tables(apply_sql)
     written, read, created = relations(apply_sql)
+    stamp2 = second_stamp(stamp)
     return {
         "stamp": stamp,
+        "stamp2": stamp2,
         "tables": tables,
         "backup": backup_sql(tables, stamp, written, read, created),
+        "backup2": backup_sql(tables, stamp2, written, read, created),
+        # The re-apply is a change too: traffic between the two runs can alter rows apply.sql touches again.
+        "backup2": backup_sql(tables, stamp + REAPPLY_SUFFIX, written, read, created),
         "restore": restore_sql(tables, stamp),
         "size": size_sql(tables),
     }
