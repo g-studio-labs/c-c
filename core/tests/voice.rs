@@ -1172,6 +1172,7 @@ async fn a_call_chat_reaction_is_instant_and_undone_on_failure() {
     assert_eq!((mine[0].emoji.as_str(), mine[0].count, mine[0].mine), ("👍", 1, true));
     rig.core.voice().react_chat("c1", "💩", true).await.unwrap();
     assert_eq!(requests(&rig.server, "POST", "/api/v1/call-sessions/cs1/messages/c1/reactions").await.len(), 2, "un emoji fuera del juego no sale");
+}
 
 /// Quien llama a la puerta mientras la lista va de camino sigue en la sala
 /// cuando llega la respuesta, calculada antes de que él llegara; quien ya
