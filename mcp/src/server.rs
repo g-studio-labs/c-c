@@ -3631,6 +3631,7 @@ fn tool_defs() -> Value {
                     "orgId": { "type": "string", "description": "Optional, for `person`: the organization of the conversation, when you share more than one with them." },
                     "text": { "type": "string", "description": "Markdown, up to 8000 characters." },
                     "replyToId": { "type": "string", "description": "Optional. A message id from read_messages, in the same channel or conversation, to answer it with a quote." },
+                    "files": { "type": "array", "items": { "type": "string" }, "description": "Optional. Local paths (up to 10) of files to attach: images, PDF, office documents, audio, video, zip or csv, up to 30 MB each. They are uploaded the way the app's composer does and appear in the message as images or file links; images are compressed first. Needs `chat:write` too." },
                     "dryRun": { "type": "boolean" }
                 },
                 "required": ["text"]
@@ -3638,7 +3639,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "read_messages",
-            "description": "The latest messages of a channel or of your direct conversation with a person, oldest first, each with its whole text: who wrote each, when, whether an agent wrote it (`viaAgent`), what it answers, and its id (for replyToId). Texts are never cut: when there are older messages, or not all fit in one answer, it says `more: true` and gives `before` to pass for the next page. A person that does not exist fails and lists the closest and who exists; one with no conversation yet says so. Use it to read a reply to something you sent, or what was said before writing. Read-only.",
+            "description": "The latest messages of a channel or of your direct conversation with a person, oldest first, each with its whole text: who wrote each, when, whether an agent wrote it (`viaAgent`), what it answers, its attachments (`attachments`: name, `kind` image or file, and `link`), and its id (for replyToId). Texts are never cut: when there are older messages, or not all fit in one answer, it says `more: true` and gives `before` to pass for the next page. A person that does not exist fails and lists the closest and who exists; one with no conversation yet says so. Use it to read a reply to something you sent, or what was said before writing. Read-only.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -5870,6 +5871,16 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
         "send_message" => {
             let text = arg_str(args, "text").ok_or("text is required")?;
             let target = chat_target(cfg, args)?;
+            let files = str_list(args.get("files"));
+            if files.len() > MESSAGE_FILES_MAX {
+                return Err(format!("a message takes up to {MESSAGE_FILES_MAX} files; got {}", files.len()));
+            }
+            // Se leen antes del dryRun y antes de abrir nada: un fichero que no
+            // existe o no se puede adjuntar falla sin haber subido los otros.
+            let mut loaded = vec![];
+            for f in &files {
+                loaded.push(load_source(&AttachmentSource::Path(std::path::PathBuf::from(f)))?);
+            }
             if arg_bool(args, "dryRun") {
                 return dry_run(cfg, "chat:write", Ok(json!({})));
             }
@@ -5885,8 +5896,25 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                     (format!("/api/v1/dm/{}/messages", urlencode(&cid)), format!("@{username}"))
                 }
             };
+            if !loaded.is_empty() {
+                let upload_path = match &target {
+                    ChatTarget::Channel { id, .. } => format!("/api/v1/task-spaces/{}/chat/attachments", urlencode(id)),
+                    ChatTarget::Person { .. } => path.replace("/messages", "/attachments"),
+                };
+                let mut lines = vec![];
+                for (bytes, ctype, name) in loaded {
+                    let att = api_upload(cfg, &upload_path, &name, &ctype, bytes)?;
+                    let rel = att.get("url").and_then(|v| v.as_str()).unwrap_or_default();
+                    lines.push(attachment_markdown(&name, &ctype, rel));
+                }
+                let full = format!("{text}\n\n{}", lines.join("\n"));
+                if full.chars().count() > 8000 {
+                    return Err("the text and the attachment links together pass the 8000 characters a message takes".to_string());
+                }
+                body["body"] = json!(full);
+            }
             let m = api_post(cfg, &path, body)?;
-            Ok(json!({ "sent": true, "to": where_, "id": m.get("id"), "viaAgent": m.get("via").and_then(|v| v.as_str()) == Some("mcp") }))
+            Ok(json!({ "sent": true, "to": where_, "files": files.len(), "id": m.get("id"), "viaAgent": m.get("via").and_then(|v| v.as_str()) == Some("mcp") }))
         }
 
         "read_messages" => {
@@ -5903,7 +5931,13 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 q.push_str(&format!("&before={}", urlencode(&b)));
             }
             let data = api_get(cfg, &q)?;
-            let (messages, more) = message_page(&data, limit as usize);
+            let (mut messages, more) = message_page(&data, limit as usize);
+            for m in &mut messages {
+                let found = message_attachments(m["text"].as_str().unwrap_or(""), &cfg.base);
+                if !found.is_empty() {
+                    m["attachments"] = json!(found);
+                }
+            }
             let mut out = json!({ "where": where_, "messages": messages });
             if more {
                 if let Some(oldest) = out["messages"].get(0).and_then(|m| m["at"].as_str()).map(str::to_string) {
@@ -9306,6 +9340,36 @@ fn message_page(data: &Value, limit: usize) -> (Vec<Value>, bool) {
     (out, more)
 }
 
+const MESSAGE_FILES_MAX: usize = 10;
+
+/// Los adjuntos que un mensaje cita en su texto: la web los pone como
+/// `![nombre](ruta)` o `[nombre](ruta)` con la ruta de su canal o directo, y
+/// sólo esa forma cuenta (un enlace cualquiera no es un adjunto).
+fn message_attachments(text: &str, base: &str) -> Vec<Value> {
+    let mut out = vec![];
+    let mut rest = text;
+    while let Some(open) = rest.find("](") {
+        let head = &rest[..open];
+        let after = &rest[open + 2..];
+        let Some(close) = after.find(')') else { break };
+        let url = &after[..close];
+        let is_att = (url.starts_with("/api/v1/task-spaces/") && url.contains("/chat/attachments/") && url.ends_with("/raw"))
+            || (url.starts_with("/api/v1/dm/") && url.contains("/attachments/") && url.ends_with("/raw"));
+        if is_att {
+            if let Some(start) = head.rfind('[') {
+                let image = head[..start].ends_with('!');
+                out.push(json!({
+                    "name": &head[start + 1..],
+                    "kind": if image { "image" } else { "file" },
+                    "link": format!("{}{}", base.trim_end_matches('/'), url),
+                }));
+            }
+        }
+        rest = &after[close + 1..];
+    }
+    out
+}
+
 /// La página «Notas de agentes» de un nodo: lo que un agente descubre y no es
 /// decisión ni runbook (decidido el 22-oct-2026). Una por nodo, colgando de la
 /// portada; se crea la primera vez.
@@ -10605,6 +10669,59 @@ mod tests {
         let (bytes, ctype, name) = load_source(&AttachmentSource::Path(pdf)).unwrap();
         assert_eq!((bytes.as_slice(), ctype.as_str(), name.as_str()), (&b"%PDF-1.7"[..], "application/pdf", "informe.pdf"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Un mensaje con ficheros: se suben a la ruta de adjuntos del directo o del
+    /// canal, y el mensaje cita cada uno (imagen con `!`). Un fichero que no se
+    /// puede adjuntar o demasiados ficheros fallan sin subir ni escribir nada.
+    /// Mutantes: subir al canal lo del directo; olvidar el `!`; escribir antes de
+    /// validar los ficheros.
+    #[test]
+    fn send_message_uploads_its_files_and_cites_them() {
+        let dir = std::env::temp_dir().join(format!("cac-653-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pdf = dir.join("informe.pdf");
+        std::fs::write(&pdf, b"%PDF-1.7").unwrap();
+        let env = dir.join(".env");
+        std::fs::write(&env, b"SECRET=1").unwrap();
+        let (cfg, log) = fake_cac(|m, p, _| match (m, p) {
+            ("GET", "/api/v1/task-spaces/") => json!([{ "id": "7a1aa6b7-0792-4ef4-8192-21b4a163dbdb", "name": "Proteus", "orgId": "o-dwit" }]),
+            ("GET", _) if p.ends_with("/members") => json!([{ "username": "diego", "userId": "u-d" }]),
+            ("POST", "/api/v1/dm/open") => json!({ "id": "conv-1" }),
+            ("POST", _) if p.ends_with("/attachments") => json!({ "id": "a1", "url": format!("{}/raw", p.replace("/attachments", "/attachments/a1")) }),
+            _ => json!({ "id": "m-1", "via": "mcp" }),
+        });
+        let bad = call_tool(&cfg, "send_message", &json!({ "person": "diego", "text": "hola", "files": [env.to_str().unwrap()] })).unwrap_err();
+        assert!(bad.contains("can't be attached"), "{bad}");
+        let many: Vec<String> = (0..11).map(|i| format!("/x/{i}.pdf")).collect();
+        assert!(call_tool(&cfg, "send_message", &json!({ "person": "diego", "text": "hola", "files": many })).unwrap_err().contains("up to 10"));
+        assert!(log.lock().unwrap().iter().all(|(m, _, _)| m == "GET"), "nada se escribió ni se subió");
+
+        let out = call_tool(&cfg, "send_message", &json!({ "person": "diego", "text": "mira", "files": [pdf.to_str().unwrap()] })).unwrap();
+        assert_eq!(out["files"], 1);
+        let calls = log.lock().unwrap().clone();
+        assert!(calls.iter().any(|(m, p, _)| m == "POST" && p == "/api/v1/dm/conv-1/attachments"), "sube al directo");
+        let sent = calls.iter().find(|(m, p, _)| m == "POST" && p == "/api/v1/dm/conv-1/messages").expect("escribe");
+        assert_eq!(sent.2["body"], "mira\n\n[informe.pdf](/api/v1/dm/conv-1/attachments/a1/raw)");
+
+        let out = call_tool(&cfg, "send_message", &json!({ "channel": "Proteus", "text": "mira", "files": [pdf.to_str().unwrap()] })).unwrap();
+        assert_eq!(out["files"], 1);
+        assert!(log.lock().unwrap().iter().any(|(m, p, _)| m == "POST" && p == "/api/v1/task-spaces/7a1aa6b7-0792-4ef4-8192-21b4a163dbdb/chat/attachments"), "sube al canal");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// read_messages enseña los adjuntos que el texto cita con la ruta de chat,
+    /// y no los enlaces cualquiera. Mutantes: tomar cualquier enlace; perder el
+    /// tipo imagen.
+    #[test]
+    fn read_messages_lists_the_attachments_a_message_cites() {
+        let text = "mira ![foto.png](/api/v1/dm/c1/attachments/a1/raw) y [informe.pdf](/api/v1/task-spaces/s1/chat/attachments/a2/raw) y [web](https://x.dev/y)";
+        let found = message_attachments(text, "https://cac.test/");
+        assert_eq!(found.len(), 2);
+        assert_eq!((found[0]["name"].as_str(), found[0]["kind"].as_str()), (Some("foto.png"), Some("image")));
+        assert_eq!(found[0]["link"], "https://cac.test/api/v1/dm/c1/attachments/a1/raw");
+        assert_eq!((found[1]["name"].as_str(), found[1]["kind"].as_str()), (Some("informe.pdf"), Some("file")));
+        assert!(message_attachments("[web](https://x.dev/y)", "https://cac.test").is_empty());
     }
 
     /// El árbol de páginas sale anidado y con el enlace de cada página.
