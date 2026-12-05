@@ -5,6 +5,8 @@ foundry_disk_label: "{{ foundry_prefix }}"
 foundry_mount: /srv
 foundry_root: "{{ foundry_mount }}/{{ foundry_prefix }}"
 foundry_group: "{{ foundry_prefix }}"
+foundry_git_wrapper: "{{ foundry_root }}/opt/bin/{{ foundry_prefix }}-git"
+foundry_git_real: /usr/libexec/{{ foundry_prefix }}/git-real
 foundry_shell: "/usr/local/bin/{{ foundry_prefix }}-shell"
 
 foundry_users:

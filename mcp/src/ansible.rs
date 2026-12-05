@@ -4457,4 +4457,35 @@ playbooks:
             assert_eq!(prefix.default.as_ref().and_then(|d| d.as_str()), Some("foundry"));
         }
     }
+
+    // /usr/bin/git called by full path skipped the signing wrapper (command-and-control-639):
+    // the real git must leave /usr/bin, /usr/bin/git must lead to the wrapper, and the link
+    // must wait until the wrapper calls the diverted path (else it execs itself forever).
+    // The remote refuses unsigned commits through a ruleset the repo carries.
+    #[test]
+    fn every_path_to_git_meets_the_signing_wrapper_and_the_remote_requires_signatures() {
+        let main = foundry_tasks("main.yml");
+        assert_eq!(task_named(&main, "Signing wrapper on every path to git")["ansible.builtin.import_tasks"].as_str(), Some("git.yml"));
+        let git = foundry_tasks("git.yml");
+        let names: Vec<&str> = git.iter().filter_map(|t| t["name"].as_str()).collect();
+        let (check, divert, link) = (
+            task_position(&git, "Where the wrapper calls the real git"),
+            task_position(&git, "The real git moves out of /usr/bin"),
+            task_position(&git, "/usr/bin/git is the wrapper"),
+        );
+        assert!(check < divert && divert < link, "{names:?}");
+        let div = cmd_of(&git[divert]);
+        assert!(div.contains("dpkg-divert") && div.contains("--rename") && div.contains("--add /usr/bin/git"), "{div}");
+        let l = &git[link]["ansible.builtin.file"];
+        assert_eq!((l["dest"].as_str(), l["state"].as_str(), l["src"].as_str()), (Some("/usr/bin/git"), Some("link"), Some("{{ foundry_git_wrapper }}")));
+        assert!(cmd_of(&git[check]).contains("REAL_GIT = os.environ.get(\"GIT_WRAPPER_REAL\", \"{{ foundry_git_real }}\")"));
+
+        let rule = ansible_root().join("github/rulesets/main-signed-commits.json");
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(rule).unwrap()).unwrap();
+        assert_eq!(v["enforcement"], "active");
+        assert_eq!(v["target"], "branch");
+        assert_eq!(v["conditions"]["ref_name"]["include"], serde_json::json!(["~DEFAULT_BRANCH"]));
+        assert_eq!(v["rules"], serde_json::json!([{"type": "required_signatures"}]));
+        assert_eq!(v["bypass_actors"], serde_json::json!([]), "an actor that bypasses brings the unsigned push back");
+    }
 }
