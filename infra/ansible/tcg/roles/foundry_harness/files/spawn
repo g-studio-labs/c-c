@@ -17,4 +17,7 @@ systemctl --user reset-failed "$unit" 2>/dev/null || true
 systemd-run --user --unit="$unit" --collect --property=WorkingDirectory="$PWD" \
   --property=RuntimeMaxSec=3000 --property=TimeoutStopSec=60 \
   /bin/bash -c 'exec "$1" "$2" -p "$(cat "$3")"' _ "$root/opt/bin/$prefix-claude" "$role" "$brief"
+state=${SESSION_ROUND_STATE:-$HOME/.local/state/$prefix/round}
+# round_gate.py reads this to know that the round launched something.
+{ mkdir -p "$state" && echo "$(date +%s) $role $name" >> "$state/launches.log"; } 2>/dev/null || true
 echo "started $unit (journalctl --user -u $unit)"

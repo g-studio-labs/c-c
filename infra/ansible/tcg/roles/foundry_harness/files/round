@@ -1,6 +1,16 @@
 #!/bin/bash
 # One orchestrator round: the round prompt, run with the orchestrator profile. Resumed by the watchdog after a usage limit.
-set -eu
+# round_gate.py runs first: when nothing changed since a round that launched nothing, Claude is not invoked (exit 0).
+# A gate that cannot decide (any exit but 10) lets the round run.
+set -u
 root=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
 prefix=${root##*/}
-exec "$root/opt/bin/$prefix-claude" orchestrator -p "$(cat "$root/shared/prompts/round.md")"
+gate="$root/opt/hooks/round_gate.py"
+if [ -r "$gate" ]; then
+  /usr/bin/python3 -I "$gate" check
+  [ $? -eq 10 ] && exit 0
+fi
+"$root/opt/bin/$prefix-claude" orchestrator -p "$(cat "$root/shared/prompts/round.md")"
+rc=$?
+[ -r "$gate" ] && { /usr/bin/python3 -I "$gate" record "$rc" || true; }
+exit "$rc"
