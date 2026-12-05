@@ -64,6 +64,8 @@ pub enum AppLink {
     /// Las metas, con una abierta si el enlace la nombra (`/goals?goal=`, por
     /// su id o su ref). Es de la interfaz, como la organización.
     Goals { id: Option<String> },
+    /// Una reunión con invitados en curso (`/call/<id>`): se entra a ella.
+    Meeting { invite_id: String },
     /// Lo que esta app no abre: va al navegador, con esta dirección.
     Browser { url: String },
     /// Ni de cac ni de la web (`javascript:`, `file:`, un texto suelto): no
@@ -208,7 +210,10 @@ pub fn app_link(href: &str, base_url: &str) -> AppLink {
         "/notes" => Some(AppLink::Notes { id: None }),
         "/organization" => Some(AppLink::Organization),
         "/goals" => Some(AppLink::Goals { id: param(query, "goal") }),
-        _ => path.strip_prefix("/notes/").map(|id| AppLink::Notes { id: Some(decoded(id)) }),
+        _ => path
+            .strip_prefix("/notes/")
+            .map(|id| AppLink::Notes { id: Some(decoded(id)) })
+            .or_else(|| path.strip_prefix("/call/").map(|id| AppLink::Meeting { invite_id: decoded(id) })),
     };
     match found {
         Some(screen) if only_plain_ids(&screen) => screen,
@@ -238,6 +243,7 @@ fn only_plain_ids(screen: &AppLink) -> bool {
         AppLink::Wall { post_id } => vec![post_id.as_ref()],
         AppLink::Notes { id } => vec![id.as_ref()],
         AppLink::Goals { id } => vec![id.as_ref()],
+        AppLink::Meeting { invite_id } => vec![Some(invite_id)],
         AppLink::Organization | AppLink::Browser { .. } | AppLink::Unopenable => vec![],
     };
     ids.into_iter().flatten().all(|id| plain_id(id))
@@ -292,6 +298,10 @@ impl Core {
             AppLink::Unopenable => return LinkOpened::Failed,
             AppLink::Organization => return LinkOpened::Organization,
             AppLink::Goals { id } => return LinkOpened::Goals { id },
+            AppLink::Meeting { invite_id } => {
+                self.open_meeting(&invite_id).await;
+                true
+            }
             AppLink::Task { id } => self.open_linked_task(&id).await,
             AppLink::Doc { kind, id, .. } => self.open_linked_doc(kind, &id, href).await,
             AppLink::Channel { space_id, .. } => {
@@ -365,6 +375,16 @@ impl Core {
             Landing::Front => {}
         }
         LinkOpened::Opened
+    }
+
+    /// Entra a una reunión con invitados, con comunicación delante, que es
+    /// donde está la sala. Lo que falla (enlace vencido, sin permiso) lo
+    /// dice la voz en su error, como al pulsar «Entrar» en la lista.
+    pub(crate) async fn open_meeting(&self, invite_id: &str) {
+        self.requests().leave();
+        self.notes().leave();
+        self.comms().enter();
+        self.voice().join_meeting(invite_id).await;
     }
 
     /// Una conversación, en su organización, con comunicación delante.
@@ -509,6 +529,10 @@ mod tests {
         assert_eq!(link("/organization/"), AppLink::Organization);
         assert_eq!(link("cac://goals"), AppLink::Goals { id: None });
         assert_eq!(link("/goals?goal=ops-g3"), AppLink::Goals { id: Some("ops-g3".into()) });
+        let meeting = AppLink::Meeting { invite_id: "0f3c1a2b-4d5e-6f70-8192-a3b4c5d6e7f8".into() };
+        assert_eq!(link("https://cac.guz-studio.dev/app/call/0f3c1a2b-4d5e-6f70-8192-a3b4c5d6e7f8"), meeting);
+        assert_eq!(link("cac://call/0f3c1a2b-4d5e-6f70-8192-a3b4c5d6e7f8"), meeting);
+        assert_eq!(link("/call/0f3c1a2b-4d5e-6f70-8192-a3b4c5d6e7f8/"), meeting);
     }
 
     /// Lo que la app no abre va al navegador, en la web; lo de fuera, tal
@@ -527,7 +551,7 @@ mod tests {
         assert_eq!(link("https://cac.guz-studio.dev.ejemplo.com/tasks?task=1"), AppLink::Browser { url: "https://cac.guz-studio.dev.ejemplo.com/tasks?task=1".into() });
         assert_eq!(link("mailto:ana@example.com"), AppLink::Browser { url: "mailto:ana@example.com".into() });
         assert_eq!(link("cac://servers/x/backups"), AppLink::Browser { url: "https://cac.guz-studio.dev/app/servers/x/backups".into() });
-        assert_eq!(link("/call/abc"), AppLink::Browser { url: "https://cac.guz-studio.dev/app/call/abc".into() });
+        assert_eq!(link("/call"), AppLink::Browser { url: "https://cac.guz-studio.dev/app/call".into() });
         assert_eq!(link("https://cac.guz-studio.dev/app/servers/x"), AppLink::Browser { url: "https://cac.guz-studio.dev/app/servers/x".into() });
         assert_eq!(link("/tasks?"), AppLink::Browser { url: "https://cac.guz-studio.dev/app/tasks?".into() });
         assert_eq!(link("/chat"), AppLink::Browser { url: "https://cac.guz-studio.dev/app/chat".into() });
@@ -545,6 +569,7 @@ mod tests {
     fn an_id_that_is_not_an_id_opens_nothing() {
         for sneaky in [
             "cac://notes/a%2F..%2F..%2Fx",
+            "cac://call/a%2F..%2Fx",
             "cac://notes/..",
             "cac://feedback?post=..%2F..%2Fx",
             "cac://chat?space=s1%2F..%2Fx",

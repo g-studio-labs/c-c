@@ -281,8 +281,9 @@ pub enum InboxTarget {
     Request { code: String },
     /// Una publicación del muro (`/feedback?post=<id>`).
     Post { post_id: String },
-    /// Un sitio que esta app todavía no tiene (los servidores, una llamada), o
-    /// ninguno.
+    /// Una reunión con invitados en curso (`/call/<id>`): se entra a ella.
+    Meeting { invite_id: String },
+    /// Un sitio que esta app todavía no tiene (los servidores), o ninguno.
     NotHere,
 }
 
@@ -310,7 +311,7 @@ pub fn link_target(link: &str) -> InboxTarget {
         },
         "/requests" => id("open").map(|code| InboxTarget::Request { code: code.into() }),
         "/feedback" => id("post").map(|id| InboxTarget::Post { post_id: id.into() }),
-        _ => None,
+        other => other.strip_prefix("/call/").filter(|id| plain_id(id)).map(|id| InboxTarget::Meeting { invite_id: id.into() }),
     }
     .unwrap_or(InboxTarget::NotHere)
 }
@@ -657,6 +658,11 @@ impl Inbox {
             self.core.requests().load().await;
             return true;
         }
+        // Una reunión se entra por su enlace, sea de la organización que sea.
+        if let InboxTarget::Meeting { invite_id } = &target {
+            self.core.open_meeting(invite_id).await;
+            return true;
+        }
         // Las publicaciones son de la persona, no de una organización.
         if let InboxTarget::Post { post_id } = target {
             return self.core.wall().open_from_link(&post_id).await;
@@ -874,6 +880,9 @@ mod tests {
             "/requests?open=../x",
             "/feedback?post=../x",
             "/feedback?post=a/b",
+            "/call/../x",
+            "/call/a%2Fb",
+            "/call/",
         ] {
             assert_eq!(link_target(link), InboxTarget::NotHere, "{link}");
         }
@@ -890,7 +899,8 @@ mod tests {
         assert_eq!(link_target("/tasks?doc=list:l1"), InboxTarget::Doc { node_id: "l1".into(), route: "/tasks?doc=list:l1".into() });
         assert_eq!(link_target("/requests?open=req-ab12"), InboxTarget::Request { code: "req-ab12".into() });
         assert_eq!(link_target("/feedback?post=p1"), InboxTarget::Post { post_id: "p1".into() });
-        for elsewhere in ["/feedback", "/servers/x/backups?target=b", "/call/abc", "", "/chat"] {
+        assert_eq!(link_target("/call/0f3c1a2b-4d5e"), InboxTarget::Meeting { invite_id: "0f3c1a2b-4d5e".into() });
+        for elsewhere in ["/feedback", "/servers/x/backups?target=b", "/call", "", "/chat"] {
             assert_eq!(link_target(elsewhere), InboxTarget::NotHere, "{elsewhere}");
         }
     }
