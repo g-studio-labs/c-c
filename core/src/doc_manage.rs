@@ -32,7 +32,7 @@ pub struct DocPageVersion {
 /// Una línea de la comparación entre una versión y lo que hay ahora.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
-pub enum DiffKind {
+pub enum PageDiffKind {
     Same,
     /// Está ahora y no estaba en esa versión.
     Added,
@@ -43,8 +43,8 @@ pub enum DiffKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-pub struct DiffLine {
-    pub kind: DiffKind,
+pub struct PageDiffLine {
+    pub kind: PageDiffKind,
     pub text: String,
 }
 
@@ -52,7 +52,7 @@ pub struct DiffLine {
 /// volverían (`Removed`, por estar en la versión y no en lo de ahora) y las
 /// que se irían (`Added`, de lo de ahora). Subsecuencia común más larga por
 /// líneas; los documentos son cortos y el core no trae un crate de diff.
-pub fn line_diff(version: &str, current: &str) -> Vec<DiffLine> {
+pub fn page_diff(version: &str, current: &str) -> Vec<PageDiffLine> {
     let (old, new): (Vec<&str>, Vec<&str>) = (version.lines().collect(), current.lines().collect());
     let mut table = vec![vec![0u32; new.len() + 1]; old.len() + 1];
     for i in (0..old.len()).rev() {
@@ -64,19 +64,19 @@ pub fn line_diff(version: &str, current: &str) -> Vec<DiffLine> {
     let mut out = Vec::new();
     while i < old.len() && j < new.len() {
         if old[i] == new[j] {
-            out.push(DiffLine { kind: DiffKind::Same, text: old[i].to_string() });
+            out.push(PageDiffLine { kind: PageDiffKind::Same, text: old[i].to_string() });
             i += 1;
             j += 1;
         } else if table[i + 1][j] >= table[i][j + 1] {
-            out.push(DiffLine { kind: DiffKind::Removed, text: old[i].to_string() });
+            out.push(PageDiffLine { kind: PageDiffKind::Removed, text: old[i].to_string() });
             i += 1;
         } else {
-            out.push(DiffLine { kind: DiffKind::Added, text: new[j].to_string() });
+            out.push(PageDiffLine { kind: PageDiffKind::Added, text: new[j].to_string() });
             j += 1;
         }
     }
-    out.extend(old[i..].iter().map(|text| DiffLine { kind: DiffKind::Removed, text: text.to_string() }));
-    out.extend(new[j..].iter().map(|text| DiffLine { kind: DiffKind::Added, text: text.to_string() }));
+    out.extend(old[i..].iter().map(|text| PageDiffLine { kind: PageDiffKind::Removed, text: text.to_string() }));
+    out.extend(new[j..].iter().map(|text| PageDiffLine { kind: PageDiffKind::Added, text: text.to_string() }));
     out
 }
 
@@ -186,7 +186,7 @@ impl Docs {
 mod tests {
     use super::*;
 
-    fn kinds(lines: &[DiffLine]) -> Vec<(DiffKind, &str)> {
+    fn kinds(lines: &[PageDiffLine]) -> Vec<(PageDiffKind, &str)> {
         lines.iter().map(|line| (line.kind, line.text.as_str())).collect()
     }
 
@@ -198,14 +198,14 @@ mod tests {
     /// sigue igual; olvidar la cola de uno de los dos textos.
     #[test]
     fn a_diff_says_what_comes_back_and_what_goes() {
-        let diff = line_diff("uno\ndos\ntres", "uno\nDOS\ntres\ncuatro");
+        let diff = page_diff("uno\ndos\ntres", "uno\nDOS\ntres\ncuatro");
         assert_eq!(
             kinds(&diff),
-            [(DiffKind::Same, "uno"), (DiffKind::Removed, "dos"), (DiffKind::Added, "DOS"), (DiffKind::Same, "tres"), (DiffKind::Added, "cuatro")]
+            [(PageDiffKind::Same, "uno"), (PageDiffKind::Removed, "dos"), (PageDiffKind::Added, "DOS"), (PageDiffKind::Same, "tres"), (PageDiffKind::Added, "cuatro")]
         );
-        assert!(line_diff("a\nb", "a\nb").iter().all(|line| line.kind == DiffKind::Same));
-        assert_eq!(kinds(&line_diff("", "a")), [(DiffKind::Added, "a")]);
-        assert_eq!(kinds(&line_diff("a", "")), [(DiffKind::Removed, "a")]);
+        assert!(page_diff("a\nb", "a\nb").iter().all(|line| line.kind == PageDiffKind::Same));
+        assert_eq!(kinds(&page_diff("", "a")), [(PageDiffKind::Added, "a")]);
+        assert_eq!(kinds(&page_diff("a", "")), [(PageDiffKind::Removed, "a")]);
     }
 
     /// Quitar la línea fijada manda la cadena vacía, no omite el campo.

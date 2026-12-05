@@ -39,6 +39,7 @@ use gpui_kit::*;
 use crate::backend::Backend;
 use crate::doc_points::PointsPanel;
 use crate::doc_review::DocReview;
+use crate::doc_manage::{DocManage, DocManageClosed, ManageWhat};
 use crate::doc_share::{PageShare, PageShareClosed};
 use crate::editor::MarkdownEditor;
 use crate::theme::Leading as _;
@@ -351,6 +352,9 @@ pub struct DocsView {
     active_entry: Option<u32>,
     /// «Compartir con enlace» de la página que se lee, mientras está abierto.
     share_link: Option<(Entity<PageShare>, Subscription)>,
+    /// Historial, papelera y línea fijada, mientras está abierto; `wanted_manage` es lo que un botón pidió y el próximo pintado abre (algunos no tienen la ventana a mano).
+    manage: Option<(Entity<DocManage>, Subscription)>,
+    wanted_manage: Option<ManageWhat>,
     /// «Registrar una decisión», mientras está abierto.
     decision: Option<(Entity<crate::decision_form::DecisionForm>, Subscription)>,
     /// El panel de respuestas de la página que se lee.
@@ -447,6 +451,8 @@ impl DocsView {
             readings_of: String::new(),
             active_entry: None,
             share_link: None,
+            manage: None,
+            wanted_manage: None,
             decision: None,
             responses: None,
             review: None,
@@ -462,6 +468,25 @@ impl DocsView {
         });
         self.decision = Some((form, closed));
         cx.notify();
+    }
+
+    fn open_manage(&mut self, what: ManageWhat, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = cx.new(|cx| DocManage::new(what, window, cx));
+        let closed = cx.subscribe(&dialog, |this, _, _: &DocManageClosed, cx| {
+            this.manage = None;
+            cx.notify();
+        });
+        self.manage = Some((dialog, closed));
+        cx.notify();
+    }
+
+    /// Un botón sin la ventana a mano pide el diálogo; se abre al pintar.
+    fn want_manage(me: &WeakEntity<Self>, what: ManageWhat, cx: &mut App) {
+        me.update(cx, |this, cx| {
+            this.wanted_manage = Some(what);
+            cx.notify();
+        })
+        .ok();
     }
 
     fn open_share_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1004,7 +1029,10 @@ impl DocsView {
             .when(can_add, |this| {
                 this.child(Self::row_action("doc-pages-new".into(), Lucide::Plus, tr(cx, "work:docs.newPage"), home_group.clone(), Self::new_page_in(None), cx))
             })
-            .child(Self::row_action("doc-pages-trash".into(), Lucide::Trash, tr(cx, "work:docs.trash"), home_group, None, cx))
+            .child(Self::row_action("doc-pages-trash".into(), Lucide::Trash, tr(cx, "work:docs.trash"), home_group, {
+                let me = cx.entity().downgrade();
+                Some(Box::new(move |cx: &mut App| Self::want_manage(&me, ManageWhat::Trash, cx)))
+            }, cx))
             .test_support();
 
         let panel = div()
@@ -1421,7 +1449,7 @@ impl DocsView {
     /// revisar, el aviso de por qué. Debajo, los gestos de la revisión
     /// (`DocReview`). Cambiar de responsable y fijar la línea están pintados
     /// en su sitio y dicen que todavía no están en esta app.
-    fn render_header(header: cac_core::DocHeader, review: Option<Entity<DocReview>>, cx: &App) -> impl IntoElement {
+    fn render_header(header: cac_core::DocHeader, review: Option<Entity<DocReview>>, me: WeakEntity<Self>, can_edit: bool, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
         let (muted, foreground, border, primary, danger) = (theme.muted_foreground, theme.foreground, theme.border, theme.primary, theme.danger);
         let hover = crate::theme::ghost_hover(cx);
@@ -1494,7 +1522,8 @@ impl DocsView {
             .hover(move |style| style.text_color(foreground))
             .child(Icon::new(Lucide::Pin).size_3().flex_none())
             .child(div().min_w_0().truncate().child(header.pinned.clone()))
-            .tooltip(not_yet(cx))
+            .when(can_edit, |this| this.cursor_pointer().on_click(move |_, _, cx| Self::want_manage(&me, ManageWhat::PinnedLine, cx)))
+            .when(!can_edit, |this| this.tooltip(not_yet(cx)))
             .test_support();
         // Los dos botones del aviso (`Button size="sm" className="h-6
         // text-xs"`, uno con borde y otro fantasma).
@@ -1686,7 +1715,8 @@ impl Render for DocsView {
             self.review = Some(cx.new(|cx| DocReview::new(window, cx)));
         }
         let review = self.review.clone();
-        let doc_header = header.map(|header| Self::render_header(header, review, cx));
+        let me = cx.entity().downgrade();
+        let doc_header = header.map(|header| Self::render_header(header, review, me, editable, cx));
         let contents = if wide && editing.is_none() { docs.contents() } else { Vec::new() };
 
         // La cabecera (`h-12 gap-2 px-4`): el icono, el nombre del nodo, su
@@ -1901,7 +1931,7 @@ impl Render for DocsView {
                 foot_bar()
                     .when(has_text && editable, |this| this.child(edit_button()))
                     .child(
-                        ghost_button("doc-page-history", Lucide::RotateCcwClock, tr(cx, "work:docs.history"), cx).h_6().gap_1p5().leading_xs().tooltip(not_yet(cx)).test_support(),
+                        ghost_button("doc-page-history", Lucide::RotateCcwClock, tr(cx, "work:docs.history"), cx).h_6().gap_1p5().leading_xs().cursor_pointer().on_click(cx.listener(|this, _, window, cx| this.open_manage(ManageWhat::History, window, cx))).test_support(),
                     )
                     .child(
                         ghost_button("doc-page-share-link", Lucide::Link2, tr(cx, "work:docShare.action"), cx)
@@ -1912,7 +1942,7 @@ impl Render for DocsView {
                             .on_click(cx.listener(|this, _, window, cx| this.open_share_link(window, cx)))
                             .test_support(),
                     )
-                    .child(ghost_button("doc-page-trash", Lucide::Trash, tr(cx, "work:docs.trashPage"), cx).ml_auto().text_color(muted).tooltip(not_yet(cx)).test_support()),
+                    .child(ghost_button("doc-page-trash", Lucide::Trash, tr(cx, "work:docs.trashPage"), cx).ml_auto().text_color(muted).cursor_pointer().on_click(cx.listener(|this, _, window, cx| this.open_manage(ManageWhat::TrashPage, window, cx))).test_support()),
             )
         } else if on_page {
             None
@@ -1980,6 +2010,13 @@ impl Render for DocsView {
         if self.share_link.as_ref().is_some_and(|(share, _)| docs.page_id.as_deref() != Some(share.read(cx).page_id())) {
             self.share_link = None;
         }
+        if let Some(what) = self.wanted_manage.take() {
+            self.open_manage(what, window, cx);
+        }
+        if self.manage.as_ref().is_some_and(|(dialog, _)| dialog.read(cx).what() == ManageWhat::TrashPage && docs.page_id.is_none()) {
+            self.manage = None;
+        }
+        let manage = self.manage.as_ref().map(|(dialog, _)| div().id("doc-manage-over").absolute().inset_0().child(dialog.clone()));
         let share_link = self.share_link.as_ref().map(|(share, _)| div().id("doc-share-link-over").absolute().inset_0().child(share.clone()));
         let responses_panel = self.responses.as_ref().filter(|(panel, _)| panel.read(cx).is_shown()).map(|(panel, _)| panel.clone());
         // Un enlace que no se pudo abrir lo dice, abajo a la derecha.
@@ -2039,6 +2076,7 @@ impl Render for DocsView {
             .children(responses_panel)
             .children(question)
             .children(share_link)
+            .children(manage)
             .children(self.decision.as_ref().map(|(form, _)| div().id("doc-decision-over").absolute().inset_0().child(form.clone())))
     }
 }
