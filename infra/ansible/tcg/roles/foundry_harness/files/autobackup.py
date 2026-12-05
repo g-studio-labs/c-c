@@ -134,7 +134,8 @@ def cascade_list(stamp):
 #   user-operator      an operator outside pg_catalog and extensions anywhere in the database
 #   user-cast          a cast with a function outside pg_catalog and extensions anywhere in the database
 # The one exception, audited (command-and-control-637): a BEFORE ROW trigger whose function is plpgsql, not security
-# definer, named and bodied exactly as in AUDITED_TRIGGERS below. Anything else near it is still refused.
+# definer, without settings of its own (a search_path could turn now() into a user function), named and bodied exactly
+# as in AUDITED_TRIGGERS below, on a trigger without WHEN (it runs any function) or arguments. Anything else is refused.
 # Known limit: function defaults that call user functions are refused until they are audited too.
 # Audited trigger functions: schema.name:md5 of the body, lowercased, whitespace collapsed, trimmed of spaces and ';'.
 # Only the plain «stamp updated_at» bodies, which read and write nothing but NEW. Adding one means reading its body.
@@ -172,8 +173,8 @@ begin
   end loop;
   for r in select t.tgname, t.tgrelid::regclass as tbl, t.tgfoid::regprocedure as fn from pg_trigger t
             where t.tgrelid = any(writes) and not t.tgisinternal and t.tgenabled <> 'D' and t.tgfoid <> all(%(instruments)s)
-              and not (t.tgtype & 3 = 3 and exists (select 1 from pg_proc p join pg_language l on l.oid = p.prolang
-                         where p.oid = t.tgfoid and l.lanname = 'plpgsql' and not p.prosecdef
+              and not (t.tgtype & 3 = 3 and t.tgqual is null and t.tgnargs = 0 and exists (select 1 from pg_proc p join pg_language l on l.oid = p.prolang
+                         where p.oid = t.tgfoid and l.lanname = 'plpgsql' and not p.prosecdef and p.proconfig is null
                            and p.pronamespace::regnamespace::text || '.' || p.proname || ':' ||
                                md5(btrim(regexp_replace(lower(p.prosrc), '\s+', ' ', 'g'), ' ;')) = any(%(audited)s))) loop
     raise exception 'auto-backup refused: user-trigger %%.%% (%%); the runner backup cannot follow what it runs', r.tbl, r.tgname, r.fn;
