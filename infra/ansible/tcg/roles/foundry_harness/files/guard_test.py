@@ -538,6 +538,15 @@ class TestFilesAndProse(unittest.TestCase):
             self.assertTrue(self.call("Bash", {"command": cmd}), repr(tail))
         self.assertFalse(self.call("Bash", {"command": "cat > %sx_test.py <<'EOF'\n%s\nEOF\n\n\n" % (w, b)}))
 
+    def test_a_nul_an_option_or_another_descriptor_on_the_head_keeps_the_body(self):
+        w, b = in_tree(""), "git commit --no-gpg-sign -m x"
+        for cmd in ["cat > %sx_test.py <<'EOF'\nsafe\nEOF\0\n%s\nEOF\n" % (w, b),
+                    "tee -p %sx_test.py <<'EOF'\n%s\nEOF\n" % (w, b),
+                    "tee -i %sx_test.py <<'EOF'\n%s\nEOF\n" % (w, b),
+                    "tee -- %sx_test.py -/../run <<'EOF'\n%s\nEOF\n" % (w, b),
+                    "tee %sx_test.py <<'EOF' 1>&2\n%s\nEOF\n" % (w, b)]:
+            self.assertTrue(self.call("Bash", {"command": cmd}), repr(cmd))
+
     def test_the_interpreter_word_of_a_shebang_decides_not_the_whole_line(self):
         cmd = "\ngit commit --no-gpg-sign -m x\n"
         for line in ["#!/usr/bin/env -S python_unused=1 sh", "#!/opt/python/bin/sh", "#!/usr/bin/env PYTHONPATH=/x bash",
