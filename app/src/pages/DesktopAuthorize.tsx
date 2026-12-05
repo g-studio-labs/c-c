@@ -27,7 +27,7 @@ export default function DesktopAuthorize() {
   const [requestId] = useState(() => tokenFromHash(window.location.hash));
   const [info, setInfo] = useState<DesktopSignInInfo | null>(null);
   // La clave del aviso cuando el pedido ya no sirve.
-  const [gone, setGone] = useState<string | null>(null);
+  const [gone, setGone] = useState<"errors:request-expired" | "errors:already-approved" | null>(null);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
