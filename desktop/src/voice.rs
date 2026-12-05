@@ -291,6 +291,9 @@ pub(crate) fn help_key(code: &str, os: Os) -> Option<&'static str> {
         // La página abre, pero el interruptor que cuenta para cac (las apps
         // de escritorio) está abajo del todo y se pasa por alto.
         "voice-mic-denied" if os == Os::Windows => Some("common:voice.micDeniedWindows"),
+        // Con el permiso quitado Windows esconde los micrófonos: conectar uno
+        // no basta, y el botón abre la página sin decir cuál interruptor.
+        "voice-no-mic" | "voice-mic-open" if os == Os::Windows => Some("common:voice.noMicWindows"),
         "voice-no-mic" => Some("common:voice.plugMic"),
         "voice-not-in-this-app" => Some("common:voice.notInThisAppHelp"),
         _ => None,
@@ -1763,7 +1766,8 @@ mod tests {
     /// y si otro ya decidió, se va solo.
     ///
     /// Roturas que atrapa: avisar sólo dentro de la sala; enseñar la reunión
-    /// de cualquiera; un aviso del sistema por pintado; un botón que no llama
+    /// de cualquiera; un aviso del sistema por pintado; un solo aviso para
+    /// dos que llegan entre dos pintados; un botón que no llama
     /// al servidor; no pedir al entrar quién esperaba ya; quedarse con quien
     /// otro ya dejó pasar.
     #[gpui_kit::test]
@@ -1773,7 +1777,7 @@ mod tests {
         let meet = json!({ "url": "wss://sfu", "token": "t-meet", "room": "meet:m1", "orgId": "o1", "spaceId": "a", "inviteId": "m1", "title": "Con el cliente" });
         server.mount(Mock::given(method("POST")).and(path("/api/v1/call-invites/m1/voice/token")).respond_with(ok(meet)));
         server.mount(get("/api/v1/call-invites/m1/guests").respond_with(ok(json!([{ "id": "g5", "name": "Marta", "createdAt": "2026-12-05T10:00:00Z" }]))));
-        let (window, _) = open(&server, cx);
+        let (window, _, workspace) = open_workspace(&server, cx);
         wait_until(cx, "el árbol", |cx| on_screen(window, "tree-a", cx));
 
         knock("m7", "u9", "g7", "Pepe", "waiting", cx);
@@ -1788,6 +1792,22 @@ mod tests {
         let shown = cx.shown_system_notifications();
         assert_eq!(shown.iter().filter(|notice| notice.title.as_ref() == "Lola quiere entrar").count(), 1, "un aviso, no uno por pintado");
         assert!(!shown.iter().any(|notice| notice.title.as_ref() == "Pepe quiere entrar"));
+
+        // Dos llegadas entre dos pintados llegan juntas en un mismo estado (en
+        // producción el bucle de `Backend::install` aplica la cola entera
+        // antes del siguiente fotograma; la plataforma de pruebas pinta cada
+        // una por separado, así que se le da el estado ya junto).
+        let arrived = |guest: &str, name: &str| cac_core::GuestKnock {
+            invite_id: "m9".into(),
+            title: "Con el cliente".into(),
+            guest: cac_core::WaitingGuest { id: guest.into(), name: name.into(), created_at: String::new() },
+        };
+        let together = cac_core::VoiceState { knocks: vec![arrived("g2", "Rosa"), arrived("g3", "Lupe")], ..cac_core::VoiceState::default() };
+        workspace.update(cx, |workspace, cx| workspace.sync_lobby(&together, cx));
+        let shown = cx.shown_system_notifications();
+        for name in ["Rosa", "Lupe"] {
+            assert_eq!(shown.iter().filter(|notice| notice.title.as_ref() == format!("{name} quiere entrar")).count(), 1, "el aviso de {name}");
+        }
 
         click(window, "voice-lobby-admit-g1", cx);
         wait_until(cx, "se le pide al servidor", |_| requests(&server, "POST", "/api/v1/call-invites/m9/guests/g1/admit") == 1);
@@ -1973,8 +1993,10 @@ mod tests {
             assert_eq!(settings_label(code), "common:voice.enableMic", "{code}");
             assert_eq!(help_key(code, Os::Linux), Some("common:voice.micHelpLinux"), "{code}");
         }
-        assert_eq!(help_key("voice-no-mic", Os::Windows), Some("common:voice.plugMic"));
-        assert_eq!(help_key("voice-mic-open", Os::Windows), None, "con botón, sin instrucciones");
+        assert_eq!(help_key("voice-no-mic", Os::Windows), Some("common:voice.noMicWindows"), "Windows esconde los micrófonos sin el permiso de las apps de escritorio");
+        assert_eq!(help_key("voice-mic-open", Os::Windows), Some("common:voice.noMicWindows"));
+        assert_eq!(help_key("voice-no-mic", Os::MacOs), Some("common:voice.plugMic"));
+        assert_eq!(help_key("voice-mic-open", Os::MacOs), None, "con botón, sin instrucciones");
         assert_eq!(help_key("voice-mic-denied", Os::Windows), Some("common:voice.micDeniedWindows"), "sin decir qué interruptor, se enciende el de las apps de la tienda");
         assert_eq!(help_key("voice-mic-denied", Os::MacOs), None, "en macOS la página ya enseña a cac con su interruptor");
         assert_eq!(help_key("voice-not-in-this-app", Os::Windows), Some("common:voice.notInThisAppHelp"));

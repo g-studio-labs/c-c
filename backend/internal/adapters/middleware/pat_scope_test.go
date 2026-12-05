@@ -125,6 +125,8 @@ func TestEachEndpointAsksForTheRightScope(t *testing.T) {
 		{http.MethodPost, "/api/v1/task-spaces/s1/chat", domain.ScopeChatWrite},
 		{http.MethodPost, "/api/v1/dm/open", domain.ScopeChatWrite},
 		{http.MethodPost, "/api/v1/dm/c1/messages", domain.ScopeChatWrite},
+		{http.MethodPost, "/api/v1/task-spaces/s1/chat/attachments", domain.ScopeChatWrite},
+		{http.MethodPost, "/api/v1/dm/c1/attachments", domain.ScopeChatWrite},
 		// Corregir y retirar lo propio (command-and-control-547).
 		{http.MethodPatch, "/api/v1/task-spaces/s1/chat/0b9c2f4e-6a1d-4c3b-9e8f-1a2b3c4d5e6f", domain.ScopeChatManage},
 		{http.MethodDelete, "/api/v1/task-spaces/s1/chat/0b9c2f4e-6a1d-4c3b-9e8f-1a2b3c4d5e6f", domain.ScopeChatManage},

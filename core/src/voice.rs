@@ -368,9 +368,9 @@ pub struct VoiceState {
     /// (`call_lobby`). Sobrevive a colgar: a quien creó una reunión se le
     /// avisa aunque no esté dentro.
     pub lobbies: Vec<crate::call_lobby::MeetingLobby>,
-    /// El último que llamó a la puerta de una reunión que te toca, para el
-    /// aviso del sistema.
-    pub knock: Option<crate::call_lobby::GuestKnock>,
+    /// Las últimas llegadas a reuniones que te tocan, para el aviso del
+    /// sistema: una por persona, con tope (`call_lobby`).
+    pub knocks: Vec<crate::call_lobby::GuestKnock>,
     /// El chat de la llamada de la sala abierta (`call_chat`).
     pub chat: crate::call_chat::CallChat,
 }
@@ -411,7 +411,7 @@ impl Default for VoiceState {
             focus: None,
             faces_out: false,
             lobbies: Vec::new(),
-            knock: None,
+            knocks: Vec::new(),
             chat: crate::call_chat::CallChat::default(),
         }
     }
@@ -430,7 +430,7 @@ impl VoiceState {
             occupancy: self.occupancy.clone(),
             noise_suppression: self.noise_suppression,
             lobbies: self.lobbies.clone(),
-            knock: self.knock.clone(),
+            knocks: self.knocks.clone(),
             ..VoiceState::default()
         }
     }

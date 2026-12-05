@@ -87,6 +87,7 @@
     "enableMic": "Activar micrófono",
     "enableCamera": "Activar cámara",
     "plugMic": "Conecta un micrófono y vuelve a entrar.",
+    "noMicWindows": "Conecta un micrófono y vuelve a entrar. Si ya hay uno conectado, activa «Permitir que las aplicaciones de escritorio accedan al micrófono» en esa página: sin él, Windows lo esconde.",
     "micDeniedWindows": "En esa página, activa también «Permitir que las aplicaciones de escritorio accedan al micrófono».",
     "micHelpLinux": "Comprueba que hay un micrófono conectado y que el sistema de sonido lo ve y no lo tiene silenciado (por ejemplo, en pavucontrol). Luego vuelve a entrar.",
     "notInThisAppHelp": "Esta versión de la app no trae la voz. Actualízala o, mientras, entra a la llamada desde la app anterior de cac o desde la web.",
