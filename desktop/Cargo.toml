@@ -32,7 +32,8 @@ cac-diagram = { path = "../diagram" }
 gpui-kit = "=0.9.1"
 # El core habla con el servidor sobre tokio, y GPUI tiene su propio ejecutor:
 # el escritorio le pone al core un runtime aparte (ver `backend.rs`).
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+# `macros`: cancelar la entrada con el navegador (`auth.rs`, `tokio::select!`).
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 # El tono de los avisos (`sound.rs`). La misma que la voz de la app de Tauri,
 # sin más: las muestras las calcula el core, no hay nada que decodificar. En
 # Linux habla ALSA (`libasound`, que el paquete pide solo con `$auto`).

@@ -130,9 +130,52 @@ pub fn preferred_languages() -> Vec<String> {
     sys_locale::get_locales().collect()
 }
 
+impl Os {
+    /// Cómo lo nombra el servidor al entrar con el navegador.
+    pub fn wire_name(self) -> &'static str {
+        match self {
+            Os::Linux => "linux",
+            Os::MacOs => "macos",
+            Os::Windows => "windows",
+        }
+    }
+}
+
+/// El nombre de esta máquina, para que la web diga a qué equipo se está
+/// dando acceso al entrar con el navegador. Sin nombre, «cac».
+pub fn device_name() -> String {
+    clean_device_name(raw_host_name())
+}
+
+fn clean_device_name(raw: Option<String>) -> String {
+    let name: String = raw.unwrap_or_default().chars().filter(|c| !c.is_control()).collect::<String>().trim().chars().take(64).collect();
+    if name.is_empty() {
+        "cac".into()
+    } else {
+        name
+    }
+}
+
+#[cfg(unix)]
+fn raw_host_name() -> Option<String> {
+    let mut buffer = [0u8; 256];
+    // SAFETY: el búfer es nuestro y se pasa con su largo; `gethostname` no
+    // escribe más allá.
+    if unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } != 0 {
+        return None;
+    }
+    let end = buffer.iter().position(|b| *b == 0).unwrap_or(buffer.len());
+    Some(String::from_utf8_lossy(&buffer[..end]).into_owned())
+}
+
+#[cfg(windows)]
+fn raw_host_name() -> Option<String> {
+    std::env::var("COMPUTERNAME").ok()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{cache_dir, data_dir, logs_dir, server_url, system_language, Os, DEFAULT_SERVER};
+    use super::{cache_dir, data_dir, logs_dir, server_url, system_language, Os, DEFAULT_SERVER, clean_device_name, device_name};
     use std::path::PathBuf;
 
     fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
@@ -281,5 +324,18 @@ mod tests {
         for tag in super::preferred_languages() {
             assert!(!tag.trim().is_empty(), "una etiqueta vacía");
         }
+    }
+
+    /// Rotura que atrapa: mandar un nombre vacío, con saltos o sin tope (el
+    /// servidor lo recorta igual, pero el pedido no debe fallar por ello).
+    #[test]
+    fn the_device_name_is_clean_and_never_empty() {
+        assert_eq!(clean_device_name(Some("  ana-laptop\n".into())), "ana-laptop");
+        assert_eq!(clean_device_name(Some("a\u{7}b".into())), "ab");
+        assert_eq!(clean_device_name(Some("x".repeat(100))).chars().count(), 64);
+        assert_eq!(clean_device_name(None), "cac");
+        assert_eq!(clean_device_name(Some("   ".into())), "cac");
+        assert!(!device_name().is_empty());
+        assert_eq!(Os::MacOs.wire_name(), "macos");
     }
 }

@@ -10,6 +10,7 @@ uniffi::setup_scaffolding!();
 
 pub mod account;
 pub mod app_link;
+pub mod browser_sign_in;
 pub mod ansi;
 pub mod call_card;
 pub mod channel_tabs;
@@ -102,6 +103,7 @@ pub use doc_responses::{
     ShareOptions, ShareSees,
 };
 pub use doc_share::{share_spaces, shared_doc_link, shares_in_space, DocShare, DocShares, OrgDocShare, DOC_SHARE_TTLS, WAIT_CHUNK_SECONDS};
+pub use browser_sign_in::{challenge_of, pkce_pair, random_state, BrowserDevice, BrowserSignIn, Loopback, LoopbackError};
 pub use app_link::{app_link, app_route, launch_landing, web_url, AppLink, Landing, LinkOpened};
 pub use doc_links::{doc_link, heading_slug, DocJump, DocLink, DocLinkFailure};
 pub use doc_pages::{DocBacklink, DocBacklinkRow, DocPage, DocPageCrumb, DocPageItem, DocPageLink, DocPageRow, DocPageView};
@@ -239,6 +241,10 @@ pub struct Config {
     /// Cada cuánto se leen los recursos de un servidor mientras se mira su
     /// pestaña.
     pub stats_every: Duration,
+    /// Cuánto espera la app a que vuelva el navegador al entrar con él.
+    /// **Tiene que coincidir con `domain.DesktopSignInTTL` del backend**:
+    /// pasado eso, el pedido ya no se puede aprobar.
+    pub browser_sign_in_for: Duration,
 }
 
 impl Config {
@@ -254,6 +260,7 @@ impl Config {
             voice_presence_every: Duration::from_secs(15),
             ring_for: Duration::from_secs(20),
             stats_every: Duration::from_secs(5),
+            browser_sign_in_for: Duration::from_secs(10 * 60),
         }
     }
 }

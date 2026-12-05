@@ -5,7 +5,7 @@
 //! pide al servidor y cómo se dice un fallo son del core. La pantalla recoge
 //! lo escrito, pregunta, y pinta la respuesta.
 
-use cac_core::{check_new_password, check_sign_in, ApiError, FormCheck};
+use cac_core::{check_new_password, check_sign_in, ApiError, BrowserDevice, FormCheck};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::assets::IconName as Lucide;
@@ -16,6 +16,7 @@ use gpui_kit::*;
 use crate::backend::Backend;
 use crate::theme::Leading as _;
 use crate::lang::{error_text, locale, tr};
+use crate::system::{device_name, Os};
 
 /// El ancho de la tarjeta, el de la app de siempre (`max-w-sm`).
 const CARD_WIDTH: f32 = 384.;
@@ -82,6 +83,16 @@ pub enum Forgot {
     Sent,
 }
 
+/// Entrar con el navegador, mientras se espera la vuelta.
+struct BrowserWait {
+    /// Qué intento es: lo que llega de uno cancelado no toca al siguiente.
+    turn: u64,
+    /// La página de aprobar; `None` mientras el servidor contesta el pedido.
+    url: Option<String>,
+    /// Soltarlo cancela la espera, y con ella se cierra el puerto local.
+    _cancel: tokio::sync::oneshot::Sender<()>,
+}
+
 /// Entrar, y «olvidé mi contraseña» en la misma tarjeta.
 pub struct SignIn {
     username: Entity<InputState>,
@@ -91,6 +102,9 @@ pub struct SignIn {
     forgot: Option<Forgot>,
     busy: bool,
     error: Option<String>,
+    /// `Some` mientras se entra con el navegador: el formulario se aparta.
+    browser: Option<BrowserWait>,
+    browser_turn: u64,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -117,7 +131,7 @@ impl SignIn {
         ];
         username.update(cx, |state, cx| state.focus(window, cx));
 
-        Self { username, password, forgot_login, forgot: None, busy: false, error: None, _subscriptions: subscriptions }
+        Self { username, password, forgot_login, forgot: None, busy: false, error: None, browser: None, browser_turn: 0, _subscriptions: subscriptions }
     }
 
     /// Lo escrito para entrar: usuario y contraseña.
@@ -147,6 +161,113 @@ impl SignIn {
 
         let answer = Backend::ask(cx, move |core| async move { core.login(&username, &password).await.map(|_| ()) });
         self.when_answered(answer, "common:misc.authFailed", |_| {}, cx);
+    }
+
+    /// Abre la entrada de la web, donde el gestor de contraseñas rellena, y
+    /// espera a que el navegador vuelva con el código (`browser_sign_in` en
+    /// el core). La sesión llega como con `login`: la pantalla cambia sola.
+    fn sign_in_with_browser(&mut self, cx: &mut Context<Self>) {
+        if self.busy || self.browser.is_some() {
+            return;
+        }
+        self.browser_turn += 1;
+        let turn = self.browser_turn;
+        let (cancel, cancelled) = tokio::sync::oneshot::channel::<()>();
+        let (opened, url) = tokio::sync::oneshot::channel::<String>();
+        self.browser = Some(BrowserWait { turn, url: None, _cancel: cancel });
+        self.error = None;
+        cx.notify();
+
+        let device = BrowserDevice {
+            name: device_name(),
+            os: Os::current().wire_name().into(),
+            app_version: env!("CARGO_PKG_VERSION").into(),
+            locale: locale(cx),
+        };
+        let answer = Backend::ask(cx, move |core| async move {
+            let attempt = async {
+                let attempt = core.begin_browser_sign_in(device).await?;
+                let _ = opened.send(attempt.authorize_url.clone());
+                core.finish_browser_sign_in(attempt).await
+            };
+            // Cancelar suelta el emisor, y eso también despierta esta rama.
+            tokio::select! {
+                result = attempt => Some(result),
+                _ = cancelled => None,
+            }
+        });
+
+        cx.spawn(async move |this, cx| {
+            let Ok(url) = url.await else { return };
+            this.update(cx, |this, cx| {
+                let Some(wait) = this.browser.as_mut().filter(|wait| wait.turn == turn) else { return };
+                wait.url = Some(url.clone());
+                cx.open_url(&url);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+
+        cx.spawn(async move |this, cx| {
+            let Ok(Some(result)) = answer.await else { return };
+            this.update(cx, |this, cx| {
+                if this.browser.as_ref().is_none_or(|wait| wait.turn != turn) {
+                    return;
+                }
+                this.browser = None;
+                match result {
+                    // Quien aprobó está en el navegador: la app vuelve al frente.
+                    Ok(_) => cx.activate(true),
+                    Err(error) => this.error = Some(error_text(cx, &error, "errors:code-invalid")),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn reopen_browser(&mut self, cx: &mut Context<Self>) {
+        if let Some(url) = self.browser.as_ref().and_then(|wait| wait.url.clone()) {
+            cx.open_url(&url);
+        }
+    }
+
+    fn cancel_browser(&mut self, cx: &mut Context<Self>) {
+        self.browser = None;
+        cx.notify();
+    }
+
+    /// Mientras se entra con el navegador: qué hacer y cómo salir.
+    fn render_browser_wait(&self, cx: &mut Context<Self>) -> Div {
+        let muted = cx.theme().muted_foreground;
+        let ready = self.browser.as_ref().is_some_and(|wait| wait.url.is_some());
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(div().id("sign-in-browser-waiting").test_support().leading_sm().text_color(muted).child(tr(cx, "common:account.browserWaiting")))
+            .child(
+                Button::new("sign-in-browser-reopen")
+                    .outline()
+                    .w_full()
+                    .rounded(px(10.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .loading(!ready)
+                    .disabled(!ready)
+                    .label(tr(cx, "common:account.browserReopen"))
+                    .on_click(cx.listener(|this, _, _, cx| this.reopen_browser(cx))),
+            )
+            .child(
+                Button::new("sign-in-browser-cancel")
+                    .ghost()
+                    .w_full()
+                    .rounded(px(10.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .label(tr(cx, "common:misc.cancel"))
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel_browser(cx))),
+            )
     }
 
     fn open_forgot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -265,9 +386,20 @@ impl SignIn {
                     .child(rule()),
             )
             .child(
+                Button::new("sign-in-browser")
+                    .outline()
+                    .mt_4()
+                    .w_full()
+                    .rounded(px(10.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .disabled(self.busy)
+                    .label(tr(cx, "common:account.browserSignIn"))
+                    .on_click(cx.listener(|this, _, _, cx| this.sign_in_with_browser(cx))),
+            )
+            .child(
                 div()
                     .id("sign-in-guest")
-                    .mt_4()
+                    .mt_2()
                     .w_full()
                     .h_8()
                     .flex()
@@ -346,9 +478,10 @@ impl SignIn {
 impl Render for SignIn {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
-        let form = match self.forgot {
-            None => self.render_sign_in(cx),
-            Some(step) => self.render_forgot(step, cx),
+        let form = match (self.forgot, &self.browser) {
+            (_, Some(_)) => self.render_browser_wait(cx),
+            (None, None) => self.render_sign_in(cx),
+            (Some(step), None) => self.render_forgot(step, cx),
         };
         card(cx).child(
             card_body(cx)
@@ -804,5 +937,147 @@ mod tests {
 
         click(window, cx, "sign-in-forgot");
         assert!(!shown(cx), "sigue ofreciéndolo al pedir el enlace");
+    }
+
+    fn browser_server(token: ResponseTemplate) -> FakeServer {
+        let server = FakeServer::start();
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/auth/desktop/requests")).respond_with(
+            ResponseTemplate::new(201).set_body_json(json!({
+                "success": true,
+                "data": { "requestId": "r1", "authorizeUrl": AUTHORIZE_URL, "expiresAt": "2026-12-04T10:10:00Z" },
+            })),
+        ));
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/auth/desktop/token")).respond_with(token));
+        server
+    }
+
+    const AUTHORIZE_URL: &str = "https://cac.example/app/desktop-authorize#r1";
+
+    /// El puerto y el `state` que la app mandó al empezar.
+    fn started(server: &FakeServer) -> (u16, String) {
+        let request = server.requests().into_iter().find(|r| r.url.path() == "/api/v1/auth/desktop/requests").expect("no se pidió");
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+        (body["port"].as_u64().unwrap() as u16, body["state"].as_str().unwrap().to_string())
+    }
+
+    /// Hace de navegador que vuelve: un GET al loopback, contestado.
+    fn come_back(port: u16, state: &str) -> String {
+        use std::io::{Read, Write};
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(stream, "GET /callback?code=the-code&state={state} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer
+    }
+
+    fn shown(window: AnyWindowHandle, cx: &mut TestAppContext, id: &'static str) -> bool {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find(id).is_some()
+        })
+        .unwrap()
+    }
+
+    /// «Entrar con el navegador» abre la página de aprobar que dio el
+    /// servidor y espera, con «Abrir otra vez» y «Cancelar» en lugar del
+    /// formulario.
+    ///
+    /// Roturas que atrapa: no abrir nada (o abrir otra cosa que la del
+    /// servidor); dejar el formulario a la vista mientras se espera; no
+    /// ofrecer cómo volver a abrirla ni cómo salir; mandar al servidor un
+    /// equipo sin nombre o un sistema que no conoce.
+    #[gpui_kit::test]
+    fn signing_in_with_the_browser_opens_the_authorize_page_and_waits(cx: &mut TestAppContext) {
+        let server = browser_server(ResponseTemplate::new(500));
+        server.install(cx);
+        let (window, view) = open(cx, SignIn::new);
+        assert!(shown(window, cx, "sign-in-browser"));
+
+        click(window, cx, "sign-in-browser");
+        wait_until(cx, "se abre la página de aprobar", |cx| cx.opened_url().is_some());
+        assert_eq!(cx.opened_url().as_deref(), Some(AUTHORIZE_URL));
+        assert!(shown(window, cx, "sign-in-browser-waiting"));
+        assert!(shown(window, cx, "sign-in-browser-reopen"));
+        assert!(shown(window, cx, "sign-in-browser-cancel"));
+        assert!(!shown(window, cx, "sign-in-username"), "el formulario sigue a la vista");
+
+        let request = server.requests().into_iter().find(|r| r.url.path() == "/api/v1/auth/desktop/requests").unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+        assert!(!body["deviceName"].as_str().unwrap().is_empty());
+        assert!(["linux", "macos", "windows"].contains(&body["deviceOs"].as_str().unwrap()));
+        assert_eq!(body["appVersion"], env!("CARGO_PKG_VERSION"));
+
+        click(window, cx, "sign-in-browser-reopen");
+        assert_eq!(cx.opened_url().as_deref(), Some(AUTHORIZE_URL));
+        assert!(cx.update(|cx| view.read(cx).browser.is_some()), "abrir otra vez cortó la espera");
+    }
+
+    /// Volver del navegador con el `state` bueno deja la sesión iniciada.
+    ///
+    /// Roturas que atrapa: no canjear el código; canjearlo sin guardar la
+    /// sesión; dejar la pantalla esperando tras entrar.
+    #[gpui_kit::test]
+    fn coming_back_from_the_browser_signs_in(cx: &mut TestAppContext) {
+        let server = browser_server(ResponseTemplate::new(200).set_body_json(json!({
+            "success": true,
+            "data": { "accessToken": "a", "refreshToken": "r", "session": { "id": "u1", "username": "ana" } },
+        })));
+        server.install(cx);
+        let (window, view) = open(cx, SignIn::new);
+        click(window, cx, "sign-in-browser");
+        wait_until(cx, "se abre la página de aprobar", |cx| cx.opened_url().is_some());
+
+        let (port, state) = started(&server);
+        let answer = come_back(port, &state);
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+
+        let snapshot = cx.update(|cx| crate::backend::Backend::snapshot(cx));
+        wait_until(cx, "la sesión llega", |cx| cx.update(|cx| snapshot.read(cx).session.is_some()));
+        assert_eq!(cx.update(|cx| snapshot.read(cx).session.as_ref().map(|s| s.username.clone())).as_deref(), Some("ana"));
+        wait_until(cx, "deja de esperar", |cx| cx.update(|cx| view.read(cx).browser.is_none()));
+        assert_eq!(cx.update(|cx| view.read(cx).error.clone()), None);
+    }
+
+    /// «Cancelar» vuelve al formulario y cierra el puerto local.
+    ///
+    /// Roturas que atrapa: dejar escuchando el puerto tras cancelar (una
+    /// aprobación tardía entraría sin que nadie lo pidiera); no devolver el
+    /// formulario.
+    #[gpui_kit::test]
+    fn cancelling_closes_the_port(cx: &mut TestAppContext) {
+        let server = browser_server(ResponseTemplate::new(500));
+        server.install(cx);
+        let (window, view) = open(cx, SignIn::new);
+        click(window, cx, "sign-in-browser");
+        wait_until(cx, "se abre la página de aprobar", |cx| cx.opened_url().is_some());
+        let (port, _) = started(&server);
+        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_ok(), "no escuchaba");
+
+        click(window, cx, "sign-in-browser-cancel");
+        assert!(cx.update(|cx| view.read(cx).browser.is_none()));
+        assert!(shown(window, cx, "sign-in-username"), "no vuelve el formulario");
+        wait_until(cx, "el puerto se cierra", |_| std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+        assert_eq!(server.hits("/api/v1/auth/desktop/token"), 0);
+    }
+
+    /// Si el pedido caduca sin vuelta, se dice y vuelve el formulario.
+    ///
+    /// Roturas que atrapa: esperar para siempre; caducar en silencio (la
+    /// pantalla vuelve sin decir por qué).
+    #[gpui_kit::test]
+    fn an_expired_request_says_so(cx: &mut TestAppContext) {
+        let server = browser_server(ResponseTemplate::new(500));
+        server.install_with(cx, |config| config.browser_sign_in_for = std::time::Duration::from_millis(300));
+        let (window, view) = open(cx, SignIn::new);
+        click(window, cx, "sign-in-browser");
+
+        wait_until(cx, "dice que caducó", |cx| cx.update(|cx| view.read(cx).error.is_some()));
+        assert_eq!(
+            cx.update(|cx| view.read(cx).error.clone()),
+            Some(cac_core::text(cac_core::Locale::Es, "errors:request-expired"))
+        );
+        assert!(cx.update(|cx| view.read(cx).browser.is_none()));
+        assert!(shown(window, cx, "sign-in-error"));
+        assert!(shown(window, cx, "sign-in-username"));
     }
 }
