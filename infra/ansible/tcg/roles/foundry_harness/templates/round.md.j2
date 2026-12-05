@@ -5,7 +5,7 @@ denied; record it and go on.
 ## The board
 
 The board is every cac list you own, not only the space of the folder you run in: `get_context` with no arguments reads
-that one alone. Your lists are the spaces {{ foundry_harness_shared }}/reparto.yml routes to you{% if foundry_harness_round_spaces %}, and also: {{ foundry_harness_round_spaces | join(', ') }}{% endif %}. Call `get_context` with
+that one alone. Your lists are the cac spaces among the keys {{ foundry_harness_shared }}/reparto.yml routes to you (a key that is a project id or a Basecamp group is not a list){% if foundry_harness_round_spaces %}, and also: {{ foundry_harness_round_spaces | join(', ') }}{% endif %}. Call `get_context` with
 `spaceId` (find it with `list_task_spaces`) for each of them, one after the other, and in each:
 
 - read the handoff of every task in progress, and move to done the ones whose work has shipped, saying how you checked;

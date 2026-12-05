@@ -196,7 +196,8 @@ class Rendered(unittest.TestCase):
     def test_the_round_reads_every_list_it_owns_and_leaves_handoffs(self):
         text = read(self.out + "/round.md")
         for phrase in ("## The board", "/srv/acme/shared/reparto.yml", "not only the space of the folder you run in", "spaceId",
-                       "Demo list", "in progress", "ready", "one builder session per task", "update_task", "handoff"):
+                       "Demo list", "read the handoff of every task in progress", "move to done the ones whose work has shipped, saying how you checked",
+                       "take the tasks listed as ready and hand each one to a session", "one builder session per task", "`update_task` with `handoff`"):
             self.assertIn(phrase, text, phrase)
 
     def test_the_two_service_account_check_of_verify_counts_a_service_account_token_or_the_reference_in_a_session_file(self):
