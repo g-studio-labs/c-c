@@ -133,7 +133,17 @@ def cascade_list(stamp):
 #                      forced policy) or a relation apply.sql reads (a view, also through other views) runs
 #   user-operator      an operator outside pg_catalog and extensions anywhere in the database
 #   user-cast          a cast with a function outside pg_catalog and extensions anywhere in the database
-# Known limit: tables with updated_at triggers or function defaults are refused until an audited allowlist exists.
+# The one exception, audited (command-and-control-637): a BEFORE ROW trigger whose function is plpgsql, not security
+# definer, without settings of its own (a search_path could turn now() into a user function), named and bodied exactly
+# as in AUDITED_TRIGGERS below, on a trigger without WHEN (it runs any function) or arguments. Anything else is refused.
+# Known limit: function defaults that call user functions are refused until they are audited too.
+# Audited trigger functions: schema.name:md5 of the body, lowercased, whitespace collapsed, trimmed of spaces and ';'.
+# Only the plain «stamp updated_at» bodies, which read and write nothing but NEW. Adding one means reading its body.
+# prosrc is a catalog column, so its collation is C: \s and lower() see ASCII only, whatever the database locale.
+STAMP_NAMES = ("set_updated_at", "touch_updated_at", "handle_updated_at", "update_updated_at_column", "trigger_set_updated_at")
+STAMP_BODIES = ("begin new.updated_at = now(); return new; end", "begin new.updated_at := now(); return new; end",
+                "begin new.updated_at = current_timestamp; return new; end", "begin new.updated_at := current_timestamp; return new; end")
+AUDITED_TRIGGERS = sorted("public.%s:%s" % (n, hashlib.md5(b.encode()).hexdigest()) for n in STAMP_NAMES for b in STAMP_BODIES)
 GUARD = r"""do $auto$
 declare r record; writes oid[]; reads oid[];
 begin
@@ -163,7 +173,11 @@ begin
     raise exception 'auto-backup refused: rule %%.%%; it turns the change into others the runner backup cannot follow', r.tbl, r.rulename;
   end loop;
   for r in select t.tgname, t.tgrelid::regclass as tbl, t.tgfoid::regprocedure as fn from pg_trigger t
-            where t.tgrelid = any(writes) and not t.tgisinternal and t.tgenabled <> 'D' and t.tgfoid <> all(%(instruments)s) loop
+            where t.tgrelid = any(writes) and not t.tgisinternal and t.tgenabled <> 'D' and t.tgfoid <> all(%(instruments)s)
+              and not (t.tgtype & 3 = 3 and t.tgqual is null and t.tgnargs = 0 and exists (select 1 from pg_proc p join pg_language l on l.oid = p.prolang
+                         where p.oid = t.tgfoid and l.lanname = 'plpgsql' and not p.prosecdef and p.proconfig is null
+                           and p.pronamespace::regnamespace::text || '.' || p.proname || ':' ||
+                               md5(btrim(regexp_replace(lower(p.prosrc), '\s+', ' ', 'g'), ' ;')) = any(%(audited)s))) loop
     raise exception 'auto-backup refused: user-trigger %%.%% (%%); the runner backup cannot follow what it runs', r.tbl, r.tgname, r.fn;
   end loop;
   for r in select distinct p.oid::regprocedure as fn, rel.oid::regclass as tbl from pg_depend d
@@ -214,7 +228,7 @@ def guard_sql(tables, written=None, read=(), created=()):
     """written: every table apply.sql changes rows of, a plain INSERT's too (its triggers fire); read: every other
     relation it names."""
     written = sorted(set(tables) | set(written or ()))
-    return GUARD % dict(written=names_array(written), read=names_array(read), created=names_array(created), instruments=skip_sql(()),
+    return GUARD % dict(written=names_array(written), read=names_array(read), created=names_array(created), instruments=skip_sql(()), audited="array[%s]::text[]" % ", ".join(literal(a) for a in AUDITED_TRIGGERS),
                         trusted="array[%s]::text[]" % ", ".join(literal(w) for w in sorted(sqlcheck.SUPABASE_READ_ONLY)),
                         children=CHILDREN % dict(roots=roots_sql(tables), backup=sqlcheck.BACKUP_SCHEMA))
 
