@@ -6,7 +6,7 @@
 //! se pinta, con las medidas de `KanbanBoard.tsx` y `TaskCardMini.tsx`, y se
 //! le pasa el gesto.
 
-use cac_core::{BoardCard, BoardColumn, BoardStatus, DropVerdict, TaskFilter};
+use cac_core::{BoardCard, BoardColumn, BoardStatus, DropVerdict, ScopeKind, TaskFilter};
 use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -154,7 +154,83 @@ impl MyWorkView {
         .detach();
     }
 
-    fn render_column(&self, column: BoardColumn, cx: &mut Context<Self>) -> impl IntoElement {
+    /// El id de la lista a la que está acotada la vista, si lo está a una: es
+    /// la única que tiene rango, y por eso la única que se reordena.
+    fn scoped_list(cx: &App) -> Option<String> {
+        Backend::snapshot(cx).read(cx).my_work.scope.as_ref().filter(|scope| scope.kind == ScopeKind::List).map(|scope| scope.id.clone())
+    }
+
+    /// El tablero de esa lista, si es el que se está pintando.
+    fn list_board_for(&self, list_id: &str) -> Option<&cac_core::ListBoardData> {
+        self.list_board.as_ref().filter(|data| data.list.id == list_id)
+    }
+
+    /// Pide el tablero de la lista cuando cambió algo de lo cargado: una
+    /// tarea que cambia de estado o de fecha cambia la huella, y un
+    /// reordenamiento lo pide explícitamente al terminar.
+    fn ensure_list_board(&mut self, list_id: &str, cx: &mut Context<Self>) {
+        let signature: String = Backend::snapshot(cx).read(cx).my_work.tasks.iter().filter(|task| task.list_id == list_id).map(|task| format!("{}:{}:{};", task.id, task.status, task.updated_at)).collect();
+        let key = format!("{list_id}|{signature}");
+        if self.list_board_loading || self.list_board_key.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        self.list_board_loading = true;
+        let asked = list_id.to_string();
+        let answer = Backend::ask(cx, move |core| async move { core.my_work().list_board(&asked).await });
+        cx.spawn(async move |this, cx| {
+            let Ok(result) = answer.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.list_board_loading = false;
+                this.list_board_key = Some(key);
+                if let Ok(data) = result {
+                    this.list_board = Some(data);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Suelta la tarjeta en una columna de la lista, antes de `before` (al
+    /// final sin ella). Se pinta ya en su sitio y, pase lo que pase, se
+    /// vuelve a leer lo que dice el servidor.
+    fn drop_in_list(&mut self, list_id: &str, card_id: &str, status: BoardStatus, before: Option<&str>, cx: &mut Context<Self>) {
+        self.board_error = None;
+        self.lifted = None;
+        let Some(data) = self.list_board_for(list_id).cloned() else { return };
+        if let Some(DropVerdict::Refused { code }) = data.verdict(card_id, status) {
+            let error = cac_core::ApiError::Server { status: 0, code, message: String::new() };
+            self.board_error = Some(Backend::core(cx).my_work().drop_error_phrase(locale(cx), &error, card_id, status, "common:misc.errSave"));
+            cx.notify();
+            return;
+        }
+        let Some(plan) = data.plan(card_id, status, before) else {
+            cx.notify();
+            return;
+        };
+        self.list_board = Some(data.moved(&plan));
+        cx.notify();
+        let (sent, card_id) = (plan, card_id.to_string());
+        let answer = Backend::ask(cx, move |core| async move {
+            let result = core.my_work().move_in_list(&sent).await;
+            let org = core.my_work().state().org_id;
+            core.my_work().load(org).await;
+            result
+        });
+        cx.spawn(async move |this, cx| {
+            let result = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Ok(Err(error)) = result {
+                    this.board_error = Some(Backend::core(cx).my_work().drop_error_phrase(locale(cx), &error, &card_id, status, "common:misc.errSave"));
+                }
+                this.list_board_key = None;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn render_column(&self, column: BoardColumn, list: Option<String>, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (border, muted, danger, primary, hover) = (theme.border, theme.muted_foreground, theme.danger, theme.primary, theme.primary.opacity(0.4));
         // Al pasar por encima, la tarjeta se levanta (`.lift` en
@@ -166,10 +242,13 @@ impl MyWorkView {
         let key = status.key();
         // Con una tarjeta en el aire, la columna donde su flujo no la deja
         // caer se apaga y se bordea en rojo: se ve antes de soltar.
-        let refused = self
-            .lifted
-            .as_ref()
-            .is_some_and(|id| matches!(Backend::core(cx).my_work().drop_verdict(id, status), Some(DropVerdict::Refused { .. })));
+        let verdict = |id: &str, cx: &App| match list.as_deref().and_then(|list| self.list_board_for(list)) {
+            Some(data) => data.verdict(id, status),
+            None => Backend::core(cx).my_work().drop_verdict(id, status),
+        };
+        // Sólo importa la tarjeta que va en el aire.
+        let in_air = self.lifted.as_ref().and_then(|id| verdict(id, cx));
+        let refused = matches!(in_air, Some(DropVerdict::Refused { .. }));
         let count = column.cards.len();
         let empty = column.cards.is_empty().then(|| div().px_1().py_6().leading_xs().text_center().text_color(muted).child(column.empty_hint.clone()));
         let weak = cx.weak_entity();
@@ -177,6 +256,8 @@ impl MyWorkView {
             let (open_id, lifted, weak) = (card.id.clone(), LiftedCard { card: card.clone() }, weak.clone());
             let in_the_air = self.lifted.as_deref() == Some(card.id.as_str());
             let lifted_shadow = lifted_shadow.clone();
+            let card_list = list.clone();
+            let card_id = card.id.clone();
             // La tarjeta misma es lo que se pulsa: el borde que cambia al
             // pasar por encima es el suyo.
             card_face(&card, cx)
@@ -189,6 +270,16 @@ impl MyWorkView {
                     let id = open_id.clone();
                     Backend::run(cx, move |core| async move { core.tasks().open(&id).await });
                 })
+                .when_some(card_list.clone(), |this, list| {
+                    let target = card_id.clone();
+                    let primary = primary;
+                    this.drag_over::<LiftedCard>(move |style, _, _, _| style.border_t_2().border_color(primary)).on_drop(cx.listener(move |this, lifted: &LiftedCard, _, cx| {
+                        // La tarjeta se come el gesto: la columna de debajo
+                        // lo tomaría por «al final».
+                        cx.stop_propagation();
+                        this.drop_in_list(&list, &lifted.card.id, status, Some(&target), cx);
+                    }))
+                })
                 .on_drag(lifted, move |lifted, _, _, cx| {
                     let id = lifted.card.id.clone();
                     let _ = weak.update(cx, |this, cx| {
@@ -200,6 +291,7 @@ impl MyWorkView {
                 })
                 .test_support()
         });
+        let cards: Vec<_> = cards.collect();
         div()
             .id(SharedString::from(format!("column-{key}")))
             .relative()
@@ -262,8 +354,8 @@ impl MyWorkView {
                     .p_2()
                     .overflow_y_scroll()
                     .when(refused, |this| this.opacity(0.5))
-                    .drag_over::<LiftedCard>(move |style, lifted, _, cx| {
-                        match Backend::core(cx).my_work().drop_verdict(&lifted.card.id, status) {
+                    .drag_over::<LiftedCard>(move |style, _, _, _| {
+                        match &in_air {
                             // `bg-destructive/15 ring-1 ring-inset ring-destructive/50`.
                             Some(DropVerdict::Refused { .. }) => style.bg(danger.opacity(0.15)).shadow(vec![inset_ring(danger.opacity(0.5))]).opacity(1.),
                             _ => style.bg(primary.opacity(0.05)),
@@ -271,7 +363,10 @@ impl MyWorkView {
                     })
                     .on_drop(cx.listener(move |this, lifted: &LiftedCard, _, cx| {
                         this.lifted = None;
-                        this.drop_card(lifted.card.id.clone(), status, cx);
+                        match &list {
+                            Some(list) => this.drop_in_list(list, &lifted.card.id, status, None, cx),
+                            None => this.drop_card(lifted.card.id.clone(), status, cx),
+                        }
                     }))
                     .children(cards)
                     .children(empty)
@@ -288,7 +383,16 @@ impl MyWorkView {
             self.lifted = None;
         }
         let danger = cx.theme().danger;
-        let columns = Backend::core(cx).my_work().board(filter, locale(cx));
+        // Acotado a una lista, el tablero es el de esa lista (con su orden);
+        // sin él, el de «Mi trabajo», que cruza listas y no tiene rango.
+        let list = Self::scoped_list(cx);
+        let ranked = list.clone().and_then(|list| {
+            self.ensure_list_board(&list, cx);
+            let today = cac_core::today_in(Backend::core(cx).orgs().state().current_zone(), chrono::Utc::now(), &chrono::Local);
+            self.list_board_for(&list).map(|data| data.columns(locale(cx), today))
+        });
+        let list = ranked.is_some().then_some(list).flatten();
+        let columns = ranked.unwrap_or_else(|| Backend::core(cx).my_work().board(filter, locale(cx)));
         let error = self.board_error.clone();
         div()
             .id("work-board")
@@ -336,7 +440,7 @@ impl MyWorkView {
                     .gap_3()
                     .p_4()
                     .overflow_x_scroll()
-                    .children(columns.into_iter().map(|column| self.render_column(column, cx))),
+                    .children(columns.into_iter().map(|column| self.render_column(column, list.clone(), cx))),
             )
             .test_support()
     }

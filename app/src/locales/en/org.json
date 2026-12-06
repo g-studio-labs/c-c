@@ -86,6 +86,8 @@
   "errCreateMeeting": "Couldn't create the meeting",
   "meetingsExplain": "A meeting reminder rings. At the time you set, everyone in the organization gets a card with a sound — like a call — and a button to join the room if you pick one. The time is kept as a time of day in a zone, so it stays at that hour when the clocks change.",
   "recurringMeetings": "Recurring meetings",
+  "meetingsViewList": "List",
+  "meetingsViewCalendar": "Calendar",
   "nothingScheduled": "Nothing scheduled. A reminder is for the meetings that repeat — the daily, the weekly review — so nobody has to remember them.",
   "meetingNamePlaceholder": "What it is — «Daily standup»",
   "time": "Time",

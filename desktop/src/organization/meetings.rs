@@ -7,7 +7,7 @@
 //! (`cac_core::org_meetings`).
 
 use cac_core::{
-    default_meeting_zone, is_zone, meeting_preview, meeting_when, next_ring, readable_rule, reached, text_with, toggled_exclusion, weekday_name, zone_label, Freq, Meeting, MeetingForm, MeetingRoom,
+    text_count, agenda_month, month_start, today_in, AgendaMonth, MeetingOccurrence, default_meeting_zone, is_zone, meeting_preview, meeting_when, next_ring, readable_rule, reached, text_with, toggled_exclusion, weekday_name, zone_label, Freq, Meeting, MeetingForm, MeetingRoom,
     ALL_DAYS, WEEK_ORDER,
 };
 use chrono::Utc;
@@ -36,8 +36,20 @@ pub(super) struct Editor {
     _subscriptions: Vec<Subscription>,
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum View {
+    #[default]
+    List,
+    Calendar,
+}
+
 #[derive(Default)]
 pub(super) struct MeetingsTab {
+    view: View,
+    /// Las ocurrencias de los próximos días, sólo cuando se mira el calendario.
+    agenda: Option<Vec<MeetingOccurrence>>,
+    /// El día 1 del mes que se mira.
+    month: Option<chrono::NaiveDate>,
     list: Option<Vec<Meeting>>,
     rooms: Vec<MeetingRoom>,
     loading: bool,
@@ -79,11 +91,113 @@ impl OrgView {
                     }
                 }
                 this.meetings.rooms = rooms;
+                if this.meetings.view == View::Calendar {
+                    this.load_agenda(cx);
+                }
                 cx.notify();
             })
             .ok();
         })
         .detach();
+    }
+
+    /// Pide la agenda de dos meses, como la web (`fetchAgenda`): expandir las
+    /// repeticiones para una pantalla que nadie abrió es trabajo tirado.
+    fn load_agenda(&mut self, cx: &mut Context<Self>) {
+        let Some((org, _)) = Self::current(cx) else { return };
+        let id = org.id.clone();
+        let answer = Backend::ask(cx, move |core| async move { (id.clone(), core.orgs().meeting_agenda(&id, 60).await) });
+        cx.spawn(async move |this, cx| {
+            let Ok((id, agenda)) = answer.await else { return };
+            this.update(cx, |this, cx| {
+                if this.loaded_for.as_deref() != Some(id.as_str()) {
+                    return;
+                }
+                match agenda {
+                    Ok(agenda) => this.meetings.agenda = Some(agenda),
+                    Err(error) => {
+                        this.meetings.agenda.get_or_insert_with(Vec::new);
+                        let text = crate::lang::error_text(cx, &error, "org:errLoad");
+                        this.say(text, true, cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn set_view(&mut self, view: View, cx: &mut Context<Self>) {
+        self.meetings.view = view;
+        if view == View::Calendar {
+            self.load_agenda(cx);
+        }
+        cx.notify();
+    }
+
+    fn render_agenda(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (muted, border, primary) = (theme.muted_foreground, theme.border, theme.primary);
+        let lang = locale(cx);
+        let org_zone = Self::current(cx).map(|(org, _)| org.timezone).filter(|zone| !zone.is_empty());
+        let today = today_in(org_zone.as_deref(), Utc::now(), &chrono::Local);
+        let month = *self.meetings.month.get_or_insert_with(|| month_start(today));
+        let Some(agenda) = self.meetings.agenda.as_ref() else {
+            return div().id("org-agenda-loading").py_8().text_center().text_color(muted).child(tr(cx, "common:servers.loading")).test_support().into_any_element();
+        };
+        let view: AgendaMonth = agenda_month(agenda, month, today, &self.viewer_zone, lang);
+        let step = |id: &'static str, icon: Lucide, label: String, by: i32, cx: &mut Context<Self>| {
+            Button::new(id).ghost().small().icon(Icon::new(icon)).tooltip(label).on_click(cx.listener(move |this, _, _, cx| {
+                let current = this.meetings.month.unwrap_or(month);
+                let moved = if by < 0 { current.checked_sub_months(chrono::Months::new(1)) } else { current.checked_add_months(chrono::Months::new(1)) };
+                this.meetings.month = moved.or(Some(current));
+                cx.notify();
+            }))
+        };
+        let header = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(step("org-agenda-prev", Lucide::ChevronLeft, tr(cx, "common:calendar.previous"), -1, cx))
+            .child(div().min_w(px(150.)).text_center().font_weight(FontWeight::MEDIUM).child(view.title.clone()))
+            .child(step("org-agenda-next", Lucide::ChevronRight, tr(cx, "common:calendar.next"), 1, cx))
+            .child(Button::new("org-agenda-today").outline().small().label(tr(cx, "common:calendar.today")).on_click(cx.listener(move |this, _, _, cx| {
+                this.meetings.month = Some(month_start(today));
+                cx.notify();
+            })))
+            .child(div().flex_1())
+            .child(div().leading_xs().text_color(muted).child(text_count(lang, "common:count.meetings", view.total as i64)))
+            .when(view.paused > 0, |this| this.child(div().leading_xs().text_color(muted).child(format!("· {} {}", view.paused, tr(cx, "common:calendar.meetingPaused").to_lowercase()))));
+        let heads = div().flex().children(view.weekdays.iter().map(|name| div().flex_1().px_1().leading_xs().text_color(muted).child(name.clone())));
+        let weeks = view.weeks.iter().map(|week| {
+            div().flex().children(week.iter().map(|day| {
+                let id = SharedString::from(format!("org-agenda-day-{}", day.day));
+                div()
+                    .id(id)
+                    .flex_1()
+                    .min_w(px(0.))
+                    .min_h(px(84.))
+                    .p_1()
+                    .border_1()
+                    .border_color(border)
+                    .when(!day.in_month, |this| this.opacity(0.45))
+                    .when(day.today, |this| this.border_color(primary))
+                    .child(div().leading_xs().when(day.today, |this| this.text_color(primary).font_weight(FontWeight::MEDIUM)).child(day.number.to_string()))
+                    .children(day.items.iter().map(|item| {
+                        div()
+                            .id(SharedString::from(format!("org-agenda-item-{}", item.id)))
+                            .flex()
+                            .gap_1()
+                            .leading_xs()
+                            .overflow_hidden()
+                            .when(item.paused, |this| this.opacity(0.5).line_through())
+                            .child(div().flex_none().text_color(muted).child(item.hour.clone()))
+                            .child(div().truncate().child(item.title.clone()))
+                    }))
+            }))
+        });
+        div().id("org-agenda").flex().flex_col().gap_2().child(header).child(heads).children(weeks).test_support().into_any_element()
     }
 
     fn open_editor(&mut self, existing: Option<Meeting>, window: &mut Window, cx: &mut Context<Self>) {
@@ -529,6 +643,15 @@ impl OrgView {
             .into_any_element()
     }
 
+    fn render_meetings_list(&mut self, manage: bool, team_zone: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
+        let (muted, border) = (cx.theme().muted_foreground, cx.theme().border);
+        match self.meetings.list.clone() {
+            None => div().id("org-meetings-loading").py_8().text_center().text_color(muted).child(tr(cx, "common:servers.loading")).test_support().into_any_element(),
+            Some(list) if list.is_empty() => div().id("org-meetings-none").px_3().py_8().rounded(px(12.)).border_1().border_dashed().border_color(border).text_center().text_color(muted).child(tr(cx, "org:nothingScheduled")).test_support().into_any_element(),
+            Some(list) => div().id("org-meetings").flex().flex_col().gap_3().children(list.iter().map(|meeting| self.render_meeting(meeting, manage, team_zone, cx))).test_support().into_any_element(),
+        }
+    }
+
     pub(super) fn render_meetings(&mut self, manage: bool, cx: &mut Context<Self>) -> AnyElement {
         // Un formulario abierto no sobrevive a perder el permiso (un cambio
         // de papel que llega con él delante).
@@ -539,15 +662,24 @@ impl OrgView {
             self.load_meetings(cx);
         }
         let muted = cx.theme().muted_foreground;
-        let border = cx.theme().border;
         let team_zone = Self::current(cx).map(|(org, _)| org.timezone).filter(|zone| !zone.is_empty());
         let editor = self.render_editor(cx);
 
-        let body: AnyElement = match self.meetings.list.clone() {
-            None => div().id("org-meetings-loading").py_8().text_center().text_color(muted).child(tr(cx, "common:servers.loading")).test_support().into_any_element(),
-            Some(list) if list.is_empty() => div().id("org-meetings-none").px_3().py_8().rounded(px(12.)).border_1().border_dashed().border_color(border).text_center().text_color(muted).child(tr(cx, "org:nothingScheduled")).test_support().into_any_element(),
-            Some(list) => div().id("org-meetings").flex().flex_col().gap_3().children(list.iter().map(|meeting| self.render_meeting(meeting, manage, team_zone.as_deref(), cx))).test_support().into_any_element(),
+        let body: AnyElement = if self.meetings.view == View::Calendar {
+            self.render_agenda(cx)
+        } else {
+            self.render_meetings_list(manage, team_zone.as_deref(), cx)
         };
+        let view = self.meetings.view;
+        let toggle = |id: &'static str, icon: Lucide, key: &str, target: View, cx: &mut Context<Self>| {
+            let button = Button::new(id).small().icon(Icon::new(icon)).label(tr(cx, key)).on_click(cx.listener(move |this, _, _, cx| this.set_view(target, cx)));
+            if view == target { button.secondary() } else { button.ghost() }
+        };
+        let toggles = div()
+            .flex()
+            .gap_1()
+            .child(toggle("org-meetings-view-list", Lucide::List, "org:meetingsViewList", View::List, cx))
+            .child(toggle("org-meetings-view-calendar", Lucide::CalendarDays, "org:meetingsViewCalendar", View::Calendar, cx));
 
         div()
             .flex()
@@ -562,6 +694,7 @@ impl OrgView {
                     .gap_2()
                     .child(div().font_weight(FontWeight::MEDIUM).child(tr(cx, "org:recurringMeetings")))
                     .child(div().flex_1())
+                    .child(toggles)
                     .when(manage && self.meetings.editor.is_none(), |this| {
                         this.child(Button::new("org-meeting-new").outline().small().icon(Icon::new(Lucide::Plus)).label(tr(cx, "org:new")).on_click(cx.listener(|this, _, window, cx| this.open_editor(None, window, cx))))
                     }),

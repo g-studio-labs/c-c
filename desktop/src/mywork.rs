@@ -156,6 +156,12 @@ pub struct MyWorkView {
     pub(crate) lifted: Option<String>,
     /// Lo que el servidor contestó al rechazar un movimiento del tablero.
     pub(crate) board_error: Option<String>,
+    /// El tablero de la lista a la que está acotada la vista, con lo que
+    /// llegó de `/board` (el único con rango, y por tanto el único que se
+    /// puede reordenar), la huella con que se pidió y si hay un pedido vivo.
+    pub(crate) list_board: Option<cac_core::ListBoardData>,
+    pub(crate) list_board_key: Option<String>,
+    pub(crate) list_board_loading: bool,
     /// Lo que el calendario recuerda mientras está abierto (`calendar.rs`).
     pub(crate) calendar: crate::calendar::CalendarState,
 }
@@ -176,6 +182,9 @@ impl MyWorkView {
             _new_task_closed: None,
             lifted: None,
             board_error: None,
+            list_board: None,
+            list_board_key: None,
+            list_board_loading: false,
             calendar: crate::calendar::CalendarState::new(cx),
         }
     }
