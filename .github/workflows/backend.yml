@@ -80,7 +80,12 @@ jobs:
           DB_PASSWORD: postgres
           DB_NAME: cac
           DB_SSLMODE: disable
-        run: go test ./internal/...
+        # `-race`: tres pruebas llevaban una carrera de datos entre el handler
+        # del httptest.Server y la prueba (572) que sin él pasaba en verde. Medido
+        # (28-nov, handler+events con Postgres): 100 s sin -race, 110 s con él;
+        # sin base, todo ./internal/... pasa de 37 s a 33 s (ruido): el coste es
+        # la compilación, y va en caché.
+        run: go test -race ./internal/...
 
   build-push:
     runs-on: ubuntu-latest

@@ -288,9 +288,7 @@ func TestAPersonalTokenInTheURLIsRefused(t *testing.T) {
 // Escuchar con un token no pone a nadie «presente».
 func TestATokenStreamIsNotPresence(t *testing.T) {
 	withTokenAuth(t, nil)
-	original := latido
-	latido = 5 * time.Millisecond
-	defer func() { latido = original }()
+	setLatido(t, 5 * time.Millisecond)
 
 	var seen atomic.Int32
 	hub := events.NewHub()
@@ -310,9 +308,7 @@ func TestATokenStreamIsNotPresence(t *testing.T) {
 func TestARevokedTokenClosesItsStream(t *testing.T) {
 	var revoked atomic.Bool
 	withTokenAuth(t, &revoked)
-	original := latido
-	latido = 10 * time.Millisecond
-	defer func() { latido = original }()
+	setLatido(t, 10 * time.Millisecond)
 
 	hub := events.NewHub()
 	r, _ := openStream(t, NewEventsHandler(hub, nil, newMemJournal(hub)), goodToken, "")
@@ -337,9 +333,7 @@ func TestARevokedTokenClosesItsStream(t *testing.T) {
 func TestATokenThatLosesTheScopeClosesItsStream(t *testing.T) {
 	withTokenAuth(t, nil)
 	defer scopeDropped.Store(false)
-	original := latido
-	latido = 10 * time.Millisecond
-	defer func() { latido = original }()
+	setLatido(t, 10 * time.Millisecond)
 
 	hub := events.NewHub()
 	r, _ := openStream(t, NewEventsHandler(hub, nil, newMemJournal(hub)), goodToken, "")
@@ -359,9 +353,7 @@ func TestATokenThatLosesTheScopeClosesItsStream(t *testing.T) {
 // diario: por el número que salta, y en el latido si no llega nada más.
 func TestTheStreamRepairsWhatTheHubDropped(t *testing.T) {
 	withTokenAuth(t, nil)
-	original := latido
-	latido = 50 * time.Millisecond
-	defer func() { latido = original }()
+	setLatido(t, 50 * time.Millisecond)
 
 	hub := events.NewHub()
 	j := newMemJournal(hub)
@@ -389,9 +381,7 @@ func TestTheStreamRepairsWhatTheHubDropped(t *testing.T) {
 // también lo que se publicó mientras se leía el diario.
 func TestReconnectingWithLastEventIDLosesNothing(t *testing.T) {
 	withTokenAuth(t, nil)
-	original := latido
-	latido = time.Hour // que no lo arregle el latido
-	defer func() { latido = original }()
+	setLatido(t, time.Hour) // que no lo arregle el latido
 
 	hub := events.NewHub()
 	j := newMemJournal(hub)
@@ -435,9 +425,7 @@ func TestAnEventOfAnOrgYouLeftOnlyKeepsItsNumber(t *testing.T) {
 // desde el 1, sin que el aviso ocupe el número de ningún evento (QA 558).
 func TestACursorAheadOfTheHeadIsAResetNotSilence(t *testing.T) {
 	withTokenAuth(t, nil)
-	original := latido
-	latido = time.Hour
-	defer func() { latido = original }()
+	setLatido(t, time.Hour)
 
 	hub := events.NewHub()
 	j := newMemJournal(hub)
@@ -464,9 +452,7 @@ func TestACursorAheadOfTheHeadIsAResetNotSilence(t *testing.T) {
 // cursor, y no se calla. Llega el reset y, detrás, todo desde el 1.
 func TestAJournalThatStartsAgainWhileConnectedIsDelivered(t *testing.T) {
 	withTokenAuth(t, nil)
-	original := latido
-	latido = time.Hour // que no lo arregle el latido
-	defer func() { latido = original }()
+	setLatido(t, time.Hour) // que no lo arregle el latido
 
 	hub := events.NewHub()
 	j := newMemJournal(hub)
@@ -497,9 +483,7 @@ func TestAJournalThatStartsAgainWhileConnectedIsDelivered(t *testing.T) {
 // lectura: sin eso, este reinicio no se vería nunca.
 func TestTheHeartbeatSeesAJournalThatStartedAgainPastTheCursor(t *testing.T) {
 	withTokenAuth(t, nil)
-	original := latido
-	latido = 50 * time.Millisecond
-	defer func() { latido = original }()
+	setLatido(t, 50 * time.Millisecond)
 
 	hub := events.NewHub()
 	j := newMemJournal(hub)
@@ -526,9 +510,7 @@ func TestTheHeartbeatSeesAJournalThatStartedAgainPastTheCursor(t *testing.T) {
 // delata: el diario nuevo ya pasó de su cursor.
 func TestReconnectingWithAnOldEpochStartsAgain(t *testing.T) {
 	withTokenAuth(t, nil)
-	original := latido
-	latido = time.Hour
-	defer func() { latido = original }()
+	setLatido(t, time.Hour)
 
 	hub := events.NewHub()
 	j := newMemJournal(hub)
@@ -546,4 +528,17 @@ func TestReconnectingWithAnOldEpochStartsAgain(t *testing.T) {
 		}
 	}
 	r.quiet(t, 100*time.Millisecond)
+}
+
+// setLatido cambia el latido sólo para esta prueba. La variable es global y
+// la lee la goroutine del handler, que sigue viva hasta que el servidor de
+// prueba se cierra: por eso se restaura en un Cleanup registrado ANTES de
+// abrir el stream (los Cleanup corren al revés, así que srv.Close, que espera
+// a los handlers, va antes), y no con un defer, que corre con el handler vivo
+// y es la carrera que -race veía.
+func setLatido(t *testing.T, d time.Duration) {
+	t.Helper()
+	original := latido
+	latido = d
+	t.Cleanup(func() { latido = original })
 }
