@@ -2350,6 +2350,7 @@ impl Render for Workspace {
             None
         };
         let incoming = self.render_incoming(&voice, cx);
+        let meeting_start = self.render_meeting_start(&voice, cx);
         let lobby_card = self.render_lobby_card(&voice, stage_shown, cx);
         let password = self.password.as_ref().map(|(dialog, _)| dialog.clone());
         let audio_report = self.audio_report.as_ref().map(|(dialog, _)| dialog.clone());
@@ -2520,7 +2521,8 @@ impl Render for Workspace {
                     // fuera de la sala: en la esquina, sin tapar nada más.
                     .children(lobby_card)
                     // Quien te llama, encima de todo, estés donde estés.
-                    .children(incoming),
+                    .children(incoming)
+                    .children(meeting_start),
             )
     }
 }

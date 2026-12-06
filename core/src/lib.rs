@@ -69,6 +69,7 @@ pub mod inbox_peek;
 pub mod tree_rows;
 pub mod ring_tone;
 pub mod call_lobby;
+pub mod call_meeting;
 pub mod call_recording;
 pub mod voice_report;
 pub mod voice;
@@ -214,12 +215,13 @@ pub use task::{can_change_comment, is_agent_note, says_something, task_sheet, Sh
 pub use texts::{error_phrase, pick_locale, text, text_count, text_count_unit, text_with, Locale};
 pub use transport::Reply;
 pub use ring_tone::{render_ring, ring_cycle, RingTone};
+pub use call_meeting::{is_guest_identity, MovedInvite};
 pub use call_lobby::{lobbies_for, GuestKnock, MeetingLobby, WaitingGuest};
 pub use call_recording::{already_started_phrase, can_record, consent_question, name_in_room, recording_banner_shown, recording_error_phrase, started_notice, stop_question, ConsentQuestion, RecordingNote, StopQuestion};
 pub use voice_report::{AudioDraft, AudioSnapshot, InputFormatSnapshot};
 pub use voice_ring::{ring_clock, ring_tone_now};
 pub use voice::{
-    disconnect_reason, join_names, DeviceChoices, person_initials, voice_error_phrase, voice_layout, voice_room_name, voice_status, voice_tiles, Publishing, ScreenSource, ScreenSources, StageItem, VideoSource, VoiceFocus, VoiceLayout, VoiceTile, IncomingRing, MeetToken, MovedCall, OccupancyWatch, OutgoingRing, Voice, VoiceCaller, VoiceEngine, VoiceError, VoiceEvent, VoiceFuture,
+    disconnect_reason, join_names, DeviceChoices, person_initials, voice_error_phrase, voice_layout, voice_room_name, voice_status, voice_tiles, Publishing, ScreenSource, ScreenSources, StageItem, VideoSource, VoiceFocus, VoiceLayout, VoiceTile, IncomingRing, MeetToken, MeetingStart, MovedCall, OccupancyWatch, OutgoingRing, Voice, VoiceCaller, VoiceEngine, VoiceError, VoiceEvent, VoiceFuture,
     VoicePeer, VoicePhase, VoiceRecording, VoiceState, VoiceToken,
 };
 

@@ -481,7 +481,19 @@ impl ChannelTabsView {
     pub(crate) fn open_guest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(space_id) = self.space_id.clone() else { return };
         let Some(org_id) = Backend::snapshot(cx).read(cx).comms.org_id.clone() else { return };
-        let guest = cx.new(|cx| GuestCall::new(org_id, space_id, window, cx));
+        self.show_guest(org_id, space_id, false, window, cx);
+    }
+
+    /// Lo mismo desde dentro de la llamada del canal: crear el enlace la muda
+    /// a una reunión con ellos y contigo.
+    pub(crate) fn open_guest_from_call(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let voice = Backend::core(cx).voice().state();
+        let (Some(space_id), Some(org_id)) = (voice.space_id.clone(), voice.org_id.clone()) else { return };
+        self.show_guest(org_id, space_id, true, window, cx);
+    }
+
+    fn show_guest(&mut self, org_id: String, space_id: String, from_call: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let guest = cx.new(|cx| GuestCall::new(org_id, space_id, from_call, window, cx));
         self._on_guest = Some(cx.subscribe(&guest, |this, _, _: &GuestCallClosed, cx| {
             this.guest = None;
             this._on_guest = None;
@@ -929,6 +941,8 @@ pub struct GuestCallClosed;
 pub struct GuestCall {
     org_id: String,
     space_id: String,
+    /// Se abrió desde la llamada del canal: crear mueve la llamada.
+    from_call: bool,
     title: Entity<InputState>,
     ttl_hours: u32,
     creating: bool,
@@ -950,7 +964,7 @@ impl Focusable for GuestCall {
 }
 
 impl GuestCall {
-    fn new(org_id: String, space_id: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(org_id: String, space_id: String, from_call: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let placeholder = tr(cx, "calls:titlePlaceholder");
         let title = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         title.update(cx, |title, cx| title.focus(window, cx));
@@ -976,7 +990,7 @@ impl GuestCall {
             .ok();
         })
         .detach();
-        Self { org_id, space_id, title, ttl_hours: 24, creating: false, invites: None, problem: None, copied: false, focus: cx.focus_handle(), _on_enter: on_enter }
+        Self { org_id, space_id, from_call, title, ttl_hours: 24, creating: false, invites: None, problem: None, copied: false, focus: cx.focus_handle(), _on_enter: on_enter }
     }
 
     fn copy(&mut self, invite: &CallInvite, cx: &mut Context<Self>) {
@@ -998,6 +1012,26 @@ impl GuestCall {
         self.copied = false;
         cx.notify();
         let (org, space, ttl) = (self.org_id.clone(), self.space_id.clone(), self.ttl_hours);
+        if self.from_call {
+            let moved = Backend::ask(cx, move |core| async move { core.voice().invite_from_call(&written, ttl).await });
+            cx.spawn_in(window, async move |this, cx| {
+                let Ok(moved) = moved.await else { return };
+                this.update_in(cx, |this, _, cx| {
+                    this.creating = false;
+                    match moved {
+                        Ok(moved) => {
+                            this.copy(&moved.invite, cx);
+                            cx.emit(GuestCallClosed);
+                        }
+                        Err(error) => this.problem = Some(error_text(cx, &error, "common:misc.errSave")),
+                    }
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+            return;
+        }
         let created = Backend::ask(cx, move |core| async move { core.channel_tabs().create_call_invite(&org, &space, &written, ttl).await });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(created) = created.await else { return };
@@ -1159,8 +1193,8 @@ impl Render for GuestCall {
                     .flex()
                     .flex_col()
                     .gap_1p5()
-                    .child(div().text_size(px(16.)).line_height(px(16.)).font_weight(FontWeight::MEDIUM).child(tr(cx, "calls:dialogTitle")))
-                    .child(div().leading_sm().text_color(muted).child(tr(cx, "calls:dialogBody"))),
+                    .child(div().text_size(px(16.)).line_height(px(16.)).font_weight(FontWeight::MEDIUM).child(tr(cx, if self.from_call { "calls:fromCallTitle" } else { "calls:dialogTitle" })))
+                    .child(div().leading_sm().text_color(muted).child(tr(cx, if self.from_call { "calls:fromCallBody" } else { "calls:dialogBody" }))),
             )
             .child(
                 div().absolute().top_2().right_2().child(
@@ -1198,7 +1232,7 @@ impl Render for GuestCall {
                         Button::new("guest-call-create")
                             .primary()
                             .icon(Icon::new(Lucide::Link2))
-                            .label(tr(cx, if self.creating { "calls:creating" } else { "calls:create" }))
+                            .label(tr(cx, if self.creating { "calls:creating" } else if self.from_call { "calls:createAndMove" } else { "calls:create" }))
                             .loading(self.creating)
                             .disabled(!can_create)
                             .on_click(cx.listener(|this, _, window, cx| this.create(window, cx))),

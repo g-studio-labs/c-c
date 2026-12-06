@@ -41,6 +41,17 @@ pub(crate) fn show_ring(ring: &cac_core::IncomingRing, cx: &mut App) {
     });
 }
 
+/// Una reunión de la agenda empieza ahora.
+pub(crate) fn show_meeting_start(start: &cac_core::MeetingStart, cx: &mut App) {
+    let language = locale(cx);
+    cx.show_system_notification(SystemNotification {
+        tag: SharedString::from(format!("meeting:{}", start.meeting_id)),
+        title: start.title.clone().into(),
+        body: cac_core::text(language, "calls:startsNow").into(),
+        actions: Vec::new(),
+    });
+}
+
 /// Alguien pide entrar a una reunión que te toca. Pulsarlo trae la app al
 /// frente, donde están «Dejar entrar» y «Rechazar».
 pub(crate) fn show_knock(knock: &cac_core::GuestKnock, cx: &mut App) {

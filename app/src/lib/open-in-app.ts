@@ -42,6 +42,7 @@ export function nativeOpens(pathname: string, search: string): boolean {
   if (path === "/dm") return has("c", "u");
   if (path === "/my-work" || path === "/mywork") return true;
   if (path === "/notes" || path.startsWith("/notes/")) return true;
+  if (path.startsWith("/call/") && path.length > "/call/".length) return true;
   return ["/requests", "/feedback", "/organization"].includes(path);
 }
 
