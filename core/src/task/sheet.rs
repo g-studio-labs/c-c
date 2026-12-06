@@ -215,6 +215,8 @@ pub struct TaskSheet {
     /// no pinta el panel de desarrollo sino una línea: «Enlazar una PR»
     /// (`TaskGitPanel.tsx`).
     pub git_linked: bool,
+    /// El panel «Desarrollo», con lo que GitHub enlazó; `None` sin nada.
+    pub git: Option<super::GitPanel>,
     /// La meta de la que es pieza (command-and-control-606): su chip la nombra.
     pub goal_id: Option<String>,
 }
@@ -350,6 +352,7 @@ pub fn task_sheet(
             })
             .collect(),
         client_reads,
+        git: super::git_panel(detail.git.as_ref(), locale),
         git_linked: detail.git.as_ref().is_some_and(|git| !(git.branches.is_empty() && git.prs.is_empty() && git.commits.is_empty())),
         goal_id: task.goal_id.clone().filter(|id| !id.is_empty()),
     }
