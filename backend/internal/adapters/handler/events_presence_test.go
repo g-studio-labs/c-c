@@ -26,9 +26,7 @@ el punto verde decía «ausente» de quien estaba mirando la pantalla. Un indica
 que miente es un indicador que se aprende a ignorar.
 */
 func TestElLatidoDelStreamRegistraPresencia(t *testing.T) {
-	original := latido
-	latido = 5 * time.Millisecond
-	defer func() { latido = original }()
+	setLatido(t, 5 * time.Millisecond)
 
 	var mu sync.Mutex
 	var vistos []string

@@ -87,22 +87,33 @@ func TestEveryEventNamesTheReporter(t *testing.T) {
 
 func TestReceiverCanVerifyTheSignatureOverTheExactBytes(t *testing.T) {
 	const secret = "a-secret-at-least-16-chars"
-	var gotSig, gotEvent string
-	var gotBody []byte
+	// What the handler saw travels to the test over a channel: the handler runs
+	// on the httptest.Server's goroutine, so shared variables would be a race.
+	type delivery struct {
+		sig, event string
+		body       []byte
+	}
+	arrived := make(chan delivery, 1)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotBody, _ = io.ReadAll(r.Body)
-		gotSig = r.Header.Get("X-Cac-Signature")
-		gotEvent = r.Header.Get("X-Cac-Event")
+		body, _ := io.ReadAll(r.Body)
+		select {
+		case arrived <- delivery{r.Header.Get("X-Cac-Signature"), r.Header.Get("X-Cac-Event"), body}:
+		default:
+		}
 	}))
 	defer srv.Close()
 
 	dispatchWebhook(target(srv.URL, secret), "report:status", "rep-1",
 		map[string]any{"status": "done"})
 
-	if !waitFor(t, 2*time.Second, func() bool { return gotSig != "" }) {
+	var got delivery
+	select {
+	case got = <-arrived:
+	case <-time.After(2 * time.Second):
 		t.Fatal("webhook never arrived")
 	}
+	gotSig, gotEvent, gotBody := got.sig, got.event, got.body
 
 	// Verified the way a receiver must: over the raw bytes, before parsing.
 	mac := hmac.New(sha256.New, []byte(secret))

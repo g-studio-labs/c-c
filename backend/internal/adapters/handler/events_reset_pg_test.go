@@ -26,9 +26,7 @@ import (
 // un `cac:gap` con el `seq` 2 que tapaba los dos.
 func TestAJournalTruncatedUnderAListenerLosesNothingNew(t *testing.T) {
 	withTokenAuth(t, nil)
-	original := latido
-	latido = time.Hour // lo tiene que ver el vivo, no el latido
-	defer func() { latido = original }()
+	setLatido(t, time.Hour) // lo tiene que ver el vivo, no el latido
 
 	db := resetDB(t)
 	hub := events.NewHub()
@@ -97,9 +95,7 @@ func TestAJournalTruncatedUnderAListenerLosesNothingNew(t *testing.T) {
 // `[0:reset 1 0:reset 1 2]`).
 func TestAJournalTruncatedBeforeItsFirstNewEventRestartsOnce(t *testing.T) {
 	withTokenAuth(t, nil)
-	original := latido
-	latido = 30 * time.Millisecond
-	defer func() { latido = original }()
+	setLatido(t, 30 * time.Millisecond)
 
 	db := resetDB(t)
 	hub := events.NewHub()
