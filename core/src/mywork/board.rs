@@ -173,7 +173,7 @@ fn assignee(name: &str) -> BoardAssignee {
     }
 }
 
-fn card(task: &OpenTask, locale: Locale, today: NaiveDate) -> BoardCard {
+pub(crate) fn card(task: &OpenTask, locale: Locale, today: NaiveDate) -> BoardCard {
     let mut path = format!("{} / {}", task.space_name, task.list_name);
     if let Some(parent) = parent_crumb(task) {
         path = format!("{path} {parent}");

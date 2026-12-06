@@ -86,6 +86,8 @@
   "errCreateMeeting": "No se pudo crear la reunión",
   "meetingsExplain": "El recordatorio de una reunión suena. A la hora que pongas, todo el mundo en la organización recibe una tarjeta con sonido —como una llamada— y un botón para entrar a la sala si eliges una. La hora se guarda como hora del día en una zona, así que se queda en esa hora cuando cambian los relojes.",
   "recurringMeetings": "Reuniones que se repiten",
+  "meetingsViewList": "Lista",
+  "meetingsViewCalendar": "Calendario",
   "nothingScheduled": "No hay nada agendado. Un recordatorio es para las reuniones que se repiten —la diaria, la revisión semanal— para que nadie tenga que acordarse.",
   "meetingNamePlaceholder": "Qué es — «Daily standup»",
   "time": "Hora",

@@ -8,12 +8,12 @@
 //! no se mueve el día que cambia el horario. `next_fire_at` sí es un instante,
 //! ya calculado por el servidor: se pinta, no se calcula aquí.
 
-use chrono::{DateTime, NaiveDate, NaiveTime, Offset, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Offset, TimeZone, Timelike, Utc};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
-use crate::mywork::{day_and_month, weekday_name};
+use crate::mywork::{day_and_month, month_start, month_title, week_start, weekday_name};
 use crate::orgs::Orgs;
 use crate::texts::{text, text_count, text_with, Locale};
 
@@ -440,6 +440,110 @@ pub fn toggled_exclusion(meeting: &Meeting, user_id: &str) -> Vec<String> {
     }
 }
 
+/// Una vez concreta de una reunión, ya expandida por el servidor
+/// (`MeetingOccurrence` en `meetings.store.ts`): la regla, con sus cambios de
+/// hora, tiene una sola implementación y no es esta.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingOccurrence {
+    pub meeting_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub space_name: Option<String>,
+    #[serde(default)]
+    pub timezone: String,
+    #[serde(default)]
+    pub paused: bool,
+    /// El instante, RFC 3339.
+    pub at: String,
+}
+
+/// Lo que se pinta de una ocurrencia en su día.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct AgendaItem {
+    /// Lleva el índice: una reunión sale muchas veces al mes.
+    pub id: String,
+    pub meeting_id: String,
+    pub title: String,
+    /// La hora en la zona de quien mira.
+    pub hour: String,
+    /// Las pausadas se pintan apagadas en vez de esconderse: una pausada por
+    /// error sería invisible justo donde se buscaría.
+    pub paused: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct AgendaDay {
+    /// `YYYY-MM-DD`.
+    pub day: String,
+    pub number: u32,
+    pub in_month: bool,
+    pub today: bool,
+    pub items: Vec<AgendaItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct AgendaMonth {
+    pub title: String,
+    pub weekdays: Vec<String>,
+    pub weeks: Vec<Vec<AgendaDay>>,
+    /// Cuántas caen en el mes, y cuántas de ellas están en pausa.
+    pub total: u32,
+    pub paused: u32,
+}
+
+/// El mes de `month` con las ocurrencias en su día. El día es el de **quien
+/// mira** (`viewer_zone`): una reunión de las 23:00 en otra zona puede caer
+/// al día siguiente.
+pub fn agenda_month(occurrences: &[MeetingOccurrence], month: NaiveDate, today: NaiveDate, viewer_zone: &str, locale: Locale) -> AgendaMonth {
+    let tz = viewer_zone.trim().parse::<Tz>().unwrap_or(Tz::UTC);
+    let mut placed: Vec<(NaiveDate, DateTime<Utc>, AgendaItem)> = occurrences
+        .iter()
+        .enumerate()
+        .filter_map(|(index, occurrence)| {
+            let at = DateTime::parse_from_rfc3339(&occurrence.at).ok()?.with_timezone(&Utc);
+            let title = match occurrence.space_name.as_deref().filter(|name| !name.is_empty()) {
+                Some(space) => format!("{} · #{space}", occurrence.title),
+                None => occurrence.title.clone(),
+            };
+            let item = AgendaItem { id: format!("{}#{index}", occurrence.meeting_id), meeting_id: occurrence.meeting_id.clone(), title, hour: hour_in(at, tz.name(), locale), paused: occurrence.paused };
+            Some((at.with_timezone(&tz).date_naive(), at, item))
+        })
+        .collect();
+    placed.sort_by_key(|(_, at, _)| *at);
+    let first = month_start(month);
+    let next = first.checked_add_months(chrono::Months::new(1)).unwrap_or(first);
+    let weeks: Vec<Vec<AgendaDay>> = week_start(first)
+        .iter_weeks()
+        .take_while(|monday| *monday < next)
+        .map(|monday| {
+            monday
+                .iter_days()
+                .take(7)
+                .map(|day| AgendaDay {
+                    day: day.to_string(),
+                    number: day.day(),
+                    in_month: day.month() == first.month(),
+                    today: day == today,
+                    items: placed.iter().filter(|(on, _, _)| *on == day).map(|(_, _, item)| item.clone()).collect(),
+                })
+                .collect()
+        })
+        .collect();
+    let in_month = || weeks.iter().flatten().filter(|day| day.in_month).flat_map(|day| day.items.iter());
+    AgendaMonth {
+        title: month_title(locale, first),
+        weekdays: (0..7).map(|weekday| weekday_name(locale, weekday, true)).collect(),
+        total: in_month().count() as u32,
+        paused: in_month().filter(|item| item.paused).count() as u32,
+        weeks,
+    }
+}
+
 impl Orgs {
     pub async fn meetings(&self, org_id: &str) -> Result<Vec<Meeting>, ApiError> {
         self.core.get_list(&format!("/api/v1/organizations/{org_id}/meetings/")).await
@@ -450,6 +554,11 @@ impl Orgs {
         let mut rooms: Vec<MeetingRoom> = self.core.get_list(&format!("/api/v1/task-spaces/?orgId={org_id}")).await?;
         rooms.sort_by_key(|room| !room.is_general());
         Ok(rooms)
+    }
+
+    /// Las ocurrencias de los próximos `days` días, para el calendario.
+    pub async fn meeting_agenda(&self, org_id: &str, days: u32) -> Result<Vec<MeetingOccurrence>, ApiError> {
+        self.core.get_list(&format!("/api/v1/organizations/{org_id}/meetings/agenda?days={days}")).await
     }
 
     pub async fn create_meeting(&self, org_id: &str, draft: &MeetingDraft) -> Result<(), ApiError> {
@@ -689,5 +798,32 @@ mod tests {
         assert!(meeting_preview("01:30", "America/New_York", "UTC", fall, Locale::En).unwrap().starts_with("01:30 AM in New York"), "la repetida sí existe");
         assert_eq!(meeting_preview("nope", "America/New_York", "UTC", spring, Locale::En), None);
         assert_eq!(meeting_preview("09:00", "Mars/Olympus", "UTC", spring, Locale::En), None);
+    }
+
+    fn occurrence(at: &str, paused: bool) -> MeetingOccurrence {
+        MeetingOccurrence { meeting_id: "m1".into(), title: "Daily".into(), space_name: Some("general".into()), timezone: "Asia/Tokyo".into(), paused, at: at.into() }
+    }
+
+    /// Roturas que atrapa: poner la ocurrencia en el día de su zona y no en el
+    /// de quien mira (las 23:00 de Tokio son el mismo día en México); contar
+    /// las de los días de relleno de otro mes; perder las pausadas o su orden.
+    #[test]
+    fn an_occurrence_lands_on_the_day_of_whoever_looks() {
+        let today = NaiveDate::from_ymd_opt(2026, 10, 5).unwrap();
+        let occurrences = [
+            occurrence("2026-10-06T14:00:00Z", true),
+            occurrence("2026-10-05T14:00:00Z", false),
+            occurrence("2026-11-02T14:00:00Z", false),
+        ];
+        let month = agenda_month(&occurrences, today, today, "America/Mexico_City", Locale::Es);
+        let day = |key: &str| month.weeks.iter().flatten().find(|day| day.day == key).unwrap();
+        assert_eq!(day("2026-10-05").items.len(), 1);
+        assert_eq!(day("2026-10-05").items[0].title, "Daily · #general");
+        assert_eq!(day("2026-10-05").items[0].hour, "08:00");
+        assert!(day("2026-10-06").items[0].paused);
+        assert_eq!((month.total, month.paused), (2, 1), "la del 2 de noviembre sale en la rejilla pero no cuenta");
+        assert_eq!(month.title, "Octubre de 2026");
+        assert_eq!(month.weekdays[0], "lun");
+        assert!(day("2026-10-05").today);
     }
 }
