@@ -135,10 +135,10 @@ fn spaces(tree: Value) -> Vec<SpaceTree> {
 /// no se conoce.
 #[test]
 fn the_menu_offers_what_each_node_and_role_can_do() {
-    use NodeAction::{Delete, Duplicate, MoveDown, MoveToSpace, MoveUp, NewFolder, NewList, OpenDocs, Rename, Sort};
-    assert_eq!(node_menu(NodeKind::Space, true), [OpenDocs, NewFolder, NewList, Rename, MoveUp, MoveDown, Sort, Delete]);
+    use NodeAction::{Channel, Delete, Duplicate, MoveDown, MoveToSpace, MoveUp, NewFolder, NewList, OpenDocs, Rename, Sort};
+    assert_eq!(node_menu(NodeKind::Space, true), [OpenDocs, NewFolder, NewList, Rename, Channel, MoveUp, MoveDown, Sort, Delete]);
     assert_eq!(node_menu(NodeKind::Folder, true), [OpenDocs, NewFolder, NewList, Rename, MoveUp, MoveDown, Duplicate, Sort, MoveToSpace, Delete]);
-    assert_eq!(node_menu(NodeKind::List, true), [OpenDocs, Rename, MoveUp, MoveDown, MoveToSpace, Delete]);
+    assert_eq!(node_menu(NodeKind::List, true), [OpenDocs, Rename, Channel, MoveUp, MoveDown, MoveToSpace, Delete]);
     for kind in [NodeKind::Space, NodeKind::Folder, NodeKind::List] {
         assert_eq!(node_menu(kind, false), [OpenDocs]);
     }

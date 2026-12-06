@@ -31,7 +31,7 @@ pub use agent::{agent_base, Agent, AgentStream, AGENT_TIMEOUT, PASS_MARGIN, PROB
 pub use backups::{detect_databases, is_age_public_key, Backup, BackupEngine, BackupKind, BackupRecipient, BackupStatus, BackupTarget, BackupTargetForm, BackupsState, BackupsStatus, DetectedDatabase, DEFAULT_BACKUP_TIMEZONE};
 pub use deploys::{commit_pick, infer_owner_repo, repo_of_deployable, CommitPick, CommitRow, ci_notice_step, guess_environment, is_sha, repo_from_image, runs_commit, short_ref, short_service_name, uses_short_sha, CiKey, CiNotify, DeployStatus, Deployable, DeployableSettings, Deployment, DeploysState, ImageBuild, NewDeployable, RepoCommit, AGENT_VERSION_BUILDS, AGENT_VERSION_MIGRATES, LIST_PREVIEW, SECRETS_ENTRYPOINT_SNIPPET};
 pub use secret_refs::{append_rows, label_to_name, merge_build_args, ref_problems, valid_secret_name, valid_secret_ref, RefProblem, SecretRefRow, SecretRotation, SecretUsage, SecretsState};
-pub use detail::{server_tabs, AgentNote, DeployableSummary, IncidentServerRef, IncidentSummary, ProvisioningRun, ServerOverview, ServerTab, AGENT_VERSION_DEPLOYS};
+pub use detail::{server_tab_label, server_tabs, AgentNote, DeployableSummary, IncidentServerRef, IncidentSummary, ProvisioningRun, ServerOverview, ServerTab, AGENT_VERSION_DEPLOYS};
 pub use edit::{server_edit_phrase, server_permissions, ServerEditError, ServerField, ServerForm, ServerPermissions, MAX_SERVER_NAME};
 pub use install::{agent_update_outcome, AgentAction, AgentIdentity, AgentInstallOutcome, AgentInstallPhase, AgentJob, AgentWait, AGENT_VERSION_LATEST};
 pub use servers::{platform_sections, servers_of, PlatformSection, Server, ServerHealth, ServerKind};
@@ -454,6 +454,36 @@ impl Platform {
         } else {
             self.load_overview().await;
         }
+    }
+
+    /// El botón «Refrescar» de un servidor: él mismo, su resumen y, si es
+    /// de swarm, sus servicios y nodos (de ahí salen las cuentas de las
+    /// pestañas).
+    pub async fn refresh_open_server(&self) {
+        if self.data().open_server.is_none() {
+            return;
+        }
+        let platform = self.core.platform();
+        let servers = tokio::spawn(async move { platform.refresh().await });
+        if self.open().is_some_and(|server| server.kind == ServerKind::Kubernetes) {
+            let platform = self.core.platform();
+            let console = tokio::spawn(async move { platform.load_k8s().await });
+            self.load_overview().await;
+            let _ = console.await;
+        } else {
+            self.load_swarm_with_overview().await;
+        }
+        let _ = servers.await;
+    }
+
+    async fn load_swarm_with_overview(&self) {
+        let platform = self.core.platform();
+        let services = tokio::spawn(async move { platform.load_services().await });
+        let platform = self.core.platform();
+        let nodes = tokio::spawn(async move { platform.load_nodes().await });
+        self.load_overview().await;
+        let _ = services.await;
+        let _ = nodes.await;
     }
 
     /// Lee la consola del servidor kubernetes abierto: rutas, salud e

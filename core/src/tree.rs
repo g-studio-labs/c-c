@@ -188,6 +188,9 @@ pub enum NodeAction {
     Duplicate,
     /// Pasarlo a otro espacio; la pantalla ofrece cuáles (`space_choices`).
     MoveToSpace,
+    /// El canal del cliente: en un espacio, abrirlo y sus reglas; en una
+    /// lista, de quién es y qué cae en ella (`ChannelDialog.tsx`).
+    Channel,
     Delete,
 }
 
@@ -218,6 +221,10 @@ pub fn node_menu(kind: NodeKind, can_edit: bool) -> Vec<NodeAction> {
         actions.extend([NodeAction::NewFolder, NodeAction::NewList]);
     }
     actions.push(NodeAction::Rename);
+    // Una carpeta no lleva canal: las listas de dentro, sí.
+    if kind != NodeKind::Folder {
+        actions.push(NodeAction::Channel);
+    }
     // El orden es el de los menús de `SpacesNavigator.tsx`. La lista se sube
     // y se baja aquí porque no hay arrastre.
     match kind {
@@ -566,7 +573,7 @@ impl Tree {
     }
 
     /// La organización cargada, para quien puede cambiar su árbol.
-    fn editable_org(&self) -> Result<String, TreeEditError> {
+    pub(crate) fn editable_org(&self) -> Result<String, TreeEditError> {
         if !self.can_edit() {
             return Err(TreeEditError::ReadOnly);
         }
@@ -578,7 +585,7 @@ impl Tree {
     /// abierta de un nodo que ya no está se cierra: es de algo borrado. Y
     /// la de uno que cambió de nombre se vuelve a abrir, para que su
     /// cabecera no siga diciendo el de antes.
-    async fn reload_after_edit(&self, org_id: &str) {
+    pub(crate) async fn reload_after_edit(&self, org_id: &str) {
         self.load(org_id).await;
         let spaces = self.state().spaces;
         let docs = self.core.docs();
@@ -761,7 +768,7 @@ impl Tree {
 }
 
 /// La ruta de un nodo, por su clase.
-fn node_path(kind: NodeKind, id: &str) -> String {
+pub(crate) fn node_path(kind: NodeKind, id: &str) -> String {
     let table = match kind {
         NodeKind::Space => "task-spaces",
         NodeKind::Folder => "task-folders",

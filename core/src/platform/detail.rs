@@ -63,6 +63,21 @@ pub fn server_tabs(kind: ServerKind) -> Vec<ServerTab> {
     }
 }
 
+/// El rótulo de una pestaña con su cuenta, como `ServerLayout.tsx`:
+/// «Servicios (4)». Sin cuenta mientras no contestó el agente: un «(0)»
+/// diría que no hay ninguno.
+pub fn server_tab_label(tab: ServerTab, label: &str, services: Option<usize>, nodes: Option<usize>) -> String {
+    let count = match tab {
+        ServerTab::Services => services,
+        ServerTab::Nodes => nodes,
+        _ => None,
+    };
+    match count {
+        Some(count) => format!("{label} ({count})"),
+        None => label.to_string(),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
@@ -202,6 +217,16 @@ mod tests {
         assert_eq!(server_tabs(ServerKind::Kubernetes), [ServerTab::Overview, ServerTab::Provision]);
         assert_eq!(server_tabs(ServerKind::DockerSwarm).len(), 8);
         assert_eq!(server_tabs(ServerKind::DockerSwarm)[0], ServerTab::Overview);
+    }
+
+    /// Rotura que atrapa: contar «(0)» antes de que conteste el agente, o
+    /// poner la cuenta de servicios a otra pestaña.
+    #[test]
+    fn services_and_nodes_carry_their_count_once_the_agent_answered() {
+        assert_eq!(server_tab_label(ServerTab::Services, "Services", Some(4), Some(2)), "Services (4)");
+        assert_eq!(server_tab_label(ServerTab::Nodes, "Nodes", Some(4), Some(2)), "Nodes (2)");
+        assert_eq!(server_tab_label(ServerTab::Services, "Services", None, Some(2)), "Services");
+        assert_eq!(server_tab_label(ServerTab::Stats, "Stats", Some(4), Some(2)), "Stats");
     }
 
     /// Rotura que atrapa: leer el puerto del registro como tag, o un digest

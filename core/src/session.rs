@@ -128,6 +128,17 @@ pub(crate) fn unwrap_list<T: for<'de> Deserialize<'de>>(reply: &Reply) -> Result
     Err(server_error(reply))
 }
 
+/// Saca un `data` que puede no estar: `null` o ausente es «no hay», no un
+/// fallo (el canal de un nodo sin cliente).
+pub(crate) fn unwrap_optional<T: for<'de> Deserialize<'de>>(reply: &Reply) -> Result<Option<T>, ApiError> {
+    if reply.status < 400 {
+        if let Ok(Envelope { success: true, data, .. }) = serde_json::from_str::<Envelope<T>>(&reply.body) {
+            return Ok(data);
+        }
+    }
+    Err(server_error(reply))
+}
+
 /// El error que cuenta una respuesta, con su etiqueta y su frase.
 pub(crate) fn server_error(reply: &Reply) -> ApiError {
     // Un cuerpo de error puede no encajar en ningún tipo: se lee sin él.
@@ -318,6 +329,11 @@ impl Core {
     /// es un fallo: leerla como vacía sería decir «cero» sin saberlo.
     pub(crate) async fn get_list<T: for<'de> Deserialize<'de>>(&self, path: &str) -> Result<Vec<T>, ApiError> {
         unwrap_list(&self.request("GET", path, None, true).await?)
+    }
+
+    /// Un GET con sesión cuyo `data` puede venir `null`.
+    pub(crate) async fn get_optional<T: for<'de> Deserialize<'de>>(&self, path: &str) -> Result<Option<T>, ApiError> {
+        unwrap_optional(&self.request("GET", path, None, true).await?)
     }
 
     /// Una petición con sesión y cuerpo JSON que devuelve el `data` del sobre.
