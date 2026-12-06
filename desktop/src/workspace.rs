@@ -616,8 +616,9 @@ impl Workspace {
     }
 
     /// Escape: se deja de nombrar, y no se manda nada.
-    fn cancel_naming(&mut self, cx: &mut Context<Self>) {
+    fn cancel_naming(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.naming = None;
+        self.settle_panel_hover(window);
         cx.notify();
     }
 
@@ -655,7 +656,10 @@ impl Workspace {
                 let Some(field) = this.naming.as_mut().filter(|field| field.naming == naming) else { return };
                 field.busy = false;
                 match result {
-                    Ok(()) if matches!(naming, Naming::Rename { .. }) => this.naming = None,
+                    Ok(()) if matches!(naming, Naming::Rename { .. }) => {
+                        this.naming = None;
+                        this.settle_panel_hover(window);
+                    }
                     Ok(()) => field.input.update(cx, |input, cx| input.set_value("", window, cx)),
                     Err(TreeEditError::EmptyName) => {}
                     Err(error) => {
@@ -756,9 +760,9 @@ impl Workspace {
             .mx_2()
             .pl(px(8. + INDENT * depth as f32))
             .pr_2()
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
-                    this.cancel_naming(cx);
+                    this.cancel_naming(window, cx);
                     cx.stop_propagation();
                 }
             }))
@@ -796,12 +800,18 @@ impl Workspace {
         // cerrarse (elegir con un clic) el ratón quedó quieto encima, el
         // panel se plegaría debajo de él. Vale dónde está ahora.
         if self.panel_menus_open.is_empty() {
-            let at = window.mouse_position();
-            let over = |place: &std::cell::Cell<Option<Bounds<Pixels>>>| place.get().is_some_and(|bounds| bounds.contains(&at));
-            self.over_rail = over(&self.rail_place);
-            self.over_panel = over(&self.peek_place);
+            self.settle_panel_hover(window);
         }
         cx.notify();
+    }
+
+    /// El hover del riel y del panel vale dónde está el ratón ahora: lo que
+    /// sostenía el panel (un menú, el campo de nombre) tapaba su hover.
+    fn settle_panel_hover(&mut self, window: &Window) {
+        let at = window.mouse_position();
+        let over = |place: &std::cell::Cell<Option<Bounds<Pixels>>>| place.get().is_some_and(|bounds| bounds.contains(&at));
+        self.over_rail = over(&self.rail_place);
+        self.over_panel = over(&self.peek_place);
     }
 
     fn panel_menu_tracker(&self, key: SharedString, cx: &mut Context<Self>) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
@@ -2444,6 +2454,7 @@ impl Render for Workspace {
         if stage_shown && !self.stage_was_shown && self.panel_pinned {
             self.panel_pinned = false;
             self.folded_for_call = true;
+            self.panel_menus_open.clear();
         }
         if !stage_shown && self.stage_was_shown && self.folded_for_call {
             self.panel_pinned = true;
@@ -2555,7 +2566,7 @@ impl Render for Workspace {
         // La tarea abierta, sobre lo que se estuviera mirando.
         let task = snapshot.task.task_id.is_some().then(|| self.task.clone());
         let pinned = self.panel_pinned;
-        let peeking = !pinned && (self.over_rail || self.over_panel || !self.panel_menus_open.is_empty());
+        let peeking = !pinned && (self.over_rail || self.over_panel || !self.panel_menus_open.is_empty() || self.naming.is_some());
         let inbox = self.render_inbox(window, cx);
         div()
             .id("open")
@@ -3842,6 +3853,57 @@ mod tests {
         wait_until(cx, "⌘3 lleva a Comunicación", |cx| cx.update(|cx| Backend::snapshot(cx).read(cx).comms.on_screen) && !on_screen(window, "tree-more-a", cx));
         hover("top-bar", cx);
         assert!(!on_screen(window, "panel-peek", cx), "el menú de una fila que ya no está sostiene el panel");
+        cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+    }
+
+    /// Con el panel asomado, el campo de nombre de «Renombrar» o «Nueva
+    /// lista» lo sostiene como un menú: el menú cae más allá del panel, y al
+    /// elegir con el ratón fuera el panel se plegaba con el campo dentro,
+    /// escondido. Al terminar (Escape), vale dónde está el ratón ahora.
+    ///
+    /// Roturas que atrapa: el campo abierto no sostiene el panel; Escape con
+    /// el ratón fuera lo deja asomado; Escape con el ratón sobre el riel lo
+    /// pliega debajo de él.
+    #[gpui_kit::test]
+    fn a_name_field_holds_the_peeking_panel_open(cx: &mut TestAppContext) {
+        let server = server();
+        server.install(cx);
+        let window = open(cx);
+        wait_until(cx, "el árbol llega", |cx| on_screen(window, "tree-a", cx));
+        let hover = |id: &'static str, cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.hover(id, cx);
+            })
+            .unwrap();
+        };
+        click(window, "panel-toggle", cx);
+
+        for action in ["new-list", "rename"] {
+            hover("rail", cx);
+            click(window, "tree-more-a", cx);
+            let item = format!("tree-act-{action}-a");
+            wait_until(cx, "el menú se abre", |cx| on_screen(window, &item, cx));
+            hover("new-task", cx);
+            click(window, &item, cx);
+            wait_until(cx, "se abre el campo", |cx| on_screen(window, "tree-name-input", cx));
+            hover("new-task", cx);
+            assert!(on_screen(window, "panel-peek", cx), "{action}: el panel se plegó con el campo de nombre abierto");
+            assert!(on_screen(window, "tree-name-input", cx), "{action}: el campo quedó escondido");
+            press(window, "escape", cx);
+            assert!(!on_screen(window, "tree-name-input", cx));
+            assert!(!on_screen(window, "panel-peek", cx), "{action}: con el campo cerrado y el ratón fuera, el panel sigue asomado");
+        }
+
+        // Escape con el ratón sobre el riel: el panel sigue asomado.
+        hover("rail", cx);
+        click(window, "tree-more-a", cx);
+        wait_until(cx, "el menú se abre", |cx| on_screen(window, "tree-act-new-list-a", cx));
+        click(window, "tree-act-new-list-a", cx);
+        wait_until(cx, "se abre el campo", |cx| on_screen(window, "tree-name-input", cx));
+        hover("rail", cx);
+        press(window, "escape", cx);
+        assert!(on_screen(window, "panel-peek", cx), "Escape con el ratón sobre el riel plegó el panel");
         cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
     }
 
