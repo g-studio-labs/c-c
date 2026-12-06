@@ -213,7 +213,7 @@ pub fn app_link(href: &str, base_url: &str) -> AppLink {
         _ => path
             .strip_prefix("/notes/")
             .map(|id| AppLink::Notes { id: Some(decoded(id)) })
-            .or_else(|| path.strip_prefix("/call/").map(|id| AppLink::Meeting { invite_id: decoded(id) })),
+            .or_else(|| path.strip_prefix("/call/").filter(|id| !id.is_empty()).map(|id| AppLink::Meeting { invite_id: decoded(id) })),
     };
     match found {
         Some(screen) if only_plain_ids(&screen) => screen,

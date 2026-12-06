@@ -25,6 +25,8 @@ pub(crate) struct RingUi {
     /// El último timbre que entró del que se avisó al sistema: uno por
     /// timbre, no uno por pintado.
     pub announced: Option<String>,
+    /// La reunión que empieza de la que ya se avisó al sistema.
+    pub meeting_announced: Option<String>,
     /// El reloj de «Llamando · 0:07» está andando.
     pub ticking: bool,
 }
@@ -58,6 +60,19 @@ impl Workspace {
             }
         }
         self.ring.announced = incoming;
+        // Te llevaron a otra sala con la llamada: se dice una vez y se limpia.
+        if let Some(moved) = &voice.moved {
+            let line = cac_core::text_with(locale(cx), "calls:followedMove", &[("title", &moved.title)]);
+            self.say(crate::account::AccountNotice { key: "calls:followedMove", fades: true, line: Some(line) }, cx);
+            Backend::core(cx).voice().clear_moved();
+        }
+        let starting = voice.meeting_start.as_ref().map(|start| start.meeting_id.clone());
+        if starting.is_some() && starting != self.ring.meeting_announced {
+            if let Some(start) = &voice.meeting_start {
+                crate::notifier::show_meeting_start(start, cx);
+            }
+        }
+        self.ring.meeting_announced = starting;
         let ringing = voice.outgoing.as_ref().is_some_and(|ring| !ring.unanswered);
         if ringing && !self.ring.ticking {
             self.ring.ticking = true;
@@ -121,6 +136,8 @@ impl Workspace {
         let theme = cx.theme();
         let (popover, border, muted, accent) = (theme.popover, theme.border, theme.muted_foreground, theme.accent);
         let people = Backend::core(cx).voice().invitable();
+        let voice = Backend::core(cx).voice().state();
+        let in_channel_call = voice.meet_id.is_none() && voice.space_id.is_some();
         let list: AnyElement = if people.is_empty() {
             div().px_3().py_4().text_center().leading_xs().text_color(muted).child(tr(cx, "common:misc.everyoneHere")).into_any_element()
         } else {
@@ -172,6 +189,32 @@ impl Workspace {
                 .p_1()
                 .shadow_lg()
                 .child(list)
+                .when(in_channel_call, |popover| {
+                    popover.child(
+                        div()
+                            .id("voice-invite-outside")
+                            .mt_1()
+                            .flex()
+                            .items_center()
+                            .gap_2p5()
+                            .rounded(px(4.))
+                            .border_t_1()
+                            .border_color(border)
+                            .px_2()
+                            .py_1p5()
+                            .text_size(px(13.))
+                            .hover(move |style| style.bg(accent))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.ring.invite_open = false;
+                                this.channel_tabs.update(cx, |tabs, cx| tabs.open_guest_from_call(window, cx));
+                                cx.notify();
+                            }))
+                            .child(Icon::new(Lucide::Link2).size_3p5().flex_none().text_color(muted))
+                            .child(tr(cx, "calls:fromCallTitle"))
+                            .test_support(),
+                    )
+                })
                 .test_support()
                 .into_any_element(),
         )
@@ -376,6 +419,84 @@ impl Workspace {
                                         .test_support(),
                                 ),
                         ),
+                )
+                .test_support()
+                .into_any_element(),
+        )
+    }
+
+    /// «Empieza ahora»: la reunión de la agenda, encima de todo. Sin sala no
+    /// hay a dónde llevar a nadie y sólo se puede descartar.
+    pub(crate) fn render_meeting_start(&self, voice: &VoiceState, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let start = voice.meeting_start.as_ref().filter(|start| !start.expired(chrono::Utc::now()))?;
+        let theme = cx.theme();
+        let (background, card, border, muted, success, primary) = (theme.background, theme.group_box, theme.border, theme.muted_foreground, theme.success, theme.primary);
+        let lang = locale(cx);
+        let when = if start.wall_time.is_empty() { tr(cx, "calls:startsNow") } else { format!("{} · {} {}", tr(cx, "calls:startsNow"), start.wall_time, start.timezone) };
+        let has_room = !start.space_id.is_empty();
+        let room = if start.space_name.is_empty() { String::new() } else { format!("#{}", start.space_name) };
+        let join_label = cac_core::text_with(lang, "calls:joinRoom", &[("room", &start.space_name)]);
+        let button = |id: &'static str| div().id(id).h_10().flex_1().flex().items_center().justify_center().rounded(px(8.)).text_sm().font_weight(FontWeight::SEMIBOLD).cursor_pointer();
+        let mut actions = div().mt_5().w_full().flex().gap(px(10.));
+        if has_room {
+            actions = actions
+                .child(
+                    button("meeting-start-join")
+                        .bg(primary)
+                        .text_color(theme.primary_foreground)
+                        .on_click(|_, _, cx| {
+                            // A comunicación, donde está la sala.
+                            Backend::core(cx).comms().enter();
+                            Backend::run(cx, |core| async move {
+                                core.voice().start_meeting_now().await;
+                            });
+                        })
+                        .child(join_label)
+                        .test_support(),
+                )
+                .child(
+                    button("meeting-start-dismiss")
+                        .text_color(muted)
+                        .on_click(|_, _, cx| Backend::core(cx).voice().dismiss_meeting_start())
+                        .child(tr(cx, "calls:dismissStart"))
+                        .test_support(),
+                );
+        } else {
+            actions = actions.child(
+                button("meeting-start-dismiss")
+                    .border_1()
+                    .border_color(border)
+                    .on_click(|_, _, cx| Backend::core(cx).voice().dismiss_meeting_start())
+                    .child(tr(cx, "calls:gotIt"))
+                    .test_support(),
+            );
+        }
+        Some(
+            div()
+                .id("meeting-start")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(background.opacity(0.85))
+                .child(
+                    div()
+                        .w(px(360.))
+                        .rounded(px(12.))
+                        .border_1()
+                        .border_color(border)
+                        .bg(card)
+                        .p_6()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .shadow_2xl()
+                        .child(div().id("meeting-start-title").text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).aria_label(start.title.clone()).child(start.title.clone()).test_support())
+                        .child(div().id("meeting-start-when").mt_1().text_size(px(13.)).text_color(muted).aria_label(when.clone()).child(when).test_support())
+                        .when(!room.is_empty(), |card| card.child(div().mt_1().flex().items_center().gap_1p5().text_size(px(13.)).text_color(muted).child(Icon::new(Lucide::Volume2).size_3p5().text_color(success)).child(room)))
+                        .child(actions),
                 )
                 .test_support()
                 .into_any_element(),

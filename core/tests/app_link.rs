@@ -206,7 +206,7 @@ async fn a_scheme_link_that_is_no_screen_lands_on_home_my_work_or_stays() {
     }
 
     core.overview().show();
-    for front in ["cac://servers/x/backups", "cac://call/abc"] {
+    for front in ["cac://servers/x/backups", "cac://call"] {
         assert_eq!(core.open_launched_link(front).await, LinkOpened::Opened, "{front}");
         assert!(core.overview().state().on_screen, "{front} no cambia de pantalla");
     }

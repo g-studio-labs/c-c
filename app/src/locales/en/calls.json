@@ -84,5 +84,9 @@
   "fullscreen": "Full screen",
   "exitFullscreen": "Exit full screen",
   "backToGrid": "Back to the grid",
-  "toStage": "View large"
+  "toStage": "View large",
+  "startsNow": "Starting now",
+  "joinRoom": "Join #{{room}}",
+  "dismissStart": "Dismiss",
+  "gotIt": "Got it"
 }

@@ -298,6 +298,7 @@ impl Voice {
     /// Los eventos del servidor que son de la voz.
     pub(crate) fn server_event(&self, event: &ServerEvent) {
         self.lobby_event(event);
+        self.meeting_event(event);
         self.recording_status_event(event);
         match event.event.as_str() {
             "voice.ring" => {

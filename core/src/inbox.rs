@@ -311,7 +311,7 @@ pub fn link_target(link: &str) -> InboxTarget {
         },
         "/requests" => id("open").map(|code| InboxTarget::Request { code: code.into() }),
         "/feedback" => id("post").map(|id| InboxTarget::Post { post_id: id.into() }),
-        other => other.strip_prefix("/call/").filter(|id| plain_id(id)).map(|id| InboxTarget::Meeting { invite_id: id.into() }),
+        other => other.strip_prefix("/call/").filter(|id| !id.is_empty() && plain_id(id)).map(|id| InboxTarget::Meeting { invite_id: id.into() }),
     }
     .unwrap_or(InboxTarget::NotHere)
 }
