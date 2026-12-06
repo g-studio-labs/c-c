@@ -23,7 +23,7 @@ use std::rc::Rc;
 
 use cac_core::{ComposeAction, ComposeEdit, MenuKinds};
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::input::{Enter, Escape, IndentInline, MoveDown, MoveUp, Textarea, TextareaState};
+use gpui_kit::component::input::{Enter, Escape, IndentInline, MoveDown, MoveUp, Position, Textarea, TextareaState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
@@ -45,6 +45,26 @@ pub enum Incoming {
 /// disco se lee aquí; el error es `None` si no se pudo leer, o el rechazo
 /// del core si no cabe.
 pub fn read_incoming(file: Incoming) -> (String, Result<Vec<u8>, Option<cac_core::ApiError>>) {
+    let (name, read) = read_raw(file);
+    // Una foto HEIC sube como JPEG si el sistema sabe pasarla; si no, cruda.
+    match read {
+        Ok(bytes) => {
+            let (name, bytes) = cac_core::prepare_upload(name, bytes, system_heic_decoder());
+            (name, Ok(bytes))
+        }
+        Err(error) => (name, Err(error)),
+    }
+}
+
+/// Quién pasa un HEIC a JPEG en esta máquina. En macOS será ImageIO
+/// (command-and-control-631); mientras tanto, y en Linux y Windows (que no
+/// traen decodificador), nadie, y la foto se sube cruda: el servidor la guarda
+/// como un fichero.
+fn system_heic_decoder() -> Option<cac_core::HeicDecoder> {
+    None
+}
+
+fn read_raw(file: Incoming) -> (String, Result<Vec<u8>, Option<cac_core::ApiError>>) {
     match file {
         Incoming::Path(path) => {
             let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
@@ -381,4 +401,68 @@ impl RenderOnce for MarkdownEditor {
             // en pantalla, así que la lista no le sigue.
             .children(menu.map(|menu| div().absolute().top(px(34.)).left_3().w(px(320.)).child(menu)))
     }
+}
+
+/// Qué sube un fichero a donde se cita: su ruta en el servidor y su nombre.
+pub type Uploader = fn(cac_core::Core, String, Vec<u8>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(String, String), cac_core::ApiError>> + Send>>;
+
+/// Lo que quedó de subir varios ficheros: los que llegaron (ruta y nombre) y,
+/// si lo hubo, cuál no y por qué (sin porqué si no se pudo ni leer).
+pub type Uploaded = (Vec<(String, String)>, Option<(String, Option<cac_core::ApiError>)>);
+
+/// Sube esos ficheros uno tras otro, y al primero que no se pueda se para.
+pub fn upload_files(cx: &App, files: Vec<Incoming>, upload: Uploader) -> tokio::sync::oneshot::Receiver<Uploaded> {
+    crate::backend::Backend::ask(cx, move |core| async move {
+        let (mut landed, mut failed) = (Vec::new(), None);
+        for file in files {
+            let (name, read) = read_incoming(file);
+            let sent = match read {
+                Ok(bytes) => upload(core.clone(), name.clone(), bytes).await.map_err(Some),
+                Err(error) => Err(error),
+            };
+            match sent {
+                Ok(file) => landed.push(file),
+                Err(error) => {
+                    failed = Some((name, error));
+                    break;
+                }
+            }
+        }
+        (landed, failed)
+    })
+}
+
+/// Cita los ficheros subidos donde está el cursor de la caja ahora (no donde
+/// estaba al elegirlos: subir tarda, y se sigue escribiendo).
+pub fn cite_uploaded(field: &Entity<TextareaState>, landed: &[(String, String)], window: &mut Window, cx: &mut App) {
+    for (url, name) in landed {
+        let (text, cursor) = {
+            let field = field.read(cx);
+            (field.value().to_string(), field.cursor())
+        };
+        let Some(cited) = cac_core::with_citation_of(&text, cursor, url, name, cac_core::named_image(None, name)) else { continue };
+        let position = position_at(&cited.text, cited.cursor as usize);
+        field.update(cx, |field, cx| {
+            field.set_value(cited.text, window, cx);
+            field.set_cursor_position(position, window, cx);
+        });
+    }
+}
+
+/// La línea que dice que un fichero no se pudo adjuntar, y por qué si se sabe.
+pub fn not_attached_line(cx: &App, name: &str, error: Option<&cac_core::ApiError>) -> String {
+    let mut text = cac_core::text_with(crate::lang::locale(cx), "common:editor.errAttach", &[("name", name)]);
+    if let Some(error) = error {
+        text = format!("{text}. {}", crate::lang::error_text(cx, error, "common:editor.errAttachBody"));
+    }
+    text
+}
+
+/// La línea y la letra (no el byte) de esa posición del texto, que es como
+/// el campo de texto del kit nombra dónde va el cursor.
+pub fn position_at(text: &str, offset: usize) -> Position {
+    let before = &text[..offset.min(text.len())];
+    let line = before.matches('\n').count() as u32;
+    let character = before.rsplit('\n').next().unwrap_or("").chars().count() as u32;
+    Position::new(line, character)
 }

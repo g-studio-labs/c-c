@@ -308,6 +308,16 @@ pub struct Wall {
     core: Core,
 }
 
+/// Un fichero subido al muro: su ruta en el servidor y su nombre.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WallAttachment {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub file_name: String,
+}
+
 impl Core {
     pub fn wall(&self) -> Wall {
         Wall { core: self.clone() }
@@ -463,6 +473,15 @@ impl Wall {
         if self.state().open.is_some() {
             self.change(|state| state.open = None);
         }
+    }
+
+    /// Sube un fichero (imagen, PDF…) para citarlo en una publicación o en un
+    /// comentario: es del muro, no de una publicación concreta, así que se
+    /// puede subir antes de publicar.
+    pub async fn upload_attachment(&self, file_name: &str, bytes: Vec<u8>) -> Result<WallAttachment, ApiError> {
+        crate::task::attachment_fits(bytes.len() as u64)?;
+        let (content_type, body) = crate::task::multipart(file_name, &bytes);
+        self.core.upload("/api/v1/posts/attachments", &content_type, body).await
     }
 
     /// Publica y vuelve a pedir el muro: el orden lo da el servidor.

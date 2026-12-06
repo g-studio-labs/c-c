@@ -101,6 +101,10 @@ struct Card {
     output: Entity<TextareaState>,
     /// La razón elegida de «No debió llegarme»; sin elegir no se puede marcar.
     misroute: Option<MisroutedReason>,
+    /// La captura adjunta a un pedido de prueba: su ruta y su nombre.
+    shot: Option<(String, String)>,
+    /// La captura está subiendo.
+    shooting: bool,
 }
 
 pub struct RequestsView {
@@ -329,7 +333,7 @@ impl RequestsView {
                 }
             }));
         }
-        self.cards.insert(code.to_string(), Card { mode: Mode::Idle, text, note, misroute_note, reason, output, misroute: None });
+        self.cards.insert(code.to_string(), Card { mode: Mode::Idle, text, note, misroute_note, reason, output, misroute: None, shot: None, shooting: false });
     }
 
     fn value(field: &Entity<TextareaState>, cx: &App) -> String {
@@ -353,6 +357,53 @@ impl RequestsView {
             field.focus(window, cx);
         });
         self.set_mode(&request.code, Mode::Edit, cx);
+    }
+
+    /// Elige una imagen y la sube a la tarea del pedido: va con la respuesta
+    /// de «Funciona» o «No funciona».
+    fn pick_screenshot(&mut self, request: &AgentRequest, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cards.get(&request.code).is_none_or(|card| card.shooting) {
+            return;
+        }
+        let (code, task_id) = (request.code.clone(), request.task.id.clone());
+        let chosen = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            this.update(cx, |this, cx| this.attach_screenshot(code, task_id, path, cx)).ok();
+        })
+        .detach();
+    }
+
+    fn attach_screenshot(&mut self, code: String, task_id: String, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        let Some(card) = self.cards.get_mut(&code) else { return };
+        card.shooting = true;
+        self.problems.remove(&code);
+        cx.notify();
+        let answer = Backend::ask(cx, move |core| async move {
+            let (name, read) = crate::editor::read_incoming(crate::editor::Incoming::Path(path));
+            match read {
+                Ok(bytes) => core.requests().attach_screenshot(&task_id, &name, bytes).await.map_err(Some),
+                Err(error) => Err(error),
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(result) = answer.await else { return };
+            this.update(cx, |this, cx| {
+                if let Some(card) = this.cards.get_mut(&code) {
+                    card.shooting = false;
+                    match result {
+                        Ok(shot) => card.shot = Some((shot.url, shot.file_name)),
+                        Err(_) => {
+                            this.problems.insert(code, tr(cx, "work:requests.errScreenshot"));
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn send(&mut self, code: String, draft: AnswerDraft, cx: &mut Context<Self>) {
@@ -1440,16 +1491,25 @@ impl RequestsView {
             RequestKind::Test => {
                 let failing = mode == Mode::Fails;
                 let (works_code, fails_code, works_note, fails_note) = (code.clone(), code.clone(), note.clone(), note.clone());
+                let shot = self.cards.get(&code).and_then(|card| card.shot.clone());
+                let (works_shot, fails_shot) = (shot.clone().map(|shot| shot.0).unwrap_or_default(), shot.clone().map(|shot| shot.0).unwrap_or_default());
+                let shooting = self.cards.get(&code).is_some_and(|card| card.shooting);
+                let shot_label = match &shot {
+                    Some((_, name)) => cac_core::text_with(locale(cx), "work:requests.screenshotAttached", &[("name", name)]),
+                    None => tr(cx, "work:requests.screenshot"),
+                };
+                let shot_request = request.clone();
                 div()
                     .flex()
                     .flex_col()
                     .gap_2()
                     .child(note_box(failing, cx))
+                    .child(row().child(Button::new(id("screenshot")).ghost().small().label(shot_label).disabled(shooting).on_click(cx.listener(move |this, _, window, cx| this.pick_screenshot(&shot_request, window, cx)))))
                     .child(
                         row()
                             .child(Button::new(id("works")).primary().small().label(tr(cx, "work:requests.works")).disabled(busy).on_click(cx.listener(move |this, _, _, cx| {
                                 let note = Self::value(&works_note, cx);
-                                this.send(works_code.clone(), AnswerDraft::Works { note }, cx)
+                                this.send(works_code.clone(), AnswerDraft::Works { note, screenshot_url: works_shot.clone() }, cx)
                             })))
                             .child(Button::new(id("fails")).danger().small().label(tr(cx, "work:requests.fails")).disabled(busy || (failing && !note_typed)).on_click(cx.listener(move |this, _, _, cx| {
                                 // «No funciona» pide decir qué se vio: el
@@ -1459,7 +1519,7 @@ impl RequestsView {
                                     this.set_mode(&fails_code, Mode::Fails, cx);
                                     return;
                                 }
-                                this.send(fails_code.clone(), AnswerDraft::Fails { note }, cx)
+                                this.send(fails_code.clone(), AnswerDraft::Fails { note, screenshot_url: fails_shot.clone() }, cx)
                             }))),
                     )
                     .into_any_element()

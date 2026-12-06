@@ -19,7 +19,7 @@ use cac_core::{
 use chrono::NaiveDate;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Enter, Escape, IndentInline, Input, InputEvent, InputState, MoveDown, MoveUp, Position, Textarea, TextareaState};
+use gpui_kit::component::input::{Enter, Escape, IndentInline, Input, InputEvent, InputState, MoveDown, MoveUp, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::calendar::Date;
@@ -32,7 +32,7 @@ use crate::backend::Backend;
 use crate::mentions::{render_mentions, MentionList};
 use crate::theme::Leading as _;
 use crate::thumbs::{Thumb, Thumbs};
-use crate::editor::{Incoming, MarkdownEditor};
+use crate::editor::{position_at, Incoming, MarkdownEditor};
 use crate::files;
 use crate::lang::{error_text, locale, tr};
 use cac_core::task::Question;
@@ -202,15 +202,6 @@ async fn upload_all(core: cac_core::Core, files: Vec<Incoming>) -> (Vec<TaskAtta
         }
     }
     (attached, failed)
-}
-
-/// La línea y la letra (no el byte) de esa posición del texto, que es como
-/// el campo de texto del kit nombra dónde va el cursor.
-fn position_at(text: &str, offset: usize) -> Position {
-    let before = &text[..offset.min(text.len())];
-    let line = before.matches('\n').count() as u32;
-    let character = before.rsplit('\n').next().unwrap_or("").chars().count() as u32;
-    Position::new(line, character)
 }
 
 /// El rótulo de una sección de la columna de lectura: el `<h3>` de
@@ -2868,6 +2859,9 @@ impl Render for TaskView {
             (theme.background, theme.foreground, theme.muted_foreground, theme.border, theme.primary, theme.danger);
         let hover = crate::theme::ghost_hover(cx);
         let waiting = state.waiting_reason().map(|key| tr(cx, key));
+        // Un detalle que no cargó dice qué contestó el servidor y si quedó
+        // anotado como tarjeta, en vez de un callejón sin motivo.
+        let crash_note = state.detail.is_none().then(|| state.error.clone()).flatten().map(|reason| (format!("{} {reason}", tr(cx, "common:crash.cardFailed")), tr(cx, state.crash.key())));
 
         // La cabecera de `TaskDetailDrawer.tsx` (`h-12 gap-2 border-b
         // px-4`): dónde vive (y de quién cuelga), su referencia para copiar,
@@ -2982,6 +2976,18 @@ impl Render for TaskView {
             .flex_col()
             .gap_4()
             .children(waiting.map(|phrase| div().id("task-waiting").test_support().leading_sm().text_color(muted).child(phrase)))
+            .children(crash_note.map(|(reason, filed)| {
+                div()
+                    .id("task-crash")
+                    .test_support()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .leading_xs()
+                    .text_color(muted)
+                    .child(div().id("task-crash-reason").test_support().child(reason))
+                    .child(div().id("task-crash-filed").test_support().child(filed))
+            }))
             .children(sheet.map(|sheet| self.render_sheet(sheet, cx)));
         let body = if wide {
             div()
