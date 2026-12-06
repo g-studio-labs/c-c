@@ -23,6 +23,7 @@ pub mod op;
 pub mod op_env;
 pub mod secrets;
 pub mod ssh;
+pub mod terminal;
 
 #[cfg(test)]
 mod tests {

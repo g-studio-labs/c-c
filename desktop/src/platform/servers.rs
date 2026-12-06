@@ -44,6 +44,8 @@ pub struct ServersView {
     backups: Option<Entity<BackupsView>>,
     secrets: Option<Entity<StackSecretsView>>,
     provision: Option<Entity<ProvisionView>>,
+    /// Las terminales del servidor abierto: salir de él las cierra.
+    terminal: Option<Entity<super::terminal::TerminalPanel>>,
     /// De qué servidor son las tres de arriba. Otro servidor empieza con
     /// las suyas: el filtro, la línea de reinicio o un secreto revelado de
     /// uno salían en el siguiente.
@@ -55,7 +57,8 @@ pub struct ServersView {
 
 impl ServersView {
     pub fn new() -> Self {
-        ServersView { dialog: None, ssh_key: None, problem: None, agent_line: None, services: None, stats: None, k8s: None, deploy: None, secrets: None, provision: None, backups: None, views_of: None, diagnostics: None, users: None, devtools: None }
+        ServersView { dialog: None, ssh_key: None, problem: None, agent_line: None, services: None, stats: None, k8s: None, deploy: None, secrets: None, provision: None,
+            terminal: None, backups: None, views_of: None, diagnostics: None, users: None, devtools: None }
     }
 
     fn open_dialog(&mut self, editing: Option<Server>, window: &mut Window, cx: &mut Context<Self>) {
@@ -304,6 +307,12 @@ impl ServersView {
 impl Render for ServersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = Backend::snapshot(cx).read(cx).platform.clone();
+        // Fuera del servidor no queda ninguna terminal viva.
+        if state.section != cac_core::PlatformSection::Servers || state.open_server.is_none() {
+            if let Some(terminal) = self.terminal.take() {
+                terminal.update(cx, |terminal, cx| terminal.close_all(cx));
+            }
+        }
         // Las otras filas del panel son páginas de toda la organización.
         match state.section {
             cac_core::PlatformSection::Activity => return super::activity::page(cx),
@@ -319,18 +328,24 @@ impl Render for ServersView {
                 (self.services, self.stats, self.k8s, self.deploy, self.secrets) = (None, None, None, None, None);
                 self.provision = None;
                 self.backups = None;
+                if let Some(terminal) = self.terminal.take() {
+                    terminal.update(cx, |terminal, cx| terminal.close_all(cx));
+                }
             }
             let actions = self.agent_actions(server, &state, cx);
+            let terminal = (server.kind != cac_core::ServerKind::Kubernetes).then(|| self.terminal.get_or_insert_with(|| cx.new(super::terminal::TerminalPanel::new)).clone());
+            let shells = terminal.clone();
             let services = (state.tab == cac_core::ServerTab::Services)
-                .then(|| self.services.get_or_insert_with(|| cx.new(|cx| ServicesView::new(window, cx))).clone().into_any_element());
+                .then(|| self.services.get_or_insert_with(|| cx.new(|cx| ServicesView::new(window, cx).with_terminal(shells))).clone().into_any_element());
             let stats = (state.tab == cac_core::ServerTab::Stats).then(|| self.stats.get_or_insert_with(|| cx.new(|cx| StatsPanel::new(window, cx))).clone().into_any_element());
             let k8s = (server.kind == cac_core::ServerKind::Kubernetes && state.tab == cac_core::ServerTab::Overview).then(|| self.k8s.get_or_insert_with(|| cx.new(|_| K8sConsole::new())).clone().into_any_element());
             let secrets = (state.tab == cac_core::ServerTab::Secrets).then(|| self.secrets.get_or_insert_with(|| cx.new(|cx| StackSecretsView::new(window, cx))).clone().into_any_element());
             let deploy = (state.tab == cac_core::ServerTab::Deploy).then(|| self.deploy.get_or_insert_with(|| cx.new(|cx| DeployView::new(window, cx))).clone().into_any_element());
             let provision = (state.tab == cac_core::ServerTab::Provision).then(|| self.provision.get_or_insert_with(|| cx.new(|cx| ProvisionView::new(window, cx))).clone().into_any_element());
             let backups = (state.tab == cac_core::ServerTab::Backups).then(|| self.backups.get_or_insert_with(|| cx.new(|cx| BackupsView::new(window, cx))).clone().into_any_element());
-            return div().size_full().child(super::server_page::page(server, &state, actions, super::server_page::Panels { services, stats, k8s, deploy, secrets, provision, backups }, cx)).into_any_element();
+            return div().size_full().child(super::server_page::page(server, &state, actions, super::server_page::Panels { services, stats, k8s, deploy, secrets, provision, backups, terminal }, cx)).into_any_element();
         }
+
         let theme = cx.theme();
         let (background, foreground, border, danger) = (theme.background, theme.foreground, theme.border, theme.danger);
 

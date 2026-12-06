@@ -24,10 +24,14 @@ pub(crate) struct Panels {
     pub secrets: Option<AnyElement>,
     pub provision: Option<AnyElement>,
     pub backups: Option<AnyElement>,
+    /// Las terminales de un swarm (uno de kubernetes no lleva SSH aquí).
+    pub terminal: Option<Entity<super::terminal::TerminalPanel>>,
 }
 
 pub(crate) fn page(server: &Server, state: &PlatformState, agent_actions: Option<AnyElement>, panels: Panels, cx: &App) -> AnyElement {
-    let Panels { services, stats, k8s, deploy, secrets, provision, backups } = panels;
+    let Panels { services, stats, k8s, deploy, secrets, provision, backups, terminal } = panels;
+    // Maximizada, la terminal se queda con todo el alto.
+    let hidden = terminal.as_ref().is_some_and(|terminal| terminal.read(cx).maximized());
     let theme = cx.theme();
     let (background, foreground) = (theme.background, theme.foreground);
     div()
@@ -37,11 +41,12 @@ pub(crate) fn page(server: &Server, state: &PlatformState, agent_actions: Option
         .bg(background)
         .text_color(foreground)
         .line_height(relative(1.5))
-        .child(header(server, state, cx))
+        .child(header(server, state, terminal.clone(), cx))
         .child(tabs(server, state, cx))
         .child(
             div()
                 .id("server-body")
+                .when(hidden, |body| body.hidden())
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
@@ -58,10 +63,12 @@ pub(crate) fn page(server: &Server, state: &PlatformState, agent_actions: Option
                     ServerTab::Backups => backups.unwrap_or_else(|| pending(cx)),
                 }),
         )
+        .children(terminal)
         .into_any_element()
 }
 
-fn header(server: &Server, platform: &PlatformState, cx: &App) -> impl IntoElement {
+fn header(server: &Server, platform: &PlatformState, terminal: Option<Entity<super::terminal::TerminalPanel>>, cx: &App) -> impl IntoElement {
+    let shell_for = server.clone();
     let theme = cx.theme();
     let (border, muted, mono) = (theme.border, theme.muted_foreground, theme.mono_font_family.clone());
     let state = div()
@@ -96,7 +103,15 @@ fn header(server: &Server, platform: &PlatformState, cx: &App) -> impl IntoEleme
         .child(div().font_family(mono).leading_xs().text_color(muted).child(server.address()))
         .child(state)
         .child(
-            div().ml_auto().child(
+            div().ml_auto().flex().items_center().gap_2().children(terminal.map(|terminal| {
+                Button::new("server-terminal")
+                    .outline()
+                    .small()
+                    .icon(Icon::new(Lucide::SquareTerminal))
+                    .label(tr(cx, "common:servers.terminal"))
+                    .tooltip(tr(cx, "common:servers.terminalTitle"))
+                    .on_click(move |_, window, cx| terminal.update(cx, |terminal, cx| terminal.open(&shell_for, cac_ops::terminal::TerminalTarget::Host, window, cx)))
+            })).child(
                 Button::new("server-refresh")
                     .outline()
                     .small()

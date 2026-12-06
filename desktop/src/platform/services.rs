@@ -41,6 +41,8 @@ pub struct ServicesView {
     /// Cómo acabó el último reinicio: la frase y si falló.
     restart_line: Option<(String, bool)>,
     copied: Option<String>,
+    /// Las terminales del servidor, donde se abre la shell de un servicio.
+    terminal: Option<Entity<super::terminal::TerminalPanel>>,
 }
 
 impl CopiesCells for ServicesView {
@@ -50,6 +52,11 @@ impl CopiesCells for ServicesView {
 }
 
 impl ServicesView {
+    pub fn with_terminal(mut self, terminal: Option<Entity<super::terminal::TerminalPanel>>) -> Self {
+        self.terminal = terminal;
+        self
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let placeholder = tr(cx, "common:servers.filterServices");
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
@@ -58,7 +65,7 @@ impl ServicesView {
                 cx.notify();
             }
         });
-        ServicesView { filter, _filter_changed: filter_changed, logs: LogBox::new(), restart_line: None, copied: None }
+        ServicesView { filter, _filter_changed: filter_changed, logs: LogBox::new(), restart_line: None, copied: None, terminal: None }
     }
 
     fn restart(&mut self, service: SwarmService, cx: &mut Context<Self>) {
@@ -149,6 +156,22 @@ impl ServicesView {
                         });
                     })),
             )
+            // Una shell dentro de su contenedor, en el cajón de terminales.
+            .children(self.terminal.clone().map(|terminal| {
+                let name = service.name.clone();
+                Button::new(SharedString::from(format!("service-shell-{}", service.id)))
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::new(Lucide::Terminal))
+                    .label(tr(cx, "common:servers.shell"))
+                    .tooltip(tr(cx, "common:servers.shellTitle"))
+                    .on_click(move |_, window, cx| {
+                        let platform = Backend::snapshot(cx).read(cx).platform.clone();
+                        let Some(server) = platform.open_server.as_ref().and_then(|id| platform.servers.iter().find(|server| &server.id == id)).cloned() else { return };
+                        let target = cac_ops::terminal::TerminalTarget::Service(name.clone());
+                        terminal.update(cx, |terminal, cx| terminal.open(&server, target, window, cx));
+                    })
+            }))
             // A su despliegue, con él elegido (`DeployDialog` en Tauri).
             .child(
                 Button::new(SharedString::from(format!("service-deploy-{}", service.id)))

@@ -59,6 +59,12 @@ argon2 = "0.5"
 md-5 = "0.10"
 hmac = "0.12"
 
+# La terminal SSH de la app nativa (`terminal`): el pty, el mismo crate y
+# versión que la app de Tauri (`pty.rs`), y la pantalla que allí pinta xterm,
+# aquí `vt100` (MIT, sin dependencias de interfaz).
+portable-pty = "0.9"
+vt100 = "0.16"
+
 [dev-dependencies]
 # Las pruebas de la descarga corren su cliente async; el runtime lo pone
 # quien llama (Tauri, o el core en la app nativa).

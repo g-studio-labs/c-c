@@ -29,6 +29,7 @@ pub mod provision_template;
 pub mod services;
 pub mod stats;
 pub mod ssh_key;
+pub mod terminal;
 pub mod tokens;
 pub mod users;
 
