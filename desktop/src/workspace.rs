@@ -2620,6 +2620,10 @@ impl Render for Workspace {
                             .h_full()
                             .flex_none()
                             .relative()
+                            // Una tecla (Escape al cerrar el campo de nombre) no
+                            // quita el ratón del riel: sin esto gpui calla el hover
+                            // hasta que el ratón se mueva y el panel se pliega.
+                            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
                             .on_hover(cx.listener(|this, over: &bool, _, cx| {
                                 this.over_rail = *over;
                                 cx.notify();
@@ -2657,6 +2661,7 @@ impl Render for Workspace {
                                 .left(px(RAIL_WIDTH))
                                 .occlude()
                                 .shadow_lg()
+                                .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
                                 .on_hover(cx.listener(|this, over: &bool, _, cx| {
                                     this.over_panel = *over;
                                     cx.notify();
