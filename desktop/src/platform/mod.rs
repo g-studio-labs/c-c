@@ -26,6 +26,7 @@ pub mod provision_config;
 pub mod provision_engine;
 pub mod provision_requests;
 pub mod provision_template;
+pub mod requests;
 pub mod services;
 pub mod stats;
 pub mod ssh_key;

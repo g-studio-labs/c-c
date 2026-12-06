@@ -1,7 +1,7 @@
 //! DevTools (`app/src/pages/DevTools.tsx`): las herramientas que corren en
 //! esta máquina, juntas bajo un techo y con su riel. Ninguna toca los datos
-//! del producto. El cliente de peticiones todavía no está en esta app: su
-//! alcance lo decide jose antes de construirlo.
+//! del producto (el cliente de peticiones sólo habla con el servidor para
+//! guardar sus colecciones).
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::tooltip::Tooltip;
@@ -10,6 +10,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::image_tool::ImageToolView;
+use super::requests::RequestsView;
 use super::tokens::TokensView;
 use crate::lang::tr;
 use crate::theme::Leading as _;
@@ -17,6 +18,7 @@ use crate::theme::Leading as _;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tool {
     Image,
+    Requests,
     Tokens,
 }
 
@@ -24,12 +26,13 @@ pub struct DevToolsView {
     tool: Tool,
     rail_open: bool,
     image: Option<Entity<ImageToolView>>,
+    requests: Option<Entity<RequestsView>>,
     tokens: Option<Entity<TokensView>>,
 }
 
 impl DevToolsView {
     pub fn new() -> Self {
-        DevToolsView { tool: Tool::Image, rail_open: true, image: None, tokens: None }
+        DevToolsView { tool: Tool::Image, rail_open: true, image: None, requests: None, tokens: None }
     }
 
     fn entry(&self, id: &'static str, icon: Lucide, label_key: &str, tool: Option<Tool>, cx: &mut Context<Self>) -> AnyElement {
@@ -72,6 +75,7 @@ impl Render for DevToolsView {
         let open = self.rail_open;
         let body = match self.tool {
             Tool::Image => self.image.get_or_insert_with(|| cx.new(|cx| ImageToolView::new(window, cx))).clone().into_any_element(),
+            Tool::Requests => self.requests.get_or_insert_with(|| cx.new(RequestsView::new)).clone().into_any_element(),
             Tool::Tokens => self.tokens.get_or_insert_with(|| cx.new(|cx| TokensView::new(window, cx))).clone().into_any_element(),
         };
         let toggle_tip = tr(cx, if open { "common:devtools.collapse" } else { "common:devtools.expand" });
@@ -123,7 +127,7 @@ impl Render for DevToolsView {
                     .gap_0p5()
                     .leading_sm()
                     .child(self.entry("devtools-image", Lucide::ImageDown, "common:devtools.tools.image", Some(Tool::Image), cx))
-                    .child(self.entry("devtools-requests", Lucide::Send, "common:devtools.tools.requests", None, cx))
+                    .child(self.entry("devtools-requests", Lucide::Send, "common:devtools.tools.requests", Some(Tool::Requests), cx))
                     .child(self.entry("devtools-tokens", Lucide::KeyRound, "common:devtools.tools.tokens", Some(Tool::Tokens), cx)),
             )
             .test_support();
