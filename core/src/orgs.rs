@@ -135,6 +135,10 @@ impl Orgs {
         self.core.inner.orgs.lock().expect("orgs lock").current_org_id = saved.current_org_id;
     }
 
+    pub(crate) fn remember_current(&self) {
+        self.remember();
+    }
+
     fn remember(&self) {
         let saved = Remembered { current_org_id: self.state().current_org_id };
         if let Ok(raw) = serde_json::to_string(&saved) {

@@ -246,3 +246,55 @@ async fn a_role_event_brings_your_new_role() {
     }
     panic!("su papel sigue siendo el de antes");
 }
+
+/// Crear una organización la deja delante y renueva la sesión.
+///
+/// Roturas que atrapa: quedarse mirando la anterior; no renovar el token (la
+/// nueva se abriría vacía para quien la crea); mandar el nombre sin recortar.
+#[tokio::test]
+async fn creating_an_organization_opens_it_with_a_renewed_session() {
+    let (server, core) = rig(json!([org("o1", "admin")])).await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/organizations/"))
+        .and(body_json(json!({ "name": "Nueva" })))
+        .respond_with(ok(org("o2", "admin")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/auth/refresh"))
+        .respond_with(ok(json!({ "accessToken": "new-access", "refreshToken": "new-refresh" })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET")).and(path("/api/v1/organizations/")).respond_with(ok(json!([org("o1", "admin"), org("o2", "admin")]))).mount(&server).await;
+    Mock::given(method("GET")).and(path("/api/v1/task-spaces/")).respond_with(ok(json!([]))).mount(&server).await;
+
+    let created = core.orgs().create_organization("  Nueva  ").await.unwrap();
+
+    assert_eq!(created.id, "o2");
+    assert_eq!(core.orgs().state().current_org_id.as_deref(), Some("o2"));
+    assert_eq!(core.access_token().as_deref(), Some("new-access"));
+}
+
+/// La sala general se ofrece sólo a quien administra y mientras no exista.
+///
+/// Roturas que atrapa: ofrecerla a un miembro; seguir ofreciéndola con la
+/// sala ya abierta; no mandar el `orgId`.
+#[tokio::test]
+async fn the_general_room_is_offered_only_to_an_admin_while_it_is_missing() {
+    let space = |id: &str, kind: Option<&str>| json!({ "id": id, "orgId": "o1", "name": id, "color": "#888", "kind": kind, "folders": [], "lists": [], "people": [] });
+    let (server, core) = rig(json!([org("o1", "admin")])).await;
+    let listing = Mock::given(method("GET")).and(path("/api/v1/task-spaces/")).respond_with(ok(json!([space("s1", None)]))).up_to_n_times(1).mount_as_scoped(&server).await;
+    core.tree().load("o1").await;
+    drop(listing);
+    assert!(core.tree().can_open_general_room());
+
+    Mock::given(method("POST")).and(path("/api/v1/task-spaces/general")).and(body_json(json!({ "orgId": "o1" }))).respond_with(ok(json!({}))).expect(1).mount(&server).await;
+    Mock::given(method("GET")).and(path("/api/v1/task-spaces/")).respond_with(ok(json!([space("g", Some("general")), space("s1", None)]))).mount(&server).await;
+    core.tree().open_general_room().await.unwrap();
+    assert!(!core.tree().can_open_general_room());
+
+    let (_server, member) = rig(json!([org("o1", "member")])).await;
+    assert!(!member.tree().can_open_general_room());
+}

@@ -16,6 +16,7 @@ use gpui_kit::component::{ActiveTheme, Icon, IconName, Side, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::create_org::{CreateOrgClosed, CreateOrgDialog};
 use crate::account::{AccountNotice, PasswordClosed, PasswordDialog, ProfileView};
 use crate::backend::Backend;
 use crate::chat::ChatView;
@@ -236,6 +237,7 @@ pub struct Workspace {
     /// «Cambiar contraseña», abierto encima de todo. Uno nuevo cada vez: lo
     /// escrito en una vez no sigue en la siguiente.
     pub(crate) password: Option<(Entity<PasswordDialog>, Subscription)>,
+    create_org: Option<(Entity<CreateOrgDialog>, Subscription)>,
     pub(crate) notice_prefs: Option<(Entity<crate::notice_prefs::PrefsDialog>, Subscription)>,
     /// Lo que dice el menú de la cuenta de lo último que se hizo desde él
     /// (la contraseña cambiada): esta app no tiene avisos flotantes.
@@ -383,6 +385,7 @@ impl Workspace {
             account_menu_open: false,
             _on_connect: on_connect,
             password: None,
+            create_org: None,
             notice_prefs: None,
             account_notice: None,
         }
@@ -454,6 +457,18 @@ impl Workspace {
             Some(Aside::Profile(view)) => Some(view.clone()),
             _ => None,
         }
+    }
+
+    /// Abre «Crear una organización» encima de todo.
+    fn open_create_org(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = cx.new(|cx| CreateOrgDialog::new(window, cx));
+        let closed = cx.subscribe_in(&dialog, window, |this, _, _: &CreateOrgClosed, window, cx| {
+            this.create_org = None;
+            window.focus(&this.focus_anchor, cx);
+            cx.notify();
+        });
+        self.create_org = Some((dialog, closed));
+        cx.notify();
     }
 
     /// Abre «Cambiar contraseña» encima de todo, y cierra el menú.
@@ -1889,7 +1904,8 @@ impl Workspace {
         let label = tr(cx, "common:misc.organizations");
         let track = self.panel_menu_tracker("org-switch".into(), cx);
         let mark = self.panel_menu_mark("org-switch".into());
-        Button::new("org-switch").ghost().w_full().h(px(48.)).p_2().child(face).child(mark).dropdown_menu(move |menu, _, _| {
+        let opener = cx.entity().downgrade();
+        Button::new("org-switch").ghost().w_full().h(px(48.)).p_2().child(face).child(mark).dropdown_menu(move |menu, _, cx| {
             let mut menu = menu.min_w(px(224.)).check_side(Side::Right).label(label.clone());
             for org in &orgs.orgs {
                 let id = org.id.clone();
@@ -1900,20 +1916,14 @@ impl Workspace {
                         .on_click(move |_, _, cx| Self::switch_org(id.clone(), cx)),
                 );
             }
-            // Está donde en la app de siempre; aquí todavía no crea nada, y
-            // lo dice al pasar el ratón.
-            menu.separator().item(PopupMenuItem::element(|_, cx| {
-                let not_yet = tr(cx, "common:misc.notInThisApp");
-                div()
-                    .id("org-create")
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(Icon::new(IconName::Plus).small())
-                    .child(tr(cx, "common:misc.createOrg"))
-                    .tooltip(move |window, cx| Tooltip::new(not_yet.clone()).build(window, cx))
-                    .test_support()
-            }))
+            let opener = opener.clone();
+            menu.separator().item(
+                PopupMenuItem::new(tr(cx, "common:misc.createOrg"))
+                    .icon(Icon::new(IconName::Plus))
+                    .on_click(move |_, window, cx| {
+                        opener.update(cx, |this, cx| this.open_create_org(window, cx)).ok();
+                    }),
+            )
         })
         .on_open_change(track)
     }
@@ -2430,6 +2440,7 @@ impl Render for Workspace {
         let meeting_start = self.render_meeting_start(&voice, cx);
         let lobby_card = self.render_lobby_card(&voice, stage_shown, cx);
         let password = self.password.as_ref().map(|(dialog, _)| dialog.clone());
+        let create_org = self.create_org.as_ref().map(|(dialog, _)| dialog.clone());
         let notice_prefs = self.notice_prefs.as_ref().map(|(dialog, _)| dialog.clone());
         let audio_report = self.audio_report.as_ref().map(|(dialog, _)| dialog.clone());
         // Un clic en el panel que lleva a otra cosa cierra la pantalla de al
@@ -2592,6 +2603,7 @@ impl Render for Workspace {
                     .child(self.updater.clone())
                     .children(self.render_account_notice(cx))
                     .children(password.map(|dialog| div().id("password-over").absolute().inset_0().child(dialog)))
+                    .children(create_org.map(|dialog| div().id("create-org-over").absolute().inset_0().child(dialog)))
                     .children(notice_prefs.map(|dialog| div().id("notice-prefs-over").absolute().inset_0().child(dialog)))
                     .children(audio_report.map(|dialog| div().id("voice-report-over").absolute().inset_0().child(dialog)))
                     .children(picker.map(|picker| div().id("new-conversation-over").absolute().inset_0().child(picker)))
