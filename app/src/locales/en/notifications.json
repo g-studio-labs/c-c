@@ -97,5 +97,15 @@
     "back": "{{device}} is sending again",
     "unhealthy": "{{device}} needs attention",
     "healthy": "{{device}} is healthy again"
+  },
+  "alert": {
+    "reportNew": "New report",
+    "reportFiled": "A new report was filed",
+    "replyNew": "New reply",
+    "replyReporter": "The reporter replied",
+    "replyClient": "The client's app replied",
+    "replyTeam": "Someone on the team replied",
+    "meetingNow": "Starting now",
+    "meetingNowIn": "Starting now in #{{channel}}"
   }
 }

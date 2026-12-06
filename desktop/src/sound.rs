@@ -67,6 +67,12 @@ pub fn after_notice(kind: NoticeKind, cx: &mut App) {
     }
 }
 
+/// Lo mismo para un aviso que no es de una conversación: las dos notas, que
+/// son para lo que te toca a ti.
+pub fn after_alert(cx: &mut App) {
+    after_notice(NoticeKind::Mention, cx);
+}
+
 /// La salida de audio de la máquina, en un hilo suyo que se arranca con el
 /// primer tono. El timbre va en otro: dura lo que dure la llamada y no puede
 /// hacer esperar a un aviso.

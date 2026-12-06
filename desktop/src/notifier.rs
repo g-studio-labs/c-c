@@ -23,6 +23,9 @@ use crate::lang::locale;
 #[derive(Default)]
 struct Notifier {
     targets: HashMap<SharedString, NoticeTarget>,
+    /// Los avisos que no son de una conversación (un reporte, una reunión):
+    /// su enlace y su organización.
+    links: HashMap<SharedString, (String, Option<String>)>,
 }
 
 /// Te llaman: el aviso del sistema, sin sonido propio (ya suena el timbre).
@@ -91,6 +94,19 @@ pub fn install(cx: &mut App) {
     cx.on_system_notification_response(respond);
 }
 
+/// Enseña un aviso del sistema que no es de una conversación. Pulsarlo trae
+/// la app al frente y, si trae enlace, abre donde lleva.
+pub(crate) fn show_alert(alert: cac_core::SystemAlert, cx: &mut App) {
+    let language = locale(cx);
+    let tag = SharedString::from(alert.tag.clone());
+    let notification = SystemNotification { tag: tag.clone(), title: alert.title(language).into(), body: alert.body(language).into(), actions: Vec::new() };
+    if !alert.link.is_empty() {
+        cx.global_mut::<Notifier>().links.insert(tag, (alert.link, alert.org_id));
+    }
+    cx.show_system_notification(notification);
+    crate::sound::after_alert(cx);
+}
+
 /// Enseña un aviso que el core decidió dar.
 pub(crate) fn show(announcement: Announcement, cx: &mut App) {
     let language = locale(cx);
@@ -127,10 +143,15 @@ pub(crate) fn bring_to_front(cx: &mut App) {
 fn respond(response: SystemNotificationResponse, cx: &mut App) {
     let ring = response.tag.starts_with("ring:") || response.tag.starts_with("knock:");
     let target = cx.try_global::<Notifier>().and_then(|notifier| notifier.targets.get(&response.tag).cloned());
-    if target.is_none() && !ring {
+    let alert = cx.try_global::<Notifier>().and_then(|notifier| notifier.links.get(&response.tag).cloned());
+    if target.is_none() && alert.is_none() && !ring {
         return;
     }
     bring_to_front(cx);
+    if let Some((link, org_id)) = alert {
+        crate::inbox::follow_alert(link, org_id.unwrap_or_default(), cx);
+        return;
+    }
     let Some(target) = target else { return };
     Backend::run(cx, move |core| async move {
         core.notices().open(target).await;

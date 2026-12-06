@@ -102,6 +102,14 @@ pub trait Listener: Send + Sync {
     /// son de cada plataforma. Ya se decidió todo (`notice.rs`): si es nuevo,
     /// si se sigue, si no se tiene delante; aquí sólo se enseña.
     fn announce(&self, _announcement: Announcement) {}
+
+    /// Un aviso del sistema que no es de una conversación (un reporte, una
+    /// reunión, un agente, la telemetría).
+    fn alert(&self, _alert: crate::alerts::SystemAlert) {}
+
+    /// Una línea que se dice dentro de la app: entraste o saliste de una
+    /// organización, o te cambiaron el papel.
+    fn toast(&self, _line: crate::alerts::AlertText) {}
 }
 
 /// Para quien no necesita enterarse (el MCP, una prueba).

@@ -47,6 +47,24 @@ impl AccountNotice {
     }
 }
 
+/// Quién dice una línea junto a la cuenta: el espacio de trabajo, que se apunta
+/// al nacer. Así el core puede decir «te añadieron a X» sin conocer la pantalla.
+struct NoticeSink(Rc<dyn Fn(AccountNotice, &mut App)>);
+
+impl Global for NoticeSink {}
+
+pub(crate) fn on_org_line(cx: &mut App, say: impl Fn(AccountNotice, &mut App) + 'static) {
+    cx.set_global(NoticeSink(Rc::new(say)));
+}
+
+/// Entraste o saliste de una organización, o te cambiaron el papel: se dice
+/// junto a la cuenta y se va sola (el `toast.info` de la web).
+pub(crate) fn say_org_line(line: cac_core::AlertText, cx: &mut App) {
+    let language = crate::lang::locale(cx);
+    let Some(say) = cx.try_global::<NoticeSink>().map(|sink| sink.0.clone()) else { return };
+    say(AccountNotice { key: "", fades: true, line: Some(line.render_org(language)) }, cx);
+}
+
 /// Un campo con su rótulo (`Label`, a `space-y-1.5`) y, debajo, su ayuda.
 fn field(label: String, input: impl IntoElement, help: Option<String>, muted: Hsla) -> Div {
     div()

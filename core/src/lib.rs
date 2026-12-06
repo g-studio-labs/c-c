@@ -40,7 +40,9 @@ pub mod message_to;
 pub mod mywork;
 pub mod nav;
 pub mod notes;
+pub mod alerts;
 pub mod notice;
+pub mod notice_prefs;
 pub mod notice_sound;
 pub mod org_admin;
 pub mod org_basecamp;
@@ -134,6 +136,8 @@ pub use mywork::{
     week_start, week_title, week_view, weekday_name, CalendarChip, CalendarCursor, CalendarDay, CalendarView, CalendarWeek, MonthView,
     ToneCount, WeekSummary, WeekView, CALENDAR_TONES,
 };
+pub use alerts::{alert_for, org_line, AlertText, AlertVar, SystemAlert};
+pub use notice_prefs::{pref_rows, NotificationPrefs, PrefKey, PrefRow, PrefsHandle, PREF_KEYS};
 pub use notice::{channel_notice, direct_notice, Announcement, NoticeKind, NoticeTarget, Notices, Viewer};
 pub use inbox::{group_key_of, inbox_panel, link_target, time_ago, GroupTally, Inbox, InboxFeed, InboxGroup, InboxIcon, InboxItem, InboxPanel, InboxRow, InboxState, InboxTab, InboxTarget, InboxTone, INBOX_TABS};
 pub use inbox_peek::{notice_message, peek_path, previews_wanted, quick_lines, row_preview, with_previews, PreviewWanted, QuickLine, PEEK_LIMIT};
@@ -320,6 +324,7 @@ pub(crate) struct Inner {
     pub(crate) comms_reloads: std::sync::atomic::AtomicU64,
     pub(crate) chat: Mutex<chat::ChatData>,
     pub(crate) notices: Mutex<notice::NoticeData>,
+    pub(crate) prefs: Mutex<notice_prefs::PrefsData>,
     pub(crate) inbox: Mutex<inbox::InboxData>,
     /// Cuántas veces se ha pedido volver a traer la bandeja: ver
     /// `Inbox::reload_soon`.
@@ -393,6 +398,7 @@ impl Core {
                 comms_reloads: std::sync::atomic::AtomicU64::new(0),
                 chat: Mutex::new(chat::ChatData::default()),
                 notices: Mutex::new(notice::NoticeData::default()),
+                prefs: Mutex::new(notice_prefs::PrefsData::default()),
                 inbox: Mutex::new(inbox::InboxData::default()),
                 inbox_reloads: std::sync::atomic::AtomicU64::new(0),
                 requests: Mutex::new(requests::RequestsData::default()),
