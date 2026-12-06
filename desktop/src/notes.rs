@@ -530,7 +530,7 @@ impl NotesView {
                             .flex()
                             .gap_4()
                             .when(shows_box, |this| {
-                                this.child(div().id("note-edit-box").flex_1().min_w_0().min_h_0().flex().flex_col().child(MarkdownEditor::new("note-edit", &self.body).fill().placeholder(tr(cx, "work:notes.writePlaceholder"))))
+                                this.child(div().id("note-edit-box").flex_1().min_w_0().min_h_0().flex().flex_col().child(MarkdownEditor::new("note-edit", &self.body).menus(cac_core::MenuKinds::ALL).fill().placeholder(tr(cx, "work:notes.writePlaceholder"))))
                             })
                             .when(shows_preview, |this| this.child(preview)),
                     )

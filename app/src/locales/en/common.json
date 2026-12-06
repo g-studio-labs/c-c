@@ -181,6 +181,14 @@
     "checklist": "Checklist",
     "quote": "Quote",
     "table": "Table",
+    "slash": {
+      "heading1": "Heading 1",
+      "heading2": "Heading 2",
+      "heading3": "Heading 3",
+      "codeBlock": "Code block",
+      "diagram": "Diagram (Mermaid)",
+      "noCardsMatch": "No task by that name"
+    },
     "collapsible": "Collapsible section",
     "link": "Link",
     "attachFile": "Attach file",
