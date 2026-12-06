@@ -78,6 +78,7 @@
   "noListInChannel": "This channel has no list to put it in",
   "createTaskPick": "Create a task…",
   "saveToDocsPick": "Save to the project docs…",
+  "saveAsDecisionPick": "Record as a decision…",
   "pickList": "Choose a list",
   "pickTab": "Choose where to save it",
   "searchLists": "Search for a list",

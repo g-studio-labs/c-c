@@ -26,6 +26,33 @@ const WIDTH: f32 = 576.;
 
 pub struct PaletteClosed;
 
+/// Lo que se puede hacer desde aquí, en vez de buscar: con la caja vacía
+/// (`CommandPalette.tsx`, `ACCIONES`). Cada una entrega a la pantalla que ya
+/// sabe hacerlo; no se crea nada en la paleta.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PaletteAction {
+    NewTask,
+    NewSpace,
+}
+
+pub const PALETTE_ACTIONS: [(PaletteAction, &str, Lucide); 2] = [
+    (PaletteAction::NewTask, "common:palette.newTask", Lucide::Plus),
+    (PaletteAction::NewSpace, "common:palette.newSpace", Lucide::Boxes),
+];
+
+/// Cuántas filas se mueven con las flechas: las acciones con la caja sin
+/// preguntar, los aciertos si no.
+pub fn selectable_rows(ready: bool, hits: usize) -> usize {
+    if ready {
+        hits
+    } else {
+        PALETTE_ACTIONS.len()
+    }
+}
+
+pub struct PaletteChose(pub PaletteAction);
+impl EventEmitter<PaletteChose> for SearchPalette {}
+
 pub struct SearchPalette {
     field: Entity<InputState>,
     focus: FocusHandle,
@@ -137,7 +164,7 @@ impl SearchPalette {
     }
 
     fn move_highlight(&mut self, by: isize, cx: &mut Context<Self>) {
-        let rows = self.rows(cx).len();
+        let rows = selectable_rows(search_ready(&self.query(cx)), self.rows(cx).len());
         self.highlight = (self.highlight as isize + by).clamp(0, rows.saturating_sub(1) as isize) as usize;
         self.scroll.scroll_to_item(self.highlight);
         cx.notify();
@@ -148,7 +175,17 @@ impl SearchPalette {
         crate::links::open(&row.link, cx);
     }
 
+    fn choose_action(&mut self, action: PaletteAction, cx: &mut Context<Self>) {
+        cx.emit(PaletteChose(action));
+    }
+
     fn choose_highlighted(&mut self, cx: &mut Context<Self>) {
+        if !search_ready(&self.query(cx)) {
+            if let Some((action, _, _)) = PALETTE_ACTIONS.get(self.highlight) {
+                self.choose_action(*action, cx);
+            }
+            return;
+        }
         if let Some(row) = self.rows(cx).get(self.highlight).cloned() {
             self.open_row(&row, cx);
         }
@@ -212,6 +249,29 @@ impl Render for SearchPalette {
         let mut index = 0;
         let mut body = div().id("search-results").flex().flex_col().max_h(px(420.)).overflow_y_scroll().track_scroll(&self.scroll).p_1();
         if !ready {
+            let (accent, foreground) = (cx.theme().accent, cx.theme().foreground);
+            for (index, (action, key, icon)) in PALETTE_ACTIONS.iter().enumerate() {
+                let action = *action;
+                body = body.child(
+                    div()
+                        .id(SharedString::from(format!("palette-action-{index}")))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py_1p5()
+                        .rounded(px(4.))
+                        .leading_sm()
+                        .text_color(foreground)
+                        .cursor_pointer()
+                        .when(index == self.highlight, |this| this.bg(accent))
+                        .hover(move |style| style.bg(accent))
+                        .child(div().flex_none().text_color(muted).child(Icon::new(*icon).size_3p5()))
+                        .child(tr(cx, key))
+                        .on_click(cx.listener(move |this, _, _, cx| this.choose_action(action, cx)))
+                        .test_support(),
+                );
+            }
             body = body.child(div().px_3().py_3().text_center().leading_xs().text_color(muted).child(tr(cx, "common:palette.typeTwoLetters")));
         } else if sections.is_empty() && !self.loading {
             body = body.child(div().id("search-empty").px_3().py_6().text_center().leading_xs().text_color(muted).child(tr(cx, "common:palette.nothingFound")));
@@ -288,5 +348,22 @@ impl Render for SearchPalette {
                     )
                     .child(body),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{selectable_rows, PaletteAction, PALETTE_ACTIONS};
+
+    /// Con la caja sin preguntar las flechas recorren las acciones, no los
+    /// aciertos de una búsqueda anterior que ya no se ven.
+    ///
+    /// Roturas que atrapa: contar los aciertos con la caja vacía (la
+    /// resaltada saldría de las dos acciones); quitar una acción.
+    #[test]
+    fn the_arrows_walk_the_actions_until_something_is_asked() {
+        assert_eq!(selectable_rows(false, 7), 2);
+        assert_eq!(selectable_rows(true, 7), 7);
+        assert_eq!(PALETTE_ACTIONS.map(|(action, _, _)| action), [PaletteAction::NewTask, PaletteAction::NewSpace]);
     }
 }

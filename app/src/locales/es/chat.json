@@ -78,6 +78,7 @@
   "noListInChannel": "Este canal no tiene una lista donde guardarlo",
   "createTaskPick": "Crear una tarea…",
   "saveToDocsPick": "Guardar en la documentación…",
+  "saveAsDecisionPick": "Registrar como decisión…",
   "pickList": "Elige una lista",
   "pickTab": "Elige dónde guardarlo",
   "searchLists": "Buscar una lista",

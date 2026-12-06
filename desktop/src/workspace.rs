@@ -228,6 +228,7 @@ pub struct Workspace {
     /// El buscador de la barra (⌘K), mientras está abierto.
     palette: Option<Entity<crate::search::SearchPalette>>,
     _on_palette: Option<Subscription>,
+    _on_palette_action: Option<Subscription>,
     /// El aviso de versión nueva de la app (`updater.rs`).
     updater: Entity<UpdateNotice>,
     /// El menú de la cuenta, abierto. Lo lleva esta vista y no el menú para
@@ -383,6 +384,7 @@ impl Workspace {
             connect_open: false,
             palette: None,
             _on_palette: None,
+            _on_palette_action: None,
             updater,
             account_menu_open: false,
             _on_connect: on_connect,
@@ -401,15 +403,43 @@ impl Workspace {
             return;
         }
         let palette = cx.new(|cx| crate::search::SearchPalette::new(window, cx));
-        self._on_palette = Some(cx.subscribe_in(&palette, window, |this, _, _: &crate::search::PaletteClosed, window, cx| this.close_search(window, cx)));
+        let closed = cx.subscribe_in(&palette, window, |this, _, _: &crate::search::PaletteClosed, window, cx| this.close_search(window, cx));
+        let chose = cx.subscribe_in(&palette, window, |this, _, chose: &crate::search::PaletteChose, window, cx| this.run_palette_action(chose.0, window, cx));
+        self._on_palette = Some(closed);
+        self._on_palette_action = Some(chose);
         palette.update(cx, |palette, cx| palette.opened(window, cx));
         self.palette = Some(palette);
+        cx.notify();
+    }
+
+    /// «Tarea nueva» lleva a Mi trabajo con su fila abierta; «Espacio nuevo»
+    /// abre el nombre al final del árbol, que es quien sabe dónde va.
+    fn run_palette_action(&mut self, action: crate::search::PaletteAction, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_search(window, cx);
+        match action {
+            crate::search::PaletteAction::NewTask => {
+                self.leave_aside();
+                Backend::core(cx).show_all_work();
+                let my_work = self.my_work.clone();
+                my_work.update(cx, |view, cx| {
+                    if view.new_task.is_none() {
+                        view.toggle_new_task(window, cx);
+                    }
+                });
+            }
+            crate::search::PaletteAction::NewSpace => {
+                if Backend::core(cx).tree().can_edit() {
+                    self.start_naming(Naming::NewSpace, window, cx);
+                }
+            }
+        }
         cx.notify();
     }
 
     fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette = None;
         self._on_palette = None;
+        self._on_palette_action = None;
         window.focus(&self.focus_anchor, cx);
         cx.notify();
     }

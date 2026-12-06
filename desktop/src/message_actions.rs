@@ -49,6 +49,7 @@ const RECENT_LISTS: usize = 5;
 pub(crate) enum MoveKind {
     Task,
     Docs,
+    Decision,
 }
 
 /// El selector abierto de un mensaje: elegir la lista (con búsqueda) y, para
@@ -74,6 +75,7 @@ pub struct MoveTo {
 pub(crate) enum MoreEntry {
     CreateTask,
     SaveToDocs,
+    SaveAsDecision,
     Nothing,
 }
 
@@ -81,7 +83,7 @@ pub(crate) fn more_entries(targets: &[Destination]) -> Vec<MoreEntry> {
     if targets.is_empty() {
         vec![MoreEntry::Nothing]
     } else {
-        vec![MoreEntry::CreateTask, MoreEntry::SaveToDocs]
+        vec![MoreEntry::CreateTask, MoreEntry::SaveToDocs, MoreEntry::SaveAsDecision]
     }
 }
 
@@ -203,6 +205,24 @@ impl ChatView {
         .detach();
     }
 
+    /// Abre el formulario de la decisión con el mensaje como procedencia.
+    pub(crate) fn decision_from_message(&mut self, message: String, list_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(conversation) = self.conversation() else { return };
+        let target = crate::decision_form::DecisionTarget::Message { conversation, message_id: message, list_id };
+        let form = cx.new(|cx| crate::decision_form::DecisionForm::new(target, window, cx));
+        let closed = cx.subscribe_in(&form, window, |this, _, event: &crate::decision_form::DecisionClosed, window, cx| {
+            this.decision = None;
+            this.composer.field.update(cx, |field, cx| field.focus(window, cx));
+            if matches!(event, crate::decision_form::DecisionClosed::Saved) {
+                let said = tr(cx, "work:decisions.saved");
+                this.say(said, cx);
+            }
+            cx.notify();
+        });
+        self.decision = Some((form, closed));
+        cx.notify();
+    }
+
     /// Abre el selector de lista para pasar un mensaje a tarea o a la
     /// documentación. Con una sola lista no hay nada que elegir: la tarea se
     /// crea ya y la documentación pasa directa a la pestaña.
@@ -217,6 +237,11 @@ impl ChatView {
         if let (Some(list_id), MoveKind::Task) = (&only, kind) {
             self.remember_list(list_id);
             self.task_from_message(message, list_id.clone(), window, cx);
+            return;
+        }
+        if let (Some(list_id), MoveKind::Decision) = (&only, kind) {
+            self.remember_list(list_id);
+            self.decision_from_message(message, list_id.clone(), window, cx);
             return;
         }
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr(cx, "chat:searchLists")));
@@ -266,12 +291,16 @@ impl ChatView {
                 window.focus(&moving.focus, cx);
                 cx.notify();
             }
-            MoveKind::Task => {
-                let message = moving.message.clone();
+            MoveKind::Task | MoveKind::Decision => {
+                let (message, kind) = (moving.message.clone(), moving.kind);
                 self.moving = None;
                 self.composer.field.update(cx, |field, cx| field.focus(window, cx));
                 self.remember_list(&list_id);
-                self.task_from_message(message, list_id, window, cx);
+                if kind == MoveKind::Task {
+                    self.task_from_message(message, list_id, window, cx);
+                } else {
+                    self.decision_from_message(message, list_id, window, cx);
+                }
             }
         }
     }
@@ -518,7 +547,7 @@ impl ChatView {
     fn render_more(&self, id: &str, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let conversation = self.conversation().filter(|conversation| matches!(conversation, Conversation::Channel { .. }))?;
         let targets = Backend::core(cx).chat().work_targets(&conversation);
-        let (create, save, nothing) = (tr(cx, "chat:createTaskPick"), tr(cx, "chat:saveToDocsPick"), tr(cx, "chat:noListInChannel"));
+        let (create, save, decide, nothing) = (tr(cx, "chat:createTaskPick"), tr(cx, "chat:saveToDocsPick"), tr(cx, "chat:saveAsDecisionPick"), tr(cx, "chat:noListInChannel"));
         let view = cx.entity().downgrade();
         let message = id.to_string();
         Some(
@@ -536,6 +565,7 @@ impl ChatView {
                             }
                             MoreEntry::CreateTask => (create.clone(), MoveKind::Task),
                             MoreEntry::SaveToDocs => (save.clone(), MoveKind::Docs),
+                            MoreEntry::SaveAsDecision => (decide.clone(), MoveKind::Decision),
                         };
                         let (view, message) = (view.clone(), message.clone());
                         menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
@@ -764,7 +794,7 @@ mod tests {
     /// o de más; dejar un menú vacío cuando no hay listas.
     #[test]
     fn the_more_menu_has_a_fixed_number_of_rows() {
-        let two = [MoreEntry::CreateTask, MoreEntry::SaveToDocs];
+        let two = [MoreEntry::CreateTask, MoreEntry::SaveToDocs, MoreEntry::SaveAsDecision];
         for count in [1, 2, 6, 30] {
             assert_eq!(more_entries(&lists(count)), two, "{count} listas");
         }
