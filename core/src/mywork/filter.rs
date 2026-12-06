@@ -17,11 +17,16 @@ pub struct TaskFilter {
     /// En «Mi trabajo» el responsable llega por nombre, y hace de id.
     pub assignee: String,
     pub priority: String,
+    /// El id de la etiqueta.
+    pub tag: String,
+    /// La clasificación de un reporte (`bug`, `ui`…).
+    pub category: String,
+    pub area: String,
 }
 
 impl TaskFilter {
     pub fn is_filtering(&self) -> bool {
-        [&self.query, &self.assignee, &self.priority].iter().any(|v| !v.trim().is_empty())
+        [&self.query, &self.assignee, &self.priority, &self.tag, &self.category, &self.area].iter().any(|v| !v.trim().is_empty())
     }
 }
 
@@ -70,6 +75,15 @@ pub fn matches_filter(task: &OpenTask, filter: &TaskFilter) -> bool {
     if !filter.priority.is_empty() && canonical_priority(&task.priority) != filter.priority {
         return false;
     }
+    if !filter.tag.is_empty() && !task.tags.iter().any(|tag| tag.id == filter.tag) {
+        return false;
+    }
+    if !filter.category.is_empty() && task.category != filter.category {
+        return false;
+    }
+    if !filter.area.is_empty() && task.area != filter.area {
+        return false;
+    }
     true
 }
 
@@ -95,6 +109,11 @@ pub struct FilterOptions {
     /// Si alguna tarea no tiene responsable: entonces se ofrece «sin asignar».
     pub unassigned: bool,
     pub priorities: Vec<String>,
+    /// Las etiquetas que alguna tarea lleva, por nombre. Con una basta: separa
+    /// las que la llevan de las que no.
+    pub tags: Vec<AssigneeOption>,
+    pub categories: Vec<String>,
+    pub areas: Vec<String>,
 }
 
 /// Los responsables son los miembros de la organización, no los de las tareas
@@ -117,7 +136,21 @@ pub fn filter_options(tasks: &[OpenTask], members: &[OrgMember], filter: &TaskFi
     }
     let mut unassigned = false;
     let mut priorities: Vec<&str> = Vec::new();
+    let mut tags: Vec<AssigneeOption> = Vec::new();
+    let mut categories: Vec<String> = Vec::new();
+    let mut areas: Vec<String> = Vec::new();
     for task in tasks {
+        for tag in &task.tags {
+            if !tags.iter().any(|known| known.value == tag.id) {
+                tags.push(AssigneeOption { value: tag.id.clone(), label: tag.name.clone() });
+            }
+        }
+        if !task.category.is_empty() && !categories.contains(&task.category) {
+            categories.push(task.category.clone());
+        }
+        if !task.area.is_empty() && !areas.contains(&task.area) {
+            areas.push(task.area.clone());
+        }
         match task.assignee.as_deref() {
             Some(name) if !people.iter().any(|known| known.value == name) => {
                 people.push(AssigneeOption { value: name.to_string(), label: name.to_string() })
@@ -131,6 +164,20 @@ pub fn filter_options(tasks: &[OpenTask], members: &[OrgMember], filter: &TaskFi
         }
     }
     people.sort_by_key(|person| fold(&person.label));
+    tags.sort_by_key(|tag| fold(&tag.label));
+    categories.sort();
+    areas.sort();
+    // Lo elegido se ofrece siempre: sin eso, el desplegable desaparecería con
+    // el filtro puesto y no habría cómo quitarlo.
+    if !filter.tag.is_empty() && !tags.iter().any(|known| known.value == filter.tag) {
+        tags.push(AssigneeOption { value: filter.tag.clone(), label: filter.tag.clone() });
+    }
+    if !filter.category.is_empty() && !categories.contains(&filter.category) {
+        categories.push(filter.category.clone());
+    }
+    if !filter.area.is_empty() && !areas.contains(&filter.area) {
+        areas.push(filter.area.clone());
+    }
     let offer = |count: usize, chosen: &str| count >= 2 || !chosen.is_empty();
     FilterOptions {
         assignees: if offer(people.len() + usize::from(unassigned), &filter.assignee) { people } else { Vec::new() },
@@ -140,6 +187,9 @@ pub fn filter_options(tasks: &[OpenTask], members: &[OrgMember], filter: &TaskFi
         } else {
             Vec::new()
         },
+        tags,
+        categories,
+        areas,
     }
 }
 
@@ -303,5 +353,42 @@ mod tests {
         assert!(!TaskFilter::default().is_filtering());
         assert!(!query("   ").is_filtering());
         assert!(query("x").is_filtering());
+    }
+    fn classified(seq: i64, tag: Option<(&str, &str)>, category: &str, area: &str) -> OpenTask {
+        let mut task = task(seq, "t", "low", None);
+        task.tags = tag.map(|(id, name)| crate::task::TaskTag { id: id.into(), name: name.into(), ..Default::default() }).into_iter().collect();
+        task.category = category.into();
+        task.area = area.into();
+        task
+    }
+
+    /// Roturas que atrapa: filtrar la etiqueta por nombre y no por id; no
+    /// mirar la clase o el área; que «quitar filtros» no cuente los nuevos.
+    #[test]
+    fn tag_kind_and_area_each_narrow_the_list() {
+        let tagged = classified(1, Some(("g1", "Urgente")), "bug", "login");
+        let plain = classified(2, None, "ui", "");
+        let by_tag = TaskFilter { tag: "g1".into(), ..TaskFilter::default() };
+        assert!(matches_filter(&tagged, &by_tag) && !matches_filter(&plain, &by_tag));
+        let by_kind = TaskFilter { category: "bug".into(), ..TaskFilter::default() };
+        assert!(matches_filter(&tagged, &by_kind) && !matches_filter(&plain, &by_kind));
+        let by_area = TaskFilter { area: "login".into(), ..TaskFilter::default() };
+        assert!(matches_filter(&tagged, &by_area) && !matches_filter(&plain, &by_area));
+        assert!(by_tag.is_filtering() && by_kind.is_filtering() && by_area.is_filtering());
+    }
+
+    /// Roturas que atrapa: pedir dos valores para ofrecer etiqueta, clase o
+    /// área (con uno basta, separa lo que la lleva de lo que no); ofrecer
+    /// valores vacíos; perder lo elegido cuando ya no hay tareas con él.
+    #[test]
+    fn tag_kind_and_area_are_offered_with_one_value_and_a_chosen_one_stays() {
+        let tasks = [classified(1, Some(("g1", "Urgente")), "bug", "login"), classified(2, None, "", "")];
+        let options = filter_options(&tasks, &[], &TaskFilter::default());
+        assert_eq!(options.tags, [AssigneeOption { value: "g1".into(), label: "Urgente".into() }]);
+        assert_eq!((options.categories.as_slice(), options.areas.as_slice()), (&["bug".to_string()][..], &["login".to_string()][..]));
+        let none = filter_options(&[classified(3, None, "", "")], &[], &TaskFilter::default());
+        assert!(none.tags.is_empty() && none.categories.is_empty() && none.areas.is_empty());
+        let kept = filter_options(&[], &[], &TaskFilter { category: "bug".into(), ..TaskFilter::default() });
+        assert_eq!(kept.categories, ["bug"]);
     }
 }

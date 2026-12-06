@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use cac_core::{
-    can_edit_tree, clean_node_name, delete_notice, node_menu, text, tree_edit_phrase, ApiError, Config, Core, Locale, Looking, NoListener, NodeAction,
+    can_edit_tree, clean_node_name, delete_notice, list_step_body, node_menu, space_choices, text, tree_edit_phrase, ApiError, Config, Core, Locale, Looking, NoListener, NodeAction,
     NodeKind, ScopeKind, SpaceTree, Storage, TreeEditError, MAX_NODE_NAME,
 };
 use serde_json::{json, Value};
@@ -135,10 +135,10 @@ fn spaces(tree: Value) -> Vec<SpaceTree> {
 /// no se conoce.
 #[test]
 fn the_menu_offers_what_each_node_and_role_can_do() {
-    use NodeAction::{Delete, NewFolder, NewList, OpenDocs, Rename};
-    assert_eq!(node_menu(NodeKind::Space, true), [OpenDocs, NewFolder, NewList, Rename, Delete]);
-    assert_eq!(node_menu(NodeKind::Folder, true), [OpenDocs, NewFolder, NewList, Rename, Delete]);
-    assert_eq!(node_menu(NodeKind::List, true), [OpenDocs, Rename, Delete]);
+    use NodeAction::{Delete, Duplicate, MoveDown, MoveToSpace, MoveUp, NewFolder, NewList, OpenDocs, Rename, Sort};
+    assert_eq!(node_menu(NodeKind::Space, true), [OpenDocs, NewFolder, NewList, Rename, MoveUp, MoveDown, Sort, Delete]);
+    assert_eq!(node_menu(NodeKind::Folder, true), [OpenDocs, NewFolder, NewList, Rename, MoveUp, MoveDown, Duplicate, Sort, MoveToSpace, Delete]);
+    assert_eq!(node_menu(NodeKind::List, true), [OpenDocs, Rename, MoveUp, MoveDown, MoveToSpace, Delete]);
     for kind in [NodeKind::Space, NodeKind::Folder, NodeKind::List] {
         assert_eq!(node_menu(kind, false), [OpenDocs]);
     }
@@ -492,4 +492,74 @@ async fn opening_a_branch_to_create_inside_is_remembered() {
     let again = Core::new(Config::new(rig.server.uri()), rig.storage.clone(), Arc::new(NoListener)).unwrap();
     again.tree().load("o1").await;
     assert_eq!(open(&again, "f-a"), Some(true), "al volver a arrancar la carpeta está plegada");
+}
+
+// ── Reordenar ───────────────────────────────────────────────────────────
+
+/// Una lista sube y baja entre sus hermanas diciendo delante o detrás de
+/// cuál va, y de qué carpeta cuelga; en el borde no pide nada.
+///
+/// Roturas que atrapa: confundir subir con bajar (`beforeId` por `afterId`);
+/// olvidar de qué carpeta cuelga (la lista saltaría al espacio); pedir un
+/// movimiento en el borde; mirar sólo las listas del espacio y no las de las
+/// carpetas.
+#[test]
+fn a_list_steps_between_its_siblings_and_stops_at_the_edge() {
+    let tree = spaces(json!([{
+        "id": "s", "orgId": "o1", "name": "S", "folders": [{
+            "id": "f", "name": "F", "folders": [],
+            "lists": [{ "id": "a", "name": "A" }, { "id": "b", "name": "B" }, { "id": "c", "name": "C" }],
+        }],
+        "lists": [{ "id": "x", "name": "X" }, { "id": "y", "name": "Y" }],
+    }]));
+    assert_eq!(list_step_body(&tree, "b", true), Some(json!({ "beforeId": "a", "folderId": "f" })));
+    assert_eq!(list_step_body(&tree, "b", false), Some(json!({ "afterId": "c", "folderId": "f" })));
+    assert_eq!(list_step_body(&tree, "a", true), None);
+    assert_eq!(list_step_body(&tree, "c", false), None);
+    assert_eq!(list_step_body(&tree, "y", true), Some(json!({ "beforeId": "x", "folderId": null })));
+    assert_eq!(list_step_body(&tree, "nope", true), None);
+}
+
+/// A otro espacio se puede pasar a todos menos al propio y a la sala general.
+///
+/// Roturas que atrapa: ofrecer el espacio donde ya está, ofrecer la sala
+/// general (el servidor la rechaza), o buscar el espacio sólo entre las
+/// listas de arriba y no entre las de las carpetas.
+#[test]
+fn a_node_can_move_to_any_other_space_but_the_general_room() {
+    let general = json!({ "id": "g", "orgId": "o1", "name": "General", "kind": "general", "folders": [], "lists": [] });
+    let tree = spaces(json!([space("a"), space("b"), general]));
+    assert_eq!(space_choices(&tree, NodeKind::List, "deep-a"), [("b".to_string(), "Espacio b".to_string())]);
+    assert_eq!(space_choices(&tree, NodeKind::Folder, "f-b"), [("a".to_string(), "Espacio a".to_string())]);
+}
+
+/// Cada gesto de reordenar le pide al servidor su ruta y vuelve a leer el árbol.
+///
+/// Roturas que atrapa: mandar un espacio o una carpeta sin `dir`; duplicar
+/// sin nombre; no recargar; mandar un movimiento de espacio a uno que no se
+/// ofrece; pedir algo en el borde.
+#[tokio::test]
+async fn reordering_asks_the_server_and_reloads_the_tree() {
+    let rig = rig_with(vec![space("a"), space("b")], vec![space("a"), space("b")]).await;
+    let tree = rig.core.tree();
+
+    tree.step(NodeKind::Space, "b", true).await.unwrap();
+    tree.step(NodeKind::Folder, "f-a", false).await.unwrap();
+    tree.sort_children(NodeKind::Space, "a").await.unwrap();
+    tree.duplicate_folder("f-a").await.unwrap();
+    tree.move_to_space(NodeKind::List, "l-a", "b").await.unwrap();
+    assert!(tree.move_to_space(NodeKind::List, "l-a", "a").await.is_err(), "el propio espacio no se ofrece");
+    tree.step(NodeKind::List, "l-a", true).await.unwrap();
+
+    assert_eq!(
+        rig.writes().await.into_iter().map(|(verb, route, body)| (verb, route, body)).collect::<Vec<_>>(),
+        [
+            ("POST".to_string(), "/api/v1/task-spaces/b/move".to_string(), Some(json!({}))),
+            ("POST".to_string(), "/api/v1/task-folders/f-a/move".to_string(), Some(json!({}))),
+            ("POST".to_string(), "/api/v1/task-spaces/a/sort".to_string(), Some(json!({}))),
+            ("POST".to_string(), "/api/v1/task-folders/f-a/duplicate".to_string(), Some(json!({ "name": "Carpeta copy" }))),
+            ("POST".to_string(), "/api/v1/task-lists/l-a/move-to-space".to_string(), Some(json!({ "spaceId": "b" }))),
+        ]
+    );
+    assert_eq!(rig.reads("/api/v1/task-spaces/").await, 6, "cada cambio vuelve a leer el árbol");
 }

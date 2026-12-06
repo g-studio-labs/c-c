@@ -181,6 +181,13 @@ pub enum NodeAction {
     NewFolder,
     NewList,
     Rename,
+    MoveUp,
+    MoveDown,
+    /// Ordenar A–Z lo que cuelga del nodo.
+    Sort,
+    Duplicate,
+    /// Pasarlo a otro espacio; la pantalla ofrece cuáles (`space_choices`).
+    MoveToSpace,
     Delete,
 }
 
@@ -210,8 +217,64 @@ pub fn node_menu(kind: NodeKind, can_edit: bool) -> Vec<NodeAction> {
     if kind != NodeKind::List {
         actions.extend([NodeAction::NewFolder, NodeAction::NewList]);
     }
-    actions.extend([NodeAction::Rename, NodeAction::Delete]);
+    actions.push(NodeAction::Rename);
+    // El orden es el de los menús de `SpacesNavigator.tsx`. La lista se sube
+    // y se baja aquí porque no hay arrastre.
+    match kind {
+        NodeKind::Space => actions.extend([NodeAction::MoveUp, NodeAction::MoveDown, NodeAction::Sort]),
+        NodeKind::Folder => actions.extend([NodeAction::MoveUp, NodeAction::MoveDown, NodeAction::Duplicate, NodeAction::Sort, NodeAction::MoveToSpace]),
+        NodeKind::List => actions.extend([NodeAction::MoveUp, NodeAction::MoveDown, NodeAction::MoveToSpace]),
+    }
+    actions.push(NodeAction::Delete);
     actions
+}
+
+/// A qué espacios se puede pasar una carpeta o una lista: a todos menos al
+/// que ya está (no hace nada) y a la sala general (no acepta listas ni
+/// carpetas, y el servidor lo rechazaría). Cruzar de espacio es deliberado:
+/// puede cambiar qué cliente ve el trabajo.
+pub fn space_choices(spaces: &[SpaceTree], kind: NodeKind, id: &str) -> Vec<(String, String)> {
+    let current = space_of(spaces, kind, id).map(|space| space.id.as_str());
+    spaces
+        .iter()
+        .filter(|space| !space.is_general() && Some(space.id.as_str()) != current)
+        .map(|space| (space.id.clone(), space.name.clone()))
+        .collect()
+}
+
+/// El cuerpo con el que se sube o se baja una lista un puesto entre sus
+/// hermanas: de dónde cuelga, y delante o detrás de cuál va. `None` si ya
+/// está en el borde (o no está): no hay nada que pedir.
+pub fn list_step_body(spaces: &[SpaceTree], id: &str, up: bool) -> Option<serde_json::Value> {
+    fn step(siblings: &[ListSummary], id: &str, up: bool) -> Option<serde_json::Value> {
+        let at = siblings.iter().position(|list| list.id == id)?;
+        let (key, other) = if up { ("beforeId", at.checked_sub(1)?) } else { ("afterId", at + 1) };
+        let other = siblings.get(other)?;
+        Some(serde_json::json!({ key: other.id }))
+    }
+    fn within(folders: &[FolderTree], id: &str, up: bool) -> Option<serde_json::Value> {
+        folders.iter().find_map(|folder| {
+            if folder.lists.iter().any(|list| list.id == id) {
+                return step(&folder.lists, id, up).map(|mut body| {
+                    body["folderId"] = serde_json::json!(folder.id);
+                    body
+                });
+            }
+            within(&folder.folders, id, up)
+        })
+    }
+    for space in spaces {
+        if space.lists.iter().any(|list| list.id == id) {
+            return step(&space.lists, id, up).map(|mut body| {
+                body["folderId"] = serde_json::Value::Null;
+                body
+            });
+        }
+        if let Some(body) = within(&space.folders, id, up) {
+            return Some(body);
+        }
+    }
+    None
 }
 
 /// Lo más largo que puede ser el nombre de un nodo, en caracteres: el
@@ -603,6 +666,68 @@ impl Tree {
         self.core.call_ok("DELETE", &node_path(kind, id), None).await?;
         self.reload_after_edit(&org_id).await;
         if kind != NodeKind::Folder && self.core.my_work().state().loaded_key.is_some() {
+            self.core.my_work().load(Some(org_id)).await;
+        }
+        Ok(())
+    }
+
+    /// Sube o baja un nodo un puesto entre sus hermanos. Espacios y carpetas
+    /// lo resuelve el servidor (`?dir=`, y en el borde no hace nada); una
+    /// lista dice delante o detrás de cuál va, como al soltarla en la web.
+    pub async fn step(&self, kind: NodeKind, id: &str, up: bool) -> Result<(), TreeEditError> {
+        let org_id = self.editable_org()?;
+        let spaces = self.state().spaces;
+        node_name(&spaces, kind, id).ok_or(TreeEditError::NodeGone)?;
+        match kind {
+            NodeKind::List => {
+                let Some(body) = list_step_body(&spaces, id, up) else { return Ok(()) };
+                self.core.call_ok("POST", &format!("{}/move", node_path(kind, id)), Some(body)).await?;
+            }
+            _ => {
+                let dir = if up { "up" } else { "down" };
+                self.core.call_ok("POST", &format!("{}/move?dir={dir}", node_path(kind, id)), Some(serde_json::json!({}))).await?;
+            }
+        }
+        self.reload_after_edit(&org_id).await;
+        Ok(())
+    }
+
+    /// Ordena A–Z lo que cuelga de un espacio o de una carpeta: una sola
+    /// petición, que decide el servidor, y no un movimiento por hijo.
+    pub async fn sort_children(&self, kind: NodeKind, id: &str) -> Result<(), TreeEditError> {
+        let org_id = self.editable_org()?;
+        node_name(&self.state().spaces, kind, id).ok_or(TreeEditError::NodeGone)?;
+        if kind == NodeKind::List {
+            return Err(TreeEditError::NodeGone);
+        }
+        self.core.call_ok("POST", &format!("{}/sort", node_path(kind, id)), Some(serde_json::json!({}))).await?;
+        self.reload_after_edit(&org_id).await;
+        Ok(())
+    }
+
+    /// Duplica una carpeta, con «copy» detrás del nombre como en la web.
+    pub async fn duplicate_folder(&self, id: &str) -> Result<(), TreeEditError> {
+        let org_id = self.editable_org()?;
+        let name = node_name(&self.state().spaces, NodeKind::Folder, id).ok_or(TreeEditError::NodeGone)?;
+        let body = serde_json::json!({ "name": format!("{name} copy") });
+        self.core.call_ok("POST", &format!("{}/duplicate", node_path(NodeKind::Folder, id)), Some(body)).await?;
+        self.reload_after_edit(&org_id).await;
+        Ok(())
+    }
+
+    /// Pasa una carpeta o una lista a otro espacio. A uno que no es de los
+    /// que ofrece `space_choices` no se manda.
+    pub async fn move_to_space(&self, kind: NodeKind, id: &str, space_id: &str) -> Result<(), TreeEditError> {
+        let org_id = self.editable_org()?;
+        let spaces = self.state().spaces;
+        node_name(&spaces, kind, id).ok_or(TreeEditError::NodeGone)?;
+        if kind == NodeKind::Space || !space_choices(&spaces, kind, id).iter().any(|(candidate, _)| candidate == space_id) {
+            return Err(TreeEditError::NodeGone);
+        }
+        let body = serde_json::json!({ "spaceId": space_id });
+        self.core.call_ok("POST", &format!("{}/move-to-space", node_path(kind, id)), Some(body)).await?;
+        self.reload_after_edit(&org_id).await;
+        if self.core.my_work().state().loaded_key.is_some() {
             self.core.my_work().load(Some(org_id)).await;
         }
         Ok(())
