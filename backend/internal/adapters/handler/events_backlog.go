@@ -163,6 +163,8 @@ func (h *eventsHandler) streamToken(w http.ResponseWriter, r *http.Request, clai
 		select {
 		case <-r.Context().Done():
 			return
+		case <-drain:
+			return
 		case <-heartbeat.C:
 			fresh, err := patAuth(tok)
 			if err != nil || !fresh.HasScope(domain.ScopeEventsRead) {

@@ -542,3 +542,32 @@ func setLatido(t *testing.T, d time.Duration) {
 	latido = d
 	t.Cleanup(func() { latido = original })
 }
+
+// Al apagar el pod, el stream se cierra solo: sin eso, Shutdown esperaba su
+// plazo entero por cada pod viejo y el rollout pasaba de los 3 min de
+// deploy.sh (command-and-control-579).
+func TestDrainingClosesALiveStream(t *testing.T) {
+	withTokenAuth(t, nil)
+	// `drain` es global y único: se repone tras el servidor de la prueba (los
+	// Cleanup corren al revés), como setLatido.
+	origDrain := drain
+	t.Cleanup(func() { drain, drainOnce = origDrain, sync.Once{} })
+	drain, drainOnce = make(chan struct{}), sync.Once{}
+
+	hub := events.NewHub()
+	r, _ := openStream(t, NewEventsHandler(hub, nil, newMemJournal(hub)), goodToken, "")
+	if r.status != http.StatusOK {
+		t.Fatalf("status %d", r.status)
+	}
+	select {
+	case <-r.done:
+		t.Fatal("el stream colgó antes de apagar")
+	case <-time.After(50 * time.Millisecond):
+	}
+	StartDraining()
+	select {
+	case <-r.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("el stream sigue abierto tras StartDraining: Shutdown esperaría su plazo")
+	}
+}

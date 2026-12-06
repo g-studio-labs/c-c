@@ -36,4 +36,24 @@ done
 # vieja y los Secrets de antes. Y el rollout tiene que terminar: un pod nuevo
 # que no arranca es un despliegue fallido, aunque los viejos sigan sirviendo.
 kubectl -n "$NS" rollout restart deployment/cac-service
-kubectl -n "$NS" rollout status deployment/cac-service --timeout=180s
+
+# El plazo sale de la cuenta, no del ojo (command-and-control-579). Con 2
+# réplicas, maxSurge 1 y maxUnavailable 0 el rollout son dos pasos seguidos, y
+# cada uno espera a que el pod nuevo esté listo (arranca en ~3 s, sonda cada
+# 5 s) Y a que el viejo termine: preStop 15 s + apagado ordenado, y nunca más
+# que terminationGracePeriodSeconds (50 s). Antes los streams SSE no se cerraban
+# al apagar, así que cada viejo agotaba esos 45–50 s y dos pasos más la
+# programación pasaban de 180 s (28-nov, a8600e51: «timed out», con las dos
+# réplicas nuevas ya 1/1). Ahora el viejo sale en ~16 s (StartDraining).
+# Peor caso aun sin eso: 2 × (50 s de gracia + 45 s de programar y bajar la
+# imagen) = 190 s; 240 s lo cubre con margen y un pod que de verdad no
+# arranca sigue fallando en cuatro minutos, no en diez.
+#
+# Si vence, se deja a la vista dónde se fueron los minutos: es lo que faltaba
+# para medirlo en vez de suponerlo.
+if ! kubectl -n "$NS" rollout status deployment/cac-service --timeout=240s; then
+  echo "--- el rollout no terminó en 240 s: estado, para saber dónde se fue el tiempo ---" >&2
+  kubectl -n "$NS" get pods -l app=cac-service -o wide >&2 || true
+  kubectl -n "$NS" get events --sort-by=.lastTimestamp 2>&1 | tail -25 >&2 || true
+  exit 1
+fi

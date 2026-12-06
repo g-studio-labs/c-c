@@ -169,6 +169,9 @@ func (h *AgentHandler) Jobs(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-r.Context().Done():
 			return
+		case <-drain:
+			w.WriteHeader(http.StatusNoContent)
+			return
 		case <-tick.C:
 		}
 	}
