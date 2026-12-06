@@ -410,6 +410,8 @@ pub struct VoiceState {
     /// Las últimas llegadas a reuniones que te tocan, para el aviso del
     /// sistema: una por persona, con tope (`call_lobby`).
     pub knocks: Vec<crate::call_lobby::GuestKnock>,
+    /// El chat de la llamada de la sala abierta (`call_chat`).
+    pub chat: crate::call_chat::CallChat,
 }
 
 impl Default for VoiceState {
@@ -456,6 +458,7 @@ impl Default for VoiceState {
             faces_out: false,
             lobbies: Vec::new(),
             knocks: Vec::new(),
+            chat: crate::call_chat::CallChat::default(),
         }
     }
 }
@@ -913,6 +916,7 @@ impl Voice {
             }
         });
         self.connect(entry.url, entry.token, turn, Some(space_id.into())).await;
+        self.load_chat().await;
     }
 
     /// Entra a una reunión con invitados, como miembro.
@@ -949,6 +953,7 @@ impl Voice {
         });
         self.connect(entry.url, entry.token, turn, None).await;
         self.load_lobby().await;
+        self.load_chat().await;
     }
 
     /// Sin motor (la app nativa en macOS y Windows, hoy) se dice en el acto:

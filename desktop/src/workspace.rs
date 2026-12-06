@@ -261,6 +261,8 @@ pub struct Workspace {
     /// La sala de espera de las reuniones: el aviso de cada llegada y el
     /// fallo de una decisión.
     pub(crate) lobby: crate::voice_lobby::LobbyUi,
+    /// El chat de la llamada: la caja, la reacción en elección, el fallo.
+    pub(crate) call_chat: crate::voice_chat::CallChatUi,
     pub(crate) recording_ui: crate::voice_recording::RecordingUi,
     pub(crate) audio_report: Option<(Entity<crate::voice_report::ReportDialog>, Subscription)>,
     /// El foco del selector de pantalla, que se le da al abrirse.
@@ -362,6 +364,7 @@ impl Workspace {
             voice_settings: Default::default(),
             ring: Default::default(),
             lobby: Default::default(),
+            call_chat: Default::default(),
             recording_ui: Default::default(),
             audio_report: None,
             picker_focus: cx.focus_handle(),
@@ -2324,6 +2327,7 @@ impl Render for Workspace {
         self.sync_lobby(&voice, cx);
         self.sync_recording(&voice, stage_shown, cx);
         self.video.update(cx, |wall, cx| wall.sync(&voice, stage_shown, cx));
+        let chat_panel = self.render_call_chat(&voice, stage_shown, window, cx);
         let stage: Option<AnyElement> = if stage_shown {
             let settings_button = crate::voice_settings::available(cx).then(|| {
                 // Sin el rojo de «activo»: abierto no es silenciado.
@@ -2339,6 +2343,7 @@ impl Render for Workspace {
                 invite_panel: self.render_invite(cx),
                 ring_row: self.render_ring_row(&voice, cx),
                 lobby_row: self.render_lobby_row(&voice, cx),
+                chat_panel,
                 recording_row: self.render_recording_row(&voice, cx),
                 record_button: self.render_record_button(&voice, cx),
                 report_button: Some(self.render_report_button(cx)),

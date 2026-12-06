@@ -835,6 +835,7 @@ fn controls(state: &VoiceState, settings: Option<AnyElement>, record: Option<Any
                 .on_click(|_, _, cx| Backend::core(cx).voice().toggle_share())
                 .test_support()
         }))
+        .children(crate::voice_chat::chat_button(state, cx))
         .children(record)
         .children(report)
         .children(settings)
@@ -874,6 +875,8 @@ pub struct StageExtras {
     pub ring_row: Option<AnyElement>,
     /// Quién espera para entrar a esta reunión, encima de los mandos.
     pub lobby_row: Option<AnyElement>,
+    /// El chat de la llamada, al lado de la sala (`voice_chat.rs`).
+    pub chat_panel: Option<AnyElement>,
     /// El aviso de que se graba, y lo que contestó empezar o parar
     /// (`voice_recording.rs`).
     pub recording_row: Option<AnyElement>,
@@ -1048,7 +1051,7 @@ pub fn stage(extras: StageExtras, cx: &App) -> AnyElement {
                 )
                 .test_support(),
         )
-        .child(div().relative().flex_1().min_h_0().p_5().child(body))
+        .child(div().flex().flex_1().min_h_0().child(div().relative().flex_1().min_w_0().h_full().p_5().child(body)).children(extras.chat_panel))
         .children(listening)
         .children(error)
         .children(extras.lobby_row)
@@ -1882,6 +1885,59 @@ mod tests {
         assert!(!on_screen(window, "voice-lobby-card", cx), "en la sala no hay tarjeta aparte");
         knock("m1", "u9", "g5", "", "admitted", cx);
         wait_until(cx, "otro ya decidió", |cx| !on_screen(window, "voice-lobby", cx));
+        stop(cx);
+    }
+
+    /// El chat de la llamada: el botón de los mandos abre el panel con lo ya
+    /// escrito, lo de los demás sin papelera y lo tuyo con ella; Enter manda lo
+    /// escrito, la papelera retira lo tuyo, y cerrar el panel lo esconde.
+    ///
+    /// Roturas que atrapa: un botón que no abre; no pedir el chat al entrar;
+    /// ofrecer retirar lo de otro; una caja que no manda; una papelera que no
+    /// llama al servidor.
+    #[gpui_kit::test]
+    fn the_call_chat_panel(cx: &mut TestAppContext) {
+        let server = server();
+        let meet = json!({ "url": "wss://sfu", "token": "t-meet", "room": "meet:m1", "orgId": "o1", "spaceId": "a", "inviteId": "m1", "title": "Con el cliente", "sessionId": "cs1" });
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/call-invites/m1/voice/token")).respond_with(ok(meet)));
+        server.mount(get("/api/v1/call-invites/m1/guests").respond_with(ok(json!([]))));
+        let said = json!([
+            { "id": "c1", "sessionId": "cs1", "authorUserId": "u2", "authorName": "Luis Mora", "body": "Hola", "createdAt": "2026-12-05T10:00:00Z" },
+            { "id": "c2", "sessionId": "cs1", "authorUserId": "u1", "authorName": "Ana Ruiz", "body": "Buenas", "createdAt": "2026-12-05T10:01:00Z" }
+        ]);
+        server.mount(get("/api/v1/call-sessions/cs1/messages").respond_with(ok(said)));
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/call-sessions/cs1/messages")).respond_with(ok(json!(null))));
+        server.mount(Mock::given(method("DELETE")).and(path("/api/v1/call-sessions/cs1/messages/c2")).respond_with(ok(json!(null))));
+        let (window, _) = open(&server, cx);
+        wait_until(cx, "el árbol", |cx| on_screen(window, "tree-a", cx));
+        cx.update(|cx| {
+            Backend::core(cx).comms().enter();
+            Backend::run(cx, |core| async move { core.voice().join_meeting("m1").await });
+        });
+        wait_until(cx, "el botón del chat", |cx| on_screen(window, "voice-chat", cx));
+        assert!(!on_screen(window, "call-chat", cx), "cerrado hasta que se pulsa");
+
+        click(window, "voice-chat", cx);
+        wait_until(cx, "lo ya escrito", |cx| label(window, "call-chat-body-c1", cx) == "Hola");
+        assert!(!on_screen(window, "call-chat-withdraw-c1", cx), "lo de otro no se retira");
+        assert!(on_screen(window, "call-chat-withdraw-c2", cx), "lo tuyo sí");
+
+        {
+            let id = gpui_kit::SharedString::from("call-chat-input");
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.click(id, cx);
+                window.input("Me oyen", cx);
+            })
+            .unwrap();
+        }
+        cx.update_window(window, |_, window, cx| window.press("enter", cx)).unwrap();
+        wait_until(cx, "se manda", |_| requests(&server, "POST", "/api/v1/call-sessions/cs1/messages") == 1);
+        click(window, "call-chat-withdraw-c2", cx);
+        wait_until(cx, "se retira", |_| requests(&server, "DELETE", "/api/v1/call-sessions/cs1/messages/c2") == 1);
+
+        click(window, "call-chat-close", cx);
+        wait_until(cx, "cerrado", |cx| !on_screen(window, "call-chat", cx));
         stop(cx);
     }
 
