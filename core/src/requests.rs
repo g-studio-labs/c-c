@@ -672,6 +672,16 @@ pub fn class_is_shadow(mode: PolicyMode, request: &AgentRequest) -> bool {
     mode == PolicyMode::Shadow && request.has_class()
 }
 
+/// La captura que se adjuntó a un pedido de prueba.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Screenshot {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub file_name: String,
+}
+
 /// Lo que se pulsó, antes de volverlo respuesta.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
@@ -679,8 +689,8 @@ pub enum AnswerDraft {
     /// Aprobar tal cual, o con el texto editado.
     Approve { edited: Option<String>, original: String },
     Reject { reason: String },
-    Works { note: String },
-    Fails { note: String },
+    Works { note: String, screenshot_url: String },
+    Fails { note: String, screenshot_url: String },
     Choose { option: String, note: String },
     Done { note: String, output: String },
 }
@@ -713,13 +723,13 @@ pub fn build_answer(draft: &AnswerDraft) -> Option<RequestAnswer> {
             }
             RequestAnswer { approved: Some(false), reason, ..base }
         }
-        AnswerDraft::Works { note } => RequestAnswer { works: Some(true), note: trim(note), ..base },
-        AnswerDraft::Fails { note } => {
+        AnswerDraft::Works { note, screenshot_url } => RequestAnswer { works: Some(true), note: trim(note), screenshot_url: trim(screenshot_url), ..base },
+        AnswerDraft::Fails { note, screenshot_url } => {
             let note = trim(note);
             if note.is_empty() {
                 return None;
             }
-            RequestAnswer { works: Some(false), note, ..base }
+            RequestAnswer { works: Some(false), note, screenshot_url: trim(screenshot_url), ..base }
         }
         AnswerDraft::Choose { option, note } => RequestAnswer { option: option.clone(), note: trim(note), ..base },
         // La salida se pega como salió: sólo sobra el final en blanco.
@@ -1383,6 +1393,20 @@ impl Requests {
         Ok(done)
     }
 
+    /// Sube la captura de un pedido de prueba a la tarea del pedido
+    /// (`RequestCard.tsx` la sube a la tarea, no al pedido) y devuelve su ruta
+    /// y su nombre para mandarla con la respuesta. Sólo imágenes: un HEIC se
+    /// pasó a JPEG antes, y uno que no se pudo es de lo que el servidor guarda
+    /// como un fichero, no de lo que se enseña como captura.
+    pub async fn attach_screenshot(&self, task_id: &str, file_name: &str, bytes: Vec<u8>) -> Result<Screenshot, ApiError> {
+        crate::task::attachment_fits(bytes.len() as u64)?;
+        if crate::task::image_type(&bytes).is_none() {
+            return Err(ApiError::Server { status: 400, code: "not-an-image".into(), message: "That file is not an image".into() });
+        }
+        let (content_type, body) = crate::task::multipart(file_name, &bytes);
+        self.core.upload(&format!("/api/v1/tasks/{task_id}/attachments"), &content_type, body).await
+    }
+
     /// Un pedido que se cerró: sale de los abiertos y entra arriba en los de
     /// abajo, si es de lo que se mira. Entra como suelto (arriba, mientras
     /// ninguna página lo traiga): así la primera página, si llega después, no
@@ -1594,9 +1618,17 @@ mod tests {
         assert_eq!(build_answer(&AnswerDraft::Approve { edited: Some("  ".into()), original: draft }), None);
         assert_eq!(build_answer(&AnswerDraft::Reject { reason: " ".into() }), None);
         assert_eq!(build_answer(&AnswerDraft::Reject { reason: " tono ".into() }), Some(RequestAnswer { approved: Some(false), reason: "tono".into(), ..Default::default() }));
-        assert_eq!(build_answer(&AnswerDraft::Fails { note: "".into() }), None);
-        assert_eq!(build_answer(&AnswerDraft::Fails { note: "sale 18:40".into() }).unwrap().works, Some(false));
-        assert_eq!(build_answer(&AnswerDraft::Works { note: "".into() }), Some(RequestAnswer { works: Some(true), ..Default::default() }));
+        let fails = |note: &str, shot: &str| AnswerDraft::Fails { note: note.into(), screenshot_url: shot.into() };
+        assert_eq!(build_answer(&fails("", "")), None);
+        assert_eq!(build_answer(&fails("", "/api/v1/tasks/t1/attachments/a1/raw")), None);
+        assert_eq!(build_answer(&fails("sale 18:40", "")).unwrap().works, Some(false));
+        assert_eq!(build_answer(&AnswerDraft::Works { note: "".into(), screenshot_url: "".into() }), Some(RequestAnswer { works: Some(true), ..Default::default() }));
+        // La captura viaja con la respuesta, y una vacía no se manda.
+        let shot = "/api/v1/tasks/t1/attachments/a1/raw";
+        assert_eq!(build_answer(&fails("sale 18:40", shot)).unwrap().screenshot_url, shot);
+        assert_eq!(build_answer(&AnswerDraft::Works { note: "".into(), screenshot_url: shot.into() }).unwrap().screenshot_url, shot);
+        let sent = serde_json::to_value(build_answer(&fails("sale 18:40", "")).unwrap()).unwrap();
+        assert!(sent.get("screenshotUrl").is_none(), "{sent}");
         assert_eq!(build_answer(&AnswerDraft::Choose { option: "B".into(), note: "".into() }), Some(RequestAnswer { option: "B".into(), ..Default::default() }));
         let done = build_answer(&AnswerDraft::Done { note: "".into(), output: "  ok\n  hecho\n\n".into() }).unwrap();
         assert_eq!(done.output, "  ok\n  hecho");

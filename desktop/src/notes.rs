@@ -23,7 +23,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::backend::Backend;
-use crate::editor::MarkdownEditor;
+use crate::editor::{Incoming, MarkdownEditor};
 use crate::lang::{locale, tr};
 use crate::theme::Leading as _;
 
@@ -47,6 +47,10 @@ pub struct NotesView {
     trash_focus: FocusHandle,
     was_trash: bool,
     was_searching: bool,
+    /// Hay ficheros subiendo para citarlos en la página: el clip se apaga.
+    attaching: bool,
+    /// Por qué no se pudo adjuntar el último fichero.
+    attach_problem: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -167,8 +171,49 @@ impl NotesView {
             trash_focus: cx.focus_handle(),
             was_trash: false,
             was_searching: false,
+            attaching: false,
+            attach_problem: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Pregunta qué ficheros y los adjunta citándolos en la página: es el
+    /// clip de su barra.
+    fn attach_to_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else { return };
+            this.update_in(cx, |this, window, cx| this.cite_files(paths.into_iter().map(Incoming::Path).collect(), window, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// Sube los ficheros a la nota abierta y los cita en el cuerpo, donde
+    /// está el cursor. Si se pasa a otra nota mientras suben, quedan en la
+    /// suya y no se citan en ésta.
+    fn cite_files(&mut self, files: Vec<Incoming>, window: &mut Window, cx: &mut Context<Self>) {
+        let open = Backend::core(cx).notes().state().open_id;
+        self.attach_problem = None;
+        self.attaching = true;
+        cx.notify();
+        let answer = crate::editor::upload_files(cx, files, |core, name, bytes| Box::pin(async move { core.notes().upload_attachment(&name, bytes).await.map(|file| (file.url, file.file_name)) }));
+        cx.spawn_in(window, async move |this, cx| {
+            let result = answer.await;
+            this.update_in(cx, |this, window, cx| {
+                this.attaching = false;
+                if let Ok((landed, failed)) = result {
+                    if Backend::core(cx).notes().state().open_id == open {
+                        crate::editor::cite_uploaded(&this.body, &landed, window, cx);
+                    }
+                    if let Some((name, error)) = failed {
+                        this.attach_problem = Some(crate::editor::not_attached_line(cx, &name, error.as_ref()));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Pone en las cajas el texto de esta sesión de escritura, una vez.
@@ -449,6 +494,7 @@ impl NotesView {
             self.load_boxes(edit, window, cx);
         }
 
+        let (view, attaching, attach_problem) = (cx.entity().downgrade(), self.attaching, self.attach_problem.clone());
         let close = tool("note-close", Lucide::X, tr(cx, "work:notes.close"), None, cx, |_, _, cx| Backend::core(cx).notes().close());
         let header = div().h_12().flex_none().flex().items_center().gap_2().px_4().border_b_1().border_color(border);
         let header = match &editing {
@@ -530,7 +576,37 @@ impl NotesView {
                             .flex()
                             .gap_4()
                             .when(shows_box, |this| {
-                                this.child(div().id("note-edit-box").flex_1().min_w_0().min_h_0().flex().flex_col().child(MarkdownEditor::new("note-edit", &self.body).menus(cac_core::MenuKinds::ALL).fill().placeholder(tr(cx, "work:notes.writePlaceholder"))))
+                                this.child(
+                                    div()
+                                        .id("note-edit-box")
+                                        .flex_1()
+                                        .min_w_0()
+                                        .min_h_0()
+                                        .flex()
+                                        .flex_col()
+                                        .children(attach_problem.map(|said| div().id("note-attach-problem").test_support().pb_1().leading_xs().text_color(danger).child(said)))
+                                        .child(
+                                            MarkdownEditor::new("note-edit", &self.body)
+                                                .menus(cac_core::MenuKinds::ALL)
+                                                .fill()
+                                                .attaching(attaching)
+                                                .attach(
+                                                    {
+                                                        let view = view.clone();
+                                                        move |window, cx| {
+                                                            let _ = view.update(cx, |this, cx| this.attach_to_page(window, cx));
+                                                        }
+                                                    },
+                                                    {
+                                                        let view = view.clone();
+                                                        move |files, window, cx| {
+                                                            let _ = view.update(cx, |this, cx| this.cite_files(files, window, cx));
+                                                        }
+                                                    },
+                                                )
+                                                .placeholder(tr(cx, "work:notes.writePlaceholder")),
+                                        ),
+                                )
                             })
                             .when(shows_preview, |this| this.child(preview)),
                     )

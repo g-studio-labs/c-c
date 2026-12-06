@@ -35,6 +35,7 @@ pub mod decisions;
 pub mod docs;
 pub mod docs_panel;
 pub mod events;
+pub mod file_crash;
 pub mod goals;
 pub mod message_to;
 pub mod mywork;
@@ -63,6 +64,9 @@ pub mod texts;
 pub mod tokens;
 pub mod transport;
 pub mod tree;
+pub mod heic;
+pub use heic::{heic_step, is_heic, jpeg_name, prepare_upload, HeicDecoder, HeicStep};
+pub use file_crash::{open_failed_card, CrashCard, Filed};
 pub mod hue;
 pub mod inbox;
 pub mod inbox_peek;
@@ -162,7 +166,7 @@ pub use overview::{
 };
 pub use wall::{
     audience_label, audience_text, comment_meta, comments_label, edit_payload, post_detail_meta, post_meta, post_payload, NewPost, PostAudience, PostKind, Wall, WallComment, WallPermissions,
-    WallPost, WallState, POST_BODY_MAX, POST_COMMENT_MAX, POST_TITLE_MAX,
+    WallAttachment, WallPost, WallState, POST_BODY_MAX, POST_COMMENT_MAX, POST_TITLE_MAX,
 };
 pub use platform::{
     agent_base, agent_update_outcome, platform_sections, server_edit_phrase, server_permissions, server_tabs, servers_of, Agent, AgentAction, AgentIdentity, AgentInstallOutcome, AgentInstallPhase, AgentJob, AgentNote, AgentWait, AGENT_VERSION_LATEST, DeployableSummary, IncidentServerRef, IncidentSummary, ProvisioningRun, ServerOverview, ServerTab, AGENT_VERSION_DEPLOYS, AgentStream, Platform, PlatformSection, PlatformState, Server, ServerEditError, ServerField, ServerForm, ServerHealth, ServerKind, ServerPermissions,
@@ -181,7 +185,7 @@ pub use prose::prose_for_painting;
 pub use request_links::{link_segments, LinkSegment};
 pub use requests::{
     because_line, build_answer, class_is_shadow, class_label, elsewhere_label, request_outcome, waiting_label, ActionRecord, AgentRequest, AnswerDraft, AuthorityRule, rule_change, rule_replacement, RuleChange, MisroutedReason, PolicyMode, RequestContext, RequestMisrouted, RequestAnswer, RequestBody, RequestFile, RequestFileSlot, RequestFilter, RequestKind, RequestOption, RequestPaging, RequestPerson, RequestScope, RequestStatus, RequestStatusFilter,
-    RequestTask, Requests, RequestsElsewhere, RequestsState,
+    RequestTask, Requests, RequestsElsewhere, RequestsState, Screenshot,
 };
 pub use prefs::{first_spoken, folds_panel, is_dark, opens_search, rail_slot, shortcut_text, KeysHeld, ThemePreference, WorkLayout};
 pub use session::Session;
@@ -200,7 +204,7 @@ pub use task::{
     TaskState, TaskStatus, TaskTag, Tasks, UserSummary,
 };
 pub use task::{attachment_fits, attachment_path, citation, file_citation, image_type, is_image, multipart, named_image, safe_file_name, size_label, thumbnail_size,
-    with_citation, Cited, Picture,
+    with_citation, with_citation_of, Cited, Picture,
     MAX_ATTACHMENT_BYTES, THUMBNAIL_MAX_HEIGHT, THUMBNAIL_MAX_WIDTH,
 };
 pub use task::{destinations, drafted, Destination, Destinations, TaskDraft};
