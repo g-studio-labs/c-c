@@ -181,6 +181,14 @@
     "checklist": "Lista de comprobación",
     "quote": "Cita",
     "table": "Tabla",
+    "slash": {
+      "heading1": "Título 1",
+      "heading2": "Título 2",
+      "heading3": "Título 3",
+      "codeBlock": "Bloque de código",
+      "diagram": "Diagrama (Mermaid)",
+      "noCardsMatch": "Ninguna tarea se llama así"
+    },
     "collapsible": "Sección plegable",
     "link": "Enlace",
     "attachFile": "Adjuntar un fichero",

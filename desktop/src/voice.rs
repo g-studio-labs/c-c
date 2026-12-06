@@ -591,6 +591,46 @@ fn tile(tile: &VoiceTile, video: Option<Entity<VideoTile>>, compact: bool, cx: &
                 .text_size(px(13.))
                 .child(div().truncate().child(tile.name.clone())),
         )
+        .when(cac_core::is_guest_identity(&tile.identity), |this| {
+            let name = tile.name.clone();
+            let identity = tile.identity.clone();
+            let label = cac_core::text_with(locale(cx), "calls:removeGuest", &[("name", &name)]);
+            this.child(
+                div()
+                    .id(SharedString::from(format!("voice-tile-{}-remove", tile.identity)))
+                    .absolute()
+                    .top_3()
+                    .right_3()
+                    .flex()
+                    .rounded_full()
+                    .bg(background.opacity(0.7))
+                    .p_1p5()
+                    .text_color(theme.muted_foreground)
+                    .hover(move |style| style.text_color(danger))
+                    .cursor_pointer()
+                    .aria_label(label.clone())
+                    .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+                    // Sacar a alguien es de quien lo ve: se pregunta primero.
+                    .on_click(move |_, window, cx| {
+                        let lang = locale(cx);
+                        let title = cac_core::text_with(lang, "calls:removeGuestTitle", &[("name", &name)]);
+                        let body = cac_core::text(lang, "calls:removeGuestBody");
+                        let (confirm, cancel) = (cac_core::text(lang, "calls:removeGuestAction"), cac_core::text(lang, "common:action.cancel"));
+                        let answer = window.prompt(PromptLevel::Warning, &title, Some(&body), &[confirm.as_str(), cancel.as_str()], cx);
+                        let identity = identity.clone();
+                        window
+                            .spawn(cx, async move |cx| {
+                                if answer.await != Ok(0) {
+                                    return;
+                                }
+                                let _ = cx.update(|_, cx| Backend::run(cx, move |core| async move { let _ = core.voice().remove_guest(&identity).await; }));
+                            })
+                            .detach();
+                    })
+                    .child(Icon::new(Lucide::UserX).size(px(15.)))
+                    .test_support(),
+            )
+        })
         // El icono y no la palabra: en un recuadro pequeño «Silenciado» tapa
         // el nombre, y el micrófono tachado se entiende en cualquier idioma.
         .when(tile.muted, |this| {

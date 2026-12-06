@@ -23,7 +23,7 @@
     { "route": "/overview", "screen": "Browser", "landing": "home" },
     { "route": "/servers", "screen": "Browser", "landing": "front" },
     { "route": "/servers/x/backups", "screen": "Browser", "landing": "front" },
-    { "route": "/call/abc", "screen": "Browser", "landing": "front" },
+    { "route": "/call/abc", "screen": "Meeting" },
     { "route": "/profile", "screen": "Browser", "landing": "front" }
   ]
 }

@@ -21,14 +21,15 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use cac_core::{ComposeAction, ComposeEdit};
+use cac_core::{ComposeAction, ComposeEdit, MenuKinds};
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::input::{Enter, Textarea, TextareaState};
+use gpui_kit::component::input::{Enter, Escape, IndentInline, MoveDown, MoveUp, Textarea, TextareaState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::editor_menu::EditorMenu;
 use crate::lang::tr;
 use crate::theme::Leading as _;
 
@@ -101,7 +102,7 @@ fn written(state: &Entity<TextareaState>, cx: &App) -> (String, usize, usize) {
 /// Pone en el campo lo que el core contestó, con su selección, y le deja el
 /// foco para seguir escribiendo. Con `replace_all` y no `set_value`: así
 /// Ctrl+Z deshace el botón.
-fn put(state: &Entity<TextareaState>, edit: ComposeEdit, window: &mut Window, cx: &mut App) {
+pub(crate) fn put(state: &Entity<TextareaState>, edit: ComposeEdit, window: &mut Window, cx: &mut App) {
     state.update(cx, |state, cx| {
         if edit.text != state.value().as_ref() {
             state.replace_all(edit.text, window, cx);
@@ -157,13 +158,14 @@ pub struct MarkdownEditor {
     attaching: bool,
     placeholder: Option<SharedString>,
     fill: bool,
+    menus: Option<MenuKinds>,
 }
 
 impl MarkdownEditor {
     /// `prefix` nombra sus piezas: el campo es `<prefix>-input` y cada botón
     /// `<prefix>-bold`, `<prefix>-attach`…
     pub fn new(prefix: &'static str, state: &Entity<TextareaState>) -> Self {
-        Self { prefix, state: state.clone(), attach: None, take_files: None, attaching: false, placeholder: None, fill: false }
+        Self { prefix, state: state.clone(), attach: None, take_files: None, attaching: false, placeholder: None, fill: false, menus: None }
     }
 
     /// Con esto la barra lleva el clip: lo que hace al pulsarlo, y qué se
@@ -193,6 +195,13 @@ impl MarkdownEditor {
         self
     }
 
+    /// Los menús que se abren escribiendo `[[`, `#` o `/`. Sin esto, la caja
+    /// no abre ninguno.
+    pub fn menus(mut self, kinds: MenuKinds) -> Self {
+        self.menus = Some(kinds);
+        self
+    }
+
     /// Hay ficheros subiendo para esta caja: el clip se apaga mientras.
     pub fn attaching(mut self, attaching: bool) -> Self {
         self.attaching = attaching;
@@ -201,7 +210,7 @@ impl MarkdownEditor {
 }
 
 impl RenderOnce for MarkdownEditor {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let (border, muted, foreground, accent, primary, background) =
             (theme.border, theme.muted_foreground, theme.foreground, theme.accent, theme.primary, theme.background);
@@ -269,13 +278,19 @@ impl RenderOnce for MarkdownEditor {
         let blank = self.state.read(cx).value().is_empty();
         let example = blank.then(|| self.placeholder.clone().unwrap_or_else(|| tr(cx, "common:editor.writeInMarkdown").into()));
 
+        let menu = self.menus.map(|kinds| {
+            let field = self.state.clone();
+            window.use_keyed_state(SharedString::from(format!("{prefix}-menu")), cx, move |_, cx| EditorMenu::new(&field, kinds, cx))
+        });
         let (for_keys, for_enter) = (self.state.clone(), self.state.clone());
+        let (menu_enter, menu_escape, menu_up, menu_down, menu_tab) = (menu.clone(), menu.clone(), menu.clone(), menu.clone(), menu.clone());
         // La caja de `MarkdownEditor.tsx`: `rounded-md border bg-background`,
         // la barra con su raya debajo y el texto en `px-3 py-2`. El campo
         // del kit ya trae su propio margen por dentro; aquí sólo se le pone
         // lo que le falta para llegar a esos 12 px de lado.
         div()
             .id(SharedString::from(format!("{prefix}-editor")))
+            .relative()
             .flex()
             .flex_col()
             .when(fill, |this| this.flex_1().min_h_0())
@@ -297,7 +312,36 @@ impl RenderOnce for MarkdownEditor {
             // sigue una lista, el campo no pone su salto de línea. Con
             // Mayúsculas es un salto sin más.
             .capture_action(move |enter: &Enter, window, cx| {
+                // Con la lista abierta, Enter elige.
+                if !enter.shift && !enter.secondary {
+                    if let Some(menu) = &menu_enter {
+                        if menu.update(cx, |menu, cx| menu.pick_highlighted(window, cx)) {
+                            cx.stop_propagation();
+                            return;
+                        }
+                    }
+                }
                 if !enter.shift && !enter.secondary && carry_list_on(&for_enter, window, cx) {
+                    cx.stop_propagation();
+                }
+            })
+            .capture_action(move |_: &Escape, _, cx| {
+                if menu_escape.as_ref().is_some_and(|menu| menu.update(cx, |menu, cx| menu.close(cx))) {
+                    cx.stop_propagation();
+                }
+            })
+            .capture_action(move |_: &MoveUp, _, cx| {
+                if menu_up.as_ref().is_some_and(|menu| menu.update(cx, |menu, cx| menu.move_by(-1, cx))) {
+                    cx.stop_propagation();
+                }
+            })
+            .capture_action(move |_: &MoveDown, _, cx| {
+                if menu_down.as_ref().is_some_and(|menu| menu.update(cx, |menu, cx| menu.move_by(1, cx))) {
+                    cx.stop_propagation();
+                }
+            })
+            .capture_action(move |_: &IndentInline, window, cx| {
+                if menu_tab.as_ref().is_some_and(|menu| menu.update(cx, |menu, cx| menu.pick_highlighted(window, cx))) {
                     cx.stop_propagation();
                 }
             })
@@ -333,5 +377,8 @@ impl RenderOnce for MarkdownEditor {
                     }))
                     .test_support(),
             )
+            // Sobre la caja, bajo la barra: GPUI no da dónde está el cursor
+            // en pantalla, así que la lista no le sigue.
+            .children(menu.map(|menu| div().absolute().top(px(34.)).left_3().w(px(320.)).child(menu)))
     }
 }

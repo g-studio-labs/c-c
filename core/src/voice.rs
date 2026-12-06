@@ -255,6 +255,25 @@ pub struct MovedCall {
     pub title: String,
 }
 
+/// Empieza una reunión de la agenda (`meeting:reminder`, `domain.MeetingRing`):
+/// la tarjeta de «Empieza ahora», que se va sola al caducar.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase", default)]
+pub struct MeetingStart {
+    pub meeting_id: String,
+    pub title: String,
+    /// Puede sonar estando en otra organización.
+    pub org_id: String,
+    /// Sin sala no hay a dónde llevar a nadie: la tarjeta sólo se descarta.
+    pub space_id: String,
+    pub space_name: String,
+    pub wall_time: String,
+    pub timezone: String,
+    pub fires_at: String,
+    pub expires_at: String,
+}
+
 /// Una llamada tuya que todavía no ha contestado nadie.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
@@ -358,6 +377,8 @@ pub struct VoiceState {
     /// La llamada se mudó a una reunión y te fuiste con ella. Quien pinta lo
     /// dice una vez y lo limpia (`clear_moved`).
     pub moved: Option<MovedCall>,
+    /// La reunión que empieza ahora, si suena alguna.
+    pub meeting_start: Option<MeetingStart>,
     /// Quién está en la voz de cada canal de la organización que se mira,
     /// sin haber entrado.
     pub occupancy: HashMap<String, Vec<VoicePeer>>,
@@ -425,6 +446,7 @@ impl Default for VoiceState {
             outgoing: None,
             incoming: None,
             moved: None,
+            meeting_start: None,
             occupancy: HashMap::new(),
             noise_suppression: true,
             camera: Publishing::Off,
@@ -451,6 +473,7 @@ impl VoiceState {
         VoiceState {
             incoming: self.incoming.clone(),
             moved: self.moved.clone(),
+            meeting_start: self.meeting_start.clone(),
             occupancy: self.occupancy.clone(),
             noise_suppression: self.noise_suppression,
             lobbies: self.lobbies.clone(),

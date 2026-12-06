@@ -1317,3 +1317,67 @@ async fn an_audio_report_is_filed_internal_and_keyed() {
     assert_eq!((sent[0]["visibility"].as_str(), sent[0]["idempotencyKey"].as_str(), sent[0]["priority"].as_str()), (Some("internal"), Some(draft.key.as_str()), Some("high")));
     assert_eq!(sent[0]["description"].as_str(), Some(draft.body.as_str()));
 }
+
+/// `meeting:reminder` pone la tarjeta «Empieza ahora»; «Entrar» la cierra y
+/// entra a la voz de su sala; sin sala sólo se descarta; un aviso sin id no
+/// enseña nada.
+///
+/// Roturas que atrapa: no leer el evento; entrar sin cerrar la tarjeta (se
+/// quedaría pegada); entrar a la sala equivocada; tratar un aviso sin sala
+/// como una entrada (pediría un pase a un canal vacío).
+#[tokio::test]
+async fn a_meeting_reminder_starts_the_meeting() {
+    let rig = rig().await;
+    let reminder = |id: &str, space: &str| event("meeting:reminder", json!({ "meetingId": id, "title": "Lunes", "spaceId": space, "spaceName": "Canal b", "orgId": "o1" }));
+    rig.core.stream().deliver(event("meeting:reminder", json!({ "title": "sin id" })));
+    assert!(state(&rig).meeting_start.is_none());
+
+    rig.core.stream().deliver(reminder("mt1", "b"));
+    assert_eq!(state(&rig).meeting_start.unwrap().title, "Lunes");
+    let started = rig.core.voice().start_meeting_now().await.unwrap();
+    assert_eq!(started.space_id, "b");
+    let now = state(&rig);
+    assert!(now.meeting_start.is_none());
+    assert_eq!(now.space_id.as_deref(), Some("b"));
+    assert_eq!(requests(&rig.server, "POST", "/api/v1/task-spaces/b/voice/token").await.len(), 1);
+
+    rig.core.stream().deliver(reminder("mt2", ""));
+    assert!(rig.core.voice().start_meeting_now().await.is_none());
+    assert!(state(&rig).meeting_start.is_none());
+    rig.core.stream().deliver(reminder("mt3", "b"));
+    rig.core.voice().dismiss_meeting_start();
+    assert!(state(&rig).meeting_start.is_none());
+}
+
+/// Invitar desde la llamada crea el enlace con `moveCall`, entra a la
+/// reunión y cuenta a quienes se llevó; fuera de una llamada de canal no
+/// crea nada. Sacar a alguien sólo vale con invitados y en una reunión.
+///
+/// Roturas que atrapa: crear sin `moveCall` (los demás se quedarían solos);
+/// no entrar a la reunión; contar al invitado o a uno mismo; sacar a un
+/// compañero; sacar a alguien fuera de una reunión.
+#[tokio::test]
+async fn inviting_from_a_call_moves_it_and_a_guest_can_be_removed() {
+    let rig = rig().await;
+    let created = json!({ "id": "m1", "orgId": "o1", "spaceId": "a", "title": "Con el cliente", "expiresAt": "2026-12-06T10:00:00Z", "link": "tok" });
+    Mock::given(method("POST")).and(path("/api/v1/call-invites")).respond_with(ok(created)).mount(&rig.server).await;
+    Mock::given(method("POST")).and(path("/api/v1/call-invites/m1/participants/guest%3Ag1/remove")).respond_with(ok(json!(null))).mount(&rig.server).await;
+
+    assert!(rig.core.voice().invite_from_call("Con el cliente", 24).await.is_err(), "sin llamada");
+    assert!(rig.core.voice().remove_guest("guest:g1").await.is_err(), "sin reunión");
+
+    rig.core.voice().join_channel("a", None, None).await;
+    rig.core.voice().engine_event(VoiceEvent::Joined { identity: "u1".into(), name: "Ana".into() });
+    rig.core.voice().engine_event(VoiceEvent::Joined { identity: "u2".into(), name: "Luis".into() });
+    rig.core.voice().engine_event(VoiceEvent::Joined { identity: "guest:g9".into(), name: "Visita".into() });
+    assert!(rig.core.voice().invite_from_call("   ", 24).await.is_err(), "sin título");
+    let moved = rig.core.voice().invite_from_call(" Con el cliente ", 24).await.unwrap();
+    assert_eq!((moved.invite.id.as_str(), moved.moved_with_me), ("m1", 1));
+    let body = &requests(&rig.server, "POST", "/api/v1/call-invites").await[0];
+    assert_eq!((body["moveCall"].clone(), body["spaceId"].clone(), body["title"].clone(), body["ttlHours"].clone()), (json!(true), json!("a"), json!("Con el cliente"), json!(24)));
+    assert_eq!(state(&rig).meet_id.as_deref(), Some("m1"));
+
+    assert!(rig.core.voice().remove_guest("u2").await.is_err(), "un compañero no es un invitado");
+    rig.core.voice().remove_guest("guest:g1").await.unwrap();
+    assert_eq!(requests(&rig.server, "POST", "/api/v1/call-invites/m1/participants/guest%3Ag1/remove").await.len(), 1);
+}
