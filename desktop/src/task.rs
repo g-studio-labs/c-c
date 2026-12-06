@@ -19,7 +19,7 @@ use cac_core::{
 use chrono::NaiveDate;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Enter, Escape, IndentInline, Input, InputEvent, InputState, MoveDown, MoveUp, Position, Textarea, TextareaState};
+use gpui_kit::component::input::{Enter, Escape, IndentInline, Input, InputEvent, InputState, MoveDown, MoveUp, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::calendar::Date;
@@ -32,7 +32,7 @@ use crate::backend::Backend;
 use crate::mentions::{render_mentions, MentionList};
 use crate::theme::Leading as _;
 use crate::thumbs::{Thumb, Thumbs};
-use crate::editor::{Incoming, MarkdownEditor};
+use crate::editor::{position_at, Incoming, MarkdownEditor};
 use crate::files;
 use crate::lang::{error_text, locale, tr};
 use cac_core::task::Question;
@@ -159,6 +159,8 @@ pub struct TaskView {
     /// En qué tarea se está pegando la dirección de una PR para enlazarla,
     /// y la dirección.
     linking_pr: Option<String>,
+    /// La lista de commits del panel «Desarrollo» está desplegada.
+    commits_open: bool,
     pr_url: Entity<InputState>,
     _pr_entered: Subscription,
     /// Hay ficheros subiendo para citarlos, y en cuál de las cajas: treinta
@@ -202,15 +204,6 @@ async fn upload_all(core: cac_core::Core, files: Vec<Incoming>) -> (Vec<TaskAtta
         }
     }
     (attached, failed)
-}
-
-/// La línea y la letra (no el byte) de esa posición del texto, que es como
-/// el campo de texto del kit nombra dónde va el cursor.
-fn position_at(text: &str, offset: usize) -> Position {
-    let before = &text[..offset.min(text.len())];
-    let line = before.matches('\n').count() as u32;
-    let character = before.rsplit('\n').next().unwrap_or("").chars().count() as u32;
-    Position::new(line, character)
 }
 
 /// El rótulo de una sección de la columna de lectura: el `<h3>` de
@@ -322,6 +315,7 @@ impl TaskView {
             _subtask_titled: subtask_titled,
             creating_subtask: false,
             linking_pr: None,
+            commits_open: false,
             pr_url,
             _pr_entered: pr_entered,
             citing: None,
@@ -1210,6 +1204,158 @@ impl TaskView {
                     .label(tr(cx, "work:task.cancel"))
                     .on_click(cx.listener(|this, _, window, cx| this.cancel_linking_pr(window, cx))),
             )
+            .test_support()
+    }
+
+    /// «Desarrollo»: lo que GitHub enlazó, como `TaskGitPanel.tsx`: las PRs
+    /// siempre a la vista con su estado, las ramas debajo y los commits
+    /// plegados.
+    fn render_git_panel(&self, git: &cac_core::task::GitPanel, linking_pr: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (muted, foreground, danger, success, hover) = (theme.muted_foreground, theme.foreground, theme.danger, theme.success, crate::theme::ghost_hover(cx));
+        let mono = theme.mono_font_family.clone();
+        let link_hint = tr(cx, "work:task.git.linkPR");
+        let violet = gpui::hsla(262. / 360., 0.83, 0.58, 1.);
+        let state_color = move |state: &str| match state {
+            "merged" => violet,
+            "closed" => danger,
+            "draft" => muted,
+            _ => success,
+        };
+        let open_link = |url: Option<String>| {
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                if let Some(url) = &url {
+                    cx.open_url(url);
+                }
+            }
+        };
+        let prs = div().flex().flex_col().gap_1().children(git.prs.iter().enumerate().map(|(index, pr)| {
+            let color = state_color(&pr.state);
+            let icon = match pr.state.as_str() {
+                "merged" => Lucide::GitMerge,
+                "closed" => Lucide::GitPullRequestClosed,
+                "draft" => Lucide::GitPullRequestDraft,
+                _ => Lucide::GitPullRequest,
+            };
+            div()
+                .id(("task-git-pr", index))
+                .flex()
+                .items_start()
+                .gap_2()
+                .px_1p5()
+                .py_1()
+                .rounded(px(4.))
+                .leading_sm()
+                .when(pr.url.is_some(), |this| this.cursor_pointer().hover(move |style| style.bg(hover)))
+                .child(Icon::new(icon).size_4().flex_none().mt_0p5().text_color(color))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().truncate().child(format!("#{} {}", pr.number, pr.title)))
+                        .child(div().truncate().leading_xs().text_color(muted).child(pr.detail.clone())),
+                )
+                .child(div().flex_none().leading_xs().font_weight(FontWeight::MEDIUM).text_color(color).child(pr.state_label.clone()))
+                .on_click(open_link(pr.url.clone()))
+                .test_support()
+        }));
+        let branches = div().flex().flex_col().gap_0p5().children(git.branches.iter().enumerate().map(|(index, branch)| {
+            div()
+                .id(("task-git-branch", index))
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_1p5()
+                .leading_xs()
+                .text_color(if branch.deleted { muted.opacity(0.6) } else { muted })
+                .child(Icon::new(Lucide::GitBranch).size_3p5().flex_none())
+                .child(div().min_w_0().truncate().font_family(mono.clone()).when(branch.deleted, |this| this.line_through()).child(branch.name.clone()))
+                .child(div().flex_none().truncate().child(branch.repo.clone()))
+                .when(branch.deleted, |this| this.child(div().flex_none().italic().child(branch.deleted_label.clone())))
+                .test_support()
+        }));
+        let commits = (!git.commits.is_empty()).then(|| {
+            let open = self.commits_open;
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .id("task-git-commits-toggle")
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .px_1p5()
+                        .leading_xs()
+                        .text_color(muted)
+                        .hover(move |style| style.text_color(foreground))
+                        .cursor_pointer()
+                        .child(Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).size_3())
+                        .child(git.commits_label.clone())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.commits_open = !this.commits_open;
+                            cx.notify();
+                        }))
+                        .test_support(),
+                )
+                .when(open, |this| {
+                    this.child(div().mt_1().flex().flex_col().gap_0p5().children(git.commits.iter().enumerate().map(|(index, commit)| {
+                        div()
+                            .id(("task-git-commit", index))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded(px(4.))
+                            .leading_xs()
+                            .when(commit.url.is_some(), |this| this.cursor_pointer().hover(move |style| style.bg(hover)))
+                            .child(Icon::new(Lucide::GitCommitHorizontal).size_3p5().flex_none().text_color(muted))
+                            .child(div().flex_none().font_family(mono.clone()).text_color(muted).child(commit.short.clone()))
+                            .child(div().flex_1().min_w_0().truncate().child(commit.title.clone()))
+                            .children(commit.author.clone().map(|author| div().flex_none().text_color(muted).child(author)))
+                            .children(commit.released_in.clone().map(|tag| {
+                                div().flex_none().px_1().rounded(px(4.)).bg(cx.theme().muted).font_family(mono.clone()).text_color(muted).child(tag)
+                            }))
+                            .on_click(open_link(commit.url.clone()))
+                            .test_support()
+                    })))
+                })
+        });
+        div()
+            .id("task-git-panel")
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap_3()
+                    .child(section_title(tr(cx, "work:task.git.development"), cx))
+                    .child(div().leading_xs().text_color(muted).child(git.summary.clone()))
+                    .when(!linking_pr, |this| {
+                        this.child(
+                            div()
+                                .id("task-git-link")
+                                .ml_auto()
+                                .flex_none()
+                                .text_color(muted)
+                                .hover(move |style| style.text_color(foreground))
+                                .cursor_pointer()
+                                .child(Icon::new(Lucide::Link2).size_3p5())
+                                .tooltip(move |window, cx| Tooltip::new(link_hint.clone()).build(window, cx))
+                                .on_click(cx.listener(|this, _, window, cx| this.start_linking_pr(window, cx)))
+                                .test_support(),
+                        )
+                    }),
+            )
+            .when(linking_pr, |this| this.child(self.render_pr_linking(cx)))
+            .when(!git.prs.is_empty(), |this| this.child(prs))
+            .when(!git.branches.is_empty(), |this| this.child(branches))
+            .children(commits)
             .test_support()
     }
 
@@ -2701,6 +2847,7 @@ impl TaskView {
         // text-muted-foreground`, el icono `size-3.5`). Al pulsarla pasa a
         // ser el campo donde pegar la dirección.
         let linking_pr = self.linking_pr.as_deref() == Some(sheet.id.as_str());
+        let git_panel = sheet.git.as_ref().map(|git| self.render_git_panel(git, linking_pr, cx).into_any_element());
         let link_pr = (!sheet.git_linked && linking_pr).then(|| self.render_pr_linking(cx).into_any_element()).or_else(|| (!sheet.git_linked).then(|| {
             div().flex().child(
                 div()
@@ -2826,6 +2973,7 @@ impl TaskView {
             .child(div().flex().flex_col().child(handoff).child(description))
             .children(attachments)
             .child(subtasks)
+            .children(git_panel)
             .children(link_pr)
             .child(thread_section)
     }
@@ -2868,6 +3016,9 @@ impl Render for TaskView {
             (theme.background, theme.foreground, theme.muted_foreground, theme.border, theme.primary, theme.danger);
         let hover = crate::theme::ghost_hover(cx);
         let waiting = state.waiting_reason().map(|key| tr(cx, key));
+        // Un detalle que no cargó dice qué contestó el servidor y si quedó
+        // anotado como tarjeta, en vez de un callejón sin motivo.
+        let crash_note = state.detail.is_none().then(|| state.error.clone()).flatten().map(|reason| (format!("{} {reason}", tr(cx, "common:crash.cardFailed")), tr(cx, state.crash.key())));
 
         // La cabecera de `TaskDetailDrawer.tsx` (`h-12 gap-2 border-b
         // px-4`): dónde vive (y de quién cuelga), su referencia para copiar,
@@ -2982,6 +3133,18 @@ impl Render for TaskView {
             .flex_col()
             .gap_4()
             .children(waiting.map(|phrase| div().id("task-waiting").test_support().leading_sm().text_color(muted).child(phrase)))
+            .children(crash_note.map(|(reason, filed)| {
+                div()
+                    .id("task-crash")
+                    .test_support()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .leading_xs()
+                    .text_color(muted)
+                    .child(div().id("task-crash-reason").test_support().child(reason))
+                    .child(div().id("task-crash-filed").test_support().child(filed))
+            }))
             .children(sheet.map(|sheet| self.render_sheet(sheet, cx)));
         let body = if wide {
             div()

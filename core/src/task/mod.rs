@@ -10,6 +10,7 @@ mod compose;
 mod edit;
 mod files;
 mod flow;
+mod git_panel;
 mod mention;
 mod new;
 mod sheet;
@@ -19,6 +20,7 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+pub use git_panel::{git_panel, is_github_url, GitBranchRow, GitCommitRow, GitPanel, GitPrRow};
 pub use actions::{is_pull_url, move_question, move_targets, MoveGroup, MoveTarget, Question, MAX_HANDOFF, MAX_TASK_TITLE};
 pub use compose::{compose, continue_list, ComposeAction, ComposeEdit};
 pub use edit::{assignee_choices, retitled, shown_name, tag_choices, tag_color_for, title_line, Choice, MAX_TAG_NAME, TAG_PALETTE};
@@ -28,7 +30,7 @@ pub use mention::{
 };
 pub use new::{destinations, drafted, Destination, Destinations, TaskDraft};
 pub use files::{attachment_fits, attachment_path, citation, file_citation, image_type, is_image, multipart, multipart_with_fields, named_image, safe_file_name, size_label, thumbnail_size,
-    with_citation, Cited, Picture,
+    with_citation, with_citation_of, Cited, Picture,
     MAX_ATTACHMENT_BYTES, THUMBNAIL_MAX_HEIGHT, THUMBNAIL_MAX_WIDTH,
 };
 pub use flow::{
@@ -76,6 +78,8 @@ pub struct TaskState {
     pub team: Vec<UserSummary>,
     pub loading: bool,
     pub error: Option<String>,
+    /// Si el detalle que no cargó quedó anotado como tarjeta en cac.
+    pub crash: crate::file_crash::Filed,
 }
 
 /// Qué se hace con el vencimiento en un cambio.
@@ -363,7 +367,30 @@ impl Tasks {
                     state.error = Some(error.to_string());
                 }
             });
+            self.file_open_failure(task_id, &error).await;
         }
+    }
+
+    /// Un detalle que no carga no se queda en un callejón: se anota como
+    /// tarjeta (la misma por el mismo motivo) y se dice si salió.
+    async fn file_open_failure(&self, task_id: &str, error: &ApiError) {
+        let reason = match error {
+            ApiError::Server { code, .. } => code.clone(),
+            other => other.to_string(),
+        };
+        let card = crate::file_crash::open_failed_card(&reason, task_id);
+        let current = |state: &TaskState| state.task_id.as_deref() == Some(task_id) && state.error.is_some();
+        self.update_state(|state| {
+            if current(state) {
+                state.crash = crate::file_crash::Filed::Filing;
+            }
+        });
+        let filed = self.core.file_crash(&card).await;
+        self.update_state(|state| {
+            if current(state) {
+                state.crash = filed;
+            }
+        });
     }
 
     /// Vuelve a pedir la tarea abierta **sin** vaciarla: lo que se está

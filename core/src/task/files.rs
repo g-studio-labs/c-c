@@ -164,11 +164,17 @@ pub fn citation(url: &str, file_name: &str, image: bool) -> Option<String> {
 /// un espacio a cada lado si no lo hay. Un cursor que no es de este texto
 /// (cambió mientras subía el fichero) lo deja al final.
 pub fn with_citation(text: &str, cursor: usize, file: &TaskAttachment) -> Option<Cited> {
-    let citation = file_citation(file)?;
+    with_citation_of(text, cursor, &file.url, &file.file_name, is_image(file))
+}
+
+/// Lo mismo para un fichero que no es de una tarea (de una nota, del muro):
+/// sólo hace falta su dirección, su nombre y si es una imagen.
+pub fn with_citation_of(text: &str, cursor: usize, url: &str, file_name: &str, image: bool) -> Option<Cited> {
+    let citation = citation(url, file_name, image)?;
     // (`is_char_boundary` ya dice que no a un cursor de más allá del final.)
     let cursor = if text.is_char_boundary(cursor) { cursor } else { text.len() };
     let (before, after) = text.split_at(cursor);
-    let put = if is_image(file) {
+    let put = if image {
         let lead = if before.is_empty() || before.ends_with('\n') { "" } else { "\n" };
         format!("{lead}{citation}\n")
     } else {
@@ -321,5 +327,28 @@ impl Tasks {
         self.core.call_ok("DELETE", &format!("/api/v1/tasks/{task_id}/attachments/{}", file.id), None).await?;
         self.refresh().await;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod citation_tests {
+    use super::*;
+
+    /// Citar un fichero que no es de una tarea (de una nota, del muro) pone
+    /// una imagen en su línea y un enlace en la frase, y no cita lo que no
+    /// vive en este servidor.
+    ///
+    /// Roturas que atrapa: un enlace pegado a la palabra anterior; una
+    /// imagen en medio de una frase; un fichero de otro servidor citado (con
+    /// su dirección entera, que lleva credenciales); perder el cursor.
+    #[test]
+    fn a_file_of_a_note_is_cited_where_the_cursor_is() {
+        let image = with_citation_of("hola", 4, "/api/v1/notes/n1/attachments/a1/raw", "foto.png", true).unwrap();
+        assert_eq!(image.text, "hola\n![foto.png](/api/v1/notes/n1/attachments/a1/raw)\n");
+        assert_eq!(image.cursor as usize, image.text.len());
+        let link = with_citation_of("ver  fin", 4, "/api/v1/posts/attachments/a2/raw", "plan [v2].pdf", false).unwrap();
+        assert_eq!(link.text, "ver [plan \\[v2\\].pdf](/api/v1/posts/attachments/a2/raw)  fin");
+        assert_eq!(with_citation_of("x", 99, "/api/v1/notes/n1/attachments/a1/raw", "a.pdf", false).unwrap().text, "x [a.pdf](/api/v1/notes/n1/attachments/a1/raw) ");
+        assert_eq!(with_citation_of("", 0, "https://otro.example/api/v1/x", "a.png", true), None);
     }
 }

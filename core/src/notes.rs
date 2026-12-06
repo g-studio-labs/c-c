@@ -511,6 +511,15 @@ impl Core {
 }
 
 impl Notes {
+    /// Sube un fichero (imagen, PDF…) a la nota abierta y devuelve el adjunto
+    /// que quedó, para citarlo en el cuerpo. Sin nota abierta no hay a dónde.
+    pub async fn upload_attachment(&self, file_name: &str, bytes: Vec<u8>) -> Result<NoteAttachment, ApiError> {
+        let note_id = self.state().detail.map(|detail| detail.note.id).ok_or_else(|| ApiError::Server { status: 400, code: "no-note-open".into(), message: "Open a note before attaching files".into() })?;
+        crate::task::attachment_fits(bytes.len() as u64)?;
+        let (content_type, body) = crate::task::multipart(file_name, &bytes);
+        self.core.upload(&format!("/api/v1/notes/{note_id}/attachments"), &content_type, body).await
+    }
+
     fn data(&self) -> std::sync::MutexGuard<'_, NotesData> {
         self.core.inner.notes.lock().expect("notes lock")
     }

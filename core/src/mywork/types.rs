@@ -53,6 +53,14 @@ pub struct OpenTask {
     /// El número que ve el cliente, cuando entró por su canal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folio: Option<String>,
+    /// Con qué se filtra, como en la tarjeta del tablero. La clase y el área
+    /// vienen vacías en lo que nadie clasifica como reporte.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<crate::task::TaskTag>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub category: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub area: String,
 }
 
 /// Las preguntas que se le hacen a «Mi trabajo».

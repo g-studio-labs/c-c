@@ -238,6 +238,7 @@ pub struct Workspace {
     /// escrito en una vez no sigue en la siguiente.
     pub(crate) password: Option<(Entity<PasswordDialog>, Subscription)>,
     create_org: Option<(Entity<CreateOrgDialog>, Subscription)>,
+    pub(crate) notice_prefs: Option<(Entity<crate::notice_prefs::PrefsDialog>, Subscription)>,
     /// Lo que dice el menú de la cuenta de lo último que se hizo desde él
     /// (la contraseña cambiada): esta app no tiene avisos flotantes.
     pub(crate) account_notice: Option<AccountNotice>,
@@ -304,6 +305,11 @@ impl Workspace {
         let this = cx.entity().downgrade();
         crate::links::on_open_organization(cx, move |cx| {
             let _ = this.update(cx, |this, cx| this.open_aside(Aside::Organization, cx));
+        });
+        // Lo que dice el core de tu pertenencia a una organización.
+        let this = cx.entity().downgrade();
+        crate::account::on_org_line(cx, move |notice, cx| {
+            let _ = this.update(cx, |this, cx| this.say(notice, cx));
         });
         // Las metas: desde el panel o un enlace (`cac://goals?goal=…`).
         let goals = cx.new(crate::goals::GoalsView::new);
@@ -380,6 +386,7 @@ impl Workspace {
             _on_connect: on_connect,
             password: None,
             create_org: None,
+            notice_prefs: None,
             account_notice: None,
         }
     }
@@ -480,6 +487,19 @@ impl Workspace {
             cx.notify();
         });
         self.password = Some((dialog, closed));
+        cx.notify();
+    }
+
+    /// «Qué te llega»: los interruptores de avisos, desde la campana.
+    pub(crate) fn open_notice_prefs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = cx.new(crate::notice_prefs::PrefsDialog::new);
+        let closed = cx.subscribe_in(&dialog, window, |this, _, _: &crate::notice_prefs::PrefsClosed, window, cx| {
+            this.notice_prefs = None;
+            window.focus(&this.focus_anchor, cx);
+            cx.notify();
+        });
+        dialog.update(cx, |dialog, cx| window.focus(&dialog.focus_handle(cx), cx));
+        self.notice_prefs = Some((dialog, closed));
         cx.notify();
     }
 
@@ -638,7 +658,39 @@ impl Workspace {
             NodeAction::NewList => self.start_naming(Naming::NewChild { parent: kind, parent_id: id, child: NodeKind::List }, window, cx),
             NodeAction::Rename => self.start_naming(Naming::Rename { kind, id }, window, cx),
             NodeAction::Delete => self.ask_delete(kind, id, window, cx),
+            NodeAction::MoveUp => self.edit_tree(move |core| async move { core.tree().step(kind, &id, true).await }, cx),
+            NodeAction::MoveDown => self.edit_tree(move |core| async move { core.tree().step(kind, &id, false).await }, cx),
+            NodeAction::Sort => self.edit_tree(move |core| async move { core.tree().sort_children(kind, &id).await }, cx),
+            NodeAction::Duplicate => self.edit_tree(move |core| async move { core.tree().duplicate_folder(&id).await }, cx),
+            // Lo elige el submenú (`move_node_to_space`); sin espacio no hay qué hacer.
+            NodeAction::MoveToSpace => {}
         }
+    }
+
+    /// Pasa una carpeta o una lista a otro espacio.
+    fn move_node_to_space(&mut self, kind: NodeKind, id: String, space_id: String, cx: &mut Context<Self>) {
+        self.edit_tree(move |core| async move { core.tree().move_to_space(kind, &id, &space_id).await }, cx);
+    }
+
+    /// Un cambio en el árbol: si el servidor o el core lo rechazan, la frase
+    /// queda sobre el árbol, como al borrar.
+    fn edit_tree<F, Fut>(&mut self, edit: F, cx: &mut Context<Self>)
+    where
+        F: FnOnce(cac_core::Core) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<(), cac_core::TreeEditError>> + Send + 'static,
+    {
+        self.tree_problem = None;
+        let answer = Backend::ask(cx, edit);
+        cx.spawn(async move |this, cx| {
+            let Ok(Err(error)) = answer.await else { return };
+            this.update(cx, |this, cx| {
+                this.tree_problem = Some(cac_core::tree_edit_phrase(locale(cx), &error, "work:tree.couldNotMove"));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
     }
 
     /// El campo del nombre, con la sangría de la fila en la que va
@@ -1921,6 +1973,7 @@ impl Workspace {
             NodeKind::Folder => "work:tree.deleteFolder",
             NodeKind::List => "work:tree.deleteList",
         };
+        let space_choices = cac_core::space_choices(&Backend::core(cx).tree().state().spaces, row.kind, &row.id);
         let actions: Vec<(NodeAction, &'static str, String, Lucide)> = cac_core::node_menu(row.kind, can_edit)
             .into_iter()
             .map(|action| {
@@ -1929,10 +1982,16 @@ impl Workspace {
                     NodeAction::NewFolder => ("new-folder", "work:tree.newFolder", Lucide::FolderPlus),
                     NodeAction::NewList => ("new-list", "work:tree.newList", Lucide::ListChecks),
                     NodeAction::Rename => ("rename", "work:tree.rename", Lucide::Pencil),
+                    NodeAction::MoveUp => ("move-up", "work:tree.moveUp", Lucide::ArrowUp),
+                    NodeAction::MoveDown => ("move-down", "work:tree.moveDown", Lucide::ArrowDown),
+                    NodeAction::Sort => ("sort", "work:tree.sortAZ", Lucide::ArrowDownAZ),
+                    NodeAction::Duplicate => ("duplicate", "work:tree.duplicate", Lucide::Copy),
+                    NodeAction::MoveToSpace => ("move-to-space", "work:tree.moveToSpace", Lucide::FolderInput),
                     NodeAction::Delete => ("delete", delete_key, Lucide::Trash),
                 };
                 (action, slug, cac_core::text(here, key), icon)
             })
+            .filter(|(action, ..)| *action != NodeAction::MoveToSpace || !space_choices.is_empty())
             .collect();
         let (menu_id, menu_kind, workspace) = (row.id.clone(), row.kind, cx.entity().downgrade());
         // Lo ve un cliente: es su canal. En un espacio va delante del nombre;
@@ -2015,9 +2074,22 @@ impl Workspace {
                         .p_0()
                         .child(Icon::new(IconName::Ellipsis).size_3p5().text_color(muted))
                         .tooltip(menu_label)
-                        .dropdown_menu(move |mut menu, _, _| {
+                        .dropdown_menu(move |mut menu, window, cx| {
                             for (action, slug, label, icon) in actions.clone() {
                                 let (id, workspace) = (menu_id.clone(), workspace.clone());
+                                if action == NodeAction::MoveToSpace {
+                                    let choices = space_choices.clone();
+                                    menu = menu.submenu_with_icon(Some(Icon::new(icon)), label, window, cx, move |mut sub, _, _| {
+                                        for (space_id, name) in choices.clone() {
+                                            let (id, workspace) = (id.clone(), workspace.clone());
+                                            sub = sub.item(PopupMenuItem::new(name).on_click(move |_, _, cx| {
+                                                workspace.update(cx, |this, cx| this.move_node_to_space(menu_kind, id.clone(), space_id.clone(), cx)).ok();
+                                            }));
+                                        }
+                                        sub
+                                    });
+                                    continue;
+                                }
                                 let item_id = SharedString::from(format!("tree-act-{slug}-{id}"));
                                 let deletes = action == NodeAction::Delete;
                                 menu = menu.item(
@@ -2369,6 +2441,7 @@ impl Render for Workspace {
         let lobby_card = self.render_lobby_card(&voice, stage_shown, cx);
         let password = self.password.as_ref().map(|(dialog, _)| dialog.clone());
         let create_org = self.create_org.as_ref().map(|(dialog, _)| dialog.clone());
+        let notice_prefs = self.notice_prefs.as_ref().map(|(dialog, _)| dialog.clone());
         let audio_report = self.audio_report.as_ref().map(|(dialog, _)| dialog.clone());
         // Un clic en el panel que lleva a otra cosa cierra la pantalla de al
         // lado; cambiar de organización no.
@@ -2531,6 +2604,7 @@ impl Render for Workspace {
                     .children(self.render_account_notice(cx))
                     .children(password.map(|dialog| div().id("password-over").absolute().inset_0().child(dialog)))
                     .children(create_org.map(|dialog| div().id("create-org-over").absolute().inset_0().child(dialog)))
+                    .children(notice_prefs.map(|dialog| div().id("notice-prefs-over").absolute().inset_0().child(dialog)))
                     .children(audio_report.map(|dialog| div().id("voice-report-over").absolute().inset_0().child(dialog)))
                     .children(picker.map(|picker| div().id("new-conversation-over").absolute().inset_0().child(picker)))
                     .children(guest.map(|guest| div().id("guest-call-over").absolute().inset_0().child(guest)))

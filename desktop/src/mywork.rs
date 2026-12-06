@@ -72,6 +72,15 @@ pub(crate) fn picker(
 /// `app/src/components/tasks/PriorityChip.tsx` (`rounded-full px-1.5 py-px
 /// text-xs font-medium`, punto `size-1.5`): sólo texto de color, en una
 /// columna llena no se distinguía de los demás metadatos.
+/// Los filtros que se eligen de una lista de nombres, además del responsable
+/// y la prioridad.
+#[derive(Clone, Copy)]
+pub(crate) enum ExtraFilter {
+    Tag,
+    Category,
+    Area,
+}
+
 pub(crate) fn priority_chip(priority: &str, cx: &App) -> Option<Div> {
     (!matches!(priority, "none" | "")).then(|| priority_chip_shown(priority, cx))
 }
@@ -130,6 +139,9 @@ pub struct MyWorkView {
     /// Lo elegido en los desplegables; vacío es «cualquiera».
     assignee: String,
     priority: String,
+    tag: String,
+    category: String,
+    area: String,
     /// Los miembros de la organización que se mira, con la organización de la
     /// que son: el desplegable de responsable ofrece a todos, no sólo a los
     /// que tienen tareas cargadas.
@@ -155,6 +167,9 @@ impl MyWorkView {
             search: cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)),
             assignee: String::new(),
             priority: String::new(),
+            tag: String::new(),
+            category: String::new(),
+            area: String::new(),
             members: None,
             members_asked: None,
             new_task: None,
@@ -186,6 +201,9 @@ impl MyWorkView {
             query: self.search.read(cx).value().to_string(),
             assignee: self.assignee.clone(),
             priority: self.priority.clone(),
+            tag: self.tag.clone(),
+            category: self.category.clone(),
+            area: self.area.clone(),
         }
     }
 
@@ -230,11 +248,24 @@ impl MyWorkView {
         cx.notify();
     }
 
+    /// Elige una etiqueta (`tag`), una clase (`category`) o un área (`area`).
+    pub(crate) fn choose_extra(&mut self, field: ExtraFilter, value: String, cx: &mut Context<Self>) {
+        match field {
+            ExtraFilter::Tag => self.tag = value,
+            ExtraFilter::Category => self.category = value,
+            ExtraFilter::Area => self.area = value,
+        }
+        cx.notify();
+    }
+
     /// Quita todo lo que filtra, también lo escrito en el buscador: un
     /// «quitar filtros» que deja la lista a medias no ha quitado los filtros.
     pub(crate) fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.assignee.clear();
         self.priority.clear();
+        self.tag.clear();
+        self.category.clear();
+        self.area.clear();
         self.search.update(cx, |search, cx| search.set_value("", window, cx));
         cx.notify();
     }
@@ -300,6 +331,52 @@ impl MyWorkView {
             })
         });
 
+        // Etiqueta, clase y área: la misma forma, cambia de dónde sale cada
+        // opción y qué campo toca.
+        let extra = |field: ExtraFilter, id: &'static str, any_key: &str, chosen: String, choices: Vec<(String, String)>, cx: &mut Context<Self>| {
+            if choices.is_empty() {
+                return None;
+            }
+            let any = phrase(any_key);
+            let label = choices.iter().find(|(value, _)| *value == chosen).map_or_else(|| any.clone(), |(_, label)| label.clone());
+            let mut all = vec![(String::new(), any)];
+            all.extend(choices);
+            let view = view.clone();
+            Some(picker(id, label, None, cx, move |mut menu, _, _| {
+                for (value, label) in all.clone() {
+                    let view = view.clone();
+                    menu = menu.item(PopupMenuItem::new(label).checked(chosen == value).on_click(move |_, _, cx| {
+                        let _ = view.update(cx, |this, cx| this.choose_extra(field, value.clone(), cx));
+                    }));
+                }
+                menu
+            }))
+        };
+        let tag = extra(
+            ExtraFilter::Tag,
+            "filter-tag",
+            "work:board.filter.anyTag",
+            self.tag.clone(),
+            options.tags.iter().map(|tag| (tag.value.clone(), tag.label.clone())).collect(),
+            cx,
+        );
+        let category = extra(
+            ExtraFilter::Category,
+            "filter-category",
+            "work:board.anyKind",
+            self.category.clone(),
+            options.categories.iter().map(|name| (name.clone(), name.clone())).collect(),
+            cx,
+        );
+        let area = extra(
+            ExtraFilter::Area,
+            "filter-area",
+            "work:board.anyArea",
+            self.area.clone(),
+            options.areas.iter().map(|name| (name.clone(), name.clone())).collect(),
+            cx,
+        );
+
         let clear = filter.is_filtering().then(|| {
             // `Button size="xs" variant="ghost"` (`ui/button.tsx`): `h-6
             // gap-1 rounded-md px-2 text-xs font-medium`, la × `size-3`, y al
@@ -325,7 +402,7 @@ impl MyWorkView {
                 .test_support()
         });
 
-        div().flex().flex_none().items_center().gap_2().children(assignee).children(priority).children(clear)
+        div().flex().flex_none().items_center().gap_2().children(assignee).children(priority).children(tag).children(category).children(area).children(clear)
     }
 
     fn show_lens(lens: WorkLens, cx: &App) {

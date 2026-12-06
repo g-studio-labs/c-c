@@ -35,12 +35,15 @@ pub mod decisions;
 pub mod docs;
 pub mod docs_panel;
 pub mod events;
+pub mod file_crash;
 pub mod goals;
 pub mod message_to;
 pub mod mywork;
 pub mod nav;
 pub mod notes;
+pub mod alerts;
 pub mod notice;
+pub mod notice_prefs;
 pub mod notice_sound;
 pub mod org_admin;
 pub mod org_basecamp;
@@ -63,6 +66,9 @@ pub mod texts;
 pub mod tokens;
 pub mod transport;
 pub mod tree;
+pub mod heic;
+pub use heic::{heic_step, is_heic, jpeg_name, prepare_upload, HeicDecoder, HeicStep};
+pub use file_crash::{open_failed_card, CrashCard, Filed};
 pub mod hue;
 pub mod inbox;
 pub mod inbox_peek;
@@ -134,6 +140,8 @@ pub use mywork::{
     week_start, week_title, week_view, weekday_name, CalendarChip, CalendarCursor, CalendarDay, CalendarView, CalendarWeek, MonthView,
     ToneCount, WeekSummary, WeekView, CALENDAR_TONES,
 };
+pub use alerts::{alert_for, org_line, AlertText, AlertVar, SystemAlert};
+pub use notice_prefs::{pref_rows, NotificationPrefs, PrefKey, PrefRow, PrefsHandle, PREF_KEYS};
 pub use notice::{channel_notice, direct_notice, Announcement, NoticeKind, NoticeTarget, Notices, Viewer};
 pub use inbox::{group_key_of, inbox_panel, link_target, time_ago, GroupTally, Inbox, InboxFeed, InboxGroup, InboxIcon, InboxItem, InboxPanel, InboxRow, InboxState, InboxTab, InboxTarget, InboxTone, INBOX_TABS};
 pub use inbox_peek::{notice_message, peek_path, previews_wanted, quick_lines, row_preview, with_previews, PreviewWanted, QuickLine, PEEK_LIMIT};
@@ -163,7 +171,7 @@ pub use overview::{
 };
 pub use wall::{
     audience_label, audience_text, comment_meta, comments_label, edit_payload, post_detail_meta, post_meta, post_payload, NewPost, PostAudience, PostKind, Wall, WallComment, WallPermissions,
-    WallPost, WallState, POST_BODY_MAX, POST_COMMENT_MAX, POST_TITLE_MAX,
+    WallAttachment, WallPost, WallState, POST_BODY_MAX, POST_COMMENT_MAX, POST_TITLE_MAX,
 };
 pub use platform::{
     agent_base, agent_update_outcome, platform_sections, server_edit_phrase, server_permissions, server_tabs, servers_of, Agent, AgentAction, AgentIdentity, AgentInstallOutcome, AgentInstallPhase, AgentJob, AgentNote, AgentWait, AGENT_VERSION_LATEST, DeployableSummary, IncidentServerRef, IncidentSummary, ProvisioningRun, ServerOverview, ServerTab, AGENT_VERSION_DEPLOYS, AgentStream, Platform, PlatformSection, PlatformState, Server, ServerEditError, ServerField, ServerForm, ServerHealth, ServerKind, ServerPermissions,
@@ -182,12 +190,12 @@ pub use prose::prose_for_painting;
 pub use request_links::{link_segments, LinkSegment};
 pub use requests::{
     because_line, build_answer, class_is_shadow, class_label, elsewhere_label, request_outcome, waiting_label, ActionRecord, AgentRequest, AnswerDraft, AuthorityRule, rule_change, rule_replacement, RuleChange, MisroutedReason, PolicyMode, RequestContext, RequestMisrouted, RequestAnswer, RequestBody, RequestFile, RequestFileSlot, RequestFilter, RequestKind, RequestOption, RequestPaging, RequestPerson, RequestScope, RequestStatus, RequestStatusFilter,
-    RequestTask, Requests, RequestsElsewhere, RequestsState,
+    RequestTask, Requests, RequestsElsewhere, RequestsState, Screenshot,
 };
 pub use prefs::{first_spoken, folds_panel, is_dark, opens_search, rail_slot, shortcut_text, KeysHeld, ThemePreference, WorkLayout};
 pub use session::Session;
 pub use tree::{
-    can_edit_tree, clean_node_name, delete_notice, find_list, node_menu, tree_edit_phrase, DeleteNotice, NodeAction, TreeEditError, MAX_NODE_NAME,
+    can_edit_tree, clean_node_name, delete_notice, find_list, list_step_body, node_menu, space_choices, tree_edit_phrase, DeleteNotice, NodeAction, TreeEditError, MAX_NODE_NAME,
 };
 pub use tree::{doc_key, find_folder, folder_list_ids, node_name, DocMark, FolderTree, ListSummary, SpacePerson, SpaceTree, Tree, TreeState};
 pub use tree_rows::{filter_tree, tree_rows, tree_rows_matching, TreeRow};
@@ -201,7 +209,7 @@ pub use task::{
     TaskState, TaskStatus, TaskTag, Tasks, UserSummary,
 };
 pub use task::{attachment_fits, attachment_path, citation, file_citation, image_type, is_image, multipart, named_image, safe_file_name, size_label, thumbnail_size,
-    with_citation, Cited, Picture,
+    with_citation, with_citation_of, Cited, Picture,
     MAX_ATTACHMENT_BYTES, THUMBNAIL_MAX_HEIGHT, THUMBNAIL_MAX_WIDTH,
 };
 pub use task::{destinations, drafted, Destination, Destinations, TaskDraft};
@@ -320,6 +328,7 @@ pub(crate) struct Inner {
     pub(crate) comms_reloads: std::sync::atomic::AtomicU64,
     pub(crate) chat: Mutex<chat::ChatData>,
     pub(crate) notices: Mutex<notice::NoticeData>,
+    pub(crate) prefs: Mutex<notice_prefs::PrefsData>,
     pub(crate) inbox: Mutex<inbox::InboxData>,
     /// Cuántas veces se ha pedido volver a traer la bandeja: ver
     /// `Inbox::reload_soon`.
@@ -393,6 +402,7 @@ impl Core {
                 comms_reloads: std::sync::atomic::AtomicU64::new(0),
                 chat: Mutex::new(chat::ChatData::default()),
                 notices: Mutex::new(notice::NoticeData::default()),
+                prefs: Mutex::new(notice_prefs::PrefsData::default()),
                 inbox: Mutex::new(inbox::InboxData::default()),
                 inbox_reloads: std::sync::atomic::AtomicU64::new(0),
                 requests: Mutex::new(requests::RequestsData::default()),

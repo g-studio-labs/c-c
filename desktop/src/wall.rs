@@ -18,7 +18,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::backend::Backend;
-use crate::editor::MarkdownEditor;
+use crate::editor::{Incoming, MarkdownEditor};
 use crate::lang::{error_text, locale, tr};
 use crate::theme::Leading as _;
 
@@ -89,6 +89,8 @@ pub struct WallView {
     /// Por qué no salió lo último.
     problem: Option<String>,
     saving: bool,
+    /// Hay ficheros subiendo para citarlos en una caja: el clip se apaga.
+    attaching: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -102,6 +104,60 @@ fn repaint_on_change<T: EventEmitter<InputEvent> + 'static>(field: &Entity<T>, c
 }
 
 impl WallView {
+    /// El editor con su clip: sube los ficheros al muro (no a una publicación,
+    /// así que sirve antes de publicar) y los cita en esa caja.
+    fn with_clip(&self, editor: MarkdownEditor, field: &Entity<TextareaState>, cx: &mut Context<Self>) -> MarkdownEditor {
+        let (choose, take) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let (pick_field, take_field) = (field.clone(), field.clone());
+        editor.attaching(self.attaching).attach(
+            move |window, cx| {
+                let chosen = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
+                let (view, field) = (choose.clone(), pick_field.clone());
+                window
+                    .spawn(cx, async move |cx| {
+                        let Ok(Ok(Some(paths))) = chosen.await else { return };
+                        cx.update(|window, cx| {
+                            let _ = view.update(cx, |this, cx| this.cite_files(field, paths.into_iter().map(Incoming::Path).collect(), window, cx));
+                        })
+                        .ok();
+                    })
+                    .detach();
+            },
+            move |files, window, cx| {
+                let _ = take.update(cx, |this, cx| this.cite_files(take_field.clone(), files, window, cx));
+            },
+        )
+    }
+
+    /// Sube los ficheros y los cita donde está el cursor de esa caja. Un
+    /// fichero que no sube se dice, y los que subieron antes quedan citados.
+    fn cite_files(&mut self, field: Entity<TextareaState>, files: Vec<Incoming>, window: &mut Window, cx: &mut Context<Self>) {
+        self.problem = None;
+        self.attaching = true;
+        cx.notify();
+        let answer = crate::editor::upload_files(cx, files, |core, name, bytes| Box::pin(async move { core.wall().upload_attachment(&name, bytes).await.map(|file| (file.url, file.file_name)) }));
+        cx.spawn_in(window, async move |this, cx| {
+            let result = answer.await;
+            this.update_in(cx, |this, window, cx| {
+                this.attaching = false;
+                if let Ok((landed, failed)) = result {
+                    crate::editor::cite_uploaded(&field, &landed, window, cx);
+                    if let Some((name, error)) = failed {
+                        let said = crate::editor::not_attached_line(cx, &name, error.as_ref());
+                        // El compositor enseña su propia línea; los demás, la del muro.
+                        match this.composing.as_mut() {
+                            Some(compose) => compose.problem = Some(said),
+                            None => this.problem = Some(said),
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let comment = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 10));
         let on_change = repaint_on_change(&comment, cx);
@@ -115,6 +171,7 @@ impl WallView {
             picking: None,
             problem: None,
             saving: false,
+            attaching: false,
             _subscriptions: vec![on_change],
         }
     }
@@ -805,7 +862,7 @@ impl WallView {
                 ),
             )
             .child(Input::new(&compose.title).id("post-title"))
-            .child(div().id("post-body-scroll").min_h_0().overflow_y_scroll().child(MarkdownEditor::new("post-body", &compose.body).placeholder(tr(cx, "common:feedback.bodyPlaceholder"))))
+            .child(div().id("post-body-scroll").min_h_0().overflow_y_scroll().child(self.with_clip(MarkdownEditor::new("post-body", &compose.body).placeholder(tr(cx, "common:feedback.bodyPlaceholder")), &compose.body, cx)))
             .children(toggle)
             .children(audiences)
             .children(compose.problem.clone().map(|problem| div().id("post-problem").leading_xs().text_color(danger).aria_label(problem.clone()).child(problem).test_support()))
@@ -980,7 +1037,7 @@ impl WallView {
                     .flex_col()
                     .gap_2()
                     .child(Input::new(&edit.title).id("wall-edit-title"))
-                    .child(MarkdownEditor::new("wall-edit-body", &edit.body).placeholder(tr(cx, "common:feedback.bodyPlaceholder")))
+                    .child(self.with_clip(MarkdownEditor::new("wall-edit-body", &edit.body).placeholder(tr(cx, "common:feedback.bodyPlaceholder")), &edit.body, cx))
                     .when(!announcement, |this| this.child(div().flex().gap_2().child(option(PostAudience::Platform, cx)).child(option(PostAudience::Everyone, cx))))
                     .child(
                         div()
@@ -1052,7 +1109,7 @@ impl WallView {
                     this.send_comment(id_enter.clone(), cx);
                 }
             }))
-            .child(MarkdownEditor::new("wall-comment", &self.comment).placeholder(tr(cx, "common:feedback.commentPlaceholder")))
+            .child(self.with_clip(MarkdownEditor::new("wall-comment", &self.comment).placeholder(tr(cx, "common:feedback.commentPlaceholder")), &self.comment, cx))
             .child(
                 div().flex().justify_end().child(
                     Button::new("wall-comment-send")

@@ -1263,6 +1263,11 @@ type OpenTask struct {
 	// «Mi trabajo» cruza listas, así que mezcla las dos clases más todavía que
 	// un tablero: aplicarles una sola máquina obliga a elegir a quién mentirle.
 	Flow ItemFlow `gorm:"-" json:"flow"`
+	// Tags, Category y Area: con qué se filtra una lista. Los mismos que lleva
+	// la tarjeta del tablero (TaskCard), para que «Mi trabajo» filtre igual.
+	Tags     []TaskTag `gorm:"-" json:"tags,omitempty"`
+	Category string    `gorm:"column:category" json:"category,omitempty"`
+	Area     string    `gorm:"column:area" json:"area,omitempty"`
 	// Con qué se decide, leídos de la consulta y fuera del JSON: lo que el
 	// cliente necesita es la respuesta, no los ingredientes.
 	ProjectID  string         `gorm:"column:project_id" json:"-"`

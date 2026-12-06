@@ -363,6 +363,7 @@ impl Stream {
         // y con lo que se sigue.
         self.core.notices().server_event(&event);
         self.core.inbox().server_event(&event);
+        self.core.alert_event(&event);
         self.core.requests().server_event(&event);
         self.core.wall().server_event(&event);
         self.core.overview().server_event(&event);

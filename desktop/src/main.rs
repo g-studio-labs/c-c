@@ -44,6 +44,7 @@ mod files;
 mod goals;
 mod identity;
 mod inbox;
+mod notice_prefs;
 mod lang;
 mod links;
 mod log_view;
