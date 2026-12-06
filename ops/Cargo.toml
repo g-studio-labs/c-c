@@ -68,4 +68,4 @@ vt100 = "0.16"
 [dev-dependencies]
 # Las pruebas de la descarga corren su cliente async; el runtime lo pone
 # quien llama (Tauri, o el core en la app nativa).
-tokio = { version = "1", features = ["macros", "rt"] }
+tokio = { version = "1", features = ["macros", "rt", "net", "io-util"] }

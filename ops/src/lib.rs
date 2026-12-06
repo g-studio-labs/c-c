@@ -17,6 +17,7 @@ pub mod agent_install;
 pub mod crypto;
 pub mod download;
 pub mod github;
+pub mod http_client;
 pub mod image_tool;
 pub mod keychain;
 pub mod op;

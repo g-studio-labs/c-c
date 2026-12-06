@@ -141,3 +141,49 @@ fn opening_by_default_goes_through_host(cx: &mut TestAppContext) {
     }
     cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
 }
+
+/// Una petición guardada se abre desde su colección, lo que se escribe en la
+/// URL llega al servidor como el árbol entero (sin tocar el tipo de cada
+/// nodo), y una colección de sólo lectura no se guarda.
+///
+/// Roturas que atrapa: no cargar el árbol al desplegar; no guardar al
+/// escribir (o guardar sin el `type` de cada nodo); guardar una colección que
+/// el servidor marcó de sólo lectura.
+#[gpui_kit::test]
+fn a_saved_request_is_edited_and_saved_back_whole(cx: &mut TestAppContext) {
+    let (server, window) = platform_as("member", cx);
+    let mount = |verb: &'static str, route: &str, data: serde_json::Value| server.mount(Mock::given(method(verb)).and(path(route.to_string())).respond_with(ok(data)));
+    mount("GET", "/api/v1/collections/", json!([{ "id": "c1", "name": "Mine", "permission": "write", "isOwner": true }, { "id": "c2", "name": "Theirs", "permission": "read", "isOwner": false }]));
+    mount("GET", "/api/v1/collections/c1", json!({ "collection": { "id": "c1", "name": "Mine", "permission": "write", "isOwner": true }, "nodes": [{ "id": "r1", "type": "request", "name": "Ping", "method": "GET", "url": "https://x.test/a" }] }));
+    mount("GET", "/api/v1/collections/c2", json!({ "collection": { "id": "c2", "name": "Theirs", "permission": "read" }, "nodes": [{ "id": "r2", "type": "request", "name": "Look", "url": "https://x.test/b" }] }));
+    mount("PUT", "/api/v1/collections/c1/tree", json!([]));
+    mount("PUT", "/api/v1/collections/c2/tree", json!([]));
+    click(window, "platform-devtools", cx);
+    wait_until(cx, "se abren las DevTools", |cx| on_screen(window, "devtools-rail", cx));
+    click(window, "devtools-requests", cx);
+    wait_until(cx, "salen las colecciones", |cx| on_screen(window, "requests-collection-c1", cx));
+    click(window, "requests-collection-c1", cx);
+    wait_until(cx, "sale la petición", |cx| on_screen(window, "requests-node-r1", cx));
+    click(window, "requests-node-r1", cx);
+    wait_until(cx, "se abre el editor", |cx| on_screen(window, "requests-url", cx));
+    click(window, "requests-url", cx);
+    type_text(window, "/v2", cx);
+    // El guardado espera 600 ms con el reloj de la prueba, que no corre solo.
+    cx.executor().advance_clock(std::time::Duration::from_millis(700));
+    let saved = |server: &FakeServer, route: &str| server.requests().into_iter().filter(|request| request.method.as_str() == "PUT" && request.url.path() == route).collect::<Vec<_>>();
+    wait_until(cx, "se guarda sola", |_| !saved(&server, "/api/v1/collections/c1/tree").is_empty());
+    let body: serde_json::Value = serde_json::from_slice(&saved(&server, "/api/v1/collections/c1/tree").last().unwrap().body).unwrap();
+    assert_eq!(body["nodes"][0]["type"], "request");
+    assert!(body["nodes"][0]["url"].as_str().unwrap().contains("/v2"), "{body}");
+
+    click(window, "requests-collection-c2", cx);
+    wait_until(cx, "sale la de sólo lectura", |cx| on_screen(window, "requests-node-r2", cx));
+    click(window, "requests-node-r2", cx);
+    wait_until(cx, "se abre", |cx| on_screen(window, "requests-url", cx));
+    assert!(!on_screen(window, "requests-new-request-c2", cx), "ofrece añadir a una colección de sólo lectura");
+    type_text(window, "zzz", cx);
+    cx.executor().advance_clock(std::time::Duration::from_millis(1500));
+    cx.run_until_parked();
+    assert!(saved(&server, "/api/v1/collections/c2/tree").is_empty(), "guardó una colección de sólo lectura");
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
