@@ -1799,10 +1799,18 @@ impl Workspace {
     /// El módulo del riel en el que se está, por su puesto. Con el perfil
     /// delante, en ninguno: no es de ningún módulo.
     fn current_module(&self, cx: &App) -> Option<usize> {
-        if self.aside.is_some() {
-            return None;
+        Self::module_of(self.aside.as_ref(), Self::modules(cx))
+    }
+
+    /// El módulo que marca el riel según la pantalla actual. Un aside lo
+    /// tapa y no marca ninguno, salvo las metas, que son de «Trabajo»
+    /// (command-and-control-618).
+    fn module_of(aside: Option<&Aside>, (on_comms, on_platform, on_docs): (bool, bool, bool)) -> Option<usize> {
+        match aside {
+            Some(Aside::Goals) => return Some(RAIL_WORK),
+            Some(_) => return None,
+            None => {}
         }
-        let (on_comms, on_platform, on_docs) = Self::modules(cx);
         Some(if on_comms {
             RAIL_COMMS
         } else if on_platform {
@@ -2721,6 +2729,16 @@ mod tests {
         fn open_goals_light_only_goals() {
             let lit = Workspace::panel_entries_lit(Some(&Aside::Goals), true, false, false, false);
             assert_eq!(lit, PanelEntries { goals: true, ..PanelEntries::default() });
+        }
+
+        #[test]
+        fn open_goals_light_the_work_module_in_the_rail() {
+            // Aunque debajo esté abierto otro módulo, las metas son de Trabajo.
+            for modules in [(false, false, false), (true, false, false), (false, true, false), (false, false, true)] {
+                assert_eq!(Workspace::module_of(Some(&Aside::Goals), modules), Some(crate::workspace::RAIL_WORK));
+            }
+            assert_eq!(Workspace::module_of(Some(&Aside::Organization), (false, false, false)), None);
+            assert_eq!(Workspace::module_of(None, (false, false, true)), Some(crate::workspace::RAIL_DOCS));
         }
 
         #[test]
