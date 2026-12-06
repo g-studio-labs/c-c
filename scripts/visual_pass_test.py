@@ -265,5 +265,37 @@ class Screens(unittest.TestCase):
             self.assertIn(route, links)
 
 
+class Displays(unittest.TestCase):
+    """A dead Xvfb's lock must not use up a display; a live one's must be respected."""
+
+    def pick(self, locks):
+        with tempfile.TemporaryDirectory() as d:
+            for n, pid in locks.items():
+                with open(os.path.join(d, f".X{n}-lock"), "w") as f:
+                    f.write(f"{pid:>10}\n")
+            out = subprocess.run(
+                ["bash", "-c", '. "$1"; free_display', "_", os.path.join(HERE, "xdisplay.sh")],
+                env={**os.environ, "X_LOCK_DIR": d}, capture_output=True, text=True,
+            )
+            return out.returncode, out.stdout.strip(), sorted(os.listdir(d))
+
+    def dead_pid(self):
+        p = subprocess.Popen(["true"])
+        p.wait()
+        return p.pid
+
+    def test_stale_lock_is_cleared(self):
+        code, shown, left = self.pick({99: self.dead_pid()})
+        self.assertEqual((code, shown, left), (0, ":99", []))
+
+    def test_live_lock_is_skipped(self):
+        code, shown, left = self.pick({99: os.getpid()})
+        self.assertEqual((code, shown, left), (0, ":98", [".X99-lock"]))
+
+    def test_all_five_held(self):
+        code, _, _ = self.pick({n: os.getpid() for n in (99, 98, 97, 96, 95)})
+        self.assertNotEqual(code, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

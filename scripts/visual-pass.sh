@@ -72,10 +72,9 @@ target="${CARGO_TARGET_DIR:-$root/target}"
 (cd "$root/desktop" && cargo build --locked --bin cac-desktop --example visual_server) >&2
 
 # A free display: another worktree's pass may hold :99.
-display=""
-for n in 99 98 97 96 95; do
-  if [[ ! -e "/tmp/.X$n-lock" ]]; then display=":$n"; break; fi
-done
+# shellcheck source=xdisplay.sh
+. "$here/xdisplay.sh"
+display="$(free_display)" || display=""
 [[ -n "$display" ]] || { echo "visual-pass: no free X display" >&2; exit 1; }
 Xvfb "$display" -screen 0 1400x900x24 -nolisten tcp &
 pids+=("$!")
