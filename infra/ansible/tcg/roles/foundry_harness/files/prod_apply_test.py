@@ -343,6 +343,52 @@ class DeployRedaction(DeployHarness):
             self.assertNotIn(SERVICE_TOKEN, res.stdout + res.stderr)
 
 
+class DeployRestoreKeepsLive(DeployHarness):
+    """command-and-control-642: a restore keeps the live version in backups/ before it replaces or deletes it."""
+
+    LIVE = '{"slug":"f","version":5,"verify_jwt":true,"status":"ACTIVE"}'
+
+    def setUp(self):
+        super().setUp()
+        t = self.t
+        with open(t + "/bin/curl", "w") as f:
+            f.write("#!/bin/sh\ncat >/dev/null 2>&1 </dev/null\ncase \"$*\" in */secrets*) echo '[]';; */functions/f) echo '%s';; *) echo '{}';; esac\n" % self.LIVE)
+        base = t + "/home/backups/abcdefghijklmnopqrst/f"
+        self.old = base + "/20990101T000000Z-v3"
+        os.makedirs(self.old + "/supabase/functions/f", mode=0o750)
+        with open(self.old + "/supabase/functions/f/index.ts", "w") as f:
+            f.write("export const old = 1;")
+        with open(self.old + "/meta.json", "w") as f:
+            json.dump({"absent": False, "verify_jwt": True, "version": 3, "taken_at": "x"}, f)
+        for d in (t + "/home/backups", t + "/home/backups/abcdefghijklmnopqrst", base):
+            os.chmod(d, 0o750)
+        # download writes the live source (what version 5 holds); deploy and delete do nothing
+        self.npx('case "$*" in *download*) mkdir -p supabase/functions/f; echo "export const live = 5;" > supabase/functions/f/index.ts;; esac\nexit 0\n')
+
+    def restore(self):
+        return subprocess.run(["bash", DEPLOY, "abcdefghijklmnopqrst", "f", self.old, "proj-12", "restore"], capture_output=True, text=True, env=self.env)
+
+    def backups(self):
+        base = self.t + "/home/backups/abcdefghijklmnopqrst/f"
+        return sorted(d for d in os.listdir(base) if os.path.join(base, d) != self.old)
+
+    def test_the_live_version_is_saved_before_the_restore_replaces_it(self):
+        self.restore()
+        kept = self.backups()
+        self.assertEqual(len(kept), 1, kept)
+        self.assertTrue(kept[0].endswith("-v5"), kept)
+        d = self.t + "/home/backups/abcdefghijklmnopqrst/f/" + kept[0]
+        self.assertIn("export const live = 5;", read(d + "/supabase/functions/f/index.ts"))
+        self.assertEqual(json.loads(read(d + "/meta.json"))["version"], 5)
+        self.assertEqual(os.stat(d).st_mode & 0o022, 0)
+
+    def test_a_restore_that_cannot_keep_the_live_version_changes_nothing(self):
+        self.npx('case "$*" in *download*) exit 1;; *) echo "$*" >> "%s/cli-calls";; esac\nexit 0\n' % self.t)
+        res = self.restore()
+        self.assertEqual(res.returncode, 1, res.stderr)
+        self.assertFalse(os.path.exists(self.t + "/cli-calls"), "the restore ran without keeping the live version")
+
+
 class ProdApply(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
