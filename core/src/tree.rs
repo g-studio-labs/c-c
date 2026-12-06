@@ -540,6 +540,32 @@ impl Tree {
         Ok(())
     }
 
+    /// Si se ofrece abrir la sala de toda la organización: sólo a quien la
+    /// administra y sólo mientras no exista. Al resto un botón que va a
+    /// contestar que no; con la sala ya abierta, uno que miente sobre lo que
+    /// hace (`OpenGeneral` en `ChannelsSection.tsx`).
+    pub fn can_open_general_room(&self) -> bool {
+        let superadmin = self.core.session().is_some_and(|session| session.superadmin);
+        let orgs = self.core.orgs().state();
+        let manages = orgs.current().is_some_and(|org| crate::org_admin::can_manage_org(org, superadmin));
+        // El árbol esconde la sala general; quien sabe si existe es la comunicación.
+        let comms = self.core.comms().state();
+        manages && self.state().org_id.is_some() && comms.org_id == self.state().org_id && !comms.channels.iter().any(|channel| channel.general)
+    }
+
+    /// Abre la sala general: `POST /api/v1/task-spaces/general` con `{orgId}`
+    /// (`abrirSalaGeneral` en `tasks.store.ts`).
+    pub async fn open_general_room(&self) -> Result<(), TreeEditError> {
+        if !self.can_open_general_room() {
+            return Err(TreeEditError::ReadOnly);
+        }
+        let org_id = self.state().org_id.ok_or(TreeEditError::NoOrganization)?;
+        let body = serde_json::json!({ "orgId": org_id });
+        self.core.call_ok("POST", "/api/v1/task-spaces/general", Some(body)).await?;
+        self.reload_after_edit(&org_id).await;
+        Ok(())
+    }
+
     /// Crea una carpeta o una lista dentro de un espacio o de una carpeta.
     ///
     /// Las dos rutas cuelgan del **espacio**, también para lo que nace en

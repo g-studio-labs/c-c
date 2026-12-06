@@ -665,6 +665,25 @@ impl Orgs {
         Ok(renewed)
     }
 
+    /// Crea una organización y pasa a mirarla. Como al aceptar una
+    /// invitación, se renueva la sesión: la pertenencia viaja en el token y
+    /// con el de antes la nueva se abriría vacía para quien la crea.
+    pub async fn create_organization(&self, name: &str) -> Result<Organization, ApiError> {
+        let body = serde_json::json!({ "name": name.trim() });
+        let created: Organization = self.core.call("POST", "/api/v1/organizations/", Some(body)).await?;
+        self.core.refresh_access_token().await;
+        let before = self.state().current_org_id;
+        self.load().await;
+        self.update(|state| {
+            if state.orgs.iter().any(|org| org.id == created.id) {
+                state.current_org_id = Some(created.id.clone());
+            }
+        });
+        self.remember_current();
+        self.follow_current(before).await;
+        Ok(created)
+    }
+
     pub async fn decline_invitation(&self, invitation_id: &str) -> Result<(), ApiError> {
         self.core.call_ok("POST", &format!("/api/v1/invitations/{invitation_id}/decline"), Some(serde_json::json!({}))).await?;
         let _ = self.my_invitations().await;

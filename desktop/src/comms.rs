@@ -103,12 +103,31 @@ pub struct CommsView {
     /// entera, encima de todo.
     pub(crate) picker: Option<Entity<NewConversation>>,
     _on_picker: Option<Subscription>,
+    /// Lo que salió mal al abrir la sala general.
+    general_problem: Option<String>,
 }
 
 impl CommsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let placeholder = tr(cx, "nav:comms.filter");
-        Self { filter: cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)), picker: None, _on_picker: None }
+        Self { filter: cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)), picker: None, _on_picker: None, general_problem: None }
+    }
+
+    fn open_general(&mut self, cx: &mut Context<Self>) {
+        self.general_problem = None;
+        let answer = Backend::ask(cx, |core| async move { core.tree().open_general_room().await });
+        cx.spawn(async move |this, cx| {
+            let Ok(Err(error)) = answer.await else { return };
+            this.update(cx, |this, cx| {
+                this.general_problem = Some(match error {
+                    cac_core::TreeEditError::Api(error) => error_text(cx, &error, "common:last.errGeneralRoom"),
+                    _ => tr(cx, "common:last.errGeneralRoom"),
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -359,9 +378,18 @@ impl Render for CommsView {
                 div().id("comms-no-channels").px_2().py_2().leading_xs().text_color(muted).child(tr(cx, "common:last.channelsInSpaces")).test_support().into_any_element(),
             );
         }
-        // «Abrir una sala general» (`panel.offers_general`) no se pinta hasta
-        // que haga algo: un botón que sólo avisa en su tooltip de que no
-        // está en esta app es un botón que miente.
+        if panel.offers_general {
+            channel_extras.push(
+                plain_row("comms-open-general", Lucide::Megaphone, tr(cx, "nav:comms.openGeneral"), true, cx)
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| this.open_general(cx)))
+                    .test_support()
+                    .into_any_element(),
+            );
+            if let Some(problem) = self.general_problem.clone() {
+                channel_extras.push(div().id("comms-general-problem").px_2().leading_xs().text_color(cx.theme().danger).child(problem).test_support().into_any_element());
+            }
+        }
         let mut direct_extras: Vec<AnyElement> = Vec::new();
         if panel.offers_new_conversation {
             direct_extras.push(
@@ -1387,7 +1415,7 @@ mod tests {
 
         assert_eq!(label(window, "comms-wall", cx), "Feed");
         assert!(on_screen(window, "comms-no-channels", cx));
-        assert!(!on_screen(window, "comms-open-general", cx), "se pinta un botón que no hace nada");
+        assert!(on_screen(window, "comms-open-general", cx), "el admin de una organización sin sala general no ve cómo abrirla");
         assert!(on_screen(window, "comms-new-conversation", cx));
         assert!(!on_screen(window, "conversation-header", cx));
         assert_eq!(label(window, "conversation-not-yet", cx), "Todavía no hay nada que leer.");
