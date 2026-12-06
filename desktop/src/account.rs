@@ -57,6 +57,13 @@ pub(crate) fn on_org_line(cx: &mut App, say: impl Fn(AccountNotice, &mut App) + 
     cx.set_global(NoticeSink(Rc::new(say)));
 }
 
+/// Una línea hecha junto a la cuenta, que se va sola, desde donde no se
+/// tiene el espacio de trabajo a mano (un diálogo).
+pub(crate) fn say_line(line: String, cx: &mut App) {
+    let Some(say) = cx.try_global::<NoticeSink>().map(|sink| sink.0.clone()) else { return };
+    say(AccountNotice { key: "", fades: true, line: Some(line) }, cx);
+}
+
 /// Entraste o saliste de una organización, o te cambiaron el papel: se dice
 /// junto a la cuenta y se va sola (el `toast.info` de la web).
 pub(crate) fn say_org_line(line: cac_core::AlertText, cx: &mut App) {

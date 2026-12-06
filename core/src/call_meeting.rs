@@ -38,11 +38,25 @@ impl Voice {
         if event.event != "meeting:reminder" {
             return;
         }
-        if let Ok(start) = serde_json::from_str::<MeetingStart>(&event.data) {
-            if !start.meeting_id.is_empty() {
-                self.change(|state| state.meeting_start = Some(start));
-            }
+        let Ok(start) = serde_json::from_str::<MeetingStart>(&event.data) else { return };
+        if start.meeting_id.is_empty() {
+            return;
         }
+        // Como `meetings.store.ts`: al vencer se quita del estado, no sólo
+        // del pintado. Si no, la tarjeta sigue tapando la app hasta otro
+        // pintado y una reunión semanal (el mismo id) no vuelve a avisar.
+        if let Ok(at) = DateTime::parse_from_rfc3339(&start.expires_at) {
+            let wait = (at.with_timezone(&Utc) - Utc::now()).to_std().unwrap_or_default();
+            let (core, card) = (self.core.clone(), start.clone());
+            tokio::spawn(async move {
+                tokio::time::sleep(wait).await;
+                let voice = core.voice();
+                if voice.state().meeting_start.as_ref() == Some(&card) {
+                    voice.change(|state| state.meeting_start = None);
+                }
+            });
+        }
+        self.change(|state| state.meeting_start = Some(start));
     }
 
     /// Cierra la tarjeta sin entrar.
@@ -93,6 +107,14 @@ impl Voice {
         };
         let route = format!("/api/v1/call-invites/{invite_id}/participants/{}/remove", crate::chat::query_escaped(identity));
         self.core.call_ok("POST", &route, Some(serde_json::json!({}))).await
+    }
+}
+
+impl MeetingStart {
+    /// Qué aviso del sistema es este: la misma reunión semanal vuelve a
+    /// sonar cada semana con otra hora.
+    pub fn announcement_key(&self) -> String {
+        format!("{}@{}", self.meeting_id, self.fires_at)
     }
 }
 

@@ -929,6 +929,16 @@ impl Render for ChannelTabsView {
 
 // ── Llamar con invitados ────────────────────────────────────────────────
 
+/// Lo que se dice al invitar desde la llamada (`GuestInviteDialog.tsx`):
+/// que el enlace está copiado y, si alguien del canal vino contigo, cuántos.
+fn moved_line(lang: cac_core::Locale, moved_with_me: usize) -> String {
+    let copied = cac_core::text(lang, "calls:linkCopied");
+    if moved_with_me == 0 {
+        return copied;
+    }
+    format!("{copied} {}", cac_core::text_count(lang, "calls:movedTogether", moved_with_me as i64))
+}
+
 /// «Llamar con invitados» se cerró: quien lo tiene lo quita.
 pub struct GuestCallClosed;
 
@@ -1021,6 +1031,9 @@ impl GuestCall {
                     match moved {
                         Ok(moved) => {
                             this.copy(&moved.invite, cx);
+                            // El diálogo se cierra: sin esto nadie sabe que
+                            // el enlace que hay que mandar ya está copiado.
+                            crate::account::say_line(moved_line(locale(cx), moved.moved_with_me), cx);
                             cx.emit(GuestCallClosed);
                         }
                         Err(error) => this.problem = Some(error_text(cx, &error, "common:misc.errSave")),
