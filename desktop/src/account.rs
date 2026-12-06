@@ -72,12 +72,6 @@ pub(crate) fn say_org_line(line: cac_core::AlertText, cx: &mut App) {
     say(AccountNotice { key: "", fades: true, line: Some(line.render_org(language)) }, cx);
 }
 
-/// Una línea suelta en el aviso de la ventana, que se va sola.
-pub(crate) fn say_line(text: String, cx: &mut App) {
-    let Some(say) = cx.try_global::<NoticeSink>().map(|sink| sink.0.clone()) else { return };
-    say(AccountNotice { key: "", fades: true, line: Some(text) }, cx);
-}
-
 /// Un campo con su rótulo (`Label`, a `space-y-1.5`) y, debajo, su ayuda.
 fn field(label: String, input: impl IntoElement, help: Option<String>, muted: Hsla) -> Div {
     div()

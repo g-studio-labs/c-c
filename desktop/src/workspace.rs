@@ -1937,8 +1937,9 @@ impl Workspace {
                 );
             }
             let opener = opener.clone();
+            let create = tr(cx, "common:misc.createOrg");
             menu.separator().item(
-                PopupMenuItem::new(tr(cx, "common:misc.createOrg"))
+                PopupMenuItem::element(move |_, _| div().id("org-create").child(create.clone()).test_support())
                     .icon(Icon::new(IconName::Plus))
                     .on_click(move |_, window, cx| {
                         opener.update(cx, |this, cx| this.open_create_org(window, cx)).ok();
@@ -3781,6 +3782,9 @@ mod tests {
         assert!(on_screen(window, "panel-peek", cx), "el panel se plegó debajo del ratón al elegir");
         hover("new-task", cx);
         assert!(!on_screen(window, "panel-peek", cx), "con el ratón fuera, el panel no se plegó");
+        // Elegirla abre su diálogo (command-and-control-662), que tapa el árbol.
+        click(window, "create-org-cancel", cx);
+        wait_until(cx, "el diálogo se cierra", |cx| !on_screen(window, "create-org-dialog", cx));
 
         hover("rail", cx);
         click(window, "tree-more-a", cx);
