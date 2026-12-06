@@ -132,6 +132,39 @@ fn follow_link(url: &str, cx: &mut App) {
     }
 }
 
+/// Todas las páginas a una carpeta de `.md` dentro de la que se elija, con
+/// el día en el nombre (como la app de Tauri).
+fn export_notes(cx: &mut App) {
+    let chosen = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(mut picked))) = chosen.await else { return };
+        let Some(parent) = picked.pop() else { return };
+        let dest = parent.join(cac_core::notes_export_folder(chrono::Local::now().date_naive()));
+        let answer = cx.update(|cx| Backend::ask(cx, move |core| async move { core.notes().export_to(&dest).await }));
+        let done = answer.await;
+        cx.update(|cx| {
+            let here = locale(cx);
+            let text = match done {
+                Ok(Ok(summary)) => {
+                    let mut line = format!(
+                        "{} · {} · {}",
+                        cac_core::text_count(here, "common:count.exportedPages", summary.pages as i64),
+                        cac_core::text_count(here, "common:count.attachments", summary.attachments as i64),
+                        summary.dir
+                    );
+                    if summary.failed_attachments > 0 {
+                        line.push_str(&format!(" · {}", cac_core::text_count(here, "common:count.attachmentsFailed", summary.failed_attachments as i64)));
+                    }
+                    line
+                }
+                _ => tr(cx, "work:notes.exportFailed"),
+            };
+            crate::account::say_line(text, cx);
+        });
+    })
+    .detach();
+}
+
 fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> TextView {
     crate::diagrams::markdown(id, cac_core::prose_for_painting(text)).style(crate::docs::reading_style(cx)).on_link_click(|url, _, _, cx| follow_link(url, cx))
 }
@@ -359,6 +392,7 @@ impl NotesView {
                     .border_color(border)
                     .child(div().id("notes-title").test_support().leading_sm().font_weight(FontWeight::MEDIUM).child(tr(cx, "work:notes.title")))
                     .child(div().ml_auto().child(tool("note-search", IconName::Search, tr(cx, "work:notes.search"), None, cx, |_, _, cx| Backend::core(cx).notes().open_search())))
+                    .child(tool("note-export", Lucide::Download, tr(cx, "work:notes.exportTitle"), None, cx, |_, _, cx| export_notes(cx)))
                     .child(tool("note-trash", Lucide::Trash, tr(cx, "work:notes.trash"), None, cx, |_, _, cx| Backend::run(cx, |core| async move { core.notes().open_trash().await })))
                     .child(tool("note-new", Lucide::Plus, tr(cx, "work:notes.newPage"), None, cx, move |_, _, cx| {
                         let untitled = untitled.clone();

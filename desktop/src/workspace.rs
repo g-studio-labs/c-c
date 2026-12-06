@@ -239,6 +239,8 @@ pub struct Workspace {
     pub(crate) password: Option<(Entity<PasswordDialog>, Subscription)>,
     create_org: Option<(Entity<CreateOrgDialog>, Subscription)>,
     pub(crate) notice_prefs: Option<(Entity<crate::notice_prefs::PrefsDialog>, Subscription)>,
+    /// El canal de un espacio o una lista, abierto desde su menú.
+    channel_dialog: Option<(Entity<crate::channel_dialog::ChannelDialog>, Subscription)>,
     /// Lo que dice el menú de la cuenta de lo último que se hizo desde él
     /// (la contraseña cambiada): esta app no tiene avisos flotantes.
     pub(crate) account_notice: Option<AccountNotice>,
@@ -387,6 +389,7 @@ impl Workspace {
             password: None,
             create_org: None,
             notice_prefs: None,
+            channel_dialog: None,
             account_notice: None,
         }
     }
@@ -500,6 +503,22 @@ impl Workspace {
         });
         dialog.update(cx, |dialog, cx| window.focus(&dialog.focus_handle(cx), cx));
         self.notice_prefs = Some((dialog, closed));
+        cx.notify();
+    }
+
+    /// El canal de un nodo del árbol (`ChannelDialog.tsx`).
+    fn open_channel_dialog(&mut self, kind: NodeKind, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let spaces = Backend::snapshot(cx).read(cx).tree.spaces.clone();
+        let Some(name) = cac_core::node_name(&spaces, kind, &id) else { return };
+        let inherited = (kind == NodeKind::List).then(|| cac_core::channel_inherited_from(&spaces, &id)).flatten();
+        let dialog = cx.new(|cx| crate::channel_dialog::ChannelDialog::new(kind, id, name, inherited, window, cx));
+        let closed = cx.subscribe_in(&dialog, window, |this, _, _: &crate::channel_dialog::ChannelClosed, window, cx| {
+            this.channel_dialog = None;
+            window.focus(&this.focus_anchor, cx);
+            cx.notify();
+        });
+        dialog.update(cx, |dialog, cx| window.focus(&dialog.focus_handle(cx), cx));
+        self.channel_dialog = Some((dialog, closed));
         cx.notify();
     }
 
@@ -657,6 +676,7 @@ impl Workspace {
             NodeAction::NewFolder => self.start_naming(Naming::NewChild { parent: kind, parent_id: id, child: NodeKind::Folder }, window, cx),
             NodeAction::NewList => self.start_naming(Naming::NewChild { parent: kind, parent_id: id, child: NodeKind::List }, window, cx),
             NodeAction::Rename => self.start_naming(Naming::Rename { kind, id }, window, cx),
+            NodeAction::Channel => self.open_channel_dialog(kind, id, window, cx),
             NodeAction::Delete => self.ask_delete(kind, id, window, cx),
             NodeAction::MoveUp => self.edit_tree(move |core| async move { core.tree().step(kind, &id, true).await }, cx),
             NodeAction::MoveDown => self.edit_tree(move |core| async move { core.tree().step(kind, &id, false).await }, cx),
@@ -1917,8 +1937,9 @@ impl Workspace {
                 );
             }
             let opener = opener.clone();
+            let create = tr(cx, "common:misc.createOrg");
             menu.separator().item(
-                PopupMenuItem::new(tr(cx, "common:misc.createOrg"))
+                PopupMenuItem::element(move |_, _| div().id("org-create").child(create.clone()).test_support())
                     .icon(Icon::new(IconName::Plus))
                     .on_click(move |_, window, cx| {
                         opener.update(cx, |this, cx| this.open_create_org(window, cx)).ok();
@@ -1987,6 +2008,9 @@ impl Workspace {
                     NodeAction::Sort => ("sort", "work:tree.sortAZ", Lucide::ArrowDownAZ),
                     NodeAction::Duplicate => ("duplicate", "work:tree.duplicate", Lucide::Copy),
                     NodeAction::MoveToSpace => ("move-to-space", "work:tree.moveToSpace", Lucide::FolderInput),
+                    // «Canal» en cac ya son los de chat: en una lista se llama
+                    // por lo que hace.
+                    NodeAction::Channel => ("channel", if row.kind == NodeKind::List { "work:tree.clientReports" } else { "work:tree.channel" }, Lucide::Eye),
                     NodeAction::Delete => ("delete", delete_key, Lucide::Trash),
                 };
                 (action, slug, cac_core::text(here, key), icon)
@@ -2442,6 +2466,7 @@ impl Render for Workspace {
         let password = self.password.as_ref().map(|(dialog, _)| dialog.clone());
         let create_org = self.create_org.as_ref().map(|(dialog, _)| dialog.clone());
         let notice_prefs = self.notice_prefs.as_ref().map(|(dialog, _)| dialog.clone());
+        let channel_dialog = self.channel_dialog.as_ref().map(|(dialog, _)| dialog.clone());
         let audio_report = self.audio_report.as_ref().map(|(dialog, _)| dialog.clone());
         // Un clic en el panel que lleva a otra cosa cierra la pantalla de al
         // lado; cambiar de organización no.
@@ -2605,6 +2630,7 @@ impl Render for Workspace {
                     .children(password.map(|dialog| div().id("password-over").absolute().inset_0().child(dialog)))
                     .children(create_org.map(|dialog| div().id("create-org-over").absolute().inset_0().child(dialog)))
                     .children(notice_prefs.map(|dialog| div().id("notice-prefs-over").absolute().inset_0().child(dialog)))
+                    .children(channel_dialog.map(|dialog| div().id("channel-dialog-over").absolute().inset_0().child(dialog)))
                     .children(audio_report.map(|dialog| div().id("voice-report-over").absolute().inset_0().child(dialog)))
                     .children(picker.map(|picker| div().id("new-conversation-over").absolute().inset_0().child(picker)))
                     .children(guest.map(|guest| div().id("guest-call-over").absolute().inset_0().child(guest)))
@@ -3756,6 +3782,9 @@ mod tests {
         assert!(on_screen(window, "panel-peek", cx), "el panel se plegó debajo del ratón al elegir");
         hover("new-task", cx);
         assert!(!on_screen(window, "panel-peek", cx), "con el ratón fuera, el panel no se plegó");
+        // Elegirla abre su diálogo (command-and-control-662), que tapa el árbol.
+        click(window, "create-org-cancel", cx);
+        wait_until(cx, "el diálogo se cierra", |cx| !on_screen(window, "create-org-dialog", cx));
 
         hover("rail", cx);
         click(window, "tree-more-a", cx);

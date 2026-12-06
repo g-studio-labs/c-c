@@ -207,6 +207,40 @@ pub fn error_phrase(locale: Locale, error: &ApiError, fallback_key: Option<&str>
     }
 }
 
+/// El texto del catálogo sin las marcas de énfasis de `Trans` (`<1>…</1>`),
+/// para quien pinta texto llano. Sólo las numeradas: un `<` de verdad se
+/// queda.
+pub fn strip_tags(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('<') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let inner = after.strip_prefix('/').unwrap_or(after);
+        let digits = inner.chars().take_while(char::is_ascii_digit).count();
+        if digits > 0 && inner[digits..].starts_with('>') {
+            rest = &inner[digits + 1..];
+        } else {
+            out.push('<');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod strip_tags_tests {
+    use super::strip_tags;
+
+    #[test]
+    fn only_the_numbered_marks_go() {
+        assert_eq!(strip_tags("Heredado de <1>Boaty</1>. Más"), "Heredado de Boaty. Más");
+        assert_eq!(strip_tags("a <0>b</0> <12>c</12>"), "a b c");
+        assert_eq!(strip_tags("x < y and <b>z</b>"), "x < y and <b>z</b>");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{embedded, Catalogs, Locale, NAMESPACES};

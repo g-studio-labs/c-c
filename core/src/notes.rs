@@ -495,7 +495,7 @@ pub(crate) struct NotesData {
 
 #[derive(Clone)]
 pub struct Notes {
-    core: Core,
+    pub(crate) core: Core,
 }
 
 impl Core {

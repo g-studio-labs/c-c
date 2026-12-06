@@ -3,7 +3,7 @@
 //! las siguientes partes de la fase 1 y con las fases 2–4; mientras, dicen que
 //! todavía no están.
 
-use cac_core::{server_tabs, time_ago, AgentAction, AgentNote, AGENT_VERSION_LATEST, PlatformState, Server, ServerKind, ServerOverview, ServerTab};
+use cac_core::{server_tab_label, server_tabs, time_ago, AgentAction, AgentNote, AGENT_VERSION_LATEST, PlatformState, Server, ServerKind, ServerOverview, ServerTab};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
@@ -24,10 +24,14 @@ pub(crate) struct Panels {
     pub secrets: Option<AnyElement>,
     pub provision: Option<AnyElement>,
     pub backups: Option<AnyElement>,
+    /// Las terminales de un swarm (uno de kubernetes no lleva SSH aquí).
+    pub terminal: Option<Entity<super::terminal::TerminalPanel>>,
 }
 
 pub(crate) fn page(server: &Server, state: &PlatformState, agent_actions: Option<AnyElement>, panels: Panels, cx: &App) -> AnyElement {
-    let Panels { services, stats, k8s, deploy, secrets, provision, backups } = panels;
+    let Panels { services, stats, k8s, deploy, secrets, provision, backups, terminal } = panels;
+    // Maximizada, la terminal se queda con todo el alto.
+    let hidden = terminal.as_ref().is_some_and(|terminal| terminal.read(cx).maximized());
     let theme = cx.theme();
     let (background, foreground) = (theme.background, theme.foreground);
     div()
@@ -37,11 +41,12 @@ pub(crate) fn page(server: &Server, state: &PlatformState, agent_actions: Option
         .bg(background)
         .text_color(foreground)
         .line_height(relative(1.5))
-        .child(header(server, cx))
-        .child(tabs(server, state.tab, cx))
+        .child(header(server, state, terminal.clone(), cx))
+        .child(tabs(server, state, cx))
         .child(
             div()
                 .id("server-body")
+                .when(hidden, |body| body.hidden())
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
@@ -58,10 +63,12 @@ pub(crate) fn page(server: &Server, state: &PlatformState, agent_actions: Option
                     ServerTab::Backups => backups.unwrap_or_else(|| pending(cx)),
                 }),
         )
+        .children(terminal)
         .into_any_element()
 }
 
-fn header(server: &Server, cx: &App) -> impl IntoElement {
+fn header(server: &Server, platform: &PlatformState, terminal: Option<Entity<super::terminal::TerminalPanel>>, cx: &App) -> impl IntoElement {
+    let shell_for = server.clone();
     let theme = cx.theme();
     let (border, muted, mono) = (theme.border, theme.muted_foreground, theme.mono_font_family.clone());
     let state = div()
@@ -95,9 +102,30 @@ fn header(server: &Server, cx: &App) -> impl IntoElement {
         .child(div().id("server-title").aria_label(server.name.clone()).leading_lg().font_weight(FontWeight::SEMIBOLD).child(server.name.clone()).test_support())
         .child(div().font_family(mono).leading_xs().text_color(muted).child(server.address()))
         .child(state)
+        .child(
+            div().ml_auto().flex().items_center().gap_2().children(terminal.map(|terminal| {
+                Button::new("server-terminal")
+                    .outline()
+                    .small()
+                    .icon(Icon::new(Lucide::SquareTerminal))
+                    .label(tr(cx, "common:servers.terminal"))
+                    .tooltip(tr(cx, "common:servers.terminalTitle"))
+                    .on_click(move |_, window, cx| terminal.update(cx, |terminal, cx| terminal.open(&shell_for, cac_ops::terminal::TerminalTarget::Host, window, cx)))
+            })).child(
+                Button::new("server-refresh")
+                    .outline()
+                    .small()
+                    .icon(Icon::new(Lucide::RefreshCw))
+                    .label(tr(cx, "common:servers.refresh"))
+                    .loading(platform.loading || platform.services_loading)
+                    .on_click(|_, _, cx| Backend::run(cx, |core| async move { core.platform().refresh_open_server().await })),
+            ),
+        )
 }
 
-fn tabs(server: &Server, current: ServerTab, cx: &App) -> impl IntoElement {
+fn tabs(server: &Server, state: &PlatformState, cx: &App) -> impl IntoElement {
+    let current = state.tab;
+    let (services, nodes) = (state.services.as_ref().map(Vec::len), state.nodes.as_ref().map(Vec::len));
     let theme = cx.theme();
     let (border, primary, muted, foreground) = (theme.border, theme.primary, theme.muted_foreground, theme.foreground);
     div().flex().flex_none().px_4().border_b_1().border_color(border).children(server_tabs(server.kind).into_iter().map(|tab| {
@@ -114,7 +142,7 @@ fn tabs(server: &Server, current: ServerTab, cx: &App) -> impl IntoElement {
             .cursor_pointer()
             .hover(move |style| style.text_color(foreground))
             .on_click(move |_, _, cx| Backend::run(cx, move |core| async move { core.platform().open_tab(tab).await }))
-            .child(tr(cx, tab.label_key()))
+            .child(server_tab_label(tab, &tr(cx, tab.label_key()), services, nodes))
             .test_support()
     }))
 }

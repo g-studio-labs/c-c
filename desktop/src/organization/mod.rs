@@ -14,7 +14,7 @@ mod integrations;
 mod invites;
 mod meetings;
 mod members;
-mod pickers;
+pub(crate) mod pickers;
 pub mod received;
 mod shares;
 mod spaces;
