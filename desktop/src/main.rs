@@ -42,6 +42,8 @@ mod editor_menu;
 mod file_log;
 mod files;
 mod goals;
+#[cfg(target_os = "macos")]
+mod heic_macos;
 mod identity;
 mod inbox;
 mod notice_prefs;

@@ -45,22 +45,29 @@ pub enum Incoming {
 /// disco se lee aquí; el error es `None` si no se pudo leer, o el rechazo
 /// del core si no cabe.
 pub fn read_incoming(file: Incoming) -> (String, Result<Vec<u8>, Option<cac_core::ApiError>>) {
+    read_incoming_with(file, system_heic_decoder())
+}
+
+/// `read_incoming` con el decodificador de HEIC a la vista, para probarlo.
+fn read_incoming_with(file: Incoming, decoder: Option<cac_core::HeicDecoder>) -> (String, Result<Vec<u8>, Option<cac_core::ApiError>>) {
     let (name, read) = read_raw(file);
     // Una foto HEIC sube como JPEG si el sistema sabe pasarla; si no, cruda.
     match read {
         Ok(bytes) => {
-            let (name, bytes) = cac_core::prepare_upload(name, bytes, system_heic_decoder());
+            let (name, bytes) = cac_core::prepare_upload(name, bytes, decoder);
             (name, Ok(bytes))
         }
         Err(error) => (name, Err(error)),
     }
 }
 
-/// Quién pasa un HEIC a JPEG en esta máquina. En macOS será ImageIO
-/// (command-and-control-631); mientras tanto, y en Linux y Windows (que no
-/// traen decodificador), nadie, y la foto se sube cruda: el servidor la guarda
-/// como un fichero.
+/// Quién pasa un HEIC a JPEG en esta máquina: ImageIO en macOS
+/// (command-and-control-631). En Linux y Windows no hay decodificador del
+/// sistema y la foto se sube cruda: el servidor la guarda como un fichero.
 fn system_heic_decoder() -> Option<cac_core::HeicDecoder> {
+    #[cfg(target_os = "macos")]
+    return Some(crate::heic_macos::heic_to_jpeg);
+    #[cfg(not(target_os = "macos"))]
     None
 }
 
@@ -465,4 +472,42 @@ pub fn position_at(text: &str, offset: usize) -> Position {
     let line = before.matches('\n').count() as u32;
     let character = before.rsplit('\n').next().unwrap_or("").chars().count() as u32;
     Position::new(line, character)
+}
+
+#[cfg(test)]
+mod heic_tests {
+    use super::*;
+
+    fn fake_jpeg(_: &[u8]) -> Option<Vec<u8>> {
+        Some(vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0])
+    }
+
+    fn heic() -> Vec<u8> {
+        let mut bytes = vec![0, 0, 0, 24];
+        bytes.extend_from_slice(b"ftypheic\0\0\0\0mif1heic");
+        bytes
+    }
+
+    /// Una foto HEIC que llega a la caja sube como `.jpg` con los bytes del
+    /// decodificador; sin decodificador sube cruda, y lo que no es HEIC no se toca.
+    ///
+    /// Roturas que atrapa: no pasar el decodificador del sistema a la subida;
+    /// cambiar el nombre sin cambiar los bytes (o al revés); tocar un PNG.
+    #[test]
+    fn an_incoming_heic_is_converted_only_when_a_decoder_exists() {
+        let picture = |name: &str, bytes: Vec<u8>| Incoming::Picture { name: name.into(), bytes };
+        let (name, read) = read_incoming_with(picture("IMG_1.HEIC", heic()), Some(fake_jpeg));
+        assert_eq!((name.as_str(), read.ok()), ("IMG_1.jpg", fake_jpeg(&[])));
+        let (name, read) = read_incoming_with(picture("IMG_1.HEIC", heic()), None);
+        assert_eq!((name.as_str(), read.ok()), ("IMG_1.HEIC", Some(heic())));
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\0\0\0\0\0".to_vec();
+        let (name, read) = read_incoming_with(picture("a.png", png.clone()), Some(fake_jpeg));
+        assert_eq!((name.as_str(), read.ok()), ("a.png", Some(png)));
+    }
+
+    /// El decodificador del sistema existe en macOS y sólo allí.
+    #[test]
+    fn only_macos_has_a_system_decoder() {
+        assert_eq!(system_heic_decoder().is_some(), cfg!(target_os = "macos"));
+    }
 }
