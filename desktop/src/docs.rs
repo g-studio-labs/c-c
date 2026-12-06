@@ -3154,6 +3154,12 @@ mod tests {
         assert!(on_screen(window, "doc-review-form", cx));
 
         cx.update(|cx| Backend::run(cx, |core| async move { core.docs().open("l-a").await }));
+        // Se espera a que el otro documento sea el abierto: `run_until_parked` no
+        // espera al runtime del core, y si la vuelta a «a» llega antes de que el
+        // formulario oiga el cambio, no hubo cambio que oír.
+        wait_until(cx, "se abre el otro documento", |cx| {
+            cx.update(|cx| Backend::snapshot(cx).read(cx).docs.target.as_ref().is_some_and(|target| target.id == "l-a"))
+        });
         cx.run_until_parked();
         cx.update(|cx| Backend::run(cx, |core| async move { core.docs().open("a").await }));
         wait_until(cx, "vuelve la cabecera", |cx| on_screen(window, "doc-header", cx));
