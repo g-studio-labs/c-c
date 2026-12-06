@@ -476,7 +476,8 @@ pub fn position_at(text: &str, offset: usize) -> Position {
 
 #[cfg(test)]
 mod heic_tests {
-    use super::*;
+    // Sin `use super::*`: traería el `test` de `gpui_kit::*` y taparía `#[test]`.
+    use super::{read_incoming_with, system_heic_decoder, Incoming};
 
     fn fake_jpeg(_: &[u8]) -> Option<Vec<u8>> {
         Some(vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0])
