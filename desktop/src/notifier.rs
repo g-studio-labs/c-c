@@ -48,7 +48,7 @@ pub(crate) fn show_ring(ring: &cac_core::IncomingRing, cx: &mut App) {
 pub(crate) fn show_meeting_start(start: &cac_core::MeetingStart, cx: &mut App) {
     let language = locale(cx);
     cx.show_system_notification(SystemNotification {
-        tag: SharedString::from(format!("meeting:{}", start.meeting_id)),
+        tag: SharedString::from(format!("meeting:{}", start.announcement_key())),
         title: start.title.clone().into(),
         body: cac_core::text(language, "calls:startsNow").into(),
         actions: Vec::new(),

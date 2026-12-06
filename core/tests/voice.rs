@@ -1174,6 +1174,39 @@ async fn a_call_chat_reaction_is_instant_and_undone_on_failure() {
     assert_eq!(requests(&rig.server, "POST", "/api/v1/call-sessions/cs1/messages/c1/reactions").await.len(), 2, "un emoji fuera del juego no sale");
 }
 
+/// Dos cargas del chat que vuelven en orden inverso: gana la más nueva, y lo
+/// que ésta trajo no vuelve a contar como no leído en la siguiente.
+///
+/// Rotura que atrapa: aplicar cualquier respuesta que llegue. La vieja borra
+/// `c2` del panel y, cuando la siguiente lo trae de vuelta, el globo lo suma
+/// otra vez.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_call_chat_answer_does_not_overwrite_a_newer_one() {
+    let rig = rig_through_gate().await;
+    let message = |id: &str| json!({ "id": id, "sessionId": "cs1", "authorUserId": "u2", "authorName": "Luis", "body": id, "createdAt": "2026-12-05T10:00:00Z" });
+    let route = "/api/v1/call-sessions/cs1/messages";
+    Mock::given(method("GET")).and(path(route)).respond_with(ok(json!([message("c1")]))).up_to_n_times(1).mount(&rig.server).await;
+    let old = Gate::default();
+    Mock::given(method("GET")).and(path(route)).respond_with(old.hold(ok(json!([message("c1")])))).up_to_n_times(1).mount(&rig.server).await;
+    Mock::given(method("GET")).and(path(route)).respond_with(ok(json!([message("c1"), message("c2")]))).mount(&rig.server).await;
+    rig.core.voice().join_meeting("m1").await;
+    assert_eq!(state(&rig).chat.messages.len(), 1);
+
+    let stale = tokio::spawn({
+        let core = rig.core.clone();
+        async move { core.voice().load_chat().await }
+    });
+    wait_until("la carga vieja va de camino", || old.held() == 1).await;
+    rig.core.voice().load_chat().await;
+    assert_eq!(state(&rig).chat.unread, 1);
+    old.open();
+    stale.await.unwrap();
+    assert_eq!(state(&rig).chat.messages.len(), 2, "la respuesta vieja no pisa la nueva");
+
+    rig.core.voice().load_chat().await;
+    assert_eq!(state(&rig).chat.unread, 1, "c2 no cuenta dos veces");
+}
+
 /// Quien llama a la puerta mientras la lista va de camino sigue en la sala
 /// cuando llega la respuesta, calculada antes de que él llegara; quien ya
 /// estaba y el servidor ya no tiene (se decidió durante un corte) se va.
@@ -1347,6 +1380,29 @@ async fn a_meeting_reminder_starts_the_meeting() {
     rig.core.stream().deliver(reminder("mt3", "b"));
     rig.core.voice().dismiss_meeting_start();
     assert!(state(&rig).meeting_start.is_none());
+}
+
+/// «Empieza ahora» se quita del estado al vencer, no sólo del pintado; una
+/// tarjeta nueva de la misma reunión no la quita el reloj de la anterior.
+///
+/// Roturas que atrapa: dejarla puesta para siempre (sigue tapando la app y
+/// la reunión semanal no vuelve a avisar); que el reloj de la anterior
+/// borre la tarjeta que acaba de llegar.
+#[tokio::test]
+async fn a_meeting_start_card_goes_away_when_it_expires() {
+    let rig = rig().await;
+    let card = |fires: &str, expires: chrono::DateTime<chrono::Utc>| {
+        event("meeting:reminder", json!({ "meetingId": "mt1", "title": "Lunes", "spaceId": "b", "orgId": "o1", "firesAt": fires, "expiresAt": expires.to_rfc3339() }))
+    };
+    let soon = chrono::Utc::now() + chrono::Duration::milliseconds(150);
+    rig.core.stream().deliver(card("2026-12-07T15:00:00Z", soon));
+    assert!(state(&rig).meeting_start.is_some());
+    wait_until("se va sola al vencer", || state(&rig).meeting_start.is_none()).await;
+
+    rig.core.stream().deliver(card("2026-12-14T15:00:00Z", chrono::Utc::now() + chrono::Duration::milliseconds(100)));
+    rig.core.stream().deliver(card("2026-12-21T15:00:00Z", chrono::Utc::now() + chrono::Duration::hours(1)));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(state(&rig).meeting_start.map(|start| start.fires_at), Some("2026-12-21T15:00:00Z".to_string()), "el reloj de la anterior no la quita");
 }
 
 /// Invitar desde la llamada crea el enlace con `moveCall`, entra a la

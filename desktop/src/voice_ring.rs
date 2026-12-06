@@ -25,7 +25,8 @@ pub(crate) struct RingUi {
     /// El último timbre que entró del que se avisó al sistema: uno por
     /// timbre, no uno por pintado.
     pub announced: Option<String>,
-    /// La reunión que empieza de la que ya se avisó al sistema.
+    /// La reunión que empieza de la que ya se avisó al sistema (reunión y
+    /// hora: la semanal repite id).
     pub meeting_announced: Option<String>,
     /// El reloj de «Llamando · 0:07» está andando.
     pub ticking: bool,
@@ -66,7 +67,7 @@ impl Workspace {
             self.say(crate::account::AccountNotice { key: "calls:followedMove", fades: true, line: Some(line) }, cx);
             Backend::core(cx).voice().clear_moved();
         }
-        let starting = voice.meeting_start.as_ref().map(|start| start.meeting_id.clone());
+        let starting = voice.meeting_start.as_ref().map(cac_core::MeetingStart::announcement_key);
         if starting.is_some() && starting != self.ring.meeting_announced {
             if let Some(start) = &voice.meeting_start {
                 crate::notifier::show_meeting_start(start, cx);
@@ -448,6 +449,14 @@ impl Workspace {
                             // A comunicación, donde está la sala.
                             Backend::core(cx).comms().enter();
                             Backend::run(cx, |core| async move {
+                                // Delante, el canal de la reunión y no el que
+                                // ya estaba, aunque sea de otra organización
+                                // (`goInOrg` en `MeetingCall.tsx`).
+                                if let Some(start) = core.voice().state().meeting_start.filter(|start| !start.space_id.is_empty()) {
+                                    let org_id = Some(start.org_id).filter(|id| !id.is_empty());
+                                    let conversation = cac_core::Conversation::Channel { space_id: start.space_id };
+                                    core.notices().open(cac_core::NoticeTarget { conversation, org_id, message_id: None }).await;
+                                }
                                 core.voice().start_meeting_now().await;
                             });
                         })

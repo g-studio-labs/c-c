@@ -1941,6 +1941,115 @@ mod tests {
         stop(cx);
     }
 
+    /// Invitar desde la llamada cierra el diálogo y dice que el enlace está
+    /// copiado y cuántos del canal vinieron contigo.
+    ///
+    /// Rotura que atrapa: cerrar callado, con el enlace que hay que mandar en
+    /// el portapapeles sin que nadie lo sepa (o sin contar quién vino).
+    #[gpui_kit::test]
+    fn inviting_from_the_call_says_the_link_is_copied(cx: &mut TestAppContext) {
+        let server = server();
+        let invite = json!({ "id": "m1", "orgId": "o1", "spaceId": "a", "title": "Con el cliente", "expiresAt": "2026-12-06T10:00:00Z", "link": "tok" });
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/call-invites")).respond_with(ok(invite)));
+        let meet = json!({ "url": "wss://sfu", "token": "t-meet", "room": "meet:m1", "orgId": "o1", "spaceId": "a", "inviteId": "m1", "title": "Con el cliente" });
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/call-invites/m1/voice/token")).respond_with(ok(meet)));
+        server.mount(get("/api/v1/call-invites/m1/guests").respond_with(ok(json!([]))));
+        let (window, _, workspace) = open_workspace(&server, cx);
+        to_product(window, cx);
+        click(window, "voice-join", cx);
+        wait_until(cx, "dentro", |cx| on_screen(window, "voice-stage", cx));
+        tell(cx, VoiceEvent::Joined { identity: "u2".into(), name: "Luis Mora".into() });
+
+        click(window, "voice-invite", cx);
+        wait_until(cx, "invitar a alguien de fuera", |cx| on_screen(window, "voice-invite-outside", cx));
+        click(window, "voice-invite-outside", cx);
+        wait_until(cx, "el diálogo", |cx| on_screen(window, "guest-call-title", cx));
+        {
+            let id = gpui_kit::SharedString::from("guest-call-title");
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.click(id, cx);
+                window.input("Con el cliente", cx);
+            })
+            .unwrap();
+        }
+        click(window, "guest-call-create", cx);
+        let said = |cx: &mut TestAppContext| cx.update(|cx| workspace.read(cx).account_notice.as_ref().and_then(|notice| notice.line.clone())).unwrap_or_default();
+        wait_until(cx, "se dice", |cx| !said(cx).is_empty());
+        assert_eq!(said(cx), "Enlace copiado. Quien lo tenga puede entrar hasta que caduque. La llamada se mudó: 1 persona del canal viene contigo.");
+        assert!(!on_screen(window, "guest-call-title", cx), "el diálogo se cerró");
+        stop(cx);
+    }
+
+    /// La reunión semanal repite id: su aviso del sistema es por reunión y
+    /// hora, así que la semana siguiente vuelve a sonar; la misma no suena
+    /// dos veces.
+    ///
+    /// Rotura que atrapa: la clave sólo por `meeting_id`, que calla la
+    /// reunión de la semana siguiente si la app se quedó abierta.
+    #[gpui_kit::test]
+    fn a_weekly_meeting_is_announced_again_at_its_new_time(cx: &mut TestAppContext) {
+        let server = server();
+        let (window, _, workspace) = open_workspace(&server, cx);
+        wait_until(cx, "el árbol", |cx| on_screen(window, "tree-a", cx));
+        let at = |fires: &str| cac_core::VoiceState {
+            meeting_start: Some(cac_core::MeetingStart { meeting_id: "mt1".into(), title: "Lunes".into(), fires_at: fires.into(), ..Default::default() }),
+            ..cac_core::VoiceState::default()
+        };
+        for state in [at("2026-12-07T15:00:00Z"), at("2026-12-07T15:00:00Z"), at("2026-12-14T15:00:00Z")] {
+            workspace.update(cx, |workspace, cx| workspace.sync_ring(&state, cx));
+        }
+        let shown = cx.shown_system_notifications();
+        assert_eq!(shown.iter().filter(|notice| notice.title.as_ref() == "Lunes").count(), 2);
+        stop(cx);
+    }
+
+    /// Lo que se dejó escrito en el chat de una llamada no aparece en el de
+    /// la siguiente.
+    ///
+    /// Rotura que atrapa: una sola caja para todas las llamadas, que manda a
+    /// la nueva lo que era para la otra.
+    #[gpui_kit::test]
+    fn the_call_chat_draft_stays_with_its_call(cx: &mut TestAppContext) {
+        let server = server();
+        for (invite, session) in [("m1", "cs1"), ("m2", "cs2")] {
+            let meet = json!({ "url": "wss://sfu", "token": "t-meet", "room": format!("meet:{invite}"), "orgId": "o1", "spaceId": "a", "inviteId": invite, "title": "Reunión", "sessionId": session });
+            server.mount(Mock::given(method("POST")).and(path(format!("/api/v1/call-invites/{invite}/voice/token"))).respond_with(ok(meet)));
+            server.mount(get(&format!("/api/v1/call-invites/{invite}/guests")).respond_with(ok(json!([]))));
+            server.mount(get(&format!("/api/v1/call-sessions/{session}/messages")).respond_with(ok(json!([]))));
+        }
+        let (window, _, workspace) = open_workspace(&server, cx);
+        wait_until(cx, "el árbol", |cx| on_screen(window, "tree-a", cx));
+        let join = |invite: &'static str, cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                Backend::core(cx).comms().enter();
+                Backend::run(cx, move |core| async move { core.voice().join_meeting(invite).await });
+            })
+        };
+        join("m1", cx);
+        wait_until(cx, "el botón del chat", |cx| on_screen(window, "voice-chat", cx));
+        click(window, "voice-chat", cx);
+        wait_until(cx, "el panel", |cx| on_screen(window, "call-chat-input", cx));
+        {
+            let id = gpui_kit::SharedString::from("call-chat-input");
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.click(id, cx);
+                window.input("a medias", cx);
+            })
+            .unwrap();
+        }
+        let draft = |cx: &mut TestAppContext| cx.update(|cx| workspace.read(cx).call_chat.draft(cx));
+        assert_eq!(draft(cx), "a medias");
+
+        join("m2", cx);
+        wait_until(cx, "en la otra llamada", |cx| cx.update(|cx| Backend::core(cx).voice().state().session_id.as_deref() == Some("cs2")));
+        cx.update(|cx| Backend::core(cx).voice().set_chat_open(true));
+        wait_until(cx, "el panel de la otra", |cx| on_screen(window, "call-chat-input", cx));
+        assert_eq!(draft(cx), "", "lo escrito era para la otra llamada");
+        stop(cx);
+    }
+
     /// Un fallo al entrar se dice en la puerta de ese canal, en castellano.
     /// Rotura que atrapa: un botón que no hace nada y no dice por qué.
     #[gpui_kit::test]

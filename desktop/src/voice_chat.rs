@@ -31,7 +31,17 @@ pub(crate) struct CallChatUi {
     sending: bool,
     /// Cuántos mensajes se habían pintado: al crecer, se baja al fondo.
     seen: usize,
+    /// De qué llamada es lo escrito en la caja: la caja es una para todas.
+    session: Option<String>,
     scroll: ScrollHandle,
+}
+
+#[cfg(test)]
+impl CallChatUi {
+    /// Lo que hay escrito en la caja.
+    pub(crate) fn draft(&self, cx: &App) -> String {
+        self.input.as_ref().map(|input| input.read(cx).value().to_string()).unwrap_or_default()
+    }
 }
 
 fn initials(name: &str) -> String {
@@ -293,6 +303,13 @@ impl Workspace {
             return None;
         }
         let input = self.chat_input(window, cx);
+        // Lo que se dejó escrito en otra llamada no se manda a ésta.
+        if self.call_chat.session != voice.session_id {
+            self.call_chat.session = voice.session_id.clone();
+            self.call_chat.picking = None;
+            self.call_chat.error = None;
+            input.update(cx, |state, cx| state.set_value("", window, cx));
+        }
         let theme = cx.theme();
         let (border, card, muted, danger) = (theme.border, theme.group_box, theme.muted_foreground, theme.danger);
         let me = Backend::snapshot(cx).read(cx).session.as_ref().map(|session| session.id.clone()).unwrap_or_default();

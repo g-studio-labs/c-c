@@ -364,6 +364,9 @@ pub(crate) struct Inner {
     pub(crate) occupancy_turn: std::sync::atomic::AtomicU64,
     /// Qué timbre que sale es el vigente: su reloj sólo lo rinde si lo es.
     pub(crate) ring_turn: std::sync::atomic::AtomicU64,
+    /// Qué carga del chat de la llamada es la vigente: una respuesta que
+    /// vuelve después de otra más nueva no pisa la lista.
+    pub(crate) call_chat_turn: std::sync::atomic::AtomicU64,
     pub(crate) platform: Mutex<platform::PlatformData>,
     /// Pone en fila los cambios de Plataforma con su aviso: ver
     /// `Platform::change`.
@@ -420,6 +423,7 @@ impl Core {
                 voice_turn: std::sync::atomic::AtomicU64::new(0),
                 occupancy_turn: std::sync::atomic::AtomicU64::new(0),
                 ring_turn: std::sync::atomic::AtomicU64::new(0),
+                call_chat_turn: std::sync::atomic::AtomicU64::new(0),
                 platform: Mutex::new(platform::PlatformData::default()),
                 platform_order: Mutex::new(()),
                 agent_passes: Mutex::new(platform::agent::AgentPasses::default()),
