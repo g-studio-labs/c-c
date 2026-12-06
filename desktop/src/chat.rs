@@ -113,6 +113,8 @@ pub struct ChatView {
     pub(crate) editing: Option<Editing>,
     /// El selector de lista de «Crear una tarea…» / «Guardar en la documentación…».
     pub(crate) moving: Option<MoveTo>,
+    /// El formulario de «Registrar como decisión» de un mensaje.
+    pub(crate) decision: Option<(Entity<crate::decision_form::DecisionForm>, Subscription)>,
     /// Las últimas listas elegidas en él, la más reciente primero.
     pub(crate) recent_lists: Vec<String>,
     /// Algo que decir un momento, y cuál de los avisos es (para que el que
@@ -178,6 +180,7 @@ impl ChatView {
             picking: None,
             editing: None,
             moving: None,
+            decision: None,
             recent_lists: Vec::new(),
             notice: None,
             notices: 0,
@@ -228,6 +231,7 @@ impl ChatView {
             self.picking = None;
             self.editing = None;
             self.moving = None;
+            self.decision = None;
             self.thumbs.clear();
             self.notice = None;
             self.flash = None;
@@ -1149,6 +1153,7 @@ impl Render for ChatView {
                         )
                     })
                     .children(self.render_move(cx))
+                    .children(self.decision.as_ref().map(|(form, _)| div().id("message-decision-over").absolute().inset_0().child(form.clone())))
                     .children(self.notice.clone().map(|(_, said)| {
                         div().absolute().top_2().left_0().right_0().flex().justify_center().child(
                             div()
