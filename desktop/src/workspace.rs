@@ -236,6 +236,7 @@ pub struct Workspace {
     /// «Cambiar contraseña», abierto encima de todo. Uno nuevo cada vez: lo
     /// escrito en una vez no sigue en la siguiente.
     pub(crate) password: Option<(Entity<PasswordDialog>, Subscription)>,
+    pub(crate) notice_prefs: Option<(Entity<crate::notice_prefs::PrefsDialog>, Subscription)>,
     /// Lo que dice el menú de la cuenta de lo último que se hizo desde él
     /// (la contraseña cambiada): esta app no tiene avisos flotantes.
     pub(crate) account_notice: Option<AccountNotice>,
@@ -300,6 +301,11 @@ impl Workspace {
         let this = cx.entity().downgrade();
         crate::links::on_open_organization(cx, move |cx| {
             let _ = this.update(cx, |this, cx| this.open_aside(Aside::Organization, cx));
+        });
+        // Lo que dice el core de tu pertenencia a una organización.
+        let this = cx.entity().downgrade();
+        crate::account::on_org_line(cx, move |notice, cx| {
+            let _ = this.update(cx, |this, cx| this.say(notice, cx));
         });
         // Las metas: desde el panel o un enlace (`cac://goals?goal=…`).
         let goals = cx.new(crate::goals::GoalsView::new);
@@ -374,6 +380,7 @@ impl Workspace {
             account_menu_open: false,
             _on_connect: on_connect,
             password: None,
+            notice_prefs: None,
             account_notice: None,
         }
     }
@@ -462,6 +469,19 @@ impl Workspace {
             cx.notify();
         });
         self.password = Some((dialog, closed));
+        cx.notify();
+    }
+
+    /// «Qué te llega»: los interruptores de avisos, desde la campana.
+    pub(crate) fn open_notice_prefs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = cx.new(crate::notice_prefs::PrefsDialog::new);
+        let closed = cx.subscribe_in(&dialog, window, |this, _, _: &crate::notice_prefs::PrefsClosed, window, cx| {
+            this.notice_prefs = None;
+            window.focus(&this.focus_anchor, cx);
+            cx.notify();
+        });
+        dialog.update(cx, |dialog, cx| window.focus(&dialog.focus_handle(cx), cx));
+        self.notice_prefs = Some((dialog, closed));
         cx.notify();
     }
 
@@ -2352,6 +2372,7 @@ impl Render for Workspace {
         let incoming = self.render_incoming(&voice, cx);
         let lobby_card = self.render_lobby_card(&voice, stage_shown, cx);
         let password = self.password.as_ref().map(|(dialog, _)| dialog.clone());
+        let notice_prefs = self.notice_prefs.as_ref().map(|(dialog, _)| dialog.clone());
         let audio_report = self.audio_report.as_ref().map(|(dialog, _)| dialog.clone());
         // Un clic en el panel que lleva a otra cosa cierra la pantalla de al
         // lado; cambiar de organización no.
@@ -2513,6 +2534,7 @@ impl Render for Workspace {
                     .child(self.updater.clone())
                     .children(self.render_account_notice(cx))
                     .children(password.map(|dialog| div().id("password-over").absolute().inset_0().child(dialog)))
+                    .children(notice_prefs.map(|dialog| div().id("notice-prefs-over").absolute().inset_0().child(dialog)))
                     .children(audio_report.map(|dialog| div().id("voice-report-over").absolute().inset_0().child(dialog)))
                     .children(picker.map(|picker| div().id("new-conversation-over").absolute().inset_0().child(picker)))
                     .children(guest.map(|guest| div().id("guest-call-over").absolute().inset_0().child(guest)))

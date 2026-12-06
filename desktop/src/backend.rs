@@ -46,6 +46,10 @@ enum CoreEvent {
     ShowRequest,
     /// No es estado: un aviso del sistema que enseñar (`notifier`).
     Announce(Announcement),
+    /// No es estado: un aviso del sistema que no es de una conversación.
+    Alert(cac_core::SystemAlert),
+    /// No es estado: una línea de organización que decir dentro de la app.
+    Toast(cac_core::AlertText),
 }
 
 /// Lo que el core oye, reenviado tal cual. No hace nada más a propósito:
@@ -104,6 +108,12 @@ impl Listener for Forwarder {
     }
     fn announce(&self, announcement: Announcement) {
         self.send(CoreEvent::Announce(announcement));
+    }
+    fn alert(&self, alert: cac_core::SystemAlert) {
+        self.send(CoreEvent::Alert(alert));
+    }
+    fn toast(&self, line: cac_core::AlertText) {
+        self.send(CoreEvent::Toast(line));
     }
     fn requests_changed(&self, state: RequestsState) {
         self.send(CoreEvent::Requests(state));
@@ -182,7 +192,7 @@ impl Snapshot {
             CoreEvent::Wall(state) => self.wall = state,
             CoreEvent::Overview(state) => self.overview = state,
             // No llegan aquí: no son estado.
-            CoreEvent::Announce(_) | CoreEvent::ShowRequest => {}
+            CoreEvent::Announce(_) | CoreEvent::Alert(_) | CoreEvent::Toast(_) | CoreEvent::ShowRequest => {}
         }
     }
 }
@@ -224,6 +234,8 @@ impl Backend {
             while let Some(event) = receiver.recv().await {
                 cx.update(|cx| match event {
                     CoreEvent::Announce(announcement) => crate::notifier::show(announcement, cx),
+                    CoreEvent::Alert(alert) => crate::notifier::show_alert(alert, cx),
+                    CoreEvent::Toast(line) => crate::account::say_org_line(line, cx),
                     CoreEvent::ShowRequest => crate::notifier::bring_to_front(cx),
                     event => target.update(cx, |snapshot, cx| {
                         snapshot.apply(event);

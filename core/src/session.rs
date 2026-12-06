@@ -177,6 +177,7 @@ impl Core {
         self.platform().clear();
         self.notices().clear();
         self.inbox().clear();
+        self.notification_prefs().clear();
         self.requests().clear();
         self.wall().clear();
         self.overview().clear();

@@ -114,6 +114,26 @@ fn color_of(tone: InboxTone, cx: &App) -> Hsla {
     }
 }
 
+/// Un enlace de la bandeja que abre `links::open` (una nota, la organización,
+/// las metas) o de un aviso del sistema (un reporte, una reunión). El aviso
+/// puede ser de otra organización que la que se mira, y a una nota o a unas
+/// metas no se llega sin cambiarse antes (`goInOrg` en la web); a la web o a
+/// un enlace roto no hace falta.
+pub(crate) fn follow_alert(link: String, org_id: String, cx: &mut App) {
+    let core = Backend::core(cx);
+    if matches!(core.app_link(&link), cac_core::AppLink::Browser { .. } | cac_core::AppLink::Unopenable) || org_id.is_empty() {
+        crate::links::open(&link, cx);
+        return;
+    }
+    let switched = Backend::ask(cx, move |core| async move { core.orgs().state().current_org_id.as_deref() == Some(org_id.as_str()) || core.switch_org(&org_id).await });
+    cx.spawn(async move |cx| {
+        if switched.await.unwrap_or(false) {
+            cx.update(|cx| crate::links::open(&link, cx));
+        }
+    })
+    .detach();
+}
+
 impl Workspace {
     /// Abre o cierra el panel. Al abrirlo se pide la bandeja: hasta entonces
     /// la campana sólo sabía cuántos.
@@ -180,7 +200,7 @@ impl Workspace {
         } else if here {
             self.close_inbox(window, cx);
         } else {
-            crate::links::open(&link, cx);
+            follow_alert(link, org_id, cx);
         }
     }
 
@@ -411,9 +431,23 @@ impl Workspace {
                                 .test_support(),
                         )
                     })
-                    // El sonido de los avisos, en este equipo. Vive aquí porque
-                    // es lo único de las preferencias de avisos que esta app
-                    // tiene.
+                    // Qué te llega: los interruptores que guarda el servidor.
+                    .child({
+                        let hint = tr(cx, "common:last.notifications");
+                        div()
+                            .id("inbox-prefs")
+                            .cursor_pointer()
+                            .hover(move |style| style.text_color(foreground))
+                            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+                            .aria_label(tr(cx, "notifications:prefs.title"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.close_inbox(window, cx);
+                                this.open_notice_prefs(window, cx);
+                            }))
+                            .child(Icon::new(Lucide::SlidersHorizontal).size_3p5())
+                            .test_support()
+                    })
+                    // El sonido de los avisos, en este equipo.
                     .child({
                         let hint = tr(cx, "notifications:prefs.sound");
                         div()
