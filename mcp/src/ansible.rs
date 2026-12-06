@@ -2074,6 +2074,8 @@ playbooks:
         assert_eq!(charts.len(), 1, "instala algo más que su scale set");
         assert!(charts[0]["chart_ref"].as_str().unwrap().ends_with("/gha-runner-scale-set"), "instala algo que no es su scale set (¿su propio controlador?)");
         assert_eq!(charts[0]["chart_version"].as_str(), Some("{{ runner_arc_version }}"));
+        let helm_task = tasks.iter().find(|t| t.get("kubernetes.core.helm").is_some()).unwrap();
+        assert_eq!(helm_task["loop"].as_str(), Some("{{ runner_isolated_lanes }}"), "the chart is not installed once per lane");
         for kind in ["kind: Role", "kind: RoleBinding", "kind: ClusterRole"] {
             assert!(!tasks.iter().any(|t| text(t).contains(kind)), "el rol da permisos propios ({kind}); los únicos son los del chart");
         }
@@ -2120,7 +2122,7 @@ playbooks:
         }
 
         let values = std::fs::read_to_string(root.join("roles/runner_isolated/templates/runner-isolated-values.yaml.j2")).unwrap();
-        let v: serde_yaml::Value = serde_yaml::from_str(&values.replace("{{ runner_isolated_max }}", "4")).unwrap();
+        let v = k8s_docs(&values).remove(0);
         assert_eq!(v["containerMode"]["type"].as_str(), Some("kubernetes"), "los jobs de otra org con Docker privilegiado");
         assert_eq!(v["minRunners"].as_i64(), Some(0), "hay runners encendidos sin jobs");
         assert!(v["template"]["spec"]["serviceAccountName"].is_null(), "los pods no usan la cuenta que el chart limita a su namespace");
@@ -2131,6 +2133,328 @@ playbooks:
         assert!(verify.contains("scale-set-namespace={{ ns }}"), "el verify toma por suyo el listener de otro scale set con el mismo nombre");
         for target in ["postgres-rw.data:5432", "valkey.data:6379", "cac-service.cac:80"] {
             assert!(verify.contains(target), "el verify no prueba que {target} queda fuera");
+        }
+    }
+
+    // A client's CI shares gstd with cac production, and heavy Playwright jobs
+    // (4 shards per PR head) must queue instead of starving each other or cac.
+    // The role's templates are rendered with minijinja, so units, sums and
+    // timeouts are checked as values, not as text. Breaks it catches: a runner
+    // or job pod without build-low; a quota that does not count every lane, the
+    // job pod or the services (pods it refuses do not queue: ARC backs off for
+    // up to ~16 min); a PVC count of one lane; wrong CPU/memory units in a
+    // runner or job pod; a prepare-job timeout too short to wait in Pending;
+    // job pods placed by nodeName; only-build-low applied before helm (a job
+    // that starts in between is refused); a verify that skips the heavy lane or
+    // can never fail.
+    #[test]
+    fn ci_pods_queue_on_the_node_and_yield_to_cac() {
+        use serde_yaml::Value as Y;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible");
+
+        fn render(template: &str, ctx: &Y) -> String {
+            let mut env = minijinja::Environment::new();
+            env.set_undefined_behavior(minijinja::UndefinedBehavior::Strict);
+            env.render_str(template, minijinja::Value::from_serialize(ctx)).unwrap_or_else(|e| panic!("{e:#}\n{template}"))
+        }
+        fn render_all(v: &Y, ctx: &Y) -> Y {
+            match v {
+                Y::String(s) => Y::String(render(s, ctx)),
+                Y::Sequence(s) => Y::Sequence(s.iter().map(|x| render_all(x, ctx)).collect()),
+                Y::Mapping(m) => Y::Mapping(m.iter().map(|(k, x)| (k.clone(), render_all(x, ctx))).collect()),
+                other => other.clone(),
+            }
+        }
+        fn docs(text: &str) -> Vec<Y> {
+            serde_yaml::Deserializer::from_str(text).map(|d| Y::deserialize(d).unwrap()).filter(|v| !v.is_null()).collect()
+        }
+        let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let num = |v: &Y| -> f64 { v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).unwrap_or_else(|| panic!("not a number: {v:?}")) };
+
+        let m = parse_manifest(&std::fs::read_to_string(root.join(MANIFEST_FILE)).unwrap()).unwrap();
+        let pb = m.playbooks.iter().find(|p| p.id == "runner-isolated").unwrap();
+        let mut base = serde_yaml::Mapping::new();
+        for v in &pb.vars {
+            if let Some(d) = &v.default {
+                base.insert(Y::String(v.name.clone()), serde_yaml::to_value(d).unwrap());
+            }
+        }
+        let default = |name: &str| -> f64 { num(base.get(name).unwrap_or_else(|| panic!("runner-isolated has no default for {name}"))) };
+        assert_eq!(default("runner_isolated_heavy_max"), 4.0);
+        assert!(default("runner_isolated_heavy_cpu") >= 1.0, "a heavy runner that reserves less than a core is admitted with no room");
+        assert!(default("runner_isolated_heavy_memory_gi") >= 2.0);
+        assert!(default("runner_isolated_heavy_memory_limit_gi") >= default("runner_isolated_heavy_memory_gi"));
+        for job in ["runner_isolated_job_cpu", "runner_isolated_job_memory_gi", "runner_isolated_job_memory_limit_gi"] {
+            assert!(default(job) > 0.0, "{job}");
+        }
+
+        let tasks = ansible_tasks(&std::fs::read_to_string(root.join("roles/runner_isolated/tasks/main.yml")).unwrap());
+        let stdin_task = |needle: &str| -> usize {
+            let hits: Vec<usize> = tasks
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.get("ansible.builtin.shell").and_then(|s| s.get("stdin")).and_then(|s| s.as_str()).is_some_and(|s| s.contains(needle)))
+                .map(|(i, _)| i)
+                .collect();
+            assert_eq!(hits.len(), 1, "«{needle}» is applied by {} tasks", hits.len());
+            hits[0]
+        };
+        let ns_at = stdin_task("kind: Namespace");
+        let only_at = stdin_task("name: only-build-low");
+        let helm_at = tasks.iter().position(|t| t.get("kubernetes.core.helm").is_some()).unwrap();
+        assert!(ns_at < helm_at, "the hook template and build-low must exist before the runner pods mount them");
+        assert!(only_at > helm_at, "only-build-low before helm refuses the pods of a job that starts in between");
+        let assert_at = tasks.iter().position(|t| t.get("ansible.builtin.assert").is_some_and(|a| norm(&serde_yaml::to_string(&a["that"]).unwrap()) == "runner_image | default('') | length > 0")).expect("no runner_image assert");
+        assert!(assert_at < ns_at);
+
+        for (label, overrides) in [
+            ("defaults", vec![]),
+            ("pinned", vec![]),
+            ("resized", vec![("runner_isolated_max", 6.0), ("runner_isolated_heavy_max", 2.0), ("runner_isolated_heavy_cpu", 1.5), ("runner_isolated_job_cpu", 1.0)]),
+        ] {
+            let mut ctx = base.clone();
+            for (k, v) in [
+                ("runner_isolated_name", "demo"),
+                ("runner_isolated_github_config_url", "https://github.com/demo-org"),
+                ("runner_image", "registry.example/runner:1"),
+                ("ansible_managed", "managed"),
+            ] {
+                ctx.insert(k.into(), v.into());
+            }
+            ctx.entry("runner_isolated_max".into()).or_insert(8.into());
+            for (k, v) in &overrides {
+                ctx.insert((*k).into(), serde_yaml::to_value(v).unwrap());
+            }
+            if label == "pinned" {
+                ctx.insert("runner_isolated_pvc_quota".into(), Y::from(12));
+            }
+            let mut ctx = Y::Mapping(ctx);
+            for t in &tasks {
+                if let Some(Y::Mapping(facts)) = t.get("ansible.builtin.set_fact") {
+                    for (k, v) in facts {
+                        let rendered = render_all(v, &ctx);
+                        ctx.as_mapping_mut().unwrap().insert(k.clone(), rendered);
+                    }
+                }
+            }
+            let c = |name: &str| num(&ctx[name]);
+            let lanes = ctx["runner_isolated_lanes"].as_sequence().unwrap().clone();
+            assert_eq!(lanes.iter().map(|l| l["name"].as_str().unwrap()).collect::<Vec<_>>(), ["demo", "demo-heavy"], "{label}");
+            let expected = [
+                (c("runner_isolated_max"), 0.5, 2.0, 6.0),
+                (c("runner_isolated_heavy_max"), c("runner_isolated_heavy_cpu"), c("runner_isolated_heavy_memory_gi"), c("runner_isolated_heavy_memory_limit_gi")),
+            ];
+            for (l, (max, cpu, mem, limit)) in lanes.iter().zip(expected) {
+                assert_eq!((num(&l["max"]), num(&l["cpu"]), num(&l["memory_gi"]), num(&l["memory_limit_gi"])), (max, cpu, mem, limit), "{label}: lane {}", l["name"].as_str().unwrap());
+            }
+
+            let (svc_cpu, svc_mem) = (c("runner_isolated_service_cpu"), c("runner_isolated_service_memory_gi"));
+            let quota_cpu = expected.iter().map(|(max, cpu, ..)| max * (cpu + c("runner_isolated_job_cpu") + 2.0 * svc_cpu)).sum::<f64>();
+            let quota_mem = expected.iter().map(|(max, _, mem, _)| max * (mem + c("runner_isolated_job_memory_gi") + 2.0 * svc_mem)).sum::<f64>();
+            let pvcs = if label == "pinned" { 12.0 } else { expected.iter().map(|e| e.0).sum::<f64>() * 2.0 };
+
+            let ns = docs(&render(tasks[ns_at]["ansible.builtin.shell"]["stdin"].as_str().unwrap(), &ctx));
+            let ours = k8s_doc(&ns, "PriorityClass", "build-low");
+            let theirs = k8s_doc(&k8s_docs(&std::fs::read_to_string(root.join("roles/build_box/templates/build-box.yaml.j2")).unwrap()), "PriorityClass", "build-low").clone();
+            for f in ["value", "preemptionPolicy", "globalDefault"] {
+                assert_eq!(ours[f], theirs[f], "build-low's {f} differs between runner_isolated and build_box");
+            }
+            let hard = &k8s_doc(&ns, "ResourceQuota", "ci")["spec"]["hard"];
+            assert_eq!(hard["requests.cpu"].as_str(), Some(format!("{}m", (quota_cpu * 1000.0).round() as i64).as_str()), "{label}: CPU quota");
+            assert_eq!(hard["requests.memory"].as_str(), Some(format!("{}Mi", (quota_mem * 1024.0).round() as i64).as_str()), "{label}: memory quota");
+            assert_eq!(hard["persistentvolumeclaims"].as_str(), Some(format!("{}", pvcs as i64).as_str()), "{label}: PVC quota");
+            let limit_range = &k8s_doc(&ns, "LimitRange", "ci")["spec"]["limits"][0]["defaultRequest"];
+            assert_eq!(
+                (limit_range["cpu"].as_str().map(str::to_string), limit_range["memory"].as_str().map(str::to_string)),
+                (Some(format!("{}m", (svc_cpu * 1000.0) as i64)), Some(format!("{}Mi", (svc_mem * 1024.0) as i64))),
+                "{label}: the quota counts services at one size and the LimitRange gives another"
+            );
+            let hook = k8s_doc(&ns, "ConfigMap", "hook-template");
+            let job_pod: Y = serde_yaml::from_str(hook["data"]["job.yaml"].as_str().unwrap()).unwrap();
+            assert_eq!(job_pod["spec"]["priorityClassName"].as_str(), Some("build-low"), "job pods run without build-low");
+            let job = job_pod["spec"]["containers"].as_sequence().unwrap().iter().find(|c| c["name"] == "$job").expect("the template does not size the job container");
+            assert_eq!(job["resources"]["requests"]["cpu"].as_str(), Some(format!("{}m", (c("runner_isolated_job_cpu") * 1000.0) as i64).as_str()), "{label}: job CPU");
+            assert_eq!(job["resources"]["requests"]["memory"].as_str(), Some(format!("{}Mi", (c("runner_isolated_job_memory_gi") * 1024.0) as i64).as_str()), "{label}: job memory");
+            assert_eq!(job["resources"]["limits"]["memory"].as_str(), Some(format!("{}Mi", (c("runner_isolated_job_memory_limit_gi") * 1024.0) as i64).as_str()), "{label}: job memory limit");
+
+            let only = docs(&render(tasks[only_at]["ansible.builtin.shell"]["stdin"].as_str().unwrap(), &ctx));
+            let only_low = k8s_doc(&only, "ResourceQuota", "only-build-low");
+            assert_eq!(only_low["spec"]["hard"]["pods"].as_str(), Some("0"));
+            let expr = &only_low["spec"]["scopeSelector"]["matchExpressions"][0];
+            assert_eq!(
+                (expr["scopeName"].as_str(), expr["operator"].as_str(), expr["values"][0].as_str(), expr["values"].as_sequence().map(|v| v.len())),
+                (Some("PriorityClass"), Some("NotIn"), Some("build-low"), Some(1)),
+                "pods of another priority are not refused"
+            );
+
+            let values_src = std::fs::read_to_string(root.join("roles/runner_isolated/templates/runner-isolated-values.yaml.j2")).unwrap();
+            let mut lane_values = Vec::new();
+            for (l, (max, cpu, mem, limit)) in lanes.iter().zip(expected) {
+                let mut lane_ctx = ctx.clone();
+                lane_ctx.as_mapping_mut().unwrap().insert("lane".into(), l.clone());
+                let v = docs(&render(&values_src, &lane_ctx)).remove(0);
+                let name = l["name"].as_str().unwrap();
+                assert_eq!(v["runnerScaleSetName"].as_str(), Some(name));
+                assert_eq!(v["maxRunners"].as_f64(), Some(max), "{label}: {name} max");
+                assert_eq!(v["githubConfigUrl"].as_str(), Some("https://github.com/demo-org"), "a lane registers somewhere else (bbabe50f)");
+                let spec = &v["template"]["spec"];
+                assert_eq!(spec["priorityClassName"].as_str(), Some("build-low"), "runner pods run without build-low");
+                let runner = &spec["containers"][0];
+                assert_eq!(runner["image"].as_str(), Some("registry.example/runner:1"));
+                let res = &runner["resources"];
+                assert_eq!(res["requests"]["cpu"].as_str(), Some(format!("{}m", (cpu * 1000.0) as i64).as_str()), "{label}: {name} runner CPU");
+                assert_eq!(res["requests"]["memory"].as_str(), Some(format!("{}Mi", (mem * 1024.0) as i64).as_str()), "{label}: {name} runner memory");
+                assert_eq!(res["limits"]["memory"].as_str(), Some(format!("{}Mi", (limit * 1024.0) as i64).as_str()), "{label}: {name} runner memory limit");
+                let env = |n: &str| runner["env"].as_sequence().unwrap().iter().find(|e| e["name"] == n).and_then(|e| e["value"].as_str()).map(str::to_string);
+                assert_eq!(env("ACTIONS_RUNNER_USE_KUBE_SCHEDULER").as_deref(), Some("true"), "job pods skip the scheduler and fail on a full node");
+                let timeout: u64 = env("ACTIONS_RUNNER_PREPARE_JOB_TIMEOUT_SECONDS").expect("no prepare-job timeout").parse().unwrap();
+                assert!(timeout >= 600, "{name}: a job pod Pending on a full node fails after {timeout}s instead of waiting");
+                let template_path = env("ACTIONS_RUNNER_CONTAINER_HOOK_TEMPLATE").expect("the hook gets no template");
+                let mount = runner["volumeMounts"].as_sequence().unwrap().iter().find(|m| template_path.starts_with(m["mountPath"].as_str().unwrap())).expect("the template path is not mounted");
+                let volume = spec["volumes"].as_sequence().unwrap().iter().find(|v| v["name"] == mount["name"]).unwrap();
+                assert_eq!(volume["configMap"]["name"].as_str(), Some("hook-template"));
+                assert!(template_path.ends_with("/job.yaml"));
+                lane_values.push((name.to_string(), format!("{} {}", spec["priorityClassName"].as_str().unwrap(), template_path)));
+            }
+
+            let chart = &tasks[helm_at];
+            assert_eq!(chart["loop"].as_str(), Some("{{ runner_isolated_lanes }}"), "the chart is not installed once per lane");
+            let values_files = render_all(&chart["kubernetes.core.helm"]["values_files"], &{
+                let mut lane_ctx = ctx.clone();
+                lane_ctx.as_mapping_mut().unwrap().insert("lane".into(), lanes[1].clone());
+                lane_ctx
+            });
+            let values_task = tasks.iter().find(|t| t.get("ansible.builtin.template").is_some()).unwrap();
+            assert_eq!(values_task["loop"].as_str(), Some("{{ runner_isolated_lanes }}"));
+            let mut lane_ctx = ctx.clone();
+            lane_ctx.as_mapping_mut().unwrap().insert("lane".into(), lanes[1].clone());
+            assert_eq!(values_files[0].as_str(), Some(render(values_task["ansible.builtin.template"]["dest"].as_str().unwrap(), &lane_ctx).as_str()), "helm reads another file than the one the lane's values are written to");
+
+            let dropin = base.get("runner_isolated_logind_dropin").and_then(|v| v.as_str()).expect("no drop-in default").to_string();
+            assert!(dropin.starts_with("/etc/systemd/logind.conf.d/") && dropin.ends_with(".conf"), "logind only reads drop-ins from logind.conf.d: {dropin}");
+            let verify_pb = m.playbooks.iter().find(|p| p.id == "runner-isolated-verify").unwrap();
+            let verify_dropin = verify_pb.vars.iter().find(|v| v.name == "runner_isolated_logind_dropin").and_then(|v| v.default.as_ref()).map(|d| serde_yaml::to_value(d).unwrap());
+            assert_eq!(verify_dropin.as_ref().and_then(|v| v.as_str()), Some(dropin.as_str()), "the verify reads another drop-in than the role writes");
+            let dir_at = tasks.iter().position(|t| t.get("ansible.builtin.file").is_some_and(|f| f["state"].as_str() == Some("directory") && f["path"].as_str() == Some("{{ runner_isolated_logind_dropin | dirname }}"))).expect("nothing creates logind.conf.d, which does not exist on gstd, and copy does not create parents");
+            let copy_at = tasks.iter().position(|t| t.get("ansible.builtin.copy").is_some_and(|c| render(c["dest"].as_str().unwrap(), &ctx) == dropin)).expect("no logind drop-in");
+            assert!(dir_at < copy_at, "the drop-in is copied before its directory exists");
+            let shm_task = &tasks[copy_at];
+            assert_eq!(shm_task["ansible.builtin.copy"]["dest"].as_str(), Some("{{ runner_isolated_logind_dropin }}"), "the role hardcodes the drop-in path the verify reads from a variable");
+            assert_eq!(shm_task["ansible.builtin.copy"]["content"].as_str().map(norm).as_deref(), Some("[Login] RemoveIPC=no"), "logind deletes the runner's /dev/shm files when the ops user logs out");
+            let enable = tasks.iter().find(|t| t["ansible.builtin.command"]["cmd"].as_str().is_some_and(|c| c.starts_with("loginctl enable-linger"))).expect("no enable-linger");
+            assert_eq!(enable["ansible.builtin.command"]["cmd"].as_str(), Some("loginctl enable-linger {{ ops_user }}"));
+            assert_eq!(enable["when"].as_str(), Some("ops_linger.stdout | trim != 'yes'"));
+            let linger_read = tasks.iter().find(|t| t["register"].as_str() == Some("ops_linger")).expect("no linger read");
+            assert_eq!(linger_read["ansible.builtin.command"]["cmd"].as_str(), Some("loginctl show-user {{ ops_user }} -p Linger --value"));
+            assert_eq!(linger_read["check_mode"].as_bool(), Some(false), "under --check the linger read is skipped and ops_linger.stdout does not exist");
+            assert_eq!(base.get("ops_user").and_then(|v| v.as_str()), Some("infra_devops"));
+            let keys = |t: &Y| -> Vec<String> { let mut k: Vec<String> = t.as_mapping().unwrap().keys().map(|k| k.as_str().unwrap().to_string()).collect(); k.sort(); k };
+            let scan_at = tasks.iter().position(|t| t.get("ansible.builtin.set_fact").is_some_and(|f| f.get("runner_isolated_wait_scan").is_some())).expect("no wait scan");
+            let drain_at = tasks.iter().position(|t| t["register"].as_str() == Some("pods_without_low")).expect("nothing waits for pods without build-low");
+            assert!(helm_at < scan_at && scan_at < drain_at && drain_at < only_at, "the wait for old pods goes after helm and before only-build-low");
+            let drain = &tasks[drain_at];
+            // An exhausted wait must be fatal: failed_when/ignore_errors on it lets only-build-low apply over runners on the old template.
+            assert_eq!(
+                keys(drain),
+                ["ansible.builtin.shell", "changed_when", "check_mode", "delay", "name", "register", "retries", "until", "when"],
+                "the wait task carries a key that can swallow its failure"
+            );
+            assert_eq!(keys(&tasks[only_at]), ["ansible.builtin.shell", "changed_when", "name", "register"], "only-build-low carries a key that can swallow its failure");
+            assert_eq!(drain["retries"].as_u64().unwrap() * drain["delay"].as_u64().unwrap(), 1800, "the wait is not the 30 min the dry run announces");
+            assert_eq!(drain["when"].as_str(), Some("not ansible_check_mode"), "the dry run would wait for pods helm never changes");
+            assert_eq!(drain["check_mode"].as_bool(), Some(false));
+            assert_eq!(drain["ansible.builtin.shell"]["cmd"].as_str(), Some("{{ runner_isolated_wait_scan }}"));
+            assert_eq!(drain["ansible.builtin.shell"]["executable"].as_str(), Some("/bin/bash"));
+            let until = drain["until"].as_str().unwrap().to_string();
+            let preview = tasks.iter().find(|t| t["register"].as_str() == Some("wait_preview")).expect("the dry run does not read what the apply will wait for");
+            assert_eq!(preview["ansible.builtin.shell"]["cmd"].as_str(), Some("{{ runner_isolated_wait_scan }}"));
+            assert_eq!((preview["when"].as_str(), preview["check_mode"].as_bool()), (Some("ansible_check_mode"), Some(false)));
+            assert!(tasks.iter().any(|t| t["when"].as_str() == Some("ansible_check_mode") && t["ansible.builtin.debug"]["msg"].as_str().is_some_and(|m| m.contains("up to 30 min") && m.contains("wait_preview"))), "the dry run does not say the apply can wait 30 min");
+
+            // The scan runs for real against a fake kubectl that accepts only the exact reads, so a wrong
+            // namespace, column or flag prints nothing and the wait would end at once.
+            let scan = render(ctx["runner_isolated_wait_scan"].as_str().unwrap(), &ctx);
+            let ns_name = render("{{ runner_isolated_namespace }}", &ctx);
+            let pods_args = format!("-n {ns_name} get pods --field-selector=status.phase!=Succeeded,status.phase!=Failed -o custom-columns=NAME:.metadata.name,PRIO:.spec.priorityClassName,CREATED:.metadata.creationTimestamp --no-headers");
+            let er_args = format!("-n {ns_name} get ephemeralrunners -o custom-columns=NAME:.metadata.name,PRIO:.spec.spec.priorityClassName --no-headers");
+            let ago = |hours: u32| -> String {
+                let out = std::process::Command::new("date").args(["-u", "-d", &format!("-{hours} hours"), "+%Y-%m-%dT%H:%M:%SZ"]).output().unwrap();
+                String::from_utf8(out.stdout).unwrap().trim().to_string()
+            };
+            let run_scan = |pods: &str, ers: &str, kubectl_fails: bool| -> (i32, String, String) {
+                let fake = if kubectl_fails {
+                    format!("kubectl() {{ case \"$*\" in \"{pods_args}\") return 1;; *) printf '%s' \"$ERS\";; esac; }}")
+                } else {
+                    format!("kubectl() {{ case \"$*\" in \"{pods_args}\") printf '%s' \"$PODS\";; \"{er_args}\") printf '%s' \"$ERS\";; *) echo \"unexpected: kubectl $*\" >&2; return 9;; esac; }}")
+                };
+                let out = std::process::Command::new("bash").arg("-c").arg(format!("{fake}\n{scan}")).env("PODS", pods).env("ERS", ers).output().unwrap();
+                (out.status.code().unwrap_or(-1), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+            };
+            let ends_wait = |rc: i32, stdout: &str| -> bool {
+                let mut env = minijinja::Environment::new();
+                env.set_undefined_behavior(minijinja::UndefinedBehavior::Strict);
+                let v = minijinja::Value::from_serialize(serde_json::json!({"pods_without_low": {"rc": rc, "stdout": stdout}}));
+                env.render_str(&format!("{{{{ {until} }}}}"), v).unwrap() == "True"
+            };
+            let (old, young) = (ago(7), ago(1));
+            let ok_pods = format!("r-runner-a build-low {young}\nr-runner-a-workflow build-low {young}\n");
+            let cases: Vec<(&str, String, &str, bool, bool)> = vec![
+                ("everything on build-low", ok_pods.clone(), "r-a build-low\n", false, true),
+                ("a runner pod without a priority", format!("{ok_pods}r-runner-b <none> {young}\n"), "", false, false),
+                ("a job pod without a priority", format!("{ok_pods}r-runner-b-workflow <none> {young}\n"), "", false, false),
+                ("a pod of another priority", format!("{ok_pods}r-runner-b cac-production {young}\n"), "", false, false),
+                ("an EphemeralRunner on the old template", ok_pods.clone(), "r-a build-low\nr-b <none>\n", false, false),
+                ("an old pod that is not a job pod", format!("{ok_pods}r-runner-b <none> {old}\n"), "", false, false),
+                ("an orphan job pod past the timeout", format!("{ok_pods}r-runner-c-workflow <none> {old}\n"), "", false, true),
+                ("the pods read failing while the EphemeralRunner read succeeds", String::new(), "", true, false),
+            ];
+            for (what, pods, ers, fails, ends) in cases {
+                let (rc, stdout, stderr) = run_scan(&pods, ers, fails);
+                assert_eq!(ends_wait(rc, &stdout), ends, "{label}: {what}: rc {rc}, stdout {stdout:?}, stderr {stderr:?}");
+            }
+            let (_, _, stderr) = run_scan(&format!("{ok_pods}r-runner-c-workflow <none> {old}\n"), "", false);
+            assert!(stderr.contains("orphan r-runner-c-workflow"), "an orphan is left out of the wait without being reported: {stderr:?}");
+
+            let verify_src = std::fs::read_to_string(root.join("playbooks/runner-isolated-verify.yml")).unwrap();
+            let verify_play: Y = serde_yaml::from_str::<Y>(&verify_src).unwrap()[0].clone();
+            let verify_lanes: Vec<String> =
+                verify_play["vars"]["lanes"].as_sequence().unwrap().iter().map(|l| render(l.as_str().unwrap(), &ctx)).collect();
+            assert_eq!(verify_lanes, ["demo", "demo-heavy"], "the verify does not look at every lane");
+            let vt = ansible_tasks(&verify_src);
+            let reg = |r: &str| vt.iter().find(|t| t["register"].as_str() == Some(r)).unwrap_or_else(|| panic!("verify has no task registering {r}"));
+            for t in &vt {
+                assert!(t.get("ignore_errors").is_none_or(|v| v.as_bool() != Some(true)), "a verify task ignores its errors");
+                assert!(t.get("failed_when").is_none_or(|v| v.as_bool() != Some(false)), "a verify task can never fail");
+                let cmd = t.get("ansible.builtin.shell").and_then(|s| s.get("cmd")).and_then(|c| c.as_str()).unwrap_or("");
+                if cmd.contains("{{ item }}") {
+                    assert_eq!(t["loop"].as_str(), Some("{{ lanes }}"), "a per-lane check does not loop over every lane: {}", t["name"].as_str().unwrap());
+                }
+            }
+            for r in ["listener", "ars", "lane_spec", "perms"] {
+                assert_eq!(reg(r)["loop"].as_str(), Some("{{ lanes }}"), "{r} does not loop over every lane");
+            }
+            for (name, expected_lane_spec) in &lane_values {
+                assert!(verify_lanes.contains(name));
+                assert_eq!(
+                    norm(reg("lane_spec")["failed_when"].as_str().unwrap()),
+                    format!("lane_spec.rc != 0 or lane_spec.stdout != '{expected_lane_spec}'"),
+                    "the verify expects another priority or template path than {name} gets"
+                );
+            }
+            assert_eq!(
+                norm(reg("hook_template")["failed_when"].as_str().unwrap()),
+                "hook_template.rc != 0 or 'priorityClassName: build-low' not in hook_template.stdout"
+            );
+            assert_eq!(
+                norm(reg("shm_keep")["failed_when"].as_str().unwrap()),
+                "shm_keep.rc != 0 or shm_keep.stdout_lines[0] != 'yes' or 'RemoveIPC=no' not in shm_keep.stdout_lines"
+            );
+            let shm_cmd = norm(reg("shm_keep")["ansible.builtin.shell"]["cmd"].as_str().unwrap());
+            assert!(shm_cmd.contains("show-user {{ ops_user | default('infra_devops') }} -p Linger --value") && shm_cmd.ends_with("cat {{ runner_isolated_logind_dropin }}"), "{shm_cmd}");
+            let net_cmd = reg("net")["ansible.builtin.shell"]["cmd"].as_str().unwrap();
+            assert!(net_cmd.contains(r#"--overrides='{"spec":{"priorityClassName":"build-low"}}'"#), "the netcheck pod would be refused by only-build-low");
+            assert_eq!(norm(reg("prio_check")["failed_when"].as_str().unwrap()), "'only-build-low' not in prio_check.stdout");
+            assert!(reg("prio_check")["ansible.builtin.shell"]["cmd"].as_str().unwrap().contains("--dry-run=server"));
         }
     }
 

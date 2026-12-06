@@ -3,18 +3,28 @@
 # sólo tiene permisos en su namespace, y que desde ese namespace no se llega a
 # nada de cac pero sí a internet. Lo de la red se prueba con un pod de verdad
 # (se borra solo): una política que no se aplica no da ningún error.
+# If a job fails before its first step with «Executing the custom container
+# implementation failed» and ENOENT in `_work/_temp/*.sh` or in
+# `externals/node24` (copyExternalsToRoot), check first that the ops user lingers
+# and that the logind drop-in is in place (incident cb9d3f27):
+#   loginctl show-user <ops_user> -p Linger
+#   cat /etc/systemd/logind.conf.d/50-ci-ram-keep.conf
+# Only then look at the disk:
+#   cat /proc/pressure/io   (on gstd; a high `some avg10` = the disk is the cause)
+#   kubectl -n local-path-storage logs deploy/local-path-provisioner | grep <runner pod name>
 - name: Verificar el runner aislado
   hosts: k8s_control_plane
   become: true
   gather_facts: false
   vars:
     ns: "arc-runners-{{ runner_isolated_name }}"
+    lanes: ["{{ runner_isolated_name }}", "{{ runner_isolated_name }}-heavy"]
   tasks:
     # Por nombre Y namespace: otro scale set (el de cac) puede llamarse igual.
     - name: El listener del scale set está arriba
       ansible.builtin.shell:
         cmd: >-
-          kubectl -n arc-systems get pods -l actions.github.com/scale-set-name={{ runner_isolated_name }},actions.github.com/scale-set-namespace={{ ns }}
+          kubectl -n arc-systems get pods -l actions.github.com/scale-set-name={{ item }},actions.github.com/scale-set-namespace={{ ns }}
           -o jsonpath='{.items[*].status.phase}'
       register: listener
       changed_when: false
@@ -22,16 +32,60 @@
       until: "'Running' in listener.stdout"
       retries: 30
       delay: 10
+      loop: "{{ lanes }}"
+
+    # The runner's /dev/shm work files are owned by the ops user's uid.
+    - name: The ops user lingers and logind keeps its /dev/shm files
+      ansible.builtin.shell:
+        cmd: >-
+          loginctl show-user {{ ops_user | default('infra_devops') }} -p Linger --value;
+          cat {{ runner_isolated_logind_dropin }}
+      register: shm_keep
+      changed_when: false
+      check_mode: false
+      failed_when: shm_keep.rc != 0 or shm_keep.stdout_lines[0] != 'yes' or 'RemoveIPC=no' not in shm_keep.stdout_lines
 
     - name: Sin Docker privilegiado
       ansible.builtin.shell:
         cmd: >-
-          kubectl -n {{ ns }} get autoscalingrunnerset {{ runner_isolated_name }}
+          kubectl -n {{ ns }} get autoscalingrunnerset {{ item }}
           -o jsonpath='{.spec.template.spec.containers[*].name} {.spec.template.spec.containers[*].securityContext.privileged}'
       register: ars
       changed_when: false
       check_mode: false
       failed_when: ars.rc != 0 or 'dind' in ars.stdout or 'true' in ars.stdout
+      loop: "{{ lanes }}"
+
+    # Runner pods and the job pods the hook creates both yield to cac.
+    - name: Every runner pod is build-low and hands the hook its template
+      ansible.builtin.shell:
+        cmd: >-
+          kubectl -n {{ ns }} get autoscalingrunnerset {{ item }}
+          -o jsonpath='{.spec.template.spec.priorityClassName} {.spec.template.spec.containers[?(@.name=="runner")].env[?(@.name=="ACTIONS_RUNNER_CONTAINER_HOOK_TEMPLATE")].value}'
+      register: lane_spec
+      changed_when: false
+      check_mode: false
+      failed_when: lane_spec.rc != 0 or lane_spec.stdout != 'build-low /home/runner/hook-template/job.yaml'
+      loop: "{{ lanes }}"
+
+    - name: The hook template puts job pods at build-low
+      ansible.builtin.shell:
+        cmd: kubectl -n {{ ns }} get configmap hook-template -o jsonpath='{.data.job\.yaml}'
+      register: hook_template
+      changed_when: false
+      check_mode: false
+      failed_when: >-
+        hook_template.rc != 0 or 'priorityClassName: build-low' not in hook_template.stdout
+
+    - name: A pod without build-low is refused
+      ansible.builtin.shell:
+        cmd: >-
+          kubectl -n {{ ns }} run prio-check-{{ 99999 | random }} --restart=Never --dry-run=server
+          --image=busybox:1.37 --command -- true 2>&1 || true
+      register: prio_check
+      changed_when: false
+      check_mode: false
+      failed_when: "'only-build-low' not in prio_check.stdout"
 
     # La cuenta del runner (la crea el chart en modo kubernetes) necesita crear
     # pods en SU namespace; fuera de él, nada más que lo que todo autenticado
@@ -39,17 +93,19 @@
     - name: Fuera de su namespace, la cuenta del runner no puede nada
       ansible.builtin.shell:
         cmd: >-
-          kubectl auth can-i --list --as=system:serviceaccount:{{ ns }}:{{ runner_isolated_name }}-gha-rs-kube-mode -n default
+          kubectl auth can-i --list --as=system:serviceaccount:{{ ns }}:{{ item }}-gha-rs-kube-mode -n default
           | awk 'NR > 1 && $1 !~ /^\[/ && $1 !~ /^selfsubject/'
       register: perms
       changed_when: false
       check_mode: false
       failed_when: perms.rc != 0 or perms.stdout | length > 0
+      loop: "{{ lanes }}"
 
     - name: Desde su namespace no se llega a cac, y sí a internet
       ansible.builtin.shell:
         cmd: >-
           kubectl -n {{ ns }} run netcheck-{{ 99999 | random }} --rm -i --restart=Never --quiet
+          --overrides='{"spec":{"priorityClassName":"build-low"}}'
           --image=busybox:1.37 --command -- sh -c '
           for t in postgres-rw.data:5432 valkey.data:6379 cac-service.cac:80 livekit-redis.cac:6379 kubernetes.default:443; do
             h=${t%:*}; p=${t#*:};
