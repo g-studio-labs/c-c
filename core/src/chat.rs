@@ -152,6 +152,10 @@ pub struct ThreadState {
     /// quien pinta nunca lo vea antes que ellos; lo suelta con
     /// `Notices::clear_focus`.
     pub focus: Option<String>,
+    /// El primer mensaje que quien mira no había leído al abrir la conversación.
+    /// Se fija al llegar la primera página y no se mueve con lo que llegue
+    /// después: encima de él va la raya «Nuevos».
+    pub first_unread: Option<String>,
 }
 
 /// La conversación abierta, por dentro.
@@ -183,6 +187,9 @@ struct Open {
     /// Se pidió releer con la primera página todavía en camino: esa página
     /// pudo salir del servidor antes de lo que hizo pedirlo.
     reread: bool,
+    /// Cuántos sin leer tenía su fila al abrirla (antes de marcarla leída).
+    unread_at_open: i64,
+    first_unread: Option<String>,
 }
 
 /// Lo que hay detrás de la conversación.
@@ -310,6 +317,9 @@ struct Touched {
     conversation_id: String,
 }
 
+/// Cuántas páginas de antes se piden como máximo para llegar a un mensaje.
+const REACH_PAGES: usize = 20;
+
 impl Chat {
     fn data(&self) -> std::sync::MutexGuard<'_, ChatData> {
         self.core.inner.chat.lock().expect("chat lock")
@@ -353,6 +363,7 @@ impl Chat {
                 mentions_allowed,
                 sending,
                 focus,
+                first_unread: open.first_unread.clone(),
             },
             None => ThreadState {
                 conversation: Some(selected),
@@ -480,6 +491,14 @@ impl Chat {
     /// quedarse pintada bajo el nombre de ésta— y trae su primera página.
     async fn open(&self, conversation: Conversation) {
         let turn = self.core.inner.chat_turn.fetch_add(1, Ordering::SeqCst) + 1;
+        let unread_at_open = {
+            let comms = self.core.comms().state();
+            match &conversation {
+                Conversation::Channel { space_id } => comms.channels.iter().find(|channel| &channel.space_id == space_id).map_or(0, |channel| channel.unread),
+                Conversation::Direct { conversation_id } => comms.directs.iter().find(|direct| &direct.conversation_id == conversation_id).map_or(0, |direct| direct.unread),
+            }
+        };
+        let me = self.core.session().map(|session| session.id);
         self.data().open = Some(Open {
             conversation: conversation.clone(),
             turn,
@@ -495,6 +514,8 @@ impl Chat {
             marked: None,
             at_tail: true,
             reread: false,
+            unread_at_open,
+            first_unread: None,
         });
         self.publish();
         let page = self.page(&conversation, None).await;
@@ -507,6 +528,7 @@ impl Chat {
             match page {
                 Ok(messages) => {
                     open.has_more = messages.len() >= THREAD_PAGE;
+                    open.first_unread = first_unread(&messages, open.unread_at_open, me.as_deref());
                     open.messages = messages;
                     (true, reread)
                 }
@@ -693,6 +715,38 @@ impl Chat {
             }
         }
         self.publish();
+    }
+
+    /// Trae páginas de antes hasta que ese mensaje esté cargado. `true` si
+    /// está; `false` si la historia se acabó, una página falló o se llegó al
+    /// tope de `REACH_PAGES` (un mensaje retirado ya no está en ninguna).
+    pub async fn reach(&self, message_id: &str) -> bool {
+        for _ in 0..REACH_PAGES {
+            let (held, more) = {
+                let data = self.data();
+                let Some(open) = data.open.as_ref() else { return false };
+                (open.messages.iter().any(|message| message.id == message_id), open.has_more)
+            };
+            if held {
+                return true;
+            }
+            if !more {
+                return false;
+            }
+            let before = self.data().open.as_ref().map_or(0, |open| open.messages.len());
+            self.load_older().await;
+            let stalled = {
+                let data = self.data();
+                let Some(open) = data.open.as_ref().filter(|open| !open.older_failed) else { return false };
+                open.messages.len() == before
+            };
+            // Si otra petición de antes ya iba en camino, `load_older` no
+            // hizo nada: se le da un respiro en vez de dar la vuelta en vacío.
+            if stalled {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+        self.data().open.as_ref().is_some_and(|open| open.messages.iter().any(|message| message.id == message_id))
     }
 
     /// Marca leída la conversación de esa apertura, si sigue a la vista.
@@ -1084,6 +1138,77 @@ pub fn file_token(file: &ChatFile) -> Option<ComposerToken> {
     Some(ComposerToken { id: file.id.clone(), text, label })
 }
 
+/// Un trozo del cuerpo de un mensaje al corregirlo: texto corriente, o una
+/// ficha (una mención o un fichero de este servidor) que se enseña como en la
+/// caja de escribir y que, al guardar, vuelve a ser su markdown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EditPiece {
+    Text(String),
+    Mention(ComposerToken),
+    File(ComposerToken),
+}
+
+/// El cuerpo de un mensaje troceado para la caja de corregir: sin esto, quien
+/// no escribe markdown ve `[@ana](cac:user/…)` y puede romper la mención.
+/// Lo que no es una mención ni un adjunto de este servidor se queda como texto.
+pub fn edit_pieces(body: &str, base_url: &str) -> Vec<EditPiece> {
+    let chars: Vec<char> = body.chars().collect();
+    let mut out: Vec<EditPiece> = Vec::new();
+    let mut text = String::new();
+    let mut at = 0;
+    while at < chars.len() {
+        let image = chars[at] == '!' && chars.get(at + 1) == Some(&'[');
+        let start = if image { at + 1 } else { at };
+        if let Some((label, target, end)) = link_at(&chars, start) {
+            let whole: String = chars[at..end].iter().collect();
+            let token = if !image && label.starts_with('@') && crate::task::mentioned_user(&target).is_some() {
+                let id = target.trim_start_matches("cac:user/").to_string();
+                Some(EditPiece::Mention(ComposerToken { id, text: whole.clone(), label }))
+            } else if body_attachment(&target, base_url).is_some() {
+                let label = label.replace("\\", "").replace(['\n', '\r'], " ");
+                Some(EditPiece::File(ComposerToken { id: target, text: whole.clone(), label }))
+            } else {
+                None
+            };
+            if let Some(token) = token {
+                if !text.is_empty() {
+                    out.push(EditPiece::Text(std::mem::take(&mut text)));
+                }
+                out.push(token);
+                at = end;
+                continue;
+            }
+        }
+        text.push(chars[at]);
+        at += 1;
+    }
+    if !text.is_empty() {
+        out.push(EditPiece::Text(text));
+    }
+    out
+}
+
+/// El primer mensaje sin leer de una página recién abierta: contando desde el
+/// final los que no son de quien mira hasta llegar a los que su fila decía.
+/// `None` si no había nada sin leer o si la página no llega hasta ahí (el
+/// primero sin leer quedó más arriba, y una raya en el borde no dice nada).
+fn first_unread(messages: &[ThreadMessage], unread: i64, me: Option<&str>) -> Option<String> {
+    if unread <= 0 {
+        return None;
+    }
+    let mut left = unread;
+    for message in messages.iter().rev() {
+        if !message.system && me.is_some_and(|me| me == message.author_user_id) {
+            continue;
+        }
+        left -= 1;
+        if left == 0 {
+            return Some(message.id.clone()).filter(|id| messages.first().map(|first| &first.id) != Some(id));
+        }
+    }
+    None
+}
+
 /// La ruta de un mensaje de esa conversación: por ella se corrige y se
 /// retira, y debajo cuelgan sus reacciones.
 fn message_path(conversation: &Conversation, message_id: &str) -> String {
@@ -1234,6 +1359,8 @@ pub struct ThreadLine {
     pub reactions: Vec<ReactionSummary>,
     /// Es el resumen de una llamada: su id (`cac:call/<id>`). Sólo una línea de cac.
     pub call_id: Option<String>,
+    /// Es la primera sin leer al abrir: encima va la raya «Nuevos».
+    pub new_from: bool,
 }
 
 /// Las líneas de una conversación, para quien mira (`Message` en
@@ -1282,6 +1409,7 @@ pub fn thread_lines<Viewer: TimeZone>(state: &ThreadState, me: Option<&str>, loc
             can_edit: mine,
             reactions: message.reactions.clone(),
             call_id: message.system.then(|| crate::comms_text::call_id_in(&message.body)).flatten(),
+            new_from: state.first_unread.as_deref() == Some(message.id.as_str()),
         });
         previous = Some((message, day));
     }
@@ -1523,6 +1651,37 @@ pub fn around_label(names: &[String]) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// Corregir un mensaje enseña sus fichas como la caja de escribir: una
+    /// mención y un adjunto de este servidor son fichas, lo demás texto.
+    ///
+    /// Roturas que atrapa: una mención que se queda como markdown crudo; un
+    /// enlace de fuera que se vuelve ficha (y pierde su destino al guardar); una
+    /// ficha cuyo texto no es el markdown de antes (editar cambiaría el mensaje).
+    #[test]
+    fn editing_shows_mentions_and_attachments_as_tokens() {
+        let id = "0b9c1f5e-1111-4222-8333-444455556666";
+        let file = "/api/v1/task-spaces/s1/chat/attachments/a1/raw";
+        let body = format!("hola [@ana](cac:user/{id}), mira ![foto.png]({file}) y [web](https://x.example/a) y [@fuera](https://x.example/b)");
+        let pieces = edit_pieces(&body, "https://cac.example");
+        let mention = format!("[@ana](cac:user/{id})");
+        let picture = format!("![foto.png]({file})");
+        assert_eq!(pieces.len(), 5);
+        assert_eq!(pieces[0], EditPiece::Text("hola ".into()));
+        assert_eq!(pieces[1], EditPiece::Mention(ComposerToken { id: id.into(), text: mention, label: "@ana".into() }));
+        assert_eq!(pieces[2], EditPiece::Text(", mira ".into()));
+        assert_eq!(pieces[3], EditPiece::File(ComposerToken { id: file.into(), text: picture, label: "foto.png".into() }));
+        assert_eq!(pieces[4], EditPiece::Text(" y [web](https://x.example/a) y [@fuera](https://x.example/b)".into()));
+
+        let rejoined: String = pieces
+            .iter()
+            .map(|piece| match piece {
+                EditPiece::Text(text) => text.clone(),
+                EditPiece::Mention(token) | EditPiece::File(token) => token.text.clone(),
+            })
+            .collect();
+        assert_eq!(rejoined, body);
+    }
+
     /// El visor recorre las imágenes de todos los mensajes cargados, en el
     /// orden en que se leen, y no da la vuelta.
     ///
@@ -1667,6 +1826,31 @@ mod tests {
 
     fn state(conversation: Conversation, messages: Vec<ThreadMessage>) -> ThreadState {
         ThreadState { conversation: Some(conversation), messages, ..ThreadState::default() }
+    }
+
+    /// La raya «Nuevos» cae en el primer mensaje que quien mira no había leído.
+    ///
+    /// Roturas que atrapa: contar lo propio como sin leer (la raya subiría);
+    /// poner la raya cuando todo lo cargado es nuevo (una raya en el borde);
+    /// que la raya se mueva con lo que llegue después de abrir.
+    #[test]
+    fn the_new_line_goes_above_the_first_unread_message() {
+        let messages = vec![message("a", "u2", "2026-10-15T10:00:00Z"), message("b", "u2", "2026-10-15T11:00:00Z"), message("c", "u1", "2026-10-15T12:00:00Z"), message("d", "u2", "2026-10-15T13:00:00Z")];
+        assert_eq!(first_unread(&messages, 0, Some("u1")), None);
+        assert_eq!(first_unread(&messages, 1, Some("u1")).as_deref(), Some("d"));
+        // Dos sin leer de otros: «c» es mío y no cuenta.
+        assert_eq!(first_unread(&messages, 2, Some("u1")).as_deref(), Some("b"));
+        // Todo lo cargado es nuevo, o la página no llega: sin raya.
+        assert_eq!(first_unread(&messages, 3, Some("u1")), None);
+        assert_eq!(first_unread(&messages, 9, Some("u1")), None);
+
+        let mut open = state(Conversation::Channel { space_id: "s".into() }, messages);
+        open.first_unread = Some("b".into());
+        let lines = thread_lines(&open, Some("u1"), Locale::Es, &mexico());
+        assert_eq!(lines.iter().map(|line| line.new_from).collect::<Vec<_>>(), [false, true, false, false]);
+        open.messages.push(message("e", "u2", "2026-10-15T14:00:00Z"));
+        let lines = thread_lines(&open, Some("u1"), Locale::Es, &mexico());
+        assert_eq!(lines.iter().filter(|line| line.new_from).map(|line| line.id.as_str()).collect::<Vec<_>>(), ["b"]);
     }
 
     /// Los turnos seguidos de una misma voz se pegan, y un día nuevo abre

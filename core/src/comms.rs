@@ -750,7 +750,7 @@ pub fn comms_panel<Viewer: TimeZone>(state: &CommsState, viewer: CommsViewer, qu
     let direct_rows: Vec<CommsRow> = state
         .directs
         .iter()
-        .filter(|direct| matches(&direct.username))
+        .filter(|direct| matches(direct.shown_name()) || matches(&direct.username))
         .map(|direct| {
             let conversation = Conversation::Direct { conversation_id: direct.conversation_id.clone() };
             let said = direct.last_body.as_deref().filter(|body| !body.is_empty());
@@ -758,7 +758,7 @@ pub fn comms_panel<Viewer: TimeZone>(state: &CommsState, viewer: CommsViewer, qu
             CommsRow {
                 active: active(&conversation),
                 conversation,
-                name: direct.username.clone(),
+                name: direct.shown_name().to_string(),
                 general: false,
                 // Sin «Tú:» ni nombre: en un directo ya se sabe quién es, y
                 // lo propio lo dicen las palomitas.
@@ -802,6 +802,27 @@ pub struct ConversationTitle {
     pub present: bool,
 }
 
+/// A qué conversación con algo sin leer lleva Alt+↑ (`-1`) o Alt+↓ (`1`):
+/// la siguiente en el orden de la lista (canales y luego directos), dando la
+/// vuelta, sin contar la que ya está delante. `None` si no hay otra.
+pub fn step_to_unread(state: &CommsState, direction: i32) -> Option<Conversation> {
+    let all: Vec<(Conversation, i64)> = state
+        .channels
+        .iter()
+        .map(|channel| (Conversation::Channel { space_id: channel.space_id.clone() }, channel.unread))
+        .chain(state.directs.iter().map(|direct| (Conversation::Direct { conversation_id: direct.conversation_id.clone() }, direct.unread)))
+        .collect();
+    let len = all.len() as i32;
+    let here = state.selected.as_ref().and_then(|selected| all.iter().position(|(conversation, _)| conversation == selected));
+    let start = here.map_or(if direction < 0 { 0 } else { -1 }, |here| here as i32);
+    let step = if direction < 0 { -1 } else { 1 };
+    (1..=len)
+        .map(|offset| (start + step * offset).rem_euclid(len.max(1)) as usize)
+        .map(|at| &all[at])
+        .find(|(conversation, unread)| *unread > 0 && Some(conversation) != state.selected.as_ref())
+        .map(|(conversation, _)| conversation.clone())
+}
+
 /// Cómo se titula la conversación elegida. `None` si no hay ninguna: una
 /// organización sin espacios.
 pub fn conversation_title(state: &CommsState, now: DateTime<Utc>) -> Option<ConversationTitle> {
@@ -812,7 +833,7 @@ pub fn conversation_title(state: &CommsState, now: DateTime<Utc>) -> Option<Conv
         }
         Conversation::Direct { conversation_id } => {
             let direct = state.directs.iter().find(|direct| &direct.conversation_id == conversation_id)?;
-            Some(ConversationTitle { title: direct.username.clone(), direct: true, present: seen_recently(direct.last_seen_at.as_deref(), now) })
+            Some(ConversationTitle { title: direct.shown_name().to_string(), direct: true, present: seen_recently(direct.last_seen_at.as_deref(), now) })
         }
     }
 }
@@ -914,6 +935,22 @@ mod tests {
         // A otra persona, lo de Ana va firmado por Ana.
         let other = comms_panel(&state, CommsViewer { user_id: Some("u9"), admin: false }, "", Locale::Es, &now());
         assert_eq!(other.channels.rows[1].preview.as_deref(), Some("Ana Ruiz: voy yo"));
+    }
+
+    /// Un directo se titula, se lista, se busca y se escribe con el nombre de la
+    /// persona, no con su usuario; sin nombre cae al usuario.
+    #[test]
+    fn a_direct_is_called_by_name_and_found_by_either() {
+        let mut state = state();
+        state.directs[0].name = Some("Luis Mora".into());
+        state.directs[1].name = Some("  ".into());
+        let panel = comms_panel(&state, ANA, "", Locale::Es, &now());
+        assert_eq!(names(&panel.directs), ["Luis Mora", "bea"]);
+        assert_eq!(names(&comms_panel(&state, ANA, "mora", Locale::Es, &now()).directs), ["Luis Mora"]);
+        assert_eq!(names(&comms_panel(&state, ANA, "luis", Locale::Es, &now()).directs), ["Luis Mora"]);
+
+        state.selected = Some(Conversation::Direct { conversation_id: "c1".into() });
+        assert_eq!(conversation_title(&state, now().with_timezone(&Utc)).unwrap().title, "Luis Mora");
     }
 
     /// La fila de un directo: sin firma, con palomitas en lo propio y si el
@@ -1066,6 +1103,29 @@ mod tests {
         assert_eq!(found("angel p"), ["u4"]);
         assert_eq!(found("ana"), Vec::<String>::new());
         assert_eq!(people_matching(&people, None, "ana").len(), 1);
+    }
+
+    /// Alt+↑/↓ saltan a la siguiente conversación con algo sin leer, dando la
+    /// vuelta y sin quedarse en la de delante.
+    ///
+    /// Roturas que atrapa: ir a una conversación leída; volver a la misma;
+    /// no dar la vuelta; mezclar el sentido; revolver el orden (canales antes
+    /// que directos).
+    #[test]
+    fn stepping_goes_to_the_next_unread_conversation_around_the_list() {
+        let mut state = state();
+        state.channels[1].unread = 0;
+        state.directs = vec![direct("c1", "luis", 2), direct("c2", "bea", 0), direct("c3", "caro", 1)];
+        let to = |state: &CommsState, direction| step_to_unread(state, direction);
+        let first = state.channels[0].space_id.clone();
+        state.selected = Some(Conversation::Channel { space_id: first });
+        assert_eq!(to(&state, 1), Some(Conversation::Direct { conversation_id: "c1".into() }));
+        assert_eq!(to(&state, -1), Some(Conversation::Direct { conversation_id: "c3".into() }));
+        state.selected = Some(Conversation::Direct { conversation_id: "c1".into() });
+        assert_eq!(to(&state, 1), Some(Conversation::Direct { conversation_id: "c3".into() }));
+        assert_eq!(to(&state, -1), Some(Conversation::Direct { conversation_id: "c3".into() }));
+        state.directs[2].unread = 0;
+        assert_eq!(to(&state, 1), None, "la única con algo es la de delante");
     }
 
     /// Cómo se titula lo que se tiene delante.

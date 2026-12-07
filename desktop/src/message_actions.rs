@@ -7,9 +7,9 @@
 //! cómo se pinta: la barra de acciones en la esquina del mensaje al pasar
 //! por él, el selector de reacciones, y la caja de corregir en su sitio.
 //!
-//! Al corregir se edita el markdown del mensaje tal cual: una mención sale
-//! como su enlace (`[@ana](cac:user/…)`), no como ficha. Rehacer las fichas
-//! al corregir queda para después.
+//! Al corregir, las menciones y los adjuntos de este servidor salen como
+//! fichas, igual que en la caja de escribir (`cac_core::edit_pieces`): quien
+//! no escribe markdown no ve `[@ana](cac:user/…)` ni puede romperlo.
 //!
 //! El botón «más» lleva lo que se hace con lo hablado: una tarea, o un
 //! párrafo en la documentación de la lista (`Chat::task_from_message`,
@@ -30,6 +30,7 @@ use gpui_kit::*;
 
 use crate::backend::Backend;
 use crate::chat::ChatView;
+use crate::composer::inline_token;
 use crate::lang::{error_text, locale, tr};
 use crate::theme::Leading as _;
 
@@ -94,6 +95,15 @@ pub(crate) fn answered_internal<E>(answer: Result<usize, E>) -> bool {
     !matches!(answer, Ok(0))
 }
 
+/// Una ficha donde está el cursor, sin el espacio de más que pone la caja de
+/// escribir: aquí lo que sigue ya está en el cuerpo.
+fn put_edit_token(field: &mut TextareaState, token: gpui_kit::component::input::InlineToken, window: &mut Window, cx: &mut Context<TextareaState>) {
+    if field.replace_with_token(token.clone(), window, cx) == Err(gpui_kit::component::input::InlineTokenError::CompositionActive) {
+        field.unmark_text(window, cx);
+        let _ = field.replace_with_token(token, window, cx);
+    }
+}
+
 impl ChatView {
     fn conversation(&self) -> Option<Conversation> {
         self.composer_conversation()
@@ -102,11 +112,17 @@ impl ChatView {
     /// Abre la caja de corregir en el sitio del mensaje, con su texto.
     fn start_edit(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(body) = self.messages.iter().find(|message| message.id == id).map(|message| message.body.clone()) else { return };
+        let pieces = cac_core::edit_pieces(&body, Backend::core(cx).base_url());
         let field = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 12));
         field.update(cx, |field, cx| {
-            field.set_value(body.clone(), window, cx);
-            let end = body.len();
-            field.set_selected_range(end..end, cx);
+            field.set_value("", window, cx);
+            for piece in pieces {
+                match piece {
+                    cac_core::EditPiece::Text(text) => field.replace(&text, window, cx),
+                    cac_core::EditPiece::Mention(token) => put_edit_token(field, inline_token(token, "user"), window, cx),
+                    cac_core::EditPiece::File(token) => put_edit_token(field, inline_token(token, "file"), window, cx),
+                }
+            }
             field.focus(window, cx);
         });
         self.picking = None;

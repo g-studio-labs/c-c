@@ -56,9 +56,9 @@ func (r *ChatRepository) List(spaceID, query string, before time.Time, limit int
 	}
 	q := r.db.Table("chat_messages m").
 		Select(`m.id, m.space_id, m.author_user_id,
-			COALESCE(u.username,'') AS author_name,
+			COALESCE((SELECT `+nombreVisible+` FROM users WHERE id = m.author_user_id), '') AS author_name,
 			m.kind, m.via, m.body, m.created_at, m.updated_at,
-			m.reply_to_id, COALESCE(ru.username,'') AS reply_author,
+			m.reply_to_id, COALESCE((SELECT `+nombreVisible+` FROM users WHERE id = r.author_user_id), '') AS reply_author,
 			COALESCE(LEFT(r.body, 400),'') AS reply_body, (r.id IS NULL OR r.deleted_at IS NOT NULL) AS reply_withdrawn`).
 		Joins("LEFT JOIN users u ON u.id = m.author_user_id").
 		// La cita: lo que se contesta, leído ahora y no copiado al escribir.
@@ -392,7 +392,7 @@ func (r *ChatRepository) citing(spaceID, needle, query string, before time.Time,
 		limit = 50
 	}
 	q := r.db.Table("chat_messages m").
-		Select(`m.id, m.body, m.created_at, COALESCE(u.username,'') AS author_name`).
+		Select(`m.id, m.body, m.created_at, COALESCE((SELECT `+nombreVisible+` FROM users WHERE id = m.author_user_id), '') AS author_name`).
 		Joins("LEFT JOIN users u ON u.id = m.author_user_id").
 		// deleted_at written out for the same reason as in List: Table() names
 		// the table as a string and opts out of the soft-delete scope silently.

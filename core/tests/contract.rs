@@ -482,6 +482,7 @@ fn what_the_conversation_list_paints_is_read_whole() {
     let direct: DmSummary = reads_every_field(&fixture("dm_summary.json"));
     assert_eq!((direct.conversation_id.as_str(), direct.org_id.as_str()), ("c1", "35d32154-922f-47dc-a6d9-051d4e78ae8a"));
     assert_eq!((direct.user_id.as_str(), direct.username.as_str(), direct.unread), ("u2", "luis", 2));
+    assert_eq!(direct.shown_name(), "Luis Mora");
     assert_eq!(direct.last_body.as_deref(), Some("¿quedamos mañana?"));
     assert_eq!(direct.last_author_id.as_deref(), Some("u2"));
     assert_eq!(direct.other_read_at.as_deref(), Some("2026-09-30T00:00:00Z"));
