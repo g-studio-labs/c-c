@@ -331,16 +331,20 @@ function AnswerControls({ request: r }: { request: AgentRequest }) {
             {(r.body.options ?? []).map((o) => (
               <Button
                 key={o.label}
-                variant={o.recommended ? "default" : "outline"}
-                className="h-auto flex-col items-start gap-0.5 whitespace-normal py-2 text-left"
+                variant="outline"
+                data-recommended={o.recommended ? "true" : undefined}
+                className={cn(
+                  "h-auto w-full min-w-0 flex-col items-start justify-start gap-1 whitespace-normal py-2 text-left [overflow-wrap:anywhere]",
+                  o.recommended && "border-2 border-primary",
+                )}
                 disabled={busy}
                 onClick={() => void send({ kind: "choose", option: o.label, note })}
               >
-                <span className="flex items-center gap-2">
+                <span className="flex w-full min-w-0 flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
                   {o.label}
                   {o.recommended && <Badge variant="outline">{t("work:requests.recommended")}</Badge>}
                 </span>
-                <span className="text-xs font-normal opacity-80">{o.consequence}</span>
+                <span className="w-full min-w-0 text-xs font-normal opacity-80 [overflow-wrap:anywhere]">{o.consequence}</span>
               </Button>
             ))}
           </div>
