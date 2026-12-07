@@ -87,6 +87,25 @@ describe("contestar un pedido", () => {
     await waitFor(() => expect(sent()).toEqual([["/api/v1/requests/req-7k2m9x/answer", { option: "Dejarlo" }]]));
   });
 
+  it("decidir: etiqueta y consecuencia largas se ajustan a su caja y la recomendada no usa fondo", () => {
+    const url = "https://3.basecamp.com/5906277/buckets/47000000/messages/9000000000#__recording_9100000000";
+    mount({ ...base("decide"), body: { options: [
+      { label: "Publicar " + "la respuesta completa en el hilo ".repeat(3), consequence: "Queda dicho " + url + " ".repeat(1) + "y ".repeat(200), recommended: true },
+      { label: "Dejarlo", consequence: "nada cambia" },
+    ] } });
+    const [rec, other] = screen.getAllByRole("button").filter((b) => b.textContent?.includes("Publicar") || b.textContent?.includes("Dejarlo"));
+    for (const b of [rec, other]) {
+      expect(b.className).toContain("h-auto");
+      expect(b.className).toContain("whitespace-normal");
+      expect(b.className).toContain("[overflow-wrap:anywhere]");
+      expect(b.className).not.toContain("bg-primary");
+    }
+    expect(rec.getAttribute("data-recommended")).toBe("true");
+    expect(rec.className).toContain("border-primary");
+    expect(other.getAttribute("data-recommended")).toBeNull();
+    expect(screen.getByText(/Queda dicho/).className).toContain("[overflow-wrap:anywhere]");
+  });
+
   it("ejecutar: copia el comando y manda lo pegado", async () => {
     mount({ ...base("run"), body: { command: "git tag v1.7.0", where: "cac", expected: "la etiqueta" } });
     fireEvent.click(screen.getByRole("button", { name: "Copy the command" }));
