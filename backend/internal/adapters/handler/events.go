@@ -133,6 +133,8 @@ func (h *eventsHandler) Stream(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-drain:
+			return
 		case <-heartbeat.C:
 			if h.seen != nil {
 				h.seen(claims.UserID)

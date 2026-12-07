@@ -283,15 +283,8 @@ func DBConnection() {
 		lg.Error("decision comment index: " + err.Error())
 	}
 
-	// La sala general es una por organización, y lo garantiza la base.
-	//
-	// Dos admins pulsando «crear» a la vez son dos INSERT en vuelo: comprobar
-	// antes en Go no sirve de nada, porque entre la comprobación y la escritura
-	// cabe la otra. Con el índice, la segunda choca y el servicio relee la que
-	// ganó. Parcial y con `deleted_at IS NULL` para que ni los espacios normales
-	// ni una sala borrada participen.
-	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_space_general_per_org
-		ON task_spaces (org_id) WHERE kind = 'general' AND deleted_at IS NULL`).Error; err != nil {
+	// La sala general es una por organización. Ver space_unique.go.
+	if err := EnsureGeneralSpaceIndex(db); err != nil {
 		lg.Error("general space index: " + err.Error())
 	}
 
@@ -408,36 +401,64 @@ var legacyBaseOrgSlugs = []string{"default", "g-studio"}
 // with zero orgs and only see what they create or are invited to. It enrolls
 // the seed admin so a fresh install has a usable owner.
 func seedBaseOrg(db *gorm.DB) {
+	org, err := SeedBaseOrg(db)
+	if err != nil {
+		lg.Error(err.Error())
+		return
+	}
+	seedBaseOrgRest(db, org)
+}
+
+// SeedBaseOrg is seedBaseOrg's organization step, returning what it did not
+// manage instead of logging it, so a test can tell a quiet boot from a noisy
+// one. It returns the base organization.
+//
+// Every lookup uses a fresh value: `First(&org)` on a value that already holds
+// a row adds `AND id = <that row>` to the query. A legacy row that failed to
+// rename used to stay in `org`, so the lookup of the current slug missed the
+// row that was there, took it for absent, tried to create it and hit
+// `idx_organizations_slug` — on every boot (command-and-control-579).
+func SeedBaseOrg(db *gorm.DB) (domain.Organization, error) {
 	var org domain.Organization
 
-	// Carry every former name forward onto the current one.
+	// Carry every former name forward onto the current one — unless the
+	// current one already exists: then there are two organizations and
+	// renaming one onto the other cannot work. Merging them moves people's
+	// data, so it is not something a boot does; it says so once, as a warning.
+	var current domain.Organization
+	currentExists := db.Where("slug = ?", baseOrgSlug).First(&current).Error == nil
 	for _, old := range legacyBaseOrgSlugs {
-		if err := db.Where("slug = ?", old).First(&org).Error; err != nil {
+		var legacy domain.Organization
+		if err := db.Where("slug = ?", old).First(&legacy).Error; err != nil {
 			continue
 		}
-		if err := db.Model(&org).Updates(map[string]any{"name": baseOrgName, "slug": baseOrgSlug}).Error; err != nil {
-			lg.Error("rename base org from " + old + " failed: " + err.Error())
-		} else {
-			lg.Info(`organization "` + old + `" renamed to "` + baseOrgName + `"`)
+		if currentExists {
+			lg.Warn(`organization "` + old + `" (` + legacy.ID + `) and "` + baseOrgSlug + `" (` + current.ID + `) both exist: not renamed, they need merging by hand`)
+			continue
 		}
+		if err := db.Model(&legacy).Updates(map[string]any{"name": baseOrgName, "slug": baseOrgSlug}).Error; err != nil {
+			return org, errors.New("rename base org from " + old + " failed: " + err.Error())
+		}
+		lg.Info(`organization "` + old + `" renamed to "` + baseOrgName + `"`)
+		current, currentExists = legacy, true
 	}
 
 	// Ensure the base org exists (fresh installs, or if the legacy one was gone).
-	err := db.Where("slug = ?", baseOrgSlug).First(&org).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if currentExists {
+		org = current
+	} else {
 		org = domain.Organization{Name: baseOrgName}
 		org.Slug = baseOrgSlug
 		org.ID = uuid.NewString()
 		if err := db.Create(&org).Error; err != nil {
-			lg.Error("seed base org failed: " + err.Error())
-			return
+			return org, errors.New("seed base org failed: " + err.Error())
 		}
 		lg.Info("base organization seeded: " + baseOrgName)
-	} else if err != nil {
-		lg.Error("seed base org lookup failed: " + err.Error())
-		return
 	}
+	return org, nil
+}
 
+func seedBaseOrgRest(db *gorm.DB, org domain.Organization) {
 	// Enroll the seed admin (only) as owner-admin so a fresh install is usable.
 	admin := GetEnv("ADMIN_USERNAME", "admin")
 	var au domain.User

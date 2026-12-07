@@ -22,6 +22,7 @@ import (
 	// funcione o no según la imagen base que alguien elija mañana.
 	_ "time/tzdata"
 
+	"github.com/guz-studio/cac/backend/internal/adapters/handler"
 	httpRoutes "github.com/guz-studio/cac/backend/internal/adapters/http"
 	"github.com/guz-studio/cac/backend/internal/adapters/imageservice"
 	"github.com/guz-studio/cac/backend/internal/banner"
@@ -98,6 +99,9 @@ func main() {
 
 	<-sigChan
 	log.Println("Shutting down...")
+	// Los streams largos no terminan solos: sin esto Shutdown espera su plazo
+	// entero y el rolling update se arrastra (command-and-control-579).
+	handler.StartDraining()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
