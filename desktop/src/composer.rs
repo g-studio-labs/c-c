@@ -147,7 +147,7 @@ impl Composer {
                 cx.notify();
             }
         });
-        let links = cx.new(|cx| EditorMenu::new(&field, MenuKinds::LINKS, cx));
+        let links = cx.new(|cx| EditorMenu::new(&field, MenuKinds::LINKS, None, false, cx));
         Self { field, of: None, owner: None, drafts: Vec::new(), reply: None, mentions: MentionList::default(), links, error: None, placeholder: String::new(), uploading: Vec::new(), landed: Vec::new(), uploads: 0, _on_change: on_change }
     }
 

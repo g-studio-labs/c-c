@@ -126,6 +126,7 @@ pub fn menu_trigger(text: &str, cursor: usize, kinds: MenuKinds) -> Option<MenuT
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlashCommand {
+    Page,
     Heading1,
     Heading2,
     Heading3,
@@ -146,9 +147,10 @@ struct Entry {
     keywords: &'static [&'static str],
 }
 
-/// En el orden de `COMMANDS` en `slash-menu.ts` (sin «Page», que es de las
-/// notas y necesita crear una subpágina).
-const COMMANDS: [Entry; 11] = [
+/// En el orden de `COMMANDS` en `slash-menu.ts`. «Page» sólo se ofrece donde
+/// hay de qué colgar una subpágina (las notas).
+const COMMANDS: [Entry; 12] = [
+    Entry { command: SlashCommand::Page, title: "common:editor.slash.page", hint: "/notes", keywords: &["page", "pagina", "subpage", "subpagina"] },
     Entry { command: SlashCommand::Heading1, title: "common:editor.slash.heading1", hint: "#", keywords: &["title", "h1"] },
     Entry { command: SlashCommand::Heading2, title: "common:editor.slash.heading2", hint: "##", keywords: &["h2"] },
     Entry { command: SlashCommand::Heading3, title: "common:editor.slash.heading3", hint: "###", keywords: &["h3"] },
@@ -189,10 +191,11 @@ pub struct SlashRow {
 
 /// Los comandos que casan con lo escrito. El nombre se compara en el idioma
 /// de quien lee (`title_of`), y las palabras clave empiezan por lo escrito.
-pub fn slash_rows(query: &str, title_of: impl Fn(&str) -> String) -> Vec<SlashRow> {
+pub fn slash_rows(query: &str, subpage: bool, title_of: impl Fn(&str) -> String) -> Vec<SlashRow> {
     let query = plain(query.trim());
     COMMANDS
         .iter()
+        .filter(|entry| subpage || entry.command != SlashCommand::Page)
         .filter(|entry| query.is_empty() || plain(&title_of(entry.title)).contains(&query) || entry.keywords.iter().any(|word| word.starts_with(&query)))
         .map(|entry| SlashRow { command: entry.command, title_key: entry.title, hint: entry.hint })
         .collect()
@@ -236,6 +239,9 @@ pub fn slash_apply(text: &str, trigger: &MenuTrigger, command: SlashCommand) -> 
     let cursor = trigger.start;
     let bar = |action| compose(&cleared, cursor, cursor, action);
     match command {
+        // La subpágina nace después (hay que crearla en el servidor): aquí
+        // sólo se quita lo tecleado; el enlace entra con `own_paragraph`.
+        SlashCommand::Page => edit(cleared, cursor),
         SlashCommand::Heading1 => heading(&cleared, cursor, 1),
         SlashCommand::Heading2 => heading(&cleared, cursor, 2),
         SlashCommand::Heading3 => heading(&cleared, cursor, 3),
@@ -250,6 +256,34 @@ pub fn slash_apply(text: &str, trigger: &MenuTrigger, command: SlashCommand) -> 
         // son lo que hace que el cuerpo se lea como markdown.
         SlashCommand::Collapsible => block(&cleared, cursor, "<details>\n<summary></summary>\n\n\n\n</details>\n", 19),
     }
+}
+
+// ---- Subpágina (`/page`) ----
+
+/// El enlace a una nota recién creada, tal como lo deja la web
+/// (`/notes/<id>`).
+pub fn subpage_link(id: &str, title: &str) -> MenuLink {
+    MenuLink { title: title.to_string(), place: String::new(), href: format!("/notes/{id}") }
+}
+
+/// Pone el enlace **solo en su párrafo**, que es lo que se pinta como bloque
+/// de página: si la línea de `at` está vacía, la ocupa; si tiene texto, va en
+/// una propia debajo. `at` se mira de nuevo al llegar la respuesta, porque el
+/// texto pudo cambiar mientras se creaba la página.
+pub fn own_paragraph(text: &str, at: usize, link: &MenuLink) -> ComposeEdit {
+    let at = floor(text, at);
+    let from = line_start(text, at);
+    let to = text[at..].find('\n').map_or(text.len(), |newline| at + newline);
+    let blank = text[from..to].trim().is_empty();
+    let (head_end, tail_start) = if blank { (from, to) } else { (to, to) };
+    let (head, tail) = (&text[..head_end], &text[tail_start..]);
+    let mut put = link_markdown(link).trim_end().to_string();
+    // Un párrafo aparte necesita una línea en blanco antes y después.
+    let before = if head.is_empty() || head.ends_with("\n\n") { "" } else if head.ends_with('\n') { "\n" } else { "\n\n" };
+    let after = if tail.trim().is_empty() || tail.starts_with("\n\n") { "" } else if tail.starts_with('\n') { "\n" } else { "\n\n" };
+    put = format!("{before}{put}{after}");
+    let out = format!("{head}{put}{tail}");
+    edit(out, head.len() + put.len())
 }
 
 // ---- Enlaces (`[[` y `#`) ----
@@ -405,15 +439,19 @@ mod tests {
 
     #[test]
     fn slash_rows_match_the_title_in_the_reader_language_and_the_keywords() {
-        let all = slash_rows("", titles);
+        let all = slash_rows("", false, titles);
         assert_eq!(all.len(), 11);
+        assert!(all.iter().all(|row| row.command != SlashCommand::Page));
+        assert_eq!(slash_rows("", true, titles)[0].command, SlashCommand::Page);
+        assert_eq!(slash_rows("subpag", true, titles)[0].command, SlashCommand::Page);
+        assert!(slash_rows("subpag", false, titles).is_empty());
         assert_eq!(all[0].command, SlashCommand::Heading1);
-        let rows = slash_rows("diagr", titles);
+        let rows = slash_rows("diagr", false, titles);
         assert_eq!(rows.iter().map(|row| row.command).collect::<Vec<_>>(), [SlashCommand::Diagram]);
         // Una palabra clave y sin acentos.
-        assert_eq!(slash_rows("mermaid", titles)[0].command, SlashCommand::Diagram);
-        assert_eq!(slash_rows("TABLA", titles)[0].command, SlashCommand::Table);
-        assert!(slash_rows("zzz", titles).is_empty());
+        assert_eq!(slash_rows("mermaid", false, titles)[0].command, SlashCommand::Diagram);
+        assert_eq!(slash_rows("TABLA", false, titles)[0].command, SlashCommand::Table);
+        assert!(slash_rows("zzz", false, titles).is_empty());
     }
 
     fn slash(text: &str, command: SlashCommand) -> (String, usize) {
@@ -508,5 +546,30 @@ mod tests {
         let cards = card_links(&results);
         assert_eq!(cards.len(), MENU_LIMIT);
         assert_eq!(cards[0].href, "/tasks?task=0");
+    }
+    #[test]
+    fn the_page_command_only_clears_what_was_typed() {
+        let text = "hola\n/pag";
+        let trigger = at_end(text, MenuKinds::ALL).unwrap();
+        let done = slash_apply(text, &trigger, SlashCommand::Page);
+        assert_eq!((done.text.as_str(), done.start), ("hola\n", 5));
+    }
+
+    #[test]
+    fn a_subpage_link_takes_a_blank_line_or_goes_on_its_own_below() {
+        let link = subpage_link("n1", "Sin título");
+        // En una línea vacía la ocupa.
+        let done = own_paragraph("Intro\n\n\n", 7, &link);
+        assert_eq!(done.text, "Intro\n\n[Sin título](/notes/n1)\n");
+        // Con texto, va debajo y en su párrafo.
+        let done = own_paragraph("Intro\nmás", 2, &link);
+        assert_eq!(done.text, "Intro\n\n[Sin título](/notes/n1)\n\nmás");
+        // Al final del texto no deja líneas de más.
+        let done = own_paragraph("Intro", 5, &link);
+        assert_eq!(done.text, "Intro\n\n[Sin título](/notes/n1)");
+        assert_eq!(done.start as usize, done.text.len());
+        // Un texto que cambió: el índice se acota y no revienta.
+        let done = own_paragraph("a", 99, &link);
+        assert_eq!(done.text, "a\n\n[Sin título](/notes/n1)");
     }
 }

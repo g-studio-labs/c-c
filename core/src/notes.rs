@@ -790,6 +790,23 @@ impl Notes {
         self.create_now(parent, title).await;
     }
 
+    /// `/page`: una subpágina de la nota que se escribe, **sin salir de
+    /// ella**: el borrador sigue donde está y sólo se pone al día el árbol.
+    /// Si falla, lo dice el aviso de siempre y no hay enlace que poner.
+    pub async fn create_subpage(&self, parent_id: &str, title: &str) -> Option<crate::editor_menu::MenuLink> {
+        let body = json!({ "title": title, "parentId": parent_id });
+        match self.core.call::<Note>("POST", "/api/v1/notes/", Some(body)).await {
+            Ok(note) => {
+                self.load_tree().await;
+                Some(crate::editor_menu::subpage_link(&note.id, &note.title))
+            }
+            Err(error) => {
+                self.fail("work:notes.errCreatePage", &error);
+                None
+            }
+        }
+    }
+
     async fn create_now(&self, parent: Option<String>, title: &str) {
         let mut body = json!({ "title": title });
         if let Some(parent) = &parent {

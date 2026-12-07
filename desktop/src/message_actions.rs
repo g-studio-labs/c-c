@@ -18,7 +18,7 @@
 //! Tauri, y el menú no crece con las listas del espacio. Guardar en
 //! Decisiones queda fuera: la nativa aún no tiene el formulario de una.
 
-use cac_core::message_to::{pick_targets, DOC_TABS_FOR_MESSAGES};
+use cac_core::message_to::{pick_targets, PagePick, DOC_TABS_FOR_MESSAGES};
 use cac_core::{Conversation, Destination, ThreadLine, REACTION_EMOJIS};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::assets::IconName as Lucide;
@@ -59,6 +59,9 @@ pub struct MoveTo {
     kind: MoveKind,
     /// La lista ya elegida, si toca elegir pestaña.
     pub(crate) list: Option<String>,
+    /// Las páginas de la documentación de esa lista, que llegan después de
+    /// elegirla: van debajo de las pestañas.
+    pub(crate) pages: Vec<PagePick>,
     pub(crate) search: Entity<InputState>,
     /// El foco del selector entero: con él, Esc, Enter y las flechas llegan
     /// también en el paso de pestañas, donde ya no hay campo de búsqueda.
@@ -191,6 +194,17 @@ impl ChatView {
         let Some(conversation) = self.conversation() else { return };
         let locale = locale(cx);
         let done = Backend::ask(cx, move |core| async move { core.chat().save_message_to_docs(conversation, id, list_id, tab.to_string(), locale).await });
+        self.say_saved(done, window, cx);
+    }
+
+    fn save_to_page(&mut self, id: String, list_id: String, page_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(conversation) = self.conversation() else { return };
+        let locale = locale(cx);
+        let done = Backend::ask(cx, move |core| async move { core.chat().save_message_to_page(conversation, id, list_id, page_id, locale).await });
+        self.say_saved(done, window, cx);
+    }
+
+    fn say_saved(&mut self, done: tokio::sync::oneshot::Receiver<Result<(), cac_core::ApiError>>, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
             let Ok(result) = done.await else { return };
             this.update(cx, |this, cx| {
@@ -261,7 +275,11 @@ impl ChatView {
             window.focus(&focus, cx);
         }
         self.picking = None;
-        self.moving = Some(MoveTo { message, kind, list: only, search, focus, highlight: 0, scroll: ScrollHandle::new(), _on_search: on_search });
+        let preset = only.clone().filter(|_| kind == MoveKind::Docs);
+        self.moving = Some(MoveTo { message, kind, list: only, pages: Vec::new(), search, focus, highlight: 0, scroll: ScrollHandle::new(), _on_search: on_search });
+        if let Some(list_id) = preset {
+            self.load_doc_pages(list_id, cx);
+        }
         cx.notify();
     }
 
@@ -286,9 +304,11 @@ impl ChatView {
         let Some(moving) = self.moving.as_mut() else { return };
         match moving.kind {
             MoveKind::Docs => {
-                moving.list = Some(list_id);
+                moving.list = Some(list_id.clone());
+                moving.pages.clear();
                 moving.highlight = 0;
                 window.focus(&moving.focus, cx);
+                self.load_doc_pages(list_id, cx);
                 cx.notify();
             }
             MoveKind::Task | MoveKind::Decision => {
@@ -303,6 +323,34 @@ impl ChatView {
                 }
             }
         }
+    }
+
+    /// Trae las páginas de la lista elegida; si mientras tanto se eligió
+    /// otra, o se cerró el selector, la respuesta no es de nadie.
+    fn load_doc_pages(&mut self, list_id: String, cx: &mut Context<Self>) {
+        let Some(conversation) = self.conversation() else { return };
+        let locale = locale(cx);
+        let asked = list_id.clone();
+        let answer = Backend::ask(cx, move |core| async move { core.chat().doc_pages_of(&conversation, &asked, locale).await });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(pages)) = answer.await else { return };
+            this.update(cx, |this, cx| {
+                if let Some(moving) = this.moving.as_mut().filter(|moving| moving.list.as_deref() == Some(list_id.as_str())) {
+                    moving.pages = pages;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn choose_move_page(&mut self, page_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((message, Some(list_id))) = self.moving.as_ref().map(|moving| (moving.message.clone(), moving.list.clone())) else { return };
+        self.moving = None;
+        self.composer.field.update(cx, |field, cx| field.focus(window, cx));
+        self.remember_list(&list_id);
+        self.save_to_page(message, list_id, page_id, window, cx);
     }
 
     pub(crate) fn choose_move_tab(&mut self, tab: &'static str, window: &mut Window, cx: &mut Context<Self>) {
@@ -324,7 +372,7 @@ impl ChatView {
     /// selector estaba abierto, para que quien llama deje de propagar la tecla.
     pub(crate) fn move_highlight(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
         let Some(moving) = self.moving.as_ref() else { return false };
-        let rows = if moving.list.is_some() { DOC_TABS_FOR_MESSAGES.len() } else { self.shown_lists(cx).len() };
+        let rows = if moving.list.is_some() { DOC_TABS_FOR_MESSAGES.len() + moving.pages.len() } else { self.shown_lists(cx).len() };
         let moving = self.moving.as_mut().expect("abierto");
         moving.highlight = (moving.highlight as isize + by).clamp(0, rows.saturating_sub(1) as isize) as usize;
         moving.scroll.scroll_to_item(moving.highlight);
@@ -339,6 +387,8 @@ impl ChatView {
         if moving.list.is_some() {
             if let Some(tab) = DOC_TABS_FOR_MESSAGES.get(highlight) {
                 self.choose_move_tab(tab, window, cx);
+            } else if let Some(page) = highlight.checked_sub(DOC_TABS_FOR_MESSAGES.len()).and_then(|at| moving.pages.get(at)).map(|page| page.id.clone()) {
+                self.choose_move_page(page, window, cx);
             }
         } else if let Some(target) = self.shown_lists(cx).get(highlight).cloned() {
             self.choose_move_list(target.list_id, window, cx);
@@ -417,7 +467,27 @@ impl ChatView {
                     .test_support()
                     .into_any_element()
             });
-            div().flex().flex_col().children(rows).into_any_element()
+            let tabs = DOC_TABS_FOR_MESSAGES.len();
+            let pages = moving.pages.iter().enumerate().map(|(at, page)| {
+                let (id, label) = (page.id.clone(), page.title.clone());
+                div()
+                    .id(SharedString::from(format!("move-page-{at}")))
+                    .w_full()
+                    .rounded(px(8.))
+                    .px_2()
+                    .py_1p5()
+                    .leading_sm()
+                    .truncate()
+                    .cursor_pointer()
+                    .when(tabs + at == moving.highlight, |this| this.bg(soft))
+                    .hover(move |style| style.bg(soft.opacity(0.4)))
+                    .aria_label(label.clone())
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, window, cx| this.choose_move_page(id.clone(), window, cx)))
+                    .test_support()
+                    .into_any_element()
+            });
+            div().id("move-docs").max_h(px(280.)).overflow_y_scroll().track_scroll(&moving.scroll).flex().flex_col().children(rows).children(pages).into_any_element()
         } else {
             let query = moving.search.read(cx).value().to_string();
             let shown = pick_targets(&targets, &self.recent_lists, &query);
