@@ -24,7 +24,7 @@ use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::calendar::Date;
 use gpui_kit::component::date_picker::{DatePicker, DatePickerEvent, DatePickerState};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Selectable as _, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -3058,6 +3058,23 @@ impl Render for TaskView {
                 self.mentions.keep(&text, cursor);
             }
         }
+        // Fijarla en «En vivo» del resumen (command-and-control-670).
+        let pin = state.detail.as_ref().filter(|detail| !detail.task.space_id.is_empty()).map(|detail| {
+            let (task_id, space_id) = (detail.task.id.clone(), detail.task.space_id.clone());
+            let pinned = cac_core::pin_id_for(&Backend::snapshot(cx).read(cx).overview.pins, cac_core::PinKind::Task, &task_id).is_some();
+            Button::new("task-pin")
+                .ghost()
+                .xsmall()
+                .size_6()
+                .p_0()
+                .selected(pinned)
+                .child(Icon::new(Lucide::Pin).size_4())
+                .tooltip(tr(cx, if pinned { "common:admin.live.unpin" } else { "common:admin.live.pin" }))
+                .on_click(move |_, _, cx| {
+                    let (task_id, space_id) = (task_id.clone(), space_id.clone());
+                    Backend::run(cx, move |core| async move { core.overview().toggle_pin(&space_id, cac_core::PinKind::Task, &task_id).await });
+                })
+        });
         let theme = cx.theme();
         let (background, foreground, muted, border, primary, danger) =
             (theme.background, theme.foreground, theme.muted_foreground, theme.border, theme.primary, theme.danger);
@@ -3265,6 +3282,7 @@ impl Render for TaskView {
                     .children(visible)
                     .children(task_id)
                     .child(div().flex_1())
+                    .children(pin)
                     .child(
                         // `Button size="icon-xs"` (`size-6`) con la × a
                         // `size-4`: como hijo y no como icono del botón,

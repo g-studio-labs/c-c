@@ -391,11 +391,38 @@ impl DocManage {
                 .test_support()
                 .into_any_element()
         };
-        vec![
+        let mut items = vec![
             item("doc-menu-rename", Lucide::Pencil, tr(cx, "work:docs.rename"), ManageWhat::Rename, None, cx),
             item("doc-menu-move", Lucide::FolderInput, tr(cx, "work:docs.moveTo"), ManageWhat::Move, None, cx),
-            item("doc-menu-trash", Lucide::Trash, tr(cx, "work:docs.trashPage"), ManageWhat::TrashPage, Some(danger), cx),
-        ]
+        ];
+        items.extend(self.pin_item(cx));
+        items.push(item("doc-menu-trash", Lucide::Trash, tr(cx, "work:docs.trashPage"), ManageWhat::TrashPage, Some(danger), cx));
+        items
+    }
+
+    /// Fijar la página en «En vivo» del resumen, o quitarla
+    /// (command-and-control-670). Se fija en el espacio del que cuelga su
+    /// documento; sin saberlo (el árbol aún no llegó) no se ofrece.
+    fn pin_item(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let snapshot = Backend::snapshot(cx).read(cx);
+        let page_id = self.page.clone().or_else(|| snapshot.docs.page.as_ref().map(|view| view.page.id.clone()))?;
+        let target = snapshot.docs.target.clone()?;
+        let pinned = cac_core::pin_id_for(&snapshot.overview.pins, cac_core::PinKind::DocPage, &page_id).is_some();
+        let space_id = Backend::core(cx).tree().space_id_of(target.kind, &target.id)?;
+        let label = tr(cx, if pinned { "common:admin.live.unpin" } else { "common:admin.live.pin" });
+        Some(
+            Self::row("doc-menu-pin".into(), cx)
+                .cursor_pointer()
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    let (space_id, page_id) = (space_id.clone(), page_id.clone());
+                    Backend::run(cx, move |core| async move { core.overview().toggle_pin(&space_id, cac_core::PinKind::DocPage, &page_id).await });
+                    cx.emit(DocManageClosed);
+                }))
+                .child(Icon::new(Lucide::Pin).size_4())
+                .child(label)
+                .test_support()
+                .into_any_element(),
+        )
     }
 
     fn mover(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {

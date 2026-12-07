@@ -4325,6 +4325,32 @@ fn tool_defs() -> Value {
                 },
                 "required": ["id"]
             }
+        },
+        {
+            "name": "pin_item",
+            "description": "Pin something to the «En vivo» (Live) panel at the top of the overview, so the team sees how it goes without opening it: a documentation page (a front's progress page you keep up to date with write_doc_page_section), a task, a list or a goal. It is pinned in a space and the whole organization sees it; pinning the same thing again keeps the one that was there. The panel refreshes by itself when a pinned page is saved or its tasks move. `kind` is doc_page, task, list or goal; `id` is the page id, the task id or its ref (`proteus-12`), the list id or the goal id. `spaceId` is the space it lives in; for a task it is taken from the task. Needs `tasks:write`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string", "enum": ["doc_page", "task", "list", "goal"] },
+                    "id": { "type": "string" },
+                    "spaceId": { "type": "string", "description": "The space it lives in. Not needed for a task." }
+                },
+                "required": ["kind", "id"]
+            }
+        },
+        {
+            "name": "unpin_item",
+            "description": "Take something off the «En vivo» panel: by the pin's `id` (pinId, from pin_item's answer), or by `kind` and `id` of what was pinned (the same values pin_item took). Nothing pinned is changed or deleted, only the pin. Needs `tasks:manage`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "pinId": { "type": "string" },
+                    "kind": { "type": "string", "enum": ["doc_page", "task", "list", "goal"] },
+                    "id": { "type": "string", "description": "What was pinned: page id, task id or ref, list id or goal id." },
+                    "orgId": { "type": "string", "description": "The organization, to find the pin by kind and id. Not needed for a task." }
+                }
+            }
         }
     ])
 }
@@ -7617,6 +7643,51 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             Ok(json!({ "revoked": true, "id": share, "note": "The link stopped working right away." }))
         }
 
+        "pin_item" => {
+            let kind = pin_kind(args)?;
+            let id = arg_str(args, "id").ok_or("id is required: the page, task, list or goal to pin")?;
+            let (target, task_space) = if kind == "task" {
+                let (target, space, _) = pin_task(cfg, &id)?;
+                (target, space)
+            } else {
+                (id, String::new())
+            };
+            let space = arg_str(args, "spaceId").filter(|s| !s.trim().is_empty()).unwrap_or(task_space);
+            if space.is_empty() {
+                return Err("spaceId is required: the space the page, list or goal lives in".into());
+            }
+            let out = api_post(cfg, "/api/v1/pins", json!({ "spaceId": space, "kind": kind, "targetId": target }))?;
+            Ok(json!({ "pinned": true, "pinId": out["id"], "kind": kind, "targetId": target, "spaceId": space,
+                "note": "It shows in «En vivo» at the top of the overview, for the whole organization." }))
+        }
+
+        "unpin_item" => {
+            let pin = match arg_str(args, "pinId").filter(|s| !s.trim().is_empty()) {
+                Some(pin) => pin,
+                None => {
+                    let kind = pin_kind(args)?;
+                    let id = arg_str(args, "id").ok_or("pinId, or kind and id, is required")?;
+                    let (target, task_org) = if kind == "task" {
+                        let (target, _, org) = pin_task(cfg, &id)?;
+                        (target, org)
+                    } else {
+                        (id, String::new())
+                    };
+                    let org = arg_str(args, "orgId").filter(|o| !o.trim().is_empty()).unwrap_or(task_org);
+                    if org.is_empty() {
+                        return Err("orgId is required to find a pin by kind and id (or pass pinId)".into());
+                    }
+                    let pins = api_get(cfg, &format!("/api/v1/pins?orgId={}", urlencode(&org)))?;
+                    pins.as_array()
+                        .and_then(|all| all.iter().find(|p| p["kind"] == kind && p["targetId"] == target.as_str()))
+                        .and_then(|p| p["id"].as_str().map(str::to_string))
+                        .ok_or("nothing pinned with that kind and id in this organization")?
+                }
+            };
+            api_delete(cfg, &format!("/api/v1/pins/{}", urlencode(&pin)))?;
+            Ok(json!({ "unpinned": true, "pinId": pin }))
+        }
+
         "create_request" => {
             let task = arg_str(args, "taskId").ok_or("taskId is required")?;
             let mut body = json!({ "taskId": task });
@@ -8674,6 +8745,29 @@ fn basecamp_recording_id(url: &str) -> Option<u64> {
     let path = path.split(['#', '?']).next().unwrap_or("");
     let last = path.trim_end_matches('/').rsplit('/').next()?;
     last.trim_end_matches(".json").parse().ok().filter(|n| *n > 0)
+}
+
+/// El tipo de lo que se fija, tal como lo entiende el servidor.
+fn pin_kind(args: &Value) -> Result<String, String> {
+    let kind = arg_str(args, "kind").ok_or("kind is required: doc_page, task, list or goal")?;
+    match kind.trim() {
+        k @ ("doc_page" | "task" | "list" | "goal") => Ok(k.to_string()),
+        other => Err(format!("kind {other:?} is not one of: doc_page, task, list, goal")),
+    }
+}
+
+/// Una tarea por su id o su ref: su id, su espacio y su organización.
+fn pin_task(cfg: &Cfg, id: &str) -> Result<(String, String, String), String> {
+    let path = if looks_like_task_ref(id) {
+        format!("/api/v1/tasks/by-ref/{}", urlencode(id.trim()))
+    } else {
+        format!("/api/v1/tasks/{}", urlencode(id))
+    };
+    let d = api_get(cfg, &path)?;
+    let task = &d["task"];
+    let task_id = task["id"].as_str().ok_or("no task with that id or ref")?.to_string();
+    let field = |key: &str| task[key].as_str().unwrap_or_default().to_string();
+    Ok((task_id, field("spaceId"), field("orgId")))
 }
 
 fn is_read_only(name: &str) -> bool {
@@ -13658,6 +13752,39 @@ mod tests {
     /// detecta: herramientas sin `annotations`; una lectura marcada como
     /// escritura o al revés; `get_attachment`, que escribe en disco, como
     /// lectura; un borrado sin `destructiveHint`.
+    /// Fijar y quitar en «En vivo» (command-and-control-670). Roturas que
+    /// atrapa: fijar una tarea por su ref sin resolver su id (el servidor
+    /// sólo entiende ids); no sacar su espacio de la tarea y pedirlo; fijar
+    /// una página sin espacio; un tipo que el servidor no entiende; quitar
+    /// por tipo e id sin encontrar el pin, o quitar otro con el mismo id y
+    /// otro tipo.
+    #[test]
+    fn pin_item_resolves_a_task_ref_and_unpin_finds_the_pin() {
+        let (cfg, seen) = fake_cac(|m, p, _| match (m, p) {
+            ("GET", p) if p.starts_with("/api/v1/tasks/by-ref/") => json!({ "task": { "id": "t1", "spaceId": "s1", "orgId": "o1" } }),
+            ("POST", "/api/v1/pins") => json!({ "id": "pin-1" }),
+            ("GET", p) if p.starts_with("/api/v1/pins?orgId=o1") => json!([
+                { "id": "pin-list", "kind": "list", "targetId": "t1" },
+                { "id": "pin-1", "kind": "task", "targetId": "t1" }
+            ]),
+            _ => json!({}),
+        });
+        let out = call_tool(&cfg, "pin_item", &json!({ "kind": "task", "id": "cac-670" })).unwrap();
+        assert_eq!((out["pinId"].as_str(), out["spaceId"].as_str()), (Some("pin-1"), Some("s1")));
+        let calls: Vec<_> = seen.lock().unwrap().drain(..).collect();
+        assert!(calls.iter().any(|(m, p, b)| m == "POST" && p == "/api/v1/pins" && b == &json!({ "spaceId": "s1", "kind": "task", "targetId": "t1" })), "{calls:?}");
+
+        call_tool(&cfg, "pin_item", &json!({ "kind": "doc_page", "id": "pg1" })).unwrap_err();
+        call_tool(&cfg, "pin_item", &json!({ "kind": "folder", "id": "f1", "spaceId": "s1" })).unwrap_err();
+        assert!(seen.lock().unwrap().drain(..).all(|(m, _, _)| m != "POST"), "fijó sin espacio o con un tipo que no existe");
+
+        let out = call_tool(&cfg, "unpin_item", &json!({ "kind": "task", "id": "cac-670" })).unwrap();
+        assert_eq!(out["pinId"], "pin-1");
+        let calls: Vec<_> = seen.lock().unwrap().drain(..).collect();
+        assert!(calls.iter().any(|(m, p, _)| m == "DELETE" && p == "/api/v1/pins/pin-1"), "{calls:?}");
+        assert!(calls.iter().all(|(_, p, _)| p != "/api/v1/pins/pin-list"), "quitó el pin de otro tipo: {calls:?}");
+    }
+
     #[test]
     fn every_tool_says_what_it_does_to_the_world() {
         let tools = annotate(tool_defs());

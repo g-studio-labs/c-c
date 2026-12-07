@@ -69,12 +69,24 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 		WithSessions(calls)
 	// Un solo servicio de documentación para las dos rutas: el de abajo sirve el
 	// documento, y las tarjetas lo necesitan para `/decision`.
-	docSvc := service.NewDocService(repository.NewDocRepository(db)).WithNotifier(inbox)
+	// Lo fijado en los espacios (command-and-control-670): guardar una página
+	// fijada avisa al panel «En vivo».
+	pinSvc := service.NewPinService(repository.NewPinRepository(db), hub)
+	docSvc := service.NewDocService(repository.NewDocRepository(db)).WithNotifier(inbox).WithPins(pinSvc)
 	h := handler.NewTaskHandler(svc, channels, chat, dms, taskRepo, images, store, voice, docSvc)
 	// Las metas (command-and-control-606): sus piezas son tareas, así que
 	// comparten el servicio y el repositorio de tareas.
 	goals := handler.NewGoalHandler(service.NewGoalService(repository.NewGoalRepository(db, taskRepo), svc).WithNotifier(inbox), h)
 	sources := handler.NewSpaceSourceHandler(service.NewSpaceSourceService(repository.NewSpaceSourceRepository(db)), taskRepo)
+
+	pins := handler.NewPinHandler(pinSvc, taskRepo)
+	r.Route("/api/v1/pins", func(r chi.Router) {
+		r.Use(middleware.AuthMiddleware)
+		r.Get("/", pins.List)
+		r.Get("/working-now", pins.WorkingNow)
+		r.Post("/", pins.Pin)
+		r.Delete("/{id}", pins.Unpin)
+	})
 
 	// The navigator: spaces → folders → lists.
 	r.Route("/api/v1/task-spaces", func(r chi.Router) {
