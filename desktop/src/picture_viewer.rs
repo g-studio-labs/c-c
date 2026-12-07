@@ -147,7 +147,7 @@ pub(crate) trait ViewerHost: Render + Sized + 'static {
     fn zoom_viewer(&mut self, cursor: Option<Point<Pixels>>, change: impl FnOnce(&mut ImageZoom, &Frame, (f32, f32)), cx: &mut Context<Self>) {
         let Some(viewer) = self.viewer_slot().as_mut() else { return };
         let Some(frame) = viewer.frame else { return };
-        let at = cursor.map_or((0., 0.), |point| (point.x.0 - frame.stage.0 / 2., point.y.0 - frame.stage.1 / 2.));
+        let at = cursor.map_or((0., 0.), |point| (f32::from(point.x) - frame.stage.0 / 2., f32::from(point.y) - frame.stage.1 / 2.));
         change(&mut viewer.zoom, &frame, at);
         cx.notify();
     }
@@ -232,7 +232,7 @@ pub(crate) trait ViewerHost: Render + Sized + 'static {
         // Las medidas de esta pintada, que las teclas y el ratón usan después.
         let frame = ready.as_ref().map(|picture| {
             let natural = picture.size(0);
-            Frame { stage: (size.width.0, size.height.0), image: (natural.width.0.max(1) as f32, natural.height.0.max(1) as f32), margin: (MARGIN_X, MARGIN_Y) }
+            Frame { stage: (f32::from(size.width), f32::from(size.height)), image: (natural.width.0.max(1) as f32, natural.height.0.max(1) as f32), margin: (MARGIN_X, MARGIN_Y) }
         });
         let zoom = {
             let viewer = self.viewer_slot().as_mut()?;
@@ -427,7 +427,7 @@ pub(crate) trait ViewerHost: Render + Sized + 'static {
                         // Windows llega como rueda con Ctrl), acercan y alejan
                         // hacia donde está el cursor.
                         .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
-                            let pixels = event.delta.pixel_delta(px(cac_core::WHEEL_LINE_PIXELS)).y.0;
+                            let pixels: f32 = event.delta.pixel_delta(px(cac_core::WHEEL_LINE_PIXELS)).y.into();
                             this.zoom_viewer(Some(event.position), |state, frame, at| state.wheel(frame, pixels, at), cx);
                             cx.stop_propagation();
                         }))
@@ -445,7 +445,7 @@ pub(crate) trait ViewerHost: Render + Sized + 'static {
                                 return;
                             }
                             viewer.drag = Some(event.position);
-                            let (dx, dy) = ((event.position.x - from.x).0, (event.position.y - from.y).0);
+                            let (dx, dy) = (f32::from(event.position.x - from.x), f32::from(event.position.y - from.y));
                             this.zoom_viewer(None, |state, frame, _| state.drag(frame, dx, dy), cx);
                         }))
                         .on_mouse_up(
