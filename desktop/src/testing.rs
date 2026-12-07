@@ -148,6 +148,11 @@ pub fn contract_task(id: &str, space: &str, edit: impl FnOnce(&mut serde_json::V
 /// Un servidor con una organización, dos espacios (`a` y `b`, en ese orden)
 /// y las tareas que se le den.
 pub fn server_with_tasks(tasks: Vec<serde_json::Value>) -> FakeServer {
+    server_with_tasks_and_doc_marks(tasks, serde_json::json!({}))
+}
+
+/// Lo mismo, con las marcas de documentación que el árbol trae por nodo.
+pub fn server_with_tasks_and_doc_marks(tasks: Vec<serde_json::Value>, marks: serde_json::Value) -> FakeServer {
     use wiremock::matchers::{method, path};
     let server = FakeServer::start();
     let get = |route: &str| Mock::given(method("GET")).and(path(route.to_string()));
@@ -161,7 +166,7 @@ pub fn server_with_tasks(tasks: Vec<serde_json::Value>) -> FakeServer {
     });
     server.mount(get("/api/v1/organizations/").respond_with(ok(serde_json::json!([org]))));
     server.mount(get("/api/v1/task-spaces/").respond_with(ok(serde_json::json!([space("a"), space("b")]))));
-    server.mount(get("/api/v1/docs/").respond_with(ok(serde_json::json!({}))));
+    server.mount(get("/api/v1/docs/").respond_with(ok(marks)));
     server.mount(get("/api/v1/tasks/").respond_with(ok(serde_json::Value::Array(tasks))));
     server
 }

@@ -32,6 +32,9 @@ use crate::Core;
 /// estar vacía: que un proyecto no tenga runbook es un dato sobre el proyecto.
 pub const DOC_TABS: [&str; 4] = ["overview", "runbook", "decisions", "links"];
 
+/// Por dónde se empieza un documento vacío, en el orden de `TemplatePicker.tsx`.
+pub const DOC_TEMPLATES: [&str; 4] = ["project", "service", "client", "integration"];
+
 /// Una sección (un título) de una pestaña o de una página, con identidad
 /// propia en el servidor: renombrarla o moverla no le cambia el id, así que
 /// un enlace a ella, o una decisión que la sostiene, siguen llegando
@@ -89,23 +92,69 @@ pub struct DocDecision {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author_name: Option<String>,
     pub decided_at: String,
-    /// El título de la tarea de la que salió.
+    /// `task`, `message` o `doc`: de dónde salió.
+    #[serde(default)]
+    pub origin: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_task_id: Option<String>,
+    /// El título de la tarea de la que salió, o el canal si fue un mensaje.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin_title: Option<String>,
+    /// Por dónde entró: `mcp` es un agente que la transcribió.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
     /// La decisión que dejó a ésta sin efecto.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub superseded_by_id: Option<String>,
+    /// La decisión a la que ésta deja sin efecto.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supersedes_id: Option<String>,
+}
+
+/// De dónde salió una decisión, ya dicho (`Procedencia` en `DecisionList.tsx`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecisionOrigin {
+    pub text: String,
+    /// Si lleva el icono de tarea.
+    pub from_task: bool,
+    /// Si salió de un mensaje, que lleva el suyo (`#`).
+    pub from_message: bool,
+    /// A dónde lleva al pulsarlo: sólo una tarea con id se abre.
+    pub link: Option<String>,
 }
 
 impl DocDecision {
-    /// De dónde salió, dicho: «De <la tarea>», o que se escribió en el
-    /// propio registro (`Procedencia` en `DecisionList.tsx`). El `bool` es si
-    /// salió de una tarea, que lleva su icono.
-    pub fn origin(&self, locale: Locale) -> (bool, String) {
-        match self.origin_title.as_deref().filter(|title| !title.trim().is_empty()) {
-            Some(title) => (true, crate::texts::text_with(locale, "work:decisions.fromTask", &[("what", title)])),
-            None => (false, crate::texts::text(locale, "work:decisions.writtenHere")),
+    /// De dónde salió, dicho. Una tarea se pulsa; un mensaje dice su canal;
+    /// y «escrita aquí» también es una procedencia: dice que no salió de
+    /// ninguna discusión previa.
+    pub fn origin(&self, locale: Locale) -> DecisionOrigin {
+        let title = self.origin_title.as_deref().map(str::trim).filter(|title| !title.is_empty());
+        let task_id = self.origin_task_id.as_deref().filter(|id| !id.is_empty());
+        match (self.origin.as_str(), task_id) {
+            ("task", Some(id)) => DecisionOrigin {
+                text: crate::texts::text_with(locale, "work:decisions.fromTask", &[("what", title.unwrap_or(id))]),
+                from_task: true,
+                from_message: false,
+                link: Some(format!("/tasks?task={id}")),
+            },
+            ("message", _) => DecisionOrigin {
+                text: crate::texts::text_with(locale, "work:decisions.fromMessage", &[("where", title.unwrap_or(""))]),
+                from_task: false,
+                from_message: true,
+                link: None,
+            },
+            _ => DecisionOrigin { text: crate::texts::text(locale, "work:decisions.writtenHere"), from_task: false, from_message: false, link: None },
         }
+    }
+
+    /// Si la transcribió un agente: el registro no se borra, y quien lo lea
+    /// dentro de un año tiene que poder distinguirlo.
+    pub fn via_agent(&self) -> bool {
+        self.via.as_deref() == Some("mcp")
+    }
+
+    pub fn is_superseded(&self) -> bool {
+        self.superseded_by_id.is_some()
     }
 
     /// Cuándo se decidió, dicho: «30 sept 2026». Es un instante, así que el
@@ -196,6 +245,12 @@ pub struct DocsState {
     pub repo_open: Option<RepoDoc>,
     /// Ya no está en el repo, o se apagaron sus docs.
     pub repo_failed: bool,
+    /// Lo que ya mordió en este nodo, lo abierto primero (`incidents`).
+    pub incidents: Vec<crate::platform::IncidentSummary>,
+    /// Los incidentes desplegados, por id.
+    pub incident_open: HashMap<String, bool>,
+    /// Su cuerpo, traído al desplegarlos por primera vez.
+    pub incident_details: HashMap<String, crate::incidents::IncidentDetail>,
 }
 
 impl Default for DocsState {
@@ -228,6 +283,9 @@ impl Default for DocsState {
             repo_target: None,
             repo_open: None,
             repo_failed: false,
+            incidents: Vec::new(),
+            incident_open: HashMap::new(),
+            incident_details: HashMap::new(),
         }
     }
 }
@@ -343,14 +401,30 @@ impl DocsState {
         self.tabs.iter().find(|tab| tab.key == self.tab).map(|tab| tab.body.trim()).unwrap_or("")
     }
 
-    /// Las decisiones que siguen vigentes, y sólo en su pestaña. Una que otra
-    /// dejó sin efecto no se enseña: leerla como vigente es peor que no verla.
-    pub fn standing_decisions(&self) -> Vec<DocDecision> {
+    /// Todas las decisiones, y sólo en su pestaña: una que otra dejó sin
+    /// efecto no se borra, queda tachada y dice cuál la sustituyó.
+    pub fn shown_decisions(&self) -> Vec<DocDecision> {
         // El registro es de la portada: una página no lo repite.
         if self.on_page() || self.tab != "decisions" {
             return Vec::new();
         }
-        self.decisions.iter().filter(|decision| decision.superseded_by_id.is_none()).cloned().collect()
+        self.decisions.clone()
+    }
+
+    /// «Ya no vale: la sustituye X» o «Sustituye a X», con el título de la
+    /// otra y no con su id. La que ya cayó sólo dice quién la sustituyó.
+    pub fn decision_note(&self, decision: &DocDecision, locale: Locale) -> Option<String> {
+        let titled = |id: &str| self.decisions.iter().find(|other| other.id == id).map(|other| other.title.clone()).unwrap_or_else(|| id.to_string());
+        if let Some(id) = &decision.superseded_by_id {
+            return Some(crate::texts::text_with(locale, "work:decisions.supersededBy", &[("what", &titled(id))]));
+        }
+        decision.supersedes_id.as_ref().map(|id| crate::texts::text_with(locale, "work:decisions.supersedes", &[("what", &titled(id))]))
+    }
+
+    /// Si no hay nada escrito en ninguna de las pestañas: es cuando se
+    /// ofrecen las plantillas de documento.
+    pub fn nothing_written(&self) -> bool {
+        !self.loading && self.error.is_none() && !self.on_page() && self.target.is_some() && self.tabs.iter().all(|tab| tab.body.trim().is_empty())
     }
 
     /// Por qué no hay nada que leer, como clave del catálogo; `None` si lo
@@ -374,7 +448,7 @@ impl DocsState {
             Some("work:tree.loading")
         } else if self.error.is_some() {
             Some("common:last.requestsFailing")
-        } else if self.body().is_empty() && self.standing_decisions().is_empty() {
+        } else if self.body().is_empty() && self.shown_decisions().is_empty() {
             Some(if self.tab == "decisions" { "work:decisions.empty" } else { "work:docs.emptyTab" })
         } else {
             None
@@ -597,6 +671,7 @@ impl Docs {
                 self.load_page(&page_id).await;
             }
         }
+        self.load_incidents().await;
         self.peek_path(kind, id).await;
     }
 
@@ -655,6 +730,7 @@ impl Docs {
                 self.load_page(&page_id).await;
             }
         }
+        self.load_incidents().await;
     }
 
     /// Se volvió a la ventana: el documento abierto se pone al día, salvo
@@ -841,16 +917,87 @@ mod tests {
         assert!(DocsState::default().tab_is_empty("decisions"));
     }
 
-    /// Una decisión dice de qué tarea salió, o que se escribió en el registro.
+    /// Una decisión dice de dónde salió: una tarea se abre, un mensaje dice su
+    /// canal y lo demás es «escrita aquí».
     ///
-    /// Roturas que atrapa: «De » sin nombre cuando no salió de ninguna
-    /// tarea; decir «escrita aquí» de la que salió de una.
+    /// Roturas que atrapa: una decisión de un mensaje que sale como «De la
+    /// tarea <canal>»; una tarea sin enlace de vuelta; «De » sin nombre.
     #[test]
     fn a_decision_says_where_it_came_from() {
-        let from_task = DocDecision { origin_title: Some("Subir el backend".into()), ..DocDecision::default() };
-        assert_eq!(from_task.origin(Locale::Es), (true, "De Subir el backend".to_string()));
-        assert_eq!(DocDecision::default().origin(Locale::Es), (false, "Escrita aquí".to_string()));
-        let blank = DocDecision { origin_title: Some("  ".into()), ..DocDecision::default() };
-        assert_eq!(blank.origin(Locale::Es), (false, "Escrita aquí".to_string()));
+        let task = DocDecision { origin: "task".into(), origin_task_id: Some("t9".into()), origin_title: Some("Subir el backend".into()), ..DocDecision::default() };
+        let from = task.origin(Locale::Es);
+        assert_eq!((from.from_task, from.text.as_str(), from.link.as_deref()), (true, "De Subir el backend", Some("/tasks?task=t9")));
+        let untitled = DocDecision { origin: "task".into(), origin_task_id: Some("t9".into()), ..DocDecision::default() };
+        assert_eq!(untitled.origin(Locale::Es).text, "De t9", "sin título se dice el id, no «De »");
+
+        let message = DocDecision { origin: "message".into(), origin_title: Some("general".into()), ..DocDecision::default() };
+        let from = message.origin(Locale::Es);
+        assert_eq!((from.from_message, from.from_task, from.text.as_str(), from.link), (true, false, "De un mensaje en #general", None));
+
+        for here in [DocDecision::default(), DocDecision { origin: "doc".into(), origin_title: Some("x".into()), ..DocDecision::default() }, DocDecision { origin: "task".into(), ..DocDecision::default() }] {
+            let from = here.origin(Locale::Es);
+            assert_eq!((from.from_task, from.text.as_str(), from.link), (false, "Escrita aquí", None));
+        }
+    }
+
+    /// El registro enseña todas las decisiones, también las que otra dejó sin
+    /// efecto, y dice con el título cuál sustituye a cuál.
+    ///
+    /// Roturas que atrapa: esconder la sustituida (se pierde por qué cambió);
+    /// la nota con el id en vez del título; decirle «sustituye a» a la que ya cayó.
+    #[test]
+    fn the_record_keeps_the_superseded_and_names_the_other_by_title() {
+        let old = DocDecision { id: "a".into(), title: "Usar REST".into(), superseded_by_id: Some("b".into()), ..DocDecision::default() };
+        let new = DocDecision { id: "b".into(), title: "Usar gRPC".into(), supersedes_id: Some("a".into()), ..DocDecision::default() };
+        let docs = DocsState { tab: "decisions".into(), decisions: vec![new.clone(), old.clone()], ..DocsState::default() };
+        assert_eq!(docs.shown_decisions().len(), 2);
+        assert_eq!(docs.decision_note(&old, Locale::Es).as_deref(), Some("Ya no vale: la sustituye «Usar gRPC»"));
+        assert_eq!(docs.decision_note(&new, Locale::Es).as_deref(), Some("Sustituye a «Usar REST»"));
+        let both = DocDecision { supersedes_id: Some("x".into()), ..old.clone() };
+        assert_eq!(docs.decision_note(&both, Locale::En).as_deref(), Some("No longer applies: superseded by “Usar gRPC”"));
+        assert_eq!(docs.decision_note(&DocDecision::default(), Locale::Es), None);
+        assert!(DocsState { tab: "overview".into(), decisions: vec![old], ..DocsState::default() }.shown_decisions().is_empty());
+    }
+
+    /// Sólo `mcp` es un agente.
+    #[test]
+    fn only_the_mcp_is_an_agent() {
+        assert!(DocDecision { via: Some("mcp".into()), ..DocDecision::default() }.via_agent());
+        assert!(!DocDecision { via: Some("app".into()), ..DocDecision::default() }.via_agent());
+        assert!(!DocDecision::default().via_agent());
+    }
+
+    /// Las plantillas se ofrecen sólo cuando el documento entero está vacío.
+    ///
+    /// Roturas que atrapa: ofrecerlas en una pestaña suelta de un documento
+    /// que ya existe; ofrecerlas mientras el documento llega.
+    #[test]
+    fn templates_are_offered_only_when_every_tab_is_empty() {
+        let target = Some(DocTarget { kind: NodeKind::List, id: "l1".into(), name: "L".into() });
+        let tab = |key: &str, body: &str| DocTab { key: key.into(), body: body.into(), ..DocTab::default() };
+        let empty = DocsState { target: target.clone(), tabs: vec![tab("overview", " "), tab("runbook", "")], ..DocsState::default() };
+        assert!(empty.nothing_written());
+        assert!(!DocsState { loading: true, ..empty.clone() }.nothing_written());
+        assert!(!DocsState { tabs: vec![tab("overview", ""), tab("runbook", "pasos")], ..empty.clone() }.nothing_written());
+        assert!(!DocsState { target: None, ..empty }.nothing_written());
+    }
+
+    /// Cada plantilla de documento tiene su nombre, su pista y su texto en
+    /// los dos idiomas, y sólo hay las cuatro de la app de siempre.
+    ///
+    /// Roturas que atrapa: una plantilla en la lista sin texto en el
+    /// catálogo (la caja se llenaría con su clave); un idioma sin ella.
+    #[test]
+    fn every_doc_template_has_its_words_in_both_languages() {
+        assert_eq!(DOC_TEMPLATES, ["project", "service", "client", "integration"]);
+        for locale in [Locale::Es, Locale::En] {
+            for template in DOC_TEMPLATES {
+                for part in ["name", "hint", "body"] {
+                    let key = format!("work:docTemplates.{template}.{part}");
+                    let said = crate::texts::text(locale, &key);
+                    assert!(said != key && !said.trim().is_empty(), "{key} sin texto en {locale:?}");
+                }
+            }
+        }
     }
 }
