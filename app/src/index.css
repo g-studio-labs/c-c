@@ -172,11 +172,11 @@
        Aclarado el 07-12: con #101013 de fondo se leía como negro (Diego e Itzel). */
     --background: #1B1B20;
     --foreground: #ECECEE;
-    --card: #222228;
+    --card: #202026;
     --card-foreground: #ECECEE;
     /* Lo que flota (menús, diálogos) va en la capa levantada: con el mismo
        gris que la tarjeta de debajo, un menú abierto no se despegaba. */
-    --popover: #2A2A31;
+    --popover: #232329;
     --popover-foreground: #ECECEE;
     --primary: #20D9E8;
     --primary-foreground: #0B0B0E;
@@ -212,7 +212,7 @@
     --error: #FB7185;
 
     --sunken: #18181D;
-    --raised: #2A2A31;
+    --raised: #232329;
 
     --muted-soft: #6F6F7B;
     --border-strong: #4A4A55;
@@ -229,13 +229,13 @@
     --status-closed: #9A9AA4;
 
     --hue-1: #60A5FA;
-    --hue-2: #A78BFA;
+    --hue-2: #B49EFB;
     --hue-3: #F472B6;
     --hue-4: #FB923C;
     --hue-5: #FACC15;
     --hue-6: #4ADE80;
     --hue-7: #2DD4BF;
-    --hue-8: #F87171;
+    --hue-8: #F98A8A;
 }
 
 @theme inline {
