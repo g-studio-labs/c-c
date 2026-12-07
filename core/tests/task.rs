@@ -508,6 +508,9 @@ fn a_new_task_carries_what_was_chosen() {
         new_task_body(&task).unwrap(),
         json!({ "title": "Tarea nueva", "priority": "normal", "dueAt": "2026-12-01T00:00:00Z", "assigneeIds": ["u1"] })
     );
+    // Rotura que atrapa: perder la columna al crear desde el pie de una.
+    let in_column = NewTask { title: "x".into(), status_id: Some("col-1".into()), ..NewTask::default() };
+    assert_eq!(new_task_body(&in_column).unwrap(), json!({ "title": "x", "statusId": "col-1" }));
 }
 
 /// Si la tarea cambia de lista, sus columnas son las de la nueva.
