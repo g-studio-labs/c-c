@@ -51,6 +51,8 @@
   "reply": "Reply",
   "replyingTo": "Replying to {{name}}",
   "cancelReply": "Cancel reply",
+  "withdrawn": "Message withdrawn",
+  "withdrawnByAgent": "Withdrawn by {{name}}'s agent",
   "quoteGone": "This message was withdrawn",
   "quoteNotLoaded": "That message is further up — scroll to load it",
   "you": "You",

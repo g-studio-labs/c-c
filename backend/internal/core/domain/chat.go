@@ -156,6 +156,11 @@ type ChatMessageResponse struct {
 	Body         string    `json:"body"`
 	CreatedAt    time.Time `json:"createdAt"`
 	UpdatedAt    time.Time `json:"updatedAt"`
+	// WithdrawnAt: la lápida de un mensaje retirado (sin cuerpo ni reacciones).
+	// Sólo viaja si el cliente la pidió con `withTombstones`.
+	WithdrawnAt *time.Time `json:"withdrawnAt,omitempty"`
+	// WithdrawnByAgent: lo escribió un agente, y la lápida lo firma así.
+	WithdrawnByAgent bool `json:"withdrawnByAgent,omitempty"`
 	// Reactions, contadas para quien pregunta (ver domain/reaction.go). No es
 	// columna: lo rellena el servicio después de leer la página.
 	Reactions []ReactionSummary `json:"reactions" gorm:"-"`

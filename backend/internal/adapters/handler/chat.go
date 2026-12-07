@@ -41,7 +41,11 @@ func (h *taskHandler) ListChat(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	msgs, err := h.chat.List(sp.ID, r.URL.Query().Get("q"), chatBefore(r),
+	list := h.chat.List
+	if r.URL.Query().Get("withTombstones") == "1" {
+		list = h.chat.ListWithTombstones
+	}
+	msgs, err := list(sp.ID, r.URL.Query().Get("q"), chatBefore(r),
 		atoiDefault(r.URL.Query().Get("limit"), 50))
 	if err == nil {
 		user, _ := currentUser(r)

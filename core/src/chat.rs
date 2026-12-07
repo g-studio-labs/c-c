@@ -42,7 +42,7 @@ use crate::doc_links::{doc_link, DocLink};
 use crate::error::ApiError;
 use crate::stream::ServerEvent;
 use crate::task::{attachment_path, image_type, MentionMark, MentionMenu, MentionPerson, Picture, UserSummary};
-use crate::texts::{text, Locale};
+use crate::texts::{text, text_with, Locale};
 use crate::Core;
 
 /// Cuántos mensajes trae una página: la `PAGE` de los dos stores.
@@ -78,12 +78,18 @@ pub struct ThreadMessage {
     pub updated_at: String,
     pub reactions: Vec<ReactionSummary>,
     pub reply_to: Option<MessageQuote>,
+    /// Se retiró y queda su lápida: sin texto, sin acciones.
+    pub withdrawn: bool,
+    /// La lápida lo firma así: lo había escrito un agente.
+    pub withdrawn_by_agent: bool,
 }
 
 impl From<ChatMessage> for ThreadMessage {
     fn from(message: ChatMessage) -> Self {
         Self {
             system: message.is_system(),
+            withdrawn: message.withdrawn_at.is_some(),
+            withdrawn_by_agent: message.withdrawn_by_agent,
             id: message.id,
             author_user_id: message.author_user_id,
             author_name: message.author_name,
@@ -101,6 +107,8 @@ impl From<DmMessage> for ThreadMessage {
     fn from(message: DmMessage) -> Self {
         Self {
             system: false,
+            withdrawn: false,
+            withdrawn_by_agent: false,
             id: message.id,
             author_user_id: message.author_user_id,
             author_name: message.author_name,
@@ -285,7 +293,7 @@ pub(crate) fn query_escaped(value: &str) -> String {
 /// mensaje más viejo que se tiene, **tal como llegó**.
 pub(crate) fn page_path(conversation: &Conversation, before: Option<&str>) -> String {
     let mut path = match conversation {
-        Conversation::Channel { space_id } => format!("/api/v1/task-spaces/{space_id}/chat?limit={THREAD_PAGE}"),
+        Conversation::Channel { space_id } => format!("/api/v1/task-spaces/{space_id}/chat?limit={THREAD_PAGE}&withTombstones=1"),
         Conversation::Direct { conversation_id } => format!("/api/v1/dm/{conversation_id}/messages?limit={THREAD_PAGE}"),
     };
     if let Some(before) = before {
@@ -1234,6 +1242,19 @@ pub struct ThreadLine {
     pub reactions: Vec<ReactionSummary>,
     /// Es el resumen de una llamada: su id (`cac:call/<id>`). Sólo una línea de cac.
     pub call_id: Option<String>,
+    /// Retirado: lo que se pinta en su sitio («Mensaje retirado» o «Retirado
+    /// por el agente de <nombre>»), sin cuerpo ni acciones.
+    pub tombstone: Option<String>,
+}
+
+/// La lápida de un mensaje retirado. Un agente se nombra por la persona cuyo
+/// token usó; sin nombre, la frase de siempre (command-and-control-548).
+fn tombstone_text(message: &ThreadMessage, locale: Locale) -> String {
+    if message.withdrawn_by_agent && !message.author_name.is_empty() {
+        text_with(locale, "chat:withdrawnByAgent", &[("name", &message.author_name)])
+    } else {
+        text(locale, "chat:withdrawn")
+    }
 }
 
 /// Las líneas de una conversación, para quien mira (`Message` en
@@ -1279,8 +1300,9 @@ pub fn thread_lines<Viewer: TimeZone>(state: &ThreadState, me: Option<&str>, loc
                 gone: quote.gone,
             }),
             ticks: (direct && mine).then(|| was_read(Some(&message.created_at), state.other_read_at.as_deref())),
-            can_edit: mine,
-            reactions: message.reactions.clone(),
+            can_edit: mine && !message.withdrawn,
+            reactions: if message.withdrawn { Vec::new() } else { message.reactions.clone() },
+            tombstone: message.withdrawn.then(|| tombstone_text(message, locale)),
             call_id: message.system.then(|| crate::comms_text::call_id_in(&message.body)).flatten(),
         });
         previous = Some((message, day));
@@ -1654,11 +1676,11 @@ mod tests {
     fn the_cursor_is_sent_exactly_as_it_came() {
         let channel = Conversation::Channel { space_id: "s1".into() };
         let direct = Conversation::Direct { conversation_id: "c1".into() };
-        assert_eq!(page_path(&channel, None), "/api/v1/task-spaces/s1/chat?limit=50");
+        assert_eq!(page_path(&channel, None), "/api/v1/task-spaces/s1/chat?limit=50&withTombstones=1");
         assert_eq!(page_path(&direct, None), "/api/v1/dm/c1/messages?limit=50");
         assert_eq!(
             page_path(&channel, Some("2026-10-15T10:00:00.123456789+02:00")),
-            "/api/v1/task-spaces/s1/chat?limit=50&before=2026-10-15T10%3A00%3A00.123456789%2B02%3A00"
+            "/api/v1/task-spaces/s1/chat?limit=50&withTombstones=1&before=2026-10-15T10%3A00%3A00.123456789%2B02%3A00"
         );
         assert_eq!(page_path(&direct, Some("2026-10-15T10:00:00.1Z")), "/api/v1/dm/c1/messages?limit=50&before=2026-10-15T10%3A00%3A00.1Z");
         assert_eq!(read_path(&channel), "/api/v1/task-spaces/s1/chat/read");
@@ -1776,6 +1798,32 @@ mod tests {
 
         let channel = thread_lines(&state(Conversation::Channel { space_id: "s".into() }, messages), Some("u1"), Locale::Es, &mexico());
         assert!(channel.iter().all(|line| line.ticks.is_none()));
+    }
+
+    /// La lápida de un mensaje retirado (command-and-control-548).
+    ///
+    /// Roturas que atrapa: no pintar lápida; firmar «agente» lo que escribió
+    /// una persona (o al revés); dejar acciones o reacciones sobre lo retirado;
+    /// o que el canal no pida las lápidas al servidor.
+    #[test]
+    fn a_withdrawn_message_reads_as_a_tombstone_without_actions() {
+        let mut person = message("m1", "u1", "2026-10-15T15:00:00Z");
+        person.withdrawn = true;
+        person.reactions = vec![ReactionSummary { emoji: "👍".into(), count: 1, mine: false, ..Default::default() }];
+        let mut agent = message("m2", "u1", "2026-10-15T15:01:00Z");
+        agent.withdrawn = true;
+        agent.withdrawn_by_agent = true;
+        let live = message("m3", "u1", "2026-10-15T15:02:00Z");
+        let channel = state(Conversation::Channel { space_id: "s".into() }, vec![person, agent, live]);
+        let lines = thread_lines(&channel, Some("u1"), Locale::Es, &mexico());
+        assert_eq!(lines[0].tombstone.as_deref(), Some("Mensaje retirado"));
+        assert_eq!(lines[1].tombstone.as_deref(), Some("Retirado por el agente de N-u1"));
+        assert_eq!(lines[2].tombstone, None);
+        assert!(!lines[0].can_edit && !lines[1].can_edit && lines[2].can_edit);
+        assert!(lines[0].reactions.is_empty());
+        let english = thread_lines(&channel, Some("u1"), Locale::En, &mexico());
+        assert_eq!(english[1].tombstone.as_deref(), Some("Withdrawn by N-u1's agent"));
+        assert!(page_path(&Conversation::Channel { space_id: "s".into() }, None).contains("withTombstones=1"));
     }
 
     /// El día de la raya.

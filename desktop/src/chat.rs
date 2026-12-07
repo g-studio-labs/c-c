@@ -878,6 +878,36 @@ impl ChatView {
                 .test_support()
         });
 
+        // Una lápida ocupa el sitio del mensaje: su frase, y nada más.
+        if let Some(mark) = line.tombstone.clone() {
+            return div()
+                .id(SharedString::from(format!("thread-line-{id}")))
+                .w_full()
+                .min_w_0()
+                .px_3()
+                .pt_3()
+                .flex()
+                .flex_col()
+                .aria_label(mark.clone())
+                .children(day)
+                .child(
+                    div()
+                        .id(SharedString::from(format!("thread-tombstone-{id}")))
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .italic()
+                        .leading_xs()
+                        .text_color(muted_ink)
+                        .aria_label(mark.clone())
+                        .child(Icon::new(Lucide::Trash).size_3())
+                        .child(mark)
+                        .child(line.time.clone())
+                        .test_support(),
+                )
+                .test_support()
+                .into_any_element();
+        }
         // `mb-0.5 flex items-center gap-2 text-xs text-muted-foreground`, y
         // al revés en lo propio.
         let header = (!line.grouped).then(|| {

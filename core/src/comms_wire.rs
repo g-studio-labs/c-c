@@ -76,6 +76,13 @@ pub struct ChatMessage {
     pub reactions: Vec<ReactionSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<MessageQuote>,
+    /// La lápida de un mensaje retirado: sin texto. Sólo llega si se pidió
+    /// con `withTombstones`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withdrawn_at: Option<String>,
+    /// Lo había escrito un agente con el token de esa persona.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub withdrawn_by_agent: bool,
 }
 
 impl ChatMessage {
