@@ -6,13 +6,16 @@
 //! se pinta, con las medidas de `KanbanBoard.tsx` y `TaskCardMini.tsx`, y se
 //! le pasa el gesto.
 
-use cac_core::{BoardCard, BoardColumn, BoardStatus, DropVerdict, ScopeKind, TaskFilter};
-use gpui_kit::component::{ActiveTheme, Icon};
+use cac_core::{BoardAssignee, BoardCard, BoardColumn, BoardStatus, DropVerdict, ScopeKind, TaskDraft, TaskFilter};
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::button::Button;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::backend::Backend;
-use crate::lang::locale;
+use crate::lang::{error_text, locale, tr};
 use crate::mywork::{due_tone, priority_chip, Leading, MyWorkView};
 
 /// El ancho de una columna y de la tarjeta que va en el aire (`w-72`).
@@ -68,10 +71,9 @@ fn card_face(card: &BoardCard, cx: &App) -> Div {
         let (tone, strong) = due_tone(due.state, cx);
         div().flex_none().text_color(tone).when(strong, |this| this.font_weight(FontWeight::MEDIUM)).child(due.text.clone())
     });
-    let assignee = card.assignee.as_ref().map(|person| {
+    let initials = |person: &BoardAssignee| {
         let tint = crate::theme::space_color("", person.hue, cx);
         div()
-            .ml_auto()
             .size(px(20.))
             .flex()
             .flex_none()
@@ -83,6 +85,40 @@ fn card_face(card: &BoardCard, cx: &App) -> Div {
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(tint)
             .child(person.initials.clone())
+    };
+    let assignees = card.assignee.as_ref().map(|first| div().ml_auto().flex().items_center().gap_0p5().child(initials(first)).children(card.second_assignee.as_ref().map(initials)));
+    // Descripción, comentarios, adjuntos y PR: un icono y, si cuenta, su
+    // número (`TaskCardView` en `Tasks.tsx`).
+    let counted = |icon: Lucide, count: i64, tone: Hsla| div().flex().flex_none().items_center().gap_0p5().text_color(tone).child(Icon::new(icon).size_3()).child(count.to_string());
+    let success = theme.success;
+    let pr = card.pr.as_ref().map(|pr| {
+        let (icon, tone) = match pr.state.as_str() {
+            "merged" => (Lucide::GitMerge, gpui_kit::hsla(262. / 360., 0.83, 0.58, 1.)),
+            "closed" => (Lucide::GitPullRequestClosed, theme.danger),
+            "draft" => (Lucide::GitPullRequestDraft, muted),
+            _ => (Lucide::GitPullRequest, success),
+        };
+        counted(icon, pr.count, tone)
+    });
+    let tags = (!card.tags.is_empty()).then(|| {
+        div().mt_1p5().flex().flex_wrap().gap_1().children(card.tags.iter().map(|tag| {
+            let own = tag.color.strip_prefix('#').filter(|hex| hex.len() == 6).and_then(|hex| u32::from_str_radix(hex, 16).ok());
+            let tone = Hsla::from(gpui_kit::rgb(own.unwrap_or(0x8B5CF6)));
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_1()
+                .px_1p5()
+                .py_0p5()
+                .rounded(px(4.))
+                .bg(tone.opacity(0.15))
+                .text_size(px(11.))
+                .leading_xs()
+                .text_color(theme.foreground)
+                .child(div().size_2().flex_none().rounded_full().bg(tone))
+                .child(tag.name.clone())
+        }))
     });
     div()
         .w_full()
@@ -110,6 +146,7 @@ fn card_face(card: &BoardCard, cx: &App) -> Div {
         )
         .child(div().mt_0p5().leading_sm().line_clamp(2).text_ellipsis().child(card.title.clone()))
         .children(crate::requests::waiting_chip(format!("board-waiting-{}", card.id), &card.id, cx).map(|chip| div().mt_1p5().flex().child(chip)))
+        .children(tags)
         .child(
             div()
                 .mt_1p5()
@@ -117,16 +154,176 @@ fn card_face(card: &BoardCard, cx: &App) -> Div {
                 .items_center()
                 .gap_2()
                 .text_size(px(11.))
+                .when(card.has_description, |this| this.child(div().flex_none().text_color(muted).child(Icon::new(Lucide::FileText).size_3())))
+                .when(card.comment_count > 0, |this| this.child(counted(Lucide::MessageSquare, card.comment_count, muted)))
+                .when(card.attachment_count > 0, |this| this.child(counted(Lucide::Paperclip, card.attachment_count, muted)))
+                .children(pr)
                 .children(priority_chip(&card.priority, cx))
                 .when(card.subtasks_total > 0, |this| {
                     this.child(div().flex_none().font_family(mono).text_color(muted).child(format!("{}/{}", card.subtasks_done, card.subtasks_total)))
                 })
                 .child(due.unwrap_or_else(|| div().flex_none().text_color(muted).child("—")))
-                .children(assignee),
+                .children(assignees),
         )
 }
 
+/// El «+ Añadir tarea» abierto al pie de una columna.
+pub(crate) struct ColumnAdd {
+    column: String,
+    input: Entity<InputState>,
+    /// El título ya escrito, esperando que se diga si el cliente la ve
+    /// (sólo en la lista de un cliente).
+    pending: Option<String>,
+    busy: bool,
+    _enter: Subscription,
+}
+
 impl MyWorkView {
+    fn start_adding(&mut self, column: String, window: &mut Window, cx: &mut Context<Self>) {
+        let placeholder = tr(cx, "work:board.whatNeedsDoing");
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let enter = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.submit_column_task(window, cx);
+            }
+        });
+        input.update(cx, |input, cx| input.focus(window, cx));
+        self.column_add = Some(ColumnAdd { column, input, pending: None, busy: false, _enter: enter });
+        cx.notify();
+    }
+
+    /// Enter en el título: en la lista de un cliente se pregunta antes si lo
+    /// ve (el servidor, sin decirlo, lo publica y gasta uno de sus folios);
+    /// en cualquier otra se crea.
+    fn submit_column_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(add) = self.column_add.as_ref().filter(|add| !add.busy && add.pending.is_none()) else { return };
+        let title = add.input.read(cx).value().trim().to_string();
+        if title.is_empty() {
+            return;
+        }
+        if self.scoped_list_is_client(cx) {
+            if let Some(add) = self.column_add.as_mut() {
+                add.pending = Some(title);
+            }
+            cx.notify();
+            return;
+        }
+        self.create_in_column(title, false, window, cx);
+    }
+
+    fn scoped_list_is_client(&self, cx: &App) -> bool {
+        let Some(list) = Self::scoped_list(cx) else { return false };
+        Backend::core(cx).tasks().destinations().chosen(&list).is_some_and(|destination| destination.client && destination.list_id == list)
+    }
+
+    fn create_in_column(&mut self, title: String, internal: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(list), Some(add)) = (Self::scoped_list(cx), self.column_add.as_mut()) else { return };
+        add.busy = true;
+        add.pending = None;
+        let draft = TaskDraft { list_id: list, title, internal, status_id: Some(add.column.clone()), ..TaskDraft::default() };
+        cx.notify();
+        let answer = Backend::ask(cx, move |core| async move {
+            let result = core.tasks().raise(draft).await.map(|_| ());
+            let org = core.my_work().state().org_id;
+            core.my_work().load(org).await;
+            result
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(result) = answer.await else { return };
+            this.update_in(cx, |this, _, cx| {
+                match result {
+                    Ok(()) => {
+                        this.column_add = None;
+                        this.list_board_key = None;
+                    }
+                    Err(error) => {
+                        this.board_error = Some(error_text(cx, &error, "work:board.errCreate"));
+                        if let Some(add) = this.column_add.as_mut() {
+                            add.busy = false;
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// El pie de una columna de lista: el botón, o lo que se está escribiendo.
+    fn render_column_foot(&self, column: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (muted, border, foreground, primary) = (theme.muted_foreground, theme.border, theme.foreground, theme.primary);
+        let key = column.to_string();
+        let open = self.column_add.as_ref().filter(|add| add.column == column);
+        let body = match open {
+            None => div()
+                .id(SharedString::from(format!("column-add-{column}")))
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_1()
+                .py_1()
+                .rounded(px(4.))
+                .leading_xs()
+                .text_color(muted)
+                .cursor_pointer()
+                .hover(move |style| style.text_color(foreground).bg(foreground.opacity(0.06)))
+                .on_click(cx.listener(move |this, _, window, cx| this.start_adding(key.clone(), window, cx)))
+                .child(Icon::new(Lucide::Plus).size_3())
+                .child(tr(cx, "work:board.addTask"))
+                .test_support()
+                .into_any_element(),
+            Some(add) => {
+                let ask = add.pending.is_some();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(div().rounded(px(4.)).border_1().border_color(primary.opacity(0.4)).px_1p5().child(Input::new(&add.input).id("column-add-title").appearance(false).px_0()))
+                    .when(ask, |this| {
+                        let pending = add.pending.clone().unwrap_or_default();
+                        let (yes, no) = (pending.clone(), pending);
+                        this.child(
+                            div()
+                                .id("column-add-visibility")
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .leading_xs()
+                                .child(div().font_weight(FontWeight::MEDIUM).child(tr(cx, "work:board.clientSeesTitle")))
+                                .child(div().text_color(muted).child(tr(cx, "work:board.clientSeesBody")))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap_1()
+                                        .child(Button::new("column-add-visible").small().label(tr(cx, "work:board.visibleToThem")).on_click(cx.listener(move |this, _, window, cx| this.create_in_column(yes.clone(), false, window, cx))))
+                                        .child(Button::new("column-add-internal").small().outline().label(tr(cx, "work:board.internal")).on_click(cx.listener(move |this, _, window, cx| this.create_in_column(no.clone(), true, window, cx)))),
+                                )
+                                .test_support(),
+                        )
+                    })
+                    .child(
+                        div().flex().justify_end().child(
+                            div()
+                                .id("column-add-cancel")
+                                .text_color(muted)
+                                .cursor_pointer()
+                                .hover(move |style| style.text_color(foreground))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.column_add = None;
+                                    cx.notify();
+                                }))
+                                .child(Icon::new(Lucide::X).size_3p5())
+                                .test_support(),
+                        ),
+                    )
+                    .into_any_element()
+            }
+        };
+        div().flex_none().p_2().border_t_1().border_color(border).child(body)
+    }
+
     /// Suelta la tarjeta en esa columna, y **todo «no» se dice**: lo rechace
     /// el core sin pedir nada (su máquina no lo deja, o tiene subtareas
     /// abiertas) o lo rechace el servidor, sale el motivo en el aviso del
@@ -194,17 +391,18 @@ impl MyWorkView {
     /// Suelta la tarjeta en una columna de la lista, antes de `before` (al
     /// final sin ella). Se pinta ya en su sitio y, pase lo que pase, se
     /// vuelve a leer lo que dice el servidor.
-    fn drop_in_list(&mut self, list_id: &str, card_id: &str, status: BoardStatus, before: Option<&str>, cx: &mut Context<Self>) {
+    fn drop_in_list(&mut self, list_id: &str, card_id: &str, column_id: &str, before: Option<&str>, cx: &mut Context<Self>) {
         self.board_error = None;
         self.lifted = None;
         let Some(data) = self.list_board_for(list_id).cloned() else { return };
-        if let Some(DropVerdict::Refused { code }) = data.verdict(card_id, status) {
+        let status = data.columns(&TaskFilter::default(), locale(cx), chrono::Utc::now().date_naive()).into_iter().find(|column| column.id == column_id).map(|column| column.status).unwrap_or(BoardStatus::Open);
+        if let Some(DropVerdict::Refused { code }) = data.verdict_in(card_id, column_id) {
             let error = cac_core::ApiError::Server { status: 0, code, message: String::new() };
             self.board_error = Some(Backend::core(cx).my_work().drop_error_phrase(locale(cx), &error, card_id, status, "common:misc.errSave"));
             cx.notify();
             return;
         }
-        let Some(plan) = data.plan(card_id, status, before) else {
+        let Some(plan) = data.plan_in(card_id, column_id, before) else {
             cx.notify();
             return;
         };
@@ -239,11 +437,12 @@ impl MyWorkView {
         let sunken = crate::theme::css_color("sunken", cx);
         let tone = status_tone(column.status, cx);
         let status = column.status;
-        let key = status.key();
+        let key = column.key.clone();
+        let column_id = column.id.clone();
         // Con una tarjeta en el aire, la columna donde su flujo no la deja
         // caer se apaga y se bordea en rojo: se ve antes de soltar.
         let verdict = |id: &str, cx: &App| match list.as_deref().and_then(|list| self.list_board_for(list)) {
-            Some(data) => data.verdict(id, status),
+            Some(data) => data.verdict_in(id, &column_id),
             None => Backend::core(cx).my_work().drop_verdict(id, status),
         };
         // Sólo importa la tarjeta que va en el aire.
@@ -258,6 +457,7 @@ impl MyWorkView {
             let lifted_shadow = lifted_shadow.clone();
             let card_list = list.clone();
             let card_id = card.id.clone();
+            let card_column = column_id.clone();
             // La tarjeta misma es lo que se pulsa: el borde que cambia al
             // pasar por encima es el suyo.
             card_face(&card, cx)
@@ -277,7 +477,7 @@ impl MyWorkView {
                         // La tarjeta se come el gesto: la columna de debajo
                         // lo tomaría por «al final».
                         cx.stop_propagation();
-                        this.drop_in_list(&list, &lifted.card.id, status, Some(&target), cx);
+                        this.drop_in_list(&list, &lifted.card.id, &card_column, Some(&target), cx);
                     }))
                 })
                 .on_drag(lifted, move |lifted, _, _, cx| {
@@ -292,6 +492,8 @@ impl MyWorkView {
                 .test_support()
         });
         let cards: Vec<_> = cards.collect();
+        let drop_column = column_id.clone();
+        let foot = (list.is_some() && !column_id.is_empty()).then(|| self.render_column_foot(&column_id, cx));
         div()
             .id(SharedString::from(format!("column-{key}")))
             .relative()
@@ -364,7 +566,7 @@ impl MyWorkView {
                     .on_drop(cx.listener(move |this, lifted: &LiftedCard, _, cx| {
                         this.lifted = None;
                         match &list {
-                            Some(list) => this.drop_in_list(list, &lifted.card.id, status, None, cx),
+                            Some(list) => this.drop_in_list(list, &lifted.card.id, &drop_column, None, cx),
                             None => this.drop_card(lifted.card.id.clone(), status, cx),
                         }
                     }))
@@ -372,6 +574,7 @@ impl MyWorkView {
                     .children(empty)
                     .test_support(),
             )
+            .children(foot)
             .test_support()
     }
 

@@ -152,6 +152,8 @@ pub struct MyWorkView {
     /// La fila de «tarea nueva», mientras está abierta.
     pub(crate) new_task: Option<Entity<NewTaskRow>>,
     _new_task_closed: Option<Subscription>,
+    /// El «+ Añadir tarea» abierto al pie de una columna.
+    pub(crate) column_add: Option<crate::board::ColumnAdd>,
     /// La tarjeta del tablero que va en el aire, por su id.
     pub(crate) lifted: Option<String>,
     /// Lo que el servidor contestó al rechazar un movimiento del tablero.
@@ -180,6 +182,7 @@ impl MyWorkView {
             members_asked: None,
             new_task: None,
             _new_task_closed: None,
+            column_add: None,
             lifted: None,
             board_error: None,
             list_board: None,

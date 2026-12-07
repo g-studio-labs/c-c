@@ -12,8 +12,8 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::error::ApiError;
-use crate::mywork::board::{can_drop, card};
-use crate::mywork::{matches_filter, BoardColumn, BoardStatus, DropVerdict, MyWork, OpenTask, TaskFilter};
+use crate::mywork::board::{assignee, can_drop, card, pr_state};
+use crate::mywork::{matches_filter, BoardColumn, BoardPr, BoardStatus, BoardTag, DropVerdict, MyWork, OpenTask, TaskFilter};
 use crate::task::{TaskCard, TaskStatus};
 use crate::texts::{text, Locale};
 
@@ -60,10 +60,14 @@ impl ListBoardData {
         self.statuses.iter().find(|status| status.id == card.status_id)
     }
 
-    /// La columna de ese estado: por estado y no por clase, porque «Hecha» y
-    /// «Cerrada» son las dos `done`.
+    /// La primera columna de ese estado: por estado y no por clase, porque
+    /// «Hecha» y «Cerrada» son las dos `done`.
     fn column_of(&self, status: BoardStatus) -> Option<&TaskStatus> {
         self.statuses.iter().find(|candidate| BoardStatus::of(&candidate.status) == Some(status))
+    }
+
+    fn column(&self, id: &str) -> Option<&TaskStatus> {
+        self.statuses.iter().find(|candidate| candidate.id == id)
     }
 
     /// La tarjeta como la entiende «Mi trabajo», para reusar su pintura y la
@@ -99,32 +103,54 @@ impl ListBoardData {
         }
     }
 
-    /// Las cuatro columnas con sus tarjetas **en el orden del servidor**. El
-    /// camino de la tarjeta no se pinta: aquí todas son de la misma lista. Los
-    /// filtros de la barra (etiqueta, clase, área…) aplican igual que en «Mi
-    /// trabajo»: antes se pintaban y no hacían nada.
+    /// Las columnas **de la lista**, cada una con sus tarjetas en el orden del
+    /// servidor. Una lista hecha por la API puede tener otros nombres y más
+    /// de cuatro: no se pliegan a los estados, cada columna es la suya.
+    /// El camino de la tarjeta no se pinta: aquí todas son de la misma lista.
+    /// Los filtros de la barra (etiqueta, clase, área…) aplican igual que en
+    /// «Mi trabajo»: antes se pintaban y no hacían nada.
     pub fn columns(&self, filter: &TaskFilter, locale: Locale, today: NaiveDate) -> Vec<BoardColumn> {
-        BoardStatus::ALL
-            .into_iter()
-            .map(|status| BoardColumn {
-                status,
-                title: text(locale, &format!("work:status.{}", status.key())),
-                cards: self
-                    .tasks
-                    .iter()
-                    .filter(|task| self.status_of(task).and_then(|column| BoardStatus::of(&column.status)) == Some(status))
-                    .map(|task| self.as_task(task))
-                    .filter(|task| matches_filter(task, filter))
-                    .map(|task| {
-                        let mut face = card(&task, locale, today);
-                        face.path = String::new();
-                        face
-                    })
-                    .collect(),
-                asked: true,
-                empty_hint: text(locale, "work:myWork.nothing"),
-            })
-            .collect()
+        let standard = self.is_standard();
+        let make = |id: &str, name: Option<&str>, status: BoardStatus| BoardColumn {
+            id: id.to_string(),
+            key: if standard || id.is_empty() { status.key().to_string() } else { id.to_string() },
+            status,
+            title: match name {
+                Some(name) if !standard => name.to_string(),
+                _ => text(locale, &format!("work:status.{}", status.key())),
+            },
+            cards: self
+                .tasks
+                .iter()
+                .filter(|task| if id.is_empty() { self.status_of(task).and_then(|column| BoardStatus::of(&column.status)) == Some(status) } else { task.status_id == id })
+                .map(|task| (task, self.as_task(task)))
+                .filter(|(_, task)| matches_filter(task, filter))
+                .map(|(raw, task)| {
+                    let mut face = card(&task, locale, today);
+                    face.path = String::new();
+                    face.tags = raw.tags.iter().map(|tag| BoardTag { name: tag.name.clone(), color: tag.color.clone() }).collect();
+                    face.has_description = raw.has_description;
+                    face.comment_count = raw.comment_count;
+                    face.attachment_count = raw.attachment_count;
+                    face.pr = raw.git.as_ref().filter(|git| git.prs > 0).map(|git| BoardPr { count: git.prs, state: pr_state(git.pr_badge.as_deref()).to_string() });
+                    face.second_assignee = raw.assignees.get(1).map(|person| assignee(&shown(person)));
+                    face
+                })
+                .collect(),
+            asked: true,
+            empty_hint: text(locale, "work:myWork.nothing"),
+        };
+        if self.statuses.is_empty() {
+            return BoardStatus::ALL.into_iter().map(|status| make("", None, status)).collect();
+        }
+        self.statuses.iter().map(|column| make(&column.id, Some(&column.name), column_status(column))).collect()
+    }
+
+    /// Las cuatro de siempre, una por estado: sus nombres se dicen en el
+    /// idioma de quien mira.
+    fn is_standard(&self) -> bool {
+        self.statuses.len() == BoardStatus::ALL.len()
+            && BoardStatus::ALL.into_iter().all(|status| self.statuses.iter().filter(|column| BoardStatus::of(&column.status) == Some(status)).count() == 1)
     }
 
     /// Si esa tarjeta puede acabar en esa columna. Dentro de su columna
@@ -134,11 +160,33 @@ impl ListBoardData {
         Some(can_drop(&self.as_task(task), column))
     }
 
+    /// Lo mismo, preguntando por una columna de esta lista: dos columnas
+    /// pueden compartir estado y una tarjeta sólo está «ya ahí» en la suya.
+    pub fn verdict_in(&self, task_id: &str, column_id: &str) -> Option<DropVerdict> {
+        let task = self.tasks.iter().find(|task| task.id == task_id)?;
+        let target = self.column(column_id)?;
+        if task.status_id == target.id {
+            return Some(DropVerdict::Stay);
+        }
+        // Dos columnas del mismo estado: pasar de una a otra no cambia el
+        // estado, y la máquina contestaría «ya está ahí».
+        Some(match can_drop(&self.as_task(task), column_status(target)) {
+            DropVerdict::Stay => DropVerdict::Move,
+            other => other,
+        })
+    }
+
     /// Soltar esa tarjeta en esa columna, justo antes de `before` (al final
     /// si es `None`). `None` si la tarjeta o la columna no existen, o si
     /// quedaría donde ya está.
     pub fn plan(&self, task_id: &str, column: BoardStatus, before: Option<&str>) -> Option<MovePlan> {
         let target = self.column_of(column)?;
+        self.plan_in(task_id, &target.id, before)
+    }
+
+    /// Lo mismo, a una columna de esta lista por su id.
+    pub fn plan_in(&self, task_id: &str, column_id: &str, before: Option<&str>) -> Option<MovePlan> {
+        let target = self.column(column_id)?;
         self.tasks.iter().find(|task| task.id == task_id)?;
         let neighbours: Vec<&str> = self
             .tasks
@@ -175,6 +223,21 @@ impl ListBoardData {
         next.tasks.insert(at.unwrap_or(next.tasks.len()), task);
         next
     }
+}
+
+/// El estado de una columna: el suyo, y si no se reconoce, el que dice su
+/// clase (`open`, `active`, `done`). Una columna propia nunca queda sin
+/// estado al que atenerse.
+fn column_status(column: &TaskStatus) -> BoardStatus {
+    BoardStatus::of(&column.status).unwrap_or(match column.kind.as_str() {
+        "done" => BoardStatus::Done,
+        "active" => BoardStatus::InProgress,
+        _ => BoardStatus::Open,
+    })
+}
+
+fn shown(person: &crate::task::UserSummary) -> String {
+    person.name.clone().filter(|name| !name.is_empty()).unwrap_or_else(|| person.username.clone())
 }
 
 impl MyWork {
@@ -284,5 +347,80 @@ mod tests {
         assert_eq!(data.verdict("a", BoardStatus::Open), Some(DropVerdict::Stay));
         assert!(matches!(data.verdict("a", BoardStatus::Done), Some(DropVerdict::Refused { .. })));
         assert_eq!(data.verdict("b", BoardStatus::Done), Some(DropVerdict::Move));
+    }
+
+    fn custom_board() -> ListBoardData {
+        let named = |id: &str, name: &str, state: &str, kind: &str| TaskStatus { id: id.into(), name: name.into(), status: state.into(), kind: kind.into(), ..Default::default() };
+        ListBoardData {
+            list: ListHead { id: "l".into(), name: "Lista".into() },
+            statuses: vec![
+                named("c-ideas", "Ideas", "pending", "open"),
+                named("c-ready", "Listas para empezar", "pending", "open"),
+                named("c-review", "En revisión", "in_progress", "active"),
+                named("c-weird", "Rara", "", "done"),
+                named("c-shipped", "Publicadas", "resolved", "done"),
+            ],
+            tasks: vec![task("a", "c-ideas"), task("b", "c-ready"), task("c", "c-weird")],
+        }
+    }
+
+    /// Rotura que atrapa: plegar una lista con columnas propias a los cuatro
+    /// estados (cinco columnas que salen como cuatro, con los nombres de
+    /// fábrica y las tarjetas de dos columnas del mismo estado mezcladas).
+    #[test]
+    fn a_list_with_its_own_columns_keeps_them() {
+        let data = custom_board();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+        let columns = data.columns(&TaskFilter::default(), Locale::Es, today);
+        let titles: Vec<&str> = columns.iter().map(|column| column.title.as_str()).collect();
+        assert_eq!(titles, ["Ideas", "Listas para empezar", "En revisión", "Rara", "Publicadas"]);
+        let keys: std::collections::HashSet<&str> = columns.iter().map(|column| column.key.as_str()).collect();
+        assert_eq!(keys.len(), 5, "dos columnas del mismo estado no comparten identificador");
+        let ids = |column: usize| columns[column].cards.iter().map(|card| card.id.as_str()).collect::<Vec<_>>();
+        assert_eq!((ids(0), ids(1), ids(2)), (vec!["a"], vec!["b"], vec![]));
+        assert_eq!(columns[3].status, BoardStatus::Done, "sin estado conocido manda su clase");
+        assert_eq!(ids(3), vec!["c"]);
+    }
+
+    /// Rotura que atrapa: tomar por «ya está ahí» lo que pasa entre dos
+    /// columnas del mismo estado (la tarjeta no se podría mover), y mandar el
+    /// movimiento a la primera columna de ese estado en vez de a la pedida.
+    #[test]
+    fn moving_between_two_columns_of_the_same_state_is_a_move() {
+        let data = custom_board();
+        assert_eq!(data.verdict_in("a", "c-ideas"), Some(DropVerdict::Stay));
+        assert_eq!(data.verdict_in("a", "c-ready"), Some(DropVerdict::Move));
+        let plan = data.plan_in("a", "c-ready", None).unwrap();
+        assert_eq!(plan.body(), json!({ "statusId": "c-ready", "afterId": "b" }));
+        assert_eq!(data.plan_in("a", "nope", None), None);
+    }
+
+    /// Rotura que atrapa: dejar la tarjeta de una lista sin lo que Tauri
+    /// enseña (etiquetas, cuentas, descripción, PR) o con un segundo
+    /// responsable que no es el segundo.
+    #[test]
+    fn a_list_card_carries_tags_counts_description_pr_and_second_assignee() {
+        use crate::task::{GitSummary, TaskTag, UserSummary};
+        let mut data = board();
+        let person = |username: &str, name: Option<&str>| UserSummary { id: username.into(), username: username.into(), name: name.map(Into::into) };
+        data.tasks[0].tags = vec![TaskTag { name: "urgente".into(), color: "#ff0000".into(), ..Default::default() }];
+        data.tasks[0].has_description = true;
+        data.tasks[0].comment_count = 3;
+        data.tasks[0].attachment_count = 2;
+        data.tasks[0].git = Some(GitSummary { prs: 2, pr_badge: Some("merged".into()), ..Default::default() });
+        data.tasks[0].assignees = vec![person("ana", None), person("beto", Some("Beto Ruiz"))];
+        let today = NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+        let columns = data.columns(&TaskFilter::default(), Locale::Es, today);
+        let face = &columns[0].cards[0];
+        assert_eq!(face.tags, vec![BoardTag { name: "urgente".into(), color: "#ff0000".into() }]);
+        assert!(face.has_description);
+        assert_eq!((face.comment_count, face.attachment_count), (3, 2));
+        assert_eq!(face.pr, Some(BoardPr { count: 2, state: "merged".into() }));
+        assert_eq!(face.assignee.as_ref().unwrap().name, "ana");
+        assert_eq!(face.second_assignee.as_ref().unwrap().name, "Beto Ruiz");
+        let bare = &columns[0].cards[1];
+        assert_eq!((bare.pr.clone(), bare.second_assignee.clone(), bare.tags.len()), (None, None, 0));
+        data.tasks[0].git = Some(GitSummary { prs: 0, ..Default::default() });
+        assert_eq!(data.columns(&TaskFilter::default(), Locale::Es, today)[0].cards[0].pr, None, "sin PR no hay chip");
     }
 }

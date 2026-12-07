@@ -84,6 +84,15 @@ pub struct BoardAssignee {
     pub hue: u32,
 }
 
+/// Una etiqueta como se pinta en la tarjeta: su nombre y su color (`#rrggbb`,
+/// vacío si no tiene).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct BoardTag {
+    pub name: String,
+    pub color: String,
+}
+
 /// Una tarjeta del tablero.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
@@ -105,12 +114,39 @@ pub struct BoardCard {
     pub assignee: Option<BoardAssignee>,
     /// Si la lee un cliente: es la que va por la máquina estricta.
     pub client_reads: bool,
+    /// Lo que sólo trae el tablero de una lista (`TaskCard`); en «Mi trabajo»
+    /// quedan vacíos y la tarjeta no pinta nada de esto.
+    pub tags: Vec<BoardTag>,
+    pub has_description: bool,
+    pub comment_count: i64,
+    pub attachment_count: i64,
+    /// Cómo va su PR más reciente (`open`, `draft`, `merged`, `closed`) y
+    /// cuántos tiene. Sin PR, `None`.
+    pub pr: Option<BoardPr>,
+    /// El segundo responsable: la tarjeta enseña hasta dos.
+    pub second_assignee: Option<BoardAssignee>,
+}
+
+/// Los PR enlazados a una tarjeta.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct BoardPr {
+    pub count: i64,
+    /// `open`, `draft`, `merged` o `closed`: lo que no se reconoce es `open`.
+    pub state: String,
 }
 
 /// Una columna con sus tarjetas, en el orden en que llegaron.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct BoardColumn {
+    /// El id de la columna en su lista. Vacío en «Mi trabajo», cuyas
+    /// columnas son los cuatro estados y no de ninguna lista.
+    pub id: String,
+    /// Con qué se identifica en pantalla: el nombre del estado, o el id de la
+    /// columna cuando la lista tiene columnas propias (dos pueden compartir
+    /// estado).
+    pub key: String,
     pub status: BoardStatus,
     pub title: String,
     pub cards: Vec<BoardCard>,
@@ -165,7 +201,7 @@ fn open_subtasks(task: &OpenTask) -> i64 {
     (task.subtasks_total - task.subtasks_done).max(0)
 }
 
-fn assignee(name: &str) -> BoardAssignee {
+pub(crate) fn assignee(name: &str) -> BoardAssignee {
     BoardAssignee {
         name: name.to_string(),
         initials: name.chars().take(2).collect::<String>().to_uppercase(),
@@ -189,8 +225,25 @@ pub(crate) fn card(task: &OpenTask, locale: Locale, today: NaiveDate) -> BoardCa
         due: due_label(locale, task.due_at.as_deref(), today),
         assignee: task.assignee.as_deref().filter(|name| !name.is_empty()).map(assignee),
         client_reads: flow_of(task) == Flow::Client,
+        tags: Vec::new(),
+        has_description: false,
+        comment_count: 0,
+        attachment_count: 0,
+        pr: None,
+        second_assignee: None,
     }
 }
+
+/// Cómo se llama el estado de un PR para pintarlo: lo desconocido es `open`.
+pub fn pr_state(badge: Option<&str>) -> &'static str {
+    match badge {
+        Some("draft") => "draft",
+        Some("merged") => "merged",
+        Some("closed") => "closed",
+        _ => "open",
+    }
+}
+
 
 /// Reparte las tareas en las cuatro columnas, cada una en el orden en que
 /// llegó (el del servidor: no hay rango dentro de una columna que cruza
@@ -205,6 +258,8 @@ pub fn work_board(tasks: &[OpenTask], include_closed: bool, locale: Locale, toda
             let asked = include_closed || !status.is_finished();
             let hint = if asked { "work:myWork.nothing" } else { "work:myWork.notAsked" };
             BoardColumn {
+                id: String::new(),
+                key: status.key().to_string(),
                 status,
                 title: text(locale, &format!("work:status.{}", status.key())),
                 cards: tasks

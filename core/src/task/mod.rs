@@ -127,6 +127,8 @@ pub struct NewTask {
     /// `internal` o `public`, sólo cuando alguien eligió: sin esto decide el
     /// servidor, que en la lista de un cliente es «la ve».
     pub visibility: Option<String>,
+    /// La columna donde nace (sin ella, la primera de la lista).
+    pub status_id: Option<String>,
 }
 
 fn refused(code: &str, message: &str) -> ApiError {
@@ -204,6 +206,9 @@ pub fn new_task_body(task: &NewTask) -> Result<Value, ApiError> {
     }
     if let Some(visibility) = &task.visibility {
         body.insert("visibility".into(), json!(visibility));
+    }
+    if let Some(status_id) = &task.status_id {
+        body.insert("statusId".into(), json!(status_id));
     }
     Ok(Value::Object(body))
 }
