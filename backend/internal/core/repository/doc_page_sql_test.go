@@ -51,6 +51,7 @@ func pagesSQLDB(t *testing.T) *gorm.DB {
 		&domain.TaskSpace{}, &domain.TaskFolder{}, &domain.TaskList{}, &domain.User{},
 		&domain.Doc{}, &domain.DocTab{}, &domain.DocVersion{}, &domain.DocAttachment{},
 		&domain.DocPage{}, &domain.DocPagePoint{}, &domain.DocPointMessage{}, &domain.DocPointMessageFile{}, &domain.DocShareResponder{}, &domain.DocPageVersion{}, &domain.Item{},
+		&domain.DocSection{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -433,8 +434,63 @@ func TestADocHitNamesItsSection(t *testing.T) {
 	if err != nil || len(hits) != 1 {
 		t.Fatalf("aciertos: %+v %v", hits, err)
 	}
-	if hits[0].Section != "Correo" {
-		t.Fatalf("sección: %q", hits[0].Section)
+	if hits[0].Section != "Correo" || hits[0].SectionID == "" {
+		t.Fatalf("sección: %q %q", hits[0].Section, hits[0].SectionID)
+	}
+}
+
+// A long page whose answer is only in its last section comes first, names that
+// section by id and quotes it, ahead of a page that scatters the same words
+// across its sections (which ranked whole wins). Dropping the section index
+// gives whole pages back; adding it again fills the sections already there.
+func TestTheSectionThatAnswersRanksItsLongPageFirst(t *testing.T) {
+	f := newPagesFixture(t, "o1")
+	var long strings.Builder
+	for i := range 40 {
+		fmt.Fprintf(&long, "## Paso %d\n\nTexto de relleno del paso %d, sin nada que buscar.\n\n", i, i)
+	}
+	long.WriteString("## Réplica atrasada\n\nSi la réplica va con lag, se reinicia el receptor.\n")
+	manual := f.page(t, "o1", "Manual", long.String(), nil)
+	var scattered strings.Builder
+	for i := range 10 {
+		fmt.Fprintf(&scattered, "## Uno %d\n\nréplica\n\n## Dos %d\n\nlag\n\n", i, i)
+	}
+	f.page(t, "o1", "Bitácora", scattered.String(), nil)
+
+	secs, err := f.r.PageSections(manual.DocID, manual.ID)
+	if err != nil || len(secs) != 41 {
+		t.Fatalf("secciones: %d %v", len(secs), err)
+	}
+	last := secs[40]
+
+	hits, err := NewSearchRepository(f.db).Docs("replica lag", "o1", 10)
+	if err != nil || len(hits) != 2 {
+		t.Fatalf("aciertos: %+v %v", hits, err)
+	}
+	if hits[0].PageID != manual.ID || hits[0].SectionID != last.ID || hits[0].Section != "Réplica atrasada" {
+		t.Fatalf("first: %q section %q (%s), want Manual › Réplica atrasada (%s)",
+			hits[0].Title, hits[0].Section, hits[0].SectionID, last.ID)
+	}
+	if !strings.Contains(hits[0].Snippet, "**lag**") || strings.Contains(hits[0].Snippet, "relleno") {
+		t.Fatalf("the snippet is not the section's: %q", hits[0].Snippet)
+	}
+	if hits[1].SectionID != "" {
+		t.Fatalf("no section of Bitácora holds both words: %+v", hits[1])
+	}
+
+	if err := DropDocSectionSearch(f.db); err != nil {
+		t.Fatal(err)
+	}
+	hits, err = NewSearchRepository(f.db).Docs("replica lag", "o1", 10)
+	if err != nil || len(hits) != 2 || hits[0].SectionID != "" || hits[0].Snippet == "" {
+		t.Fatalf("without the section index: %+v %v", hits, err)
+	}
+	if err := EnsureSearchIndexes(f.db); err != nil {
+		t.Fatal(err)
+	}
+	hits, err = NewSearchRepository(f.db).Docs("replica lag", "o1", 10)
+	if err != nil || len(hits) != 2 || hits[0].SectionID != last.ID {
+		t.Fatalf("the index again did not fill the old sections: %+v %v", hits, err)
 	}
 }
 

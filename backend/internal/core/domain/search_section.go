@@ -10,6 +10,9 @@ import (
 // SearchSection: el título de la sección de `body` donde cae lo buscado, o ""
 // si el documento no tiene títulos o no se encuentra.
 //
+// Only repo docs use it now: tabs and pages rank their stored sections in SQL
+// (command-and-control-684), and a repo .md has none.
+//
 // Para que un agente lea **esa sección** y no la pestaña entera: con sólo la
 // pestaña, tenía que pedir el índice y adivinar en cuál de veinte títulos
 // estaba lo que encontró la búsqueda. El título sale tal como lo pide

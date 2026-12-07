@@ -49,9 +49,11 @@ type SearchHit struct {
 	OwnerID   string `json:"ownerId,omitempty"`
 	Tab       string `json:"tab,omitempty"`
 	PageID    string `json:"pageId,omitempty"`
-	// Section: el título bajo el que cae lo buscado (`SearchSection`), para
-	// leer sólo esa sección con `get_doc(tab, section)` o `get_doc_page`.
-	Section string `json:"section,omitempty"`
+	// Section: el título bajo el que cae lo buscado, para leer sólo esa
+	// sección con `get_doc(tab, section)` o `get_doc_page`. SectionID: its
+	// stored id (DocSection), which a repeated heading cannot make ambiguous.
+	Section   string `json:"section,omitempty"`
+	SectionID string `json:"sectionId,omitempty"`
 	// MatchedIn: en qué parte de una tarea está lo buscado (title,
 	// description, comment), `linked` si es la tarea enlazada a ese to-do de
 	// Basecamp, y `doc` en la documentación encontrada por referencia

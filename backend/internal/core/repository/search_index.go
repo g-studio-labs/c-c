@@ -79,6 +79,15 @@ func EnsureSearchIndexes(db *gorm.DB) error {
 				 setweight(to_tsvector('cac_simple'::regconfig, coalesce(body, '')), 'B')) STORED`,
 			`CREATE INDEX IF NOT EXISTS idx_doc_pages_search ON doc_pages USING GIN (search)`,
 		}},
+		{"doc_sections", []string{
+			// Docs are ranked by section: a long page whose answer is in its last
+			// section beats one that scatters the words (command-and-control-684).
+			// Adding the column fills the existing rows, so it needs no backfill.
+			`ALTER TABLE doc_sections ADD COLUMN IF NOT EXISTS search tsvector GENERATED ALWAYS AS
+				(setweight(to_tsvector('cac_simple'::regconfig, coalesce(heading, '')), 'A') ||
+				 setweight(to_tsvector('cac_simple'::regconfig, coalesce(own_text, '')), 'B')) STORED`,
+			`CREATE INDEX IF NOT EXISTS idx_doc_sections_search ON doc_sections USING GIN (search) WHERE removed_at IS NULL`,
+		}},
 		{"repo_docs", []string{
 			// Como una página: el título del .md pesa más que su cuerpo.
 			`ALTER TABLE repo_docs ADD COLUMN IF NOT EXISTS search tsvector GENERATED ALWAYS AS
@@ -144,4 +153,13 @@ func EnsureSearchIndexes(db *gorm.DB) error {
 		return ensureCommentOrgs(db)
 	}
 	return nil
+}
+
+// DropDocSectionSearch undoes the section index of EnsureSearchIndexes. Doc
+// search then ranks whole pages again, without a section.
+func DropDocSectionSearch(db *gorm.DB) error {
+	if err := db.Exec(`DROP INDEX IF EXISTS idx_doc_sections_search`).Error; err != nil {
+		return err
+	}
+	return db.Exec(`ALTER TABLE IF EXISTS doc_sections DROP COLUMN IF EXISTS search`).Error
 }
