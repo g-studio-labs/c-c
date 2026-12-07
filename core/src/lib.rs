@@ -97,7 +97,7 @@ pub use chat::{
     apply_reaction, around_label, enter_sends, file_token, mention_token, message_body, message_to_send, picture_step, thread_lines, thread_pictures, thread_splice, BodyFile, Chat, ComposerToken, MessageBody,
     ThreadLine, ThreadLink, ThreadMessage, ThreadPicture, ThreadQuote, ThreadSplice, ThreadState, MESSAGE_MAX_CHARS, THREAD_PAGE,
 };
-pub use collections::{add_node, blank_folder, blank_request, delete_node, duplicate_request, edit_request, format_size, new_node_id, pretty_json, rename_node, sends_body, status_tone, toggle_folder, tree_rows as collection_rows, CollectionDetail, CollectionMeta, KeyValue, Node as CollectionNode, RequestEdit, StatusTone, TreeRow as CollectionRow, METHODS as HTTP_METHODS};
+pub use collections::{add_node, blank_folder, blank_request, delete_node, duplicate_request, edit_request, format_size, new_node_id, pretty_json, rename_node, sends_body, status_tone, toggle_folder, tree_rows as collection_rows, CollectionDetail, CollectionMeta, KeyValue, Node as CollectionNode, RequestEdit, SaveQueue as CollectionSaveQueue, StatusTone, TreeRow as CollectionRow, METHODS as HTTP_METHODS};
 pub use call_card::{call_card, call_length, CallCard, CallFace, CallParticipant, CallSession};
 pub use channel_tabs::{
     call_title, channel_tabs, guest_link, local_moment, recording_duration, row_meta, recording_file_name, search_page, search_path, tab_path, CallInvite, CallOccupant, ChannelTab, ChannelTabs,
@@ -117,7 +117,7 @@ pub use dates::{date_and_time, due_day, due_state, short_date, today_in, zone_hi
 pub use doc_edit::{close_window_question, doc_editor_side_by_side, DocAsk, DocConflict, DocEdit, DocEditError, DocEditWhat, DocLeave, SIDE_BY_SIDE_FROM};
 pub use doc_header::{changes_note_is_said, DocChangesRequested, DocHeader, DocInfo};
 pub use node_channel::{channel_inherited_from, delivering_into, free_projects, ChannelRules, OpenedChannel};
-pub use notes_export::{export_files, export_stem, notes_export_folder, ExportFile, NotesExport, NOTES_EXPORT_ATTACHMENTS};
+pub use notes_export::{export_files, export_stem, fresh_export_dir, notes_export_folder, ExportFile, NotesExport, NOTES_EXPORT_ATTACHMENTS};
 pub use notes::{note_link_target, note_rows, Note, NoteAsk, NoteAttachment, NoteConflict, NoteDetail, NoteEdit, NoteLeave, NoteLink, NoteProblem, NoteRow, NoteSearch, NoteTrash, NoteTrashItem, NoteTreeItem, Notes, NotesState};
 pub use doc_points::{parse_points, point_chip, point_hash, DocPoint, PointWarning};
 pub use doc_responses::{

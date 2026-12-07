@@ -589,6 +589,19 @@ func (h *taskHandler) MoveFolder(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if dir := r.URL.Query().Get("dir"); dir == "up" || dir == "down" {
+		moved, err := h.svc.NudgeFolder(f.ID, dir == "up")
+		if err != nil {
+			SendErrorResponse(w, http.StatusInternalServerError, "Failed to move folder", err.Error())
+			return
+		}
+		msg := "Folder moved"
+		if !moved {
+			msg = "Already in place"
+		}
+		SendResult(w, http.StatusOK, domain.APIResponse[any]{Success: true, Message: msg})
+		return
+	}
 	req, move := h.moveRequest(r, "task_folders", "space_id", f.SpaceID, f.ID)
 	if !move {
 		SendResult(w, http.StatusOK, domain.APIResponse[any]{Success: true, Message: "Already in place"})

@@ -76,6 +76,14 @@ pub fn notes_export_folder(today: chrono::NaiveDate) -> String {
     format!("cac-notes-{}", today.format("%Y-%m-%d"))
 }
 
+/// La carpeta donde cae una exportación: la del día, o `-2`, `-3`… si ya
+/// existe. Volver a exportar el mismo día no pisa en silencio lo de antes; el
+/// resumen dice la ruta, así que el número se ve.
+pub fn fresh_export_dir(parent: &Path, today: chrono::NaiveDate) -> PathBuf {
+    let base = notes_export_folder(today);
+    std::iter::once(base.clone()).chain((2..).map(|n| format!("{base}-{n}"))).map(|name| parent.join(name)).find(|dir| !dir.exists()).unwrap_or_else(|| parent.join(base))
+}
+
 /// Legible y seguro en cualquier disco: lo que un separador o un carácter
 /// reservado de Windows pudiera parecer se quita, no se escapa.
 pub fn export_stem(title: &str) -> String {
@@ -109,20 +117,41 @@ fn unique_stem(stem: &str, taken: &mut HashSet<String>) -> String {
 /// El nombre local de cada adjunto: el id lo hace único, el nombre original
 /// lo hace reconocible.
 pub fn attachment_file_name(attachment: &ExportAttachment) -> String {
-    format!("{}-{}", attachment.id, export_stem(&attachment.file_name))
+    // El id también viene del servidor: pasa por el mismo filtro que el
+    // nombre, o un `../` en él escribiría fuera de la carpeta.
+    format!("{}-{}", export_stem(&attachment.id), export_stem(&attachment.file_name))
 }
 
 /// Las páginas, con cada enlace a un adjunto bajado cambiado por su copia
 /// relativa. `local` va de la URL del servidor al nombre local; lo que no
 /// bajó se queda con su enlace, que al menos dice qué faltaba.
 pub fn export_files(notes: &[ExportNote], local: &HashMap<String, String>) -> Vec<ExportFile> {
-    let mut children: HashMap<Option<&str>, Vec<&ExportNote>> = HashMap::new();
     let ids: HashSet<&str> = notes.iter().map(|note| note.id.as_str()).collect();
+    // Un padre que no vino (borrado, de otro) deja la página arriba en vez
+    // de perderla.
+    let mut parents: HashMap<&str, Option<&str>> = notes.iter().map(|note| (note.id.as_str(), note.parent_id.as_deref().filter(|parent| ids.contains(parent)))).collect();
+    // Unos padres en ciclo no cuelgan de ninguna raíz y no saldrían: la
+    // primera de cada ciclo sube arriba, con lo suyo debajo.
+    loop {
+        let mut reached: HashSet<&str> = HashSet::new();
+        let mut frontier: Vec<Option<&str>> = vec![None];
+        while let Some(parent) = frontier.pop() {
+            for note in notes.iter().filter(|note| parents[note.id.as_str()] == parent) {
+                if reached.insert(note.id.as_str()) {
+                    frontier.push(Some(note.id.as_str()));
+                }
+            }
+        }
+        match notes.iter().find(|note| !reached.contains(note.id.as_str())) {
+            Some(stray) => {
+                parents.insert(stray.id.as_str(), None);
+            }
+            None => break,
+        }
+    }
+    let mut children: HashMap<Option<&str>, Vec<&ExportNote>> = HashMap::new();
     for note in notes {
-        // Un padre que no vino (borrado, de otro) deja la página arriba en vez
-        // de perderla.
-        let parent = note.parent_id.as_deref().filter(|parent| ids.contains(parent));
-        children.entry(parent).or_default().push(note);
+        children.entry(parents[note.id.as_str()]).or_default().push(note);
     }
     let mut out = Vec::new();
     level(&mut out, Path::new(""), None, &children, local, 0);
@@ -226,6 +255,29 @@ mod tests {
         let files = export_files(&[note("n2", Some("gone"), "Orphan", "")], &HashMap::new());
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].path, PathBuf::from("Orphan.md"));
+    }
+
+    /// Rotura que atrapa: páginas con padres en ciclo que no salen.
+    #[test]
+    fn pages_whose_parents_form_a_ring_are_still_written() {
+        let notes = [note("a", Some("b"), "A", ""), note("b", Some("a"), "B", ""), note("c", None, "C", "")];
+        let mut paths: Vec<String> = export_files(&notes, &HashMap::new()).iter().map(|file| file.path.to_string_lossy().replace('\\', "/")).collect();
+        paths.sort();
+        assert_eq!(paths, ["A.md", "A/B.md", "C.md"]);
+    }
+
+    /// Roturas que atrapa: un id de adjunto con `../` que sale de la carpeta;
+    /// volver a exportar el mismo día encima de lo anterior.
+    #[test]
+    fn an_attachment_id_cannot_climb_and_a_second_export_gets_its_own_folder() {
+        let name = attachment_file_name(&ExportAttachment { id: "../../x".into(), file_name: "a.png".into(), ..Default::default() });
+        assert!(!name.contains('/') && !name.contains('\\'), "{name}");
+        let parent = tempfile::tempdir().unwrap();
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+        let first = fresh_export_dir(parent.path(), today);
+        assert_eq!(first, parent.path().join("cac-notes-2026-12-07"));
+        std::fs::create_dir(&first).unwrap();
+        assert_eq!(fresh_export_dir(parent.path(), today), parent.path().join("cac-notes-2026-12-07-2"));
     }
 
     #[test]

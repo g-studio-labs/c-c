@@ -126,6 +126,45 @@ func TestReorderingTouchesOneRowAndNotItsSiblings(t *testing.T) {
 	}
 }
 
+// Subir o bajar una subcarpeta desde el menú la deja dentro de su padre y la
+// mueve sólo entre sus hermanas. Antes salía a la raíz del espacio.
+func TestNudgingASubfolderKeepsItInsideItsParent(t *testing.T) {
+	db, cleanup := treeDB(t)
+	defer cleanup()
+	svc := treeSvc(db)
+
+	// A contiene C y D; B queda en la raíz, entre medias por rango.
+	for _, f := range []*domain.TaskFolder{
+		{SpaceID: "space-1", Name: "C", Rank: "0.55", ParentFolderID: ptr("fo-a")},
+		{SpaceID: "space-1", Name: "D", Rank: "0.7", ParentFolderID: ptr("fo-a")},
+	} {
+		f.ID = "fo-" + f.Name
+		if err := db.Create(f).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	moved, err := svc.NudgeFolder("fo-D", true)
+	if err != nil || !moved {
+		t.Fatalf("nudging D up: moved=%v err=%v", moved, err)
+	}
+	var c, d domain.TaskFolder
+	db.First(&c, "id = ?", "fo-C")
+	db.First(&d, "id = ?", "fo-D")
+	if d.ParentFolderID == nil || *d.ParentFolderID != "fo-a" {
+		t.Fatalf("D left its parent: %v", d.ParentFolderID)
+	}
+	if !(d.Rank < c.Rank) {
+		t.Errorf("D should now sort before C: %q vs %q", d.Rank, c.Rank)
+	}
+
+	// Ya es la primera de sus hermanas: B (raíz) no cuenta como vecina.
+	moved, err = svc.NudgeFolder("fo-D", true)
+	if err != nil || moved {
+		t.Errorf("D is first among its sisters, nudging up again: moved=%v err=%v", moved, err)
+	}
+}
+
 func ptr(s string) *string { return &s }
 
 func treeSvc(db *gorm.DB) *TaskService {

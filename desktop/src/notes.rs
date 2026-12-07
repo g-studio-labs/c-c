@@ -139,7 +139,7 @@ fn export_notes(cx: &mut App) {
     cx.spawn(async move |cx| {
         let Ok(Ok(Some(mut picked))) = chosen.await else { return };
         let Some(parent) = picked.pop() else { return };
-        let dest = parent.join(cac_core::notes_export_folder(chrono::Local::now().date_naive()));
+        let dest = cac_core::fresh_export_dir(&parent, chrono::Local::now().date_naive());
         let answer = cx.update(|cx| Backend::ask(cx, move |core| async move { core.notes().export_to(&dest).await }));
         let done = answer.await;
         cx.update(|cx| {
