@@ -140,7 +140,10 @@ todos los worktrees: crece con cada uno. En un PVC de `local-path` (que no pone
 tope) llegó a 272 GB el 28-nov-2026, el kubelet entró en `DiskPressure` y
 desalojó cac-service: producción caída unos 20 minutos. Ahora su volumen es un
 fichero de tamaño fijo montado en el nodo, `remote.sh` purga lo que nadie usa
-antes de cada corrida, producción va con `cac-production` y disco efímero
+antes de cada corrida y cada hora mientras corre (también en un perfil con
+candado, donde sólo borra lo que lleva más de 6 h sin uso: con varios builders
+el candado nunca está libre y saltarse el perfil entero no purgaba nada; y
+compila con `CARGO_INCREMENTAL=0`, que era la mitad de lo que se llenaba), producción va con `cac-production` y disco efímero
 pedido, y `disk-alert` avisa al 80 %. **Ningún caché de desarrollo va en un
 volumen sin tope en gstd.** La purga lee el layout de `target/` del cargo de
 la caja (1.100: `build/<crate>/<hash>/`), que no es el de siempre: la primera

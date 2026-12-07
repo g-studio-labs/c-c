@@ -118,18 +118,34 @@ class RealLayout(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.target, "debug/build/accesskit")),
                          "la carpeta vacía del crate se queda")
 
-    def test_a_profile_whose_cargo_lock_is_taken_is_not_touched_and_it_says_so(self):
+    def test_a_profile_whose_cargo_lock_is_taken_only_loses_what_is_old_and_it_says_so(self):
+        grace_days = 20
         fd = os.open(os.path.join(self.target, "debug", ".cargo-build-lock"), os.O_RDWR)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             total = self.used() * 100 // 85
-            result = box_sweep.sweep(self.root, "", 70, 50, 14, FakeDisk(self.root, total))
+            result = box_sweep.sweep(self.root, "", 70, 50, 14, FakeDisk(self.root, total), busy_hours=grace_days * 24)
+        finally:
+            os.close(fd)
+        left = self.present()
+        gone = [u for u in self.units if u not in left]
+        self.assertGreater(len(gone), 0, "a taken lock stops the sweep again")
+        self.assertTrue(all(self.age[u] >= grace_days for u in gone), "something younger than the grace was deleted")
+        self.assertIn(self.units[-1], left)
+        self.assertEqual(result.busy, ["debug"])
+        self.assertTrue(any("tiene una compilación en marcha" in line
+                            for line in box_sweep.describe(result, 70, busy_hours=grace_days * 24)))
+
+    def test_a_profile_whose_cargo_lock_is_taken_keeps_everything_younger_than_the_grace(self):
+        fd = os.open(os.path.join(self.target, "debug", ".cargo-build-lock"), os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            total = self.used() * 100 // 85
+            result = box_sweep.sweep(self.root, "", 70, 50, 14, FakeDisk(self.root, total), busy_hours=24 * 365)
         finally:
             os.close(fd)
         self.assertEqual(result.removed, 0)
         self.assertEqual(self.present(), self.units)
-        self.assertEqual(result.busy, ["debug"])
-        self.assertTrue(any("una compilación lo tiene tomado" in line for line in box_sweep.describe(result, 70)))
 
     def test_what_was_used_in_the_last_hour_is_not_touched_and_it_says_so(self):
         for here, _, files in os.walk(self.target):
@@ -300,12 +316,22 @@ class OwnReadsAreNotUse(unittest.TestCase):
 
 
 class RemoteSh(unittest.TestCase):
-    def test_every_run_sweeps_the_box_before_syncing(self):
+    def setUp(self):
         with open(os.path.join(HERE, "remote.sh"), encoding="utf-8") as handle:
-            text = handle.read()
-        call = text.find('python3 - --root /work --keep "$name" <"$scripts_dir/box_sweep.py"')
+            self.text = handle.read()
+
+    def test_every_run_sweeps_the_box_before_syncing(self):
+        call = self.text.find('python3 - --root /work --keep "$name" <"$scripts_dir/box_sweep.py"')
         self.assertGreater(call, 0, "remote.sh ya no purga la caja")
-        self.assertLess(call, text.find("rsync -a"), "la purga va después de copiar el árbol")
+        self.assertLess(call, self.text.find("rsync -a"), "la purga va después de copiar el árbol")
+
+    def test_the_box_is_swept_again_while_a_run_is_going(self):
+        beat = self.text[self.text.index("while sleep 300"):self.text.index("beat=$!")]
+        self.assertIn("box_sweep.py", beat, "the heartbeat no longer sweeps")
+        self.assertIn("n % 12 == 0", beat, "the sweep is not hourly")
+
+    def test_builds_in_the_box_are_not_incremental(self):
+        self.assertIn("export CARGO_INCREMENTAL=0", self.text)
 
 
 if __name__ == "__main__":
