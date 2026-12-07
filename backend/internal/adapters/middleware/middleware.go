@@ -483,6 +483,10 @@ var patWritable = []struct {
 	// registro de reglas y hasta cuándo se leyó cada una. Manage: cambia lo que
 	// los textos del espacio enlazan y qué relee la puesta al día.
 	{http.MethodPut, regexp.MustCompile(`^/api/v1/task-spaces/[^/]+/sources/?$`), domain.ScopeTasksManage},
+	// Fijar en un espacio y quitarlo (command-and-control-670): un puntero, no
+	// borra ni cambia lo fijado.
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/pins/?$`), domain.ScopeTasksWrite},
+	{http.MethodDelete, regexp.MustCompile(`^/api/v1/pins/[0-9a-fA-F-]{36}$`), domain.ScopeTasksManage},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/task-spaces/[^/]+/sources/[^/]+/synced$`), domain.ScopeTasksManage},
 	{http.MethodPatch, regexp.MustCompile(`^/api/v1/tasks/[^/]+$`), domain.ScopeTasksManage},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/tasks/[^/]+/move/?$`), domain.ScopeTasksManage},

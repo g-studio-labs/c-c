@@ -483,6 +483,11 @@ impl Tree {
         self.core.inner.tree.lock().expect("tree lock").clone()
     }
 
+    /// El espacio del que cuelga un nodo (él mismo, si es un espacio).
+    pub fn space_id_of(&self, kind: NodeKind, id: &str) -> Option<String> {
+        space_of(&self.state().spaces, kind, id).map(|space| space.id.clone())
+    }
+
     pub(crate) fn update(&self, change: impl FnOnce(&mut TreeState)) {
         let state = {
             let mut state = self.core.inner.tree.lock().expect("tree lock");

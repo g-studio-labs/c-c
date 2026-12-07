@@ -203,6 +203,8 @@ func DBConnection() {
 		&domain.CommitDirs{},
 		// Las fuentes de cada espacio (ver domain/space_source.go).
 		&domain.SpaceSource{},
+		// Lo fijado en cada espacio (ver domain/pin.go).
+		&domain.Pin{},
 		// Basecamp (ver domain/basecamp.go, command-and-control-516).
 		&domain.BasecampConnection{}, &domain.BasecampProject{}, &domain.BasecampPerson{},
 		&domain.BasecampLink{}, &domain.BasecampEvent{}, &domain.BasecampOAuthState{}, &domain.BasecampAssignment{},

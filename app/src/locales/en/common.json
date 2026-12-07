@@ -563,7 +563,27 @@
     "openLink": "Open →",
     "figServers": "servers",
     "figOnline": "online",
-    "figOrchestrators": "orchestrators"
+    "figOrchestrators": "orchestrators",
+    "live": {
+      "title": "Live",
+      "pinned": "Pinned",
+      "workingNow": "Working now",
+      "noPins": "Nothing pinned yet. Pin a page, a task, a list or a goal from its menu.",
+      "nobodyWorking": "No session has a task claimed right now.",
+      "editedBy": "edited by {{name}} {{when}}",
+      "counts": "{{open}} open · {{inProgress}} in progress · {{done}} done",
+      "since": "since {{when}}",
+      "pin": "Pin to “Live”",
+      "unpin": "Remove from “Live”",
+      "pinnedDone": "Pinned to “Live” in the overview.",
+      "pinFailed": "Could not pin.",
+      "kind": {
+        "doc_page": "Page",
+        "task": "Task",
+        "list": "List",
+        "goal": "Goal"
+      }
+    }
   },
   "misc": {
     "usernameRequired": "Username is required",

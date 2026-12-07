@@ -563,7 +563,27 @@
     "openLink": "Abrir →",
     "figServers": "servidores",
     "figOnline": "en línea",
-    "figOrchestrators": "orquestadores"
+    "figOrchestrators": "orquestadores",
+    "live": {
+      "title": "En vivo",
+      "pinned": "Fijados",
+      "workingNow": "Trabajando ahora",
+      "noPins": "Nada fijado todavía. Fija una página, una tarea, una lista o una meta desde su menú.",
+      "nobodyWorking": "Ninguna sesión tiene una tarea reclamada ahora.",
+      "editedBy": "editada por {{name}} {{when}}",
+      "counts": "{{open}} abiertas · {{inProgress}} en curso · {{done}} hechas",
+      "since": "desde {{when}}",
+      "pin": "Fijar en «En vivo»",
+      "unpin": "Quitar de «En vivo»",
+      "pinnedDone": "Fijado en «En vivo» del resumen.",
+      "pinFailed": "No se pudo fijar.",
+      "kind": {
+        "doc_page": "Página",
+        "task": "Tarea",
+        "list": "Lista",
+        "goal": "Meta"
+      }
+    }
   },
   "misc": {
     "usernameRequired": "El usuario es obligatorio",

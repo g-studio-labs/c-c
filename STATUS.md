@@ -13,6 +13,12 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**7-dic, «En vivo» en el resumen** (command-and-control-670): tabla `pins`
+por espacio (`/api/v1/pins`, `/pins/working-now`, evento `pin:changed`, que
+también salta al guardar una página fijada), el panel en el Resumen de la
+nativa (fijados y «trabajando ahora»), fijar desde la cabecera de una tarea y
+el menú de una página, y `pin_item`/`unpin_item` en el MCP. La web, después.
+
 **1-dic, el brief de la mañana en el backend** (command-and-control-601,
 fase 1), en la rama `command-and-control-601-p1`. `day_briefs` (uno por
 persona, día y tipo), `users.timezone`, `organizations.daily_brief` (apagado),
