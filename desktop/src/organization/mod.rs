@@ -11,6 +11,7 @@ mod basecamp;
 mod general;
 mod github;
 mod integrations;
+mod telemetry;
 mod invites;
 mod meetings;
 mod members;

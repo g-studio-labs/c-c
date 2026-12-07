@@ -38,6 +38,7 @@ pub(super) struct IntegrationsTab {
     creating: Option<Entity<InputState>>,
     _on_creating: Option<Subscription>,
     editing: Option<Editing>,
+    pub(super) telemetry: Option<super::telemetry::TelemetryEditor>,
 }
 
 impl OrgView {
@@ -433,6 +434,7 @@ impl OrgView {
                     )
             });
 
+        let telemetry = self.render_telemetry(project, manage, cx);
         div()
             .id(SharedString::from(format!("org-project-{id}")))
             .rounded(px(12.))
@@ -445,6 +447,7 @@ impl OrgView {
                 Some(editing) => self.render_editing(editing, project, lists, &members, cx),
                 None => facts.into_any_element(),
             })
+            .child(telemetry)
             .child(footer)
             .test_support()
             .into_any_element()
@@ -455,6 +458,7 @@ impl OrgView {
         if !manage {
             self.integrations.creating = None;
             self.integrations.editing = None;
+            self.integrations.telemetry = None;
         }
         let theme = cx.theme();
         let (border, muted) = (theme.border, theme.muted_foreground);
