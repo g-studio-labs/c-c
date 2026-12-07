@@ -173,12 +173,28 @@ func (s *RequestService) notify(q *domain.Request, task *domain.Task, callerID, 
 		UserID: q.RequestedOfID, OrgID: q.OrgID, Kind: domain.RequestNotifyKind,
 		TitleKey:  "notify.request.new",
 		TitleArgs: map[string]string{"task": task.Title},
-		Body:      q.Summary,
+		Body:      noticeBody(q),
 		Link:      domain.RequestLink(q.Code),
 		Via:       via,
 		Group:     domain.ItemGroup(task.ID),
 		Label:     task.Title,
 	})
+}
+
+// noticeBody: lo que enseña el aviso. El resumen y, si el pedido pregunta, la
+// pregunta debajo: un agente que deja el enlace sólo en la pregunta lo vería
+// perdido si el aviso enseñara únicamente el resumen. La columna admite 400
+// caracteres: se recorta la pregunta, no el resumen.
+func noticeBody(q *domain.Request) string {
+	const room = 400
+	var b domain.RequestBody
+	_ = json.Unmarshal(q.Body, &b)
+	question := strings.TrimSpace(b.Question)
+	if question == "" {
+		return clipRunes(q.Summary, room)
+	}
+	summary := clipRunes(q.Summary, room-2)
+	return clipRunes(summary+"\n\n"+question, room)
 }
 
 // announce: el evento a la organización, para que la bandeja (y su contador)

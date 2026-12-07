@@ -355,7 +355,7 @@ function AnswerControls({ request: r }: { request: AgentRequest }) {
                   {o.label}
                   {o.recommended && <Badge variant="outline">{t("work:requests.recommended")}</Badge>}
                 </span>
-                <span className="w-full min-w-0 text-xs font-normal opacity-80 [overflow-wrap:anywhere]">{o.consequence}</span>
+                <span className="w-full min-w-0 text-xs font-normal opacity-80 [overflow-wrap:anywhere]"><RequestText text={o.consequence} inButton /></span>
               </Button>
             ))}
           </div>

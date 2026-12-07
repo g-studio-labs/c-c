@@ -139,7 +139,9 @@ pub fn link_segments(text: &str) -> Vec<LinkSegment> {
     while let Some(c) = rest.chars().next() {
         // Un enlace empieza tras un blanco, comilla, paréntesis o el principio:
         // `y/o` o `a/b/c` dentro de una palabra no son rutas.
-        let may_start = previous.is_none_or(|p| p.is_whitespace() || matches!(p, '`' | '"' | '\'' | '(' | '[' | '<' | '=' | '«' | '*'));
+        let may_start = previous.is_none_or(|p| p.is_whitespace() || matches!(p, '`' | '"' | '\'' | '(' | '[' | '<' | '=' | '«' | '*'))
+            // Tras `:`, `,`, `;` o `—` sólo una dirección: `tcg:/x` no es una ruta.
+            || (matches!(previous, Some(':' | ',' | ';' | '—')) && (rest.starts_with("http://") || rest.starts_with("https://") || rest.starts_with("file://")));
         if may_start {
             let mut len = rest.find(is_end).unwrap_or(rest.len());
             // `[/tmp/a](/tmp/b)`: el `(` abre el destino del enlace markdown. En
@@ -312,5 +314,24 @@ mod tests {
         assert_eq!(link_segments("ve /tmp/a(/tmp/b)"), vec![text("ve "), path("/tmp/a"), text("("), path("/tmp/b"), text(")")]);
         assert_eq!(link_segments("**/tmp/a**"), vec![text("**"), path("/tmp/a"), text("**")]);
         assert_eq!(link_segments("*~/x.md*"), vec![text("*"), path("~/x.md"), text("*")]);
+    }
+
+    /// Una dirección pegada a `:`, `(`, `«`, `,`, `;` o `—` es un enlace
+    /// (command-and-control-536).
+    ///
+    /// Roturas que atrapa: quitar `:` o `,` `;` `—` de lo que deja empezar un
+    /// enlace; empezar enlaces dentro de una dirección con puerto.
+    #[test]
+    fn a_link_glued_to_punctuation_is_still_a_link() {
+        let url = |u: &str| LinkSegment::Url(u.into());
+        assert_eq!(link_segments("docs:https://cac.example/docs/p1"), vec![text("docs:"), url("https://cac.example/docs/p1")]);
+        assert_eq!(link_segments("(https://a.com/x)"), vec![text("("), url("https://a.com/x"), text(")")]);
+        assert_eq!(link_segments("«https://a.com/x»"), vec![text("«"), url("https://a.com/x"), text("»")]);
+        assert_eq!(link_segments("a,https://a.com/x"), vec![text("a,"), url("https://a.com/x")]);
+        assert_eq!(link_segments("a;https://b.com/y"), vec![text("a;"), url("https://b.com/y")]);
+        assert_eq!(link_segments("a—https://c.com/z"), vec![text("a—"), url("https://c.com/z")]);
+        assert_eq!(link_segments("ver:/tmp/a"), vec![text("ver:/tmp/a")]);
+        assert_eq!(link_segments("https://a.com:8080/x"), vec![url("https://a.com:8080/x")]);
+        assert_eq!(link_segments("http://a.com y:de"), vec![url("http://a.com"), text(" y:de")]);
     }
 }

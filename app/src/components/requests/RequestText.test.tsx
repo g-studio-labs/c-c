@@ -81,4 +81,16 @@ describe("enlaces en un pedido", () => {
     fireEvent.click(screen.getByRole("button", { name: "Copy the command" }));
     await waitFor(() => expect(copied).toEqual([command]));
   });
+
+  // command-and-control-536. Mutantes: pintar la pregunta o la consecuencia sin
+  // enlaces; dejar pasar el clic de la consecuencia al botón (elegiría la opción).
+  it("la pregunta y la consecuencia de una opción tienen enlaces, y pulsarlos no elige", async () => {
+    const q = { ...request({ question: "¿Cuál? docs:https://docs.example/q", options: [{ label: "A", consequence: "ver (https://docs.example/c)" }, { label: "B", consequence: "x" }] }, "decide") };
+    mount(q);
+    fireEvent.click(screen.getByText("https://docs.example/q"));
+    fireEvent.click(screen.getByText("https://docs.example/c"));
+    expect(platform.external).toEqual(["https://docs.example/q", "https://docs.example/c"]);
+    const { api } = await import("@/lib/api");
+    expect(api.post).not.toHaveBeenCalled();
+  });
 });
