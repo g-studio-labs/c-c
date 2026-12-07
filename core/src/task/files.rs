@@ -304,6 +304,13 @@ impl Tasks {
         Ok(file)
     }
 
+    /// Las imágenes de la tarea abierta, las suyas y las que se adjuntaron
+    /// a un comentario, en el orden en que el servidor las da: las que el
+    /// visor recorre con las flechas.
+    pub fn picture_attachments(&self) -> Vec<TaskAttachment> {
+        self.state().detail.map(|detail| detail.attachments.into_iter().filter(is_image).collect()).unwrap_or_default()
+    }
+
     /// El fichero de la tarea abierta al que lleva ese enlace, si lleva a
     /// uno: por su ruta, o por su dirección entera en este servidor (así la
     /// escribe la app de siempre). Su dirección pide sesión, así que quien

@@ -24,6 +24,7 @@ use crate::chat::{ChatView, OpenRecording};
 use crate::files;
 use crate::lang::{error_text, locale, tr};
 use crate::theme::Leading as _;
+use crate::picture_viewer::{ImageViewer, ViewerHost, ViewerImage, ViewerSource};
 use crate::thumbs::{Thumb, Thumbs};
 
 /// Cuánto se queda a la vista un aviso de esta pantalla.
@@ -81,6 +82,8 @@ pub struct ChannelTabsView {
     /// «procesando…» pasa a reproducible sin recargar.
     recordings_rev: u64,
     thumbs: Thumbs,
+    /// El visor de las imágenes de Multimedia.
+    viewer: Option<ImageViewer>,
     notice: Option<(u64, String)>,
     notices: u64,
     /// «Llamar con invitados», abierto. Lo pinta quien tiene la ventana
@@ -117,6 +120,7 @@ impl ChannelTabsView {
             recordings: RecordingList::default(),
             recordings_rev: Backend::core(cx).voice().state().recordings_rev,
             thumbs: Thumbs::default(),
+            viewer: None,
             notice: None,
             notices: 0,
             guest: None,
@@ -159,6 +163,7 @@ impl ChannelTabsView {
         self.hits = PagedTab::default();
         self.recordings = RecordingList::default();
         self.thumbs.clear();
+        self.viewer = None;
         self.notice = None;
         self.guest = None;
         self._on_guest = None;
@@ -371,6 +376,25 @@ impl ChannelTabsView {
                     this.say(text, cx);
                 }
                 Err(None) => this.say(tr(cx, "work:task.errOpenFile"), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Guarda una copia de un fichero de Multimedia donde se elija.
+    fn save_media(&mut self, url: String, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let home = std::env::home_dir().unwrap_or_else(std::env::temp_dir);
+        let chosen = cx.prompt_for_new_path(&home, Some(&cac_core::safe_file_name(&name)));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(target))) = chosen.await else { return };
+            let Ok(answer) = this.update(cx, |_, cx| Backend::ask(cx, move |core| async move { core.chat().save_file(&url, &target).await })) else {
+                return;
+            };
+            let Ok(Err(error)) = answer.await else { return };
+            this.update(cx, |this, cx| {
+                let text = error_text(cx, &error, "common:misc.errSave");
+                this.say(text, cx);
             })
             .ok();
         })
@@ -591,7 +615,7 @@ impl ChannelTabsView {
                     Some(Thumb::Ready(image)) => img(image.clone()).size_full().object_fit(ObjectFit::Cover).into_any_element(),
                     _ => Icon::new(Lucide::Paperclip).size_5().text_color(muted).into_any_element(),
                 };
-                let (url, name) = (item.url.clone(), item.file_name.clone());
+                let (url, name, is_image) = (item.url.clone(), item.file_name.clone(), item.is_image());
                 div()
                     .id(SharedString::from(format!("media-{}", item.id)))
                     .w(relative(0.5))
@@ -613,7 +637,15 @@ impl ChannelTabsView {
                                     .child(div().truncate().text_size(px(11.)).text_color(muted).child(meta)),
                             ),
                     )
-                    .on_click(cx.listener(move |this, _, window, cx| this.open_media(url.clone(), name.clone(), window, cx)))
+                    // Una imagen se ve aquí, con zoom y pasando por las demás
+                    // del canal; lo demás se abre con el sistema.
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if is_image {
+                            this.open_viewer(url.clone(), window, cx);
+                        } else {
+                            this.open_media(url.clone(), name.clone(), window, cx);
+                        }
+                    }))
                     .aria_label(item.file_name.clone())
                     .test_support()
                     .into_any_element()
@@ -823,6 +855,38 @@ impl ChannelTabsView {
     }
 }
 
+impl ViewerHost for ChannelTabsView {
+    fn viewer_slot(&mut self) -> &mut Option<ImageViewer> {
+        &mut self.viewer
+    }
+
+    fn viewer_thumbs(&mut self) -> &mut Thumbs {
+        &mut self.thumbs
+    }
+
+    /// Las imágenes de Multimedia que ya están cargadas, en el orden de la lista.
+    fn viewer_images(&self, _cx: &App) -> Vec<ViewerImage> {
+        self.media
+            .rows()
+            .iter()
+            .filter(|item| item.is_image())
+            .map(|item| ViewerImage { source: ViewerSource::Chat(item.url.clone()), name: item.file_name.clone(), author: item.author_name.clone().unwrap_or_default() })
+            .collect()
+    }
+
+    fn viewer_open_outside(&mut self, image: &ViewerImage, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_media(image.source.key().to_string(), image.name.clone(), window, cx);
+    }
+
+    fn viewer_save(&mut self, image: &ViewerImage, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_media(image.source.key().to_string(), image.name.clone(), window, cx);
+    }
+
+    fn viewer_notice(&self) -> Option<String> {
+        self.notice.clone().map(|(_, text)| text)
+    }
+}
+
 impl Render for ChannelTabsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let space_id = match &Backend::snapshot(cx).read(cx).comms.selected {
@@ -924,6 +988,7 @@ impl Render for ChannelTabsView {
             )
             .child(div().flex_1().min_h_0().flex().flex_col().overflow_hidden().child(body))
             .children(notice)
+            .children(self.render_viewer(window, cx))
     }
 }
 
@@ -1381,6 +1446,47 @@ mod tests {
 
     fn media(id: &str, name: &str, kind: &str) -> Value {
         json!({ "id": id, "url": format!("/api/v1/files/{id}"), "fileName": name, "contentType": kind, "messageId": "m1", "postedAt": "2026-01-05T18:00:00Z", "authorName": "Luis" })
+    }
+
+    /// Una imagen de Multimedia se abre en el visor de la app —no fuera— y
+    /// las flechas pasan por las imágenes del canal, saltándose los PDF.
+    ///
+    /// Roturas que atrapa: abrir la imagen con el visor del sistema; un
+    /// visor que recorre también los ficheros que no son imágenes; un visor
+    /// sin zoom.
+    #[gpui_kit::test]
+    fn a_media_picture_opens_in_the_viewer_and_not_outside(cx: &mut TestAppContext) {
+        let server = server();
+        let png = include_bytes!("../../core/tests/fixtures/gray_600x200.png").to_vec();
+        for id in ["i1", "i2"] {
+            server.mount(get(&format!("/api/v1/files/{id}")).respond_with(ResponseTemplate::new(200).set_body_raw(png.clone(), "image/png")));
+        }
+        server.mount(get("/api/v1/task-spaces/g/chat/media").respond_with(ok(json!({
+            "items": [media("i1", "uno.png", "image/png"), media("f1", "plano.pdf", "application/pdf"), media("i2", "dos.png", "image/png")]
+        }))));
+        server.mount(get("/api/v1/task-spaces/g/recordings/policy").respond_with(ok(json!({ "enabled": false, "active": null }))));
+        server.install(cx);
+        let opened = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = opened.clone();
+        cx.update(|cx| cx.set_global(crate::files::Opener(std::sync::Arc::new(move |path| seen.lock().unwrap().push(path.to_path_buf())))));
+        let window = open(cx);
+        click(window, "conversation-tab-media", cx);
+        wait_until(cx, "llega Multimedia", |cx| on_screen(window, "media-i1", cx));
+
+        click(window, "media-i1", cx);
+        wait_until(cx, "se abre el visor", |cx| on_screen(window, "picture-viewer-image", cx));
+        cx.run_until_parked();
+        assert!(opened.lock().unwrap().is_empty(), "se abrió con el visor del sistema sin pedirlo");
+        assert_eq!(label(window, "picture-viewer-count", cx), "1 de 2", "el PDF cuenta como imagen");
+        assert_eq!(label(window, "picture-viewer-image", cx), "uno.png");
+        let fitted = label(window, "picture-viewer-zoom", cx);
+        click(window, "picture-viewer-zoom-in", cx);
+        assert_ne!(label(window, "picture-viewer-zoom", cx), fitted, "no hay zoom");
+        click(window, "picture-viewer-next", cx);
+        assert_eq!(label(window, "picture-viewer-image", cx), "dos.png");
+        click(window, "picture-viewer-close", cx);
+        assert!(!on_screen(window, "picture-viewer", cx));
+        stop(cx);
     }
 
     /// Multimedia enseña lo subido al canal y sigue hacia atrás con el
