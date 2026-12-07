@@ -12,6 +12,7 @@ pub mod account;
 pub mod app_link;
 pub mod browser_sign_in;
 pub mod ansi;
+pub mod image_zoom;
 pub mod call_card;
 pub mod channel_tabs;
 pub mod collections;
@@ -93,6 +94,7 @@ use std::time::Duration;
 
 pub use tokens::{all_scopes_selected, toggle_all_scopes, toggle_scope, CreatedToken, PersonalToken, TokenScope, TokenValue, DEFAULT_TOKEN_NAME, TOKEN_SCOPES};
 pub use account::{check_new_password, check_sign_in, gate, FormCheck, Gate, PasswordChanged, MIN_PASSWORD};
+pub use image_zoom::{wheel_factor, ArrowResult, Frame, ImageZoom, ZoomKey, ARROW_PAN, WHEEL_LINE_PIXELS, ZOOM_MAX, ZOOM_STEP};
 pub use chat::{
     apply_reaction, around_label, enter_sends, file_token, mention_token, message_body, message_to_send, picture_step, thread_lines, thread_pictures, thread_splice, BodyFile, Chat, ComposerToken, MessageBody,
     ThreadLine, ThreadLink, ThreadMessage, ThreadPicture, ThreadQuote, ThreadSplice, ThreadState, MESSAGE_MAX_CHARS, THREAD_PAGE,

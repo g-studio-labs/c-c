@@ -41,7 +41,7 @@ use gpui_kit::*;
 use crate::backend::Backend;
 use crate::composer::Composer;
 use crate::message_actions::{Editing, MoveTo};
-use crate::picture_viewer::PictureViewer;
+use crate::picture_viewer::{ImageViewer, ViewerHost, ViewerImage, ViewerSource};
 use crate::files;
 use crate::lang::{error_text, locale, tr};
 use crate::theme::Leading as _;
@@ -106,7 +106,7 @@ pub struct ChatView {
     /// Las imágenes de los mensajes, por su ruta.
     pub(crate) thumbs: Thumbs,
     /// El visor de imágenes, si hay una abierta.
-    pub(crate) viewer: Option<PictureViewer>,
+    pub(crate) viewer: Option<ImageViewer>,
     /// El mensaje al que se le está eligiendo una reacción.
     pub(crate) picking: Option<String>,
     /// El mensaje que se está corrigiendo.
@@ -1066,6 +1066,49 @@ impl ChatView {
             }))
             .test_support()
             .into_any_element()
+    }
+}
+
+impl ViewerHost for ChatView {
+    fn viewer_slot(&mut self) -> &mut Option<ImageViewer> {
+        &mut self.viewer
+    }
+
+    fn viewer_thumbs(&mut self) -> &mut Thumbs {
+        &mut self.thumbs
+    }
+
+    /// Las imágenes de los mensajes cargados.
+    fn viewer_images(&self, cx: &App) -> Vec<ViewerImage> {
+        cac_core::thread_pictures(&self.messages, Backend::core(cx).base_url())
+            .into_iter()
+            .map(|picture| ViewerImage { source: ViewerSource::Chat(picture.path), name: picture.name, author: picture.author })
+            .collect()
+    }
+
+    fn viewer_open_outside(&mut self, image: &ViewerImage, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_file(image.source.key().to_string(), image.name.clone(), window, cx);
+    }
+
+    fn viewer_save(&mut self, image: &ViewerImage, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_file(image.source.key().to_string(), image.name.clone(), window, cx);
+    }
+
+    fn viewer_copy(&mut self, image: &ViewerImage, window: &mut Window, cx: &mut Context<Self>) {
+        self.copy_picture(image.source.key().to_string(), window, cx);
+    }
+
+    fn viewer_can_copy(&self) -> bool {
+        true
+    }
+
+    fn viewer_notice(&self) -> Option<String> {
+        self.notice.clone().map(|(_, said)| said)
+    }
+
+    /// Se vuelve a escribir donde se estaba.
+    fn viewer_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.field.update(cx, |field, cx| field.focus(window, cx));
     }
 }
 
@@ -2546,6 +2589,62 @@ mod tests {
         press(window, "escape", cx);
         assert!(!on_screen(window, "picture-viewer", cx), "Escape no cerró el visor");
         assert!(server.requests().iter().filter(|request| request.url.path().ends_with("/raw")).all(|request| request.headers.get("Authorization").is_some()), "una imagen se pidió sin la sesión");
+        stop(cx);
+    }
+
+    /// El visor acerca hasta 10×, vuelve a encajar con `0`, y con zoom las
+    /// flechas mueven la imagen en vez de pasar; al pasar de imagen, encaja.
+    ///
+    /// Roturas que atrapa: un visor sin zoom; `+` que no sube; un techo que
+    /// no es 10×; flechas que pasan de imagen con zoom; un zoom que se queda
+    /// al cambiar de imagen.
+    #[gpui_kit::test]
+    fn the_viewer_zooms_and_arrows_move_the_zoomed_picture(cx: &mut TestAppContext) {
+        let server = server();
+        let png = include_bytes!("../../core/tests/fixtures/gray_600x200.png").to_vec();
+        let raw = |id: &str| format!("/api/v1/task-spaces/a/chat/attachments/{id}/raw");
+        for id in ["p1", "p2"] {
+            server.mount(get(&raw(id)).and(header("Authorization", "Bearer access")).respond_with(ResponseTemplate::new(200).set_body_raw(png.clone(), "image/png")));
+        }
+        let messages = vec![line("m1", "u2", "Luis Mora", &format!("![uno.png]({})\n\n![dos.png]({})", raw("p1"), raw("p2")), 5, 1)];
+        mount_history(&server, CHAT_A, &history(messages), Duration::ZERO);
+        let (window, _) = open(&server, cx);
+        enter(window, channel("a"), cx);
+        wait_until(cx, "se pintan las miniaturas", |cx| on_screen(window, &format!("thread-thumb-{}", raw("p1")), cx));
+        click(window, &format!("thread-picture-{}", raw("p1")), cx);
+        wait_until(cx, "se abre el visor", |cx| on_screen(window, "picture-viewer-image", cx));
+        let percent = |cx: &mut TestAppContext| label(window, "picture-viewer-zoom", cx);
+        let fitted = percent(cx);
+
+        press(window, "=", cx);
+        let first = percent(cx);
+        assert_ne!(first, fitted, "+ no acercó");
+        for _ in 0..20 {
+            press(window, "=", cx);
+        }
+        assert_eq!(percent(cx), "1000%", "el techo es 10×");
+        press(window, "-", cx);
+        assert_ne!(percent(cx), "1000%", "− no alejó");
+
+        // Con zoom, la flecha mueve la imagen: sigue siendo la primera.
+        press(window, "right", cx);
+        assert_eq!(label(window, "picture-viewer-count", cx), "1 de 2", "con zoom la flecha pasó de imagen");
+        press(window, "0", cx);
+        assert_eq!(percent(cx), fitted, "0 no volvió a encajar");
+        // Encajada, la misma flecha pasa.
+        press(window, "right", cx);
+        assert_eq!(label(window, "picture-viewer-count", cx), "2 de 2");
+
+        // Y al cambiar de imagen con zoom, encaja.
+        press(window, "=", cx);
+        press(window, "=", cx);
+        click(window, "picture-viewer-previous", cx);
+        assert_eq!(label(window, "picture-viewer-count", cx), "1 de 2");
+        wait_until(cx, "encaja la otra", |cx| label(window, "picture-viewer-zoom", cx) == fitted);
+        click(window, "picture-viewer-zoom-in", cx);
+        assert_ne!(percent(cx), fitted);
+        click(window, "picture-viewer-zoom-fit", cx);
+        assert_eq!(percent(cx), fitted);
         stop(cx);
     }
 

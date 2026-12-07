@@ -31,6 +31,7 @@ use gpui_kit::*;
 use crate::backend::Backend;
 use crate::mentions::{render_mentions, MentionList};
 use crate::theme::Leading as _;
+use crate::picture_viewer::{ImageViewer, ViewerHost, ViewerImage, ViewerSource};
 use crate::thumbs::{Thumb, Thumbs};
 use crate::editor::{position_at, Incoming, MarkdownEditor};
 use crate::files;
@@ -169,6 +170,8 @@ pub struct TaskView {
     /// Las imágenes de la tarea abierta, por el id de su adjunto. Se bajan
     /// una vez, al verla, y se tiran al abrir otra.
     thumbs: Thumbs,
+    /// El visor de las imágenes de la tarea, si está abierto.
+    viewer: Option<ImageViewer>,
     /// Qué identificador se acaba de copiar: su pastilla lo dice un momento
     /// con una marca en vez del icono de copiar.
     copied: Option<&'static str>,
@@ -320,6 +323,7 @@ impl TaskView {
             _pr_entered: pr_entered,
             citing: None,
             thumbs: Thumbs::default(),
+            viewer: None,
             copied: None,
             asking: None,
             decision: None,
@@ -540,7 +544,12 @@ impl TaskView {
     /// sesión, y el navegador no la tiene. Una mención no va a ningún sitio.
     pub(crate) fn follow_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(file) = Backend::core(cx).tasks().linked_attachment(url) {
-            self.open_file(file.id, file.file_name, window, cx);
+            // Una imagen se ve aquí, con zoom; lo demás, con el sistema.
+            if cac_core::is_image(&file) {
+                self.open_viewer(file.id, window, cx);
+            } else {
+                self.open_file(file.id, file.file_name, window, cx);
+            }
         } else {
             crate::links::open(url, cx);
         }
@@ -628,7 +637,8 @@ impl TaskView {
     /// que ya no son suyas. Cuáles son imágenes lo dice el core, y por él
     /// vienen: con la sesión, y sólo de este servidor.
     fn show_thumbs(&mut self, sheet: &TaskSheet, window: &mut Window, cx: &mut Context<Self>) {
-        self.thumbs.retain(|id| sheet.attachments.iter().any(|file| file.image && file.id == id));
+        let viewable = Backend::core(cx).tasks().picture_attachments();
+        self.thumbs.retain(|id| sheet.attachments.iter().any(|file| file.image && file.id == id) || viewable.iter().any(|file| file.id == id));
         for file in sheet.attachments.iter().filter(|file| file.image) {
             let id = file.id.clone();
             self.thumbs.request(file.id.clone(), move |core| async move { core.tasks().picture(&id).await }, |this: &mut Self| &mut this.thumbs, |_, _, _| {}, window, cx);
@@ -688,7 +698,7 @@ impl TaskView {
                     .border_color(border)
                     .overflow_hidden()
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, window, cx| this.open_file(open.id.clone(), open.name.clone(), window, cx)))
+                    .on_click(cx.listener(move |this, _, window, cx| this.open_viewer(open.id.clone(), window, cx)))
                     .child(body),
             )
             .children(file.cited.then(|| {
@@ -2979,6 +2989,43 @@ impl TaskView {
     }
 }
 
+impl ViewerHost for TaskView {
+    fn viewer_slot(&mut self) -> &mut Option<ImageViewer> {
+        &mut self.viewer
+    }
+
+    fn viewer_thumbs(&mut self) -> &mut Thumbs {
+        &mut self.thumbs
+    }
+
+    /// Las imágenes de la tarea y las de sus comentarios.
+    fn viewer_images(&self, cx: &App) -> Vec<ViewerImage> {
+        Backend::core(cx)
+            .tasks()
+            .picture_attachments()
+            .into_iter()
+            .map(|file| ViewerImage { source: ViewerSource::Task(file.id), name: file.file_name, author: String::new() })
+            .collect()
+    }
+
+    fn viewer_open_outside(&mut self, image: &ViewerImage, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_file(image.source.key().to_string(), image.name.clone(), window, cx);
+    }
+
+    fn viewer_save(&mut self, image: &ViewerImage, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_file(image.source.key().to_string(), image.name.clone(), window, cx);
+    }
+
+    fn viewer_notice(&self) -> Option<String> {
+        self.problem.as_ref().map(|(_, text)| text.clone())
+    }
+
+    /// Escape de la página vuelve a ser suyo.
+    fn viewer_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.page_focus.focus(window, cx);
+    }
+}
+
 impl Render for TaskView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = Backend::snapshot(cx).read(cx).task.clone();
@@ -3235,6 +3282,7 @@ impl Render for TaskView {
             .child(body)
             .children(foot)
             .children(self.render_question(cx))
+            .children(self.render_viewer(window, cx))
             .children(self.decision.as_ref().map(|(form, _)| div().id("task-decision-over").absolute().inset_0().child(form.clone())))
     }
 }
@@ -6011,8 +6059,17 @@ mod tests {
         assert_eq!(asked_for[0].headers.get("Authorization").and_then(|value| value.to_str().ok()), Some("Bearer access"));
         assert!(asked(&server, "GET", RAW).is_empty(), "bajó el PDF sin que nadie lo abriera");
 
+        // Pulsar la imagen la abre en el visor, no fuera de la app…
         click(window, "task-file-a2", cx);
+        wait_until(cx, "se abre el visor", |cx| on_screen(window, "picture-viewer-image", cx));
+        settle(cx);
+        assert!(opened.lock().unwrap().is_empty(), "se abrió con el visor del sistema sin pedirlo");
+        // …y «Abrir fuera» sí la da al sistema.
+        click(window, "picture-viewer-open", cx);
         wait_until(cx, "se le da al sistema", |_| !opened.lock().unwrap().is_empty());
+        press(window, "escape", cx);
+        assert!(!on_screen(window, "picture-viewer", cx), "Escape no cerró el visor");
+        assert!(on_screen(window, "task-page", cx), "Escape cerró también la página");
         let path = opened.lock().unwrap()[0].clone();
         assert_eq!(path.file_name().unwrap(), "captura.png");
         assert_eq!(std::fs::read(&path).unwrap(), PICTURE);
