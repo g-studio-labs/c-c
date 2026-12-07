@@ -151,7 +151,21 @@ $sync_only && exit 0
 # Mientras el comando corre, se apunta el uso: una pasada de `/mutar` dura
 # más de las dos horas del apagado. Si esta máquina se cae, deja de apuntarse
 # y lo que quedara colgado se va con la caja.
-(while sleep 300; do touch_box || true; done) >/dev/null 2>&1 &
+# Y cada hora la misma purga de antes de copiar: con varias corridas a la vez
+# `target/` crece también mientras alguien compila, y la purga del arranque no
+# volvía a pasar. Entre dos corridas no crece nada, así que no hace falta un
+# CronJob (ni aplicar el playbook). Si hay varias corridas, el candado de la
+# purga deja pasar sólo a una. Ver command-and-control-580.
+(
+  n=0
+  while sleep 300; do
+    touch_box || true
+    n=$((n + 1))
+    if ((n % 12 == 0)); then
+      kube exec -i "$POD" -- python3 - --root /work --keep "$name" <"$scripts_dir/box_sweep.py" >/dev/null 2>&1 || true
+    fi
+  done
+) >/dev/null 2>&1 &
 beat=$!
 
 # El comando va con su propio grupo de procesos y su pid apuntado: `kubectl
@@ -181,6 +195,10 @@ kube exec -i "$POD" -- setsid --wait bash -c "
   rm -rf $(printf %q "$remote_out") && mkdir -p $(printf %q "$remote_out")
   export CAC_OUT=$(printf %q "$remote_out")
   export CAC_BOX=1
+  # Cada worktree da hashes propios a nuestros crates, y su caché incremental
+  # (~1,3 GB por crate) era la mitad de lo que llenaba la caja (07-dic-2026):
+  # aquí cada worktree compila pocas veces y no la reaprovecha.
+  export CARGO_INCREMENTAL=0
   # Cada worktree compila con su propio envoltorio de rustc: ver la cabecera.
   mkdir -p /work/tmp/rustc-wrap
   ln -sfn /usr/bin/env $(printf %q "/work/tmp/rustc-wrap/$name")

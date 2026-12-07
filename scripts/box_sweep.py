@@ -36,8 +36,11 @@ build, también en uno que no recompila nada (el volumen se monta con
 
 Lo que una compilación puede estar usando no se toca, y se dice:
 - un perfil cuyo candado de cargo (`.cargo-lock`, `.cargo-build-lock`,
-  `.cargo-artifact-lock`) tiene alguien: se salta entero. Los que están libres
-  se toman mientras se purgan, así que un cargo que arranca en ese rato espera;
+  `.cargo-artifact-lock`) tiene alguien: sólo se borra de él lo que lleva más
+  de `--busy-hours` horas sin usarse. Con varios builders el candado casi
+  nunca está libre, y saltarse el perfil entero dejaba la purga sin actuar
+  nunca (07-dic-2026). Los perfiles libres se toman mientras se purgan, así
+  que un cargo que arranca en ese rato espera;
 - una unidad usada en los últimos `--recent-minutes` minutos.
 """
 
@@ -233,7 +236,7 @@ class Result:
     busy: list = field(default_factory=list)
 
 
-def sweep(root, keep, high, low, stale_days, disk, now=None, recent_minutes=60):
+def sweep(root, keep, high, low, stale_days, disk, now=None, recent_minutes=60, busy_hours=6):
     now = time.time() if now is None else now
     result = Result(dropped=drop_stale_copies(root, keep, stale_days, now))
     used, total = disk.usage()
@@ -250,10 +253,15 @@ def sweep(root, keep, high, low, stale_days, disk, now=None, recent_minutes=60):
             taken[profile] = held
     try:
         goal = low * total // 100
-        for newest, size, paths in units(list(taken)):
+        # A build holding the lock only keeps what it touched lately: it reads
+        # the fingerprint of every unit it uses when it starts.
+        candidates = [(u, recent_minutes * 60) for u in units(list(taken))]
+        candidates += [(u, busy_hours * 3600) for u in units([os.path.join(target, b) for b in result.busy])]
+        candidates.sort(key=lambda c: c[0][0])
+        for (newest, size, paths), grace in candidates:
             if used - result.freed <= goal:
                 break
-            if now - newest < recent_minutes * 60:
+            if now - newest < grace:
                 result.recent += 1
                 continue
             for p in paths:
@@ -274,12 +282,15 @@ def sweep(root, keep, high, low, stale_days, disk, now=None, recent_minutes=60):
     return result
 
 
-def describe(result, high, recent_minutes=60):
+def describe(result, high, recent_minutes=60, busy_hours=6):
     lines = []
     if result.dropped:
         lines.append(f"borré las copias de {len(result.dropped)} worktrees sin uso: {', '.join(sorted(result.dropped))}")
     if result.busy:
-        lines.append(f"no toqué {', '.join(sorted(result.busy))} de target/: una compilación lo tiene tomado")
+        lines.append(
+            f"{', '.join(sorted(result.busy))} de target/ tiene una compilación en marcha: "
+            f"sólo borré lo que lleva más de {busy_hours} h sin uso"
+        )
     if result.recent:
         lines.append(f"no toqué {result.recent} unidades de target/ usadas en los últimos {recent_minutes} minutos")
     if result.removed:
@@ -300,6 +311,7 @@ def main(argv=None):
     parser.add_argument("--low", type=int, default=50)
     parser.add_argument("--stale-days", type=int, default=14)
     parser.add_argument("--recent-minutes", type=int, default=60)
+    parser.add_argument("--busy-hours", type=int, default=6)
     args = parser.parse_args(argv)
 
     # Dos corridas que empiezan a la vez no purgan dos veces: la segunda sigue.
@@ -312,9 +324,9 @@ def main(argv=None):
 
     result = sweep(
         args.root, args.keep, args.high, args.low, args.stale_days, Disk(args.root),
-        recent_minutes=args.recent_minutes,
+        recent_minutes=args.recent_minutes, busy_hours=args.busy_hours,
     )
-    for line in describe(result, args.high, args.recent_minutes):
+    for line in describe(result, args.high, args.recent_minutes, args.busy_hours):
         say(line)
     return 0
 
