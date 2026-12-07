@@ -38,6 +38,8 @@ extern "C" {
     static kCGImagePropertyPixelHeight: Ref;
     static kCGImageDestinationLossyCompressionQuality: Ref;
     fn CGImageSourceCreateWithData(data: Ref, options: Ref) -> Ref;
+    fn CGImageSourceGetStatus(source: Ref) -> i32;
+    fn CGImageSourceGetCount(source: Ref) -> usize;
     fn CGImageSourceCopyPropertiesAtIndex(source: Ref, index: usize, options: Ref) -> Ref;
     fn CGImageSourceCreateThumbnailAtIndex(source: Ref, index: usize, options: Ref) -> Ref;
     fn CGImageDestinationCreateWithData(data: Ref, kind: Ref, count: usize, options: Ref) -> Ref;
@@ -48,6 +50,8 @@ extern "C" {
 const UTF8: u32 = 0x0800_0100;
 const SINT64: isize = 4;
 const FLOAT64: isize = 6;
+/// `kCGImageStatusComplete`.
+const IMAGE_STATUS_COMPLETE: i32 = 0;
 const QUALITY: f64 = 0.92;
 
 /// Un objeto de Core Foundation que se suelta al salir, también si algo falla
@@ -116,7 +120,15 @@ pub fn heic_to_jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
     // `Owned`; los punteros que se les pasan viven durante cada llamada.
     unsafe {
         let data = Owned::new(CFDataCreate(ptr::null(), bytes.as_ptr(), isize::try_from(bytes.len()).ok()?))?;
+        eprintln!("T data");
         let source = Owned::new(CGImageSourceCreateWithData(data.0, ptr::null()))?;
+        eprintln!("T source");
+        // Algo que no es una imagen también da un `source`: pedirle las
+        // propiedades revienta ImageIO con SIGTRAP en macOS (visto en los
+        // ejecutores de GitHub), así que sólo se sigue con uno completo.
+        if CGImageSourceGetStatus(source.0) != IMAGE_STATUS_COMPLETE || CGImageSourceGetCount(source.0) == 0 {
+            return None;
+        }
         let (width, height) = pixel_size(&source)?;
         if !cac_core::heic::pixels_fit(width, height) {
             return None;
@@ -130,14 +142,17 @@ pub fn heic_to_jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
             (kCGImageSourceCreateThumbnailWithTransform, kCFBooleanTrue),
             (kCGImageSourceThumbnailMaxPixelSize, max_pixels.0),
         ])?;
+        eprintln!("T size {width}x{height}");
         let image = Owned::new(CGImageSourceCreateThumbnailAtIndex(source.0, 0, options.0))?;
 
+        eprintln!("T decoded");
         let jpeg_type = Owned::new(CFStringCreateWithCString(ptr::null(), CStr::from_bytes_with_nul_unchecked(b"public.jpeg\0").as_ptr(), UTF8))?;
         let out = Owned::new(CFDataCreateMutable(ptr::null(), 0))?;
         let destination = Owned::new(CGImageDestinationCreateWithData(out.0, jpeg_type.0, 1, ptr::null()))?;
         let quality = number(FLOAT64, &QUALITY)?;
         let properties = dictionary(&[(kCGImageDestinationLossyCompressionQuality, quality.0)])?;
         CGImageDestinationAddImage(destination.0, image.0, properties.0);
+        eprintln!("T added");
         if !CGImageDestinationFinalize(destination.0) {
             return None;
         }
