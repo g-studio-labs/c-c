@@ -6,8 +6,9 @@
 //! `DocIndex.tsx`. El documento que se abra desde aquí se lee con lo de
 //! siempre (`docs`): este módulo sólo decide qué se pinta alrededor.
 //!
-//! Qué se queda fuera, todavía: los `.md` de los repos de cada espacio
-//! (`RepoDocsBranch`) y, en el árbol, crear, mover o tirar páginas.
+//! Los `.md` de los repos de cada espacio (`RepoDocsBranch`) cuelgan del
+//! espacio como repo, carpetas y ficheros (ver `repo_docs`). Qué se queda
+//! fuera, todavía: en el árbol, crear, mover o tirar páginas.
 
 use std::collections::{HashMap, HashSet};
 
@@ -27,6 +28,12 @@ pub enum DocTreeItem {
     Home,
     /// Una página de un documento.
     Page,
+    /// Un repo atado al espacio. Su `id` es la clave de plegado.
+    Repo,
+    /// Una carpeta de un repo. Su `id` es la clave de plegado.
+    RepoDir,
+    /// Un `.md` de un repo; su `id` es el del fichero.
+    RepoFile,
 }
 
 /// Una fila del árbol de Documentación, lista para pintar.
@@ -155,13 +162,16 @@ impl DocsState {
             }
             any
         }
-        fn visit(state: &DocsState, node: &DocNode, hit: &dyn Fn(&str) -> bool, keep: &mut HashSet<String>) -> bool {
+        fn visit(state: &DocsState, node: &DocNode, hit: &dyn Fn(&str) -> bool, query_lower: &str, keep: &mut HashSet<String>) -> bool {
             let mut any = hit(node.name);
+            if node.kind == NodeKind::Space && state.repo_docs_hit(node.id, &query_lower) {
+                any = true;
+            }
             if let Some(pages) = state.known_pages(node.kind, node.id) {
                 any |= pages_hit(pages, None, &mut Vec::new(), hit, keep);
             }
             for child in &node.children {
-                any |= visit(state, child, hit, keep);
+                any |= visit(state, child, hit, query_lower, keep);
             }
             if any {
                 keep.insert(doc_key(node.kind, node.id));
@@ -169,7 +179,7 @@ impl DocsState {
             any
         }
         for node in nodes {
-            visit(self, node, &hit, &mut keep);
+            visit(self, node, &hit, &query, &mut keep);
         }
         Some(keep)
     }
@@ -178,9 +188,11 @@ impl DocsState {
     /// hasta el documento abierto, él incluido. Nada más; un árbol con todo
     /// abierto es una lista de doscientas filas.
     fn open_by_default(&self, nodes: &[DocNode]) -> HashSet<String> {
-        match &self.target {
-            Some(target) => node_path(nodes, target.kind, &target.id).into_iter().collect(),
-            None => HashSet::new(),
+        match (&self.target, &self.repo_open) {
+            (Some(target), _) => node_path(nodes, target.kind, &target.id).into_iter().collect(),
+            // El fichero de un repo cuelga de su espacio: abierto para que se vea.
+            (None, Some(doc)) if !doc.space_id.is_empty() => HashSet::from([doc_key(NodeKind::Space, &doc.space_id)]),
+            _ => HashSet::new(),
         }
     }
 
@@ -194,7 +206,7 @@ impl DocsState {
         let visible = self.filter_keys(&nodes, query);
         let defaults = self.open_by_default(&nodes);
         let mut rows = Vec::new();
-        let walk = Walk { state: self, marks: &tree.doc_marks, visible: visible.as_ref(), defaults: &defaults, locale };
+        let walk = Walk { state: self, marks: &tree.doc_marks, visible: visible.as_ref(), defaults: &defaults, locale, query };
         for node in nodes.iter().filter(|node| walk.shows(&doc_key(node.kind, node.id))) {
             walk.node(node, node, 0, &mut rows);
         }
@@ -208,6 +220,7 @@ struct Walk<'a> {
     visible: Option<&'a HashSet<String>>,
     defaults: &'a HashSet<String>,
     locale: Locale,
+    query: &'a str,
 }
 
 impl Walk<'_> {
@@ -224,7 +237,8 @@ impl Walk<'_> {
         let peeked = state.peeked.get(&key).is_some_and(|pages| !pages.is_empty());
         let has_pages = active || mark.and_then(|mark| mark.pages).unwrap_or(0) > 0 || peeked;
         let children: Vec<&DocNode> = node.children.iter().filter(|child| self.shows(&doc_key(child.kind, child.id))).collect();
-        let expandable = has_pages || !children.is_empty();
+        let repos = node.kind == NodeKind::Space && state.has_repo_docs(node.id);
+        let expandable = has_pages || !children.is_empty() || repos;
         let open = expandable && (filtering || state.node_folds.get(&key).copied().unwrap_or_else(|| self.defaults.contains(&key)));
         // Con su rama abierta, el fondo va en la portada o la página que se
         // lee, debajo; aquí sólo la negrita.
@@ -269,8 +283,47 @@ impl Walk<'_> {
                 self.pages(node, pages, active, depth + 1, rows);
             }
         }
+        if repos {
+            self.repos(node, depth + 1, rows);
+        }
         for child in children {
             self.node(space, child, depth + 1, rows);
+        }
+    }
+
+    /// Los repos del espacio: cada uno con su árbol de carpetas.
+    fn repos(&self, space: &DocNode, depth: u32, rows: &mut Vec<DocTreeRow>) {
+        use crate::repo_docs::RepoRowKind;
+        let state = self.state;
+        let query = self.query;
+        let reading = state.repo_target.as_deref();
+        let row = |item: DocTreeItem, id: &str, title: &str, depth: u32, expandable: bool, open: bool, active: bool| DocTreeRow {
+            item,
+            id: id.to_string(),
+            owner_kind: space.kind,
+            owner_id: space.id.to_string(),
+            title: title.to_string(),
+            depth,
+            expandable,
+            open,
+            active,
+            on_path: false,
+            written: false,
+            color: String::new(),
+            hue: 0,
+        };
+        for (key, group, below) in state.repo_rows(space.id, query) {
+            let open = !below.is_empty();
+            rows.push(row(DocTreeItem::Repo, &key, &group.full_name, depth, true, open, false));
+            for (offset, kind) in below {
+                match kind {
+                    RepoRowKind::Dir { key, name, open } => rows.push(row(DocTreeItem::RepoDir, &key, &name, depth + 1 + offset, true, open, false)),
+                    RepoRowKind::File { id, title, path } => {
+                        let title = if title.trim().is_empty() { path } else { title };
+                        rows.push(row(DocTreeItem::RepoFile, &id, &title, depth + 1 + offset, false, false, reading == Some(id.as_str())));
+                    }
+                }
+            }
         }
     }
 
@@ -505,6 +558,9 @@ impl Docs {
         let has_pages = tree.doc_marks.get(&key).and_then(|mark| mark.pages).unwrap_or(0) > 0;
         if open && !is_open_doc && has_pages {
             self.peek_pages(kind, id).await;
+        }
+        if open && kind == NodeKind::Space {
+            self.fetch_repo_docs(id, false).await;
         }
     }
 
