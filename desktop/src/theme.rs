@@ -508,7 +508,7 @@ mod tests {
             assert_eq!(theme.tokens.button_primary.color, Hsla::from(rgb(0x20D9E8)));
             assert_eq!(theme.tokens.sidebar.color, Hsla::from(rgb(0x16161A)));
             assert_eq!(theme.button_primary_foreground, Hsla::from(rgb(0x0B0B0E)));
-            assert_eq!(theme.group_box, Hsla::from(rgb(0x222228)));
+            assert_eq!(theme.group_box, Hsla::from(rgb(0x202026)));
             assert_eq!(theme.danger, Hsla::from(rgb(0xFB7185)));
             assert_eq!(theme.sidebar, Hsla::from(rgb(0x16161A)));
 
