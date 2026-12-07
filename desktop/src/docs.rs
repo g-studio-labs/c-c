@@ -300,7 +300,7 @@ impl ReadingRows {
                 .max_w(px(READING_MEASURE))
                 .mx_auto()
                 .when(at > 0, |this| this.pt_2())
-                .child(DocsView::render_decision(self.decisions[at].clone(), self.notes[at].clone(), cx))
+                .child(DocsView::render_decision(self.decisions[at].clone(), self.notes[at].clone(), self.me.clone(), cx))
                 .into_any_element(),
             ReadingRow::Templates => DocsView::render_templates(self.node.clone(), self.me.clone(), cx).into_any_element(),
             ReadingRow::IncidentsHead => div()
@@ -393,6 +393,7 @@ pub struct DocsView {
     wanted_manage: Option<(ManageWhat, Option<String>)>,
     /// «Registrar una decisión», mientras está abierto.
     decision: Option<(Entity<crate::decision_form::DecisionForm>, Subscription)>,
+    linking: Option<(Entity<crate::decision_links::DecisionLinker>, Subscription)>,
     /// El panel de respuestas de la página que se lee.
     responses: Option<(Entity<PointsPanel>, Subscription)>,
     /// Los gestos de la revisión, bajo la cabecera. Se crea la primera vez
@@ -493,6 +494,7 @@ impl DocsView {
             manage: None,
             wanted_manage: None,
             decision: None,
+            linking: None,
             responses: None,
             review: None,
             blank_for: None,
@@ -507,6 +509,23 @@ impl DocsView {
             cx.notify();
         });
         self.decision = Some((form, closed));
+        cx.notify();
+    }
+
+    /// El selector de a qué enlazar una decisión, o, con `link`, la pregunta de quitarlo.
+    fn open_linker(&mut self, decision_id: String, link: Option<cac_core::DecisionLinkRow>, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::decision_links::{DecisionLinker, LinkerClosed};
+        let dialog = cx.new(|cx| match link {
+            Some(link) => DecisionLinker::removing(decision_id, link, cx),
+            None => DecisionLinker::adding(decision_id, window, cx),
+        });
+        let closed = cx.subscribe(&dialog, |this, _, _: &LinkerClosed, cx| {
+            this.linking = None;
+            cx.notify();
+        });
+        let focus = dialog.focus_handle(cx);
+        window.focus(&focus, cx);
+        self.linking = Some((dialog, closed));
         cx.notify();
     }
 
@@ -1366,7 +1385,7 @@ impl DocsView {
     /// un agente y su etiqueta; el título; si cambió, cuál la sustituye o a
     /// cuál sustituye; el porqué, tal cual se escribió; y de dónde salió. La
     /// que otra dejó sin efecto queda tachada, no se borra.
-    fn render_decision(decision: DocDecision, note: Option<String>, cx: &App) -> impl IntoElement {
+    fn render_decision(decision: DocDecision, note: Option<String>, me: WeakEntity<Self>, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
         let (muted, border, chip) = (theme.muted_foreground, theme.border, theme.muted);
         let when = decision.decided_on(locale(cx));
@@ -1375,6 +1394,7 @@ impl DocsView {
         let body = (!decision.body.trim().is_empty()).then(|| div().mt_1().leading_sm().text_color(muted).child(decision.body.trim().to_string()));
         let via_agent = decision.via_agent().then(|| div().flex().items_center().gap_1().child(Icon::new(Lucide::Bot).size_3()).child(tr(cx, "work:decisions.viaAgent")));
         let link = origin.link.clone();
+        let applies = Self::render_decision_links(&decision, me, cx);
         let origin_icon = if origin.from_task {
             Some(Lucide::SquareCheck)
         } else if origin.from_message {
@@ -1408,6 +1428,7 @@ impl DocsView {
             .child(div().mt_1().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).when(superseded, |this| this.line_through()).child(decision.title))
             .children(note.map(|note| div().id(SharedString::from(format!("doc-decision-note-{}", decision.id))).aria_label(note.clone()).mt_1().leading_xs().text_color(muted).child(note).test_support()))
             .children(body)
+            .children(applies)
             .child(
                 div()
                     .id(SharedString::from(format!("doc-decision-origin-{}", decision.id)))
@@ -1430,6 +1451,66 @@ impl DocsView {
                     })
                     .test_support(),
             )
+    }
+
+    /// A qué se aplica una decisión, con quitar y enlazar (`DecisionLinks.tsx`).
+    /// Un backend que no manda `links` no ofrece lo que no puede hacer.
+    fn render_decision_links(decision: &DocDecision, me: WeakEntity<Self>, cx: &App) -> Option<Div> {
+        let links = decision.links.as_ref()?;
+        let theme = cx.theme();
+        let (muted, border) = (theme.muted_foreground, theme.border);
+        let loc = locale(cx);
+        let id = decision.id.clone();
+        let chips = links.iter().map(|link| {
+            let (me, decision_id, row) = (me.clone(), id.clone(), link.clone());
+            let label = link.label(loc);
+            div()
+                .id(SharedString::from(format!("doc-decision-link-{}", link.id)))
+                .test_support()
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_1p5()
+                .py_0p5()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(border)
+                .leading_xs()
+                .when(link.section_removed, |this| this.line_through().opacity(0.6))
+                .aria_label(label.clone())
+                .child(Icon::new(if link.kind == "task" { Lucide::SquareCheck } else { Lucide::Hash }).size_3())
+                .child(label)
+                .child(
+                    div()
+                        .id(SharedString::from(format!("doc-decision-unlink-{}", link.id)))
+                        .test_support()
+                        .cursor_pointer()
+                        .aria_label(tr(cx, "work:decisions.unlink"))
+                        .text_color(muted)
+                        .child(Icon::new(Lucide::X).size_3())
+                        .on_click(move |_, window, cx| {
+                            let (decision_id, row) = (decision_id.clone(), row.clone());
+                            me.update(cx, |this, cx| this.open_linker(decision_id, Some(row), window, cx)).ok();
+                        }),
+                )
+        });
+        let (add_me, add_id) = (me.clone(), id.clone());
+        Some(
+            div().mt_2().flex().flex_wrap().items_center().gap_1().leading_xs().text_color(muted)
+                .children((!links.is_empty()).then(|| div().mr_1().child(tr(cx, "work:decisions.appliesTo"))))
+                .children(chips)
+                .child(
+                    ghost_button("doc-decision-link", Lucide::Link2, tr(cx, "work:decisions.link"), cx)
+                        .id(SharedString::from(format!("doc-decision-link-add-{}", decision.id)))
+                        .h_6()
+                        .cursor_pointer()
+                        .on_click(move |_, window, cx| {
+                            let decision_id = add_id.clone();
+                            add_me.update(cx, |this, cx| this.open_linker(decision_id, None, window, cx)).ok();
+                        })
+                        .test_support(),
+                ),
+        )
     }
 
     /// Por dónde empezar un documento vacío (`TemplatePicker.tsx`): cuatro
@@ -2386,6 +2467,7 @@ impl Render for DocsView {
             .children(share_link)
             .children(manage)
             .children(self.decision.as_ref().map(|(form, _)| div().id("doc-decision-over").absolute().inset_0().child(form.clone())))
+            .children(self.linking.as_ref().map(|(dialog, _)| div().id("doc-linker-over").absolute().inset_0().child(dialog.clone())))
     }
 }
 
@@ -4039,6 +4121,103 @@ mod tests {
         server.mount(get_task());
         click(window, "doc-decision-origin-d1", cx);
         wait_until(cx, "la tarea de origen se abre", |cx| cx.update(|cx| Backend::snapshot(cx).read(cx).task.task_id.as_deref() == Some(TASK)));
+        stop(cx);
+    }
+
+    /// Enlazar una decisión ya registrada: el selector enseña dónde vive cada
+    /// sección, y lo elegido viaja a la ruta de enlaces de esa decisión, con
+    /// las tareas y las secciones por separado.
+    ///
+    /// Roturas que atrapa: enlazar a otra decisión; mandar las secciones
+    /// como tareas; que «Enlazar» con nada elegido mande algo; que el
+    /// diálogo siga abierto tras enlazar.
+    #[gpui_kit::test]
+    fn an_existing_decision_links_a_section_from_the_picker(cx: &mut TestAppContext) {
+        let (server, kept) = server("member");
+        kept.lock().unwrap().decisions = json!([{ "id": "d1", "title": "Usar REST", "body": "", "decidedAt": "2026-09-30T00:00:00Z", "origin": "doc", "links": [] }]);
+        server.mount(Mock::given(method("GET")).and(path("/api/v1/docs/sections")).respond_with(ok(json!([{ "id": "s9", "heading": "Desplegar", "tab": "runbook", "ownerName": "Producto" }]))));
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/docs/decisions/d1/links")).respond_with(ok(json!({}))));
+        let (window, _) = open(&server, 1400., cx);
+        click(window, "doc-tab-decisions", cx);
+        wait_until(cx, "se lee el registro", |cx| on_screen(window, "doc-decision-link-add-d1", cx));
+        click(window, "doc-decision-link-add-d1", cx);
+        // La pausa del buscador corre en el reloj simulado de la prueba.
+        cx.executor().advance_clock(std::time::Duration::from_millis(400));
+        wait_until(cx, "el selector ofrece la sección", |cx| on_screen(window, "decision-linker-row-0", cx));
+        assert_eq!(label_of(window, "decision-linker-row-0", cx), "Producto › Runbook › Desplegar");
+        click(window, "decision-linker-confirm", cx);
+        assert!(writes(&server).is_empty(), "enlazó sin elegir nada");
+        click(window, "decision-linker-row-0", cx);
+        click(window, "decision-linker-confirm", cx);
+        wait_until(cx, "viaja a los enlaces de la decisión", |_| !writes(&server).is_empty());
+        assert_eq!(writes(&server), vec![("POST".to_string(), "/api/v1/docs/decisions/d1/links".to_string(), json!({ "taskIds": [], "sectionIds": ["s9"] }))]);
+        wait_until(cx, "el selector se cierra", |cx| !on_screen(window, "decision-linker", cx));
+        stop(cx);
+    }
+
+    /// Quitar un enlace pregunta antes, y sólo borra ese enlace de esa
+    /// decisión; una decisión sin `links` (un backend viejo) no ofrece enlazar.
+    ///
+    /// Roturas que atrapa: borrar sin preguntar; que «Cancelar» borre; borrar
+    /// otro enlace; ofrecer enlazar donde el servidor no lo sabe.
+    #[gpui_kit::test]
+    fn removing_a_link_asks_first_and_deletes_only_that_one(cx: &mut TestAppContext) {
+        let (server, kept) = server("member");
+        kept.lock().unwrap().decisions = json!([
+            { "id": "d1", "title": "Usar REST", "decidedAt": "2026-09-30T00:00:00Z", "origin": "doc", "links": [
+                { "id": "l1", "kind": "task", "taskId": TASK, "taskRef": "command-and-control-9", "taskTitle": "Subir el backend" },
+                { "id": "l2", "kind": "section", "heading": "Desplegar", "sectionRemoved": true },
+            ] },
+            { "id": "d2", "title": "Sin enlaces en el servidor", "decidedAt": "2026-09-29T00:00:00Z", "origin": "doc" },
+        ]);
+        server.mount(Mock::given(method("DELETE")).and(path("/api/v1/docs/decisions/d1/links/l1")).respond_with(ok(json!({}))));
+        let (window, _) = open(&server, 1400., cx);
+        click(window, "doc-tab-decisions", cx);
+        wait_until(cx, "se leen los enlaces", |cx| on_screen(window, "doc-decision-link-l1", cx));
+        assert_eq!(label_of(window, "doc-decision-link-l1", cx), "command-and-control-9 Subir el backend");
+        assert_eq!(label_of(window, "doc-decision-link-l2", cx), "Desplegar (ya no está en el documento)");
+        assert!(!on_screen(window, "doc-decision-link-add-d2", cx), "ofrece enlazar sin que el servidor lo sepa");
+
+        click(window, "doc-decision-unlink-l1", cx);
+        assert!(on_screen(window, "decision-linker", cx));
+        assert_eq!(label_of(window, "decision-linker-body", cx), "La decisión dejará de decir que se aplica a «command-and-control-9 Subir el backend». Queda apuntado quién lo quitó y cuándo.");
+        assert!(writes(&server).is_empty(), "borró sin confirmar");
+        click(window, "decision-linker-cancel", cx);
+        assert!(!on_screen(window, "decision-linker", cx));
+        assert!(writes(&server).is_empty(), "Cancelar borró");
+
+        click(window, "doc-decision-unlink-l1", cx);
+        click(window, "decision-linker-confirm", cx);
+        wait_until(cx, "se borra ese enlace", |_| !writes(&server).is_empty());
+        assert_eq!(writes(&server), vec![("DELETE".to_string(), "/api/v1/docs/decisions/d1/links/l1".to_string(), Value::Null)]);
+        stop(cx);
+    }
+
+    /// «Registrar una decisión», al pie del registro, abre el formulario y la
+    /// manda al documento abierto como escrita ahí.
+    ///
+    /// Roturas que atrapa: el botón sin formulario; registrar en otro nodo
+    /// o sin su procedencia; guardar con el título vacío.
+    #[gpui_kit::test]
+    fn the_record_foot_registers_a_decision_in_the_open_doc(cx: &mut TestAppContext) {
+        let (server, _) = server("member");
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/docs/space/a/decisions")).respond_with(ok(json!({}))));
+        let (window, _) = open(&server, 1400., cx);
+        click(window, "doc-tab-decisions", cx);
+        wait_until(cx, "el pie ofrece registrar", |cx| on_screen(window, "doc-record-decision", cx));
+        click(window, "doc-record-decision", cx);
+        assert!(on_screen(window, "decision-dialog", cx));
+        click(window, "decision-save", cx);
+        assert!(writes(&server).is_empty(), "guardó sin título");
+        type_in(window, "decision-title", "Sin colas", cx);
+        click(window, "decision-save", cx);
+        wait_until(cx, "viaja al documento", |_| !writes(&server).is_empty());
+        let sent = writes(&server);
+        assert_eq!(sent[0].0, "POST");
+        assert_eq!(sent[0].1, "/api/v1/docs/space/a/decisions");
+        assert_eq!(sent[0].2["title"], "Sin colas");
+        assert_eq!(sent[0].2["origin"], "doc");
+        wait_until(cx, "el formulario se cierra", |cx| !on_screen(window, "decision-dialog", cx));
         stop(cx);
     }
 

@@ -30,6 +30,7 @@ mod crash_log;
 mod crash_report;
 mod connect;
 mod decision_form;
+mod decision_links;
 mod diagrams;
 mod doc_manage;
 mod doc_points;
