@@ -158,7 +158,10 @@ type RequestBody struct {
 	// decide: de 2 a 4 opciones, la recomendada primero.
 	Question string          `json:"question,omitempty"`
 	Options  []RequestOption `json:"options,omitempty"`
-	// run: qué correr, dónde, qué debe salir (Expected) y cómo deshacerlo.
+	// run: qué correr, dónde, qué debe salir (Expected) y cómo deshacerlo. Un
+	// paso manual (crear algo en el panel de un proveedor) no es un comando:
+	// va en Steps y no en Command, se lee como lista y no pide «Output»
+	// (command-and-control-530).
 	Command string `json:"command,omitempty"`
 	Where   string `json:"where,omitempty"`
 	Undo    string `json:"undo,omitempty"`
@@ -287,8 +290,16 @@ func (b RequestBody) Normalize(kind RequestKind) (RequestBody, error) {
 		}
 	case RequestRun:
 		out = RequestBody{Command: t(b.Command), Where: t(b.Where), Expected: t(b.Expected), Undo: t(b.Undo)}
-		if out.Command == "" || out.Where == "" || out.Expected == "" {
-			return out, bodyErr("run needs command, where (which machine or directory) and expected (what should come out)")
+		for _, s := range b.Steps {
+			if s = t(s); s != "" {
+				out.Steps = append(out.Steps, s)
+			}
+		}
+		if len(out.Steps) > 0 && out.Command != "" {
+			return out, bodyErr("run takes either command (something to paste and run) or steps (things to do by hand), not both")
+		}
+		if (out.Command == "" && len(out.Steps) == 0) || out.Where == "" || out.Expected == "" {
+			return out, bodyErr("run needs command (or steps, for manual actions), where (which machine, directory or screen) and expected (what should come out)")
 		}
 	case RequestObtain:
 		out = RequestBody{What: t(b.What), From: t(b.From)}
@@ -388,7 +399,7 @@ type RequestAnswer struct {
 	ScreenshotURL string `json:"screenshotUrl,omitempty"`
 	// decide: la etiqueta de la opción elegida.
 	Option string `json:"option,omitempty"`
-	// run: lo que salió, pegado.
+	// run: lo que salió, pegado (con pasos a mano, sólo la nota).
 	Output string `json:"output,omitempty"`
 	Note   string `json:"note,omitempty"`
 }

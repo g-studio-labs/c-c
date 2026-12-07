@@ -115,6 +115,16 @@ describe("contestar un pedido", () => {
     await waitFor(() => expect(sent()).toEqual([["/api/v1/requests/req-7k2m9x/answer", { output: "ok" }]]));
   });
 
+  it("ejecutar con pasos a mano: lista numerada, sin comando ni «Output», manda la nota", async () => {
+    mount({ ...base("run"), body: { steps: ["Abre el panel", "Crea la organización"], where: "Panel", expected: "Aparece" } });
+    expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Abre el panel", "Crea la organización"]);
+    expect(screen.queryByRole("button", { name: "Copy the command" })).toBeNull();
+    expect(screen.queryByLabelText("Output (paste what came out)")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Note (optional)"), { target: { value: "hecho" } });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(sent()).toEqual([["/api/v1/requests/req-7k2m9x/answer", { note: "hecho" }]]));
+  });
+
   it("el ID se copia con un clic", async () => {
     mount({ ...base("obtain"), body: { what: "la llave", from: "Bea" } });
     fireEvent.click(screen.getByRole("button", { name: "Copy the ID req-7k2m9x" }));

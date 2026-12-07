@@ -160,3 +160,27 @@ func TestARequestCarriesTextFilesWithinLimits(t *testing.T) {
 		t.Errorf("justo en el límite pasa: %v", err)
 	}
 }
+
+// Un «run» de pasos a mano (command-and-control-530) lleva Steps en vez de
+// Command: se acepta, se limpia, y no se mezcla con un comando.
+//
+// Roturas que atrapa: seguir exigiendo un comando para un paso manual, perder
+// los pasos al normalizar, o aceptar comando y pasos a la vez.
+func TestARunRequestAcceptsManualStepsInsteadOfACommand(t *testing.T) {
+	got, err := RequestBody{Steps: []string{" Abre el panel ", "", "Crea la organización"}, Where: "Panel del proveedor", Expected: "La organización aparece"}.Normalize(RequestRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Steps) != 2 || got.Steps[0] != "Abre el panel" || got.Command != "" {
+		t.Fatalf("pasos limpios y sin comando: %+v", got)
+	}
+	for why, b := range map[string]RequestBody{
+		"both":       {Command: "make", Steps: []string{"a"}, Where: "w", Expected: "e"},
+		"neither":    {Where: "w", Expected: "e"},
+		"blank only": {Steps: []string{" "}, Where: "w", Expected: "e"},
+	} {
+		if _, err := b.Normalize(RequestRun); err == nil {
+			t.Errorf("%s: tenía que rechazarse", why)
+		}
+	}
+}

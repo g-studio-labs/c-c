@@ -387,8 +387,11 @@ func (s *RequestService) AnswerFromBasecamp(orgID, taskID, userID, text string) 
 	}
 	q := textual[0]
 	a := domain.RequestAnswer{Note: text}
-	if q.Kind == domain.RequestRun {
-		// Lo que se pega en un «correr» es lo que salió del comando.
+	var qb domain.RequestBody
+	_ = json.Unmarshal(q.Body, &qb)
+	if q.Kind == domain.RequestRun && len(qb.Steps) == 0 {
+		// Lo que se pega en un «correr» es lo que salió del comando; con pasos
+		// a mano no salió nada: es una nota.
 		a = domain.RequestAnswer{Output: text}
 	}
 	if _, err := s.answerVia(q, userID, domain.AnsweredViaBasecamp, a); err != nil {
