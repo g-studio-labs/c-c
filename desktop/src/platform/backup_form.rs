@@ -205,7 +205,7 @@ impl BackupFormDialog {
             }))
     }
 
-    fn help_panel(&self, help: &'static str, cx: &App) -> Option<Stateful<Div>> {
+    fn help_panel(&self, help: &'static str, cx: &App) -> Option<AnyElement> {
         if !self.help_open.contains(help) {
             return None;
         }
@@ -228,7 +228,8 @@ impl BackupFormDialog {
                 .when(has_example, |panel| {
                     panel.child(div().flex().items_center().gap_1().text_color(muted).child(format!("{}:", tr(cx, "common:backups.help.example"))).child(div().px_1().rounded(px(3.)).bg(code).font_family(mono).child(example)))
                 })
-                .test_support(),
+                .test_support()
+                .into_any_element(),
         )
     }
 

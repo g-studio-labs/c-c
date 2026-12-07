@@ -6066,13 +6066,16 @@ mod tests {
     }
 
     impl crate::platform::secret_refs::OnePassword for FakeOnePassword {
-        fn check(&self, op_ref: &str) -> Result<(), String> {
+        fn check(&self, op_ref: &str, _: &std::collections::HashMap<String, String>) -> Result<(), String> {
             if self.unreadable.iter().any(|bad| bad == op_ref) { Err("1Password está bloqueado".into()) } else { Ok(()) }
+        }
+        fn env_names(&self, _: &str) -> Result<Vec<String>, String> {
+            Ok(Vec::new())
         }
         fn item_fields(&self, item: &str) -> Result<Vec<(String, String)>, String> {
             Ok(vec![("api key".into(), format!("{item}/api key")), ("smtp pass".into(), format!("{item}/smtp pass"))])
         }
-        fn rotate(&self, _: &cac_ops::secrets::SshTarget, service: &str, refs: &[cac_ops::secrets::SecretRef], command: Option<&str>, progress: Box<dyn Fn(&'static str, usize, usize) + Send>) -> Result<crate::platform::secret_refs::Rotated, String> {
+        fn rotate(&self, _: &cac_ops::secrets::SshTarget, service: &str, refs: &[cac_ops::secrets::SecretRef], _: &std::collections::HashMap<String, String>, command: Option<&str>, progress: Box<dyn Fn(&'static str, usize, usize) + Send>) -> Result<crate::platform::secret_refs::Rotated, String> {
             progress("read", refs.len(), refs.len());
             self.rotated.lock().unwrap().push((service.into(), refs.iter().map(|r| r.name.clone()).collect(), command.map(str::to_string)));
             Ok(crate::platform::secret_refs::Rotated { items: refs.iter().map(|r| (r.name.clone(), format!("{}_v2", r.name), true)).collect(), updated: true })
