@@ -592,3 +592,46 @@ func TestTheFirstReleaseOfALineOnlyInheritsWhatItCarries(t *testing.T) {
 		t.Errorf("publicados: %v, se esperaba %v (C no va en la desktop-v0.1.0)", got, want)
 	}
 }
+
+func (f *artifactFixture) releasedLines(itemID string) []string {
+	var out []string
+	for _, c := range f.comments(itemID) {
+		if strings.HasPrefix(c.SourceKey, "gh:release:") {
+			out = append(out, c.Body)
+		}
+	}
+	return out
+}
+
+// La línea «Released in» del hilo sale cuando la tarea pasa a `shipped`, no
+// con cada etiqueta que lleva alguno de sus commits (command-and-control-528).
+// Una tarea con un commit de la nativa y otro de la app no recibe línea con la
+// `v*` que sólo lleva el segundo, y la recibe, una sola vez, con la primera
+// `desktop-v*`, que hereda el de la nativa de una `v*` de antes.
+//
+// Roturas que atrapa: anunciar por etiqueta (línea con la v1.36.0 sin que la
+// tarea haya salido), no contar los commits heredados (la primera desktop-v*
+// no avisaría nunca) y repetir la línea en la reentrega.
+func TestTheReleasedLineFollowsWhenTheTaskShips(t *testing.T) {
+	f := artifactSetup(t)
+	desk, app := cacSha('a'), cacSha('b')
+	f.hook(t, "push", "d-p1", cacPush(desk, "feat: nativa cac#12", "desktop/x.rs"))
+	f.hook(t, "push", "d-p2", cacPush(app, "feat: app cac#12", "app/x.ts"))
+	day := time.Date(2026, 11, 25, 3, 0, 0, 0, time.UTC)
+	f.release(t, "v1.35.0", day, desk)
+	f.gh.compare["v1.35.0...v1.36.0"] = []string{app}
+
+	f.hook(t, "release", "d-r1", cacReleaseEvent("v1.36.0", day.Add(time.Hour)))
+	if got := f.releasedLines("it-1"); len(got) != 0 {
+		t.Fatalf("línea con una v* que no termina la tarea: %v", got)
+	}
+
+	f.gh.compare["v1.36.0...desktop-v0.1.0"] = []string{}
+	f.gh.compare["desktop-v0.1.0...v1.36.0"] = []string{app}
+	f.hook(t, "release", "d-r2", cacReleaseEvent("desktop-v0.1.0", day.Add(2*time.Hour)))
+	f.hook(t, "release", "d-r2b", cacReleaseEvent("desktop-v0.1.0", day.Add(2*time.Hour)))
+	got := f.releasedLines("it-1")
+	if len(got) != 1 || !strings.Contains(got[0], "desktop-v0.1.0") {
+		t.Fatalf("líneas tras la desktop-v0.1.0: %v", got)
+	}
+}

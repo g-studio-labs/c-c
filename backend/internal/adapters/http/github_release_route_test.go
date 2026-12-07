@@ -171,15 +171,24 @@ func TestAPublishedReleaseMarksItsCommitsAndTellsTheirTasksOnce(t *testing.T) {
 	if r := byKey[shaRel3]; r != nil {
 		t.Errorf("un commit que no salió dice que sí: %+v", r)
 	}
-	lines := f.releasedLines("it-1")
-	if len(lines) != 1 || !strings.Contains(lines[0], "v1.1.0") || !strings.Contains(lines[0], "1 commit ") {
-		t.Errorf("la tarea no recibió una línea, y una sola: %q", lines)
+	// La línea sale cuando la tarea queda entera fuera (command-and-control-528):
+	// con un commit todavía sin publicar no hay línea.
+	if lines := f.releasedLines("it-1"); len(lines) != 0 {
+		t.Errorf("línea con un commit de la tarea sin publicar: %q", lines)
 	}
 	if n := f.gh.asked("GET /repos/dwit/api/compare/"); n != 1 {
 		t.Errorf("una reentrega volvió a preguntar a GitHub (%d compare)", n)
 	}
 	if n := f.count("releases"); n != 2 {
 		t.Errorf("%d releases, se esperaban 2", n)
+	}
+	f.gh.compare["v1.1.0...v1.2.0"] = []string{shaRel3}
+	next := releaseEvent("published", "v1.2.0", day.Add(48*time.Hour), false, false)
+	f.hook(t, "release", "d-r3", next)
+	f.hook(t, "release", "d-r4", next)
+	lines := f.releasedLines("it-1")
+	if len(lines) != 1 || !strings.Contains(lines[0], "v1.2.0") || !strings.Contains(lines[0], "1 commit ") {
+		t.Errorf("la tarea no recibió una línea, y una sola, al salir entera: %q", lines)
 	}
 	if lines := f.releasedLines("it-2"); len(lines) != 0 {
 		t.Errorf("se escribió en la tarea de otra org: %q", lines)
