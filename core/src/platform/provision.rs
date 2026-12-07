@@ -435,9 +435,31 @@ pub fn can_approve(request: &ProvisioningRequest, server_name: &str, typed: &str
     !(request.has_red_flag() && !acknowledged)
 }
 
-/// El comando con el que se corre una autorizada desde una terminal.
-pub fn grant_command(server_name: &str, request_id: &str) -> String {
-    format!("cac provision run --server '{}' --grant {request_id}", server_name.replace('\'', "'\\''"))
+fn shell_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// El comando con el que se corre una autorizada desde una terminal. No hay
+/// `cac` en el PATH: el CLI vive en la AppImage de Tauri; `folder` es el
+/// proyecto Ansible, porque sin él busca en el directorio actual.
+pub fn grant_command(server_name: &str, request_id: &str, folder: &str) -> String {
+    let folder = if folder.is_empty() { String::new() } else { format!(" --folder {}", shell_quote(folder)) };
+    format!("~/cac.AppImage provision run --server {} --grant {request_id}{folder}", shell_quote(server_name))
+}
+
+/// Por qué «Correr ahora» no puede correr aquí, como clave de texto; `None` si puede.
+pub fn run_blocker(can_run: bool, v2: bool, has_ansible: bool, busy: bool) -> Option<&'static str> {
+    if !can_run {
+        Some("common:provisionRequests.blocked.permission")
+    } else if !v2 {
+        Some("common:provisionRequests.blocked.manifest")
+    } else if !has_ansible {
+        Some("common:provisionRequests.blocked.ansible")
+    } else if busy {
+        Some("common:provisionRequests.blocked.busy")
+    } else {
+        None
+    }
 }
 
 // ─── El manifiesto ───────────────────────────────────────────────────────────
@@ -1454,7 +1476,24 @@ mod tests {
     /// comando de la terminal.
     #[test]
     fn the_grant_command_quotes_the_server() {
-        assert_eq!(grant_command("o'neil", "r1"), "cac provision run --server 'o'\\''neil' --grant r1");
+        assert_eq!(grant_command("o'neil", "r1", ""), "~/cac.AppImage provision run --server 'o'\\''neil' --grant r1");
+    }
+
+    /// Rotura que atrapa: un comando que no lleva el proyecto Ansible, o que lo
+    /// deja sin comillas cuando la ruta tiene espacios.
+    #[test]
+    fn the_grant_command_carries_the_quoted_project_folder() {
+        assert_eq!(grant_command("gstd", "r1", "/home/a b/infra"), "~/cac.AppImage provision run --server 'gstd' --grant r1 --folder '/home/a b/infra'");
+    }
+
+    /// Rotura que atrapa: un botón deshabilitado que no dice por qué.
+    #[test]
+    fn a_blocked_run_always_says_why() {
+        assert_eq!(run_blocker(true, true, true, false), None);
+        assert_eq!(run_blocker(false, true, true, false), Some("common:provisionRequests.blocked.permission"));
+        assert_eq!(run_blocker(true, false, true, false), Some("common:provisionRequests.blocked.manifest"));
+        assert_eq!(run_blocker(true, true, false, false), Some("common:provisionRequests.blocked.ansible"));
+        assert_eq!(run_blocker(true, true, true, true), Some("common:provisionRequests.blocked.busy"));
     }
 
     /// Rotura que atrapa: enseñar entero un fichero que cambió una línea, o

@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use cac_core::{can_approve, grant_command, is_stale, provision_phrase, time_ago, visible_requests, FlagLevel, PlatformState, ProvisionError, ProvisionState, ProvisioningRequest, Risk, Server, GRANT_MINUTES};
+use cac_core::{can_approve, grant_command, is_stale, provision_phrase, run_blocker, time_ago, visible_requests, FlagLevel, PlatformState, ProvisionError, ProvisionState, ProvisioningRequest, Risk, Server, GRANT_MINUTES};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
@@ -169,7 +169,7 @@ impl RequestsPanel {
         });
     }
 
-    fn row(&mut self, request: &ProvisioningRequest, provision: &ProvisionState, server: &Server, can_run: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&mut self, request: &ProvisioningRequest, provision: &ProvisionState, server: &Server, blocker: Option<&'static str>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let awaiting = request.status == "awaiting_approval";
         if awaiting && provision.permissions.decide {
             self.decision(&request.id, &server.name, window, cx);
@@ -278,7 +278,8 @@ impl RequestsPanel {
             column = column.child(div().id(SharedString::from(format!("request-admin-decides-{id}"))).text_xs().text_color(muted).child(tr(cx, "common:provisionRequests.adminDecides")).test_support());
         }
         if request.status == "approved" {
-            let command = grant_command(&server.name, &request.id);
+            let command = grant_command(&server.name, &request.id, &provision.project_dir);
+            let (copied_id, shown_id) = (request.id.clone(), cac_core::text_with(locale(cx), "common:provisionRequests.requestId", &[("id", &request.id)]));
             let until = request.grant_expires_at.as_deref().and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok()).map(|at| at.with_timezone(&chrono::Local).format("%H:%M").to_string());
             let (copied, target, run_provision, run_server) = (command.clone(), request.clone(), provision.clone(), server.clone());
             column = column.child(
@@ -295,21 +296,32 @@ impl RequestsPanel {
                             .flex()
                             .items_center()
                             .gap_1()
-                            .child(div().id(SharedString::from(format!("request-command-{id}"))).aria_label(command.clone()).flex_1().min_w_0().truncate().px_1p5().py_1().rounded(px(4.)).bg(theme.muted).font_family(mono.clone()).text_xs().child(command).test_support())
-                            .when(can_run, |row| {
-                                row.child(Button::new(SharedString::from(format!("request-run-{id}"))).primary().xsmall().label(tr(cx, "common:provisionRequests.runNow")).on_click(cx.listener(move |this, _, window, cx| this.run(&target, &run_provision, &run_server, window, cx))))
-                            })
+                            .child(div().id(SharedString::from(format!("request-id-{id}"))).aria_label(shown_id.clone()).flex_1().min_w_0().font_family(mono.clone()).text_xs().child(shown_id).test_support())
+                            .child(Button::new(SharedString::from(format!("request-copy-id-{id}"))).ghost().xsmall().icon(Icon::new(Lucide::Copy)).tooltip(tr(cx, "common:provisionRequests.copyId")).on_click(cx.listener(move |this, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(copied_id.clone()));
+                                this.line = Some((tr(cx, "common:provisionRequests.copied"), false));
+                                cx.notify();
+                            }))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(div().id(SharedString::from(format!("request-command-{id}"))).aria_label(command.clone()).flex_1().min_w_0().px_1p5().py_1().rounded(px(4.)).bg(theme.muted).font_family(mono.clone()).text_xs().child(command).test_support())
+                            .child(Button::new(SharedString::from(format!("request-run-{id}"))).primary().xsmall().label(tr(cx, "common:provisionRequests.runNow")).disabled(blocker.is_some() || self.busy).on_click(cx.listener(move |this, _, window, cx| this.run(&target, &run_provision, &run_server, window, cx))))
                             .child(Button::new(SharedString::from(format!("request-copy-{id}"))).ghost().xsmall().icon(Icon::new(Lucide::Copy)).tooltip(tr(cx, "common:provisionRequests.copy")).on_click(cx.listener(move |this, _, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
                                 this.line = Some((tr(cx, "common:provisionRequests.copied"), false));
                                 cx.notify();
                             }))),
-                    ),
+                    )
+                    .child(div().id(SharedString::from(format!("request-run-hint-{id}"))).text_xs().text_color(if blocker.is_some() { warning } else { muted }).child(blocker.map(|key| tr(cx, key)).unwrap_or_else(|| tr(cx, "common:provisionRequests.tokenHint"))).test_support()),
             );
         }
         // Aplicada, pero su verificación no llegó a arrancar: se corre aquí,
         // sin otra aprobación.
-        if request.status == "verifying" && !request.verify.is_empty() && request.verify_run_id.is_empty() && can_run {
+        if request.status == "verifying" && !request.verify.is_empty() && request.verify_run_id.is_empty() && blocker.is_none() {
             let (target, run_provision, run_server) = (request.clone(), provision.clone(), server.clone());
             column = column.child(
                 div()
@@ -403,9 +415,9 @@ impl Render for RequestsPanel {
         let v2 = project.and_then(|p| p.manifest.as_ref()).is_some_and(|m| m.is_v2());
         let has_ansible = project.and_then(|p| p.tools.as_ref()).is_some_and(|t| t.ansible_playbook.is_some());
         let busy = state.provision_output.as_ref().is_some_and(|out| out.running);
-        let can_run = provision.permissions.run && v2 && has_ansible && !busy;
+        let blocker = run_blocker(provision.permissions.run, v2, has_ansible, busy);
         let (shown, hidden) = visible_requests(&provision.requests, self.show_all);
-        let rows: Vec<AnyElement> = shown.iter().map(|request| self.row(request, &provision, &server, can_run, window, cx)).collect();
+        let rows: Vec<AnyElement> = shown.iter().map(|request| self.row(request, &provision, &server, blocker, window, cx)).collect();
         let theme = cx.theme();
         let (muted, danger) = (theme.muted_foreground, theme.danger);
         let more = (hidden > 0 || self.show_all).then(|| {
