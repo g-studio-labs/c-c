@@ -43,7 +43,6 @@
   loop:
     - name: cac-disk-alert.service
       content: |
-        # Lo escribe Ansible (cac, infra/ansible): no editar a mano.
         [Unit]
         Description=Aviso en cac si un disco pasa del {{ disk_alert_percent }} %
         Wants=network-online.target
@@ -55,7 +54,6 @@
         ExecStart=/usr/bin/python3 /usr/local/lib/cac/disk_alert.py
     - name: cac-disk-alert.timer
       content: |
-        # Lo escribe Ansible (cac, infra/ansible): no editar a mano.
         [Unit]
         Description=Mira los discos cada cinco minutos
         [Timer]

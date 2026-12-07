@@ -36,9 +36,8 @@
 
 # Reservarlo no puede dejar a producción sin margen: después de reservar,
 # el disco tiene que seguir con `build_box_host_free_percent` libre. Mejor que
-# falle aquí que en el kubelet. Se mide la carpeta de encima, que es el mismo
-# disco y existe ya: en el ensayo (`--check`) la del volumen no se crea y `df`
-# fallaba con «No such file or directory».
+# falle aquí que en el kubelet.
+# The parent dir: in --check the volume dir is never created and df fails on it.
 - name: Cabe el volumen sin dejar al nodo sin margen
   ansible.builtin.shell:
     cmd: |
@@ -88,7 +87,6 @@
     dest: /etc/systemd/system/{{ build_box_mount_unit }}
     mode: "0644"
     content: |
-      # Lo escribe Ansible (cac, infra/ansible): no editar a mano.
       [Unit]
       Description=Volumen de la caja de compilacion (rust-box), de tamano fijo
       [Mount]
