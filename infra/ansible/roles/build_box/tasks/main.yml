@@ -88,7 +88,7 @@
     dest: /etc/systemd/system/{{ build_box_mount_unit }}
     mode: "0644"
     content: |
-      # {{ ansible_managed }}
+      # Lo escribe Ansible (cac, infra/ansible): no editar a mano.
       [Unit]
       Description=Volumen de la caja de compilacion (rust-box), de tamano fijo
       [Mount]
