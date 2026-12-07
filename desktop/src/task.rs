@@ -1485,7 +1485,7 @@ impl TaskView {
         cx.notify();
     }
 
-    fn render_composer(&self, client_reads: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_composer(&self, client_reads: bool, no_reporter: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let internal = client_reads && self.internal;
         let theme = cx.theme();
         let (muted, foreground, chip) = (theme.muted_foreground, theme.foreground, theme.muted);
@@ -1514,10 +1514,29 @@ impl TaskView {
         // (`disabled={sending || !comment.trim()}`), y qué es «en blanco» lo
         // dice el core.
         let empty = !cac_core::says_something(self.comment.read(cx).value().as_ref());
+        let warning = cac_core::reaches_no_one(client_reads, no_reporter, internal).then(|| {
+            let amber = cx.theme().warning;
+            div()
+                .id("comment-no-reporter")
+                .test_support()
+                .flex()
+                .items_start()
+                .gap_1p5()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(amber.opacity(0.4))
+                .bg(amber.opacity(0.1))
+                .px_2()
+                .py_1p5()
+                .leading_xs()
+                .child(Icon::new(Lucide::Info).size_3p5().flex_none().text_color(amber))
+                .child(tr(cx, "common:crash.noReporter"))
+        });
         div()
             .flex()
             .flex_col()
             .gap_2()
+            .children(warning)
             .child(
                 div()
                     // Con la lista abierta, las flechas, Enter, Tab y Escape
@@ -3125,7 +3144,7 @@ impl TaskView {
             })
             .children(comments.iter().map(|comment| self.render_comment(comment, cx)))
             // Se comenta en la conversación; las notas de agentes son suyas.
-            .when(thread == Thread::Talk, |this| this.child(self.render_composer(sheet.client_reads, cx)));
+            .when(thread == Thread::Talk, |this| this.child(self.render_composer(sheet.client_reads, sheet.no_reporter, cx)));
 
         div()
             .flex()

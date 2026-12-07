@@ -181,6 +181,9 @@ pub enum NodeAction {
     NewFolder,
     NewList,
     Rename,
+    /// Sólo un espacio: su color (`setSpaceColor`) y su clave (`setSpaceKey`).
+    Color,
+    Key,
     MoveUp,
     MoveDown,
     /// Ordenar A–Z lo que cuelga del nodo.
@@ -221,6 +224,9 @@ pub fn node_menu(kind: NodeKind, can_edit: bool) -> Vec<NodeAction> {
         actions.extend([NodeAction::NewFolder, NodeAction::NewList]);
     }
     actions.push(NodeAction::Rename);
+    if kind == NodeKind::Space {
+        actions.extend([NodeAction::Color, NodeAction::Key]);
+    }
     // Una carpeta no lleva canal: las listas de dentro, sí.
     if kind != NodeKind::Folder {
         actions.push(NodeAction::Channel);
@@ -298,6 +304,9 @@ pub enum TreeEditError {
     EmptyName,
     #[error("name-too-long")]
     NameTooLong,
+    /// La clave de un espacio no cumple las reglas del servidor.
+    #[error("invalid-space-key")]
+    InvalidKey,
     /// Quien lo pide sólo puede mirar en esta organización.
     #[error("viewer-read-only")]
     ReadOnly,
@@ -313,6 +322,38 @@ pub enum TreeEditError {
     /// Lo que dijo el servidor, o que no contestó.
     #[error(transparent)]
     Api(#[from] ApiError),
+}
+
+/// Lo más largo que admite la clave de un espacio.
+pub const MAX_SPACE_KEY: usize = 60;
+
+/// Los colores que se ofrecen para un espacio: hex y la clave de su nombre
+/// (`PALETTE` en `color-swatches.tsx`). Una paleta fija: un tono medio se ve
+/// igual de bien en claro que en oscuro.
+pub const SPACE_COLORS: [(&str, &str); 10] = [
+    ("#3B82F6", "common:colors.blue"),
+    ("#06B6D4", "common:colors.cyan"),
+    ("#14B8A6", "common:colors.teal"),
+    ("#22C55E", "common:colors.green"),
+    ("#EAB308", "common:colors.yellow"),
+    ("#F97316", "common:colors.orange"),
+    ("#EF4444", "common:colors.red"),
+    ("#EC4899", "common:colors.pink"),
+    ("#8B5CF6", "common:colors.violet"),
+    ("#64748B", "common:colors.slate"),
+];
+
+/// La clave tal como se va a mandar, con las reglas de `ValidSpaceKey`
+/// (`backend/internal/core/domain/space_key.go`): palabras en minúsculas y
+/// números, cada una empezando por letra, unidas por guiones. `cac` es el
+/// prefijo de las referencias por número y no se da.
+pub fn clean_space_key(raw: &str) -> Result<String, TreeEditError> {
+    let key = raw.trim().to_lowercase();
+    let word_ok = |word: &str| word.chars().next().is_some_and(|first| first.is_ascii_lowercase()) && word.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+    if key.is_empty() || key.len() > MAX_SPACE_KEY || key == "cac" || !key.split('-').all(word_ok) {
+        return Err(TreeEditError::InvalidKey);
+    }
+    Ok(key)
 }
 
 /// El nombre tal como se va a mandar: sin los espacios de los lados.
@@ -336,6 +377,7 @@ pub fn tree_edit_phrase(locale: Locale, error: &TreeEditError, fallback_key: &st
         // El campo vacío se queda abierto y ya dice qué espera.
         TreeEditError::EmptyName => String::new(),
         TreeEditError::NameTooLong => text_with(locale, "work:tree.nameTooLong", &[("max", &MAX_NODE_NAME.to_string())]),
+        TreeEditError::InvalidKey => text_with(locale, "work:tree.spaceKeyInvalid", &[("max", &MAX_SPACE_KEY.to_string())]),
         TreeEditError::ReadOnly => text(locale, "errors:viewer-read-only"),
         TreeEditError::NoOrganization => text(locale, "work:tree.pickOrg"),
         TreeEditError::NodeGone => text(locale, "work:tree.nodeGone"),
@@ -691,6 +733,34 @@ impl Tree {
             return Ok(());
         }
         self.core.call_ok("PATCH", &node_path(kind, id), Some(serde_json::json!({ "name": name }))).await?;
+        self.reload_after_edit(&org_id).await;
+        Ok(())
+    }
+
+    /// Le cambia el color a un espacio: `PATCH /api/v1/task-spaces/{id}` con
+    /// `{name, color}`, que es lo que manda la web (el servidor pide el
+    /// nombre). El mismo color no se manda.
+    pub async fn set_space_color(&self, id: &str, color: &str) -> Result<(), TreeEditError> {
+        let org_id = self.editable_org()?;
+        let space = self.state().spaces.into_iter().find(|space| space.id == id).ok_or(TreeEditError::NodeGone)?;
+        if !SPACE_COLORS.iter().any(|(hex, _)| *hex == color) || space.color.eq_ignore_ascii_case(color) {
+            return Ok(());
+        }
+        self.core.call_ok("PATCH", &node_path(NodeKind::Space, id), Some(serde_json::json!({ "name": space.name, "color": color }))).await?;
+        self.reload_after_edit(&org_id).await;
+        Ok(())
+    }
+
+    /// Le cambia la clave a un espacio (el prefijo de sus refs): `PATCH` con
+    /// `{name, key}`. La misma clave no se manda.
+    pub async fn set_space_key(&self, id: &str, key: &str) -> Result<(), TreeEditError> {
+        let org_id = self.editable_org()?;
+        let key = clean_space_key(key)?;
+        let space = self.state().spaces.into_iter().find(|space| space.id == id).ok_or(TreeEditError::NodeGone)?;
+        if space.key.as_deref() == Some(key.as_str()) {
+            return Ok(());
+        }
+        self.core.call_ok("PATCH", &node_path(NodeKind::Space, id), Some(serde_json::json!({ "name": space.name, "key": key }))).await?;
         self.reload_after_edit(&org_id).await;
         Ok(())
     }

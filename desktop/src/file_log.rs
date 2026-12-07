@@ -48,11 +48,24 @@ impl FileLog {
     /// Lo instala como el diario del proceso, y con él lo que revienta: un
     /// panic que se lleva un hilo tiene que quedar escrito.
     pub fn install(self) {
+        let self_dir = self.dir.clone();
         if log::set_boxed_logger(Box::new(self)).is_ok() {
             log::set_max_level(log::LevelFilter::Info);
             let previous = std::panic::take_hook();
+            let dir = self_dir;
             std::panic::set_hook(Box::new(move |info| {
                 log::error!("panic: {info}");
+                // Para fichar la tarjeta al siguiente arranque (`crash_report.rs`).
+                crate::crash_report::record(
+                    &dir,
+                    &cac_core::PanicReport {
+                        message: crate::crash_report::payload_text(info.payload()),
+                        location: info.location().map(|at| format!("{}:{}:{}", at.file(), at.line(), at.column())).unwrap_or_default(),
+                        at: chrono::Utc::now().to_rfc3339(),
+                        version: env!("CARGO_PKG_VERSION").to_string(),
+                        os: std::env::consts::OS.to_string(),
+                    },
+                );
                 log::logger().flush();
                 previous(info);
             }));

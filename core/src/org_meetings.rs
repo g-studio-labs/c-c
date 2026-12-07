@@ -273,6 +273,60 @@ pub fn zone_label(zone: &str, at: DateTime<Utc>) -> String {
     }
 }
 
+/// Una zona de la lista, con su etiqueta.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ZoneOption {
+    pub zone: String,
+    pub label: String,
+}
+
+/// La lista para elegir una zona: «Sugeridas» (la del equipo y la de quien
+/// mira, con su marca) y «Todas» (`TimezoneSelect.tsx`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ZoneGroups {
+    pub suggested: Vec<ZoneOption>,
+    pub all: Vec<ZoneOption>,
+}
+
+/// Las zonas que se ofrecen: las regiones de la base, sin los nombres viejos
+/// (`US/Pacific`, `EST5EDT`) que la web tampoco lista, ordenadas por ciudad.
+pub fn all_zones() -> Vec<String> {
+    const REGIONS: [&str; 10] = ["Africa/", "America/", "Antarctica/", "Arctic/", "Asia/", "Atlantic/", "Australia/", "Europe/", "Indian/", "Pacific/"];
+    let mut zones: Vec<String> =
+        chrono_tz::TZ_VARIANTS.iter().map(|zone| zone.name()).filter(|name| REGIONS.iter().any(|region| name.starts_with(region))).map(str::to_string).chain(std::iter::once("UTC".to_string())).collect();
+    zones.sort_by_key(|zone| (zone_city(zone).to_lowercase(), zone.clone()));
+    zones
+}
+
+/// Las dos listas de `TimezoneSelect`. Una zona guardada que la base no lista
+/// sigue apareciendo arriba: si no, el menú enseñaría otra y guardar la
+/// cambiaría sin querer.
+pub fn zone_groups(team: Option<&str>, mine: &str, current: &str, at: DateTime<Utc>, locale: Locale) -> ZoneGroups {
+    let mut suggested: Vec<(String, Vec<&str>)> = Vec::new();
+    for (zone, key) in team.map(|zone| (zone, "org:zoneTeam")).into_iter().chain(std::iter::once((mine, "org:zoneYours"))) {
+        if !is_zone(zone) {
+            continue;
+        }
+        match suggested.iter_mut().find(|(known, _)| known == zone) {
+            Some((_, keys)) => keys.push(key),
+            None => suggested.push((zone.to_string(), vec![key])),
+        }
+    }
+    let mut suggested: Vec<ZoneOption> = suggested
+        .into_iter()
+        .map(|(zone, keys)| {
+            let tags: String = keys.iter().map(|key| format!(" · {}", text(locale, key))).collect();
+            ZoneOption { label: format!("{}{tags}", zone_label(&zone, at)), zone }
+        })
+        .collect();
+    let known = all_zones();
+    if !current.is_empty() && !known.iter().any(|zone| zone == current) && !suggested.iter().any(|option| option.zone == current) {
+        suggested.push(ZoneOption { zone: current.to_string(), label: current.to_string() });
+    }
+    let all = known.into_iter().filter(|zone| !suggested.iter().any(|option| &option.zone == zone)).map(|zone| ZoneOption { label: zone_label(&zone, at), zone }).collect();
+    ZoneGroups { suggested, all }
+}
+
 /// La zona de la máquina con su nombre IANA: `TZ` manda si es una zona que
 /// existe, y si no, lo que dice el sistema (`iana-time-zone` lo sabe en cada
 /// uno: `/etc/localtime` en Linux, el registro en Windows). Sin saberla, UTC:
@@ -587,6 +641,27 @@ impl Orgs {
 
 #[cfg(test)]
 mod tests {
+    /// Las listas de zonas: lo de arriba lleva su marca y no se repite abajo,
+    /// no hay nombres viejos, y una zona que la base no conoce se conserva.
+    ///
+    /// Roturas que atrapa: repetir la zona del equipo en «Todas»; dejar
+    /// entrar `US/Pacific`; perder la zona guardada que la lista no trae; que
+    /// la misma zona del equipo y de quien mira salga dos veces.
+    #[test]
+    fn the_zone_lists_put_the_suggested_on_top_and_keep_what_is_stored() {
+        let at = Utc.with_ymd_and_hms(2026, 12, 7, 12, 0, 0).unwrap();
+        let groups = zone_groups(Some("America/Mexico_City"), "America/Mexico_City", "Mars/Olympus", at, Locale::Es);
+        assert_eq!(groups.suggested.len(), 2);
+        assert_eq!(groups.suggested[0].zone, "America/Mexico_City");
+        assert_eq!(groups.suggested[0].label, "Mexico City (UTC−6) · del equipo · la tuya");
+        assert_eq!(groups.suggested[1].zone, "Mars/Olympus");
+        assert!(groups.all.iter().all(|option| option.zone != "America/Mexico_City"));
+        assert!(groups.all.iter().any(|option| option.zone == "America/Cancun" && option.label == "Cancun (UTC−5)"));
+        assert!(groups.all.iter().all(|option| option.zone != "US/Pacific" && option.zone != "EST5EDT"));
+        let cities: Vec<String> = groups.all.iter().map(|option| zone_city(&option.zone).to_lowercase()).collect();
+        assert!(cities.windows(2).all(|pair| pair[0] <= pair[1]), "no está ordenada por ciudad");
+    }
+
     use super::*;
 
     fn meeting(freq: &str, interval: i64) -> Meeting {

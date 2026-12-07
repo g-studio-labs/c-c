@@ -260,6 +260,15 @@ pub fn list_time<Viewer: TimeZone>(iso: &str, now: &DateTime<Viewer>, locale: Lo
 
 /// Si esa persona anda por aquí: dio señales hace menos de diez minutos
 /// (`activo`). Sin marca, no.
+/// Lo que dice el punto de presencia al pasar por encima: «activo hace 3 h», o
+/// que no hay actividad (`PresenceDot.tsx`).
+pub fn presence_title(last_seen_at: Option<&str>, now: DateTime<Utc>, locale: crate::Locale) -> String {
+    match last_seen_at.filter(|at| instant(at).is_some()) {
+        Some(at) => crate::text_with(locale, "common:presence.lastSeen", &[("when", &crate::inbox::time_ago(at, &now, locale))]),
+        None => crate::text(locale, "common:presence.noActivity"),
+    }
+}
+
 pub fn seen_recently(last_seen_at: Option<&str>, now: DateTime<Utc>) -> bool {
     last_seen_at.and_then(instant).is_some_and(|seen| now - seen < Duration::minutes(PRESENCE_WINDOW_MINUTES))
 }
@@ -398,5 +407,24 @@ mod tests {
         assert!(!seen_recently(Some("2026-10-15T09:45:00Z"), now));
         assert!(!seen_recently(None, now));
         assert!(!seen_recently(Some("nunca"), now));
+    }
+}
+
+#[cfg(test)]
+mod presence_title_tests {
+    use super::*;
+
+    /// El punto dice cuánto hace, y sin marca dice que no hay actividad.
+    ///
+    /// Roturas que atrapa: cambiar el hueco `{{when}}` por texto cosido, o
+    /// dar «activo hace nunca» a quien no tiene marca.
+    #[test]
+    fn the_dot_says_how_long_ago_and_nothing_without_a_mark() {
+        let now = DateTime::parse_from_rfc3339("2026-12-07T12:00:00Z").unwrap().with_timezone(&Utc);
+        let three_hours = presence_title(Some("2026-12-07T09:00:00Z"), now, crate::Locale::Es);
+        assert_eq!(three_hours, "activo hace 3 horas");
+        let none = presence_title(None, now, crate::Locale::Es);
+        assert_eq!(none, "sin actividad reciente");
+        assert_eq!(presence_title(Some("not a date"), now, crate::Locale::Es), none);
     }
 }

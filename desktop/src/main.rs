@@ -27,6 +27,7 @@ mod clipboard_image;
 mod composer;
 mod comms;
 mod crash_log;
+mod crash_report;
 mod connect;
 mod decision_form;
 mod diagrams;

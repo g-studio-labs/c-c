@@ -135,6 +135,8 @@ enum Naming {
     NewChild { parent: NodeKind, parent_id: String, child: NodeKind },
     /// Un nodo que ya existe: el campo va en su fila, con su nombre.
     Rename { kind: NodeKind, id: String },
+    /// La clave de un espacio, en su fila.
+    SpaceKey { id: String },
 }
 
 /// El campo en el que se escribe un nombre, en el árbol, donde la cosa va a
@@ -294,6 +296,7 @@ impl Workspace {
         let on_focus_lost = cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus_anchor, cx));
         let connect = cx.new(ConnectView::new);
         let updater = cx.new(UpdateNotice::new);
+        Self::file_last_panic(&updater, cx);
         let comms = cx.new(|cx| CommsView::new(window, cx));
         // «Nueva conversación» se pinta aquí, encima de todo: al abrirse o
         // cerrarse hay que repintar.
@@ -589,6 +592,10 @@ impl Workspace {
                 tree.open(parent_id);
                 (if *child == NodeKind::Folder { "work:tree.newFolder" } else { "work:tree.newList" }, None)
             }
+            Naming::SpaceKey { id } => {
+                let key = tree.state().spaces.iter().find(|space| &space.id == id).and_then(|space| space.key.clone());
+                ("work:tree.spaceKeyTitle", Some(key.unwrap_or_default()))
+            }
             Naming::Rename { kind, id } => {
                 let key = match kind {
                     NodeKind::Space => "work:tree.spaceName",
@@ -650,6 +657,7 @@ impl Workspace {
                 Naming::NewSpace => tree.create_space(&name).await,
                 Naming::NewChild { parent, parent_id, child } => tree.create_in(parent, &parent_id, child, &name).await,
                 Naming::Rename { kind, id } => tree.rename(kind, &id, &name).await,
+                Naming::SpaceKey { id } => tree.set_space_key(&id, &name).await,
             }
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -660,7 +668,7 @@ impl Workspace {
                 let Some(field) = this.naming.as_mut().filter(|field| field.naming == naming) else { return };
                 field.busy = false;
                 match result {
-                    Ok(()) if matches!(naming, Naming::Rename { .. }) => {
+                    Ok(()) if matches!(naming, Naming::Rename { .. } | Naming::SpaceKey { .. }) => {
                         this.naming = None;
                         this.settle_panel_hover(window);
                     }
@@ -707,6 +715,27 @@ impl Workspace {
         .detach();
     }
 
+    /// Si la última vez la app reventó, se ficha la tarjeta y se enseña la
+    /// pantalla de error (`crash_report.rs`). Se olvida el reporte al quedar
+    /// fichado, o si no hay a quién fichar (desarrollo); si falla, queda para
+    /// el siguiente arranque.
+    fn file_last_panic(updater: &Entity<UpdateNotice>, cx: &mut Context<Self>) {
+        let Some(dir) = cx.try_global::<crate::file_log::LogsFolder>().map(|folder| folder.0.clone()) else { return };
+        let Some(report) = crate::crash_report::pending(&dir) else { return };
+        let message = report.message.clone();
+        updater.update(cx, |notice, cx| notice.crashed(message.clone(), cac_core::Filed::Filing, cx));
+        let answer = Backend::ask(cx, move |core| async move { core.file_panic(&report).await });
+        let updater = updater.clone();
+        cx.spawn(async move |_, cx| {
+            let Ok(filed) = answer.await else { return };
+            if matches!(filed, cac_core::Filed::Done | cac_core::Filed::No) {
+                crate::crash_report::forget(&dir);
+            }
+            updater.update(cx, |notice, cx| notice.crashed(message, filed, cx));
+        })
+        .detach();
+    }
+
     /// Lo que hace una entrada del menú de una fila.
     fn act_on_node(&mut self, action: NodeAction, kind: NodeKind, id: String, window: &mut Window, cx: &mut Context<Self>) {
         match action {
@@ -714,6 +743,9 @@ impl Workspace {
             NodeAction::NewFolder => self.start_naming(Naming::NewChild { parent: kind, parent_id: id, child: NodeKind::Folder }, window, cx),
             NodeAction::NewList => self.start_naming(Naming::NewChild { parent: kind, parent_id: id, child: NodeKind::List }, window, cx),
             NodeAction::Rename => self.start_naming(Naming::Rename { kind, id }, window, cx),
+            NodeAction::Key => self.start_naming(Naming::SpaceKey { id }, window, cx),
+            // Lo elige el submenú de colores (`set_space_color`).
+            NodeAction::Color => {}
             NodeAction::Channel => self.open_channel_dialog(kind, id, window, cx),
             NodeAction::Delete => self.ask_delete(kind, id, window, cx),
             NodeAction::MoveUp => self.edit_tree(move |core| async move { core.tree().step(kind, &id, true).await }, cx),
@@ -723,6 +755,10 @@ impl Workspace {
             // Lo elige el submenú (`move_node_to_space`); sin espacio no hay qué hacer.
             NodeAction::MoveToSpace => {}
         }
+    }
+
+    fn set_space_color(&mut self, id: String, color: &'static str, cx: &mut Context<Self>) {
+        self.edit_tree(move |core| async move { core.tree().set_space_color(&id, color).await }, cx);
     }
 
     /// Pasa una carpeta o una lista a otro espacio.
@@ -1306,6 +1342,14 @@ impl Workspace {
 
     fn render_banner(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let danger = cx.theme().danger;
+        let connection = Backend::snapshot(cx).read(cx).connection.clone();
+        let failing = connection.requests_failing();
+        let (title, detail) = if failing {
+            let reason = connection.last_error.clone().unwrap_or_else(|| tr(cx, "common:last.requestsFailing").to_string());
+            (tr(cx, "common:last.connectionProblems"), Some(format!("{reason} · {}", cac_core::text_count(locale(cx), "common:last.failedCount", connection.failures as i64))))
+        } else {
+            (tr(cx, "common:last.liveUpdatesStopped"), None)
+        };
         div()
             .id("connection-banner")
             .test_support()
@@ -1320,7 +1364,8 @@ impl Workspace {
             .bg(danger.opacity(0.1))
             .leading_sm()
             .child(Icon::new(Lucide::WifiOff).text_color(danger))
-            .child(div().font_weight(FontWeight::MEDIUM).text_color(danger).child(tr(cx, "common:last.liveUpdatesStopped")))
+            .child(div().font_weight(FontWeight::MEDIUM).text_color(danger).child(title))
+            .children(detail.map(|detail| div().text_color(cx.theme().muted_foreground).child(detail)))
             .child(div().flex_1())
             .child(
                 Button::new("reconnect")
@@ -2077,6 +2122,8 @@ impl Workspace {
                     NodeAction::NewFolder => ("new-folder", "work:tree.newFolder", Lucide::FolderPlus),
                     NodeAction::NewList => ("new-list", "work:tree.newList", Lucide::ListChecks),
                     NodeAction::Rename => ("rename", "work:tree.rename", Lucide::Pencil),
+                    NodeAction::Color => ("color", "common:colors.pick", Lucide::Flag),
+                    NodeAction::Key => ("key", "work:tree.spaceKeyTitle", Lucide::Tag),
                     NodeAction::MoveUp => ("move-up", "work:tree.moveUp", Lucide::ArrowUp),
                     NodeAction::MoveDown => ("move-down", "work:tree.moveDown", Lucide::ArrowDown),
                     NodeAction::Sort => ("sort", "work:tree.sortAZ", Lucide::ArrowDownAZ),
@@ -2188,6 +2235,18 @@ impl Workspace {
                                     });
                                     continue;
                                 }
+                                if action == NodeAction::Color {
+                                    menu = menu.submenu_with_icon(Some(Icon::new(icon)), label, window, cx, move |mut sub, _, _| {
+                                        for (hex, name_key) in cac_core::SPACE_COLORS {
+                                            let (id, workspace) = (id.clone(), workspace.clone());
+                                            sub = sub.item(PopupMenuItem::new(cac_core::text(here, name_key)).on_click(move |_, _, cx| {
+                                                workspace.update(cx, |this, cx| this.set_space_color(id.clone(), hex, cx)).ok();
+                                            }));
+                                        }
+                                        sub
+                                    });
+                                    continue;
+                                }
                                 let item_id = SharedString::from(format!("tree-act-{slug}-{id}"));
                                 let deletes = action == NodeAction::Delete;
                                 menu = menu.item(
@@ -2244,6 +2303,10 @@ impl Workspace {
         let place = self.naming.as_ref().map(|field| match &field.naming {
             Naming::NewSpace => (rows.len(), 0, false),
             Naming::Rename { kind, id } => match rows.iter().position(|row| row.kind == *kind && &row.id == id) {
+                Some(at) => (at, rows[at].depth, true),
+                None => (rows.len(), 0, false),
+            },
+            Naming::SpaceKey { id } => match rows.iter().position(|row| row.kind == NodeKind::Space && &row.id == id) {
                 Some(at) => (at, rows[at].depth, true),
                 None => (rows.len(), 0, false),
             },
@@ -2554,7 +2617,7 @@ impl Render for Workspace {
             }
         }
         let snapshot = Backend::snapshot(cx).read(cx);
-        let lasting = snapshot.connection.lasting;
+        let lasting = snapshot.connection.lasting || snapshot.connection.requests_failing();
         // Con un documento abierto se lee documentación; si no, las tareas.
         // En comunicación, la conversación —o la sala, si está abierta—;
         // volver a «Trabajo» deja lo que se estuviera mirando allí.
@@ -3706,7 +3769,10 @@ mod tests {
         assert!(!on_screen(window, "connection-banner", cx), "avisa antes de que el corte dure");
         // Y el aviso sale exactamente cuando el core dice que dura.
         wait_until(cx, "el árbol llega", |cx| on_screen(window, "tree-a", cx));
-        let lasting = cx.update(|cx| Backend::snapshot(cx).read(cx).connection.lasting);
+        let lasting = cx.update(|cx| {
+            let connection = &Backend::snapshot(cx).read(cx).connection;
+            connection.lasting || connection.requests_failing()
+        });
         assert_eq!(on_screen(window, "connection-banner", cx), lasting);
 
         wait_until(cx, "avisa del corte", |cx| on_screen(window, "connection-banner", cx));
