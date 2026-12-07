@@ -36,6 +36,7 @@ pub mod doc_share;
 pub mod decisions;
 pub mod docs;
 pub mod docs_panel;
+pub mod repo_docs;
 pub mod events;
 pub mod file_crash;
 pub mod goals;
@@ -134,6 +135,7 @@ pub use doc_pages::{DocBacklink, DocBacklinkRow, DocPage, DocPageCrumb, DocPageI
 pub use doc_manage::{doc_share_message, move_targets, page_diff, share_title_and_link, DocPageVersion, MoveTarget, PageDiffKind, PageDiffLine, ShareDestination, ShareWhat};
 pub use doc_reading::{decision_record_link, doc_active_entry, doc_headings, doc_pieces, DocEntryPlace, DocHeading, DocPiece, DocPieceEnd};
 pub use docs_panel::{doc_index, DocIndex, DocIndexRow, DocTreeItem, DocTreeRow};
+pub use repo_docs::{RepoDoc, RepoDocEntry, RepoDocsGroup};
 pub use decisions::{toggle_link, DecisionDraft, LinkChoice, LinkKind};
 pub use search::{search_ready, search_route, search_sections, snippet_parts, SearchHit, SearchKind, SearchResults, SearchRow, SearchSection, SnippetPart, SEARCH_MIN_CHARS};
 pub use docs::{doc_blocks, DocBlock, DocDecision, DocSection, DocTab, DocTarget, Docs, DocsState, DOC_TABS};

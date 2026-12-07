@@ -19,6 +19,7 @@ use crate::doc_edit::{DocEdit, DocEditWhat, DocLeave};
 use crate::doc_header::DocInfo;
 use crate::doc_links::{DocJump, DocLinkFailure};
 use crate::doc_pages::{DocPageItem, DocPageView};
+use crate::repo_docs::{RepoDoc, RepoDocsGroup};
 use crate::task::DecisionRef;
 
 use crate::mywork::day_and_month;
@@ -185,6 +186,16 @@ pub struct DocsState {
     /// Las páginas de otros documentos, pedidas al desplegar su nodo en el
     /// árbol, por la clave del nodo.
     pub peeked: HashMap<String, Vec<DocPageItem>>,
+    /// Los `.md` de los repos de cada espacio, por el id del espacio,
+    /// pedidos al desplegarlo (ver `repo_docs`).
+    pub repo_docs: HashMap<String, Vec<RepoDocsGroup>>,
+    /// Los repos y carpetas plegados o desplegados a mano.
+    pub repo_folds: HashMap<String, bool>,
+    /// El `.md` de repo que se lee, desde que se pide.
+    pub repo_target: Option<String>,
+    pub repo_open: Option<RepoDoc>,
+    /// Ya no está en el repo, o se apagaron sus docs.
+    pub repo_failed: bool,
 }
 
 impl Default for DocsState {
@@ -212,6 +223,11 @@ impl Default for DocsState {
             in_module: false,
             node_folds: HashMap::new(),
             peeked: HashMap::new(),
+            repo_docs: HashMap::new(),
+            repo_folds: HashMap::new(),
+            repo_target: None,
+            repo_open: None,
+            repo_failed: false,
         }
     }
 }
@@ -224,6 +240,8 @@ impl DocsState {
             in_module: self.in_module,
             node_folds: std::mem::take(&mut self.node_folds),
             peeked: std::mem::take(&mut self.peeked),
+            repo_docs: std::mem::take(&mut self.repo_docs),
+            repo_folds: std::mem::take(&mut self.repo_folds),
             ..DocsState::default()
         }
     }
@@ -660,7 +678,8 @@ impl Docs {
     /// La cierra sin preguntar: para cuando ya se preguntó, o cuando el
     /// nodo del que era ya no existe.
     pub(crate) fn close_now(&self) {
-        if self.state().target.is_some() {
+        let state = self.state();
+        if state.target.is_some() || state.repo_target.is_some() {
             self.update(|state| *state = state.emptied());
         }
     }
