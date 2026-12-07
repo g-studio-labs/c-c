@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cac_core::{Config, Storage};
-use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{px, AnyWindowHandle, AppContext, TestAppContext};
 use wiremock::{Mock, MockServer, Request};
 
 use crate::backend::Backend;
@@ -182,3 +183,34 @@ impl FakeServer {
     }
 }
 
+/// Scrolls that container down by `down` pixels.
+pub fn wheel_in(window: AnyWindowHandle, id: &str, down: f32, cx: &mut TestAppContext) {
+    let id = gpui_kit::SharedString::from(id.to_string());
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.scroll(id, gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-down))), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+/// Baja por ese scroll de poco en poco hasta que el elemento se ve.
+pub fn reveal(window: AnyWindowHandle, scroll: &str, id: &str, cx: &mut TestAppContext) {
+    let target = gpui_kit::SharedString::from(id.to_string());
+    for _ in 0..40 {
+        let seen = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find(target.clone()).is_some_and(|found| found.visible())
+            })
+            .unwrap();
+        if seen {
+            // Se ve el borde: un poco más, para que el centro (donde
+            // cae el clic) también esté dentro.
+            wheel_in(window, scroll, 120., cx);
+            return;
+        }
+        wheel_in(window, scroll, 80., cx);
+    }
+    panic!("no se llega a ver {id}");
+}
