@@ -643,6 +643,11 @@ impl MyWorkView {
                     .gap_3()
                     .p_4()
                     .overflow_x_scroll()
+                    // Sin esto GPUI vuelve horizontal la rueda vertical de un
+                    // contenedor que sólo se desliza de lado, y el tablero se
+                    // iba a la derecha en vez de bajar por la columna. Con
+                    // Shift la plataforma ya entrega un delta horizontal.
+                    .restrict_scroll_to_axis()
                     .children(columns.into_iter().map(|column| self.render_column(column, list.clone(), cx))),
             )
             .test_support()
