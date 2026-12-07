@@ -134,6 +134,7 @@
   "superadmin-only": "Sólo un superadministrador puede hacer esto.",
   "superadmin-required": "Eso sólo lo puede hacer un superadmin de la plataforma.",
   "title-required": "Hace falta un título.",
+  "org-required": "Hace falta decir de qué organización.",
   "too-large": "Ese fichero es demasiado grande.",
   "too-many-op-refs": "Demasiadas referencias a secretos.",
   "unauthorized": "No has iniciado sesión.",
