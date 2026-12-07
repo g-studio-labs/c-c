@@ -225,6 +225,15 @@ func (r *GitHubRepository) ReleaseCommitsOf(releaseID string) ([]string, error) 
 	return shas, err
 }
 
+// ReleaseAllCommitsOf: los shas de una release, también los heredados. Son
+// los candidatos a completar una tarea (ver announceRelease): la primera
+// `desktop-v*` cierra tareas cuyos commits cayeron antes bajo una `v*`.
+func (r *GitHubRepository) ReleaseAllCommitsOf(releaseID string) ([]string, error) {
+	var shas []string
+	err := r.db.Model(&domain.ReleaseCommit{}).Where("release_id = ?", releaseID).Pluck("sha", &shas).Error
+	return shas, err
+}
+
 // TaskCommits: las tareas que tienen enlazados algunos de esos commits del
 // repo, con cuántos de ellos cada una.
 type TaskCommits struct {

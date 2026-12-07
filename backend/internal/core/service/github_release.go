@@ -314,15 +314,22 @@ func (s *GitHubService) compareCommits(repo *domain.GitHubRepo, base, head strin
 	return out, cmp.TotalCommits, nil
 }
 
-// announceRelease deja en cada tarea con commits en la release una línea
-// interna, una sola vez: «Released in v1.9.1: 3 commits · owner/repo». En
-// inglés, como sus hermanas («PR #3 merged», «deploy `abc` → prod»). Sólo en
-// un repo atado a un espacio, como el resto de lo que comenta.
+// announceRelease deja en cada tarea que esta release deja entera fuera una
+// línea interna, una sola vez: «Released in v1.9.1: 3 commits · owner/repo».
+// En inglés, como sus hermanas («PR #3 merged», «deploy `abc` → prod»). Sólo
+// en un repo atado a un espacio, como el resto de lo que comenta.
+//
+// La línea sale cuando la tarea pasa a `shipped` (domain.CommitShipped), no
+// por etiqueta: una tarea de la nativa no la recibe con la `v*` que lleva sus
+// commits, sino con la `desktop-v*` que los termina de llevar, aunque sea la
+// primera y los herede (command-and-control-528). Las tareas viejas que sólo
+// heredan una release no reciben nada: su `shipped` es de antes. La clave de
+// la línea es la release, así que una reentrega no la repite.
 func (s *GitHubService) announceRelease(repo *domain.GitHubRepo, rel *domain.Release) error {
 	if repo.SpaceID == "" {
 		return nil
 	}
-	shas, err := s.repo.ReleaseCommitsOf(rel.ID)
+	shas, err := s.repo.ReleaseAllCommitsOf(rel.ID)
 	if err != nil {
 		return err
 	}
@@ -330,7 +337,18 @@ func (s *GitHubService) announceRelease(repo *domain.GitHubRepo, rel *domain.Rel
 	if err != nil {
 		return err
 	}
+	ids := make([]string, len(tasks))
+	for i, t := range tasks {
+		ids[i] = t.Item.ID
+	}
+	shipped, err := s.repo.ShippedOfTasks(ids)
+	if err != nil {
+		return err
+	}
 	for _, t := range tasks {
+		if r := shipped[t.Item.ID]; r == nil || r.Tag != rel.Tag {
+			continue
+		}
 		item := t.Item
 		noun := "commits"
 		if t.Count == 1 {
