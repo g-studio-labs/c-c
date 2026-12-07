@@ -995,19 +995,22 @@ fn read_hit_text(cfg: &Cfg, hit: &Value) -> Result<String, String> {
             Ok(v.get("text").or(v.get("body")).and_then(|t| t.as_str()).unwrap_or("").to_string())
         }
         "doc" => {
-            let (kind, owner, section) = (s("ownerKind"), s("ownerId"), s("section"));
+            let (kind, owner, section, section_id) = (s("ownerKind"), s("ownerId"), s("section"), s("sectionId"));
             let page = s("pageId");
-            let body = if !page.is_empty() {
+            let (body, server) = if !page.is_empty() {
                 let view = api_get(cfg, &format!("/api/v1/docs/{kind}/{}/pages/{}", urlencode(&owner), urlencode(&page)))?;
-                page_body(&view).to_string()
+                (page_body(&view).to_string(), view.get("page").and_then(|p| p.get("sections")).cloned())
             } else {
                 let data = api_get(cfg, &format!("/api/v1/docs/{kind}/{}", urlencode(&owner)))?;
-                doc_tab_of(&data, &s("tab")).map(|t| tab_body(t).to_string()).unwrap_or_default()
+                let tab = doc_tab_of(&data, &s("tab"));
+                (tab.map(|t| tab_body(t).to_string()).unwrap_or_default(), tab.and_then(|t| t.get("sections")).cloned())
             };
-            if section.is_empty() {
+            // By id first: the hit's section stays unambiguous under a repeated heading.
+            let wanted = if section_id.is_empty() { section } else { section_id };
+            if wanted.is_empty() {
                 return Ok(body);
             }
-            let sec = find_section(&body, &section)?;
+            let (_, sec) = locate_section(&body, server.as_ref(), &wanted)?;
             Ok(body[sec.start..sec.end].to_string())
         }
         "incident" => {
@@ -12783,6 +12786,24 @@ mod tests {
         assert_eq!(docs[1]["text"].as_str().unwrap().chars().count(), EXPAND_CHARS + 1);
         assert!(docs[2]["expandError"].as_str().unwrap().contains("No existe"), "{}", docs[2]);
         assert!(docs[3].get("text").is_none(), "el cuarto no se lee");
+    }
+
+    /// Breakages it catches: expanding by heading when the hit names its section
+    /// id (two «Notas» make it ambiguous), or reading the wrong one of the two.
+    #[test]
+    fn search_expands_the_section_the_hit_names_by_id() {
+        let (cfg, _) = fake_cac(|_, p, _| {
+            if p.starts_with("/api/v1/search/") {
+                json!({ "tasks": [], "notes": [], "docs": [
+                    { "kind": "doc", "id": "p1", "ownerKind": "space", "ownerId": "o1", "pageId": "p1", "section": "Notas", "sectionId": "n2" }
+                ] })
+            } else {
+                json!({ "page": { "body": "## Notas\n\nla primera\n\n## Notas\n\nla segunda\n",
+                    "sections": [{ "id": "n1", "heading": "Notas", "index": 0 }, { "id": "n2", "heading": "Notas", "index": 1 }] } })
+            }
+        });
+        let out = call_tool(&cfg, "search", &json!({ "query": "segunda", "expand": true })).unwrap();
+        assert_eq!(out["docs"][0]["text"], "## Notas\n\nla segunda\n", "{}", out["docs"][0]);
     }
 
     /// Roturas que detecta: no mandar `since`, `only` o `node` al backend.
