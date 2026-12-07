@@ -365,7 +365,7 @@ fn a_doc_tab_and_a_decision_are_read_for_reading() {
         &fixture("doc_decision.json"),
         &[
             "createdAt", "updatedAt", "docId", "authorId", "origin", "originTaskId", "sourceUrl", "sourceAuthor", "via",
-            "supersedesId", "links",
+            "supersedesId",
         ],
     );
     assert_eq!(decision.title, "La interfaz se construye con GPUI Kit");
