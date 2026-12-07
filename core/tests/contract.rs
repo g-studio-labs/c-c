@@ -546,6 +546,9 @@ fn voice_entries_and_rings_are_read_whole() {
 
     // La cancelación sólo se lee por `from`: quien llamaba, o quien rechaza.
     assert!(keys(&fixture("voice_ring_cancel.json")).contains("from"));
+    // Y el rechazo, por quién llamaba y a qué sala (canal o reunión).
+    let declined = keys(&fixture("voice_ring_declined.json"));
+    assert!(["from", "spaceId", "inviteId"].iter().all(|key| declined.contains(*key)));
 }
 
 /// Lo que el servidor escribe de las respuestas a una página compartida (con

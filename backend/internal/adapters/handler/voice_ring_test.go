@@ -390,3 +390,85 @@ func TestTheAnswerReachesTheCallerFromTheOtherReplica(t *testing.T) {
 		t.Fatalf("la otra réplica no avisó a quien llamaba: %+v", e)
 	}
 }
+
+// Rechazar un timbre lo calla en todos los dispositivos de quien rechaza, y a
+// quien llamaba le llega como una cancelación con el id de quien dijo que no
+// (command-and-control-435).
+//
+// Roturas que atrapa: rechazar sin avisar a los demás dispositivos de quien
+// rechaza (siguen sonando 20 s); avisarles sin decir de quién era el timbre
+// (callaría el de otra persona); no avisar a quien llamaba; avisar a otra
+// persona de la organización; dejar el timbre abierto para que entrar después
+// le diga a quien llamaba que contestó.
+func TestDecliningARingSilencesTheOtherDevicesOfTheCallee(t *testing.T) {
+	db, cleanup := ringDB(t)
+	defer cleanup()
+	hub := events.NewHub()
+	h := ringHandler(db, hub)
+	deAna, _ := hub.Subscribe("u-ana", []string{"org-1"})
+	deBea, _ := hub.Subscribe("u-bea", []string{"org-1"})
+	deDani, _ := hub.Subscribe("u-dani", []string{"org-1"})
+	bea := &domain.ClaimsJWT{UserID: "u-bea", Username: "bea",
+		Orgs: []domain.OrgMembershipClaim{{OrgID: "org-1", Role: domain.OrgRoleMember}}}
+
+	h.VoiceRing(httptest.NewRecorder(), ringReq("esp-1", `{"userId":"u-bea"}`, ana()))
+	espera(t, deBea) // el timbre
+
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/task-spaces/esp-1/voice/ring/u-ana/decline", nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", "esp-1")
+	rctx.URLParams.Add("userId", "u-ana")
+	ctx := context.WithValue(r.Context(), chi.RouteCtxKey, rctx)
+	ctx = context.WithValue(ctx, repository.UserContextKey, bea)
+	rec := httptest.NewRecorder()
+	h.VoiceRingDecline(rec, r.WithContext(ctx))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rechazar → %d: %s", rec.Code, rec.Body.String())
+	}
+
+	e := espera(t, deBea)
+	if e == nil || e.Type != "voice.ring.declined" {
+		t.Fatalf("los dispositivos de quien rechaza no se enteraron: %+v", e)
+	}
+	if d, ok := e.Data.(*domain.VoiceRingDeclined); !ok || d.SpaceID != "esp-1" || d.From != "u-ana" || d.InviteID != nil {
+		t.Errorf("el aviso tiene que decir qué canal y de quién era el timbre: %+v", e.Data)
+	}
+	e = espera(t, deAna)
+	if c, ok := func() (*domain.VoiceRingCancel, bool) {
+		if e == nil || e.Type != "voice.ring.cancel" {
+			return nil, false
+		}
+		c, ok := e.Data.(*domain.VoiceRingCancel)
+		return c, ok
+	}(); !ok || c.From != "u-bea" {
+		t.Fatalf("quien llamaba tiene que enterarse de quién dijo que no: %+v", e)
+	}
+	if otro := espera(t, deDani); otro != nil {
+		t.Errorf("le llegó a otra persona de la organización (%s)", otro.Type)
+	}
+
+	// Ya no hay timbre abierto: entrar después no dice «contestó» a quien llamaba.
+	h.voice = service.NewVoiceService("wss://rtc.example", "key", "a-secret-long-enough-for-livekit-tokens")
+	tok := httptest.NewRequest(http.MethodPost, "/api/v1/task-spaces/esp-1/voice/token", nil)
+	rc := chi.NewRouteContext()
+	rc.URLParams.Add("id", "esp-1")
+	tctx := context.WithValue(tok.Context(), chi.RouteCtxKey, rc)
+	tctx = context.WithValue(tctx, repository.UserContextKey, bea)
+	h.VoiceToken(httptest.NewRecorder(), tok.WithContext(tctx))
+	if e := espera(t, deAna); e != nil {
+		t.Errorf("el timbre rechazado seguía abierto (%s)", e.Type)
+	}
+
+	// Sólo se rechaza a alguien de la organización.
+	r2 := httptest.NewRequest(http.MethodPost, "/x", nil)
+	rc2 := chi.NewRouteContext()
+	rc2.URLParams.Add("id", "esp-1")
+	rc2.URLParams.Add("userId", "u-carla")
+	c2 := context.WithValue(r2.Context(), chi.RouteCtxKey, rc2)
+	c2 = context.WithValue(c2, repository.UserContextKey, bea)
+	rec2 := httptest.NewRecorder()
+	h.VoiceRingDecline(rec2, r2.WithContext(c2))
+	if rec2.Code != http.StatusForbidden {
+		t.Errorf("rechazar a alguien de fuera → %d, se esperaba 403", rec2.Code)
+	}
+}

@@ -557,7 +557,8 @@ async fn being_rung() {
 
     rig.core.stream().deliver(ring("b", "u2", 5_000));
     rig.core.voice().decline_ring().await;
-    assert_eq!(requests(&rig.server, "DELETE", "/api/v1/task-spaces/b/voice/ring/u2").await.len(), 1);
+    assert_eq!(requests(&rig.server, "POST", "/api/v1/task-spaces/b/voice/ring/u2/decline").await.len(), 1);
+    assert!(state(&rig).incoming.is_none());
 
     rig.core.stream().deliver(ring("a", "u2", 5_000));
     rig.core.voice().accept_ring().await;
@@ -1436,4 +1437,40 @@ async fn inviting_from_a_call_moves_it_and_a_guest_can_be_removed() {
     assert!(rig.core.voice().remove_guest("u2").await.is_err(), "un compañero no es un invitado");
     rig.core.voice().remove_guest("guest:g1").await.unwrap();
     assert_eq!(requests(&rig.server, "POST", "/api/v1/call-invites/m1/participants/guest%3Ag1/remove").await.len(), 1);
+}
+
+/// Rechazar en un dispositivo calla la tarjeta en los demás
+/// (`voice.ring.declined`, command-and-control-435): sólo la de esa persona y
+/// esa sala, y la de una reunión no se confunde con la de su canal.
+///
+/// Roturas que atrapa: no escuchar el evento (el otro escritorio sigue
+/// sonando); callar cualquier tarjeta sin mirar de quién es; callar la de la
+/// reunión con el rechazo del canal; el rechazo que se manda por la ruta de
+/// cancelar (no calla a los demás dispositivos).
+#[tokio::test]
+async fn declining_elsewhere_silences_this_card() {
+    let rig = rig().await;
+    let ring = |space: &str, from: &str, invite: Option<&str>| {
+        let mut data = json!({ "ringId": format!("r-{space}-{from}"), "spaceId": space, "orgId": "o1", "spaceName": "Canal", "from": { "id": from, "name": "Luis" }, "expiresAt": (chrono::Utc::now() + chrono::Duration::seconds(30)).to_rfc3339() });
+        if let Some(invite) = invite {
+            data["inviteId"] = json!(invite);
+            data["title"] = json!("Revisión");
+        }
+        event("voice.ring", data)
+    };
+    rig.core.stream().deliver(ring("a", "u2", None));
+    rig.core.stream().deliver(event("voice.ring.declined", json!({ "spaceId": "a", "from": "u3" })));
+    assert!(state(&rig).incoming.is_some(), "el rechazo de otra persona no la calla");
+    rig.core.stream().deliver(event("voice.ring.declined", json!({ "spaceId": "b", "from": "u2" })));
+    assert!(state(&rig).incoming.is_some(), "ni el de otra sala");
+    rig.core.stream().deliver(event("voice.ring.declined", json!({ "spaceId": "a", "from": "u2", "inviteId": "m1" })));
+    assert!(state(&rig).incoming.is_some(), "ni el de una reunión, si la tarjeta es del canal");
+    rig.core.stream().deliver(event("voice.ring.declined", json!({ "spaceId": "a", "from": "u2" })));
+    assert!(state(&rig).incoming.is_none(), "rechazaste desde otro dispositivo");
+
+    rig.core.stream().deliver(ring("a", "u2", Some("m1")));
+    rig.core.stream().deliver(event("voice.ring.declined", json!({ "spaceId": "a", "from": "u2" })));
+    assert!(state(&rig).incoming.is_some(), "el rechazo del canal no calla la reunión");
+    rig.core.stream().deliver(event("voice.ring.declined", json!({ "spaceId": "a", "from": "u2", "inviteId": "m1" })));
+    assert!(state(&rig).incoming.is_none());
 }
