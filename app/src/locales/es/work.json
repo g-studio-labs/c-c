@@ -67,7 +67,8 @@
     "spaceKey": "Clave: {{key}}",
     "spaceKeyTitle": "Clave del espacio",
     "spaceKeyHint": "Así se nombran sus tareas en un commit o una rama: {{key}}-12. En minúsculas y con guiones. La clave anterior se sigue aceptando, así que los commits que ya la citan no dejan de enlazar.",
-    "spaceKeySaved": "La clave ahora es {{key}}"
+    "spaceKeySaved": "La clave ahora es {{key}}",
+    "spaceKeyInvalid": "Usa minúsculas, números y guiones, y empieza cada palabra con una letra (hasta {{max}} caracteres). «cac» no se puede."
   },
   "myWork": {
     "title": "Mi trabajo",

@@ -9,7 +9,6 @@ use cac_core::{check_new_password, check_sign_in, ApiError, BrowserDevice, FormC
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon};
 use gpui_kit::*;
 
@@ -331,8 +330,7 @@ impl SignIn {
     /// todavía no tiene: se pinta en su sitio y lo dice al pasar el ratón.
     fn render_sign_in(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
-        let (muted, foreground, border, input, hover) = (theme.muted_foreground, theme.foreground, theme.border, theme.input, theme.muted);
-        let not_yet = tr(cx, "common:misc.notInThisApp");
+        let (muted, foreground, border) = (theme.muted_foreground, theme.foreground, theme.border);
         let rule = move || div().h(px(1.)).flex_1().bg(border);
         div()
             .flex()
@@ -396,29 +394,6 @@ impl SignIn {
                     .label(tr(cx, "common:account.browserSignIn"))
                     .on_click(cx.listener(|this, _, _, cx| this.sign_in_with_browser(cx))),
             )
-            .child(
-                div()
-                    .id("sign-in-guest")
-                    .mt_2()
-                    .w_full()
-                    .h_8()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    // `Button variant="outline"`: `rounded-lg` (10 px) y, en
-                    // oscuro, `dark:bg-input/30`.
-                    .rounded(px(10.))
-                    .border_1()
-                    .border_color(input)
-                    .bg(crate::theme::field_background(cx))
-                    .leading_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .hover(move |style| style.bg(hover))
-                    .child(tr(cx, "common:misc.continueAsGuest"))
-                    .tooltip(move |window, cx| Tooltip::new(not_yet.clone()).build(window, cx))
-                    .test_support(),
-            )
-            .child(div().mt_2().leading_xs().text_center().text_color(muted).child(tr(cx, "common:misc.guestNote")))
     }
 
     fn render_forgot(&self, step: Forgot, cx: &mut Context<Self>) -> Div {
@@ -915,14 +890,13 @@ mod tests {
         assert!(!complaint, "reprocha lo escrito cuando lo que falló fue el servidor");
     }
 
-    /// Entrar como invitado, que la app de siempre ofrece y ésta todavía no,
-    /// está pintado en su sitio; y no sale al pedir el enlace de la contraseña.
+    /// El botón de invitado no está: prometía algo que la nativa no hace
+    /// (command-and-control-680).
     ///
-    /// Roturas que atrapa: dejarlo fuera por no tener aún qué hacer con él
-    /// (la tarjeta se queda más corta que la de la otra app); arrastrarlo
-    /// al paso de «olvidé mi contraseña», donde no pinta nada.
+    /// Roturas que atrapa: volver a pintar un botón sin función en el
+    /// formulario de entrar, o en el de «olvidé mi contraseña».
     #[gpui_kit::test]
-    fn guest_access_is_painted_only_on_the_sign_in_form(cx: &mut TestAppContext) {
+    fn there_is_no_guest_button_on_any_sign_in_step(cx: &mut TestAppContext) {
         let server = FakeServer::start();
         server.install(cx);
         let (window, _) = open(cx, SignIn::new);
@@ -933,10 +907,9 @@ mod tests {
             })
             .unwrap()
         };
-        assert!(shown(cx), "falta entrar como invitado");
-
+        assert!(!shown(cx), "sigue el botón de invitado");
         click(window, cx, "sign-in-forgot");
-        assert!(!shown(cx), "sigue ofreciéndolo al pedir el enlace");
+        assert!(!shown(cx), "sigue el botón de invitado al pedir el enlace");
     }
 
     fn browser_server(token: ResponseTemplate) -> FakeServer {

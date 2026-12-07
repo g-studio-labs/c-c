@@ -42,10 +42,16 @@ fn row_id(conversation: &Conversation) -> String {
 
 /// El punto de «anda por aquí» (`PresenceDot.tsx`: `size-2 rounded-full`,
 /// verde o apagado), en la caja de un icono de fila.
-fn presence_dot(present: bool, cx: &App) -> Div {
+fn presence_dot(id: String, present: bool, title: String, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     let color = if present { theme.success } else { theme.muted_foreground.opacity(0.3) };
-    div().size_4().flex().flex_none().items_center().justify_center().child(div().size_2().rounded_full().bg(color))
+    let dot = div().id(SharedString::from(id)).size_4().flex().flex_none().items_center().justify_center().child(div().size_2().rounded_full().bg(color));
+    // «Activo hace 3 h» a un pasar de distancia (`PresenceDot.tsx`).
+    if title.is_empty() {
+        dot
+    } else {
+        dot.tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
+    }
 }
 
 /// El contador de una fila (`PanelRow.tsx`: `h-5 min-w-5 rounded-full
@@ -158,8 +164,7 @@ impl CommsView {
         let id = row_id(&row.conversation);
         let icon = match row.present {
             // Dice lo que `PresenceDot.tsx`: nunca «en línea», que el dato no lo sostiene.
-            Some(present) => presence_dot(present, cx)
-                .id(SharedString::from(format!("{id}-presence")))
+            Some(present) => presence_dot(format!("{id}-presence"), present, row.seen_title.clone(), cx)
                 .aria_label(tr(cx, if present { "common:presence.activeRecently" } else { "common:presence.notActiveRecently" }))
                 .test_support()
                 .into_any_element(),
@@ -520,7 +525,7 @@ pub fn conversation(thread: &Entity<crate::chat::ChatView>, tabs: &Entity<crate:
     let theme = cx.theme();
     let (border, muted, success) = (theme.border, theme.muted_foreground, theme.success);
     let now = chrono::Utc::now();
-    let title = cac_core::conversation_title(&Backend::snapshot(cx).read(cx).comms, now);
+    let title = cac_core::conversation_title(&Backend::snapshot(cx).read(cx).comms, now, locale(cx));
     // Sin conversación —una organización sin espacios— no hay cabecera, y se
     // dice lo que dice `Channels.tsx`.
     let Some(title) = title else {
@@ -592,7 +597,7 @@ pub fn conversation(thread: &Entity<crate::chat::ChatView>, tabs: &Entity<crate:
         .px_3()
         .border_b_1()
         .border_color(border)
-        .when(direct, |this| this.child(presence_dot(title.present, cx)))
+        .when(direct, |this| this.child(presence_dot("conversation-presence".into(), title.present, title.seen_title.clone(), cx)))
         .child(
             div()
                 .id("conversation-title")
@@ -688,7 +693,9 @@ impl NewConversation {
     fn render_person(person: &Person, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (hover, muted) = (theme.accent, theme.muted_foreground);
-        let present = cac_core::seen_recently(person.last_seen_at.as_deref(), chrono::Utc::now());
+        let now = chrono::Utc::now();
+        let present = cac_core::seen_recently(person.last_seen_at.as_deref(), now);
+        let seen_title = cac_core::presence_title(person.last_seen_at.as_deref(), now, locale(cx));
         let user_id = person.id.clone();
         let name = person.shown_name().to_string();
         // El usuario al lado sólo si hay un nombre que enseñar delante.
@@ -708,7 +715,7 @@ impl NewConversation {
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| this.start(user_id.clone(), cx)))
             .aria_label(name.clone())
-            .child(presence_dot(present, cx))
+            .child(presence_dot(format!("new-conversation-{}-presence", person.id), present, seen_title, cx))
             .child(div().min_w_0().truncate().child(name))
             .children(handle.map(|handle| div().min_w_0().truncate().leading_xs().text_color(muted).child(handle)))
             .test_support()

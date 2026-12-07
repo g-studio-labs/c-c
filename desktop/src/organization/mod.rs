@@ -79,7 +79,6 @@ pub struct OrgView {
     // General.
     name_input: Entity<InputState>,
     domain_input: Entity<InputState>,
-    zone_input: Entity<InputState>,
     /// La frase escrita para borrar la organización, con el diálogo abierto.
     deleting: Option<Entity<InputState>>,
     // Espacios: el nombre del nuevo, mientras se escribe.
@@ -113,7 +112,6 @@ impl OrgView {
         let account_email = input(tr(cx, "common:account.email"), window, cx);
         let name_input = input(String::new(), window, cx);
         let domain_input = input("example.com".into(), window, cx);
-        let zone_input = input(tr(cx, "org:timeZonePlaceholder"), window, cx);
         let repo_filter = input(tr(cx, "org:github.filter"), window, cx);
         let assign_query = input(tr(cx, "org:basecamp.searchMember"), window, cx);
         let subscriptions = vec![
@@ -167,11 +165,6 @@ impl OrgView {
                     this.save_identity(general::Field::Domain, window, cx);
                 }
             }),
-            cx.subscribe_in(&zone_input, window, |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
-                    this.save_identity(general::Field::Zone, window, cx);
-                }
-            }),
         ];
         OrgView {
             tab: OrgTab::Members,
@@ -194,7 +187,6 @@ impl OrgView {
             account_link: None,
             name_input,
             domain_input,
-            zone_input,
             deleting: None,
             new_space: None,
             _on_deleting: None,
@@ -269,10 +261,9 @@ impl OrgView {
         self.github = Default::default();
         self.basecamp = Default::default();
         self.integrations = Default::default();
-        let (name, domain, zone) = (org.name.clone(), org.domain.clone().unwrap_or_default(), org.timezone.clone());
+        let (name, domain) = (org.name.clone(), org.domain.clone().unwrap_or_default());
         self.name_input.update(cx, |input, cx| input.set_value(name, window, cx));
         self.domain_input.update(cx, |input, cx| input.set_value(domain, window, cx));
-        self.zone_input.update(cx, |input, cx| input.set_value(zone, window, cx));
         if !manage && matches!(self.tab, OrgTab::Invites | OrgTab::Basecamp) {
             self.tab = OrgTab::Members;
         }

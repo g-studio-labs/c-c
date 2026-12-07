@@ -59,6 +59,44 @@ pub fn open_failed_card(reason: &str, id: &str) -> CrashCard {
     }
 }
 
+/// Lo que dejó un panic de la app nativa para fichar en el siguiente arranque:
+/// el proceso ya no está para hacerlo, y arrancar con sesión es cuando hay con
+/// qué.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PanicReport {
+    pub message: String,
+    /// `fichero:línea` de donde reventó, o vacío.
+    pub location: String,
+    /// Cuándo, en RFC 3339.
+    pub at: String,
+    pub version: String,
+    pub os: String,
+}
+
+/// La tarjeta de un panic. La clave sale del **sitio** donde reventó y no del
+/// mensaje ni de la hora: un mismo panic mil veces es una tarjeta (el mensaje
+/// suele llevar un valor distinto cada vez).
+pub fn panic_card(report: &PanicReport) -> CrashCard {
+    let place = if report.location.is_empty() { "unknown place" } else { report.location.as_str() };
+    CrashCard {
+        title: format!("La app nativa se cerró: {}", report.message.lines().next().unwrap_or("panic")),
+        description: [
+            "**La app nativa se cerró por un panic.**".to_string(),
+            String::new(),
+            "```".to_string(),
+            report.message.clone(),
+            "```".to_string(),
+            String::new(),
+            format!("Sitio: `{place}`"),
+            format!("Cuándo: {}", report.at),
+            format!("Versión: {} ({})", report.version, report.os),
+            "Origen: app nativa, fichado en el siguiente arranque".to_string(),
+        ]
+        .join("\n"),
+        key: signature(&format!("native-panic: {place}")),
+    }
+}
+
 /// El cuerpo que se manda al servidor.
 pub(crate) fn payload(card: &CrashCard) -> serde_json::Value {
     json!({
@@ -77,6 +115,11 @@ impl Core {
     /// ensuciaría el tablero de verdad con fallos que alguien provoca a
     /// propósito. Reportar un fallo no puede causar otro: si no sale, se dice
     /// y ya.
+    /// Ficha el panic que dejó el arranque anterior.
+    pub async fn file_panic(&self, report: &PanicReport) -> Filed {
+        self.file_crash(&panic_card(report)).await
+    }
+
     pub async fn file_crash(&self, card: &CrashCard) -> Filed {
         if cfg!(debug_assertions) || self.access_token().is_none() {
             return Filed::No;
@@ -110,6 +153,22 @@ mod tests {
         assert_eq!(body["priority"], "high");
         assert_eq!(body["idempotencyKey"], one.key.as_str());
         assert!(one.description.contains("`task-1`") && one.description.contains("`not-found`"));
+    }
+
+    /// Un panic en el mismo sitio es la misma tarjeta aunque cambie el
+    /// mensaje y la hora, y otro sitio es otra.
+    ///
+    /// Roturas que atrapa: meter el mensaje o la hora en la clave (una
+    /// tarjeta por cada vez); perder el sitio de la descripción.
+    #[test]
+    fn a_panic_in_the_same_place_is_one_card() {
+        let report = |message: &str, location: &str, at: &str| PanicReport { message: message.into(), location: location.into(), at: at.into(), version: "1.2.3".into(), os: "linux".into() };
+        let one = panic_card(&report("index 3 out of range", "src/board.rs:10:5", "2026-12-07T10:00:00Z"));
+        let again = panic_card(&report("index 9 out of range", "src/board.rs:10:5", "2026-12-08T10:00:00Z"));
+        assert_eq!(one.key, again.key);
+        assert_ne!(one.key, panic_card(&report("index 3 out of range", "src/chat.rs:77:1", "2026-12-07T10:00:00Z")).key);
+        assert!(one.description.contains("`src/board.rs:10:5`") && one.description.contains("index 3 out of range"));
+        assert_eq!(payload(&one)["visibility"], "internal");
     }
 
     #[test]

@@ -79,6 +79,45 @@ pub fn page_diff(version: &str, current: &str) -> Vec<PageDiffLine> {
     out
 }
 
+/// Una fila del diff ya plegado.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FoldedRow {
+    Line(PageDiffLine),
+    /// Tantas líneas sin cambios (`work:docs.unchangedLines`).
+    Skipped(usize),
+}
+
+/// Pliega las líneas iguales que quedan a más de `context` de un cambio
+/// (`lineDiff` en `app/src/lib/line-diff.ts`, con `context = 3`). Sin ningún
+/// cambio no hay qué enseñar y todo es una fila plegada.
+pub fn fold_diff(lines: &[PageDiffLine], context: usize) -> Vec<FoldedRow> {
+    let mut near = vec![false; lines.len()];
+    for (at, line) in lines.iter().enumerate() {
+        if line.kind != PageDiffKind::Same {
+            let from = at.saturating_sub(context);
+            let to = (at + context).min(lines.len() - 1);
+            near[from..=to].iter_mut().for_each(|mark| *mark = true);
+        }
+    }
+    let mut out = Vec::new();
+    let mut skipped = 0;
+    for (line, near) in lines.iter().zip(near) {
+        if near {
+            if skipped > 0 {
+                out.push(FoldedRow::Skipped(skipped));
+                skipped = 0;
+            }
+            out.push(FoldedRow::Line(line.clone()));
+        } else {
+            skipped += 1;
+        }
+    }
+    if skipped > 0 {
+        out.push(FoldedRow::Skipped(skipped));
+    }
+    out
+}
+
 fn lcs_diff(old: &[&str], new: &[&str], out: &mut Vec<PageDiffLine>) {
     let mut table = vec![vec![0u32; new.len() + 1]; old.len() + 1];
     for i in (0..old.len()).rev() {
@@ -356,6 +395,24 @@ impl Docs {
 
 #[cfg(test)]
 mod tests {
+    /// Lo igual lejos de un cambio se pliega, y lo cercano se queda.
+    ///
+    /// Roturas que atrapa: plegar también lo que está pegado al cambio (se
+    /// pierde el contexto); no plegar nada; contar mal las saltadas; romper
+    /// con un diff vacío.
+    #[test]
+    fn unchanged_lines_far_from_a_change_are_folded() {
+        let numbered: String = (1..=12).map(|n| format!("l{n}\n")).collect();
+        let edited = numbered.replace("l6\n", "six\n");
+        let rows = fold_diff(&page_diff(&numbered, &edited), 2);
+        assert_eq!(rows.first(), Some(&FoldedRow::Skipped(3)));
+        assert_eq!(rows.last(), Some(&FoldedRow::Skipped(4)));
+        let shown = rows.iter().filter(|row| matches!(row, FoldedRow::Line(_))).count();
+        assert_eq!(shown, 2 + 2 + 2, "dos de contexto a cada lado de un cambio de dos líneas");
+        assert_eq!(fold_diff(&page_diff("a\nb\n", "a\nb\n"), 3), [FoldedRow::Skipped(2)]);
+        assert!(fold_diff(&[], 3).is_empty());
+    }
+
     use super::*;
 
     fn kinds(lines: &[PageDiffLine]) -> Vec<(PageDiffKind, &str)> {

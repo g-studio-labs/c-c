@@ -55,3 +55,16 @@ pub(crate) fn choice_chip(id: impl Into<SharedString>, shown: String, choices: V
             menu.max_h(px(320.)).scrollable(true)
         })
 }
+
+/// El menú de zonas con sus dos grupos, «Sugeridas» y «Todas»
+/// (`TimezoneSelect.tsx`). Cada opción lleva por id `{id}-{zona}`.
+pub(crate) fn zone_chip(id: impl Into<SharedString>, shown: String, groups: cac_core::ZoneGroups, checked: String, headers: (String, String), disabled: bool, on_pick: impl Fn(String, &mut Window, &mut App) + 'static) -> impl IntoElement {
+    let mut choices = Vec::new();
+    if !groups.suggested.is_empty() {
+        choices.push(Choice::Header(headers.0));
+        choices.extend(groups.suggested.into_iter().map(|option| Choice::option(option.zone, option.label)));
+    }
+    choices.push(Choice::Header(headers.1));
+    choices.extend(groups.all.into_iter().map(|option| Choice::option(option.zone, option.label)));
+    choice_chip(id, shown, choices, checked, disabled, on_pick)
+}

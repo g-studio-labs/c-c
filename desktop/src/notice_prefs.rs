@@ -6,6 +6,7 @@ use cac_core::{pref_rows, NotificationPrefs, PrefKey};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::backend::Backend;
@@ -20,6 +21,9 @@ pub struct PrefsDialog {
     prefs: NotificationPrefs,
     busy: bool,
     error: Option<String>,
+    /// Ya se mandó el aviso de prueba: se dice qué hacer si no apareció.
+    tested: bool,
+    log_open: bool,
     focus: FocusHandle,
 }
 
@@ -47,7 +51,7 @@ impl PrefsDialog {
             .ok();
         })
         .detach();
-        Self { prefs: known.unwrap_or_default(), busy: false, error: None, focus: cx.focus_handle() }
+        Self { prefs: known.unwrap_or_default(), busy: false, error: None, tested: false, log_open: false, focus: cx.focus_handle() }
     }
 
     fn toggle(&mut self, key: PrefKey, cx: &mut Context<Self>) {
@@ -77,6 +81,116 @@ impl PrefsDialog {
             .ok();
         })
         .detach();
+    }
+}
+
+impl PrefsDialog {
+    /// «Probar un aviso»: el único diagnóstico cuando uno no llega. El sistema
+    /// no contesta si lo enseñó, así que no se dice «enviado» sino «entregado».
+    fn render_test(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (muted, border) = (cx.theme().muted_foreground, cx.theme().border);
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Button::new("prefs-test")
+                            .outline()
+                            .small()
+                            .icon(Icon::new(Lucide::Bell))
+                            .label(tr(cx, "common:last.sendTest"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                crate::notifier::send_test(cx);
+                                this.tested = true;
+                                cx.notify();
+                            })),
+                    )
+                    .child(div().leading_xs().text_color(muted).child(tr(cx, "common:last.checksDesktop"))),
+            )
+            .when(self.tested, |this| {
+                this.child(
+                    div()
+                        .id("prefs-test-result")
+                        .test_support()
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(border)
+                        .px_3()
+                        .py_2()
+                        .leading_xs()
+                        .child(div().font_weight(FontWeight::MEDIUM).child(tr(cx, "common:last.handedToSystem")))
+                        .child(div().text_color(muted).child(tr(cx, "common:last.handedToSystemBody"))),
+                )
+            })
+    }
+
+    /// Lo que esta sesión entregó al sistema, plegado.
+    fn render_log(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (muted, border) = (cx.theme().muted_foreground, cx.theme().border);
+        let entries: Vec<(String, String)> = cx
+            .try_global::<crate::notifier::Deliveries>()
+            .map(|log| log.0.entries().map(|entry| (entry.title.clone(), entry.at.with_timezone(&chrono::Local).format("%H:%M").to_string())).collect())
+            .unwrap_or_default();
+        let count = entries.len();
+        let open = self.log_open;
+        let delivered = tr(cx, "common:last.handedToSystem");
+        div()
+            .id("prefs-log")
+            .test_support()
+            .rounded(px(4.))
+            .border_1()
+            .border_color(border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .child(
+                        Button::new("prefs-log-toggle")
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::new(if open { Lucide::ChevronDown } else { Lucide::ChevronRight }))
+                            .label(cac_core::text_with(locale(cx), "common:last.deliveryLog", &[("count", &count.to_string())]))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.log_open = !this.log_open;
+                                cx.notify();
+                            })),
+                    )
+                    .child(div().flex_1())
+                    .when(open && count > 0, |this| {
+                        this.child(Button::new("prefs-log-clear").ghost().xsmall().label(tr(cx, "common:last.clearLog")).on_click(cx.listener(|_, _, _, cx| {
+                            if cx.has_global::<crate::notifier::Deliveries>() {
+                                cx.global_mut::<crate::notifier::Deliveries>().0.clear();
+                            }
+                            cx.notify();
+                        })))
+                    }),
+            )
+            .when(open, |this| {
+                this.child(div().id("prefs-log-list").border_t_1().border_color(border).max_h(px(224.)).overflow_y_scroll().children(if entries.is_empty() {
+                    vec![div().px_3().py_4().text_center().leading_xs().text_color(muted).child(tr(cx, "common:misc.noNotificationsYet"))]
+                } else {
+                    entries
+                        .into_iter()
+                        .map(|(title, time)| {
+                            div()
+                                .px_3()
+                                .py_2()
+                                .leading_xs()
+                                .child(div().flex().gap_2().child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(title)).child(div().text_color(muted).child(time)))
+                                .child(div().text_color(muted).child(delivered.clone()))
+                        })
+                        .collect()
+                }))
+            })
     }
 }
 
@@ -161,6 +275,8 @@ impl Render for PrefsDialog {
                     .text_color(muted)
                     .child(tr(cx, "notifications:prefs.mentionsAlways")),
             )
+            .child(self.render_test(cx))
+            .child(self.render_log(cx))
             .children(self.error.clone().map(|message| div().id("prefs-error").test_support().leading_sm().text_color(danger).child(message)));
         div()
             .size_full()

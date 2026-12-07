@@ -5,7 +5,7 @@
 //! Qué se llama y cómo se compara lo dice el core (`cac_core::doc_manage`);
 //! aquí se pinta y se le pasa cada gesto. El marco es el de `PageShare`.
 
-use cac_core::{doc_share_message, move_targets, page_diff, share_title_and_link, Conversation, DocPageItem, DocPageVersion, PageDiffKind, ShareWhat};
+use cac_core::{doc_share_message, fold_diff, move_targets, page_diff, share_title_and_link, Conversation, DocPageItem, DocPageVersion, PageDiffKind, ShareWhat};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -287,13 +287,19 @@ impl DocManage {
         if let Some(version) = self.viewing.and_then(|at| versions.get(at)) {
             let diff = page_diff(&version.body, &current);
             let id = version.id.clone();
-            let lines = diff.into_iter().enumerate().map(|(at, line)| {
-                let (mark, tone) = match line.kind {
-                    PageDiffKind::Same => (" ", muted),
-                    PageDiffKind::Added => ("−", danger),
-                    PageDiffKind::Removed => ("+", success),
-                };
-                div().id(SharedString::from(format!("doc-diff-{at}"))).flex().gap_2().leading_xs().text_color(tone).child(mark).child(div().min_w_0().flex_1().child(line.text))
+            let here = locale(cx);
+            let lines = fold_diff(&diff, 3).into_iter().enumerate().map(|(at, row)| match row {
+                cac_core::FoldedRow::Skipped(count) => {
+                    div().id(SharedString::from(format!("doc-diff-{at}"))).leading_xs().text_color(muted).child(cac_core::text_count(here, "work:docs.unchangedLines", count as i64))
+                }
+                cac_core::FoldedRow::Line(line) => {
+                    let (mark, tone) = match line.kind {
+                        PageDiffKind::Same => (" ", muted),
+                        PageDiffKind::Added => ("−", danger),
+                        PageDiffKind::Removed => ("+", success),
+                    };
+                    div().id(SharedString::from(format!("doc-diff-{at}"))).flex().gap_2().leading_xs().text_color(tone).child(mark).child(div().min_w_0().flex_1().child(line.text))
+                }
             });
             out.push(
                 div()

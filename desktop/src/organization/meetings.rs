@@ -357,6 +357,29 @@ impl OrgView {
             }))
         });
 
+        let all_zones = {
+            let view = cx.entity().downgrade();
+            let groups = cac_core::zone_groups(None, "", &form.zone, now, lang);
+            super::pickers::zone_chip(
+                "org-meeting-zone-all",
+                tr(cx, "org:zoneAll"),
+                groups,
+                form.zone.clone(),
+                (tr(cx, "org:zoneSuggested"), tr(cx, "org:zoneAll")),
+                false,
+                move |zone, window, cx| {
+                    view.update(cx, |this, cx| {
+                        if let Some(editor) = this.meetings.editor.as_mut() {
+                            editor.form.zone = zone.clone();
+                            editor.zone.update(cx, |input, cx| input.set_value(zone.clone(), window, cx));
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+                },
+            )
+        };
+
         let freq_choices = [Freq::Weekly, Freq::Monthly].into_iter().chain((form.freq == Freq::Daily).then_some(Freq::Daily)).map(|freq| {
             Choice::option(
                 freq.as_str(),
@@ -478,7 +501,7 @@ impl OrgView {
                             .flex_col()
                             .gap_1p5()
                             .child(div().max_w(px(320.)).child(Input::new(&editor.zone).id("org-meeting-zone")))
-                            .child(div().flex().flex_wrap().gap_1().children(zone_chips))
+                            .child(div().flex().flex_wrap().gap_1().children(zone_chips).child(all_zones))
                             .child(if zone_ok {
                                 div().id("org-meeting-zone-label").leading_xs().text_color(muted).child(zone_label(&form.zone, now)).into_any_element()
                             } else {

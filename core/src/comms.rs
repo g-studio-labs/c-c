@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::comms_text::{list_time, preview_line, seen_recently, was_read, LastLine};
+use crate::comms_text::{list_time, presence_title, preview_line, seen_recently, was_read, LastLine};
 use crate::comms_wire::{ChatLatest, ChatMessageEvent, DmReadEvent, DmSummary, Person};
 use crate::counters::{count_badge, RAIL_CAP};
 use crate::error::ApiError;
@@ -680,6 +680,8 @@ pub struct CommsRow {
     pub ticks: Option<bool>,
     /// En un directo, si el otro anda por aquí. `None` en un canal.
     pub present: Option<bool>,
+    /// Lo que dice el punto al pasar por encima («activo hace 3 horas»).
+    pub seen_title: String,
     /// La sala general con más canales debajo: va separada de ellos.
     pub set_apart: bool,
 }
@@ -751,6 +753,7 @@ pub fn comms_panel<Viewer: TimeZone>(state: &CommsState, viewer: CommsViewer, qu
                 badge: badge(channel.unread),
                 ticks: None,
                 present: None,
+                seen_title: String::new(),
                 set_apart: channel.general && others > 0,
             }
         })
@@ -776,6 +779,7 @@ pub fn comms_panel<Viewer: TimeZone>(state: &CommsState, viewer: CommsViewer, qu
                 badge: badge(direct.unread),
                 ticks: (said.is_some() && mine).then(|| was_read(direct.last_message_at.as_deref(), direct.other_read_at.as_deref())),
                 present: Some(seen_recently(direct.last_seen_at.as_deref(), now.with_timezone(&Utc))),
+                seen_title: presence_title(direct.last_seen_at.as_deref(), now.with_timezone(&Utc), locale),
                 set_apart: false,
             }
         })
@@ -809,19 +813,21 @@ pub struct ConversationTitle {
     pub direct: bool,
     /// En un directo, si el otro anda por aquí.
     pub present: bool,
+    /// Lo que dice el punto al pasar por encima.
+    pub seen_title: String,
 }
 
 /// Cómo se titula la conversación elegida. `None` si no hay ninguna: una
 /// organización sin espacios.
-pub fn conversation_title(state: &CommsState, now: DateTime<Utc>) -> Option<ConversationTitle> {
+pub fn conversation_title(state: &CommsState, now: DateTime<Utc>, locale: Locale) -> Option<ConversationTitle> {
     match state.selected.as_ref()? {
         Conversation::Channel { space_id } => {
             let channel = state.channels.iter().find(|channel| &channel.space_id == space_id)?;
-            Some(ConversationTitle { title: format!("#{}", channel.name), direct: false, present: false })
+            Some(ConversationTitle { title: format!("#{}", channel.name), direct: false, present: false, seen_title: String::new() })
         }
         Conversation::Direct { conversation_id } => {
             let direct = state.directs.iter().find(|direct| &direct.conversation_id == conversation_id)?;
-            Some(ConversationTitle { title: direct.username.clone(), direct: true, present: seen_recently(direct.last_seen_at.as_deref(), now) })
+            Some(ConversationTitle { title: direct.username.clone(), direct: true, present: seen_recently(direct.last_seen_at.as_deref(), now), seen_title: presence_title(direct.last_seen_at.as_deref(), now, locale) })
         }
     }
 }
@@ -1085,13 +1091,13 @@ mod tests {
     fn the_conversation_in_front_has_a_title() {
         let mut state = state();
         let at = Utc.with_ymd_and_hms(2026, 10, 15, 16, 0, 0).unwrap();
-        assert_eq!(conversation_title(&state, at).map(|title| (title.title, title.direct)), Some(("#Diseño".into(), false)));
+        assert_eq!(conversation_title(&state, at, Locale::Es).map(|title| (title.title, title.direct)), Some(("#Diseño".into(), false)));
         state.directs[1].last_seen_at = Some("2026-10-15T15:55:00Z".into());
         state.selected = Some(Conversation::Direct { conversation_id: "c2".into() });
-        assert_eq!(conversation_title(&state, at).map(|title| (title.title, title.direct, title.present)), Some(("bea".into(), true, true)));
+        assert_eq!(conversation_title(&state, at, Locale::Es).map(|title| (title.title, title.direct, title.present)), Some(("bea".into(), true, true)));
         state.selected = Some(Conversation::Channel { space_id: "borrado".into() });
-        assert_eq!(conversation_title(&state, at), None);
+        assert_eq!(conversation_title(&state, at, Locale::Es), None);
         state.selected = None;
-        assert_eq!(conversation_title(&state, at), None);
+        assert_eq!(conversation_title(&state, at, Locale::Es), None);
     }
 }

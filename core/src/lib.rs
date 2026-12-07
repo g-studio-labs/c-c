@@ -73,7 +73,7 @@ pub mod transport;
 pub mod tree;
 pub mod heic;
 pub use heic::{heic_step, is_heic, jpeg_name, prepare_upload, HeicDecoder, HeicStep};
-pub use file_crash::{open_failed_card, CrashCard, Filed};
+pub use file_crash::{open_failed_card, panic_card, CrashCard, Filed, PanicReport};
 pub mod hue;
 pub mod inbox;
 pub mod inbox_peek;
@@ -109,7 +109,7 @@ pub use comms::{
     comms_panel, conversation_title, people_matching, resolve_conversation, Channel, Comms, CommsPanel, CommsRow, CommsRows, CommsSection, CommsState,
     CommsViewer, Conversation, ConversationTitle,
 };
-pub use comms_text::{call_id_in, list_time, mentions_a_call, preview_line, quote_text, seen_recently, was_read, LastLine};
+pub use comms_text::{call_id_in, list_time, mentions_a_call, preview_line, presence_title, quote_text, seen_recently, was_read, LastLine};
 pub use comms_wire::{
     ChatFile, ChatLatest, ChatMessage, ChatMessageEvent, ChatUnread, DmMessage, DmMessageEvent, DmReadEvent, DmSummary, MessageQuote, Person, ReactionSummary,
     REACTION_EMOJIS, SYSTEM_KIND,
@@ -131,7 +131,7 @@ pub use browser_sign_in::{challenge_of, pkce_pair, random_state, BrowserDevice, 
 pub use app_link::{app_link, app_route, launch_landing, web_url, AppLink, Landing, LinkOpened};
 pub use doc_links::{doc_link, heading_slug, DocJump, DocLink, DocLinkFailure};
 pub use doc_pages::{DocBacklink, DocBacklinkRow, DocPage, DocPageCrumb, DocPageItem, DocPageLink, DocPageRow, DocPageView};
-pub use doc_manage::{doc_share_message, move_targets, page_diff, share_title_and_link, DocPageVersion, MoveTarget, PageDiffKind, PageDiffLine, ShareDestination, ShareWhat};
+pub use doc_manage::{doc_share_message, fold_diff, FoldedRow, move_targets, page_diff, share_title_and_link, DocPageVersion, MoveTarget, PageDiffKind, PageDiffLine, ShareDestination, ShareWhat};
 pub use doc_reading::{decision_record_link, doc_active_entry, doc_headings, doc_pieces, DocEntryPlace, DocHeading, DocPiece, DocPieceEnd};
 pub use docs_panel::{doc_index, DocIndex, DocIndexRow, DocTreeItem, DocTreeRow};
 pub use decisions::{toggle_link, DecisionDraft, LinkChoice, LinkKind};
@@ -150,7 +150,7 @@ pub use mywork::{
     ToneCount, WeekSummary, WeekView, CALENDAR_TONES,
 };
 pub use alerts::{alert_for, org_line, AlertText, AlertVar, SystemAlert};
-pub use notice_prefs::{pref_rows, NotificationPrefs, PrefKey, PrefRow, PrefsHandle, PREF_KEYS};
+pub use notice_prefs::{pref_rows, DeliveryLog, Delivered, NotificationPrefs, PrefKey, PrefRow, PrefsHandle, PREF_KEYS};
 pub use notice::{channel_notice, direct_notice, Announcement, NoticeKind, NoticeTarget, Notices, Viewer};
 pub use inbox::{group_key_of, inbox_panel, link_target, time_ago, GroupTally, Inbox, InboxFeed, InboxGroup, InboxIcon, InboxItem, InboxPanel, InboxRow, InboxState, InboxTab, InboxTarget, InboxTone, INBOX_TABS};
 pub use inbox_peek::{notice_message, peek_path, previews_wanted, quick_lines, row_preview, with_previews, PreviewWanted, QuickLine, PEEK_LIMIT};
@@ -173,7 +173,7 @@ pub use goals::{
 pub use list_board::{ListBoardData, ListHead, MovePlan};
 pub use org_meetings::{
     agenda_month, AgendaDay, AgendaItem, AgendaMonth, MeetingOccurrence, default_meeting_zone, dual_time, hour_in, is_zone, local_zone_name, meeting_preview, meeting_when, next_ring, normalized_wall_time, readable_rule, readable_weekdays, reached, toggled_exclusion, wall_time_today,
-    zone_city, zone_label, zone_offset, Freq, Meeting, MeetingDraft, MeetingForm, MeetingRoom, MeetingWhen, ALL_DAYS, WEEK_ORDER, WORKWEEK,
+    all_zones, zone_city, zone_groups, zone_label, zone_offset, ZoneGroups, ZoneOption, Freq, Meeting, MeetingDraft, MeetingForm, MeetingRoom, MeetingWhen, ALL_DAYS, WEEK_ORDER, WORKWEEK,
 };
 pub use orgs::{initials, org_hint, Organization, Orgs, OrgsState};
 pub use overview::{
@@ -205,7 +205,7 @@ pub use requests::{
 pub use prefs::{first_spoken, folds_panel, is_dark, opens_search, rail_slot, shortcut_text, KeysHeld, ThemePreference, WorkLayout};
 pub use session::Session;
 pub use tree::{
-    can_edit_tree, clean_node_name, delete_notice, find_list, list_step_body, node_menu, space_choices, tree_edit_phrase, DeleteNotice, NodeAction, TreeEditError, MAX_NODE_NAME,
+    can_edit_tree, clean_node_name, clean_space_key, MAX_SPACE_KEY, SPACE_COLORS, delete_notice, find_list, list_step_body, node_menu, space_choices, tree_edit_phrase, DeleteNotice, NodeAction, TreeEditError, MAX_NODE_NAME,
 };
 pub use tree::{doc_key, find_folder, folder_list_ids, node_name, DocMark, FolderTree, ListSummary, SpacePerson, SpaceTree, Tree, TreeState};
 pub use tree_rows::{filter_tree, tree_rows, tree_rows_matching, TreeRow};
@@ -230,7 +230,7 @@ pub use task::{
 pub use task::{compose, continue_list, ComposeAction, ComposeEdit};
 pub use editor_menu::{card_links, link_apply, link_markdown, menu_trigger, own_paragraph, page_links, subpage_link, slash_apply, slash_rows, MenuKind, MenuKinds, MenuLink, MenuTrigger, SlashCommand, SlashRow, MENU_LIMIT};
 pub use task::{assignee_choices, retitled, shown_name, tag_choices, tag_color_for, title_line, Choice, MAX_TAG_NAME, TAG_PALETTE};
-pub use task::{can_change_comment, is_agent_note, says_something, task_sheet, SheetActivity, SheetBlocker, SheetComment, SheetFile, SheetSubtask, SheetTag, StatusChoice, TaskSheet};
+pub use task::{reaches_no_one, can_change_comment, is_agent_note, says_something, task_sheet, SheetActivity, SheetBlocker, SheetComment, SheetFile, SheetSubtask, SheetTag, StatusChoice, TaskSheet};
 pub use texts::{error_phrase, pick_locale, strip_tags, text, text_count, text_count_unit, text_with, Locale};
 pub use transport::Reply;
 pub use ring_tone::{render_ring, ring_cycle, RingTone};

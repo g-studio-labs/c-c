@@ -694,7 +694,11 @@ impl ChatView {
             // Mientras llega, o si no se pudo pintar: su hueco con su
             // nombre, que la abre igual.
             other => {
-                let state = if matches!(other, Some(Thumb::Failed)) { "missing" } else { "wait" };
+                let missing = matches!(other, Some(Thumb::Failed));
+                let state = if missing { "missing" } else { "wait" };
+                // Con la imagen perdida, el hueco lo dice (`Markdown.tsx`): el
+                // nombre es la única pista de qué se perdió.
+                let caption = if missing { cac_core::text_with(locale(cx), "common:last.imageGoneNamed", &[("name", &name)]) } else { name.to_string() };
                 div()
                     .id(SharedString::from(format!("thread-thumb-{state}-{}", picture.path)))
                     .w(px(160.))
@@ -706,7 +710,7 @@ impl ChatView {
                     .justify_center()
                     .gap_1()
                     .child(Icon::new(Lucide::Image).text_color(muted))
-                    .child(div().w_full().overflow_hidden().text_ellipsis().whitespace_nowrap().leading_xs().text_color(muted).child(name.clone()))
+                    .child(div().w_full().overflow_hidden().text_ellipsis().whitespace_nowrap().leading_xs().text_color(muted).child(caption))
                     .test_support()
                     .into_any_element()
             }
