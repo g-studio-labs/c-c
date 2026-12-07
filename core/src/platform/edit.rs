@@ -47,12 +47,15 @@ pub struct ServerPermissions {
     /// (`BackupHandler`). Quién se lleva una copia de la base de un cliente
     /// es una decisión, no un clic de cualquiera.
     pub manage_backups: bool,
+    /// Dar de alta, editar o borrar las herramientas de un clúster: admin
+    /// (`canAdmin` de `K8sHub.tsx`).
+    pub manage_integrations: bool,
 }
 
 pub fn server_permissions(role: &str, superadmin: bool) -> ServerPermissions {
     let writer = superadmin || matches!(role, "admin" | "member");
     let admin = superadmin || role == "admin";
-    ServerPermissions { create: writer, kubernetes: superadmin, edit: writer, edit_connection: admin, delete: admin, install_agent: admin, restart_service: writer, reveal_integrations: writer, deploy: writer, manage_deploys: admin, manage_backups: admin }
+    ServerPermissions { create: writer, kubernetes: superadmin, edit: writer, edit_connection: admin, delete: admin, install_agent: admin, restart_service: writer, reveal_integrations: writer, deploy: writer, manage_deploys: admin, manage_backups: admin, manage_integrations: admin }
 }
 
 /// Un campo del formulario de un servidor.
@@ -264,8 +267,8 @@ mod tests {
         let p = |role, superadmin| server_permissions(role, superadmin);
         assert_eq!(p("viewer", false), ServerPermissions::default());
         assert_eq!(p("member", false), ServerPermissions { create: true, edit: true, restart_service: true, reveal_integrations: true, deploy: true, ..Default::default() });
-        assert_eq!(p("admin", false), ServerPermissions { create: true, edit: true, edit_connection: true, delete: true, kubernetes: false, install_agent: true, restart_service: true, reveal_integrations: true, deploy: true, manage_deploys: true, manage_backups: true });
-        assert_eq!(p("", true), ServerPermissions { create: true, edit: true, edit_connection: true, delete: true, kubernetes: true, install_agent: true, restart_service: true, reveal_integrations: true, deploy: true, manage_deploys: true, manage_backups: true });
+        assert_eq!(p("admin", false), ServerPermissions { create: true, edit: true, edit_connection: true, delete: true, kubernetes: false, install_agent: true, restart_service: true, reveal_integrations: true, deploy: true, manage_deploys: true, manage_backups: true, manage_integrations: true });
+        assert_eq!(p("", true), ServerPermissions { create: true, edit: true, edit_connection: true, delete: true, kubernetes: true, install_agent: true, restart_service: true, reveal_integrations: true, deploy: true, manage_deploys: true, manage_backups: true, manage_integrations: true });
     }
 
     fn form() -> ServerForm {

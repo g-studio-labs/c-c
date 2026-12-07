@@ -55,6 +55,7 @@ pub mod org_admin;
 pub mod org_basecamp;
 pub mod org_github;
 pub mod org_integrations;
+pub mod telemetry_config;
 pub mod list_board;
 pub mod org_meetings;
 pub mod orgs;
@@ -171,6 +172,7 @@ pub use org_github::{
     bare_refs_enabled, docs_line, linkable_spaces, shown_repos, GitHubInstallation, GitHubRepo, GitHubStatus, GitHubUnbound, RepoChange,
 };
 pub use org_basecamp::{assignable_members, ordered_projects, unmatched_people, BasecampAvailable, BasecampLinked, BasecampPerson, BasecampStatus};
+pub use telemetry_config::{form_errors as telemetry_form_errors, from_form as telemetry_from_form, leaf_paths as telemetry_leaf_paths, to_form as telemetry_to_form, ConfigForm as TelemetryForm, FormError as TelemetryFormError, TelemetryConfig};
 pub use org_integrations::{inbox_lists, list_path, lists_by_space, ListPath, ProjectForm, ProjectPatch};
 pub use goals::{
     budget_line, budget_percent, can_offer_activate, holder, not_ready_phrase, holder_line, is_live, lease_line, ordered, piece_state, piece_state_phrase, pr_line, progress_line, status_phrase, usd, verdict_failed, verdict_line, Goal,
@@ -192,8 +194,8 @@ pub use wall::{
 };
 pub use platform::{
     agent_base, agent_update_outcome, platform_sections, server_edit_phrase, server_permissions, server_tab_label, server_tabs, servers_of, Agent, AgentAction, AgentIdentity, AgentInstallOutcome, AgentInstallPhase, AgentJob, AgentNote, AgentWait, AGENT_VERSION_LATEST, DeployableSummary, IncidentServerRef, IncidentSummary, ProvisioningRun, ServerOverview, ServerTab, AGENT_VERSION_DEPLOYS, AgentStream, Platform, PlatformSection, PlatformState, Server, ServerEditError, ServerField, ServerForm, ServerHealth, ServerKind, ServerPermissions,
-    AGENT_TIMEOUT, PASS_MARGIN, PROBE_TIMEOUT, filter_services, LogLine, LogStatus, ServiceHealth, ServiceLogs, ServiceReplicas, SwarmService, LOG_LINES_KEPT, cpu_load, format_bytes, mem_load, stats_view, cert_warns, cluster_status, days_until, route_links, workloads_failing_first, ClusterBadge, ClusterStatus, Integration, K8sCert, K8sDatastore, K8sGateway, K8sHealth, K8sHub, K8sNode, K8sRoute, K8sRoutes, K8sWorkload, CERT_WARN_DAYS, ContainerStats, Load, StatsColumn, StatsSort, StatsView, SwarmNode,
-    append_rows, label_to_name, merge_build_args, ref_problems, valid_secret_name, valid_secret_ref, RefProblem, SecretRefRow, SecretRotation, SecretUsage, SecretsState,
+    AGENT_TIMEOUT, PASS_MARGIN, PROBE_TIMEOUT, filter_services, LogLine, LogStatus, ServiceHealth, ServiceLogs, ServiceReplicas, SwarmService, LOG_LINES_KEPT, cpu_load, format_bytes, mem_load, stats_view, cert_warns, cluster_status, days_until, route_links, workloads_failing_first, ClusterBadge, ClusterStatus, Integration, IntegrationForm, INTEGRATION_KINDS, K8sCert, K8sDatastore, K8sGateway, K8sHealth, K8sHub, K8sNode, K8sRoute, K8sRoutes, K8sWorkload, CERT_WARN_DAYS, ContainerStats, Load, StatsColumn, StatsSort, StatsView, SwarmNode,
+    append_rows, env_import_rows, env_of, envs_in, label_to_name, merge_build_args, ref_problems, valid_secret_name, valid_secret_ref, RefProblem, SecretRefRow, SecretRotation, SecretUsage, SecretsState,
     commit_pick, infer_owner_repo, repo_of_deployable, CommitPick, CommitRow, ci_notice_step, guess_environment, is_sha, repo_from_image, runs_commit, short_ref, short_service_name, uses_short_sha, CiKey, CiNotify, DeployStatus, Deployable, DeployableSettings, Deployment, DeploysState, ImageBuild, NewDeployable, RepoCommit, AGENT_VERSION_BUILDS, AGENT_VERSION_MIGRATES, LIST_PREVIEW, SECRETS_ENTRYPOINT_SNIPPET,
 };
 pub use platform::activity::*;

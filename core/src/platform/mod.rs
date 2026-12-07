@@ -30,13 +30,13 @@ pub use activity::{activity_path, deploy_tone, group_attempts, matches_filter, u
 pub use agent::{agent_base, Agent, AgentStream, AGENT_TIMEOUT, PASS_MARGIN, PROBE_TIMEOUT};
 pub use backups::{detect_databases, is_age_public_key, Backup, BackupEngine, BackupKind, BackupRecipient, BackupStatus, BackupTarget, BackupTargetForm, BackupsState, BackupsStatus, DetectedDatabase, DEFAULT_BACKUP_TIMEZONE};
 pub use deploys::{commit_pick, infer_owner_repo, repo_of_deployable, CommitPick, CommitRow, ci_notice_step, guess_environment, is_sha, repo_from_image, runs_commit, short_ref, short_service_name, uses_short_sha, CiKey, CiNotify, DeployStatus, Deployable, DeployableSettings, Deployment, DeploysState, ImageBuild, NewDeployable, RepoCommit, AGENT_VERSION_BUILDS, AGENT_VERSION_MIGRATES, LIST_PREVIEW, SECRETS_ENTRYPOINT_SNIPPET};
-pub use secret_refs::{append_rows, label_to_name, merge_build_args, ref_problems, valid_secret_name, valid_secret_ref, RefProblem, SecretRefRow, SecretRotation, SecretUsage, SecretsState};
+pub use secret_refs::{append_rows, env_import_rows, env_of, envs_in, label_to_name, merge_build_args, ref_problems, valid_secret_name, valid_secret_ref, RefProblem, SecretRefRow, SecretRotation, SecretUsage, SecretsState};
 pub use detail::{server_tab_label, server_tabs, AgentNote, DeployableSummary, IncidentServerRef, IncidentSummary, ProvisioningRun, ServerOverview, ServerTab, AGENT_VERSION_DEPLOYS};
 pub use edit::{server_edit_phrase, server_permissions, ServerEditError, ServerField, ServerForm, ServerPermissions, MAX_SERVER_NAME};
 pub use install::{agent_update_outcome, AgentAction, AgentIdentity, AgentInstallOutcome, AgentInstallPhase, AgentJob, AgentWait, AGENT_VERSION_LATEST};
 pub use servers::{platform_sections, servers_of, PlatformSection, Server, ServerHealth, ServerKind};
 pub use services::{filter_services, LogLine, LogStatus, ServiceHealth, ServiceLogs, ServiceReplicas, SwarmService, LOG_LINES_KEPT};
-pub use k8s::{cert_warns, cluster_status, days_until, route_links, workloads_failing_first, ClusterBadge, ClusterStatus, Integration, K8sCert, K8sDatastore, K8sGateway, K8sHealth, K8sHub, K8sNode, K8sRoute, K8sRoutes, K8sWorkload, CERT_WARN_DAYS};
+pub use k8s::{cert_warns, cluster_status, days_until, route_links, workloads_failing_first, ClusterBadge, ClusterStatus, Integration, IntegrationForm, INTEGRATION_KINDS, K8sCert, K8sDatastore, K8sGateway, K8sHealth, K8sHub, K8sNode, K8sRoute, K8sRoutes, K8sWorkload, CERT_WARN_DAYS};
 pub use provision::{can_approve, config_body, config_changed, from_input, from_items, grant_command, is_stale, json_object, line_diff, ordered_playbooks, provision_permissions, provision_phrase, sorted_json, stable_json, stage_playbooks, to_input, to_items, valid_op_ref, var_fields, visible_requests, with_required, AnsibleManifest, AnsibleTools, ConfigOrigin, ConfigProblem, DiffRow, EffectiveConfig, FlagLevel, InventoryHost, PlanGaps, PlaybookInfo, PlaybookVar, ProjectInfo, ProvisionError, ProvisionPermissions, ProvisionRun, ProvisionState, ProvisioningCheck, ProvisioningFailure, ProvisioningRequest, Risk, RiskFlag, SecretField, SecretRef, ServerConfigSummary, ServerConfigVersion, ServerConnection, ServerTemplate, ServerTemplateVersion, TemplateDraft, VarField, VarFields, GRANT_MINUTES, LIVE_STATUSES, RECENT_CLOSED, STALE_CHECK_SECONDS};
 pub use provision_run::{final_status, log_tail, parse_extra_vars, play_recap, strip_ansi, AnsibleEngine, EngineEvent, EngineSink, ManualInputs, ManualRun, ManualVar, ProvisionOutput, RunEnd, RunKind, MAX_LINES, TAIL_LINES};
 pub use swarm::{cpu_load, format_bytes, mem_load, stats_view, ContainerStats, Load, StatsColumn, StatsSort, StatsView, SwarmNode};
@@ -558,6 +558,31 @@ impl Platform {
         }
         let revealed: Revealed = self.core.call("POST", &format!("/api/v1/servers/{}/integrations/{integration_id}/reveal", server.id), Some(serde_json::json!({}))).await?;
         Ok(revealed.secret)
+    }
+
+    /// Da de alta una herramienta del clúster abierto, o edita una.
+    pub async fn save_integration(&self, editing: Option<&str>, form: &crate::platform::k8s::IntegrationForm) -> Result<(), ServerEditError> {
+        if !self.permissions().manage_integrations {
+            return Err(ServerEditError::AdminOnly);
+        }
+        let server = self.open().ok_or(ServerEditError::ServerGone)?;
+        let base = format!("/api/v1/servers/{}/integrations", server.id);
+        match editing {
+            Some(id) => self.core.call_ok("PATCH", &format!("{base}/{id}"), Some(form.body(true))).await?,
+            None => self.core.call_ok("POST", &base, Some(form.body(false))).await?,
+        }
+        self.load_k8s().await;
+        Ok(())
+    }
+
+    pub async fn delete_integration(&self, id: &str) -> Result<(), ServerEditError> {
+        if !self.permissions().manage_integrations {
+            return Err(ServerEditError::AdminOnly);
+        }
+        let server = self.open().ok_or(ServerEditError::ServerGone)?;
+        self.core.call_ok("DELETE", &format!("/api/v1/servers/{}/integrations/{id}", server.id), None).await?;
+        self.load_k8s().await;
+        Ok(())
     }
 
     /// A dónde se abre una integración. Las que entran por cac piden su

@@ -384,6 +384,16 @@ pub struct ReportProject {
     /// Cuántos reportes recibió en el mes en curso.
     #[serde(default)]
     pub reports_this_month: i64,
+    /// La configuración de telemetría como JSON, que es lo que el puente a
+    /// otros lenguajes sabe llevar; `telemetry_config()` la abre.
+    #[serde(default, rename = "telemetryConfig", deserialize_with = "crate::telemetry_config::raw_json")]
+    pub telemetry_config_json: String,
+}
+
+impl ReportProject {
+    pub fn telemetry_config(&self) -> Option<crate::telemetry_config::TelemetryConfig> {
+        serde_json::from_str(&self.telemetry_config_json).ok()
+    }
 }
 
 fn every_list(folders: &[FolderTree], out: &mut Vec<ListSummary>) {

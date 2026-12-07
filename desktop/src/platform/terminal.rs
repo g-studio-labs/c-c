@@ -21,6 +21,7 @@ use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::backend::Backend;
 use crate::lang::tr;
 
 const FONT_SIZE: f32 = 12.5;
@@ -56,6 +57,33 @@ struct Tab {
     size: (u16, u16),
 }
 
+/// Cuántas terminales están vivas, para que quien deja el servidor pregunte
+/// sin tener que alcanzar el panel.
+#[derive(Default)]
+struct LiveShells(usize);
+
+impl Global for LiveShells {}
+
+/// Deja el servidor abierto; si hay terminales vivas, pregunta primero
+/// (`ServerLayout.tsx`): salir termina las sesiones y lo que corra dentro se
+/// para.
+pub fn leave_server(window: &mut Window, cx: &mut App) {
+    let live = cx.try_global::<LiveShells>().map_or(0, |live| live.0);
+    if live == 0 {
+        Backend::core(cx).platform().close_server();
+        return;
+    }
+    let title = if live == 1 { tr(cx, "common:servers.closeOneTerminal") } else { cac_core::text_with(crate::lang::locale(cx), "common:servers.closeManyTerminals", &[("count", &live.to_string())]) };
+    let (body, leave, cancel) = (tr(cx, "common:servers.closeTerminalsBody"), tr(cx, "common:servers.leave"), tr(cx, "org:cancel"));
+    let answer = window.prompt(PromptLevel::Warning, &title, Some(&body), &[leave.as_str(), cancel.as_str()], cx);
+    cx.spawn(async move |cx| {
+        if answer.await == Ok(0) {
+            cx.update(|cx| Backend::core(cx).platform().close_server());
+        }
+    })
+    .detach();
+}
+
 pub struct TerminalPanel {
     tabs: Vec<Tab>,
     active: Option<String>,
@@ -70,6 +98,11 @@ pub struct TerminalPanel {
 impl TerminalPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
         TerminalPanel { tabs: Vec::new(), active: None, maximized: false, focus: cx.focus_handle(), measured: Rc::new(Cell::new(None)), cell_width: None, polling: false }
+    }
+
+    fn publish_live(&self, cx: &mut App) {
+        let live = self.tabs.iter().filter(|tab| matches!(tab.state, TabState::Live)).count();
+        cx.set_global(LiveShells(live));
     }
 
     pub fn is_open(&self) -> bool {
@@ -120,6 +153,7 @@ impl TerminalPanel {
                         }
                         Err(reason) => tab.state = TabState::Broken(reason),
                     }
+                    this.publish_live(cx);
                     cx.notify();
                 })
                 .ok();
@@ -152,6 +186,7 @@ impl TerminalPanel {
                     }
                 }
                 if changed {
+                    this.publish_live(cx);
                     cx.notify();
                 }
                 if this.tabs.is_empty() {
@@ -179,6 +214,7 @@ impl TerminalPanel {
         if self.tabs.is_empty() {
             self.maximized = false;
         }
+        self.publish_live(cx);
         cx.notify();
     }
 
@@ -190,6 +226,7 @@ impl TerminalPanel {
         }
         self.active = None;
         self.maximized = false;
+        self.publish_live(cx);
         cx.notify();
     }
 
