@@ -51,6 +51,8 @@ const APP_HOSTS = ["cac.guz-studio.dev"];
 const APP_SCREENS = ["tasks", "requests", "chat", "dm", "docs", "notes", "inbox", "reports"];
 const LINK_END = /[\s<>"'`\]]/;
 const LINK_START_AFTER = /[\s`"'(\[<=«*]/;
+// Tras `:`, `,`, `;` o `—` sólo una dirección: «docs:https://…» sí, `tcg:/x` no.
+const LINK_START_AFTER_ADDRESS = /[:,;—]/;
 
 const isScreen = (route: string) => APP_SCREENS.includes(route.replace(/^\//, "").split(/[/?#]/)[0]);
 
@@ -106,7 +108,7 @@ export function requestSegments(text: string): RequestSegment[] {
   let i = 0;
   while (i < text.length) {
     const prev = i === 0 ? null : text[i - 1];
-    if (prev === null || LINK_START_AFTER.test(prev)) {
+    if (prev === null || LINK_START_AFTER.test(prev) || (LINK_START_AFTER_ADDRESS.test(prev) && /^(https?|file):\/\//.test(text.slice(i, i + 8)))) {
       const rest = text.slice(i);
       const end = rest.search(LINK_END);
       let raw = end === -1 ? rest : rest.slice(0, end);

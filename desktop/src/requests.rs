@@ -1527,6 +1527,7 @@ impl RequestsView {
             RequestKind::Decide => {
                 let options = request.body.options.iter().enumerate().map(|(n, option)| {
                     let (choose_code, label, chosen_note) = (code.clone(), option.label.clone(), note.clone());
+                    let consequence = self.rich(format!("request-option-consequence-{code}-{n}"), &option.consequence, &request.org_id, cx);
                     // El texto va fuera del botón: arrastrar para seleccionarlo
                     // terminaría con un mouse-up sobre «Elegir» y elegiría sin querer.
                     let text = div()
@@ -1541,7 +1542,7 @@ impl RequestsView {
                                 this.child(div().px_1p5().rounded(px(4.)).border_1().leading_xs().child(tr(cx, "work:requests.recommended")))
                             }),
                         )
-                        .child(div().leading_xs().whitespace_normal().opacity(0.8).child(Self::selectable(format!("request-option-consequence-{code}-{n}"), option.consequence.clone())));
+                        .child(div().leading_xs().whitespace_normal().opacity(0.8).child(consequence));
                     let button = Button::new(SharedString::from(format!("request-option-{code}-{n}")))
                         .small()
                         .disabled(busy)
@@ -2253,6 +2254,37 @@ mod tests {
         })
         .unwrap();
         cx.run_until_parked();
+    }
+
+    /// Una dirección en la pregunta de un `decide` o en la
+    /// consecuencia de una opción se pulsa y llega al navegador (que se reconozca
+    /// tras `:` lo guarda `request_links`)
+    /// (command-and-control-536).
+    ///
+    /// Roturas que atrapa: pintar la pregunta o la consecuencia como texto
+    /// llano.
+    #[gpui_kit::test]
+    fn links_in_the_question_and_in_an_option_consequence_open(cx: &mut TestAppContext) {
+        let mut decide = request(
+            "req-q1",
+            "decide",
+            "t1",
+            ("u1", "Ana Ruiz"),
+            true,
+            json!({ "question": "https://docs.example/q es la pregunta", "options": [{ "label": "A", "consequence": "https://docs.example/c y ya" }] }),
+        );
+        decide["summary"] = json!("elige");
+        let listed: Shared = Arc::new(Mutex::new(vec![decide]));
+        let server = live_server(&listed, &Arc::new(Mutex::new(Vec::new())));
+        let window = open_sized(&server, 2400., cx);
+        show_list(window, "req-q1", cx);
+        wait_until(cx, "la consecuencia", |cx| on_screen(window, "request-option-consequence-req-q1-0", cx));
+
+        click_start(window, "request-question-req-q1", cx);
+        assert_eq!(cx.opened_url().as_deref(), Some("https://docs.example/q"));
+        click_start(window, "request-option-consequence-req-q1-0", cx);
+        assert_eq!(cx.opened_url().as_deref(), Some("https://docs.example/c"));
+        stop(cx);
     }
 
     /// Una dirección, una ruta que existe, una que no y una pantalla de la app

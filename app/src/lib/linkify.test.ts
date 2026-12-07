@@ -122,4 +122,19 @@ describe("los enlaces de un pedido", () => {
     expect(requestSegments("**/tmp/a**")).toEqual([text("**"), path("/tmp/a"), text("**")]);
     expect(requestSegments("*~/x.md*")).toEqual([text("*"), path("~/x.md"), text("*")]);
   });
+
+  // command-and-control-536. Mutantes: quitar `:` (o `,` `;` `—`) de lo que deja
+  // empezar un enlace; empezar enlaces dentro de una dirección con puerto.
+  it("una dirección pegada a `:`, `(`, `«`, `,` o `—` es un enlace", () => {
+    const url = (u: string): RequestSegment => ({ kind: "url", url: u });
+    expect(requestSegments("docs:https://cac.example/docs/p1")).toEqual([text("docs:"), url("https://cac.example/docs/p1")]);
+    expect(requestSegments("(https://a.com/x)")).toEqual([text("("), url("https://a.com/x"), text(")")]);
+    expect(requestSegments("«https://a.com/x»")).toEqual([text("«"), url("https://a.com/x"), text("»")]);
+    expect(requestSegments("a,https://a.com/x")).toEqual([text("a,"), url("https://a.com/x")]);
+    expect(requestSegments("a;https://b.com/y")).toEqual([text("a;"), url("https://b.com/y")]);
+    expect(requestSegments("a—https://c.com/z")).toEqual([text("a—"), url("https://c.com/z")]);
+    expect(requestSegments("ver:/tmp/a")).toEqual([text("ver:/tmp/a")]);
+    expect(requestSegments("https://a.com:8080/x")).toEqual([url("https://a.com:8080/x")]);
+    expect(requestSegments("http://a.com y:de")).toEqual([url("http://a.com"), text(" y:de")]);
+  });
 });

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -449,5 +450,31 @@ func TestATaskSaysWhoItWaitsOnWhereverItIsRead(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("get_context: %+v", m.InProgress)
+	}
+}
+
+// El aviso enseña la pregunta junto al resumen: un enlace que sólo va en la
+// pregunta se ve sin abrir el pedido, y lo largo se recorta a lo que cabe.
+//
+// Roturas que atrapa: avisar sólo con el resumen; perder el resumen al pegar la
+// pregunta; pasarse de las 400 letras de la columna; un pedido sin pregunta
+// con un salto de línea de sobra.
+func TestTheNoticeShowsTheQuestionNextToTheSummary(t *testing.T) {
+	q := func(summary, body string) *domain.Request {
+		return &domain.Request{Summary: summary, Body: []byte(body)}
+	}
+	if got, want := noticeBody(q("Mira esto", `{"question":"¿Cuál? Mira (https://cac.example/docs/p1)"}`)), "Mira esto\n\n¿Cuál? Mira (https://cac.example/docs/p1)"; got != want {
+		t.Errorf("el aviso de un decide: %q, quería %q", got, want)
+	}
+	if got := noticeBody(q("Mira esto", testBody)); got != "Mira esto" {
+		t.Errorf("sin pregunta, sólo el resumen: %q", got)
+	}
+	got := noticeBody(q("Mira esto", `{"question":"`+strings.Repeat("ñ", 600)+`"}`))
+	if n := len([]rune(got)); n != 400 || !strings.HasPrefix(got, "Mira esto\n\n") {
+		t.Errorf("recortado a 400 con el resumen intacto: %d", n)
+	}
+	long := noticeBody(q(strings.Repeat("r", 500), `{"question":"¿?"}`))
+	if n := len([]rune(long)); n != 400 {
+		t.Errorf("un resumen largo también cabe: %d", n)
 	}
 }
