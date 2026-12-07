@@ -34,7 +34,7 @@ use gpui_kit::*;
 
 use crate::backend::Backend;
 use crate::chat::ChatView;
-use crate::editor::{pasted, read_incoming, Incoming};
+use crate::editor::{format_bar, format_shortcut, pasted, read_incoming, Incoming};
 use crate::editor_menu::EditorMenu;
 use crate::lang::{error_text, locale, tr};
 use crate::mentions::{render_mentions, MentionList};
@@ -629,6 +629,11 @@ impl ChatView {
                     .border_1()
                     .border_color(border)
                     .bg(crate::theme::field_background(cx))
+                    .on_key_down({
+                        let field = field.clone();
+                        move |event: &KeyDownEvent, window, cx| format_shortcut(&field, event, window, cx)
+                    })
+                    .child(format_bar("thread-format", &field, cx).border_b_1().border_color(border))
                     .px_1()
                     .child(
                         Textarea::new(&field)
