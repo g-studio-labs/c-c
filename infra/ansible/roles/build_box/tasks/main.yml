@@ -36,12 +36,14 @@
 
 # Reservarlo no puede dejar a producción sin margen: después de reservar,
 # el disco tiene que seguir con `build_box_host_free_percent` libre. Mejor que
-# falle aquí que en el kubelet.
+# falle aquí que en el kubelet. Se mide la carpeta de encima, que es el mismo
+# disco y existe ya: en el ensayo (`--check`) la del volumen no se crea y `df`
+# fallaba con «No such file or directory».
 - name: Cabe el volumen sin dejar al nodo sin margen
   ansible.builtin.shell:
     cmd: |
       set -o pipefail
-      df -B1 --output=avail,size {{ build_box_volume_dir }} | tail -1
+      df -B1 --output=avail,size {{ build_box_volume_dir | dirname }} | tail -1
     executable: /bin/bash
   register: build_box_df
   changed_when: false
