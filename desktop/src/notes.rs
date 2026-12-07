@@ -622,6 +622,7 @@ impl NotesView {
                                         .child(
                                             MarkdownEditor::new("note-edit", &self.body)
                                                 .menus(cac_core::MenuKinds::ALL)
+                                                .subpage(make_subpage(cx))
                                                 .fill()
                                                 .attaching(attaching)
                                                 .attach(
@@ -1279,4 +1280,14 @@ mod tests {
         assert!(!on_screen(window, "note-search-none", cx));
         stop(cx);
     }
+}
+
+/// `/page` en una nota: crea una subpágina de la que está abierta.
+fn make_subpage(cx: &App) -> crate::editor_menu::MakeSubpage {
+    let untitled = tr(cx, "work:notes.untitled").to_string();
+    std::rc::Rc::new(move |cx: &App| {
+        let parent = Backend::core(cx).notes().state().open_id.unwrap_or_default();
+        let untitled = untitled.clone();
+        Backend::ask(cx, move |core| async move { core.notes().create_subpage(&parent, &untitled).await })
+    })
 }

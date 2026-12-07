@@ -1709,6 +1709,47 @@ async fn a_message_is_saved_quoted_into_the_docs_of_a_list_of_its_channel() {
 }
 
 
+/// Guardar a una página manda `text` (no `body`) a la ruta de esa página, con
+/// quién, cuándo y el enlace al mensaje; y la lista de páginas deja fuera las
+/// de la papelera y las de otro espacio.
+///
+/// Roturas que atrapa: mandar `body` (el servidor lo rechaza); no llevar el
+/// enlace al mensaje; ofrecer páginas de la papelera; una lista de otro canal.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_is_saved_into_a_page_of_the_docs_with_who_when_and_a_link() {
+    let rig = rig().await;
+    let talk = history(vec![line("m1", "u2", "usar el puerto 8443", 1)]);
+    mount_history(&rig.server, CHAT_A, &talk, Duration::ZERO).await;
+    post("/api/v1/docs/list/l-a/pages/p1/append").respond_with(ok(json!({}))).mount(&rig.server).await;
+    get("/api/v1/docs/list/l-a/pages")
+        .respond_with(ok(json!([
+            { "id": "p1", "title": "Puertos" },
+            { "id": "p2", "title": "" },
+            { "id": "p3", "title": "Vieja", "deletedAt": "2026-12-01T00:00:00Z" }
+        ])))
+        .mount(&rig.server)
+        .await;
+    rig.core.open_workspace().await;
+    open(&rig, channel("a")).await;
+    let locale = cac_core::Locale::Es;
+
+    let pages = rig.core.chat().doc_pages_of(&channel("a"), "l-a", locale).await.unwrap();
+    assert_eq!(pages.iter().map(|page| page.id.as_str()).collect::<Vec<_>>(), ["p1", "p2"]);
+    assert_eq!(pages[0].title, "Puertos");
+    assert!(!pages[1].title.is_empty());
+    assert!(rig.core.chat().doc_pages_of(&channel("a"), "l-b", locale).await.is_err());
+    assert!(rig.core.chat().save_message_to_page(channel("a"), "m1".into(), "l-b".into(), "p1".into(), locale).await.is_err());
+    assert_eq!(hits(&rig.server, "POST", "/api/v1/docs/list/l-a/pages/p1/append").await, 0);
+
+    rig.core.chat().save_message_to_page(channel("a"), "m1".into(), "l-a".into(), "p1".into(), locale).await.unwrap();
+    let sent = sent_bodies(&requests(&rig.server, "POST", "/api/v1/docs/list/l-a/pages/p1/append").await);
+    let text = sent[0]["text"].as_str().unwrap();
+    assert!(text.starts_with("> usar el puerto 8443\n\n— "), "{text}");
+    assert!(text.contains("](/chat?space=a&message=m1)"), "{text}");
+    assert!(sent[0].get("body").is_none());
+    rig.core.stream().stop();
+}
+
 // ── La tarjeta de una llamada ───────────────────────────────────────────
 
 /// La tarjeta sale de lo que el servidor cuenta de esa llamada, por su ruta;

@@ -8,10 +8,11 @@
 //! (flechas, Tab, Enter, Escape) cuando [`EditorMenu::is_open`] dice que son
 //! suyas.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use cac_core::{
-    card_links, link_markdown, menu_trigger, page_links, search_ready, slash_apply, slash_rows, MenuKind, MenuKinds, MenuLink, MenuTrigger, SlashCommand,
+    card_links, link_markdown, menu_trigger, own_paragraph, page_links, search_ready, slash_apply, slash_rows, MenuKind, MenuKinds, MenuLink, MenuTrigger, SlashCommand,
 };
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::ActiveTheme;
@@ -23,6 +24,11 @@ use crate::lang::tr;
 use crate::theme::Leading as _;
 
 const DEBOUNCE: Duration = Duration::from_millis(180);
+
+/// Crea la subpágina de `/page` en el servidor y contesta con su enlace (o
+/// con nada, si falló: el aviso ya lo dio quien la crea). `None`: este
+/// editor no tiene dónde colgarla y el comando no se ofrece.
+pub type MakeSubpage = Rc<dyn Fn(&App) -> tokio::sync::oneshot::Receiver<Option<MenuLink>>>;
 
 /// Qué hace elegir una fila.
 #[derive(Clone)]
@@ -46,6 +52,9 @@ type Key = (MenuKind, String);
 pub struct EditorMenu {
     field: Entity<TextareaState>,
     kinds: MenuKinds,
+    subpage: Option<MakeSubpage>,
+    /// La lista sale junto al cursor, y no donde la ponga quien la usa.
+    at_caret: bool,
     key: Option<Key>,
     rows: Vec<Row>,
     /// La búsqueda ya contestó (y por eso «ninguna» es una respuesta).
@@ -60,13 +69,13 @@ pub struct EditorMenu {
 }
 
 impl EditorMenu {
-    pub fn new(field: &Entity<TextareaState>, kinds: MenuKinds, cx: &mut Context<Self>) -> Self {
+    pub fn new(field: &Entity<TextareaState>, kinds: MenuKinds, subpage: Option<MakeSubpage>, at_caret: bool, cx: &mut Context<Self>) -> Self {
         let change = cx.subscribe(field, |this: &mut Self, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.refresh(cx);
             }
         });
-        Self { field: field.clone(), kinds, key: None, rows: Vec::new(), answered: false, highlighted: 0, dismissed: None, serial: 0, scroll: ScrollHandle::new(), _change: change }
+        Self { field: field.clone(), kinds, subpage, at_caret, key: None, rows: Vec::new(), answered: false, highlighted: 0, dismissed: None, serial: 0, scroll: ScrollHandle::new(), _change: change }
     }
 
     fn written(&self, cx: &App) -> (String, usize) {
@@ -101,7 +110,7 @@ impl EditorMenu {
         self.serial += 1;
         match trigger.kind {
             MenuKind::Slash => {
-                self.rows = slash_rows(&trigger.query, |key| tr(cx, key))
+                self.rows = slash_rows(&trigger.query, self.subpage.is_some(), |key| tr(cx, key))
                     .into_iter()
                     .map(|row| Row { title: tr(cx, row.title_key), detail: row.hint.to_string(), pick: Pick::Block(row.command) })
                     .collect();
@@ -192,6 +201,9 @@ impl EditorMenu {
             Pick::Block(command) => {
                 let (text, _) = self.written(cx);
                 crate::editor::put(&self.field, slash_apply(&text, &trigger, command), window, cx);
+                if command == SlashCommand::Page {
+                    self.hang_subpage(trigger.start, window, cx);
+                }
             }
             Pick::Link(link) => {
                 // Sólo se reemplaza el rango tecleado: el resto de la caja
@@ -208,6 +220,22 @@ impl EditorMenu {
         self.rows.clear();
         cx.notify();
         true
+    }
+
+    /// `/page`: se crea la subpágina y, al llegar, su enlace entra donde se
+    /// escribió el comando (mirando otra vez el texto: pudo cambiar).
+    fn hang_subpage(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(make) = self.subpage.clone() else { return };
+        let answer = make(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Some(link)) = answer.await else { return };
+            this.update_in(cx, |this, window, cx| {
+                let (text, _) = this.written(cx);
+                crate::editor::put(&this.field, own_paragraph(&text, at, &link), window, cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Escape: cierra la lista de ese disparador sin elegir nada.
@@ -233,13 +261,23 @@ impl Render for EditorMenu {
         if empty && !(self.answered && trigger.kind != MenuKind::Slash) {
             return div().into_any_element();
         }
+        let caret = self.at_caret.then(|| self.field.read(cx).prepaint_caret_geometry()).flatten().map(|geometry| {
+            let cursor = geometry.cursor_bounds().origin;
+            point(cursor.x - px(4.), cursor.y + geometry.scroll_offset().y + geometry.line_height() + px(4.))
+        });
         let list = div().id("editor-menu").flex().flex_col().p_1().max_h(px(220.)).overflow_y_scroll().track_scroll(&self.scroll).rounded(radius).border_1().border_color(border).bg(popover).shadow_lg();
+        // Junto al cursor: anclada a la ventana y diferida, para que no la
+        // recorte la caja ni la tape lo que viene después.
+        let place = move |list: AnyElement| match caret {
+            Some(at) => deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(div().w(px(320.)).child(list))).with_priority(2).into_any_element(),
+            None => list,
+        };
         if empty {
             let key = if trigger.kind == MenuKind::Page { "work:docs.noPagesMatch" } else { "common:editor.slash.noCardsMatch" };
-            return list.child(div().px_2().py_1p5().leading_sm().text_color(muted).child(tr(cx, key))).into_any_element();
+            return place(list.child(div().px_2().py_1p5().leading_sm().text_color(muted).child(tr(cx, key))).into_any_element());
         }
         let highlighted = self.highlighted;
-        list.children(self.rows.iter().cloned().enumerate().map(|(at, row)| {
+        place(list.children(self.rows.iter().cloned().enumerate().map(|(at, row)| {
             div()
                 .id(SharedString::from(format!("editor-menu-{at}")))
                 .when(at == highlighted, |this| this.bg(hover))
@@ -259,6 +297,6 @@ impl Render for EditorMenu {
                 .child(div().min_w_0().truncate().child(row.title))
                 .when(!row.detail.is_empty(), |this| this.child(div().flex_none().max_w(px(140.)).truncate().text_color(muted).child(row.detail)))
         }))
-        .into_any_element()
+        .into_any_element())
     }
 }

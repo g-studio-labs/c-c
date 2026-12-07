@@ -186,13 +186,14 @@ pub struct MarkdownEditor {
     placeholder: Option<SharedString>,
     fill: bool,
     menus: Option<MenuKinds>,
+    subpage: Option<crate::editor_menu::MakeSubpage>,
 }
 
 impl MarkdownEditor {
     /// `prefix` nombra sus piezas: el campo es `<prefix>-input` y cada botón
     /// `<prefix>-bold`, `<prefix>-attach`…
     pub fn new(prefix: &'static str, state: &Entity<TextareaState>) -> Self {
-        Self { prefix, state: state.clone(), attach: None, take_files: None, attaching: false, placeholder: None, fill: false, menus: None }
+        Self { prefix, state: state.clone(), attach: None, take_files: None, attaching: false, placeholder: None, fill: false, menus: None, subpage: None }
     }
 
     /// Con esto la barra lleva el clip: lo que hace al pulsarlo, y qué se
@@ -226,6 +227,13 @@ impl MarkdownEditor {
     /// no abre ninguno.
     pub fn menus(mut self, kinds: MenuKinds) -> Self {
         self.menus = Some(kinds);
+        self
+    }
+
+    /// Con esto `/page` crea una subpágina (la que dé esta función) y deja
+    /// su enlace en el texto: sólo las notas tienen de qué colgarla.
+    pub fn subpage(mut self, make: crate::editor_menu::MakeSubpage) -> Self {
+        self.subpage = Some(make);
         self
     }
 
@@ -307,7 +315,8 @@ impl RenderOnce for MarkdownEditor {
 
         let menu = self.menus.map(|kinds| {
             let field = self.state.clone();
-            window.use_keyed_state(SharedString::from(format!("{prefix}-menu")), cx, move |_, cx| EditorMenu::new(&field, kinds, cx))
+            let subpage = self.subpage.clone();
+            window.use_keyed_state(SharedString::from(format!("{prefix}-menu")), cx, move |_, cx| EditorMenu::new(&field, kinds, subpage, true, cx))
         });
         let (for_keys, for_enter) = (self.state.clone(), self.state.clone());
         let (menu_enter, menu_escape, menu_up, menu_down, menu_tab) = (menu.clone(), menu.clone(), menu.clone(), menu.clone(), menu.clone());
@@ -404,9 +413,8 @@ impl RenderOnce for MarkdownEditor {
                     }))
                     .test_support(),
             )
-            // Sobre la caja, bajo la barra: GPUI no da dónde está el cursor
-            // en pantalla, así que la lista no le sigue.
-            .children(menu.map(|menu| div().absolute().top(px(34.)).left_3().w(px(320.)).child(menu)))
+            // La lista se ancla sola junto al cursor (ver `EditorMenu::render`).
+            .children(menu)
     }
 }
 

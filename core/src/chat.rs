@@ -886,6 +886,13 @@ impl Chat {
         result
     }
 
+    /// Un mensaje de la conversación que se tiene delante.
+    pub(crate) fn message_of(&self, conversation: &Conversation, message_id: &str) -> Option<ThreadMessage> {
+        let data = self.data();
+        let open = data.open.as_ref().filter(|open| &open.conversation == conversation)?;
+        open.messages.iter().find(|message| message.id == message_id).cloned()
+    }
+
     /// El texto de un mensaje de la conversación que se tiene delante.
     pub(crate) fn message_text(&self, conversation: &Conversation, message_id: &str) -> Option<String> {
         let data = self.data();
