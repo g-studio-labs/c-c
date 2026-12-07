@@ -54,6 +54,8 @@ mod log_view;
 mod mentions;
 mod message_actions;
 mod mywork;
+mod audio_player;
+mod pdf_preview;
 mod picture_viewer;
 mod requests;
 mod search;

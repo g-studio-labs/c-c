@@ -73,6 +73,7 @@ pub mod tokens;
 pub mod transport;
 pub mod tree;
 pub mod heic;
+pub mod playback;
 pub use heic::{heic_step, is_heic, jpeg_name, prepare_upload, HeicDecoder, HeicStep};
 pub use file_crash::{open_failed_card, CrashCard, Filed};
 pub mod hue;

@@ -8,6 +8,7 @@ use gpui_kit::*;
 
 use crate::auth::{NewPassword, SignIn};
 use crate::backend::Backend;
+use crate::pdf_preview::{Closed, PdfPreview};
 use crate::workspace::Workspace;
 
 enum Screen {
@@ -25,7 +26,22 @@ pub struct Shell {
     /// no, se sigue escribiendo donde se estaba.
     close_focus: FocusHandle,
     focus_before: Option<FocusHandle>,
+    /// La vista previa de un PDF, si hay una abierta (command-and-control-661).
+    pdf: Option<(Entity<PdfPreview>, Subscription)>,
     _subscriptions: [Subscription; 2],
+}
+
+/// Quien enseña un PDF dentro de la app: la ventana. Los adjuntos que se bajan
+/// para verlos lo piden por aquí (`files::open_document`); sin ventana (una
+/// prueba que monta sólo una pantalla) no hay a quién y se abre fuera.
+struct PdfHost(WeakEntity<Shell>);
+
+impl Global for PdfHost {}
+
+/// Enseña ese PDF sobre la ventana. `false` si no hay ventana que lo enseñe.
+pub(crate) fn show_pdf(path: &std::path::Path, cx: &mut App) -> bool {
+    let Some(shell) = cx.try_global::<PdfHost>().map(|host| host.0.clone()) else { return false };
+    shell.update(cx, |this, cx| this.show_pdf(path, cx)).is_ok()
 }
 
 impl Shell {
@@ -54,6 +70,7 @@ impl Shell {
         // cierra sin más.
         let shell = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| shell.update(cx, |this, cx| this.may_close(window, cx)).unwrap_or(true));
+        cx.set_global(PdfHost(cx.entity().downgrade()));
         let now = gate(snapshot.read(cx).session.as_ref());
         Self {
             gate: now,
@@ -61,8 +78,19 @@ impl Shell {
             closing: false,
             close_focus: cx.focus_handle(),
             focus_before: None,
+            pdf: None,
             _subscriptions: [subscription, on_return],
         }
+    }
+
+    fn show_pdf(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        let preview = cx.new(|cx| PdfPreview::new(path, cx));
+        let closed = cx.subscribe(&preview, |this, _, _: &Closed, cx| {
+            this.pdf = None;
+            cx.notify();
+        });
+        self.pdf = Some((preview, closed));
+        cx.notify();
     }
 
     /// Si hay algo escrito que cerrar la ventana perdería: en la
@@ -139,7 +167,8 @@ impl Render for Shell {
             Screen::NewPassword(view) => div().size_full().child(view.clone()),
             Screen::Open(view) => div().size_full().child(view.clone()),
         };
-        screen.font(crate::theme::text_font()).child(crate::drop_wake::drop_wake()).children(asking)
+        let pdf = self.pdf.as_ref().map(|(preview, _)| preview.clone());
+        screen.font(crate::theme::text_font()).child(crate::drop_wake::drop_wake()).children(pdf).children(asking)
     }
 }
 
@@ -207,6 +236,47 @@ mod tests {
             window.try_find(id).is_some()
         })
         .unwrap()
+    }
+
+    /// Un PDF que se baja para verlo se enseña dentro de la ventana: con sus
+    /// páginas, el contador, el zoom, y se cierra con Escape.
+    ///
+    /// Roturas que atrapa: que la ventana no pinte el visor (el PDF se
+    /// quedaría sin abrir); un contador que no cuenta las páginas del
+    /// fichero; que acercar no cambie el zoom; que Escape no lo cierre.
+    #[gpui_kit::test]
+    fn a_pdf_is_shown_inside_the_window_and_closed_with_escape(cx: &mut TestAppContext) {
+        let server = FakeServer::start();
+        server.install(cx);
+        let (window, _) = open(cx);
+        let path = std::env::temp_dir().join(format!("cac-shell-pdf-{}.pdf", std::process::id()));
+        std::fs::write(&path, crate::pdf_preview::tests::two_page_pdf()).unwrap();
+        assert!(cx.update(|cx| super::show_pdf(&path, cx)), "la ventana tiene que poder enseñarlo");
+
+        wait_until(cx, "salen las páginas", |cx| on_screen(window, "pdf-page-1", cx));
+        let label = |id: &'static str, cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find(id).and_then(|found| found.label().map(str::to_string)).unwrap_or_default()
+            })
+            .unwrap()
+        };
+        assert_eq!(label("pdf-preview-count", cx), "1 / 2");
+        assert_eq!(label("pdf-preview-zoom", cx), "100%");
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("pdf-preview-zoom-in", cx);
+        })
+        .unwrap();
+        assert_eq!(label("pdf-preview-zoom", cx), "125%");
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("escape", cx);
+        })
+        .unwrap();
+        assert!(!on_screen(window, "pdf-preview", cx), "Escape no cerró el visor");
+        std::fs::remove_file(&path).ok();
     }
 
     /// La ventana despierta el hover cuando entra un fichero de fuera tras

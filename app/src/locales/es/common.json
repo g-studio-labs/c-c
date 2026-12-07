@@ -730,6 +730,8 @@
     "copyEntry": "Copiar la entrada",
     "previousPage": "Página anterior",
     "nextPage": "Página siguiente",
+    "pdfCannotShow": "No se pudo mostrar este PDF. Prueba a abrirlo con tu sistema.",
+    "pdfCut": "Se muestran las primeras {{shown}} páginas de {{total}}. Para ver el resto, ábrelo con tu sistema.",
     "close": "Cerrar",
     "deleteOrgBody": "Esto borra sus espacios, sus tareas y sus canales. Los reportes que lleguen por sus integraciones dejan de aceptarse.",
     "confirmation": "Confirmación",

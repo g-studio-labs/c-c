@@ -43,6 +43,17 @@ pub fn open_with_system<V: 'static>(path: &Path, cx: &mut Context<V>, say: impl 
     launch(path, cx, say, cac_mcp::host::open_path);
 }
 
+/// Abre un fichero que se acaba de bajar para verlo: un PDF, dentro de la app
+/// (command-and-control-661); lo demás, con el programa del sistema. Sin
+/// ventana que lo enseñe, o con un `Opener` puesto (las pruebas), también fuera.
+pub fn open_document<V: 'static>(path: &Path, cx: &mut Context<V>, say: impl Fn(&mut V, String, &mut Context<V>) + 'static) {
+    let in_app = path.file_name().is_some_and(|name| cac_core::playback::is_pdf(&name.to_string_lossy())) && !cx.has_global::<Opener>();
+    if in_app && crate::shell::show_pdf(path, cx) {
+        return;
+    }
+    open_with_system(path, cx, say);
+}
+
 /// Lo mismo, pero mostrando el fichero seleccionado en su carpeta, sin abrirlo
 /// (`cac_mcp::host::reveal`). Una carpeta se abre.
 pub fn reveal_in_folder<V: 'static>(path: &Path, cx: &mut Context<V>, say: impl Fn(&mut V, String, &mut Context<V>) + 'static) {
