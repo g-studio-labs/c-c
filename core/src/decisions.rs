@@ -90,9 +90,9 @@ impl DecisionDraft {
         }
         let mut payload = json!({ "title": self.title.trim(), "body": self.body.trim(), "tag": self.tag.trim() });
         if !self.links.is_empty() {
-            let ids = |kind| self.links.iter().filter(|link| link.kind == kind).map(|link| link.id.clone()).collect::<Vec<_>>();
-            payload["taskIds"] = json!(ids(LinkKind::Task));
-            payload["sectionIds"] = json!(ids(LinkKind::Section));
+            let links = link_payload(&self.links);
+            payload["taskIds"] = links["taskIds"].clone();
+            payload["sectionIds"] = links["sectionIds"].clone();
         }
         Ok(payload)
     }
@@ -116,6 +116,39 @@ impl Docs {
         let payload = draft.payload_from("doc", None)?;
         let path = format!("/api/v1/docs/{}/{}/decisions", kind_segment(target.kind), target.id);
         self.core.call_ok("POST", &path, Some(payload)).await?;
+        self.refresh().await;
+        Ok(())
+    }
+}
+
+/// Lo que viaja a `POST /docs/decisions/{id}/links`: lo elegido, partido por tipo.
+pub fn link_payload(links: &[LinkChoice]) -> Value {
+    let ids = |kind| links.iter().filter(|link| link.kind == kind).map(|link| link.id.clone()).collect::<Vec<_>>();
+    json!({ "taskIds": ids(LinkKind::Task), "sectionIds": ids(LinkKind::Section) })
+}
+
+pub fn links_path(decision_id: &str) -> String {
+    format!("/api/v1/docs/decisions/{}/links", query_escaped(decision_id))
+}
+
+pub fn unlink_path(decision_id: &str, link_id: &str) -> String {
+    format!("{}/{}", links_path(decision_id), query_escaped(link_id))
+}
+
+impl Docs {
+    /// Enlaza tareas y secciones a una decisión ya registrada.
+    pub async fn link_decision(&self, decision_id: &str, links: &[LinkChoice]) -> Result<(), ApiError> {
+        if links.is_empty() {
+            return Ok(());
+        }
+        self.core.call_ok("POST", &links_path(decision_id), Some(link_payload(links))).await?;
+        self.refresh().await;
+        Ok(())
+    }
+
+    /// Quita un enlace de una decisión ya registrada.
+    pub async fn unlink_decision(&self, decision_id: &str, link_id: &str) -> Result<(), ApiError> {
+        self.core.call_ok("DELETE", &unlink_path(decision_id, link_id), None).await?;
         self.refresh().await;
         Ok(())
     }
@@ -156,6 +189,14 @@ mod tests {
         let payload = with.payload().unwrap();
         assert_eq!(payload["taskIds"], json!(["t1", "t2"]));
         assert_eq!(payload["sectionIds"], json!(["s1"]));
+    }
+
+    #[test]
+    fn linking_an_existing_decision_posts_both_lists_to_its_links_route() {
+        let payload = link_payload(&[link(LinkKind::Section, "s1"), link(LinkKind::Task, "t1")]);
+        assert_eq!(payload, json!({ "taskIds": ["t1"], "sectionIds": ["s1"] }));
+        assert_eq!(links_path("d 1"), "/api/v1/docs/decisions/d%201/links");
+        assert_eq!(unlink_path("d1", "l1"), "/api/v1/docs/decisions/d1/links/l1");
     }
 
     #[test]
