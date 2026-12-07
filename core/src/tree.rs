@@ -351,7 +351,7 @@ pub fn drop_body(spaces: &[SpaceTree], dragged: (NodeKind, &str), target: (NodeK
             }
         }
         collect(folder, &mut below);
-        if target.0 == NodeKind::Folder && below.contains(target.1) {
+        if (target.0 == NodeKind::Folder && below.contains(target.1)) || target_parent.is_some_and(|parent| below.contains(parent)) {
             return None;
         }
     }
