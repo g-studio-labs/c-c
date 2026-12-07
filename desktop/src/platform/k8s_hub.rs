@@ -1,13 +1,15 @@
 //! La consola de un servidor kubernetes (`K8sHub.tsx`): sus integraciones,
 //! gateways, rutas, la salud del clúster, sus cargas de trabajo y sus
-//! certificados. Sólo se mira: dar de alta o editar integraciones llega
-//! después. Y la etiqueta de cada clúster en la lista (`K8sStatusBadge.tsx`).
+//! certificados. Las herramientas las da de alta, edita y borra un admin.
+//! Y la etiqueta de cada clúster en la lista (`K8sStatusBadge.tsx`).
 
 use std::collections::HashMap;
 
-use cac_core::{cert_warns, days_until, route_links, workloads_failing_first, ClusterStatus, Integration, K8sHub, PlatformState};
+use cac_core::{cert_warns, days_until, route_links, text_with, workloads_failing_first, ClusterStatus, Integration, IntegrationForm, K8sHub, PlatformState, INTEGRATION_KINDS};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -17,6 +19,7 @@ use crate::lang::{locale, tr};
 use crate::theme::Leading as _;
 
 use super::services::pill;
+use crate::organization::pickers::{choice_chip, Choice};
 
 /// La etiqueta de un clúster: en vez del estado del agente de swarm, que un
 /// clúster no lleva, lo que dice su salud. El detalle, al pasar por encima.
@@ -64,11 +67,96 @@ pub struct K8sConsole {
     revealed: HashMap<String, String>,
     copied: Option<String>,
     problem: Option<String>,
+    form: Option<ToolForm>,
+    busy: bool,
+}
+
+/// El formulario abierto de una herramienta, nueva o en edición.
+struct ToolForm {
+    editing: Option<Integration>,
+    kind: String,
+    sso: bool,
+    name: Entity<InputState>,
+    url: Entity<InputState>,
+    secret: Entity<InputState>,
 }
 
 impl K8sConsole {
     pub fn new() -> Self {
-        K8sConsole { revealed: HashMap::new(), copied: None, problem: None }
+        K8sConsole { revealed: HashMap::new(), copied: None, problem: None, form: None, busy: false }
+    }
+
+    fn open_form(&mut self, editing: Option<Integration>, window: &mut Window, cx: &mut Context<Self>) {
+        let seed = editing.as_ref().map_or_else(|| IntegrationForm::new("generic"), IntegrationForm::of);
+        let input = |value: &str, placeholder: String, masked: bool, window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| {
+                let mut state = InputState::new(window, cx).placeholder(placeholder).masked(masked);
+                state.set_value(value.to_string(), window, cx);
+                state
+            })
+        };
+        let secret_hint = tr(cx, if editing.as_ref().is_some_and(|tool| tool.has_secret) { "common:admin.leaveBlankKeep" } else { "common:admin.credentialsHint" });
+        let name = input(&seed.name, "Grafana".into(), false, window, cx);
+        let url = input(&seed.url, "https://grafana.example".into(), false, window, cx);
+        let secret = input("", secret_hint, true, window, cx);
+        name.update(cx, |input, cx| input.focus(window, cx));
+        self.form = Some(ToolForm { editing, kind: seed.kind, sso: seed.sso, name, url, secret });
+        self.problem = None;
+        cx.notify();
+    }
+
+    fn save_form(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.form.as_ref() else { return };
+        let body = IntegrationForm { kind: form.kind.clone(), name: form.name.read(cx).value().to_string(), url: form.url.read(cx).value().to_string(), sso: form.sso, secret: form.secret.read(cx).value().to_string() };
+        if !body.is_complete() || self.busy {
+            return;
+        }
+        let editing = form.editing.as_ref().map(|tool| tool.id.clone());
+        self.busy = true;
+        self.problem = None;
+        let done = Backend::ask(cx, move |core| async move { core.platform().save_integration(editing.as_deref(), &body).await });
+        cx.spawn(async move |this, cx| {
+            let Ok(result) = done.await else { return };
+            this.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok(()) => this.form = None,
+                    Err(error) => this.problem = Some(cac_core::server_edit_phrase(locale(cx), &error, "common:admin.errSave")),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn ask_delete(&mut self, integration: Integration, window: &mut Window, cx: &mut Context<Self>) {
+        let title = text_with(locale(cx), "common:admin.deleteIntegrationTitle", &[("name", &integration.name)]);
+        let (body, confirm, cancel) = (tr(cx, "common:admin.deleteTileBody"), tr(cx, "common:admin.delete"), tr(cx, "org:cancel"));
+        let answer = window.prompt(PromptLevel::Warning, &title, Some(&body), &[confirm.as_str(), cancel.as_str()], cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await != Ok(0) {
+                return;
+            }
+            this.update(cx, |this, cx| {
+                this.problem = None;
+                let id = integration.id.clone();
+                let done = Backend::ask(cx, move |core| async move { core.platform().delete_integration(&id).await });
+                cx.spawn(async move |this, cx| {
+                    let Ok(result) = done.await else { return };
+                    this.update(cx, |this, cx| {
+                        if let Err(error) = result {
+                            this.problem = Some(cac_core::server_edit_phrase(locale(cx), &error, "common:admin.errDelete"));
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn open(&mut self, integration: Integration, cx: &mut Context<Self>) {
@@ -108,11 +196,16 @@ impl K8sConsole {
         .detach();
     }
 
-    fn integrations(&self, hub: &K8sHub, can_reveal: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn integrations(&self, hub: &K8sHub, can_reveal: bool, can_admin: bool, cx: &mut Context<Self>) -> AnyElement {
+        let form = self.form_card(cx);
         let theme = cx.theme();
         let (border, muted, mono) = (theme.border, theme.muted_foreground, theme.mono_font_family.clone());
+        let add = can_admin.then(|| {
+            div().flex().child(Button::new("k8s-integration-add").ghost().small().icon(Icon::new(Lucide::Plus)).label(tr(cx, "common:admin.addIntegration")).disabled(self.form.is_some()).on_click(cx.listener(|this, _, window, cx| this.open_form(None, window, cx))))
+        });
+        let wrap = |list: AnyElement| div().flex().flex_col().gap_2().children(add).children(form).child(list).into_any_element();
         if hub.integrations.is_empty() {
-            return div().id("k8s-integrations-empty").text_xs().leading_xs().text_color(muted).child(tr(cx, "common:admin.noIntegrations")).test_support().into_any_element();
+            return wrap(div().id("k8s-integrations-empty").text_xs().leading_xs().text_color(muted).child(tr(cx, "common:admin.noIntegrations")).test_support().into_any_element());
         }
         let tiles = hub.integrations.iter().map(|integration| {
             let opened = integration.clone();
@@ -201,13 +294,88 @@ impl K8sConsole {
                                 .test_support(),
                         )
                         .child(pill(integration.kind.clone(), theme.secondary, theme.secondary_foreground))
-                        .when(integration.through_cac(), |row| row.child(pill("SSO".into(), theme.primary.opacity(0.15), theme.primary))),
+                        .when(integration.through_cac(), |row| row.child(pill("SSO".into(), theme.primary.opacity(0.15), theme.primary)))
+                        .when(can_admin, |row| {
+                            let (edited, deleted) = (integration.clone(), integration.clone());
+                            row.child(Button::new(SharedString::from(format!("k8s-edit-{}", integration.id))).ghost().xsmall().icon(Icon::new(Lucide::Pencil)).tooltip(tr(cx, "common:admin.edit")).on_click(cx.listener(move |this, _, window, cx| this.open_form(Some(edited.clone()), window, cx))))
+                                .child(Button::new(SharedString::from(format!("k8s-delete-{}", integration.id))).ghost().xsmall().text_color(theme.danger).icon(Icon::new(Lucide::Trash)).tooltip(tr(cx, "common:admin.delete")).on_click(cx.listener(move |this, _, window, cx| this.ask_delete(deleted.clone(), window, cx))))
+                        }),
                 )
                 .child(div().font_family(mono.clone()).text_xs().leading_xs().text_color(muted).truncate().child(integration.url.clone()))
                 .children(secret_line)
                 .into_any_element()
         });
-        grid("k8s-integrations", tiles.collect())
+        wrap(grid("k8s-integrations", tiles.collect()))
+    }
+
+    fn form_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let form = self.form.as_ref()?;
+        let (border, muted) = (cx.theme().border, cx.theme().muted_foreground);
+        let title = match &form.editing {
+            Some(tool) => text_with(locale(cx), "common:admin.editIntegration", &[("name", &tool.name)]),
+            None => tr(cx, "common:admin.addIntegration"),
+        };
+        let label = |key: &str, input: AnyElement| div().flex().flex_col().gap_1().child(div().text_xs().text_color(muted).child(tr(cx, key))).child(input);
+        let (name, url, secret) = (form.name.clone(), form.url.clone(), form.secret.clone());
+        let complete = !name.read(cx).value().trim().is_empty() && !url.read(cx).value().trim().is_empty();
+        let kind = form.kind.clone();
+        let kind_chip = form.editing.is_none().then(|| {
+            let view = cx.entity().downgrade();
+            let chip = choice_chip("k8s-integration-kind", kind.clone(), INTEGRATION_KINDS.iter().map(|kind| Choice::option(*kind, *kind)).collect(), kind.clone(), false, move |value, _, cx| {
+                view.update(cx, |this, cx| {
+                    if let Some(form) = this.form.as_mut() {
+                        form.sso = IntegrationForm::new(&value).sso;
+                        form.kind = value;
+                    }
+                    cx.notify();
+                })
+                .ok();
+            });
+            label("common:admin.kind", chip.into_any_element())
+        });
+        Some(
+            div()
+                .id("k8s-integration-form")
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(border)
+                .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                .child(div().text_xs().text_color(muted).child(tr(cx, "common:admin.integrationLead")))
+                .children(kind_chip)
+                .child(label("common:admin.thName", Input::new(&name).id("k8s-integration-name").into_any_element()))
+                .child(label("common:admin.url", Input::new(&url).id("k8s-integration-url").into_any_element()))
+                .child(
+                    Checkbox::new("k8s-integration-sso")
+                        .small()
+                        .checked(form.sso)
+                        .label(tr(cx, "common:admin.openThroughCac"))
+                        .tooltip(tr(cx, "common:admin.openThroughCacHint"))
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            if let Some(form) = this.form.as_mut() {
+                                form.sso = *checked;
+                            }
+                            cx.notify();
+                        })),
+                )
+                .child(label("common:admin.credentials", Input::new(&secret).id("k8s-integration-secret").mask_toggle().into_any_element()))
+                .child(div().text_xs().text_color(muted).child(tr(cx, "common:admin.storedEncrypted")))
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(Button::new("k8s-integration-save").primary().small().label(tr(cx, "common:admin.save")).disabled(self.busy || !complete).on_click(cx.listener(|this, _, _, cx| this.save_form(cx))))
+                        .child(Button::new("k8s-integration-cancel").ghost().small().label(tr(cx, "common:admin.cancel")).on_click(cx.listener(|this, _, _, cx| {
+                            this.form = None;
+                            cx.notify();
+                        }))),
+                )
+                .test_support()
+                .into_any_element(),
+        )
     }
 
     fn routes(&self, hub: &K8sHub, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -390,7 +558,7 @@ impl Render for K8sConsole {
         let body: Vec<AnyElement> = match hub.as_ref() {
             None => vec![div().id("k8s-loading").leading_sm().text_color(muted).child(tr(cx, "common:servers.readingCluster")).test_support().into_any_element()],
             Some(hub) => {
-                let integrations = self.integrations(hub, state.permissions.reveal_integrations, cx);
+                let integrations = self.integrations(hub, state.permissions.reveal_integrations, state.permissions.manage_integrations, cx);
                 let mut all = vec![section(Lucide::LayoutGrid, tr(cx, "common:servers.integrations"), integrations, cx)];
                 all.extend(self.routes(hub, cx));
                 all.extend(self.health(hub, cx));

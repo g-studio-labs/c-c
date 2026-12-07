@@ -374,6 +374,7 @@ impl DeploySettingsView {
                 .border_color(border)
                 .children(builds.iter().take(10).map(|build| {
                     let short: String = build.sha.chars().take(7).collect();
+                    let (short_sha, sha, deployable) = (short.clone(), build.sha.clone(), deployable.clone());
                     let detail = [build.git_ref.trim_start_matches("refs/heads/").to_string(), build.actor.clone()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
                     // Lo escribe quien tiene la llave: sólo se abre si es una página web.
                     let run = build.run_url.starts_with("https://").then(|| {
@@ -393,6 +394,15 @@ impl DeploySettingsView {
                         .child(div().font_family(mono.clone()).child(short))
                         .child(div().flex_1().min_w_0().truncate().text_color(muted).child(detail))
                         .children(run)
+                        .child(
+                            Button::new(SharedString::from(format!("deploy-build-deploy-{}", build.id)))
+                                .ghost()
+                                .xsmall()
+                                .icon(Icon::new(Lucide::Rocket))
+                                .tooltip(cac_core::text_with(locale(cx), "common:deploy.ci.deployThis", &[("sha", &short_sha)]))
+                                .disabled(self.busy)
+                                .on_click(cx.listener(move |this, _, window, cx| this.deploy_build(deployable.clone(), sha.clone(), window, cx))),
+                        )
                 }))
                 .into_any_element()
         };
@@ -469,6 +479,49 @@ impl DeploySettingsView {
                 let command = Self::value(&this.migrate, cx);
                 this.save(&target, |settings| settings.migrate_command = command, cx)
             }))))
+    }
+
+    /// «Desplegar este build» (`CINoticeSection.tsx`): lo mismo que la lista
+    /// de commits, desde una imagen que el CI ya terminó. Desplegar lo que ya
+    /// corre no trae nada: se pregunta.
+    fn deploy_build(&mut self, deployable: Deployable, sha: String, window: &mut Window, cx: &mut Context<Self>) {
+        let again = cac_core::runs_commit(&deployable.current_image, &sha);
+        let prompt = again.then(|| {
+            let short: String = sha.chars().take(7).collect();
+            let body = cac_core::text_with(locale(cx), "common:deploy.redeployBody", &[("sha", &short)]);
+            let (title, confirm, cancel) = (tr(cx, "common:deploy.redeployTitle"), tr(cx, "common:deploy.redeployConfirm"), tr(cx, "common:servers.cancel"));
+            window.prompt(PromptLevel::Warning, &title, Some(&body), &[confirm.as_str(), cancel.as_str()], cx)
+        });
+        cx.spawn(async move |this, cx| {
+            if let Some(answer) = prompt {
+                if answer.await != Ok(0) {
+                    return;
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.busy = true;
+                this.line = None;
+                cx.notify();
+                let done = Backend::ask(cx, move |core| async move {
+                    let started = core.platform().deploy(&deployable.id, &sha).await?;
+                    core.platform().open_deploy_log(&started.id).await;
+                    Ok::<(), cac_core::ServerEditError>(())
+                });
+                cx.spawn(async move |this, cx| {
+                    let Ok(result) = done.await else { return };
+                    let _ = this.update(cx, |this, cx| {
+                        this.busy = false;
+                        this.line = Some(match result {
+                            Ok(()) => (tr(cx, "common:deploy.queued"), false),
+                            Err(error) => (server_edit_phrase(locale(cx), &error, "common:deploy.deploy"), true),
+                        });
+                        cx.notify();
+                    });
+                })
+                .detach();
+            });
+        })
+        .detach();
     }
 
     pub fn render_for(&mut self, deployable: &Deployable, server: &Server, builds: &[ImageBuild], cx: &mut Context<Self>) -> AnyElement {

@@ -111,7 +111,8 @@ impl OrgView {
                 let same_org = this.loaded_for == asked_for;
                 match result {
                     Ok(key) => {
-                        this.pending_key = Some(PendingKey { org_name, project, key });
+                        let save = cx.new(|cx| crate::save_to_op::SaveToOp::new(project.clone(), vec![("ingest_key".into(), key.clone())], cx));
+                        this.pending_key = Some(PendingKey { org_name, project, key, save });
                         if same_org {
                             on_done(this);
                             this.refresh_projects(cx);
@@ -221,7 +222,7 @@ impl OrgView {
     }
 
     pub(super) fn render_key(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let PendingKey { org_name, project, key, .. } = self.pending_key.clone()?;
+        let PendingKey { org_name, project, key, save } = self.pending_key.clone()?;
         let theme = cx.theme();
         let (warning, muted, background, mono) = (theme.warning, theme.muted_foreground, theme.background, theme.mono_font_family.clone());
         let copied = key.clone();
@@ -253,6 +254,7 @@ impl OrgView {
                             cx.notify();
                         }))),
                 )
+                .child(save)
                 .test_support()
                 .into_any_element(),
         )

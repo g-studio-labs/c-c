@@ -35,7 +35,7 @@ pub(crate) fn panel(cx: &App) -> AnyElement {
         .px_1()
         .child(
             row("platform-servers", Icon::new(Lucide::Server), tr(cx, "nav:item.servers"), on_list, 0., cx)
-                .on_click(|_, _, cx| Backend::core(cx).platform().close_server())
+                .on_click(|_, window, cx| super::terminal::leave_server(window, cx))
                 .test_support(),
         )
         .children(servers)

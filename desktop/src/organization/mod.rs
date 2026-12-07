@@ -43,6 +43,7 @@ pub(crate) struct PendingKey {
     pub org_name: String,
     pub project: String,
     pub key: String,
+    pub save: Entity<crate::save_to_op::SaveToOp>,
 }
 
 /// El aviso de la última acción: lo que en la app de siempre es un toast.

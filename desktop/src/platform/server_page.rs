@@ -97,7 +97,7 @@ fn header(server: &Server, platform: &PlatformState, terminal: Option<Entity<sup
                 .small()
                 .icon(Icon::new(Lucide::ChevronLeft))
                 .tooltip(tr(cx, "common:servers.back"))
-                .on_click(|_, _, cx| Backend::core(cx).platform().close_server()),
+                .on_click(|_, window, cx| super::terminal::leave_server(window, cx)),
         )
         .child(div().id("server-title").aria_label(server.name.clone()).leading_lg().font_weight(FontWeight::SEMIBOLD).child(server.name.clone()).test_support())
         .child(div().font_family(mono).leading_xs().text_color(muted).child(server.address()))
