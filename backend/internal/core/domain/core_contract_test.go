@@ -271,8 +271,9 @@ func TestTheCoreReadsWhatTheServerWrites(t *testing.T) {
 			InviteID:  &pageID,
 			Title:     "Con el cliente",
 		},
-		"voice_ring_cancel.json": VoiceRingCancel{SpaceID: "e8bd6d46-a9ab-494e-ac29-de84d80a55f4", From: "u2", InviteID: &pageID},
-		"chat_unread.json":       ChatUnread{SpaceID: "e8bd6d46-a9ab-494e-ac29-de84d80a55f4", Count: 4},
+		"voice_ring_cancel.json":   VoiceRingCancel{SpaceID: "e8bd6d46-a9ab-494e-ac29-de84d80a55f4", From: "u2", InviteID: &pageID},
+		"voice_ring_declined.json": VoiceRingDeclined{SpaceID: "e8bd6d46-a9ab-494e-ac29-de84d80a55f4", From: "u2", InviteID: &pageID},
+		"chat_unread.json":         ChatUnread{SpaceID: "e8bd6d46-a9ab-494e-ac29-de84d80a55f4", Count: 4},
 		"dm_summary.json": DMSummary{
 			ConversationID: "c1",
 			OrgID:          "35d32154-922f-47dc-a6d9-051d4e78ae8a",

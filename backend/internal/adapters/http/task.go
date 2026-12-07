@@ -123,6 +123,7 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 		r.Post("/{id}/voice/token", h.VoiceToken)
 		r.Post("/{id}/voice/ring", h.VoiceRing)
 		r.Delete("/{id}/voice/ring/{userId}", h.VoiceRingCancel)
+		r.Post("/{id}/voice/ring/{userId}/decline", h.VoiceRingDecline)
 	})
 
 	r.Route("/api/v1/task-folders", func(r chi.Router) {

@@ -589,6 +589,26 @@ func (h *taskHandler) VoiceRingCancel(w http.ResponseWriter, r *http.Request) {
 	SendResult(w, http.StatusOK, domain.APIResponse[any]{Success: true})
 }
 
+// VoiceRingDecline: quien suena dice que no. A diferencia de cancelar, calla
+// también sus otros dispositivos (`voice.ring.declined`).
+func (h *taskHandler) VoiceRingDecline(w http.ResponseWriter, r *http.Request) {
+	sp, ok := h.resolveSpace(w, r, chi.URLParam(r, "id"), false)
+	if !ok {
+		return
+	}
+	user, _ := currentUser(r)
+	if err := h.svc.RechazarTimbre(sp, user.UserID, chi.URLParam(r, "userId")); err != nil {
+		if errors.Is(err, service.ErrRingOutsider) {
+			SendErrorResponse(w, http.StatusForbidden,
+				"You can only call people in this organization", "ring-outsider")
+			return
+		}
+		SendErrorResponse(w, http.StatusInternalServerError, "Failed to decline the ring", err.Error())
+		return
+	}
+	SendResult(w, http.StatusOK, domain.APIResponse[any]{Success: true})
+}
+
 // VoicePresence dice quién está en cada canal de voz, sin tener que entrar.
 //
 // Es lo que rompe el círculo de un canal de voz vacío: si no ves que hay

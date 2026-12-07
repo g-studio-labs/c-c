@@ -321,6 +321,8 @@ interface VoiceState {
   alColgarTimbre: (de: string) => void;
   /** Entraste a esa sala desde otro dispositivo tuyo (`voice.ring.answered`). */
   onRingAnsweredElsewhere: (room: { spaceId?: string; inviteId?: string; userId?: string }) => void;
+  /** Rechazaste ese timbre desde otro dispositivo tuyo (`voice.ring.declined`). */
+  onRingDeclinedElsewhere: (ring: { spaceId?: string; inviteId?: string; from?: string }) => void;
   aceptarEntrante: () => Promise<void>;
   rechazarEntrante: () => Promise<void>;
 }
@@ -772,6 +774,16 @@ export const useVoice = create<VoiceState>((set, get) => {
     });
   },
 
+  onRingDeclinedElsewhere: (ring) => {
+    const t = get().entrante;
+    if (!t || t.from.id !== ring.from) return;
+    // A una reunión se entra por la reunión, aunque cuelgue del mismo canal.
+    const same = t.inviteId ? ring.inviteId === t.inviteId : !ring.inviteId && ring.spaceId === t.spaceId;
+    if (!same) return;
+    pararReloj("entrante");
+    set({ entrante: null });
+  },
+
   aceptarEntrante: async () => {
     const t = get().entrante;
     if (!t) return;
@@ -787,12 +799,12 @@ export const useVoice = create<VoiceState>((set, get) => {
     pararReloj("entrante");
     set({ entrante: null });
     // Decir que no en vez de dejar que expire: quien llamaba se entera ahora y
-    // no dentro de veinte segundos. Va por el mismo endpoint —«deja de sonar
-    // entre tú y yo»— y llega como una cancelación con tu id.
+    // no dentro de veinte segundos; le llega como una cancelación con tu id. Y
+    // tus otros dispositivos callan la tarjeta (`voice.ring.declined`).
     const ruta = t.inviteId
       ? `/api/v1/call-invites/${t.inviteId}/ring`
       : `/api/v1/task-spaces/${t.spaceId}/voice/ring`;
-    await api.delete(`${ruta}/${t.from.id}`, true).catch(() => {});
+    await api.post(`${ruta}/${t.from.id}/decline`, {}, true).catch(() => {});
   },
 
   /**

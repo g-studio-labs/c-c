@@ -23,6 +23,7 @@ func (stubCalls) Token(w http.ResponseWriter, r *http.Request)           { ok(w,
 func (stubCalls) Kick(w http.ResponseWriter, r *http.Request)            { ok(w, r) }
 func (stubCalls) Ring(w http.ResponseWriter, r *http.Request)            { ok(w, r) }
 func (stubCalls) RingCancel(w http.ResponseWriter, r *http.Request)      { ok(w, r) }
+func (stubCalls) RingDecline(w http.ResponseWriter, r *http.Request)     { ok(w, r) }
 func (stubCalls) RecordingPolicy(w http.ResponseWriter, r *http.Request) { ok(w, r) }
 func (stubCalls) StartRecording(w http.ResponseWriter, r *http.Request)  { ok(w, r) }
 func (stubCalls) PublicInspect(w http.ResponseWriter, r *http.Request)   { ok(w, r) }

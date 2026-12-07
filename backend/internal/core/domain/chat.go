@@ -337,6 +337,17 @@ type VoiceRingCancel struct {
 	InviteID *string `json:"inviteId,omitempty"`
 }
 
+// VoiceRingDeclined: la persona dijo «no puedo ahora» a quien la llamaba. Va
+// sólo a ella, a todas sus conexiones, y cada una quita la tarjeta de ese
+// timbre: rechazar en un escritorio calla los demás y el teléfono. Quien
+// llamaba recibe aparte un `voice.ring.cancel` con el id de quien rechazó, que
+// es como se entera. `From` es quien llamaba (command-and-control-435).
+type VoiceRingDeclined struct {
+	SpaceID  string  `json:"spaceId"`
+	From     string  `json:"from"`
+	InviteID *string `json:"inviteId,omitempty"`
+}
+
 // VoiceRingAnswered: la persona entró a esta sala desde uno de sus
 // dispositivos. Va sólo a ella, a todas sus conexiones, y cada una quita la
 // tarjeta de un timbre a esa sala: aceptar en un escritorio calla los demás.
