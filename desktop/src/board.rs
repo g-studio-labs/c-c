@@ -389,7 +389,7 @@ impl MyWorkView {
         let ranked = list.clone().and_then(|list| {
             self.ensure_list_board(&list, cx);
             let today = cac_core::today_in(Backend::core(cx).orgs().state().current_zone(), chrono::Utc::now(), &chrono::Local);
-            self.list_board_for(&list).map(|data| data.columns(locale(cx), today))
+            self.list_board_for(&list).map(|data| data.columns(filter, locale(cx), today))
         });
         let list = ranked.is_some().then_some(list).flatten();
         let columns = ranked.unwrap_or_else(|| Backend::core(cx).my_work().board(filter, locale(cx)));

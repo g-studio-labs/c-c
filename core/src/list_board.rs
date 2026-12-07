@@ -13,7 +13,7 @@ use serde_json::json;
 
 use crate::error::ApiError;
 use crate::mywork::board::{can_drop, card};
-use crate::mywork::{BoardColumn, BoardStatus, DropVerdict, MyWork, OpenTask};
+use crate::mywork::{matches_filter, BoardColumn, BoardStatus, DropVerdict, MyWork, OpenTask, TaskFilter};
 use crate::task::{TaskCard, TaskStatus};
 use crate::texts::{text, Locale};
 
@@ -100,8 +100,10 @@ impl ListBoardData {
     }
 
     /// Las cuatro columnas con sus tarjetas **en el orden del servidor**. El
-    /// camino de la tarjeta no se pinta: aquí todas son de la misma lista.
-    pub fn columns(&self, locale: Locale, today: NaiveDate) -> Vec<BoardColumn> {
+    /// camino de la tarjeta no se pinta: aquí todas son de la misma lista. Los
+    /// filtros de la barra (etiqueta, clase, área…) aplican igual que en «Mi
+    /// trabajo»: antes se pintaban y no hacían nada.
+    pub fn columns(&self, filter: &TaskFilter, locale: Locale, today: NaiveDate) -> Vec<BoardColumn> {
         BoardStatus::ALL
             .into_iter()
             .map(|status| BoardColumn {
@@ -111,8 +113,10 @@ impl ListBoardData {
                     .tasks
                     .iter()
                     .filter(|task| self.status_of(task).and_then(|column| BoardStatus::of(&column.status)) == Some(status))
+                    .map(|task| self.as_task(task))
+                    .filter(|task| matches_filter(task, filter))
                     .map(|task| {
-                        let mut face = card(&self.as_task(task), locale, today);
+                        let mut face = card(&task, locale, today);
                         face.path = String::new();
                         face
                     })
@@ -203,6 +207,21 @@ mod tests {
         }
     }
 
+    /// Rotura que atrapa: el tablero de una lista que pinta los filtros de la
+    /// barra y no los aplica.
+    #[test]
+    fn a_list_board_applies_the_bar_filters() {
+        let mut data = board();
+        data.tasks[0].category = Some("bug".into());
+        data.tasks[3].category = Some("bug".into());
+        let today = NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+        let filter = TaskFilter { category: "bug".into(), ..Default::default() };
+        let shown: Vec<String> = data.columns(&filter, Locale::Es, today).into_iter().flat_map(|column| column.cards.into_iter().map(|card| card.id)).collect();
+        assert_eq!(shown, vec!["a".to_string(), "x".to_string()]);
+        let all = data.columns(&TaskFilter::default(), Locale::Es, today).iter().map(|column| column.cards.len()).sum::<usize>();
+        assert_eq!(all, 4);
+    }
+
     fn order(data: &ListBoardData) -> String {
         data.tasks.iter().map(|task| format!("{}@{}", task.id, task.status_id)).collect::<Vec<_>>().join(" ")
     }
@@ -248,7 +267,7 @@ mod tests {
         assert_eq!(into_empty.body(), json!({ "statusId": "s-done" }));
         assert_eq!(order(&data.moved(&plan)), "b@s-open c@s-open x@s-doing a@s-doing");
         let today = NaiveDate::from_ymd_opt(2026, 12, 6).unwrap();
-        let columns = data.moved(&plan).columns(Locale::Es, today);
+        let columns = data.moved(&plan).columns(&TaskFilter::default(), Locale::Es, today);
         let ids = |status: BoardStatus| columns.iter().find(|column| column.status == status).unwrap().cards.iter().map(|card| card.id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(BoardStatus::Open), ["b", "c"]);
         assert_eq!(ids(BoardStatus::InProgress), ["x", "a"]);

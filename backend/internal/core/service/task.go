@@ -378,7 +378,10 @@ func (s *TaskService) MoveSpace(id string, req domain.MoveNodeRequest) error {
 // feeding it to rank.Between would assign a fixed rank and *relocate* the row
 // instead of leaving it where it is.
 func (s *TaskService) Neighbours(table, scopeCol, scopeID, id string, up bool) (afterID, beforeID string, ok bool) {
-	ids := s.repo.Siblings(table, scopeCol, scopeID)
+	return neighboursIn(s.repo.Siblings(table, scopeCol, scopeID), id, up)
+}
+
+func neighboursIn(ids []string, id string, up bool) (afterID, beforeID string, ok bool) {
 	idx := -1
 	for i, v := range ids {
 		if v == id {
@@ -459,6 +462,24 @@ func (s *TaskService) MoveFolder(id string, req domain.MoveNodeRequest) error {
 	}
 	return s.repo.MoveFolder(id, req.FolderID, s.rankBetween("task_folders", req.AfterID, req.BeforeID))
 }
+
+// NudgeFolder shifts a folder one place among its sisters (same space, same
+// parent) and leaves it inside the parent it had. Hasta el 06-12 el «subir/bajar»
+// del menú mandaba FolderID nil, que es «sácala al espacio», y contaba vecinos
+// entre todas las carpetas del espacio: una subcarpeta acababa en la raíz.
+// moved=false: ya estaba en ese borde.
+func (s *TaskService) NudgeFolder(id string, up bool) (moved bool, err error) {
+	f, err := s.repo.FindFolder(id)
+	if err != nil {
+		return false, err
+	}
+	after, before, ok := neighboursIn(s.repo.FolderSiblings(f.SpaceID, f.ParentFolderID), id, up)
+	if !ok {
+		return false, nil
+	}
+	return true, s.repo.MoveFolder(id, f.ParentFolderID, s.rankBetween("task_folders", after, before))
+}
+
 func (s *TaskService) DeleteFolder(id string) error { return s.repo.DeleteFolder(id) }
 func (s *TaskService) FindFolder(id string) (*domain.TaskFolder, error) {
 	return s.repo.FindFolder(id)

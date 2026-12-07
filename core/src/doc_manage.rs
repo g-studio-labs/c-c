@@ -48,12 +48,34 @@ pub struct PageDiffLine {
     pub text: String,
 }
 
+/// Tope de celdas de la tabla del diff (u32 cada una: unos 16 MB). Pasado,
+/// el centro que cambió se enseña entero como quitado y añadido.
+const MAX_DIFF_CELLS: usize = 4_000_000;
+
 /// Lo que cambia al volver a `version` desde `current`: las líneas que
 /// volverían (`Removed`, por estar en la versión y no en lo de ahora) y las
 /// que se irían (`Added`, de lo de ahora). Subsecuencia común más larga por
-/// líneas; los documentos son cortos y el core no trae un crate de diff.
+/// líneas, sólo sobre lo que cambia entre el principio y el final comunes; el
+/// core no trae un crate de diff, y dos versiones de 5000 líneas pedían una
+/// tabla de unos 100 MB.
 pub fn page_diff(version: &str, current: &str) -> Vec<PageDiffLine> {
     let (old, new): (Vec<&str>, Vec<&str>) = (version.lines().collect(), current.lines().collect());
+    let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let suffix = old[prefix..].iter().rev().zip(new[prefix..].iter().rev()).take_while(|(a, b)| a == b).count();
+    let line = |kind, text: &&str| PageDiffLine { kind, text: text.to_string() };
+    let mut out: Vec<PageDiffLine> = old[..prefix].iter().map(|text| line(PageDiffKind::Same, text)).collect();
+    let (old_mid, new_mid) = (&old[prefix..old.len() - suffix], &new[prefix..new.len() - suffix]);
+    if (old_mid.len() + 1).saturating_mul(new_mid.len() + 1) > MAX_DIFF_CELLS {
+        out.extend(old_mid.iter().map(|text| line(PageDiffKind::Removed, text)));
+        out.extend(new_mid.iter().map(|text| line(PageDiffKind::Added, text)));
+    } else {
+        lcs_diff(old_mid, new_mid, &mut out);
+    }
+    out.extend(old[old.len() - suffix..].iter().map(|text| line(PageDiffKind::Same, text)));
+    out
+}
+
+fn lcs_diff(old: &[&str], new: &[&str], out: &mut Vec<PageDiffLine>) {
     let mut table = vec![vec![0u32; new.len() + 1]; old.len() + 1];
     for i in (0..old.len()).rev() {
         for j in (0..new.len()).rev() {
@@ -61,7 +83,6 @@ pub fn page_diff(version: &str, current: &str) -> Vec<PageDiffLine> {
         }
     }
     let (mut i, mut j) = (0, 0);
-    let mut out = Vec::new();
     while i < old.len() && j < new.len() {
         if old[i] == new[j] {
             out.push(PageDiffLine { kind: PageDiffKind::Same, text: old[i].to_string() });
@@ -77,7 +98,6 @@ pub fn page_diff(version: &str, current: &str) -> Vec<PageDiffLine> {
     }
     out.extend(old[i..].iter().map(|text| PageDiffLine { kind: PageDiffKind::Removed, text: text.to_string() }));
     out.extend(new[j..].iter().map(|text| PageDiffLine { kind: PageDiffKind::Added, text: text.to_string() }));
-    out
 }
 
 /// Una línea fijada vacía quita la fijada: el servidor distingue «no mandé
@@ -206,6 +226,24 @@ mod tests {
         assert!(page_diff("a\nb", "a\nb").iter().all(|line| line.kind == PageDiffKind::Same));
         assert_eq!(kinds(&page_diff("", "a")), [(PageDiffKind::Added, "a")]);
         assert_eq!(kinds(&page_diff("a", "")), [(PageDiffKind::Removed, "a")]);
+        assert_eq!(kinds(&page_diff("a\nb\na", "a\nc\na")), [(PageDiffKind::Same, "a"), (PageDiffKind::Removed, "b"), (PageDiffKind::Added, "c"), (PageDiffKind::Same, "a")]);
+    }
+
+    /// Roturas que atrapa: el principio y el final comunes metidos en la
+    /// tabla (dos versiones largas la hacían de cientos de MB), o un centro
+    /// enorme sin tope.
+    #[test]
+    fn long_versions_only_compare_what_changed_and_a_huge_change_is_capped() {
+        let old: Vec<String> = (0..5000).map(|n| format!("line {n}")).collect();
+        let mut new = old.clone();
+        new[2500] = "changed".into();
+        let diff = page_diff(&old.join("\n"), &new.join("\n"));
+        assert_eq!(diff.len(), 5001);
+        assert_eq!(diff.iter().filter(|line| line.kind != PageDiffKind::Same).count(), 2);
+        let other: Vec<String> = (0..3000).map(|n| format!("other {n}")).collect();
+        let diff = page_diff(&old[..3000].join("\n"), &other.join("\n"));
+        assert_eq!(diff.iter().filter(|line| line.kind == PageDiffKind::Removed).count(), 3000);
+        assert_eq!(diff.iter().filter(|line| line.kind == PageDiffKind::Added).count(), 3000);
     }
 
     /// Quitar la línea fijada manda la cadena vacía, no omite el campo.

@@ -464,6 +464,20 @@ func (r *TaskRepository) Siblings(table, scopeCol, scopeID string) []string {
 	return ids
 }
 
+// FolderSiblings: the ordered ids of the folders that share a parent (nil = the
+// space's top level).
+func (r *TaskRepository) FolderSiblings(spaceID string, parentID *string) []string {
+	var ids []string
+	q := r.db.Table("task_folders").Where("space_id = ?", spaceID).Order("rank ASC")
+	if parentID == nil {
+		q = q.Where("parent_folder_id IS NULL")
+	} else {
+		q = q.Where("parent_folder_id = ?", *parentID)
+	}
+	q.Pluck("id", &ids)
+	return ids
+}
+
 // RankOf reads one row's rank, used to compute a midpoint against a neighbour.
 func (r *TaskRepository) RankOf(table, id string) string {
 	var v string

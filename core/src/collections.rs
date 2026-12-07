@@ -297,6 +297,59 @@ pub fn sends_body(method: &str) -> bool {
     !matches!(method, "GET" | "HEAD")
 }
 
+/// Qué colecciones hay que guardar y cuándo. Cada guardado manda el árbol
+/// entero, así que dos PUT de la misma colección en vuelo pueden llegar al
+/// revés y quedarse el viejo: mientras uno vuela, el siguiente espera. Y un
+/// PUT que falla deja la colección pendiente, no la da por guardada.
+#[derive(Debug, Default)]
+pub struct SaveQueue {
+    dirty: std::collections::BTreeSet<String>,
+    in_flight: std::collections::BTreeSet<String>,
+}
+
+impl SaveQueue {
+    pub fn mark(&mut self, id: &str) {
+        self.dirty.insert(id.to_string());
+    }
+
+    /// Lo que se puede mandar ya; pasa a «en vuelo».
+    pub fn take_ready(&mut self) -> Vec<String> {
+        let ready: Vec<String> = self.dirty.iter().filter(|id| !self.in_flight.contains(*id)).cloned().collect();
+        for id in &ready {
+            self.dirty.remove(id);
+            self.in_flight.insert(id.clone());
+        }
+        ready
+    }
+
+    /// Terminó un PUT. Devuelve si hay otra vez algo listo para mandar de esa
+    /// colección (se editó mientras volaba). Un fallo la deja pendiente para
+    /// el siguiente intento, sin reintentar en bucle.
+    pub fn finished(&mut self, id: &str, ok: bool) -> bool {
+        self.in_flight.remove(id);
+        if !ok {
+            self.dirty.insert(id.to_string());
+            return false;
+        }
+        self.dirty.contains(id)
+    }
+
+    pub fn forget(&mut self, id: &str) {
+        self.dirty.remove(id);
+        self.in_flight.remove(id);
+    }
+
+    pub fn is_idle(&self) -> bool {
+        self.dirty.is_empty() && self.in_flight.is_empty()
+    }
+
+    /// Al cerrar la vista: todo lo pendiente, vuele o no algo antes.
+    pub fn drain_all(&mut self) -> Vec<String> {
+        self.in_flight.clear();
+        std::mem::take(&mut self.dirty).into_iter().collect()
+    }
+}
+
 impl Core {
     pub async fn list_collections(&self) -> Result<Vec<CollectionMeta>, ApiError> {
         self.get_list("/api/v1/collections/").await
@@ -328,6 +381,25 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rotura que atrapa: mandar un segundo PUT de la misma colección con otro
+    /// en vuelo (pueden llegar al revés), o dar por guardado lo que falló.
+    #[test]
+    fn a_save_waits_for_the_one_in_flight_and_a_failure_stays_pending() {
+        let mut queue = SaveQueue::default();
+        queue.mark("a");
+        assert_eq!(queue.take_ready(), vec!["a".to_string()]);
+        queue.mark("a");
+        queue.mark("b");
+        assert_eq!(queue.take_ready(), vec!["b".to_string()], "a is still in flight");
+        assert!(queue.finished("a", true), "a was edited while flying: send it again");
+        assert_eq!(queue.take_ready(), vec!["a".to_string()]);
+        assert!(!queue.finished("a", false));
+        assert!(!queue.finished("b", true));
+        assert!(!queue.is_idle(), "the failed one is still pending");
+        assert_eq!(queue.drain_all(), vec!["a".to_string()]);
+        assert!(queue.is_idle());
+    }
 
     fn request(id: &str, parent: Option<&str>) -> Node {
         Node::Request { id: id.into(), parent_id: parent.map(str::to_string), name: id.into(), method: "GET".into(), url: String::new(), headers: vec![], body: String::new() }

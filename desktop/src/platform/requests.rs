@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use cac_core::{
-    add_node, blank_folder, blank_request, delete_node, duplicate_request, edit_request, format_size, pretty_json, rename_node, sends_body, status_tone, text_with, toggle_folder, collection_rows, ApiError, CollectionMeta,
+    add_node, blank_folder, blank_request, delete_node, duplicate_request, edit_request, format_size, pretty_json, rename_node, sends_body, status_tone, text_with, toggle_folder, collection_rows, ApiError, CollectionMeta, CollectionSaveQueue,
     CollectionNode, KeyValue, RequestEdit, StatusTone, HTTP_METHODS,
 };
 use cac_ops::http_client::{execute, Header, HttpRequest, HttpResponse};
@@ -75,8 +75,9 @@ pub struct RequestsView {
     tree_errors: HashMap<String, String>,
     expanded: HashSet<String>,
     editor: Option<Editor>,
-    dirty: HashSet<String>,
+    saves: CollectionSaveQueue,
     save_task: Option<Task<()>>,
+    _release: Subscription,
     save_state: SaveState,
     save_error: Option<String>,
     sending: bool,
@@ -96,8 +97,18 @@ impl RequestsView {
             tree_errors: HashMap::new(),
             expanded: HashSet::new(),
             editor: None,
-            dirty: HashSet::new(),
+            saves: CollectionSaveQueue::default(),
             save_task: None,
+            // Cerrar las DevTools antes de los 600 ms no pierde la última
+            // edición: lo pendiente se manda al soltar la vista.
+            _release: cx.on_release(|view: &mut RequestsView, cx| {
+                for id in view.saves.drain_all() {
+                    let Some(nodes) = view.trees.get(&id).cloned() else { continue };
+                    Backend::run(cx, move |core| async move {
+                        let _ = core.save_collection_tree(&id, &nodes).await;
+                    });
+                }
+            }),
             save_state: SaveState::Idle,
             save_error: None,
             sending: false,
@@ -177,7 +188,7 @@ impl RequestsView {
     // ─── Guardar ──────────────────────────────────────────────────────────
 
     fn schedule_save(&mut self, collection: &str, cx: &mut Context<Self>) {
-        self.dirty.insert(collection.to_string());
+        self.saves.mark(collection);
         self.save_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;
             this.update(cx, |this, cx| this.flush(cx)).ok();
@@ -185,9 +196,11 @@ impl RequestsView {
     }
 
     fn flush(&mut self, cx: &mut Context<Self>) {
-        let pending: Vec<String> = self.dirty.drain().collect();
-        for id in pending {
-            let Some(nodes) = self.trees.get(&id).cloned() else { continue };
+        for id in self.saves.take_ready() {
+            let Some(nodes) = self.trees.get(&id).cloned() else {
+                self.saves.finished(&id, true);
+                continue;
+            };
             self.save_state = SaveState::Saving;
             self.save_error = None;
             let target = id.clone();
@@ -195,9 +208,10 @@ impl RequestsView {
             cx.spawn(async move |this, cx| {
                 let Ok(result) = answer.await else { return };
                 this.update(cx, |this, cx| {
+                    let again = this.saves.finished(&id, result.is_ok());
                     match result {
                         Ok(_) => {
-                            if this.dirty.is_empty() {
+                            if this.saves.is_idle() {
                                 this.save_state = SaveState::Saved;
                             }
                             if let Some(collection) = this.collections.iter_mut().find(|collection| collection.id == id) {
@@ -208,6 +222,9 @@ impl RequestsView {
                             this.save_state = SaveState::Failed;
                             this.save_error = Some(error_text(cx, &error, "common:devtools.requests.saveError"));
                         }
+                    }
+                    if again {
+                        this.flush(cx);
                     }
                     cx.notify();
                 })
@@ -430,7 +447,7 @@ impl RequestsView {
                     Ok(()) => {
                         this.collections.retain(|other| other.id != id);
                         this.trees.remove(&id);
-                        this.dirty.remove(&id);
+                        this.saves.forget(&id);
                         if this.editor.as_ref().is_some_and(|editor| editor.collection == id) {
                             this.editor = None;
                         }
