@@ -43,6 +43,11 @@ impl AlertText {
         Self { key: key.into(), vars, plain: String::new() }
     }
 
+    /// Una línea del catálogo con sus valores, para los avisos breves de la app.
+    pub fn line(key: &str, vars: &[(&str, &str)]) -> Self {
+        Self::key(key, vars)
+    }
+
     fn plain(text: impl Into<String>) -> Self {
         Self { key: String::new(), vars: Vec::new(), plain: text.into() }
     }

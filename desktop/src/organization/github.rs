@@ -21,6 +21,12 @@ use crate::backend::Backend;
 use crate::lang::{locale, tr};
 use crate::theme::Leading as _;
 
+/// «Actividad» de un repo: la pantalla de la organización se cierra y se abre
+/// Actividad de Plataforma con ese repo (quien la oye es el espacio de trabajo).
+pub struct OpenRepoActivity(pub String);
+
+impl EventEmitter<OpenRepoActivity> for OrgView {}
+
 #[derive(Default)]
 pub(super) struct GitHubTab {
     status: Option<GitHubStatus>,
@@ -287,6 +293,16 @@ impl OrgView {
                 })
         });
 
+        let activity = {
+            let name = repo.full_name.clone();
+            Button::new(SharedString::from(format!("org-github-activity-{id}")))
+                .ghost()
+                .xsmall()
+                .icon(Icon::new(Lucide::Workflow))
+                .label(tr(cx, "common:deploy.activity"))
+                .tooltip(text_with(locale(cx), "org:github.activityOf", &[("repo", &repo.full_name)]))
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(OpenRepoActivity(name.clone()))))
+        };
         div()
             .id(SharedString::from(format!("org-github-repo-{id}")))
             .flex()
@@ -298,6 +314,7 @@ impl OrgView {
             .border_b_1()
             .border_color(border)
             .child(div().flex_1().min_w_0().truncate().font_family(mono).text_xs().child(repo.full_name.clone()))
+            .child(activity)
             .child(space_picker)
             .child(bare)
             .children(docs)

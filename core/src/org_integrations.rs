@@ -107,6 +107,8 @@ pub struct ProjectPatch {
     pub list_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_active: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub telemetry_config: Option<crate::telemetry_config::TelemetryConfig>,
 }
 
 impl ProjectPatch {
@@ -206,6 +208,11 @@ impl Orgs {
     /// Pausar y reanudar mandan sólo la bandera.
     pub async fn set_report_project_active(&self, id: &str, active: bool) -> Result<(), ApiError> {
         self.update_report_project(id, &ProjectPatch { is_active: Some(active), ..Default::default() }).await
+    }
+
+    /// La telemetría se guarda aparte del resto de la ficha, y entera.
+    pub async fn set_report_project_telemetry(&self, id: &str, config: crate::telemetry_config::TelemetryConfig) -> Result<(), ApiError> {
+        self.update_report_project(id, &ProjectPatch { telemetry_config: Some(config), ..Default::default() }).await
     }
 
     pub async fn delete_report_project(&self, id: &str) -> Result<(), ApiError> {

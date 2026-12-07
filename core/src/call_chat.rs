@@ -52,6 +52,49 @@ struct Incoming {
     session_id: String,
 }
 
+/// Las dos pestañas del panel (`CallChatPanel.tsx`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallChatTab {
+    /// Lo que se queda con la llamada.
+    Call,
+    /// El hilo del canal.
+    Channel,
+}
+
+/// El canal de la sala, si la hay en uno: el de la llamada de canal o el
+/// del que salió la reunión. Una reunión suelta no tiene.
+pub fn chat_space(state: &crate::voice::VoiceState) -> Option<String> {
+    state.space_id.clone().or_else(|| state.meet_space_id.clone()).filter(|id| !id.is_empty())
+}
+
+/// Qué pestañas hay: «Llamada» si el servidor guardó la llamada, «Canal» si
+/// hay canal. Sin llamada guardada queda sólo el canal, que es como era.
+pub fn chat_tabs(has_call: bool, has_channel: bool) -> Vec<CallChatTab> {
+    let mut tabs = Vec::new();
+    if has_call {
+        tabs.push(CallChatTab::Call);
+    }
+    if has_channel {
+        tabs.push(CallChatTab::Channel);
+    }
+    tabs
+}
+
+/// La que se enseña: la pedida si existe, si no la que haya. Sin ninguna, nada.
+pub fn shown_tab(wanted: CallChatTab, has_call: bool, has_channel: bool) -> Option<CallChatTab> {
+    let tabs = chat_tabs(has_call, has_channel);
+    if tabs.contains(&wanted) {
+        Some(wanted)
+    } else {
+        tabs.first().copied()
+    }
+}
+
+/// Si el botón del chat existe: con llamada guardada o con canal.
+pub fn has_chat(state: &crate::voice::VoiceState) -> bool {
+    state.session_id.is_some() || chat_space(state).is_some()
+}
+
 impl CallMessage {
     /// Si lo escribiste tú (sólo lo tuyo se retira).
     pub fn is_mine(&self, me: &str) -> bool {
@@ -175,6 +218,26 @@ mod tests {
 
     fn message(id: &str, by: &str) -> CallMessage {
         CallMessage { id: id.into(), author_user_id: Some(by.into()), ..CallMessage::default() }
+    }
+
+    /// Roturas que atrapa: perder el chat del canal cuando la llamada no se
+    /// guardó; ofrecer «Llamada» sin llamada; no caer a la que existe.
+    #[test]
+    fn the_tabs_follow_what_the_room_has() {
+        use CallChatTab::{Call, Channel};
+        assert_eq!(chat_tabs(true, true), [Call, Channel]);
+        assert_eq!(chat_tabs(false, true), [Channel]);
+        assert_eq!(chat_tabs(true, false), [Call]);
+        assert_eq!(shown_tab(Call, false, true), Some(Channel));
+        assert_eq!(shown_tab(Channel, true, false), Some(Call));
+        assert_eq!(shown_tab(Channel, false, false), None);
+        let mut state = crate::voice::VoiceState::default();
+        assert!(!has_chat(&state));
+        state.space_id = Some("a".into());
+        assert!(has_chat(&state), "sin llamada guardada el chat del canal sigue");
+        state.space_id = None;
+        state.meet_space_id = Some("a".into());
+        assert_eq!(chat_space(&state).as_deref(), Some("a"));
     }
 
     /// Qué cuenta como no leído. Roturas que atrapa: contar el historial al

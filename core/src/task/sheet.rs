@@ -40,6 +40,8 @@ pub struct SheetComment {
     pub edited: bool,
     /// Si lo anotó un agente: lleva su icono delante del nombre.
     pub agent: bool,
+    /// Si es el comentario que se registró como decisión: lleva la marca.
+    pub decision: bool,
 }
 
 /// Una línea que escribió el servidor en el hilo de la tarea: «status:
@@ -222,6 +224,12 @@ pub struct TaskSheet {
     pub git: Option<super::GitPanel>,
     /// La meta de la que es pieza (command-and-control-606): su chip la nombra.
     pub goal_id: Option<String>,
+    /// El bloque «Reportado»; vacío si no entró por un canal.
+    pub reported: Vec<super::ReportedRow>,
+    /// «Antes de que fallara»; `None` si el reporte no trajo rastro.
+    pub telemetry: Option<super::TelemetryView>,
+    /// Las decisiones que se le aplican.
+    pub decisions: Vec<super::SheetDecision>,
 }
 
 /// Si eso es un comentario que mandar: uno en blanco no lo es, y el botón de
@@ -274,6 +282,7 @@ pub fn task_sheet(
         mine: can_change_comment(comment, viewer),
         edited: was_edited(comment),
         agent: is_agent_note(comment),
+        decision: comment.decision_id.as_deref().is_some_and(|id| !id.is_empty()),
     };
     let (system, said): (Vec<&TaskComment>, Vec<&TaskComment>) = detail.comments.iter().partition(|c| c.kind == "system");
     let (notes, talk): (Vec<&TaskComment>, Vec<&TaskComment>) = said.into_iter().partition(|c| is_agent_note(c));
@@ -366,6 +375,9 @@ pub fn task_sheet(
         git: super::git_panel(detail.git.as_ref(), locale),
         git_linked: detail.git.as_ref().is_some_and(|git| !(git.branches.is_empty() && git.prs.is_empty() && git.commits.is_empty())),
         goal_id: task.goal_id.clone().filter(|id| !id.is_empty()),
+        reported: super::reported_rows(detail, locale),
+        telemetry: super::telemetry_view(detail.telemetry.as_deref()),
+        decisions: super::sheet_decisions(detail, locale),
     }
 }
 

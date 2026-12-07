@@ -35,7 +35,9 @@ pub mod doc_responses;
 pub mod doc_share;
 pub mod decisions;
 pub mod docs;
+pub mod incidents;
 pub mod docs_panel;
+pub mod repo_docs;
 pub mod events;
 pub mod file_crash;
 pub mod goals;
@@ -53,9 +55,11 @@ pub mod org_admin;
 pub mod org_basecamp;
 pub mod org_github;
 pub mod org_integrations;
+pub mod telemetry_config;
 pub mod list_board;
 pub mod org_meetings;
 pub mod orgs;
+pub mod live;
 pub mod overview;
 pub mod platform;
 pub mod prefs;
@@ -63,6 +67,7 @@ pub mod prose;
 pub mod request_links;
 pub mod requests;
 pub mod search;
+pub mod server_summary;
 pub mod session;
 pub mod storage;
 pub mod stream;
@@ -72,6 +77,7 @@ pub mod tokens;
 pub mod transport;
 pub mod tree;
 pub mod heic;
+pub mod playback;
 pub use heic::{heic_step, is_heic, jpeg_name, prepare_upload, HeicDecoder, HeicStep};
 pub use file_crash::{open_failed_card, panic_card, CrashCard, Filed, PanicReport};
 pub mod hue;
@@ -96,7 +102,7 @@ pub use tokens::{all_scopes_selected, toggle_all_scopes, toggle_scope, CreatedTo
 pub use account::{check_new_password, check_sign_in, gate, FormCheck, Gate, PasswordChanged, MIN_PASSWORD};
 pub use image_zoom::{wheel_factor, ArrowResult, Frame, ImageZoom, ZoomKey, ARROW_PAN, WHEEL_LINE_PIXELS, ZOOM_MAX, ZOOM_STEP};
 pub use chat::{
-    apply_reaction, around_label, enter_sends, file_token, mention_token, message_body, message_to_send, picture_step, thread_lines, thread_pictures, thread_splice, BodyFile, Chat, ComposerToken, MessageBody,
+    apply_reaction, around_label, edit_pieces, enter_sends, file_token, mention_token, message_body, message_to_send, picture_step, thread_lines, thread_pictures, thread_splice, BodyFile, Chat, ComposerToken, EditPiece, MessageBody,
     ThreadLine, ThreadLink, ThreadMessage, ThreadPicture, ThreadQuote, ThreadSplice, ThreadState, MESSAGE_MAX_CHARS, THREAD_PAGE,
 };
 pub use collections::{add_node, blank_folder, blank_request, delete_node, duplicate_request, edit_request, format_size, new_node_id, pretty_json, rename_node, sends_body, status_tone, toggle_folder, tree_rows as collection_rows, CollectionDetail, CollectionMeta, KeyValue, Node as CollectionNode, RequestEdit, SaveQueue as CollectionSaveQueue, StatusTone, TreeRow as CollectionRow, METHODS as HTTP_METHODS};
@@ -106,7 +112,7 @@ pub use channel_tabs::{
     ChatLinkItem, ChatMediaItem, PagedTab, Recording, RecordingPlace, RecordingPolicy, TabItem, TabPage, TabShows, CALL_TITLE_MAX, GUEST_TTLS, SEARCH_PAGE,
 };
 pub use comms::{
-    comms_panel, conversation_title, people_matching, resolve_conversation, Channel, Comms, CommsPanel, CommsRow, CommsRows, CommsSection, CommsState,
+    comms_panel, conversation_title, people_matching, resolve_conversation, step_to_unread, Channel, Comms, CommsPanel, CommsRow, CommsRows, CommsSection, CommsState,
     CommsViewer, Conversation, ConversationTitle,
 };
 pub use comms_text::{call_id_in, list_time, mentions_a_call, preview_line, presence_title, quote_text, seen_recently, was_read, LastLine};
@@ -134,13 +140,15 @@ pub use doc_pages::{DocBacklink, DocBacklinkRow, DocPage, DocPageCrumb, DocPageI
 pub use doc_manage::{doc_share_message, fold_diff, FoldedRow, move_targets, page_diff, share_title_and_link, DocPageVersion, MoveTarget, PageDiffKind, PageDiffLine, ShareDestination, ShareWhat};
 pub use doc_reading::{decision_record_link, doc_active_entry, doc_headings, doc_pieces, DocEntryPlace, DocHeading, DocPiece, DocPieceEnd};
 pub use docs_panel::{doc_index, DocIndex, DocIndexRow, DocTreeItem, DocTreeRow};
+pub use repo_docs::{RepoDoc, RepoDocEntry, RepoDocsGroup};
 pub use decisions::{toggle_link, DecisionDraft, LinkChoice, LinkKind};
 pub use search::{search_ready, search_route, search_sections, snippet_parts, SearchHit, SearchKind, SearchResults, SearchRow, SearchSection, SnippetPart, SEARCH_MIN_CHARS};
-pub use docs::{doc_blocks, DocBlock, DocDecision, DocSection, DocTab, DocTarget, Docs, DocsState, DOC_TABS};
+pub use incidents::{IncidentCommit, IncidentDetail};
+pub use docs::{doc_blocks, DocBlock, DecisionOrigin, DocDecision, DocSection, DocTab, DocTarget, Docs, DocsState, DOC_TABS, DOC_TEMPLATES};
 pub use error::ApiError;
 pub use events::{Listener, NoListener};
 pub use mywork::{
-    can_drop, work_board, BoardAssignee, BoardCard, BoardColumn, BoardStatus, DropVerdict, BAD_TRANSITION, COLUMN_MISSING,
+    can_drop, work_board, BoardAssignee, BoardCard, BoardColumn, BoardPr, BoardTag, BoardStatus, DropVerdict, BAD_TRANSITION, COLUMN_MISSING,
     day_and_month, due_label, empty_reason, filter_options, in_scope, AssigneeOption, work_groups, DueLabel, FilterOptions, MyWork, MyWorkState, OpenTask,
     ScopeKind, TaskFilter, WorkGroup, WorkLens, WorkRow, WorkScope, NOBODY, PRIORITIES,
 };
@@ -162,9 +170,12 @@ pub use org_admin::{
     username_initials, valid_email, valid_team_zone, AccountLink, AccountNotice, AddOutcome, Invitation, OrgMember, OrgPatch, OrgTab, PersonHit, ReportProject, SpaceAccess, SpaceCard, SpaceFace, ORG_ROLES,
 };
 pub use org_github::{
-    bare_refs_enabled, docs_line, linkable_spaces, shown_repos, GitHubInstallation, GitHubRepo, GitHubStatus, GitHubUnbound, RepoChange,
+    bare_refs_enabled, docs_line, linkable_spaces, looks_like_repo, repo_suggestions, repo_visible, shown_repos, workflow_choices, GitHubInstallation, GitHubRepo, GitHubStatus, GitHubUnbound,
+    RepoChange, RepoWorkflow,
 };
+pub use server_summary::{server_summary, ServerSummary};
 pub use org_basecamp::{assignable_members, ordered_projects, unmatched_people, BasecampAvailable, BasecampLinked, BasecampPerson, BasecampStatus};
+pub use telemetry_config::{form_errors as telemetry_form_errors, from_form as telemetry_from_form, leaf_paths as telemetry_leaf_paths, path_suggestions as telemetry_path_suggestions, to_form as telemetry_to_form, ConfigForm as TelemetryForm, FormError as TelemetryFormError, TelemetryConfig};
 pub use org_integrations::{inbox_lists, list_path, lists_by_space, ListPath, ProjectForm, ProjectPatch};
 pub use goals::{
     budget_line, budget_percent, can_offer_activate, holder, not_ready_phrase, holder_line, is_live, lease_line, ordered, piece_state, piece_state_phrase, pr_line, progress_line, status_phrase, usd, verdict_failed, verdict_line, Goal,
@@ -176,6 +187,7 @@ pub use org_meetings::{
     all_zones, zone_city, zone_groups, zone_label, zone_offset, ZoneGroups, ZoneOption, Freq, Meeting, MeetingDraft, MeetingForm, MeetingRoom, MeetingWhen, ALL_DAYS, WEEK_ORDER, WORKWEEK,
 };
 pub use orgs::{initials, org_hint, Organization, Orgs, OrgsState};
+pub use live::{handoff_line, live_card, pin_id_for, pin_link, LiveCard, LiveRow, PinCounts, PinKind, Pinned, WorkingClaim};
 pub use overview::{
     is_open_report, long_date, overview_view, Figure, InfraCard, Overview, OverviewList, OverviewReport, OverviewRow, OverviewState, OverviewView, UnreadCard, UnreadRow,
 };
@@ -185,8 +197,8 @@ pub use wall::{
 };
 pub use platform::{
     agent_base, agent_update_outcome, platform_sections, server_edit_phrase, server_permissions, server_tab_label, server_tabs, servers_of, Agent, AgentAction, AgentIdentity, AgentInstallOutcome, AgentInstallPhase, AgentJob, AgentNote, AgentWait, AGENT_VERSION_LATEST, DeployableSummary, IncidentServerRef, IncidentSummary, ProvisioningRun, ServerOverview, ServerTab, AGENT_VERSION_DEPLOYS, AgentStream, Platform, PlatformSection, PlatformState, Server, ServerEditError, ServerField, ServerForm, ServerHealth, ServerKind, ServerPermissions,
-    AGENT_TIMEOUT, PASS_MARGIN, PROBE_TIMEOUT, filter_services, LogLine, LogStatus, ServiceHealth, ServiceLogs, ServiceReplicas, SwarmService, LOG_LINES_KEPT, cpu_load, format_bytes, mem_load, stats_view, cert_warns, cluster_status, days_until, route_links, workloads_failing_first, ClusterBadge, ClusterStatus, Integration, K8sCert, K8sDatastore, K8sGateway, K8sHealth, K8sHub, K8sNode, K8sRoute, K8sRoutes, K8sWorkload, CERT_WARN_DAYS, ContainerStats, Load, StatsColumn, StatsSort, StatsView, SwarmNode,
-    append_rows, label_to_name, merge_build_args, ref_problems, valid_secret_name, valid_secret_ref, RefProblem, SecretRefRow, SecretRotation, SecretUsage, SecretsState,
+    AGENT_TIMEOUT, PASS_MARGIN, PROBE_TIMEOUT, filter_services, LogLine, LogStatus, ServiceHealth, ServiceLogs, ServiceReplicas, SwarmService, LOG_LINES_KEPT, cpu_load, format_bytes, mem_load, stats_view, cert_warns, cluster_status, days_until, route_links, workloads_failing_first, ClusterBadge, ClusterStatus, Integration, IntegrationForm, INTEGRATION_KINDS, K8sCert, K8sDatastore, K8sGateway, K8sHealth, K8sHub, K8sNode, K8sRoute, K8sRoutes, K8sWorkload, CERT_WARN_DAYS, ContainerStats, Load, StatsColumn, StatsSort, StatsView, SwarmNode,
+    append_rows, env_import_rows, env_of, envs_in, label_to_name, merge_build_args, ref_problems, valid_secret_name, valid_secret_ref, RefProblem, SecretRefRow, SecretRotation, SecretUsage, SecretsState,
     commit_pick, infer_owner_repo, repo_of_deployable, CommitPick, CommitRow, ci_notice_step, guess_environment, is_sha, repo_from_image, runs_commit, short_ref, short_service_name, uses_short_sha, CiKey, CiNotify, DeployStatus, Deployable, DeployableSettings, Deployment, DeploysState, ImageBuild, NewDeployable, RepoCommit, AGENT_VERSION_BUILDS, AGENT_VERSION_MIGRATES, LIST_PREVIEW, SECRETS_ENTRYPOINT_SNIPPET,
 };
 pub use platform::activity::*;
@@ -202,12 +214,12 @@ pub use requests::{
     because_line, build_answer, class_is_shadow, class_label, elsewhere_label, request_outcome, waiting_label, ActionRecord, AgentRequest, AnswerDraft, AuthorityRule, rule_change, rule_replacement, RuleChange, MisroutedReason, PolicyMode, RequestContext, RequestMisrouted, RequestAnswer, RequestBody, RequestFile, RequestFileSlot, RequestFilter, RequestKind, RequestOption, RequestPaging, RequestPerson, RequestScope, RequestStatus, RequestStatusFilter,
     RequestTask, Requests, RequestsElsewhere, RequestsState, Screenshot,
 };
-pub use prefs::{first_spoken, folds_panel, is_dark, opens_search, rail_slot, shortcut_text, KeysHeld, ThemePreference, WorkLayout};
+pub use prefs::{first_spoken, folds_panel, is_dark, mutes_call, opens_search, rail_slot, unread_step, shortcut_text, KeysHeld, ThemePreference, WorkLayout};
 pub use session::Session;
 pub use tree::{
     can_edit_tree, clean_node_name, clean_space_key, MAX_SPACE_KEY, SPACE_COLORS, delete_notice, find_list, list_step_body, node_menu, space_choices, tree_edit_phrase, DeleteNotice, NodeAction, TreeEditError, MAX_NODE_NAME,
 };
-pub use tree::{doc_key, find_folder, folder_list_ids, node_name, DocMark, FolderTree, ListSummary, SpacePerson, SpaceTree, Tree, TreeState};
+pub use tree::{doc_key, find_folder, list_pinned_line, folder_list_ids, node_name, DocMark, FolderTree, ListSummary, SpacePerson, SpaceTree, Tree, TreeState};
 pub use tree_rows::{filter_tree, tree_rows, tree_rows_matching, TreeRow};
 pub use storage::{FileStorage, Storage};
 pub use stream::{backoff, parse_frame, Connection, ConnectionState, FrameBuffer, ServerEvent, Stream};
@@ -230,11 +242,11 @@ pub use task::{
 pub use task::{compose, continue_list, ComposeAction, ComposeEdit};
 pub use editor_menu::{card_links, link_apply, link_markdown, menu_trigger, own_paragraph, page_links, subpage_link, slash_apply, slash_rows, MenuKind, MenuKinds, MenuLink, MenuTrigger, SlashCommand, SlashRow, MENU_LIMIT};
 pub use task::{assignee_choices, retitled, shown_name, tag_choices, tag_color_for, title_line, Choice, MAX_TAG_NAME, TAG_PALETTE};
-pub use task::{reaches_no_one, can_change_comment, is_agent_note, says_something, task_sheet, SheetActivity, SheetBlocker, SheetComment, SheetFile, SheetSubtask, SheetTag, StatusChoice, TaskSheet};
+pub use task::{reaches_no_one, decision_href, describe_agent, reported_rows, sheet_decisions, telemetry_view, ReportedRow, SheetDecision, TelemetryLine, TelemetryView, can_change_comment, is_agent_note, says_something, task_sheet, SheetActivity, SheetBlocker, SheetComment, SheetFile, SheetSubtask, SheetTag, StatusChoice, TaskSheet};
 pub use texts::{error_phrase, pick_locale, strip_tags, text, text_count, text_count_unit, text_with, Locale};
 pub use transport::Reply;
 pub use ring_tone::{render_ring, ring_cycle, RingTone};
-pub use call_chat::{CallChat, CallMessage};
+pub use call_chat::{chat_space, chat_tabs, has_chat, shown_tab, CallChat, CallChatTab, CallMessage};
 pub use call_meeting::{is_guest_identity, MovedInvite};
 pub use call_lobby::{lobbies_for, GuestKnock, MeetingLobby, WaitingGuest};
 pub use call_recording::{already_started_phrase, can_record, consent_question, name_in_room, recording_banner_shown, recording_error_phrase, started_notice, stop_question, ConsentQuestion, RecordingNote, StopQuestion};

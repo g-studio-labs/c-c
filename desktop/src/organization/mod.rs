@@ -11,6 +11,7 @@ mod basecamp;
 mod general;
 mod github;
 mod integrations;
+mod telemetry;
 mod invites;
 mod meetings;
 mod members;
@@ -19,6 +20,7 @@ pub mod received;
 mod shares;
 mod spaces;
 
+pub use github::OpenRepoActivity;
 pub use spaces::ManageSpace;
 
 use cac_core::{can_manage_org, org_summary, org_tabs, Invitation, OrgMember, OrgTab, Organization, PersonHit, ReportProject};
@@ -42,6 +44,7 @@ pub(crate) struct PendingKey {
     pub org_name: String,
     pub project: String,
     pub key: String,
+    pub save: Entity<crate::save_to_op::SaveToOp>,
 }
 
 /// El aviso de la última acción: lo que en la app de siempre es un toast.

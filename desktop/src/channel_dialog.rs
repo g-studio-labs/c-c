@@ -25,6 +25,7 @@ struct Revealed {
     title: String,
     label_key: &'static str,
     key: String,
+    save: Entity<crate::save_to_op::SaveToOp>,
 }
 
 pub struct ChannelDialog {
@@ -205,7 +206,11 @@ impl ChannelDialog {
         let (id, here) = (self.id.clone(), locale(cx));
         self.write(
             move |core| Box::pin(async move { core.tree().open_channel(&id).await.map_err(|error| cac_core::tree_edit_phrase(here, &error, "channel:errOpen")) }),
-            |this, opened, _, _| this.revealed = Some(Revealed { title: opened.project.name.clone(), label_key: "channel:ingestKey", key: opened.ingest_key }),
+            |this, opened, _, cx| {
+                let title = opened.project.name.clone();
+                let save = cx.new(|cx| crate::save_to_op::SaveToOp::new(title.clone(), vec![("ingest_key".into(), opened.ingest_key.clone())], cx));
+                this.revealed = Some(Revealed { title, label_key: "channel:ingestKey", key: opened.ingest_key, save });
+            },
             None,
             window,
             cx,
@@ -227,7 +232,10 @@ impl ChannelDialog {
                 let (kind, id, here) = (this.kind, this.id.clone(), locale(cx));
                 this.write(
                     move |core| Box::pin(async move { core.tree().rotate_channel_key(kind, &id).await.map_err(|error| cac_core::error_phrase(here, &error, Some("channel:errRotate"))) }),
-                    move |this, key, _, _| this.revealed = Some(Revealed { title: shown, label_key: "channel:newIngestKey", key }),
+                    move |this, key, _, cx| {
+                        let save = cx.new(|cx| crate::save_to_op::SaveToOp::new(shown.clone(), vec![("ingest_key".into(), key.clone())], cx));
+                        this.revealed = Some(Revealed { title: shown, label_key: "channel:newIngestKey", key, save });
+                    },
                     None,
                     window,
                     cx,
@@ -273,6 +281,7 @@ impl ChannelDialog {
                         cx.notify();
                     }))),
             )
+            .child(revealed.save.clone())
             .test_support()
             .into_any_element()
     }

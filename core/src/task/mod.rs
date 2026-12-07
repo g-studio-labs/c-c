@@ -13,6 +13,7 @@ mod flow;
 mod git_panel;
 mod mention;
 mod new;
+mod reported;
 mod sheet;
 mod types;
 
@@ -37,6 +38,7 @@ pub use flow::{
     can_transition, canonical_priority, canonical_status, clean_verdict_block, flow_for, open_subtasks_block, status_refusal, status_refusal_phrase, Flow, BAD_TRANSITION, NEEDS_CLEAN_VERDICT,
     SUBTASKS_OPEN,
 };
+pub use reported::{decision_href, describe_agent, reported_rows, sheet_decisions, telemetry_view, ReportedRow, SheetDecision, TelemetryLine, TelemetryView};
 pub use sheet::{reaches_no_one, client_reads, can_change_comment, is_agent_note, says_something, task_sheet, SheetActivity, SheetBlocker, SheetComment, SheetFile, SheetSubtask, SheetTag, StatusChoice, TaskSheet};
 pub use types::{
     AgentSignature, CommentAuthor, DecisionRef, GitSummary, ReleaseRef, Task, TaskAttachment, TaskBlocker, TaskCard,
@@ -127,6 +129,8 @@ pub struct NewTask {
     /// `internal` o `public`, sólo cuando alguien eligió: sin esto decide el
     /// servidor, que en la lista de un cliente es «la ve».
     pub visibility: Option<String>,
+    /// La columna donde nace (sin ella, la primera de la lista).
+    pub status_id: Option<String>,
 }
 
 fn refused(code: &str, message: &str) -> ApiError {
@@ -204,6 +208,9 @@ pub fn new_task_body(task: &NewTask) -> Result<Value, ApiError> {
     }
     if let Some(visibility) = &task.visibility {
         body.insert("visibility".into(), json!(visibility));
+    }
+    if let Some(status_id) = &task.status_id {
+        body.insert("statusId".into(), json!(status_id));
     }
     Ok(Value::Object(body))
 }

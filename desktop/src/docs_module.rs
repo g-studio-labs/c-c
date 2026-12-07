@@ -83,17 +83,22 @@ fn tree_row(row: DocTreeRow, cx: &App) -> AnyElement {
         DocTreeItem::Node => format!("docs-node-{}", row.id),
         DocTreeItem::Home => format!("docs-home-{}", row.id),
         DocTreeItem::Page => format!("docs-page-{}", row.id),
+        DocTreeItem::Repo | DocTreeItem::RepoDir => format!("docs-{}", row.id.replace(':', "-")),
+        DocTreeItem::RepoFile => format!("docs-repo-file-{}", row.id),
     };
     let indent = 4. + STEP * row.depth as f32
         + match row.item {
             DocTreeItem::Node if !row.expandable => CHEVRON_SLOT,
             DocTreeItem::Home => 20.,
+            // Sin chevrón, su hueco, como una lista sin páginas.
+            DocTreeItem::RepoFile => CHEVRON_SLOT,
             _ => 0.,
         };
     let chevron_slot = if node { 20. } else { 16. };
     // Una página sin hijas guarda el hueco del chevrón; un nodo sin nada
     // dentro, no: ya entra `CHEVRON_SLOT` de más.
-    let chevron = (row.item == DocTreeItem::Page || (node && row.expandable)).then(|| {
+    let repo_branch = matches!(row.item, DocTreeItem::Repo | DocTreeItem::RepoDir);
+    let chevron = (row.item == DocTreeItem::Page || repo_branch || (node && row.expandable)).then(|| {
         let (open, item, kind, toggled) = (row.open, row.item, row.owner_kind, row.id.clone());
         let label = cac_core::text_with(locale(cx), if open { "work:tree.collapse" } else { "work:tree.expand" }, &[("name", &row.title)]);
         div()
@@ -115,6 +120,7 @@ fn tree_row(row: DocTreeRow, cx: &App) -> AnyElement {
                         let toggled = toggled.clone();
                         match item {
                             DocTreeItem::Page => Backend::core(cx).docs().toggle_page(&toggled),
+                            DocTreeItem::Repo | DocTreeItem::RepoDir => Backend::core(cx).docs().toggle_repo(&toggled),
                             _ => Backend::run(cx, move |core| async move { core.docs().toggle_node(kind, &toggled).await }),
                         }
                     })
@@ -128,7 +134,9 @@ fn tree_row(row: DocTreeRow, cx: &App) -> AnyElement {
             NodeKind::List => Icon::new(Lucide::List).size_4().into_any_element(),
         },
         DocTreeItem::Home => Icon::new(Lucide::House).size_3p5().into_any_element(),
-        DocTreeItem::Page => Icon::new(Lucide::FileText).size_3p5().into_any_element(),
+        DocTreeItem::Page | DocTreeItem::RepoFile => Icon::new(Lucide::FileText).size_3p5().into_any_element(),
+        DocTreeItem::Repo => Icon::new(Lucide::GitBranch).size_3p5().into_any_element(),
+        DocTreeItem::RepoDir => Icon::new(Lucide::Folder).size_3p5().into_any_element(),
     };
     let (owner, target, item) = (row.owner_id.clone(), row.id.clone(), row.item);
     div()
@@ -166,9 +174,132 @@ fn tree_row(row: DocTreeRow, cx: &App) -> AnyElement {
                 DocTreeItem::Node => Backend::run(cx, move |core| async move { core.docs().open_node(&target).await }),
                 DocTreeItem::Home => Backend::core(cx).docs().close_page(),
                 DocTreeItem::Page => Backend::run(cx, move |core| async move { core.docs().open_tree_page(&owner, &target).await }),
+                DocTreeItem::Repo | DocTreeItem::RepoDir => Backend::core(cx).docs().toggle_repo(&target),
+                DocTreeItem::RepoFile => Backend::run(cx, move |core| async move { core.docs().open_repo_doc(&target).await }),
             }
         })
         .test_support()
+        .into_any_element()
+}
+
+/// Un `.md` de un repo, leído en cac (`RepoDocView.tsx`). De sólo lectura, y
+/// lo dice: el repo es la fuente, así que no hay editor sino «Ver en GitHub».
+/// Se pinta con el lector de las páginas, no con el editor: lo que se ve
+/// tiene que ser lo que hay en el repo.
+pub(crate) fn repo_doc_view(cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let (border, muted, foreground, background) = (theme.border, theme.muted_foreground, theme.foreground, theme.background);
+    let docs = Backend::snapshot(cx).read(cx).docs.clone();
+    let centered = |id: &'static str, key: &str| {
+        div().id(id).test_support().size_full().flex().items_center().justify_center().bg(background).text_color(muted).leading_sm().child(tr(cx, key)).into_any_element()
+    };
+    if docs.repo_failed {
+        return centered("repo-doc-gone", "work:repoDocs.gone");
+    }
+    let Some(doc) = docs.repo_open else { return centered("repo-doc-loading", "work:tree.loading") };
+    let crumbs = doc.crumbs();
+    let last = crumbs.len().saturating_sub(1);
+    let provenance = doc.provenance(locale(cx));
+    let (page_url, commit_url) = (doc.html_url.clone(), doc.commit_url.clone().filter(|url| !url.is_empty()));
+    let blame = (!provenance.is_empty()).then(|| {
+        let label = div().text_size(px(12.)).text_color(muted).child(provenance);
+        match commit_url {
+            Some(url) => label
+                .id("repo-doc-changed-by")
+                .cursor_pointer()
+                .hover(move |style| style.text_color(foreground).underline())
+                .on_click(move |_, _, cx| cx.open_url(&url))
+                .test_support()
+                .into_any_element(),
+            None => label.id("repo-doc-changed-by").test_support().into_any_element(),
+        }
+    });
+    let body = match doc.placeholder(locale(cx)) {
+        Some(message) => div().id("repo-doc-placeholder").test_support().leading_sm().text_color(muted).child(message).into_any_element(),
+        None => {
+            let text = doc.body.clone().unwrap_or_default();
+            crate::diagrams::markdown(SharedString::from(format!("repo-doc-body-{}", doc.id)), cac_core::prose_for_painting(&text))
+                .on_link_click(|url, _, _, cx| cx.open_url(url))
+                .into_any_element()
+        }
+    };
+    div()
+        .id("repo-doc")
+        .test_support()
+        .size_full()
+        .flex()
+        .flex_col()
+        .bg(background)
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .flex_wrap()
+                .items_center()
+                .gap_x_3()
+                .gap_y_1()
+                .px_4()
+                .py_2()
+                .border_b_1()
+                .border_color(border)
+                .child(
+                    div()
+                        .id("repo-doc-crumbs")
+                        .test_support()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1()
+                        .min_w_0()
+                        .text_size(px(12.))
+                        .text_color(muted)
+                        .child(Icon::new(Lucide::GitBranch).size_3p5())
+                        .child(doc.full_name.clone())
+                        .children(crumbs.into_iter().enumerate().map(|(at, part)| {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(Icon::new(IconName::ChevronRight).size_3())
+                                .child(div().when(at == last, |this| this.text_color(foreground)).child(part))
+                        })),
+                )
+                .child(
+                    div()
+                        .id("repo-doc-branch")
+                        .test_support()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .px_2()
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(border)
+                        .font_family("monospace")
+                        .text_size(px(11.))
+                        .child(Icon::new(Lucide::GitBranch).size_3())
+                        .child(doc.branch.clone()),
+                )
+                .child(
+                    div().ml_auto().flex().flex_none().items_center().gap_3().children(blame).child(
+                        Button::new("repo-doc-on-github")
+                            .outline()
+                            .small()
+                            .icon(Icon::new(Lucide::ExternalLink))
+                            .label(tr(cx, "work:repoDocs.onGitHub"))
+                            .on_click(move |_, _, cx| cx.open_url(&page_url)),
+                    ),
+                ),
+        )
+        .child(
+            div().id("repo-doc-scroll").flex_1().min_h_0().overflow_y_scroll().p_6().child(
+                div()
+                    .mx_auto()
+                    .max_w(px(896.))
+                    .child(div().id("repo-doc-read-only").test_support().mb_4().text_size(px(12.)).text_color(muted).child(tr(cx, "work:repoDocs.readOnly")))
+                    .child(body),
+            ),
+        )
         .into_any_element()
 }
 

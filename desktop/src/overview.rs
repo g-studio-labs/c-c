@@ -5,9 +5,10 @@
 //! (`cac_core::overview_view`); aquí se pinta con las medidas de la página de
 //! siempre y se le pasa cada pulsación.
 
-use cac_core::{OverviewList, OverviewRow, UnreadRow};
+use cac_core::{LiveCard, LiveRow, OverviewList, OverviewRow, UnreadRow};
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::{ActiveTheme, Icon};
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -214,6 +215,99 @@ impl OverviewScreen {
     }
 }
 
+impl OverviewScreen {
+    /// Una fila de «En vivo»: qué es (o quién trabaja), el título, dónde y
+    /// cómo va. Lleva a lo suyo; un fijado se quita con su ×.
+    fn live_row(row: &LiveRow, unpin: &str, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        let (muted, hover) = (theme.muted_foreground, theme.accent.opacity(0.4));
+        let link = row.link.clone();
+        div()
+            .id(SharedString::from(format!("overview-live-{}", row.key)))
+            .w_full()
+            .flex()
+            .items_start()
+            .gap_2()
+            .rounded(px(8.))
+            .px_2()
+            .py_1p5()
+            .leading_sm()
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover))
+            .aria_label(row.title.clone())
+            .on_click(move |_, _, cx| crate::links::open(&link, cx))
+            .child(div().pt_0p5().child(Self::chip(row.label.clone(), cx)))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .child(div().truncate().child(row.title.clone()))
+                    .child(div().truncate().text_size(px(11.)).line_height(px(16.)).text_color(muted).child(row.meta.clone()))
+                    .when(!row.detail.is_empty(), |this| {
+                        this.child(
+                            div()
+                                .id(SharedString::from(format!("overview-live-{}-detail", row.key)))
+                                .truncate()
+                                .text_size(px(11.5))
+                                .line_height(px(16.))
+                                .aria_label(row.detail.clone())
+                                .child(row.detail.clone())
+                                .test_support(),
+                        )
+                    }),
+            )
+            .children(row.pin_id.clone().map(|pin_id| {
+                Button::new(SharedString::from(format!("overview-live-{}-unpin", row.key)))
+                    .ghost()
+                    .xsmall()
+                    .size_6()
+                    .p_0()
+                    .child(Icon::new(Lucide::X).size_3p5())
+                    .tooltip(unpin.to_string())
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        let pin_id = pin_id.clone();
+                        Backend::run(cx, move |core| async move {
+                            let _ = core.overview().unpin(&pin_id).await;
+                        });
+                    })
+            }))
+            .test_support()
+            .into_any_element()
+    }
+
+    fn live_part(id: &str, title: &str, empty: &str, rows: &[LiveRow], unpin: &str, cx: &App) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let body = if rows.is_empty() {
+            Self::empty(format!("{id}-empty"), empty.to_string(), cx)
+        } else {
+            div().flex().flex_col().children(rows.iter().map(|row| Self::live_row(row, unpin, cx))).into_any_element()
+        };
+        div()
+            .flex_1()
+            .min_w(px(300.))
+            .flex()
+            .flex_col()
+            .child(div().px_2().pt_1().text_size(px(11.)).line_height(px(16.)).font_weight(FontWeight::MEDIUM).text_color(muted).child(title.to_string()))
+            .child(body)
+            .into_any_element()
+    }
+
+    /// «En vivo»: lo fijado y quién trabaja ahora, una al lado de la otra.
+    fn live_body(live: &LiveCard, cx: &App) -> AnyElement {
+        if live.loading {
+            return Self::empty("overview-live-loading".into(), tr(cx, "common:admin.loading"), cx);
+        }
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_3()
+            .child(Self::live_part("overview-live-pinned", &live.pinned_title, &live.pinned_empty, &live.pinned, &live.unpin, cx))
+            .child(Self::live_part("overview-live-working", &live.working_title, &live.working_empty, &live.working, &live.unpin, cx))
+            .into_any_element()
+    }
+}
+
 impl Render for OverviewScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let snapshot = Backend::snapshot(cx).read(cx);
@@ -231,6 +325,20 @@ impl Render for OverviewScreen {
         let theme = cx.theme();
         let (background, foreground, muted, warning, primary, danger) = (theme.background, theme.foreground, theme.muted_foreground, theme.warning, theme.primary, theme.danger);
 
+        let live = Self::card(
+            Card {
+                id: "overview-live",
+                icon: Lucide::Activity,
+                tint: primary,
+                title: view.live.title.clone(),
+                count: (view.live.pinned.len() + view.live.working.len()) as i64,
+                link: view.tasks.link.clone(),
+            },
+            false,
+            |_, cx| Backend::core(cx).show_all_work(),
+            Self::live_body(&view.live, cx),
+            cx,
+        );
         let reports = Self::card(
             Card { id: "overview-reports", icon: Lucide::CalendarClock, tint: warning, title: view.reports.title.clone(), count: view.reports.count, link: view.reports.link.clone() },
             true,
@@ -319,6 +427,7 @@ impl Render for OverviewScreen {
                             .child(div().id("overview-title").aria_label(view.title.clone()).text_size(px(19.)).line_height(px(28.)).font_weight(FontWeight::SEMIBOLD).child(view.title.clone()).test_support())
                             .child(div().id("overview-subtitle").aria_label(view.subtitle.clone()).leading_xs().text_color(muted).child(view.subtitle.clone()).test_support()),
                     )
+                    .child(live)
                     .child(div().flex().flex_wrap().gap_3().child(reports).child(tasks))
                     .child(unread)
                     .child(infra),

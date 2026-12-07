@@ -188,6 +188,7 @@ func (s *DocService) SavePage(
 	if out != nil {
 		out.PointWarnings = warnings
 	}
+	s.pageChanged(out)
 	return out, err
 }
 
@@ -207,6 +208,7 @@ func (s *DocService) AppendPage(kind domain.DocOwnerKind, ownerID, pageID, text,
 	if out != nil {
 		out.PointWarnings = warnings
 	}
+	s.pageChanged(out)
 	return out, err
 }
 

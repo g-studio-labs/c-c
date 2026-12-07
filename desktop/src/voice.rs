@@ -140,7 +140,7 @@ pub fn voice_bar(space_id: &str, cx: &App) -> AnyElement {
     let state = voice(cx).clone();
     if state.in_channel(space_id) {
         let mic = state.mic;
-        let mute_label = tr(cx, if mic { "common:last.mute" } else { "common:last.unmute" });
+        let mute_label = format!("{} ({})", tr(cx, if mic { "common:last.mute" } else { "common:last.unmute" }), mute_shortcut());
         return div()
             .flex()
             .flex_none()
@@ -214,7 +214,7 @@ pub fn voice_bar(space_id: &str, cx: &App) -> AnyElement {
     } else {
         Icon::new(Lucide::Volume2).size_3p5().into_any_element()
     };
-    div()
+    let button = div()
         .id("voice-join")
         .h_8()
         .flex()
@@ -244,8 +244,31 @@ pub fn voice_bar(space_id: &str, cx: &App) -> AnyElement {
         .aria_label(label)
         .child(lead)
         .child(tr(cx, "common:last.joinVoice"))
-        .test_support()
-        .into_any_element()
+        .test_support();
+    // El porqué junto al botón, no sólo en su ayuda: hasta el siguiente
+    // intento sigue a la vista.
+    let reason = failure.map(|reason| {
+        div()
+            .id("voice-join-error")
+            .min_w_0()
+            .max_w(px(260.))
+            .truncate()
+            .text_size(px(12.))
+            .text_color(danger)
+            .aria_label(reason.clone())
+            .child(reason)
+            .test_support()
+    });
+    div().flex().flex_none().items_center().gap_2().child(button).children(reason).into_any_element()
+}
+
+/// Cómo se nombra el atajo de silenciarse en este sistema.
+fn mute_shortcut() -> &'static str {
+    if Os::current() == Os::MacOs {
+        "⌘⇧M"
+    } else {
+        "Ctrl+Shift+M"
+    }
 }
 
 const MIC_FAILURES: [&str; 6] = ["voice-no-mic", "voice-mic-open", "voice-mic-busy", "voice-mic-denied", "voice-mic-timeout", "voice-mic-thread-died"];
@@ -589,7 +612,23 @@ fn tile(tile: &VoiceTile, video: Option<Entity<VideoTile>>, compact: bool, cx: &
                 .px(px(10.))
                 .py_1()
                 .text_size(px(13.))
-                .child(div().truncate().child(tile.name.clone())),
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(div().truncate().child(tile.name.clone()))
+                .when(tile.guest, |this| {
+                    this.child(
+                        div()
+                            .flex_none()
+                            .rounded_full()
+                            .bg(theme.primary.opacity(0.15))
+                            .px_1p5()
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.primary)
+                            .child(tr(cx, "calls:guestBadge")),
+                    )
+                }),
         )
         .when(cac_core::is_guest_identity(&tile.identity), |this| {
             let name = tile.name.clone();
@@ -617,13 +656,18 @@ fn tile(tile: &VoiceTile, video: Option<Entity<VideoTile>>, compact: bool, cx: &
                         let body = cac_core::text(lang, "calls:removeGuestBody");
                         let (confirm, cancel) = (cac_core::text(lang, "calls:removeGuestAction"), cac_core::text(lang, "common:action.cancel"));
                         let answer = window.prompt(PromptLevel::Warning, &title, Some(&body), &[confirm.as_str(), cancel.as_str()], cx);
-                        let identity = identity.clone();
+                        let (identity, name) = (identity.clone(), name.clone());
                         window
                             .spawn(cx, async move |cx| {
                                 if answer.await != Ok(0) {
                                     return;
                                 }
-                                let _ = cx.update(|_, cx| Backend::run(cx, move |core| async move { let _ = core.voice().remove_guest(&identity).await; }));
+                                let removed = cx.update(|_, cx| Backend::ask(cx, move |core| async move { core.voice().remove_guest(&identity).await }));
+                                let Ok(removed) = removed else { return };
+                                // Se dice cuando el servidor lo hizo, no al pulsar.
+                                if let Ok(Ok(())) = removed.await {
+                                    let _ = cx.update(|_, cx| crate::account::say_org_line(cac_core::AlertText::line("calls:removed", &[("name", &name)]), cx));
+                                }
                             })
                             .detach();
                     })
@@ -2007,6 +2051,26 @@ mod tests {
     /// Lo que se dejó escrito en el chat de una llamada no aparece en el de
     /// la siguiente.
     ///
+    /// Sin llamada guardada el chat sigue: queda sólo «Chat del canal».
+    ///
+    /// Roturas que atrapa: esconder el botón sin `sessionId` (se pierde el
+    /// chat de la sala); ofrecer «Llamada» sin llamada; no tener caja para
+    /// escribir al canal.
+    #[gpui_kit::test]
+    fn without_a_saved_call_the_channel_chat_remains(cx: &mut TestAppContext) {
+        let server = server();
+        let (window, _) = open(&server, cx);
+        to_product(window, cx);
+        click(window, "voice-join", cx);
+        wait_until(cx, "dentro de la sala", |cx| on_screen(window, "voice-tile-u1", cx));
+        wait_until(cx, "el botón del chat", |cx| on_screen(window, "voice-chat", cx));
+        click(window, "voice-chat", cx);
+        wait_until(cx, "la pestaña del canal", |cx| on_screen(window, "call-chat-tab-channel", cx));
+        assert!(!on_screen(window, "call-chat-tab-call", cx), "sin llamada guardada no hay «Llamada»");
+        wait_until(cx, "la caja del canal", |cx| on_screen(window, "call-channel-input", cx));
+        stop(cx);
+    }
+
     /// Rotura que atrapa: una sola caja para todas las llamadas, que manda a
     /// la nueva lo que era para la otra.
     #[gpui_kit::test]
@@ -2060,6 +2124,7 @@ mod tests {
         to_product(window, cx);
         click(window, "voice-join", cx);
         wait_until(cx, "el fallo", |cx| label(window, "voice-join", cx) == "No se encontró ningún micrófono.");
+        assert_eq!(label(window, "voice-join-error", cx), "No se encontró ningún micrófono.", "el porqué sólo estaba en la ayuda del botón");
         assert!(on_screen(window, "conversation", cx), "la sala se cierra");
         // Y en un aviso que se lee, con qué hacer, hasta que se quita.
         assert_eq!(label(window, "voice-failure-text", cx), "No se encontró ningún micrófono.");

@@ -139,6 +139,7 @@ impl NewTaskRow {
             // Lo elegido en la lista de un cliente no se arrastra a otra
             // donde ya no se pregunta.
             internal: destination.client && self.internal,
+            status_id: None,
         };
         self.busy = true;
         self.problem = None;

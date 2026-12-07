@@ -17,6 +17,7 @@
 //! (`cac_core::doc_edit`): aquí están las cajas, que le cuentan cada tecla.
 
 use cac_core::task::Question;
+use cac_core::{IncidentDetail, IncidentSummary};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -143,6 +144,11 @@ enum ReadingRow {
     Nothing,
     Piece(usize),
     Decision(usize),
+    /// Por dónde empezar un documento vacío.
+    Templates,
+    /// «Lo que ya mordió aquí» y cada incidente.
+    IncidentsHead,
+    Incident(usize),
     /// Lo que cuelga de una página y lo que la enlaza.
     PageTail,
 }
@@ -155,6 +161,13 @@ struct ReadingRows {
     /// El aire sobre cada trozo (`piece_lead`).
     leads: Vec<f32>,
     decisions: Vec<DocDecision>,
+    /// Lo que dice cada decisión de su sustitución, en su orden.
+    notes: Vec<Option<String>>,
+    incidents: Vec<IncidentSummary>,
+    incident_open: HashMap<String, bool>,
+    incident_details: HashMap<String, IncidentDetail>,
+    /// Quien recibe «empezar en blanco» de las plantillas.
+    me: WeakEntity<DocsView>,
     node: String,
     name: String,
     /// De qué pestaña o página es el texto: el de una no le presta su
@@ -287,8 +300,31 @@ impl ReadingRows {
                 .max_w(px(READING_MEASURE))
                 .mx_auto()
                 .when(at > 0, |this| this.pt_2())
-                .child(DocsView::render_decision(self.decisions[at].clone(), cx))
+                .child(DocsView::render_decision(self.decisions[at].clone(), self.notes[at].clone(), cx))
                 .into_any_element(),
+            ReadingRow::Templates => DocsView::render_templates(self.node.clone(), self.me.clone(), cx).into_any_element(),
+            ReadingRow::IncidentsHead => div()
+                .id("doc-incidents")
+                .w_full()
+                .max_w(px(READING_MEASURE))
+                .mx_auto()
+                .mt_8()
+                .text_size(px(18.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(tr(cx, "work:incidents.title"))
+                .test_support()
+                .into_any_element(),
+            ReadingRow::Incident(at) => {
+                let incident = &self.incidents[at];
+                let open = self.incident_open.get(&incident.id).copied().unwrap_or(false);
+                div()
+                    .w_full()
+                    .max_w(px(READING_MEASURE))
+                    .mx_auto()
+                    .pt_2()
+                    .child(DocsView::render_incident(incident.clone(), open, self.incident_details.get(&incident.id).cloned(), cx))
+                    .into_any_element()
+            }
             ReadingRow::PageTail => match &self.tail {
                 Some((page_id, children, backlinks)) => {
                     DocsView::render_page_tail(page_id.clone(), self.can_add, children.clone(), backlinks.clone(), cx).into_any_element()
@@ -362,6 +398,9 @@ pub struct DocsView {
     /// Los gestos de la revisión, bajo la cabecera. Se crea la primera vez
     /// que hay cabecera: su caja de la nota necesita la ventana.
     review: Option<Entity<DocReview>>,
+    /// El nodo del que se eligió «empezar en blanco»: ahí ya no se ofrecen
+    /// las plantillas.
+    blank_for: Option<String>,
 }
 
 /// Qué hacer con el panel de respuestas cuando la página que se lee es
@@ -456,6 +495,7 @@ impl DocsView {
             decision: None,
             responses: None,
             review: None,
+            blank_for: None,
         }
     }
 
@@ -1300,14 +1340,26 @@ impl DocsView {
     }
 
     /// Una entrada del registro, con las medidas de `DecisionList.tsx`
-    /// (`rounded-[11px] border p-3`): arriba cuándo, quién y su etiqueta;
-    /// el título; el porqué, tal cual se escribió; y de dónde salió.
-    fn render_decision(decision: DocDecision, cx: &App) -> impl IntoElement {
+    /// (`rounded-[11px] border p-3`): arriba cuándo, quién, si la transcribió
+    /// un agente y su etiqueta; el título; si cambió, cuál la sustituye o a
+    /// cuál sustituye; el porqué, tal cual se escribió; y de dónde salió. La
+    /// que otra dejó sin efecto queda tachada, no se borra.
+    fn render_decision(decision: DocDecision, note: Option<String>, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
         let (muted, border, chip) = (theme.muted_foreground, theme.border, theme.muted);
         let when = decision.decided_on(locale(cx));
-        let (from_task, origin) = decision.origin(locale(cx));
+        let origin = decision.origin(locale(cx));
+        let superseded = decision.is_superseded();
         let body = (!decision.body.trim().is_empty()).then(|| div().mt_1().leading_sm().text_color(muted).child(decision.body.trim().to_string()));
+        let via_agent = decision.via_agent().then(|| div().flex().items_center().gap_1().child(Icon::new(Lucide::Bot).size_3()).child(tr(cx, "work:decisions.viaAgent")));
+        let link = origin.link.clone();
+        let origin_icon = if origin.from_task {
+            Some(Lucide::SquareCheck)
+        } else if origin.from_message {
+            Some(Lucide::Hash)
+        } else {
+            None
+        };
 
         div()
             .id(SharedString::from(format!("doc-decision-{}", decision.id)))
@@ -1318,6 +1370,7 @@ impl DocsView {
             .rounded(px(11.))
             .border_1()
             .border_color(border)
+            .when(superseded, |this| this.opacity(0.7))
             .child(
                 div()
                     .flex()
@@ -1327,12 +1380,15 @@ impl DocsView {
                     .text_color(muted)
                     .child(div().flex_none().child(when))
                     .children(decision.author_name.clone().filter(|name| !name.is_empty()).map(|name| div().min_w_0().truncate().child(name)))
+                    .children(via_agent)
                     .children(decision.tag.clone().filter(|tag| !tag.is_empty()).map(|tag| div().ml_auto().flex_none().px_2().py_0p5().rounded_full().bg(chip).child(tag))),
             )
-            .child(div().mt_1().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(decision.title))
+            .child(div().mt_1().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).when(superseded, |this| this.line_through()).child(decision.title))
+            .children(note.map(|note| div().id(SharedString::from(format!("doc-decision-note-{}", decision.id))).aria_label(note.clone()).mt_1().leading_xs().text_color(muted).child(note).test_support()))
             .children(body)
             .child(
                 div()
+                    .id(SharedString::from(format!("doc-decision-origin-{}", decision.id)))
                     .mt_2()
                     .pt_2()
                     .border_t_1()
@@ -1342,9 +1398,188 @@ impl DocsView {
                     .gap_1p5()
                     .leading_xs()
                     .text_color(muted)
-                    .when(from_task, |this| this.child(Icon::new(Lucide::SquareCheck).size_3()))
-                    .child(origin),
+                    .children(origin_icon.map(|icon| Icon::new(icon).size_3()))
+                    .child(origin.text)
+                    // La tarea de la que salió se abre: es el enlace de
+                    // vuelta, lo que separa un registro de una lista de frases.
+                    .when_some(link, |this, link| {
+                        let foreground = cx.theme().foreground;
+                        this.cursor_pointer().hover(move |style| style.text_color(foreground)).on_click(move |_, _, cx| Self::follow_link(&link, cx))
+                    })
+                    .test_support(),
             )
+    }
+
+    /// Por dónde empezar un documento vacío (`TemplatePicker.tsx`): cuatro
+    /// preguntas ya escritas, y «Empezar en blanco». Sólo rellenan Resumen,
+    /// y quedan en la caja hasta guardar.
+    fn render_templates(node: String, me: WeakEntity<Self>, cx: &App) -> impl IntoElement {
+        let theme = cx.theme();
+        let (muted, border, hover) = (theme.muted_foreground, theme.border, theme.accent);
+        let cards = cac_core::DOC_TEMPLATES.map(|key| {
+            let icon = match key {
+                "project" => Lucide::Boxes,
+                "service" => Lucide::Server,
+                "client" => Lucide::Users,
+                _ => Lucide::Plug,
+            };
+            div()
+                .id(SharedString::from(format!("doc-template-{key}")))
+                .w(px(300.))
+                .max_w_full()
+                .flex_1()
+                .p_3()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(border)
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover))
+                .on_click(move |_, _, cx| {
+                    let here = locale(cx);
+                    Backend::core(cx).docs().start_from_doc_template(key, here);
+                })
+                .child(div().flex().items_center().gap_2().leading_sm().font_weight(FontWeight::MEDIUM).child(Icon::new(icon).size_4().text_color(muted)).child(tr(cx, &format!("work:docTemplates.{key}.name"))))
+                .child(div().mt_1().leading_xs().text_color(muted).child(tr(cx, &format!("work:docTemplates.{key}.hint"))))
+                .test_support()
+        });
+        div()
+            .id("doc-templates")
+            .test_support()
+            .w_full()
+            .max_w(px(672.))
+            .mx_auto()
+            .py_10()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .mb_6()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .text_center()
+                    .child(Icon::new(Lucide::FileText).size_6().mb_2().text_color(muted))
+                    .child(div().leading_sm().font_weight(FontWeight::MEDIUM).child(tr(cx, "work:docTemplates.title")))
+                    .child(div().mt_1().max_w(px(448.)).leading_xs().text_color(muted).child(tr(cx, "work:docTemplates.why"))),
+            )
+            .child(div().flex().flex_wrap().gap_2().children(cards))
+            .child(
+                div().mt_4().flex().justify_center().child(
+                    ghost_button("doc-template-blank", Lucide::Pencil, tr(cx, "work:docTemplates.blank"), cx)
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| {
+                            let node = node.clone();
+                            let _ = me.update(cx, |this, cx| {
+                                this.blank_for = Some(node);
+                                cx.notify();
+                            });
+                        })
+                        .test_support(),
+                ),
+            )
+    }
+
+    /// Un incidente (`IncidentRow`): se despliega con su porqué, los commits
+    /// que lo arreglan, la prueba que lo guarda y quién lo apuntó. Sólo se
+    /// lee: se apuntan desde el MCP, donde está el agente que tropezó.
+    fn render_incident(incident: IncidentSummary, open: bool, detail: Option<IncidentDetail>, cx: &App) -> impl IntoElement {
+        let theme = cx.theme();
+        let (border, muted, warning, success, foreground, mono) = (theme.border, theme.muted_foreground, theme.warning, theme.success, theme.foreground, theme.mono_font_family.clone());
+        let is_open = incident.is_open();
+        let day = incident.when().get(..10).unwrap_or_default().to_string();
+        let tags = incident.servers.iter().map(|server| server.name.clone()).chain(incident.areas.iter().cloned());
+        let id = incident.id.clone();
+        let head = div()
+            .id(SharedString::from(format!("doc-incident-toggle-{}", incident.id)))
+            .w_full()
+            .flex()
+            .items_start()
+            .gap_2()
+            .cursor_pointer()
+            .aria_label(incident.title.clone())
+            .on_click(move |_, _, cx| {
+                let id = id.clone();
+                Backend::run(cx, move |core| async move { core.docs().toggle_incident(&id).await });
+            })
+            .child(Icon::new(if open { Lucide::ChevronDown } else { Lucide::ChevronRight }).size_4().flex_none().mt_0p5())
+            .child(Icon::new(if is_open { Lucide::CircleAlert } else { Lucide::CircleCheck }).size_4().flex_none().mt_0p5().text_color(if is_open { warning } else { success }))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .child(div().leading_sm().font_weight(FontWeight::MEDIUM).child(incident.title.clone()))
+                    .child(
+                        div()
+                            .mt_1()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1()
+                            .leading_xs()
+                            .text_color(muted)
+                            .child(div().px_1p5().rounded_full().border_1().border_color(if is_open { warning } else { border }).text_color(if is_open { warning } else { muted }).child(tr(cx, if is_open { "work:incidents.open" } else { "work:incidents.fixed" })))
+                            .children(tags.map(|tag| div().px_1p5().rounded_full().border_1().border_color(border).child(tag)))
+                            .child(day),
+                    ),
+            )
+            .test_support();
+
+        let detail = detail.filter(|_| open).map(|detail| {
+            let body = (!detail.body.trim().is_empty()).then(|| Self::doc_text(SharedString::from(format!("incident-body-{}", incident.id)), detail.body.clone(), reading_style(cx)));
+            let commits = detail.commits.iter().enumerate().map(|(index, commit)| {
+                let url = commit.url.clone().filter(|url| !url.is_empty());
+                div()
+                    .id(SharedString::from(format!("doc-incident-commit-{}-{index}", incident.id)))
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .leading_xs()
+                    .child(Icon::new(Lucide::GitCommitHorizontal).size_3().flex_none())
+                    .child(div().flex_none().font_family(mono.clone()).when(url.is_some(), |this| this.underline()).child(commit.short().to_string()))
+                    .children(commit.title.clone().filter(|title| !title.is_empty()).map(|title| div().min_w_0().truncate().text_color(muted).child(title)))
+                    .when_some(url, |this, url| this.cursor_pointer().on_click(move |_, _, cx| cx.open_url(&url)))
+                    .test_support()
+            });
+            let guards = detail.guards.iter().map(|guard| {
+                div().flex().items_center().gap_1p5().leading_xs().child(Icon::new(Lucide::ShieldCheck).size_3().flex_none()).child(div().min_w_0().font_family(mono.clone()).child(guard.clone()))
+            });
+            div()
+                .id(SharedString::from(format!("doc-incident-detail-{}", incident.id)))
+                .mt_2()
+                .pl_6()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .children(body)
+                .children(commits)
+                .children(guards)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .leading_xs()
+                        .text_color(muted)
+                        .when(detail.by_agent(), |this| this.child(Icon::new(Lucide::Bot).size_3()))
+                        .child(detail.recorded_line(locale(cx))),
+                )
+                .test_support()
+        });
+
+        div()
+            .id(SharedString::from(format!("doc-incident-{}", incident.id)))
+            .w_full()
+            .px_3()
+            .py_2()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(border)
+            .text_color(foreground)
+            .child(head)
+            .children(detail)
+            .test_support()
     }
 
     /// Sigue un enlace de un documento. Qué es lo dice el core
@@ -1724,7 +1959,8 @@ impl Render for DocsView {
         let node = docs.target.as_ref().map(|target| target.id.clone()).unwrap_or_default();
         let empty = docs.empty_reason();
         let has_text = !docs.body().is_empty();
-        let decisions = docs.standing_decisions();
+        let decisions = docs.shown_decisions();
+        let notes: Vec<Option<String>> = decisions.iter().map(|decision| docs.decision_note(decision, here)).collect();
         let on_decisions = docs.tab == "decisions";
         let width = window.viewport_size().width;
         let (wide, hints) = (width >= px(WIDE_WINDOW), width >= px(HINTS_FROM));
@@ -1910,11 +2146,22 @@ impl Render for DocsView {
         if on_page {
             rows.push(ReadingRow::PageHead);
         }
-        if empty.is_some() {
+        // Un documento sin una sola palabra ofrece por dónde empezar, a quien
+        // puede escribir; lo demás, sólo dice que no hay nada.
+        let templates = empty == Some("work:docs.emptyTab") && editable && docs.nothing_written() && self.blank_for.as_deref() != Some(node.as_str());
+        if templates {
+            rows.push(ReadingRow::Templates);
+        } else if empty.is_some() {
             rows.push(ReadingRow::Nothing);
         }
         rows.extend((0..pieces.len()).map(ReadingRow::Piece));
         rows.extend((0..decisions.len()).map(ReadingRow::Decision));
+        // Lo que ya mordió va bajo el resumen del nodo, no en una página.
+        let incidents = if !on_page && docs.tab == "overview" { docs.incidents.clone() } else { Vec::new() };
+        if !incidents.is_empty() {
+            rows.push(ReadingRow::IncidentsHead);
+            rows.extend((0..incidents.len()).map(ReadingRow::Incident));
+        }
         if docs.page.is_some() {
             rows.push(ReadingRow::PageTail);
         }
@@ -1924,6 +2171,11 @@ impl Render for DocsView {
             pieces,
             leads,
             decisions,
+            notes,
+            incident_open: docs.incident_open.clone(),
+            incident_details: docs.incident_details.clone(),
+            incidents,
+            me: cx.entity().downgrade(),
             node: node.clone(),
             name: name.clone(),
             key: reading_key.clone(),
@@ -2004,6 +2256,11 @@ impl Render for DocsView {
         let read = editing.is_none().then(|| {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             docs.body().hash(&mut hasher);
+            // Un incidente que se abre o llega su cuerpo cambia lo que mide
+            // su fila sin cambiar cuántas hay.
+            let mut unfolded: Vec<&String> = docs.incident_open.iter().filter(|(id, open)| **open && docs.incident_details.contains_key(*id)).map(|(id, _)| id).collect();
+            unfolded.sort();
+            unfolded.hash(&mut hasher);
             let list = self.reading_for(&node, &reading_key, hasher.finish(), reading.rows.len(), cx);
             // A donde lleva un enlace (una sección, un ancla), si lo que se
             // lee lo tiene. El enlace ya esperó a que llegara el texto: si
@@ -2136,11 +2393,14 @@ mod tests {
         runbook_sections: Value,
         /// El documento en sí (su cabecera); `null` si no la tiene.
         head: Value,
+        /// Las decisiones del registro y los incidentes del nodo; `null` es ninguno.
+        decisions: Value,
+        incidents: Value,
     }
 
     fn doc(kept: &Kept) -> Value {
         json!({
-            "doc": kept.head, "orgId": "o1", "decisions": [], "attachments": [],
+            "doc": kept.head, "orgId": "o1", "decisions": if kept.decisions.is_null() { json!([]) } else { kept.decisions.clone() }, "attachments": [],
             "tabs": [
                 { "key": "overview", "body": kept.body, "bodyHash": format!("h{}", kept.version), "updatedByName": kept.by },
                 { "key": "runbook", "body": kept.runbook, "sections": kept.runbook_sections },
@@ -2181,6 +2441,15 @@ mod tests {
         let kept = Arc::new(Mutex::new(Kept { body: "## Qué es\n\nEl espacio.".into(), version: 1, by: "Luis Gil", ..Kept::default() }));
         let (read, written) = (kept.clone(), kept.clone());
         server.mount(get("/api/v1/docs/space/a").respond_with(move |_: &Request| ok(doc(&read.lock().unwrap()))));
+        let listed = kept.clone();
+        server.mount(get("/api/v1/incidents/").respond_with(move |_: &Request| {
+            let incidents = listed.lock().unwrap().incidents.clone();
+            ok(json!({ "incidents": if incidents.is_null() { json!([]) } else { incidents } }))
+        }));
+        server.mount(get("/api/v1/incidents/i2").respond_with(ok(json!({
+            "body": "Se llenó el disco.", "commits": [{ "sha": "0123456789abcdef", "title": "limitar el volumen" }], "guards": ["tests::the_disk_has_a_cap"],
+            "createdAt": "2026-11-28T10:00:00Z", "authorName": "Ana Ruiz", "via": "mcp",
+        }))));
         server.mount(Mock::given(method("PUT")).and(path("/api/v1/docs/space/a/tabs/overview")).respond_with(move |request: &Request| {
             let sent: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
             let mut kept = written.lock().unwrap();
@@ -2218,6 +2487,13 @@ mod tests {
     /// La documentación del espacio `a` abierta en una ventana de ese ancho,
     /// con la vista sola: lo de alrededor (el árbol, el riel) no entra aquí.
     fn open(server: &FakeServer, width: f32, cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<DocsView>) {
+        let (window, view) = open_without_waiting(server, width, cx);
+        wait_until(cx, "llega la documentación del espacio", |cx| on_screen(window, "doc-body", cx));
+        (window, view)
+    }
+
+    /// Lo mismo, sin esperar a que haya texto: para un documento vacío.
+    fn open_without_waiting(server: &FakeServer, width: f32, cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<DocsView>) {
         server.install(cx);
         sign_in(cx);
         let (window, view) = cx.update(|cx| {
@@ -2243,7 +2519,6 @@ mod tests {
                 core.docs().open("a").await;
             })
         });
-        wait_until(cx, "llega la documentación del espacio", |cx| on_screen(window, "doc-body", cx));
         (window, view)
     }
 
@@ -3665,6 +3940,110 @@ mod tests {
         click(window, "doc-save", cx);
         wait_until(cx, "guardado", |_| !writes(&server).is_empty());
         assert_eq!(writes(&server), [("PUT".to_string(), "/api/v1/docs/space/a/pages/p1".to_string(), json!({ "title": title }))]);
+        stop(cx);
+    }
+
+    /// Un documento sin una palabra ofrece por dónde empezar: una plantilla
+    /// abre el editor en Resumen con su texto sin guardar nada, y «Empezar en
+    /// blanco» las quita y deja el «Escribirlo» de siempre.
+    ///
+    /// Roturas que atrapa: plantillas en un documento que ya tiene algo
+    /// escrito; una plantilla que se guarda sola o que escribe en otra
+    /// pestaña; «en blanco» que no quita el selector.
+    #[gpui_kit::test]
+    fn an_empty_document_offers_templates_that_fill_the_summary_unsaved(cx: &mut TestAppContext) {
+        let (server, kept) = server("member");
+        kept.lock().unwrap().body = String::new();
+        let (window, view) = open_without_waiting(&server, 1400., cx);
+        wait_until(cx, "el documento vacío ofrece plantillas", |cx| on_screen(window, "doc-templates", cx));
+        for key in ["project", "service", "client", "integration"] {
+            assert!(on_screen(window, &format!("doc-template-{key}"), cx), "falta la plantilla {key}");
+        }
+
+        click(window, "doc-tab-runbook", cx);
+        click(window, "doc-template-service", cx);
+        wait_until(cx, "sale el editor con la plantilla", |cx| on_screen(window, "doc-editor", cx));
+        assert_eq!(draft(cx).map(|edit| edit.what), Some(cac_core::DocEditWhat::Tab { key: "overview".into() }), "la plantilla va a Resumen, no a la pestaña que se miraba");
+        assert!(boxes(&view, cx).1.starts_with("## Qué hace"), "la plantilla no está en la caja");
+        assert!(writes(&server).is_empty(), "la plantilla se guardó sola");
+        click(window, "doc-cancel", cx);
+        wait_until(cx, "preguntar antes de descartarla", |cx| on_screen(window, "doc-ask", cx));
+        click(window, "doc-ask-yes", cx);
+        wait_until(cx, "descartada", |cx| !on_screen(window, "doc-editor", cx));
+
+        click(window, "doc-template-blank", cx);
+        wait_until(cx, "en blanco quita el selector", |cx| !on_screen(window, "doc-templates", cx) && on_screen(window, "doc-write", cx));
+        stop(cx);
+    }
+
+    /// Con algo escrito en cualquier pestaña, no se ofrecen plantillas.
+    ///
+    /// Roturas que atrapa: plantillas sobre un documento que ya existe.
+    #[gpui_kit::test]
+    fn a_written_document_offers_no_templates(cx: &mut TestAppContext) {
+        let (server, kept) = server("member");
+        {
+            let mut kept = kept.lock().unwrap();
+            kept.body = String::new();
+            kept.runbook = "## Desplegar\n\nCon cuidado.".into();
+        }
+        let (window, _) = open_without_waiting(&server, 1400., cx);
+        click(window, "doc-tab-runbook", cx);
+        wait_until(cx, "se lee el runbook", |cx| on_screen(window, "doc-body", cx));
+        assert!(!on_screen(window, "doc-templates", cx));
+        stop(cx);
+    }
+
+    /// El registro enseña la decisión que otra sustituyó, tachada y diciendo
+    /// cuál la sustituye; la nueva dice a cuál sustituye, y la que salió de
+    /// una tarea se abre al pulsar su origen.
+    ///
+    /// Roturas que atrapa: esconder la sustituida; las notas sin título;
+    /// el origen que no se pulsa; una decisión de un mensaje que dice «De
+    /// <canal>» como si fuera una tarea.
+    #[gpui_kit::test]
+    fn the_record_keeps_a_replaced_decision_and_links_its_task(cx: &mut TestAppContext) {
+        let (server, kept) = server("member");
+        kept.lock().unwrap().decisions = json!([
+            { "id": "d2", "title": "Usar gRPC", "body": "", "decidedAt": "2026-10-30T00:00:00Z", "origin": "message", "originTitle": "general", "supersedesId": "d1", "via": "mcp" },
+            { "id": "d1", "title": "Usar REST", "body": "", "decidedAt": "2026-09-30T00:00:00Z", "origin": "task", "originTaskId": TASK, "originTitle": "Subir el backend", "supersededById": "d2" },
+        ]);
+        let (window, _) = open(&server, 1400., cx);
+        click(window, "doc-tab-decisions", cx);
+        wait_until(cx, "se lee el registro", |cx| on_screen(window, "doc-decision-d1", cx));
+        assert!(on_screen(window, "doc-decision-d2", cx), "la vigente no sale");
+        assert_eq!(label_of(window, "doc-decision-note-d1", cx), "Ya no vale: la sustituye «Usar gRPC»");
+        assert_eq!(label_of(window, "doc-decision-note-d2", cx), "Sustituye a «Usar REST»");
+        server.mount(get_task());
+        click(window, "doc-decision-origin-d1", cx);
+        wait_until(cx, "la tarea de origen se abre", |cx| cx.update(|cx| Backend::snapshot(cx).read(cx).task.task_id.as_deref() == Some(TASK)));
+        stop(cx);
+    }
+
+    /// Lo que ya mordió en el nodo sale bajo el resumen, lo abierto primero, y
+    /// abrir uno enseña su porqué, sus commits y su prueba.
+    ///
+    /// Roturas que atrapa: incidentes que no salen; abrirlos sin traer su
+    /// cuerpo; salir en otra pestaña distinta del resumen.
+    #[gpui_kit::test]
+    fn what_already_bit_shows_under_the_summary_and_opens_whole(cx: &mut TestAppContext) {
+        let (server, kept) = server("member");
+        kept.lock().unwrap().incidents = json!([
+            { "id": "i1", "title": "Arreglado", "status": "fixed", "servers": [], "areas": [], "recordedAt": "2026-11-01T00:00:00Z" },
+            { "id": "i2", "title": "Se llenó el disco", "status": "open", "servers": [], "areas": ["disk"], "recordedAt": "2026-11-28T00:00:00Z" },
+        ]);
+        let (window, _) = open(&server, 1400., cx);
+        wait_until(cx, "salen los incidentes", |cx| on_screen(window, "doc-incident-toggle-i2", cx));
+        assert!(on_screen(window, "doc-incidents", cx));
+        assert!(top_of(window, "doc-incident-i2", cx) < top_of(window, "doc-incident-i1", cx), "lo abierto va primero");
+        assert!(!on_screen(window, "doc-incident-detail-i2", cx));
+
+        click(window, "doc-incident-toggle-i2", cx);
+        wait_until(cx, "se abre con su cuerpo", |cx| on_screen(window, "doc-incident-detail-i2", cx));
+        assert!(on_screen(window, "doc-incident-commit-i2-0", cx));
+
+        click(window, "doc-tab-runbook", cx);
+        wait_until(cx, "en otra pestaña no salen", |cx| !on_screen(window, "doc-incident-toggle-i2", cx));
         stop(cx);
     }
 

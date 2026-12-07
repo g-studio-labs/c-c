@@ -474,6 +474,14 @@ pub fn delete_notice(spaces: &[SpaceTree], kind: NodeKind, id: &str, locale: Loc
 }
 
 /// Con qué clave nombra el servidor el documento de un nodo: `list:<id>`.
+/// La línea que el documento de una lista fija sobre su tablero
+/// (`PinnedLine.tsx`): sale de las marcas que el árbol ya trae, sin pedir el
+/// documento. Una línea en blanco no se enseña.
+pub fn list_pinned_line(marks: &HashMap<String, DocMark>, list_id: &str) -> Option<String> {
+    let line = marks.get(&doc_key(NodeKind::List, list_id))?.pinned_line.as_deref()?.trim();
+    (!line.is_empty()).then(|| line.to_string())
+}
+
 pub fn doc_key(kind: NodeKind, id: &str) -> String {
     let kind = match kind {
         NodeKind::Space => "space",
@@ -523,6 +531,11 @@ impl Core {
 impl Tree {
     pub fn state(&self) -> TreeState {
         self.core.inner.tree.lock().expect("tree lock").clone()
+    }
+
+    /// El espacio del que cuelga un nodo (él mismo, si es un espacio).
+    pub fn space_id_of(&self, kind: NodeKind, id: &str) -> Option<String> {
+        space_of(&self.state().spaces, kind, id).map(|space| space.id.clone())
     }
 
     pub(crate) fn update(&self, change: impl FnOnce(&mut TreeState)) {
@@ -845,4 +858,23 @@ pub(crate) fn node_path(kind: NodeKind, id: &str) -> String {
         NodeKind::List => "task-lists",
     };
     format!("/api/v1/{table}/{id}")
+}
+
+#[cfg(test)]
+mod pinned_line_tests {
+    use super::*;
+
+    /// La línea fija es la de la lista y no la de otro nodo con el mismo id.
+    ///
+    /// Roturas que atrapa: leer la marca de una carpeta o un espacio; enseñar
+    /// una línea en blanco; no recortarla.
+    #[test]
+    fn a_list_shows_its_own_pinned_line_and_not_a_blank_one() {
+        let mark = |line: &str| DocMark { pinned_line: Some(line.into()), ..DocMark::default() };
+        let marks = HashMap::from([(doc_key(NodeKind::List, "l1"), mark("  Backend antes que app ")), (doc_key(NodeKind::Folder, "l2"), mark("de carpeta")), (doc_key(NodeKind::List, "l3"), mark("  "))]);
+        assert_eq!(list_pinned_line(&marks, "l1").as_deref(), Some("Backend antes que app"));
+        assert_eq!(list_pinned_line(&marks, "l2"), None);
+        assert_eq!(list_pinned_line(&marks, "l3"), None);
+        assert_eq!(list_pinned_line(&marks, "nope"), None);
+    }
 }
