@@ -1035,7 +1035,7 @@ dependencies = [
 
 [[package]]
 name = "cac-desktop"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "arboard",
  "bytes",
@@ -1078,7 +1078,7 @@ dependencies = [
 
 [[package]]
 name = "cac-mcp"
-version = "1.44.0"
+version = "1.45.0"
 dependencies = [
  "cac-core",
  "image",
