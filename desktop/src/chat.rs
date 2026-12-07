@@ -90,6 +90,8 @@ pub struct ChatView {
     /// línea: cuando la grabación queda lista el servidor reescribe la
     /// línea, y la tarjeta se vuelve a pedir (`key={m.body}` en Tauri).
     calls: HashMap<String, CallSlot>,
+    /// El chat abierto de las llamadas terminadas, por id de llamada.
+    call_chats: HashMap<String, CallChatSlot>,
     /// Qué versión de la conversación está puesta en la lista.
     revision: u64,
     /// Cuántas llegadas se han visto: una más, leyendo arriba, es «nuevos».
@@ -142,6 +144,14 @@ enum CallSlot {
     Failed,
 }
 
+/// El chat de una llamada terminada, desplegado en su tarjeta: se pide al
+/// abrirlo, no con la tarjeta (`CallChatViewer`).
+enum CallChatSlot {
+    Asking,
+    Ready(Vec<cac_core::CallMessage>),
+    Failed,
+}
+
 /// Un enlace a una grabación, pulsado en un canal o en un directo: lo abre
 /// quien tiene las pestañas de los canales (`channel_tabs.rs`).
 pub struct OpenRecording {
@@ -175,6 +185,7 @@ impl ChatView {
             bodies: HashMap::new(),
             pictured_in: HashMap::new(),
             calls: HashMap::new(),
+            call_chats: HashMap::new(),
             revision: 0,
             arrivals: 0,
             loading: false,
@@ -604,10 +615,89 @@ impl ChatView {
 
     /// El resumen de una llamada como tarjeta (`CallSummaryCard.tsx`): que
     /// terminó, cuánto, quiénes, y la grabación si se hizo.
-    fn render_call_card(&self, id: &str, card: &CallCard, cx: &mut Context<Self>) -> impl IntoElement {
+    /// «Ver chat (N)»: despliega o pliega lo que se escribió en esa llamada.
+    fn toggle_call_chat(&mut self, call_id: String, cx: &mut Context<Self>) {
+        if self.call_chats.remove(&call_id).is_some() {
+            self.remeasure_call(&call_id);
+            cx.notify();
+            return;
+        }
+        self.call_chats.insert(call_id.clone(), CallChatSlot::Asking);
+        let asked = call_id.clone();
+        let answer = Backend::ask(cx, move |core| async move { core.chat().call_messages(&asked).await });
+        let landed = call_id.clone();
+        cx.spawn(async move |this, cx| {
+            let Ok(result) = answer.await else { return };
+            this.update(cx, |this, cx| {
+                // Se plegó mientras llegaba: no se vuelve a abrir.
+                if !this.call_chats.contains_key(&landed) {
+                    return;
+                }
+                this.call_chats.insert(landed.clone(), result.map(CallChatSlot::Ready).unwrap_or(CallChatSlot::Failed));
+                this.remeasure_call(&landed);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        self.remeasure_call(&call_id);
+        cx.notify();
+    }
+
+    /// Las filas de esa llamada cambian de alto: se vuelven a medir.
+    fn remeasure_call(&self, call_id: &str) {
+        for (index, shown) in self.lines.iter().enumerate() {
+            if shown.call_id.as_deref() == Some(call_id) {
+                self.list.remeasure_items(index..index + 1);
+            }
+        }
+    }
+
+    fn render_call_chat(&self, call_id: &str, id: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let slot = self.call_chats.get(call_id)?;
+        let theme = cx.theme();
+        let (muted_ink, border) = (theme.muted_foreground, theme.border);
+        let body = match slot {
+            CallChatSlot::Asking => div().id(SharedString::from(format!("thread-call-chat-loading-{id}"))).leading_xs().text_color(muted_ink).child(tr(cx, "chat:loading")).into_any_element(),
+            CallChatSlot::Failed => div().id(SharedString::from(format!("thread-call-chat-failed-{id}"))).leading_xs().text_color(muted_ink).child(tr(cx, "chat:couldNotLoad")).into_any_element(),
+            CallChatSlot::Ready(messages) => div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .children(messages.iter().map(|message| {
+                    div()
+                        .id(SharedString::from(format!("thread-call-chat-msg-{}", message.id)))
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex()
+                                .gap_1p5()
+                                .leading_xs()
+                                .text_color(muted_ink)
+                                .child(div().font_weight(FontWeight::SEMIBOLD).child(message.author_name.clone()))
+                                .child(crate::voice_chat::clock(&message.created_at)),
+                        )
+                        .child(div().leading_sm().child(message.body.clone()))
+                }))
+                .into_any_element(),
+        };
+        Some(div().id(SharedString::from(format!("thread-call-chat-{id}"))).border_t_1().border_color(border).pt_2().child(body).into_any_element())
+    }
+
+    fn render_call_card(&self, id: &str, call_id: &str, card: &CallCard, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (muted_ink, muted, border, group) = (theme.muted_foreground, theme.muted, theme.border, theme.group_box);
         let recording = card.recording_id.clone();
+        let chat = self.render_call_chat(call_id, id, cx);
+        let chat_target = call_id.to_string();
+        let view_chat = (card.messages > 0).then(|| {
+            Button::new(SharedString::from(format!("thread-call-chat-toggle-{id}")))
+                .outline()
+                .xsmall()
+                .icon(Icon::new(Lucide::MessageSquare).size_3p5())
+                .label(cac_core::text_with(locale(cx), "chat:viewCallChat", &[("count", &card.messages.to_string())]))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_call_chat(chat_target.clone(), cx)))
+        });
         div()
             .id(SharedString::from(format!("thread-call-{id}")))
             .min_w_0()
@@ -655,18 +745,24 @@ impl ChatView {
                         .child(div().min_w_0().truncate().leading_xs().text_color(muted_ink).child(card.people.clone())),
                 )
             })
-            .when_some(recording, |this, recording| {
+            .when(recording.is_some() || view_chat.is_some(), |this| {
                 this.child(
-                    div().flex().child(
-                        Button::new(SharedString::from(format!("thread-call-recording-{id}")))
-                            .outline()
-                            .xsmall()
-                            .icon(Icon::new(Lucide::Video).size_3p5())
-                            .label(tr(cx, "chat:callWatchRecording"))
-                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(OpenRecording { id: recording.clone() }))),
-                    ),
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_1p5()
+                        .children(recording.map(|recording| {
+                            Button::new(SharedString::from(format!("thread-call-recording-{id}")))
+                                .outline()
+                                .xsmall()
+                                .icon(Icon::new(Lucide::Video).size_3p5())
+                                .label(tr(cx, "chat:callWatchRecording"))
+                                .on_click(cx.listener(move |_, _, _, cx| cx.emit(OpenRecording { id: recording.clone() })))
+                        }))
+                        .children(view_chat),
                 )
             })
+            .children(chat)
             .test_support()
     }
 
@@ -1038,7 +1134,7 @@ impl ChatView {
             )
         });
         // Un resumen de llamada es una tarjeta, no una frase.
-        let call = self.call_card_of(&line, cx).map(|card| self.render_call_card(&id, &card, cx));
+        let call = self.call_card_of(&line, cx).map(|card| self.render_call_card(&id, line.call_id.as_deref().unwrap_or_default(), &card, cx));
         let text = if call.is_some() { None } else { text };
         let pictures: Vec<AnyElement> = body.parts.pictures.iter().map(|picture| self.render_picture(picture, cx).into_any_element()).collect();
         let files: Vec<AnyElement> = body.parts.files.iter().map(|file| self.render_file(file, cx).into_any_element()).collect();

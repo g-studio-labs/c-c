@@ -63,6 +63,8 @@ pub struct CallCard {
     pub people: String,
     /// La grabación, si se hizo: lo que abre «Ver la grabación».
     pub recording_id: Option<String>,
+    /// Cuántos mensajes tuvo su chat: con alguno, «Ver chat (N)».
+    pub messages: i64,
 }
 
 /// «45 s», «12 min», «1 h 05 min» (`callLength`, y `domain.CallLength` en el
@@ -101,10 +103,15 @@ pub fn call_card<Viewer: TimeZone>(session: &CallSession, locale: Locale, now: &
     } else {
         text_with(locale, &format!("chat:callPeople_{}", if session.participants.len() == 1 { "one" } else { "other" }), &[("count", &session.participants.len().to_string()), ("names", &names)])
     };
-    CallCard { title: text(locale, "chat:callEnded"), when, faces, people, recording_id: session.recording_id.clone().filter(|id| !id.is_empty()) }
+    CallCard { title: text(locale, "chat:callEnded"), when, faces, people, recording_id: session.recording_id.clone().filter(|id| !id.is_empty()), messages: session.messages.max(0) }
 }
 
 impl Chat {
+    /// Lo que se escribió en una llamada terminada, para leerlo (`CallChatViewer`).
+    pub async fn call_messages(&self, call_id: &str) -> Result<Vec<crate::call_chat::CallMessage>, ApiError> {
+        self.core.get_list(&format!("/api/v1/call-sessions/{call_id}/messages")).await
+    }
+
     /// Pide la llamada y arma su tarjeta. Una respuesta que no es una llamada
     /// de verdad (un servidor de antes) es un fallo: se queda la frase.
     pub async fn call_card(&self, call_id: &str, locale: Locale) -> Result<CallCard, ApiError> {
@@ -151,6 +158,14 @@ mod tests {
         assert_eq!(card.faces.iter().map(|face| face.name.as_str()).collect::<Vec<_>>(), ["Ana Ruiz", "Luis Mora (invitado)"]);
         assert_eq!(card.people, "2 personas: Ana Ruiz, Luis Mora");
         assert_eq!(card.recording_id.as_deref(), Some("r1"));
+        assert_eq!(card.messages, 2);
+    }
+
+    #[test]
+    fn a_call_without_messages_has_no_chat_button() {
+        let mut call = session(false);
+        call.messages = 0;
+        assert_eq!(call_card(&call, Locale::Es, &Utc::now()).messages, 0);
     }
 
     #[test]

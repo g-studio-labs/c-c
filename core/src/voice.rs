@@ -593,6 +593,8 @@ pub struct VoiceTile {
     pub me: bool,
     /// Con la cámara encendida: el vídeo tapa el avatar.
     pub camera: bool,
+    /// Viene de fuera con un enlace: lleva su marca «Invitado».
+    pub guest: bool,
 }
 
 /// Qué ocupa el escenario.
@@ -722,7 +724,7 @@ pub fn voice_tiles(state: &VoiceState, locale: Locale) -> Vec<VoiceTile> {
         let name = text(locale, "calls:you");
         // Tu cámara, como la de cualquiera: cuando el motor dice que se ve.
         let camera = state.cameras.contains(me);
-        tiles.push(VoiceTile { identity: me.clone(), initials: person_initials(&name), name, speaking: state.self_speaking, muted: !state.mic, me: true, camera });
+        tiles.push(VoiceTile { identity: me.clone(), initials: person_initials(&name), name, speaking: state.self_speaking, muted: !state.mic, me: true, camera, guest: false });
     }
     for peer in state.people.iter().filter(|peer| Some(&peer.identity) != state.me.as_ref()) {
         let name = if peer.name.is_empty() { peer.identity.clone() } else { peer.name.clone() };
@@ -734,6 +736,7 @@ pub fn voice_tiles(state: &VoiceState, locale: Locale) -> Vec<VoiceTile> {
             muted: state.muted.get(&peer.identity).copied().unwrap_or(false),
             me: false,
             camera: state.cameras.contains(&peer.identity),
+            guest: crate::call_meeting::is_guest_identity(&peer.identity),
         });
     }
     tiles
@@ -1382,6 +1385,18 @@ mod tests {
         assert_eq!(disconnect_reason("DuplicateIdentity").as_deref(), Some("voice-joined-elsewhere"));
         assert_eq!(disconnect_reason("ParticipantRemoved").as_deref(), Some("voice-removed"));
         assert_eq!(disconnect_reason("SignalClose").as_deref(), Some("SignalClose"));
+    }
+
+    /// Rotura que atrapa: marcar «Invitado» a un compañero o dejar sin marca
+    /// a quien entró con un enlace.
+    #[test]
+    fn only_people_from_outside_are_marked_as_guests() {
+        let state = VoiceState {
+            people: vec![VoicePeer { identity: "u2".into(), name: "Luis".into() }, VoicePeer { identity: "guest:g1".into(), name: "Marta".into() }],
+            ..VoiceState::default()
+        };
+        let tiles = voice_tiles(&state, Locale::Es);
+        assert_eq!(tiles.iter().map(|tile| tile.guest).collect::<Vec<_>>(), [false, true]);
     }
 
     /// Las iniciales, como Tauri. Roturas que atrapa: tomar las dos primeras

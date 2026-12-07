@@ -1,12 +1,14 @@
 //! El chat de la llamada en la sala: un botón con los no leídos en los mandos
 //! y un panel al lado con la lista y la caja de escribir.
 //!
-//! Como `CallChatPanel.tsx` y `CallChat.tsx`. Qué mensajes hay, cuáles son
-//! tuyos y cuántos no se han leído lo decide el core (`cac_core::call_chat`);
-//! aquí sólo se pinta y se le pasa cada gesto. Sólo la pestaña «Llamada»: el
-//! chat del canal sigue en su sitio.
+//! Como `CallChatPanel.tsx`, `CallChat.tsx` y `VoiceChat.tsx`. Qué mensajes
+//! hay, cuáles son tuyos y cuántos no se han leído lo decide el core
+//! (`cac_core::call_chat`); aquí sólo se pinta y se le pasa cada gesto. Dos
+//! pestañas: «Llamada» (lo que se queda con la llamada) y «Chat del canal»
+//! (el hilo del canal, más pobre que el de verdad: sin adjuntos ni edición).
+//! Sin llamada guardada queda sólo el canal.
 
-use cac_core::{CallMessage, VoiceState, REACTION_EMOJIS};
+use cac_core::{CallChatTab, CallMessage, Conversation, VoiceState, REACTION_EMOJIS};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Icon};
@@ -34,6 +36,16 @@ pub(crate) struct CallChatUi {
     /// De qué llamada es lo escrito en la caja: la caja es una para todas.
     session: Option<String>,
     scroll: ScrollHandle,
+    /// La pestaña elegida; si no existe en esta sala se enseña la que haya.
+    tab: Option<CallChatTab>,
+    channel_input: Option<Entity<InputState>>,
+    channel_subscription: Option<Subscription>,
+    /// De qué canal se pidió ya el hilo: una vez por canal, no por pintado.
+    channel_asked: Option<String>,
+    channel_sending: bool,
+    channel_error: Option<String>,
+    channel_seen: usize,
+    channel_scroll: ScrollHandle,
 }
 
 #[cfg(test)]
@@ -48,14 +60,16 @@ fn initials(name: &str) -> String {
     cac_core::person_initials(name)
 }
 
-fn clock(created_at: &str) -> String {
+pub(crate) fn clock(created_at: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(created_at).map(|at| at.with_timezone(&chrono::Local).format("%H:%M").to_string()).unwrap_or_default()
 }
 
 /// El botón de los mandos: abre y cierra el panel, y lleva la cuenta de lo
 /// que no se ha leído.
 pub(crate) fn chat_button(state: &VoiceState, cx: &App) -> Option<AnyElement> {
-    state.session_id.as_ref()?;
+    if !cac_core::has_chat(state) {
+        return None;
+    }
     let theme = cx.theme();
     let (danger, background) = (theme.danger, theme.background);
     let open = state.chat.open;
@@ -107,6 +121,60 @@ impl Workspace {
         }));
         self.call_chat.input = Some(input.clone());
         input
+    }
+
+    fn channel_chat_input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+        if let Some(input) = &self.call_chat.channel_input {
+            return input.clone();
+        }
+        let placeholder = tr(cx, "chat:composerPlaceholder");
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        self.call_chat.channel_subscription = Some(cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.send_channel_chat(window, cx);
+            }
+        }));
+        self.call_chat.channel_input = Some(input.clone());
+        input
+    }
+
+    /// Lo escrito al canal desde la llamada: sale por el mismo camino que en
+    /// el canal, y la caja sólo se vacía si salió.
+    fn send_channel_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(input) = self.call_chat.channel_input.clone() else { return };
+        let Some(space_id) = cac_core::chat_space(&Backend::snapshot(cx).read(cx).voice) else { return };
+        let body = input.read(cx).value().trim().to_string();
+        if body.is_empty() || self.call_chat.channel_sending {
+            return;
+        }
+        self.call_chat.channel_sending = true;
+        self.call_chat.channel_error = None;
+        let answer = Backend::ask(cx, move |core| async move { core.chat().send(Conversation::Channel { space_id }, body, None).await });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = answer.await.unwrap_or(Ok(()));
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.call_chat.channel_sending = false;
+                match result {
+                    Ok(()) => input.update(cx, |state, cx| state.set_value("", window, cx)),
+                    Err(error) => this.call_chat.channel_error = Some(cac_core::error_phrase(locale(cx), &error, Some("common:misc.errSave"))),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Pone delante el hilo del canal de la sala, una vez por canal.
+    fn open_channel_thread(&mut self, space_id: &str, cx: &mut Context<Self>) {
+        if self.call_chat.channel_asked.as_deref() == Some(space_id) {
+            return;
+        }
+        self.call_chat.channel_asked = Some(space_id.to_string());
+        let conversation = Conversation::Channel { space_id: space_id.to_string() };
+        if Backend::snapshot(cx).read(cx).comms.selected.as_ref() != Some(&conversation) {
+            Backend::core(cx).comms().select(conversation);
+        }
+        Backend::run(cx, |core| async move { core.chat().follow().await });
     }
 
     /// La caja sólo se vacía si el mensaje salió: perder lo escrito por un
@@ -299,32 +367,46 @@ impl Workspace {
 
     /// El panel de al lado de la sala, mientras está abierto.
     pub(crate) fn render_call_chat(&mut self, voice: &VoiceState, stage_shown: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !stage_shown || !voice.chat.open || voice.session_id.is_none() {
+        if !stage_shown || !voice.chat.open || !cac_core::has_chat(voice) {
+            self.call_chat.channel_asked = None;
             return None;
         }
-        let input = self.chat_input(window, cx);
-        // Lo que se dejó escrito en otra llamada no se manda a ésta.
-        if self.call_chat.session != voice.session_id {
-            self.call_chat.session = voice.session_id.clone();
-            self.call_chat.picking = None;
-            self.call_chat.error = None;
-            input.update(cx, |state, cx| state.set_value("", window, cx));
-        }
+        let space = cac_core::chat_space(voice);
+        let has_call = voice.session_id.is_some();
+        let shown = cac_core::shown_tab(self.call_chat.tab.unwrap_or(CallChatTab::Call), has_call, space.is_some())?;
         let theme = cx.theme();
-        let (border, card, muted, danger) = (theme.border, theme.group_box, theme.muted_foreground, theme.danger);
-        let me = Backend::snapshot(cx).read(cx).session.as_ref().map(|session| session.id.clone()).unwrap_or_default();
-        let messages = &voice.chat.messages;
-        if messages.len() != self.call_chat.seen {
-            self.call_chat.seen = messages.len();
-            self.call_chat.scroll.scroll_to_bottom();
-        }
-        let list: AnyElement = if messages.is_empty() {
-            div().id("call-chat-empty").px_3().py_6().text_center().leading_xs().text_color(muted).child(tr(cx, "chat:callChatEmpty")).test_support().into_any_element()
-        } else {
-            let rows: Vec<AnyElement> = messages.iter().map(|message| self.call_chat_message(message, &me, cx)).collect();
-            div().flex().flex_col().gap_3().p_3().children(rows).into_any_element()
-        };
+        let (border, card, accent) = (theme.border, theme.group_box, theme.accent);
         let hide = tr(cx, "common:last.hideChat");
+        let labelled: Vec<_> = cac_core::chat_tabs(has_call, space.is_some())
+            .into_iter()
+            .map(|tab| match tab {
+                CallChatTab::Call => (tab, "call-chat-tab-call", tr(cx, "chat:callChat")),
+                CallChatTab::Channel => (tab, "call-chat-tab-channel", tr(cx, "common:last.channelChat")),
+            })
+            .collect();
+        let tabs = labelled.into_iter().map(|(tab, id, label)| {
+            div()
+                .id(id)
+                .cursor_pointer()
+                .rounded(px(6.))
+                .px_2()
+                .py_1()
+                .text_size(px(13.))
+                .when(tab == shown, |this| this.bg(accent).font_weight(FontWeight::SEMIBOLD))
+                .aria_selected(tab == shown)
+                .aria_label(label.clone())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.call_chat.tab = Some(tab);
+                    cx.notify();
+                }))
+                .child(label)
+                .test_support()
+        });
+        let tabs: Vec<_> = tabs.collect();
+        let body = match (shown, space) {
+            (CallChatTab::Channel, Some(space)) => self.render_channel_pane(&space, window, cx),
+            _ => self.render_call_pane(voice, window, cx),
+        };
         Some(
             div()
                 .id("call-chat")
@@ -342,10 +424,10 @@ impl Workspace {
                         .flex_none()
                         .items_center()
                         .gap_1()
-                        .px_3()
+                        .px_2()
                         .border_b_1()
                         .border_color(border)
-                        .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(tr(cx, "chat:callChat")))
+                        .children(tabs)
                         .child(div().flex_1())
                         .child(
                             div()
@@ -359,11 +441,117 @@ impl Workspace {
                                 .test_support(),
                         ),
                 )
-                .child(div().id("call-chat-list").min_h_0().flex_1().overflow_y_scroll().track_scroll(&self.call_chat.scroll).child(list))
-                .children(self.call_chat.error.clone().map(|error| div().id("call-chat-error").px_3().py_1().leading_xs().text_color(danger).aria_label(error.clone()).child(error).test_support()))
-                .child(div().flex_none().border_t_1().border_color(border).p_2().child(Input::new(&input).id("call-chat-input")))
+                .child(body)
                 .test_support()
                 .into_any_element(),
         )
+    }
+
+    /// El hilo del canal dentro de la llamada.
+    fn render_channel_pane(&mut self, space_id: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let input = self.channel_chat_input(window, cx);
+        self.open_channel_thread(space_id, cx);
+        let theme = cx.theme();
+        let (border, muted, danger) = (theme.border, theme.muted_foreground, theme.danger);
+        let thread = Backend::snapshot(cx).read(cx).thread.clone();
+        let mine = thread.conversation == Some(Conversation::Channel { space_id: space_id.to_string() });
+        let messages: Vec<_> = if mine { thread.messages.iter().filter(|message| !message.system && !message.withdrawn).collect() } else { Vec::new() };
+        if messages.len() != self.call_chat.channel_seen {
+            self.call_chat.channel_seen = messages.len();
+            self.call_chat.channel_scroll.scroll_to_bottom();
+        }
+        let list: AnyElement = if messages.is_empty() {
+            let text = if mine && !thread.loading { String::new() } else { tr(cx, "chat:loading") };
+            div().id("call-channel-empty").px_3().py_6().text_center().leading_xs().text_color(muted).child(text).test_support().into_any_element()
+        } else {
+            let rows: Vec<AnyElement> = messages
+                .iter()
+                .map(|message| {
+                    div()
+                        .id(SharedString::from(format!("call-channel-msg-{}", message.id)))
+                        .flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .size(px(26.))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .bg(theme.muted)
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::BOLD)
+                                .child(initials(&message.author_name)),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap_1p5()
+                                        .text_size(px(12.))
+                                        .text_color(muted)
+                                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).truncate().child(message.author_name.clone()))
+                                        .child(clock(&message.created_at)),
+                                )
+                                .child(div().text_size(px(13.)).child(message.body.clone())),
+                        )
+                        .into_any_element()
+                })
+                .collect();
+            div().flex().flex_col().gap_3().p_3().children(rows).into_any_element()
+        };
+        let can_write = !mine || thread.can_write;
+        div()
+            .id("call-channel")
+            .min_h_0()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .child(div().id("call-channel-list").min_h_0().flex_1().overflow_y_scroll().track_scroll(&self.call_chat.channel_scroll).child(list))
+            .children(self.call_chat.channel_error.clone().map(|error| div().id("call-channel-error").px_3().py_1().leading_xs().text_color(danger).aria_label(error.clone()).child(error).test_support()))
+            .when(can_write, |this| this.child(div().flex_none().border_t_1().border_color(border).p_2().child(Input::new(&input).id("call-channel-input"))))
+            .test_support()
+            .into_any_element()
+    }
+
+    /// El chat que se queda con la llamada: la lista y la caja.
+    fn render_call_pane(&mut self, voice: &VoiceState, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let input = self.chat_input(window, cx);
+        // Lo que se dejó escrito en otra llamada no se manda a ésta.
+        if self.call_chat.session != voice.session_id {
+            self.call_chat.session = voice.session_id.clone();
+            self.call_chat.picking = None;
+            self.call_chat.error = None;
+            input.update(cx, |state, cx| state.set_value("", window, cx));
+        }
+        let theme = cx.theme();
+        let (border, muted, danger) = (theme.border, theme.muted_foreground, theme.danger);
+        let me = Backend::snapshot(cx).read(cx).session.as_ref().map(|session| session.id.clone()).unwrap_or_default();
+        let messages = &voice.chat.messages;
+        if messages.len() != self.call_chat.seen {
+            self.call_chat.seen = messages.len();
+            self.call_chat.scroll.scroll_to_bottom();
+        }
+        let list: AnyElement = if messages.is_empty() {
+            div().id("call-chat-empty").px_3().py_6().text_center().leading_xs().text_color(muted).child(tr(cx, "chat:callChatEmpty")).test_support().into_any_element()
+        } else {
+            let rows: Vec<AnyElement> = messages.iter().map(|message| self.call_chat_message(message, &me, cx)).collect();
+            div().flex().flex_col().gap_3().p_3().children(rows).into_any_element()
+        };
+        div()
+            .id("call-chat-call")
+            .min_h_0()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .child(div().id("call-chat-list").min_h_0().flex_1().overflow_y_scroll().track_scroll(&self.call_chat.scroll).child(list))
+            .children(self.call_chat.error.clone().map(|error| div().id("call-chat-error").px_3().py_1().leading_xs().text_color(danger).aria_label(error.clone()).child(error).test_support()))
+            .child(div().flex_none().border_t_1().border_color(border).p_2().child(Input::new(&input).id("call-chat-input")))
+            .test_support()
+            .into_any_element()
     }
 }
