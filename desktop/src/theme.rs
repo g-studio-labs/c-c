@@ -470,7 +470,7 @@ mod tests {
             assert!(light.contains_key(token), "al tema claro le falta --{token}");
             assert!(dark.contains_key(token), "al tema oscuro le falta --{token}");
         }
-        assert_eq!(dark["background"], 0x101013);
+        assert_eq!(dark["background"], 0x1B1B20);
         assert_eq!(dark["primary"], 0x20D9E8);
         assert_eq!(light["background"], 0xffffff);
         assert_eq!(light["primary"], 0x00717D);
@@ -502,15 +502,15 @@ mod tests {
             gpui_kit::init(cx);
             apply(ThemeMode::Dark, cx);
             let theme = cx.theme();
-            assert_eq!(theme.background, Hsla::from(rgb(0x101013)));
+            assert_eq!(theme.background, Hsla::from(rgb(0x1B1B20)));
             assert_eq!(theme.button_primary, Hsla::from(rgb(0x20D9E8)));
             // Lo que el botón pinta de verdad, que GPUI Kit guarda aparte.
             assert_eq!(theme.tokens.button_primary.color, Hsla::from(rgb(0x20D9E8)));
-            assert_eq!(theme.tokens.sidebar.color, Hsla::from(rgb(0x0A0A0D)));
+            assert_eq!(theme.tokens.sidebar.color, Hsla::from(rgb(0x16161A)));
             assert_eq!(theme.button_primary_foreground, Hsla::from(rgb(0x0B0B0E)));
-            assert_eq!(theme.group_box, Hsla::from(rgb(0x17171B)));
+            assert_eq!(theme.group_box, Hsla::from(rgb(0x222228)));
             assert_eq!(theme.danger, Hsla::from(rgb(0xFB7185)));
-            assert_eq!(theme.sidebar, Hsla::from(rgb(0x0A0A0D)));
+            assert_eq!(theme.sidebar, Hsla::from(rgb(0x16161A)));
 
             apply(ThemeMode::Light, cx);
             let theme = cx.theme();

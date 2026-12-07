@@ -168,35 +168,36 @@
 }
 
 .dark {
-    /* Grafito neutro: se va el navy del fondo, se queda el cian del acento. */
-    --background: #101013;
+    /* Grafito neutro: se va el navy del fondo, se queda el cian del acento.
+       Aclarado el 07-12: con #101013 de fondo se leía como negro (Diego e Itzel). */
+    --background: #1B1B20;
     --foreground: #ECECEE;
-    --card: #17171B;
+    --card: #222228;
     --card-foreground: #ECECEE;
     /* Lo que flota (menús, diálogos) va en la capa levantada: con el mismo
        gris que la tarjeta de debajo, un menú abierto no se despegaba. */
-    --popover: #1D1D23;
+    --popover: #2A2A31;
     --popover-foreground: #ECECEE;
     --primary: #20D9E8;
     --primary-foreground: #0B0B0E;
-    --secondary: #1B1B21;
+    --secondary: #27272E;
     --secondary-foreground: #ECECEE;
-    --muted: #131317;
-    --muted-foreground: #9A9AA4;
-    --accent: #212128;
+    --muted: #1F1F25;
+    --muted-foreground: #A8A8B2;
+    --accent: #2F2F37;
     --accent-foreground: #ECECEE;
     --destructive: #FB7185;
-    --border: #2B2B33;
-    --input: #2B2B33;
+    --border: #393942;
+    --input: #393942;
     --ring: #20D9E8;
 
-    --sidebar: #0A0A0D;
+    --sidebar: #16161A;
     --sidebar-foreground: #ECECEE;
     --sidebar-primary: #20D9E8;
     --sidebar-primary-foreground: #0B0B0E;
-    --sidebar-accent: #212128;
+    --sidebar-accent: #2F2F37;
     --sidebar-accent-foreground: #ECECEE;
-    --sidebar-border: #23232A;
+    --sidebar-border: #2E2E36;
     --sidebar-ring: #20D9E8;
 
     --success: #34D399;
@@ -210,17 +211,17 @@
     --chart-5: #F59E0B;
     --error: #FB7185;
 
-    --sunken: #131317;
-    --raised: #1D1D23;
+    --sunken: #18181D;
+    --raised: #2A2A31;
 
-    --muted-soft: #5F5F6B;
-    --border-strong: #3A3A44;
-    --heat-1: #131317;
-    --heat-2: #17171C;
-    --heat-3: #1C1C22;
-    --heat-hover: #1A1A20;
-    --today-column: #14161A;
-    --track: #1B1B21;
+    --muted-soft: #6F6F7B;
+    --border-strong: #4A4A55;
+    --heat-1: #1F1F25;
+    --heat-2: #25252B;
+    --heat-3: #2B2B32;
+    --heat-hover: #28282F;
+    --today-column: #20232A;
+    --track: #27272E;
 
     --status-open: #60A5FA;
     --status-progress: #FBBF24;
