@@ -482,6 +482,131 @@ fn swapped(tree: &[NoteTreeItem], id: &str, up: bool) -> Option<Vec<(String, Opt
     Some(order.into_iter().enumerate().map(|(position, id)| (id, parent.clone(), position as i64)).collect())
 }
 
+/// Lo que el serializador de markdown escapa con una barra
+/// (`lib/page-titles.ts`).
+const PUNCTUATION: &str = "\\`*_{}[]()#+-.!|<>~";
+
+fn unescape_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut letters = text.chars();
+    while let Some(letter) = letters.next() {
+        if letter == '\\' {
+            if let Some(next) = letters.next() {
+                out.push(next);
+                continue;
+            }
+        }
+        out.push(letter);
+    }
+    out
+}
+
+fn escape_text(text: &str) -> String {
+    text.chars().fold(String::with_capacity(text.len()), |mut out, letter| {
+        if PUNCTUATION.contains(letter) {
+            out.push('\\');
+        }
+        out.push(letter);
+        out
+    })
+}
+
+/// Un bloque de página (`[Título](/notes/<id>)` solo en su línea) como
+/// (sangría, texto, id, cola).
+fn page_block(line: &str) -> Option<(&str, &str, &str, &str)> {
+    let body = line.trim_start();
+    let lead = &line[..line.len() - body.len()];
+    let inner = body.strip_prefix('[')?;
+    let mut end = None;
+    let mut letters = inner.char_indices();
+    while let Some((at, letter)) = letters.next() {
+        match letter {
+            '\\' => {
+                letters.next();
+            }
+            ']' => {
+                end = Some(at);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let end = end?;
+    let (text, rest) = (&inner[..end], &inner[end + 1..]);
+    let rest = rest.strip_prefix("(/notes/")?;
+    let close = rest.find(')')?;
+    let (id, trail) = (&rest[..close], &rest[close + 1..]);
+    if id.is_empty() || id.contains(|letter: char| letter.is_whitespace() || matches!(letter, '/' | '?' | '#')) || !trail.trim().is_empty() {
+        return None;
+    }
+    Some((lead, text, id, trail))
+}
+
+/// El markdown con los bloques de página al día con el título de hoy, o
+/// `None` si no había nada que cambiar. Sólo los bloques (una línea que no
+/// lleva nada más): un enlace en mitad de una frase lleva el texto que le puso
+/// quien escribió. Se compara sin escapes, o cada apertura reescribiría la
+/// nota (`syncPageTitles`).
+pub fn sync_page_titles(markdown: &str, title_of: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let mut changed = false;
+    let mut in_fence = false;
+    let lines: Vec<String> = markdown
+        .split('\n')
+        .map(|line| {
+            let marked = line.trim_start();
+            if marked.starts_with("```") || marked.starts_with("~~~") {
+                in_fence = !in_fence;
+            }
+            if in_fence {
+                return line.to_string();
+            }
+            let Some((lead, text, id, trail)) = page_block(line) else { return line.to_string() };
+            let Some(title) = title_of(id).filter(|title| !title.is_empty()) else { return line.to_string() };
+            if unescape_text(text) == title {
+                return line.to_string();
+            }
+            changed = true;
+            format!("{lead}[{}](/notes/{id}){trail}", escape_text(&title))
+        })
+        .collect();
+    changed.then(|| lines.join("\n"))
+}
+
+/// Cómo quedan las hijas del nuevo padre de `id` al soltarla sobre `target`
+/// (antes, después o dentro, al final), numeradas de cero; sólo se
+/// renumera el destino, la madre vieja conserva un hueco que ordena igual.
+/// `None` si no vale: sobre sí misma, sobre algo suyo o sobre una nota que no
+/// está.
+fn dropped(tree: &[NoteTreeItem], id: &str, target: &str, at: crate::tree::DropWhere) -> Option<Vec<(String, Option<String>, i64)>> {
+    use crate::tree::DropWhere;
+    let target_item = tree.iter().find(|item| item.id == target)?;
+    tree.iter().find(|item| item.id == id)?;
+    let own: Vec<String> = subtree_ids(tree, id);
+    if own.iter().any(|inner| inner == target) {
+        return None;
+    }
+    let parent = if at == DropWhere::Inside { Some(target.to_string()) } else { target_item.parent_id.clone() };
+    let mut order: Vec<String> = children_of(tree, parent.as_deref()).into_iter().filter(|item| item.id != id).map(|item| item.id.clone()).collect();
+    let index = match at {
+        DropWhere::Inside => order.len(),
+        DropWhere::Before => order.iter().position(|other| other == target)?,
+        DropWhere::After => order.iter().position(|other| other == target)? + 1,
+    };
+    order.insert(index, id.to_string());
+    Some(order.into_iter().enumerate().map(|(position, id)| (id, parent.clone(), position as i64)).collect())
+}
+
+fn subtree_ids(tree: &[NoteTreeItem], id: &str) -> Vec<String> {
+    let mut found = vec![id.to_string()];
+    let mut next = 0;
+    while next < found.len() {
+        let parent = found[next].clone();
+        found.extend(tree.iter().filter(|item| item.parent_id.as_deref() == Some(&parent)).map(|item| item.id.clone()));
+        next += 1;
+    }
+    found
+}
+
 #[derive(Default)]
 pub(crate) struct NotesData {
     state: NotesState,
@@ -701,10 +826,13 @@ impl Notes {
             return;
         }
         match answer {
-            Ok(detail) => self.update(|state| {
-                state.detail = Some(detail);
-                state.detail_loading = false;
-            }),
+            Ok(detail) => {
+                let detail = self.with_current_titles(detail).await;
+                self.update(|state| {
+                    state.detail = Some(detail);
+                    state.detail_loading = false;
+                })
+            }
             Err(error) => {
                 self.update(|state| {
                     state.detail_loading = false;
@@ -713,6 +841,31 @@ impl Notes {
                 self.fail("work:notes.couldNotLoadPage", &error);
             }
         }
+    }
+
+    /// Los bloques de página de la nota dicen el título de hoy de lo que
+    /// enlazan: se ponen al día al abrirla y se guarda, como en la web. Sin
+    /// el árbol cargado no se sabe ningún título y no se toca nada; si el
+    /// guardado falla se lee como llegó.
+    async fn with_current_titles(&self, mut detail: NoteDetail) -> NoteDetail {
+        let tree = self.state().tree;
+        if tree.is_empty() {
+            return detail;
+        }
+        let Some(synced) = sync_page_titles(&detail.note.body, |id| tree.iter().find(|item| item.id == id).map(|item| item.title.clone())) else { return detail };
+        let mut body = json!({ "body": synced });
+        if let Some(hash) = &detail.note.body_hash {
+            body["baseHash"] = json!(hash);
+        }
+        let path = format!("/api/v1/notes/{}", detail.note.id);
+        if let Ok(reply) = self.core.request("PATCH", &path, Some(body.to_string()), true).await {
+            if let Ok(saved) = unwrap_data::<SaveResult>(&reply) {
+                if saved.conflict.is_none() {
+                    detail.note = saved.note;
+                }
+            }
+        }
+        detail
     }
 
     /// Cierra la nota abierta. Con texto sin guardar, pregunta.
@@ -794,7 +947,16 @@ impl Notes {
     /// ella**: el borrador sigue donde está y sólo se pone al día el árbol.
     /// Si falla, lo dice el aviso de siempre y no hay enlace que poner.
     pub async fn create_subpage(&self, parent_id: &str, title: &str) -> Option<crate::editor_menu::MenuLink> {
-        let body = json!({ "title": title, "parentId": parent_id });
+        self.create_for_link(Some(parent_id), title).await
+    }
+
+    /// «Crear nota y enlazarla» desde `[[`: una nota de la raíz con ese
+    /// título, sin salir de la que se escribe.
+    pub async fn create_for_link(&self, parent_id: Option<&str>, title: &str) -> Option<crate::editor_menu::MenuLink> {
+        let mut body = json!({ "title": title });
+        if let Some(parent_id) = parent_id {
+            body["parentId"] = json!(parent_id);
+        }
         match self.core.call::<Note>("POST", "/api/v1/notes/", Some(body)).await {
             Ok(note) => {
                 self.load_tree().await;
@@ -991,6 +1153,23 @@ impl Notes {
     /// Sube o baja una nota un puesto entre sus hermanas.
     pub async fn move_by_one(&self, id: &str, up: bool) {
         let Some(moves) = swapped(&self.state().tree, id, up) else { return };
+        self.apply_moves(moves).await;
+    }
+
+    /// Suelta una nota sobre otra: antes, después o dentro. Mete una nota en
+    /// otra, o la saca a la raíz soltándola junto a una de la raíz.
+    pub async fn drop_note(&self, id: &str, target: &str, at: crate::tree::DropWhere) {
+        let Some(moves) = dropped(&self.state().tree, id, target, at) else { return };
+        self.apply_moves(moves).await;
+    }
+
+    /// Si soltar `id` sobre `target` vale: lo que la pantalla pinta en rojo.
+    pub fn can_drop(&self, id: &str, target: &str, at: crate::tree::DropWhere) -> bool {
+        dropped(&self.state().tree, id, target, at).is_some()
+    }
+
+    /// Se ve en el acto y se deshace si el servidor dice que no.
+    async fn apply_moves(&self, moves: Vec<(String, Option<String>, i64)>) {
         let before = self.state().tree;
         self.supersede_tree_reads();
         self.update(|state| {
@@ -1190,6 +1369,45 @@ mod tests {
         let rows = note_rows(&notes);
         assert_eq!(titles(&rows), [("Alfa".to_string(), 0), ("Beta".into(), 0)]);
         assert!(!rows[0].open);
+    }
+
+    /// Soltar una nota la cuelga donde se suelta y renumera sólo a las
+    /// hermanas del destino.
+    ///
+    /// Roturas que atrapa: «dentro» que no la pone al final; no sacar a la
+    /// raíz al soltar junto a una de la raíz; aceptar meterla en lo suyo;
+    /// renumerar mal al soltar entre dos.
+    #[test]
+    fn dropping_a_note_hangs_it_where_it_lands() {
+        use crate::tree::DropWhere::*;
+        let tree = vec![item("a", None, 0, "A"), item("b", Some("a"), 0, "B"), item("c", Some("a"), 1, "C"), item("d", None, 1, "D")];
+        let order = |moves: Vec<(String, Option<String>, i64)>| moves.into_iter().map(|(id, parent, position)| (id, parent, position)).collect::<Vec<_>>();
+        assert_eq!(order(dropped(&tree, "d", "a", Inside).unwrap()), [("b".to_string(), Some("a".to_string()), 0), ("c".into(), Some("a".into()), 1), ("d".into(), Some("a".into()), 2)]);
+        assert_eq!(order(dropped(&tree, "c", "a", Before).unwrap()), [("c".to_string(), None, 0), ("a".into(), None, 1), ("d".into(), None, 2)]);
+        assert_eq!(order(dropped(&tree, "d", "c", Before).unwrap()), [("b".to_string(), Some("a".to_string()), 0), ("d".into(), Some("a".into()), 1), ("c".into(), Some("a".into()), 2)]);
+        assert!(dropped(&tree, "a", "b", Inside).is_none());
+        assert!(dropped(&tree, "a", "a", After).is_none());
+        assert!(dropped(&tree, "a", "zz", After).is_none());
+    }
+
+    /// Los bloques de página se ponen al día con el título de hoy; un enlace
+    /// en mitad de una frase, un bloque de código y lo que ya está al día no
+    /// se tocan.
+    ///
+    /// Roturas que atrapa: reescribir un enlace de frase; entrar en un bloque
+    /// de código; reescribir lo que ya está al día por culpa de los escapes;
+    /// perder la sangría.
+    #[test]
+    fn page_blocks_follow_the_title_of_today() {
+        let title = |id: &str| match id {
+            "a" => Some("Nuevo (v2)".to_string()),
+            "b" => Some("Igual".to_string()),
+            _ => None,
+        };
+        let md = "texto\n[Viejo](/notes/a)\nver [Viejo](/notes/a) aquí\n  [Igual](/notes/b)\n[X](/notes/zz)\n```\n[Viejo](/notes/a)\n```";
+        let out = sync_page_titles(md, title).unwrap();
+        assert_eq!(out, "texto\n[Nuevo \\(v2\\)](/notes/a)\nver [Viejo](/notes/a) aquí\n  [Igual](/notes/b)\n[X](/notes/zz)\n```\n[Viejo](/notes/a)\n```");
+        assert!(sync_page_titles(&out, title).is_none(), "ya al día: sin escapes de más no se reescribe");
     }
 
     /// Lo que cuelga de una nota, a cualquier profundidad, y sin ella misma

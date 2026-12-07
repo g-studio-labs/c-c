@@ -284,6 +284,81 @@ pub fn list_step_body(spaces: &[SpaceTree], id: &str, up: bool) -> Option<serde_
     None
 }
 
+/// Dónde cae un nodo soltado sobre otro: antes, después (hermanos) o dentro
+/// (sólo una carpeta). Son las tres zonas de `Reorderable` en
+/// `SpacesNavigator.tsx`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum DropWhere {
+    Before,
+    After,
+    Inside,
+}
+
+/// Dónde cuelga un nodo: su espacio y su carpeta (`None` si cuelga del
+/// espacio).
+fn placement<'a>(spaces: &'a [SpaceTree], kind: NodeKind, id: &str) -> Option<(&'a str, Option<&'a str>)> {
+    fn within<'a>(folders: &'a [FolderTree], parent: Option<&'a str>, kind: NodeKind, id: &str) -> Option<Option<&'a str>> {
+        folders.iter().find_map(|folder| {
+            if kind == NodeKind::Folder && folder.id == id {
+                return Some(parent);
+            }
+            if kind == NodeKind::List && folder.lists.iter().any(|list| list.id == id) {
+                return Some(Some(folder.id.as_str()));
+            }
+            within(&folder.folders, Some(folder.id.as_str()), kind, id)
+        })
+    }
+    spaces.iter().find_map(|space| {
+        if kind == NodeKind::List && space.lists.iter().any(|list| list.id == id) {
+            return Some((space.id.as_str(), None));
+        }
+        within(&space.folders, None, kind, id).map(|parent| (space.id.as_str(), parent))
+    })
+}
+
+/// El cuerpo del `POST …/move` al soltar un nodo sobre otro, o `None` si el
+/// gesto no vale. No vale: arrastrar un espacio, soltar sobre un espacio,
+/// sobre sí mismo o dentro de una lista, cruzar de espacio (para eso está
+/// «Mover a otro espacio»: puede cambiar qué cliente ve el trabajo) ni meter
+/// una carpeta en lo que cuelga de ella. En la web esto se queda mudo: la
+/// zona roja ya lo dijo.
+pub fn drop_body(spaces: &[SpaceTree], dragged: (NodeKind, &str), target: (NodeKind, &str), at: DropWhere) -> Option<serde_json::Value> {
+    if dragged.0 == NodeKind::Space || target.0 == NodeKind::Space || dragged == target {
+        return None;
+    }
+    if at == DropWhere::Inside && target.0 != NodeKind::Folder {
+        return None;
+    }
+    let (dragged_space, _) = placement(spaces, dragged.0, dragged.1)?;
+    let (target_space, target_parent) = placement(spaces, target.0, target.1)?;
+    if dragged_space != target_space {
+        return None;
+    }
+    if dragged.0 == NodeKind::Folder {
+        let folder = find_folder(spaces, dragged.1)?;
+        let mut below = HashSet::from([folder.id.as_str()]);
+        fn collect<'a>(folder: &'a FolderTree, out: &mut HashSet<&'a str>) {
+            for inner in &folder.folders {
+                out.insert(inner.id.as_str());
+                collect(inner, out);
+            }
+        }
+        collect(folder, &mut below);
+        if target.0 == NodeKind::Folder && below.contains(target.1) {
+            return None;
+        }
+    }
+    let parent = if at == DropWhere::Inside { Some(target.1) } else { target_parent };
+    let mut body = serde_json::json!({ "folderId": parent });
+    match at {
+        DropWhere::Before => body["beforeId"] = serde_json::json!(target.1),
+        DropWhere::After => body["afterId"] = serde_json::json!(target.1),
+        DropWhere::Inside => {}
+    }
+    Some(body)
+}
+
 /// Lo más largo que puede ser el nombre de un nodo, en caracteres: el
 /// `max=120` de `CreateSpaceRequest`, `CreateFolderRequest`,
 /// `CreateListRequest` y `RenameRequest` (`backend/internal/core/domain/
@@ -722,6 +797,19 @@ impl Tree {
             }
         }
         self.reload_after_edit(&org_id).await;
+        Ok(())
+    }
+
+    /// Suelta un nodo sobre otro (antes, después o dentro) con el mismo
+    /// cuerpo que la web. Un gesto que no vale (`drop_body`) no pide nada.
+    pub async fn drop_node(&self, kind: NodeKind, id: &str, target_kind: NodeKind, target_id: &str, at: DropWhere) -> Result<(), TreeEditError> {
+        let org_id = self.editable_org()?;
+        let Some(body) = drop_body(&self.state().spaces, (kind, id), (target_kind, target_id), at) else { return Ok(()) };
+        self.core.call_ok("POST", &format!("{}/move", node_path(kind, id)), Some(body)).await?;
+        self.reload_after_edit(&org_id).await;
+        if kind != NodeKind::Folder && self.core.my_work().state().loaded_key.is_some() {
+            self.core.my_work().load(Some(org_id)).await;
+        }
         Ok(())
     }
 

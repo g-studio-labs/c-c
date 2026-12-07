@@ -52,6 +52,12 @@ pub fn opens_search(key: &str, held: KeysHeld) -> bool {
     held.secondary && !held.shift && !held.alt && key.eq_ignore_ascii_case("k")
 }
 
+/// Si esa pulsación abre la búsqueda de Notas: ⌘P o Ctrl+P, sin nada más
+/// (`Notes.tsx`).
+pub fn opens_note_search(key: &str, held: KeysHeld) -> bool {
+    held.secondary && !held.shift && !held.alt && key.eq_ignore_ascii_case("p")
+}
+
 /// A qué puesto del riel lleva esa pulsación: ⌘1–⌘9 (Ctrl fuera del Mac),
 /// sin nada más, como `AppRail.tsx`. El puesto, contado desde 1, no el
 /// módulo. Con Alt o Mayúsculas no: el editor usa ⌘⌥1 para los títulos.
@@ -201,6 +207,15 @@ mod tests {
         assert!(!opens_search("k", held(true, true, false)));
         assert!(!opens_search("k", held(true, false, true)));
         assert!(!opens_search("j", held(true, false, false)));
+    }
+
+    #[test]
+    fn only_the_plain_secondary_p_opens_the_note_search() {
+        let held = |secondary, shift, alt| KeysHeld { secondary, shift, alt };
+        assert!(opens_note_search("p", held(true, false, false)));
+        assert!(!opens_note_search("p", held(false, false, false)));
+        assert!(!opens_note_search("p", held(true, true, false)));
+        assert!(!opens_note_search("k", held(true, false, false)));
     }
 
     use super::*;

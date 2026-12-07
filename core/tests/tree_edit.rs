@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use cac_core::{
-    can_edit_tree, clean_node_name, delete_notice, list_step_body, node_menu, space_choices, text, tree_edit_phrase, ApiError, Config, Core, Locale, Looking, NoListener, NodeAction,
+    can_edit_tree, clean_node_name, delete_notice, drop_body, list_step_body, node_menu, space_choices, text, tree_edit_phrase, ApiError, Config, Core, DropWhere, Locale, Looking, NoListener, NodeAction,
     NodeKind, ScopeKind, SpaceTree, Storage, TreeEditError, MAX_NODE_NAME,
 };
 use serde_json::{json, Value};
@@ -518,6 +518,48 @@ fn a_list_steps_between_its_siblings_and_stops_at_the_edge() {
     assert_eq!(list_step_body(&tree, "c", false), None);
     assert_eq!(list_step_body(&tree, "y", true), Some(json!({ "beforeId": "x", "folderId": null })));
     assert_eq!(list_step_body(&tree, "nope", true), None);
+}
+
+/// Soltar un nodo sobre otro dice de qué carpeta cuelga y delante o detrás de
+/// cuál va (`dropNode` de la web), y los gestos que la web no deja no
+/// piden nada.
+///
+/// Roturas que atrapa: olvidar el `folderId` al soltar al lado (la lista
+/// saltaría al espacio); «dentro» de una lista; cruzar de espacio; meter una
+/// carpeta en lo que cuelga de ella; arrastrar un espacio.
+#[test]
+fn a_drop_names_the_parent_and_the_neighbour_and_refuses_what_the_web_refuses() {
+    let tree = spaces(json!([space("a"), space("b")]));
+    let list = NodeKind::List;
+    let folder = NodeKind::Folder;
+    assert_eq!(drop_body(&tree, (list, "l-a"), (folder, "f-a"), DropWhere::Inside), Some(json!({ "folderId": "f-a" })));
+    assert_eq!(drop_body(&tree, (list, "l-a"), (list, "in-a"), DropWhere::Before), Some(json!({ "folderId": "f-a", "beforeId": "in-a" })));
+    assert_eq!(drop_body(&tree, (list, "in-a"), (list, "l-a"), DropWhere::After), Some(json!({ "folderId": null, "afterId": "l-a" })));
+    assert_eq!(drop_body(&tree, (folder, "ff-a"), (folder, "f-a"), DropWhere::After), Some(json!({ "folderId": null, "afterId": "f-a" })));
+    assert_eq!(drop_body(&tree, (list, "l-a"), (list, "in-a"), DropWhere::Inside), None, "una lista no guarda nodos");
+    assert_eq!(drop_body(&tree, (list, "l-a"), (list, "l-b"), DropWhere::After), None, "cruzar de espacio es «Mover a»");
+    assert_eq!(drop_body(&tree, (folder, "f-a"), (folder, "ff-a"), DropWhere::Inside), None, "no dentro de lo suyo");
+    assert_eq!(drop_body(&tree, (folder, "f-a"), (list, "deep-a"), DropWhere::Before), None, "tampoco junto a lo suyo");
+    assert_eq!(drop_body(&tree, (folder, "f-a"), (folder, "f-a"), DropWhere::After), None);
+    assert_eq!(drop_body(&tree, (NodeKind::Space, "a"), (folder, "f-a"), DropWhere::After), None);
+    assert_eq!(drop_body(&tree, (list, "l-a"), (NodeKind::Space, "a"), DropWhere::Inside), None);
+}
+
+/// Soltar pide el movimiento con ese cuerpo y recarga; un gesto que no vale
+/// no toca el servidor.
+///
+/// Roturas que atrapa: mandar a otra ruta; no recargar; pedir algo cuando el
+/// gesto no vale.
+#[tokio::test]
+async fn dropping_a_node_asks_the_server_once_and_reloads() {
+    let rig = rig_with(vec![space("a"), space("b")], vec![space("a"), space("b")]).await;
+    let tree = rig.core.tree();
+    tree.drop_node(NodeKind::List, "l-a", NodeKind::Folder, "f-a", DropWhere::Inside).await.unwrap();
+    tree.drop_node(NodeKind::List, "l-a", NodeKind::List, "l-b", DropWhere::After).await.unwrap();
+    assert_eq!(
+        rig.writes().await,
+        [("POST".to_string(), "/api/v1/task-lists/l-a/move".to_string(), Some(json!({ "folderId": "f-a" })))]
+    );
 }
 
 /// A otro espacio se puede pasar a todos menos al propio y a la sala general.

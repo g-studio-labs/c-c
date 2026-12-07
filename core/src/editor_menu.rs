@@ -297,12 +297,12 @@ pub struct MenuLink {
     pub href: String,
 }
 
-/// Las páginas de documentación de una búsqueda, como las ofrece `[[`: el
-/// título de una portada va con el nombre de su pestaña.
+/// Las páginas de documentación de una búsqueda y después las notas, como las
+/// ofrece `[[`: el título de una portada va con el nombre de su pestaña.
 pub fn page_links(results: &SearchResults, tab_name: impl Fn(&str) -> Option<String>) -> Vec<MenuLink> {
     let mut seen = Vec::new();
     let mut out = Vec::new();
-    for hit in &results.docs {
+    for hit in results.docs.iter().chain(&results.notes) {
         if hit.link.is_empty() || seen.contains(&hit.link) {
             continue;
         }
@@ -537,6 +537,16 @@ mod tests {
         assert_eq!(links.len(), 2);
         assert_eq!(links[0].title, "Proyecto · Resumen");
         assert_eq!((links[1].title.as_str(), links[1].place.as_str()), ("Arquitectura", "Nodo › Madre"));
+    }
+
+    /// `[[` también ofrece notas, detrás de las páginas de documentación.
+    ///
+    /// Roturas que atrapa: no recorrer `notes`; ponerlas antes que los docs.
+    #[test]
+    fn notes_follow_the_doc_pages_in_the_link_menu() {
+        let results = SearchResults { docs: vec![hit("Doc", "/tasks?doc=list:n1&page=p1")], notes: vec![hit("Mi nota", "/notes/n9")], ..SearchResults::default() };
+        let links = page_links(&results, |_| None);
+        assert_eq!(links.iter().map(|link| (link.title.as_str(), link.href.as_str())).collect::<Vec<_>>(), [("Doc", "/tasks?doc=list:n1&page=p1"), ("Mi nota", "/notes/n9")]);
     }
 
     #[test]

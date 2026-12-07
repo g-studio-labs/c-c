@@ -67,6 +67,7 @@ mod overview;
 mod platform;
 mod system;
 mod prompt;
+mod reorder;
 mod shell;
 #[cfg(unix)]
 mod single_instance;

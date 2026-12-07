@@ -220,6 +220,8 @@ pub struct Workspace {
     naming: Option<NameField>,
     /// Por qué no se pudo borrar lo último que se pidió borrar.
     tree_problem: Option<String>,
+    /// El candado de «Reordenar» abierto: las filas del árbol se arrastran.
+    rearranging: bool,
     /// «Conectar Claude Code»: instalar `cac-mcp` y mantenerlo al día. Vive
     /// con la app y no sólo mientras se ve: es quien sabe si hay una versión
     /// nueva, y eso enciende el punto del menú de la cuenta.
@@ -367,6 +369,7 @@ impl Workspace {
             _on_focus_lost: on_focus_lost,
             naming: None,
             tree_problem: None,
+            rearranging: false,
             inbox: Default::default(),
             occupancy: None,
             stage_was_shown: false,
@@ -722,6 +725,12 @@ impl Workspace {
     }
 
     /// Pasa una carpeta o una lista a otro espacio.
+    /// Soltar una fila sobre otra del árbol: antes, después o dentro.
+    fn drop_node(&mut self, lifted: &crate::reorder::LiftedRow, target_kind: NodeKind, target_id: String, at: cac_core::DropWhere, cx: &mut Context<Self>) {
+        let (kind, id) = (lifted.kind, lifted.id.clone());
+        self.edit_tree(move |core| async move { core.tree().drop_node(kind, &id, target_kind, &target_id, at).await }, cx);
+    }
+
     fn move_node_to_space(&mut self, kind: NodeKind, id: String, space_id: String, cx: &mut Context<Self>) {
         self.edit_tree(move |core| async move { core.tree().move_to_space(kind, &id, &space_id).await }, cx);
     }
@@ -1636,13 +1645,6 @@ impl Workspace {
             .test_support()
     }
 
-    /// Un botón pequeño de cabecera que todavía no hace nada aquí: dice qué
-    /// es y que aún no está.
-    fn pending_tool(id: &'static str, icon: Lucide, label_key: &str, cx: &App) -> impl IntoElement {
-        let label = format!("{} · {}", tr(cx, label_key), tr(cx, "common:misc.notInThisApp"));
-        Self::header_tool(id, icon, label, cx).test_support()
-    }
-
     /// Un botón pequeño de cabecera: su icono y, al pasar el ratón, qué es.
     fn header_tool(id: &'static str, icon: Lucide, label: String, cx: &App) -> Stateful<Div> {
         let theme = cx.theme();
@@ -2073,9 +2075,31 @@ impl Workspace {
         });
         let (client_before, client_after) = if space { (client, None) } else { (None, client) };
 
+        // Con el candado abierto una lista o una carpeta se arrastra, y toda
+        // fila que no es un espacio ofrece sus zonas donde soltar.
+        let draggable = self.rearranging && can_edit && !space;
+        let lifted = crate::reorder::LiftedRow { scope: crate::reorder::Scope::Tree, kind: row.kind, id: row.id.clone(), label: SharedString::from(row.name.clone()) };
+        let zones = draggable.then(|| {
+            let (target_kind, target_id, workspace) = (row.kind, row.id.clone(), cx.entity().downgrade());
+            let allowed_id = row.id.clone();
+            crate::reorder::drop_zones(
+                &row.id,
+                crate::reorder::Scope::Tree,
+                folder,
+                move |lifted, at, cx| {
+                    cac_core::drop_body(&Backend::core(cx).tree().state().spaces, (lifted.kind, &lifted.id), (target_kind, &allowed_id), at).is_some()
+                },
+                move |lifted, at, _, cx| {
+                    workspace.update(cx, |this, cx| this.drop_node(lifted, target_kind, target_id.clone(), at, cx)).ok();
+                },
+                cx,
+            )
+        });
+
         div()
             .id(SharedString::from(format!("tree-{}", row.id)))
             .test_support()
+            .relative()
             .h(px(ROW_HEIGHT))
             .flex()
             .flex_none()
@@ -2102,6 +2126,8 @@ impl Workspace {
                 this.leave_aside();
                 Self::click_row(&clicked, cx);
             }))
+            .when(draggable, |this| this.on_drag(lifted, |lifted, _, _, cx| cx.new(|_| lifted.clone())))
+            .children(zones)
             // Una lista no se abre: su icono va donde el chevrón de las demás.
             .when(!list, |this| {
                 this.child(
@@ -2206,6 +2232,18 @@ impl Workspace {
         let can_edit = Backend::core(cx).tree().can_edit();
         let danger = theme.danger;
         let tree_problem = self.tree_problem.clone();
+        let rearranging = can_edit && self.rearranging;
+        let rearrange = can_edit.then(|| {
+            let (icon, label) = if rearranging { (Lucide::LockOpen, "work:tree.finishRearranging") } else { (Lucide::Lock, "work:tree.rearrange") };
+            Self::header_tool("spaces-rearrange", icon, tr(cx, label), cx)
+                .cursor_pointer()
+                .when(rearranging, |this| this.text_color(cx.theme().primary))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.rearranging = !this.rearranging;
+                    cx.notify();
+                }))
+                .test_support()
+        });
         let new_space = can_edit.then(|| {
             Self::header_tool("spaces-new", Lucide::Plus, tr(cx, "work:tree.newSpace"), cx)
                 .cursor_pointer()
@@ -2374,10 +2412,11 @@ impl Workspace {
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(foreground.opacity(0.7))
                     .child(div().flex_1().child(tr(cx, "nav:panel.spaces")))
-                    // Reordenar está donde en la app de siempre, y todavía
-                    // no hace nada aquí. El «+» abre el campo del nombre al
-                    // final del árbol, que es donde nace un espacio.
-                    .child(Self::pending_tool("spaces-rearrange", Lucide::Lock, "work:tree.rearrange", cx))
+                    // Reordenar está donde en la app de siempre: el candado
+                    // abierto deja arrastrar las filas. El «+» abre el campo
+                    // del nombre al final del árbol, que es donde nace un
+                    // espacio.
+                    .children(rearrange)
                     .children(new_space),
             )
             // Un borrado que el servidor rechazó: se dice, y un clic lo quita.
@@ -2597,6 +2636,10 @@ impl Render for Workspace {
                 let held = cac_core::KeysHeld { secondary: held.secondary(cx), shift: held.shift, alt: held.alt };
                 if cac_core::opens_search(&event.keystroke.key, held) {
                     this.toggle_search(window, cx);
+                    cx.stop_propagation();
+                } else if cac_core::opens_note_search(&event.keystroke.key, held) && Backend::snapshot(cx).read(cx).notes.on_screen {
+                    // ⌘P busca entre las notas, y sólo estando en ellas.
+                    Backend::core(cx).notes().open_search();
                     cx.stop_propagation();
                 } else if cac_core::folds_panel(&event.keystroke.key, held) {
                     this.toggle_panel(cx);

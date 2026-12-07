@@ -964,8 +964,30 @@ impl DocsView {
         let group = SharedString::from(format!("doc-page-group-{}", row.id));
         let (open_id, toggle_id) = (row.id.clone(), row.id.clone());
         let menu_label = cac_core::text_with(locale(cx), "work:docs.pageMenu", &[("title", &row.title)]);
+        // Quien puede editar arrastra una página para ordenarla: antes,
+        // después o dentro de otra (`PageRow.tsx`).
+        let lifted = crate::reorder::LiftedRow { scope: crate::reorder::Scope::DocPage, kind: cac_core::NodeKind::List, id: row.id.clone(), label: SharedString::from(row.title.clone()) };
+        let zones = can_add.then(|| {
+            let (checked, target) = (row.id.clone(), row.id.clone());
+            crate::reorder::drop_zones(
+                &row.id,
+                crate::reorder::Scope::DocPage,
+                true,
+                move |lifted, at, cx| cac_core::drop_page_body(&Backend::core(cx).docs().state().pages, &lifted.id, &checked, at).is_some(),
+                move |lifted, at, _, cx| {
+                    let (page, target) = (lifted.id.clone(), target.clone());
+                    Backend::run(cx, move |core| async move {
+                        let _ = core.docs().drop_page(&page, &target, at).await;
+                    });
+                },
+                cx,
+            )
+        });
         Self::sheet_row(SharedString::from(format!("doc-page-row-{}", row.id)), group.clone(), row.active, 4. + 12. * row.depth as f32, cx)
+            .relative()
             .on_click(move |_, _, cx| Self::open_page(open_id.clone(), cx))
+            .when(can_add, |this| this.on_drag(lifted, |lifted, _, _, cx| cx.new(|_| lifted.clone())))
+            .children(zones)
             .child(
                 div()
                     .id(SharedString::from(format!("doc-page-toggle-{}", row.id)))

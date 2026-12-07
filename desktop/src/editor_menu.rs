@@ -35,6 +35,8 @@ pub type MakeSubpage = Rc<dyn Fn(&App) -> tokio::sync::oneshot::Receiver<Option<
 enum Pick {
     Block(SlashCommand),
     Link(MenuLink),
+    /// «Crear nota y enlazarla»: sólo donde se escribe una nota.
+    NewNote(String),
 }
 
 #[derive(Clone)]
@@ -157,6 +159,10 @@ impl EditorMenu {
                 };
                 let links = if kind == MenuKind::Page { page_links(&results, tab_name) } else { card_links(&results) };
                 this.rows = links.into_iter().map(|link| Row { title: link.title.clone(), detail: link.place.clone(), pick: Pick::Link(link) }).collect();
+                let typed = query.trim();
+                if kind == MenuKind::Page && this.subpage.is_some() && !typed.is_empty() && !this.rows.iter().any(|row| row.title.to_lowercase() == typed.to_lowercase()) {
+                    this.rows.push(Row { title: format!("{}: “{typed}”", tr(cx, "work:notes.newPage")), detail: String::new(), pick: Pick::NewNote(typed.to_string()) });
+                }
                 this.answered = true;
                 this.highlighted = 0;
                 cx.notify();
@@ -204,6 +210,33 @@ impl EditorMenu {
                 if command == SlashCommand::Page {
                     self.hang_subpage(trigger.start, window, cx);
                 }
+            }
+            Pick::NewNote(title) => {
+                // Lo tecleado se quita ya; el enlace entra donde estaba
+                // cuando la nota exista.
+                let answer = Backend::ask(cx, move |core| async move { core.notes().create_for_link(None, &title).await });
+                let at = trigger.start;
+                self.field.update(cx, |field, cx| {
+                    field.set_selected_range(trigger.start..trigger.end, cx);
+                    field.replace(String::new(), window, cx);
+                    field.focus(window, cx);
+                });
+                cx.spawn_in(window, async move |this, cx| {
+                    let Ok(Some(link)) = answer.await else { return };
+                    this.update_in(cx, |this, window, cx| {
+                        let value = this.field.read(cx).value().to_string();
+                        let mut at = at.min(value.len());
+                        while !value.is_char_boundary(at) {
+                            at -= 1;
+                        }
+                        this.field.update(cx, |field, cx| {
+                            field.set_selected_range(at..at, cx);
+                            field.replace(link_markdown(&link), window, cx);
+                        });
+                    })
+                    .ok();
+                })
+                .detach();
             }
             Pick::Link(link) => {
                 // Sólo se reemplaza el rango tecleado: el resto de la caja
