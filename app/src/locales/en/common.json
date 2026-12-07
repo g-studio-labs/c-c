@@ -585,6 +585,7 @@
       "unpin": "Remove from “Live”",
       "pinnedDone": "Pinned to “Live” in the overview.",
       "pinFailed": "Could not pin.",
+      "unpinFailed": "Could not unpin it.",
       "kind": {
         "doc_page": "Page",
         "task": "Task",

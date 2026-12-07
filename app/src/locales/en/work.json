@@ -552,6 +552,7 @@
     "subpages_other": "{{count}} pages inside",
     "errRestore": "Could not restore it",
     "errMove": "Could not move the page",
+    "errTrash": "Couldn't move the page to the trash.",
     "rename": "Rename",
     "renameTitle": "Rename the page",
     "pageMenu": "Options for “{{title}}”",
@@ -614,6 +615,7 @@
   "decisions": {
     "fromTask": "From {{what}}",
     "fromMessage": "From a message in #{{where}}",
+    "fromMessageUntitled": "From a message",
     "writtenHere": "Written here",
     "empty": "Nothing decided here yet",
     "emptyWhy": "Entries land here from a task with /decision, or you can write one now. They can't be edited or deleted afterwards — a log you can rewrite isn't a log.",

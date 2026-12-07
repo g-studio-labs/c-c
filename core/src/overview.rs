@@ -263,6 +263,9 @@ impl Overview {
         self.change(|state| state.pins.retain(|pin| pin.id != pin_id));
         let answer = self.core.call_ok("DELETE", &format!("/api/v1/pins/{pin_id}"), None).await;
         self.read(false).await;
+        if let Err(error) = &answer {
+            self.core.tell_failure("common:admin.live.unpinFailed", error);
+        }
         answer
     }
 
@@ -276,16 +279,14 @@ impl Overview {
     /// dice con un aviso breve. Sin haber leído los pins, `pin_of` no sabe que
     /// algo ya estaba fijado: se fija igual, y el servidor devuelve el que había.
     pub async fn toggle_pin(&self, space_id: &str, kind: PinKind, target_id: &str) {
-        let (answer, done) = match self.pin_of(kind, target_id) {
-            Some(pin_id) => (self.unpin(&pin_id).await, None),
-            None => (self.pin(space_id, kind, target_id).await, Some("common:admin.live.pinnedDone")),
-        };
-        let key = match answer {
-            Ok(()) => done,
-            Err(_) => Some("common:admin.live.pinFailed"),
-        };
-        if let Some(key) = key {
-            self.core.inner.listener.toast(AlertText { key: key.into(), vars: Vec::new(), plain: String::new() });
+        if let Some(pin_id) = self.pin_of(kind, target_id) {
+            // `unpin` already says why it failed.
+            let _ = self.unpin(&pin_id).await;
+            return;
+        }
+        match self.pin(space_id, kind, target_id).await {
+            Ok(()) => self.core.inner.listener.toast(AlertText::line("common:admin.live.pinnedDone", &[])),
+            Err(error) => self.core.tell_failure("common:admin.live.pinFailed", &error),
         }
     }
 
