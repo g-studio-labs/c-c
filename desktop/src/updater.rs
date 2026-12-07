@@ -46,6 +46,22 @@ pub enum State {
     DiskOpened { version: String },
     Failed { offer: Offer, reason: String },
     RestartFailed { exe: PathBuf, version: String },
+    /// Esta ventana es de una copia que el actualizador ya borró (otra
+    /// instancia actualizó): 1Password deja de hablarle hasta reabrirla.
+    BinaryReplaced,
+    /// La última vez la app se cerró por un panic: la pantalla de error de la
+    /// nativa (`ErrorBoundary.tsx`), con si se pudo fichar la tarjeta.
+    Crashed { message: String, filed: cac_core::Filed },
+}
+
+/// Cada cuánto se mira si el ejecutable sigue en disco: es una lectura de un
+/// enlace, no cuesta nada.
+const BINARY_CHECK_EVERY: Duration = Duration::from_secs(30);
+
+/// A dónde reabrir: Linux cuenta el ejecutable borrado como `ruta (deleted)`.
+pub(crate) fn relaunch_target(current: &std::path::Path) -> PathBuf {
+    let text = current.to_string_lossy();
+    PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(&text).to_string())
 }
 
 /// Lo que dice el botón «Comprobar» del menú de la cuenta.
@@ -98,7 +114,37 @@ impl UpdateNotice {
             })
             .detach();
         }
+        cx.spawn(async move |this, cx| loop {
+            let replaced = cx.background_spawn(async { cac_mcp::op::running_binary_replaced() }).await;
+            if replaced && this.update(cx, |this, cx| this.binary_replaced(cx)).is_err() {
+                break;
+            }
+            cx.background_executor().timer(BINARY_CHECK_EVERY).await;
+        })
+        .detach();
         Self { state: State::Quiet, manual: Manual::Idle, dismissed: None }
+    }
+
+    /// Lo único que no cede el sitio: es un aviso de algo que ya está roto, y
+    /// una oferta de versión no lo arregla (sí lo arregla reabrir).
+    pub(crate) fn binary_replaced(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.state, State::Running(_) | State::BinaryReplaced) {
+            self.state = State::BinaryReplaced;
+            cx.notify();
+        }
+    }
+
+    /// El panic del arranque anterior, y cómo va su tarjeta.
+    pub(crate) fn crashed(&mut self, message: String, filed: cac_core::Filed, cx: &mut Context<Self>) {
+        self.state = State::Crashed { message, filed };
+        cx.notify();
+    }
+
+    fn restart_replaced(&mut self, cx: &mut Context<Self>) {
+        let Ok(current) = std::env::current_exe() else { return };
+        if desktop_update::relaunch(&relaunch_target(&current)).is_ok() {
+            cx.quit();
+        }
     }
 
     /// Una versión nueva publicada. No pisa lo que la persona tiene entre
@@ -166,7 +212,7 @@ impl UpdateNotice {
         match &self.state {
             State::Offered(offer) | State::Failed { offer, .. } | State::InstallReady { offer, .. } => self.dismissed = Some(offer.version.clone()),
             State::Ready { version, .. } | State::RestartFailed { version, .. } | State::DiskOpened { version } => self.dismissed = Some(version.clone()),
-            State::Quiet | State::Running(_) => {}
+            State::Quiet | State::Running(_) | State::BinaryReplaced | State::Crashed { .. } => {}
         }
         self.state = State::Quiet;
         cx.notify();
@@ -301,6 +347,24 @@ impl Render for UpdateNotice {
                     .into_any_element();
                 ("update-ready", text, None, vec![later("update-dismiss", "nav:updater.later", cx).into_any_element(), restart])
             }
+            State::Crashed { message, filed } => {
+                let text = format!("{}\n{}", tr(cx, "common:crash.title"), tr(cx, "common:crash.lead"));
+                let reason = format!("{message}\n{}", tr(cx, filed.key()));
+                let carry_on = Button::new("crash-carry-on").primary().small().label(tr(cx, "common:crash.carryOn")).on_click(cx.listener(|this, _, _, cx| {
+                    this.state = State::Quiet;
+                    cx.notify();
+                }));
+                ("crash-notice", text, Some(reason), vec![carry_on.into_any_element()])
+            }
+            State::BinaryReplaced => {
+                let restart = Button::new("stale-restart")
+                    .primary()
+                    .small()
+                    .label(tr(cx, "common:stale.restart"))
+                    .on_click(cx.listener(|this, _, _, cx| this.restart_replaced(cx)))
+                    .into_any_element();
+                ("stale-binary", tr(cx, "common:stale.body"), None, vec![restart])
+            }
             State::RestartFailed { exe, version } => {
                 let retry = Button::new("update-restart")
                     .primary()
@@ -366,6 +430,19 @@ impl Render for UpdateNotice {
 #[cfg(test)]
 mod tests {
     use cac_mcp::desktop_update::{asset_name, Updater};
+
+    /// Linux le pega « (deleted)» al ejecutable que ya no está; reabrir con
+    /// eso en la ruta no arrancaba nada.
+    ///
+    /// Roturas que atrapa: dejar el sufijo (el relanzado falla) o quitar algo
+    /// más de la ruta.
+    #[test]
+    fn a_deleted_executable_is_relaunched_by_its_plain_path() {
+        use std::path::Path;
+        assert_eq!(super::relaunch_target(Path::new("/opt/cac/cac-desktop (deleted)")), Path::new("/opt/cac/cac-desktop"));
+        assert_eq!(super::relaunch_target(Path::new("/opt/cac/cac-desktop")), Path::new("/opt/cac/cac-desktop"));
+    }
+
     use cac_mcp::update::fake::FakeReleases;
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{px, size, AnyWindowHandle, AppContext, Bounds, Entity, Point, TestAppContext, WindowBounds, WindowOptions};

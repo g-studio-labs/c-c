@@ -449,10 +449,12 @@ impl Core {
             body,
             timeout: self.inner.config.request_timeout,
         };
-        match transport::send(&self.inner.http, request.clone()).await {
+        let result = match transport::send(&self.inner.http, request.clone()).await {
             Err(ApiError::Network(_)) => transport::send(&self.inner.http, request).await,
             other => other,
-        }
+        };
+        self.note_request(result.as_ref().err().map(|error| error.to_string()));
+        result
     }
 
     /// Un viaje de bytes con la sesión puesta. Sin reintento si no llegó: un

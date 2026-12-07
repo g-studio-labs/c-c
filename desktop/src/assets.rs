@@ -18,7 +18,7 @@ gpui_kit::assets::icon_assets!(Extra, [WifiOff, RefreshCw, LogOut, X, Paperclip,
 
 /// Los mismos, para la prueba que comprueba que se cargan.
 #[cfg(test)]
-const USED: [Lucide; 142] = [
+const USED: [Lucide; 143] = [
     Lucide::WifiOff,
     Lucide::RefreshCw,
     Lucide::LogOut,

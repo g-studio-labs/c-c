@@ -41,6 +41,23 @@ pub struct ConnectionState {
     /// pantalla lleva un rato sin ponerse al día sola (`Config::stream_grace`).
     #[serde(default)]
     pub lasting: bool,
+    /// Peticiones seguidas que no llegaron (`ConnectionBanner.tsx`): una sola
+    /// ya se reintenta sola, así que el aviso es desde `REQUESTS_FAILING_FROM`.
+    #[serde(default)]
+    pub failures: u32,
+    /// El último motivo, para el aviso.
+    #[serde(default)]
+    pub last_error: Option<String>,
+}
+
+/// Desde cuántas peticiones seguidas caídas se avisa (`selectDegraded`).
+pub const REQUESTS_FAILING_FROM: u32 = 2;
+
+impl ConnectionState {
+    /// Las peticiones están fallando, aunque el stream esté vivo.
+    pub fn requests_failing(&self) -> bool {
+        self.failures >= REQUESTS_FAILING_FROM
+    }
 }
 
 /// Un evento del servidor, tal como llegó.
@@ -142,6 +159,31 @@ impl Core {
     }
 }
 
+impl Core {
+    /// Apunta cómo salió una petición. Sólo avisa a la pantalla al cruzar el
+    /// umbral, en un sentido o en otro: cada petición buena no es un cambio.
+    pub(crate) fn note_request(&self, error: Option<String>) {
+        let state = {
+            let mut held = self.inner.connection.lock().expect("connection lock");
+            let before = held.requests_failing();
+            match error {
+                Some(error) => {
+                    held.failures = held.failures.saturating_add(1);
+                    held.last_error = Some(error);
+                }
+                None => {
+                    held.failures = 0;
+                    held.last_error = None;
+                }
+            }
+            (held.requests_failing() != before).then(|| held.clone())
+        };
+        if let Some(state) = state {
+            self.inner.listener.connection_changed(state);
+        }
+    }
+}
+
 impl Stream {
     pub fn state(&self) -> ConnectionState {
         self.core.inner.connection.lock().expect("connection lock").clone()
@@ -155,8 +197,12 @@ impl Stream {
     fn set_since(&self, status: Connection, detail: Option<String>, down_since: Option<Instant>) {
         let grace = self.core.inner.config.stream_grace;
         let lasting = down_since.is_some_and(|since| since.elapsed() >= grace);
-        let state = ConnectionState { status, detail, lasting };
-        *self.core.inner.connection.lock().expect("connection lock") = state.clone();
+        let state = {
+            let mut held = self.core.inner.connection.lock().expect("connection lock");
+            let state = ConnectionState { status, detail, lasting, failures: held.failures, last_error: held.last_error.clone() };
+            *held = state.clone();
+            state
+        };
         self.core.inner.listener.connection_changed(state);
     }
 
@@ -432,5 +478,25 @@ mod tests {
         let base = Duration::from_secs(1);
         let waits: Vec<u64> = (0..8).map(|attempt| backoff(base, attempt).as_secs()).collect();
         assert_eq!(waits, [1, 2, 4, 8, 16, 30, 30, 30]);
+    }
+}
+
+#[cfg(test)]
+mod request_health_tests {
+    use super::*;
+
+    /// Una petición caída aislada ya se reintenta sola y no es aviso; dos
+    /// seguidas sí.
+    ///
+    /// Roturas que atrapa: bajar el umbral a 1 (aviso por cada parpadeo) o
+    /// subirlo (un servidor caído que nadie ve).
+    #[test]
+    fn two_failed_requests_in_a_row_raise_the_notice_and_one_does_not() {
+        let mut state = ConnectionState::default();
+        assert!(!state.requests_failing());
+        state.failures = 1;
+        assert!(!state.requests_failing());
+        state.failures = 2;
+        assert!(state.requests_failing());
     }
 }

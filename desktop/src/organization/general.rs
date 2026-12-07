@@ -3,7 +3,7 @@
 //! nombrarla es rutina, las reglas cambian lo que ven otros, y la última no
 //! se deshace.
 
-use cac_core::{date_with_year, delete_org_confirmed, delete_org_phrase, text_with, valid_team_zone, OrgPatch, Organization};
+use cac_core::{date_with_year, delete_org_confirmed, delete_org_phrase, text_with, OrgPatch, Organization};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::switch::Switch;
@@ -21,7 +21,6 @@ use crate::theme::Leading as _;
 pub(super) enum Field {
     Name,
     Domain,
-    Zone,
 }
 
 /// Una regla de interruptor.
@@ -52,17 +51,6 @@ impl OrgView {
                     return;
                 }
                 OrgPatch { domain: Some(domain), ..Default::default() }
-            }
-            Field::Zone => {
-                let zone = self.zone_input.read(cx).value().trim().to_string();
-                if zone == org.timezone {
-                    return;
-                }
-                if !valid_team_zone(&zone) {
-                    self.say(tr(cx, "org:badZone"), true, cx);
-                    return;
-                }
-                OrgPatch { timezone: Some(zone), ..Default::default() }
             }
         };
         self.save(org.id, patch, cx);
@@ -232,6 +220,24 @@ impl OrgView {
                         }))),
                 )
         };
+        let now = chrono::Utc::now();
+        let groups = cac_core::zone_groups(None, &self.viewer_zone, &org.timezone, now, locale(cx));
+        let zone_menu = {
+            let (view, org_id) = (cx.entity().downgrade(), org.id.clone());
+            let shown = if org.timezone.is_empty() { tr(cx, "org:timeZonePlaceholder") } else { cac_core::zone_label(&org.timezone, now) };
+            super::pickers::zone_chip(
+                "org-zone",
+                shown,
+                groups,
+                org.timezone.clone(),
+                (tr(cx, "org:zoneSuggested"), tr(cx, "org:zoneAll")),
+                !manage,
+                move |zone, _, cx| {
+                    let org_id = org_id.clone();
+                    view.update(cx, |this, cx| this.save(org_id, OrgPatch { timezone: Some(zone), ..Default::default() }, cx)).ok();
+                },
+            )
+        };
         let rules = card("org-rules", cx)
             .flex_1()
             .min_w(px(320.))
@@ -257,7 +263,7 @@ impl OrgView {
                     .gap_3()
                     .py_1p5()
                     .child(div().flex_1().min_w(px(160.)).flex().flex_col().child(tr(cx, "org:teamZone")).child(div().leading_xs().text_color(muted).child(tr(cx, "org:teamZoneHint"))))
-                    .child(div().w(px(224.)).max_w_full().child(Input::new(&self.zone_input).id("org-zone").disabled(!manage))),
+                    .child(zone_menu),
             )
             .child(switch("org-rule-clients", "org:clientsOwnSpace", org.clients_see_only_their_space, Some(Rule::ClientsOwnSpace), cx))
             .child(switch("org-rule-guests", "org:guestsDevTools", org.guests_can_use_dev_tools, Some(Rule::GuestsDevTools), cx))

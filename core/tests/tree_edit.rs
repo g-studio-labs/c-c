@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use cac_core::{
-    can_edit_tree, clean_node_name, delete_notice, drop_body, list_step_body, node_menu, space_choices, text, tree_edit_phrase, ApiError, Config, Core, DropWhere, Locale, Looking, NoListener, NodeAction,
+    can_edit_tree, clean_node_name, clean_space_key, delete_notice, drop_body, list_step_body, node_menu, space_choices, text, tree_edit_phrase, ApiError, Config, Core, DropWhere, Locale, Looking, NoListener, NodeAction,
     NodeKind, ScopeKind, SpaceTree, Storage, TreeEditError, MAX_NODE_NAME,
 };
 use serde_json::{json, Value};
@@ -135,8 +135,8 @@ fn spaces(tree: Value) -> Vec<SpaceTree> {
 /// no se conoce.
 #[test]
 fn the_menu_offers_what_each_node_and_role_can_do() {
-    use NodeAction::{Channel, Delete, Duplicate, MoveDown, MoveToSpace, MoveUp, NewFolder, NewList, OpenDocs, Rename, Sort};
-    assert_eq!(node_menu(NodeKind::Space, true), [OpenDocs, NewFolder, NewList, Rename, Channel, MoveUp, MoveDown, Sort, Delete]);
+    use NodeAction::{Channel, Color, Delete, Key, Duplicate, MoveDown, MoveToSpace, MoveUp, NewFolder, NewList, OpenDocs, Rename, Sort};
+    assert_eq!(node_menu(NodeKind::Space, true), [OpenDocs, NewFolder, NewList, Rename, Color, Key, Channel, MoveUp, MoveDown, Sort, Delete]);
     assert_eq!(node_menu(NodeKind::Folder, true), [OpenDocs, NewFolder, NewList, Rename, MoveUp, MoveDown, Duplicate, Sort, MoveToSpace, Delete]);
     assert_eq!(node_menu(NodeKind::List, true), [OpenDocs, Rename, Channel, MoveUp, MoveDown, MoveToSpace, Delete]);
     for kind in [NodeKind::Space, NodeKind::Folder, NodeKind::List] {
@@ -604,4 +604,36 @@ async fn reordering_asks_the_server_and_reloads_the_tree() {
         ]
     );
     assert_eq!(rig.reads("/api/v1/task-spaces/").await, 6, "cada cambio vuelve a leer el árbol");
+}
+
+/// Cambiar el color o la clave de un espacio manda el nombre con ello (el
+/// servidor lo pide), sólo si algo cambia, y una clave que el servidor
+/// rechazaría ni sale.
+///
+/// Roturas que atrapa: mandar el color sin el nombre; gastar una petición
+/// por el mismo color o la misma clave; dejar pasar una clave con
+/// mayúsculas, con `cac` o con una palabra que empieza por número; no
+/// minusculizar lo que se escribe.
+#[tokio::test]
+async fn a_space_color_and_key_go_with_its_name_and_only_when_they_change() {
+    let mut changed = space("a");
+    changed["key"] = json!("mi-clave");
+    let rig = rig_with(vec![space("a")], vec![changed]).await;
+    let tree = rig.core.tree();
+
+    tree.set_space_key("a", "  Mi-Clave ").await.unwrap();
+    tree.set_space_color("a", "#3B82F6").await.unwrap();
+    let patch = |body: Value| ("PATCH".to_string(), "/api/v1/task-spaces/a".to_string(), Some(body));
+    assert_eq!(rig.writes().await, [patch(json!({ "name": "Espacio a", "key": "mi-clave" })), patch(json!({ "name": "Espacio a", "color": "#3B82F6" }))]);
+
+    tree.set_space_key("a", "mi-clave").await.unwrap();
+    tree.set_space_color("a", "#20D9E8").await.unwrap();
+    tree.set_space_color("a", "no es un color").await.unwrap();
+    assert_eq!(rig.writes().await.len(), 2, "se mandó algo que no había que mandar");
+
+    for bad in ["", "cac", "1abc", "abc-12", "a--b", "-a", "con espacio", "ñu"] {
+        assert_eq!(clean_space_key(bad), Err(TreeEditError::InvalidKey), "{bad:?}");
+    }
+    assert_eq!(clean_space_key("abc-b2"), Ok("abc-b2".to_string()));
+    assert_eq!(tree.set_space_key("nope", "ok").await, Err(TreeEditError::NodeGone));
 }

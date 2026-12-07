@@ -278,3 +278,70 @@ mod tests {
         }
     }
 }
+
+/// Un aviso que esta sesión entregó al sistema.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Delivered {
+    pub title: String,
+    pub at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Lo que esta sesión entregó al sistema, lo más nuevo primero
+/// (`RegistroDeEntrega` en `NotificationPrefsDialog.tsx`). El sistema no
+/// contesta si lo enseñó, así que lo único que se puede decir es «entregado».
+#[derive(Debug, Clone, Default)]
+pub struct DeliveryLog {
+    entries: std::collections::VecDeque<Delivered>,
+}
+
+/// Cuántos se guardan: una sesión larga no puede crecer sin tope.
+pub const DELIVERY_LOG_CAP: usize = 50;
+
+impl DeliveryLog {
+    pub fn record(&mut self, title: &str, at: chrono::DateTime<chrono::Utc>) {
+        self.entries.push_front(Delivered { title: title.to_string(), at });
+        self.entries.truncate(DELIVERY_LOG_CAP);
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    pub fn entries(&self) -> impl Iterator<Item = &Delivered> {
+        self.entries.iter()
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod delivery_log_tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    /// Lo más nuevo va primero, el registro tiene tope y vaciar lo vacía.
+    ///
+    /// Roturas que atrapa: añadir al final (el último aviso al fondo); quitar
+    /// el tope (una sesión de días guarda todo); que vaciar deje algo.
+    #[test]
+    fn the_newest_goes_first_and_the_log_has_a_cap() {
+        let at = |minute| chrono::Utc.with_ymd_and_hms(2026, 12, 7, 12, minute, 0).unwrap();
+        let mut log = DeliveryLog::default();
+        log.record("first", at(0));
+        log.record("second", at(1));
+        assert_eq!(log.entries().map(|entry| entry.title.as_str()).collect::<Vec<_>>(), ["second", "first"]);
+        for n in 0..DELIVERY_LOG_CAP + 10 {
+            log.record(&format!("n{n}"), at(2));
+        }
+        assert_eq!(log.len(), DELIVERY_LOG_CAP);
+        assert_eq!(log.entries().next().unwrap().title, format!("n{}", DELIVERY_LOG_CAP + 9));
+        log.clear();
+        assert!(log.is_empty());
+    }
+}

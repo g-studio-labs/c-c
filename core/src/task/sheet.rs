@@ -213,6 +213,9 @@ pub struct TaskSheet {
     /// Si un cliente lee esta tarea: entonces lo que se comente lo lee él,
     /// salvo que se diga que es interno, y la pantalla tiene que decirlo.
     pub client_reads: bool,
+    /// Nadie del cliente la reportó (la levantó el equipo): un comentario
+    /// público suyo no le avisa a nadie (`TaskDetailDrawer.tsx`).
+    pub no_reporter: bool,
     /// Si tiene ramas, PRs o commits enlazados. Sin nada, la app de siempre
     /// no pinta el panel de desarrollo sino una línea: «Enlazar una PR»
     /// (`TaskGitPanel.tsx`).
@@ -234,6 +237,13 @@ pub struct TaskSheet {
 /// en `TaskDetailDrawer.tsx`).
 pub fn says_something(body: &str) -> bool {
     !body.trim().is_empty()
+}
+
+/// Si el comentario que se va a escribir no le avisaría a nadie: lo lee el
+/// cliente, no es interno y no hay quien reportara. Se dice **antes** de
+/// escribir, no al enviar: dónde va se decide con el cursor en blanco.
+pub fn reaches_no_one(client_reads: bool, no_reporter: bool, internal: bool) -> bool {
+    client_reads && no_reporter && !internal
 }
 
 /// Si un cliente lee la tarea: es de su proyecto y no se le ha escondido.
@@ -361,6 +371,7 @@ pub fn task_sheet(
             })
             .collect(),
         client_reads,
+        no_reporter: task.reporter_id.is_empty(),
         git: super::git_panel(detail.git.as_ref(), locale),
         git_linked: detail.git.as_ref().is_some_and(|git| !(git.branches.is_empty() && git.prs.is_empty() && git.commits.is_empty())),
         goal_id: task.goal_id.clone().filter(|id| !id.is_empty()),
@@ -841,4 +852,22 @@ mod tests {
         assert!(!can_change_comment(noted, Some(&viewer("u1", false))) && !can_change_comment(noted, Some(&viewer("u9", true))));
     }
 
+}
+
+#[cfg(test)]
+mod reaches_no_one_tests {
+    use super::reaches_no_one;
+
+    /// Sólo avisa lo que lee el cliente, es público y no tiene reportero.
+    ///
+    /// Roturas que atrapa: avisar en una nota interna (nadie espera aviso
+    /// ahí) o en una tarea sin cliente; no avisar cuando sí hay un reportero
+    /// al que le llega.
+    #[test]
+    fn only_a_public_comment_on_a_client_task_without_a_reporter_reaches_no_one() {
+        assert!(reaches_no_one(true, true, false));
+        assert!(!reaches_no_one(true, true, true));
+        assert!(!reaches_no_one(false, true, false));
+        assert!(!reaches_no_one(true, false, false));
+    }
 }

@@ -1830,7 +1830,7 @@ mod tests {
     #[gpui_kit::test]
     fn being_rung(cx: &mut TestAppContext) {
         let server = server();
-        server.mount(Mock::given(method("DELETE")).and(path("/api/v1/task-spaces/a/voice/ring/u2")).respond_with(ok(json!(null))));
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/task-spaces/a/voice/ring/u2/decline")).respond_with(ok(json!(null))));
         let (window, engine) = open(&server, cx);
         let played = ring_player(cx);
         wait_until(cx, "el árbol", |cx| on_screen(window, "tree-a", cx));
@@ -1849,7 +1849,7 @@ mod tests {
 
         click(window, "voice-incoming-decline", cx);
         wait_until(cx, "sin tarjeta", |cx| !on_screen(window, "voice-incoming", cx));
-        wait_until(cx, "se lo dice a Luis", |_| requests(&server, "DELETE", "/api/v1/task-spaces/a/voice/ring/u2") == 1);
+        wait_until(cx, "se lo dice a Luis", |_| requests(&server, "POST", "/api/v1/task-spaces/a/voice/ring/u2/decline") == 1);
         assert_eq!(played.1.lock().unwrap().last().copied(), Some(None));
 
         ring_from_luis(cx);

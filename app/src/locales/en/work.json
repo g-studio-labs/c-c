@@ -67,7 +67,8 @@
     "spaceKey": "Key: {{key}}",
     "spaceKeyTitle": "Space key",
     "spaceKeyHint": "How its tasks are named in a commit or a branch: {{key}}-12. Lowercase with hyphens. The previous key is still accepted, so commits that already cite it keep linking.",
-    "spaceKeySaved": "The key is now {{key}}"
+    "spaceKeySaved": "The key is now {{key}}",
+    "spaceKeyInvalid": "Use lowercase letters, numbers and hyphens, starting each word with a letter (up to {{max}} characters). “cac” is taken."
   },
   "myWork": {
     "title": "My work",
