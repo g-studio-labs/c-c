@@ -3631,7 +3631,7 @@ fn tool_defs() -> Value {
                     "orgId": { "type": "string", "description": "Optional, for `person`: the organization of the conversation, when you share more than one with them." },
                     "text": { "type": "string", "description": "Markdown, up to 8000 characters." },
                     "replyToId": { "type": "string", "description": "Optional. A message id from read_messages, in the same channel or conversation, to answer it with a quote." },
-                    "files": { "type": "array", "items": { "type": "string" }, "description": "Optional. Local paths (up to 10) of files to attach: images, PDF, office documents, audio, video, zip or csv, up to 30 MB each. They are uploaded the way the app's composer does and appear in the message as images or file links; images are compressed first. Needs `chat:write` too." },
+                    "files": { "type": "array", "items": { "type": "string" }, "description": "Optional. Absolute local paths (up to 10) of files to attach: images, PDF, office documents, audio, video, zip or csv, up to 30 MB each. They are uploaded as they are, the way the app's composer does, and appear in the message as images or file links. Needs `chat:write` too." },
                     "dryRun": { "type": "boolean" }
                 },
                 "required": ["text"]
@@ -5879,7 +5879,11 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             // existe o no se puede adjuntar falla sin haber subido los otros.
             let mut loaded = vec![];
             for f in &files {
-                loaded.push(load_source(&AttachmentSource::Path(std::path::PathBuf::from(f)))?);
+                let p = std::path::PathBuf::from(f);
+                if !p.is_absolute() {
+                    return Err(format!("{f}: `files` takes absolute paths"));
+                }
+                loaded.push(load_source(&AttachmentSource::Path(p))?);
             }
             if arg_bool(args, "dryRun") {
                 return dry_run(cfg, "chat:write", Ok(json!({})));
