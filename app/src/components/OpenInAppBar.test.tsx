@@ -86,13 +86,17 @@ describe("la barra «Abrir en la app»", () => {
   });
 
   it("sólo sale donde la nativa abre algo: en un servidor o en /tasks a secas, no", () => {
-    for (const path of ["/servers/x/backups", "/tasks", "/call/abc"]) {
+    for (const path of ["/servers/x/backups", "/tasks", "/call"]) {
       mount(path);
       expect(screen.queryByRole("region"), path).toBeNull();
       cleanup();
     }
-    mount("/tasks?doc=space:s1&tab=runbook");
-    expect(screen.getByRole("region")).toBeTruthy();
+    // La nativa entra a una reunión por su enlace (command-and-control-655).
+    for (const path of ["/tasks?doc=space:s1&tab=runbook", "/call/abc"]) {
+      mount(path);
+      expect(screen.getByRole("region"), path).toBeTruthy();
+      cleanup();
+    }
   });
 
   it("en Mi trabajo sí: un cac://my-work lleva allí", () => {
