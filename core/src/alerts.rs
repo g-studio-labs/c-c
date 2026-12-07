@@ -48,6 +48,11 @@ impl AlertText {
         Self::key(key, vars)
     }
 
+    /// Why a gesture failed: the server's known reason, else `fallback_key`.
+    pub fn failure(fallback_key: &str, error: &crate::error::ApiError) -> Self {
+        Self::key(&crate::texts::error_key(error, fallback_key), &[])
+    }
+
     fn plain(text: impl Into<String>) -> Self {
         Self { key: String::new(), vars: Vec::new(), plain: text.into() }
     }
@@ -58,6 +63,12 @@ impl AlertText {
         }
         let vars: Vec<(&str, &str)> = self.vars.iter().map(|var| (var.name.as_str(), var.value.as_str())).collect();
         text_with(locale, &self.key, &vars)
+    }
+}
+
+impl Core {
+    pub(crate) fn tell_failure(&self, fallback_key: &str, error: &crate::error::ApiError) {
+        self.inner.listener.toast(AlertText::failure(fallback_key, error));
     }
 }
 

@@ -190,6 +190,21 @@ const OFFLINE_KEY: &str = "nav:panel.serverStatus.offline";
 /// qué estaba haciendo (entrar, cambiar la contraseña), y si no con la frase
 /// del servidor: uno más nuevo puede inventar un código que esta versión no
 /// conoce, y su frase en inglés es mejor que la etiqueta cruda.
+pub fn error_key(error: &ApiError, fallback_key: &str) -> String {
+    match error {
+        ApiError::Network(_) => OFFLINE_KEY.to_string(),
+        ApiError::Server { code, .. } => {
+            let known = format!("errors:{code}");
+            if !code.is_empty() && embedded().lookup(Locale::En, &known).is_some() {
+                known
+            } else {
+                fallback_key.to_string()
+            }
+        }
+        _ => fallback_key.to_string(),
+    }
+}
+
 pub fn error_phrase(locale: Locale, error: &ApiError, fallback_key: Option<&str>) -> String {
     match error {
         ApiError::Network(_) => text(locale, OFFLINE_KEY),

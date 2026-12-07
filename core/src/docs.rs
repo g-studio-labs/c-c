@@ -195,7 +195,10 @@ impl DocDecision {
                 link: Some(format!("/tasks?task={id}")),
             },
             ("message", _) => DecisionOrigin {
-                text: crate::texts::text_with(locale, "work:decisions.fromMessage", &[("where", title.unwrap_or(""))]),
+                text: match title {
+                    Some(place) => crate::texts::text_with(locale, "work:decisions.fromMessage", &[("where", place)]),
+                    None => crate::texts::text(locale, "work:decisions.fromMessageUntitled"),
+                },
                 from_task: false,
                 from_message: true,
                 link: None,
@@ -837,6 +840,17 @@ impl Docs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Una decisión de un mensaje sin título de canal no deja un «#» solo.
+    ///
+    /// Roturas que atrapa: volver a rellenar el hueco con una cadena vacía.
+    #[test]
+    fn a_message_decision_without_a_title_has_no_dangling_hash() {
+        let decision = DocDecision { origin: "message".into(), ..Default::default() };
+        assert!(!decision.origin(Locale::Es).text.contains('#'));
+        let titled = DocDecision { origin_title: Some("Producto".into()), ..decision };
+        assert!(titled.origin(Locale::Es).text.ends_with("#Producto"));
+    }
 
     /// Los adjuntos de un documento se suben a su ruta, no a la de una tarea
     /// ni a la de una nota, y lo que contesta el servidor se lee tal cual.

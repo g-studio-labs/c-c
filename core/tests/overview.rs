@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use cac_core::{Config, Core, NoListener, ServerEvent, Storage};
+use cac_core::{AlertText, Config, Core, Listener, NoListener, ServerEvent, Session, Storage};
 use serde_json::{json, Value};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -230,4 +230,29 @@ async fn a_read_that_was_waiting_is_dropped_if_the_overview_is_left() {
     rig.core.overview().leave();
     tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
     assert!(asked(&rig.server, "/api/v1/reports/").await.is_empty());
+}
+
+#[derive(Default)]
+struct Told(Mutex<Vec<String>>);
+
+impl Listener for Told {
+    fn session_changed(&self, _session: Option<Session>) {}
+    fn toast(&self, line: AlertText) {
+        self.0.lock().unwrap().push(line.key);
+    }
+}
+
+/// Si el servidor no deja quitar un fijado, la fila vuelve y se dice por qué.
+///
+/// Roturas que atrapa: tirar el error del DELETE (la fila desaparece, vuelve
+/// y nadie dice nada); decirlo dos veces al pasar por el gesto del menú.
+#[tokio::test]
+async fn a_pin_the_server_will_not_remove_is_told() {
+    let told = Arc::new(Told::default());
+    let server = MockServer::start().await;
+    Mock::given(method("DELETE")).and(path("/api/v1/pins/p1")).respond_with(ResponseTemplate::new(500).set_body_json(json!({ "success": false, "error": { "code": "boom", "message": "x" } }))).expect(1).mount(&server).await;
+    let core = Core::new(Config::new(front(&server.uri())), Arc::new(MemoryStorage::default()), told.clone()).unwrap();
+    core.sign_in(serde_json::from_value(json!({ "id": "u1", "username": "ana" })).unwrap(), "access".into(), "refresh".into()).unwrap();
+    assert!(core.overview().unpin("p1").await.is_err());
+    assert_eq!(*told.0.lock().unwrap(), ["common:admin.live.unpinFailed"]);
 }
