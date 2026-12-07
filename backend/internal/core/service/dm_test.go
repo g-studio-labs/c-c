@@ -189,6 +189,46 @@ func TestAWithdrawnLineLeavesTheThread(t *testing.T) {
 	}
 }
 
+// A withdrawn direct line comes back as a tombstone only when asked
+// (command-and-control-548): no body, with the date, signed as the agent's when
+// an agent wrote it.
+//
+// Breakages it catches: filtering the withdrawn line even when asked, keeping
+// its body, not signing the agent, or the plain read starting to carry
+// tombstones (Tauri would draw them empty).
+func TestAWithdrawnDirectLineLeavesATombstoneOnlyWhenAsked(t *testing.T) {
+	db, cleanup := dmDB(t)
+	defer cleanup()
+	repo := repository.NewDMRepository(db)
+	svc := NewDMService(repo, nil)
+
+	c, _ := repo.OpenWith("org-1", "u-ana", "u-bea")
+	agent, _ := svc.ReplyVia(domain.ViaMCP, c.ID, "u-ana", "secret from the agent", "")
+	person, _ := svc.Post(c.ID, "u-ana", "secret from the person")
+	for _, m := range []*domain.DMMessage{agent, person} {
+		if err := svc.Withdraw(c.ID, m.ID, "u-ana", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	plain, err := svc.List(c.ID, "u-ana", time.Time{}, 50)
+	if err != nil || len(plain) != 0 {
+		t.Fatalf("the plain read carried %d withdrawn lines, %v", len(plain), err)
+	}
+	with, err := svc.ListWithTombstones(c.ID, "u-ana", time.Time{}, 50)
+	if err != nil || len(with) != 2 {
+		t.Fatalf("tombstones: %d, %v", len(with), err)
+	}
+	for _, m := range with {
+		if m.Body != "" || m.WithdrawnAt == nil {
+			t.Fatalf("tombstone with body %q or without a date", m.Body)
+		}
+		if m.WithdrawnByAgent != (m.ID == agent.ID) {
+			t.Fatalf("agent signature wrong on %s: %v", m.ID, m.WithdrawnByAgent)
+		}
+	}
+}
+
 // Somebody else's conversation never appears in your list, whatever org you are
 // in. This is the read that would leak a whole thread rather than one message.
 func TestYourListOnlyHasYourConversations(t *testing.T) {
@@ -235,7 +275,7 @@ func dmDB(t *testing.T) (*gorm.DB, func()) {
 		t.Fatal(err)
 	}
 	if err := db.AutoMigrate(&domain.User{}, &domain.OrgMembership{},
-		&domain.DMConversation{}, &domain.DMMessage{}, &domain.DMRead{}, &domain.DMAttachment{}); err != nil {
+		&domain.DMConversation{}, &domain.DMMessage{}, &domain.DMRead{}, &domain.DMAttachment{}, &domain.ChatReaction{}); err != nil {
 		t.Fatal(err)
 	}
 	// Ana, Bea and Carla work together; the stranger is somewhere else.

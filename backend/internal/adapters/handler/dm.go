@@ -81,7 +81,11 @@ func (h *taskHandler) ListDMMessages(w http.ResponseWriter, r *http.Request) {
 			before = t
 		}
 	}
-	msgs, err := h.dms.List(chi.URLParam(r, "id"), user.UserID, before,
+	list := h.dms.List
+	if r.URL.Query().Get("withTombstones") == "1" {
+		list = h.dms.ListWithTombstones
+	}
+	msgs, err := list(chi.URLParam(r, "id"), user.UserID, before,
 		atoiDefault(r.URL.Query().Get("limit"), 50))
 	if mapDMError(w, err) {
 		return

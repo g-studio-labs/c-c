@@ -91,13 +91,26 @@ func (r *DMRepository) FindConversation(id string) (*domain.DMConversation, erro
 // out of the soft-delete scope silently — the omission that once left withdrawn
 // comments on screen.
 func (r *DMRepository) List(conversationID string, before time.Time, limit int) ([]domain.DMMessageResponse, error) {
+	return r.list(conversationID, before, limit, false)
+}
+
+// ListWithTombstones es List, pero un mensaje retirado vuelve como lápida en su
+// sitio: sin cuerpo, con `withdrawnAt` y si lo escribió un agente
+// (command-and-control-548).
+func (r *DMRepository) ListWithTombstones(conversationID string, before time.Time, limit int) ([]domain.DMMessageResponse, error) {
+	return r.list(conversationID, before, limit, true)
+}
+
+func (r *DMRepository) list(conversationID string, before time.Time, limit int, tombstones bool) ([]domain.DMMessageResponse, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
 	q := r.db.Table("dm_messages m").
 		Select(`m.id, m.conversation_id, m.author_user_id,
 			COALESCE((SELECT `+nombreVisible+` FROM users WHERE id = m.author_user_id), '') AS author_name,
-			m.via, m.body, m.created_at, m.updated_at,
+			m.via, CASE WHEN m.deleted_at IS NULL THEN m.body ELSE '' END AS body,
+			m.deleted_at AS withdrawn_at, (m.deleted_at IS NOT NULL AND m.created_via = 'mcp') AS withdrawn_by_agent,
+			m.created_at, m.updated_at,
 			m.reply_to_id, COALESCE((SELECT `+nombreVisible+` FROM users WHERE id = r.author_user_id), '') AS reply_author,
 			COALESCE(LEFT(r.body, 400),'') AS reply_body, (r.id IS NULL OR r.deleted_at IS NOT NULL) AS reply_withdrawn`).
 		Joins("LEFT JOIN users u ON u.id = m.author_user_id").
@@ -105,7 +118,10 @@ func (r *DMRepository) List(conversationID string, before time.Time, limit int) 
 		// Ver domain/reply.go.
 		Joins("LEFT JOIN dm_messages r ON r.id = m.reply_to_id").
 		Joins("LEFT JOIN users ru ON ru.id = r.author_user_id").
-		Where("m.conversation_id = ? AND m.deleted_at IS NULL", conversationID)
+		Where("m.conversation_id = ?", conversationID)
+	if !tombstones {
+		q = q.Where("m.deleted_at IS NULL")
+	}
 	if !before.IsZero() {
 		q = q.Where("m.created_at < ?", before)
 	}

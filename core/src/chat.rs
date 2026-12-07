@@ -107,8 +107,8 @@ impl From<DmMessage> for ThreadMessage {
     fn from(message: DmMessage) -> Self {
         Self {
             system: false,
-            withdrawn: false,
-            withdrawn_by_agent: false,
+            withdrawn: message.withdrawn_at.is_some(),
+            withdrawn_by_agent: message.withdrawn_by_agent,
             id: message.id,
             author_user_id: message.author_user_id,
             author_name: message.author_name,
@@ -301,7 +301,7 @@ pub(crate) fn query_escaped(value: &str) -> String {
 pub(crate) fn page_path(conversation: &Conversation, before: Option<&str>) -> String {
     let mut path = match conversation {
         Conversation::Channel { space_id } => format!("/api/v1/task-spaces/{space_id}/chat?limit={THREAD_PAGE}&withTombstones=1"),
-        Conversation::Direct { conversation_id } => format!("/api/v1/dm/{conversation_id}/messages?limit={THREAD_PAGE}"),
+        Conversation::Direct { conversation_id } => format!("/api/v1/dm/{conversation_id}/messages?limit={THREAD_PAGE}&withTombstones=1"),
     };
     if let Some(before) = before {
         path.push_str("&before=");
@@ -1843,12 +1843,12 @@ mod tests {
         let channel = Conversation::Channel { space_id: "s1".into() };
         let direct = Conversation::Direct { conversation_id: "c1".into() };
         assert_eq!(page_path(&channel, None), "/api/v1/task-spaces/s1/chat?limit=50&withTombstones=1");
-        assert_eq!(page_path(&direct, None), "/api/v1/dm/c1/messages?limit=50");
+        assert_eq!(page_path(&direct, None), "/api/v1/dm/c1/messages?limit=50&withTombstones=1");
         assert_eq!(
             page_path(&channel, Some("2026-10-15T10:00:00.123456789+02:00")),
             "/api/v1/task-spaces/s1/chat?limit=50&withTombstones=1&before=2026-10-15T10%3A00%3A00.123456789%2B02%3A00"
         );
-        assert_eq!(page_path(&direct, Some("2026-10-15T10:00:00.1Z")), "/api/v1/dm/c1/messages?limit=50&before=2026-10-15T10%3A00%3A00.1Z");
+        assert_eq!(page_path(&direct, Some("2026-10-15T10:00:00.1Z")), "/api/v1/dm/c1/messages?limit=50&withTombstones=1&before=2026-10-15T10%3A00%3A00.1Z");
         assert_eq!(read_path(&channel), "/api/v1/task-spaces/s1/chat/read");
         assert_eq!(read_path(&direct), "/api/v1/dm/c1/read");
     }
@@ -2015,6 +2015,13 @@ mod tests {
         let english = thread_lines(&channel, Some("u1"), Locale::En, &mexico());
         assert_eq!(english[1].tombstone.as_deref(), Some("Withdrawn by N-u1's agent"));
         assert!(page_path(&Conversation::Channel { space_id: "s".into() }, None).contains("withTombstones=1"));
+        assert!(page_path(&Conversation::Direct { conversation_id: "c".into() }, None).contains("withTombstones=1"));
+        let wire: DmMessage = serde_json::from_str(
+            r#"{"id":"d1","conversationId":"c","authorUserId":"u1","body":"","createdAt":"2026-10-15T15:00:00Z","updatedAt":"2026-10-15T15:00:00Z","withdrawnAt":"2026-10-15T16:00:00Z","withdrawnByAgent":true}"#,
+        )
+        .unwrap();
+        let thread = ThreadMessage::from(wire);
+        assert!(thread.withdrawn && thread.withdrawn_by_agent);
     }
 
     /// El día de la raya.
