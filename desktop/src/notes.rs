@@ -284,9 +284,27 @@ impl NotesView {
             ("delete", tr(cx, "work:notes.delete"), Lucide::Trash),
         ];
         let danger = theme.danger;
+        // Una nota se arrastra para ordenarla, o para meterla en otra
+        // (`TreeDnd` en `Notes.tsx`); soltarla junto a una de la raíz la saca.
+        let lifted = crate::reorder::LiftedRow { scope: crate::reorder::Scope::Note, kind: cac_core::NodeKind::List, id: row.id.clone(), label: SharedString::from(title.clone()) };
+        let zones = {
+            let (checked, target) = (row.id.clone(), row.id.clone());
+            crate::reorder::drop_zones(
+                &row.id,
+                crate::reorder::Scope::Note,
+                true,
+                move |lifted, at, cx| Backend::core(cx).notes().can_drop(&lifted.id, &checked, at),
+                move |lifted, at, _, cx| {
+                    let (note, target) = (lifted.id.clone(), target.clone());
+                    Backend::run(cx, move |core| async move { core.notes().drop_note(&note, &target, at).await });
+                },
+                cx,
+            )
+        };
         div()
             .id(SharedString::from(format!("note-{id}")))
             .test_support()
+            .relative()
             .group(group.clone())
             .h(px(28.))
             .flex()
@@ -303,6 +321,8 @@ impl NotesView {
                 let id = open_id.clone();
                 Backend::run(cx, move |core| async move { core.notes().open(&id).await });
             })
+            .on_drag(lifted, |lifted, _, _, cx| cx.new(|_| lifted.clone()))
+            .child(zones)
             .child(
                 div()
                     .id(SharedString::from(format!("note-toggle-{id}")))

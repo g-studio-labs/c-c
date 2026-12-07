@@ -126,7 +126,7 @@ pub use doc_edit::{close_window_question, doc_editor_side_by_side, DocAsk, DocCo
 pub use doc_header::{changes_note_is_said, DocChangesRequested, DocHeader, DocInfo};
 pub use node_channel::{channel_inherited_from, delivering_into, free_projects, ChannelRules, OpenedChannel};
 pub use notes_export::{export_files, export_stem, fresh_export_dir, notes_export_folder, ExportFile, NotesExport, NOTES_EXPORT_ATTACHMENTS};
-pub use notes::{note_link_target, note_rows, Note, NoteAsk, NoteAttachment, NoteConflict, NoteDetail, NoteEdit, NoteLeave, NoteLink, NoteProblem, NoteRow, NoteSearch, NoteTrash, NoteTrashItem, NoteTreeItem, Notes, NotesState};
+pub use notes::{note_link_target, note_rows, sync_page_titles, Note, NoteAsk, NoteAttachment, NoteConflict, NoteDetail, NoteEdit, NoteLeave, NoteLink, NoteProblem, NoteRow, NoteSearch, NoteTrash, NoteTrashItem, NoteTreeItem, Notes, NotesState};
 pub use doc_points::{parse_points, point_chip, point_hash, DocPoint, PointWarning};
 pub use doc_responses::{
     validate_member_reply, validate_roster, ConsensusAmend, ConsensusVote, MemberPoint, MemberPointMessage, MemberPoints, PointAttachment, PointAuthor, PointConsensus, PointWait, PublicPoint, SetPoint, ShareMode,
@@ -137,7 +137,7 @@ pub use browser_sign_in::{challenge_of, pkce_pair, random_state, BrowserDevice, 
 pub use app_link::{app_link, app_route, launch_landing, web_url, AppLink, Landing, LinkOpened};
 pub use doc_links::{doc_link, heading_slug, DocJump, DocLink, DocLinkFailure};
 pub use doc_pages::{DocBacklink, DocBacklinkRow, DocPage, DocPageCrumb, DocPageItem, DocPageLink, DocPageRow, DocPageView};
-pub use doc_manage::{doc_share_message, fold_diff, FoldedRow, move_targets, page_diff, share_title_and_link, DocPageVersion, MoveTarget, PageDiffKind, PageDiffLine, ShareDestination, ShareWhat};
+pub use doc_manage::{doc_share_message, drop_page_body, fold_diff, FoldedRow, move_targets, page_diff, share_title_and_link, DocPageVersion, MoveTarget, PageDiffKind, PageDiffLine, ShareDestination, ShareWhat};
 pub use doc_reading::{decision_record_link, doc_active_entry, doc_headings, doc_pieces, DocEntryPlace, DocHeading, DocPiece, DocPieceEnd};
 pub use docs_panel::{doc_index, DocIndex, DocIndexRow, DocTreeItem, DocTreeRow};
 pub use repo_docs::{RepoDoc, RepoDocEntry, RepoDocsGroup};
@@ -214,10 +214,10 @@ pub use requests::{
     because_line, build_answer, class_is_shadow, class_label, elsewhere_label, request_outcome, waiting_label, ActionRecord, AgentRequest, AnswerDraft, AuthorityRule, rule_change, rule_replacement, RuleChange, MisroutedReason, PolicyMode, RequestContext, RequestMisrouted, RequestAnswer, RequestBody, RequestFile, RequestFileSlot, RequestFilter, RequestKind, RequestOption, RequestPaging, RequestPerson, RequestScope, RequestStatus, RequestStatusFilter,
     RequestTask, Requests, RequestsElsewhere, RequestsState, Screenshot,
 };
-pub use prefs::{first_spoken, folds_panel, is_dark, mutes_call, opens_search, rail_slot, unread_step, shortcut_text, KeysHeld, ThemePreference, WorkLayout};
+pub use prefs::{first_spoken, folds_panel, is_dark, mutes_call, opens_note_search, opens_search, rail_slot, unread_step, shortcut_text, KeysHeld, ThemePreference, WorkLayout};
 pub use session::Session;
 pub use tree::{
-    can_edit_tree, clean_node_name, clean_space_key, MAX_SPACE_KEY, SPACE_COLORS, delete_notice, find_list, list_step_body, node_menu, space_choices, tree_edit_phrase, DeleteNotice, NodeAction, TreeEditError, MAX_NODE_NAME,
+    can_edit_tree, clean_node_name, clean_space_key, MAX_SPACE_KEY, SPACE_COLORS, delete_notice, drop_body, find_list, list_step_body, node_menu, space_choices, tree_edit_phrase, DeleteNotice, DropWhere, NodeAction, TreeEditError, MAX_NODE_NAME,
 };
 pub use tree::{doc_key, find_folder, list_pinned_line, folder_list_ids, node_name, DocMark, FolderTree, ListSummary, SpacePerson, SpaceTree, Tree, TreeState};
 pub use tree_rows::{filter_tree, tree_rows, tree_rows_matching, TreeRow};

@@ -194,6 +194,27 @@ fn move_body(pages: &[DocPageItem], moving: &str, parent: Option<&str>) -> serde
     body
 }
 
+/// El cuerpo de soltar `dragged` sobre `target`: antes o después, hermana
+/// suya; dentro, al final de sus hijas. `None` si el gesto no vale: sobre sí
+/// misma, sobre algo de lo que cuelga de ella, o sobre una página que no está.
+pub fn drop_page_body(pages: &[DocPageItem], dragged: &str, target: &str, at: crate::tree::DropWhere) -> Option<serde_json::Value> {
+    use crate::tree::DropWhere;
+    let target_page = pages.iter().find(|page| page.id == target)?;
+    pages.iter().find(|page| page.id == dragged)?;
+    let mut ancestor = Some(target_page);
+    while let Some(page) = ancestor {
+        if page.id == dragged {
+            return None;
+        }
+        ancestor = page.parent_id.as_deref().and_then(|parent| pages.iter().find(|candidate| candidate.id == parent));
+    }
+    Some(match at {
+        DropWhere::Inside => move_body(pages, dragged, Some(target)),
+        DropWhere::Before => serde_json::json!({ "parentId": target_page.parent_id, "beforeId": target }),
+        DropWhere::After => serde_json::json!({ "parentId": target_page.parent_id, "afterId": target }),
+    })
+}
+
 /// Qué parte de un documento se manda a una conversación.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShareWhat {
@@ -278,6 +299,18 @@ impl Docs {
     pub async fn move_page(&self, page_id: &str, parent: Option<&str>) -> Result<(), ApiError> {
         let Some(base) = self.doc_path() else { return Ok(()) };
         let body = move_body(&self.state().pages, page_id, parent);
+        self.core.call_ok("POST", &format!("{base}/pages/{page_id}/move"), Some(body)).await?;
+        self.reload_pages().await;
+        if self.state().page_id.as_deref() == Some(page_id) {
+            self.load_page(page_id).await;
+        }
+        Ok(())
+    }
+
+    /// Suelta una página sobre otra: antes, después o dentro.
+    pub async fn drop_page(&self, page_id: &str, target_id: &str, at: crate::tree::DropWhere) -> Result<(), ApiError> {
+        let Some(base) = self.doc_path() else { return Ok(()) };
+        let Some(body) = drop_page_body(&self.state().pages, page_id, target_id, at) else { return Ok(()) };
         self.core.call_ok("POST", &format!("{base}/pages/{page_id}/move"), Some(body)).await?;
         self.reload_pages().await;
         if self.state().page_id.as_deref() == Some(page_id) {
@@ -497,6 +530,25 @@ mod tests {
         assert_eq!(move_body(&pages, "c", Some("a")), serde_json::json!({ "parentId": "a", "afterId": "b" }));
         assert_eq!(move_body(&pages, "b", None), serde_json::json!({ "parentId": null, "afterId": "d" }));
         assert_eq!(move_body(&pages, "a", Some("d")), serde_json::json!({ "parentId": "d" }));
+    }
+
+    /// Soltar sobre una página la ordena junto a ella o dentro, y no deja
+    /// meter una página en lo que cuelga de ella.
+    ///
+    /// Roturas que atrapa: «dentro» sin colgarla al final; perder la madre de
+    /// la destinataria al soltar al lado; aceptar un ciclo.
+    #[test]
+    fn dropping_a_page_orders_it_beside_or_inside_and_never_into_itself() {
+        use crate::tree::DropWhere::*;
+        let pages = [item("a", None, "A"), item("b", Some("a"), "B"), item("c", Some("a"), "C"), item("d", None, "D")];
+        assert_eq!(drop_page_body(&pages, "d", "c", Before), Some(serde_json::json!({ "parentId": "a", "beforeId": "c" })));
+        assert_eq!(drop_page_body(&pages, "d", "b", After), Some(serde_json::json!({ "parentId": "a", "afterId": "b" })));
+        assert_eq!(drop_page_body(&pages, "c", "d", Before), Some(serde_json::json!({ "parentId": null, "beforeId": "d" })));
+        assert_eq!(drop_page_body(&pages, "d", "a", Inside), Some(serde_json::json!({ "parentId": "a", "afterId": "c" })));
+        assert_eq!(drop_page_body(&pages, "a", "c", Inside), None);
+        assert_eq!(drop_page_body(&pages, "a", "b", After), None);
+        assert_eq!(drop_page_body(&pages, "a", "a", Before), None);
+        assert_eq!(drop_page_body(&pages, "a", "nope", Before), None);
     }
 
     /// El mensaje lleva el título y un enlace por id (la página), por clave

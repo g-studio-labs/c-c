@@ -69,6 +69,7 @@ mod platform;
 mod save_to_op;
 mod system;
 mod prompt;
+mod reorder;
 mod shell;
 #[cfg(unix)]
 mod single_instance;

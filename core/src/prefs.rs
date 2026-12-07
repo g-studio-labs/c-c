@@ -52,6 +52,12 @@ pub fn opens_search(key: &str, held: KeysHeld) -> bool {
     held.secondary && !held.shift && !held.alt && key.eq_ignore_ascii_case("k")
 }
 
+/// Si esa pulsación abre la búsqueda de Notas: ⌘P o Ctrl+P, sin nada más
+/// (`Notes.tsx`).
+pub fn opens_note_search(key: &str, held: KeysHeld) -> bool {
+    held.secondary && !held.shift && !held.alt && key.eq_ignore_ascii_case("p")
+}
+
 /// Hacia dónde mueve esa pulsación entre las conversaciones con algo sin
 /// leer: Alt+↑ a la anterior (−1), Alt+↓ a la siguiente (1), sin nada más.
 pub fn unread_step(key: &str, held: KeysHeld) -> Option<i32> {
@@ -220,6 +226,15 @@ mod tests {
         assert!(!opens_search("k", held(true, true, false)));
         assert!(!opens_search("k", held(true, false, true)));
         assert!(!opens_search("j", held(true, false, false)));
+    }
+
+    #[test]
+    fn only_the_plain_secondary_p_opens_the_note_search() {
+        let held = |secondary, shift, alt| KeysHeld { secondary, shift, alt };
+        assert!(opens_note_search("p", held(true, false, false)));
+        assert!(!opens_note_search("p", held(false, false, false)));
+        assert!(!opens_note_search("p", held(true, true, false)));
+        assert!(!opens_note_search("k", held(true, false, false)));
     }
 
     use super::*;
