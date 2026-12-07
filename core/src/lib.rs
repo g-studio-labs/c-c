@@ -35,6 +35,7 @@ pub mod doc_responses;
 pub mod doc_share;
 pub mod decisions;
 pub mod docs;
+pub mod incidents;
 pub mod docs_panel;
 pub mod repo_docs;
 pub mod events;
@@ -140,7 +141,8 @@ pub use docs_panel::{doc_index, DocIndex, DocIndexRow, DocTreeItem, DocTreeRow};
 pub use repo_docs::{RepoDoc, RepoDocEntry, RepoDocsGroup};
 pub use decisions::{toggle_link, DecisionDraft, LinkChoice, LinkKind};
 pub use search::{search_ready, search_route, search_sections, snippet_parts, SearchHit, SearchKind, SearchResults, SearchRow, SearchSection, SnippetPart, SEARCH_MIN_CHARS};
-pub use docs::{doc_blocks, DocBlock, DocDecision, DocSection, DocTab, DocTarget, Docs, DocsState, DOC_TABS};
+pub use incidents::{IncidentCommit, IncidentDetail};
+pub use docs::{doc_blocks, DocBlock, DecisionOrigin, DocDecision, DocSection, DocTab, DocTarget, Docs, DocsState, DOC_TABS, DOC_TEMPLATES};
 pub use error::ApiError;
 pub use events::{Listener, NoListener};
 pub use mywork::{
@@ -212,7 +214,7 @@ pub use session::Session;
 pub use tree::{
     can_edit_tree, clean_node_name, delete_notice, find_list, list_step_body, node_menu, space_choices, tree_edit_phrase, DeleteNotice, NodeAction, TreeEditError, MAX_NODE_NAME,
 };
-pub use tree::{doc_key, find_folder, folder_list_ids, node_name, DocMark, FolderTree, ListSummary, SpacePerson, SpaceTree, Tree, TreeState};
+pub use tree::{doc_key, find_folder, list_pinned_line, folder_list_ids, node_name, DocMark, FolderTree, ListSummary, SpacePerson, SpaceTree, Tree, TreeState};
 pub use tree_rows::{filter_tree, tree_rows, tree_rows_matching, TreeRow};
 pub use storage::{FileStorage, Storage};
 pub use stream::{backoff, parse_frame, Connection, ConnectionState, FrameBuffer, ServerEvent, Stream};

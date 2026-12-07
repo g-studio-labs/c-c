@@ -315,7 +315,7 @@ async fn opening_a_channel_reads_its_last_page_and_marks_it_read() {
     assert_eq!(state.messages[1].body, "buenas");
 
     let asked = requests(&rig.server, "GET", CHAT_A).await;
-    assert_eq!(asked.iter().map(|request| request.url.query().unwrap_or("").to_string()).collect::<Vec<_>>(), ["limit=50"]);
+    assert_eq!(asked.iter().map(|request| request.url.query().unwrap_or("").to_string()).collect::<Vec<_>>(), ["limit=50&withTombstones=1"]);
     assert_eq!(hits(&rig.server, "POST", READ_A).await, 1);
     // En el acto, sin esperar a que el servidor vuelva a contar.
     assert_eq!(unread_of(&rig.core, "a"), 0);
