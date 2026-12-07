@@ -161,20 +161,31 @@ function KindBody({ request: r }: { request: AgentRequest }) {
           <Field label={t("work:requests.where")}>
             <span><RequestText text={b.where ?? ""} /></span>
           </Field>
-          <Field label={t("work:requests.command")}>
-            <div className="flex items-start gap-2">
-              <pre className="min-w-0 flex-1 overflow-x-auto rounded-md bg-muted p-3"><RequestText text={b.command ?? ""} /></pre>
-              <Button
-                variant="outline"
-                size="icon-sm"
-                aria-label={t("work:requests.copyCommand")}
-                title={t("work:requests.copyCommand")}
-                onClick={() => void copyText(b.command ?? "").then(() => toast.success(t("work:requests.commandCopied")))}
-              >
-                <Copy />
-              </Button>
-            </div>
-          </Field>
+          {(b.steps ?? []).length > 0 ? (
+            // Pasos a mano: una lista, sin estilo de código ni botón de copiar.
+            <Field label={t("work:requests.steps")}>
+              <ol className="list-decimal pl-5">
+                {(b.steps ?? []).map((s, i) => (
+                  <li key={i}><RequestText text={s} /></li>
+                ))}
+              </ol>
+            </Field>
+          ) : (
+            <Field label={t("work:requests.command")}>
+              <div className="flex items-start gap-2">
+                <pre className="min-w-0 flex-1 whitespace-pre-wrap break-words rounded-md bg-muted p-3"><RequestText text={b.command ?? ""} /></pre>
+                <Button
+                  variant="outline"
+                  size="icon-sm"
+                  aria-label={t("work:requests.copyCommand")}
+                  title={t("work:requests.copyCommand")}
+                  onClick={() => void copyText(b.command ?? "").then(() => toast.success(t("work:requests.commandCopied")))}
+                >
+                  <Copy />
+                </Button>
+              </div>
+            </Field>
+          )}
           <Field label={t("work:requests.expected")}>
             <span><RequestText text={b.expected ?? ""} /></span>
           </Field>
@@ -353,6 +364,16 @@ function AnswerControls({ request: r }: { request: AgentRequest }) {
       );
 
     case "run":
+      // Con pasos a mano no salió nada que pegar: una nota opcional.
+      if ((r.body.steps ?? []).length > 0)
+        return (
+          <div className="flex flex-col gap-2">
+            {noteBox(t("work:requests.noteOptional"))}
+            <Button className="self-start" disabled={busy} onClick={() => void send({ kind: "done", note })}>
+              {t("work:requests.done")}
+            </Button>
+          </div>
+        );
       return (
         <div className="flex flex-col gap-2">
           <Textarea
