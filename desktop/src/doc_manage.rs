@@ -150,7 +150,7 @@ impl DocManage {
     }
 
     fn trash_page(&mut self, cx: &mut Context<Self>) {
-        self.run("work:docs.errRestore", |core| async move { core.docs().trash_current_page().await }, true, cx);
+        self.run("work:docs.errTrash", |core| async move { core.docs().trash_current_page().await }, true, cx);
     }
 
     fn save_line(&mut self, cx: &mut Context<Self>) {

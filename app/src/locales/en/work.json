@@ -268,6 +268,8 @@
     "emptyTrashBody": "This permanently deletes everything in it. This cannot be undone.",
     "errDelete": "Could not delete",
     "errRestore": "Could not restore",
+    "errLoadTrash": "Couldn't load the trash.",
+    "errTrash": "Couldn't move the page to the trash.",
     "errEmptyTrash": "Could not empty the trash",
     "errMove": "Could not move the page",
     "conflictTitle": "Saved as a conflict copy",
