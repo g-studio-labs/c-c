@@ -2,6 +2,7 @@ package domain
 
 import (
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -70,7 +71,7 @@ const (
 // que no está aquí no se guarda ni se enseña.
 var RelationEnds = map[Relation]struct{ From, To []EntityKind }{
 	// Una sección se nombra por su regla (`R-012`): ver space_source.go.
-	RelMentions:   {From: []EntityKind{EntityTask, EntityPage, EntityTab, EntityDecision, EntityIncident}, To: []EntityKind{EntityTask, EntityPage, EntityDecision, EntityIncident, EntitySection}},
+	RelMentions:   {From: []EntityKind{EntityTask, EntityPage, EntityTab, EntityDecision, EntityIncident}, To: []EntityKind{EntityTask, EntityPage, EntityTab, EntityDecision, EntityIncident, EntitySection}},
 	RelRelatesTo:  {From: EntityKinds, To: EntityKinds},
 	RelAppliesTo:  {From: []EntityKind{EntityDecision}, To: []EntityKind{EntityTask, EntitySection, EntityIncident, EntityServer}},
 	RelOrigin:     {From: []EntityKind{EntityIncident}, To: []EntityKind{EntityTask}},
@@ -157,7 +158,38 @@ type Related struct {
 
 // Lo que el texto puede nombrar: un enlace de la app a una cosa por su id.
 // Las refs (`proteus-12`) las saca ExtractTaskRefs.
-var textEntityLink = regexp.MustCompile(`[?&](task|page|decision|incident)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`)
+var textEntityLink = regexp.MustCompile(`[?&](task|page|decision|incident|section)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`)
+
+// A tab has no id in its link: it is named by its node and its key.
+var textTabLink = regexp.MustCompile(`[?&]doc=(space|folder|list):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})((?:&[A-Za-z]+=[^&\s()\[\]"'<>]*)*)`)
+var tabParam = regexp.MustCompile(`&tab=([a-z]+)`)
+
+// TabLink: a tab of a node's front page, as a link names it.
+type TabLink struct {
+	OwnerKind DocOwnerKind
+	OwnerID   string
+	Key       DocTabKey
+}
+
+// ExtractTabLinks: the tabs a text links to, each once. A link that also
+// opens a page is a link to the page, not to the tab.
+func ExtractTabLinks(text string) []TabLink {
+	var out []TabLink
+	seen := map[TabLink]bool{}
+	for _, m := range textTabLink.FindAllStringSubmatch(text, -1) {
+		params := m[3]
+		k := tabParam.FindStringSubmatch(params)
+		if k == nil || !IsDocTabKey(k[1]) || strings.Contains(params, "&page=") {
+			continue
+		}
+		l := TabLink{OwnerKind: DocOwnerKind(m[1]), OwnerID: m[2], Key: DocTabKey(k[1])}
+		if !seen[l] {
+			seen[l] = true
+			out = append(out, l)
+		}
+	}
+	return out
+}
 
 // EntityRef: una cosa nombrada en un texto por su id.
 type EntityRef struct {

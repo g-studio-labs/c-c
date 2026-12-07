@@ -43,3 +43,20 @@ func TestTitlesLookAlikeByWhatTheySay(t *testing.T) {
 		t.Errorf("mayúsculas o acentos los separan: %.2f", s)
 	}
 }
+
+// A tab is named by its node and key; a link that also opens a page is the
+// page's, and a key that is not a tab is not a link.
+func TestTabLinksAreNamedByNodeAndKey(t *testing.T) {
+	const node = "00000000-0000-0000-0000-00000000000a"
+	got := ExtractTabLinks("[r](/tasks?doc=list:" + node + "&tab=runbook) again /tasks?doc=list:" + node + "&tab=runbook " +
+		"[p](/tasks?doc=space:" + node + "&tab=overview&page=00000000-0000-0000-0000-00000000000b) " +
+		"[x](/tasks?doc=folder:" + node + "&tab=secrets) [s](/tasks?doc=folder:" + node + "&tab=links&section=y)")
+	want := []TabLink{{DocOwnerList, node, DocRunbook}, {DocOwnerFolder, node, DocLinks}}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("tab links: %+v", got)
+	}
+	links := ExtractEntityLinks("/tasks?doc=list:x&page=00000000-0000-0000-0000-00000000000b&section=00000000-0000-0000-0000-00000000000c")
+	if len(links) != 2 || links[1] != (EntityRef{EntitySection, "00000000-0000-0000-0000-00000000000c"}) {
+		t.Errorf("a section link: %+v", links)
+	}
+}

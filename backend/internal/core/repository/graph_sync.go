@@ -1,7 +1,11 @@
 package repository
 
 import (
+	"log"
+	"time"
+
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 )
@@ -241,30 +245,72 @@ func commentItem(db *gorm.DB, commentID string) string {
 	return item
 }
 
-// BackfillGraphLinks recorre una vez los textos que ya existían cuando nació
-// `graph_links` y guarda lo que nombran. Sólo con la tabla vacía de enlaces de
-// texto: después, cada escritura se ocupa de lo suyo.
+// GraphLinksVersion: bump it when what SyncTextLinks extracts changes; the
+// boot backfill then rewrites the text links of everything once more.
+// 2: tabs and sections as targets, and pages in the trash (command-and-control-685).
+const GraphLinksVersion = 2
+
+// GraphLinkBackfill: which extractor version already went over everything.
+// Rolling back is dropping `graph_link_backfills`; `graph_links` keeps its shape.
+type GraphLinkBackfill struct {
+	Version int       `gorm:"primaryKey;autoIncrement:false"`
+	DoneAt  time.Time `gorm:"not null"`
+}
+
+func (GraphLinkBackfill) TableName() string { return "graph_link_backfills" }
+
+const graphLinkBatch = 500
+
+// syncGraphLinksOnly: syncText without touching `external_refs`.
+func syncGraphLinksOnly(db *gorm.DB, kind domain.EntityKind, id string) {
+	text, _, ok := textOf(db, kind, id)
+	if !ok {
+		return
+	}
+	g := NewGraphRepository(db)
+	g.SyncTextLinks(g.OrgOf(kind, id), kind, id, text)
+}
+
+// BackfillGraphLinks rewrites the text links of everything already written,
+// once per GraphLinksVersion, in batches by id. Each source is rewritten whole
+// and the version mark goes last, so a run cut halfway starts over at the next
+// boot and running it twice changes nothing.
 func BackfillGraphLinks(db *gorm.DB) {
-	var n int64
-	if db.Model(&domain.GraphLink{}).Where("source = ?", domain.LinkSourceText).Count(&n); n > 0 {
+	if err := db.AutoMigrate(&GraphLinkBackfill{}); err != nil {
+		log.Printf("graph: no backfill table: %v", err)
+		return
+	}
+	var done int64
+	if db.Model(&GraphLinkBackfill{}).Where("version = ?", GraphLinksVersion).Count(&done); done > 0 {
 		return
 	}
 	for _, x := range []struct {
-		kind domain.EntityKind
-		sql  string
+		kind  domain.EntityKind
+		table string
+		where string
 	}{
-		{domain.EntityTask, `SELECT id FROM items WHERE deleted_at IS NULL AND (COALESCE(description, '') <> '' OR EXISTS (SELECT 1 FROM item_comments c WHERE c.item_id = items.id))`},
-		{domain.EntityPage, `SELECT id FROM doc_pages WHERE deleted_at IS NULL AND COALESCE(body, '') <> ''`},
-		{domain.EntityTab, `SELECT id FROM doc_tabs WHERE COALESCE(body, '') <> ''`},
-		{domain.EntityDecision, `SELECT id FROM decisions`},
-		{domain.EntityIncident, `SELECT id FROM incidents`},
+		{domain.EntityTask, "items", "deleted_at IS NULL"},
+		{domain.EntityPage, "doc_pages", "deleted_at IS NULL"},
+		{domain.EntityTab, "doc_tabs", "TRUE"},
+		{domain.EntityDecision, "decisions", "TRUE"},
+		{domain.EntityIncident, "incidents", "TRUE"},
 	} {
-		var ids []string
-		if err := db.Raw(x.sql).Scan(&ids).Error; err != nil {
-			continue
-		}
-		for _, id := range ids {
-			syncText(db, x.kind, id)
+		after := ""
+		for {
+			var ids []string
+			if err := db.Raw(`SELECT id FROM `+x.table+` WHERE `+x.where+` AND id > ? ORDER BY id LIMIT ?`,
+				after, graphLinkBatch).Scan(&ids).Error; err != nil {
+				log.Printf("graph: backfill of %s cut: %v", x.table, err)
+				return
+			}
+			for _, id := range ids {
+				syncGraphLinksOnly(db, x.kind, id)
+			}
+			if len(ids) < graphLinkBatch {
+				break
+			}
+			after = ids[len(ids)-1]
 		}
 	}
+	db.Clauses(clause.OnConflict{DoNothing: true}).Create(&GraphLinkBackfill{Version: GraphLinksVersion, DoneAt: time.Now()})
 }

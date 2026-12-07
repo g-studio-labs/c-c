@@ -3526,12 +3526,14 @@ fn tool_defs() -> Value {
         },
         {
             "name": "get_related",
-            "description": "Everything that touches one thing, in both directions, in one call: for a task, the decisions that apply to it, the incidents that came out of it, the pages, tabs, decisions, incidents and tasks whose text names it (by its ref or a link), what it blocks and what blocks it, its parent and subtasks; for a decision, what it applies to and what it supersedes; for an incident, its task, its servers and what it names; for a server, what bit on it; for a page, what it names and what names it; for a rule of the space's registry (`R-012`), the tasks, decisions and pages that cite it. Each neighbour with `rel` (mentions, applies_to, origin, blocks, parent_of, supersedes, bit_on, relates_to), `dir` (out: this → it; in: it → this), kind, id, title, status and ref — no bodies: open the one you need. Use it before touching something to see what already hangs from it.",
+            "description": "Everything that touches one thing, in both directions, in one call: for a task, the decisions that apply to it, the incidents that came out of it, the pages, tabs, decisions, incidents and tasks whose text names it (by its ref or a link), what it blocks and what blocks it, its parent and subtasks; for a decision, what it applies to and what it supersedes; for an incident, its task, its servers and what it names; for a server, what bit on it; for a page, what it names and what names it (the links between pages, tabs, sections and tasks are stored on save: `rel: mentions` walks just that graph); for a rule of the space's registry (`R-012`), the tasks, decisions and pages that cite it. Each neighbour with `rel` (mentions, applies_to, origin, blocks, parent_of, supersedes, bit_on, relates_to), `dir` (out: this → it; in: it → this), kind, id, title, status and ref — no bodies: open the one you need. Use it before touching something to see what already hangs from it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string", "description": "The thing: a task's ref (proteus-12) or id, the id of a decision, incident, page, tab, section or server, or a rule as it is written (R-012)." },
-                    "kind": { "type": "string", "enum": ["task", "decision", "incident", "page", "tab", "section", "server", "rule"], "description": "Optional. Without it a ref is a task (and, in capitals, a rule if no task has it), and an id is looked up kind by kind." }
+                    "kind": { "type": "string", "enum": ["task", "decision", "incident", "page", "tab", "section", "server", "rule"], "description": "Optional. Without it a ref is a task (and, in capitals, a rule if no task has it), and an id is looked up kind by kind." },
+                    "rel": { "type": "string", "enum": ["mentions", "relates_to", "applies_to", "origin", "blocks", "parent_of", "supersedes", "bit_on"], "description": "Optional. Only the neighbours joined by this relation; `mentions` is the links in and out of a page, tab or task." },
+                    "dir": { "type": "string", "enum": ["out", "in"], "description": "Optional. `out`: what this links to; `in`: what links to this (its backlinks)." }
                 },
                 "required": ["id"]
             }
@@ -6210,7 +6212,8 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
 
         "get_related" => {
             let id = arg_str(args, "id").ok_or("id is required")?;
-            related(cfg, &id, arg_str(args, "kind").as_deref())
+            let out = related(cfg, &id, arg_str(args, "kind").as_deref())?;
+            Ok(filter_neighbors(out, arg_str(args, "rel").as_deref(), arg_str(args, "dir").as_deref()))
         }
 
         "agent_usage" => {
@@ -8688,6 +8691,14 @@ fn with_similar(cfg: &Cfg, kind: &str, id: Option<&str>, res: &mut Value) {
 /// Los tipos del grafo, en el orden en que se prueban cuando no se dice cuál:
 /// lo que más se pide primero.
 const GRAPH_KINDS: &[&str] = &["task", "decision", "incident", "page", "tab", "section", "server"];
+
+/// Keeps only the neighbours of that relation and direction.
+fn filter_neighbors(mut out: Value, rel: Option<&str>, dir: Option<&str>) -> Value {
+    if let Some(list) = out.get_mut("neighbors").and_then(Value::as_array_mut) {
+        list.retain(|n| rel.is_none_or(|r| n["rel"] == r) && dir.is_none_or(|d| n["dir"] == d));
+    }
+    out
+}
 
 /// Lo relacionado con una cosa (`GET /graph/{kind}/{id}`). Sin `kind`, una ref
 /// (`proteus-12`) es una tarea y un id se prueba tipo por tipo: un agente
@@ -13560,6 +13571,27 @@ mod tests {
         // Un error que no es «no existe» no se toma por «prueba el siguiente».
         let err = call_tool(&cfg, "get_related", &json!({ "id": "caido" })).unwrap_err();
         assert!(err.contains("boom"), "se traga un 500: {err}");
+    }
+
+    /// The links of a page, in or out, without the rest of what touches it.
+    #[test]
+    fn get_related_lists_the_links_of_a_page_by_direction() {
+        let (cfg, _) = fake_cac(|_, path, _| {
+            assert_eq!(path, "/api/v1/graph/page/p1");
+            json!({ "kind": "page", "id": "p1", "neighbors": [
+                { "rel": "mentions", "dir": "out", "kind": "tab", "id": "t1" },
+                { "rel": "mentions", "dir": "in", "kind": "task", "id": "k1" },
+                { "rel": "applies_to", "dir": "in", "kind": "decision", "id": "d1" }
+            ] })
+        });
+        let ids = |args: Value| -> Vec<String> {
+            let out = call_tool(&cfg, "get_related", &args).unwrap();
+            out["neighbors"].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap().to_string()).collect()
+        };
+        assert_eq!(ids(json!({ "id": "p1", "kind": "page" })), ["t1", "k1", "d1"]);
+        assert_eq!(ids(json!({ "id": "p1", "kind": "page", "rel": "mentions" })), ["t1", "k1"]);
+        assert_eq!(ids(json!({ "id": "p1", "kind": "page", "rel": "mentions", "dir": "in" })), ["k1"]);
+        assert_eq!(ids(json!({ "id": "p1", "kind": "page", "dir": "out" })), ["t1"]);
     }
 
     /// Las fuentes de un espacio se leen y se guardan por su nombre, y una

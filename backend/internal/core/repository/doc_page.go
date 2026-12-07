@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"database/sql"
 	"errors"
 	"sort"
 	"strings"
@@ -577,17 +578,22 @@ func (r *DocRepository) PageCounts(orgID string) map[string]int {
 	return out
 }
 
-// PageBacklinks: lo que enlaza a una página dentro de su organización. Ver
-// `domain.DocBacklink`. Sin la propia página, sin lo que está en la papelera
-// y sin tareas borradas o archivadas: un enlace que nadie puede ver no es una
-// referencia.
+// PageBacklinks: what links to a page inside its organization, read from the
+// text links of `graph_links` (written on save). Without the page itself,
+// what is in the trash, and deleted or archived tasks: a link nobody can see
+// is not a reference. The page and each source must be of `orgID`.
 func (r *DocRepository) PageBacklinks(orgID, pageID string) ([]domain.DocBacklink, error) {
 	out := []domain.DocBacklink{}
 	type fila struct {
 		Kind, ID, Title, OwnerKind, OwnerID, Name string
 	}
+	var pageOrg string
+	if err := r.db.Raw(`SELECT org_id FROM doc_pages WHERE id = ?`, pageID).Scan(&pageOrg).Error; err != nil || pageOrg != orgID {
+		return out, err
+	}
 	var filas []fila
-	pat := "%page=" + pageID + "%"
+	const into = `FROM graph_links g WHERE g.to_kind = 'page' AND g.to_id = @page
+		AND g.rel = 'mentions' AND g.source = 'text' AND g.from_kind = `
 	err := r.db.Raw(`
 		SELECT kind, id, title, owner_kind, owner_id, name FROM (
 			SELECT 'page' AS kind, p.id, p.title, d.owner_kind, d.owner_id,
@@ -596,7 +602,8 @@ func (r *DocRepository) PageBacklinks(orgID, pageID string) ([]domain.DocBacklin
 			LEFT JOIN task_spaces sp ON d.owner_kind = 'space' AND sp.id = d.owner_id
 			LEFT JOIN task_folders f ON d.owner_kind = 'folder' AND f.id = d.owner_id
 			LEFT JOIN task_lists l ON d.owner_kind = 'list' AND l.id = d.owner_id
-			WHERE p.org_id = ? AND p.deleted_at IS NULL AND p.id <> ? AND p.body LIKE ?
+			WHERE p.id IN (SELECT g.from_id `+into+`'page')
+			  AND p.org_id = @org AND d.org_id = @org AND p.deleted_at IS NULL AND p.id <> @page
 			UNION ALL
 			SELECT 'tab', t.key, '', d.owner_kind, d.owner_id,
 			       COALESCE(sp.name, f.name, l.name, ''), t.updated_at
@@ -604,15 +611,16 @@ func (r *DocRepository) PageBacklinks(orgID, pageID string) ([]domain.DocBacklin
 			LEFT JOIN task_spaces sp ON d.owner_kind = 'space' AND sp.id = d.owner_id
 			LEFT JOIN task_folders f ON d.owner_kind = 'folder' AND f.id = d.owner_id
 			LEFT JOIN task_lists l ON d.owner_kind = 'list' AND l.id = d.owner_id
-			WHERE d.org_id = ? AND t.body LIKE ?
+			WHERE t.id IN (SELECT g.from_id `+into+`'tab') AND d.org_id = @org
 			UNION ALL
 			SELECT 'task', i.id, i.title, '', '', l.name, i.updated_at
 			FROM items i JOIN task_lists l ON l.id = i.list_id
-			WHERE i.org_id = ? AND i.deleted_at IS NULL AND i.archived_at IS NULL AND i.description LIKE ?
+			WHERE i.id IN (SELECT g.from_id `+into+`'task')
+			  AND i.org_id = @org AND i.deleted_at IS NULL AND i.archived_at IS NULL
 		) x
-		ORDER BY at DESC
-		LIMIT ?`,
-		orgID, pageID, pat, orgID, pat, orgID, pat, domain.MaxDocBacklinks).Scan(&filas).Error
+		ORDER BY at DESC, id
+		LIMIT @max`,
+		sql.Named("org", orgID), sql.Named("page", pageID), sql.Named("max", domain.MaxDocBacklinks)).Scan(&filas).Error
 	if err != nil {
 		return out, err
 	}
