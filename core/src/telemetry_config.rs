@@ -242,6 +242,42 @@ pub fn leaf_paths(value: &Value) -> Vec<String> {
     out
 }
 
+/// Hasta seis rutas que casan con lo escrito, para elegir al teclear una
+/// regla. Si lo escrito ya es una de ellas entera no hay nada que ofrecer.
+pub fn path_suggestions(paths: &[String], query: &str) -> Vec<String> {
+    let query = query.trim().to_lowercase();
+    let mut found: Vec<String> = paths.iter().filter(|path| query.is_empty() || path.to_lowercase().contains(&query)).cloned().collect();
+    if found.len() == 1 && found[0].to_lowercase() == query {
+        return Vec::new();
+    }
+    found.truncate(6);
+    found
+}
+
+impl crate::orgs::Orgs {
+    /// Las rutas del último estado de un dispositivo del proyecto, para
+    /// sugerirlas. Sin dispositivo o si algo falla no hay sugerencias, y se
+    /// escribe a mano: no es un error que enseñar.
+    pub async fn telemetry_sample_paths(&self, project_id: &str) -> Vec<String> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Device {
+            device_id: String,
+        }
+        #[derive(Deserialize)]
+        struct Detail {
+            device: Option<Value>,
+        }
+        use crate::chat::query_escaped as q;
+        let Ok(devices) = self.core.get_list::<Device>(&format!("/api/v1/telemetry/devices?projectId={}&limit=1", q(project_id))).await else { return Vec::new() };
+        let Some(device) = devices.first() else { return Vec::new() };
+        match self.core.get::<Detail>(&format!("/api/v1/telemetry/devices/{}/{}", q(project_id), q(&device.device_id))).await {
+            Ok(Detail { device: Some(device) }) => leaf_paths(&device),
+            _ => Vec::new(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,5 +358,16 @@ mod tests {
     #[test]
     fn the_paths_suggested_are_the_leaves() {
         assert_eq!(leaf_paths(&json!({ "a": { "b": 1, "c": [1] }, "d": "x" })), vec!["a.b", "a.c", "d"]);
+    }
+
+    /// Roturas que atrapa: ofrecer más de seis; distinguir mayúsculas; seguir
+    /// ofreciendo la ruta que ya está escrita entera.
+    #[test]
+    fn typing_a_rule_path_offers_at_most_six_matches() {
+        let paths: Vec<String> = ["battery.level", "battery.state", "gps.lat", "gps.lng", "net.type", "net.rssi", "net.ip", "os"].into_iter().map(String::from).collect();
+        assert_eq!(path_suggestions(&paths, "").len(), 6);
+        assert_eq!(path_suggestions(&paths, " GPS"), ["gps.lat", "gps.lng"]);
+        assert!(path_suggestions(&paths, "OS").is_empty());
+        assert!(path_suggestions(&paths, "nada").is_empty());
     }
 }

@@ -41,6 +41,8 @@ pub struct BackupFormDialog {
     restore_every: Entity<InputState>,
     busy: bool,
     problem: Option<String>,
+    /// Las ayudas («?») abiertas, por campo.
+    help_open: std::collections::HashSet<&'static str>,
     _changed: Vec<Subscription>,
 }
 
@@ -90,6 +92,7 @@ impl BackupFormDialog {
             restore_every,
             busy: false,
             problem: None,
+            help_open: Default::default(),
             _changed: changed,
         }
     }
@@ -167,7 +170,7 @@ impl BackupFormDialog {
         cx.emit(BackupFormClosed);
     }
 
-    fn field(id: &'static str, label_key: &str, input: &Entity<InputState>, hint: Option<String>, busy: bool, cx: &App) -> Div {
+    fn field(&self, id: &'static str, label_key: &str, help: &'static str, input: &Entity<InputState>, hint: Option<String>, busy: bool, cx: &mut Context<Self>) -> Div {
         let muted = cx.theme().muted_foreground;
         div()
             .flex_1()
@@ -175,13 +178,59 @@ impl BackupFormDialog {
             .flex()
             .flex_col()
             .gap_1p5()
-            .child(div().leading_xs().font_weight(FontWeight::MEDIUM).child(tr(cx, label_key)))
+            .child(self.label(label_key, help, cx))
+            .children(self.help_panel(help, cx))
             .child(div().id(id).child(Input::new(input).disabled(busy)).test_support())
             .children(hint.map(|hint| div().text_xs().text_color(muted).child(hint)))
     }
 
-    fn label(key: &str, cx: &App) -> Div {
-        div().leading_xs().font_weight(FontWeight::MEDIUM).child(tr(cx, key))
+    /// La etiqueta con su «?» (`FieldLabel`): qué es el campo y un ejemplo.
+    fn label(&self, key: &str, help: &'static str, cx: &mut Context<Self>) -> Div {
+        let label = tr(cx, key);
+        div().flex().items_center().gap_1p5().child(div().leading_xs().font_weight(FontWeight::MEDIUM).child(label.clone())).child(self.help_button(help, &label, cx))
+    }
+
+    fn help_button(&self, help: &'static str, label: &str, cx: &mut Context<Self>) -> Button {
+        let aria = cac_core::text_with(locale(cx), "common:backups.help.aria", &[("field", label)]);
+        Button::new(SharedString::from(format!("backup-help-{help}")))
+            .ghost()
+            .xsmall()
+            .icon(Icon::new(Lucide::Info))
+            .tooltip(aria)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.help_open.remove(help) {
+                    this.help_open.insert(help);
+                }
+                cx.notify();
+            }))
+    }
+
+    fn help_panel(&self, help: &'static str, cx: &App) -> Option<AnyElement> {
+        if !self.help_open.contains(help) {
+            return None;
+        }
+        let theme = cx.theme();
+        let (muted, code, mono) = (theme.muted_foreground, theme.muted, theme.mono_font_family.clone());
+        let example = tr(cx, &format!("common:backups.help.{help}.example"));
+        let has_example = !example.is_empty() && !example.ends_with(".example");
+        Some(
+            div()
+                .id(SharedString::from(format!("backup-help-text-{help}")))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_2()
+                .rounded(px(6.))
+                .bg(theme.muted.opacity(0.6))
+                .text_xs()
+                .leading_xs()
+                .child(tr(cx, &format!("common:backups.help.{help}.text")))
+                .when(has_example, |panel| {
+                    panel.child(div().flex().items_center().gap_1().text_color(muted).child(format!("{}:", tr(cx, "common:backups.help.example"))).child(div().px_1().rounded(px(3.)).bg(code).font_family(mono).child(example)))
+                })
+                .test_support()
+                .into_any_element(),
+        )
     }
 
     fn engines(&self, cx: &mut Context<Self>) -> Div {
@@ -200,7 +249,8 @@ impl BackupFormDialog {
             .flex()
             .flex_col()
             .gap_1p5()
-            .child(Self::label("common:backups.engineLabel", cx))
+            .child(self.label("common:backups.engineLabel", "engine", cx))
+            .children(self.help_panel("engine", cx))
             .child(div().flex().gap_2().child(choice(BackupEngine::Mssql, "backup-engine-mssql", cx)).child(choice(BackupEngine::Postgres, "backup-engine-postgres", cx)))
     }
 
@@ -229,7 +279,8 @@ impl BackupFormDialog {
             .flex()
             .flex_col()
             .gap_1p5()
-            .child(Self::label("common:backups.service", cx))
+            .child(self.label("common:backups.service", "service", cx))
+            .children(self.help_panel("service", cx))
             .child(picker)
             .when(self.by_name, |column| column.child(div().id("backup-container").child(Input::new(&self.container).disabled(self.busy)).test_support()))
     }
@@ -240,7 +291,8 @@ impl BackupFormDialog {
             .flex()
             .flex_col()
             .gap_1p5()
-            .child(Self::label("common:backups.every", cx))
+            .child(self.label("common:backups.every", "every", cx))
+            .children(self.help_panel("every", cx))
             .child(div().flex().flex_wrap().gap_1().children(self.every_hours.clone().into_iter().map(|hours| {
                 let chosen = self.form.every_hours == hours;
                 Button::new(SharedString::from(format!("backup-every-{hours}")))
@@ -281,6 +333,7 @@ impl Render for BackupFormDialog {
         let title = tr(cx, if self.target_id.is_some() { "common:backups.editTitle" } else { "common:backups.addTitle" });
         let env_hint = tr(cx, if self.form.username.is_empty() { "common:backups.credentialEnvHint" } else { "common:backups.credentialEnvPasswordHint" });
         let postgres = self.form.engine == BackupEngine::Postgres;
+        let enabled_label = tr(cx, "common:backups.enabled");
         let ready = self.form.ready();
         let enabled = self.form.enabled;
         let card = div()
@@ -322,30 +375,33 @@ impl Render for BackupFormDialog {
                         div()
                             .flex()
                             .gap_3()
-                            .child(Self::field("backup-database", "common:backups.database", &self.database, Some(tr(cx, "common:backups.databaseHint")), busy, cx))
-                            .child(Self::field("backup-credential-env", "common:backups.credentialEnv", &self.credential_env, Some(env_hint), busy, cx)),
+                            .child(self.field("backup-database", "common:backups.database", "database", &self.database, Some(tr(cx, "common:backups.databaseHint")), busy, cx))
+                            .child(self.field("backup-credential-env", "common:backups.credentialEnv", "credentialEnv", &self.credential_env, Some(env_hint), busy, cx)),
                     )
-                    .when(postgres, |card| card.child(Self::field("backup-username", "common:backups.username", &self.username, Some(tr(cx, "common:backups.usernameHint")), busy, cx)))
+                    .when(postgres, |card| card.child(self.field("backup-username", "common:backups.username", "username", &self.username, Some(tr(cx, "common:backups.usernameHint")), busy, cx)))
                     .child(self.every(cx))
-                    .child(div().flex().gap_3().child(Self::field("backup-at", "common:backups.at", &self.anchor_time, None, busy, cx)).child(Self::field("backup-timezone", "common:backups.timezone", &self.timezone, None, busy, cx)))
+                    .child(div().flex().gap_3().child(self.field("backup-at", "common:backups.at", "at", &self.anchor_time, None, busy, cx)).child(self.field("backup-timezone", "common:backups.timezone", "timezone", &self.timezone, None, busy, cx)))
                     .child(
                         div()
                             .flex()
                             .gap_3()
-                            .child(Self::field("backup-keep-days", "common:backups.keepDays", &self.keep_days, None, busy, cx))
-                            .child(Self::field("backup-keep-weekly", "common:backups.keepWeekly", &self.keep_weekly, None, busy, cx)),
+                            .child(self.field("backup-keep-days", "common:backups.keepDays", "keepDays", &self.keep_days, None, busy, cx))
+                            .child(self.field("backup-keep-weekly", "common:backups.keepWeekly", "keepWeekly", &self.keep_weekly, None, busy, cx)),
                     )
                     .child(
                         div()
                             .flex()
                             .gap_3()
-                            .child(Self::field("backup-keep-monthly", "common:backups.keepMonthly", &self.keep_monthly, None, busy, cx))
-                            .child(Self::field("backup-restore-every", "common:backups.restoreEvery", &self.restore_every, None, busy, cx)),
+                            .child(self.field("backup-keep-monthly", "common:backups.keepMonthly", "keepMonthly", &self.keep_monthly, None, busy, cx))
+                            .child(self.field("backup-restore-every", "common:backups.restoreEvery", "restoreEvery", &self.restore_every, None, busy, cx)),
                     )
-                    .child(Checkbox::new("backup-enabled").checked(enabled).label(tr(cx, "common:backups.enabled")).on_click(cx.listener(|this, checked: &bool, _, cx| {
-                        this.form.enabled = *checked;
-                        cx.notify();
-                    })))
+                    .child(
+                        div().flex().items_center().gap_1p5().child(Checkbox::new("backup-enabled").checked(enabled).label(tr(cx, "common:backups.enabled")).on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            this.form.enabled = *checked;
+                            cx.notify();
+                        }))).child(self.help_button("enabled", &enabled_label, cx)),
+                    )
+                    .children(self.help_panel("enabled", cx))
                     .child(self.retention_summary(cx)),
             )
             .children(self.problem.clone().map(|problem| {

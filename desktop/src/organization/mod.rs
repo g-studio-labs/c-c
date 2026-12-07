@@ -20,6 +20,7 @@ pub mod received;
 mod shares;
 mod spaces;
 
+pub use github::OpenRepoActivity;
 pub use spaces::ManageSpace;
 
 use cac_core::{can_manage_org, org_summary, org_tabs, Invitation, OrgMember, OrgTab, Organization, PersonHit, ReportProject};

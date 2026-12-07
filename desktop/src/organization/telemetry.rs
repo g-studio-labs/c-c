@@ -15,6 +15,7 @@ use gpui_kit::*;
 
 use super::pickers::{choice_chip, Choice};
 use super::{Notice, OrgView};
+use crate::backend::Backend;
 use crate::lang::{locale, tr};
 use crate::theme::Leading as _;
 
@@ -39,6 +40,8 @@ pub(super) struct TelemetryEditor {
     interval: Entity<InputState>,
     grace: Entity<InputState>,
     active_when: ConditionInputs,
+    /// Las rutas del estado de un dispositivo del proyecto, para sugerir.
+    paths: Vec<String>,
 }
 
 fn field(value: &str, placeholder: String, window: &mut Window, cx: &mut Context<OrgView>) -> Entity<InputState> {
@@ -101,9 +104,26 @@ impl OrgView {
             interval: field(&form.interval_seconds, String::new(), window, cx),
             grace: field(&form.grace_seconds, String::new(), window, cx),
             active_when: condition_inputs(&form.active_when, window, cx),
+            paths: Vec::new(),
         };
         self.integrations.telemetry = Some(editor);
         self.notice = None;
+        let id = project.id.clone();
+        let answer = Backend::ask(cx, {
+            let id = id.clone();
+            move |core| async move { core.orgs().telemetry_sample_paths(&id).await }
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(paths) = answer.await else { return };
+            this.update(cx, |this, cx| {
+                if let Some(editor) = this.integrations.telemetry.as_mut().filter(|editor| editor.project_id == id) {
+                    editor.paths = paths;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
         cx.notify();
     }
 
@@ -146,14 +166,33 @@ impl OrgView {
                 .ok();
             },
         );
+        let typed = inputs.path.read(cx).value().to_string();
+        let suggestions = self.integrations.telemetry.as_ref().map(|editor| cac_core::telemetry_path_suggestions(&editor.paths, &typed)).unwrap_or_default();
+        let path = inputs.path.clone();
         div()
             .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_1p5()
-            .child(div().min_w(px(208.)).flex_1().child(Input::new(&inputs.path).id(SharedString::from(format!("{id}-path")))))
-            .child(op)
-            .when(!telemetry_config::no_value(&inputs.op), |this| this.child(div().w(px(112.)).child(Input::new(&inputs.value).id(SharedString::from(format!("{id}-value"))))))
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1p5()
+                    .child(div().min_w(px(208.)).flex_1().child(Input::new(&inputs.path).id(SharedString::from(format!("{id}-path")))))
+                    .child(op)
+                    .when(!telemetry_config::no_value(&inputs.op), |this| this.child(div().w(px(112.)).child(Input::new(&inputs.value).id(SharedString::from(format!("{id}-value")))))),
+            )
+            .when(!suggestions.is_empty() && !disabled, |column| {
+                column.child(div().id(SharedString::from(format!("{id}-suggestions"))).flex().flex_wrap().gap_1().children(suggestions.into_iter().enumerate().map(|(position, name)| {
+                    let (path, picked) = (path.clone(), name.clone());
+                    Button::new(SharedString::from(format!("{id}-suggest-{position}")))
+                        .ghost()
+                        .xsmall()
+                        .label(name)
+                        .on_click(move |_, window, cx| path.update(cx, |input, cx| input.set_value(picked.clone(), window, cx)))
+                })))
+            })
     }
 
     /// La sección plegada al pie de la ficha: cerrada es una línea.

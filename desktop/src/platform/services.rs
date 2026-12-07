@@ -132,7 +132,7 @@ impl ServicesView {
         let updated = chrono::DateTime::parse_from_rfc3339(&service.updated_at)
             .map(|at| cac_core::date_and_time(locale(cx), at.with_timezone(&chrono::Local).naive_local()))
             .unwrap_or_default();
-        let (logged, restarted, deployed) = (service.clone(), service.clone(), service.name.clone());
+        let (logged, restarted, deployed, secrets) = (service.clone(), service.clone(), service.name.clone(), service.name.clone());
         let actions = div()
             .flex()
             .justify_end()
@@ -181,6 +181,22 @@ impl ServicesView {
                     .tooltip(tr(cx, "common:deploy.deploy"))
                     .on_click(move |_, _, cx| {
                         let name = deployed.clone();
+                        Backend::run(cx, move |core| async move {
+                            core.platform().open_tab(cac_core::ServerTab::Deploy).await;
+                            core.platform().choose_service(&name).await;
+                        });
+                    }),
+            )
+            // Los secrets que gestiona cac viven en «Despliegue», con el
+            // servicio elegido (`onSecretsClick` en Tauri).
+            .child(
+                Button::new(SharedString::from(format!("service-secrets-{}", service.id)))
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::new(Lucide::KeyRound))
+                    .label(tr(cx, "common:servers.secrets"))
+                    .on_click(move |_, _, cx| {
+                        let name = secrets.clone();
                         Backend::run(cx, move |core| async move {
                             core.platform().open_tab(cac_core::ServerTab::Deploy).await;
                             core.platform().choose_service(&name).await;

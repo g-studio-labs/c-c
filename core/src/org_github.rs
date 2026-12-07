@@ -141,6 +141,52 @@ pub fn shown_repos(repos: &[GitHubRepo], query: &str) -> Vec<GitHubRepo> {
     shown
 }
 
+/// Un workflow de un repo (`GET …/github/workflows`): el fichero y su nombre.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct RepoWorkflow {
+    pub file: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+/// Hasta ocho repos que casan con lo escrito, para elegir de una lista. Si lo
+/// escrito ya es uno de ellos entero no hay nada que ofrecer.
+pub fn repo_suggestions(repos: &[GitHubRepo], query: &str) -> Vec<String> {
+    let query = query.trim().to_lowercase();
+    let mut names: Vec<String> = repos.iter().map(|repo| repo.full_name.clone()).filter(|name| query.is_empty() || name.to_lowercase().contains(&query)).collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    if names.len() == 1 && names[0].to_lowercase() == query {
+        return Vec::new();
+    }
+    names.truncate(8);
+    names
+}
+
+/// Si la App ve el repo escrito. GitHub no distingue mayúsculas. Sin repos
+/// (la App no está puesta) o sin nada escrito no hay nada que advertir.
+pub fn repo_visible(repos: &[GitHubRepo], query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    repos.is_empty() || query.is_empty() || repos.iter().any(|repo| repo.full_name.to_lowercase() == query)
+}
+
+/// Si lo escrito parece `owner/repo`: sólo entonces se piden sus workflows.
+pub fn looks_like_repo(value: &str) -> bool {
+    let value = value.trim();
+    let mut parts = value.split('/');
+    matches!((parts.next(), parts.next(), parts.next()), (Some(owner), Some(name), None) if !owner.is_empty() && !name.is_empty() && !value.contains(char::is_whitespace))
+}
+
+/// Los workflows que se ofrecen: uno guardado que ya no está en el repo se
+/// sigue viendo, para no perderlo en silencio.
+pub fn workflow_choices(workflows: &[RepoWorkflow], current: &str) -> Vec<RepoWorkflow> {
+    let mut choices = workflows.to_vec();
+    if !current.is_empty() && !choices.iter().any(|workflow| workflow.file == current) {
+        choices.push(RepoWorkflow { file: current.to_string(), name: String::new() });
+    }
+    choices
+}
+
 /// La línea de cómo va la copia de sus docs.
 pub fn docs_line<Viewer: TimeZone>(repo: &GitHubRepo, now: &DateTime<Viewer>, locale: Locale) -> String {
     match (repo.docs_state.as_str(), repo.docs_synced_at.as_deref()) {
@@ -182,10 +228,19 @@ impl Orgs {
         self.core.call_ok("POST", &format!("{}/installations/{installation_id}/adopt", Self::github_base(org_id)), Some(serde_json::json!({}))).await
     }
 
+    /// Los workflows de un repo, leídos por la App de GitHub de la organización.
+    pub async fn github_workflows(&self, org_id: &str, repo: &str) -> Result<Vec<RepoWorkflow>, ApiError> {
+        self.core.get(&format!("{}/workflows?repo={}", Self::github_base(org_id), encoded(repo))).await
+    }
+
     /// Los docs del repo, a mano: por si se perdió un push.
     pub async fn github_sync_docs(&self, org_id: &str, repo_id: &str) -> Result<GitHubRepo, ApiError> {
         self.core.call("POST", &format!("{}/repos/{repo_id}/docs/sync", Self::github_base(org_id)), Some(serde_json::json!({}))).await
     }
+}
+
+fn encoded(value: &str) -> String {
+    value.bytes().map(|byte| if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) { (byte as char).to_string() } else { format!("%{byte:02X}") }).collect()
 }
 
 #[cfg(test)]
@@ -254,5 +309,37 @@ mod tests {
         let first = RepoChange { bare_refs: Some(true), show_docs: Some(false), ..Default::default() };
         let later = RepoChange { show_docs: Some(true), ..Default::default() };
         assert_eq!(first.merged_with(later), RepoChange { space_id: None, bare_refs: Some(true), show_docs: Some(true) });
+    }
+
+    /// Roturas que atrapa: ofrecer más de ocho; distinguir mayúsculas; seguir
+    /// ofreciendo el repo que ya está escrito entero; dar por desconocido un
+    /// repo cuando la App no trae ninguno.
+    #[test]
+    fn the_repo_box_offers_up_to_eight_and_knows_what_the_app_sees() {
+        let all: Vec<GitHubRepo> = (0..12).map(|n| repo(&format!("dwit/r{n:02}"), "")).collect();
+        assert_eq!(repo_suggestions(&all, "").len(), 8);
+        assert_eq!(repo_suggestions(&all, " R03"), ["dwit/r03"]);
+        assert!(repo_suggestions(&all, "DWIT/R03").is_empty());
+        assert!(repo_visible(&all, "DWIT/r03"));
+        assert!(!repo_visible(&all, "dwit/nope"));
+        assert!(repo_visible(&[], "dwit/nope"));
+        assert!(repo_visible(&all, "  "));
+    }
+
+    /// Roturas que atrapa: pedir workflows de medio nombre o de tres
+    /// segmentos; perder el workflow guardado que ya no existe; duplicar el
+    /// que sí existe.
+    #[test]
+    fn workflows_are_asked_for_a_whole_name_and_the_saved_one_never_vanishes() {
+        assert!(looks_like_repo("dwit/api"));
+        assert!(!looks_like_repo("dwit/"));
+        assert!(!looks_like_repo("dwit"));
+        assert!(!looks_like_repo("a/b/c"));
+        assert!(!looks_like_repo("a /b"));
+        let listed = [RepoWorkflow { file: "prod.yml".into(), name: "Prod".into() }];
+        assert_eq!(workflow_choices(&listed, "prod.yml").len(), 1);
+        assert_eq!(workflow_choices(&listed, "old.yml").last().map(|w| w.file.as_str()), Some("old.yml"));
+        assert_eq!(workflow_choices(&listed, "").len(), 1);
+        assert_eq!(encoded("a b/c"), "a%20b%2Fc");
     }
 }

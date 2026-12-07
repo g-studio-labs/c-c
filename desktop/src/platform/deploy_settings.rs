@@ -4,7 +4,10 @@
 //! llave, de dónde sale la imagen, la rama y el build en el servidor, y las
 //! migraciones. Cada sección se guarda por su lado, como en Tauri.
 
-use cac_core::{ci_notice_step, repo_of_deployable, server_edit_phrase, uses_short_sha, CiNotify, Deployable, DeployableSettings, ImageBuild, Server, AGENT_VERSION_BUILDS, AGENT_VERSION_MIGRATES};
+use cac_core::{
+    ci_notice_step, looks_like_repo, repo_of_deployable, repo_suggestions, repo_visible, server_edit_phrase, uses_short_sha, workflow_choices, CiNotify, Deployable, DeployableSettings, GitHubRepo, ImageBuild, RepoWorkflow, Server,
+    AGENT_VERSION_BUILDS, AGENT_VERSION_MIGRATES,
+};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
@@ -15,6 +18,7 @@ use gpui_kit::*;
 
 use crate::backend::Backend;
 use crate::lang::{locale, tr};
+use crate::organization::pickers::{choice_chip, Choice};
 use crate::theme::Leading as _;
 
 /// El nombre del secret que lee el paso del workflow.
@@ -72,6 +76,13 @@ pub struct DeploySettingsView {
     saved_in: Option<String>,
     busy: bool,
     line: Option<(String, bool)>,
+    /// Los repos que ve la GitHub App de la organización; vacío mientras no
+    /// llegan o si no hay App, y entonces el campo es texto suelto.
+    org_repos: Vec<GitHubRepo>,
+    repos_asked: bool,
+    /// Los workflows del repo escrito, y para cuál se pidieron.
+    workflows: Vec<RepoWorkflow>,
+    workflows_for: String,
     _changed: Vec<Subscription>,
 }
 
@@ -107,12 +118,64 @@ impl DeploySettingsView {
             saved_in: None,
             busy: false,
             line: None,
+            org_repos: Vec::new(),
+            repos_asked: false,
+            workflows: Vec::new(),
+            workflows_for: String::new(),
             _changed: subscriptions,
         }
     }
 
     pub fn deployable_id(&self) -> &str {
         &self.deployable_id
+    }
+
+    /// Los repos de la App, una sola vez por vista. Un fallo deja el texto
+    /// suelto de siempre: el deploy por el aviso del CI no los necesita.
+    fn ask_repos(&mut self, org_id: &str, cx: &mut Context<Self>) {
+        if self.repos_asked || org_id.is_empty() {
+            return;
+        }
+        self.repos_asked = true;
+        let org_id = org_id.to_string();
+        let answer = Backend::ask(cx, move |core| async move { core.orgs().github_status(&org_id).await });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(status)) = answer.await else { return };
+            this.update(cx, |this, cx| {
+                this.org_repos = status.repos;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Los workflows del repo escrito, cuando ya parece `owner/repo` y no se
+    /// pidieron: no una petición por letra.
+    fn ask_workflows(&mut self, org_id: &str, cx: &mut Context<Self>) {
+        let repo = Self::value(&self.repo, cx);
+        if repo == self.workflows_for || org_id.is_empty() || self.org_repos.is_empty() {
+            return;
+        }
+        self.workflows_for = repo.clone();
+        self.workflows.clear();
+        if !looks_like_repo(&repo) {
+            return;
+        }
+        let org_id = org_id.to_string();
+        let asked = repo.clone();
+        let answer = Backend::ask(cx, move |core| async move { core.orgs().github_workflows(&org_id, &repo).await });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(workflows)) = answer.await else { return };
+            this.update(cx, |this, cx| {
+                if this.workflows_for == asked {
+                    this.workflows = workflows;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn value(input: &Entity<InputState>, cx: &App) -> String {
@@ -313,13 +376,60 @@ impl DeploySettingsView {
             });
         let dirty = Self::value(&self.repo, cx) != deployable.repo_full_name || Self::value(&self.workflow, cx) != deployable.build_workflow;
         let target = deployable.clone();
+        let typed_repo = Self::value(&self.repo, cx);
+        let suggestions = repo_suggestions(&self.org_repos, &typed_repo);
+        let unknown = !repo_visible(&self.org_repos, &typed_repo);
+        let typed_workflow = Self::value(&self.workflow, cx);
+        let workflow_field = if self.workflows.is_empty() {
+            Self::field(tr(cx, "common:deploy.ci.workflow"), &self.workflow, "deploy-workflow").into_any_element()
+        } else {
+            let workflow_input = self.workflow.clone();
+            let mut choices = vec![Choice::option("", tr(cx, "common:deploy.ci.noWorkflow"))];
+            choices.extend(workflow_choices(&self.workflows, &typed_workflow).into_iter().map(|workflow| {
+                let label = if workflow.name.is_empty() { workflow.file.clone() } else { format!("{} · {}", workflow.file, workflow.name) };
+                Choice::option(workflow.file, label)
+            }));
+            let shown = if typed_workflow.is_empty() { tr(cx, "common:deploy.ci.noWorkflow") } else { typed_workflow.clone() };
+            div()
+                .flex_1()
+                .min_w(px(160.))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().leading_xs().text_xs().child(tr(cx, "common:deploy.ci.workflow")))
+                .child(div().flex().child(choice_chip("deploy-workflow", shown, choices, typed_workflow, self.busy, move |value, window, cx| {
+                    workflow_input.update(cx, |input, cx| input.set_value(value, window, cx));
+                })))
+                .into_any_element()
+        };
+        let repo_field = div()
+            .flex_1()
+            .min_w(px(160.))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().leading_xs().text_xs().child(tr(cx, "common:deploy.ci.repo")))
+            .child(div().id("deploy-repo").child(Input::new(&self.repo)).test_support())
+            .when(!suggestions.is_empty(), |field| {
+                let repo_input = self.repo.clone();
+                field.child(div().id("deploy-repo-suggestions").flex().flex_wrap().gap_1().children(suggestions.into_iter().enumerate().map(|(position, name)| {
+                    let (repo_input, picked) = (repo_input.clone(), name.clone());
+                    Button::new(SharedString::from(format!("deploy-repo-pick-{position}")))
+                        .ghost()
+                        .xsmall()
+                        .icon(Icon::new(Lucide::GitBranch))
+                        .label(name)
+                        .on_click(move |_, window, cx| repo_input.update(cx, |input, cx| input.set_value(picked.clone(), window, cx)))
+                })).test_support())
+            })
+            .when(unknown, |field| field.child(div().id("deploy-repo-unknown").text_xs().text_color(warning).child(tr(cx, "common:deploy.ci.repoUnknown")).test_support()));
         let github = div()
             .flex()
             .flex_wrap()
             .items_end()
             .gap_2()
-            .child(Self::field(tr(cx, "common:deploy.ci.repo"), &self.repo, "deploy-repo"))
-            .child(Self::field(tr(cx, "common:deploy.ci.workflow"), &self.workflow, "deploy-workflow"))
+            .child(repo_field)
+            .child(workflow_field)
             .child(Button::new("deploy-github-save").outline().small().label(tr(cx, "common:deploy.ci.saveGitHub")).disabled(self.busy || !dirty).on_click(cx.listener(move |this, _, _, cx| {
                 let (repo, workflow) = (Self::value(&this.repo, cx), Self::value(&this.workflow, cx));
                 this.save(&target, |settings| {
@@ -525,6 +635,8 @@ impl DeploySettingsView {
     }
 
     pub fn render_for(&mut self, deployable: &Deployable, server: &Server, builds: &[ImageBuild], cx: &mut Context<Self>) -> AnyElement {
+        self.ask_repos(&server.org_id, cx);
+        self.ask_workflows(&server.org_id, cx);
         let (muted, danger) = (cx.theme().muted_foreground, cx.theme().danger);
         let line = self.line.clone().map(|(phrase, failed)| div().id("deploy-settings-result").aria_label(phrase.clone()).leading_xs().text_color(if failed { danger } else { muted }).child(phrase).test_support());
         div()
