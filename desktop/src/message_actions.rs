@@ -831,7 +831,10 @@ impl ChatView {
                         cx.stop_propagation();
                     }
                 }))
-                .child(div().rounded(px(8.)).border_1().border_color(border).bg(crate::theme::field_background(cx)).px_1().child(Textarea::new(&editing.field).appearance(false)))
+                .child(div().rounded(px(8.)).border_1().border_color(border).bg(crate::theme::field_background(cx)).on_key_down({
+                    let field = editing.field.clone();
+                    move |event: &KeyDownEvent, window, cx| crate::editor::format_shortcut(&field, event, window, cx)
+                }).child(crate::editor::format_bar("thread-edit-format", &editing.field, cx).border_b_1().border_color(border)).px_1().child(Textarea::new(&editing.field).appearance(false)))
                 .children(editing.problem.clone().map(|said| div().id("thread-edit-failed").leading_xs().text_color(danger).aria_label(said.clone()).child(said).test_support()))
                 .child(
                     div()
