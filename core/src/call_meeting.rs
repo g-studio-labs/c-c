@@ -99,6 +99,16 @@ impl Voice {
         Ok(MovedInvite { invite, moved_with_me })
     }
 
+    /// El enlace de invitado de la reunión en la que estás (`copiarEnlace` en
+    /// `VoiceStage.tsx`).
+    pub async fn guest_link(&self) -> Result<String, ApiError> {
+        let Some(invite_id) = self.state().meet_id else {
+            return Err(ApiError::Server { status: 400, code: "invite-invalid".into(), message: "Not in a meeting".into() });
+        };
+        let invite: CallInvite = self.core.get(&format!("/api/v1/call-invites/{invite_id}")).await?;
+        Ok(crate::channel_tabs::guest_link(self.core.base_url(), &invite.link))
+    }
+
     /// Saca a un invitado de la reunión en la que estás. Sólo a los de fuera:
     /// a un compañero no se le quita de la llamada desde aquí.
     pub async fn remove_guest(&self, identity: &str) -> Result<(), ApiError> {

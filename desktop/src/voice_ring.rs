@@ -13,7 +13,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::backend::Backend;
-use crate::lang::{locale, tr};
+use crate::lang::{error_text, locale, tr};
 use crate::theme::Leading as _;
 use crate::workspace::Workspace;
 
@@ -100,6 +100,61 @@ impl Workspace {
     /// El botón «Invitar» de la cabecera de la sala: llama a alguien a
     /// **esta** sala.
     pub(crate) fn invite_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let in_meeting = Backend::snapshot(cx).read(cx).voice.meet_id.is_some();
+        let invite = self.invite_button_only(cx);
+        if !in_meeting {
+            return invite;
+        }
+        div().flex().flex_none().items_center().gap_2().child(invite).child(self.copy_link_button(cx)).into_any_element()
+    }
+
+    /// «Copiar enlace» de la reunión: el enlace de invitado, al portapapeles
+    /// (`copiarEnlace` en `VoiceStage.tsx`).
+    fn copy_link_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (border, card, accent) = (theme.border, theme.group_box, theme.accent);
+        let label = tr(cx, "calls:copyLink");
+        div()
+            .id("voice-copy-link")
+            .h_8()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1p5()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(border)
+            .bg(card)
+            .px(px(10.))
+            .text_size(px(13.))
+            .hover(move |style| style.bg(accent))
+            .cursor_pointer()
+            .aria_label(label.clone())
+            .on_click(cx.listener(|_, _, window, cx| {
+                let answer = Backend::ask(cx, |core| async move { core.voice().guest_link().await });
+                cx.spawn_in(window, async move |this, cx| {
+                    let Ok(result) = answer.await else { return };
+                    let _ = this.update_in(cx, |this, _, cx| match result {
+                        Ok(link) => {
+                            cx.write_to_clipboard(ClipboardItem::new_string(link));
+                            let line = tr(cx, "calls:linkCopied");
+                            this.say(crate::account::AccountNotice { key: "calls:linkCopied", fades: true, line: Some(line) }, cx);
+                        }
+                        Err(error) => {
+                            let line = error_text(cx, &error, "common:misc.errSave");
+                            this.say(crate::account::AccountNotice { key: "calls:copyLink", fades: true, line: Some(line) }, cx);
+                        }
+                    });
+                })
+                .detach();
+            }))
+            .child(Icon::new(Lucide::Link2).size(px(15.)))
+            .child(label)
+            .test_support()
+            .into_any_element()
+    }
+
+    fn invite_button_only(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (border, card, accent) = (theme.border, theme.group_box, theme.accent);
         let label = tr(cx, "calls:invite");
