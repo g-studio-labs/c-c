@@ -116,6 +116,8 @@ pub struct TaskDraft {
     /// Que el cliente no la lea. Fuera de la lista de un cliente no cambia
     /// nada: ahí todo nace interno.
     pub internal: bool,
+    /// La columna donde nace, si se pidió desde el pie de una.
+    pub status_id: Option<String>,
 }
 
 /// Lo que se le manda al servidor por ese borrador.
@@ -137,6 +139,7 @@ pub fn drafted(draft: &TaskDraft) -> Result<NewTask, ApiError> {
         due_day: draft.due_day.clone(),
         assignee_ids: draft.assignee_id.iter().cloned().collect(),
         visibility: draft.internal.then(|| "internal".to_string()),
+        status_id: draft.status_id.clone().filter(|id| !id.is_empty()),
         ..NewTask::default()
     })
 }

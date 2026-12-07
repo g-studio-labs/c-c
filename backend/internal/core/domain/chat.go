@@ -156,6 +156,11 @@ type ChatMessageResponse struct {
 	Body         string    `json:"body"`
 	CreatedAt    time.Time `json:"createdAt"`
 	UpdatedAt    time.Time `json:"updatedAt"`
+	// WithdrawnAt: la lápida de un mensaje retirado (sin cuerpo ni reacciones).
+	// Sólo viaja si el cliente la pidió con `withTombstones`.
+	WithdrawnAt *time.Time `json:"withdrawnAt,omitempty"`
+	// WithdrawnByAgent: lo escribió un agente, y la lápida lo firma así.
+	WithdrawnByAgent bool `json:"withdrawnByAgent,omitempty"`
 	// Reactions, contadas para quien pregunta (ver domain/reaction.go). No es
 	// columna: lo rellena el servicio después de leer la página.
 	Reactions []ReactionSummary `json:"reactions" gorm:"-"`
@@ -327,6 +332,17 @@ type VoiceRing struct {
 // llamar a esta persona» es además idempotente y no necesita que quien cuelga
 // se acuerde de nada.
 type VoiceRingCancel struct {
+	SpaceID  string  `json:"spaceId"`
+	From     string  `json:"from"`
+	InviteID *string `json:"inviteId,omitempty"`
+}
+
+// VoiceRingDeclined: la persona dijo «no puedo ahora» a quien la llamaba. Va
+// sólo a ella, a todas sus conexiones, y cada una quita la tarjeta de ese
+// timbre: rechazar en un escritorio calla los demás y el teléfono. Quien
+// llamaba recibe aparte un `voice.ring.cancel` con el id de quien rechazó, que
+// es como se entera. `From` es quien llamaba (command-and-control-435).
+type VoiceRingDeclined struct {
 	SpaceID  string  `json:"spaceId"`
 	From     string  `json:"from"`
 	InviteID *string `json:"inviteId,omitempty"`

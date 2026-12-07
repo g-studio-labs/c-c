@@ -397,7 +397,7 @@ impl TaskView {
         cx.spawn_in(window, async move |this, cx| {
             let Ok(result) = answer.await else { return };
             this.update_in(cx, |this, _, cx| match result {
-                Ok(path) => files::open_with_system(&path, cx, move |this, text, cx| this.say_problem(task_id.clone(), text, cx)),
+                Ok(path) => files::open_document(&path, cx, move |this, text, cx| this.say_problem(task_id.clone(), text, cx)),
                 Err(error) => {
                     let text = match error {
                         Some(error) => error_text(cx, &error, "work:task.errOpenFile"),
@@ -2511,6 +2511,9 @@ impl TaskView {
         let group = SharedString::from(format!("comment-card-{}", comment.id));
         let editing = self.editing_comment.as_deref() == Some(comment.id.as_str());
         let internal = comment.audience.as_deref() == Some("work:task.internal");
+        // El único sitio donde aparece este violeta: «esto no es un comentario cualquiera».
+        let violet = Hsla::from(gpui_kit::rgb(0x9B87F5));
+        let violet_text = Hsla::from(gpui_kit::rgb(0xC4B5FD));
         let audience = comment.audience.as_ref().map(|key| {
             let hint = tr(cx, if internal { "work:task.onlyTeam" } else { "work:task.clientCanRead" });
             div()
@@ -2535,6 +2538,19 @@ impl TaskView {
             .border_1()
             .border_color(border)
             .when(internal, |this| this.border_dashed().bg(soft.opacity(0.4)))
+            .when(comment.decision, |this| this.border_color(violet.opacity(0.4)).bg(violet.opacity(0.07)))
+            // La palabra además del color: quien no distingue el violeta
+            // también tiene que poder verlo.
+            .children(comment.decision.then(|| {
+                div()
+                    .id(SharedString::from(format!("comment-decision-badge-{}", comment.id)))
+                    .test_support()
+                    .mb_1()
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(violet_text)
+                    .child(tr(cx, "work:decisions.badge"))
+            }))
             .child(
                 div()
                     .mb_1()
@@ -2922,6 +2938,147 @@ impl TaskView {
             .children(adding_subtask.then(|| self.render_subtask_naming(cx).into_any_element()))
             .test_support();
 
+        // «Reportado»: de dónde vino lo que entró por un canal. Sin canal no
+        // sale (un bloque de huecos no dice nada).
+        let reported = (!sheet.reported.is_empty()).then(|| {
+            div()
+                .id("task-reported")
+                .test_support()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(section_title(tr(cx, "work:task.reported"), cx))
+                .child(
+                    div().flex().flex_col().gap_1().leading_xs().children(sheet.reported.iter().enumerate().map(|(index, row)| {
+                        let value = match row.url.clone() {
+                            // Su página, no la nuestra: se abre fuera.
+                            Some(url) => div()
+                                .id(SharedString::from(format!("task-reported-link-{index}")))
+                                .min_w_0()
+                                .underline()
+                                .cursor_pointer()
+                                .hover(move |style| style.text_color(foreground))
+                                .on_click(move |_, _, cx| cx.open_url(&url))
+                                .child(row.value.clone()),
+                            None => div().id(SharedString::from(format!("task-reported-value-{index}"))).min_w_0().child(row.value.clone()),
+                        };
+                        let hint = row.hint.clone();
+                        div()
+                            .flex()
+                            .gap_3()
+                            .child(div().flex_none().w(px(64.)).text_color(muted).child(row.label.clone()))
+                            .child(match hint {
+                                Some(hint) => value.tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx)).into_any_element(),
+                                None => value.into_any_element(),
+                            })
+                    })),
+                )
+        });
+
+        // «Antes de que fallara»: la cronología del rastro del reporte.
+        let telemetry = sheet.telemetry.as_ref().map(|view| {
+            let (warning, danger, info) = {
+                let theme = cx.theme();
+                (theme.warning, theme.danger, theme.primary)
+            };
+            let mono = cx.theme().mono_font_family.clone();
+            let block = |id: &'static str, label: &'static str, body: &String| {
+                div()
+                    .id(id)
+                    .p_2()
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(border)
+                    .leading_xs()
+                    .child(div().text_color(muted).child(label))
+                    .child(div().mt_1().font_family(mono.clone()).child(body.clone()))
+            };
+            div()
+                .id("task-telemetry")
+                .test_support()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(section_title(tr(cx, "work:task.beforeItBroke"), cx))
+                .children(view.context.as_ref().map(|body| block("task-telemetry-context", "context", body)))
+                .children(view.snapshot.as_ref().map(|body| block("task-telemetry-snapshot", "snapshot", body)))
+                .children(view.lines.iter().enumerate().map(|(index, line)| {
+                    let (icon, color) = match line.kind.as_str() {
+                        "error" => (Lucide::TriangleAlert, danger),
+                        "console" => (Lucide::Terminal, warning),
+                        "network" => (Lucide::Activity, info),
+                        _ => (Lucide::ArrowRight, muted),
+                    };
+                    let (copy, hint) = (line.copy.clone(), tr(cx, "common:last.copyEntry"));
+                    div()
+                        .id(SharedString::from(format!("task-telemetry-line-{index}")))
+                        .test_support()
+                        .group(SharedString::from(format!("telemetry-line-{index}")))
+                        .flex()
+                        .items_start()
+                        .gap_2()
+                        .leading_xs()
+                        .child(div().flex_none().mt(px(2.)).text_color(color).child(Icon::new(icon).size_3p5()))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().child(line.label.clone()))
+                                .children(line.detail.clone().map(|detail| div().mt_0p5().font_family(mono.clone()).text_color(muted).child(detail))),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .opacity(0.)
+                                .group_hover(SharedString::from(format!("telemetry-line-{index}")), |style| style.opacity(1.))
+                                .child(
+                                    Button::new(SharedString::from(format!("task-telemetry-copy-{index}")))
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(Icon::new(Lucide::Copy))
+                                        .tooltip(hint)
+                                        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))),
+                                ),
+                        )
+                }))
+        });
+
+        // Las decisiones que se le aplican; la sustituida sigue, tachada.
+        let decisions = (!sheet.decisions.is_empty()).then(|| {
+            div()
+                .id("task-decisions")
+                .test_support()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(section_title(tr(cx, "work:decisions.inTask"), cx))
+                .child(div().flex().flex_col().gap_1().children(sheet.decisions.iter().map(|decision| {
+                    let href = cac_core::decision_href(decision);
+                    let hover = crate::theme::ghost_hover(cx);
+                    div()
+                        .id(SharedString::from(format!("task-decision-{}", decision.id)))
+                        .test_support()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_1()
+                        .py_1()
+                        .rounded(px(4.))
+                        .leading_sm()
+                        .when(decision.superseded, |this| this.line_through().opacity(0.6))
+                        .when(href.is_some(), |this| this.cursor_pointer().hover(move |style| style.bg(hover)))
+                        .on_click(move |_, _, cx| {
+                            if let Some(href) = href.as_deref() {
+                                Backend::core(cx).tasks().close();
+                                crate::links::open(href, cx);
+                            }
+                        })
+                        .child(div().flex_none().text_color(muted).child(Icon::new(Lucide::Gavel).size_3p5()))
+                        .child(div().min_w_0().truncate().child(decision.title.clone()))
+                        .child(div().ml_auto().flex_none().leading_xs().text_color(muted).child(decision.when.clone()))
+                })))
+        });
+
         // El hilo: sin notas de agentes es un rótulo con cuántos van; con
         // ellas, dos pestañas (`gap-4 border-b`, cada una `border-b-2 pb-1.5
         // text-xs font-medium uppercase`, la de notas con su robot).
@@ -2982,6 +3139,9 @@ impl TaskView {
             // que es un solo hijo del `space-y-5`.
             .child(div().flex().flex_col().child(handoff).child(description))
             .children(attachments)
+            .children(reported)
+            .children(telemetry)
+            .children(decisions)
             .child(subtasks)
             .children(git_panel)
             .children(link_pr)
@@ -3353,7 +3513,7 @@ mod tests {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {
                     origin: Point::default(),
-                    size: size(px(width), px(900.)),
+                    size: size(px(width), px(1200.)),
                 })),
                 ..WindowOptions::default()
             };

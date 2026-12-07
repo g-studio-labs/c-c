@@ -521,7 +521,22 @@ describe("que te llamen", () => {
     useVoice.getState().alTimbrar(timbre() as never);
     await useVoice.getState().rechazarEntrante();
     // Veinte segundos mirando un «llamando» que ya nadie va a coger.
-    expect(del).toHaveBeenCalledWith("/api/v1/task-spaces/esp-9/voice/ring/u-bea", true);
+    expect(post).toHaveBeenCalledWith("/api/v1/task-spaces/esp-9/voice/ring/u-bea/decline", {}, true);
+    expect(useVoice.getState().entrante).toBeNull();
+  });
+
+  // Roturas que atrapa: no escuchar el rechazo de otro dispositivo (sigue
+  // sonando 20 s); callar la tarjeta de otra persona, de otro canal o de la
+  // reunión con el rechazo de su canal.
+  it("rechazar desde otro dispositivo tuyo quita la tarjeta, sólo la de ese timbre", () => {
+    useVoice.getState().alTimbrar(timbre() as never);
+    useVoice.getState().onRingDeclinedElsewhere({ spaceId: "esp-9", from: "u-otro" });
+    expect(useVoice.getState().entrante).not.toBeNull();
+    useVoice.getState().onRingDeclinedElsewhere({ spaceId: "esp-otro", from: "u-bea" });
+    expect(useVoice.getState().entrante).not.toBeNull();
+    useVoice.getState().onRingDeclinedElsewhere({ spaceId: "esp-9", inviteId: "m-1", from: "u-bea" });
+    expect(useVoice.getState().entrante).not.toBeNull();
+    useVoice.getState().onRingDeclinedElsewhere({ spaceId: "esp-9", from: "u-bea" });
     expect(useVoice.getState().entrante).toBeNull();
   });
 });

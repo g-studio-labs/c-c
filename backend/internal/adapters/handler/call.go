@@ -30,6 +30,7 @@ type CallHandler interface {
 	Kick(http.ResponseWriter, *http.Request)
 	Ring(http.ResponseWriter, *http.Request)
 	RingCancel(http.ResponseWriter, *http.Request)
+	RingDecline(http.ResponseWriter, *http.Request)
 	RecordingPolicy(http.ResponseWriter, *http.Request)
 	StartRecording(http.ResponseWriter, *http.Request)
 
@@ -240,6 +241,23 @@ func (h *callHandler) RingCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.svc.CancelRing(inv, user.UserID, chi.URLParam(r, "userId")); err != nil {
+		if errors.Is(err, service.ErrRingOutsider) {
+			SendErrorResponse(w, http.StatusForbidden,
+				"You can only call people in this organization", "ring-outsider")
+			return
+		}
+		callError(w, err)
+		return
+	}
+	SendResult(w, http.StatusOK, domain.APIResponse[any]{Success: true})
+}
+
+func (h *callHandler) RingDecline(w http.ResponseWriter, r *http.Request) {
+	inv, user, ok := h.invite(w, r, false)
+	if !ok {
+		return
+	}
+	if err := h.svc.DeclineRing(inv, user.UserID, chi.URLParam(r, "userId")); err != nil {
 		if errors.Is(err, service.ErrRingOutsider) {
 			SendErrorResponse(w, http.StatusForbidden,
 				"You can only call people in this organization", "ring-outsider")

@@ -8,17 +8,20 @@
 //! `RecordingsPanel.tsx` y `GuestInviteDialog.tsx`, y se le pasa cada gesto.
 
 use std::future::Future;
+use std::time::Duration;
 
 use cac_core::{ApiError, CallInvite, ChannelTab, ChatLinkItem, ChatMediaItem, ChatMessage, Conversation, Core, PagedTab, Recording, RecordingPlace, TabItem, TabPage, TabShows};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, IconName, Selectable as _, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::audio_player::AudioPlayer;
 use crate::backend::Backend;
 use crate::chat::{ChatView, OpenRecording};
 use crate::files;
@@ -49,6 +52,40 @@ struct RecordingList {
     /// La fila que hay que traer a la vista en cuanto se pueda.
     scroll_to: Option<usize>,
     scroll: ScrollHandle,
+    /// La que suena dentro de la app (command-and-control-661). Una sola a la
+    /// vez; al cambiar de canal se suelta y deja de sonar.
+    playing: Option<Playing>,
+    /// Cuántas veces se ha pedido sonar: lo que sigue de una anterior (la
+    /// descarga, el reloj de la barra) se da cuenta de que ya no es suya.
+    play_turn: u64,
+}
+
+/// Una grabación sonando, o a punto: bajándose y abriendo la salida de audio.
+struct Playing {
+    id: String,
+    /// `None` mientras se baja y se abre.
+    player: Option<AudioPlayer>,
+    slider: Entity<SliderState>,
+    /// Se está arrastrando la barra: el reloj no la mueve.
+    scrubbing: bool,
+    /// Lo último que dijo el reloj, para repintar sólo si cambia.
+    was_playing: bool,
+    /// El fichero bajado, que se borra al soltar la grabación: puede pesar
+    /// cientos de MB y no es de nadie más.
+    _scratch: Option<Scratch>,
+    _on_slider: Subscription,
+}
+
+/// La carpeta temporal de un fichero bajado para oírlo (la que crea
+/// `files::fetch_for_opening`), que se borra con esto.
+struct Scratch(std::path::PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if let Some(folder) = self.0.parent() {
+            std::fs::remove_dir_all(folder).ok();
+        }
+    }
 }
 
 /// Las pestañas del canal que se tiene delante, y debajo lo que muestre la
@@ -377,7 +414,7 @@ impl ChannelTabsView {
         cx.spawn_in(window, async move |this, cx| {
             let Ok(result) = answer.await else { return };
             this.update(cx, |this, cx| match result {
-                Ok(path) => files::open_with_system(&path, cx, |this, text, cx| this.say(text, cx)),
+                Ok(path) => files::open_document(&path, cx, |this, text, cx| this.say(text, cx)),
                 Err(Some(error)) => {
                     let text = error_text(cx, &error, "work:task.errOpenFile");
                     this.say(text, cx);
@@ -414,6 +451,110 @@ impl ChannelTabsView {
             self.recordings.busy.push(id.to_string());
         }
         cx.notify();
+    }
+
+    /// Suena la grabación aquí dentro; si ya era la que sonaba, pausa o sigue.
+    /// Se baja a una carpeta temporal y se oye su pista de audio; la imagen de
+    /// un vídeo sigue pidiendo `watch`.
+    fn play_in_app(&mut self, recording: Recording, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(playing) = self.recordings.playing.as_ref().filter(|playing| playing.id == recording.id) {
+            if let Some(player) = &playing.player {
+                if player.is_playing() {
+                    player.pause();
+                } else {
+                    player.play();
+                }
+                cx.notify();
+            }
+            return;
+        }
+        self.recordings.play_turn += 1;
+        let turn = self.recordings.play_turn;
+        let slider = cx.new(|_| SliderState::new().min(0.).max(1000.).step(1.).default_value(0.));
+        let on_slider = cx.subscribe(&slider, |this, _, event: &SliderEvent, cx| {
+            let Some(playing) = this.recordings.playing.as_mut() else { return };
+            match event {
+                SliderEvent::Change(_) => playing.scrubbing = true,
+                SliderEvent::Release(value) => {
+                    playing.scrubbing = false;
+                    if let Some(player) = &playing.player {
+                        player.seek(cac_core::playback::seek_target(value.start() / 1000., player.duration_ms()));
+                    }
+                    cx.notify();
+                }
+            }
+        });
+        let id = recording.id.clone();
+        self.recordings.playing = Some(Playing { id: id.clone(), player: None, slider, scrubbing: false, was_playing: false, _scratch: None, _on_slider: on_slider });
+        cx.notify();
+        let fallback = recording.duration_ms.unwrap_or(0).max(0) as u64;
+        let name = cac_core::recording_file_name(&recording, &chrono::Local);
+        let answer = Backend::ask(cx, move |core| async move {
+            files::fetch_for_opening(&std::env::temp_dir(), &name, |target| async move { core.channel_tabs().save_recording(&id, &target).await }).await
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(result) = answer.await else { return };
+            let (scratch, opened) = match result {
+                Ok(path) => {
+                    let scratch = Scratch(path.clone());
+                    let opened = cx.background_spawn(async move { AudioPlayer::open(&path, fallback) }).await;
+                    (Some(scratch), Some(opened))
+                }
+                Err(_) => (None, None),
+            };
+            this.update_in(cx, |this, window, cx| {
+                if this.recordings.play_turn != turn {
+                    return;
+                }
+                match (opened, this.recordings.playing.as_mut()) {
+                    (Some(Ok(player)), Some(playing)) => {
+                        player.play();
+                        playing.player = Some(player);
+                        playing._scratch = scratch;
+                        this.tick(turn, window, cx);
+                    }
+                    (opened, _) => {
+                        if let Some(Err(error)) = opened {
+                            log::warn!("la grabación no se pudo abrir para oírla: {error}");
+                        }
+                        this.recordings.playing = None;
+                        this.say(tr(cx, "recordings:cannotPlay"), cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// El reloj de la barra: mientras esa grabación siga siendo la que suena,
+    /// cada cuarto de segundo mueve la barra y repinta el tiempo.
+    fn tick(&mut self, turn: u64, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(250)).await;
+            let alive = this.update_in(cx, |this, window, cx| {
+                if this.recordings.play_turn != turn {
+                    return false;
+                }
+                let Some(playing) = this.recordings.playing.as_mut() else { return false };
+                let Some(player) = &playing.player else { return true };
+                let now = player.is_playing();
+                if !playing.scrubbing {
+                    let value = cac_core::playback::progress(player.position_ms(), player.duration_ms()) * 1000.;
+                    playing.slider.update(cx, |slider, cx| slider.set_value(value, window, cx));
+                }
+                if now || playing.was_playing != now {
+                    cx.notify();
+                }
+                playing.was_playing = now;
+                true
+            });
+            if !alive.unwrap_or(false) {
+                return;
+            }
+        })
+        .detach();
     }
 
     /// Abre la grabación fuera de la app, en el navegador, con un pase corto.
@@ -788,17 +929,29 @@ impl ChannelTabsView {
                 let by = recording.started_by_name.as_deref().filter(|name| !name.trim().is_empty()).map(|name| cac_core::text_with(locale(cx), "recordings:by", &[("name", name)]));
                 let line = [Some(status.clone()), (!duration.is_empty()).then_some(duration), by].into_iter().flatten().collect::<Vec<_>>().join(" · ");
                 let id = recording.id.clone();
+                let playing = self.recordings.playing.as_ref().filter(|playing| playing.id == recording.id);
+                let sounding = playing.and_then(|playing| playing.player.as_ref()).is_some_and(|player| player.is_playing());
+                let loading_audio = playing.is_some_and(|playing| playing.player.is_none());
                 let actions = recording.playable().then(|| {
-                    let (watch, save) = (recording.id.clone(), recording.clone());
+                    let (watch, save, play) = (recording.id.clone(), recording.clone(), recording.clone());
                     div()
                         .flex()
                         .items_center()
                         .gap_1()
                         .child(
+                            Button::new(SharedString::from(format!("recording-play-{id}")))
+                                .ghost()
+                                .small()
+                                .icon(Icon::new(if sounding { Lucide::Pause } else { Lucide::Play }))
+                                .tooltip(tr(cx, if sounding { "recordings:pause" } else { "recordings:play" }))
+                                .loading(loading_audio)
+                                .on_click(cx.listener(move |this, _, window, cx| this.play_in_app(play.clone(), window, cx))),
+                        )
+                        .child(
                             Button::new(SharedString::from(format!("recording-watch-{id}")))
                                 .ghost()
                                 .small()
-                                .icon(Icon::new(Lucide::Play))
+                                .icon(Icon::new(Lucide::ExternalLink))
                                 .tooltip(tr(cx, "recordings:openOutside"))
                                 .on_click(cx.listener(move |this, _, window, cx| this.watch(watch.clone(), window, cx))),
                         )
@@ -853,6 +1006,29 @@ impl ChannelTabsView {
                                     .on_click(cx.listener(move |this, _, window, cx| this.delete(delete.clone(), window, cx))),
                             ),
                     )
+                    .children(playing.and_then(|playing| {
+                        let player = playing.player.as_ref()?;
+                        let (position, duration) = (player.position_ms(), player.duration_ms());
+                        let time = format!("{} / {}", cac_core::playback::clock(position), cac_core::playback::clock(duration));
+                        let video = recording.final_content_type.as_deref().is_some_and(|kind| kind.starts_with("video/"));
+                        Some(
+                            div()
+                                .id(SharedString::from(format!("recording-player-{id}")))
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_3()
+                                        .child(div().flex_1().h(px(24.)).flex().items_center().child(Slider::new(&playing.slider).accessibility_label(tr(cx, "recordings:position"))))
+                                        .child(div().id(SharedString::from(format!("recording-time-{id}"))).flex_none().leading_xs().text_color(muted).aria_label(time.clone()).child(time).test_support()),
+                                )
+                                .when(video, |this| this.child(div().leading_xs().text_color(muted).child(tr(cx, "recordings:videoOutside"))))
+                                .test_support(),
+                        )
+                    }))
                     // Por qué está a medias, donde se ve.
                     .when(recording.status == "partial", |this| this.child(div().leading_xs().text_color(muted).child(tr(cx, "recordings:statusPartialWhy"))))
                     .test_support()

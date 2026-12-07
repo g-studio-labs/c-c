@@ -313,6 +313,33 @@ func (s *CallInviteService) CancelRing(inv *domain.CallInvite, deUserID, aUserID
 	return nil
 }
 
+// DeclineRing: quien era llamado a la reunión dice que no (ver
+// TaskService.RechazarTimbre).
+func (s *CallInviteService) DeclineRing(inv *domain.CallInvite, aUserID, deUserID string) error {
+	if deUserID == "" || deUserID == aUserID || !s.repo.IsMember(inv.OrgID, deUserID) {
+		return ErrRingOutsider
+	}
+	id := inv.ID
+	if s.rings != nil {
+		_ = s.rings.HangUp(inv.Room(), aUserID, deUserID)
+	}
+	if s.hub != nil {
+		s.hub.Publish(events.Event{
+			Type: "voice.ring.cancel", OrgID: inv.OrgID, UserID: deUserID,
+			Data: &domain.VoiceRingCancel{From: aUserID, InviteID: &id},
+		})
+		declined := &domain.VoiceRingDeclined{From: deUserID, InviteID: &id}
+		if inv.SpaceID != nil {
+			declined.SpaceID = *inv.SpaceID
+		}
+		s.hub.Publish(events.Event{Type: "voice.ring.declined", OrgID: inv.OrgID, UserID: aUserID, Data: declined})
+	}
+	PushToPhone(aUserID, domain.PushMessage{
+		Kind: "voice.ring.cancel", Tag: meetRingTag(inv.ID, deUserID), OrgID: inv.OrgID,
+	}, PushOptions{TTL: TimbreTTL, High: true})
+	return nil
+}
+
 // enteredMeeting: alguien va a entrar a la reunión. Contesta los timbres que
 // le sonaban a ella: se lo dice a quien llamaba y a todos sus dispositivos,
 // que callan la tarjeta y el teléfono (ver domain.VoiceRingAnswered).

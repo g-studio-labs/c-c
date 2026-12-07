@@ -52,6 +52,8 @@
   "reply": "Responder",
   "replyingTo": "Respondiendo a {{name}}",
   "cancelReply": "Cancelar la respuesta",
+  "withdrawn": "Mensaje retirado",
+  "withdrawnByAgent": "Retirado por el agente de {{name}}",
   "quoteGone": "Este mensaje se retiró",
   "quoteNotLoaded": "Ese mensaje está más arriba: sube para cargarlo",
   "quoteMissing": "Ese mensaje ya no está en la conversación",

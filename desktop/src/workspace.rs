@@ -2201,7 +2201,7 @@ impl Workspace {
         let snapshot = Backend::snapshot(cx).read(cx);
         // «Mi trabajo» es la pantalla, esté acotada o no: a qué, lo dice el
         // árbol. Leyendo documentación o en «Por atender» ya no se está en ella.
-        let lit = Self::panel_entries_lit(self.aside.as_ref(), snapshot.docs.target.is_none(), snapshot.requests.on_screen, snapshot.overview.on_screen, snapshot.notes.on_screen);
+        let lit = Self::panel_entries_lit(self.aside.as_ref(), snapshot.docs.target.is_none() && snapshot.docs.repo_target.is_none(), snapshot.requests.on_screen, snapshot.overview.on_screen, snapshot.notes.on_screen);
         let (on_requests, on_overview, on_notes, on_my_work) = (lit.requests, lit.overview, lit.notes, lit.my_work);
         let waiting = snapshot.requests.mine_count;
         // En comunicación el panel es su lista, y en Plataforma sus filas:
@@ -2559,6 +2559,8 @@ impl Render for Workspace {
             crate::comms::conversation(&self.chat, &self.channel_tabs, cx)
         } else if snapshot.platform.on_screen {
             self.servers.clone().into_any_element()
+        } else if snapshot.docs.repo_target.is_some() {
+            crate::docs_module::repo_doc_view(cx)
         } else if snapshot.docs.in_module && snapshot.docs.target.is_none() {
             self.doc_index.clone().into_any_element()
         } else if snapshot.docs.target.is_some() {

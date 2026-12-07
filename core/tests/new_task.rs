@@ -172,6 +172,7 @@ fn a_draft_sends_what_was_chosen() {
         due_day: Some("2026-12-01".into()),
         assignee_id: Some("u2".into()),
         internal: false,
+        status_id: None,
     };
     let task = drafted(&draft).unwrap();
     assert_eq!(task.title, "Subir el backend");
@@ -183,6 +184,9 @@ fn a_draft_sends_what_was_chosen() {
     let internal = drafted(&TaskDraft { internal: true, ..draft.clone() }).unwrap();
     assert_eq!(internal.visibility.as_deref(), Some("internal"));
 
+    // Rotura que atrapa: pedir desde el pie de una columna y que nazca en otra.
+    assert_eq!(drafted(&TaskDraft { status_id: Some("col".into()), ..draft.clone() }).unwrap().status_id.as_deref(), Some("col"));
+    assert_eq!(drafted(&TaskDraft { status_id: Some(String::new()), ..draft.clone() }).unwrap().status_id, None);
     let bare = drafted(&TaskDraft { list_id: "l-a".into(), title: "x".into(), ..TaskDraft::default() }).unwrap();
     assert_eq!((bare.priority, bare.assignee_ids.len()), (None, 0));
 

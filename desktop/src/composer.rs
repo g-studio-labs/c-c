@@ -34,7 +34,7 @@ use gpui_kit::*;
 
 use crate::backend::Backend;
 use crate::chat::ChatView;
-use crate::editor::{pasted, read_incoming, Incoming};
+use crate::editor::{format_bar, format_shortcut, pasted, read_incoming, Incoming};
 use crate::editor_menu::EditorMenu;
 use crate::lang::{error_text, locale, tr};
 use crate::mentions::{render_mentions, MentionList};
@@ -147,7 +147,7 @@ impl Composer {
                 cx.notify();
             }
         });
-        let links = cx.new(|cx| EditorMenu::new(&field, MenuKinds::LINKS, cx));
+        let links = cx.new(|cx| EditorMenu::new(&field, MenuKinds::LINKS, None, false, cx));
         Self { field, of: None, owner: None, drafts: Vec::new(), reply: None, mentions: MentionList::default(), links, error: None, placeholder: String::new(), uploading: Vec::new(), landed: Vec::new(), uploads: 0, _on_change: on_change }
     }
 
@@ -629,6 +629,11 @@ impl ChatView {
                     .border_1()
                     .border_color(border)
                     .bg(crate::theme::field_background(cx))
+                    .on_key_down({
+                        let field = field.clone();
+                        move |event: &KeyDownEvent, window, cx| format_shortcut(&field, event, window, cx)
+                    })
+                    .child(format_bar("thread-format", &field, cx).border_b_1().border_color(border))
                     .px_1()
                     .child(
                         Textarea::new(&field)

@@ -839,6 +839,12 @@ export function useReportEvents() {
           useVoice.getState().onRingAnsweredElsewhere(a);
           break;
         }
+        case "voice.ring.declined": {
+          const d = parse(data) as unknown as { spaceId?: string; inviteId?: string; from?: string } | null;
+          if (!d) break;
+          useVoice.getState().onRingDeclinedElsewhere(d);
+          break;
+        }
         default:
           break; // `ping` and anything new: proof of life, nothing to do
       }
@@ -973,6 +979,7 @@ export function useReportEvents() {
         "voice.ring",
         "voice.ring.cancel",
         "voice.ring.answered",
+        "voice.ring.declined",
         "voice.moved",
         "call:knock",
         "deploy:status",

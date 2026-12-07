@@ -11,7 +11,8 @@
 //!
 //! Suena en todos los dispositivos de la persona. Al entrar a la sala desde
 //! uno, el servidor se lo dice a los demás (`voice.ring.answered`) y se
-//! callan (command-and-control-588, que cierra la 435). Y quien llama da el
+//! callan (command-and-control-588); y al rechazar, igual
+//! (`voice.ring.declined`, command-and-control-435). Y quien llama da el
 //! timbre por contestado en cuanto ve entrar a la persona (`answered_by`).
 
 use std::sync::atomic::Ordering;
@@ -39,6 +40,28 @@ struct RingAnswered {
     invite_id: Option<String>,
     /// Quien entró. Si es a quien llamas tú a esta sala, contestó.
     user_id: String,
+}
+
+/// `voice.ring.declined` (`domain.VoiceRingDeclined`): dijiste que no a este
+/// timbre desde otro de tus dispositivos, y la tarjeta de aquí sobra.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct RingDeclined {
+    space_id: String,
+    invite_id: Option<String>,
+    /// Quien llamaba.
+    from: String,
+}
+
+/// Si la tarjeta de te llaman es la que se rechazó: de esa persona y a esa
+/// sala (una reunión se distingue de su canal por `invite_id`).
+fn declined_ring(ring: &IncomingRing, declined: &RingDeclined) -> bool {
+    ring.from.id == declined.from
+        && match (&ring.invite_id, &declined.invite_id) {
+            (Some(ring), Some(declined)) => ring == declined,
+            (None, None) => ring.space_id == declined.space_id,
+            _ => false,
+        }
 }
 
 /// Si el aviso es de la sala en la que estás tú, que es a la que llamas.
@@ -187,7 +210,8 @@ impl Voice {
     }
 
     /// Dice que no, en vez de dejar que caduque: quien llamaba se entera ya y
-    /// no dentro de veinte segundos.
+    /// no dentro de veinte segundos, y tus otros dispositivos callan la
+    /// tarjeta y el teléfono (command-and-control-435).
     pub async fn decline_ring(&self) {
         let Some(ring) = self.state().incoming else { return };
         self.change(|state| state.incoming = None);
@@ -195,7 +219,18 @@ impl Voice {
             Some(invite) => format!("/api/v1/call-invites/{invite}/ring"),
             None => format!("/api/v1/task-spaces/{}/voice/ring", ring.space_id),
         };
-        let _ = self.core.call_ok("DELETE", &format!("{route}/{}", ring.from.id), None).await;
+        let _ = self.core.call_ok("POST", &format!("{route}/{}/decline", ring.from.id), None).await;
+    }
+
+    /// Dijiste que no desde otro dispositivo tuyo: aquí ya no suena.
+    fn declined_elsewhere(&self, declined: RingDeclined) {
+        if self.state().incoming.as_ref().is_some_and(|ring| declined_ring(ring, &declined)) {
+            self.change(|state| {
+                if state.incoming.as_ref().is_some_and(|ring| declined_ring(ring, &declined)) {
+                    state.incoming = None;
+                }
+            });
+        }
     }
 
     /// Te llaman.
@@ -319,6 +354,11 @@ impl Voice {
             "voice.ring.answered" => {
                 if let Ok(answered) = serde_json::from_str::<RingAnswered>(&event.data) {
                     self.answered_elsewhere(answered);
+                }
+            }
+            "voice.ring.declined" => {
+                if let Ok(declined) = serde_json::from_str::<RingDeclined>(&event.data) {
+                    self.declined_elsewhere(declined);
                 }
             }
             "voice.moved" => {

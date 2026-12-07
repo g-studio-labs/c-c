@@ -72,3 +72,52 @@ func TestAnAgentsDirectMessageSaysItCameFromAnAgent(t *testing.T) {
 		t.Fatalf("directo: agente %q, persona %q", via[agente.ID], via[persona.ID])
 	}
 }
+
+// Un mensaje retirado deja su lápida si el cliente la pide, y desaparece si no
+// (command-and-control-548). La lápida no lleva cuerpo, y dice si lo escribió
+// un agente; un aviso del sistema retirado no deja nada.
+//
+// Roturas que detecta: filtrar el retirado aunque se pida; devolver el cuerpo
+// en la lápida; no marcar al agente; dejar lápida de un aviso del sistema; o
+// que la lectura de siempre empiece a traer lápidas (Tauri las pintaría vacías).
+func TestAWithdrawnMessageLeavesATombstoneOnlyWhenAsked(t *testing.T) {
+	db, cleanup := chatFollowDB(t)
+	defer cleanup()
+	chat := NewChatService(repository.NewChatRepository(db), nil)
+
+	agente, _ := chat.ReplyVia(domain.ViaMCP, "esp-1", "org-1", ana, "secreto del agente", "")
+	persona, _ := chat.Reply("esp-1", "org-1", ana, "secreto de la persona", "")
+	if err := chat.Withdraw(agente.ID, ana, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := chat.Withdraw(persona.ID, ana, false); err != nil {
+		t.Fatal(err)
+	}
+
+	normal, err := chat.List("esp-1", "", time.Time{}, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(normal) != 0 {
+		t.Fatalf("la lectura de siempre trajo %d líneas retiradas", len(normal))
+	}
+	con, err := chat.ListWithTombstones("esp-1", "", time.Time{}, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(con) != 2 {
+		t.Fatalf("lápidas: %d, quería 2", len(con))
+	}
+	for _, m := range con {
+		if m.Body != "" || m.WithdrawnAt == nil {
+			t.Fatalf("lápida con cuerpo %q o sin fecha", m.Body)
+		}
+		if m.WithdrawnByAgent != (m.ID == agente.ID) {
+			t.Fatalf("firma del agente mal en %s: %v", m.ID, m.WithdrawnByAgent)
+		}
+	}
+	buscada, err := chat.ListWithTombstones("esp-1", "secreto", time.Time{}, 50)
+	if err != nil || len(buscada) != 0 {
+		t.Fatalf("una búsqueda no lleva lápidas: %d, %v", len(buscada), err)
+	}
+}

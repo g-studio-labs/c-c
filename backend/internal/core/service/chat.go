@@ -347,6 +347,11 @@ func (s *ChatService) List(spaceID, query string, before time.Time, limit int) (
 	return s.repo.List(spaceID, query, before, limit)
 }
 
+// ListWithTombstones: el canal con lo retirado como lápida (ver el repositorio).
+func (s *ChatService) ListWithTombstones(spaceID, query string, before time.Time, limit int) ([]domain.ChatMessageResponse, error) {
+	return s.repo.ListWithTombstones(spaceID, query, before, limit)
+}
+
 // Post writes a person's line. The kind is fixed here and nowhere else.
 func (s *ChatService) Post(spaceID, orgID, userID, body string) (*domain.ChatMessage, error) {
 	return s.Reply(spaceID, orgID, userID, body, "")
@@ -657,6 +662,9 @@ func (s *ChatService) FillReactions(msgs []domain.ChatMessageResponse, viewerID 
 	}
 	for i := range msgs {
 		msgs[i].Reactions = por[msgs[i].ID]
+		if msgs[i].WithdrawnAt != nil {
+			msgs[i].Reactions = nil
+		}
 		if msgs[i].Reactions == nil {
 			msgs[i].Reactions = []domain.ReactionSummary{}
 		}

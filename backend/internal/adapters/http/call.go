@@ -42,6 +42,7 @@ func mountCallRoutes(r chi.Router, h handler.CallHandler) {
 		// El timbre, a la reunión: llamar a un compañero a esta sala.
 		r.Post("/{id}/ring", h.Ring)
 		r.Delete("/{id}/ring/{userId}", h.RingCancel)
+		r.Post("/{id}/ring/{userId}/decline", h.RingDecline)
 		// La sala de espera: quién pide entrar, y la decisión de los de dentro.
 		r.Get("/{id}/guests", h.Waiting)
 		r.Post("/{id}/guests/{guestId}/admit", h.Admit)

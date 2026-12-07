@@ -169,8 +169,7 @@ fn a_space_tree_is_read_whole_at_every_level() {
 /// git; y leer `ref` (palabra reservada en Rust) con otro nombre.
 #[test]
 fn a_task_detail_is_read_whole() {
-    // `telemetry` es lo único que el core no lee: ver `TaskDetail`.
-    let detail: TaskDetail = reads_every_field_but(&fixture("task_detail.json"), &["telemetry"]);
+    let detail: TaskDetail = reads_every_field(&fixture("task_detail.json"));
 
     assert_eq!(detail.task.seq, 12);
     assert_eq!(detail.reference.as_deref(), Some("acme-7"));
@@ -547,6 +546,9 @@ fn voice_entries_and_rings_are_read_whole() {
 
     // La cancelación sólo se lee por `from`: quien llamaba, o quien rechaza.
     assert!(keys(&fixture("voice_ring_cancel.json")).contains("from"));
+    // Y el rechazo, por quién llamaba y a qué sala (canal o reunión).
+    let declined = keys(&fixture("voice_ring_declined.json"));
+    assert!(["from", "spaceId", "inviteId"].iter().all(|key| declined.contains(*key)));
 }
 
 /// Lo que el servidor escribe de las respuestas a una página compartida (con

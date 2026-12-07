@@ -182,6 +182,7 @@
     "quote": "Quote",
     "table": "Table",
     "slash": {
+      "page": "Page",
       "heading1": "Heading 1",
       "heading2": "Heading 2",
       "heading3": "Heading 3",
@@ -729,6 +730,8 @@
     "copyEntry": "Copy entry",
     "previousPage": "Previous page",
     "nextPage": "Next page",
+    "pdfCannotShow": "Couldn't display this PDF. Try opening it with your system.",
+    "pdfCut": "Showing the first {{shown}} of {{total}} pages. To see the rest, open it with your system.",
     "close": "Close",
     "deleteOrgBody": "This deletes its spaces, its tasks and its channels. Reports arriving through its integrations stop being accepted.",
     "confirmation": "Confirmation",

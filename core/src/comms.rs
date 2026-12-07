@@ -600,6 +600,15 @@ impl Comms {
         people_matching(people, me.as_deref(), query)
     }
 
+    /// Toda la gente traída de la organización que se mira, quien mira
+    /// incluido: para elegir quién responde de un documento puede ser uno
+    /// mismo.
+    pub fn colleagues(&self, query: &str) -> Vec<Person> {
+        let Some(org_id) = self.core.orgs().state().current_org_id else { return Vec::new() };
+        let data = self.data();
+        people_matching(data.people.get(&org_id).map(Vec::as_slice).unwrap_or_default(), None, query)
+    }
+
     /// Abre la conversación con alguien de la organización que se mira, y la
     /// deja delante.
     ///

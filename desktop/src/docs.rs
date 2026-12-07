@@ -354,7 +354,7 @@ pub struct DocsView {
     share_link: Option<(Entity<PageShare>, Subscription)>,
     /// Historial, papelera y línea fijada, mientras está abierto; `wanted_manage` es lo que un botón pidió y el próximo pintado abre (algunos no tienen la ventana a mano).
     manage: Option<(Entity<DocManage>, Subscription)>,
-    wanted_manage: Option<ManageWhat>,
+    wanted_manage: Option<(ManageWhat, Option<String>)>,
     /// «Registrar una decisión», mientras está abierto.
     decision: Option<(Entity<crate::decision_form::DecisionForm>, Subscription)>,
     /// El panel de respuestas de la página que se lee.
@@ -471,7 +471,11 @@ impl DocsView {
     }
 
     fn open_manage(&mut self, what: ManageWhat, window: &mut Window, cx: &mut Context<Self>) {
-        let dialog = cx.new(|cx| DocManage::new(what, window, cx));
+        self.open_manage_page(what, None, window, cx);
+    }
+
+    fn open_manage_page(&mut self, what: ManageWhat, page: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = cx.new(|cx| DocManage::new(what, page, window, cx));
         let closed = cx.subscribe(&dialog, |this, _, _: &DocManageClosed, cx| {
             this.manage = None;
             cx.notify();
@@ -482,8 +486,12 @@ impl DocsView {
 
     /// Un botón sin la ventana a mano pide el diálogo; se abre al pintar.
     fn want_manage(me: &WeakEntity<Self>, what: ManageWhat, cx: &mut App) {
+        Self::want_manage_page(me, what, None, cx);
+    }
+
+    fn want_manage_page(me: &WeakEntity<Self>, what: ManageWhat, page: Option<String>, cx: &mut App) {
         me.update(cx, |this, cx| {
-            this.wanted_manage = Some(what);
+            this.wanted_manage = Some((what, page));
             cx.notify();
         })
         .ok();
@@ -952,7 +960,7 @@ impl DocsView {
 
     /// Una página en el árbol (`PageRow.tsx`): el chevrón si tiene algo
     /// dentro, su icono y su título, y al pasar el ratón «+» y su menú.
-    fn render_page_row(row: DocPageRow, can_add: bool, cx: &App) -> impl IntoElement {
+    fn render_page_row(row: DocPageRow, can_add: bool, me: WeakEntity<Self>, cx: &App) -> impl IntoElement {
         let group = SharedString::from(format!("doc-page-group-{}", row.id));
         let (open_id, toggle_id) = (row.id.clone(), row.id.clone());
         let menu_label = cac_core::text_with(locale(cx), "work:docs.pageMenu", &[("title", &row.title)]);
@@ -996,7 +1004,10 @@ impl DocsView {
                     cx,
                 ))
             })
-            .child(Self::row_action(SharedString::from(format!("doc-page-menu-{}", row.id)), IconName::Ellipsis, menu_label, group, None, cx))
+            .child(Self::row_action(SharedString::from(format!("doc-page-menu-{}", row.id)), IconName::Ellipsis, menu_label, group, {
+                let page = row.id.clone();
+                Some(Box::new(move |cx: &mut App| Self::want_manage_page(&me, ManageWhat::PageMenu, Some(page.clone()), cx)))
+            }, cx))
             .test_support()
     }
 
@@ -1008,6 +1019,7 @@ impl DocsView {
         let (sidebar, sidebar_foreground, border, muted) = (theme.sidebar, theme.sidebar_foreground, theme.border, theme.muted_foreground);
         let hover = crate::theme::ghost_hover(cx);
         let rows = docs.page_rows(locale(cx));
+        let me = cx.entity().downgrade();
         let can_add = docs.can_add_pages();
         let home_group = SharedString::from("doc-pages-home-group");
         let (home_hint, close_hint) = (tr(cx, "work:docs.homeHint"), tr(cx, "work:docs.close"));
@@ -1076,7 +1088,7 @@ impl DocsView {
                     .test_support(),
             )
             .child(home)
-            .children(rows.into_iter().map(|row| Self::render_page_row(row, can_add, cx)))
+            .children(rows.into_iter().map(|row| Self::render_page_row(row, can_add, me.clone(), cx)))
             // El árbol no llegó: se dice, en vez de una hoja vacía que
             // parece un documento sin páginas.
             .when(docs.pages_error.is_some(), |this| {
@@ -1464,7 +1476,11 @@ impl DocsView {
             .map(|this| if header.has_owner { this.text_color(foreground) } else { this.border_dashed().text_color(muted) })
             .child(Icon::new(Lucide::UserRound).size_3())
             .child(header.owner.clone())
-            .tooltip(not_yet(cx))
+            .when(can_edit, |this| {
+                let me = me.clone();
+                this.cursor_pointer().on_click(move |_, _, cx| Self::want_manage(&me, ManageWhat::Owner, cx))
+            })
+            .when(!can_edit, |this| this.tooltip(not_yet(cx)))
             .test_support();
         let reviewed = chip("doc-reviewed", &header.reviewed)
             .bg(tone.opacity(0.1))
@@ -1522,7 +1538,10 @@ impl DocsView {
             .hover(move |style| style.text_color(foreground))
             .child(Icon::new(Lucide::Pin).size_3().flex_none())
             .child(div().min_w_0().truncate().child(header.pinned.clone()))
-            .when(can_edit, |this| this.cursor_pointer().on_click(move |_, _, cx| Self::want_manage(&me, ManageWhat::PinnedLine, cx)))
+            .when(can_edit, {
+                let me = me.clone();
+                move |this| this.cursor_pointer().on_click(move |_, _, cx| Self::want_manage(&me, ManageWhat::PinnedLine, cx))
+            })
             .when(!can_edit, |this| this.tooltip(not_yet(cx)))
             .test_support();
         // Los dos botones del aviso (`Button size="sm" className="h-6
@@ -1530,6 +1549,7 @@ impl DocsView {
         let small = |id: &'static str, label: String| {
             div().id(id).h_6().px_2().flex().flex_none().items_center().rounded(px(8.)).leading_xs().font_weight(FontWeight::MEDIUM).hover(move |style| style.bg(hover)).child(label)
         };
+        let owner_me = me.clone();
         let notice = header.stale_notice.clone().map(|said| {
             div()
                 .id("doc-stale")
@@ -1549,7 +1569,12 @@ impl DocsView {
                         .flex()
                         .gap_2()
                         // Firmar está en los gestos de la revisión, debajo.
-                        .child(small("doc-reassign-owner", tr(cx, "work:docs.reassignOwner")).tooltip(not_yet(cx)).test_support()),
+                        .child(
+                            small("doc-reassign-owner", tr(cx, "work:docs.reassignOwner"))
+                                .when(can_edit, |this| this.cursor_pointer().on_click(move |_, _, cx| Self::want_manage(&owner_me, ManageWhat::Owner, cx)))
+                                .when(!can_edit, |this| this.tooltip(not_yet(cx)))
+                                .test_support(),
+                        ),
                 )
                 .test_support()
         });
@@ -1792,7 +1817,7 @@ impl Render for DocsView {
                     .children(responses_button)
                     // Compartir, cuando hay documento que compartir.
                     .when(!docs.tabs.is_empty(), |this| {
-                        this.child(ghost_button("doc-share", Lucide::Share2, tr(cx, "work:docs.share"), cx).h_6().gap_1p5().tooltip(not_yet(cx)).test_support())
+                        this.child(ghost_button("doc-share", Lucide::Share2, tr(cx, "work:docs.share"), cx).h_6().gap_1p5().cursor_pointer().on_click(cx.listener(|this, _, window, cx| this.open_manage(ManageWhat::Share, window, cx))).test_support())
                     })
                     .child(
                         icon_button("doc-close", Lucide::X)
@@ -1949,7 +1974,11 @@ impl Render for DocsView {
         } else if on_decisions {
             Some(foot_bar().child(ghost_button("doc-record-decision", Lucide::Gavel, tr(cx, "work:decisions.record"), cx).cursor_pointer().on_click(cx.listener(|this, _, window, cx| this.open_decision_form(window, cx))).test_support()))
         } else if has_text && editable {
-            Some(foot_bar().child(edit_button()))
+            Some(
+                foot_bar().child(edit_button()).child(
+                    ghost_button("doc-tab-history", Lucide::RotateCcwClock, tr(cx, "work:docs.history"), cx).h_6().gap_1p5().leading_xs().cursor_pointer().on_click(cx.listener(|this, _, window, cx| this.open_manage(ManageWhat::TabHistory, window, cx))).test_support(),
+                ),
+            )
         } else {
             None
         };
@@ -2010,8 +2039,8 @@ impl Render for DocsView {
         if self.share_link.as_ref().is_some_and(|(share, _)| docs.page_id.as_deref() != Some(share.read(cx).page_id())) {
             self.share_link = None;
         }
-        if let Some(what) = self.wanted_manage.take() {
-            self.open_manage(what, window, cx);
+        if let Some((what, page)) = self.wanted_manage.take() {
+            self.open_manage_page(what, page, window, cx);
         }
         if self.manage.as_ref().is_some_and(|(dialog, _)| dialog.read(cx).what() == ManageWhat::TrashPage && docs.page_id.is_none()) {
             self.manage = None;

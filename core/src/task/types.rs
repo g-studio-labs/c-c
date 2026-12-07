@@ -13,6 +13,16 @@ where
     Ok(Option::<Vec<T>>::deserialize(deserializer)?.unwrap_or_default())
 }
 
+/// Un JSON cualquiera, guardado como su texto; `null` es nada.
+fn raw_json<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    Ok(Option::<serde_json::Value>::deserialize(deserializer)?.map(|value| value.to_string()))
+}
+
+fn raw_json_out<S: serde::Serializer>(raw: &Option<String>, serializer: S) -> Result<S::Ok, S::Error> {
+    let value = raw.as_deref().and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok()).unwrap_or(serde_json::Value::Null);
+    serde::Serialize::serialize(&value, serializer)
+}
+
 /// La tarea en sí. Espejo de `domain.Item`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
@@ -250,6 +260,9 @@ pub struct TaskComment {
     pub agent: Option<AgentSignature>,
     #[serde(default)]
     pub body: String,
+    /// Con algo dentro, este comentario es el que se registró como decisión.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_id: Option<String>,
     #[serde(default, deserialize_with = "or_empty")]
     pub attachments: Vec<TaskAttachment>,
     pub created_at: String,
@@ -429,9 +442,8 @@ pub struct TaskGitLinks {
 
 /// Todo lo que enseña el detalle de una tarea. Espejo de `domain.TaskDetail`.
 ///
-/// Falta `telemetry` a propósito: es el rastro que acompaña a un reporte de
-/// fallo, un JSON sin forma fija, y la primera entrega no lo pinta. El
-/// contrato lo nombra como lo único que el core no lee.
+/// `telemetry` es el rastro de un reporte de fallo: un JSON sin forma fija,
+/// que aquí se guarda como texto y `telemetry_view` lee.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
@@ -483,4 +495,6 @@ pub struct TaskDetail {
     pub decisions: Vec<DecisionRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git: Option<TaskGitLinks>,
+    #[serde(default, deserialize_with = "raw_json", serialize_with = "raw_json_out", skip_serializing_if = "Option::is_none")]
+    pub telemetry: Option<String>,
 }

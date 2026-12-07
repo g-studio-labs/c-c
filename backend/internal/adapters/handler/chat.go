@@ -41,7 +41,11 @@ func (h *taskHandler) ListChat(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	msgs, err := h.chat.List(sp.ID, r.URL.Query().Get("q"), chatBefore(r),
+	list := h.chat.List
+	if r.URL.Query().Get("withTombstones") == "1" {
+		list = h.chat.ListWithTombstones
+	}
+	msgs, err := list(sp.ID, r.URL.Query().Get("q"), chatBefore(r),
 		atoiDefault(r.URL.Query().Get("limit"), 50))
 	if err == nil {
 		user, _ := currentUser(r)
@@ -580,6 +584,26 @@ func (h *taskHandler) VoiceRingCancel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		SendErrorResponse(w, http.StatusInternalServerError, "Failed to cancel the ring", err.Error())
+		return
+	}
+	SendResult(w, http.StatusOK, domain.APIResponse[any]{Success: true})
+}
+
+// VoiceRingDecline: quien suena dice que no. A diferencia de cancelar, calla
+// también sus otros dispositivos (`voice.ring.declined`).
+func (h *taskHandler) VoiceRingDecline(w http.ResponseWriter, r *http.Request) {
+	sp, ok := h.resolveSpace(w, r, chi.URLParam(r, "id"), false)
+	if !ok {
+		return
+	}
+	user, _ := currentUser(r)
+	if err := h.svc.RechazarTimbre(sp, user.UserID, chi.URLParam(r, "userId")); err != nil {
+		if errors.Is(err, service.ErrRingOutsider) {
+			SendErrorResponse(w, http.StatusForbidden,
+				"You can only call people in this organization", "ring-outsider")
+			return
+		}
+		SendErrorResponse(w, http.StatusInternalServerError, "Failed to decline the ring", err.Error())
 		return
 	}
 	SendResult(w, http.StatusOK, domain.APIResponse[any]{Success: true})

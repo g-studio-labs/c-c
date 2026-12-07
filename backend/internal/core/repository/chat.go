@@ -51,13 +51,28 @@ func NewChatRepository(db *gorm.DB) *ChatRepository { return &ChatRepository{db:
 // lying. `LIKE` and not full text, per the decision already written down in
 // `domain/note.go` — nothing here revisits it.
 func (r *ChatRepository) List(spaceID, query string, before time.Time, limit int) ([]domain.ChatMessageResponse, error) {
+	return r.list(spaceID, query, before, limit, false)
+}
+
+// ListWithTombstones es List, pero un mensaje de una persona retirado vuelve
+// como lápida en su sitio: sin cuerpo, con `withdrawnAt` y si lo escribió un
+// agente. Sólo lo pide quien sabe pintarla (command-and-control-548); una
+// búsqueda no la lleva, porque no hay texto que casar. Los avisos del sistema
+// retirados siguen desapareciendo: se retiran para no dejar rastro.
+func (r *ChatRepository) ListWithTombstones(spaceID, query string, before time.Time, limit int) ([]domain.ChatMessageResponse, error) {
+	return r.list(spaceID, query, before, limit, strings.TrimSpace(query) == "")
+}
+
+func (r *ChatRepository) list(spaceID, query string, before time.Time, limit int, tombstones bool) ([]domain.ChatMessageResponse, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
 	q := r.db.Table("chat_messages m").
 		Select(`m.id, m.space_id, m.author_user_id,
 			COALESCE((SELECT `+nombreVisible+` FROM users WHERE id = m.author_user_id), '') AS author_name,
-			m.kind, m.via, m.body, m.created_at, m.updated_at,
+			m.kind, m.via, CASE WHEN m.deleted_at IS NULL THEN m.body ELSE '' END AS body,
+			m.deleted_at AS withdrawn_at, (m.deleted_at IS NOT NULL AND m.created_via = 'mcp') AS withdrawn_by_agent,
+			m.created_at, m.updated_at,
 			m.reply_to_id, COALESCE((SELECT `+nombreVisible+` FROM users WHERE id = r.author_user_id), '') AS reply_author,
 			COALESCE(LEFT(r.body, 400),'') AS reply_body, (r.id IS NULL OR r.deleted_at IS NOT NULL) AS reply_withdrawn`).
 		Joins("LEFT JOIN users u ON u.id = m.author_user_id").
@@ -65,7 +80,12 @@ func (r *ChatRepository) List(spaceID, query string, before time.Time, limit int
 		// Ver domain/reply.go.
 		Joins("LEFT JOIN chat_messages r ON r.id = m.reply_to_id").
 		Joins("LEFT JOIN users ru ON ru.id = r.author_user_id").
-		Where("m.space_id = ? AND m.deleted_at IS NULL", spaceID)
+		Where("m.space_id = ?", spaceID)
+	if tombstones {
+		q = q.Where("(m.deleted_at IS NULL OR m.kind = ?)", domain.ChatKindUser)
+	} else {
+		q = q.Where("m.deleted_at IS NULL")
+	}
 	if !before.IsZero() {
 		q = q.Where("m.created_at < ?", before)
 	}

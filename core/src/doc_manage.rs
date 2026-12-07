@@ -8,10 +8,14 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::comms::Conversation;
+use crate::dates::short_date;
 use crate::doc_header::DocInfo;
 use crate::doc_pages::DocPageItem;
-use crate::docs::{kind_segment, Docs};
+use crate::docs::{kind_segment, DocTarget, Docs};
 use crate::error::ApiError;
+use crate::mywork::filter::fold;
+use crate::texts::{text, text_with, Locale};
 
 /// Una versión anterior de una página. Espejo de `domain.DocPageVersion`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -106,7 +110,143 @@ fn pinned_body(line: &str) -> serde_json::Value {
     serde_json::json!({ "pinnedLine": line.trim() })
 }
 
+/// Un sitio al que se puede colgar una página. `id: None` es la portada.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoveTarget {
+    pub id: Option<String>,
+    pub title: String,
+    pub depth: u32,
+    /// Una página no cuelga de sí misma ni de lo suyo: se enseña, pero no se
+    /// elige.
+    pub allowed: bool,
+    /// Ya cuelga de aquí.
+    pub current: bool,
+}
+
+/// Dónde se puede colgar `moving`: la portada y el árbol en su orden. De la
+/// propia página sólo se enseña ella, atenuada; lo que cuelga de ella no
+/// sale (`MovePageDialog.tsx`). `untitled` es el nombre de una sin título.
+pub fn move_targets(pages: &[DocPageItem], moving: &str, home: &str, untitled: &str) -> Vec<MoveTarget> {
+    let parent = pages.iter().find(|page| page.id == moving).and_then(|page| page.parent_id.clone());
+    let mut out = vec![MoveTarget { id: None, title: home.to_string(), depth: 0, allowed: true, current: parent.is_none() }];
+    walk_targets(pages, None, 1, moving, parent.as_deref(), untitled, &mut out);
+    out
+}
+
+fn walk_targets(pages: &[DocPageItem], under: Option<&str>, depth: u32, moving: &str, parent: Option<&str>, untitled: &str, out: &mut Vec<MoveTarget>) {
+    for page in pages.iter().filter(|page| page.parent_id.as_deref() == under) {
+        let is_moving = page.id == moving;
+        let title = if page.title.trim().is_empty() { untitled.to_string() } else { page.title.clone() };
+        out.push(MoveTarget { id: Some(page.id.clone()), title, depth, allowed: !is_moving, current: parent == Some(page.id.as_str()) });
+        if !is_moving {
+            walk_targets(pages, Some(&page.id), depth + 1, moving, parent, untitled, out);
+        }
+    }
+}
+
+/// El cuerpo de mover `moving` a `parent`: al final de sus hijas, sin contar
+/// a ella misma si ya era una. `parentId` nulo es la portada.
+fn move_body(pages: &[DocPageItem], moving: &str, parent: Option<&str>) -> serde_json::Value {
+    let last = pages.iter().filter(|page| page.parent_id.as_deref() == parent && page.id != moving).last();
+    let mut body = serde_json::json!({ "parentId": parent });
+    if let Some(last) = last {
+        body["afterId"] = serde_json::Value::String(last.id.clone());
+    }
+    body
+}
+
+/// Qué parte de un documento se manda a una conversación.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShareWhat {
+    Whole,
+    Page { id: String, title: String },
+    Tab { key: String },
+}
+
+/// El mensaje con el que un documento llega a una conversación: su título
+/// con el enlace que lo abre en la app y cuándo se revisó por última vez
+/// (`ShareDoc.tsx`).
+pub fn doc_share_message(locale: Locale, target: &DocTarget, what: &ShareWhat, reviewed_at: Option<&str>) -> String {
+    let (title, href) = share_title_and_link(locale, target, what);
+    let reviewed = reviewed_at
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .map(|at| text_with(locale, "work:docs.reviewedOn", &[("date", &short_date(locale, at.with_timezone(&chrono::Local).date_naive()))]))
+        .unwrap_or_else(|| text(locale, "work:docs.neverReviewed"));
+    format!("📄 **[{title}]({href})**\n{reviewed}")
+}
+
+/// El título que se enseña y el enlace interno de lo que se manda.
+pub fn share_title_and_link(locale: Locale, target: &DocTarget, what: &ShareWhat) -> (String, String) {
+    let base = format!("/tasks?doc={}:{}", kind_segment(target.kind), target.id);
+    match what {
+        ShareWhat::Whole => (target.name.clone(), base),
+        ShareWhat::Page { id, title } => {
+            let title = if title.trim().is_empty() { text(locale, "work:docs.untitled") } else { title.clone() };
+            (format!("{} · {title}", target.name), format!("{base}&page={id}"))
+        }
+        ShareWhat::Tab { key } => (format!("{} · {}", target.name, text(locale, &format!("work:docs.{key}"))), format!("{base}&tab={key}")),
+    }
+}
+
+/// A dónde se puede mandar un documento: un canal o un directo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShareDestination {
+    pub conversation: Conversation,
+    pub label: String,
+    pub channel: bool,
+}
+
 impl Docs {
+    /// Los canales y los directos que casan con lo escrito, los canales
+    /// primero, sin acentos ni mayúsculas.
+    pub fn share_destinations(&self, query: &str) -> Vec<ShareDestination> {
+        let comms = self.core.comms().state();
+        let term = fold(query.trim());
+        let channels = comms.channels.iter().map(|channel| ShareDestination { conversation: Conversation::Channel { space_id: channel.space_id.clone() }, label: channel.name.clone(), channel: true });
+        let directs = comms.directs.iter().map(|direct| ShareDestination { conversation: Conversation::Direct { conversation_id: direct.conversation_id.clone() }, label: direct.username.clone(), channel: false });
+        channels.chain(directs).filter(|destination| term.is_empty() || fold(&destination.label).contains(&term)).collect()
+    }
+
+    /// Manda el documento (o una parte) a una conversación, como un mensaje
+    /// normal: hereda los no leídos, los avisos y el hilo.
+    pub async fn share_to(&self, conversation: Conversation, what: &ShareWhat, locale: Locale) -> Result<(), ApiError> {
+        let state = self.state();
+        let Some(target) = state.target else { return Ok(()) };
+        let reviewed = state.info.as_ref().and_then(|info| info.reviewed_at.clone());
+        let body = doc_share_message(locale, &target, what, reviewed.as_deref());
+        self.core.chat().send(conversation, body, None).await
+    }
+
+    /// Las versiones anteriores de la pestaña que se lee (`DocHistory.tsx`),
+    /// la más nueva primero. Traen el mismo cuerpo que las de una página; su
+    /// título viene vacío.
+    pub async fn tab_versions(&self) -> Result<Vec<DocPageVersion>, ApiError> {
+        let Some(base) = self.doc_path() else { return Ok(Vec::new()) };
+        let tab = self.state().tab;
+        self.core.get_list(&format!("{base}/versions?tab={tab}")).await
+    }
+
+    /// Vuelve una pestaña a una versión suya. Restaurar también es un
+    /// guardado: lo de ahora queda en el historial.
+    pub async fn restore_tab_version(&self, version_id: &str) -> Result<(), ApiError> {
+        let Some(base) = self.doc_path() else { return Ok(()) };
+        self.core.call_ok("POST", &format!("{base}/versions/{version_id}/restore"), Some(serde_json::json!({}))).await?;
+        self.refresh().await;
+        Ok(())
+    }
+
+    /// Cuelga una página de otra, o de la portada, al final de sus hijas.
+    pub async fn move_page(&self, page_id: &str, parent: Option<&str>) -> Result<(), ApiError> {
+        let Some(base) = self.doc_path() else { return Ok(()) };
+        let body = move_body(&self.state().pages, page_id, parent);
+        self.core.call_ok("POST", &format!("{base}/pages/{page_id}/move"), Some(body)).await?;
+        self.reload_pages().await;
+        if self.state().page_id.as_deref() == Some(page_id) {
+            self.load_page(page_id).await;
+        }
+        Ok(())
+    }
+
     fn doc_path(&self) -> Option<String> {
         let target = self.state().target?;
         Some(format!("/api/v1/docs/{}/{}", kind_segment(target.kind), target.id))
@@ -145,8 +285,15 @@ impl Docs {
     /// Manda a la papelera la página que se lee; al volver a pedir el árbol,
     /// ya no está y se vuelve a la portada.
     pub async fn trash_current_page(&self) -> Result<(), ApiError> {
-        let (Some(base), Some(page)) = (self.doc_path(), self.state().page_id) else { return Ok(()) };
-        self.core.call_ok("DELETE", &format!("{base}/pages/{page}"), None).await?;
+        let Some(page) = self.state().page_id else { return Ok(()) };
+        self.trash_page(&page).await
+    }
+
+    /// Manda a la papelera una página del árbol, la que se lea o no, con lo
+    /// que cuelga de ella.
+    pub async fn trash_page(&self, page_id: &str) -> Result<(), ApiError> {
+        let Some(base) = self.doc_path() else { return Ok(()) };
+        self.core.call_ok("DELETE", &format!("{base}/pages/{page_id}"), None).await?;
         self.reload_pages().await;
         Ok(())
     }
@@ -154,9 +301,14 @@ impl Docs {
     /// Cuántas páginas se irían a la papelera con la que se lee: ella y todo
     /// lo que cuelga de ella.
     pub fn pages_going_with_current(&self) -> u32 {
+        let Some(root) = self.state().page_id else { return 0 };
+        self.pages_going_with(&root)
+    }
+
+    /// Lo mismo para cualquier página del árbol.
+    pub fn pages_going_with(&self, root: &str) -> u32 {
         let state = self.state();
-        let Some(root) = state.page_id else { return 0 };
-        let mut gone = std::collections::HashSet::from([root]);
+        let mut gone = std::collections::HashSet::from([root.to_string()]);
         loop {
             let before = gone.len();
             for page in &state.pages {
@@ -254,5 +406,57 @@ mod tests {
     fn clearing_the_pinned_line_sends_an_empty_string() {
         assert_eq!(pinned_body("  "), serde_json::json!({ "pinnedLine": "" }));
         assert_eq!(pinned_body(" Backend antes "), serde_json::json!({ "pinnedLine": "Backend antes" }));
+    }
+
+    fn item(id: &str, parent: Option<&str>, title: &str) -> DocPageItem {
+        DocPageItem { id: id.into(), parent_id: parent.map(str::to_string), title: title.into(), ..DocPageItem::default() }
+    }
+
+    /// Mover enseña la portada y el árbol, con la propia página atenuada y sin
+    /// bajar a lo que cuelga de ella, y marca de dónde cuelga ahora.
+    ///
+    /// Roturas que atrapa: ofrecer colgarla de sí misma o de una hija (un
+    /// ciclo); enseñar las hijas de la propia página; no marcar la madre
+    /// actual; perder el orden del árbol.
+    #[test]
+    fn move_targets_never_offer_the_page_or_what_hangs_from_it() {
+        let pages = [item("a", None, "A"), item("b", Some("a"), "B"), item("c", Some("b"), "C"), item("d", None, "")];
+        let targets = move_targets(&pages, "b", "Inicio", "Sin título");
+        let rows: Vec<_> = targets.iter().map(|t| (t.id.as_deref(), t.title.as_str(), t.depth, t.allowed, t.current)).collect();
+        assert_eq!(rows, [(None, "Inicio", 0, true, false), (Some("a"), "A", 1, true, true), (Some("b"), "B", 2, false, false), (Some("d"), "Sin título", 1, true, false)]);
+        assert!(move_targets(&pages, "a", "Inicio", "x")[0].current);
+    }
+
+    /// Al final de las hijas del destino, sin contarse a sí misma; sin hijas
+    /// no hay `afterId`; la portada es `parentId` nulo.
+    ///
+    /// Roturas que atrapa: colocarla tras sí misma al «mover» dentro de su
+    /// misma madre; mandar la cadena vacía en vez de nulo para la portada;
+    /// mandar `afterId` sin hermanas.
+    #[test]
+    fn a_move_goes_after_the_last_child_of_the_destination() {
+        let pages = [item("a", None, "A"), item("b", Some("a"), "B"), item("c", Some("a"), "C"), item("d", None, "D")];
+        assert_eq!(move_body(&pages, "d", Some("a")), serde_json::json!({ "parentId": "a", "afterId": "c" }));
+        assert_eq!(move_body(&pages, "c", Some("a")), serde_json::json!({ "parentId": "a", "afterId": "b" }));
+        assert_eq!(move_body(&pages, "b", None), serde_json::json!({ "parentId": null, "afterId": "d" }));
+        assert_eq!(move_body(&pages, "a", Some("d")), serde_json::json!({ "parentId": "d" }));
+    }
+
+    /// El mensaje lleva el título y un enlace por id (la página), por clave
+    /// (la pestaña) o sólo el documento, y la frescura.
+    ///
+    /// Roturas que atrapa: el enlace de una página por título (se rompe al
+    /// renombrar); mandar la pestaña de la portada estando en una página;
+    /// perder «Sin revisar nunca».
+    #[test]
+    fn the_share_message_links_what_is_shared() {
+        let target = DocTarget { kind: crate::NodeKind::Space, id: "s1".into(), name: "Espacio".into() };
+        let whole = doc_share_message(Locale::Es, &target, &ShareWhat::Whole, None);
+        assert_eq!(whole, "📄 **[Espacio](/tasks?doc=space:s1)**\nSin revisar nunca");
+        let page = doc_share_message(Locale::Es, &target, &ShareWhat::Page { id: "p1".into(), title: "".into() }, None);
+        assert!(page.starts_with("📄 **[Espacio · Sin título](/tasks?doc=space:s1&page=p1)**"), "{page}");
+        let tab = doc_share_message(Locale::Es, &target, &ShareWhat::Tab { key: "runbook".into() }, None);
+        assert!(tab.starts_with("📄 **[Espacio · Runbook](/tasks?doc=space:s1&tab=runbook)**"), "{tab}");
+        assert!(doc_share_message(Locale::Es, &target, &ShareWhat::Whole, Some("2026-06-02T12:00:00Z")).contains("Revisado el"));
     }
 }

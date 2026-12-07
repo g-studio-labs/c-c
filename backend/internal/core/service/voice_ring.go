@@ -109,6 +109,36 @@ func (s *TaskService) CancelarTimbre(sp *domain.TaskSpace, deUserID, aUserID str
 	return nil
 }
 
+// RechazarTimbre: quien era llamado dice que no. Cierra el timbre, le avisa a
+// quien llamaba (el mismo `voice.ring.cancel` con el id de quien rechaza, que
+// es lo que ya entienden los clientes) y calla la tarjeta y el teléfono de
+// todos los dispositivos de quien rechaza.
+func (s *TaskService) RechazarTimbre(sp *domain.TaskSpace, aUserID, deUserID string) error {
+	if deUserID == "" || deUserID == aUserID {
+		return ErrRingOutsider
+	}
+	if _, err := s.orgs.GetMembership(sp.OrgID, deUserID); err != nil {
+		return ErrRingOutsider
+	}
+	if s.rings != nil {
+		_ = s.rings.HangUp(RoomFor(sp.ID), aUserID, deUserID)
+	}
+	if s.hub != nil {
+		s.hub.Publish(events.Event{
+			Type: "voice.ring.cancel", OrgID: sp.OrgID, UserID: deUserID,
+			Data: &domain.VoiceRingCancel{SpaceID: sp.ID, From: aUserID},
+		})
+		s.hub.Publish(events.Event{
+			Type: "voice.ring.declined", OrgID: sp.OrgID, UserID: aUserID,
+			Data: &domain.VoiceRingDeclined{SpaceID: sp.ID, From: deUserID},
+		})
+	}
+	PushToPhone(aUserID, domain.PushMessage{
+		Kind: "voice.ring.cancel", Tag: ringTag(sp.ID, deUserID), OrgID: sp.OrgID,
+	}, PushOptions{TTL: TimbreTTL, High: true})
+	return nil
+}
+
 // EnteredRoom: la persona va a entrar a la sala de este canal (pidió el pase:
 // no hay webhook de LiveKit, y es el único momento que el servidor ve). Contesta
 // los timbres que le sonaban a esa sala, entrara como entrara: se lo dice a

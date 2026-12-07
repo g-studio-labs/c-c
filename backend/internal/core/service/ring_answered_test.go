@@ -62,3 +62,54 @@ func TestJoiningAMeetingAnswersTheRing(t *testing.T) {
 	default:
 	}
 }
+
+// Rechazar el timbre de una reunión calla los demás dispositivos de quien
+// rechaza y le dice a quien llamaba (command-and-control-435).
+//
+// Roturas que atrapa: no avisar a los dispositivos de quien rechaza; avisar sin
+// la reunión; no avisar a quien llamaba; dejar el timbre abierto.
+func TestDecliningAMeetingRingSilencesTheCalleesDevices(t *testing.T) {
+	svc, _, _ := callsUnderTest(t, &fakeSFU{})
+	hub := events.NewHub()
+	svc.WithHub(hub)
+	inv := newInvite(t, svc, strp("esp-1"), 0)
+	if err := svc.repo.DB().AutoMigrate(&domain.OpenRing{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.repo.DB().AutoMigrate(&domain.OrgMembership{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.repo.DB().Create(&domain.OrgMembership{OrgID: "org-1", UserID: "u-caller", Role: domain.OrgRoleMember}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.rings.Ring(inv.Room(), "u-host", "u-caller", svc.now(), svc.now().Add(TimbreTTL)); err != nil {
+		t.Fatal(err)
+	}
+	mine, _ := hub.Subscribe("u-host", []string{"org-1"})
+	caller, _ := hub.Subscribe("u-caller", []string{"org-1"})
+
+	if err := svc.DeclineRing(inv, "u-host", "u-caller"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case e := <-mine:
+		d, ok := e.Data.(*domain.VoiceRingDeclined)
+		if e.Type != "voice.ring.declined" || !ok || d.InviteID == nil || *d.InviteID != inv.ID || d.From != "u-caller" {
+			t.Fatalf("el aviso a tus dispositivos está mal: %s %+v", e.Type, e.Data)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("tus otros dispositivos no se enteraron")
+	}
+	select {
+	case e := <-caller:
+		if c, ok := e.Data.(*domain.VoiceRingCancel); e.Type != "voice.ring.cancel" || !ok || c.From != "u-host" {
+			t.Fatalf("a quien llamaba le llegó otra cosa: %s %+v", e.Type, e.Data)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("quien llamaba no se enteró")
+	}
+	left, err := svc.rings.Answered(inv.Room(), "u-host", svc.now())
+	if err != nil || len(left) != 0 {
+		t.Fatalf("el timbre rechazado seguía abierto: %v %v", left, err)
+	}
+}
