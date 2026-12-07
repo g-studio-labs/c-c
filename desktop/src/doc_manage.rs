@@ -5,12 +5,13 @@
 //! Qué se llama y cómo se compara lo dice el core (`cac_core::doc_manage`);
 //! aquí se pinta y se le pasa cada gesto. El marco es el de `PageShare`.
 
-use cac_core::{page_diff, PageDiffKind, DocPageItem, DocPageVersion};
+use cac_core::{doc_share_message, move_targets, page_diff, share_title_and_link, Conversation, DocPageItem, DocPageVersion, PageDiffKind, ShareWhat};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, Sizable};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::backend::Backend;
@@ -22,9 +23,17 @@ const DIALOG_WIDTH: f32 = 560.;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManageWhat {
     History,
+    /// El historial de la pestaña que se lee, y no el de una página.
+    TabHistory,
     Trash,
     TrashPage,
     PinnedLine,
+    /// El menú de una página: renombrar, mover o tirarla.
+    PageMenu,
+    Rename,
+    Move,
+    Owner,
+    Share,
 }
 
 /// El diálogo se cerró: quien lo tiene lo quita.
@@ -32,6 +41,13 @@ pub struct DocManageClosed;
 
 pub struct DocManage {
     what: ManageWhat,
+    /// La página del árbol sobre la que se actúa (menú, renombrar, mover,
+    /// tirar); `None` es la que se lee.
+    page: Option<String>,
+    /// Mover: adónde (`Some(None)` es la portada); `None`, nada elegido.
+    destination: Option<Option<String>>,
+    /// Compartir: el documento entero en vez de la parte que se lee.
+    share_whole: bool,
     /// `None` mientras llegan.
     versions: Option<Vec<DocPageVersion>>,
     trashed: Option<Vec<DocPageItem>>,
@@ -51,17 +67,24 @@ fn local(cx: &App, iso: &str) -> String {
 }
 
 impl DocManage {
-    pub fn new(what: ManageWhat, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let pinned = Backend::snapshot(cx).read(cx).docs.info.as_ref().and_then(|info| info.pinned_line.clone()).unwrap_or_default();
-        let line = cx.new(|cx| InputState::new(window, cx).placeholder(tr(cx, "work:docs.pinLabel")).default_value(pinned));
-        let typed = cx.subscribe_in(&line, window, |this, _, event: &InputEvent, _, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) && this.what == ManageWhat::PinnedLine {
-                this.save_line(cx);
-            }
+    pub fn new(what: ManageWhat, page: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let docs = Backend::snapshot(cx).read(cx).docs.clone();
+        let page_title = page.as_deref().and_then(|id| docs.pages.iter().find(|item| item.id == id)).map(|item| item.title.clone()).unwrap_or_default();
+        let (initial, placeholder) = match what {
+            ManageWhat::Rename => (page_title, "work:docs.pageTitle"),
+            ManageWhat::Share => (String::new(), "work:docs.whereTo"),
+            _ => (docs.info.as_ref().and_then(|info| info.pinned_line.clone()).unwrap_or_default(), "work:docs.pinLabel"),
+        };
+        let line = cx.new(|cx| InputState::new(window, cx).placeholder(tr(cx, placeholder)).default_value(initial));
+        let typed = cx.subscribe_in(&line, window, |this, _, event: &InputEvent, _, cx| match event {
+            InputEvent::PressEnter { .. } if this.what == ManageWhat::PinnedLine => this.save_line(cx),
+            InputEvent::PressEnter { .. } if this.what == ManageWhat::Rename => this.save_rename(cx),
+            InputEvent::Change => cx.notify(),
+            _ => {}
         });
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        let mut this = Self { what, versions: None, trashed: None, viewing: None, busy: false, problem: None, line, focus, _typed: typed };
+        let mut this = Self { what, page, destination: None, share_whole: false, versions: None, trashed: None, viewing: None, busy: false, problem: None, line, focus, _typed: typed };
         this.load(cx);
         this
     }
@@ -72,8 +95,15 @@ impl DocManage {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         match self.what {
-            ManageWhat::History => {
-                let loaded = Backend::ask(cx, |core| async move { core.docs().page_versions().await });
+            ManageWhat::History | ManageWhat::TabHistory => {
+                let tab = self.what == ManageWhat::TabHistory;
+                let loaded = Backend::ask(cx, move |core| async move {
+                    if tab {
+                        core.docs().tab_versions().await
+                    } else {
+                        core.docs().page_versions().await
+                    }
+                });
                 cx.spawn(async move |this, cx| {
                     let Ok(loaded) = loaded.await else { return };
                     this.update(cx, |this, cx| {
@@ -108,7 +138,16 @@ impl DocManage {
                 })
                 .detach();
             }
-            ManageWhat::TrashPage | ManageWhat::PinnedLine => {}
+            ManageWhat::Owner => {
+                let loaded = Backend::ask(cx, |core| async move { core.comms().load_people().await });
+                cx.spawn(async move |this, cx| {
+                    if loaded.await.is_ok() {
+                        this.update(cx, |_, cx| cx.notify()).ok();
+                    }
+                })
+                .detach();
+            }
+            ManageWhat::TrashPage | ManageWhat::PinnedLine | ManageWhat::PageMenu | ManageWhat::Rename | ManageWhat::Move | ManageWhat::Share => {}
         }
     }
 
@@ -142,7 +181,11 @@ impl DocManage {
     }
 
     fn restore_version(&mut self, id: String, cx: &mut Context<Self>) {
-        self.run("work:docs.errSave", move |core| async move { core.docs().restore_page_version(&id).await }, true, cx);
+        if self.what == ManageWhat::TabHistory {
+            self.run("work:docs.errSave", move |core| async move { core.docs().restore_tab_version(&id).await }, true, cx);
+        } else {
+            self.run("work:docs.errSave", move |core| async move { core.docs().restore_page_version(&id).await }, true, cx);
+        }
     }
 
     fn restore_page(&mut self, id: String, cx: &mut Context<Self>) {
@@ -150,7 +193,46 @@ impl DocManage {
     }
 
     fn trash_page(&mut self, cx: &mut Context<Self>) {
-        self.run("work:docs.errTrash", |core| async move { core.docs().trash_current_page().await }, true, cx);
+        match self.page.clone() {
+            Some(id) => self.run("work:docs.errTrash", move |core| async move { core.docs().trash_page(&id).await }, true, cx),
+            None => self.run("work:docs.errTrash", |core| async move { core.docs().trash_current_page().await }, true, cx),
+        }
+    }
+
+    fn save_rename(&mut self, cx: &mut Context<Self>) {
+        let (title, Some(id)) = (self.line.read(cx).value().trim().to_string(), self.page.clone()) else { return };
+        if title.is_empty() {
+            return;
+        }
+        self.run("work:docs.errSave", move |core| async move { core.docs().rename_page(&id, &title).await }, true, cx);
+    }
+
+    fn move_here(&mut self, cx: &mut Context<Self>) {
+        let (Some(destination), Some(id)) = (self.destination.clone(), self.page.clone()) else { return };
+        self.run("work:docs.errMove", move |core| async move { core.docs().move_page(&id, destination.as_deref()).await }, true, cx);
+    }
+
+    fn pick_owner(&mut self, user_id: Option<String>, cx: &mut Context<Self>) {
+        self.run("work:docs.errSave", move |core| async move { core.docs().set_maintainer(user_id.as_deref()).await }, true, cx);
+    }
+
+    /// Qué se manda: la página que se lee, o la pestaña si se está en la
+    /// portada, o todo el documento.
+    fn share_what(&self, cx: &App) -> ShareWhat {
+        let docs = Backend::snapshot(cx).read(cx).docs.clone();
+        if self.share_whole {
+            return ShareWhat::Whole;
+        }
+        match docs.page.as_ref() {
+            Some(view) => ShareWhat::Page { id: view.page.id.clone(), title: view.page.title.clone() },
+            None => ShareWhat::Tab { key: docs.tab.clone() },
+        }
+    }
+
+    fn share_to(&mut self, conversation: Conversation, cx: &mut Context<Self>) {
+        let what = self.share_what(cx);
+        let here = locale(cx);
+        self.run("work:docs.errShare", move |core| async move { core.docs().share_to(conversation, &what, here).await }, true, cx);
     }
 
     fn save_line(&mut self, cx: &mut Context<Self>) {
@@ -170,7 +252,12 @@ impl DocManage {
         if versions.is_empty() {
             return vec![div().id("doc-history-empty").leading_sm().text_color(muted).child(tr(cx, "work:docs.noHistory")).test_support().into_any_element()];
         }
-        let current = Backend::snapshot(cx).read(cx).docs.page.as_ref().map(|view| view.page.body.clone()).unwrap_or_default();
+        let docs = Backend::snapshot(cx).read(cx).docs.clone();
+        let current = if self.what == ManageWhat::TabHistory {
+            docs.tabs.iter().find(|tab| tab.key == docs.tab).map(|tab| tab.body.clone()).unwrap_or_default()
+        } else {
+            docs.page.as_ref().map(|view| view.page.body.clone()).unwrap_or_default()
+        };
         let mut out: Vec<AnyElement> = versions
             .iter()
             .enumerate()
@@ -272,25 +359,211 @@ impl DocManage {
     }
 }
 
+impl DocManage {
+    fn buttons(&self, ok_id: &'static str, ok: String, ok_disabled: bool, on_ok: impl Fn(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .gap_2()
+            .child(Button::new(ok_id).primary().small().label(ok).disabled(self.busy || ok_disabled).on_click(cx.listener(move |this, _, _, cx| on_ok(this, cx))))
+            .child(Button::new("doc-manage-cancel").ghost().small().label(tr(cx, "work:docs.cancelAction")).on_click(cx.listener(|_, _, _, cx| cx.emit(DocManageClosed))))
+            .into_any_element()
+    }
+
+    fn page_menu(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let danger = cx.theme().danger;
+        let item = |id: &'static str, icon: Lucide, label: String, to: ManageWhat, tone: Option<Hsla>, cx: &mut Context<Self>| {
+            Self::row(id.into(), cx)
+                .cursor_pointer()
+                .when_some(tone, |this, tone| this.text_color(tone))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.what = to;
+                    if to == ManageWhat::Rename {
+                        let title = this.page.as_deref().and_then(|id| Backend::snapshot(cx).read(cx).docs.pages.iter().find(|item| item.id == id).map(|item| item.title.clone())).unwrap_or_default();
+                        this.line.update(cx, |line, cx| {
+                            line.set_value(title, window, cx);
+                            line.focus(window, cx);
+                        });
+                    }
+                    cx.notify();
+                }))
+                .child(Icon::new(icon).size_4())
+                .child(label)
+                .test_support()
+                .into_any_element()
+        };
+        vec![
+            item("doc-menu-rename", Lucide::Pencil, tr(cx, "work:docs.rename"), ManageWhat::Rename, None, cx),
+            item("doc-menu-move", Lucide::FolderInput, tr(cx, "work:docs.moveTo"), ManageWhat::Move, None, cx),
+            item("doc-menu-trash", Lucide::Trash, tr(cx, "work:docs.trashPage"), ManageWhat::TrashPage, Some(danger), cx),
+        ]
+    }
+
+    fn mover(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (muted, accent) = (cx.theme().muted_foreground, cx.theme().accent);
+        let docs = Backend::snapshot(cx).read(cx).docs.clone();
+        let Some(moving) = self.page.clone() else { return Vec::new() };
+        let targets = move_targets(&docs.pages, &moving, &tr(cx, "work:docs.home"), &tr(cx, "work:docs.untitled"));
+        let here = tr(cx, "work:docs.currentParent");
+        let rows = targets.into_iter().enumerate().map(|(at, target)| {
+            let chosen = self.destination.as_ref() == Some(&target.id);
+            let id = target.id.clone();
+            Self::row(SharedString::from(format!("doc-move-{at}")), cx)
+                .pl(px(8. + target.depth as f32 * 14.))
+                .when(chosen, |this| this.bg(accent))
+                .when(!target.allowed, |this| this.opacity(0.4))
+                .when(target.allowed, |this| {
+                    this.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                        this.destination = Some(id.clone());
+                        cx.notify();
+                    }))
+                })
+                .child(Icon::new(if target.id.is_none() { Lucide::House } else { Lucide::FileText }).size_3p5().flex_none())
+                .child(div().min_w_0().flex_1().truncate().child(target.title))
+                .when(target.current, |this| this.child(div().leading_xs().text_color(muted).child(here.clone())))
+                .test_support()
+                .into_any_element()
+        });
+        let current_parent = docs.pages.iter().find(|item| item.id == moving).map(|item| item.parent_id.clone());
+        let unchanged = self.destination.is_none() || self.destination == current_parent;
+        let mut out = vec![div().leading_xs().text_color(muted).child(tr(cx, "work:docs.moveToHint")).into_any_element()];
+        out.push(div().id("doc-move-list").max_h(px(320.)).overflow_y_scroll().p_1().rounded(px(8.)).border_1().border_color(muted.opacity(0.3)).children(rows).into_any_element());
+        out.push(self.buttons("doc-move-confirm", tr(cx, "work:docs.moveHere"), unchanged, |this, cx| this.move_here(cx), cx));
+        out
+    }
+
+    fn owner(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let muted = cx.theme().muted_foreground;
+        let docs = Backend::snapshot(cx).read(cx).docs.clone();
+        let has_owner = docs.info.as_ref().is_some_and(|info| info.maintainer_id.as_deref().is_some_and(|id| !id.is_empty()));
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if has_owner {
+            rows.push(Self::row("doc-owner-clear".into(), cx).cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.pick_owner(None, cx))).child(tr(cx, "work:docs.clearOwner")).into_any_element());
+        }
+        let people = Backend::core(cx).comms().colleagues("");
+        if people.is_empty() && !has_owner {
+            rows.push(Spinner::new().color(muted).into_any_element());
+        }
+        rows.extend(people.into_iter().map(|person| {
+            let (id, name) = (person.id.clone(), person.shown_name().to_string());
+            Self::row(SharedString::from(format!("doc-owner-{id}")), cx).cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.pick_owner(Some(id.clone()), cx))).child(name).test_support().into_any_element()
+        }));
+        vec![div().id("doc-owner-list").max_h(px(320.)).overflow_y_scroll().flex().flex_col().children(rows).into_any_element()]
+    }
+
+    fn share(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (muted, accent) = (cx.theme().muted_foreground, cx.theme().accent);
+        let docs = Backend::snapshot(cx).read(cx).docs.clone();
+        let Some(target) = docs.target.clone() else { return Vec::new() };
+        let here = locale(cx);
+        let what = self.share_what(cx);
+        let (title, _) = share_title_and_link(here, &target, &what);
+        let reviewed = doc_share_message(here, &target, &what, docs.info.as_ref().and_then(|info| info.reviewed_at.as_deref())).lines().nth(1).unwrap_or_default().to_string();
+        let part = if docs.page.is_some() { tr(cx, "work:docs.thisPage") } else { tr(cx, "work:docs.thisSection") };
+        let toggle = [(false, part), (true, tr(cx, "work:docs.wholeDoc"))].into_iter().map(|(whole, label)| {
+            div()
+                .id(SharedString::from(format!("doc-share-scope-{whole}")))
+                .flex_1()
+                .px_2()
+                .py_1()
+                .rounded(px(4.))
+                .leading_xs()
+                .text_center()
+                .cursor_pointer()
+                .when(self.share_whole == whole, |this| this.bg(accent))
+                .when(self.share_whole != whole, |this| this.text_color(muted))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.share_whole = whole;
+                    cx.notify();
+                }))
+                .child(label)
+        });
+        let query = self.line.read(cx).value().to_string();
+        let destinations = Backend::core(cx).docs().share_destinations(&query);
+        let list: Vec<AnyElement> = if destinations.is_empty() {
+            vec![div().id("doc-share-none").leading_xs().text_color(muted).p_2().child(tr(cx, "work:docs.noWhere")).into_any_element()]
+        } else {
+            destinations
+                .into_iter()
+                .enumerate()
+                .map(|(at, destination)| {
+                    let conversation = destination.conversation.clone();
+                    Self::row(SharedString::from(format!("doc-share-to-{at}")), cx)
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.busy {
+                                this.share_to(conversation.clone(), cx);
+                            }
+                        }))
+                        .child(Icon::new(if destination.channel { Lucide::Hash } else { Lucide::UserRound }).size_3().flex_none())
+                        .child(div().min_w_0().truncate().child(destination.label))
+                        .test_support()
+                        .into_any_element()
+                })
+                .collect()
+        };
+        vec![
+            div().flex().p_0p5().rounded(px(8.)).border_1().border_color(muted.opacity(0.3)).children(toggle).into_any_element(),
+            div()
+                .id("doc-share-preview")
+                .px_2()
+                .py_1p5()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(muted.opacity(0.3))
+                .leading_xs()
+                .child(div().font_weight(FontWeight::MEDIUM).child(format!("📄 {title}")))
+                .child(div().text_color(muted).child(reviewed))
+                .into_any_element(),
+            Input::new(&self.line).id("doc-share-filter").into_any_element(),
+            div().id("doc-share-list").max_h(px(240.)).overflow_y_scroll().flex().flex_col().children(list).into_any_element(),
+        ]
+    }
+}
+
 impl Render for DocManage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (background, foreground, muted, danger) = (theme.background, theme.foreground, theme.muted_foreground, theme.danger);
         let docs = Backend::snapshot(cx).read(cx).docs.clone();
+        let page_name = |cx: &App| {
+            let found = self.page.as_deref().and_then(|id| docs.pages.iter().find(|item| item.id == id)).map(|item| item.title.clone());
+            match found {
+                Some(title) if !title.trim().is_empty() => title,
+                Some(_) => tr(cx, "work:docs.untitled"),
+                None => docs.page_title(locale(cx)).unwrap_or_default(),
+            }
+        };
         let title = match self.what {
-            ManageWhat::History => tr(cx, "work:docs.history"),
+            ManageWhat::History | ManageWhat::TabHistory => tr(cx, "work:docs.history"),
+            ManageWhat::PageMenu => page_name(cx),
+            ManageWhat::Rename => tr(cx, "work:docs.renameTitle"),
+            ManageWhat::Move => cac_core::text_with(locale(cx), "work:docs.moveToTitle", &[("title", &page_name(cx))]),
+            ManageWhat::Owner => tr(cx, "work:docs.reassignOwner"),
+            ManageWhat::Share => tr(cx, "work:docs.share"),
             ManageWhat::Trash => tr(cx, "work:docs.trash"),
             ManageWhat::TrashPage => {
-                let page = docs.page_title(locale(cx)).unwrap_or_default();
+                let page = page_name(cx);
                 cac_core::text_with(locale(cx), "work:docs.trashPageTitle", &[("title", &page)])
             }
             ManageWhat::PinnedLine => tr(cx, "work:docs.pinTitle"),
         };
         let body: Vec<AnyElement> = match self.what {
-            ManageWhat::History => self.history(cx),
+            ManageWhat::History | ManageWhat::TabHistory => self.history(cx),
             ManageWhat::Trash => self.trash(cx),
+            ManageWhat::PageMenu => self.page_menu(cx),
+            ManageWhat::Move => self.mover(cx),
+            ManageWhat::Owner => self.owner(cx),
+            ManageWhat::Share => self.share(cx),
+            ManageWhat::Rename => vec![
+                Input::new(&self.line).id("doc-rename-input").into_any_element(),
+                self.buttons("doc-rename-save", tr(cx, "work:docs.save"), self.line.read(cx).value().trim().is_empty(), |this, cx| this.save_rename(cx), cx),
+            ],
             ManageWhat::TrashPage => {
-                let count = Backend::core(cx).docs().pages_going_with_current().saturating_sub(1);
+                let count = match self.page.as_deref() {
+                    Some(id) => Backend::core(cx).docs().pages_going_with(id),
+                    None => Backend::core(cx).docs().pages_going_with_current(),
+                }
+                .saturating_sub(1);
                 let why = if count > 0 { cac_core::text_count(locale(cx), "work:docs.trashPageWithSubpages", count as i64) } else { tr(cx, "work:docs.trashPageWhy") };
                 vec![
                     div().id("doc-trash-why").leading_sm().text_color(muted).child(why).test_support().into_any_element(),
