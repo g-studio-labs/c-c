@@ -200,6 +200,22 @@ fn muted_line(id: &'static str, text: String, cx: &App) -> AnyElement {
     div().id(id).leading_sm().text_color(cx.theme().muted_foreground).child(text).test_support().into_any_element()
 }
 
+/// Una tarjeta vacía con el botón que lleva a donde se empieza.
+fn start_prompt(id: &'static str, text_key: &str, button_id: &'static str, button_key: &str, tab: ServerTab, cx: &App) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap_2()
+        .child(muted_line(id, tr(cx, text_key), cx))
+        .child(Button::new(button_id).outline().small().label(tr(cx, button_key)).on_click(move |_, _, cx| {
+            Backend::run(cx, move |core| async move {
+                core.platform().open_tab(tab).await;
+            })
+        }))
+        .into_any_element()
+}
+
 fn incidents(overview: &ServerOverview, cx: &App) -> AnyElement {
     if overview.incidents.is_empty() {
         return muted_line("server-incidents-none", tr(cx, "work:incidents.none"), cx);
@@ -301,7 +317,7 @@ fn connection(server: &Server, cx: &App) -> AnyElement {
 
 fn deploys(overview: &ServerOverview, cx: &App) -> AnyElement {
     if overview.deployables.is_empty() {
-        return muted_line("server-deploys-empty", tr(cx, "common:servers.overview.deploysEmpty"), cx);
+        return start_prompt("server-deploys-empty", "common:servers.overview.deploysEmpty", "server-deploys-start", "common:servers.overview.deploysStart", ServerTab::Services, cx);
     }
     let theme = cx.theme();
     let (muted, mono) = (theme.muted_foreground, theme.mono_font_family.clone());
@@ -331,7 +347,7 @@ fn deploys(overview: &ServerOverview, cx: &App) -> AnyElement {
 
 fn provisioning(overview: &ServerOverview, cx: &App) -> AnyElement {
     let Some(run) = &overview.last_run else {
-        return muted_line("server-provisioning-empty", tr(cx, "common:servers.overview.provisioningEmpty"), cx);
+        return start_prompt("server-provisioning-empty", "common:servers.overview.provisioningEmpty", "server-provisioning-start", "common:servers.overview.provisioningStart", ServerTab::Provision, cx);
     };
     let theme = cx.theme();
     let (muted, mono, danger, success) = (theme.muted_foreground, theme.mono_font_family.clone(), theme.danger, theme.success);

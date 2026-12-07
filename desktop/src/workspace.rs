@@ -183,6 +183,7 @@ pub struct Workspace {
     /// módulo (desde la campana, desde un enlace), es irse a ello.
     aside_seen: Opened,
     _on_organization: Subscription,
+    _on_repo_activity: Subscription,
     _on_comms: Subscription,
     /// La conversación que se tiene delante.
     pub(crate) chat: Entity<ChatView>,
@@ -304,6 +305,8 @@ impl Workspace {
         let organization = cx.new(|cx| crate::organization::OrgView::new(window, cx));
         // «Gestionar» en la ficha de un espacio lleva a sus tareas.
         let on_organization = cx.subscribe(&organization, |this, _, event: &crate::organization::ManageSpace, cx| this.manage_space(event.0.clone(), cx));
+        // «Actividad» de un repo en la pestaña GitHub lleva a Plataforma.
+        let on_repo_activity = cx.subscribe(&organization, |this, _, event: &crate::organization::OpenRepoActivity, cx| this.open_repo_activity(event.0.clone(), cx));
         // Un enlace de cac a la organización (un aviso de Basecamp, `cac://organization`).
         let this = cx.entity().downgrade();
         crate::links::on_open_organization(cx, move |cx| {
@@ -350,6 +353,7 @@ impl Workspace {
             aside: None,
             aside_seen: Opened::default(),
             _on_organization: on_organization,
+            _on_repo_activity: on_repo_activity,
             _on_comms: on_comms,
             chat,
             channel_tabs,
@@ -1450,6 +1454,16 @@ impl Workspace {
         core.platform().leave();
         core.show_all_work();
         core.tree().click(&space_id, cac_core::Looking::Tasks);
+        cx.notify();
+    }
+
+    fn open_repo_activity(&mut self, repo: String, cx: &mut Context<Self>) {
+        self.leave_aside();
+        Backend::core(cx).platform().enter();
+        Backend::run(cx, move |core| async move {
+            core.platform().open_activity(cac_core::ActivityFilter { repo, ..Default::default() }).await;
+            core.platform().start_stats();
+        });
         cx.notify();
     }
 

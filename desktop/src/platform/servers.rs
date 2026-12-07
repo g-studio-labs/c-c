@@ -212,13 +212,20 @@ impl ServersView {
             let phrase = if state.loading { tr(cx, "common:admin.loading") } else { String::new() };
             return div().id("platform-loading").leading_sm().text_color(muted).child(phrase).test_support().into_any_element();
         }
+        let summary = summary_cards(&state.servers, cx);
         if state.servers.is_empty() {
-            return div().id("platform-empty").py_8().text_center().leading_sm().text_color(muted).child(tr(cx, "common:admin.noServers")).test_support().into_any_element();
+            return div().flex().flex_col().gap_3().child(summary).child(div().id("platform-empty").py_8().text_center().leading_sm().text_color(muted).child(tr(cx, "common:admin.noServers")).test_support()).into_any_element();
         }
         let border = cx.theme().border;
         let heading = cells(COLUMNS.iter().map(|(key, _)| div().leading_xs().font_weight(FontWeight::MEDIUM).text_color(muted).child(tr(cx, key)).into_any_element()).collect()).h(px(36.));
         let rows: Vec<AnyElement> = state.servers.iter().map(|server| self.server_row(server, state, cx)).collect();
-        div().id("platform-table").flex().flex_col().rounded(px(8.)).border_1().border_color(border).child(heading).children(rows).test_support().into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(summary)
+            .child(div().id("platform-table").flex().flex_col().rounded(px(8.)).border_1().border_color(border).child(heading).children(rows).test_support())
+            .into_any_element()
     }
 
     fn server_row(&self, server: &Server, state: &PlatformState, cx: &mut Context<Self>) -> AnyElement {
@@ -409,6 +416,46 @@ impl Render for ServersView {
             .children(self.ssh_key.as_ref().map(|(dialog, _)| dialog.clone()))
             .into_any_element()
     }
+}
+
+/// Las tres cifras de arriba: servidores, agentes en línea y clases de clúster.
+fn summary_cards(servers: &[Server], cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let (border, muted) = (theme.border, theme.muted_foreground);
+    let summary = cac_core::server_summary(servers);
+    let card = |id: &'static str, title_key: &str, value: String, of: Option<usize>, note_key: &str| {
+        div()
+            .id(id)
+            .flex_1()
+            .min_w(px(160.))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_3()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(border)
+            .child(div().leading_xs().font_weight(FontWeight::MEDIUM).child(tr(cx, title_key)))
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .child(div().text_size(rems(1.5)).font_weight(FontWeight::BOLD).child(value))
+                    .children(of.map(|of| div().text_color(muted).child(format!("/{of}")))),
+            )
+            .child(div().text_xs().leading_xs().text_color(muted).child(tr(cx, note_key)))
+            .test_support()
+    };
+    div()
+        .id("platform-summary")
+        .flex()
+        .flex_wrap()
+        .gap_3()
+        .child(card("platform-summary-total", "common:admin.totalServers", summary.total.to_string(), None, "common:admin.registered"))
+        .child(card("platform-summary-online", "common:admin.agentsOnline", summary.online.to_string(), Some(summary.with_agent), "common:admin.agentsReachable"))
+        .child(card("platform-summary-kinds", "common:admin.clusterTypes", summary.kinds.to_string(), None, "common:admin.orchestrators"))
+        .test_support()
+        .into_any_element()
 }
 
 fn cells(cells: Vec<AnyElement>) -> Div {
