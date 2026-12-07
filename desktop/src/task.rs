@@ -3397,7 +3397,7 @@ impl Render for TaskView {
                 .min_h_0()
                 .flex()
                 .overflow_hidden()
-                .child(div().id("task-scroll").flex_1().min_w_0().h_full().overflow_y_scroll().px_8().py_4().child(reading))
+                .child(div().id("task-scroll").flex_1().min_w_0().h_full().overflow_y_scroll().px_8().py_4().child(reading).test_support())
                 .children(properties.map(|properties| {
                     div()
                         .id("task-rail")
@@ -3421,6 +3421,7 @@ impl Render for TaskView {
                 .flex_col()
                 .child(div().p_4().child(reading))
                 .children(properties.map(|properties| div().p_4().border_t_1().border_color(border).child(properties)))
+                .test_support()
                 .into_any_element()
         };
 

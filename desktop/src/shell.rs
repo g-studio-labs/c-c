@@ -178,7 +178,7 @@ mod tests {
     // `test`, y `#[gpui_kit::test]` se expandiría sobre sí misma sin fin.
     use super::{Screen, Shell};
     use crate::backend::Backend;
-    use crate::testing::{wait_until, FakeServer};
+    use crate::testing::{reveal, wait_until, FakeServer};
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{px, size, AnyWindowHandle, AppContext, Bounds, Entity, Point, TestAppContext, WindowBounds, WindowOptions};
     use serde_json::json;
@@ -499,6 +499,7 @@ mod tests {
         server.mount(Mock::given(method("GET")).and(path("/api/v1/tasks/t1")).respond_with(ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": detail }))));
         cx.update(|cx| Backend::run(cx, |core| async move { core.tasks().open("t1").await }));
         wait_until(cx, "llega la tarea", |cx| on_screen(window, "comment-input", cx));
+        reveal(window, "task-scroll", "comment-input", cx);
         cx.update_window(window, |_, window, cx| {
             window.click("comment-input", cx);
             window.input("a medias", cx);

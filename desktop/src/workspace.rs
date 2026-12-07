@@ -2844,7 +2844,7 @@ mod tests {
     // Sin `use super::*`: ver la nota en `shell.rs`.
     use super::Workspace;
     use crate::backend::Backend;
-    use crate::testing::{ok, sign_in, wait_until, FakeServer, Gate};
+    use crate::testing::{ok, reveal, sign_in, wait_until, wheel_in, FakeServer, Gate};
     use cac_core::ScopeKind;
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{px, size, AnyWindowHandle, AppContext, Bounds, Point, TestAppContext, WindowBounds, WindowOptions};
@@ -3034,37 +3034,6 @@ mod tests {
             .unwrap();
         wheel_in(window, "connect-dialog", off_center, cx);
         click(window, id, cx);
-    }
-
-    fn wheel_in(window: AnyWindowHandle, id: &str, down: f32, cx: &mut TestAppContext) {
-        let id = gpui_kit::SharedString::from(id.to_string());
-        cx.update_window(window, |_, window, cx| {
-            window.render_frame(cx);
-            window.scroll(id, gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-down))), cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-    }
-
-    /// Baja por ese scroll de poco en poco hasta que el elemento se ve.
-    fn reveal(window: AnyWindowHandle, scroll: &str, id: &str, cx: &mut TestAppContext) {
-        let target = gpui_kit::SharedString::from(id.to_string());
-        for _ in 0..40 {
-            let seen = cx
-                .update_window(window, |_, window, cx| {
-                    window.render_frame(cx);
-                    window.try_find(target.clone()).is_some_and(|found| found.visible())
-                })
-                .unwrap();
-            if seen {
-                // Se ve el borde: un poco más, para que el centro (donde
-                // cae el clic) también esté dentro.
-                wheel_in(window, scroll, 120., cx);
-                return;
-            }
-            wheel_in(window, scroll, 80., cx);
-        }
-        panic!("no se llega a ver {id}");
     }
 
     /// Deja correr lo que un clic haya puesto en marcha.
@@ -3426,7 +3395,7 @@ mod tests {
     }
 
     /// Cada pestaña enseña lo suyo: el texto, «no hay nada» si está vacía, y
-    /// en la de decisiones sólo las que siguen vigentes.
+    /// en la de decisiones el registro, con la que otra sustituyó marcada.
     ///
     /// Roturas que atrapa: pestañas que cambian de color y enseñan lo mismo;
     /// una pestaña vacía en blanco; el registro repetido bajo cada pestaña;
@@ -3446,7 +3415,10 @@ mod tests {
 
         click(window, "doc-tab-decisions", cx);
         wait_until(cx, "sale la decisión vigente", |cx| on_screen(window, "doc-decision-d1", cx));
-        assert!(!on_screen(window, "doc-decision-d0", cx), "pinta una decisión que otra dejó sin efecto");
+        // Since command-and-control-676 a superseded decision stays in the record,
+        // struck through and noting what replaced it; it must not pass as current.
+        assert!(on_screen(window, "doc-decision-d0", cx), "esconde la decisión que otra dejó sin efecto");
+        assert!(on_screen(window, "doc-decision-note-d0", cx), "pinta como vigente una decisión que otra dejó sin efecto");
         assert!(!on_screen(window, "doc-empty", cx));
         cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
     }
@@ -4897,6 +4869,7 @@ mod tests {
         click(window, "work-row-1", cx);
         wait_until(cx, "llega el detalle", |cx| on_screen(window, "comment-input", cx));
 
+        reveal(window, "task-scroll", "comment-input", cx);
         click(window, "comment-input", cx);
         press(window, "secondary-b", cx);
         assert!(pinned(cx), "poner una negrita plegó el panel");

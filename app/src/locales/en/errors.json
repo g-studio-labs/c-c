@@ -134,6 +134,7 @@
   "superadmin-only": "Only a superadmin can do this.",
   "superadmin-required": "Only a platform superadmin can do that.",
   "title-required": "A title is needed.",
+  "org-required": "Say which organization this is for.",
   "too-large": "That file is too big.",
   "too-many-op-refs": "Too many secret references.",
   "unauthorized": "You aren't signed in.",
