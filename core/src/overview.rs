@@ -26,7 +26,10 @@ use serde::Deserialize;
 
 use crate::comms::{CommsState, Conversation};
 use crate::doc_edit::DocLeave;
+use crate::error::ApiError;
 use crate::inbox::time_ago;
+use crate::alerts::AlertText;
+use crate::live::{live_card, pin_id_for, LiveCard, PinKind, Pinned, WorkingClaim};
 use crate::mywork::{day_title, weekday_name, OpenTask};
 use crate::notice::NoticeTarget;
 use crate::org_admin::username_initials;
@@ -94,6 +97,11 @@ pub struct OverviewState {
     /// entonces «no entró nada» sería mentira.
     pub reports_loaded: bool,
     pub tasks_loaded: bool,
+    /// «En vivo» (command-and-control-670): lo fijado en los espacios y las
+    /// tareas reclamadas ahora.
+    pub pins: Vec<Pinned>,
+    pub working: Vec<WorkingClaim>,
+    pub live_loaded: bool,
 }
 
 #[derive(Default)]
@@ -177,7 +185,13 @@ impl Overview {
             tokio::spawn(async move { core.platform().refresh().await })
         });
         let (reports_path, tasks_path) = (format!("/api/v1/reports/?limit={PAGE}&orgId={org_id}"), format!("/api/v1/tasks/?limit={PAGE}&orgId={org_id}"));
-        let (reports, tasks) = tokio::join!(self.core.get::<ReportPage>(&reports_path), self.core.get_list::<OpenTask>(&tasks_path));
+        let (pins_path, working_path) = (format!("/api/v1/pins/?orgId={org_id}"), format!("/api/v1/pins/working-now?orgId={org_id}"));
+        let (reports, tasks, pins, working) = tokio::join!(
+            self.core.get::<ReportPage>(&reports_path),
+            self.core.get_list::<OpenTask>(&tasks_path),
+            self.core.get_list::<Pinned>(&pins_path),
+            self.core.get_list::<WorkingClaim>(&working_path),
+        );
         if let Some(platform) = platform {
             let _ = platform.await;
         }
@@ -196,8 +210,15 @@ impl Overview {
             if let Ok(tasks) = tasks {
                 state.tasks = tasks;
             }
+            if let Ok(pins) = pins {
+                state.pins = pins;
+            }
+            if let Ok(working) = working {
+                state.working = working;
+            }
             state.reports_loaded = true;
             state.tasks_loaded = true;
+            state.live_loaded = true;
         });
     }
 
@@ -227,6 +248,47 @@ impl Overview {
         *self.data() = OverviewData::default();
     }
 
+    /// Fija algo en un espacio. Al volver, relee: el evento `pin:changed`
+    /// llega a los demás, y a quien fijó también, pero no hay por qué esperarlo.
+    pub async fn pin(&self, space_id: &str, kind: PinKind, target_id: &str) -> Result<(), ApiError> {
+        let body = serde_json::json!({ "spaceId": space_id, "kind": kind.wire(), "targetId": target_id });
+        self.core.call::<serde_json::Value>("POST", "/api/v1/pins/", Some(body)).await?;
+        self.read(false).await;
+        Ok(())
+    }
+
+    /// Quita un pin. Se quita de la vista en el acto; si el servidor dice que
+    /// no, la relectura lo devuelve.
+    pub async fn unpin(&self, pin_id: &str) -> Result<(), ApiError> {
+        self.change(|state| state.pins.retain(|pin| pin.id != pin_id));
+        let answer = self.core.call_ok("DELETE", &format!("/api/v1/pins/{pin_id}"), None).await;
+        self.read(false).await;
+        answer
+    }
+
+    /// El pin de algo, si está fijado: para que su menú diga «Quitar» en vez
+    /// de «Fijar».
+    pub fn pin_of(&self, kind: PinKind, target_id: &str) -> Option<String> {
+        pin_id_for(&self.state().pins, kind, target_id)
+    }
+
+    /// El gesto de un menú: lo fija si no lo está y lo quita si lo está, y lo
+    /// dice con un aviso breve. Sin haber leído los pins, `pin_of` no sabe que
+    /// algo ya estaba fijado: se fija igual, y el servidor devuelve el que había.
+    pub async fn toggle_pin(&self, space_id: &str, kind: PinKind, target_id: &str) {
+        let (answer, done) = match self.pin_of(kind, target_id) {
+            Some(pin_id) => (self.unpin(&pin_id).await, None),
+            None => (self.pin(space_id, kind, target_id).await, Some("common:admin.live.pinnedDone")),
+        };
+        let key = match answer {
+            Ok(()) => done,
+            Err(_) => Some("common:admin.live.pinFailed"),
+        };
+        if let Some(key) = key {
+            self.core.inner.listener.toast(AlertText { key: key.into(), vars: Vec::new(), plain: String::new() });
+        }
+    }
+
     /// Abre una tarea o un reporte —el id de un reporte es el de su tarea—.
     pub async fn open_item(&self, id: &str) -> bool {
         let Some(org_id) = self.core.orgs().state().current_org_id else { return false };
@@ -243,7 +305,7 @@ impl Overview {
 /// Si un evento del servidor pide releer el resumen: sólo los de tareas y
 /// reportes, y sólo mientras se mira. Sin estar delante se lee al volver.
 fn rereads_for(event: &str, on_screen: bool) -> bool {
-    on_screen && (event.starts_with("task:") || event.starts_with("report:"))
+    on_screen && (event.starts_with("task:") || event.starts_with("report:") || event == "pin:changed")
 }
 
 /// Una fila de «Reportes abiertos» o «Tareas abiertas».
@@ -322,6 +384,7 @@ pub struct OverviewView {
     pub tasks: OverviewList,
     pub unread: UnreadCard,
     pub infra: InfraCard,
+    pub live: LiveCard,
 }
 
 /// «lunes, 1 de septiembre» (`fechaLarga`).
@@ -443,6 +506,7 @@ pub fn overview_view<Z: TimeZone>(
         subtitle: if org_name.is_empty() { long_date(locale, today) } else { format!("{org_name} · {}", long_date(locale, today)) },
         reports,
         tasks,
+        live: live_card(&state.pins, &state.working, state.live_loaded, now, locale),
         unread: UnreadCard {
             title: text(locale, "common:admin.unread"),
             count: unread_total,
@@ -509,12 +573,14 @@ mod tests {
 
     /// Qué eventos releen el resumen. Roturas que atrapa: releer sin estar
     /// delante (una petición por cada evento de tarea, para nada); no releer
-    /// los de reportes; releer por un mensaje de chat.
+    /// los de reportes; releer por un mensaje de chat; no releer «En vivo»
+    /// cuando alguien fija algo o guarda una página fijada.
     #[test]
     fn only_task_and_report_events_reread_and_only_in_front() {
         assert!(rereads_for("task:new", true) && rereads_for("report:comment", true));
         assert!(!rereads_for("task:new", false) && !rereads_for("report:new", false));
         assert!(!rereads_for("chat:message", true) && !rereads_for("post:new", true));
+        assert!(rereads_for("pin:changed", true) && !rereads_for("pin:changed", false));
     }
 
     /// Las tarjetas de reportes y tareas. Roturas que atrapa: enseñar más de

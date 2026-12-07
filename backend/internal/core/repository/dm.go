@@ -96,9 +96,9 @@ func (r *DMRepository) List(conversationID string, before time.Time, limit int) 
 	}
 	q := r.db.Table("dm_messages m").
 		Select(`m.id, m.conversation_id, m.author_user_id,
-			COALESCE(u.username,'') AS author_name,
+			COALESCE((SELECT `+nombreVisible+` FROM users WHERE id = m.author_user_id), '') AS author_name,
 			m.via, m.body, m.created_at, m.updated_at,
-			m.reply_to_id, COALESCE(ru.username,'') AS reply_author,
+			m.reply_to_id, COALESCE((SELECT `+nombreVisible+` FROM users WHERE id = r.author_user_id), '') AS reply_author,
 			COALESCE(LEFT(r.body, 400),'') AS reply_body, (r.id IS NULL OR r.deleted_at IS NOT NULL) AS reply_withdrawn`).
 		Joins("LEFT JOIN users u ON u.id = m.author_user_id").
 		// La cita: lo que se contesta, leído ahora y no copiado al escribir.
@@ -186,7 +186,7 @@ func (r *DMRepository) Conversations(userID string, orgIDs []string) ([]domain.D
 	err := r.db.Raw(`
 		SELECT c.id AS conversation_id, c.org_id,
 		       CASE WHEN c.user_lo_id = ? THEN c.user_hi_id ELSE c.user_lo_id END AS user_id,
-		       COALESCE(u.username,'') AS username, u.last_seen_at,
+		       COALESCE(u.username,'') AS username, COALESCE(NULLIF(u.name,''), u.username, '') AS name, u.last_seen_at,
 		       COALESCE(SUM(CASE
 		            WHEN m.id IS NOT NULL
 		             AND m.author_user_id <> ?
@@ -207,7 +207,7 @@ func (r *DMRepository) Conversations(userID string, orgIDs []string) ([]domain.D
 		LEFT JOIN dm_reads r ON r.conversation_id = c.id AND r.user_id = ?
 		LEFT JOIN users u ON u.id = CASE WHEN c.user_lo_id = ? THEN c.user_hi_id ELSE c.user_lo_id END
 		WHERE (c.user_lo_id = ? OR c.user_hi_id = ?) AND c.org_id IN ?
-		GROUP BY c.id, c.org_id, u.username, u.last_seen_at
+		GROUP BY c.id, c.org_id, u.username, u.name, u.last_seen_at
 		ORDER BY MAX(m.created_at) DESC NULLS LAST
 	`, userID, userID, userID, userID, userID, userID, userID, orgIDs).Scan(&out).Error
 	return out, err

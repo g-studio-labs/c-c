@@ -183,6 +183,7 @@ pub struct Workspace {
     /// módulo (desde la campana, desde un enlace), es irse a ello.
     aside_seen: Opened,
     _on_organization: Subscription,
+    _on_repo_activity: Subscription,
     _on_comms: Subscription,
     /// La conversación que se tiene delante.
     pub(crate) chat: Entity<ChatView>,
@@ -306,6 +307,8 @@ impl Workspace {
         let organization = cx.new(|cx| crate::organization::OrgView::new(window, cx));
         // «Gestionar» en la ficha de un espacio lleva a sus tareas.
         let on_organization = cx.subscribe(&organization, |this, _, event: &crate::organization::ManageSpace, cx| this.manage_space(event.0.clone(), cx));
+        // «Actividad» de un repo en la pestaña GitHub lleva a Plataforma.
+        let on_repo_activity = cx.subscribe(&organization, |this, _, event: &crate::organization::OpenRepoActivity, cx| this.open_repo_activity(event.0.clone(), cx));
         // Un enlace de cac a la organización (un aviso de Basecamp, `cac://organization`).
         let this = cx.entity().downgrade();
         crate::links::on_open_organization(cx, move |cx| {
@@ -352,6 +355,7 @@ impl Workspace {
             aside: None,
             aside_seen: Opened::default(),
             _on_organization: on_organization,
+            _on_repo_activity: on_repo_activity,
             _on_comms: on_comms,
             chat,
             channel_tabs,
@@ -1462,6 +1466,16 @@ impl Workspace {
         cx.notify();
     }
 
+    fn open_repo_activity(&mut self, repo: String, cx: &mut Context<Self>) {
+        self.leave_aside();
+        Backend::core(cx).platform().enter();
+        Backend::run(cx, move |core| async move {
+            core.platform().open_activity(cac_core::ActivityFilter { repo, ..Default::default() }).await;
+            core.platform().start_stats();
+        });
+        cx.notify();
+    }
+
     /// «Invitaciones para ti», al pie del panel, sólo si hay alguna: una fila
     /// permanente para una lista vacía enseña a ignorarla (`AppPanel.tsx`).
     fn invitations_row(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -1756,6 +1770,18 @@ impl Workspace {
                     .test_support(),
             )
             .test_support()
+    }
+
+    /// Alt+↑/↓: a la conversación anterior o siguiente con algo sin leer.
+    /// Sólo en comunicación, y sólo si hay otra; si no, la tecla sigue su camino.
+    fn step_to_unread(&mut self, direction: i32, cx: &mut Context<Self>) -> bool {
+        let core = Backend::core(cx);
+        let state = core.comms().state();
+        if !state.on_screen {
+            return false;
+        }
+        let Some(conversation) = cac_core::step_to_unread(&state, direction) else { return false };
+        core.comms().select(conversation)
     }
 
     /// Pulsar el puesto `slot` del riel, con el ratón o con ⌘N: el módulo
@@ -2646,6 +2672,13 @@ impl Render for Workspace {
                     cx.stop_propagation();
                 } else if let Some(slot) = cac_core::rail_slot(&event.keystroke.key, held) {
                     this.press_rail(slot, cx);
+                    cx.stop_propagation();
+                } else if let Some(direction) = cac_core::unread_step(&event.keystroke.key, held) {
+                    if this.step_to_unread(direction, cx) {
+                        cx.stop_propagation();
+                    }
+                } else if cac_core::mutes_call(&event.keystroke.key, held) && Backend::core(cx).voice().state().phase != cac_core::VoicePhase::Out {
+                    Backend::core(cx).voice().toggle_mic();
                     cx.stop_propagation();
                 }
             }))
@@ -6076,13 +6109,16 @@ mod tests {
     }
 
     impl crate::platform::secret_refs::OnePassword for FakeOnePassword {
-        fn check(&self, op_ref: &str) -> Result<(), String> {
+        fn check(&self, op_ref: &str, _: &std::collections::HashMap<String, String>) -> Result<(), String> {
             if self.unreadable.iter().any(|bad| bad == op_ref) { Err("1Password está bloqueado".into()) } else { Ok(()) }
+        }
+        fn env_names(&self, _: &str) -> Result<Vec<String>, String> {
+            Ok(Vec::new())
         }
         fn item_fields(&self, item: &str) -> Result<Vec<(String, String)>, String> {
             Ok(vec![("api key".into(), format!("{item}/api key")), ("smtp pass".into(), format!("{item}/smtp pass"))])
         }
-        fn rotate(&self, _: &cac_ops::secrets::SshTarget, service: &str, refs: &[cac_ops::secrets::SecretRef], command: Option<&str>, progress: Box<dyn Fn(&'static str, usize, usize) + Send>) -> Result<crate::platform::secret_refs::Rotated, String> {
+        fn rotate(&self, _: &cac_ops::secrets::SshTarget, service: &str, refs: &[cac_ops::secrets::SecretRef], _: &std::collections::HashMap<String, String>, command: Option<&str>, progress: Box<dyn Fn(&'static str, usize, usize) + Send>) -> Result<crate::platform::secret_refs::Rotated, String> {
             progress("read", refs.len(), refs.len());
             self.rotated.lock().unwrap().push((service.into(), refs.iter().map(|r| r.name.clone()).collect(), command.map(str::to_string)));
             Ok(crate::platform::secret_refs::Rotated { items: refs.iter().map(|r| (r.name.clone(), format!("{}_v2", r.name), true)).collect(), updated: true })

@@ -24,6 +24,8 @@ type DocService struct {
 	// inbox avisa de las revisiones pedidas. Opcional: sin él, pedir una
 	// revisión la deja apuntada en el doc igual, sólo que sin aviso.
 	inbox Notifier
+	// pins avisa al panel «En vivo» cuando cambia una página fijada.
+	pins *PinService
 }
 
 func NewDocService(repo *repository.DocRepository) *DocService {
@@ -35,6 +37,18 @@ func NewDocService(repo *repository.DocRepository) *DocService {
 func (s *DocService) WithNotifier(n Notifier) *DocService {
 	s.inbox = n
 	return s
+}
+
+// WithPins: por dónde avisar de que cambió una página fijada.
+func (s *DocService) WithPins(p *PinService) *DocService {
+	s.pins = p
+	return s
+}
+
+func (s *DocService) pageChanged(p *domain.DocPage) {
+	if s.pins != nil && p != nil {
+		s.pins.PageChanged(p.OrgID, p.ID)
+	}
 }
 
 func (s *DocService) OwnerOrg(kind domain.DocOwnerKind, id string) (string, error) {

@@ -4,9 +4,10 @@
 //! servidor por ssh (`cac_ops::secrets`). A cac y a la pantalla sólo llegan
 //! los nombres.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use cac_core::{append_rows, label_to_name, merge_build_args, ref_problems, server_edit_phrase, Deployable, RefProblem, SecretRefRow, SecretUsage, Server, CiNotify, SECRETS_ENTRYPOINT_SNIPPET};
+use cac_core::{append_rows, env_import_rows, envs_in, label_to_name, merge_build_args, ref_problems, server_edit_phrase, Deployable, RefProblem, SecretRefRow, SecretUsage, Server, CiNotify, SECRETS_ENTRYPOINT_SNIPPET};
 use cac_ops::secrets::{SecretRef, SshTarget};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -32,28 +33,33 @@ type Progress = Box<dyn Fn(&'static str, usize, usize) + Send>;
 /// las pruebas no lancen `op` ni `ssh` de verdad. Todo bloquea: se llama en
 /// un hilo aparte.
 pub trait OnePassword: Send + Sync {
-    fn check(&self, op_ref: &str) -> Result<(), String>;
+    fn check(&self, op_ref: &str, env_files: &HashMap<String, String>) -> Result<(), String>;
+    /// Los nombres de las variables del `.env` que 1Password monta de un Environment.
+    fn env_names(&self, path: &str) -> Result<Vec<String>, String>;
     fn item_fields(&self, item: &str) -> Result<Vec<(String, String)>, String>;
-    fn rotate(&self, target: &SshTarget, service: &str, refs: &[SecretRef], command: Option<&str>, progress: Progress) -> Result<Rotated, String>;
+    fn rotate(&self, target: &SshTarget, service: &str, refs: &[SecretRef], env_files: &HashMap<String, String>, command: Option<&str>, progress: Progress) -> Result<Rotated, String>;
     fn capture(&self, target: &SshTarget, service: &str, vault: &str, title: &str) -> Result<(String, Vec<String>), String>;
 }
 
 struct SystemOnePassword;
 
 impl OnePassword for SystemOnePassword {
-    fn check(&self, op_ref: &str) -> Result<(), String> {
-        let check = cac_ops::secrets::check_op_refs(vec![op_ref.to_string()], &Default::default()).into_iter().next();
+    fn check(&self, op_ref: &str, env_files: &HashMap<String, String>) -> Result<(), String> {
+        let check = cac_ops::secrets::check_op_refs(vec![op_ref.to_string()], env_files).into_iter().next();
         match check {
             Some(check) if check.ok => Ok(()),
             Some(check) => Err(check.error),
             None => Err(String::new()),
         }
     }
+    fn env_names(&self, path: &str) -> Result<Vec<String>, String> {
+        cac_ops::op_env::env_file_names(path)
+    }
     fn item_fields(&self, item: &str) -> Result<Vec<(String, String)>, String> {
         Ok(cac_ops::secrets::op_item_fields(item)?.into_iter().map(|field| (field.label, field.op_ref)).collect())
     }
-    fn rotate(&self, target: &SshTarget, service: &str, refs: &[SecretRef], command: Option<&str>, progress: Progress) -> Result<Rotated, String> {
-        let result = cac_ops::secrets::rotate_service_secrets(target, service, refs, &Default::default(), command, move |step| progress(step.step, step.done, step.total))?;
+    fn rotate(&self, target: &SshTarget, service: &str, refs: &[SecretRef], env_files: &HashMap<String, String>, command: Option<&str>, progress: Progress) -> Result<Rotated, String> {
+        let result = cac_ops::secrets::rotate_service_secrets(target, service, refs, env_files, command, move |step| progress(step.step, step.done, step.total))?;
         Ok(Rotated { items: result.items.into_iter().map(|item| (item.name, item.secret, item.changed)).collect(), updated: result.updated })
     }
     fn capture(&self, target: &SshTarget, service: &str, vault: &str, title: &str) -> Result<(String, Vec<String>), String> {
@@ -82,6 +88,7 @@ enum Busy {
     Save,
     Check,
     Import,
+    ImportEnv,
     Args,
     Rotate,
     Capture,
@@ -94,6 +101,10 @@ pub struct SecretRefsView {
     /// llenar (salvo que haya cambios sin guardar).
     loaded: Option<Vec<SecretRefRow>>,
     item: Entity<InputState>,
+    env_name: Entity<InputState>,
+    env_path: Entity<InputState>,
+    /// Dónde decir el `.env` de cada Environment que falta montar, por su nombre.
+    mount_inputs: HashMap<String, Entity<InputState>>,
     vault: Entity<InputState>,
     title: Entity<InputState>,
     rotate_command: Entity<InputState>,
@@ -115,10 +126,12 @@ impl SecretRefsView {
             cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).default_value(value))
         };
         let item = input("op://Prod/api", "", window, cx);
+        let env_name = input("RRHH prod", "", window, cx);
+        let env_path = input("~/.config/1password/rrhh-prod.env", "", window, cx);
         let vault = input("Prod", "", window, cx);
         let title = input("", "", window, cx);
         let rotate_command = input("sudo -n /usr/local/bin/rotate-secrets prod", &deployable.rotate_command, window, cx);
-        let changed = [&item, &rotate_command].into_iter().map(|input| cx.subscribe(input, |_, _, event: &InputEvent, cx| if matches!(event, InputEvent::Change) { cx.notify() })).collect();
+        let changed = [&item, &env_name, &env_path, &rotate_command].into_iter().map(|input| cx.subscribe(input, |_, _, event: &InputEvent, cx| if matches!(event, InputEvent::Change) { cx.notify() })).collect();
         Backend::run(cx, {
             let id = deployable.id.clone();
             move |core| async move { core.platform().load_secret_refs(&id).await }
@@ -128,6 +141,9 @@ impl SecretRefsView {
             rows: Vec::new(),
             loaded: None,
             item,
+            env_name,
+            env_path,
+            mount_inputs: HashMap::new(),
             vault,
             title,
             rotate_command,
@@ -194,11 +210,11 @@ impl SecretRefsView {
         self.checked = Some((0, refs.len()));
         self.busy = Some(Busy::Check);
         cx.notify();
-        let op = one_password(cx);
+        let (op, mounts) = (one_password(cx), Backend::core(cx).op_env_mounts().into_iter().collect::<HashMap<_, _>>());
         cx.spawn(async move |this, cx| {
             for (n, op_ref) in refs.iter().enumerate() {
-                let (op, target) = (op.clone(), op_ref.clone());
-                let verdict = cx.update(|cx| Backend::ask(cx, move |_| async move { tokio::task::spawn_blocking(move || op.check(&target)).await.unwrap_or_else(|error| Err(error.to_string())) }));
+                let (op, target, mounts) = (op.clone(), op_ref.clone(), mounts.clone());
+                let verdict = cx.update(|cx| Backend::ask(cx, move |_| async move { tokio::task::spawn_blocking(move || op.check(&target, &mounts)).await.unwrap_or_else(|error| Err(error.to_string())) }));
                 let Ok(verdict) = verdict.await else { return };
                 let reference = op_ref.clone();
                 if this
@@ -249,6 +265,50 @@ impl SecretRefsView {
         .detach();
     }
 
+    /// El `.env` que 1Password monta de un Environment: sólo salen los
+    /// nombres de sus variables, que pasan a ser filas; la ruta se recuerda.
+    fn import_env(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (env, path) = (self.env_name.read(cx).value().trim().to_string(), self.env_path.read(cx).value().trim().to_string());
+        let op = one_password(cx);
+        self.busy = Some(Busy::ImportEnv);
+        self.line = None;
+        cx.notify();
+        let reading = path.clone();
+        let answer = Backend::ask(cx, move |_| async move { tokio::task::spawn_blocking(move || op.env_names(&reading)).await.unwrap_or_else(|error| Err(error.to_string())) });
+        let window_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let Ok(result) = answer.await else { return };
+            let _ = window_handle.update(cx, |_, window, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.busy = None;
+                    match result {
+                        Ok(names) => {
+                            let _ = Backend::core(cx).save_op_env_mount(&env, &path);
+                            let current = this.current(cx);
+                            let have: Vec<String> = current.iter().map(|row| row.name.clone()).collect();
+                            let more = env_import_rows(&env, &names, &have);
+                            let phrase = cac_core::text_count(locale(cx), "common:secrets.envImported", more.len() as i64).replace("{{env}}", &env);
+                            let next = append_rows(&current, more);
+                            this.fill(&next, window, cx);
+                            this.line = Some((phrase, false));
+                        }
+                        Err(error) => this.line = Some((format!("{}: {error}", tr(cx, "common:secrets.envFailed")), true)),
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    }
+
+    fn mount_env(&mut self, env: &str, cx: &mut Context<Self>) {
+        let Some(path) = self.mount_inputs.get(env).map(|input| input.read(cx).value().trim().to_string()).filter(|path| !path.is_empty()) else { return };
+        if let Err(error) = Backend::core(cx).save_op_env_mount(env, &path) {
+            self.line = Some((error.to_string(), true));
+        }
+        cx.notify();
+    }
+
     fn read_build_args(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.deployable_id.clone();
         self.busy = Some(Busy::Args);
@@ -290,6 +350,7 @@ impl SecretRefsView {
         let answer = window.prompt(PromptLevel::Warning, &title, Some(&body), &[confirm.as_str(), cancel.as_str()], cx);
         let (target, service, command) = (Self::target(server), deployable.service_name.clone(), Some(deployable.rotate_command.trim().to_string()).filter(|command| !command.is_empty()));
         let (op, progress, id) = (one_password(cx), self.progress.clone(), self.deployable_id.clone());
+        let mounts: HashMap<String, String> = Backend::core(cx).op_env_mounts().into_iter().collect();
         cx.spawn(async move |this, cx| {
             if answer.await != Ok(0) {
                 return;
@@ -316,7 +377,7 @@ impl SecretRefsView {
             let done = cx.update(|cx| {
                 Backend::ask(cx, move |core| async move {
                     let names: Vec<String> = refs.iter().map(|row| row.name.clone()).collect();
-                    let result = tokio::task::spawn_blocking(move || op.rotate(&target, &service, &refs, command.as_deref(), Box::new(move |step, done, total| *shared.lock().unwrap() = Some((step, done, total)))))
+                    let result = tokio::task::spawn_blocking(move || op.rotate(&target, &service, &refs, &mounts, command.as_deref(), Box::new(move |step, done, total| *shared.lock().unwrap() = Some((step, done, total)))))
                         .await
                         .unwrap_or_else(|error| Err(error.to_string()));
                     // Lo que se apunta en cac son nombres y versiones; si no se
@@ -419,6 +480,42 @@ impl SecretRefsView {
         let theme = cx.theme();
         let (border, muted, danger, success, warning, mono) = (theme.border, theme.muted_foreground, theme.danger, theme.success, theme.warning, theme.mono_font_family.clone());
         let problems = ref_problems(&current);
+        // Los Environments que usan los secrets y no están montados aquí: sin
+        // su .env, ni probar ni rotar pueden leerlos.
+        let mounts = Backend::core(cx).op_env_mounts();
+        let missing: Vec<String> = envs_in(current.iter().map(|row| row.op_ref.as_str())).into_iter().filter(|env| !mounts.contains_key(env)).collect();
+        for env in &missing {
+            if !self.mount_inputs.contains_key(env) {
+                let input = cx.new(|cx| InputState::new(window, cx).placeholder("~/.config/1password/rrhh-prod.env"));
+                self.mount_inputs.insert(env.clone(), input);
+            }
+        }
+        let unmounted: Vec<AnyElement> = missing
+            .iter()
+            .filter_map(|env| {
+                let input = self.mount_inputs.get(env)?.clone();
+                let target = env.clone();
+                Some(
+                    div()
+                        .id(SharedString::from(format!("secrets-unmounted-{env}")))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .p_2()
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(cx.theme().warning.opacity(0.4))
+                        .bg(cx.theme().warning.opacity(0.1))
+                        .text_xs()
+                        .child(div().text_color(cx.theme().warning).child(cac_core::text_with(locale(cx), "common:secrets.envNotMounted", &[("env", env)])))
+                        .child(div().min_w(px(192.)).flex_1().child(Input::new(&input)))
+                        .child(Button::new(SharedString::from(format!("secrets-mount-{env}"))).outline().xsmall().label(tr(cx, "common:secrets.envMount")).on_click(cx.listener(move |this, _, _, cx| this.mount_env(&target, cx))))
+                        .test_support()
+                        .into_any_element(),
+                )
+            })
+            .collect();
         let check_of = |op_ref: &str| self.checks.iter().find(|(known, _)| known == op_ref).map(|(_, verdict)| verdict.clone());
         let rows: Vec<AnyElement> = self
             .rows
@@ -525,6 +622,7 @@ impl SecretRefsView {
             })))
             .children(bridge)
             .when(self.rows.is_empty() && saved.is_some(), |this| this.child(div().id("secrets-empty").text_xs().text_color(muted).child(tr(cx, "common:secrets.empty")).test_support()))
+            .children(unmounted)
             .child(div().id("secret-rows").flex().flex_col().gap_1p5().children(rows).test_support())
             .when(!problems.is_empty(), |this| this.child(div().id("secrets-problems").flex().flex_col().text_xs().text_color(warning).children(problems.iter().map(|problem| div().child(Self::problem_phrase(problem, cx)))).test_support()))
             .when(!failures.is_empty(), |this| {
@@ -559,6 +657,15 @@ impl SecretRefsView {
                         .gap_2()
                         .child(div().flex_1().flex().flex_col().gap_1().child(div().text_xs().child(tr(cx, "common:secrets.importItem"))).child(div().id("secrets-item").child(Input::new(&self.item)).test_support()))
                         .child(Button::new("secrets-import").outline().xsmall().label(tr(cx, "common:secrets.import")).disabled(self.busy.is_some() || self.item.read(cx).value().trim().is_empty()).on_click(cx.listener(|this, _, window, cx| this.import_item(window, cx)))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_end()
+                        .gap_2()
+                        .child(div().w(px(200.)).flex().flex_col().gap_1().child(div().text_xs().child(tr(cx, "common:secrets.envName"))).child(div().id("secrets-env-name").child(Input::new(&self.env_name)).test_support()))
+                        .child(div().flex_1().flex().flex_col().gap_1().child(div().text_xs().child(tr(cx, "common:secrets.envPath"))).child(div().id("secrets-env-path").child(Input::new(&self.env_path)).test_support()))
+                        .child(Button::new("secrets-env-import").outline().xsmall().label(tr(cx, "common:secrets.envImport")).disabled(self.busy.is_some() || self.env_name.read(cx).value().trim().is_empty() || self.env_path.read(cx).value().trim().is_empty()).on_click(cx.listener(|this, _, window, cx| this.import_env(window, cx)))),
                 )
                 .child(
                     div()

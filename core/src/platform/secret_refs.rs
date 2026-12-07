@@ -241,6 +241,55 @@ impl Platform {
     }
 }
 
+/// `op-env://RRHH prod/DATABASE_URL` → `"RRHH prod"`: el Environment de una
+/// referencia, o nada si no es de uno (`lib/op-env.ts`).
+pub fn env_of(reference: &str) -> Option<String> {
+    let rest = reference.trim().strip_prefix("op-env://")?;
+    let (env, var) = rest.split_once('/')?;
+    (!env.is_empty() && valid_secret_name(var)).then(|| env.to_string())
+}
+
+/// Los Environments que usan unas referencias, sin repetir y en orden.
+pub fn envs_in<'a>(references: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut envs: Vec<String> = references.into_iter().filter_map(env_of).collect();
+    envs.sort();
+    envs.dedup();
+    envs
+}
+
+/// Las filas que salen de importar un Environment: una por variable. Las
+/// `NEXT_PUBLIC_*` van como de build (Next las mete en la imagen al compilar
+/// y en el servicio en marcha no sirven). Las que ya están, por nombre, no se
+/// tocan.
+pub fn env_import_rows(env: &str, names: &[String], have: &[String]) -> Vec<SecretRefRow> {
+    names
+        .iter()
+        .filter(|name| valid_secret_name(name) && !have.iter().any(|known| known.trim() == name.as_str()))
+        .map(|name| SecretRefRow {
+            name: name.clone(),
+            op_ref: format!("op-env://{env}/{name}"),
+            usage: if name.starts_with("NEXT_PUBLIC_") { SecretUsage::Build } else { SecretUsage::Runtime },
+        })
+        .collect()
+}
+
+const OP_ENV_MOUNTS_KEY: &str = "op-env-mounts";
+
+impl crate::Core {
+    /// Dónde está montado cada Environment de 1Password en esta máquina: es
+    /// distinto en cada una, así que se recuerda aquí y no en el servidor.
+    pub fn op_env_mounts(&self) -> std::collections::BTreeMap<String, String> {
+        self.inner.storage.get(OP_ENV_MOUNTS_KEY).and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default()
+    }
+
+    pub fn save_op_env_mount(&self, env: &str, path: &str) -> Result<(), crate::ApiError> {
+        let mut mounts = self.op_env_mounts();
+        mounts.insert(env.trim().to_string(), path.trim().to_string());
+        let raw = serde_json::to_string(&mounts).map_err(|error| crate::ApiError::Storage(error.to_string()))?;
+        self.inner.storage.set(OP_ENV_MOUNTS_KEY, &raw).map_err(crate::ApiError::Storage)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,5 +340,21 @@ mod tests {
         let next = append_rows(&rows, [row("API_KEY", "op://p/b/k", SecretUsage::Runtime), row("SMTP_PASS", "op://p/b/s", SecretUsage::Runtime), row("mal", "op://p/b/m", SecretUsage::Runtime)]);
         assert_eq!(next.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["API_KEY", "SMTP_PASS"]);
         assert_eq!(next[0].op_ref, "op://p/a/k");
+    }
+
+    #[test]
+    fn an_environment_import_marks_build_time_variables_and_skips_what_is_there() {
+        let names: Vec<String> = ["DATABASE_URL", "NEXT_PUBLIC_API", "bad name", "KEEP"].iter().map(|name| name.to_string()).collect();
+        let rows = env_import_rows("RRHH prod", &names, &["KEEP".to_string()]);
+        assert_eq!(rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), ["DATABASE_URL", "NEXT_PUBLIC_API"]);
+        assert_eq!(rows[0].op_ref, "op-env://RRHH prod/DATABASE_URL");
+        assert_eq!((rows[0].usage, rows[1].usage), (SecretUsage::Runtime, SecretUsage::Build));
+    }
+
+    #[test]
+    fn the_environments_a_service_uses_come_once_and_sorted() {
+        assert_eq!(envs_in(["op-env://b/X", "op://v/i/f", "op-env://a/Y", "op-env://b/Z", "op-env://c/"]), ["a", "b"]);
+        assert_eq!(env_of("op-env://RRHH prod/DATABASE_URL").as_deref(), Some("RRHH prod"));
+        assert_eq!(env_of("op://v/i/f"), None);
     }
 }

@@ -58,6 +58,25 @@ pub fn opens_note_search(key: &str, held: KeysHeld) -> bool {
     held.secondary && !held.shift && !held.alt && key.eq_ignore_ascii_case("p")
 }
 
+/// Hacia dónde mueve esa pulsación entre las conversaciones con algo sin
+/// leer: Alt+↑ a la anterior (−1), Alt+↓ a la siguiente (1), sin nada más.
+pub fn unread_step(key: &str, held: KeysHeld) -> Option<i32> {
+    if !held.alt || held.secondary || held.shift {
+        return None;
+    }
+    match key {
+        "up" => Some(-1),
+        "down" => Some(1),
+        _ => None,
+    }
+}
+
+/// Si esa pulsación silencia o activa el micrófono en una llamada: ⌘⇧M o
+/// Ctrl+Mayúsculas+M (sin Mayúsculas sería la `m` de escribir).
+pub fn mutes_call(key: &str, held: KeysHeld) -> bool {
+    held.secondary && held.shift && !held.alt && key.eq_ignore_ascii_case("m")
+}
+
 /// A qué puesto del riel lleva esa pulsación: ⌘1–⌘9 (Ctrl fuera del Mac),
 /// sin nada más, como `AppRail.tsx`. El puesto, contado desde 1, no el
 /// módulo. Con Alt o Mayúsculas no: el editor usa ⌘⌥1 para los títulos.
@@ -219,6 +238,21 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn alt_arrows_step_through_unread_and_only_those_keys_mute() {
+        let held = |secondary, shift, alt| KeysHeld { secondary, shift, alt };
+        assert_eq!((unread_step("up", held(false, false, true)), unread_step("down", held(false, false, true))), (Some(-1), Some(1)));
+        assert_eq!(unread_step("up", held(false, false, false)), None, "la flecha sola mueve el cursor");
+        assert_eq!(unread_step("up", held(true, false, true)), None);
+        assert_eq!(unread_step("up", held(false, true, true)), None);
+        assert_eq!(unread_step("left", held(false, false, true)), None);
+        assert!(mutes_call("m", held(true, true, false)));
+        assert!(mutes_call("M", held(true, true, false)));
+        assert!(!mutes_call("m", held(true, false, false)));
+        assert!(!mutes_call("m", held(false, true, false)));
+        assert!(!mutes_call("m", held(true, true, true)));
+    }
 
     /// Roturas que atrapa: que Ctrl+Alt+1 (el título del editor) o un 1 sin
     /// Ctrl cambien de módulo, o que el 0 lleve a algún sitio.

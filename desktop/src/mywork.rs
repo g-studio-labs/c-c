@@ -152,6 +152,8 @@ pub struct MyWorkView {
     /// La fila de «tarea nueva», mientras está abierta.
     pub(crate) new_task: Option<Entity<NewTaskRow>>,
     _new_task_closed: Option<Subscription>,
+    /// El «+ Añadir tarea» abierto al pie de una columna.
+    pub(crate) column_add: Option<crate::board::ColumnAdd>,
     /// La tarjeta del tablero que va en el aire, por su id.
     pub(crate) lifted: Option<String>,
     /// Lo que el servidor contestó al rechazar un movimiento del tablero.
@@ -180,6 +182,7 @@ impl MyWorkView {
             members_asked: None,
             new_task: None,
             _new_task_closed: None,
+            column_add: None,
             lifted: None,
             board_error: None,
             list_board: None,
@@ -635,7 +638,34 @@ impl MyWorkView {
                 ),
             )
             .child(filters);
-        div().flex().flex_none().flex_col().child(header).child(bar)
+        // Lo que hay que saber antes de coger una tarjeta, donde se cogen
+        // (`PinnedLine.tsx`): sólo con una lista acotada, y de las marcas que
+        // el árbol ya trae.
+        let pinned = my_work
+            .scope
+            .as_ref()
+            .filter(|scope| scope.kind == cac_core::ScopeKind::List)
+            .and_then(|scope| cac_core::list_pinned_line(&Backend::snapshot(cx).read(cx).tree.doc_marks, &scope.id))
+            .map(|line| {
+                div()
+                    .id("work-pinned")
+                    .aria_label(line.clone())
+                    .flex()
+                    .flex_none()
+                    .items_start()
+                    .gap_2()
+                    .px_4()
+                    .py_1p5()
+                    .border_b_1()
+                    .border_color(border)
+                    .bg(surface.opacity(0.4))
+                    .leading_xs()
+                    .text_color(muted)
+                    .child(Icon::new(Lucide::Pin).size_3().flex_none().mt_0p5())
+                    .child(div().min_w_0().child(line))
+                    .test_support()
+            });
+        div().flex().flex_none().flex_col().child(header).child(bar).children(pinned)
     }
 
     /// Las tres maneras de mirar lo mismo, como iconos al final de la fila
@@ -888,6 +918,15 @@ mod tests {
         })
     }
 
+    fn label_of(window: AnyWindowHandle, id: &str, cx: &mut TestAppContext) -> String {
+        let id = gpui_kit::SharedString::from(id.to_string());
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find(id).label().unwrap_or_default().to_string()
+        })
+        .unwrap()
+    }
+
     fn on_screen(window: AnyWindowHandle, id: &str, cx: &mut TestAppContext) -> bool {
         let id = gpui_kit::SharedString::from(id.to_string());
         cx.update_window(window, |_, window, cx| {
@@ -1073,6 +1112,32 @@ mod tests {
 
         click(window, "toggle-closed", cx);
         wait_until(cx, "pide también lo terminado", |_| asked(&server, "status=all"));
+        stop(cx);
+    }
+
+    /// La línea que el documento de una lista fija sale sobre sus tareas, y
+    /// sólo con esa lista acotada.
+    ///
+    /// Roturas que atrapa: la línea en «Mi trabajo» sin ámbito, o con un
+    /// espacio; una línea que se queda tras quitar el ámbito.
+    #[gpui_kit::test]
+    fn a_lists_pinned_line_shows_above_its_tasks_and_only_then(cx: &mut TestAppContext) {
+        let marks = serde_json::json!({ "list:l-a": { "written": true, "pinnedLine": "Backend antes que app" } });
+        let server = crate::testing::server_with_tasks_and_doc_marks(tasks(), marks);
+        let window = open(&server, cx);
+        wait_until(cx, "llega el árbol", |cx| on_screen(window, "tree-a", cx));
+        cx.update(|cx| Backend::run(cx, |core| async move { core.tree().load_doc_marks("o1").await }));
+        let scope = |kind, id: &str, cx: &mut TestAppContext| cx.update(|cx| Backend::core(cx).my_work().set_scope(Some(cac_core::WorkScope { kind, id: id.into(), name: "x".into(), org_id: Some("o1".into()) })));
+
+        scope(cac_core::ScopeKind::Space, "l-a", cx);
+        assert!(!on_screen(window, "work-pinned", cx), "un espacio no lleva la línea de una lista");
+        wait_until(cx, "la marca llega", |cx| cx.update(|cx| cac_core::list_pinned_line(&Backend::snapshot(cx).read(cx).tree.doc_marks, "l-a").is_some()));
+        scope(cac_core::ScopeKind::List, "l-a", cx);
+        wait_until(cx, "sale la línea", |cx| on_screen(window, "work-pinned", cx));
+        assert_eq!(label_of(window, "work-pinned", cx), "Backend antes que app");
+
+        cx.update(|cx| Backend::core(cx).my_work().set_scope(None));
+        wait_until(cx, "sin ámbito se va", |cx| !on_screen(window, "work-pinned", cx));
         stop(cx);
     }
 

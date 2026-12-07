@@ -117,6 +117,49 @@ impl Integration {
     }
 }
 
+/// Las clases de herramienta que se pueden dar de alta.
+pub const INTEGRATION_KINDS: [&str; 6] = ["grafana", "pgadmin", "argocd", "traefik", "prometheus", "generic"];
+
+/// El formulario de una herramienta, tal como se escribe (`IntegrationDialog`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct IntegrationForm {
+    pub kind: String,
+    pub name: String,
+    pub url: String,
+    /// Abrirla por cac, que firma por quien la abre.
+    pub sso: bool,
+    pub secret: String,
+}
+
+impl IntegrationForm {
+    /// Una herramienta nueva: Grafana es la única a la que cac sabe firmar la
+    /// entrada (`auth.proxy`), así que arranca con eso encendido.
+    pub fn new(kind: &str) -> IntegrationForm {
+        IntegrationForm { kind: kind.to_string(), sso: kind == "grafana", ..Default::default() }
+    }
+
+    pub fn of(integration: &Integration) -> IntegrationForm {
+        IntegrationForm { kind: integration.kind.clone(), name: integration.name.clone(), url: integration.url.clone(), sso: integration.through_cac(), secret: String::new() }
+    }
+
+    pub fn is_complete(&self) -> bool {
+        !self.name.trim().is_empty() && !self.url.trim().is_empty()
+    }
+
+    /// Lo que se manda. Al editar, la clase no viaja y la credencial sólo si
+    /// se escribió una: en blanco es «deja la que hay».
+    pub fn body(&self, editing: bool) -> serde_json::Value {
+        let mut body = serde_json::json!({ "name": self.name.trim(), "url": self.url.trim(), "authMethod": if self.sso { "header" } else { "none" } });
+        if !editing {
+            body["kind"] = serde_json::json!(self.kind);
+        }
+        if !self.secret.is_empty() {
+            body["secret"] = serde_json::json!(self.secret);
+        }
+        body
+    }
+}
+
 /// La consola de un servidor kubernetes, tal como llegó. Lo que falle se
 /// queda en `None` y lo dice `error`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -260,5 +303,31 @@ mod tests {
     fn failing_workloads_come_first() {
         let sorted = workloads_failing_first(&[workload("a", 1, 1), workload("b", 0, 1), workload("c", 2, 2), workload("d", 1, 3)]);
         assert_eq!(sorted.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), ["b", "d", "a", "c"]);
+    }
+}
+
+#[cfg(test)]
+mod integration_form_tests {
+    use super::*;
+
+    #[test]
+    fn only_grafana_starts_signed_in_through_cac() {
+        assert!(IntegrationForm::new("grafana").sso);
+        assert!(!IntegrationForm::new("pgadmin").sso);
+    }
+
+    #[test]
+    fn creating_sends_the_kind_and_editing_does_not_and_a_blank_secret_is_left_alone() {
+        let form = IntegrationForm { kind: "grafana".into(), name: " G ".into(), url: " http://g ".into(), sso: true, secret: String::new() };
+        assert_eq!(form.body(false), serde_json::json!({ "kind": "grafana", "name": "G", "url": "http://g", "authMethod": "header" }));
+        let with_secret = IntegrationForm { secret: "u/p".into(), sso: false, ..form };
+        assert_eq!(with_secret.body(true), serde_json::json!({ "name": "G", "url": "http://g", "authMethod": "none", "secret": "u/p" }));
+    }
+
+    #[test]
+    fn a_tool_needs_a_name_and_an_address() {
+        assert!(!IntegrationForm::new("generic").is_complete());
+        assert!(IntegrationForm { name: "a".into(), url: "b".into(), ..IntegrationForm::new("generic") }.is_complete());
+        assert!(!IntegrationForm { name: " ".into(), url: "b".into(), ..IntegrationForm::new("generic") }.is_complete());
     }
 }

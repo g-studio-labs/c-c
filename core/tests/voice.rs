@@ -1439,6 +1439,26 @@ async fn inviting_from_a_call_moves_it_and_a_guest_can_be_removed() {
     assert_eq!(requests(&rig.server, "POST", "/api/v1/call-invites/m1/participants/guest%3Ag1/remove").await.len(), 1);
 }
 
+/// El enlace de invitado se pide a la reunión en la que estás y va a la web
+/// con el pase tras el `#`.
+///
+/// Roturas que atrapa: pedirlo sin reunión; dejar el pase en la ruta (llegaría
+/// al servidor); copiar el enlace de otra reunión.
+#[tokio::test]
+async fn the_guest_link_of_the_meeting_goes_to_the_web_with_the_pass_after_the_hash() {
+    let rig = rig().await;
+    let invite = json!({ "id": "m1", "orgId": "o1", "spaceId": "a", "title": "Con el cliente", "expiresAt": "2026-12-06T10:00:00Z", "link": "tok" });
+    Mock::given(method("GET")).and(path("/api/v1/call-invites/m1")).respond_with(ok(invite)).mount(&rig.server).await;
+    let meet = json!({ "url": "wss://sfu", "token": "t-meet", "room": "meet:m1", "orgId": "o1", "spaceId": "a", "inviteId": "m1", "title": "Con el cliente" });
+    Mock::given(method("POST")).and(path("/api/v1/call-invites/m1/voice/token")).respond_with(ok(meet)).mount(&rig.server).await;
+    Mock::given(method("GET")).and(path("/api/v1/call-invites/m1/guests")).respond_with(ok(json!([]))).mount(&rig.server).await;
+
+    assert!(rig.core.voice().guest_link().await.is_err(), "sin reunión");
+    rig.core.voice().join_meeting("m1").await;
+    let link = rig.core.voice().guest_link().await.unwrap();
+    assert!(link.ends_with("/app/join#tok"), "{link}");
+}
+
 /// Rechazar en un dispositivo calla la tarjeta en los demás
 /// (`voice.ring.declined`, command-and-control-435): sólo la de esa persona y
 /// esa sala, y la de una reunión no se confunde con la de su canal.

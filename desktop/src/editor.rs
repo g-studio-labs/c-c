@@ -119,6 +119,51 @@ fn shortcut(key: &str) -> Option<ComposeAction> {
     }
 }
 
+/// El botón de `Toolbar` (`rounded p-1 text-muted-foreground
+/// hover:bg-accent hover:text-foreground`, el icono `size-3.5`).
+fn tool_button(prefix: &str, name: &str, icon: Lucide, label: String, cx: &App) -> Stateful<Div> {
+    let theme = cx.theme();
+    let (muted, foreground, accent) = (theme.muted_foreground, theme.foreground, theme.accent);
+    div()
+        .id(SharedString::from(format!("{prefix}-{name}")))
+        .flex_none()
+        .p_1()
+        .rounded(px(4.))
+        .text_color(muted)
+        .cursor_pointer()
+        .hover(move |style| style.bg(accent).text_color(foreground))
+        .child(Icon::new(icon).size_3p5())
+        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+}
+
+/// La fila de botones de formato (negrita, cursiva…), sin el clip ni la
+/// ayuda: la usan la caja de markdown y la de mensajes.
+pub(crate) fn format_bar(prefix: &'static str, state: &Entity<TextareaState>, cx: &App) -> Div {
+    let theme = cx.theme();
+    let border = theme.border;
+    let mut bar = div().flex().flex_wrap().items_center().gap_0p5().px_2().py_1();
+    for (name, icon, label, action, apart) in BUTTONS {
+        if apart {
+            bar = bar.child(div().flex_none().mx_1().h_4().w(px(1.)).bg(border));
+        }
+        let state = state.clone();
+        bar = bar.child(tool_button(prefix, name, icon, tr(cx, label), cx).on_click(move |_, window, cx| press(&state, action, window, cx)).test_support());
+    }
+    bar
+}
+
+/// Ctrl/⌘ con B, I, E o K sobre la caja: aplica el formato y se come la tecla.
+pub(crate) fn format_shortcut(state: &Entity<TextareaState>, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    let held = event.keystroke.modifiers;
+    if !held.secondary(cx) || held.shift || held.alt {
+        return;
+    }
+    if let Some(action) = shortcut(&event.keystroke.key) {
+        press(state, action, window, cx);
+        cx.stop_propagation();
+    }
+}
+
 /// Lo escrito y lo seleccionado, en bytes: como lo pide el core.
 fn written(state: &Entity<TextareaState>, cx: &App) -> (String, usize, usize) {
     let state = state.read(cx);
@@ -247,37 +292,14 @@ impl MarkdownEditor {
 impl RenderOnce for MarkdownEditor {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
-        let (border, muted, foreground, accent, primary, background) =
-            (theme.border, theme.muted_foreground, theme.foreground, theme.accent, theme.primary, theme.background);
+        let (border, muted, primary, background) = (theme.border, theme.muted_foreground, theme.primary, theme.background);
         let prefix = self.prefix;
-        // El botón de `Toolbar` (`rounded p-1 text-muted-foreground
-        // hover:bg-accent hover:text-foreground`, el icono `size-3.5`).
-        let button = |name: &str, icon: Lucide, label: String| {
-            div()
-                .id(SharedString::from(format!("{prefix}-{name}")))
-                .flex_none()
-                .p_1()
-                .rounded(px(4.))
-                .text_color(muted)
-                .cursor_pointer()
-                .hover(move |style| style.bg(accent).text_color(foreground))
-                .child(Icon::new(icon).size_3p5())
-                .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
-        };
         let separator = || div().flex_none().mx_1().h_4().w(px(1.)).bg(border);
-
-        let mut bar = div().flex().flex_wrap().items_center().gap_0p5().px_2().py_1().border_b_1().border_color(border);
-        for (name, icon, label, action, apart) in BUTTONS {
-            if apart {
-                bar = bar.child(separator());
-            }
-            let state = self.state.clone();
-            bar = bar.child(button(name, icon, tr(cx, label)).on_click(move |_, window, cx| press(&state, action, window, cx)).test_support());
-        }
+        let mut bar = format_bar(prefix, &self.state, cx).border_b_1().border_color(border);
         if let Some(choose) = self.attach.clone() {
             let attaching = self.attaching;
             bar = bar.child(separator()).child(
-                button("attach", Lucide::Paperclip, tr(cx, "common:editor.attachFile"))
+                tool_button(prefix, "attach", Lucide::Paperclip, tr(cx, "common:editor.attachFile"), cx)
                     .when(attaching, |this| this.opacity(0.5))
                     .on_click(move |_, window, cx| {
                         if !attaching {
@@ -335,14 +357,7 @@ impl RenderOnce for MarkdownEditor {
             .border_color(border)
             .bg(background)
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                let held = event.keystroke.modifiers;
-                if !held.secondary(cx) || held.shift || held.alt {
-                    return;
-                }
-                if let Some(action) = shortcut(&event.keystroke.key) {
-                    press(&for_keys, action, window, cx);
-                    cx.stop_propagation();
-                }
+                format_shortcut(&for_keys, event, window, cx);
             })
             // Antes de que llegue al campo: si el core dice que ese Enter
             // sigue una lista, el campo no pone su salto de línea. Con
@@ -518,5 +533,27 @@ mod heic_tests {
     #[test]
     fn only_macos_has_a_system_decoder() {
         assert_eq!(system_heic_decoder().is_some(), cfg!(target_os = "macos"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{shortcut, BUTTONS};
+    use cac_core::ComposeAction;
+
+    /// Cada atajo de tiptap (B, I, E, K) tiene su botón en la barra, y nada
+    /// más reacciona.
+    ///
+    /// Roturas que atrapa: un atajo que apunta a otra acción; un atajo sin su
+    /// botón; una tecla suelta que de pronto da formato.
+    #[test]
+    fn every_shortcut_has_its_button_and_other_keys_do_nothing() {
+        for (key, action) in [("b", ComposeAction::Bold), ("i", ComposeAction::Italic), ("e", ComposeAction::Code), ("k", ComposeAction::Link)] {
+            assert_eq!(shortcut(key), Some(action));
+            assert!(BUTTONS.iter().any(|button| button.3 == action), "{key} sin botón");
+        }
+        for key in ["a", "x", "enter", "B"] {
+            assert_eq!(shortcut(key), None, "{key}");
+        }
     }
 }

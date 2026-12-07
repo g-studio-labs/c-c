@@ -297,6 +297,13 @@ impl ChannelTabsView {
         self.recordings.pointed = Some(id);
     }
 
+    /// Un acierto de la búsqueda: se vacía la búsqueda, se vuelve a la
+    /// conversación y se va a ese mensaje.
+    fn show_message(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick(ChannelTab::Thread, window, cx);
+        self.thread.update(cx, |thread, cx| thread.jump_to(&id, cx));
+    }
+
     fn searched(&mut self, query: String, cx: &mut Context<Self>) {
         if query == self.query {
             return;
@@ -823,12 +830,16 @@ impl ChannelTabsView {
                     .p_2()
                     .cursor_pointer()
                     .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
-                    // Al navegador de fuera: un enlace externo es de fuera.
-                    .on_click(move |_, _, cx| {
+                    // Un enlace de fuera va al navegador; lo demás (`cac:`, una
+                    // ruta, `mailto:`) lo sigue el hilo, que sabe a dónde lleva.
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         if url.starts_with("https://") || url.starts_with("http://") {
                             cx.open_url(&url);
+                        } else {
+                            let url = url.clone();
+                            this.thread.update(cx, |thread, cx| thread.follow_link(&url, window, cx));
                         }
-                    })
+                    }))
                     .aria_label(shown.clone())
                     .child(div().truncate().leading_sm().text_color(primary).underline().child(shown))
                     .child(div().truncate().text_size(px(11.)).text_color(muted).child(meta))
@@ -863,8 +874,12 @@ impl ChannelTabsView {
                 };
                 let when = cac_core::local_moment(&message.created_at, locale(cx), &zone);
                 let body = cac_core::prose_for_painting(&cac_core::message_body(&message.body, &base).text);
+                let message_id = message.id.clone();
                 div()
                     .id(SharedString::from(format!("hit-{}", message.id)))
+                    .cursor_pointer()
+                    // Lleva a la conversación, con el mensaje a la vista.
+                    .on_click(cx.listener(move |this, _, window, cx| this.show_message(message_id.clone(), window, cx)))
                     .rounded(px(8.))
                     .border_1()
                     .border_color(border)
@@ -1725,7 +1740,8 @@ mod tests {
     ///
     /// Roturas que atrapa: buscar sin mandar lo buscado; filtrar sólo lo
     /// cargado; los aciertos en el orden del hilo; la conversación debajo
-    /// de los aciertos; arrastrar la búsqueda a otra pestaña.
+    /// de los aciertos; arrastrar la búsqueda a otra pestaña; un acierto que no
+    /// se puede pulsar para volver a la conversación.
     #[gpui_kit::test]
     fn searching_the_channel_asks_the_server(cx: &mut TestAppContext) {
         let server = server();
@@ -1747,6 +1763,12 @@ mod tests {
         assert!(!on_screen(window, "thread", cx), "la conversación sigue debajo de los aciertos");
         assert!(super_top(window, "hit-m2", cx) < super_top(window, "hit-m1", cx), "lo más reciente no va arriba");
         assert_eq!(label(window, "hit-m2", cx), "la factura nueva");
+
+        // Pulsar un acierto vuelve a la conversación, sin la búsqueda.
+        click(window, "hit-m1", cx);
+        wait_until(cx, "vuelve a la conversación", |cx| on_screen(window, "thread", cx) && !on_screen(window, "hit-m1", cx));
+        type_in(window, "channel-search-input", "factura", cx);
+        wait_until(cx, "los aciertos otra vez", |cx| on_screen(window, "hit-m1", cx));
 
         click(window, "conversation-tab-media", cx);
         wait_until(cx, "Multimedia sin búsqueda", |cx| on_screen(window, "channel-tab-empty", cx));

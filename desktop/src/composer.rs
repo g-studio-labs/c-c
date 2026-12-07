@@ -34,7 +34,7 @@ use gpui_kit::*;
 
 use crate::backend::Backend;
 use crate::chat::ChatView;
-use crate::editor::{pasted, read_incoming, Incoming};
+use crate::editor::{format_bar, format_shortcut, pasted, read_incoming, Incoming};
 use crate::editor_menu::EditorMenu;
 use crate::lang::{error_text, locale, tr};
 use crate::mentions::{render_mentions, MentionList};
@@ -62,14 +62,14 @@ struct Upload {
 
 /// La ficha del kit para una del core. El id dice qué es, para pintarla:
 /// `user-…` una persona, `file-…` un fichero.
-fn inline_token(token: ComposerToken, kind: &str) -> InlineToken {
+pub(crate) fn inline_token(token: ComposerToken, kind: &str) -> InlineToken {
     InlineToken::new(format!("{kind}-{}", token.id), token.text).with_label(token.label)
 }
 
 /// Pone esa ficha donde está el cursor, y un espacio detrás para seguir
 /// escribiendo. Con una tecla muerta a medio componer el kit no pone fichas:
 /// se cierra la composición antes.
-fn put_token(field: &mut TextareaState, range: Option<std::ops::Range<usize>>, token: InlineToken, window: &mut Window, cx: &mut Context<TextareaState>) {
+pub(crate) fn put_token(field: &mut TextareaState, range: Option<std::ops::Range<usize>>, token: InlineToken, window: &mut Window, cx: &mut Context<TextareaState>) {
     let put = |field: &mut TextareaState, window: &mut Window, cx: &mut Context<TextareaState>| match &range {
         Some(range) => field.replace_range_with_token(range.clone(), token.clone(), window, cx),
         None => field.replace_with_token(token.clone(), window, cx),
@@ -451,7 +451,7 @@ impl ChatView {
             let thread = &snapshot.thread;
             let direct_name = match &thread.conversation {
                 Some(Conversation::Direct { conversation_id }) => {
-                    snapshot.comms.directs.iter().find(|direct| &direct.conversation_id == conversation_id).map(|direct| direct.username.clone())
+                    snapshot.comms.directs.iter().find(|direct| &direct.conversation_id == conversation_id).map(|direct| direct.shown_name().to_string())
                 }
                 _ => None,
             };
@@ -629,6 +629,11 @@ impl ChatView {
                     .border_1()
                     .border_color(border)
                     .bg(crate::theme::field_background(cx))
+                    .on_key_down({
+                        let field = field.clone();
+                        move |event: &KeyDownEvent, window, cx| format_shortcut(&field, event, window, cx)
+                    })
+                    .child(format_bar("thread-format", &field, cx).border_b_1().border_color(border))
                     .px_1()
                     .child(
                         Textarea::new(&field)

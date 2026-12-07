@@ -90,6 +90,8 @@ pub struct ChatView {
     /// línea: cuando la grabación queda lista el servidor reescribe la
     /// línea, y la tarjeta se vuelve a pedir (`key={m.body}` en Tauri).
     calls: HashMap<String, CallSlot>,
+    /// El chat abierto de las llamadas terminadas, por id de llamada.
+    call_chats: HashMap<String, CallChatSlot>,
     /// Qué versión de la conversación está puesta en la lista.
     revision: u64,
     /// Cuántas llegadas se han visto: una más, leyendo arriba, es «nuevos».
@@ -123,6 +125,12 @@ pub struct ChatView {
     notices: u64,
     /// El mensaje al que acaba de llevar una cita.
     flash: Option<String>,
+    /// La raya «Nuevos» a la que ya se llevó la vista al abrir esta
+    /// conversación: una vez, no cada vez que llega algo.
+    unread_scrolled: Option<String>,
+    /// Un mensaje al que se pidió ir y todavía no está cargado: se le sube
+    /// la historia y, al llegar, se va a él.
+    pending_jump: Option<String>,
     /// La caja de escribir, con un borrador por conversación.
     pub(crate) composer: Composer,
     _on_snapshot: Subscription,
@@ -133,6 +141,14 @@ pub struct ChatView {
 enum CallSlot {
     Asking,
     Ready(CallCard),
+    Failed,
+}
+
+/// El chat de una llamada terminada, desplegado en su tarjeta: se pide al
+/// abrirlo, no con la tarjeta (`CallChatViewer`).
+enum CallChatSlot {
+    Asking,
+    Ready(Vec<cac_core::CallMessage>),
     Failed,
 }
 
@@ -169,6 +185,7 @@ impl ChatView {
             bodies: HashMap::new(),
             pictured_in: HashMap::new(),
             calls: HashMap::new(),
+            call_chats: HashMap::new(),
             revision: 0,
             arrivals: 0,
             loading: false,
@@ -185,6 +202,8 @@ impl ChatView {
             notice: None,
             notices: 0,
             flash: None,
+            unread_scrolled: None,
+            pending_jump: None,
             composer: Composer::new(window, cx),
             _on_snapshot: on_snapshot,
         };
@@ -235,6 +254,8 @@ impl ChatView {
             self.thumbs.clear();
             self.notice = None;
             self.flash = None;
+            self.unread_scrolled = None;
+            self.pending_jump = None;
         } else {
             let splice = cac_core::thread_splice(&self.shown, &ids);
             // Las filas que siguen ahí y dicen otra cosa (se editó, le
@@ -264,6 +285,14 @@ impl ChatView {
         self.shown = ids;
         self.lines = lines;
         self.messages = thread.messages;
+        // Lo no leído que no cabe se abre desde donde empieza, no desde el final.
+        if let Some(first) = thread.first_unread.as_ref().filter(|first| self.unread_scrolled.as_ref() != Some(first)) {
+            if let Some(index) = self.shown.iter().position(|id| id == first) {
+                self.unread_scrolled = Some(first.clone());
+                self.list.scroll_to(ListOffset { item_ix: index, offset_in_item: px(0.) });
+                self.tell_tail(cx);
+            }
+        }
         // Lo partido de mensajes que ya no están no se guarda, ni sus
         // imágenes.
         let kept: std::collections::HashSet<&str> = self.shown.iter().map(String::as_str).collect();
@@ -275,6 +304,10 @@ impl ChatView {
         let pictured = &self.pictured_in;
         self.thumbs.retain(|path| pictured.contains_key(path));
         self.apply_notice_focus(cx);
+        if let Some(id) = self.pending_jump.clone().filter(|id| self.shown.contains(id)) {
+            self.pending_jump = None;
+            self.jump_to(&id, cx);
+        }
         cx.notify();
     }
 
@@ -362,11 +395,27 @@ impl ChatView {
     }
 
     /// Lleva la vista al mensaje citado y lo resalta un momento
-    /// (`jumpToMessage`). Si no está cargado —el hilo va por páginas— lo
-    /// dice en vez de no hacer nada.
+    /// (`jumpToMessage`). Si no está cargado —el hilo va por páginas— sube la
+    /// historia hasta encontrarlo; si ya no está, lo dice.
     pub(crate) fn jump_to(&mut self, message_id: &str, cx: &mut Context<Self>) {
         let Some(index) = self.shown.iter().position(|id| id == message_id) else {
-            self.say(tr(cx, "chat:quoteNotLoaded"), cx);
+            self.pending_jump = Some(message_id.to_string());
+            let wanted = message_id.to_string();
+            let found = {
+                let wanted = wanted.clone();
+                Backend::ask(cx, move |core| async move { core.chat().reach(&wanted).await })
+            };
+            cx.spawn(async move |this, cx| {
+                let Ok(found) = found.await else { return };
+                this.update(cx, |this, cx| {
+                    if !found && this.pending_jump.as_deref() == Some(wanted.as_str()) {
+                        this.pending_jump = None;
+                        this.say(tr(cx, "chat:quoteMissing"), cx);
+                    }
+                })
+                .ok();
+            })
+            .detach();
             return;
         };
         self.list.scroll_to(ListOffset { item_ix: index, offset_in_item: px(0.) });
@@ -566,10 +615,89 @@ impl ChatView {
 
     /// El resumen de una llamada como tarjeta (`CallSummaryCard.tsx`): que
     /// terminó, cuánto, quiénes, y la grabación si se hizo.
-    fn render_call_card(&self, id: &str, card: &CallCard, cx: &mut Context<Self>) -> impl IntoElement {
+    /// «Ver chat (N)»: despliega o pliega lo que se escribió en esa llamada.
+    fn toggle_call_chat(&mut self, call_id: String, cx: &mut Context<Self>) {
+        if self.call_chats.remove(&call_id).is_some() {
+            self.remeasure_call(&call_id);
+            cx.notify();
+            return;
+        }
+        self.call_chats.insert(call_id.clone(), CallChatSlot::Asking);
+        let asked = call_id.clone();
+        let answer = Backend::ask(cx, move |core| async move { core.chat().call_messages(&asked).await });
+        let landed = call_id.clone();
+        cx.spawn(async move |this, cx| {
+            let Ok(result) = answer.await else { return };
+            this.update(cx, |this, cx| {
+                // Se plegó mientras llegaba: no se vuelve a abrir.
+                if !this.call_chats.contains_key(&landed) {
+                    return;
+                }
+                this.call_chats.insert(landed.clone(), result.map(CallChatSlot::Ready).unwrap_or(CallChatSlot::Failed));
+                this.remeasure_call(&landed);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        self.remeasure_call(&call_id);
+        cx.notify();
+    }
+
+    /// Las filas de esa llamada cambian de alto: se vuelven a medir.
+    fn remeasure_call(&self, call_id: &str) {
+        for (index, shown) in self.lines.iter().enumerate() {
+            if shown.call_id.as_deref() == Some(call_id) {
+                self.list.remeasure_items(index..index + 1);
+            }
+        }
+    }
+
+    fn render_call_chat(&self, call_id: &str, id: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let slot = self.call_chats.get(call_id)?;
+        let theme = cx.theme();
+        let (muted_ink, border) = (theme.muted_foreground, theme.border);
+        let body = match slot {
+            CallChatSlot::Asking => div().id(SharedString::from(format!("thread-call-chat-loading-{id}"))).leading_xs().text_color(muted_ink).child(tr(cx, "chat:loading")).into_any_element(),
+            CallChatSlot::Failed => div().id(SharedString::from(format!("thread-call-chat-failed-{id}"))).leading_xs().text_color(muted_ink).child(tr(cx, "chat:couldNotLoad")).into_any_element(),
+            CallChatSlot::Ready(messages) => div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .children(messages.iter().map(|message| {
+                    div()
+                        .id(SharedString::from(format!("thread-call-chat-msg-{}", message.id)))
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex()
+                                .gap_1p5()
+                                .leading_xs()
+                                .text_color(muted_ink)
+                                .child(div().font_weight(FontWeight::SEMIBOLD).child(message.author_name.clone()))
+                                .child(crate::voice_chat::clock(&message.created_at)),
+                        )
+                        .child(div().leading_sm().child(message.body.clone()))
+                }))
+                .into_any_element(),
+        };
+        Some(div().id(SharedString::from(format!("thread-call-chat-{id}"))).border_t_1().border_color(border).pt_2().child(body).into_any_element())
+    }
+
+    fn render_call_card(&self, id: &str, call_id: &str, card: &CallCard, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (muted_ink, muted, border, group) = (theme.muted_foreground, theme.muted, theme.border, theme.group_box);
         let recording = card.recording_id.clone();
+        let chat = self.render_call_chat(call_id, id, cx);
+        let chat_target = call_id.to_string();
+        let view_chat = (card.messages > 0).then(|| {
+            Button::new(SharedString::from(format!("thread-call-chat-toggle-{id}")))
+                .outline()
+                .xsmall()
+                .icon(Icon::new(Lucide::MessageSquare).size_3p5())
+                .label(cac_core::text_with(locale(cx), "chat:viewCallChat", &[("count", &card.messages.to_string())]))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_call_chat(chat_target.clone(), cx)))
+        });
         div()
             .id(SharedString::from(format!("thread-call-{id}")))
             .min_w_0()
@@ -617,18 +745,24 @@ impl ChatView {
                         .child(div().min_w_0().truncate().leading_xs().text_color(muted_ink).child(card.people.clone())),
                 )
             })
-            .when_some(recording, |this, recording| {
+            .when(recording.is_some() || view_chat.is_some(), |this| {
                 this.child(
-                    div().flex().child(
-                        Button::new(SharedString::from(format!("thread-call-recording-{id}")))
-                            .outline()
-                            .xsmall()
-                            .icon(Icon::new(Lucide::Video).size_3p5())
-                            .label(tr(cx, "chat:callWatchRecording"))
-                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(OpenRecording { id: recording.clone() }))),
-                    ),
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_1p5()
+                        .children(recording.map(|recording| {
+                            Button::new(SharedString::from(format!("thread-call-recording-{id}")))
+                                .outline()
+                                .xsmall()
+                                .icon(Icon::new(Lucide::Video).size_3p5())
+                                .label(tr(cx, "chat:callWatchRecording"))
+                                .on_click(cx.listener(move |_, _, _, cx| cx.emit(OpenRecording { id: recording.clone() })))
+                        }))
+                        .children(view_chat),
                 )
             })
+            .children(chat)
             .test_support()
     }
 
@@ -878,6 +1012,25 @@ impl ChatView {
                 .test_support()
         });
 
+        // La raya de lo nuevo: en el color de la marca, para que se distinga
+        // de la del día.
+        let new_from = line.new_from.then(|| {
+            let label = tr(cx, "chat:unreadDivider");
+            div()
+                .id(SharedString::from(format!("thread-new-{id}")))
+                .mb_3()
+                .flex()
+                .items_center()
+                .gap_3()
+                .leading_xs()
+                .text_color(primary)
+                .aria_label(label.clone())
+                .child(div().h(px(1.)).flex_1().bg(primary.opacity(0.5)))
+                .child(label)
+                .child(div().h(px(1.)).flex_1().bg(primary.opacity(0.5)))
+                .test_support()
+        });
+
         // Una lápida ocupa el sitio del mensaje: su frase, y nada más.
         if let Some(mark) = line.tombstone.clone() {
             return div()
@@ -981,7 +1134,7 @@ impl ChatView {
             )
         });
         // Un resumen de llamada es una tarjeta, no una frase.
-        let call = self.call_card_of(&line, cx).map(|card| self.render_call_card(&id, &card, cx));
+        let call = self.call_card_of(&line, cx).map(|card| self.render_call_card(&id, line.call_id.as_deref().unwrap_or_default(), &card, cx));
         let text = if call.is_some() { None } else { text };
         let pictures: Vec<AnyElement> = body.parts.pictures.iter().map(|picture| self.render_picture(picture, cx).into_any_element()).collect();
         let files: Vec<AnyElement> = body.parts.files.iter().map(|file| self.render_file(file, cx).into_any_element()).collect();
@@ -1060,6 +1213,7 @@ impl ChatView {
             .flex_col()
             .aria_label(line.author.clone())
             .children(day)
+            .children(new_from)
             .child(
                 div()
                     .min_w_0()
@@ -2126,11 +2280,11 @@ mod tests {
         stop(cx);
     }
 
-    /// Pulsar una cita lleva al mensaje citado si está cargado, y si no lo
-    /// dice; y un enlace a una tarea la abre en su página.
+    /// Pulsar una cita lleva al mensaje citado si está cargado, y si no hay
+    /// dónde encontrarlo lo dice; y un enlace a una tarea la abre en su página.
     ///
     /// Roturas que atrapa: una cita que no hace nada; una que no dice que
-    /// lo citado está más arriba; una tarea citada en el canal que no abre
+    /// lo citado ya no está; una tarea citada en el canal que no abre
     /// nada; un enlace que no se sabe abrir y no lo dice.
     #[gpui_kit::test]
     fn a_quote_jumps_to_its_message_and_a_link_opens_its_task(cx: &mut TestAppContext) {
@@ -2152,7 +2306,7 @@ mod tests {
 
         click(window, "thread-quote-far", cx);
         wait_until(cx, "dice que está más arriba", |cx| on_screen(window, "thread-notice", cx));
-        assert_eq!(label(window, "thread-notice", cx), "Ese mensaje está más arriba: sube para cargarlo");
+        assert_eq!(label(window, "thread-notice", cx), "Ese mensaje ya no está en la conversación");
 
         click(window, "thread-quote-near", cx);
         wait_until(cx, "la cita lleva a su mensaje", |cx| on_screen(window, "thread-line-m002", cx));
@@ -2165,6 +2319,30 @@ mod tests {
         wait_until(cx, "dice que no se pudo abrir", |cx| label(window, "thread-notice", cx) == "No se pudo abrir el enlace");
         follow("/tasks?task=cac-12", cx);
         wait_until(cx, "la tarea se abre en su página", |cx| cx.update(|cx| Backend::snapshot(cx).read(cx).task.task_id.as_deref() == Some("t1")));
+        stop(cx);
+    }
+
+    /// Una cita de un mensaje que sólo está en una página vieja sube la
+    /// historia hasta encontrarlo y lleva a él.
+    ///
+    /// Roturas que atrapa: una cita que sólo avisa de «sube para cargarlo»; una
+    /// que sube la historia y no se mueve al llegar; una que se queda pidiendo
+    /// páginas cuando ya lo tiene.
+    #[gpui_kit::test]
+    fn a_quote_of_an_old_message_loads_the_history_and_jumps(cx: &mut TestAppContext) {
+        let server = server();
+        let mut messages = numbered(0..120);
+        let mut far = line("far", "u3", "Bea Soto", "y a esto", 5, 121);
+        far["replyTo"] = json!({ "id": "m002", "authorName": "Luis Mora", "body": "mensaje 2", "gone": false });
+        messages.push(far);
+        mount_history(&server, CHAT_A, &history(messages), Duration::ZERO);
+        let (window, _) = open(&server, cx);
+        enter(window, channel("a"), cx);
+        wait_until(cx, "se abre por el final", |cx| on_screen(window, "thread-line-far", cx));
+        assert!(!on_screen(window, "thread-line-m002", cx));
+
+        click(window, "thread-quote-far", cx);
+        wait_until(cx, "la cita sube la historia y lleva a su mensaje", |cx| on_screen(window, "thread-line-m002", cx));
         stop(cx);
     }
 

@@ -753,26 +753,85 @@ async fn a_tab_shows_its_own_text() {
     assert_eq!(rig.core.docs().state().tab, "runbook");
 }
 
-/// Las decisiones salen en su pestaña, y sólo las que siguen vigentes.
+/// Las decisiones salen en su pestaña, todas: la que otra sustituyó queda y dice cuál.
 ///
-/// Roturas que atrapa: enseñar como vigente una decisión que otra dejó sin
-/// efecto; repetir el registro bajo las cuatro pestañas.
+/// Roturas que atrapa: esconder la sustituida (se pierde por qué cambió);
+/// repetir el registro bajo las cuatro pestañas.
 #[tokio::test]
-async fn only_standing_decisions_show_and_only_in_their_tab() {
+async fn every_decision_shows_and_only_in_its_tab() {
     let rig = loaded_tree(vec![nested_space("a")]).await;
     let decisions = serde_json::json!([
         { "id": "d1", "title": "La vieja", "body": "", "decidedAt": "2026-09-30T00:00:00Z", "supersededById": "d2" },
-        { "id": "d2", "title": "La nueva", "body": "porque sí", "decidedAt": "2026-10-30T00:00:00Z" },
+        { "id": "d2", "title": "La nueva", "body": "porque sí", "decidedAt": "2026-10-30T00:00:00Z", "supersedesId": "d1", "via": "mcp" },
     ]);
     mount_doc(&rig.server, "space", "a", doc(&[("overview", "qué es")], decisions)).await;
     rig.core.docs().open("a").await;
-    assert!(rig.core.docs().state().standing_decisions().is_empty());
+    assert!(rig.core.docs().state().shown_decisions().is_empty());
 
     rig.core.docs().show_tab("decisions");
 
-    let standing: Vec<String> = rig.core.docs().state().standing_decisions().into_iter().map(|decision| decision.title).collect();
-    assert_eq!(standing, ["La nueva"]);
-    assert_eq!(rig.core.docs().state().empty_reason(), None, "con una decisión vigente, la pestaña no está vacía");
+    let state = rig.core.docs().state();
+    let shown = state.shown_decisions();
+    assert_eq!(shown.iter().map(|decision| decision.title.as_str()).collect::<Vec<_>>(), ["La vieja", "La nueva"]);
+    assert_eq!(state.decision_note(&shown[0], Locale::Es).as_deref(), Some("Ya no vale: la sustituye «La nueva»"));
+    assert_eq!(state.decision_note(&shown[1], Locale::Es).as_deref(), Some("Sustituye a «La vieja»"));
+    assert!(shown[1].via_agent() && !shown[0].via_agent());
+    assert_eq!(state.empty_reason(), None, "con decisiones, la pestaña no está vacía");
+}
+
+/// Lo que ya mordió en el nodo se pide por su id, con lo abierto primero, y
+/// abrir uno trae su cuerpo una sola vez.
+///
+/// Roturas que atrapa: pedir los incidentes de otro nodo; lo arreglado por
+/// delante de lo abierto; pedir el cuerpo en cada pulsación; un fallo del
+/// servidor que tumba el documento.
+#[tokio::test]
+async fn what_already_bit_in_a_node_is_listed_open_first_and_opens_whole() {
+    let rig = loaded_tree(vec![nested_space("a")]).await;
+    mount_doc(&rig.server, "space", "a", doc(&[("overview", "qué es")], serde_json::json!([]))).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/incidents/"))
+        .and(query_param("node", "a"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": { "incidents": [
+            { "id": "i1", "title": "Arreglado", "status": "fixed", "servers": [], "areas": ["k8s"], "recordedAt": "2026-11-01T00:00:00Z", "fixedAt": "2026-11-02T00:00:00Z" },
+            { "id": "i2", "title": "Abierto", "status": "open", "servers": [], "areas": [], "recordedAt": "2026-11-03T00:00:00Z" },
+        ] } })))
+        .mount(&rig.server)
+        .await;
+    let detail = Mock::given(method("GET"))
+        .and(path("/api/v1/incidents/i2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": {
+            "body": "pasó esto", "commits": [{ "sha": "0123456789", "title": "fix" }], "guards": ["t::a"], "createdAt": "2026-11-03T10:00:00Z", "authorName": "Ana",
+        } })))
+        .expect(1)
+        .named("el cuerpo se pide una sola vez");
+    detail.mount(&rig.server).await;
+
+    rig.core.docs().open("a").await;
+    let ids: Vec<String> = rig.core.docs().state().incidents.iter().map(|incident| incident.id.clone()).collect();
+    assert_eq!(ids, ["i2", "i1"]);
+
+    rig.core.docs().toggle_incident("i2").await;
+    let state = rig.core.docs().state();
+    assert_eq!(state.incident_open.get("i2"), Some(&true));
+    assert_eq!(state.incident_details["i2"].body, "pasó esto");
+
+    rig.core.docs().toggle_incident("i2").await;
+    rig.core.docs().toggle_incident("i2").await;
+    assert_eq!(rig.core.docs().state().incident_open.get("i2"), Some(&true));
+}
+
+/// Sin incidentes (o con el servidor sin esa ruta) el documento se lee igual.
+///
+/// Roturas que atrapa: un 404 de incidentes que deja el documento en error.
+#[tokio::test]
+async fn a_failing_incident_list_leaves_the_document_alone() {
+    let rig = loaded_tree(vec![nested_space("a")]).await;
+    mount_doc(&rig.server, "space", "a", doc(&[("overview", "qué es")], serde_json::json!([]))).await;
+    rig.core.docs().open("a").await;
+    let state = rig.core.docs().state();
+    assert!(state.incidents.is_empty() && state.error.is_none());
+    assert_eq!(state.body(), "qué es");
 }
 
 /// Una pestaña sin nada dice que no hay nada, y un fallo dice que falló.
@@ -1214,7 +1273,7 @@ async fn a_page_has_its_own_contents_and_its_name_before_its_text() {
     mount_page(&rig.server, "space", "a", page_view("p-run", "Runbooks", "lo de antes", &[], serde_json::Value::Null, serde_json::Value::Null)).await;
     rig.core.docs().open("a").await;
     rig.core.docs().show_tab("decisions");
-    assert_eq!(rig.core.docs().state().standing_decisions().len(), 1);
+    assert_eq!(rig.core.docs().state().shown_decisions().len(), 1);
     rig.core.docs().open_page("p-run").await;
     assert_eq!(rig.core.docs().state().body(), "lo de antes");
 
@@ -1232,7 +1291,7 @@ async fn a_page_has_its_own_contents_and_its_name_before_its_text() {
     gate.open();
     opening.await.unwrap();
     let state = rig.core.docs().state();
-    assert!(state.standing_decisions().is_empty(), "el registro de la portada sale bajo la página");
+    assert!(state.shown_decisions().is_empty(), "el registro de la portada sale bajo la página");
     assert_eq!(state.contents().len(), 2);
     assert!(state.page_children(Locale::Es).is_empty());
 }

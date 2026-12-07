@@ -32,7 +32,7 @@ use serde_json::{json, Value};
 
 use crate::doc_header::DocInfo;
 use crate::doc_pages::DocPage;
-use crate::docs::{kind_segment, DocDecision, DocTab, Docs, DocsState};
+use crate::docs::{kind_segment, DocDecision, DocTab, Docs, DocsState, DOC_TEMPLATES};
 use crate::error::ApiError;
 use crate::prefs::WorkLayout;
 use crate::session::server_error;
@@ -447,6 +447,23 @@ impl Docs {
         if body == key || !self.state().body().is_empty() {
             return false;
         }
+        self.start_edit_with(Some(body))
+    }
+
+    /// Parte de una plantilla de documento (`TemplatePicker.tsx`) cuando no hay
+    /// nada escrito en ninguna pestaña. Sólo rellena **Resumen**: un runbook
+    /// con epígrafes puestos diría tener uno cuando no lo tiene. Como las de
+    /// página, queda escrita en la caja y no se guarda hasta pulsar guardar.
+    pub fn start_from_doc_template(&self, template: &str, locale: Locale) -> bool {
+        let key = format!("work:docTemplates.{template}.body");
+        let body = text(locale, &key);
+        if !DOC_TEMPLATES.contains(&template) || body == key || !self.state().nothing_written() || !self.state().editable() {
+            return false;
+        }
+        self.update(|state| {
+            state.tab = "overview".to_string();
+            state.jump = None;
+        });
         self.start_edit_with(Some(body))
     }
 
