@@ -230,7 +230,7 @@ pub use task::{
 pub use task::{compose, continue_list, ComposeAction, ComposeEdit};
 pub use editor_menu::{card_links, link_apply, link_markdown, menu_trigger, own_paragraph, page_links, subpage_link, slash_apply, slash_rows, MenuKind, MenuKinds, MenuLink, MenuTrigger, SlashCommand, SlashRow, MENU_LIMIT};
 pub use task::{assignee_choices, retitled, shown_name, tag_choices, tag_color_for, title_line, Choice, MAX_TAG_NAME, TAG_PALETTE};
-pub use task::{can_change_comment, is_agent_note, says_something, task_sheet, SheetActivity, SheetBlocker, SheetComment, SheetFile, SheetSubtask, SheetTag, StatusChoice, TaskSheet};
+pub use task::{decision_href, describe_agent, reported_rows, sheet_decisions, telemetry_view, ReportedRow, SheetDecision, TelemetryLine, TelemetryView, can_change_comment, is_agent_note, says_something, task_sheet, SheetActivity, SheetBlocker, SheetComment, SheetFile, SheetSubtask, SheetTag, StatusChoice, TaskSheet};
 pub use texts::{error_phrase, pick_locale, strip_tags, text, text_count, text_count_unit, text_with, Locale};
 pub use transport::Reply;
 pub use ring_tone::{render_ring, ring_cycle, RingTone};
