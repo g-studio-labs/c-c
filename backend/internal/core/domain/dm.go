@@ -148,12 +148,15 @@ func (m *DMMessageResponse) Quotes() { m.ReplyTo = m.quote() }
 // DMSummary is one row of the conversation list: who it's with, and whether
 // they have said anything you haven't read.
 type DMSummary struct {
-	ConversationID string     `json:"conversationId"`
-	OrgID          string     `json:"orgId"`
-	UserID         string     `json:"userId"`
-	Username       string     `json:"username"`
-	Unread         int64      `json:"unread"`
-	LastMessageAt  *time.Time `json:"lastMessageAt,omitempty"`
+	ConversationID string `json:"conversationId"`
+	OrgID          string `json:"orgId"`
+	UserID         string `json:"userId"`
+	Username       string `json:"username"`
+	// Name es cómo se le llama: su nombre y, si no lo ha puesto, su usuario.
+	// Para enseñar; `Username` sigue siendo para buscar e identificar.
+	Name          string     `json:"name,omitempty"`
+	Unread        int64      `json:"unread"`
+	LastMessageAt *time.Time `json:"lastMessageAt,omitempty"`
 	// Del otro, no tuyo: la lista de conversaciones existe para decidir a quién
 	// escribir, y saber si está por aquí es la mitad de esa decisión.
 	LastSeenAt *time.Time `json:"lastSeenAt,omitempty"`

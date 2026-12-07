@@ -99,7 +99,7 @@ pub use tokens::{all_scopes_selected, toggle_all_scopes, toggle_scope, CreatedTo
 pub use account::{check_new_password, check_sign_in, gate, FormCheck, Gate, PasswordChanged, MIN_PASSWORD};
 pub use image_zoom::{wheel_factor, ArrowResult, Frame, ImageZoom, ZoomKey, ARROW_PAN, WHEEL_LINE_PIXELS, ZOOM_MAX, ZOOM_STEP};
 pub use chat::{
-    apply_reaction, around_label, enter_sends, file_token, mention_token, message_body, message_to_send, picture_step, thread_lines, thread_pictures, thread_splice, BodyFile, Chat, ComposerToken, MessageBody,
+    apply_reaction, around_label, edit_pieces, enter_sends, file_token, mention_token, message_body, message_to_send, picture_step, thread_lines, thread_pictures, thread_splice, BodyFile, Chat, ComposerToken, EditPiece, MessageBody,
     ThreadLine, ThreadLink, ThreadMessage, ThreadPicture, ThreadQuote, ThreadSplice, ThreadState, MESSAGE_MAX_CHARS, THREAD_PAGE,
 };
 pub use collections::{add_node, blank_folder, blank_request, delete_node, duplicate_request, edit_request, format_size, new_node_id, pretty_json, rename_node, sends_body, status_tone, toggle_folder, tree_rows as collection_rows, CollectionDetail, CollectionMeta, KeyValue, Node as CollectionNode, RequestEdit, SaveQueue as CollectionSaveQueue, StatusTone, TreeRow as CollectionRow, METHODS as HTTP_METHODS};
@@ -109,7 +109,7 @@ pub use channel_tabs::{
     ChatLinkItem, ChatMediaItem, PagedTab, Recording, RecordingPlace, RecordingPolicy, TabItem, TabPage, TabShows, CALL_TITLE_MAX, GUEST_TTLS, SEARCH_PAGE,
 };
 pub use comms::{
-    comms_panel, conversation_title, people_matching, resolve_conversation, Channel, Comms, CommsPanel, CommsRow, CommsRows, CommsSection, CommsState,
+    comms_panel, conversation_title, people_matching, resolve_conversation, step_to_unread, Channel, Comms, CommsPanel, CommsRow, CommsRows, CommsSection, CommsState,
     CommsViewer, Conversation, ConversationTitle,
 };
 pub use comms_text::{call_id_in, list_time, mentions_a_call, preview_line, quote_text, seen_recently, was_read, LastLine};
@@ -207,7 +207,7 @@ pub use requests::{
     because_line, build_answer, class_is_shadow, class_label, elsewhere_label, request_outcome, waiting_label, ActionRecord, AgentRequest, AnswerDraft, AuthorityRule, rule_change, rule_replacement, RuleChange, MisroutedReason, PolicyMode, RequestContext, RequestMisrouted, RequestAnswer, RequestBody, RequestFile, RequestFileSlot, RequestFilter, RequestKind, RequestOption, RequestPaging, RequestPerson, RequestScope, RequestStatus, RequestStatusFilter,
     RequestTask, Requests, RequestsElsewhere, RequestsState, Screenshot,
 };
-pub use prefs::{first_spoken, folds_panel, is_dark, opens_search, rail_slot, shortcut_text, KeysHeld, ThemePreference, WorkLayout};
+pub use prefs::{first_spoken, folds_panel, is_dark, mutes_call, opens_search, rail_slot, unread_step, shortcut_text, KeysHeld, ThemePreference, WorkLayout};
 pub use session::Session;
 pub use tree::{
     can_edit_tree, clean_node_name, delete_notice, find_list, list_step_body, node_menu, space_choices, tree_edit_phrase, DeleteNotice, NodeAction, TreeEditError, MAX_NODE_NAME,

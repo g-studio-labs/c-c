@@ -140,7 +140,7 @@ pub fn voice_bar(space_id: &str, cx: &App) -> AnyElement {
     let state = voice(cx).clone();
     if state.in_channel(space_id) {
         let mic = state.mic;
-        let mute_label = tr(cx, if mic { "common:last.mute" } else { "common:last.unmute" });
+        let mute_label = format!("{} ({})", tr(cx, if mic { "common:last.mute" } else { "common:last.unmute" }), mute_shortcut());
         return div()
             .flex()
             .flex_none()
@@ -214,7 +214,7 @@ pub fn voice_bar(space_id: &str, cx: &App) -> AnyElement {
     } else {
         Icon::new(Lucide::Volume2).size_3p5().into_any_element()
     };
-    div()
+    let button = div()
         .id("voice-join")
         .h_8()
         .flex()
@@ -244,8 +244,31 @@ pub fn voice_bar(space_id: &str, cx: &App) -> AnyElement {
         .aria_label(label)
         .child(lead)
         .child(tr(cx, "common:last.joinVoice"))
-        .test_support()
-        .into_any_element()
+        .test_support();
+    // El porqué junto al botón, no sólo en su ayuda: hasta el siguiente
+    // intento sigue a la vista.
+    let reason = failure.map(|reason| {
+        div()
+            .id("voice-join-error")
+            .min_w_0()
+            .max_w(px(260.))
+            .truncate()
+            .text_size(px(12.))
+            .text_color(danger)
+            .aria_label(reason.clone())
+            .child(reason)
+            .test_support()
+    });
+    div().flex().flex_none().items_center().gap_2().child(button).children(reason).into_any_element()
+}
+
+/// Cómo se nombra el atajo de silenciarse en este sistema.
+fn mute_shortcut() -> &'static str {
+    if Os::current() == Os::MacOs {
+        "⌘⇧M"
+    } else {
+        "Ctrl+Shift+M"
+    }
 }
 
 const MIC_FAILURES: [&str; 6] = ["voice-no-mic", "voice-mic-open", "voice-mic-busy", "voice-mic-denied", "voice-mic-timeout", "voice-mic-thread-died"];
@@ -2060,6 +2083,7 @@ mod tests {
         to_product(window, cx);
         click(window, "voice-join", cx);
         wait_until(cx, "el fallo", |cx| label(window, "voice-join", cx) == "No se encontró ningún micrófono.");
+        assert_eq!(label(window, "voice-join-error", cx), "No se encontró ningún micrófono.", "el porqué sólo estaba en la ayuda del botón");
         assert!(on_screen(window, "conversation", cx), "la sala se cierra");
         // Y en un aviso que se lee, con qué hacer, hasta que se quita.
         assert_eq!(label(window, "voice-failure-text", cx), "No se encontró ningún micrófono.");

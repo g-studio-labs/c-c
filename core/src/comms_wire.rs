@@ -162,6 +162,10 @@ pub struct DmSummary {
     pub user_id: String,
     #[serde(default)]
     pub username: String,
+    /// Para enseñar: su nombre y, si no lo ha puesto, su usuario. Un servidor
+    /// anterior no lo manda, y entonces se cae al usuario.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(default)]
     pub unread: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -177,6 +181,13 @@ pub struct DmSummary {
     /// Hasta dónde leyó el otro: lo propio escrito antes está leído.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub other_read_at: Option<String>,
+}
+
+impl DmSummary {
+    /// Cómo se le llama al otro: nunca el usuario si hay nombre.
+    pub fn shown_name(&self) -> &str {
+        self.name.as_deref().map(str::trim).filter(|name| !name.is_empty()).unwrap_or(&self.username)
+    }
 }
 
 /// Alguien de la organización a quien se le puede escribir. Espejo de

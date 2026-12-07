@@ -1756,6 +1756,18 @@ impl Workspace {
             .test_support()
     }
 
+    /// Alt+↑/↓: a la conversación anterior o siguiente con algo sin leer.
+    /// Sólo en comunicación, y sólo si hay otra; si no, la tecla sigue su camino.
+    fn step_to_unread(&mut self, direction: i32, cx: &mut Context<Self>) -> bool {
+        let core = Backend::core(cx);
+        let state = core.comms().state();
+        if !state.on_screen {
+            return false;
+        }
+        let Some(conversation) = cac_core::step_to_unread(&state, direction) else { return false };
+        core.comms().select(conversation)
+    }
+
     /// Pulsar el puesto `slot` del riel, con el ratón o con ⌘N: el módulo
     /// en el que se está fija el panel o lo suelta; otro lleva a él.
     fn press_rail(&mut self, slot: usize, cx: &mut Context<Self>) {
@@ -2603,6 +2615,13 @@ impl Render for Workspace {
                     cx.stop_propagation();
                 } else if let Some(slot) = cac_core::rail_slot(&event.keystroke.key, held) {
                     this.press_rail(slot, cx);
+                    cx.stop_propagation();
+                } else if let Some(direction) = cac_core::unread_step(&event.keystroke.key, held) {
+                    if this.step_to_unread(direction, cx) {
+                        cx.stop_propagation();
+                    }
+                } else if cac_core::mutes_call(&event.keystroke.key, held) && Backend::core(cx).voice().state().phase != cac_core::VoicePhase::Out {
+                    Backend::core(cx).voice().toggle_mic();
                     cx.stop_propagation();
                 }
             }))

@@ -279,6 +279,7 @@ func TestTheCoreReadsWhatTheServerWrites(t *testing.T) {
 			OrgID:          "35d32154-922f-47dc-a6d9-051d4e78ae8a",
 			UserID:         "u2",
 			Username:       "luis",
+			Name:           "Luis Mora",
 			Unread:         2,
 			LastMessageAt:  &day,
 			LastSeenAt:     &day,
