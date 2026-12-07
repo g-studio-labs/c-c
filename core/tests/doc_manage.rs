@@ -127,3 +127,29 @@ async fn the_pinned_line_and_the_owner_patch_the_doc() {
     assert_eq!(docs.state().info.unwrap().pinned_line.as_deref(), Some("Backend antes"));
     docs.set_maintainer(None).await.unwrap();
 }
+
+/// Mover es un POST a la página con la madre y tras quién va; la portada es
+/// madre nula. Y la historia de una pestaña pide la pestaña que se lee.
+///
+/// Roturas que atrapa: mandar `parentId` ausente en vez de nulo (el servidor
+/// la dejaría donde estaba); pedir las versiones sin `tab=`; restaurar una
+/// pestaña por la ruta de las páginas.
+#[tokio::test]
+async fn moving_a_page_and_a_tab_history_use_their_own_routes() {
+    let (server, core) = rig().await;
+    Mock::given(method("POST")).and(path("/api/v1/docs/space/a/pages/p2/move")).and(body_json(json!({ "parentId": null, "afterId": "p1" }))).respond_with(ok(json!({ "id": "p2" }))).expect(1).mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/docs/space/a/versions"))
+        .and(query_param("tab", "overview"))
+        .respond_with(ok(json!([{ "id": "t1", "body": "antes", "createdAt": "2026-06-02T12:00:00Z" }])))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST")).and(path("/api/v1/docs/space/a/versions/t1/restore")).respond_with(ok(json!({}))).expect(1).mount(&server).await;
+
+    let docs = core.docs();
+    docs.move_page("p2", None).await.unwrap();
+    let versions = docs.tab_versions().await.unwrap();
+    assert_eq!(versions[0].id, "t1");
+    docs.restore_tab_version("t1").await.unwrap();
+}
