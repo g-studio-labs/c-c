@@ -631,7 +631,7 @@ async fn creating_a_personal_token_sends_name_and_known_scopes_and_returns_the_v
         .await;
 
     let scopes = vec!["chat:write".to_string(), "made:up".to_string(), "tasks:write".to_string()];
-    let created = core.create_personal_token("   ", &scopes).await.unwrap();
+    let created = core.create_personal_token("   ", &scopes, "").await.unwrap();
     assert_eq!(created.id, "t1");
     assert_eq!(created.value.expose(), "cac_pat_SECRET");
 
@@ -641,7 +641,7 @@ async fn creating_a_personal_token_sends_name_and_known_scopes_and_returns_the_v
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": { "token": { "id": "t2" } } })))
         .mount(&server)
         .await;
-    assert!(core.create_personal_token("x", &[]).await.is_err(), "un token sin valor se dio por creado");
+    assert!(core.create_personal_token("x", &[], "").await.is_err(), "un token sin valor se dio por creado");
 
     server.reset().await;
     Mock::given(method("POST"))
@@ -649,7 +649,7 @@ async fn creating_a_personal_token_sends_name_and_known_scopes_and_returns_the_v
         .respond_with(ResponseTemplate::new(403).set_body_json(serde_json::json!({ "success": false, "error": "forbidden", "message": "no" })))
         .mount(&server)
         .await;
-    assert!(matches!(core.create_personal_token("x", &[]).await, Err(ApiError::Server { status: 403, .. })));
+    assert!(matches!(core.create_personal_token("x", &[], "").await, Err(ApiError::Server { status: 403, .. })));
 }
 
 /// Revocar un token personal es `DELETE /api/v1/auth/tokens/{id}`, y un
@@ -782,4 +782,65 @@ async fn updating_a_personal_token_patches_only_its_scopes_by_id() {
         .await;
     assert!(matches!(core.update_personal_token_scopes("t2", &[]).await, Err(ApiError::Server { status: 404, .. })), "un rechazo se dio por guardado");
     server.verify().await;
+}
+
+/// El nombre de agente viaja al crear y al editar, y guardar permisos no lo
+/// borra: sólo se manda `agent` cuando se pide cambiarlo, y vacío lo quita.
+///
+/// Roturas que atrapa: mandar `agent` al guardar sólo permisos (borraría la
+/// identidad); no mandar el nombre al crear; mandar `agent: {name: ""}` al
+/// crear sin nombre; un 409 `agent-name-taken` dado por guardado.
+#[tokio::test]
+async fn a_token_agent_name_travels_only_when_it_is_asked_for() {
+    let server = MockServer::start().await;
+    let (core, _) = core_at(&server).await;
+    core.sign_in(ana(false), "access".into(), "refresh".into()).unwrap();
+
+    Mock::given(method("POST"))
+        .and(path("/api/v1/auth/tokens"))
+        .and(body_json(serde_json::json!({ "name": "sf", "scopes": [], "agent": { "name": "foundry-jose" } })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "success": true,
+            "data": { "token": { "id": "t1", "name": "sf" }, "value": "cac_pat_SECRET" }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    core.create_personal_token("sf", &[], "  foundry-jose ").await.unwrap();
+    server.verify().await;
+
+    server.reset().await;
+    Mock::given(method("PATCH"))
+        .and(path("/api/v1/auth/tokens/t1"))
+        .and(body_json(serde_json::json!({ "agent": { "name": "" } })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": { "id": "t1", "name": "sf" } })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let saved = core.update_personal_token("t1", None, Some("")).await.unwrap();
+    server.verify().await;
+    assert_eq!(saved.agent_name(), "");
+
+    server.reset().await;
+    Mock::given(method("PATCH"))
+        .and(path("/api/v1/auth/tokens/t1"))
+        .and(body_json(serde_json::json!({ "scopes": ["tasks:write"] })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": { "id": "t1", "scopes": ["tasks:write"], "agent": { "name": "foundry-jose" } } })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let saved = core.update_personal_token_scopes("t1", &["tasks:write".to_string()]).await.unwrap();
+    server.verify().await;
+    assert_eq!(saved.agent_name(), "foundry-jose");
+
+    server.reset().await;
+    Mock::given(method("PATCH"))
+        .and(path("/api/v1/auth/tokens/t1"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({ "success": false, "error": "agent-name-taken", "message": "taken" })))
+        .mount(&server)
+        .await;
+    match core.update_personal_token("t1", None, Some("ana")).await {
+        Err(ApiError::Server { status: 409, code, .. }) => assert_eq!(code, "agent-name-taken"),
+        other => panic!("un choque de nombre se dio por guardado: {other:?}"),
+    }
 }

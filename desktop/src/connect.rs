@@ -30,7 +30,7 @@ use std::time::Duration;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use cac_core::{all_scopes_selected, date_with_year, toggle_all_scopes, toggle_scope, PersonalToken, TokenValue, TOKEN_SCOPES};
+use cac_core::{all_scopes_selected, date_with_year, normalize_agent_name, toggle_all_scopes, toggle_scope, AgentNameProblem, PersonalToken, TokenValue, TOKEN_SCOPES};
 use cac_mcp::claude_code::{CardState, Cli, RegisterError, Registration};
 use cac_mcp::update::{Installed, Machine, Progress, Status, Step, Unpublished, TOKEN_PLACEHOLDER};
 use gpui_kit::assets::IconName as Lucide;
@@ -116,6 +116,11 @@ pub struct ConnectView {
     pub(crate) registration: Option<Registration>,
     pub(crate) scopes: Vec<String>,
     name: Option<Entity<InputState>>,
+    /// El nombre de agente del token nuevo, y el del que se edita.
+    agent: Option<Entity<InputState>>,
+    editing_agent: Option<Entity<InputState>>,
+    /// Lo que va a llevar el campo de editar al pintar (sin ventana aquí no se escribe).
+    editing_agent_seed: Option<String>,
     pub(crate) token_work: TokenWork,
     /// Hay un registro `cac` (que lanza esto) y se espera el sí para quitarlo.
     pub(crate) confirm_replace: Option<String>,
@@ -148,16 +153,26 @@ struct PendingToken {
     id: String,
     value: TokenValue,
     name: String,
+    agent: String,
     scopes: Vec<String>,
 }
 
 /// Lo que se pide, comparable con lo que se pidió: el nombre sin espacios
-/// alrededor y los permisos sin importar el orden.
-fn asked(name: &str, scopes: &[String]) -> (String, Vec<String>) {
+/// alrededor, el de agente como lo guardará el servidor y los permisos sin
+/// importar el orden.
+fn asked(name: &str, agent: &str, scopes: &[String]) -> (String, String, Vec<String>) {
     let mut scopes = scopes.to_vec();
     scopes.sort();
     scopes.dedup();
-    (name.trim().to_string(), scopes)
+    (name.trim().to_string(), agent.trim().to_lowercase(), scopes)
+}
+
+/// La clave del catálogo que dice por qué un nombre de agente no vale.
+fn agent_problem_key(problem: AgentNameProblem) -> &'static str {
+    match problem {
+        AgentNameProblem::Invalid => "nav:mcp.agentInvalid",
+        AgentNameProblem::Reserved => "nav:mcp.agentReserved",
+    }
 }
 
 /// Lo que llega del hilo que instala.
@@ -187,6 +202,9 @@ impl ConnectView {
             registration: None,
             scopes: Vec::new(),
             name: None,
+            agent: None,
+            editing_agent: None,
+            editing_agent_seed: None,
             token_work: TokenWork::Idle,
             confirm_replace: None,
             pending_token: None,
@@ -261,7 +279,9 @@ impl ConnectView {
         if self.editing.as_ref().is_some_and(|(open, _)| open == id) {
             self.editing = None;
         } else if let Some(token) = self.listed(id) {
-            self.editing = Some((id.to_string(), token.scopes.clone()));
+            let (scopes, agent) = (token.scopes.clone(), token.agent_name().to_string());
+            self.editing = Some((id.to_string(), scopes));
+            self.editing_agent_seed = Some(agent);
         }
         cx.notify();
     }
@@ -286,9 +306,22 @@ impl ConnectView {
         if matches!(self.row_work, RowWork::Busy) {
             return;
         }
+        // Sólo se manda el nombre de agente si cambió: guardar permisos no
+        // puede borrárselo a quien no lo tocó.
+        let typed = self.editing_agent.as_ref().map(|input| input.read(cx).value().to_string()).unwrap_or_default();
+        let current = self.listed(&id).map(|token| token.agent_name().to_string()).unwrap_or_default();
+        let agent = match normalize_agent_name(&typed) {
+            Ok(name) => (name != current).then_some(name),
+            Err(problem) => {
+                let key = agent_problem_key(problem);
+                self.row_work = RowWork::Failed { key: "nav:mcp.tokenSaveFailed", reason: tr(cx, key) };
+                cx.notify();
+                return;
+            }
+        };
         self.row_work = RowWork::Busy;
         cx.notify();
-        let asked = Backend::ask(cx, move |core| async move { core.update_personal_token_scopes(&id, &scopes).await.map(|saved| (id, saved)) });
+        let asked = Backend::ask(cx, move |core| async move { core.update_personal_token(&id, Some(&scopes), agent.as_deref()).await.map(|saved| (id, saved)) });
         cx.spawn(async move |this, cx| {
             let Ok(result) = asked.await else { return };
             this.update(cx, |this, cx| {
@@ -300,6 +333,7 @@ impl ConnectView {
                         if let TokenList::Loaded(list) = &mut this.tokens {
                             if let Some(token) = list.iter_mut().find(|token| token.id == id) {
                                 token.scopes = saved.scopes;
+                                token.agent = saved.agent;
                                 name = token.name.clone();
                             }
                         }
@@ -394,12 +428,28 @@ impl ConnectView {
         self.name.as_ref().map(|name| name.read(cx).value().to_string()).unwrap_or_default()
     }
 
+    fn agent_name(&self, cx: &App) -> String {
+        self.agent.as_ref().map(|name| name.read(cx).value().to_string()).unwrap_or_default()
+    }
+
+    /// Si el nombre de agente escrito no vale, se dice y no se crea nada.
+    fn refuse_bad_agent(&mut self, cx: &mut Context<Self>) -> bool {
+        match normalize_agent_name(&self.agent_name(cx)) {
+            Ok(_) => false,
+            Err(problem) => {
+                self.token_work = TokenWork::Failed { key: "nav:mcp.tokenFailed", reason: tr(cx, agent_problem_key(problem)) };
+                cx.notify();
+                true
+            }
+        }
+    }
+
     /// El token pendiente, si se creó con esto mismo. Si se cambió el nombre
     /// o un permiso, el de antes se descarta y se revoca: registrarlo (o
     /// enseñarlo) daría permisos que la pantalla ya no marca.
-    fn pending_for(&mut self, name: &str, scopes: &[String], cx: &App) -> Option<(String, TokenValue)> {
+    fn pending_for(&mut self, name: &str, agent: &str, scopes: &[String], cx: &App) -> Option<(String, TokenValue)> {
         let pending = self.pending_token.take()?;
-        if (pending.name.clone(), pending.scopes.clone()) == asked(name, scopes) {
+        if (pending.name.clone(), pending.agent.clone(), pending.scopes.clone()) == asked(name, agent, scopes) {
             return Some((pending.id, pending.value));
         }
         let id = pending.id;
@@ -427,15 +477,18 @@ impl ConnectView {
             }
         }
         self.confirm_replace = None;
+        if self.refuse_bad_agent(cx) {
+            return;
+        }
         self.token_work = TokenWork::Busy { registering: true };
         cx.notify();
-        let (name, scopes) = (self.token_name(cx), self.scopes.clone());
-        let pending = self.pending_for(&name, &scopes, cx);
-        let (made_name, made_scopes) = asked(&name, &scopes);
+        let (name, agent, scopes) = (self.token_name(cx), self.agent_name(cx), self.scopes.clone());
+        let pending = self.pending_for(&name, &agent, &scopes, cx);
+        let (made_name, made_agent, made_scopes) = asked(&name, &agent, &scopes);
         let created = Backend::ask(cx, move |core| async move {
             match pending {
                 Some(token) => Ok(token),
-                None => core.create_personal_token(&name, &scopes).await.map(|created| (created.id, created.value)),
+                None => core.create_personal_token(&name, &scopes, &agent).await.map(|created| (created.id, created.value)),
             }
         });
         cx.spawn(async move |this, cx| {
@@ -470,7 +523,7 @@ impl ConnectView {
                     // Lo pusieron mientras tanto: se pregunta, con el token
                     // ya creado guardado para no crear otro.
                     Err(RegisterError::NeedsConfirmation { command }) => {
-                        this.pending_token = Some(PendingToken { id, value: token, name: made_name, scopes: made_scopes });
+                        this.pending_token = Some(PendingToken { id, value: token, name: made_name, agent: made_agent, scopes: made_scopes });
                         this.confirm_replace = Some(command);
                     }
                     // Sin `claude`, el paso a mano con el token ya creado.
@@ -482,7 +535,7 @@ impl ConnectView {
                     Err(RegisterError::Failed(reason)) => {
                         // `reason` viene sin token (`claude_code::RegisterError`).
                         log::warn!("no se pudo registrar cac-mcp en Claude Code: {reason}");
-                        this.pending_token = Some(PendingToken { id, value: token, name: made_name, scopes: made_scopes });
+                        this.pending_token = Some(PendingToken { id, value: token, name: made_name, agent: made_agent, scopes: made_scopes });
                         this.token_work = TokenWork::Failed { key: "nav:mcp.registerFailed", reason };
                     }
                 }
@@ -498,15 +551,18 @@ impl ConnectView {
         if matches!(self.token_work, TokenWork::Busy { .. }) {
             return;
         }
-        self.token_work = TokenWork::Busy { registering: false };
         self.confirm_replace = None;
+        if self.refuse_bad_agent(cx) {
+            return;
+        }
+        self.token_work = TokenWork::Busy { registering: false };
         cx.notify();
-        let (name, scopes) = (self.token_name(cx), self.scopes.clone());
-        let pending = self.pending_for(&name, &scopes, cx).map(|(_, token)| token);
+        let (name, agent, scopes) = (self.token_name(cx), self.agent_name(cx), self.scopes.clone());
+        let pending = self.pending_for(&name, &agent, &scopes, cx).map(|(_, token)| token);
         let created = Backend::ask(cx, move |core| async move {
             match pending {
                 Some(token) => Ok(token),
-                None => core.create_personal_token(&name, &scopes).await.map(|created| created.value),
+                None => core.create_personal_token(&name, &scopes, &agent).await.map(|created| created.value),
             }
         });
         cx.spawn(async move |this, cx| {
@@ -742,6 +798,32 @@ fn plain(text: String) -> String {
 }
 
 impl ConnectView {
+    /// Cómo saldrá lo que escriba el token con el nombre que se va tecleando:
+    /// con ícono de bot y ese nombre, o con el de su dueño si se deja vacío.
+    fn agent_preview(&self, id: &'static str, typed: &str, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        let (muted, danger) = (theme.muted_foreground, theme.danger);
+        let here = locale(cx);
+        let owner = Backend::snapshot(cx).read(cx).session.as_ref().map(|session| session.name.clone().filter(|name| !name.trim().is_empty()).unwrap_or_else(|| session.username.clone())).unwrap_or_default();
+        let (color, bot, text) = match normalize_agent_name(typed) {
+            Ok(name) if name.is_empty() => (muted, false, cac_core::text_with(here, "nav:mcp.agentPreviewNone", &[("owner", &owner)])),
+            Ok(name) => (muted, true, cac_core::text_with(here, "nav:mcp.agentPreview", &[("name", &name), ("owner", &owner)])),
+            Err(problem) => (danger, false, tr(cx, agent_problem_key(problem))),
+        };
+        div()
+            .id(id)
+            .test_support()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_1()
+            .leading_xs()
+            .text_color(color)
+            .children(bot.then(|| Icon::new(Lucide::Bot).size_3()))
+            .child(text)
+            .into_any_element()
+    }
+
     /// La lista de permisos en dos columnas, como `ScopeChecklist` en la otra
     /// app. `editing` dice si marcan los del token que se edita o los del
     /// token nuevo.
@@ -829,6 +911,9 @@ impl ConnectView {
                         let picked = self.editing.as_ref().map(|(_, scopes)| scopes.clone()).unwrap_or_default();
                         let all = all_scopes_selected(&picked);
                         let boxes = self.scope_boxes(&picked, true, cx);
+                        let editing_agent = self.editing_agent.clone();
+                        let typed = editing_agent.as_ref().map(|input| input.read(cx).value().to_string()).unwrap_or_default();
+                        let preview = self.agent_preview("connect-edit-agent-preview", &typed, cx);
                         div()
                             .id("connect-token-editor")
                             .test_support()
@@ -839,6 +924,16 @@ impl ConnectView {
                             .rounded(px(6.))
                             .bg(field)
                             .p_2()
+                            .children(editing_agent.map(|input| {
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(div().leading_xs().child(tr(cx, "nav:mcp.agentName")))
+                                    .child(Input::new(&input).id("connect-edit-agent"))
+                                    .child(preview)
+                            }))
                             .child(
                                 div().flex().items_center().gap_2().child(div().flex_1().leading_xs().child(tr(cx, "nav:mcp.scopes"))).child(
                                     Button::new("connect-edit-all")
@@ -916,6 +1011,21 @@ impl ConnectView {
                                 .items_center()
                                 .gap_2()
                                 .child(div().min_w_0().truncate().leading_xs().font_weight(FontWeight::MEDIUM).child(token.name.clone()))
+                                .children((!token.agent_name().is_empty()).then(|| {
+                                    let agent = cac_core::text_with(here, "nav:mcp.tokenAgent", &[("name", token.agent_name())]);
+                                    div()
+                                        .id(SharedString::from(format!("connect-token-agent-{id}")))
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .leading_xs()
+                                        .text_color(muted)
+                                        .aria_label(agent.clone())
+                                        .child(Icon::new(Lucide::Bot).size_3())
+                                        .child(token.agent_name().to_string())
+                                        .test_support()
+                                }))
                                 .child(div().flex_1().min_w_0().truncate().text_size(px(11.)).font_family(mono.clone()).text_color(muted).child(token.preview.clone()))
                                 .child(Button::new(SharedString::from(format!("connect-token-edit-{id}"))).ghost().xsmall().icon(Icon::new(Lucide::Pencil)).tooltip(tr(cx, "nav:mcp.tokenEdit")).disabled(busy).on_click({
                                     let id = id.clone();
@@ -1144,6 +1254,18 @@ impl ConnectView {
             .children(name.map(|name| {
                 div().w_full().flex().flex_col().gap_1().child(div().leading_xs().child(tr(cx, "nav:mcp.tokenName"))).child(Input::new(&name).id("connect-token-name"))
             }))
+            .children(self.agent.clone().map(|input| {
+                let typed = input.read(cx).value().to_string();
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().leading_xs().child(tr(cx, "nav:mcp.agentName")))
+                    .child(Input::new(&input).id("connect-token-agent"))
+                    .child(self.agent_preview("connect-token-agent-preview", &typed, cx))
+                    .child(div().w_full().text_size(px(11.)).leading_xs().text_color(muted).child(tr(cx, "nav:mcp.agentHelp")))
+            }))
             .child(
                 div()
                     .w_full()
@@ -1175,6 +1297,15 @@ impl Render for ConnectView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.name.is_none() {
             self.name = Some(cx.new(|cx| InputState::new(window, cx).placeholder(cac_core::DEFAULT_TOKEN_NAME)));
+        }
+        if self.agent.is_none() {
+            self.agent = Some(cx.new(|cx| InputState::new(window, cx).placeholder(tr(cx, "nav:mcp.agentPlaceholder"))));
+        }
+        if self.editing_agent.is_none() {
+            self.editing_agent = Some(cx.new(|cx| InputState::new(window, cx).placeholder(tr(cx, "nav:mcp.agentPlaceholder"))));
+        }
+        if let (Some(seed), Some(input)) = (self.editing_agent_seed.take(), self.editing_agent.clone()) {
+            input.update(cx, |input, cx| input.set_value(seed, window, cx));
         }
         let token_panel = self.render_token(cx);
         let tokens_panel = self.render_token_list(cx);

@@ -549,8 +549,17 @@ async fn rig_with_choices() -> Rig {
     task["task"]["orgId"] = json!("o1");
     task["tags"] = json!([{ "id": "tag-old", "orgId": "o9", "name": "Vieja", "color": "#f00" }]);
     task["assignees"] = json!([{ "id": "u1", "username": "ana", "name": "Ana Pérez" }]);
+    task["agents"] = json!([{ "id": "tk-old", "name": "foundry-ana", "ownerId": "u1", "ownerName": "Ana Pérez" }]);
     mount_task(&rig.server, "t1", task).await;
     mount_columns(&rig.server).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/organizations/o1/agents"))
+        .respond_with(ok(json!([
+            { "id": "tk-old", "name": "foundry-ana", "ownerId": "u1", "ownerName": "Ana Pérez" },
+            { "id": "tk-new", "name": "foundry-luis", "ownerId": "u2", "ownerName": "luis" },
+        ])))
+        .mount(&rig.server)
+        .await;
     Mock::given(method("GET"))
         .and(path("/api/v1/task-tags/"))
         .and(query_param("orgId", "o1"))
@@ -686,6 +695,42 @@ async fn a_touch_sends_the_whole_list() {
     );
 }
 
+/// Los agentes se ofrecen aparte de las personas, con su dueño, y dárselos a
+/// una tarea manda `agentIds` con la lista entera, no `assigneeIds`.
+///
+/// Roturas que atrapa: mezclar agentes con personas en una misma lista; no
+/// pedir la lista de la organización de la tarea; perder al agente que la
+/// tarea ya tiene pero nadie ofrece; mandar sólo el nuevo (quitaría el que
+/// había); usar la ruta de personas para un agente.
+#[tokio::test]
+async fn agents_are_offered_apart_and_handed_over_by_id() {
+    let rig = rig_with_choices().await;
+    let answer = rig.core.tasks().state().detail.unwrap();
+    Mock::given(method("PATCH"))
+        .and(path("/api/v1/tasks/t1"))
+        .respond_with(ok(serde_json::to_value(&answer).unwrap()))
+        .mount(&rig.server)
+        .await;
+    let tasks = rig.core.tasks();
+
+    let offered: Vec<_> = tasks.agent_choices().into_iter().map(|c| (c.id, c.name, c.owner_name, c.chosen)).collect();
+    assert_eq!(
+        offered,
+        [
+            ("tk-old".to_string(), "foundry-ana".to_string(), "Ana Pérez".to_string(), true),
+            ("tk-new".to_string(), "foundry-luis".to_string(), "luis".to_string(), false),
+        ]
+    );
+    assert!(tasks.assignee_choices().iter().all(|person| !person.name.starts_with("foundry")));
+
+    tasks.toggle_agent("tk-new").await.expect("se le dio");
+    tasks.toggle_agent("tk-old").await.expect("se le quitó");
+    assert_eq!(
+        requests_to(&rig.server, "PATCH", "/tasks/t1").await,
+        [json!({ "agentIds": ["tk-old", "tk-new"] }), json!({ "agentIds": [] })]
+    );
+}
+
 /// La prioridad y el vencimiento se mandan cuando cambian, y sólo entonces.
 ///
 /// Roturas que atrapa: guardar otra vez lo que ya tenía (un selector de
@@ -729,7 +774,8 @@ async fn nothing_is_changed_without_an_open_task() {
     assert!(tasks.set_priority("high").await.is_err() && tasks.set_due(None).await.is_err());
     assert!(tasks.set_title("x").await.is_err() && tasks.set_description("x").await.is_err());
     assert!(tasks.toggle_tag("x").await.is_err() && tasks.toggle_assignee("x").await.is_err());
-    assert!(tasks.tag_choices().is_empty() && tasks.assignee_choices().is_empty());
+    assert!(tasks.tag_choices().is_empty() && tasks.assignee_choices().is_empty() && tasks.agent_choices().is_empty());
+    assert!(tasks.toggle_agent("x").await.is_err());
     assert!(rig.server.received_requests().await.unwrap().is_empty());
 }
 

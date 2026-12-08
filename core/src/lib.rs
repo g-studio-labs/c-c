@@ -98,7 +98,7 @@ pub mod workspace;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-pub use tokens::{all_scopes_selected, toggle_all_scopes, toggle_scope, CreatedToken, PersonalToken, TokenScope, TokenValue, DEFAULT_TOKEN_NAME, TOKEN_SCOPES};
+pub use tokens::{all_scopes_selected, normalize_agent_name, toggle_all_scopes, toggle_scope, AgentNameProblem, CreatedToken, PersonalToken, TokenAgent, TokenScope, TokenValue, DEFAULT_TOKEN_NAME, TOKEN_SCOPES};
 pub use account::{check_new_password, check_sign_in, gate, FormCheck, Gate, PasswordChanged, MIN_PASSWORD};
 pub use image_zoom::{wheel_factor, ArrowResult, Frame, ImageZoom, ZoomKey, ARROW_PAN, WHEEL_LINE_PIXELS, ZOOM_MAX, ZOOM_STEP};
 pub use chat::{
@@ -241,7 +241,7 @@ pub use task::{
 };
 pub use task::{compose, continue_list, ComposeAction, ComposeEdit};
 pub use editor_menu::{card_links, link_apply, link_markdown, menu_trigger, own_paragraph, page_links, subpage_link, slash_apply, slash_rows, MenuKind, MenuKinds, MenuLink, MenuTrigger, SlashCommand, SlashRow, MENU_LIMIT};
-pub use task::{assignee_choices, retitled, shown_name, tag_choices, tag_color_for, title_line, Choice, MAX_TAG_NAME, TAG_PALETTE};
+pub use task::{agent_choices, assignee_choices, AgentChoice, retitled, shown_name, tag_choices, tag_color_for, title_line, Choice, MAX_TAG_NAME, TAG_PALETTE};
 pub use task::{reaches_no_one, decision_href, describe_agent, reported_rows, sheet_decisions, telemetry_view, ReportedRow, SheetDecision, TelemetryLine, TelemetryView, can_change_comment, is_agent_note, says_something, task_sheet, SheetActivity, SheetBlocker, SheetComment, SheetFile, SheetSubtask, SheetTag, StatusChoice, TaskSheet};
 pub use texts::{error_key, error_phrase, pick_locale, strip_tags, text, text_count, text_count_unit, text_with, Locale};
 pub use transport::Reply;

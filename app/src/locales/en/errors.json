@@ -363,5 +363,9 @@
   "already-approved": "This request was already authorized.",
   "code-invalid": "Couldn't finish signing in. Try again.",
   "pkce-method": "The app asked to sign in in a way the server doesn't accept. Update the app.",
-  "desktop-sign-in-failed": "Couldn't finish signing in. Try again."
+  "desktop-sign-in-failed": "Couldn't finish signing in. Try again.",
+  "agent-name-taken": "That name belongs to a person, another agent, or is reserved. Pick another.",
+  "agent-name-invalid": "An agent name is lowercase, no spaces: letters, digits, dot, dash or underscore (up to 60).",
+  "agent-not-yours": "Only an agent's owner can assign it.",
+  "agent-not-found": "That agent no longer exists or has no name."
 }

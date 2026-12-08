@@ -4574,6 +4574,27 @@ mod tests {
         let crate::connect::TokenList::Loaded(rows) = listed(cx) else { panic!("la lista se perdió") };
         assert_eq!(rows[0].scopes, vec!["tasks:write".to_string(), "docs:share".to_string()]);
 
+        // El nombre de agente se escribe en el editor y viaja normalizado,
+        // junto a los permisos; al guardar sólo permisos (arriba) no viajó.
+        click_scrolled(window, "connect-token-edit-t1", cx);
+        wait_until(cx, "se abre el editor otra vez", |cx| on_screen(window, "connect-token-editor", cx));
+        click_scrolled(window, "connect-edit-agent", cx);
+        type_text(window, "Foundry-Jose", cx);
+        click_scrolled(window, "connect-edit-save", cx);
+        wait_until(cx, "viaja el nombre", |_| sent("PATCH", "/api/v1/auth/tokens/t1").len() == 2);
+        assert_eq!(sent("PATCH", "/api/v1/auth/tokens/t1")[1], json!({ "scopes": ["tasks:write", "docs:share"], "agent": { "name": "foundry-jose" } }));
+
+        // Un nombre que no vale no sale: se dice y el editor sigue abierto.
+        click_scrolled(window, "connect-token-edit-t1", cx);
+        wait_until(cx, "se abre el editor por tercera vez", |cx| on_screen(window, "connect-token-editor", cx));
+        click_scrolled(window, "connect-edit-agent", cx);
+        type_text(window, " mal nombre", cx);
+        click_scrolled(window, "connect-edit-save", cx);
+        wait_until(cx, "dice por qué no", |cx| on_screen(window, "connect-token-row-problem", cx));
+        assert_eq!(sent("PATCH", "/api/v1/auth/tokens/t1").len(), 2, "mandó un nombre que no vale");
+        assert!(on_screen(window, "connect-token-editor", cx), "cerró el editor con un nombre que no vale");
+        click_scrolled(window, "connect-token-edit-t1", cx);
+
         // Revocar pregunta antes, y «Dejarlo» no toca nada.
         click_scrolled(window, "connect-token-revoke-t2", cx);
         wait_until(cx, "pregunta antes de revocar", |cx| on_screen(window, "connect-revoke-ask", cx));
