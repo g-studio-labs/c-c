@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use cac_core::{Config, Core, NoListener, Storage};
+use cac_core::{AlertText, Config, Core, Listener, NoListener, Session, Storage};
 use serde_json::{json, Value};
 use wiremock::matchers::{body_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -32,7 +32,21 @@ fn ok(data: Value) -> ResponseTemplate {
 
 /// Ana dentro y abierta la documentación del espacio `a`, con dos páginas:
 /// `p1` y, colgando de ella, `p2`. Se lee `p1`.
+#[derive(Default)]
+struct Told(Mutex<Vec<String>>);
+
+impl Listener for Told {
+    fn session_changed(&self, _session: Option<Session>) {}
+    fn toast(&self, line: AlertText) {
+        self.0.lock().unwrap().push(line.key);
+    }
+}
+
 async fn rig() -> (MockServer, Core) {
+    rig_with(Arc::new(NoListener)).await
+}
+
+async fn rig_with(listener: Arc<dyn Listener>) -> (MockServer, Core) {
     let server = MockServer::start().await;
     let org = json!({ "id": "o1", "name": "Org", "slug": "o1", "role": "member", "memberCount": 2, "createdAt": "2026-06-09T12:00:00Z", "timezone": "" });
     let space = json!({ "id": "a", "orgId": "o1", "name": "Espacio", "color": "#888", "people": [], "folders": [], "lists": [{ "id": "l-a", "name": "Lista", "openCount": 1, "taskCount": 2 }] });
@@ -47,7 +61,7 @@ async fn rig() -> (MockServer, Core) {
     Mock::given(method("GET")).and(path("/api/v1/docs/space/a/pages")).respond_with(ok(tree)).mount(&server).await;
     Mock::given(method("GET")).and(path("/api/v1/docs/space/a/pages/p1")).respond_with(ok(json!({ "page": { "id": "p1", "title": "Arquitectura", "body": "ahora" }, "breadcrumb": [], "children": [] }))).mount(&server).await;
 
-    let core = Core::new(Config::new(server.uri()), Arc::new(MemoryStorage::default()), Arc::new(NoListener)).unwrap();
+    let core = Core::new(Config::new(server.uri()), Arc::new(MemoryStorage::default()), listener).unwrap();
     let ana = serde_json::from_value(json!({ "id": "u1", "username": "ana" })).unwrap();
     core.sign_in(ana, "access".into(), "refresh".into()).unwrap();
     core.orgs().load().await;
@@ -152,4 +166,38 @@ async fn moving_a_page_and_a_tab_history_use_their_own_routes() {
     let versions = docs.tab_versions().await.unwrap();
     assert_eq!(versions[0].id, "t1");
     docs.restore_tab_version("t1").await.unwrap();
+}
+
+/// Soltar una página donde el servidor dice que no se dice por qué: con su
+/// motivo si el catálogo lo conoce y, si no, con el de mover una página.
+///
+/// Roturas que atrapa: tirar el error sin avisar (la página «no se mueve» y
+/// nadie sabe por qué); avisar con una clave que no existe.
+#[tokio::test]
+async fn a_page_drop_the_server_refuses_is_told() {
+    let told = Arc::new(Told::default());
+    let (server, core) = rig_with(told.clone()).await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/docs/space/a/pages/p2/move"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({ "success": false, "error": { "code": "no-such-code", "message": "no" } })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let result = core.docs().drop_page("p2", "p1", cac_core::DropWhere::After).await;
+    assert!(result.is_err());
+    assert_eq!(*told.0.lock().unwrap(), ["work:docs.errMove"]);
+}
+
+/// El destino de un directo es el nombre de la persona, y se busca por él.
+///
+/// Roturas que atrapa: enseñar el usuario de acceso en vez del nombre; que
+/// buscar por el nombre no la encuentre.
+#[tokio::test]
+async fn a_direct_destination_is_named_by_its_person() {
+    let (server, core) = rig().await;
+    let direct = json!({ "conversationId": "c1", "orgId": "o1", "userId": "u2", "username": "luis", "name": "Luis Mora", "unread": 0 });
+    Mock::given(method("GET")).and(path("/api/v1/dm/")).respond_with(ok(json!([direct]))).mount(&server).await;
+    core.counters().load(Some("o1".into())).await;
+    let found = core.docs().share_destinations("mora");
+    assert_eq!(found.iter().map(|destination| destination.label.as_str()).collect::<Vec<_>>(), ["Luis Mora"]);
 }

@@ -552,6 +552,7 @@
     "subpages_other": "{{count}} páginas dentro",
     "errRestore": "No se pudo restaurar",
     "errMove": "No se pudo mover la página",
+    "errTrash": "No se pudo tirar la página.",
     "rename": "Renombrar",
     "renameTitle": "Renombrar la página",
     "pageMenu": "Opciones de «{{title}}»",
@@ -614,6 +615,7 @@
   "decisions": {
     "fromTask": "De {{what}}",
     "fromMessage": "De un mensaje en #{{where}}",
+    "fromMessageUntitled": "De un mensaje",
     "writtenHere": "Escrita aquí",
     "empty": "Aquí no se ha decidido nada todavía",
     "emptyWhy": "Las entradas llegan desde una tarea con /decision, o puedes escribir una ahora. Después no se pueden editar ni borrar — un registro que se puede reescribir no es un registro.",

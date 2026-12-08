@@ -135,6 +135,10 @@ type DMMessageResponse struct {
 	Body           string    `json:"body"`
 	CreatedAt      time.Time `json:"createdAt"`
 	UpdatedAt      time.Time `json:"updatedAt"`
+	// WithdrawnAt y WithdrawnByAgent: la lápida, como en el canal. Sólo viaja
+	// con `withTombstones`.
+	WithdrawnAt      *time.Time `json:"withdrawnAt,omitempty"`
+	WithdrawnByAgent bool       `json:"withdrawnByAgent,omitempty"`
 	// Reactions, contadas para quien pregunta (ver domain/reaction.go). No es
 	// columna: lo rellena el servicio después de leer la página.
 	Reactions []ReactionSummary `json:"reactions" gorm:"-"`

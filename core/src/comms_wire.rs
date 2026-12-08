@@ -111,6 +111,11 @@ pub struct DmMessage {
     pub reactions: Vec<ReactionSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<MessageQuote>,
+    /// La lápida, como en un canal: sólo llega con `withTombstones`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withdrawn_at: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub withdrawn_by_agent: bool,
 }
 
 /// La última línea de un canal, para su fila en la lista. Espejo de

@@ -109,6 +109,63 @@ pub struct DocDecision {
     /// La decisión a la que ésta deja sin efecto.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supersedes_id: Option<String>,
+    /// A qué se aplica; `None` es un backend que no lo manda (no se ofrece enlazar).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub links: Option<Vec<DecisionLinkRow>>,
+}
+
+/// Una tarea o sección a la que se aplica una decisión (`DecisionLink` en web).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct DecisionLinkRow {
+    pub id: String,
+    /// `task` o `section`.
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading: Option<String>,
+    #[serde(default)]
+    pub section_removed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_id: Option<String>,
+    #[serde(default)]
+    pub added_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
+}
+
+impl DecisionLinkRow {
+    /// Cómo se lee: «ref título» una tarea; el título de la sección, y si ya no está, dicho.
+    pub fn label(&self, locale: Locale) -> String {
+        if self.kind == "task" {
+            return [self.task_ref.as_deref(), self.task_title.as_deref()].into_iter().flatten().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
+        }
+        let heading = self.heading.clone().unwrap_or_default();
+        if self.section_removed {
+            crate::texts::text_with(locale, "work:decisions.sectionGone", &[("what", &heading)])
+        } else {
+            heading
+        }
+    }
 }
 
 /// De dónde salió una decisión, ya dicho (`Procedencia` en `DecisionList.tsx`).
@@ -138,7 +195,10 @@ impl DocDecision {
                 link: Some(format!("/tasks?task={id}")),
             },
             ("message", _) => DecisionOrigin {
-                text: crate::texts::text_with(locale, "work:decisions.fromMessage", &[("where", title.unwrap_or(""))]),
+                text: match title {
+                    Some(place) => crate::texts::text_with(locale, "work:decisions.fromMessage", &[("where", place)]),
+                    None => crate::texts::text(locale, "work:decisions.fromMessageUntitled"),
+                },
                 from_task: false,
                 from_message: true,
                 link: None,
@@ -781,6 +841,17 @@ impl Docs {
 mod tests {
     use super::*;
 
+    /// Una decisión de un mensaje sin título de canal no deja un «#» solo.
+    ///
+    /// Roturas que atrapa: volver a rellenar el hueco con una cadena vacía.
+    #[test]
+    fn a_message_decision_without_a_title_has_no_dangling_hash() {
+        let decision = DocDecision { origin: "message".into(), ..Default::default() };
+        assert!(!decision.origin(Locale::Es).text.contains('#'));
+        let titled = DocDecision { origin_title: Some("Producto".into()), ..decision };
+        assert!(titled.origin(Locale::Es).text.ends_with("#Producto"));
+    }
+
     /// Los adjuntos de un documento se suben a su ruta, no a la de una tarea
     /// ni a la de una nota, y lo que contesta el servidor se lee tal cual.
     ///
@@ -945,6 +1016,17 @@ mod tests {
     ///
     /// Roturas que atrapa: esconder la sustituida (se pierde por qué cambió);
     /// la nota con el id en vez del título; decirle «sustituye a» a la que ya cayó.
+    #[test]
+    fn a_link_reads_as_its_task_or_its_section_and_says_when_the_section_is_gone() {
+        let task = DecisionLinkRow { id: "l".into(), kind: "task".into(), task_ref: Some("proteus-1".into()), task_title: Some("Subir".into()), ..DecisionLinkRow::default() };
+        assert_eq!(task.label(Locale::Es), "proteus-1 Subir");
+        let section = DecisionLinkRow { id: "l".into(), kind: "section".into(), heading: Some("Desplegar".into()), ..DecisionLinkRow::default() };
+        assert_eq!(section.label(Locale::Es), "Desplegar");
+        assert_eq!(DecisionLinkRow { section_removed: true, ..section }.label(Locale::Es), "Desplegar (ya no está en el documento)");
+        let absent: DocDecision = serde_json::from_value(serde_json::json!({ "id": "d", "title": "x", "decidedAt": "" })).unwrap();
+        assert!(absent.links.is_none(), "un backend que no manda links no ofrece enlazar");
+    }
+
     #[test]
     fn the_record_keeps_the_superseded_and_names_the_other_by_title() {
         let old = DocDecision { id: "a".into(), title: "Usar REST".into(), superseded_by_id: Some("b".into()), ..DocDecision::default() };

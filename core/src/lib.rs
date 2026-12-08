@@ -144,7 +144,7 @@ pub use repo_docs::{RepoDoc, RepoDocEntry, RepoDocsGroup};
 pub use decisions::{toggle_link, DecisionDraft, LinkChoice, LinkKind};
 pub use search::{search_ready, search_route, search_sections, snippet_parts, SearchHit, SearchKind, SearchResults, SearchRow, SearchSection, SnippetPart, SEARCH_MIN_CHARS};
 pub use incidents::{IncidentCommit, IncidentDetail};
-pub use docs::{doc_blocks, DocBlock, DecisionOrigin, DocDecision, DocSection, DocTab, DocTarget, Docs, DocsState, DOC_TABS, DOC_TEMPLATES};
+pub use docs::{doc_blocks, DecisionLinkRow, DocBlock, DecisionOrigin, DocDecision, DocSection, DocTab, DocTarget, Docs, DocsState, DOC_TABS, DOC_TEMPLATES};
 pub use error::ApiError;
 pub use events::{Listener, NoListener};
 pub use mywork::{
@@ -243,7 +243,7 @@ pub use task::{compose, continue_list, ComposeAction, ComposeEdit};
 pub use editor_menu::{card_links, link_apply, link_markdown, menu_trigger, own_paragraph, page_links, subpage_link, slash_apply, slash_rows, MenuKind, MenuKinds, MenuLink, MenuTrigger, SlashCommand, SlashRow, MENU_LIMIT};
 pub use task::{assignee_choices, retitled, shown_name, tag_choices, tag_color_for, title_line, Choice, MAX_TAG_NAME, TAG_PALETTE};
 pub use task::{reaches_no_one, decision_href, describe_agent, reported_rows, sheet_decisions, telemetry_view, ReportedRow, SheetDecision, TelemetryLine, TelemetryView, can_change_comment, is_agent_note, says_something, task_sheet, SheetActivity, SheetBlocker, SheetComment, SheetFile, SheetSubtask, SheetTag, StatusChoice, TaskSheet};
-pub use texts::{error_phrase, pick_locale, strip_tags, text, text_count, text_count_unit, text_with, Locale};
+pub use texts::{error_key, error_phrase, pick_locale, strip_tags, text, text_count, text_count_unit, text_with, Locale};
 pub use transport::Reply;
 pub use ring_tone::{render_ring, ring_cycle, RingTone};
 pub use call_chat::{chat_space, chat_tabs, has_chat, shown_tab, CallChat, CallChatTab, CallMessage};

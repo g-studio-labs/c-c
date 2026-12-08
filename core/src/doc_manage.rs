@@ -263,7 +263,7 @@ impl Docs {
         let comms = self.core.comms().state();
         let term = fold(query.trim());
         let channels = comms.channels.iter().map(|channel| ShareDestination { conversation: Conversation::Channel { space_id: channel.space_id.clone() }, label: channel.name.clone(), channel: true });
-        let directs = comms.directs.iter().map(|direct| ShareDestination { conversation: Conversation::Direct { conversation_id: direct.conversation_id.clone() }, label: direct.username.clone(), channel: false });
+        let directs = comms.directs.iter().map(|direct| ShareDestination { conversation: Conversation::Direct { conversation_id: direct.conversation_id.clone() }, label: direct.shown_name().to_string(), channel: false });
         channels.chain(directs).filter(|destination| term.is_empty() || fold(&destination.label).contains(&term)).collect()
     }
 
@@ -311,7 +311,10 @@ impl Docs {
     pub async fn drop_page(&self, page_id: &str, target_id: &str, at: crate::tree::DropWhere) -> Result<(), ApiError> {
         let Some(base) = self.doc_path() else { return Ok(()) };
         let Some(body) = drop_page_body(&self.state().pages, page_id, target_id, at) else { return Ok(()) };
-        self.core.call_ok("POST", &format!("{base}/pages/{page_id}/move"), Some(body)).await?;
+        if let Err(error) = self.core.call_ok("POST", &format!("{base}/pages/{page_id}/move"), Some(body)).await {
+            self.core.tell_failure("work:docs.errMove", &error);
+            return Err(error);
+        }
         self.reload_pages().await;
         if self.state().page_id.as_deref() == Some(page_id) {
             self.load_page(page_id).await;

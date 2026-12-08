@@ -585,6 +585,7 @@
       "unpin": "Quitar de «En vivo»",
       "pinnedDone": "Fijado en «En vivo» del resumen.",
       "pinFailed": "No se pudo fijar.",
+      "unpinFailed": "No se pudo quitar de «En vivo».",
       "kind": {
         "doc_page": "Página",
         "task": "Tarea",
@@ -1108,6 +1109,10 @@
     "copy": "Copiar el comando",
     "copied": "Copiado",
     "runNow": "Correr ahora",
+    "requestId": "Id: {{id}}",
+    "copyId": "Copiar el id",
+    "tokenHint": "En una terminal necesita CAC_TOKEN (Conectar Claude Code) y Ansible en esa máquina.",
+    "blocked": {"permission": "Tu cuenta no puede correr playbooks.", "manifest": "El proyecto Ansible elegido no es v2: elígelo en la pestaña Provisioning.", "ansible": "No se encuentra ansible-playbook: crea el venv del proyecto (make create-venv).", "busy": "Hay otra ejecución en curso."},
     "verifyPending": "Aplicada; falta correr su verificación ({{verify}}).",
     "runVerify": "Correr la verificación",
     "rollbackHint": "Rollback propuesto: {{rollback}}. Es otra petición; no corre solo.",

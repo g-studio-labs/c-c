@@ -995,19 +995,22 @@ fn read_hit_text(cfg: &Cfg, hit: &Value) -> Result<String, String> {
             Ok(v.get("text").or(v.get("body")).and_then(|t| t.as_str()).unwrap_or("").to_string())
         }
         "doc" => {
-            let (kind, owner, section) = (s("ownerKind"), s("ownerId"), s("section"));
+            let (kind, owner, section, section_id) = (s("ownerKind"), s("ownerId"), s("section"), s("sectionId"));
             let page = s("pageId");
-            let body = if !page.is_empty() {
+            let (body, server) = if !page.is_empty() {
                 let view = api_get(cfg, &format!("/api/v1/docs/{kind}/{}/pages/{}", urlencode(&owner), urlencode(&page)))?;
-                page_body(&view).to_string()
+                (page_body(&view).to_string(), view.get("page").and_then(|p| p.get("sections")).cloned())
             } else {
                 let data = api_get(cfg, &format!("/api/v1/docs/{kind}/{}", urlencode(&owner)))?;
-                doc_tab_of(&data, &s("tab")).map(|t| tab_body(t).to_string()).unwrap_or_default()
+                let tab = doc_tab_of(&data, &s("tab"));
+                (tab.map(|t| tab_body(t).to_string()).unwrap_or_default(), tab.and_then(|t| t.get("sections")).cloned())
             };
-            if section.is_empty() {
+            // By id first: the hit's section stays unambiguous under a repeated heading.
+            let wanted = if section_id.is_empty() { section } else { section_id };
+            if wanted.is_empty() {
                 return Ok(body);
             }
-            let sec = find_section(&body, &section)?;
+            let (_, sec) = locate_section(&body, server.as_ref(), &wanted)?;
             Ok(body[sec.start..sec.end].to_string())
         }
         "incident" => {
@@ -3258,7 +3261,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "install_skill",
-            "description": "Install (or update) the cac skills for Claude Code on this machine: cac-work (how to find a repository's place in cac, read its docs before starting, register the work as a task, record decisions and keep it all up to date), cac-consolidar (the weekly pass that proposes what to promote, record or retire), cac-catch-up (the catch-up that brings into a space what happened outside, in Jira and Notion, since the last time), cac-listen (how to listen to cac without losing events and what to do with each one) and cac-goal (the three roles of a goal: coordinator, worker, verifier). Writes five fixed files, skills/cac-work/SKILL.md, skills/cac-consolidar/SKILL.md, skills/cac-catch-up/SKILL.md, skills/cac-listen/SKILL.md and skills/cac-goal/SKILL.md in the Claude Code config folder, with the text shipped inside this MCP server — nothing is downloaded. ASK THE USER FIRST; call it only when they agreed. It takes effect in the next session. Needs no scope; it never touches cac.",
+            "description": "Install (or update) the cac skills for Claude Code on this machine: cac-work (how to find a repository's place in cac, read its docs before starting, register the work as a task, record decisions and keep it all up to date), cac-consolidar (the weekly pass that proposes what to promote, record or retire), cac-catch-up (the catch-up that brings into a space what happened outside, in Jira and Notion, since the last time), cac-listen (how to listen to cac without losing events and what to do with each one) cac-goal (the three roles of a goal: coordinator, worker, verifier), and cac-tablero (tidy the board: close what shipped, find related and duplicate tasks, group them by deliverable). Writes six fixed files, skills/cac-work/SKILL.md, skills/cac-consolidar/SKILL.md, skills/cac-catch-up/SKILL.md, skills/cac-listen/SKILL.md, skills/cac-goal/SKILL.md and skills/cac-tablero/SKILL.md in the Claude Code config folder, with the text shipped inside this MCP server — nothing is downloaded. ASK THE USER FIRST; call it only when they agreed. It takes effect in the next session. Needs no scope; it never touches cac.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -9826,6 +9829,9 @@ const LISTEN_SKILL_NAME: &str = "cac-listen";
 /// Y la quinta: trabajar con una meta, en sus tres papeles (command-and-control-606).
 const GOAL_SKILL: &str = include_str!("../skills/cac-goal/SKILL.md");
 const GOAL_SKILL_NAME: &str = "cac-goal";
+/// La sexta: ordenar el tablero y relacionar tareas (command-and-control-686).
+const BOARD_SKILL: &str = include_str!("../skills/cac-tablero/SKILL.md");
+const BOARD_SKILL_NAME: &str = "cac-tablero";
 
 /// La versión de una copia de la skill, de su marca final `<!-- cac-work vN -->`.
 /// Se sube a mano al cambiar la skill: es lo que hace que se ofrezca actualizar.
@@ -9933,7 +9939,10 @@ fn instructions(state: Option<SkillState>) -> String {
          next session knows what to check. Once a week, or when asked to consolidate, the cac-consolidar skill (the \
          weekly pass) proposes what to promote to the pitfalls, which decision is missing and what went stale; and \
          when a space has outside sources (get_space_sources), the cac-catch-up skill (the catch-up) proposes what \
-         happened in Jira and Notion since the last time, before writing any of it.\n\
+         happened in Jira and Notion since the last time, before writing any of it. Before creating a task, search and \
+         get_related to see what it relates to; when you close or publish one, get_related shows what it unblocks. \
+         To tidy the whole board (close what shipped, group tasks by deliverable) the cac-tablero skill (the board \
+         pass) proposes it before writing any of it.\n\
          To share a document or a page outside cac with a public link: share_doc_page (list_doc_page_shares and \
          revoke_doc_share to see and stop the links; update_doc_share to change a respond link's names without changing the link; \
          list_doc_shares for every live link of the organization), only when the user asked. \
@@ -9983,7 +9992,8 @@ fn install_skill(dir: &std::path::Path, dry_run: bool) -> Result<Value, String> 
         .map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
     std::fs::write(&path, WORK_SKILL).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
     let mut also = vec![];
-    for (name, text) in [(CONSOLIDATE_SKILL_NAME, CONSOLIDATE_SKILL), (CATCH_UP_SKILL_NAME, CATCH_UP_SKILL), (LISTEN_SKILL_NAME, LISTEN_SKILL), (GOAL_SKILL_NAME, GOAL_SKILL)] {
+    for (name, text) in [(CONSOLIDATE_SKILL_NAME, CONSOLIDATE_SKILL), (CATCH_UP_SKILL_NAME, CATCH_UP_SKILL), (LISTEN_SKILL_NAME, LISTEN_SKILL), (GOAL_SKILL_NAME, GOAL_SKILL),
+        (BOARD_SKILL_NAME, BOARD_SKILL)] {
         let other = dir.join(name).join("SKILL.md");
         std::fs::create_dir_all(other.parent().unwrap_or(dir))
             .map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
@@ -10986,7 +10996,6 @@ mod tests {
             assert!(said.contains("document") && said.contains("link"), "{name}: {said}");
         }
         assert!(instructions(None).contains("share_doc_page"));
-        assert!(WORK_SKILL.contains("share_doc_page") && WORK_SKILL.contains("docs:share"));
     }
 
     /// Leer una página (y el árbol) trae la pista con los ids que se leyeron,
@@ -12796,6 +12805,24 @@ mod tests {
         assert!(docs[3].get("text").is_none(), "el cuarto no se lee");
     }
 
+    /// Breakages it catches: expanding by heading when the hit names its section
+    /// id (two «Notas» make it ambiguous), or reading the wrong one of the two.
+    #[test]
+    fn search_expands_the_section_the_hit_names_by_id() {
+        let (cfg, _) = fake_cac(|_, p, _| {
+            if p.starts_with("/api/v1/search/") {
+                json!({ "tasks": [], "notes": [], "docs": [
+                    { "kind": "doc", "id": "p1", "ownerKind": "space", "ownerId": "o1", "pageId": "p1", "section": "Notas", "sectionId": "n2" }
+                ] })
+            } else {
+                json!({ "page": { "body": "## Notas\n\nla primera\n\n## Notas\n\nla segunda\n",
+                    "sections": [{ "id": "n1", "heading": "Notas", "index": 0 }, { "id": "n2", "heading": "Notas", "index": 1 }] } })
+            }
+        });
+        let out = call_tool(&cfg, "search", &json!({ "query": "segunda", "expand": true })).unwrap();
+        assert_eq!(out["docs"][0]["text"], "## Notas\n\nla segunda\n", "{}", out["docs"][0]);
+    }
+
     /// Roturas que detecta: no mandar `since`, `only` o `node` al backend.
     #[test]
     fn get_context_passes_since_only_and_node() {
@@ -13921,12 +13948,40 @@ mod tests {
             ("list_incidents by server or area", "`list_incidents`"),
             ("goes with record_incident", "`record_incident`"),
             ("mirrored in the cac task in the same turn", "**en el mismo turno**"),
-            ("comments since the handoff", "comentarios posteriores a `since`"),
+            ("get_related shows what it unblocks", "**Al cerrar o publicar, mira qué destraba:**"),
+            ("search and get_related to see what it relates to", "**Antes de crear, mira con qué se relaciona:**"),
+            ("the board pass", "cac-tablero"),
             ("what you left in cac", "qué dejaste en cac"),
         ] {
             assert!(instr.contains(en), "las instrucciones ya no dicen «{en}»");
             assert!(WORK_SKILL.contains(es), "la skill ya no dice «{es}»");
         }
+    }
+
+    /// cac-work se queda en el ciclo y con la regla de relacionar; cac-tablero
+    /// existe, se instala y ordena sin escribir antes del sí (command-and-control-686).
+    ///
+    /// Roturas que atrapa: quitar de cac-work la regla de buscar relacionadas al
+    /// crear o al cerrar; pasarse de 150 líneas; que cac-tablero deje de
+    /// instalarse; que escriba sin aprobación.
+    #[test]
+    fn the_work_skill_relates_tasks_and_stays_short_and_the_board_skill_ships() {
+        for needle in ["**Antes de crear, mira con qué se relaciona:**", "`get_related` de las que salgan", "`blockedBy`", "subtarea (`parentId`)", "queda libre"] {
+            assert!(WORK_SKILL.contains(needle), "cac-work ya no dice {needle}");
+        }
+        let lines = WORK_SKILL.lines().count();
+        assert!(lines <= 150, "cac-work tiene {lines} líneas: lo que no es del ciclo va a otra skill");
+        assert!(BOARD_SKILL.starts_with("---\nname: cac-tablero\n"));
+        assert!(BOARD_SKILL.contains("sólo escribe lo que el usuario apruebe"));
+        let d = skills_tmp("board");
+        install_skill(&d, false).unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("cac-tablero").join("SKILL.md")).unwrap(), BOARD_SKILL);
+        let defs = tool_defs();
+        for t in ["get_related", "update_task", "create_task", "search", "get_board", "get_context", "update_incident"] {
+            assert!(BOARD_SKILL.contains(&format!("`{t}`")), "cac-tablero ya no nombra {t}");
+            assert!(defs.as_array().unwrap().iter().any(|x| x["name"] == t), "cac-tablero nombra {t}, que no existe");
+        }
+        let _ = std::fs::remove_dir_all(d);
     }
 
     /// Una carpeta de skills desechable por prueba.
@@ -14015,7 +14070,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(d.join(LISTEN_SKILL_NAME).join("SKILL.md")).unwrap(), LISTEN_SKILL);
         assert_eq!(std::fs::read_to_string(d.join(GOAL_SKILL_NAME).join("SKILL.md")).unwrap(), GOAL_SKILL);
         assert!(LISTEN_SKILL.starts_with("---\nname: cac-listen\n"));
-        assert_eq!(out["also"].as_array().map(|a| a.len()), Some(4), "{out}");
+        assert_eq!(std::fs::read_to_string(d.join(BOARD_SKILL_NAME).join("SKILL.md")).unwrap(), BOARD_SKILL);
+        assert_eq!(out["also"].as_array().map(|a| a.len()), Some(5), "{out}");
         // Lo que la skill promete es lo que el MCP sabe hacer: las
         // herramientas que nombra existen, y los papeles son los del esquema.
         let defs = tool_defs();
@@ -14081,8 +14137,6 @@ mod tests {
         let tools = tool_defs();
         let answer = tools.as_array().unwrap().iter().find(|tool| tool["name"] == "answer_request").unwrap()["description"].as_str().unwrap().to_string();
         assert!(answer.contains("In `enforce` mode only") && answer.contains("in shadow it works as before"), "{answer}");
-        let row = WORK_SKILL.lines().find(|line| line.starts_with("| 3 | Pregunta al dueño interno")).expect("fila de la clase 3");
-        assert!(row.contains("en `enforce`") && row.contains("en sombra"), "{row}");
         let task_skill = include_str!("../../.claude/skills/task/SKILL.md");
         let orchestrator = task_skill.lines().find(|line| line.contains("`answer-in-person`")).expect("el orquestador y el answer-in-person");
         assert!(orchestrator.contains("en `enforce`") && orchestrator.contains("en sombra"), "{orchestrator}");
@@ -14534,41 +14588,6 @@ mod tests {
         });
         assert!(call_tool(&cfg, "get_task", &json!({ "id": "t1" })).unwrap().get("goal").is_none());
         assert!(call_tool(&cfg, "get_context", &json!({ "spaceId": "sp1" })).is_ok());
-    }
-
-    /// cac-work enseña a clasificar antes de pedir (command-and-control-605):
-    /// las cuatro clases, que 1 y 2 no se piden, el contexto de la 4, la regla
-    /// de TCG y el 403 en persona; y las herramientas que nombra existen.
-    ///
-    /// Roturas que atrapa: quitar la sección o cualquiera de sus reglas; decir
-    /// que el mapa se edita desde la sesión; nombrar una herramienta que no
-    /// está.
-    #[test]
-    fn the_work_skill_teaches_to_classify_before_asking() {
-        for needle in [
-            "## Antes de pedir: clasifica",
-            "**Las clases 1 y 2 no se piden.**",
-            "`request-not-needed`",
-            "`context`",
-            "`request-context-missing`",
-            "changesWhatClientSeesOrPays: true`",
-            "`decide-internally`",
-            "`answer-in-person`",
-            "**En sombra no cambia nada.**",
-            "**en `enforce`, no se contesta",
-            "`action-needs-request`",
-            "**El mapa no se edita desde aquí.**",
-            "`backup`",
-            "`revert`",
-            "`verified`",
-        ] {
-            assert!(WORK_SKILL.contains(needle), "cac-work ya no dice {needle}");
-        }
-        let defs = tool_defs();
-        for t in ["classify_action", "record_action", "list_actions", "get_authority_map", "create_request", "answer_request", "wait_request"] {
-            assert!(WORK_SKILL.contains(&format!("`{t}`")), "cac-work ya no nombra {t}");
-            assert!(defs.as_array().unwrap().iter().any(|d| d["name"] == t), "cac-work nombra {t}, que no existe");
-        }
     }
 
     /// `install_listener` es local (no pide token), pide preguntar antes, no

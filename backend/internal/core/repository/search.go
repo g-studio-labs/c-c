@@ -29,6 +29,10 @@ func NewSearchRepository(db *gorm.DB) *SearchRepository { return &SearchReposito
 // pasa al rebasarlo.
 var searchCandidates = 200
 
+// snippetSourceChars: how much of a whole body a snippet is cut from. A match
+// only past it is not marked; highlighting 200 KB pages cost hundreds of ms.
+const snippetSourceChars = "20000"
+
 func like(q string) string { return "%" + strings.ToLower(strings.TrimSpace(q)) + "%" }
 
 // notServerChatter deja fuera de la búsqueda lo que el servidor anota por su
@@ -334,6 +338,8 @@ func (r *SearchRepository) notesLike(query, ownerID string, limit int) ([]domain
 //
 // Ordenado por relevancia (`ts_rank_cd`, con el título de una página pesando
 // más que el cuerpo) y con el trozo donde aparece lo buscado (`ts_headline`).
+// A tab or a page counts by its best stored section (`doc_sections.search`),
+// which names the hit's section and gives the snippet.
 // El fragmento se calcula **después** de quedarse con los mejores: sobre todos
 // los aciertos costaría lo que cuesta resaltar cientos de páginas enteras para
 // enseñar ocho.
@@ -355,6 +361,7 @@ func (r *SearchRepository) DocsTS(query, tsq, orgID string, limit int) ([]domain
 	}
 	type row struct {
 		Src, OwnerKind, OwnerID, Tab, PageID, PageTitle, Name, Snippet, Body string
+		SectionID, Section                                                   string
 	}
 	// Los .md de los repos atados (docs as code), sólo los que el repo sigue
 	// enseñando; el «dónde» va en `tab`: repo/ruta. Sólo si la tabla tiene su
@@ -381,7 +388,7 @@ func (r *SearchRepository) DocsTS(query, tsq, orgID string, limit int) ([]domain
 	args = append(args, orgID, searchCandidates, orgID, searchCandidates)
 	if mirrorCTE != "" {
 		repoPart = `UNION ALL
-				(SELECT 'repo', '', '', gr.full_name || '/' || rd.path, rd.id, rd.title, rd.body, rd.search, rd.updated_at
+				(SELECT 'repo', '', '', gr.full_name || '/' || rd.path, rd.id, rd.title, rd.body, rd.search, rd.updated_at, ''
 				FROM repo_docs rd JOIN git_hub_repos gr ON gr.repo_id = rd.repo_id AND gr.org_id = rd.org_id, q
 				WHERE rd.org_id = ? AND gr.show_docs AND gr.space_id <> '' AND rd.search @@ q.q
 				ORDER BY ts_filter(rd.search, '{a}') @@ q.q DESC, rd.updated_at DESC LIMIT ?)`
@@ -392,7 +399,7 @@ func (r *SearchRepository) DocsTS(query, tsq, orgID string, limit int) ([]domain
 	decisionPart := ""
 	if r.hasSearchColumn("decisions") {
 		decisionPart = `UNION ALL
-				(SELECT 'decision', d.owner_kind, d.owner_id, '', dec.id, dec.title, dec.body, dec.search, dec.decided_at
+				(SELECT 'decision', d.owner_kind, d.owner_id, '', dec.id, dec.title, dec.body, dec.search, dec.decided_at, ''
 				FROM decisions dec JOIN docs d ON d.id = dec.doc_id, q
 				WHERE d.org_id = ? AND dec.search @@ q.q
 				  AND NOT EXISTS (SELECT 1 FROM decisions n WHERE n.supersedes_id = dec.id)
@@ -405,12 +412,41 @@ func (r *SearchRepository) DocsTS(query, tsq, orgID string, limit int) ([]domain
 	incidentPart := ""
 	if r.hasSearchColumn("incidents") {
 		incidentPart = `UNION ALL
-				(SELECT 'incident', d.owner_kind, d.owner_id, '', inc.id, inc.title, inc.body, inc.search, inc.updated_at
+				(SELECT 'incident', d.owner_kind, d.owner_id, '', inc.id, inc.title, inc.body, inc.search, inc.updated_at, ''
 				FROM incidents inc JOIN docs d ON d.id = inc.doc_id, q
 				WHERE inc.org_id = ? AND inc.search @@ q.q
 				  AND NOT EXISTS (SELECT 1 FROM incidents n WHERE n.supersedes_id = inc.id)
 				ORDER BY ts_filter(inc.search, '{a}') @@ q.q DESC, inc.updated_at DESC LIMIT ?)`
 		args = append(args, orgID, searchCandidates)
+	}
+	// A tab or a page is ranked by its best section, with a page's title on
+	// top. One that only scatters the words across its sections counts by its
+	// title alone: ranked whole, it beat the page whose one section answers.
+	// Without headings a page is its own single section and is ranked whole.
+	sectionSelect, sectionJoin := `'' AS section_id, '' AS section, '' AS section_text,
+			       ts_rank_cd(x.search, q.q) AS score`, ""
+	if r.hasSearchColumn("doc_sections") {
+		sectionSelect = `CASE WHEN sec.hit THEN sec.id ELSE '' END AS section_id,
+			       CASE WHEN sec.hit THEN sec.heading ELSE '' END AS section,
+			       CASE WHEN sec.hit THEN sec.own_text ELSE '' END AS section_text,
+			       CASE WHEN sec.hit
+			              THEN ts_rank_cd(setweight(to_tsvector('cac_simple', x.page_title), 'A') || sec.search, q.q)
+			            WHEN sec.id IS NOT NULL
+			              THEN ts_rank_cd(setweight(to_tsvector('cac_simple', x.page_title), 'A'), q.q)
+			            ELSE ts_rank_cd(x.search, q.q) END AS score`
+		// Two branches so each one walks the (doc_id, tab, page_id) index: all
+		// the pages of a node share their doc_id.
+		sectionJoin = `LEFT JOIN LATERAL (
+				SELECT o.id, o.heading, o.own_text, o.search, o.search @@ q.q AS hit FROM (
+					SELECT s.id, s.heading, s.own_text, s.search, s.ordinal FROM doc_sections s
+					WHERE x.src = 'page' AND s.doc_id = x.doc_id AND s.tab = '' AND s.page_id = x.page_id AND s.removed_at IS NULL
+					UNION ALL
+					SELECT s.id, s.heading, s.own_text, s.search, s.ordinal FROM doc_sections s
+					WHERE x.src = 'tab' AND s.doc_id = x.doc_id AND s.tab = x.tab AND s.page_id IS NULL AND s.removed_at IS NULL
+				) o
+				ORDER BY o.search @@ q.q DESC,
+				         CASE WHEN o.search @@ q.q THEN ts_rank_cd(o.search, q.q) END DESC NULLS LAST, o.ordinal
+				LIMIT 1) sec ON true`
 	}
 	args = append(args, limit)
 	var rows []row
@@ -419,15 +455,15 @@ func (r *SearchRepository) DocsTS(query, tsq, orgID string, limit int) ([]domain
 		`+mirrorCTE+`
 		best AS (
 			SELECT x.src, x.owner_kind, x.owner_id, x.tab, x.page_id, x.page_title, x.body,
-			       ts_rank_cd(x.search, q.q) AS score, x.updated_at
+			       `+sectionSelect+`, x.updated_at
 			FROM (
 				(SELECT 'tab' AS src, d.owner_kind, d.owner_id, t.key AS tab, '' AS page_id,
-				       '' AS page_title, t.body, t.search, t.updated_at
+				       '' AS page_title, t.body, t.search, t.updated_at, t.doc_id
 				FROM doc_tabs t JOIN docs d ON d.id = t.doc_id, q
 				WHERE d.org_id = ? AND t.search @@ q.q
 				ORDER BY t.updated_at DESC LIMIT ?)
 				UNION ALL
-				(SELECT 'page', d.owner_kind, d.owner_id, '', p.id, p.title, p.body, p.search, p.updated_at
+				(SELECT 'page', d.owner_kind, d.owner_id, '', p.id, p.title, p.body, p.search, p.updated_at, p.doc_id
 				FROM doc_pages p JOIN docs d ON d.id = p.doc_id, q
 				WHERE p.org_id = ? AND p.deleted_at IS NULL AND p.search @@ q.q
 				`+mirrorPart+`
@@ -435,13 +471,16 @@ func (r *SearchRepository) DocsTS(query, tsq, orgID string, limit int) ([]domain
 				`+repoPart+`
 				`+decisionPart+`
 				`+incidentPart+`
-			) x, q
+			) x CROSS JOIN q
+			`+sectionJoin+`
 			ORDER BY score DESC, x.updated_at DESC
 			LIMIT ?
 		)
-		SELECT b.src, b.owner_kind, b.owner_id, b.tab, b.page_id, b.page_title,
-		       COALESCE(sp.name, f.name, l.name, '') AS name, coalesce(b.body, '') AS body,
-		       ts_headline('cac_simple', replace(coalesce(b.body, ''), '<', chr(57344)), q.q,
+		SELECT b.src, b.owner_kind, b.owner_id, b.tab, b.page_id, b.page_title, b.section_id, b.section,
+		       COALESCE(sp.name, f.name, l.name, '') AS name,
+		       CASE WHEN b.src = 'repo' THEN coalesce(b.body, '') ELSE '' END AS body,
+		       ts_headline('cac_simple', replace(left(CASE WHEN b.section_id <> '' THEN b.section || ': ' || b.section_text
+		           ELSE coalesce(b.body, '') END, `+snippetSourceChars+`), '<', chr(57344)), q.q,
 		         'StartSel=⟦, StopSel=⟧, MaxFragments=2, MaxWords=14, MinWords=6, FragmentDelimiter=" … "') AS snippet
 		FROM best b CROSS JOIN q
 		LEFT JOIN task_spaces sp ON b.owner_kind = 'space' AND sp.id = b.owner_id
@@ -488,7 +527,7 @@ func (r *SearchRepository) DocsTS(query, tsq, orgID string, limit int) ([]domain
 		hit := domain.SearchHit{
 			Kind: domain.SearchDoc, ID: x.OwnerID, Snippet: domain.CleanSnippet(x.Snippet),
 			OwnerKind: x.OwnerKind, OwnerID: x.OwnerID,
-			Section: domain.SearchSection(x.Body, query),
+			Section: x.Section, SectionID: x.SectionID,
 		}
 		if x.Src == "page" {
 			hit.ID, hit.PageID, hit.Title = x.PageID, x.PageID, x.PageTitle

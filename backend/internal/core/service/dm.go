@@ -133,10 +133,23 @@ func (s *DMService) mine(conversationID, userID string) (*domain.DMConversation,
 }
 
 func (s *DMService) List(conversationID, userID string, before time.Time, limit int) ([]domain.DMMessageResponse, error) {
+	return s.list(conversationID, userID, before, limit, false)
+}
+
+// ListWithTombstones: la conversación con lo retirado como lápida.
+func (s *DMService) ListWithTombstones(conversationID, userID string, before time.Time, limit int) ([]domain.DMMessageResponse, error) {
+	return s.list(conversationID, userID, before, limit, true)
+}
+
+func (s *DMService) list(conversationID, userID string, before time.Time, limit int, tombstones bool) ([]domain.DMMessageResponse, error) {
 	if _, err := s.mine(conversationID, userID); err != nil {
 		return nil, err
 	}
-	msgs, err := s.repo.List(conversationID, before, limit)
+	read := s.repo.List
+	if tombstones {
+		read = s.repo.ListWithTombstones
+	}
+	msgs, err := read(conversationID, before, limit)
 	if err != nil {
 		return nil, err
 	}
