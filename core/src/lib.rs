@@ -117,7 +117,7 @@ pub use comms::{
 };
 pub use comms_text::{call_id_in, list_time, mentions_a_call, preview_line, presence_title, quote_text, seen_recently, was_read, LastLine};
 pub use comms_wire::{
-    ChatFile, ChatLatest, ChatMessage, ChatMessageEvent, ChatUnread, DmMessage, DmMessageEvent, DmReadEvent, DmSummary, MessageQuote, Person, ReactionSummary,
+    ChatFile, ChatLatest, ChatMessage, ChatMessageEvent, ChatUnread, DmMessage, DmMessageEvent, DmReadEvent, DmSummary, MessageAgent, MessageQuote, Person, ReactionSummary,
     REACTION_EMOJIS, SYSTEM_KIND,
 };
 pub use counters::{count_badge, counted_label, rings_bell, Counters, CountersState, BELL_CAP, RAIL_CAP};
@@ -228,7 +228,7 @@ pub use task::{
     status_refusal, status_refusal_phrase, NEEDS_CLEAN_VERDICT, SUBTASKS_OPEN,
     AgentSignature, CommentAuthor, DecisionRef, DueChange, Flow, GitSummary, NewTask, ReleaseRef, StatusOption, Task,
     TaskAttachment, TaskBlocker, TaskCard, TaskComment, TaskDetail, TaskGitLink, TaskGitLinks, TaskPatch,
-    TaskState, TaskStatus, TaskTag, Tasks, UserSummary,
+    TaskAgent, TaskState, TaskStatus, TaskTag, Tasks, UserSummary,
 };
 pub use task::{attachment_fits, attachment_path, citation, file_citation, image_type, is_image, multipart, named_image, safe_file_name, size_label, thumbnail_size,
     with_citation, with_citation_of, Cited, Picture,

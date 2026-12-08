@@ -76,6 +76,11 @@ type ChatMessage struct {
 	// retirar el mensaje. Sin él, corregir con el agente lo que la persona
 	// tecleó lo dejaba «vía agente» y retirable (command-and-control-547).
 	CreatedVia string `gorm:"type:varchar(10);not null;default:''" json:"-"`
+	// AgentName and AgentTokenID: the token identity a line written via `mcp`
+	// came from. AgentStampFor sets them, never the request body.
+	AgentName    string        `gorm:"type:varchar(60)" json:"-"`
+	AgentTokenID string        `gorm:"type:varchar(36)" json:"-"`
+	Agent        *MessageAgent `gorm:"-" json:"agent,omitempty"`
 	// ReplyToID: el mensaje del mismo canal al que éste contesta. Ver
 	// domain/reply.go.
 	ReplyToID *string `gorm:"type:varchar(36)" json:"replyToId,omitempty"`
@@ -147,15 +152,18 @@ type ChatMessageRequest struct {
 // ChatMessageResponse carries the author's name so a channel renders without a
 // lookup per line.
 type ChatMessageResponse struct {
-	ID           string    `json:"id"`
-	SpaceID      string    `json:"spaceId"`
-	AuthorUserID string    `json:"authorUserId"`
-	AuthorName   string    `json:"authorName"`
-	Kind         ChatKind  `json:"kind"`
-	Via          string    `json:"via,omitempty"`
-	Body         string    `json:"body"`
-	CreatedAt    time.Time `json:"createdAt"`
-	UpdatedAt    time.Time `json:"updatedAt"`
+	ID           string   `json:"id"`
+	SpaceID      string   `json:"spaceId"`
+	AuthorUserID string   `json:"authorUserId"`
+	AuthorName   string   `json:"authorName"`
+	Kind         ChatKind `json:"kind"`
+	Via          string   `json:"via,omitempty"`
+	// Agent: the token identity that wrote it, when it has one.
+	Agent     *MessageAgent `json:"agent,omitempty" gorm:"-"`
+	AgentName string        `json:"-"`
+	Body      string        `json:"body"`
+	CreatedAt time.Time     `json:"createdAt"`
+	UpdatedAt time.Time     `json:"updatedAt"`
 	// WithdrawnAt: la lápida de un mensaje retirado (sin cuerpo ni reacciones).
 	// Sólo viaja si el cliente la pidió con `withTombstones`.
 	WithdrawnAt *time.Time `json:"withdrawnAt,omitempty"`
@@ -170,7 +178,10 @@ type ChatMessageResponse struct {
 }
 
 // Quotes arma la cita de cada mensaje con lo que trajo el join.
-func (m *ChatMessageResponse) Quotes() { m.ReplyTo = m.quote() }
+func (m *ChatMessageResponse) Quotes() {
+	m.ReplyTo = m.quote()
+	m.Agent = MessageAgentOf(m.AgentName)
+}
 
 // ─── What the channel's tabs list ─────────────────────────────────────────────
 //

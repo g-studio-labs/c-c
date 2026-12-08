@@ -31,7 +31,17 @@ const (
 	// borró (retención). Ocupa el último número perdido, para que la cuenta
 	// siga seguida, y pide un barrido a mano.
 	UserEventGap = "cac:gap"
+	// UserEventAgentAssigned: a task was handed to one of the person's token
+	// identities. Only in the journal: no bell row, no push.
+	UserEventAgentAssigned = "agent:assigned"
 )
+
+// JournalEventTypes: every type the journal writes. The listen skill's table
+// names exactly these (TestTheListenSkillNamesWhatTheJournalWrites).
+var JournalEventTypes = []string{
+	UserEventNotification, UserEventBasecamp, RequestAnsweredEvent, UserEventAgentAssigned,
+	UserEventGap, UserEventSkipped,
+}
 
 // Retención del diario.
 const (

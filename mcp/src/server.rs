@@ -14133,6 +14133,8 @@ mod tests {
             "| `notification:new` |",
             "| `basecamp:event` |",
             "| `request:answered` |",
+            "| `agent:assigned` |",
+            "**Sólo actúa la sesión cuyo token lleva ese nombre**",
             "| `cac:gap` |",
             "| `cac:skipped` |",
             "barrido a mano",

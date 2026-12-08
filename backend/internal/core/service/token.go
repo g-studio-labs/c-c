@@ -65,12 +65,18 @@ func (s *TokenService) Mint(userID string, req domain.CreateTokenRequest) (*doma
 		ExpiresAt: expiresAt,
 		Scopes:    sanitizeScopes(req.Scopes),
 	}
-	if req.Agent != nil {
-		t.AgentName, t.AgentHost = strings.TrimSpace(req.Agent.Name), strings.TrimSpace(req.Agent.Host)
-	}
 	t.ID = uuid.NewString()
+	if req.Agent != nil {
+		name, err := s.agentName(req.Agent.Name, t.ID)
+		if err != nil {
+			return nil, err
+		}
+		if name != "" {
+			t.AgentName, t.AgentHost = name, strings.TrimSpace(req.Agent.Host)
+		}
+	}
 	if err := s.repo.Create(t); err != nil {
-		return nil, err
+		return nil, takenOr(err)
 	}
 	return &domain.CreateTokenResult{Token: toTokenResponse(t), Value: plain}, nil
 }
@@ -103,8 +109,21 @@ func (s *TokenService) Update(id, userID string, req domain.UpdateTokenRequest) 
 	if req.Scopes != nil {
 		fields["scopes"] = sanitizeScopes(*req.Scopes)
 	}
+	if req.Agent != nil {
+		if _, err := s.repo.FindByIDForUser(id, userID); err != nil {
+			return nil, err
+		}
+		name, err := s.agentName(req.Agent.Name, id)
+		if err != nil {
+			return nil, err
+		}
+		fields["agent_name"] = name
+		if host := strings.TrimSpace(req.Agent.Host); name == "" || host != "" {
+			fields["agent_host"] = host
+		}
+	}
 	if err := s.repo.Update(id, userID, fields); err != nil {
-		return nil, err
+		return nil, takenOr(err)
 	}
 	t, err := s.repo.FindByIDForUser(id, userID)
 	if err != nil {
@@ -114,6 +133,32 @@ func (s *TokenService) Update(id, userID string, req domain.UpdateTokenRequest) 
 	// something, and the caller should see what was actually stored.
 	out := toTokenResponse(t)
 	return &out, nil
+}
+
+// agentName validates a requested agent identity for token `tokenID`: its
+// shape, and that no person or other token already answers to it.
+func (s *TokenService) agentName(raw, tokenID string) (string, error) {
+	name, err := domain.NormalizeAgentName(raw)
+	if err != nil || name == "" {
+		return name, err
+	}
+	taken, err := s.repo.AgentNameTaken(name, tokenID)
+	if err != nil {
+		return "", err
+	}
+	if taken {
+		return "", domain.ErrAgentNameTaken
+	}
+	return name, nil
+}
+
+// takenOr: two requests racing for the same name pass the check together;
+// the unique index stops the second, and it is answered the same way.
+func takenOr(err error) error {
+	if repository.IsUniqueViolation(err) {
+		return domain.ErrAgentNameTaken
+	}
+	return err
 }
 
 func (s *TokenService) Revoke(id, userID string) error {
@@ -153,13 +198,14 @@ func (s *TokenService) Authenticate(plain string) (*domain.ClaimsJWT, error) {
 	s.repo.TouchLastUsed(t.ID, time.Now())
 
 	return &domain.ClaimsJWT{
-		UserID:     user.ID,
-		Username:   user.Username,
-		Superadmin: user.IsSuperadmin,
-		Orgs:       orgs,
-		Scopes:     splitScopes(t.Scopes),
-		AgentName:  t.AgentName,
-		AgentHost:  t.AgentHost,
+		UserID:       user.ID,
+		Username:     user.Username,
+		Superadmin:   user.IsSuperadmin,
+		Orgs:         orgs,
+		Scopes:       splitScopes(t.Scopes),
+		AgentName:    t.AgentName,
+		AgentHost:    t.AgentHost,
+		AgentTokenID: t.ID,
 	}, nil
 }
 

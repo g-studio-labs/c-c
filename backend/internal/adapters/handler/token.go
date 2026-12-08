@@ -54,6 +54,9 @@ func (h *tokenHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.svc.Mint(user.UserID, req)
 	if err != nil {
+		if agentNameError(w, err) {
+			return
+		}
 		SendErrorResponse(w, http.StatusInternalServerError, "Failed to create token", err.Error())
 		return
 	}
@@ -80,6 +83,9 @@ func (h *tokenHandler) Update(w http.ResponseWriter, r *http.Request) {
 			SendErrorResponse(w, http.StatusNotFound, "Token not found", "not-found")
 			return
 		}
+		if agentNameError(w, err) {
+			return
+		}
 		SendErrorResponse(w, http.StatusInternalServerError, "Failed to update token", err.Error())
 		return
 	}
@@ -101,4 +107,16 @@ func (h *tokenHandler) Revoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	SendResult(w, http.StatusOK, domain.APIResponse[any]{Success: true, Message: "Token revoked"})
+}
+
+func agentNameError(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, domain.ErrAgentNameInvalid):
+		SendErrorResponse(w, http.StatusBadRequest, err.Error(), "agent-name-invalid")
+	case errors.Is(err, domain.ErrAgentNameTaken):
+		SendErrorResponse(w, http.StatusConflict, err.Error(), "agent-name-taken")
+	default:
+		return false
+	}
+	return true
 }

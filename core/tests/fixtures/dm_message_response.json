@@ -4,6 +4,9 @@
   "authorUserId": "u2",
   "authorName": "Luis Mora",
   "via": "mcp",
+  "agent": {
+    "name": "foundry-luis"
+  },
   "body": "¿quedamos mañana?",
   "createdAt": "2026-09-30T00:00:00Z",
   "updatedAt": "2026-09-30T00:05:00Z",

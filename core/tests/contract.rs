@@ -176,6 +176,7 @@ fn a_task_detail_is_read_whole() {
     assert_eq!(detail.blocked_by[0].reference.as_deref(), Some("command-and-control-9"));
     assert_eq!(detail.comments[0].attachments[0].file_name, "captura.png");
     assert_eq!(detail.git.unwrap().commits[0].released_in.as_ref().unwrap().tag, "v1.33.0");
+    assert_eq!((detail.agents[0].name.as_str(), detail.agents[0].owner_name.as_str()), ("foundry-ana", "Ana Pérez"));
 }
 
 /// Go escribe `null` donde una lista no se creó, y el core lo lee como vacía.
@@ -185,11 +186,11 @@ fn a_task_detail_is_read_whole() {
 #[test]
 fn a_task_with_empty_lists_written_as_null_is_read() {
     let mut written = fixture("task_detail.json");
-    for key in ["tags", "assignees", "comments", "attachments", "subtasks", "blockedBy", "decisions"] {
+    for key in ["tags", "assignees", "agents", "comments", "attachments", "subtasks", "blockedBy", "decisions"] {
         written[key] = Value::Null;
     }
     let detail: TaskDetail = serde_json::from_value(written).expect("un null es una lista vacía");
-    assert!(detail.tags.is_empty() && detail.comments.is_empty() && detail.blocked_by.is_empty());
+    assert!(detail.tags.is_empty() && detail.comments.is_empty() && detail.blocked_by.is_empty() && detail.agents.is_empty());
 }
 
 #[derive(Deserialize)]
@@ -446,6 +447,7 @@ fn a_channel_line_and_a_direct_line_are_read_whole() {
     let line: ChatMessage = reads_every_field(&fixture("chat_message_response.json"));
     assert_eq!((line.id.as_str(), line.author_name.as_str(), line.kind.as_str()), ("m2", "Luis Mora", "user"));
     assert_eq!(line.via.as_deref(), Some("mcp"));
+    assert_eq!(line.agent.as_ref().map(|agent| agent.name.as_str()), Some("foundry-luis"));
     assert_eq!((line.created_at.as_str(), line.updated_at.as_str()), ("2026-09-30T00:00:00Z", "2026-09-30T00:05:00Z"));
     let reaction = &line.reactions[0];
     assert_eq!((reaction.emoji.as_str(), reaction.count, reaction.mine), ("👍", 2, true));
@@ -457,6 +459,7 @@ fn a_channel_line_and_a_direct_line_are_read_whole() {
     assert_eq!((direct.conversation_id.as_str(), direct.author_user_id.as_str()), ("c1", "u2"));
     assert_eq!(direct.reactions[0].names, ["Ana Pérez"]);
     assert!(direct.reply_to.as_ref().unwrap().gone);
+    assert_eq!(direct.agent.map(|agent| agent.name), Some("foundry-luis".to_string()));
 }
 
 /// Lo que pinta la lista de comunicación se lee entero: la última línea de

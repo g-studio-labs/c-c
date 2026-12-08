@@ -51,7 +51,8 @@ cac-mcp listen follow --consumer <slug> [--project <id|nombre>] [--type <tipo>] 
   `notification:new`, que no traen `project` sino `data.group:
   basecamp:<id>`; los avisos de un hilo enlazado a una tarea de cac llevan el
   grupo de la tarea y no pasan: el `basecamp:event` del mismo hecho sí.
-- `--type`: `notification:new`, `basecamp:event` o `request:answered`.
+- `--type`: `notification:new`, `basecamp:event`, `request:answered` o
+  `agent:assigned`.
 - Los filtros son de quien lee: el fichero lo guarda todo, y un `cac:gap` pasa
   siempre.
 
@@ -106,6 +107,7 @@ asignan, o es un aviso tuyo), `external` y `data`.
 | `notification:new` | Un aviso de tu campana: `data` trae `kind`, `title`, `body`, `link`, `group`, `via`, `sourceKey` y, en mensajes de canal o directo, `detail` con el texto entero. | Revalida con `read_messages` o `get_task` según el `link`; propón la respuesta. |
 | `basecamp:event` | Algo pasó en un proyecto de Basecamp de tu organización: `data.kind`, `project`, `recording`, `author`, `text`, `mentions`, `attachments`, `thread`, `todo`, `you`, `cac`. | Mira `data.thread.awaitingReply` y `data.you` (`mentioned`, `assigned`, `answeredAfter`). Contrasta con `basecamp_awaiting`. Si `data.cac.taskRef` existe, `get_task` esa tarea. Si `enriched` es `false`, faltan el hilo reciente y el to-do: no los des por vacíos. |
 | `request:answered` | Una persona contestó un pedido tuyo: `data.code`, `kind`, `approved`, `finalText`, `note`, `reason`. | `get_request` con el código para ver su estado actual, y sigue con lo que esperaba. |
+| `agent:assigned` | Te pasaron una tarea a una de tus identidades de token (un token con nombre de agente, p. ej. `foundry-jose`): `data.taskId`, `ref`, `title`, `spaceId`, `link`, `agent` (`tokenId`, `name`) y `assignedBy`. Sólo llega a tu diario, no a la campana. | **Sólo actúa la sesión cuyo token lleva ese nombre** (`data.agent.name`): todos los tokens de una persona con `events:read` leen el mismo diario, y si dos lo toman, dos sesiones hacen la misma tarea. Si no es el tuyo, confírmalo y sigue. Si lo es, `get_task` con `data.ref` y trabájala como cualquier tarea tuya. |
 | `cac:gap` | Faltan eventos que ya no se pueden recuperar (`data.from`–`data.to`, `data.reason`: `first-run` la primera vez, `missing` si el diario ya no los guarda, `reset` si el diario del servidor volvió a empezar). | Haz **un barrido a mano**: `basecamp_awaiting`, `list_requests`, tus tareas en curso y los canales con `read_messages`. Dile al usuario qué rango se perdió. Después confírmala como cualquier otra. |
 | `cac:skipped` | Ocupa el número de un evento que ya no puedes leer (era de una organización de la que saliste). No trae nada. | Ignórala y confírmala. |
 

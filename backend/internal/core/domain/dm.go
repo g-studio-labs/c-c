@@ -89,6 +89,11 @@ type DMMessage struct {
 	// CreatedVia: por dónde se escribió al crearse; no cambia al corregir.
 	// Ver ChatMessage.CreatedVia.
 	CreatedVia string `gorm:"type:varchar(10);not null;default:''" json:"-"`
+	// AgentName and AgentTokenID: the token identity a line written via `mcp`
+	// came from. AgentStampFor sets them, never the request body.
+	AgentName    string        `gorm:"type:varchar(60)" json:"-"`
+	AgentTokenID string        `gorm:"type:varchar(36)" json:"-"`
+	Agent        *MessageAgent `gorm:"-" json:"agent,omitempty"`
 	// ReplyToID: el mensaje de la misma conversación al que éste contesta. Ver
 	// domain/reply.go.
 	ReplyToID *string `gorm:"type:varchar(36)" json:"replyToId,omitempty"`
@@ -127,14 +132,17 @@ type DMMessageRequest struct {
 // DMMessageResponse carries the author's name so a thread renders without a
 // lookup per line.
 type DMMessageResponse struct {
-	ID             string    `json:"id"`
-	ConversationID string    `json:"conversationId"`
-	AuthorUserID   string    `json:"authorUserId"`
-	AuthorName     string    `json:"authorName"`
-	Via            string    `json:"via,omitempty"`
-	Body           string    `json:"body"`
-	CreatedAt      time.Time `json:"createdAt"`
-	UpdatedAt      time.Time `json:"updatedAt"`
+	ID             string `json:"id"`
+	ConversationID string `json:"conversationId"`
+	AuthorUserID   string `json:"authorUserId"`
+	AuthorName     string `json:"authorName"`
+	Via            string `json:"via,omitempty"`
+	// Agent: the token identity that wrote it, when it has one.
+	Agent     *MessageAgent `json:"agent,omitempty" gorm:"-"`
+	AgentName string        `json:"-"`
+	Body      string        `json:"body"`
+	CreatedAt time.Time     `json:"createdAt"`
+	UpdatedAt time.Time     `json:"updatedAt"`
 	// WithdrawnAt y WithdrawnByAgent: la lápida, como en el canal. Sólo viaja
 	// con `withTombstones`.
 	WithdrawnAt      *time.Time `json:"withdrawnAt,omitempty"`
@@ -147,7 +155,10 @@ type DMMessageResponse struct {
 }
 
 // Quotes arma la cita con lo que trajo el join.
-func (m *DMMessageResponse) Quotes() { m.ReplyTo = m.quote() }
+func (m *DMMessageResponse) Quotes() {
+	m.ReplyTo = m.quote()
+	m.Agent = MessageAgentOf(m.AgentName)
+}
 
 // DMSummary is one row of the conversation list: who it's with, and whether
 // they have said anything you haven't read.

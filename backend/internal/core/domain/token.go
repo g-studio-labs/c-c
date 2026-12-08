@@ -1,6 +1,11 @@
 package domain
 
-import "time"
+import (
+	"errors"
+	"regexp"
+	"strings"
+	"time"
+)
 
 // PersonalAccessToken is a long-lived, READ-ONLY credential for programmatic
 // access (the cac MCP server, scripts, CI). Only its HMAC is stored. The auth
@@ -41,7 +46,7 @@ type CreateTokenRequest struct {
 
 // TokenAgent is who speaks with an agent token.
 type TokenAgent struct {
-	Name string `json:"name" validate:"required,min=1,max=60"`
+	Name string `json:"name" validate:"max=60"`
 	Host string `json:"host" validate:"omitempty,max=60"`
 }
 
@@ -63,6 +68,9 @@ type UpdateTokenRequest struct {
 	// a diff someone has to reconstruct. Omitted (nil) leaves them alone; an
 	// empty array is meaningful and makes the token read-only.
 	Scopes *[]string `json:"scopes"`
+	// Agent sets or changes the token's agent identity. Omitted (nil) leaves it
+	// alone; an empty name removes it.
+	Agent *TokenAgent `json:"agent" validate:"omitempty"`
 }
 
 type TokenResponse struct {
@@ -75,6 +83,34 @@ type TokenResponse struct {
 	// Empty means read-only, so the list can say what each token may do.
 	Scopes []string    `json:"scopes"`
 	Agent  *TokenAgent `json:"agent,omitempty"`
+}
+
+// ─── Agent names ──────────────────────────────────────────────────────────────
+
+var (
+	ErrAgentNameInvalid = errors.New("an agent name is lowercase letters, digits, dot, dash or underscore, starting with a letter or digit, at most 60")
+	ErrAgentNameTaken   = errors.New("that agent name is a person's username, another token's agent, or reserved")
+)
+
+var agentNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,59}$`)
+
+// reservedAgentNames could pass for cac itself speaking.
+var reservedAgentNames = map[string]bool{"cac": true, "system": true, "admin": true}
+
+// NormalizeAgentName trims and lowercases a requested agent name and checks
+// its shape. An empty result means "no agent identity".
+func NormalizeAgentName(raw string) (string, error) {
+	name := strings.ToLower(strings.TrimSpace(raw))
+	if name == "" {
+		return "", nil
+	}
+	if !agentNamePattern.MatchString(name) {
+		return "", ErrAgentNameInvalid
+	}
+	if reservedAgentNames[name] {
+		return "", ErrAgentNameTaken
+	}
+	return name, nil
 }
 
 // CreateTokenResult carries the plaintext token, returned exactly once.

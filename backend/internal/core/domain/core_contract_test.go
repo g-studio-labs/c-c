@@ -302,6 +302,7 @@ func TestTheCoreReadsWhatTheServerWrites(t *testing.T) {
 			AuthorName:   "Luis Mora",
 			Kind:         ChatKindUser,
 			Via:          "mcp",
+			Agent:        &MessageAgent{Name: "foundry-luis"},
 			Body:         "Sí, **mañana** sale",
 			CreatedAt:    day,
 			UpdatedAt:    time.Date(2026, 9, 30, 0, 5, 0, 0, time.UTC),
@@ -314,6 +315,7 @@ func TestTheCoreReadsWhatTheServerWrites(t *testing.T) {
 			AuthorUserID:   "u2",
 			AuthorName:     "Luis Mora",
 			Via:            "mcp",
+			Agent:          &MessageAgent{Name: "foundry-luis"},
 			Body:           "¿quedamos mañana?",
 			CreatedAt:      day,
 			UpdatedAt:      time.Date(2026, 9, 30, 0, 5, 0, 0, time.UTC),
@@ -488,6 +490,7 @@ func fullTaskDetail(day time.Time) TaskDetail {
 		},
 		Tags:      []TaskTag{tag},
 		Assignees: []UserSummary{ana},
+		Agents:    []TaskAgent{{ID: "tok1", Name: "foundry-ana", OwnerID: "u1", OwnerName: "Ana Pérez"}},
 		Comments: []TaskCommentResponse{{
 			ID: "c1",
 			Author: &CommentAuthor{

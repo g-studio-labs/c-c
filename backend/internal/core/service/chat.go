@@ -65,6 +65,9 @@ type broadcast struct {
 	// via: por dónde entró la línea, para decir en el evento si la escribió un
 	// agente.
 	via string
+	// agentName: the token identity that wrote it; it signs the line instead
+	// of the owner's name.
+	agentName string
 }
 
 // detail: lo que el evento del diario lleva de esta línea y la campana no
@@ -73,6 +76,9 @@ func (b broadcast) detail(author string) map[string]any {
 	d := map[string]any{
 		"spaceId": b.spaceID, "messageId": b.messageID, "author": author,
 		"viaAgent": b.via == domain.ViaMCP,
+	}
+	if b.agentName != "" {
+		d["agentName"] = b.agentName
 	}
 	putText(d, "text", b.body)
 	return d
@@ -143,6 +149,9 @@ func (s *ChatService) speaker(b broadcast) (channel, author string) {
 	if b.kind == domain.ChatKindSystem {
 		return channel, ""
 	}
+	if b.agentName != "" {
+		return channel, b.agentName
+	}
 	return channel, author
 }
 
@@ -183,6 +192,7 @@ func (s *ChatService) publicarAlStream(b broadcast) {
 			// mención y no como a una línea más del canal.
 			"repliedTo": b.repliedTo,
 			"edited":    b.edited,
+			"agentName": b.agentName,
 		},
 	})
 }
@@ -376,9 +386,15 @@ func (s *ChatService) Reply(spaceID, orgID, userID, body, replyToID string) (*do
 // ReplyVia es Reply diciendo por dónde entró (ver domain/via.go): un agente
 // escribe con el token de la persona, y la línea lo dice.
 func (s *ChatService) ReplyVia(via, spaceID, orgID, userID, body, replyToID string) (*domain.ChatMessage, error) {
+	return s.ReplyAs(via, nil, spaceID, orgID, userID, body, replyToID)
+}
+
+// ReplyAs is ReplyVia with the agent that wrote it (AgentStampFor): a line
+// from a token with its own identity keeps that name and the token's id.
+func (s *ChatService) ReplyAs(via string, agent *domain.AgentStamp, spaceID, orgID, userID, body, replyToID string) (*domain.ChatMessage, error) {
 	via = domain.NormalizeVia(via)
 	if replyToID == "" {
-		return s.write(domain.ChatKindUser, spaceID, orgID, userID, body, "", nil, "", via)
+		return s.write(domain.ChatKindUser, spaceID, orgID, userID, body, "", nil, "", via, agent)
 	}
 	target, err := s.repo.Find(replyToID)
 	if err != nil || target.SpaceID != spaceID {
@@ -390,7 +406,7 @@ func (s *ChatService) ReplyVia(via, spaceID, orgID, userID, body, replyToID stri
 	if target.Kind == domain.ChatKindSystem {
 		repliedTo = ""
 	}
-	return s.write(domain.ChatKindUser, spaceID, orgID, userID, body, "", &target.ID, repliedTo, via)
+	return s.write(domain.ChatKindUser, spaceID, orgID, userID, body, "", &target.ID, repliedTo, via, agent)
 }
 
 // PostSystem writes a line that nobody typed.
@@ -410,12 +426,12 @@ func (s *ChatService) ReplyVia(via, spaceID, orgID, userID, body, replyToID stri
 // signs the line with, and — because they caused it — who is not notified
 // about it.
 func (s *ChatService) PostSystem(spaceID, orgID, actorID, body, notice string) (*domain.ChatMessage, error) {
-	return s.write(domain.ChatKindSystem, spaceID, orgID, actorID, body, notice, nil, "", domain.ViaApp)
+	return s.write(domain.ChatKindSystem, spaceID, orgID, actorID, body, notice, nil, "", domain.ViaApp, nil)
 }
 
 func (s *ChatService) write(
 	kind domain.ChatKind, spaceID, orgID, actorID, body, notice string,
-	replyToID *string, repliedTo string, via string,
+	replyToID *string, repliedTo string, via string, agent *domain.AgentStamp,
 ) (*domain.ChatMessage, error) {
 	if kind == domain.ChatKindUser {
 		body = s.linkHandMentions(orgID, body)
@@ -423,6 +439,10 @@ func (s *ChatService) write(
 	m := &domain.ChatMessage{
 		SpaceID: spaceID, OrgID: orgID, AuthorUserID: actorID, Body: body, Kind: kind,
 		ReplyToID: replyToID, Via: via,
+	}
+	if kind == domain.ChatKindUser {
+		m.AgentName, m.AgentTokenID = domain.StampedAgent(domain.NormalizeVia(via), agent)
+		m.Agent = domain.MessageAgentOf(m.AgentName)
 	}
 	m.ID = uuid.NewString()
 	if err := s.repo.Create(m); err != nil {
@@ -434,7 +454,7 @@ func (s *ChatService) write(
 		// Las menciones se leen del cuerpo también aquí: si algún día una línea
 		// del sistema nombra a alguien, que le llegue. Hoy ninguna lo hace.
 		mentions:  s.mentioned(orgID, body),
-		repliedTo: repliedTo, via: domain.NormalizeVia(via),
+		repliedTo: repliedTo, via: domain.NormalizeVia(via), agentName: m.AgentName,
 	})
 	return m, nil
 }

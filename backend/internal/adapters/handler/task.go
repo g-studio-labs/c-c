@@ -86,6 +86,7 @@ type TaskHandler interface {
 	DeleteStatus(w http.ResponseWriter, r *http.Request)
 	CreateTask(w http.ResponseWriter, r *http.Request)
 	GetTask(w http.ResponseWriter, r *http.Request)
+	OrgAgents(w http.ResponseWriter, r *http.Request)
 	GetTaskByRef(w http.ResponseWriter, r *http.Request)
 	GetTaskByURL(w http.ResponseWriter, r *http.Request)
 	ClaimTask(w http.ResponseWriter, r *http.Request)
@@ -181,6 +182,12 @@ func mapTaskError(w http.ResponseWriter, err error) bool {
 			Error:   "task-claimed-by-other",
 			Data:    who,
 		})
+	case errors.Is(err, service.ErrAgentNotFound):
+		SendErrorResponse(w, http.StatusBadRequest, err.Error(), "agent-not-found")
+	case errors.Is(err, service.ErrAgentNotYours):
+		SendErrorResponse(w, http.StatusForbidden, err.Error(), "agent-not-yours")
+	case errors.Is(err, service.ErrAssigneeNotMember):
+		SendErrorResponse(w, http.StatusBadRequest, err.Error(), "assignee-not-member")
 	case errors.Is(err, service.ErrBlockerNotFound):
 		SendErrorResponse(w, http.StatusBadRequest, err.Error(), "blocker-not-found")
 	case errors.Is(err, service.ErrBlockerIsSelf):
@@ -1273,6 +1280,21 @@ func (h *taskHandler) GetTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	SendResult(w, http.StatusOK, domain.APIResponse[*domain.TaskDetail]{Success: true, Data: detail})
+}
+
+// OrgAgents: `GET /api/v1/organizations/{id}/agents`, the token identities a
+// task of this organization can be given (command-and-control-669).
+func (h *taskHandler) OrgAgents(w http.ResponseWriter, r *http.Request) {
+	orgID, ok := scopeOrg(w, r, domain.OrgRoleViewer)
+	if !ok {
+		return
+	}
+	agents, err := h.svc.OrgAgents(orgID)
+	if err != nil {
+		SendErrorResponse(w, http.StatusInternalServerError, "Failed to list agents", err.Error())
+		return
+	}
+	SendResult(w, http.StatusOK, domain.APIResponse[[]domain.TaskAgent]{Success: true, Data: agents})
 }
 
 func (h *taskHandler) UpdateTask(w http.ResponseWriter, r *http.Request) {

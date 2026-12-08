@@ -226,6 +226,8 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 		r.Delete("/{id}/attachments/{attachmentId}", h.DeleteAttachment)
 	})
 
+	r.With(middleware.AuthMiddleware).Get("/api/v1/organizations/{id}/agents", h.OrgAgents)
+
 	r.Route("/api/v1/goals", func(r chi.Router) {
 		r.Use(middleware.AuthMiddleware)
 		r.Get("/", goals.List) // ?space=

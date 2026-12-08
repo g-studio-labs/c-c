@@ -167,6 +167,20 @@ pub struct UserSummary {
     pub name: Option<String>,
 }
 
+/// Una identidad de token en una tarea (`domain.TaskAgent`): el nombre del
+/// agente y de quién es el token.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct TaskAgent {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub owner_id: String,
+    #[serde(default)]
+    pub owner_name: String,
+}
+
 /// Quién escribió un comentario: alguien del equipo, el cliente o el sistema.
 /// Espejo de `domain.AgentSignature`: lo escribió un agente con el token de
 /// `of`, y cuál, si lo dijo (command-and-control-522).
@@ -459,6 +473,9 @@ pub struct TaskDetail {
     pub tags: Vec<TaskTag>,
     #[serde(default, deserialize_with = "or_empty")]
     pub assignees: Vec<UserSummary>,
+    /// Las identidades de token a las que se asignó. Sin pintar todavía.
+    #[serde(default, deserialize_with = "or_empty")]
+    pub agents: Vec<TaskAgent>,
     #[serde(default, deserialize_with = "or_empty")]
     pub comments: Vec<TaskComment>,
     #[serde(default, deserialize_with = "or_empty")]

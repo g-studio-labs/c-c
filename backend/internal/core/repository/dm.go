@@ -108,7 +108,7 @@ func (r *DMRepository) list(conversationID string, before time.Time, limit int, 
 	q := r.db.Table("dm_messages m").
 		Select(`m.id, m.conversation_id, m.author_user_id,
 			COALESCE((SELECT `+nombreVisible+` FROM users WHERE id = m.author_user_id), '') AS author_name,
-			m.via, CASE WHEN m.deleted_at IS NULL THEN m.body ELSE '' END AS body,
+			m.via, COALESCE(m.agent_name, '') AS agent_name, CASE WHEN m.deleted_at IS NULL THEN m.body ELSE '' END AS body,
 			m.deleted_at AS withdrawn_at, (m.deleted_at IS NOT NULL AND m.created_via = 'mcp') AS withdrawn_by_agent,
 			m.created_at, m.updated_at,
 			m.reply_to_id, COALESCE((SELECT `+nombreVisible+` FROM users WHERE id = r.author_user_id), '') AS reply_author,

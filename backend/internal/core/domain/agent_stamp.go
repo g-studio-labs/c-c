@@ -17,6 +17,7 @@ import (
 // AgentStampFor sets it from the claims, never from the request body.
 type AgentStamp struct {
 	Name    string `gorm:"type:varchar(60)" json:"-"`
+	TokenID string `gorm:"type:varchar(36)" json:"-"`
 	Role    string `gorm:"type:varchar(40)" json:"role,omitempty"    validate:"omitempty,max=40"`
 	Model   string `gorm:"type:varchar(60)" json:"model,omitempty"   validate:"omitempty,max=60"`
 	Session string `gorm:"type:varchar(80)" json:"session,omitempty" validate:"omitempty,max=80"`
@@ -33,10 +34,11 @@ func AgentStampFor(c *ClaimsJWT, sent *AgentStamp) *AgentStamp {
 		return nil
 	}
 	if sent == nil {
-		return &AgentStamp{Name: c.AgentName}
+		return &AgentStamp{Name: c.AgentName, TokenID: c.AgentTokenID}
 	}
 	return &AgentStamp{
 		Name:    c.AgentName,
+		TokenID: c.AgentTokenID,
 		Role:    strings.TrimSpace(sent.Role),
 		Model:   strings.TrimSpace(sent.Model),
 		Session: strings.TrimSpace(sent.Session),
@@ -83,4 +85,27 @@ func AgentFrom(ctx context.Context) *AgentStamp {
 	}
 	a, _ := ctx.Value(agentKey{}).(*AgentStamp)
 	return a
+}
+
+// MessageAgent names the token identity that wrote a channel or direct line.
+// Copied at write time: renaming the token later does not repaint old lines.
+type MessageAgent struct {
+	Name string `json:"name"`
+}
+
+// MessageAgentOf: the wire form of a stored agent name, nil without one.
+func MessageAgentOf(name string) *MessageAgent {
+	if name == "" {
+		return nil
+	}
+	return &MessageAgent{Name: name}
+}
+
+// StampedAgent: the name and token to store on a line written via `via`, or
+// empty for a person's line.
+func StampedAgent(via string, a *AgentStamp) (name, tokenID string) {
+	if via != ViaMCP || a == nil {
+		return "", ""
+	}
+	return a.Name, a.TokenID
 }
