@@ -3,12 +3,14 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -264,5 +266,160 @@ func TestFillerFollowsAModelSwitch(t *testing.T) {
 	round()
 	if got := vectorRows(t, db); len(got) != 1 || got["e5@2"] != 3 {
 		t.Fatalf("after covering everything only the new model stays: %v", got)
+	}
+}
+
+// fillerRound runs one round and fails the test on an error.
+func fillerRound(t *testing.T, f *EmbeddingFiller) FillRound {
+	t.Helper()
+	r, err := f.Round(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// Once a round finds nothing to do, the next ones skip the pending query
+// (it hashes every unit: 100-200 ms on production's ~4 000) until something
+// it reads changes. Every change that alters a unit or its row must be seen:
+// editing a section, renaming a page or the node a tab is named after,
+// trashing and restoring a page, a new tab, vectors deleted under the
+// filler, a section reconciled alone, a page restored by hand. And every 10
+// minutes (of a fake clock) it looks anyway.
+//
+// Breakages caught: a stamp without doc_sections (the lone section waits),
+// without doc_pages or their deleted_at (the rename, the trash and the hand
+// restore wait), without
+// task_lists (the renamed node's tab lead keeps its old text), without
+// doc_tabs (the new tab waits), without search_embeddings (deleted vectors
+// are not refilled); no 10-minute look.
+func TestAnUnchangedCorpusSkipsThePendingQuery(t *testing.T) {
+	db := fillerDB(t)
+	fake := &fakeEmbedder{model: "e5@1", embedDims: domain.EmbeddingDims}
+	f := NewEmbeddingFiller(repository.NewEmbeddingRepository(db), fake.serve(t))
+	clock := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	f.now = func() time.Time { return clock }
+	docs := repository.NewDocRepository(db)
+	var page domain.DocPage
+	if err := db.Where("title = ?", "Cobranza").First(&page).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	settle := func(step string) {
+		t.Helper()
+		for range 5 {
+			if r := fillerRound(t, f); r.Unchanged {
+				return
+			}
+		}
+		t.Fatalf("%s: the filler never settled", step)
+	}
+	worked := func(step string) {
+		t.Helper()
+		r := fillerRound(t, f)
+		if r.Unchanged || r.Embedded+int(r.Swept) == 0 {
+			t.Fatalf("%s was not seen: %+v", step, r)
+		}
+		settle(step)
+	}
+
+	settle("the first fill")
+	before := fake.calls.Load()
+	if r := fillerRound(t, f); !r.Unchanged {
+		t.Fatalf("an unchanged corpus ran the pending query: %+v", r)
+	}
+	if fake.calls.Load() != before {
+		t.Fatal("an unchanged round called /embed")
+	}
+
+	body := "Cómo cobramos.\n\n## Facturas\n\nEl día 5.\n\n## Recordatorios\n\nA los 15 días."
+	if err := docs.SavePage(&page, nil, &body, "u-1"); err != nil {
+		t.Fatal(err)
+	}
+	worked("editing a section")
+
+	title := "Cobranza y pagos"
+	p, _ := docs.FindPage(page.DocID, page.ID)
+	if err := docs.SavePage(p, &title, nil, "u-1"); err != nil {
+		t.Fatal(err)
+	}
+	worked("renaming the page")
+
+	if _, err := docs.SaveTab("org-1", domain.DocOwnerList, "l", domain.DocOverview, "Resumen de la lista.", "u-1"); err != nil {
+		t.Fatal(err)
+	}
+	worked("a new tab")
+
+	if err := db.Model(&domain.TaskList{}).Where("id = ?", "l").Update("name", "Lista nueva").Error; err != nil {
+		t.Fatal(err)
+	}
+	worked("renaming the node a tab is named after")
+
+	if _, err := docs.TrashPage(page.DocID, page.ID); err != nil {
+		t.Fatal(err)
+	}
+	worked("trashing the page")
+	if err := docs.RestorePage(page.DocID, page.ID); err != nil {
+		t.Fatal(err)
+	}
+	worked("restoring the page")
+
+	// Writes that touch only one table: a section reconciled on its own (the
+	// boot backfill does), and a page restored by hand in SQL.
+	if err := db.Exec(`UPDATE doc_sections SET own_text = 'El día 9.', updated_at = now()
+		WHERE heading = 'Facturas' AND removed_at IS NULL`).Error; err != nil {
+		t.Fatal(err)
+	}
+	worked("a section reconciled without its page")
+	if _, err := docs.TrashPage(page.DocID, page.ID); err != nil {
+		t.Fatal(err)
+	}
+	worked("trashing the page again")
+	if err := db.Exec(`UPDATE doc_pages SET deleted_at = NULL WHERE id = ?`, page.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	worked("a page restored by hand")
+
+	if err := db.Exec(`DELETE FROM search_embeddings WHERE unit = 'lead'`).Error; err != nil {
+		t.Fatal(err)
+	}
+	worked("vectors deleted under the filler")
+
+	clock = clock.Add(10 * time.Minute)
+	if r := fillerRound(t, f); r.Unchanged {
+		t.Fatal("after 10 minutes the pending query must run even with an unchanged stamp")
+	}
+}
+
+// Rounds come every 5 s while there is work, spread out to a minute while
+// there is none, and back to 5 s as soon as one finds work. A failing
+// service backs off to a minute too.
+//
+// Breakages caught: a fixed idle tick; never coming back to 5 s; no cap.
+func TestFillerSpacesIdleRoundsAndComesBackWithWork(t *testing.T) {
+	var s fillSchedule
+	idle, work := FillRound{Unchanged: true}, FillRound{Embedded: 3}
+	var got []time.Duration
+	for range 6 {
+		got = append(got, s.next(idle, nil))
+	}
+	if fmt.Sprint(got) != "[5s 10s 20s 40s 1m0s 1m0s]" {
+		t.Fatalf("idle waits %v", got)
+	}
+	if w := s.next(work, nil); w != fillBusyTick {
+		t.Fatalf("work after idling waits %v, want 5s", w)
+	}
+	if w := s.next(FillRound{Swept: 1}, nil); w != fillBusyTick {
+		t.Fatalf("a sweep waits %v, want 5s", w)
+	}
+	got = got[:0]
+	for range 6 {
+		got = append(got, s.next(FillRound{}, errors.New("down")))
+	}
+	if fmt.Sprint(got) != "[10s 20s 40s 1m0s 1m0s 1m0s]" {
+		t.Fatalf("failure waits %v", got)
+	}
+	if w := s.next(work, nil); w != fillBusyTick {
+		t.Fatalf("work after failures waits %v", w)
 	}
 }

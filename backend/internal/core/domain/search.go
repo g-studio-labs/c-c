@@ -60,6 +60,10 @@ type SearchHit struct {
 	// (command-and-control-595). Un acierto en un comentario nunca trae
 	// fragmento: esto es lo único que dice de él.
 	MatchedIn SearchMatch `json:"matchedIn,omitempty"`
+	// Match: which branch of the hybrid found a doc hit (see FuseRRF). Empty
+	// when the semantic branch did not run: the answer is then exactly the
+	// lexical one. A `semantic` hit may not contain the words searched for.
+	Match SearchBranch `json:"match,omitempty"`
 }
 
 type SearchMatch string
@@ -374,10 +378,13 @@ func searchTermsWith(q string, wholeLast bool) []searchTerm {
 // Se guarda la consulta tal cual (la escribió alguien del equipo con su token)
 // y se poda a los 90 días.
 type SearchMiss struct {
-	ID        string    `gorm:"type:varchar(36);primaryKey" json:"id"`
-	UserID    string    `gorm:"type:varchar(36);index;not null" json:"userId"`
-	OrgID     string    `gorm:"type:varchar(36);index" json:"orgId"`
-	Query     string    `gorm:"type:varchar(200);not null" json:"query"`
+	ID     string `gorm:"type:varchar(36);primaryKey" json:"id"`
+	UserID string `gorm:"type:varchar(36);index;not null" json:"userId"`
+	OrgID  string `gorm:"type:varchar(36);index" json:"orgId"`
+	Query  string `gorm:"type:varchar(200);not null" json:"query"`
+	// Kind: MissNone, MissPartial or MissSemantic (see SearchResults.MissKind).
+	// Rows from before the column read as none.
+	Kind      string    `gorm:"type:varchar(16);not null;default:'none'" json:"kind"`
 	CreatedAt time.Time `gorm:"index" json:"createdAt"`
 }
 
@@ -389,6 +396,8 @@ type SearchMissSummary struct {
 	Count  int       `json:"count"`
 	LastAt time.Time `json:"lastAt"`
 	OrgID  string    `json:"orgId,omitempty"`
+	// Kind of the latest time it failed.
+	Kind string `json:"kind,omitempty"`
 }
 
 // NothingForAnAgent: si no hubo acierto en lo que el MCP enseña (tareas, notas

@@ -207,6 +207,34 @@ func (r *EmbeddingRepository) PendingUnits(model string, n int) ([]domain.Embedd
 	return out, err
 }
 
+// SourceStamp is a cheap fingerprint of everything liveUnitsSQL reads, plus
+// the vector rows themselves. Equal stamps mean the units are the same, so a
+// round that found nothing pending need not run that query again (it hashes
+// every section and body: 100-200 ms with ~4 000 units). It only reads ids,
+// timestamps and short columns, never a body. Every write path stamps
+// updated_at; soft deletes and restores move deleted_at/removed_at, which go
+// in too.
+func (r *EmbeddingRepository) SourceStamp() (string, error) {
+	parts := []string{
+		`(SELECT count(*) || ':' || coalesce(sum(hashtext(id || updated_at::text || coalesce(removed_at::text, ''))), 0) FROM doc_sections)`,
+		`(SELECT count(*) || ':' || coalesce(sum(hashtext(id || updated_at::text || coalesce(deleted_at::text, ''))), 0) FROM doc_pages)`,
+		`(SELECT count(*) || ':' || coalesce(sum(hashtext(id || updated_at::text)), 0) FROM doc_tabs)`,
+		`(SELECT count(*) || ':' || coalesce(sum(hashtext(id || org_id || owner_kind || owner_id)), 0) FROM docs)`,
+		`(SELECT count(*) || ':' || coalesce(sum(hashtext(id || name)), 0) FROM task_spaces)`,
+		`(SELECT count(*) || ':' || coalesce(sum(hashtext(id || name)), 0) FROM task_folders)`,
+		`(SELECT count(*) || ':' || coalesce(sum(hashtext(id || name)), 0) FROM task_lists)`,
+		`(SELECT count(*) || ':' || coalesce(sum(hashtext(id || model || source_hash)), 0) FROM search_embeddings)`,
+	}
+	if r.tableExists("repo_docs") && r.tableExists("git_hub_repos") {
+		parts = append(parts,
+			`(SELECT count(*) || ':' || coalesce(sum(hashtext(id || updated_at::text)), 0) FROM repo_docs)`,
+			`(SELECT count(*) || ':' || coalesce(sum(hashtext(id || org_id || show_docs::text || space_id)), 0) FROM git_hub_repos)`)
+	}
+	var stamp string
+	err := r.db.Raw(`SELECT concat_ws('|', ` + strings.Join(parts, ", ") + `)`).Scan(&stamp).Error
+	return stamp, err
+}
+
 // UpsertEmbedding writes the vector of a unit for a model. Idempotent: the
 // same unit and model overwrite their row.
 func (r *EmbeddingRepository) UpsertEmbedding(model string, u domain.EmbeddingUnit, vec []float32) error {

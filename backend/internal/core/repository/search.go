@@ -696,14 +696,14 @@ func (r *SearchRepository) hasSearchColumn(table string) bool {
 
 // RecordMiss guarda una búsqueda de agente sin aciertos (ver domain.SearchMiss)
 // y poda las de más de 90 días. Best effort: si falla, la búsqueda ya contestó.
-func (r *SearchRepository) RecordMiss(userID, orgID, query string) error {
+func (r *SearchRepository) RecordMiss(userID, orgID, query, kind string) error {
 	// Por caracteres: cortar por bytes puede partir una «ó» y Postgres
 	// rechaza el UTF-8 roto. La columna también cuenta caracteres.
 	if r := []rune(query); len(r) > 200 {
 		query = string(r[:200])
 	}
 	if err := r.db.Create(&domain.SearchMiss{
-		ID: uuid.NewString(), UserID: userID, OrgID: orgID, Query: query,
+		ID: uuid.NewString(), UserID: userID, OrgID: orgID, Query: query, Kind: kind,
 	}).Error; err != nil {
 		return err
 	}
@@ -720,7 +720,8 @@ func (r *SearchRepository) RecordMiss(userID, orgID, query string) error {
 func (r *SearchRepository) Misses(orgID string, unscoped bool, since time.Time, limit int) ([]domain.SearchMissSummary, error) {
 	out := []domain.SearchMissSummary{}
 	q := r.db.Table("search_misses").
-		Select("lower(query) AS query, count(*) AS count, max(created_at) AS last_at, max(org_id) AS org_id").
+		Select(`lower(query) AS query, count(*) AS count, max(created_at) AS last_at, max(org_id) AS org_id,
+			(array_agg(kind ORDER BY created_at DESC))[1] AS kind`).
 		Where("created_at > ?", since)
 	switch {
 	case orgID != "" && unscoped:

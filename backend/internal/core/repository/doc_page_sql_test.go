@@ -510,7 +510,7 @@ func TestASearchMissIsKeptForNinetyDays(t *testing.T) {
 	f.db.Create(&vieja)
 	f.db.Create(&reciente)
 	// 199 letras y una «ó» justo en el corte: por bytes saldría UTF-8 roto.
-	if err := s.RecordMiss("u", "o1", "cómo despliego "+strings.Repeat("x", 184)+"óóó"); err != nil {
+	if err := s.RecordMiss("u", "o1", "cómo despliego "+strings.Repeat("x", 184)+"óóó", domain.MissNone); err != nil {
 		t.Fatal(err)
 	}
 	var left []domain.SearchMiss

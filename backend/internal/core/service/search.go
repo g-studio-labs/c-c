@@ -1,11 +1,13 @@
 package service
 
 import (
+	"context"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/guz-studio/cac/backend/internal/core/domain"
+	lg "github.com/guz-studio/cac/backend/internal/core/logger"
 	"github.com/guz-studio/cac/backend/internal/core/repository"
 )
 
@@ -13,6 +15,8 @@ type SearchService struct {
 	repo *repository.SearchRepository
 	// orgWorkers: cuántas orgs se buscan a la vez en SearchOrgs.
 	orgWorkers int
+	// sem: the semantic branch; nil keeps search exactly lexical.
+	sem *SemanticSearch
 }
 
 // searchOrgWorkers: el tope de orgs a la vez. Cada una son cuatro o cinco
@@ -22,6 +26,32 @@ const searchOrgWorkers = 4
 
 func NewSearchService(repo *repository.SearchRepository) *SearchService {
 	return &SearchService{repo: repo, orgWorkers: searchOrgWorkers}
+}
+
+// WithSemantic turns on the hybrid (see SemanticSearchFromEnv). nil leaves
+// search lexical only.
+func (s *SearchService) WithSemantic(sem *SemanticSearch) *SearchService {
+	s.sem = sem
+	return s
+}
+
+// queryVector: the query's vector, asked once per search and shared by every
+// org. nil when there is none: then every org answers lexically, exactly as
+// without the branch.
+type queryVector struct {
+	model string
+	vec   []float32
+}
+
+func (s *SearchService) queryVector(query string, p searchPlan) *queryVector {
+	if s.sem == nil || p.id != "" || p.strict == "" || !s.repo.HasVectors() {
+		return nil
+	}
+	model, vec, ok := s.sem.gate.QueryVector(context.Background(), query)
+	if !ok {
+		return nil
+	}
+	return &queryVector{model: model, vec: vec}
 }
 
 // Search asks each source separately and hands back the answers still apart.
@@ -44,7 +74,7 @@ func (s *SearchService) SearchWith(query, orgID, userID string, limit int, opts 
 		limit = 8
 	}
 	p := s.plan(query, opts)
-	out, err := s.searchWith(query, p, orgID, userID, limit, opts, true)
+	out, err := s.searchWith(query, p, s.queryVector(query, p), orgID, userID, limit, opts, true)
 	if err != nil || !out.NothingForAnAgent() || p.loose == "" {
 		return out, err
 	}
@@ -92,7 +122,7 @@ func (s *SearchService) plan(query string, opts domain.SearchOptions) searchPlan
 // searchWith: la primera vuelta en una organización. `notes`: si se buscan
 // las notas aquí; SearchOrgs las busca una vez aparte, porque son de la
 // persona y no de la org.
-func (s *SearchService) searchWith(query string, p searchPlan, orgID, userID string, limit int, opts domain.SearchOptions, notes bool) (domain.SearchResults, error) {
+func (s *SearchService) searchWith(query string, p searchPlan, qv *queryVector, orgID, userID string, limit int, opts domain.SearchOptions, notes bool) (domain.SearchResults, error) {
 	var out domain.SearchResults
 	out.Tasks, out.Notes = []domain.SearchHit{}, []domain.SearchHit{}
 	out.People, out.Messages, out.DMs = []domain.SearchHit{}, []domain.SearchHit{}, []domain.SearchHit{}
@@ -135,7 +165,7 @@ func (s *SearchService) searchWith(query string, p searchPlan, orgID, userID str
 			return out, err
 		}
 	}
-	if out.Docs, err = s.repo.DocsTS(query, p.strict, orgID, limit); err != nil {
+	if out.Docs, err = s.docs(query, p, qv, orgID, limit); err != nil {
 		return out, err
 	}
 	if len(p.refs) > 0 {
@@ -147,6 +177,25 @@ func (s *SearchService) searchWith(query string, p searchPlan, orgID, userID str
 	return out, nil
 }
 
+// docs: the lexical doc hits, fused with the semantic ones when there is a
+// query vector. A failing semantic branch answers lexically, never an error.
+func (s *SearchService) docs(query string, p searchPlan, qv *queryVector, orgID string, limit int) ([]domain.SearchHit, error) {
+	if qv == nil || orgID == "" {
+		return s.repo.DocsTS(query, p.strict, orgID, limit)
+	}
+	lexical, err := s.repo.DocsTS(query, p.strict, orgID, SemanticDepth)
+	if err != nil {
+		return nil, err
+	}
+	semantic, err := s.repo.DocsVector(orgID, qv.model, qv.vec, s.sem.minSim, SemanticDepth)
+	if err != nil {
+		lg.Warn("search: semantic branch failed, lexical only: " + err.Error())
+		semantic = nil
+	}
+	codeFirst := domain.LooksLikeCode(query) || len(p.refs) > 0
+	return domain.FuseRRF(lexical, semantic, codeFirst, limit), nil
+}
+
 // refsFirst: lo que cita la referencia, y detrás lo que encontró el texto
 // completo, sin repetir. Un acierto repetido se queda en su sitio de la
 // referencia y toma el fragmento del texto, que sólo sale de lo que la valla
@@ -155,7 +204,11 @@ func refsFirst(refs, text []domain.SearchHit, limit int) []domain.SearchHit {
 	key := func(h domain.SearchHit) string { return string(h.Kind) + ":" + h.ID + "|" + h.Link }
 	at := map[string]int{}
 	out := make([]domain.SearchHit, 0, len(refs)+len(text))
+	hybrid := len(text) > 0 && text[0].Match != ""
 	for _, h := range refs {
+		if hybrid && h.Match == "" {
+			h.Match = domain.BranchLexical
+		}
 		at[key(h)] = len(out)
 		out = append(out, h)
 	}
@@ -253,13 +306,14 @@ func (s *SearchService) SearchOrgsWith(query string, orgIDs []string, userID str
 	if len(orgIDs) == 0 || len(strings.TrimSpace(query)) < 2 {
 		return out, nil
 	}
-	notes, err := s.searchWith(query, p, "", userID, limit, domain.SearchForAgent(), true)
+	qv := s.queryVector(query, p)
+	notes, err := s.searchWith(query, p, nil, "", userID, limit, domain.SearchForAgent(), true)
 	if err != nil {
 		return out, err
 	}
 	merge(&out.Notes, seen["notes"], notes.Notes)
 	results, err := eachOrg(orgIDs, s.orgWorkers, func(org string) (domain.SearchResults, error) {
-		return s.searchWith(query, p, org, userID, limit, opts, false)
+		return s.searchWith(query, p, qv, org, userID, limit, opts, false)
 	})
 	if err != nil {
 		return out, err
@@ -323,11 +377,14 @@ func eachOrg(orgIDs []string, workers int, search func(org string) (domain.Searc
 
 // RecordMiss: ver domain.SearchMiss. Una consulta demasiado corta para buscar
 // no cuenta: no buscó, así que tampoco falló.
-func (s *SearchService) RecordMiss(userID, orgID, query string) error {
+func (s *SearchService) RecordMiss(userID, orgID, query, kind string) error {
 	if domain.SearchTSQuery(query) == "" || len([]rune(strings.TrimSpace(query))) < 2 {
 		return nil
 	}
-	return s.repo.RecordMiss(userID, orgID, strings.TrimSpace(query))
+	if kind == "" {
+		kind = domain.MissNone
+	}
+	return s.repo.RecordMiss(userID, orgID, strings.TrimSpace(query), kind)
 }
 
 // Misses: ver SearchRepository.Misses. `days` entre 1 y 90 (lo que se guarda).
