@@ -3261,7 +3261,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "install_skill",
-            "description": "Install (or update) the cac skills for Claude Code on this machine: cac-work (how to find a repository's place in cac, read its docs before starting, register the work as a task, record decisions and keep it all up to date), cac-consolidar (the weekly pass that proposes what to promote, record or retire), cac-catch-up (the catch-up that brings into a space what happened outside, in Jira and Notion, since the last time), cac-listen (how to listen to cac without losing events and what to do with each one) cac-goal (the three roles of a goal: coordinator, worker, verifier), and cac-tablero (tidy the board: close what shipped, find related and duplicate tasks, group them by deliverable). Writes six fixed files, skills/cac-work/SKILL.md, skills/cac-consolidar/SKILL.md, skills/cac-catch-up/SKILL.md, skills/cac-listen/SKILL.md, skills/cac-goal/SKILL.md and skills/cac-tablero/SKILL.md in the Claude Code config folder, with the text shipped inside this MCP server — nothing is downloaded. ASK THE USER FIRST; call it only when they agreed. It takes effect in the next session. Needs no scope; it never touches cac.",
+            "description": "Install (or update) the cac skills for Claude Code on this machine: cac-work (how to find a repository's place in cac, read its docs before starting, register the work as a task, record decisions and keep it all up to date), cac-consolidar (the weekly pass that proposes what to promote, record or retire), cac-catch-up (the catch-up that brings into a space what happened outside, in Jira and Notion, since the last time), cac-listen (how to listen to cac without losing events and what to do with each one), cac-goal (the three roles of a goal: coordinator, worker, verifier), and cac-tablero (tidy the board: close what shipped, find related and duplicate tasks, group them by deliverable). Writes six fixed files, skills/cac-work/SKILL.md, skills/cac-consolidar/SKILL.md, skills/cac-catch-up/SKILL.md, skills/cac-listen/SKILL.md, skills/cac-goal/SKILL.md and skills/cac-tablero/SKILL.md in the Claude Code config folder, with the text shipped inside this MCP server — nothing is downloaded. ASK THE USER FIRST; call it only when they agreed. It takes effect in the next session. Needs no scope; it never touches cac.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -4033,7 +4033,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "create_request",
-            "description": "BEFORE ASKING, classify_action: classes 1 and 2 are not asked for, you do them and log them with record_action; only class 3 (an internal owner) and class 4 (a person's approval, with `context`) are requests, and the server, not you, picks the class and who gets it (`action`, `surface`, `minClass` and `context` say what and why). Leave a request for a person on a task, when you need them and cannot go on alone: it waits in their «Por atender» inbox in the app (with a notification) and survives this session. Returns its short `code` (req-…): tell the user, who can answer with a button or here. Kinds and their `body`: approve_message {draft: the exact text, destination, destinationUrl?} — you may only publish the approved `finalText`; test {url?, steps[], expected}; decide {question?, options: 2-4 of {label, consequence, recommended?}} — the recommended one goes first; run {command, where, expected, undo?} — ONLY for a command the person pastes and runs; for something to do BY HAND (create an organization in a provider's panel, click through a settings page) use run with `steps[]` instead of `command`: {steps[], where (the screen or panel), expected, undo?}, shown as a numbered list that asks for an optional note, not command output; obtain {what, from}. One request goes to ONE person; for two people, make two. FILES: when the person has to paste or run a file you wrote (apply.sql, restore.sql), ATTACH it with `files` instead of writing «paste all of /path/apply.sql»: its content travels with the request and the app shows it with a «Copy apply.sql» button next to the command (role apply) or under undo (role undo). Never name a file by its bare name (apply.sql): write its ABSOLUTE path or attach it. Links are clickable in the app: write full URLs (https://…), ABSOLUTE file paths (/home/…, ~/…, C:\\…) and cac links (/app/tasks?task=…) in any text field; never relative paths, one path per mention, no wrapping quotes needed. Then park the task and follow it with wait_request or get_request. Needs `tasks:write`.",
+            "description": "BEFORE ASKING, classify_action: classes 1 and 2 are not asked for, you do them and log them with record_action; only class 3 (an internal owner) and class 4 (a person's approval, with `context`) are requests, and the server, not you, picks the class and who gets it (`action`, `surface`, `minClass` and `context` say what and why). Leave a request for a person on a task, when you need them and cannot go on alone: it waits in their «Por atender» inbox in the app (with a notification) and survives this session. Returns its short `code` (req-…): tell the user, who can answer with a button or here. Kinds and their `body`: approve_message {draft: the exact text, destination, destinationUrl?} — you may only publish the approved `finalText`; test {url?, steps[], expected}; decide {question?, options: 2-4 of {label, consequence, recommended?}} — the recommended one goes first; run {command, where, expected, undo?} — ONLY for a command the person pastes and runs; for something to do BY HAND (create an organization in a provider's panel, click through a settings page) use run with `steps[]` instead of `command`: {steps[], where (the screen or panel), expected, undo?}, shown as a numbered list that asks for an optional note, not command output; obtain {what, from}. One request goes to ONE person; for two people, make two. FILES: when the person has to paste or run a file you wrote (apply.sql, restore.sql), ATTACH it with `files` instead of writing «paste all of /path/apply.sql»: its content travels with the request and the app shows it with a «Copy apply.sql» button next to the command (role apply) or under undo (role undo). Never name a file by its bare name (apply.sql): write its ABSOLUTE path or attach it. Links are clickable in the app: write full URLs (https://…), ABSOLUTE file paths (/home/…, ~/…, C:\\…) and cac links (/app/tasks?task=…) in any text field; never relative paths, one path per mention, no wrapping quotes needed. In `enforce`, class 3 goes to the task's or module's owner (in shadow, to whom you ask); a question to the client (`question.client`) goes out only with `context.changesWhatClientSeesOrPays: true` and its why, else it is rerouted to class 3 (decide-internally); a class 4 needs `context` with why, ifYes and ifNo (400 request-context-missing without them); and a class 4 towards TCG or a client is answered by the person in the app, never from a session (403 answer-in-person): give them the link and wait with wait_request. Then park the task and follow it with wait_request or get_request. Needs `tasks:write`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -4131,7 +4131,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "classify_action",
-            "description": "Ask the authority map what an action is BEFORE you ask a person for it: its class (1 act alone, 2 act and tell, 3 ask the internal owner, 4 a person's approval), who it goes to, the rule and why. Classes 1 and 2 are not requested: do them and log them with record_action. Class 3 and 4 go with create_request (class 4 with `context`: why, ifYes, ifNo). An action the map does not know is class 4 for the token's owner. `mode` says whether the organization only measures (shadow) or applies the map (enforce). Read-only; it needs no scope beyond being a member. The map itself is changed by a person in the app, never from here.",
+            "description": "Ask the authority map what an action is BEFORE you ask a person for it: its class (1 act alone, 2 act and tell, 3 ask the internal owner, 4 a person's approval), who it goes to, the rule and why. Classes 1 and 2 are not requested: do them and log them with record_action. Class 3 and 4 go with create_request (class 4 with `context`: why, ifYes, ifNo). An action the map does not know is class 4 for the token's owner. `mode` says whether the organization only measures (shadow) or applies the map (enforce). Read-only; it needs no scope beyond being a member. Class 2 needs a backup first, then the act, then a read that it took, and record_action with `backup`, `revert` and `verified`. In `enforce`, asking for class 1 or 2 is refused (422 request-not-needed: do it and log it), and record_action of a class 3 or 4 is refused (422 action-needs-request: ask). In shadow nothing is refused: the class is only saved to measure, and the rerouting, the relay and the 403 answer-in-person apply only in `enforce`. The map itself is changed by a person in the app, never from here.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -10982,7 +10982,7 @@ mod tests {
     /// palabra «link»/«enlace»/«compartir» de la descripción; callar que se
     /// comparte desde la página de arriba o que la portada no se comparte;
     /// que las otras dos herramientas de enlaces no digan «document»; sacar
-    /// `share_doc_page` de las instrucciones o de la skill.
+    /// `share_doc_page` de las instrucciones.
     #[test]
     fn sharing_a_document_is_discoverable() {
         let defs = annotate(tool_defs());
@@ -10996,6 +10996,7 @@ mod tests {
             assert!(said.contains("document") && said.contains("link"), "{name}: {said}");
         }
         assert!(instructions(None).contains("share_doc_page"));
+        assert!(said.contains("docs:share"), "{said}");
     }
 
     /// Leer una página (y el árbol) trae la pista con los ids que se leyeron,
@@ -13950,6 +13951,7 @@ mod tests {
             ("mirrored in the cac task in the same turn", "**en el mismo turno**"),
             ("get_related shows what it unblocks", "**Al cerrar o publicar, mira qué destraba:**"),
             ("search and get_related to see what it relates to", "**Antes de crear, mira con qué se relaciona:**"),
+            ("comments since the handoff", "comentarios posteriores a `since`"),
             ("the board pass", "cac-tablero"),
             ("what you left in cac", "qué dejaste en cac"),
         ] {
@@ -13962,7 +13964,7 @@ mod tests {
     /// existe, se instala y ordena sin escribir antes del sí (command-and-control-686).
     ///
     /// Roturas que atrapa: quitar de cac-work la regla de buscar relacionadas al
-    /// crear o al cerrar; pasarse de 150 líneas; que cac-tablero deje de
+    /// crear o al cerrar; pasarse de 120 líneas; que cac-tablero deje de
     /// instalarse; que escriba sin aprobación.
     #[test]
     fn the_work_skill_relates_tasks_and_stays_short_and_the_board_skill_ships() {
@@ -13970,7 +13972,7 @@ mod tests {
             assert!(WORK_SKILL.contains(needle), "cac-work ya no dice {needle}");
         }
         let lines = WORK_SKILL.lines().count();
-        assert!(lines <= 150, "cac-work tiene {lines} líneas: lo que no es del ciclo va a otra skill");
+        assert!(lines <= 120, "cac-work tiene {lines} líneas: lo que no es del ciclo va a otra skill");
         assert!(BOARD_SKILL.starts_with("---\nname: cac-tablero\n"));
         assert!(BOARD_SKILL.contains("sólo escribe lo que el usuario apruebe"));
         let d = skills_tmp("board");
@@ -13982,6 +13984,58 @@ mod tests {
             assert!(defs.as_array().unwrap().iter().any(|x| x["name"] == t), "cac-tablero nombra {t}, que no existe");
         }
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// Toda herramienta que cac-work o cac-tablero nombran entre comillas
+    /// existe en el catálogo del servidor.
+    ///
+    /// Roturas que atrapa: nombrar una herramienta que no existe o que se
+    /// renombró (`update_task` con `parentId` era un ejemplo); sacar una del
+    /// catálogo sin tocar las skills.
+    #[test]
+    fn every_tool_the_work_and_board_skills_name_exists() {
+        let defs = tool_defs();
+        let known: Vec<&str> = defs.as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+        let not_tools = ["in_progress"];
+        let mut checked = 0;
+        for (skill, text) in [("cac-work", WORK_SKILL), ("cac-tablero", BOARD_SKILL)] {
+            for (i, piece) in text.split('`').enumerate() {
+                if i % 2 == 0 { continue; }
+                let name = piece.trim_start_matches("mcp__cac__");
+                let snake = !name.is_empty() && name.contains('_') && name.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+                if (snake || piece.starts_with("mcp__cac__")) && name != "*" && !not_tools.contains(&name) {
+                    assert!(known.contains(&name), "{skill} nombra `{piece}`, que no está en el catálogo");
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked >= 15, "sólo se comprobaron {checked} nombres: ¿cambió el formato de las skills?");
+        for plain in ["search", "remember", "get_context"] {
+            assert!(known.contains(&plain), "{plain}");
+        }
+    }
+
+    /// Las reglas de clasificar antes de pedir viven en las descripciones de
+    /// las herramientas (command-and-control-605), no en cac-work.
+    ///
+    /// Roturas que atrapa: quitar de `classify_action`, `create_request`,
+    /// `record_action` o `answer_request` cualquiera de las reglas: que 1 y 2
+    /// no se piden, el respaldo/reversa/lectura de la clase 2, que en sombra
+    /// no cambia nada, la regla de TCG, el contexto de la clase 4 y el
+    /// `answer-in-person`.
+    #[test]
+    fn the_tool_descriptions_teach_to_classify_before_asking() {
+        let defs = tool_defs();
+        let said = |name: &str| tool(&defs, name)["description"].as_str().unwrap().to_string();
+        for needle in ["request-not-needed", "action-needs-request", "`backup`", "`revert`", "`verified`", "In shadow nothing is refused", "only in `enforce`"] {
+            assert!(said("classify_action").contains(needle), "classify_action ya no dice {needle}");
+        }
+        for needle in ["classify_action", "changesWhatClientSeesOrPays", "decide-internally", "request-context-missing", "answer-in-person", "in shadow, to whom you ask", "wait_request"] {
+            assert!(said("create_request").contains(needle), "create_request ya no dice {needle}");
+        }
+        assert!(said("record_action").contains("`backup`") && said("record_action").contains("`verified`"));
+        assert!(said("answer_request").contains("answer-in-person"));
+        assert!(!WORK_SKILL.contains("classify_action"), "la sección de clasificar ya no vive en cac-work");
     }
 
     /// Una carpeta de skills desechable por prueba.
