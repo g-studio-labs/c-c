@@ -93,12 +93,23 @@ jobs:
             ${{ env.IMAGE }}:latest
             ${{ env.IMAGE }}:sha-${{ github.sha }}
 
+  # The invented search exam against the image just built, before it reaches
+  # gstd (command-and-control-693).
+  exam:
+    needs: build-push
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/search-exam.yml
+    with:
+      embedder-tag: sha-${{ github.sha }}
+
   deploy-gstd:
     # Sólo con GSTD_DEPLOY y nunca en un pull_request: el repo es público y
     # este job corre dentro de gstd.
     if: vars.GSTD_DEPLOY == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: gstd
-    needs: build-push
+    needs: [build-push, exam]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/gstd-kubectl

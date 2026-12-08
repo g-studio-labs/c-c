@@ -1,0 +1,94 @@
+name: search-exam
+
+# The search exam (command-and-control-693): an invented corpus against the
+# real embedding image and a pgvector Postgres. It runs on ubuntu-latest and
+# not on gstd on purpose: a new workflow on gstd must first be added to the
+# runner group's list (incident 262461f4), and the repo is public.
+on:
+  pull_request:
+    paths:
+      - "backend/internal/core/**/search*"
+      - "backend/internal/core/**/embedding*"
+      - "backend/internal/core/service/testdata/search_exam/**"
+      - "backend/internal/adapters/embedder/**"
+      - "embedder/**"
+      - ".github/workflows/search-exam.yml"
+  push:
+    branches: [main]
+    paths:
+      - "backend/internal/core/**/search*"
+      - "backend/internal/core/**/embedding*"
+      - "backend/internal/core/service/testdata/search_exam/**"
+      - "backend/internal/adapters/embedder/**"
+      - ".github/workflows/search-exam.yml"
+  # embedder.yml calls it with the image it just built, before the deploy: a
+  # model or service change that breaks the exam does not reach gstd. It does
+  # not hold back the backend deploy, so the two stay uncoupled.
+  workflow_call:
+    inputs:
+      embedder-tag:
+        type: string
+        default: latest
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  exam:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.1-pg18
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: cac
+          POSTGRES_INITDB_ARGS: "--locale=C --encoding=UTF8"
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+      embedder:
+        image: ghcr.io/g-studio-labs/c-c/embedder:${{ inputs.embedder-tag || 'latest' }}
+        credentials:
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+        ports:
+          - 8080:8080
+        # The image's own check, so the job starts once the model is loaded.
+        options: >-
+          --health-cmd "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/readyz', timeout=4).status == 200 else 1)\""
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
+          --health-start-period 20s
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          check-latest: true
+          cache-dependency-path: backend/go.sum
+
+      # With EMBEDDER_URL set a service that does not answer fails the exam,
+      # it does not skip it: a green here has run it.
+      - name: Exam
+        working-directory: backend
+        env:
+          DB_HOST: localhost
+          DB_PORT: "5432"
+          DB_USER: postgres
+          DB_PASSWORD: postgres
+          DB_NAME: cac
+          DB_SSLMODE: disable
+          EMBEDDER_URL: http://localhost:8080
+        run: go test ./internal/core/service -run '^TestSearchExam$' -count=1 -v

@@ -37,9 +37,15 @@ const (
 	// Spanish paraphrases 0.88-0.91, English questions 0.83-0.85, junk
 	// 0.76-0.79, but an off-topic Spanish phrase reached 0.83. 0.82 lets
 	// every right answer in and keeps 5 of 6 junk queries out; what slips
-	// through is recorded as a `semantic` miss, so it stays visible. 693a
-	// calibrates it on the invented exam; change it with
-	// SEARCH_SEMANTIC_MIN_SIM in backend/k8s/2-deployment.yaml (no build).
+	// through is recorded as a `semantic` miss, so it stays visible.
+	//
+	// Calibrated by 693a on the invented exam (search_exam_test.go: 24
+	// natural/English queries, 8 junk): right answers found in the top 5 and
+	// junk queries answered, per floor: 0.78 21/5, 0.80 20/5, 0.81 19/2,
+	// 0.82 20/1, 0.83 18/1, 0.84 16/0, 0.86 13/0. 0.82 stays: 0.84 closes
+	// the last leak (gibberish with digits) at the price of 4 right answers
+	// out of 24. Change it with SEARCH_SEMANTIC_MIN_SIM in
+	// backend/k8s/2-deployment.yaml (no build).
 	DefaultSemanticMinSim = 0.82
 	// SemanticDepth: how deep each branch goes before the fusion.
 	SemanticDepth = 30

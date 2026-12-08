@@ -241,6 +241,26 @@ func (f *fakeSemantic) setMode(m string) { f.mu.Lock(); f.mode = m; f.mu.Unlock(
 //   - «Tipo de cambio» names d-039 in its title, «Notas» only in its body.
 func hybridDB(t *testing.T) *gorm.DB {
 	t.Helper()
+	db := vectorSearchDB(t, "cac_test_search_hybrid")
+	docs := repository.NewDocRepository(db)
+	for _, p := range []domain.CreateDocPageRequest{
+		{Title: "Cobranza", Body: "## Facturas\n\nLas facturas se emiten el día primero.\n\n## Recordatorios\n\nA los quince días se avisa."},
+		{Title: "Proveedores", Body: "Los proveedores se pagan los viernes."},
+		{Title: "Tipo de cambio d-039", Body: "La regla d-039 fija el tipo de cambio del mes."},
+		{Title: "Notas", Body: "Apuntes sueltos; ver d-039 más adelante."},
+		{Title: "Cierre", Body: "El cierre contable del mes."},
+	} {
+		if _, err := docs.CreatePage("org-1", domain.DocOwnerList, "l1", p, "u-1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return db
+}
+
+// vectorSearchDB: an empty throwaway database with every table a search reads, the
+// search indexes and the embeddings table, and three orgs with a list each.
+func vectorSearchDB(t *testing.T, name string) *gorm.DB {
+	t.Helper()
 	if repository.GetEnv("DB_HOST", "") == "" {
 		t.Skip("no database configured")
 	}
@@ -254,7 +274,6 @@ func hybridDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("DB_HOST is set but the database does not answer (a skipped test is not a green one): %v", err)
 	}
-	const name = "cac_test_search_hybrid"
 	admin.Exec("DROP DATABASE IF EXISTS " + name + " WITH (FORCE)")
 	if err := admin.Exec("CREATE DATABASE " + name).Error; err != nil {
 		t.Fatalf("DB_HOST is set but a throwaway database cannot be created: %v", err)
@@ -299,18 +318,6 @@ func hybridDB(t *testing.T) *gorm.DB {
 			if err := db.Exec(s).Error; err != nil {
 				t.Fatal(err)
 			}
-		}
-	}
-	docs := repository.NewDocRepository(db)
-	for _, p := range []domain.CreateDocPageRequest{
-		{Title: "Cobranza", Body: "## Facturas\n\nLas facturas se emiten el día primero.\n\n## Recordatorios\n\nA los quince días se avisa."},
-		{Title: "Proveedores", Body: "Los proveedores se pagan los viernes."},
-		{Title: "Tipo de cambio d-039", Body: "La regla d-039 fija el tipo de cambio del mes."},
-		{Title: "Notas", Body: "Apuntes sueltos; ver d-039 más adelante."},
-		{Title: "Cierre", Body: "El cierre contable del mes."},
-	} {
-		if _, err := docs.CreatePage("org-1", domain.DocOwnerList, "l1", p, "u-1"); err != nil {
-			t.Fatal(err)
 		}
 	}
 	return db
