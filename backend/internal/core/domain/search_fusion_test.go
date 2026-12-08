@@ -92,10 +92,15 @@ func TestAHitFoundByBothKeepsTheLexicalSnippet(t *testing.T) {
 	lex := docHit("p")
 	lex.Snippet, lex.Section = "las **facturas** salen", "Facturas"
 	sem := docHit("p")
-	sem.Snippet, sem.Section = "Recordatorios: a los 15 días", "Recordatorios"
+	sem.Snippet, sem.Section, sem.Similarity = "Recordatorios: a los 15 días", "Recordatorios", 0.87
 	got := FuseRRF([]SearchHit{lex}, []SearchHit{sem}, false, 5)
 	if got[0].Snippet != lex.Snippet || got[0].Section != "Facturas" {
 		t.Fatalf("kept %+v", got[0])
+	}
+	// The search exam prints it: without the copy a hit found by both reads
+	// as if the semantic branch had not seen it.
+	if got[0].Similarity != 0.87 {
+		t.Fatalf("a hit found by both lost the semantic similarity: %v", got[0].Similarity)
 	}
 }
 
