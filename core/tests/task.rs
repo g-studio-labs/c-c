@@ -549,14 +549,19 @@ async fn rig_with_choices() -> Rig {
     task["task"]["orgId"] = json!("o1");
     task["tags"] = json!([{ "id": "tag-old", "orgId": "o9", "name": "Vieja", "color": "#f00" }]);
     task["assignees"] = json!([{ "id": "u1", "username": "ana", "name": "Ana Pérez" }]);
-    task["agents"] = json!([{ "id": "tk-old", "name": "foundry-ana", "ownerId": "u1", "ownerName": "Ana Pérez" }]);
+    task["agents"] = json!([
+        { "id": "tk-old", "name": "foundry-ana", "ownerId": "u1", "ownerName": "Ana Pérez" },
+        { "id": "tk-luis", "name": "foundry-luis", "ownerId": "u2", "ownerName": "luis" },
+    ]);
     mount_task(&rig.server, "t1", task).await;
     mount_columns(&rig.server).await;
     Mock::given(method("GET"))
         .and(path("/api/v1/organizations/o1/agents"))
         .respond_with(ok(json!([
             { "id": "tk-old", "name": "foundry-ana", "ownerId": "u1", "ownerName": "Ana Pérez" },
-            { "id": "tk-new", "name": "foundry-luis", "ownerId": "u2", "ownerName": "luis" },
+            { "id": "tk-new", "name": "foundry-ana2", "ownerId": "u1", "ownerName": "Ana Pérez" },
+            { "id": "tk-luis", "name": "foundry-luis", "ownerId": "u2", "ownerName": "luis" },
+            { "id": "tk-zoe", "name": "foundry-zoe", "ownerId": "u3", "ownerName": "zoe" },
         ])))
         .mount(&rig.server)
         .await;
@@ -696,12 +701,15 @@ async fn a_touch_sends_the_whole_list() {
 }
 
 /// Los agentes se ofrecen aparte de las personas, con su dueño, y dárselos a
-/// una tarea manda `agentIds` con la lista entera, no `assigneeIds`.
+/// una tarea manda `agentIds` con la lista entera, no `assigneeIds`. Sólo se
+/// ofrecen y se quitan los de quien mira: el servidor contesta 403
+/// `agent-not-yours` a cualquier otro.
 ///
 /// Roturas que atrapa: mezclar agentes con personas en una misma lista; no
 /// pedir la lista de la organización de la tarea; perder al agente que la
 /// tarea ya tiene pero nadie ofrece; mandar sólo el nuevo (quitaría el que
-/// había); usar la ruta de personas para un agente.
+/// había); usar la ruta de personas para un agente; ofrecer el agente de otro
+/// miembro; dejar quitar el agente ajeno que la tarea ya lleva, o esconderlo.
 #[tokio::test]
 async fn agents_are_offered_apart_and_handed_over_by_id() {
     let rig = rig_with_choices().await;
@@ -713,21 +721,25 @@ async fn agents_are_offered_apart_and_handed_over_by_id() {
         .await;
     let tasks = rig.core.tasks();
 
-    let offered: Vec<_> = tasks.agent_choices().into_iter().map(|c| (c.id, c.name, c.owner_name, c.chosen)).collect();
+    let offered: Vec<_> = tasks.agent_choices().into_iter().map(|c| (c.id, c.name, c.owner_name, c.chosen, c.mine)).collect();
     assert_eq!(
         offered,
         [
-            ("tk-old".to_string(), "foundry-ana".to_string(), "Ana Pérez".to_string(), true),
-            ("tk-new".to_string(), "foundry-luis".to_string(), "luis".to_string(), false),
+            ("tk-old".to_string(), "foundry-ana".to_string(), "Ana Pérez".to_string(), true, true),
+            ("tk-new".to_string(), "foundry-ana2".to_string(), "Ana Pérez".to_string(), false, true),
+            ("tk-luis".to_string(), "foundry-luis".to_string(), "luis".to_string(), true, false),
         ]
     );
     assert!(tasks.assignee_choices().iter().all(|person| !person.name.starts_with("foundry")));
 
+    let refused = tasks.toggle_agent("tk-luis").await.expect_err("no es suyo");
+    assert!(matches!(refused, cac_core::ApiError::Server { ref code, .. } if code == "agent-not-yours"), "{refused:?}");
+    tasks.toggle_agent("tk-zoe").await.expect_err("ni se ofrece");
     tasks.toggle_agent("tk-new").await.expect("se le dio");
     tasks.toggle_agent("tk-old").await.expect("se le quitó");
     assert_eq!(
         requests_to(&rig.server, "PATCH", "/tasks/t1").await,
-        [json!({ "agentIds": ["tk-old", "tk-new"] }), json!({ "agentIds": [] })]
+        [json!({ "agentIds": ["tk-old", "tk-luis", "tk-new"] }), json!({ "agentIds": ["tk-luis"] })]
     );
 }
 

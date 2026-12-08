@@ -1910,6 +1910,7 @@ impl TaskView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let agents_label = tr(cx, "work:task.agents");
+        let agents: Vec<_> = agents.into_iter().filter(|agent| agent.mine).collect();
         let view = cx.entity().downgrade();
         Button::new(id).ghost().p_0().h_auto().child(face).dropdown_menu(move |mut menu, _, _| {
             for choice in choices.clone() {
@@ -2265,15 +2266,17 @@ impl TaskView {
                 .tooltip(move |window, cx| Tooltip::new(owner.clone()).build(window, cx))
                 .child(Icon::new(Lucide::Bot).size_3())
                 .child(agent.name.clone())
-                .child(
-                    div()
-                        .id(SharedString::from(format!("task-unassign-agent-{}", agent.id)))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, window, cx| this.toggle_agent(id.clone(), window, cx)))
-                        .child(Icon::new(Lucide::X).size_3())
-                        .tooltip(move |window, cx| Tooltip::new(remove.clone()).build(window, cx))
-                        .test_support(),
-                )
+                .when(agent.mine, |pill| {
+                    pill.child(
+                        div()
+                            .id(SharedString::from(format!("task-unassign-agent-{}", agent.id)))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, window, cx| this.toggle_agent(id.clone(), window, cx)))
+                            .child(Icon::new(Lucide::X).size_3())
+                            .tooltip(move |window, cx| Tooltip::new(remove.clone()).build(window, cx))
+                            .test_support(),
+                    )
+                })
                 .test_support()
                 .into_any_element()
         });
@@ -2636,6 +2639,7 @@ impl TaskView {
                     .text_color(muted)
                     .child(
                         div()
+                            .id(SharedString::from(format!("comment-author-{}", comment.id)))
                             .flex()
                             .flex_none()
                             .items_center()
@@ -2645,6 +2649,9 @@ impl TaskView {
                             // Lo anotó un agente: lleva su icono, y el
                             // nombre ya dice de quién es.
                             .when(comment.agent, |this| this.child(Icon::new(Lucide::Bot).size_3()))
+                            .when_some(comment.agent_of.clone(), |this, owner| {
+                                this.tooltip(move |window, cx| Tooltip::new(owner.clone()).build(window, cx))
+                            })
                             .child(comment.author.clone()),
                     )
                     .child(div().flex_none().child(comment.when.clone()))
@@ -3900,7 +3907,7 @@ mod tests {
         server.mount(
             Mock::given(method("GET"))
                 .and(wiremock::matchers::path_regex(r"^/api/v1/organizations/[^/]+/agents$"))
-                .respond_with(ok(json!([{ "id": "tok2", "name": "foundry-luis", "ownerId": "u2", "ownerName": "luis" }]))),
+                .respond_with(ok(json!([{ "id": "tok2", "name": "foundry-ana2", "ownerId": "u1", "ownerName": "Ana Ruiz" }]))),
         );
         server.mount(Mock::given(method("PATCH")).and(path("/api/v1/tasks/t1")).respond_with(ok(detail("t1"))));
         server

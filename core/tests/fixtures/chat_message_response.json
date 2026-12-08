@@ -26,6 +26,9 @@
     "id": "m1",
     "authorName": "Ana Pérez",
     "body": "¿sale mañana?",
-    "gone": true
+    "gone": true,
+    "agent": {
+      "name": "foundry-ana"
+    }
   }
 }

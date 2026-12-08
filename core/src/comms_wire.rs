@@ -50,6 +50,9 @@ pub struct MessageQuote {
     /// Lo citado se retiró: la respuesta sigue y dice que ya no está.
     #[serde(default)]
     pub gone: bool,
+    /// The token identity that wrote the quoted line, so the quote signs like the line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<MessageAgent>,
 }
 
 /// La identidad del token que escribió una línea (`domain.MessageAgent`).

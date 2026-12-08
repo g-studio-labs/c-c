@@ -73,7 +73,7 @@ func (r *ChatRepository) list(spaceID, query string, before time.Time, limit int
 			m.kind, m.via, COALESCE(m.agent_name, '') AS agent_name, CASE WHEN m.deleted_at IS NULL THEN m.body ELSE '' END AS body,
 			m.deleted_at AS withdrawn_at, (m.deleted_at IS NOT NULL AND m.created_via = 'mcp') AS withdrawn_by_agent,
 			m.created_at, m.updated_at,
-			m.reply_to_id, COALESCE((SELECT `+nombreVisible+` FROM users WHERE id = r.author_user_id), '') AS reply_author,
+			m.reply_to_id, COALESCE((SELECT `+nombreVisible+` FROM users WHERE id = r.author_user_id), '') AS reply_author, COALESCE(r.agent_name, '') AS reply_agent_name,
 			COALESCE(LEFT(r.body, 400),'') AS reply_body, (r.id IS NULL OR r.deleted_at IS NOT NULL) AS reply_withdrawn`).
 		Joins("LEFT JOIN users u ON u.id = m.author_user_id").
 		// La cita: lo que se contesta, leído ahora y no copiado al escribir.

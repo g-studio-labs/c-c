@@ -95,6 +95,7 @@
       "source": "gh",
       "via": "mcp",
       "agent": {
+        "name": "foundry-ana",
         "of": "Ana Pérez",
         "role": "builder",
         "model": "sonnet",

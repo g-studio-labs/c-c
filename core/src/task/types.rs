@@ -188,6 +188,9 @@ pub struct TaskAgent {
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSignature {
+    /// The token's own identity (`foundry-jose`); without one the comment is signed as its owner's agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(default)]
     pub of: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

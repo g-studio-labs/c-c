@@ -797,7 +797,16 @@ impl ChatView {
                     if quote.gone {
                         this.child(div().italic().text_color(muted_ink).child(said))
                     } else {
-                        this.child(div().font_weight(FontWeight::MEDIUM).text_color(primary).child(quote.author.clone()))
+                        this.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(primary)
+                                .when(quote.agent, |author| author.child(Icon::new(Lucide::Bot).size_3()))
+                                .child(quote.author.clone()),
+                        )
                             // `line-clamp-2 break-words`.
                             .child(div().min_w_0().line_clamp(2).text_color(muted_ink).child(said))
                     }

@@ -24,6 +24,9 @@
     "id": "d1",
     "authorName": "Ana Pérez",
     "body": "¿cuándo?",
-    "gone": true
+    "gone": true,
+    "agent": {
+      "name": "foundry-ana"
+    }
   }
 }

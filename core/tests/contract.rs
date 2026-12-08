@@ -175,6 +175,7 @@ fn a_task_detail_is_read_whole() {
     assert_eq!(detail.reference.as_deref(), Some("acme-7"));
     assert_eq!(detail.blocked_by[0].reference.as_deref(), Some("command-and-control-9"));
     assert_eq!(detail.comments[0].attachments[0].file_name, "captura.png");
+    assert_eq!(detail.comments[0].agent.as_ref().and_then(|agent| agent.name.as_deref()), Some("foundry-ana"));
     assert_eq!(detail.git.unwrap().commits[0].released_in.as_ref().unwrap().tag, "v1.33.0");
     assert_eq!((detail.agents[0].name.as_str(), detail.agents[0].owner_name.as_str()), ("foundry-ana", "Ana Pérez"));
 }
@@ -454,6 +455,7 @@ fn a_channel_line_and_a_direct_line_are_read_whole() {
     assert_eq!(reaction.names, ["Ana Pérez", "Luis Mora"]);
     let quote = line.reply_to.as_ref().unwrap();
     assert_eq!((quote.id.as_str(), quote.author_name.as_str(), quote.body.as_str(), quote.gone), ("m1", "Ana Pérez", "¿sale mañana?", true));
+    assert_eq!(quote.agent.as_ref().map(|agent| agent.name.as_str()), Some("foundry-ana"));
 
     let direct: DmMessage = reads_every_field(&fixture("dm_message_response.json"));
     assert_eq!((direct.conversation_id.as_str(), direct.author_user_id.as_str()), ("c1", "u2"));
