@@ -250,6 +250,7 @@ Corren **por delante** de lo que publican, así que rojo no sale:
 | `backend.yml` | `go test` con Postgres de verdad | el despliegue a producción (#38) |
 | `app.yml` | tipos, eslint, la suite **bajo las tres zonas**, y `cargo test` del core (`core/`) | la release: `app-release.yml` lo llama antes de compilar (#69) |
 | `transcriber.yml` | `pytest` | la imagen del worker |
+| `embedder.yml` | `pytest` con el modelo fijado (bajado y comprobado por sha, `EMBED_REQUIRE_MODEL=1`: sin él falla, no salta) | la imagen del servicio de embeddings y su despliegue en gstd |
 | `swarm-manage.yml` | `go test` del agente | su imagen (`:vN` desde `swarm-manage/VERSION`) |
 | `desktop-platforms.yml` | `cargo test` del motor de voz (`voice/`) y la nativa enlazada con él y arrancada (`--version`), en macOS y Windows; sólo al tocar la nativa, la voz o el core | nada: es aviso (la release del escritorio no lo llama) |
 | `mcp.yml` | `cargo test` (incluye el script de instalar, corrido de verdad), el binario `cac-mcp` en release mirando con `ldd` que no enlaza interfaz, y el mismo binario estático con musl | la release del MCP: `mcp-release.yml` lo llama antes de compilar |

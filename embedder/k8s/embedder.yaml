@@ -1,0 +1,107 @@
+# Embeddings service (command-and-control-694). Stateless: the model is inside
+# the image, so there are no volumes and no secrets.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: embedder
+  labels:
+    app: embedder
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: embedder
+  template:
+    metadata:
+      labels:
+        app: embedder
+    spec:
+      # No priorityClassName on purpose: priority 0 sits above the build box
+      # (build-low) and below cac-production, and search survives without it.
+      containers:
+        - name: embedder
+          image: ghcr.io/g-studio-labs/c-c/embedder:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+              ephemeral-storage: 256Mi
+            limits:
+              # Throttling only makes it slower, which nobody notices here.
+              cpu: "2"
+              memory: 1Gi
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8080
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 30
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: embedder
+spec:
+  type: ClusterIP
+  selector:
+    app: embedder
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+# Ingress on the embedder, never on cac-service: in Cilium a rule that selects
+# an endpoint turns it default-deny for everything not named, and a policy on
+# cac-service would cut the Gateway off from the whole app (see mux.yaml).
+# `host` is the kubelet probing the pod.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: embedder-ingress
+spec:
+  endpointSelector:
+    matchLabels:
+      app: embedder
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app: cac-service
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+---
+# The model is in the image: the embedder only needs DNS.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: embedder-egress
+spec:
+  endpointSelector:
+    matchLabels:
+      app: embedder
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+          rules:
+            dns:
+              - matchPattern: "*"

@@ -94,6 +94,10 @@ spec:
             # command-and-control-629).
             - name: GOMEMLIMIT
               value: "700MiB"
+            # The embeddings service (embedder/). SEARCH_SEMANTIC is turned on
+            # separately, once the backend reads it (command-and-control-692).
+            - name: EMBEDDER_URL
+              value: "http://embedder.cac.svc:8080"
             # Encendido el 20-sep-2026, con las fases 1 a 3 hechas y el
             # montador desplegado. Con esto en `false` el backend ni siquiera
             # arranca el reloj: las rutas contestan 503 y la app esconde el
