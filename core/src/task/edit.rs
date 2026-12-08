@@ -8,7 +8,7 @@
 
 use serde_json::json;
 
-use super::{DueChange, TaskDetail, TaskPatch, TaskTag, Tasks, UserSummary};
+use super::{DueChange, TaskAgent, TaskDetail, TaskPatch, TaskTag, Tasks, UserSummary};
 use crate::mywork::filter::fold;
 use crate::ApiError;
 
@@ -98,6 +98,33 @@ pub fn assignee_choices(detail: &TaskDetail, team: &[UserSummary]) -> Vec<Choice
     choices(&detail.assignees, team, |person| &person.id, shown_name)
 }
 
+/// Un agente que se puede poner o quitar: lleva a su dueño para decir de
+/// quién es al pasar el cursor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct AgentChoice {
+    pub id: String,
+    pub name: String,
+    pub owner_name: String,
+    pub chosen: bool,
+}
+
+/// Los agentes de la tarea y los que se le podrían dar, por nombre.
+///
+/// Los de la tarea van siempre, también si su dueño ya no los ofrece (token
+/// revocado o sin nombre): sin salir en la lista no habría cómo quitarlos.
+pub fn agent_choices(detail: &TaskDetail, offered: &[TaskAgent]) -> Vec<AgentChoice> {
+    let make = |agent: &TaskAgent, chosen| AgentChoice { id: agent.id.clone(), name: agent.name.clone(), owner_name: agent.owner_name.clone(), chosen };
+    let mut out: Vec<AgentChoice> = detail.agents.iter().map(|agent| make(agent, true)).collect();
+    for agent in offered {
+        if !out.iter().any(|choice| choice.id == agent.id) {
+            out.push(make(agent, false));
+        }
+    }
+    out.sort_by_key(|choice| choice.name.to_lowercase());
+    out
+}
+
 /// La lista con eso puesto si no estaba, o quitado si estaba.
 fn toggled(mut ids: Vec<String>, id: &str) -> Vec<String> {
     match ids.iter().position(|have| have == id) {
@@ -130,6 +157,15 @@ impl Tasks {
                 });
             }
         }
+        if state.agents.is_empty() {
+            if let Ok(agents) = self.core.get::<Vec<TaskAgent>>(&format!("/api/v1/organizations/{org_id}/agents")).await {
+                self.update_state(|state| {
+                    if state.task_id.as_deref() == Some(task_id) {
+                        state.agents = agents;
+                    }
+                });
+            }
+        }
         if state.team.is_empty() {
             let path = format!("/api/v1/users/search?orgId={org_id}&limit={TEAM_LIMIT}");
             if let Ok(team) = self.core.get::<Vec<UserSummary>>(&path).await {
@@ -152,6 +188,12 @@ impl Tasks {
     pub fn assignee_choices(&self) -> Vec<Choice> {
         let state = self.state();
         state.detail.as_ref().map(|detail| assignee_choices(detail, &state.team)).unwrap_or_default()
+    }
+
+    /// Los agentes que se pueden dar o quitar en la tarea abierta.
+    pub fn agent_choices(&self) -> Vec<AgentChoice> {
+        let state = self.state();
+        state.detail.as_ref().map(|detail| agent_choices(detail, &state.agents)).unwrap_or_default()
     }
 
     /// Le cambia el título, en un solo renglón (los saltos, espacios). Uno en
@@ -251,6 +293,13 @@ impl Tasks {
         let mut ids: Vec<String> = detail.tags.into_iter().map(|has| has.id).collect();
         ids.push(tag.id);
         self.update(TaskPatch { tag_ids: Some(ids), ..TaskPatch::default() }).await
+    }
+
+    /// Le da la tarea a esa identidad de agente, o se la quita. Sólo su dueño
+    /// puede ponerla (el servidor contesta 403 `agent-not-yours`).
+    pub async fn toggle_agent(&self, token_id: &str) -> Result<(), ApiError> {
+        let has = self.open_detail()?.agents.into_iter().map(|agent| agent.id).collect();
+        self.update(TaskPatch { agent_ids: Some(toggled(has, token_id)), ..TaskPatch::default() }).await
     }
 
     /// Le da la tarea a esa persona, o se la quita si ya la llevaba.

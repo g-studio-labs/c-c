@@ -72,6 +72,8 @@ pub struct ThreadMessage {
     /// La puso cac, no una persona. En un directo, nunca.
     pub system: bool,
     pub via: Option<String>,
+    /// El nombre del agente que la escribió, si su token lo tiene.
+    pub agent_name: Option<String>,
     pub body: String,
     /// Tal como llegó: es el cursor de la página anterior.
     pub created_at: String,
@@ -93,6 +95,7 @@ impl From<ChatMessage> for ThreadMessage {
             id: message.id,
             author_user_id: message.author_user_id,
             author_name: message.author_name,
+            agent_name: message.agent.map(|agent| agent.name).filter(|name| !name.is_empty()),
             via: message.via,
             body: message.body,
             created_at: message.created_at,
@@ -112,6 +115,7 @@ impl From<DmMessage> for ThreadMessage {
             id: message.id,
             author_user_id: message.author_user_id,
             author_name: message.author_name,
+            agent_name: message.agent.map(|agent| agent.name).filter(|name| !name.is_empty()),
             via: message.via,
             body: message.body,
             created_at: message.created_at,
@@ -1285,7 +1289,8 @@ fn upload_path(conversation: &Conversation) -> String {
 
 /// Si un mensaje va pegado al anterior, sin su cabecera (`sameVoice`).
 ///
-/// Sólo si es de la misma persona **y** entró por el mismo sitio: un agente
+/// Sólo si es de la misma persona **y** entró por el mismo sitio **y** habla
+/// con el mismo nombre de agente (dos agentes del mismo dueño son dos voces): un agente
 /// escribe con el token de su dueño, y agrupar por autor pegaba lo del
 /// agente debajo de lo de la persona y le quitaba la cabecera, que es donde
 /// va «vía agente». Y una línea de cac no se pega a lo de quien la provocó,
@@ -1295,6 +1300,7 @@ pub(crate) fn same_voice(previous: Option<&ThreadMessage>, message: &ThreadMessa
     previous.is_some_and(|previous| {
         previous.author_user_id == message.author_user_id
             && previous.via.as_deref().unwrap_or("") == message.via.as_deref().unwrap_or("")
+            && previous.agent_name.as_deref().unwrap_or("") == message.agent_name.as_deref().unwrap_or("")
             && previous.system == message.system
     })
 }
@@ -1364,6 +1370,10 @@ pub struct ThreadLine {
     pub author: String,
     /// La escribió un agente con el token de esa persona.
     pub via_agent: bool,
+    /// Con nombre propio: se pinta él, con su ícono, y el dueño sale al pasar
+    /// el cursor (`agent_owner`, que es su nombre aunque la línea sea tuya).
+    pub agent_name: Option<String>,
+    pub agent_owner: String,
     pub time: String,
     pub edited: bool,
     pub quote: Option<ThreadQuote>,
@@ -1425,6 +1435,8 @@ pub fn thread_lines<Viewer: TimeZone>(state: &ThreadState, me: Option<&str>, loc
             system: message.system,
             author,
             via_agent: message.via.as_deref() == Some(VIA_AGENT),
+            agent_name: message.agent_name.clone().filter(|_| message.via.as_deref() == Some(VIA_AGENT)),
+            agent_owner: if message.author_name.is_empty() { text(locale, "chat:unknownAuthor") } else { message.author_name.clone() },
             time: short_time(&message.created_at, &zone, locale),
             edited: !message.system && !message.updated_at.is_empty() && message.updated_at != message.created_at,
             quote: message.reply_to.as_ref().map(|quote| ThreadQuote {
@@ -1914,6 +1926,42 @@ mod tests {
         assert!(lines[3].via_agent && !lines[2].via_agent);
         assert_eq!(lines[1].time, "09:00");
         assert_eq!(short_time("2026-10-15T21:05:00Z", &mexico().timezone(), Locale::En), "03:05 PM");
+    }
+
+    /// Dos agentes del mismo dueño son dos voces, y el nombre de agente sólo
+    /// se enseña en lo que entró por un token.
+    ///
+    /// Roturas que atrapa: agrupar por dueño y `via` sin el nombre (el
+    /// segundo agente pierde su cabecera y parece el primero); un nombre de
+    /// agente en una línea que escribió la persona; perder el nombre al leer
+    /// un directo o un canal.
+    #[test]
+    fn two_agents_of_one_owner_do_not_share_a_header() {
+        let agent = |id: &str, at: &str, name: Option<&str>| {
+            let mut line = message(id, "u2", at);
+            line.via = Some("mcp".into());
+            line.agent_name = name.map(String::from);
+            line
+        };
+        let mut person = message("m4", "u2", "2026-10-15T15:03:00Z");
+        person.agent_name = Some("ghost".into());
+        let messages = vec![
+            agent("m0", "2026-10-15T15:00:00Z", Some("foundry-jose")),
+            agent("m1", "2026-10-15T15:01:00Z", Some("foundry-jose")),
+            agent("m2", "2026-10-15T15:02:00Z", Some("foundry-sis")),
+            agent("m3", "2026-10-15T15:02:30Z", None),
+            person,
+        ];
+        let lines = thread_lines(&state(Conversation::Channel { space_id: "s".into() }, messages), Some("u1"), Locale::Es, &mexico());
+        assert_eq!(lines.iter().map(|line| line.grouped).collect::<Vec<_>>(), [false, true, false, false, false]);
+        assert_eq!(lines.iter().map(|line| line.agent_name.as_deref()).collect::<Vec<_>>(), [Some("foundry-jose"), Some("foundry-jose"), Some("foundry-sis"), None, None]);
+        // Quien mira es u1, pero el agente es de u2: el dueño sale por su nombre.
+        assert_eq!(lines[0].agent_owner, "N-u2");
+
+        let channel: ChatMessage = serde_json::from_str(r#"{"id":"c1","spaceId":"s","authorUserId":"u2","authorName":"Ana","kind":"user","via":"mcp","agent":{"name":"foundry-ana"},"body":"hi","createdAt":"2026-10-15T15:00:00Z","updatedAt":"2026-10-15T15:00:00Z"}"#).unwrap();
+        assert_eq!(ThreadMessage::from(channel).agent_name.as_deref(), Some("foundry-ana"));
+        let direct: DmMessage = serde_json::from_str(r#"{"id":"d1","conversationId":"c","authorUserId":"u2","via":"mcp","agent":{"name":"foundry-ana"},"body":"hi","createdAt":"2026-10-15T15:00:00Z","updatedAt":"2026-10-15T15:00:00Z"}"#).unwrap();
+        assert_eq!(ThreadMessage::from(direct).agent_name.as_deref(), Some("foundry-ana"));
     }
 
     /// De quién es cada línea, y cómo firma.

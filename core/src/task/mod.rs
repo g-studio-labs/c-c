@@ -24,7 +24,7 @@ use serde_json::{json, Map, Value};
 pub use git_panel::{git_panel, is_github_url, GitBranchRow, GitCommitRow, GitPanel, GitPrRow};
 pub use actions::{is_pull_url, move_question, move_targets, MoveGroup, MoveTarget, Question, MAX_HANDOFF, MAX_TASK_TITLE};
 pub use compose::{compose, continue_list, ComposeAction, ComposeEdit};
-pub use edit::{assignee_choices, retitled, shown_name, tag_choices, tag_color_for, title_line, Choice, MAX_TAG_NAME, TAG_PALETTE};
+pub use edit::{agent_choices, assignee_choices, AgentChoice, retitled, shown_name, tag_choices, tag_color_for, title_line, Choice, MAX_TAG_NAME, TAG_PALETTE};
 pub use mention::{
     comment_placeholder, mention_link, mention_matches, mention_query, mentioned_user, mentions_allowed, offered_mentions, with_mention,
     mention_closed, mention_highlighted, mention_mark_kept, mention_menu, mention_moved, MentionEdit, MentionMark, MentionMenu, MentionPerson, MentionQuery,
@@ -78,6 +78,9 @@ pub struct TaskState {
     pub tags: Vec<TaskTag>,
     /// El equipo de su organización: a quién se le puede dar.
     pub team: Vec<UserSummary>,
+    /// Las identidades de agente que sus dueños, miembros de la organización,
+    /// ofrecen: a quién más se le puede dar.
+    pub agents: Vec<TaskAgent>,
     pub loading: bool,
     pub error: Option<String>,
     /// Si el detalle que no cargó quedó anotado como tarjeta en cac.
@@ -107,6 +110,8 @@ pub struct TaskPatch {
     pub tag_ids: Option<Vec<String>>,
     /// La lista entera de responsables; vacía los quita todos.
     pub assignee_ids: Option<Vec<String>>,
+    /// La lista entera de identidades de agente; vacía las quita todas.
+    pub agent_ids: Option<Vec<String>>,
     /// Llevarla a otra lista.
     pub list_id: Option<String>,
     /// El «dónde quedó», entero; vacío lo quita.
@@ -173,6 +178,9 @@ pub fn patch_body(patch: &TaskPatch) -> Result<Value, ApiError> {
     }
     if let Some(assignee_ids) = &patch.assignee_ids {
         body.insert("assigneeIds".into(), json!(assignee_ids));
+    }
+    if let Some(agent_ids) = &patch.agent_ids {
+        body.insert("agentIds".into(), json!(agent_ids));
     }
     if let Some(list_id) = &patch.list_id {
         body.insert("listId".into(), json!(list_id));

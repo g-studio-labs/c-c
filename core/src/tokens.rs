@@ -121,6 +121,42 @@ struct TokenWire {
     scopes: Option<Vec<String>>,
 }
 
+/// La identidad con que habla un token (`domain.TokenAgent`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
+#[serde(default)]
+pub struct TokenAgent {
+    pub name: String,
+}
+
+/// Por qué un nombre de agente no vale (la misma regla que
+/// `domain.NormalizeAgentName`; el servidor decide, esto sólo avisa antes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentNameProblem {
+    Invalid,
+    Reserved,
+}
+
+const RESERVED_AGENT_NAMES: [&str; 3] = ["cac", "system", "admin"];
+
+/// El nombre tal como el servidor lo guardará: sin espacios alrededor y en
+/// minúsculas. Vacío es «sin identidad».
+pub fn normalize_agent_name(raw: &str) -> Result<String, AgentNameProblem> {
+    let name = raw.trim().to_lowercase();
+    if name.is_empty() {
+        return Ok(name);
+    }
+    let mut chars = name.chars();
+    let first_ok = chars.next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+    let rest_ok = chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'));
+    if !first_ok || !rest_ok || name.len() > 60 {
+        return Err(AgentNameProblem::Invalid);
+    }
+    if RESERVED_AGENT_NAMES.contains(&name.as_str()) {
+        return Err(AgentNameProblem::Reserved);
+    }
+    Ok(name)
+}
+
 /// Un token personal ya creado, como lo lista el servidor: sin su valor, que
 /// el servidor no guarda. `preview` es el comienzo que enseña para reconocerlo.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
@@ -133,6 +169,14 @@ pub struct PersonalToken {
     pub created_at: String,
     pub last_used_at: Option<String>,
     pub expires_at: Option<String>,
+    pub agent: Option<TokenAgent>,
+}
+
+impl PersonalToken {
+    /// El nombre de agente, o vacío si el token firma como su dueño.
+    pub fn agent_name(&self) -> &str {
+        self.agent.as_ref().map(|agent| agent.name.as_str()).unwrap_or("")
+    }
 }
 
 /// Los permisos que la app conoce, en el orden de la lista y sin repetir:
@@ -149,12 +193,17 @@ impl Core {
     ///
     /// Un permiso que la app no conoce no se manda: el servidor lo tiraría
     /// en silencio y el token diría menos de lo que se marcó.
-    pub async fn create_personal_token(&self, name: &str, scopes: &[String]) -> Result<CreatedToken, ApiError> {
+    ///
+    /// `agent_name` vacío deja el token sin identidad: firma como su dueño.
+    pub async fn create_personal_token(&self, name: &str, scopes: &[String], agent_name: &str) -> Result<CreatedToken, ApiError> {
         let name = match name.trim() {
             "" => DEFAULT_TOKEN_NAME,
             name => name,
         };
-        let body = serde_json::json!({ "name": name, "scopes": known_scopes(scopes) });
+        let mut body = serde_json::json!({ "name": name, "scopes": known_scopes(scopes) });
+        if !agent_name.trim().is_empty() {
+            body["agent"] = serde_json::json!({ "name": agent_name.trim() });
+        }
         let reply = self.request("POST", "/api/v1/auth/tokens", Some(body.to_string()), true).await?;
         if reply.status >= 400 {
             return Err(crate::session::server_error(&reply));
@@ -178,7 +227,19 @@ impl Core {
     /// conjunto entero, y una lista vacía lo deja de sólo lectura. Devuelve lo
     /// que quedó guardado, que puede ser menos de lo que se mandó.
     pub async fn update_personal_token_scopes(&self, id: &str, scopes: &[String]) -> Result<PersonalToken, ApiError> {
-        let body = serde_json::json!({ "scopes": known_scopes(scopes) });
+        self.update_personal_token(id, Some(scopes), None).await
+    }
+
+    /// Cambia lo que se manda y deja el resto: sin `agent_name` no se toca la
+    /// identidad (guardar permisos no la borra); con él vacío, se quita.
+    pub async fn update_personal_token(&self, id: &str, scopes: Option<&[String]>, agent_name: Option<&str>) -> Result<PersonalToken, ApiError> {
+        let mut body = serde_json::json!({});
+        if let Some(scopes) = scopes {
+            body["scopes"] = serde_json::json!(known_scopes(scopes));
+        }
+        if let Some(name) = agent_name {
+            body["agent"] = serde_json::json!({ "name": name.trim() });
+        }
         self.call("PATCH", &format!("/api/v1/auth/tokens/{id}"), Some(body)).await
     }
 
@@ -257,6 +318,49 @@ mod tests {
         ours.sort();
         assert!(!server.is_empty(), "no se encontraron las constantes Scope… en token.go");
         assert_eq!(ours, server);
+    }
+
+    /// El nombre de agente se normaliza como el servidor: la vista previa de
+    /// la persona es lo que quedará guardado.
+    ///
+    /// Roturas que atrapa: no pasar a minúsculas; aceptar un espacio dentro;
+    /// dejar pasar un nombre reservado (`cac` hablaría como cac); rechazar el
+    /// vacío (que es «sin identidad»).
+    #[test]
+    fn an_agent_name_is_normalized_like_the_server_does() {
+        assert_eq!(normalize_agent_name("  Foundry-Jose "), Ok("foundry-jose".into()));
+        assert_eq!(normalize_agent_name("   "), Ok(String::new()));
+        assert_eq!(normalize_agent_name("foundry jose"), Err(AgentNameProblem::Invalid));
+        assert_eq!(normalize_agent_name("-foundry"), Err(AgentNameProblem::Invalid));
+        assert_eq!(normalize_agent_name(&"a".repeat(61)), Err(AgentNameProblem::Invalid));
+        assert_eq!(normalize_agent_name(&"a".repeat(60)).map(|n| n.len()), Ok(60));
+        assert_eq!(normalize_agent_name("CAC"), Err(AgentNameProblem::Reserved));
+    }
+
+    /// La lista lee la identidad del token como la manda el servidor.
+    ///
+    /// Roturas que atrapa: leer `agentName` (que el servidor no manda en
+    /// la lista); perder el nombre; tomar un token sin `agent` por uno con él.
+    #[test]
+    fn a_listed_token_reads_its_agent_name() {
+        let named: PersonalToken = serde_json::from_str(r#"{"id":"t1","name":"sf","agent":{"name":"foundry-jose","host":"x"}}"#).unwrap();
+        assert_eq!(named.agent_name(), "foundry-jose");
+        let plain: PersonalToken = serde_json::from_str(r#"{"id":"t2","name":"Claude Code"}"#).unwrap();
+        assert_eq!(plain.agent_name(), "");
+    }
+
+    /// Un 409 por nombre de agente se dice en claro, no con el texto de
+    /// reserva de «No se pudo guardar».
+    ///
+    /// Roturas que atrapa: quitar las frases de `agent-name-taken` o
+    /// `agent-name-invalid` del catálogo (caería a la frase genérica).
+    #[test]
+    fn an_agent_name_refusal_is_said_in_plain_words() {
+        for code in ["agent-name-taken", "agent-name-invalid"] {
+            let error = ApiError::Server { status: 409, code: code.into(), message: "x".into() };
+            let said = crate::error_phrase(crate::Locale::Es, &error, Some("nav:mcp.tokenSaveFailed"));
+            assert_ne!(said, crate::text(crate::Locale::Es, "nav:mcp.tokenSaveFailed"), "{code} cayó a la frase genérica");
+        }
     }
 
     /// Ningún `{:?}` enseña el valor de un token.

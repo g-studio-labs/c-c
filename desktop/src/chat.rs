@@ -1083,6 +1083,24 @@ impl ChatView {
                     .aria_label(line.author.clone())
                     .child(line.author.to_uppercase())
                     .test_support()
+            } else if let Some(agent) = line.agent_name.clone() {
+                // Un agente con nombre propio: ícono de bot y su nombre; de
+                // quién es sale al pasar el cursor.
+                let owner = cac_core::text_with(locale(cx), "work:task.agentOf", &[("name", &line.agent_owner)]);
+                let hint = owner.clone();
+                div()
+                    .id(SharedString::from(format!("thread-agent-{id}")))
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(foreground)
+                    .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+                    .aria_label(format!("{agent} — {owner}"))
+                    .child(Icon::new(Lucide::Bot).size_3())
+                    .child(div().min_w_0().truncate().child(agent))
+                    .test_support()
             } else {
                 div()
                     .id(SharedString::from(format!("thread-author-{id}")))
@@ -1105,7 +1123,7 @@ impl ChatView {
                 .text_color(muted_ink)
                 .when(line.mine, |this| this.flex_row_reverse())
                 .child(who)
-                .when(line.via_agent, |this| {
+                .when(line.via_agent && line.agent_name.is_none(), |this| {
                     let said = tr(cx, "common:feedback.viaAgent");
                     this.child(
                         div()

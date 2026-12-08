@@ -161,7 +161,15 @@
     "tokenRevokeFailed": "No se pudo revocar el token.",
     "unpublished": "v{{version}} está anunciada, pero su release aún no está publicada.",
     "unpublishedFile": "v{{version}} está anunciada, pero su release no trae el fichero para esta máquina.",
-    "unpublishedUnknown": "No se pudo comprobar si la release de v{{version}} está publicada: {{reason}}"
+    "unpublishedUnknown": "No se pudo comprobar si la release de v{{version}} está publicada: {{reason}}",
+    "agentName": "Nombre del agente (opcional)",
+    "agentPlaceholder": "p. ej. foundry-jose",
+    "agentHelp": "Con nombre, lo que este token escriba sale con ícono de bot y ese nombre; sin él, sale con el tuyo.",
+    "agentPreview": "Saldrá como {{name}}, agente de {{owner}}",
+    "agentPreviewNone": "Saldrá con tu nombre, {{owner}}",
+    "agentInvalid": "Minúsculas, sin espacios: letras, números, punto, guion o guion bajo.",
+    "agentReserved": "Ese nombre está reservado.",
+    "tokenAgent": "Agente {{name}}"
   },
   "updater": {
     "available": "Hay una versión nueva de cac: v{{version}}",

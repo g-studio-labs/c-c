@@ -161,7 +161,15 @@
     "tokenRevokeFailed": "Could not revoke the token.",
     "unpublished": "v{{version}} is announced, but its release isn't published yet.",
     "unpublishedFile": "v{{version}} is announced, but its release has no file for this machine.",
-    "unpublishedUnknown": "Couldn't check whether v{{version}}'s release is published: {{reason}}"
+    "unpublishedUnknown": "Couldn't check whether v{{version}}'s release is published: {{reason}}",
+    "agentName": "Agent name (optional)",
+    "agentPlaceholder": "e.g. foundry-jose",
+    "agentHelp": "With a name, what this token writes shows a bot icon and that name; without one, it shows yours.",
+    "agentPreview": "It will show as {{name}}, {{owner}}'s agent",
+    "agentPreviewNone": "It will show under your name, {{owner}}",
+    "agentInvalid": "Lowercase, no spaces: letters, digits, dot, dash or underscore.",
+    "agentReserved": "That name is reserved.",
+    "tokenAgent": "Agent {{name}}"
   },
   "updater": {
     "available": "A new version of cac is out: v{{version}}",

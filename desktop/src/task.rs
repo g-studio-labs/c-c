@@ -985,6 +985,10 @@ impl TaskView {
         );
     }
 
+    pub(crate) fn toggle_agent(&mut self, token_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.change(move |core| async move { core.tasks().toggle_agent(&token_id).await }, window, cx);
+    }
+
     pub(crate) fn toggle_assignee(&mut self, user_id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.change(move |core| async move { core.tasks().toggle_assignee(&user_id).await }, window, cx);
     }
@@ -1901,8 +1905,11 @@ impl TaskView {
         // Lo último del desplegable, si lo hay: hacer uno nuevo (el
         // «+ Etiqueta nueva» de la app de siempre).
         make: Option<(String, fn(&mut Self, &mut Window, &mut Context<Self>))>,
+        // El bloque «Agentes» al final de las personas, con su propio alta.
+        agents: Vec<cac_core::AgentChoice>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let agents_label = tr(cx, "work:task.agents");
         let view = cx.entity().downgrade();
         Button::new(id).ghost().p_0().h_auto().child(face).dropdown_menu(move |mut menu, _, _| {
             for choice in choices.clone() {
@@ -1910,6 +1917,19 @@ impl TaskView {
                 menu = menu.item(PopupMenuItem::new(choice.name).checked(choice.chosen).on_click(move |_, window, cx| {
                     let _ = view.update(cx, |this, cx| toggle(this, choice.id.clone(), window, cx));
                 }));
+            }
+            if !agents.is_empty() {
+                if !choices.is_empty() {
+                    menu = menu.separator();
+                }
+                menu = menu.label(agents_label.clone());
+                for agent in agents.clone() {
+                    let view = view.clone();
+                    let shown = format!("{} · {}", agent.name, agent.owner_name);
+                    menu = menu.item(PopupMenuItem::new(shown).icon(Icon::new(Lucide::Bot)).checked(agent.chosen).on_click(move |_, window, cx| {
+                        let _ = view.update(cx, |this, cx| this.toggle_agent(agent.id.clone(), window, cx));
+                    }));
+                }
             }
             if let Some((label, make)) = make.clone() {
                 let view = view.clone();
@@ -2181,7 +2201,7 @@ impl TaskView {
             .child(tr(cx, "work:task.addTagShort"))
             .into_any_element();
         let new_tag: fn(&mut Self, &mut Window, &mut Context<Self>) = Self::start_naming_tag;
-        let tag_menu = self.render_choices("task-tags", add_tag, tasks.tag_choices(), Self::toggle_tag, Some((tr(cx, "work:task.newTag"), new_tag)), cx);
+        let tag_menu = self.render_choices("task-tags", add_tag, tasks.tag_choices(), Self::toggle_tag, Some((tr(cx, "work:task.newTag"), new_tag)), Vec::new(), cx);
         // El nombre se pide en la tarea donde se pidió, no en la que se abra después.
         let naming = (self.naming_tag.as_deref() == Some(sheet.id.as_str())).then(|| self.render_tag_naming(cx).into_any_element());
         let tags = div()
@@ -2220,8 +2240,44 @@ impl TaskView {
                         .tooltip(move |window, cx| Tooltip::new(remove.clone()).build(window, cx))
                         .test_support(),
                 )
+                .into_any_element()
         });
-        let badges: Vec<_> = badges.collect();
+        let mut badges: Vec<_> = badges.collect();
+        // Cada agente en su pastilla con ícono de bot; su dueño, al pasar el cursor.
+        let agent_choices = tasks.agent_choices();
+        let agent_badges = agent_choices.iter().filter(|agent| agent.chosen).map(|agent| {
+            let id = agent.id.clone();
+            let owner = cac_core::text_with(locale(cx), "work:task.agentOf", &[("name", &agent.owner_name)]);
+            let remove = cac_core::text_with(locale(cx), "work:task.removeAssignee", &[("name", &agent.name)]);
+            div()
+                .id(SharedString::from(format!("task-agent-{}", agent.id)))
+                .h_5()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_1()
+                .px_2()
+                .rounded_full()
+                .bg(secondary)
+                .leading_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(on_secondary)
+                .tooltip(move |window, cx| Tooltip::new(owner.clone()).build(window, cx))
+                .child(Icon::new(Lucide::Bot).size_3())
+                .child(agent.name.clone())
+                .child(
+                    div()
+                        .id(SharedString::from(format!("task-unassign-agent-{}", agent.id)))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, window, cx| this.toggle_agent(id.clone(), window, cx)))
+                        .child(Icon::new(Lucide::X).size_3())
+                        .tooltip(move |window, cx| Tooltip::new(remove.clone()).build(window, cx))
+                        .test_support(),
+                )
+                .test_support()
+                .into_any_element()
+        });
+        badges.extend(agent_badges.map(|badge| badge.into_any_element()));
         // El campo de buscar a quién (`UserPicker`, `w-44`, con el `Input`
         // de `ui/input.tsx`: `h-8 rounded-lg border-input px-2.5 text-sm`):
         // aquí abre la lista del equipo.
@@ -2246,7 +2302,7 @@ impl TaskView {
             .items_center()
             .gap_1()
             .children(badges)
-            .child(self.render_choices("task-assignees", assign, people, Self::toggle_assignee, None, cx));
+            .child(self.render_choices("task-assignees", assign, people, Self::toggle_assignee, None, agent_choices, cx));
 
         let blockers = (!sheet.blockers.is_empty()).then(|| {
             property(
@@ -3841,6 +3897,11 @@ mod tests {
                 .and(path("/api/v1/users/search"))
                 .respond_with(ok(json!([{ "id": "u2", "username": "luis" }]))),
         );
+        server.mount(
+            Mock::given(method("GET"))
+                .and(wiremock::matchers::path_regex(r"^/api/v1/organizations/[^/]+/agents$"))
+                .respond_with(ok(json!([{ "id": "tok2", "name": "foundry-luis", "ownerId": "u2", "ownerName": "luis" }]))),
+        );
         server.mount(Mock::given(method("PATCH")).and(path("/api/v1/tasks/t1")).respond_with(ok(detail("t1"))));
         server
     }
@@ -3895,17 +3956,18 @@ mod tests {
         let (window, view) = open_with_view(&server, cx);
         open_first_task(window, cx);
         wait_until(cx, "llega lo que se puede elegir", |cx| {
-            cx.update(|cx| !Backend::snapshot(cx).read(cx).task.team.is_empty())
+            cx.update(|cx| !Backend::snapshot(cx).read(cx).task.team.is_empty() && !Backend::snapshot(cx).read(cx).task.agents.is_empty())
         });
         for id in ["task-priority", "task-tags", "task-assignees", "task-due"] {
             assert!(on_screen(window, id, cx), "falta {id}");
         }
         assert!(patches(&server).is_empty(), "abrir la tarea ya guardó algo: {:?}", patches(&server));
 
-        let steps: [(Box<dyn FnOnce(&mut TaskView, &mut gpui_kit::Window, &mut gpui_kit::Context<TaskView>)>, serde_json::Value); 5] = [
+        let steps: [(Box<dyn FnOnce(&mut TaskView, &mut gpui_kit::Window, &mut gpui_kit::Context<TaskView>)>, serde_json::Value); 6] = [
             (Box::new(|view, window, cx| view.set_priority("urgent".into(), window, cx)), json!({ "priority": "urgent" })),
             (Box::new(|view, window, cx| view.toggle_tag("tag2".into(), window, cx)), json!({ "tagIds": ["tag1", "tag2"] })),
             (Box::new(|view, window, cx| view.toggle_assignee("u2".into(), window, cx)), json!({ "assigneeIds": ["u1", "u2"] })),
+            (Box::new(|view, window, cx| view.toggle_agent("tok2".into(), window, cx)), json!({ "agentIds": ["tok1", "tok2"] })),
             (Box::new(|view, window, cx| view.set_due(Some("2026-10-02".into()), window, cx)), json!({ "dueAt": "2026-10-02T00:00:00Z" })),
             (Box::new(|view, window, cx| view.set_due(None, window, cx)), json!({ "clearDueAt": true })),
         ];

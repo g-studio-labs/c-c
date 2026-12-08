@@ -237,7 +237,8 @@
     "writeHandoff": "Write where it was left",
     "errHandoff": "Couldn't save where it was left. It can be 2,000 characters at most.",
     "blockedBy": "Waits for",
-    "blockerDone": "done"
+    "blockerDone": "done",
+    "agents": "Agents"
   },
   "notes": {
     "title": "Notes",

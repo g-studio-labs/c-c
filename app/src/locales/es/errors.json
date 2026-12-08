@@ -363,5 +363,9 @@
   "already-approved": "Este pedido ya se autorizó.",
   "code-invalid": "No se pudo terminar de entrar. Vuelve a intentarlo.",
   "pkce-method": "La app pidió entrar de una forma que el servidor no acepta. Actualiza la app.",
-  "desktop-sign-in-failed": "No se pudo terminar de entrar. Vuelve a intentarlo."
+  "desktop-sign-in-failed": "No se pudo terminar de entrar. Vuelve a intentarlo.",
+  "agent-name-taken": "Ese nombre ya lo usa una persona, otro agente o está reservado. Elige otro.",
+  "agent-name-invalid": "El nombre del agente va en minúsculas, sin espacios: letras, números, punto, guion o guion bajo (hasta 60).",
+  "agent-not-yours": "Un agente sólo lo asigna su dueño.",
+  "agent-not-found": "Ese agente ya no existe o no tiene nombre."
 }
