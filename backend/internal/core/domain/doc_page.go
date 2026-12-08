@@ -108,13 +108,9 @@ type DocPageView struct {
 	ChangesRequested *DocChangesRequested `json:"changesRequested,omitempty"`
 }
 
-// DocBacklink es algo que enlaza a una página: otra página, una pestaña de una
-// portada o la descripción de una tarea.
-//
-// Se calcula en cada lectura buscando el enlace (`page=<id>`) en los textos, y
-// no se guarda en una tabla de referencias: así un enlace que se borra deja de
-// contar en el acto, y renombrar o mover la página —que no cambia su id— no
-// rompe nada. Es lo mismo que hacen las notas (`NoteRepository.Backlinks`).
+// DocBacklink: something that links to a page (another page, a front-page tab,
+// a task's description or thread), read from `graph_links`, which every save
+// rewrites; a LIKE over every body timed out at 5,500 pages (command-and-control-685).
 type DocBacklink struct {
 	// Kind: page | tab | task.
 	Kind  string `json:"kind"`

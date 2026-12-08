@@ -39,8 +39,17 @@ func (r *GraphRepository) SyncTextLinks(orgID string, fromKind domain.EntityKind
 		}
 	}
 	for _, e := range domain.ExtractEntityLinks(text) {
-		if r.inOrg(orgID, e.Kind, e.ID) {
+		if r.targetInOrg(orgID, e.Kind, e.ID) {
 			targets[e] = true
+		}
+	}
+	for _, l := range domain.ExtractTabLinks(text) {
+		var tab string
+		r.db.Raw(`SELECT t.id FROM doc_tabs t JOIN docs d ON d.id = t.doc_id
+			WHERE d.owner_kind = ? AND d.owner_id = ? AND d.org_id = ? AND t.key = ?`,
+			l.OwnerKind, l.OwnerID, orgID, l.Key).Scan(&tab)
+		if tab != "" {
+			targets[domain.EntityRef{Kind: domain.EntityTab, ID: tab}] = true
 		}
 	}
 	// Las reglas del registro de su espacio (`R-012`): cada una lleva a su
@@ -115,6 +124,17 @@ func (r *GraphRepository) OrgOf(kind domain.EntityKind, id string) string {
 
 func (r *GraphRepository) inOrg(orgID string, kind domain.EntityKind, id string) bool {
 	return orgID != "" && r.OrgOf(kind, id) == orgID
+}
+
+// targetInOrg: inOrg, but a page in the trash still counts, so restoring it
+// brings back what linked to it without re-saving every source.
+func (r *GraphRepository) targetInOrg(orgID string, kind domain.EntityKind, id string) bool {
+	if kind != domain.EntityPage {
+		return r.inOrg(orgID, kind, id)
+	}
+	var org string
+	r.db.Raw(`SELECT d.org_id FROM doc_pages x JOIN docs d ON d.id = x.doc_id WHERE x.id = ?`, id).Scan(&org)
+	return orgID != "" && org == orgID
 }
 
 // edge: una arista cruda, antes de ponerle título.

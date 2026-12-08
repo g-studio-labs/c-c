@@ -51,7 +51,7 @@ func pagesSQLDB(t *testing.T) *gorm.DB {
 		&domain.TaskSpace{}, &domain.TaskFolder{}, &domain.TaskList{}, &domain.User{},
 		&domain.Doc{}, &domain.DocTab{}, &domain.DocVersion{}, &domain.DocAttachment{},
 		&domain.DocPage{}, &domain.DocPagePoint{}, &domain.DocPointMessage{}, &domain.DocPointMessageFile{}, &domain.DocShareResponder{}, &domain.DocPageVersion{}, &domain.Item{},
-		&domain.DocSection{},
+		&domain.DocSection{}, &domain.GraphLink{}, &domain.ItemComment{}, &domain.Decision{}, &domain.Incident{}, &domain.ExternalRef{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -350,6 +350,8 @@ func TestAPageKnowsWhatLinksToIt(t *testing.T) {
 	if err := f.db.Model(archivada).Update("archived_at", time.Now()).Error; err != nil {
 		t.Fatal(err)
 	}
+	// The tab and the tasks were inserted raw: the backfill writes their links.
+	BackfillGraphLinks(f.db)
 
 	refs, err := f.r.PageBacklinks("o1", nereus.ID)
 	if err != nil {

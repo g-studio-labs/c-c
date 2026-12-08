@@ -13,6 +13,13 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**7-dic, los backlinks salen de `graph_links`** (command-and-control-685):
+«Referenciado desde» de una página ya no hace un `LIKE '%page=<id>%'` en cada
+lectura; lee las aristas de texto que se escriben al guardar. Las pestañas
+(`doc=…&tab=`) y las secciones (`&section=`) pasan a ser destinos, un enlace a
+una página en la papelera se conserva, y el relleno al arrancar es por versión
+(`graph_link_backfills`). `get_related` del MCP filtra por `rel` y `dir`.
+
 **7-dic, «En vivo» en el resumen** (command-and-control-670): tabla `pins`
 por espacio (`/api/v1/pins`, `/pins/working-now`, evento `pin:changed`, que
 también salta al guardar una página fijada), el panel en el Resumen de la
