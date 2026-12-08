@@ -50,7 +50,7 @@ actividad. Una tabla corta: cada fila con las refs, el cambio y **de dónde sale
 
 | Cambio | Cómo se escribe |
 |---|---|
-| Se junta como subtarea de otra | `create_task` con `parentId`, o mover con `update_task`; la vieja se cierra con su porqué |
+| Se junta como subtarea de otra | `create_task` con `parentId` y la vieja se cierra con su porqué (`update_task` no mueve de padre); si basta que una espere, `blockedBy` |
 | Una espera a otra | `update_task` con `blockedBy` (la lista entera) |
 | Es duplicada | se cierra (`closed`) con un comentario que enlace la que queda |
 | Está estacionada | `closed` con «estacionada: <porqué>, se reabre si <condición>» |

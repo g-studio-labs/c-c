@@ -51,6 +51,8 @@ está en `cac-tablero`.
 ## 4 · La tarea: una, no dos
 
 1. Busca si ya existe (`search`, `get_board`); si el usuario la nombró, es esa.
+   Con `tracker` en `get_task` es un ticket de fuera: lee con la herramienta del
+   tracker sus comentarios posteriores a `since`.
 2. **Antes de crear, mira con qué se relaciona:** `search` con dos o tres
    sustantivos del tema y `get_related` de las que salgan. Si una ya cubre el
    trabajo, se usa esa; si una espera a la nueva o la nueva a otra, va en
