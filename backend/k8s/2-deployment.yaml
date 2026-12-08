@@ -103,6 +103,10 @@ spec:
             # (command-and-control-692).
             - name: EMBEDDER_URL
               value: "http://embedder.cac.svc:8080"
+            # Turned on 08-12 after the fill covered every live unit and the
+            # invented exam held the 0.82 floor (command-and-control-693).
+            - name: SEARCH_SEMANTIC
+              value: "on"
             # Encendido el 20-sep-2026, con las fases 1 a 3 hechas y el
             # montador desplegado. Con esto en `false` el backend ni siquiera
             # arranca el reloj: las rutas contestan 503 y la app esconde el
