@@ -1,0 +1,26 @@
+[project]
+name = "cac-embedder"
+version = "0.1.0"
+description = "Embeddings service for cac search: multilingual-e5-small int8 on the CPU"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "onnxruntime>=1.20,<2",
+    "tokenizers>=0.21,<1",
+    "numpy>=2,<3",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["model: needs the pinned model in EMBED_MODEL_DIR; skipped without it, a failure when EMBED_REQUIRE_MODEL=1"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["embedder"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

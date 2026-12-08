@@ -116,6 +116,8 @@ def local_plan(changed):
         steps.append("cd app/src-tauri && cargo check --locked")
     if touched("backend/"):
         steps.append("cd backend && go build ./... && go vet ./... && go test -timeout 30m ./...")
+    if touched("embedder/"):
+        steps.append("cd embedder && uv run --frozen pytest -q")
     if touched(".claude/hooks/"):
         steps.append("python3 .claude/hooks/hooks_test.py")
     if touched("scripts/test-changed.sh", "scripts/test_changed_plan"):
