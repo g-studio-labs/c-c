@@ -19,7 +19,7 @@ type SearchHandler interface {
 type searcher interface {
 	SearchWith(query, orgID, userID string, limit int, opts domain.SearchOptions) (domain.SearchResults, error)
 	SearchOrgsWith(query string, orgIDs []string, userID string, limit int, opts domain.SearchOptions) (domain.SearchResults, error)
-	RecordMiss(userID, orgID, query string) error
+	RecordMiss(userID, orgID, query, kind string) error
 	Misses(orgID string, unscoped bool, days int) ([]domain.SearchMissSummary, error)
 }
 
@@ -65,7 +65,7 @@ func (h *searchHandler) Search(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if agentFoundNothing(r.Context(), res) {
-		_ = h.svc.RecordMiss(user.UserID, missOrg(user, orgID), r.URL.Query().Get("q"))
+		_ = h.svc.RecordMiss(user.UserID, missOrg(user, orgID), r.URL.Query().Get("q"), res.MissKind())
 	}
 	SendResult(w, http.StatusOK, domain.APIResponse[domain.SearchResults]{Success: true, Data: res})
 }
@@ -88,8 +88,10 @@ func searchOptions(r *http.Request) domain.SearchOptions {
 // (ver domain.SearchMiss), o sólo lo que casaba con alguna de sus palabras
 // (`partial`): eso también es no haber encontrado lo que preguntó, y es lo
 // que la revisión necesita ver. Las de la app no se guardan.
+// Only semantic doc hits count too (see SearchResults.MissKind): the review
+// must still see what the lexical branch misses.
 func agentFoundNothing(ctx context.Context, res domain.SearchResults) bool {
-	return domain.ViaFrom(ctx) == domain.ViaMCP && (res.NothingForAnAgent() || res.Partial)
+	return domain.ViaFrom(ctx) == domain.ViaMCP && res.MissKind() != ""
 }
 
 // MemberOrgs: las organizaciones de las que el token es miembro, según sus

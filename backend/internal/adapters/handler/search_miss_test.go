@@ -40,6 +40,20 @@ func TestOnlyAnAgentSearchThatFoundNothingIsRecorded(t *testing.T) {
 	if !agentFoundNothing(mcp, domain.SearchResults{Docs: conDoc.Docs, Partial: true}) {
 		t.Error("una búsqueda que sólo dio aciertos parciales no se guarda")
 	}
+	// Only the semantic branch found something: recorded, so the review sees
+	// what the lexical one misses. One lexical or both hit is an answer.
+	semantic := domain.SearchHit{ID: "s", Match: domain.BranchSemantic}
+	if !agentFoundNothing(mcp, domain.SearchResults{Docs: []domain.SearchHit{semantic}}) {
+		t.Error("a search answered only by the semantic branch is not recorded")
+	}
+	for _, m := range []domain.SearchBranch{domain.BranchLexical, domain.BranchBoth} {
+		if agentFoundNothing(mcp, domain.SearchResults{Docs: []domain.SearchHit{semantic, {ID: "x", Match: m}}}) {
+			t.Errorf("a %s hit was recorded as a miss", m)
+		}
+	}
+	if agentFoundNothing(mcp, domain.SearchResults{Docs: []domain.SearchHit{semantic}, Tasks: conTarea.Tasks}) {
+		t.Error("a task hit next to semantic docs was recorded as a miss")
+	}
 }
 
 type fakeSearcher struct {
@@ -61,8 +75,8 @@ func (f *fakeSearcher) Misses(orgID string, unscoped bool, days int) ([]domain.S
 	f.missesAsked = append(f.missesAsked, orgID)
 	return []domain.SearchMissSummary{}, nil
 }
-func (f *fakeSearcher) RecordMiss(userID, orgID, q string) error {
-	f.missed = append(f.missed, userID+"|"+orgID+"|"+q)
+func (f *fakeSearcher) RecordMiss(userID, orgID, q, kind string) error {
+	f.missed = append(f.missed, userID+"|"+orgID+"|"+q+"|"+kind)
 	return nil
 }
 
@@ -79,7 +93,7 @@ func TestTheSearchHandlerRecordsAnAgentMiss(t *testing.T) {
 	}
 	h.Search(httptest.NewRecorder(), req(domain.ViaMCP))
 	h.Search(httptest.NewRecorder(), req(domain.ViaApp))
-	if len(f.missed) != 1 || f.missed[0] != "u-ana|org-1|como despliego" {
+	if len(f.missed) != 1 || f.missed[0] != "u-ana|org-1|como despliego|none" {
 		t.Fatalf("guardadas: %v", f.missed)
 	}
 }

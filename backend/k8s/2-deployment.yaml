@@ -94,8 +94,13 @@ spec:
             # command-and-control-629).
             - name: GOMEMLIMIT
               value: "700MiB"
-            # The embeddings service (embedder/). SEARCH_SEMANTIC is turned on
-            # separately, once the backend reads it (command-and-control-692).
+            # The embeddings service (embedder/). The filler runs with it alone.
+            # SEARCH_SEMANTIC: "on" turns the hybrid search on (unset keeps it
+            # lexical; "off" also stops the filler). SEARCH_SEMANTIC_MIN_SIM
+            # (default 0.82) is the cosine floor of a semantic hit, and
+            # SEARCH_EMBED_TIMEOUT (default 300ms) what a search waits for its
+            # query vector. Changing them is an env change, no build
+            # (command-and-control-692).
             - name: EMBEDDER_URL
               value: "http://embedder.cac.svc:8080"
             # Encendido el 20-sep-2026, con las fases 1 a 3 hechas y el

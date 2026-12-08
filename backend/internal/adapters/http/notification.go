@@ -4,6 +4,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"gorm.io/gorm"
 
+	"github.com/guz-studio/cac/backend/internal/adapters/embedder"
 	"github.com/guz-studio/cac/backend/internal/adapters/handler"
 	"github.com/guz-studio/cac/backend/internal/adapters/middleware"
 	"github.com/guz-studio/cac/backend/internal/core/events"
@@ -26,9 +27,12 @@ func InitNotificationRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, push *serv
 		}
 		return ""
 	}))
-	search := handler.NewSearchHandler(
-		service.NewSearchService(repository.NewSearchRepository(db)),
-	)
+	searchSvc := service.NewSearchService(repository.NewSearchRepository(db))
+	// A nil *Client must not become a non-nil interface.
+	if c := embedder.FromEnv(); c != nil {
+		searchSvc.WithSemantic(service.SemanticSearchFromEnv(c))
+	}
+	search := handler.NewSearchHandler(searchSvc)
 	// Qué herramientas usan los agentes y si lo que les enseñan los hooks se
 	// abre (command-and-control-347).
 	usage := repository.NewAgentUsageRepository(db)
