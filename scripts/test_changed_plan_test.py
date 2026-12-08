@@ -120,6 +120,10 @@ class Planner(unittest.TestCase):
         self.assertIn("hooks_test.py", self.plan(".claude/hooks/cac_hooks.py", local=True))
         self.assertEqual(self.plan("docs/x.md", local=True).strip(), "")
 
+    def test_the_embedder_runs_its_pytest(self):
+        self.assertEqual(self.plan("embedder/embedder/server.py", local=True).splitlines(), ["cd embedder && uv run --frozen pytest -q"])
+        self.assertNotIn("embedder", self.plan("transcriber/transcriber/stt.py", local=True))
+
     def test_the_box_sweep_runs_its_tests_when_it_or_remote_sh_changes(self):
         for path in ("scripts/box_sweep.py", "scripts/remote.sh"):
             self.assertEqual(self.plan(path, local=True).splitlines(), ["python3 -I scripts/box_sweep_test.py"], path)
