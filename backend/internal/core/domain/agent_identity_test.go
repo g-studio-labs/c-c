@@ -39,3 +39,25 @@ func TestTokenIdentityIsNotSetByTheBody(t *testing.T) {
 		t.Fatalf("signature: %+v", s)
 	}
 }
+
+// The token id rides from the claims onto the stamp, and only from there: it
+// is what ties a line to the exact credential (command-and-control-669).
+func TestTheStampCarriesTheTokenTheRequestCameWith(t *testing.T) {
+	c := &ClaimsJWT{ViaToken: true, AgentName: "foundry-ana", AgentTokenID: "tok-1"}
+	var sent AgentStamp
+	if err := json.Unmarshal([]byte(`{"tokenId":"tok-9","TokenID":"tok-9","role":"builder"}`), &sent); err != nil {
+		t.Fatal(err)
+	}
+	if got := AgentStampFor(c, &sent); got.TokenID != "tok-1" {
+		t.Fatalf("token id: %+v", got)
+	}
+	if got := AgentStampFor(c, nil); got.TokenID != "tok-1" {
+		t.Fatalf("token id without a body: %+v", got)
+	}
+	if name, token := StampedAgent(ViaApp, AgentStampFor(c, nil)); name != "" || token != "" {
+		t.Fatalf("an app line got an agent: %q %q", name, token)
+	}
+	if name, token := StampedAgent(ViaMCP, AgentStampFor(c, nil)); name != "foundry-ana" || token != "tok-1" {
+		t.Fatalf("an agent line lost its agent: %q %q", name, token)
+	}
+}

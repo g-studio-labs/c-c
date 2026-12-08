@@ -134,6 +134,7 @@ func DBConnection() {
 		&domain.TaskTag{},
 		&domain.TaskTagLink{},
 		&domain.ItemAssignee{},
+		&domain.ItemAgentAssignee{},
 		&domain.ItemBlock{},
 		&domain.ItemWatcher{},
 		&domain.Notification{},
@@ -293,6 +294,11 @@ func DBConnection() {
 	// Una persona es responsable de una tarea una vez. Ver task_claim.go.
 	if err := EnsureAssigneeUniqueIndex(db); err != nil {
 		lg.Error("item_assignees unique index (repeated rows must be removed first, see command-and-control-606): " + err.Error())
+	}
+
+	// Un nombre de agente, un token. Ver token.go.
+	if err := EnsureTokenAgentIndex(db); err != nil {
+		lg.Error("agent name index: " + err.Error())
 	}
 
 	// Una sala se graba una vez a la vez. Ver recording_unique.go.

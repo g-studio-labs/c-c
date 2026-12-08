@@ -52,6 +52,14 @@ pub struct MessageQuote {
     pub gone: bool,
 }
 
+/// La identidad del token que escribió una línea (`domain.MessageAgent`).
+/// Se copia al escribir: renombrar el token no repinta lo viejo.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct MessageAgent {
+    pub name: String,
+}
+
 /// Una línea del canal de un espacio. Espejo de `domain.ChatMessageResponse`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
@@ -69,6 +77,9 @@ pub struct ChatMessage {
     /// Por dónde entró: `mcp` es un agente con el token de esa persona.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
+    /// El token que la escribió, si tiene nombre propio. Sin pintar todavía.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<MessageAgent>,
     pub body: String,
     pub created_at: String,
     pub updated_at: String,
@@ -104,6 +115,8 @@ pub struct DmMessage {
     pub author_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<MessageAgent>,
     pub body: String,
     pub created_at: String,
     pub updated_at: String,

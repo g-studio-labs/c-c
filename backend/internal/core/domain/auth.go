@@ -94,6 +94,9 @@ type ClaimsJWT struct {
 	// body can.
 	AgentName string `json:"-"`
 	AgentHost string `json:"-"`
+	// AgentTokenID is the token the request came with, set by the middleware
+	// like the two above; it ties a written line to the exact credential.
+	AgentTokenID string `json:"-"`
 	// ViaToken dice que quien llama entró con un token personal y no con su
 	// sesión: detrás puede haber un agente con el token de su dueño.
 	//

@@ -69,6 +69,14 @@
       "name": "Ana Pérez"
     }
   ],
+  "agents": [
+    {
+      "id": "tok1",
+      "name": "foundry-ana",
+      "ownerId": "u1",
+      "ownerName": "Ana Pérez"
+    }
+  ],
   "comments": [
     {
       "id": "c1",

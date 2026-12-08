@@ -2,6 +2,7 @@ package repository
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/guz-studio/cac/backend/internal/core/domain"
@@ -45,15 +46,70 @@ func (r *TokenRepository) FindActiveByHash(hash []byte) (*domain.PersonalAccessT
 }
 
 // Delete revokes a token, scoped to its owner so one user can't revoke another's.
+// The tasks assigned to its agent identity lose it in the same transaction:
+// an assignment to a token nobody can use any more is work nobody will do.
 func (r *TokenRepository) Delete(id, userID string) error {
-	res := r.db.Where("id = ? AND user_id = ?", id, userID).Delete(&domain.PersonalAccessToken{})
-	if res.Error != nil {
-		return res.Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		res := tx.Where("id = ? AND user_id = ?", id, userID).Delete(&domain.PersonalAccessToken{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrTokenNotFound
+		}
+		return tx.Where("token_id = ?", id).Delete(&domain.ItemAgentAssignee{}).Error
+	})
+}
+
+// AgentNameTaken: whether a person's username or another token's agent
+// identity already answers to this name, case ignored.
+func (r *TokenRepository) AgentNameTaken(name, exceptTokenID string) (bool, error) {
+	var n int64
+	err := r.db.Raw(`SELECT
+		(SELECT COUNT(*) FROM users WHERE lower(username) = lower(?)) +
+		(SELECT COUNT(*) FROM personal_access_tokens WHERE lower(agent_name) = lower(?) AND id <> ?)`,
+		name, name, exceptTokenID).Scan(&n).Error
+	return n > 0, err
+}
+
+// AgentNameConflict is one agent name that would break the unique index or
+// pass for a person: shared by several tokens, or equal to a username.
+type AgentNameConflict struct {
+	Name     string
+	Tokens   int64
+	Username bool
+}
+
+// AgentNameConflictsSQL is read-only, and is what to run against production
+// before deploying the unique index.
+const AgentNameConflictsSQL = `SELECT n.name, n.tokens,
+	EXISTS (SELECT 1 FROM users u WHERE lower(u.username) = n.name) AS username
+	FROM (SELECT lower(agent_name) AS name, COUNT(*) AS tokens
+		FROM personal_access_tokens WHERE agent_name <> '' GROUP BY lower(agent_name)) n
+	WHERE n.tokens > 1 OR EXISTS (SELECT 1 FROM users u WHERE lower(u.username) = n.name)
+	ORDER BY n.name`
+
+func AgentNameConflicts(db *gorm.DB) ([]AgentNameConflict, error) {
+	out := []AgentNameConflict{}
+	err := db.Raw(AgentNameConflictsSQL).Scan(&out).Error
+	return out, err
+}
+
+// EnsureTokenAgentIndex makes an agent name unique among live tokens, case
+// ignored. Refused while duplicates exist, so they are reported first instead
+// of failing inside CREATE INDEX.
+func EnsureTokenAgentIndex(db *gorm.DB) error {
+	conflicts, err := AgentNameConflicts(db)
+	if err != nil {
+		return err
 	}
-	if res.RowsAffected == 0 {
-		return ErrTokenNotFound
+	for _, c := range conflicts {
+		if c.Tokens > 1 {
+			return fmt.Errorf("agent name %q is on %d tokens; rename all but one before the unique index can exist", c.Name, c.Tokens)
+		}
 	}
-	return nil
+	return db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_pat_agent_name_lower
+		ON personal_access_tokens (lower(agent_name)) WHERE agent_name <> ''`).Error
 }
 
 // Update changes a token's name and scopes, scoped to its owner for the same

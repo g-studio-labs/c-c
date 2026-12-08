@@ -1,10 +1,12 @@
 package service
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/guz-studio/cac/backend/internal/core/domain"
+	"github.com/guz-studio/cac/backend/internal/core/events"
 	"github.com/guz-studio/cac/backend/internal/core/repository"
 )
 
@@ -119,5 +121,101 @@ func TestAWithdrawnMessageLeavesATombstoneOnlyWhenAsked(t *testing.T) {
 	buscada, err := chat.ListWithTombstones("esp-1", "secreto", time.Time{}, 50)
 	if err != nil || len(buscada) != 0 {
 		t.Fatalf("una búsqueda no lleva lápidas: %d, %v", len(buscada), err)
+	}
+}
+
+// A token with its own identity signs its channel lines with it, and keeps
+// the token's id; the same name never reaches a line the app wrote
+// (command-and-control-669).
+//
+// Breakages it catches: not storing the name or the token id; not reading the
+// name back; signing an app line as the agent; a nameless token inventing
+// one; the mention notice still signed with the owner's name.
+func TestAnAgentWithANameSignsItsChannelLines(t *testing.T) {
+	db, cleanup := chatFollowDB(t)
+	defer cleanup()
+	var notices []domain.Aviso
+	chat := NewChatService(repository.NewChatRepository(db), nil).
+		WithNotifier(notifierFunc(func(a domain.Aviso) { notices = append(notices, a) }))
+	stamp := &domain.AgentStamp{Name: "foundry-ana", TokenID: "tok-1"}
+
+	bot, err := chat.ReplyAs(domain.ViaMCP, stamp, "esp-1", "org-1", ana, "Listo, @bea", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bot.Agent == nil || bot.Agent.Name != "foundry-ana" {
+		t.Fatalf("the answer to the write: %+v", bot.Agent)
+	}
+	app, _ := chat.ReplyAs(domain.ViaApp, stamp, "esp-1", "org-1", ana, "yo misma", "")
+	nameless, _ := chat.ReplyAs(domain.ViaMCP, &domain.AgentStamp{TokenID: "tok-2"}, "esp-1", "org-1", ana, "sin nombre", "")
+
+	msgs, err := chat.List("esp-1", "", time.Time{}, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := map[string]string{}
+	for _, m := range msgs {
+		if m.Agent != nil {
+			agent[m.ID] = m.Agent.Name
+		}
+	}
+	if agent[bot.ID] != "foundry-ana" || agent[app.ID] != "" || agent[nameless.ID] != "" {
+		t.Fatalf("read back: %v", agent)
+	}
+	var token string
+	db.Raw(`SELECT agent_token_id FROM chat_messages WHERE id = ?`, bot.ID).Scan(&token)
+	if token != "tok-1" {
+		t.Fatalf("token id stored: %q", token)
+	}
+	signed := 0
+	for _, n := range notices {
+		d := n.Detail.(map[string]any)
+		if d["messageId"] != bot.ID {
+			continue
+		}
+		if !strings.HasPrefix(n.Body, "foundry-ana: ") || d["author"] != "foundry-ana" {
+			t.Fatalf("a notice of the agent's line is signed by its owner: %+v", n)
+		}
+		signed++
+	}
+	if signed == 0 {
+		t.Fatal("the agent's line told nobody")
+	}
+}
+
+func TestAnAgentWithANameSignsItsDirectLines(t *testing.T) {
+	db, cleanup := dmDB(t)
+	defer cleanup()
+	repo := repository.NewDMRepository(db)
+	var notices []domain.Aviso
+	dms := NewDMService(repo, events.NewHub()).
+		WithNotifier(notifierFunc(func(a domain.Aviso) { notices = append(notices, a) }))
+	c, _ := repo.OpenWith("org-1", "u-ana", "u-bea")
+
+	bot, err := dms.ReplyAs(domain.ViaMCP, &domain.AgentStamp{Name: "foundry-ana", TokenID: "tok-1"}, c.ID, "u-ana", "PR listo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, _ := dms.ReplyAs(domain.ViaApp, &domain.AgentStamp{Name: "foundry-ana"}, c.ID, "u-ana", "café", "")
+	msgs, err := repo.List(c.ID, time.Time{}, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := map[string]string{}
+	for _, m := range msgs {
+		if m.Agent != nil {
+			agent[m.ID] = m.Agent.Name
+		}
+	}
+	if agent[bot.ID] != "foundry-ana" || agent[app.ID] != "" {
+		t.Fatalf("read back: %v", agent)
+	}
+	var token string
+	db.Raw(`SELECT agent_token_id FROM dm_messages WHERE id = ?`, bot.ID).Scan(&token)
+	if token != "tok-1" {
+		t.Fatalf("token id stored: %q", token)
+	}
+	if len(notices) == 0 || notices[0].TitleArgs["who"] != "foundry-ana" {
+		t.Fatalf("the notice is signed by the agent: %+v", notices)
 	}
 }

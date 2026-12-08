@@ -202,6 +202,25 @@ type ItemAssignee struct {
 
 func (ItemAssignee) TableName() string { return "item_assignees" }
 
+// ItemAgentAssignee: a task handed to a token's agent identity
+// (command-and-control-669). The token stays its owner's; only the owner
+// assigns it, and revoking the token removes these rows.
+type ItemAgentAssignee struct {
+	ItemID    string    `gorm:"type:varchar(36);primaryKey" json:"itemId"`
+	TokenID   string    `gorm:"type:varchar(36);primaryKey;index" json:"tokenId"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+func (ItemAgentAssignee) TableName() string { return "item_agent_assignees" }
+
+// TaskAgent is an agent identity on a task, or one that can be put there.
+type TaskAgent struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	OwnerID   string `json:"ownerId"`
+	OwnerName string `json:"ownerName"`
+}
+
 // ItemBlock: `ItemID` no puede seguir hasta que `BlockedByID` esté hecha.
 //
 // Hasta el 22-oct-2026 esto era texto en un comentario («Espera a proteus-12»)
@@ -942,6 +961,9 @@ type CreateTaskRequest struct {
 	// on it and no date — visible to everyone watching, and wrong.
 	DueAt       *time.Time `json:"dueAt"`
 	AssigneeIDs []string   `json:"assigneeIds"`
+	// AgentIDs: token ids whose agent identity takes the task. Only their
+	// owner may put them here.
+	AgentIDs []string `json:"agentIds"`
 	// Autonomy: cuánto puede hacer un agente solo (command-and-control-501).
 	// Vacío es `manual`.
 	Autonomy TaskAutonomy `json:"autonomy" validate:"omitempty,oneof=manual approve auto"`
@@ -978,7 +1000,10 @@ type UpdateTaskRequest struct {
 	// Nil leaves membership alone; an empty slice clears it.
 	TagIDs      *[]string `json:"tagIds"`
 	AssigneeIDs *[]string `json:"assigneeIds"`
-	Archived    *bool     `json:"archived"`
+	// AgentIDs replaces the agent identities on the task. Every one added or
+	// removed must be the caller's own.
+	AgentIDs *[]string `json:"agentIds"`
+	Archived *bool     `json:"archived"`
 	// Visibility takes a published item back, or hands an internal one over.
 	//
 	// It exists because publishing is a mistake someone will make: the choice is
@@ -1307,12 +1332,14 @@ type TaskCommentResponse struct {
 }
 
 type TaskDetail struct {
-	Task        Task                  `json:"task"`
-	ListName    string                `json:"listName"`
-	SpaceName   string                `json:"spaceName"`
-	Status      TaskStatus            `json:"status"`
-	Tags        []TaskTag             `json:"tags"`
-	Assignees   []UserSummary         `json:"assignees"`
+	Task      Task          `json:"task"`
+	ListName  string        `json:"listName"`
+	SpaceName string        `json:"spaceName"`
+	Status    TaskStatus    `json:"status"`
+	Tags      []TaskTag     `json:"tags"`
+	Assignees []UserSummary `json:"assignees"`
+	// Agents: the token identities the task is assigned to.
+	Agents      []TaskAgent           `json:"agents"`
 	Comments    []TaskCommentResponse `json:"comments"`
 	Attachments []TaskAttachment      `json:"attachments"`
 	Subtasks    []TaskCard            `json:"subtasks"`

@@ -5,6 +5,9 @@
   "authorName": "Luis Mora",
   "kind": "user",
   "via": "mcp",
+  "agent": {
+    "name": "foundry-luis"
+  },
   "body": "Sí, **mañana** sale",
   "createdAt": "2026-09-30T00:00:00Z",
   "updatedAt": "2026-09-30T00:05:00Z",

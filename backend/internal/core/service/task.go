@@ -718,6 +718,13 @@ func (s *TaskService) CreateTask(ctx context.Context, list *domain.TaskList, org
 			return t, err
 		}
 	}
+	if len(req.AgentIDs) > 0 {
+		added, err := s.setAgents(t, userID, req.AgentIDs)
+		if err != nil {
+			return t, err
+		}
+		s.announceAgents(t, userID, added)
+	}
 	if s.links != nil && t.Description != "" {
 		s.links.LinkFromDescription(t)
 	}
@@ -915,6 +922,17 @@ func (s *TaskService) UpdateTask(ctx context.Context, id, actorID string, req do
 		if t, err := s.repo.FindTask(id); err == nil {
 			s.avisos.asignada(domain.ViaFrom(ctx), t.OrgID, id, actorID, nuevos, t.Title)
 		}
+	}
+	if req.AgentIDs != nil {
+		t, err := s.repo.FindTask(id)
+		if err != nil {
+			return err
+		}
+		added, err := s.setAgents(t, actorID, *req.AgentIDs)
+		if err != nil {
+			return err
+		}
+		s.announceAgents(t, actorID, added)
 	}
 	if req.Description != nil {
 		s.dropRemovedAttachments(id, oldDescription, *req.Description)
@@ -1329,6 +1347,11 @@ func (s *TaskService) Detail(id string) (*domain.TaskDetail, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Like decisions and git below: if this fails, the task still opens.
+	agents, err := s.repo.AgentsOf(id)
+	if err != nil {
+		agents = []domain.TaskAgent{}
+	}
 
 	detail := &domain.TaskDetail{
 		// Spelt the way the task API has always spelt it. The board already did
@@ -1342,7 +1365,7 @@ func (s *TaskService) Detail(id string) (*domain.TaskDetail, error) {
 		SpaceName: nombreDeEspacio(space),
 		Status:    status,
 		Tags:      tags, Assignees: assignees, Comments: comments, Attachments: attachments,
-		Subtasks: subtasks,
+		Subtasks: subtasks, Agents: agents,
 	}
 	if t.HandoffByID != "" {
 		detail.HandoffBy = s.repo.DisplayName(t.HandoffByID)
@@ -1500,6 +1523,105 @@ func (s *TaskService) reciénAsignados(itemID string, quedan []string) []string 
 		}
 	}
 	return nuevos
+}
+
+var (
+	ErrAgentNotFound = errors.New("no agent identity with that id")
+	ErrAgentNotYours = errors.New("only its owner puts an agent identity on a task or takes it off")
+)
+
+// setAgents replaces the agent identities on a task and returns the ones it
+// added. Each identity added or removed must be the actor's own token, and its
+// owner a member of the task's organization: nobody makes another person's
+// session work with that person's permissions.
+func (s *TaskService) setAgents(task *domain.Task, actorID string, tokenIDs []string) ([]domain.PersonalAccessToken, error) {
+	want := []string{}
+	seen := map[string]bool{}
+	for _, id := range tokenIDs {
+		if id = strings.TrimSpace(id); id != "" && !seen[id] {
+			seen[id] = true
+			want = append(want, id)
+		}
+	}
+	before, err := s.repo.AgentAssigneeIDs(task.ID)
+	if err != nil {
+		return nil, err
+	}
+	had := map[string]bool{}
+	for _, id := range before {
+		had[id] = true
+	}
+	var changed []string
+	for _, id := range want {
+		if !had[id] {
+			changed = append(changed, id)
+		}
+	}
+	for _, id := range before {
+		if !seen[id] {
+			changed = append(changed, id)
+		}
+	}
+	tokens, err := s.repo.TokensByID(changed)
+	if err != nil {
+		return nil, err
+	}
+	byID := map[string]domain.PersonalAccessToken{}
+	for _, t := range tokens {
+		byID[t.ID] = t
+	}
+	var added []domain.PersonalAccessToken
+	for _, id := range changed {
+		t, ok := byID[id]
+		if !seen[id] {
+			// A token revoked in between leaves no owner to ask.
+			if ok && t.UserID != actorID {
+				return nil, ErrAgentNotYours
+			}
+			continue
+		}
+		if !ok || t.AgentName == "" {
+			return nil, ErrAgentNotFound
+		}
+		if t.UserID != actorID {
+			return nil, ErrAgentNotYours
+		}
+		if _, err := s.orgs.GetMembership(task.OrgID, t.UserID); err != nil {
+			return nil, ErrAssigneeNotMember
+		}
+		added = append(added, t)
+	}
+	if err := s.repo.SetAgentAssignees(task.ID, want); err != nil {
+		return nil, err
+	}
+	return added, nil
+}
+
+// announceAgents writes `agent:assigned` in the owner's journal for each
+// identity just put on the task. Not through `repartir`: the owner is always
+// the one assigning, and that must not silence it; and no bell row.
+func (s *TaskService) announceAgents(task *domain.Task, actorID string, added []domain.PersonalAccessToken) {
+	if journalOut == nil || len(added) == 0 {
+		return
+	}
+	ref := s.blockerRef(repository.BlockerRow{ID: task.ID, SpaceID: task.SpaceID, ProjectID: task.ProjectID, Seq: task.Seq})
+	by := map[string]any{"id": actorID, "name": s.repo.DisplayName(actorID)}
+	for _, t := range added {
+		_, _, _ = journalOut.Append(domain.UserEventInput{
+			UserID: t.UserID, OrgID: task.OrgID, Type: domain.UserEventAgentAssigned, Mine: true,
+			Data: map[string]any{
+				"taskId": task.ID, "ref": ref, "title": task.Title, "spaceId": task.SpaceID,
+				"agent":      map[string]any{"tokenId": t.ID, "name": t.AgentName},
+				"assignedBy": by,
+				"link":       "/tasks?task=" + task.ID,
+			},
+		})
+	}
+}
+
+// OrgAgents: the agent identities a task of this organization can be given.
+func (s *TaskService) OrgAgents(orgID string) ([]domain.TaskAgent, error) {
+	return s.repo.OrgAgents(orgID)
 }
 
 func (s *TaskService) setAssignees(itemID string, userIDs []string) error {

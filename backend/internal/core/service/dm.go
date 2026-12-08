@@ -49,6 +49,12 @@ func (s *DMService) WithNotifier(n Notifier) *DMService {
 // conversación cambia en pantalla— y marcado, pero sin fila en la campana:
 // no es que te hayan escrito otra vez (command-and-control-418).
 func (s *DMService) publish(toUserID, orgID, conversationID, messageID, actorID string, edited bool, text, via string) {
+	s.publishAs(toUserID, orgID, conversationID, messageID, actorID, edited, text, via, "")
+}
+
+// publishAs: publish, signed with the token identity that wrote the line when
+// it has one.
+func (s *DMService) publishAs(toUserID, orgID, conversationID, messageID, actorID string, edited bool, text, via, agentName string) {
 	if s.hub == nil || toUserID == "" || toUserID == actorID {
 		return
 	}
@@ -61,12 +67,15 @@ func (s *DMService) publish(toUserID, orgID, conversationID, messageID, actorID 
 	//
 	// El **texto** no viaja, a diferencia del chat: ver el comentario de abajo.
 	de := s.repo.NombreDe(actorID)
+	if agentName != "" {
+		de = agentName
+	}
 	s.hub.Publish(events.Event{
 		Type:   "dm:message",
 		UserID: toUserID,
 		Data: map[string]any{
 			"conversationId": conversationID, "messageId": messageID, "actorId": actorID,
-			"authorName": de, "edited": edited,
+			"authorName": de, "edited": edited, "agentName": agentName,
 		},
 	})
 	if s.notifier != nil && !edited {
@@ -105,7 +114,7 @@ func (s *DMService) publish(toUserID, orgID, conversationID, messageID, actorID 
 			// campana: el otro participante no lo ve ahí y nadie más lo recibe.
 			Detail: editedDetail(map[string]any{
 				"threadId": conversationID, "messageId": messageID, "author": de,
-				"viaAgent": via == domain.ViaMCP,
+				"viaAgent": via == domain.ViaMCP, "agentName": agentName,
 			}, text),
 		})
 	}
@@ -224,6 +233,11 @@ func (s *DMService) Reply(conversationID, userID, body, replyToID string) (*doma
 
 // ReplyVia es Reply diciendo por dónde entró (ver domain/via.go).
 func (s *DMService) ReplyVia(via, conversationID, userID, body, replyToID string) (*domain.DMMessage, error) {
+	return s.ReplyAs(via, nil, conversationID, userID, body, replyToID)
+}
+
+// ReplyAs is ReplyVia with the agent that wrote it, as in a channel.
+func (s *DMService) ReplyAs(via string, agent *domain.AgentStamp, conversationID, userID, body, replyToID string) (*domain.DMMessage, error) {
 	c, err := s.mine(conversationID, userID)
 	if err != nil {
 		return nil, err
@@ -232,6 +246,8 @@ func (s *DMService) ReplyVia(via, conversationID, userID, body, replyToID string
 		ConversationID: c.ID, OrgID: c.OrgID, AuthorUserID: userID, Body: body,
 		Via: domain.NormalizeVia(via),
 	}
+	m.AgentName, m.AgentTokenID = domain.StampedAgent(m.Via, agent)
+	m.Agent = domain.MessageAgentOf(m.AgentName)
 	if replyToID != "" {
 		target, err := s.repo.Find(replyToID)
 		if err != nil || target.ConversationID != c.ID {
@@ -243,7 +259,7 @@ func (s *DMService) ReplyVia(via, conversationID, userID, body, replyToID string
 	if err := s.repo.Create(m); err != nil {
 		return nil, err
 	}
-	s.publish(c.Other(userID), c.OrgID, c.ID, m.ID, userID, false, body, m.Via)
+	s.publishAs(c.Other(userID), c.OrgID, c.ID, m.ID, userID, false, body, m.Via, m.AgentName)
 	return m, nil
 }
 
