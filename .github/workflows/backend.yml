@@ -32,7 +32,10 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
+        # pgvector on the same major as production (CNPG 18): the vector tests
+        # (search_embeddings) fail instead of skipping when the extension is
+        # missing, so a plain postgres image would turn the suite red.
+        image: pgvector/pgvector:0.8.1-pg18
         env:
           POSTGRES_PASSWORD: postgres
           # Las pruebas se conectan a esta base para poder crear las suyas de

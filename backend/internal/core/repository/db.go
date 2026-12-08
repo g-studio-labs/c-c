@@ -267,6 +267,14 @@ func DBConnection() {
 		}()
 	}
 
+	// Semantic search vectors, only where the vector extension exists. See
+	// search_embeddings.go.
+	if !SemanticSearchOff() {
+		if err := EnsureSearchEmbeddings(db); err != nil {
+			lg.Error("search embeddings: " + err.Error())
+		}
+	}
+
 	// Un commit o una PR comenta una tarea una sola vez. Ver github.go.
 	if err := EnsureGitHubIndexes(db); err != nil {
 		lg.Error("github indexes: " + err.Error())
