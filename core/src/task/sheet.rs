@@ -20,6 +20,14 @@ pub fn is_agent_note(comment: &TaskComment) -> bool {
     comment.via.as_deref() == Some("mcp") && comment.kind != "system" && comment.visibility != "public"
 }
 
+/// The token identity that signed a comment (`foundry-jose`), when it has one.
+fn identity_of(comment: &TaskComment) -> Option<&str> {
+    if comment.via.as_deref() != Some("mcp") || comment.kind == "system" {
+        return None;
+    }
+    comment.agent.as_ref().and_then(|agent| agent.name.as_deref()).filter(|name| !name.is_empty())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct SheetComment {
@@ -40,6 +48,8 @@ pub struct SheetComment {
     pub edited: bool,
     /// Si lo anotó un agente: lleva su icono delante del nombre.
     pub agent: bool,
+    /// «Agente de Ana» when `author` is the agent's own name: said on hover, as on a message.
+    pub agent_of: Option<String>,
     /// Si es el comentario que se registró como decisión: lleva la marca.
     pub decision: bool,
 }
@@ -273,7 +283,11 @@ pub fn task_sheet(
     let agent_of = |name: &str| text_with(locale, "work:task.agentOf", &[("name", name)]);
     let comment = |comment: &TaskComment| SheetComment {
         id: comment.id.clone(),
-        author: if is_agent_note(comment) { agent_of(&comment.author_name) } else { comment.author_name.clone() },
+        author: match identity_of(comment) {
+            Some(name) => name.to_string(),
+            None if is_agent_note(comment) => agent_of(&comment.author_name),
+            None => comment.author_name.clone(),
+        },
         when: said_at(locale, &comment.created_at),
         body: comment.body.trim().to_string(),
         audience: client_reads.then(|| {
@@ -281,7 +295,8 @@ pub fn task_sheet(
         }),
         mine: can_change_comment(comment, viewer),
         edited: was_edited(comment),
-        agent: is_agent_note(comment),
+        agent: is_agent_note(comment) || identity_of(comment).is_some(),
+        agent_of: identity_of(comment).map(|_| agent_of(&comment.author_name)),
         decision: comment.decision_id.as_deref().is_some_and(|id| !id.is_empty()),
     };
     let (system, said): (Vec<&TaskComment>, Vec<&TaskComment>) = detail.comments.iter().partition(|c| c.kind == "system");
@@ -602,6 +617,43 @@ mod tests {
         // La marca de agente (su icono) va con la nota y con nada más.
         assert!(sheet.notes[0].agent, "la nota de un agente no lleva su marca");
         assert!(sheet.talk.iter().all(|comment| !comment.agent), "algo de la conversación va marcado como de agente");
+    }
+
+    /// Un comentario que firma una identidad de agente sale con su nombre y su
+    /// icono, sea nota o respuesta, como una línea de un canal; «Agente de»
+    /// su dueño, al pasar el cursor.
+    ///
+    /// Roturas que atrapa: firmar con el dueño lo que escribió `foundry-ana`;
+    /// perder el icono en la respuesta al cliente; leer el nombre de una línea
+    /// que no entró por `mcp`; tomar un nombre vacío por identidad.
+    #[test]
+    fn a_comment_signed_by_an_agent_identity_carries_its_name() {
+        let mut detail = contract();
+        detail["comments"] = json!([
+            comment("note", |c| {
+                c["via"] = json!("mcp");
+                c["agent"] = json!({ "name": "foundry-ana", "of": "Ana Pérez" });
+            }),
+            comment("answer", |c| {
+                c["via"] = json!("mcp");
+                c["visibility"] = json!("public");
+                c["agent"] = json!({ "name": "foundry-ana", "of": "Ana Pérez" });
+            }),
+            comment("plain", |c| {
+                c["via"] = json!("mcp");
+                c["agent"] = json!({ "name": "", "of": "Ana Pérez" });
+            }),
+            comment("app", |c| c["agent"] = json!({ "name": "foundry-ana", "of": "Ana Pérez" })),
+        ]);
+        let sheet = sheet_of(detail, json!([]));
+
+        let said = |rows: &[SheetComment]| rows.iter().map(|row| (row.id.clone(), row.author.clone(), row.agent, row.agent_of.clone())).collect::<Vec<_>>();
+        let of = Some("Agente de Ana Pérez".to_string());
+        assert_eq!(
+            said(&sheet.notes),
+            [("note".into(), "foundry-ana".into(), true, of.clone()), ("plain".into(), "Agente de Ana Pérez".into(), true, None)]
+        );
+        assert_eq!(said(&sheet.talk), [("answer".into(), "foundry-ana".into(), true, of), ("app".into(), "Ana Pérez".into(), false, None)]);
     }
 
     /// Lo que el servidor anotó va aparte de la conversación, en su orden y

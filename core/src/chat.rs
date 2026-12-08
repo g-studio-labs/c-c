@@ -1351,6 +1351,8 @@ pub struct ThreadQuote {
     pub text: String,
     /// Lo citado se retiró: se dice en vez de enseñar nada.
     pub gone: bool,
+    /// `author` is an agent's own name: painted with the bot, like its line.
+    pub agent: bool,
 }
 
 /// Una línea de la conversación, con lo que la rodea ya decidido.
@@ -1441,9 +1443,14 @@ pub fn thread_lines<Viewer: TimeZone>(state: &ThreadState, me: Option<&str>, loc
             edited: !message.system && !message.updated_at.is_empty() && message.updated_at != message.created_at,
             quote: message.reply_to.as_ref().map(|quote| ThreadQuote {
                 id: quote.id.clone(),
-                author: if quote.author_name.is_empty() { text(locale, "chat:unknownAuthor") } else { quote.author_name.clone() },
+                author: match quote.agent.as_ref().filter(|agent| !agent.name.is_empty()) {
+                    Some(agent) => agent.name.clone(),
+                    None if quote.author_name.is_empty() => text(locale, "chat:unknownAuthor"),
+                    None => quote.author_name.clone(),
+                },
                 text: if quote.gone { String::new() } else { quote_text(&quote.body) },
                 gone: quote.gone,
+                agent: quote.agent.as_ref().is_some_and(|agent| !agent.name.is_empty()),
             }),
             ticks: (direct && mine).then(|| was_read(Some(&message.created_at), state.other_read_at.as_deref())),
             can_edit: mine && !message.withdrawn,
@@ -2022,9 +2029,9 @@ mod tests {
     #[test]
     fn ticks_are_for_my_lines_in_a_direct_and_a_quote_reads_clean() {
         let mut reply = message("d3", "u2", "2026-10-15T15:10:00Z");
-        reply.reply_to = Some(MessageQuote { id: "d1".into(), author_name: "Ana Ruiz".into(), body: "¿sale **hoy**?".into(), gone: false });
+        reply.reply_to = Some(MessageQuote { id: "d1".into(), author_name: "Ana Ruiz".into(), body: "¿sale **hoy**?".into(), gone: false, agent: None });
         let mut orphan = message("d4", "u2", "2026-10-15T15:11:00Z");
-        orphan.reply_to = Some(MessageQuote { id: "d0".into(), author_name: String::new(), body: "no debería verse".into(), gone: true });
+        orphan.reply_to = Some(MessageQuote { id: "d0".into(), author_name: String::new(), body: "no debería verse".into(), gone: true, agent: None });
         let messages = vec![message("d1", "u1", "2026-10-15T15:00:00Z"), message("d2", "u1", "2026-10-15T15:06:00Z"), reply, orphan];
         let mut direct = state(Conversation::Direct { conversation_id: "c1".into() }, messages.clone());
         direct.other_read_at = Some("2026-10-15T15:05:00Z".into());
@@ -2037,6 +2044,31 @@ mod tests {
 
         let channel = thread_lines(&state(Conversation::Channel { space_id: "s".into() }, messages), Some("u1"), Locale::Es, &mexico());
         assert!(channel.iter().all(|line| line.ticks.is_none()));
+    }
+
+    /// La cita de una línea de agente firma con el nombre del agente, como la
+    /// línea misma; sin agente, con su autor.
+    ///
+    /// Roturas que atrapa: firmar la cita con el dueño del token; no marcarla
+    /// de agente; tomar por agente una cita con el nombre vacío.
+    #[test]
+    fn a_quote_of_an_agent_line_is_signed_by_the_agent() {
+        let quote = |id: &str, agent: Option<&str>| MessageQuote {
+            id: id.into(),
+            author_name: "Ana Ruiz".into(),
+            body: "listo".into(),
+            gone: false,
+            agent: agent.map(|name| crate::comms_wire::MessageAgent { name: name.into() }),
+        };
+        let mut to_bot = message("m2", "u2", "2026-10-15T15:10:00Z");
+        to_bot.reply_to = Some(quote("m1", Some("foundry-ana")));
+        let mut to_person = message("m3", "u2", "2026-10-15T15:11:00Z");
+        to_person.reply_to = Some(quote("m0", None));
+        let mut to_blank = message("m4", "u2", "2026-10-15T15:12:00Z");
+        to_blank.reply_to = Some(quote("m0", Some("")));
+        let lines = thread_lines(&state(Conversation::Channel { space_id: "s".into() }, vec![to_bot, to_person, to_blank]), Some("u1"), Locale::Es, &mexico());
+        let said: Vec<_> = lines.iter().map(|line| line.quote.clone().map(|quote| (quote.author, quote.agent)).unwrap()).collect();
+        assert_eq!(said, [("foundry-ana".to_string(), true), ("Ana Ruiz".to_string(), false), ("Ana Ruiz".to_string(), false)]);
     }
 
     /// La lápida de un mensaje retirado (command-and-control-548).

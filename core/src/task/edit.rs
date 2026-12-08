@@ -107,18 +107,30 @@ pub struct AgentChoice {
     pub name: String,
     pub owner_name: String,
     pub chosen: bool,
+    /// Whether the session user owns it: the server answers 403 `agent-not-yours` to anyone else.
+    pub mine: bool,
 }
 
 /// Los agentes de la tarea y los que se le podrían dar, por nombre.
 ///
 /// Los de la tarea van siempre, también si su dueño ya no los ofrece (token
 /// revocado o sin nombre): sin salir en la lista no habría cómo quitarlos.
-pub fn agent_choices(detail: &TaskDetail, offered: &[TaskAgent]) -> Vec<AgentChoice> {
-    let make = |agent: &TaskAgent, chosen| AgentChoice { id: agent.id.clone(), name: agent.name.clone(), owner_name: agent.owner_name.clone(), chosen };
+/// De los ofrecidos sólo entran los de `me`.
+pub fn agent_choices(detail: &TaskDetail, offered: &[TaskAgent], me: &str) -> Vec<AgentChoice> {
+    let make = |agent: &TaskAgent, chosen| AgentChoice {
+        id: agent.id.clone(),
+        name: agent.name.clone(),
+        owner_name: agent.owner_name.clone(),
+        chosen,
+        mine: !me.is_empty() && agent.owner_id == me,
+    };
     let mut out: Vec<AgentChoice> = detail.agents.iter().map(|agent| make(agent, true)).collect();
     for agent in offered {
         if !out.iter().any(|choice| choice.id == agent.id) {
-            out.push(make(agent, false));
+            let choice = make(agent, false);
+            if choice.mine {
+                out.push(choice);
+            }
         }
     }
     out.sort_by_key(|choice| choice.name.to_lowercase());
@@ -193,7 +205,8 @@ impl Tasks {
     /// Los agentes que se pueden dar o quitar en la tarea abierta.
     pub fn agent_choices(&self) -> Vec<AgentChoice> {
         let state = self.state();
-        state.detail.as_ref().map(|detail| agent_choices(detail, &state.agents)).unwrap_or_default()
+        let me = self.core.session().map(|session| session.id).unwrap_or_default();
+        state.detail.as_ref().map(|detail| agent_choices(detail, &state.agents, &me)).unwrap_or_default()
     }
 
     /// Le cambia el título, en un solo renglón (los saltos, espacios). Uno en
@@ -298,6 +311,9 @@ impl Tasks {
     /// Le da la tarea a esa identidad de agente, o se la quita. Sólo su dueño
     /// puede ponerla (el servidor contesta 403 `agent-not-yours`).
     pub async fn toggle_agent(&self, token_id: &str) -> Result<(), ApiError> {
+        if !self.agent_choices().iter().any(|choice| choice.id == token_id && choice.mine) {
+            return Err(super::refused("agent-not-yours", "Only an agent's owner can assign it"));
+        }
         let has = self.open_detail()?.agents.into_iter().map(|agent| agent.id).collect();
         self.update(TaskPatch { agent_ids: Some(toggled(has, token_id)), ..TaskPatch::default() }).await
     }

@@ -148,19 +148,28 @@ func TestAnAgentWithANameSignsItsChannelLines(t *testing.T) {
 	}
 	app, _ := chat.ReplyAs(domain.ViaApp, stamp, "esp-1", "org-1", ana, "yo misma", "")
 	nameless, _ := chat.ReplyAs(domain.ViaMCP, &domain.AgentStamp{TokenID: "tok-2"}, "esp-1", "org-1", ana, "sin nombre", "")
+	quotesBot, _ := chat.ReplyAs(domain.ViaApp, nil, "esp-1", "org-1", ana, "gracias", bot.ID)
+	quotesApp, _ := chat.ReplyAs(domain.ViaApp, nil, "esp-1", "org-1", ana, "eso", app.ID)
 
 	msgs, err := chat.List("esp-1", "", time.Time{}, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
 	agent := map[string]string{}
+	quoted := map[string]string{}
 	for _, m := range msgs {
 		if m.Agent != nil {
 			agent[m.ID] = m.Agent.Name
 		}
+		if m.ReplyTo != nil && m.ReplyTo.Agent != nil {
+			quoted[m.ID] = m.ReplyTo.Agent.Name
+		}
 	}
 	if agent[bot.ID] != "foundry-ana" || agent[app.ID] != "" || agent[nameless.ID] != "" {
 		t.Fatalf("read back: %v", agent)
+	}
+	if quoted[quotesBot.ID] != "foundry-ana" || quoted[quotesApp.ID] != "" {
+		t.Fatalf("a quote of the agent's line is signed by its owner: %v", quoted)
 	}
 	var token string
 	db.Raw(`SELECT agent_token_id FROM chat_messages WHERE id = ?`, bot.ID).Scan(&token)
@@ -197,18 +206,27 @@ func TestAnAgentWithANameSignsItsDirectLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	app, _ := dms.ReplyAs(domain.ViaApp, &domain.AgentStamp{Name: "foundry-ana"}, c.ID, "u-ana", "café", "")
+	quotesBot, _ := dms.ReplyAs(domain.ViaApp, nil, c.ID, "u-bea", "gracias", bot.ID)
+	quotesApp, _ := dms.ReplyAs(domain.ViaApp, nil, c.ID, "u-bea", "eso", app.ID)
 	msgs, err := repo.List(c.ID, time.Time{}, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
 	agent := map[string]string{}
+	quoted := map[string]string{}
 	for _, m := range msgs {
 		if m.Agent != nil {
 			agent[m.ID] = m.Agent.Name
 		}
+		if m.ReplyTo != nil && m.ReplyTo.Agent != nil {
+			quoted[m.ID] = m.ReplyTo.Agent.Name
+		}
 	}
 	if agent[bot.ID] != "foundry-ana" || agent[app.ID] != "" {
 		t.Fatalf("read back: %v", agent)
+	}
+	if quoted[quotesBot.ID] != "foundry-ana" || quoted[quotesApp.ID] != "" {
+		t.Fatalf("a quote of the agent's line is signed by its owner: %v", quoted)
 	}
 	var token string
 	db.Raw(`SELECT agent_token_id FROM dm_messages WHERE id = ?`, bot.ID).Scan(&token)

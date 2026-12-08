@@ -307,7 +307,7 @@ func TestTheCoreReadsWhatTheServerWrites(t *testing.T) {
 			CreatedAt:    day,
 			UpdatedAt:    time.Date(2026, 9, 30, 0, 5, 0, 0, time.UTC),
 			Reactions:    []ReactionSummary{{Emoji: ReactionEmojis[0], Count: 2, Mine: true, Names: []string{"Ana Pérez", "Luis Mora"}}},
-			ReplyTo:      &MessageQuote{ID: "m1", AuthorName: "Ana Pérez", Body: "¿sale mañana?", Gone: true},
+			ReplyTo:      &MessageQuote{ID: "m1", AuthorName: "Ana Pérez", Body: "¿sale mañana?", Gone: true, Agent: &MessageAgent{Name: "foundry-ana"}},
 		},
 		"dm_message_response.json": DMMessageResponse{
 			ID:             "d2",
@@ -320,7 +320,7 @@ func TestTheCoreReadsWhatTheServerWrites(t *testing.T) {
 			CreatedAt:      day,
 			UpdatedAt:      time.Date(2026, 9, 30, 0, 5, 0, 0, time.UTC),
 			Reactions:      []ReactionSummary{{Emoji: ReactionEmojis[1], Count: 1, Mine: true, Names: []string{"Ana Pérez"}}},
-			ReplyTo:        &MessageQuote{ID: "d1", AuthorName: "Ana Pérez", Body: "¿cuándo?", Gone: true},
+			ReplyTo:        &MessageQuote{ID: "d1", AuthorName: "Ana Pérez", Body: "¿cuándo?", Gone: true, Agent: &MessageAgent{Name: "foundry-ana"}},
 		},
 		"chat_latest.json": ChatLatest{
 			SpaceID:      "e8bd6d46-a9ab-494e-ac29-de84d80a55f4",
@@ -499,7 +499,7 @@ func fullTaskDetail(day time.Time) TaskDetail {
 			},
 			AuthorUserID: "u1", AuthorName: "Ana Pérez", Visibility: VisibilityInternal,
 			Kind: "user", Source: "gh", Via: "mcp", Body: "Una nota.",
-			Agent:       &AgentSignature{Of: "Ana Pérez", Role: "builder", Model: "sonnet", Session: "s-1"},
+			Agent:       &AgentSignature{Name: "foundry-ana", Of: "Ana Pérez", Role: "builder", Model: "sonnet", Session: "s-1"},
 			Attachments: []TaskAttachment{file}, CreatedAt: at, UpdatedAt: at,
 		}},
 		Attachments:  []TaskAttachment{file},

@@ -19,6 +19,8 @@ type MessageQuote struct {
 	// Body, recortado: es una cita, no el mensaje. Vacío si Gone.
 	Body string `json:"body"`
 	Gone bool   `json:"gone"`
+	// Agent: the token identity that wrote the quoted line, so the quote signs like the line itself.
+	Agent *MessageAgent `json:"agent,omitempty"`
 }
 
 // QuoteLen es cuánto del mensaje citado viaja con la respuesta. Se recorta en
@@ -31,6 +33,7 @@ const QuoteLen = 280
 type QuoteRow struct {
 	ReplyToID      *string `json:"-"`
 	ReplyAuthor    string  `json:"-"`
+	ReplyAgentName string  `json:"-"`
 	ReplyBody      string  `json:"-"`
 	ReplyWithdrawn bool    `json:"-"`
 }
@@ -43,7 +46,7 @@ func (q QuoteRow) quote() *MessageQuote {
 	if q.ReplyWithdrawn {
 		return &MessageQuote{ID: *q.ReplyToID, Gone: true}
 	}
-	return &MessageQuote{ID: *q.ReplyToID, AuthorName: q.ReplyAuthor, Body: quoteBody(q.ReplyBody)}
+	return &MessageQuote{ID: *q.ReplyToID, AuthorName: q.ReplyAuthor, Body: quoteBody(q.ReplyBody), Agent: MessageAgentOf(q.ReplyAgentName)}
 }
 
 // quoteBody recorta por runas (clipRunes): un corte a mitad de una «ñ» o de un
