@@ -47,6 +47,7 @@ spec:
       secret: {name: cnpg-owner}
       postInitApplicationSQL:
         - CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+        - CREATE EXTENSION IF NOT EXISTS vector;
   managed:
     roles:
       - name: {{ cnpg_owner }}

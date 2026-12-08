@@ -247,7 +247,7 @@ Corren **por delante** de lo que publican, así que rojo no sale:
 
 | Workflow | Qué corre | Qué frena |
 |---|---|---|
-| `backend.yml` | `go test` con Postgres de verdad | el despliegue a producción (#38) |
+| `backend.yml` | `go test` con Postgres 18 de verdad, con pgvector (sin la extensión, las pruebas de vectores fallan) | el despliegue a producción (#38) |
 | `app.yml` | tipos, eslint, la suite **bajo las tres zonas**, y `cargo test` del core (`core/`) | la release: `app-release.yml` lo llama antes de compilar (#69) |
 | `transcriber.yml` | `pytest` | la imagen del worker |
 | `embedder.yml` | `pytest` con el modelo fijado (bajado y comprobado por sha, `EMBED_REQUIRE_MODEL=1`: sin él falla, no salta) | la imagen del servicio de embeddings y su despliegue en gstd |

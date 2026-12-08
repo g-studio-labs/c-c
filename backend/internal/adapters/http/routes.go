@@ -70,6 +70,8 @@ func InitRoutes(db *gorm.DB) *chi.Mux {
 	// Las carpetas de los commits ya enlazados, para saber con qué etiqueta
 	// salen (command-and-control-526).
 	startCommitDirsBackfill(gh)
+	// Vectors for semantic search (command-and-control-690).
+	startEmbeddingFiller(db)
 	InitReportRoutes(db, r, hub)
 	// Las llamadas guardadas, antes que quien da entradas a las salas.
 	calls := InitCallSessionRoutes(db, r, hub)
