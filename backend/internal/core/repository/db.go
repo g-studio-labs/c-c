@@ -597,6 +597,15 @@ func redactDSN(dsn string) string {
 }
 
 // buildDSN constructs a DSN from individual env vars as fallback.
+// DSNFromEnv: DATABASE_URL, or the DB_* variables, as DBConnection reads
+// them. For tools that open their own connection (cmd/searchexam).
+func DSNFromEnv() string {
+	if dsn := GetEnv("DATABASE_URL", ""); dsn != "" {
+		return dsn
+	}
+	return buildDSN()
+}
+
 func buildDSN() string {
 	host := GetEnv("DB_HOST", "localhost")
 	port := GetEnv("DB_PORT", "5432")

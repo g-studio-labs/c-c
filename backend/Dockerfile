@@ -4,10 +4,14 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -o backend ./cmd
+# The search exam (command-and-control-693): run by hand with kubectl exec,
+# read-only. See cmd/searchexam.
+RUN CGO_ENABLED=0 GOOS=linux go build -o searchexam ./cmd/searchexam
 
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates
 WORKDIR /app
 COPY --from=builder /app/backend .
+COPY --from=builder /app/searchexam .
 EXPOSE 8080
 ENTRYPOINT ["./backend"]

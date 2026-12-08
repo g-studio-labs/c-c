@@ -285,7 +285,19 @@ func TestVectorsBelowTheFloorAreNoHit(t *testing.T) {
 	if got, _ := s.DocsVector("org-1", vecModel, queryVec(), 0.8, 10); len(got) != 0 {
 		t.Fatalf("a hit at cos 0.5 passed a 0.8 floor: %v", hitPages(got))
 	}
-	if got, _ := s.DocsVector("org-1", vecModel, queryVec(), 0.4, 10); len(got) != 1 {
+	got, _ := s.DocsVector("org-1", vecModel, queryVec(), 0.4, 10)
+	if len(got) != 1 {
 		t.Fatalf("a hit at cos 0.5 missed a 0.4 floor: %v", hitPages(got))
+	}
+	// The similarity is the cosine, not the distance (at 60° both are 0.5);
+	// halfvec rounds within a hair.
+	near := newPage(t, db, "org-1", "l", "Cerca", "Casi lo mismo.")
+	putVector(t, db, "org-1", near.DocID, "", &near.ID, nil, domain.EmbeddingUnitLead, angleVec(20))
+	got, _ = s.DocsVector("org-1", vecModel, queryVec(), 0.9, 10)
+	if len(got) != 1 || got[0].PageID != near.ID {
+		t.Fatalf("a 0.9 floor should leave only the page at 20°: %v", hitPages(got))
+	}
+	if sim := got[0].Similarity; sim < 0.93 || sim > 0.95 {
+		t.Fatalf("a hit at cos 0.94 says similarity %v", sim)
 	}
 }

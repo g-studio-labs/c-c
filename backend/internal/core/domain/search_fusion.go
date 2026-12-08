@@ -29,7 +29,7 @@ func SearchHitKey(h SearchHit) string { return string(h.Kind) + ":" + h.ID + "|"
 // FuseRRF merges two rankings by Σ 1/(RRFK + rank), rank counted from 1, and
 // tags every hit with the branch that found it. A hit in both keeps the
 // lexical copy (it is added first): its snippet marks the words that
-// matched. A hit repeated within one ranking counts once, at its best rank.
+// matched; it takes the semantic copy's similarity. A hit repeated within one ranking counts once, at its best rank.
 //
 // With codeFirst the lexical ranking stays first, in its order, and the
 // semantic-only hits follow: with plain RRF an exact hit found only by the
@@ -62,6 +62,7 @@ func FuseRRF(lexical, semantic []SearchHit, codeFirst bool, limit int) []SearchH
 				return
 			}
 			e.semRank = rank
+			e.hit.Similarity = h.Similarity
 		}
 		e.score += 1 / float64(RRFK+rank)
 	}

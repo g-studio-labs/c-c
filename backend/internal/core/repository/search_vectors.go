@@ -127,7 +127,7 @@ func (r *SearchRepository) DocsVector(orgID, model string, vec []float32, minSim
 		link := "/tasks?doc=" + x.OwnerKind + ":" + x.OwnerID
 		hit := domain.SearchHit{
 			Kind: domain.SearchDoc, ID: x.OwnerID, OwnerKind: x.OwnerKind, OwnerID: x.OwnerID,
-			Match: domain.BranchSemantic,
+			Match: domain.BranchSemantic, Similarity: 1 - x.Dist,
 		}
 		if x.PageID != "" {
 			hit.ID, hit.PageID, hit.Title = x.PageID, x.PageID, x.PageTitle

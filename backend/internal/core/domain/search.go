@@ -64,6 +64,10 @@ type SearchHit struct {
 	// when the semantic branch did not run: the answer is then exactly the
 	// lexical one. A `semantic` hit may not contain the words searched for.
 	Match SearchBranch `json:"match,omitempty"`
+	// Similarity: the cosine of a semantic doc hit's best unit (0 for one the
+	// lexical branch alone found). Never in the API: it is for the search
+	// exam (cmd/searchexam), not a score anyone should sort by.
+	Similarity float64 `json:"-"`
 }
 
 type SearchMatch string
