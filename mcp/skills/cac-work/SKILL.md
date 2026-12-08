@@ -22,7 +22,7 @@ feature: todo esto, y el diseño escrito y aprobado antes de construir.
 | Para esto | Usa | Qué te ahorra |
 |---|---|---|
 | Saber dónde estás | `get_context` sin argumentos | El mapa sin cuerpos: `inProgress` con `handoff`, `shipped`, `blockedBy`; con `only: ["ready"]`, lo que ya se puede empezar. No abres hilos para saber en qué va todo |
-| Responder una pregunta | `search` (2-3 sustantivos, sin artículos) | Devuelve la `section` exacta, y con `expand: true` su texto: lees esa sección, no el documento |
+| Responder una pregunta | `search` (2-3 sustantivos, o la pregunta en pocas palabras) | Busca por palabras y por significado. Devuelve la `section` exacta, y con `expand: true` su texto: lees esa sección, no el documento. Un acierto con `match: semantic` puede no traer tus palabras: lee su sección antes de fiarte |
 | Ver con qué se relaciona algo | `get_related` (ref o id) | Lo que cuelga de ello en los dos sentidos (decisiones, incidentes, páginas, `blockedBy`), filtrable con `rel` y `dir`; los backlinks salen de la tabla de enlaces, no de buscar a mano |
 | Que dos sesiones no pisen la misma tarea | `update_task` con `claim: true` y `agent.session` | Un claim con lease de 2 h que renueva cada escritura tuya; en una meta, `claim_next` |
 | Cerrar lo ya publicado | `shipped` y `releasedIn` | Se cierra en una llamada, sin releer commits |

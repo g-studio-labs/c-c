@@ -2785,7 +2785,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "search",
-            "description": "Find tasks, notes, docs and decisions by text, instead of pulling whole boards. Returns what matched and where (kind, id, title, where, link), and a `snippet` with the matching words between ** where it is safe to show: a doc, a task's description (never a comment: it may be internal), a note. Each doc hit also carries its `ownerKind`/`ownerId`, and either the `tab` of the node's home or the `pageId` of a subpage, with `where` as the page's path, and `section`: the heading the match falls under. Read just that: get_doc with tab + section, get_doc_page or get_repo_doc with section — not the whole document. A hit of kind `decision` is an entry of a decision log still in force: read it with get_decision. Open the other hits with get_task or get_note.\n\nEverything is full-text: words match by prefix and without accents, and titles rank first. Tasks match by title, description and comments; notes by title and body; docs by the home tabs and every page. Channel messages and direct messages are not searchable from here.",
+            "description": "Find tasks, notes, docs and decisions by text, instead of pulling whole boards. Returns what matched and where (kind, id, title, where, link), and a `snippet` with the matching words between ** where it is safe to show: a doc, a task's description (never a comment: it may be internal), a note. Each doc hit also carries its `ownerKind`/`ownerId`, and either the `tab` of the node's home or the `pageId` of a subpage, with `where` as the page's path, and `section`: the heading the match falls under. Read just that: get_doc with tab + section, get_doc_page or get_repo_doc with section — not the whole document. A hit of kind `decision` is an entry of a decision log still in force: read it with get_decision. Open the other hits with get_task or get_note.\n\nSearch goes by words and, for docs, also by meaning. Words match by prefix and without accents, and titles rank first. Tasks match by title, description and comments; notes by title and body; docs by the home tabs and every page. Each doc hit may carry `match`: `lexical` (it has the words), `semantic` (found by meaning: it may NOT contain the words searched for, so read its section before trusting it) or `both`. Without `match`, the semantic search did not run and the hit is lexical. Channel messages and direct messages are not searchable from here.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -3591,7 +3591,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "search_misses",
-            "description": "What agents searched in cac and found nothing, grouped by query with how many times and the last one. It is the data to decide whether search needs meaning (synonyms, the other language) or what is missing is to write it down. Only an admin of the organization, or a superadmin (who also sees the old ones saved without an organization).",
+            "description": "What agents searched in cac and found nothing, grouped by query with how many times and the last one, and a `kind` for why the latest one failed: `none` (no hit at all), `partial` (only hits with some of the words) or `semantic` (only hits found by meaning, which may not contain the words). It is the data to decide whether search needs meaning (synonyms, the other language) or what is missing is to write it down. Only an admin of the organization, or a superadmin (who also sees the old ones saved without an organization).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -9904,7 +9904,7 @@ fn instructions(state: Option<SkillState>) -> String {
          is what the next session, or any teammate, can read. Scale it to the work: a question or a review without \
          changes needs no task; a one-commit fix needs the task, its ref in the commit and the closing update; a \
          feature needs all of it.\n\
-         1. READ FIRST. For a question, search first (two or three nouns, no articles: every word must match) and read \
+         1. READ FIRST. For a question, search first (two or three nouns, no articles, or the question in a few words: it matches by words and by meaning) and read \
          only the `section` of the hit with get_doc, get_doc_page or get_repo_doc. To work in a repository, call \
          get_context first (no arguments: it finds the project from the folder's git remote); it returns the index of \
          what the team knows (the tree, the headings of each document, decisions, repo docs, tasks in progress) \
@@ -10407,6 +10407,31 @@ mod tests {
         assert!(out["note"].as_str().unwrap().contains("some of them"));
         let whole = search_results(&json!({ "tasks": [1], "notes": [], "docs": [], "partial": false }));
         assert!(whole.get("partial").is_none() && whole.get("note").is_none());
+    }
+
+    /// `match` viaja en cada acierto de doc: sin él, un `semantic` pasaría por
+    /// uno léxico. El mutante que mata: reconstruir los docs sin ese campo.
+    #[test]
+    fn a_doc_hit_keeps_how_it_was_found() {
+        let docs = json!([{ "kind": "doc", "match": "semantic" }, { "kind": "doc", "match": "both" }]);
+        let out = search_results(&json!({ "tasks": [], "notes": [], "docs": docs }));
+        assert_eq!(out["docs"][0]["match"], json!("semantic"));
+        assert_eq!(out["docs"][1]["match"], json!("both"));
+    }
+
+    /// La descripción dice qué significa cada valor de `match` y de `kind`, y la
+    /// instrucción y la skill ya no prometen «todas las palabras». El mutante que
+    /// mata: volver a escribir esa promesa o quitar el aviso de `semantic`.
+    #[test]
+    fn the_texts_say_search_goes_by_meaning_too() {
+        let defs = tool_defs();
+        let search = tool(&defs, "search")["description"].as_str().unwrap().to_string();
+        assert!(search.contains("`match`") && search.contains("semantic") && search.contains("NOT contain the words"), "{search}");
+        let misses = tool(&defs, "search_misses")["description"].as_str().unwrap().to_string();
+        assert!(misses.contains("`kind`") && misses.contains("partial") && misses.contains("semantic"), "{misses}");
+        let ins = instructions(None);
+        assert!(!ins.contains("every word must match") && ins.contains("by meaning"), "{ins}");
+        assert!(!WORK_SKILL.contains("sin artículos)") && WORK_SKILL.contains("significado"), "cac-work promete sólo palabras");
     }
 
     // ── Decisiones ──────────────────────────────────────────────────────────
