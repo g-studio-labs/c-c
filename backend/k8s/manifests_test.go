@@ -270,7 +270,7 @@ func TestTheBackendHeapStaysUnderItsMemoryLimit(t *testing.T) {
 func TestDeployedManifestsDoNotPinTheirNamespace(t *testing.T) {
 	deployed := []string{"0-rbac.yaml", "2-deployment.yaml", "3-service.yaml", "4-http-route.yaml",
 		"5-livekit.yaml", "6-livekit-route.yaml", "7-livekit-egress.yaml", "../../app/web/k8s.yaml",
-		"../../transcriber/k8s/mux.yaml"}
+		"../../transcriber/k8s/mux.yaml", "../../embedder/k8s/embedder.yaml"}
 	for _, f := range deployed {
 		ds := docs(t, f)
 		if len(ds) == 0 {
@@ -322,7 +322,7 @@ func TestDeployedManifestsDoNotPinTheirNamespace(t *testing.T) {
 // workflow que dispare con pull_request o pull_request_target y use `gstd`;
 // un job de `gstd` sin su `if` de push o workflow_dispatch en main.
 func TestNoGstdJobRunsFromAPullRequest(t *testing.T) {
-	for _, wf := range []string{"backend", "web", "transcriber"} {
+	for _, wf := range []string{"backend", "web", "transcriber", "embedder"} {
 		path := "../../.github/workflows/" + wf + ".yml"
 		d := docs(t, path)[0]
 		on, _ := d["on"].(doc)
@@ -412,7 +412,7 @@ func TestEveryWebRouteWithoutAppLeadsToIt(t *testing.T) {
 // `concurrency`, no cancelar, o un grupo que no lleve la rama (un PR cancelaría
 // el despliegue de main).
 func TestDeploysDoNotOverlap(t *testing.T) {
-	for _, wf := range []string{"backend", "web", "transcriber"} {
+	for _, wf := range []string{"backend", "web", "transcriber", "embedder"} {
 		d := docs(t, "../../.github/workflows/"+wf+".yml")[0]
 		c, _ := d["concurrency"].(doc)
 		if c == nil {

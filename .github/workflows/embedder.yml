@@ -1,0 +1,113 @@
+name: embedder
+
+# Prueba, publica y despliega el servicio de embeddings (command-and-control-694).
+# Sin provisioning: el Role `ci-deploy` del runner ya permite deployments,
+# services y ciliumnetworkpolicies en `cac`.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "embedder/**"
+      - ".github/workflows/embedder.yml"
+  workflow_dispatch:
+
+# Un despliegue a la vez por rama, y el más nuevo gana (ver transcriber.yml).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/g-studio-labs/c-c/embedder
+  # Los mismos sha que `embedder/embedder/config.py` y los ARG del Dockerfile;
+  # `manifests_test.go` vigila que casen.
+  MODEL_SHA256: f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193
+  TOKENIZER_SHA256: 0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39
+  MODEL_URL: https://huggingface.co/Xenova/multilingual-e5-small/resolve/main
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      # La clave lleva el sha del modelo: otro modelo, otra caché.
+      - name: Cache the model
+        id: model
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/e5-small
+          key: e5-small-${{ env.MODEL_SHA256 }}-${{ env.TOKENIZER_SHA256 }}
+
+      - name: Download the model
+        if: steps.model.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/e5-small/onnx"
+          curl -fL --retry 5 -o "$RUNNER_TEMP/e5-small/onnx/model_quantized.onnx" "$MODEL_URL/onnx/model_quantized.onnx"
+          curl -fL --retry 5 -o "$RUNNER_TEMP/e5-small/tokenizer.json" "$MODEL_URL/tokenizer.json"
+
+      # También con la caché: lo que se prueba es el modelo fijado, no lo que
+      # haya quedado guardado.
+      - name: Check the model against its pin
+        run: |
+          echo "$MODEL_SHA256  $RUNNER_TEMP/e5-small/onnx/model_quantized.onnx" | sha256sum -c -
+          echo "$TOKENIZER_SHA256  $RUNNER_TEMP/e5-small/tokenizer.json" | sha256sum -c -
+
+      # REQUIRE: sin el modelo las pruebas `model` se saltarían y el verde no
+      # probaría nada.
+      - name: Test
+        working-directory: embedder
+        env:
+          EMBED_MODEL_DIR: ${{ runner.temp }}/e5-small
+          EMBED_REQUIRE_MODEL: "1"
+        run: uv run --frozen pytest -q
+
+  build-push:
+    runs-on: ubuntu-latest
+    needs: test
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ./embedder
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:sha-${{ github.sha }}
+
+  deploy-gstd:
+    # Sólo con GSTD_DEPLOY y nunca en un pull_request: el repo es público y
+    # este job corre dentro de gstd.
+    if: vars.GSTD_DEPLOY == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: gstd
+    needs: build-push
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/gstd-kubectl
+        with: {namespace: cac}
+      - name: Apply and roll out
+        run: |
+          kubectl apply --server-side --force-conflicts -n cac -f embedder/k8s/embedder.yaml
+          # `:latest` no cambia, así que `apply` solo dejaría el pod con la
+          # imagen vieja.
+          kubectl -n cac rollout restart deployment/embedder
+          # Sin nada después: el job sale con el código del rollout.
+          kubectl -n cac rollout status deployment/embedder --timeout=180s
