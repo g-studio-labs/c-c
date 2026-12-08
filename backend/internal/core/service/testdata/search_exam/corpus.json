@@ -1,0 +1,346 @@
+{
+ "pages": [
+  {
+   "title": "Tueste y calidad",
+   "body": "## Perfiles de tueste\n\nOfrecemos tres perfiles: claro para filtrados, medio para espresso y oscuro para el café de olla. Cada perfil tiene su curva de temperatura guardada en la tostadora.\n\n## Control de humedad del grano verde\n\nAl recibir un lote se mide la humedad con el higrómetro. Entre diez y doce por ciento es aceptable; fuera de ese rango se rechaza o se reposa una semana en bodega.\n\n## Cata semanal\n\nTodos los jueves a las diez de la mañana se hace una cata a ciegas de los lotes de la semana. Se califica aroma, acidez, cuerpo y postgusto en una hoja compartida.\n\n## Merma en el tostado\n\nEl café verde pierde peso al tostarse porque se evapora el agua y se desprenden gases y la película plateada. En Nube Azul la merma normal de un tueste medio ronda entre el doce y el quince por ciento del peso inicial, y un tueste oscuro puede llegar al dieciocho. Cada lote se pesa antes de entrar al tambor y después de salir del enfriador, y la diferencia se anota en la hoja del tostador del turno. Si la merma de un lote se sale más de dos puntos de lo esperado para su perfil, se separa el lote y se avisa a quien dirige la calidad antes de empacar. Las causas más comunes son un grano verde con más humedad de la declarada, una carga distinta a la habitual o un quemador que no sostuvo la rampa de temperatura. El café verde pierde peso al tostarse porque se evapora el agua y se desprenden gases y la película plateada. En Nube Azul la merma normal de un tueste medio ronda entre el doce y el quince por ciento del peso inicial, y un tueste oscuro puede llegar al dieciocho. Cada lote se pesa antes de entrar al tambor y después de salir del enfriador, y la diferencia se anota en la hoja del tostador del turno. Si la merma de un lote se sale más de dos puntos de lo esperado para su perfil, se separa el lote y se avisa a quien dirige la calidad antes de empacar. Las causas más comunes son un grano verde con más humedad de la declarada, una carga distinta a la habitual o un quemador que no sostuvo la rampa de temperatura. El café verde pierde peso al tostarse porque se evapora el agua y se desprenden gases y la película plateada. En Nube Azul la merma normal de un tueste medio ronda entre el doce y el quince por ciento del peso inicial, y un tueste oscuro puede llegar al dieciocho. Cada lote se pesa antes de entrar al tambor y después de salir del enfriador, y la diferencia se anota en la hoja del tostador del turno. Si la merma de un lote se sale más de dos puntos de lo esperado para su perfil, se separa el lote y se avisa a quien dirige la calidad antes de empacar. Las causas más comunes son un grano verde con más humedad de la declarada, una carga distinta a la habitual o un quemador que no sostuvo la rampa de temperatura. Al final del documento: la báscula de la zona de tostado se calibra el último lunes de cada trimestre con las pesas selladas del cuarto de control."
+  },
+  {
+   "title": "Pedidos y envíos",
+   "body": "## Cómo se genera un pedido\n\nCuando alguien paga en la tienda en línea se crea un pedido con su folio. El pedido pasa a empaque en cuanto el pago queda confirmado por el banco.\n\n## Paquetería y tiempos de entrega\n\nEnviamos con dos paqueterías nacionales. Dentro de la república el paquete tarda de dos a cinco días hábiles según la zona; las zonas extendidas pueden tardar hasta siete.\n\n## Envíos a Estados Unidos\n\nLos envíos internacionales salen los martes y tardan de siete a diez días hábiles. El cliente paga los impuestos de importación al recibir el paquete.\n\n## Pedidos urgentes\n\nUn pedido que debe salir el mismo día se marca con la etiqueta roja y se empaca antes que los demás. Solo lo puede autorizar quien coordina la operación.\n\n## Devoluciones\n\nEl café abierto no se devuelve. Si el paquete llegó golpeado o equivocado, se pide una foto y se reenvía sin costo."
+  },
+  {
+   "title": "Suscripciones",
+   "body": "## Planes mensuales\n\nHay tres planes: una bolsa, dos bolsas o cuatro bolsas al mes, de trescientos cincuenta gramos cada una. El cobro se hace el día en que la persona se suscribió.\n\n## Pausar una suscripción\n\nQuien quiera detener sus envíos unas semanas puede pausar el plan desde su cuenta hasta por tres meses. Pasado ese plazo la suscripción se cancela sola.\n\n## Cobro fallido y reintentos\n\nSi la tarjeta es rechazada, el sistema vuelve a intentar el cobro a los tres y a los siete días. Después del tercer intento se suspende el envío y se manda un correo al cliente.\n\n## Cambio de molienda\n\nLa molienda se puede cambiar hasta el día anterior al corte de pedidos. Después del corte el cambio aplica al mes siguiente."
+  },
+  {
+   "title": "Proveedores",
+   "body": "La Cooperativa Tzotzil Norte nos surte el café verde de altura y se le paga los viernes por transferencia, contra la factura del lote recibido. El empaque compostable viene de un taller de Puebla que cobra al contado. Los ajustes de precio se negocian cada enero con Ximena Ortuño, que lleva la relación con las cooperativas."
+  },
+  {
+   "title": "Finanzas",
+   "body": "## Facturación CFDI\n\nCada pedido se factura con CFDI si el cliente lo pide dentro del mismo mes. Pasado el mes, la factura se emite como público en general.\n\n## Conciliación bancaria\n\nLos lunes se concilian los depósitos del fin de semana contra los pedidos pagados. Las diferencias se anotan en la hoja de conciliación y se resuelven antes del miércoles.\n\n## Tipo de cambio d-017\n\nLa regla d-017 dice que las ventas en dólares se registran con el tipo de cambio del día hábil anterior. El valor usado queda guardado en el campo fx_rate_used de cada movimiento.\n\n## Cierre mensual\n\nEl cierre contable se hace el tercer día hábil del mes. Antes se deben conciliar los bancos, registrar la nómina y revisar los gastos de empaque. Las ventas en dólares siguen la regla d-017.\n\n## Gastos de empaque\n\nLas bolsas, válvulas y etiquetas se cargan al costo del producto vendido. El inventario de empaque se cuenta junto con el del café."
+  },
+  {
+   "title": "Atención a clientes",
+   "body": "## Tiempo de primera respuesta\n\nRespondemos el primer mensaje de un cliente en menos de cuatro horas hábiles. Si la respuesta completa lleva más tiempo, se manda un aviso de recibido.\n\n## Reembolsos\n\nLos reembolsos de hasta quinientos pesos los aprueba quien atiende. De ahí en adelante los aprueba la dirección y el dinero vuelve al mismo medio de pago.\n\n## Quejas por café molido rancio\n\nSi alguien dice que su café sabe viejo, se pregunta la fecha de tueste impresa en la bolsa y cómo lo guardó. Después de treinta días de abierto es normal que pierda aroma.\n\n## Guion de bienvenida\n\nAl cliente nuevo se le saluda por su nombre, se le agradece y se le explica cómo moler y guardar el café. El mensaje lo firma Quetzalli, de atención."
+  },
+  {
+   "title": "Inventario",
+   "body": "## Conteo cíclico\n\nCada semana se cuenta un tercio de la bodega, de manera que todo el inventario queda contado una vez al mes. Las diferencias mayores a dos por ciento se investigan.\n\n## Punto de reorden\n\nEl café verde se vuelve a pedir cuando quedan tres semanas de tueste. El empaque se pide con seis semanas porque el taller tarda en producir. Ejemplo: la bolsa SKU-NB-204 se reordena al llegar a doscientas piezas.\n\n## Costales dañados\n\nLos costales de yute llegan de la cooperativa estibados en tarimas de doce, y al recibirlos se revisa que ninguno tenga manchas de humedad ni olor a moho. Un costal con rasgaduras se pesa aparte, se fotografía y se registra con su número de lote antes de moverlo a la zona de cuarentena. El reporte de daños se manda al proveedor dentro de las primeras cuarenta y ocho horas, o ya no se puede reclamar el descuento. La zona de cuarentena es el pasillo tres, junto a la puerta trasera, y nadie toma café de ahí para tostar sin la firma de la persona a cargo de inventario. Los costales de yute llegan de la cooperativa estibados en tarimas de doce, y al recibirlos se revisa que ninguno tenga manchas de humedad ni olor a moho. Un costal con rasgaduras se pesa aparte, se fotografía y se registra con su número de lote antes de moverlo a la zona de cuarentena. El reporte de daños se manda al proveedor dentro de las primeras cuarenta y ocho horas, o ya no se puede reclamar el descuento. La zona de cuarentena es el pasillo tres, junto a la puerta trasera, y nadie toma café de ahí para tostar sin la firma de la persona a cargo de inventario. Los costales de yute llegan de la cooperativa estibados en tarimas de doce, y al recibirlos se revisa que ninguno tenga manchas de humedad ni olor a moho. Un costal con rasgaduras se pesa aparte, se fotografía y se registra con su número de lote antes de moverlo a la zona de cuarentena. El reporte de daños se manda al proveedor dentro de las primeras cuarenta y ocho horas, o ya no se puede reclamar el descuento. La zona de cuarentena es el pasillo tres, junto a la puerta trasera, y nadie toma café de ahí para tostar sin la firma de la persona a cargo de inventario. Los costales de yute llegan de la cooperativa estibados en tarimas de doce, y al recibirlos se revisa que ninguno tenga manchas de humedad ni olor a moho. Un costal con rasgaduras se pesa aparte, se fotografía y se registra con su número de lote antes de moverlo a la zona de cuarentena. El reporte de daños se manda al proveedor dentro de las primeras cuarenta y ocho horas, o ya no se puede reclamar el descuento. La zona de cuarentena es el pasillo tres, junto a la puerta trasera, y nadie toma café de ahí para tostar sin la firma de la persona a cargo de inventario. Dato que casi nadie recuerda: el seguro de la bodega solo cubre daños por agua si el reporte lleva fotografías con fecha, y la póliza se renueva cada mes de agosto.\n\n## Bodega secundaria\n\nLa bodega secundaria guarda el empaque y los regalos de temporada. Solo hay llaves de ella con coordinación y con inventario."
+  },
+  {
+   "title": "Equipo y turnos",
+   "body": "## Horarios de tostado\n\nSe tuesta de martes a viernes de seis a catorce horas. Los lunes se destinan a mantenimiento de la máquina y limpieza del enfriador.\n\n## Vacaciones\n\nLas vacaciones se piden con un mes de anticipación en la hoja del equipo. No pueden coincidir dos tostadores en las mismas fechas.\n\n## Capacitación de nuevos tostadores\n\nUna persona nueva pasa dos semanas acompañando a Ximena Ortuño antes de tostar sola. Aprende primero a leer la curva y después a corregirla.\n\n## Guardias de fin de semana\n\nUna persona queda de guardia cada fin de semana para atender alarmas de la bodega y pedidos urgentes. La guardia se compensa con un día libre."
+  },
+  {
+   "title": "Tienda en línea",
+   "body": "## Códigos de descuento\n\nLos códigos de descuento caducan a los treinta días y no se pueden sumar con el plan de suscripción. Los crea quien lleva marketing en el panel de la tienda.\n\n## Fotos de producto\n\nLas fotos se toman con luz de ventana sobre fondo gris, a dos mil píxeles de ancho. Cada producto lleva una foto de la bolsa y otra de la taza.\n\n## Error de checkout PED-4471\n\nEl pedido PED-4471 mostró un cobro doble porque el cliente pulsó pagar dos veces con la red lenta. La pasarela ya bloquea el segundo clic."
+  },
+  {
+   "title": "Notas de la reunión del 12 de noviembre",
+   "body": "Asistieron cuatro personas. Se acordó probar un empaque más delgado antes de diciembre, cambiar el día de corte de pedidos al martes y revisar las quejas del reparto en la costa. Pendiente: pedir cotización de una segunda báscula y revisar con Finanzas la regla d-017 del tipo de cambio."
+  },
+  {
+   "title": "Seguridad y accesos",
+   "body": "## Contraseñas del equipo\n\nLas contraseñas se guardan en el gestor del equipo y nunca se mandan por mensaje. Se cambian cuando alguien deja la empresa.\n\n## Alta y baja de personal\n\nAl entrar alguien se le crean sus cuentas el primer día; al salir se cierran el mismo día y se transfiere lo suyo a su jefa o jefe directo.\n\n## Respaldos\n\nLos datos de la tienda se respaldan cada noche en un servicio externo y una copia semanal se guarda en un disco que vive en la oficina. Las restauraciones se prueban cada trimestre."
+  },
+  {
+   "title": "Marca y comunicación",
+   "body": "## Tono de voz\n\nHablamos de tú, con calidez y sin tecnicismos. Preferimos explicar cómo sabe un café que enumerar su puntaje.\n\n## Boletín mensual\n\nEl boletín sale el primer jueves de cada mes con la historia de un lote, una receta y las novedades. Lo escribe quien lleva marketing.\n\n## Redes sociales\n\nSe publica tres veces por semana en Instagram. Los comentarios se contestan en menos de un día."
+  },
+  {
+   "title": "Incidentes",
+   "body": "## Caída del lector de código de barras INC-2031\n\nEl lector de la mesa de empaque dejó de funcionar el martes. Se usó captura manual por dos horas y se reemplazó el cable USB. Sin pérdida de pedidos.\n\n## Fuga de agua en bodega\n\nUna gotera sobre el pasillo dos mojó cuatro costales. Se movieron a cuarentena y se reparó el techo el mismo fin de semana."
+  }
+ ],
+ "queries": [
+  {
+   "category": "phrase",
+   "query": "cómo se cobra de nuevo cuando falla la tarjeta",
+   "want": [
+    "Suscripciones › Cobro fallido y reintentos"
+   ]
+  },
+  {
+   "category": "phrase",
+   "query": "cuánto tarda en llegar un paquete",
+   "want": [
+    "Pedidos y envíos › Paquetería y tiempos de entrega"
+   ]
+  },
+  {
+   "category": "phrase",
+   "query": "qué hacer si el cliente quiere detener sus envíos unas semanas",
+   "want": [
+    "Suscripciones › Pausar una suscripción"
+   ]
+  },
+  {
+   "category": "phrase",
+   "query": "cada cuánto se cuentan las existencias de la bodega",
+   "want": [
+    "Inventario › Conteo cíclico"
+   ]
+  },
+  {
+   "category": "phrase",
+   "query": "quién aprueba los reembolsos grandes",
+   "want": [
+    "Atención a clientes › Reembolsos"
+   ]
+  },
+  {
+   "category": "phrase",
+   "query": "cuándo se le paga a la cooperativa",
+   "want": [
+    "Proveedores"
+   ]
+  },
+  {
+   "category": "phrase",
+   "query": "cuántas horas tarda la primera respuesta a una persona",
+   "want": [
+    "Atención a clientes › Tiempo de primera respuesta"
+   ]
+  },
+  {
+   "category": "phrase",
+   "query": "qué porcentaje de peso se pierde al tostar",
+   "want": [
+    "Tueste y calidad › Merma en el tostado"
+   ]
+  },
+  {
+   "category": "phrase",
+   "query": "dónde se guardan las copias de seguridad de la tienda",
+   "want": [
+    "Seguridad y accesos › Respaldos"
+   ]
+  },
+  {
+   "category": "phrase",
+   "query": "cuándo se prueba el café entre todos",
+   "want": [
+    "Tueste y calidad › Cata semanal"
+   ]
+  },
+  {
+   "category": "phrase",
+   "query": "qué se hace cuando llega un costal mojado",
+   "want": [
+    "Inventario › Costales dañados"
+   ]
+  },
+  {
+   "category": "phrase",
+   "query": "cuánto duran los cupones de la tienda",
+   "want": [
+    "Tienda en línea › Códigos de descuento"
+   ]
+  },
+  {
+   "category": "english",
+   "query": "when do failed card payments get retried",
+   "want": [
+    "Suscripciones › Cobro fallido y reintentos"
+   ]
+  },
+  {
+   "category": "english",
+   "query": "how long does shipping to the United States take",
+   "want": [
+    "Pedidos y envíos › Envíos a Estados Unidos"
+   ]
+  },
+  {
+   "category": "english",
+   "query": "how do we pause a subscription",
+   "want": [
+    "Suscripciones › Pausar una suscripción"
+   ]
+  },
+  {
+   "category": "english",
+   "query": "who approves refunds",
+   "want": [
+    "Atención a clientes › Reembolsos"
+   ]
+  },
+  {
+   "category": "english",
+   "query": "how much weight is lost while roasting",
+   "want": [
+    "Tueste y calidad › Merma en el tostado"
+   ]
+  },
+  {
+   "category": "english",
+   "query": "how are new roasters trained",
+   "want": [
+    "Equipo y turnos › Capacitación de nuevos tostadores"
+   ]
+  },
+  {
+   "category": "english",
+   "query": "which exchange rate is used for sales in dollars",
+   "want": [
+    "Finanzas › Tipo de cambio d-017"
+   ]
+  },
+  {
+   "category": "english",
+   "query": "who is on call during the weekend",
+   "want": [
+    "Equipo y turnos › Guardias de fin de semana"
+   ]
+  },
+  {
+   "category": "english",
+   "query": "where are the backups stored",
+   "want": [
+    "Seguridad y accesos › Respaldos"
+   ]
+  },
+  {
+   "category": "english",
+   "query": "how long do discount coupons last",
+   "want": [
+    "Tienda en línea › Códigos de descuento"
+   ]
+  },
+  {
+   "category": "english",
+   "query": "what happens to a damaged coffee sack",
+   "want": [
+    "Inventario › Costales dañados"
+   ]
+  },
+  {
+   "category": "english",
+   "query": "when is the monthly newsletter sent",
+   "want": [
+    "Marca y comunicación › Boletín mensual"
+   ]
+  },
+  {
+   "category": "tail",
+   "query": "cuándo se calibra la báscula de la zona de tostado",
+   "want": [
+    "Tueste y calidad › Merma en el tostado"
+   ]
+  },
+  {
+   "category": "tail",
+   "query": "qué cubre el seguro de la bodega cuando hay agua",
+   "want": [
+    "Inventario › Costales dañados"
+   ]
+  },
+  {
+   "category": "code",
+   "query": "PED-4471",
+   "want": [
+    "Tienda en línea › Error de checkout PED-4471",
+    "Tienda en línea"
+   ]
+  },
+  {
+   "category": "code",
+   "query": "d-017",
+   "want": [
+    "Finanzas › Tipo de cambio d-017"
+   ]
+  },
+  {
+   "category": "code",
+   "query": "fx_rate_used",
+   "want": [
+    "Finanzas › Tipo de cambio d-017"
+   ]
+  },
+  {
+   "category": "code",
+   "query": "INC-2031",
+   "want": [
+    "Incidentes › Caída del lector de código de barras INC-2031",
+    "Incidentes"
+   ]
+  },
+  {
+   "category": "code",
+   "query": "SKU-NB-204",
+   "want": [
+    "Inventario › Punto de reorden"
+   ]
+  },
+  {
+   "category": "name",
+   "query": "Ximena Ortuño",
+   "want": [
+    "Equipo y turnos › Capacitación de nuevos tostadores",
+    "Proveedores"
+   ]
+  },
+  {
+   "category": "name",
+   "query": "Tzotzil Norte",
+   "want": [
+    "Proveedores"
+   ]
+  },
+  {
+   "category": "name",
+   "query": "CFDI",
+   "want": [
+    "Finanzas › Facturación CFDI"
+   ]
+  },
+  {
+   "category": "name",
+   "query": "Quetzalli",
+   "want": [
+    "Atención a clientes › Guion de bienvenida"
+   ]
+  },
+  {
+   "category": "junk",
+   "query": "asdkjh qwpoe zmxncb",
+   "want": []
+  },
+  {
+   "category": "junk",
+   "query": "zzxx 99991 qqpp",
+   "want": []
+  },
+  {
+   "category": "junk",
+   "query": "recipe for chocolate lava cake",
+   "want": []
+  },
+  {
+   "category": "junk",
+   "query": "horóscopo de hoy para escorpio",
+   "want": []
+  },
+  {
+   "category": "junk",
+   "query": "las ballenas jorobadas migran al sur en invierno",
+   "want": []
+  },
+  {
+   "category": "junk",
+   "query": "quién ganó el mundial de futbol de 1986",
+   "want": []
+  },
+  {
+   "category": "junk",
+   "query": "how to change a flat tire on a bicycle",
+   "want": []
+  },
+  {
+   "category": "junk",
+   "query": "la capital de Mongolia y su población",
+   "want": []
+  }
+ ]
+}
