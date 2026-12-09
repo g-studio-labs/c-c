@@ -79,7 +79,7 @@ export default function ChannelsSection({ filter = "", plain = false }: { filter
           preview={
             last &&
             previewLine(
-              { ...last, mine: !!myId && last.authorUserId === myId && last.kind !== "system" },
+              { ...last, mine: !!myId && last.authorUserId === myId && last.kind !== "system" && !last.agentName },
               { you: t("chat:you"), callEnded: t("chat:callEnded") },
               true,
             )

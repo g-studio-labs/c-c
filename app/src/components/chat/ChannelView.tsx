@@ -397,7 +397,7 @@ export default function ChannelView({
       <div className="shrink-0 border-t p-2">
         {replyingTo && (
           <ReplyingBar
-            authorName={replyingTo.authorUserId === myId ? t("chat:you") : replyingTo.authorName}
+            authorName={replyingTo.authorUserId === myId && !replyingTo.agent?.name ? t("chat:you") : replyingTo.agent?.name || replyingTo.authorName}
             body={replyingTo.body}
             onCancel={() => setReplyingTo(null)}
           />
@@ -493,7 +493,8 @@ function Message({
 
   // Only the author edits or withdraws. A superadmin may too, but the button is
   // not offered — the server allows it for cleanup, the UI doesn't invite it.
-  const mine = !fromSystem && session?.id === m.authorUserId;
+  const agentName = m.agent?.name;
+  const mine = !fromSystem && !agentName && session?.id === m.authorUserId;
   const edited = !fromSystem && m.updatedAt && m.updatedAt !== m.createdAt;
 
   const save = async () => {
@@ -539,12 +540,12 @@ function Message({
             </span>
           ) : (
             <span className={cn("font-medium", mine ? "text-primary" : "text-foreground")}>
-              {mine ? "You" : m.authorName || "unknown"}
+              {mine ? "You" : agentName || m.authorName || "unknown"}
             </span>
           )}
           {/* Lo escribió un agente con el token de esta persona: el nombre es
               el suyo, pero no lo tecleó ella. Ver `sameVoice`. */}
-          {m.via === "mcp" && (
+          {(m.via === "mcp" || agentName) && (
             <span className="flex items-center gap-1" data-testid="via-agent">
               <Bot className="size-3" />
               {t("common:feedback.viaAgent")}

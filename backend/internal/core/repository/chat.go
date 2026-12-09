@@ -185,7 +185,7 @@ func (r *ChatRepository) UnreadBySpace(userID string, orgIDs []string, superadmi
 		Select("m.space_id, COUNT(*) AS count").
 		Joins("LEFT JOIN chat_reads r ON r.space_id = m.space_id AND r.user_id = ?", userID).
 		Where("m.deleted_at IS NULL").
-		Where("m.author_user_id <> ?", userID).
+		Where("(m.author_user_id <> ? OR COALESCE(m.agent_name, '') <> '')", userID).
 		Where("r.last_read_at IS NULL OR m.created_at > r.last_read_at")
 	if !superadmin {
 		if len(orgIDs) == 0 {
@@ -212,6 +212,7 @@ func (r *ChatRepository) LatestBySpace(orgIDs []string, superadmin bool) ([]doma
 		SELECT DISTINCT ON (m.space_id)
 		       m.space_id, m.author_user_id,
 		       COALESCE((SELECT `+nombreVisible+` FROM users WHERE id = m.author_user_id), '') AS author_name,
+		       COALESCE(m.agent_name, '') AS agent_name,
 		       m.kind, LEFT(m.body, 200) AS body, m.created_at
 		FROM chat_messages m
 		WHERE m.deleted_at IS NULL`+scope+`

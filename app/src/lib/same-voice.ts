@@ -7,9 +7,9 @@
  * es justo donde va la marca «vía agente» (22-oct-2026).
  */
 export function sameVoice(
-  prev: { authorUserId: string; via?: string } | undefined,
-  m: { authorUserId: string; via?: string },
+  prev: { authorUserId: string; via?: string; agent?: { name: string } } | undefined,
+  m: { authorUserId: string; via?: string; agent?: { name: string } },
 ): boolean {
   if (!prev) return false;
-  return prev.authorUserId === m.authorUserId && (prev.via ?? "") === (m.via ?? "");
+  return prev.authorUserId === m.authorUserId && (prev.via ?? "") === (m.via ?? "") && (prev.agent?.name ?? "") === (m.agent?.name ?? "");
 }

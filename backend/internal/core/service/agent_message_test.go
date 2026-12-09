@@ -50,7 +50,7 @@ func newAgentMessageRig(t *testing.T) *agentMessageRig {
 	t.Helper()
 	db, cleanup := agentIdentityDB(t)
 	t.Cleanup(cleanup)
-	if err := db.AutoMigrate(&domain.ChatMessage{}, &domain.SpaceAgent{}, &domain.SpaceMute{}); err != nil {
+	if err := db.AutoMigrate(&domain.ChatMessage{}, &domain.SpaceAgent{}, &domain.SpaceMute{}, &domain.ChatRead{}); err != nil {
 		t.Fatal(err)
 	}
 	SetEventJournal(NewEventJournal(repository.NewUserEventRepository(db), nil))
@@ -447,5 +447,22 @@ func TestTheOwnerHearsWhatTheirIdentityAnswers(t *testing.T) {
 	r.say(t, idBea, &domain.AgentStamp{Name: "foundry-bea", TokenID: r.beaBot}, "bea's identity again")
 	if k := seen.kinds(idBea); len(k) != 1 {
 		t.Fatalf("a muted owner who wrote was left out: %v", k)
+	}
+}
+
+// Breakages it catches: the owner's unread badge ignoring what their identity
+// wrote (author filter); the list preview losing the agent's name.
+func TestAnIdentityLineCountsAsUnreadAndSignsTheListPreview(t *testing.T) {
+	r := newAgentMessageRig(t)
+	r.say(t, idAna, nil, "typed by ana")
+	r.say(t, idAna, &domain.AgentStamp{Name: "foundry-ana", TokenID: r.anaBot}, "answered by the identity")
+
+	unread, err := r.chat.repo.UnreadBySpace(idAna, []string{"org-1"}, false)
+	if err != nil || len(unread) != 1 || unread[0].Count != 1 {
+		t.Fatalf("unread for the owner: %+v, %v", unread, err)
+	}
+	latest, err := r.chat.repo.LatestBySpace([]string{"org-1"}, false)
+	if err != nil || len(latest) != 1 || latest[0].AgentName != "foundry-ana" {
+		t.Fatalf("latest: %+v, %v", latest, err)
 	}
 }

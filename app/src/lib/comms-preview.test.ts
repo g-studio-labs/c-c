@@ -20,6 +20,7 @@ describe("la línea de debajo del nombre", () => {
 
   it("lo tuyo es «Tú», y en un directo el otro no se firma", () => {
     expect(previewLine({ body: "voy", authorName: "Ana", mine: true }, L, true)).toBe("You: voy");
+    expect(previewLine({ body: "listo", authorName: "Ana", agentName: "foundry-ana", mine: false }, L, true)).toBe("foundry-ana: listo");
     expect(previewLine({ body: "¿vienes?", authorName: "Bea", mine: false }, L, false)).toBe("¿vienes?");
   });
 
