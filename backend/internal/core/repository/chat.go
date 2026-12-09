@@ -559,6 +559,16 @@ func (r *ChatRepository) AgentRun(spaceID string, limit int) (int, error) {
 	return run, err
 }
 
+// HasWrittenAsPerson: the user typed at least one line in the channel
+// themselves (not through an agent identity).
+func (r *ChatRepository) HasWrittenAsPerson(spaceID, userID string) (bool, error) {
+	var n int64
+	err := r.db.Model(&domain.ChatMessage{}).
+		Where("space_id = ? AND author_user_id = ? AND kind = ? AND COALESCE(agent_name, '') = ''", spaceID, userID, domain.ChatKindUser).
+		Limit(1).Count(&n).Error
+	return n > 0, err
+}
+
 // SeatedAgentIDs: the token ids seated on a channel.
 func (r *ChatRepository) SeatedAgentIDs(spaceID string) ([]string, error) {
 	out := []string{}

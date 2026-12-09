@@ -50,7 +50,7 @@ func newAgentMessageRig(t *testing.T) *agentMessageRig {
 	t.Helper()
 	db, cleanup := agentIdentityDB(t)
 	t.Cleanup(cleanup)
-	if err := db.AutoMigrate(&domain.ChatMessage{}, &domain.SpaceAgent{}); err != nil {
+	if err := db.AutoMigrate(&domain.ChatMessage{}, &domain.SpaceAgent{}, &domain.SpaceMute{}); err != nil {
 		t.Fatal(err)
 	}
 	SetEventJournal(NewEventJournal(repository.NewUserEventRepository(db), nil))
@@ -380,5 +380,72 @@ func TestASingleSeatedIdentityIsNotAffectedByTheBound(t *testing.T) {
 		if m := r.say(t, idAna, ana, "answer"); r.wokeFor(m.ID) != 0 {
 			t.Fatalf("answer %d woke the identity that wrote it", i)
 		}
+	}
+}
+
+type seenNotices struct{ got []domain.Aviso }
+
+func (s *seenNotices) Notify(a domain.Aviso) { s.got = append(s.got, a) }
+
+func (s *seenNotices) kinds(userID string) []string {
+	var out []string
+	for _, a := range s.got {
+		if a.UserID == userID {
+			out = append(out, a.Kind)
+		}
+	}
+	return out
+}
+
+// Breakages it catches: an owner who never hears an answer written with their
+// identity (the author skip applied to agent lines); an identity line that
+// does not carry the agent's name; a reply to the owner that is not a
+// mention; a person's own typed line notifying them; a muted owner who never
+// spoke being notified anyway; a muted owner who did talk being left out.
+func TestTheOwnerHearsWhatTheirIdentityAnswers(t *testing.T) {
+	r := newAgentMessageRig(t)
+	seen := &seenNotices{}
+	r.chat.WithNotifier(seen)
+	ana := &domain.AgentStamp{Name: "foundry-ana", TokenID: r.anaBot}
+
+	typed := r.say(t, idAna, nil, "question")
+	if k := seen.kinds(idAna); len(k) != 0 {
+		t.Fatalf("a person was notified of what they typed: %v", k)
+	}
+
+	r.say(t, idAna, ana, "plain answer")
+	k := seen.kinds(idAna)
+	if len(k) != 1 || k[0] != "chat:message" {
+		t.Fatalf("owner after an identity line: %v", k)
+	}
+	if last := seen.got[len(seen.got)-1]; !strings.HasPrefix(last.Body, "foundry-ana: ") || last.Detail.(map[string]any)["agentName"] != "foundry-ana" {
+		t.Fatalf("not marked with the agent: %+v", last)
+	}
+
+	seen.got = nil
+	if _, err := r.chat.ReplyAs(domain.ViaMCP, ana, "esp-1", "org-1", idAna, "reply", typed.ID); err != nil {
+		t.Fatal(err)
+	}
+	if k := seen.kinds(idAna); len(k) != 1 || k[0] != "chat:mention" {
+		t.Fatalf("owner after a reply from their identity: %v", k)
+	}
+	if k := seen.kinds(idBea); len(k) != 1 {
+		t.Fatalf("the other member still hears it once: %v", k)
+	}
+
+	// Muted and never wrote as a person: nothing. Muted but wrote: heard.
+	if err := r.chat.Unfollow("esp-1", idBea); err != nil {
+		t.Fatal(err)
+	}
+	seen.got = nil
+	r.say(t, idBea, &domain.AgentStamp{Name: "foundry-bea", TokenID: r.beaBot}, "bea's identity speaks")
+	if k := seen.kinds(idBea); len(k) != 0 {
+		t.Fatalf("a muted owner who never wrote was notified: %v", k)
+	}
+	r.say(t, idBea, nil, "now bea writes")
+	seen.got = nil
+	r.say(t, idBea, &domain.AgentStamp{Name: "foundry-bea", TokenID: r.beaBot}, "bea's identity again")
+	if k := seen.kinds(idBea); len(k) != 1 {
+		t.Fatalf("a muted owner who wrote was left out: %v", k)
 	}
 }

@@ -197,6 +197,13 @@ func (s *ChatService) publicarAlStream(b broadcast) {
 	})
 }
 
+// isOwnLine: the line was typed by the person it is attributed to. A line an
+// agent identity wrote is stored under its owner's account but the owner did
+// not type it, so they are told about it like anybody else.
+func (b broadcast) isOwnLine(uid string) bool {
+	return uid == b.actorID && b.agentName == ""
+}
+
 func (s *ChatService) anotarAvisos(b broadcast) {
 	if s.notifier == nil {
 		return
@@ -220,7 +227,7 @@ func (s *ChatService) anotarAvisos(b broadcast) {
 	for _, uid := range b.mentions {
 		// Not the author: being told you named somebody is the app talking to
 		// itself, and this codebase has already shipped that bug once.
-		if uid == b.actorID {
+		if b.isOwnLine(uid) {
 			continue
 		}
 		// ViaApp fijo: hoy ninguna herramienta del MCP escribe en un canal. El
@@ -242,7 +249,7 @@ func (s *ChatService) anotarAvisos(b broadcast) {
 
 	// A quien le contestan, como a quien nombran, y con su título. Si además lo
 	// nombraron, ya tiene su aviso: uno basta.
-	if b.repliedTo != "" && b.repliedTo != b.actorID && !slices.Contains(b.mentions, b.repliedTo) {
+	if b.repliedTo != "" && !b.isOwnLine(b.repliedTo) && !slices.Contains(b.mentions, b.repliedTo) {
 		s.notifier.Notify(domain.Aviso{
 			UserID: b.repliedTo, OrgID: b.orgID, Kind: "chat:mention",
 			TitleKey:  "notify.chat.replied",
@@ -269,8 +276,15 @@ func (s *ChatService) anotarAvisos(b broadcast) {
 	if err != nil {
 		return
 	}
+	// The owner of the identity that wrote the line hears it if they follow
+	// the channel or have ever spoken in it themselves.
+	if b.agentName != "" && !slices.Contains(followers, b.actorID) {
+		if wrote, err := s.repo.HasWrittenAsPerson(b.spaceID, b.actorID); err == nil && wrote {
+			followers = append(followers, b.actorID)
+		}
+	}
 	for _, uid := range followers {
-		if uid == b.actorID || named[uid] {
+		if b.isOwnLine(uid) || named[uid] {
 			continue
 		}
 		// La clase de siempre, **también para el sistema**. Una `chat:system`
