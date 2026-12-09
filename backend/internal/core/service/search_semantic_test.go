@@ -513,3 +513,46 @@ func TestSemanticOnlyIsRecordedAsSuch(t *testing.T) {
 		t.Fatalf("recorded: %v", rows)
 	}
 }
+
+// The second round («any of the words») is decided on the lexical branch
+// alone. «invoices proveedores»: no page has both words, the semantic
+// branch finds Cobranza › Facturas by meaning, and the second round still
+// runs and finds Proveedores, which goes first. In one org and across orgs.
+//
+// Breakage caught: deciding the second round on NothingForAnAgent (the
+// semantic neighbour skips it: only Cobranza, not partial), which lost 20
+// right answers in the production exam of 08-12.
+func TestASemanticHitDoesNotSkipTheSecondRound(t *testing.T) {
+	db := hybridDB(t)
+	fake := newHybridFake()
+	fake.queries["invoices proveedores"] = vecAxis(1)
+	fake.queries["invoices tostadora"] = vecAxis(1)
+	client := fake.serve(t)
+	fill(t, db, client)
+	svc := NewSearchService(repository.NewSearchRepository(db)).
+		WithSemantic(NewSemanticSearch(client, time.Second, DefaultSemanticMinSim, nil))
+
+	want := "[Proveedores/lexical Cobranza/semantic]"
+	one, err := svc.SearchWith("invoices proveedores", "org-1", "u-1", 8, domain.SearchForAgent())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(pageTitles(one.Docs)); got != want || !one.Partial {
+		t.Fatalf("one org: %s partial=%v, want %s partial", got, one.Partial, want)
+	}
+	orgs, err := svc.SearchOrgsWith("invoices proveedores", []string{"org-1", "org-2"}, "u-1", 8, domain.SearchForAgent())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(pageTitles(orgs.Docs)); got != want || !orgs.Partial {
+		t.Fatalf("across orgs: %s partial=%v, want %s partial", got, orgs.Partial, want)
+	}
+	// A second round that finds nothing leaves the semantic hits as they were.
+	alone, err := svc.SearchOrgsWith("invoices tostadora", []string{"org-1", "org-2"}, "u-1", 8, domain.SearchForAgent())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(pageTitles(alone.Docs)); got != "[Cobranza/semantic]" || alone.Partial {
+		t.Fatalf("an empty second round: %s partial=%v", got, alone.Partial)
+	}
+}

@@ -468,7 +468,9 @@ func (h *docHandler) Sections(w http.ResponseWriter, r *http.Request) {
 		SendErrorResponse(w, http.StatusBadRequest, "orgId is required", "no-org")
 		return
 	}
-	if _, member := user.RoleInOrg(orgID); !member && !user.Superadmin {
+	// Not even a superadmin: a personal token copies Superadmin, and nobody
+	// reads an org they do not belong to (command-and-control-698).
+	if _, member := user.RoleInOrg(orgID); !member {
 		SendResult(w, http.StatusOK, domain.APIResponse[[]domain.DocSectionHit]{Success: true, Data: []domain.DocSectionHit{}})
 		return
 	}

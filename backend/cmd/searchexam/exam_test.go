@@ -186,7 +186,8 @@ func fakeEmbedder(t *testing.T) *embedder.Client {
 // with what found each hit, and leaves search_misses as it found it.
 //
 // Breakages caught: searching the row's org for a user who left it (the
-// former member's miss would show org-2's page); the hybrid run built
+// former member's miss would show org-2's page); replaying a row without an
+// org across the user's orgs (it would find Cobranza); the hybrid run built
 // without the semantic branch (the English query finds nothing); losing the
 // similarity of a semantic hit; a code whose first doc changes going
 // unreported (checked by the totals line).
@@ -250,10 +251,11 @@ func TestTheExamReplaysMissesInTheirFenceAndRecordsNone(t *testing.T) {
 	}
 	now := time.Now()
 	for i, m := range []struct{ user, org, query string }{
-		{"u-1", "", "when are invoices issued"},
-		{"u-1", "", "When are invoices issued"},
+		{"u-1", "org-1", "when are invoices issued"},
+		{"u-1", "org-1", "When are invoices issued"},
 		{"u-1", "org-1", "d-039"},
 		{"u-1", "org-2", "Ajeno"},
+		{"u-1", "", "Cobranza"},
 	} {
 		if err := rw.Exec(`INSERT INTO search_misses (id, user_id, org_id, query, kind, created_at) VALUES (?,?,?,?,'none',?)`,
 			fmt.Sprintf("m%d", i), m.user, m.org, m.query, now.Add(-time.Duration(i)*time.Hour)).Error; err != nil {
@@ -300,14 +302,21 @@ func TestTheExamReplaysMissesInTheirFenceAndRecordsNone(t *testing.T) {
 	if !strings.Contains(former, "no longer a member") || strings.Contains(former, "doc 1.") {
 		t.Errorf("a miss in an org the user left is not searched there:\n%s", former)
 	}
+	noOrg := block(got, "«Cobranza»")
+	if !strings.Contains(noOrg, "no org recorded") || strings.Contains(noOrg, "doc 1.") {
+		t.Errorf("a miss without an org is skipped, not searched across the user's orgs:\n%s", noOrg)
+	}
+	if !strings.Contains(got, "== totals: 4 queries, 2 skipped (1 without an org, 1 no longer a member) ==") {
+		t.Errorf("the totals must count the skipped misses by why:\n%s", got)
+	}
 	if !strings.Contains(got, "english\t1\t0\t1\t0\t1\t1") {
 		t.Errorf("totals for english: want 1 query, found by the hybrid only:\n%s", got)
 	}
 
 	var n int64
 	rw.Raw(`SELECT count(*) FROM search_misses`).Scan(&n)
-	if n != 4 {
-		t.Fatalf("the exam recorded misses: %d rows, want 4", n)
+	if n != 5 {
+		t.Fatalf("the exam recorded misses: %d rows, want 5", n)
 	}
 }
 
@@ -320,4 +329,31 @@ func block(out, marker string) string {
 		}
 	}
 	return ""
+}
+
+// The hybrid run needs the embedder, and SEARCH_SEMANTIC on or -force-hybrid:
+// production keeps the live search lexical and is still measured.
+//
+// Breakage caught: -force-hybrid ignored (the off deployment cannot be
+// measured); the hybrid run built with SEARCH_SEMANTIC off and no flag (a
+// run that says "hybrid" about a search nobody gets).
+func TestTheHybridRunIsArmedOnlyWhenOnOrForced(t *testing.T) {
+	for _, c := range []struct {
+		force    bool
+		env      string
+		embedder bool
+		ok       bool
+	}{
+		{false, "on", true, true},
+		{false, " On ", true, true},
+		{false, "", true, false},
+		{false, "off", true, false},
+		{true, "", true, true},
+		{true, "off", true, true},
+		{true, "on", false, false},
+	} {
+		if err := hybridAllowed(c.force, c.env, c.embedder); (err == nil) != c.ok {
+			t.Errorf("force=%v SEARCH_SEMANTIC=%q embedder=%v: %v", c.force, c.env, c.embedder, err)
+		}
+	}
 }

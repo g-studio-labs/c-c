@@ -8,7 +8,7 @@
 // record a new one. The output carries real queries: it stays on the
 // terminal that ran it.
 //
-//	kubectl -n cac exec deploy/cac-service -- /app/searchexam -days 30 [-lexical-only]
+//	kubectl -n cac exec deploy/cac-service -- /app/searchexam -days 30 [-lexical-only | -force-hybrid]
 package main
 
 import (
@@ -26,6 +26,7 @@ import (
 func main() {
 	days := flag.Int("days", 30, "how many days of search_misses to replay")
 	lexicalOnly := flag.Bool("lexical-only", false, "only the lexical baseline (search as it was before the hybrid)")
+	forceHybrid := flag.Bool("force-hybrid", false, "measure the hybrid from EMBEDDER_URL even when SEARCH_SEMANTIC is not on in this deployment")
 	limit := flag.Int("limit", 8, "hits per kind, as the MCP asks")
 	minSim := flag.Float64("min-sim", envFloat("SEARCH_SEMANTIC_MIN_SIM", service.DefaultSemanticMinSim), "semantic floor")
 	// Longer than a live search waits: the exam measures what the vectors
@@ -43,8 +44,8 @@ func main() {
 	var counter *countingEmbedder
 	if !*lexicalOnly {
 		client := embedder.FromEnv()
-		if client == nil {
-			fmt.Fprintln(os.Stderr, "searchexam: EMBEDDER_URL is not set; run with -lexical-only")
+		if err := hybridAllowed(*forceHybrid, os.Getenv("SEARCH_SEMANTIC"), client != nil); err != nil {
+			fmt.Fprintln(os.Stderr, "searchexam:", err)
 			os.Exit(1)
 		}
 		counter = &countingEmbedder{inner: client}
@@ -66,6 +67,20 @@ func main() {
 	if counter != nil {
 		fmt.Fprintf(os.Stdout, "embedder: %d calls, %d failed\n", counter.calls.Load(), counter.failed.Load())
 	}
+}
+
+// hybridAllowed: the hybrid run needs the embedder, and either the hybrid on
+// in this deployment or -force-hybrid. Forcing measures it with production
+// search left lexical: it only changes what this process asks, never the
+// deployment.
+func hybridAllowed(force bool, semanticEnv string, hasEmbedder bool) error {
+	if !hasEmbedder {
+		return fmt.Errorf("EMBEDDER_URL is not set; run with -lexical-only")
+	}
+	if !force && !strings.EqualFold(strings.TrimSpace(semanticEnv), "on") {
+		return fmt.Errorf("SEARCH_SEMANTIC is not on here, so the live search is lexical; pass -force-hybrid to measure the hybrid anyway, or -lexical-only")
+	}
+	return nil
 }
 
 func mode(lexicalOnly bool, minSim float64) string {

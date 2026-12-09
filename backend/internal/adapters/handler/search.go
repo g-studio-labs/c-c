@@ -53,10 +53,11 @@ func (h *searchHandler) Search(w http.ResponseWriter, r *http.Request) {
 		// de un agente.
 		res, err = h.svc.SearchOrgsWith(r.URL.Query().Get("q"), MemberOrgs(user), user.UserID, limit, opts)
 	} else {
-		if !user.Superadmin {
-			if _, member := user.RoleInOrg(orgID); !member {
-				orgID = ""
-			}
+		// Not even a superadmin: a personal token copies Superadmin, so an
+		// agent holding it would read any org on the server. Nobody sees an
+		// org they do not belong to (José, 08-12, command-and-control-698).
+		if _, member := user.RoleInOrg(orgID); !member {
+			orgID = ""
 		}
 		res, err = h.svc.SearchWith(r.URL.Query().Get("q"), orgID, user.UserID, limit, opts)
 	}
