@@ -355,6 +355,10 @@ var patWritable = []struct {
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/task-spaces/[^/]+/lists/?$`), domain.ScopeTasksWrite},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/task-lists/[^/]+/tasks/?$`), domain.ScopeTasksWrite},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/tasks/[^/]+/comments/?$`), domain.ScopeTasksWrite},
+	// Creating a tag only adds a name to the org; membership is still checked
+	// by authorizeOrg. Renaming one (PATCH /task-tags/{id}) changes every card
+	// that carries it, so it stays off this list (command-and-control-699).
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/task-tags/?$`), domain.ScopeTasksWrite},
 	// Los pedidos a una persona (domain/request.go). Todo con `tasks:write`:
 	// dejar, rehacer o retirar un pedido no toca lo que otro escribió en la
 	// tarea, y contestar con un token sólo vale para la persona del token (el

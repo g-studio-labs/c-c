@@ -1437,13 +1437,12 @@ func (s *TaskService) ListTags(orgIDs []string, superadmin bool, orgID string) (
 	return s.repo.ListTags(orgIDs, superadmin, orgID)
 }
 
-func (s *TaskService) CreateTag(req domain.CreateTagRequest) (*domain.TaskTag, error) {
+// CreateTag returns the org's existing tag when the name is taken, with
+// created=false, so an agent that tags on the fly never makes a second one.
+func (s *TaskService) CreateTag(req domain.CreateTagRequest) (*domain.TaskTag, bool, error) {
 	t := &domain.TaskTag{OrgID: req.OrgID, Name: req.Name, Color: req.Color}
 	t.ID = uuid.NewString()
-	if err := s.repo.CreateTag(t); err != nil {
-		return nil, err
-	}
-	return t, nil
+	return s.repo.CreateTagOnce(t)
 }
 
 func (s *TaskService) FindTag(id string) (*domain.TaskTag, error) { return s.repo.FindTag(id) }

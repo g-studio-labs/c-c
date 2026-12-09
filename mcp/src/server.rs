@@ -2333,22 +2333,25 @@ fn resolve_task_extras(
     args: &Value,
     body: &mut Value,
 ) -> Result<(), String> {
-    if let Some(names) = arg_names(args, "tags") {
-        let tags = api_get(
-            cfg,
-            &format!(
-                "/api/v1/task-tags/{}",
-                qs(vec![format!("orgId={}", urlencode(org_id))])
-            ),
-        )?;
-        body["tagIds"] = json!(resolve_names(&names, &tag_pairs(&tags), "tag")?);
-    }
+    let dry_run = arg_bool(args, "dryRun");
+    // People and agents first: a name that does not exist must fail before a
+    // tag gets created for a task that will never be written.
     if let Some(names) = arg_names(args, "assignees") {
         let members = api_get(
             cfg,
             &format!("/api/v1/organizations/{}/members", urlencode(org_id)),
         )?;
         body["assigneeIds"] = json!(resolve_members(&names, &people_of(org_id, &members))?);
+    }
+    if let Some(names) = arg_names(args, "agents") {
+        let agents = api_get(
+            cfg,
+            &format!("/api/v1/organizations/{}/agents", urlencode(org_id)),
+        )?;
+        body["agentIds"] = json!(resolve_names(&names, &tag_pairs(&agents), "agent")?);
+    }
+    if let Some(names) = arg_names(args, "tags") {
+        body["tagIds"] = json!(resolve_or_create_tags(cfg, org_id, &names, dry_run)?);
     }
     // Sólo el vencimiento. `startAt` también existe en el backend, pero nada
     // dice que sea una fecha y no un instante, y convertirlo a medianoche UTC
@@ -2362,6 +2365,62 @@ fn resolve_task_extras(
         body["clearDueAt"] = json!(true);
     }
     Ok(())
+}
+
+/// Tag names to ids, creating the ones the org does not have yet
+/// (command-and-control-699). A dry run creates nothing and only checks the
+/// names it could resolve. The list is read again right before creating so a
+/// tag another session just made is reused, case-insensitively like the match;
+/// the server also hands back the stored tag when the exact name exists.
+fn resolve_or_create_tags(
+    cfg: &Cfg,
+    org_id: &str,
+    names: &[String],
+    dry_run: bool,
+) -> Result<Vec<String>, String> {
+    let list = || {
+        api_get(
+            cfg,
+            &format!(
+                "/api/v1/task-tags/{}",
+                qs(vec![format!("orgId={}", urlencode(org_id))])
+            ),
+        )
+        .map(|t| tag_pairs(&t))
+    };
+    let mut known = list()?;
+    let missing = |known: &[(String, String)]| -> Vec<String> {
+        names
+            .iter()
+            .filter(|n| !known.iter().any(|(k, _)| k.eq_ignore_ascii_case(n)))
+            .cloned()
+            .collect()
+    };
+    let to_create = missing(&known);
+    if !to_create.is_empty() && !dry_run {
+        known = list()?;
+        for name in missing(&known) {
+            if known.iter().any(|(k, _)| k.eq_ignore_ascii_case(&name)) {
+                continue;
+            }
+            let tag = api_post(
+                cfg,
+                "/api/v1/task-tags",
+                json!({ "orgId": org_id, "name": name }),
+            )?;
+            let id = tag
+                .get("id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| format!("Creating tag \"{name}\" returned no id"))?;
+            known.push((name.clone(), id.to_string()));
+        }
+    }
+    let wanted: Vec<String> = if dry_run {
+        names.iter().filter(|n| !to_create.contains(n)).cloned().collect()
+    } else {
+        names.to_vec()
+    };
+    resolve_names(&wanted, &known, "tag")
 }
 
 // ─── Tools ───────────────────────────────────────────────────────────────────
@@ -2827,11 +2886,15 @@ fn tool_defs() -> Value {
                     },
                     "tags": {
                         "type": "array", "items": { "type": "string" },
-                        "description": "Tag NAMES, not ids, from this organization. Replaces the whole set — read the task first to add one. An unknown name fails and lists the ones that exist; tokens cannot create new tags."
+                        "description": "Tag NAMES, not ids, from this organization. Replaces the whole set — read the task first to add one. A name the organization does not have yet is created and then used (matching is case-insensitive, so an existing tag is never duplicated); with dryRun nothing is created."
                     },
                     "assignees": {
                         "type": "array", "items": { "type": "string" },
                         "description": "Members of the task's organization: usernames, or a full display name when only one person has it (find_person finds them). Replaces the whole set. An unknown one fails, also with dryRun, and lists the closest and who exists."
+                    },
+                    "agents": {
+                        "type": "array", "items": { "type": "string" },
+                        "description": "Agent NAMES (the agents get_task lists, e.g. foundry-jose) from this organization's agents. Replaces the whole set of agents on the task, like assignees; an empty list removes them all. An unknown name fails, also with dryRun, and lists the agents that exist. Only your own agents can be added or removed."
                     },
                     "dueAt": {
                         "type": "string",
@@ -2866,11 +2929,15 @@ fn tool_defs() -> Value {
                     "priority": { "type": "string", "enum": ["none", "low", "normal", "high", "urgent"] },
                     "tags": {
                         "type": "array", "items": { "type": "string" },
-                        "description": "Tag NAMES, not ids, from this organization. Replaces the whole set — read the task first to add one. An unknown name fails and lists the ones that exist; tokens cannot create new tags."
+                        "description": "Tag NAMES, not ids, from this organization. Replaces the whole set — read the task first to add one. A name the organization does not have yet is created and then used (matching is case-insensitive, so an existing tag is never duplicated); with dryRun nothing is created."
                     },
                     "assignees": {
                         "type": "array", "items": { "type": "string" },
                         "description": "Members of the task's organization: usernames, or a full display name when only one person has it (find_person finds them). Replaces the whole set. An unknown one fails, also with dryRun, and lists the closest and who exists."
+                    },
+                    "agents": {
+                        "type": "array", "items": { "type": "string" },
+                        "description": "Agent NAMES (the agents get_task lists, e.g. foundry-jose) from this organization's agents. Replaces the whole set of agents on the task, like assignees; an empty list removes them all. An unknown name fails, also with dryRun, and lists the agents that exist. Only your own agents can be added or removed."
                     },
                     "dueAt": {
                         "type": "string",
@@ -6276,8 +6343,9 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             // Etiquetas, responsables y vencimiento se resuelven **antes** de
             // crear: un nombre que no existe tiene que fallar sin dejar detrás
             // una tarea a medias.
-            let wants_names =
-                arg_names(args, "tags").is_some() || arg_names(args, "assignees").is_some();
+            let wants_names = arg_names(args, "tags").is_some()
+                || arg_names(args, "assignees").is_some()
+                || args.get("agents").is_some();
             if wants_names || arg_str(args, "dueAt").is_some() {
                 let org_id = if wants_names {
                     let spaces = api_get(cfg, "/api/v1/task-spaces/")?;
@@ -6434,7 +6502,10 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             }
             // Etiquetas y responsables se resuelven contra la organización de la
             // tarea, que sólo se sabe preguntando por ella.
-            if arg_names(args, "tags").is_some() || arg_names(args, "assignees").is_some() {
+            if arg_names(args, "tags").is_some()
+                || arg_names(args, "assignees").is_some()
+                || args.get("agents").is_some()
+            {
                 let current = api_get(cfg, &format!("/api/v1/tasks/{}", urlencode(&id)))?;
                 let org_id = current
                     .get("task")
@@ -6455,7 +6526,7 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             let release = arg_bool(args, "release");
             if only_guard && status_id.is_none() && !claimed && !release && comment.is_none() {
                 return Err(
-                    "Nothing to change: send at least one of title, description, priority, visibility, tags, assignees, dueAt, handoff, blockedBy, listId, claim, release, status, statusId or comment"
+                    "Nothing to change: send at least one of title, description, priority, visibility, tags, assignees, agents, dueAt, handoff, blockedBy, listId, claim, release, status, statusId or comment"
                         .into(),
                 );
             }
@@ -12029,7 +12100,7 @@ mod tests {
         let defs = tool_defs();
         for name in ["create_task", "update_task"] {
             let props = &tool(&defs, name)["inputSchema"]["properties"];
-            for key in ["tags", "assignees", "dueAt"] {
+            for key in ["tags", "assignees", "agents", "dueAt"] {
                 assert!(props.get(key).is_some(), "{name} no anuncia {key}");
             }
         }
@@ -13267,6 +13338,88 @@ mod tests {
         let e = call_tool(&cfg, "create_task", &json!({ "listId": "l1", "title": "x", "assignees": ["zz"], "dryRun": true })).unwrap_err();
         assert!(e.contains("No such member: \"zz\""), "{e}");
         assert!(log.lock().unwrap().iter().all(|(m, _, _)| m == "GET"), "ensayar no escribe");
+    }
+
+    /// A fake cac whose tag list grows when a tag is created, with two agents.
+    fn tags_and_agents_cac() -> (Cfg, std::sync::Arc<std::sync::Mutex<Vec<(String, String, Value)>>>) {
+        let tags = std::sync::Arc::new(std::sync::Mutex::new(vec![json!({ "id": "tag-bug", "name": "bug" })]));
+        fake_cac(move |m, p, b| {
+            if m == "POST" && p == "/api/v1/task-tags" {
+                let tag = json!({ "id": format!("tag-{}", b["name"].as_str().unwrap()), "name": b["name"] });
+                tags.lock().unwrap().push(tag.clone());
+                return tag;
+            }
+            if p.starts_with("/api/v1/task-tags/") {
+                return json!(tags.lock().unwrap().clone());
+            }
+            if p == "/api/v1/task-spaces/" {
+                json!([{ "id": "s1", "name": "Proteus", "orgId": "o1", "lists": [{ "id": "l1" }] }])
+            } else if p == "/api/v1/organizations/o1/agents" {
+                json!([
+                    { "id": "tok-foundry", "name": "foundry-jose", "ownerId": "u-j", "ownerName": "José" },
+                    { "id": "tok-review", "name": "review-jose", "ownerId": "u-j", "ownerName": "José" }
+                ])
+            } else if p.ends_with("/members") {
+                json!([{ "username": "diego", "userId": "u-d" }])
+            } else if p == "/api/v1/auth/me" {
+                json!({ "scopes": ["tasks:write", "tasks:manage"] })
+            } else if p.starts_with("/api/v1/tasks/") {
+                json!({ "task": { "id": "t1", "orgId": "o1", "seq": 3 } })
+            } else {
+                json!({ "id": "t-new", "seq": 3 })
+            }
+        })
+    }
+
+    /// command-and-control-699. Breakages it catches: an unknown tag failing
+    /// instead of being created; creating one that exists under another case
+    /// (a twin); creating tags on a dry run; tag creation in another org; the
+    /// `agents` argument dropped on the way or sent under another key than
+    /// `agentIds`; an unknown agent accepted, or its error not listing who
+    /// exists, also with dryRun; and an unknown agent leaving a created tag
+    /// behind.
+    #[test]
+    fn missing_tags_are_created_and_agents_resolve_by_name() {
+        let (cfg, log) = tags_and_agents_cac();
+        let posts = |log: &std::sync::Arc<std::sync::Mutex<Vec<(String, String, Value)>>>| -> Vec<Value> {
+            log.lock().unwrap().iter().filter(|(m, p, _)| m == "POST" && p == "/api/v1/task-tags").map(|(_, _, b)| b.clone()).collect()
+        };
+
+        let dry = call_tool(&cfg, "update_task", &json!({ "id": "t1", "tags": ["factory:task", "BUG"], "agents": ["foundry-jose"], "dryRun": true })).unwrap();
+        assert_eq!(dry["wouldSucceed"], true, "{dry}");
+        assert!(posts(&log).is_empty(), "a dry run creates no tag");
+        let e = call_tool(&cfg, "update_task", &json!({ "id": "t1", "agents": ["nobody"], "dryRun": true })).unwrap_err();
+        assert!(e.contains("No such agent: \"nobody\"") && e.contains("foundry-jose") && e.contains("review-jose"), "{e}");
+
+        let e = call_tool(&cfg, "update_task", &json!({ "id": "t1", "tags": ["orphan"], "agents": ["nobody"] })).unwrap_err();
+        assert!(e.contains("No such agent"), "{e}");
+        assert!(posts(&log).is_empty(), "an unknown agent must fail before any tag is created");
+
+        call_tool(&cfg, "update_task", &json!({ "id": "t1", "tags": ["factory:task", "BUG"], "agents": ["Foundry-Jose"] })).unwrap();
+        assert_eq!(posts(&log), vec![json!({ "orgId": "o1", "name": "factory:task" })], "only the missing tag, in the task's org");
+        let patch = log.lock().unwrap().iter().rev().find(|(m, _, _)| m == "PATCH").cloned().expect("patches the task");
+        assert_eq!(patch.2["tagIds"], json!(["tag-factory:task", "tag-bug"]), "{patch:?}");
+        assert_eq!(patch.2["agentIds"], json!(["tok-foundry"]), "{patch:?}");
+
+        // Now it exists: the next call reuses it.
+        call_tool(&cfg, "update_task", &json!({ "id": "t1", "tags": ["Factory:Task"] })).unwrap();
+        assert_eq!(posts(&log).len(), 1, "an existing tag is not created again");
+
+        // Clearing the agents is an empty list, like assignees.
+        call_tool(&cfg, "update_task", &json!({ "id": "t1", "agents": [] })).unwrap();
+        let patch = log.lock().unwrap().iter().rev().find(|(m, _, _)| m == "PATCH").cloned().unwrap();
+        assert_eq!(patch.2["agentIds"], json!([]), "{patch:?}");
+
+        // create_task: agents go with the creation, the new tag in the patch after.
+        let (cfg, log) = tags_and_agents_cac();
+        call_tool(&cfg, "create_task", &json!({ "listId": "l1", "title": "x", "tags": ["new-one"], "agents": ["review-jose"] })).unwrap();
+        let calls = log.lock().unwrap().clone();
+        let create = calls.iter().find(|(m, p, _)| m == "POST" && p == "/api/v1/task-lists/l1/tasks").expect("creates the task");
+        assert_eq!(create.2["agentIds"], json!(["tok-review"]), "{create:?}");
+        assert_eq!(posts(&log), vec![json!({ "orgId": "o1", "name": "new-one" })]);
+        assert!(calls.iter().any(|(m, _, b)| m == "PATCH" && b["tagIds"] == json!(["tag-new-one"])), "{calls:?}");
+        let e = call_tool(&cfg, "create_task", &json!({ "listId": "l1", "title": "x", "agents": ["zz"], "dryRun": true })).unwrap_err();
+        assert!(e.contains("No such agent: \"zz\""), "{e}");
     }
 
     /// Roturas que detecta: volver a recortar un mensaje largo (el agente leía
