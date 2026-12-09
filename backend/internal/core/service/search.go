@@ -75,15 +75,28 @@ func (s *SearchService) SearchWith(query, orgID, userID string, limit int, opts 
 	}
 	p := s.plan(query, opts)
 	out, err := s.searchWith(query, p, s.queryVector(query, p), orgID, userID, limit, opts, true)
-	if err != nil || !out.NothingForAnAgent() || p.loose == "" {
+	if err != nil || !out.NoLexicalForAnAgent() || p.loose == "" {
 		return out, err
 	}
 	l, err := s.looseWith(query, p.loose, orgID, userID, limit, true)
 	if err != nil || l.NothingForAnAgent() {
 		return out, err
 	}
-	out.Tasks, out.Notes, out.Docs, out.Partial = l.Tasks, l.Notes, l.Docs, true
+	out.Tasks, out.Notes, out.Partial = l.Tasks, l.Notes, true
+	out.Docs = withLooseDocs(l.Docs, out.Docs, limit)
 	return out, nil
+}
+
+// withLooseDocs: the second round's docs first, then the semantic-only ones
+// the first round had. A doc with some of the words outranks a neighbour by
+// meaning: in production the similarities of junk and of real phrases share
+// the same 0.82–0.89 band (exam of 08-12), so meaning alone is the weaker
+// evidence.
+func withLooseDocs(loose, semantic []domain.SearchHit, limit int) []domain.SearchHit {
+	if len(semantic) == 0 {
+		return loose
+	}
+	return domain.FuseRRF(loose, semantic, true, limit)
 }
 
 // searchPlan: cómo se busca una consulta. `id`, si es un id pegado (se busca
@@ -325,9 +338,11 @@ func (s *SearchService) SearchOrgsWith(query string, orgIDs []string, userID str
 		merge(&out.DMs, seen["dms"], r.DMs)
 		merge(&out.Docs, seen["docs"], r.Docs)
 	}
-	if !out.NothingForAnAgent() || p.loose == "" {
+	if !out.NoLexicalForAnAgent() || p.loose == "" {
 		return out, nil
 	}
+	semantic := out.Docs
+	out.Docs, seen["docs"] = []domain.SearchHit{}, map[string]bool{}
 	loose, err := s.looseWith(query, p.loose, "", userID, limit, true)
 	if err != nil {
 		return out, err
@@ -344,6 +359,11 @@ func (s *SearchService) SearchOrgsWith(query string, orgIDs []string, userID str
 		merge(&out.Docs, seen["docs"], r.Docs)
 	}
 	out.Partial = !out.NothingForAnAgent()
+	if out.Partial {
+		out.Docs = withLooseDocs(out.Docs, semantic, limit)
+	} else {
+		out.Docs = semantic
+	}
 	return out, nil
 }
 

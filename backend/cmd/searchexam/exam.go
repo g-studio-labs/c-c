@@ -234,23 +234,31 @@ func (e Exam) Run(since time.Time) error {
 		tallies[c] = &tally{}
 	}
 	var firstLost []string
-	skipped := 0
+	var skip skipped
 	for i, m := range misses {
 		cat := Categorize(m.Query)
-		fence, orgs, err := e.fence(m)
+		org, why, err := e.fence(m)
 		if err != nil {
 			return err
 		}
+		fence := "org " + m.OrgID
+		if org == "" {
+			fence = why
+		}
 		fmt.Fprintf(e.Out, "\n#%d [%s] ×%d «%s» · last %s · %s\n", i+1, cat, m.Count, m.Query,
 			m.LastAt.Format("2006-01-02"), fence)
-		if len(orgs) == 0 {
-			fmt.Fprintln(e.Out, "  skipped: the user is in no organization today")
-			skipped++
+		if org == "" {
+			fmt.Fprintln(e.Out, "  skipped")
+			if m.OrgID == "" {
+				skip.noOrg++
+			} else {
+				skip.formerMember++
+			}
 			continue
 		}
 		t := tallies[cat]
 		t.queries++
-		lex, err := e.search(e.Lexical, m, orgs)
+		lex, err := e.search(e.Lexical, m, org)
 		if err != nil {
 			return fmt.Errorf("lexical search of miss #%d: %w", i+1, err)
 		}
@@ -264,7 +272,7 @@ func (e Exam) Run(since time.Time) error {
 		if e.Hybrid == nil {
 			continue
 		}
-		hyb, err := e.search(e.Hybrid, m, orgs)
+		hyb, err := e.search(e.Hybrid, m, org)
 		if err != nil {
 			return fmt.Errorf("hybrid search of miss #%d: %w", i+1, err)
 		}
@@ -285,7 +293,7 @@ func (e Exam) Run(since time.Time) error {
 			firstLost = append(firstLost, fmt.Sprintf("#%d", i+1))
 		}
 	}
-	e.printTotals(tallies, len(misses), skipped, firstLost)
+	e.printTotals(tallies, len(misses), skip, firstLost)
 	return nil
 }
 
@@ -298,27 +306,31 @@ func firstDocChanged(lexical, hybrid []domain.SearchHit) bool {
 	return len(hybrid) == 0 || domain.SearchHitKey(hybrid[0]) != domain.SearchHitKey(lexical[0])
 }
 
-// fence: the same organizations the original search had — the row's org
-// when it was recorded with one and the user still belongs to it, otherwise
-// every org the user is a member of today.
-func (e Exam) fence(m Miss) (string, []string, error) {
+// skipped: the misses the exam does not replay, and why.
+type skipped struct{ noOrg, formerMember int }
+
+// fence: the one org a miss is replayed in — the org it was recorded with,
+// if the user still belongs to it. A search does not cross organizations
+// (decision 498a13c8): a row without an org cannot say which one it meant,
+// so it is skipped rather than guessed across all of them.
+func (e Exam) fence(m Miss) (org, why string, err error) {
+	if m.OrgID == "" {
+		return "", "no org recorded", nil
+	}
 	orgs, err := memberOrgs(e.DB, m.UserID)
 	if err != nil {
-		return "", nil, fmt.Errorf("reading memberships: %w", err)
+		return "", "", fmt.Errorf("reading memberships: %w", err)
 	}
-	if m.OrgID != "" {
-		for _, o := range orgs {
-			if o == m.OrgID {
-				return "org " + m.OrgID, []string{m.OrgID}, nil
-			}
+	for _, o := range orgs {
+		if o == m.OrgID {
+			return m.OrgID, "", nil
 		}
-		return "org " + m.OrgID + " (no longer a member)", nil, nil
 	}
-	return fmt.Sprintf("%d member orgs", len(orgs)), orgs, nil
+	return "", "org " + m.OrgID + " (no longer a member)", nil
 }
 
-func (e Exam) search(s *service.SearchService, m Miss, orgs []string) (domain.SearchResults, error) {
-	return s.SearchOrgsWith(m.Query, orgs, m.UserID, e.Limit, domain.SearchForAgent())
+func (e Exam) search(s *service.SearchService, m Miss, org string) (domain.SearchResults, error) {
+	return s.SearchWith(m.Query, org, m.UserID, e.Limit, domain.SearchForAgent())
 }
 
 const shown = 3
@@ -376,8 +388,9 @@ func describeDoc(h domain.SearchHit) string {
 	return b.String()
 }
 
-func (e Exam) printTotals(tallies map[string]*tally, total, skipped int, firstLost []string) {
-	fmt.Fprintf(e.Out, "\n== totals: %d queries, %d skipped ==\n", total, skipped)
+func (e Exam) printTotals(tallies map[string]*tally, total int, skip skipped, firstLost []string) {
+	fmt.Fprintf(e.Out, "\n== totals: %d queries, %d skipped (%d without an org, %d no longer a member) ==\n",
+		total, skip.noOrg+skip.formerMember, skip.noOrg, skip.formerMember)
 	if e.Hybrid == nil {
 		fmt.Fprintln(e.Out, "category\tqueries\tlexical any\tlexical doc")
 	} else {

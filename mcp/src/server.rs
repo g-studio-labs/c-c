@@ -2849,7 +2849,7 @@ fn tool_defs() -> Value {
                 "type": "object",
                 "properties": {
                     "query": { "type": "string", "description": "At least 2 characters." },
-                    "orgId": { "type": "string", "description": "Optional. Without it, the organizations you are a member of are searched and the hits merged; with it, only that one." },
+                    "orgId": { "type": "string", "description": "Optional. A search looks in ONE organization, never across them. Without it, the organization of the work in course: the one get_context resolves from the repo's git remote. If that is not known, the answer lists your organizations and asks for orgId. Pass it to search another organization explicitly." },
                     "limit": { "type": "integer", "description": "Hits per kind, 1–20. Default 8." },
                     "expand": { "type": "boolean", "description": "Also read the matching section of the first three doc hits (`text`, up to 1500 characters each): a question answered in one call instead of search + get_doc. A hit that could not be read says why in `expandError`." }
                 },
@@ -6299,10 +6299,15 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
         }
 
         "search" => {
-            // Sin orgId, el servidor busca en las orgs de las que el token es
-            // miembro —nunca en todas, tampoco con un token de superadmin—.
-            // La regla vive allí y no aquí: un cliente que calculara las orgs
-            // por su cuenta podría ensancharla sin que nadie se enterara (#119).
+            // A search never crosses organizations (decision 498a13c8): without
+            // orgId it goes to the work's org, the one get_context resolves from
+            // the repo, and with none known it asks instead of searching them
+            // all. Membership is still enforced by the server (#119).
+            let mut args = args.clone();
+            if arg_str(&args, "orgId").is_none() {
+                args["orgId"] = json!(work_org(cfg, &args)?);
+            }
+            let args = &args;
             let q = search_query(args)?;
             let data = api_get(cfg, &format!("/api/v1/search/{q}"))?;
             let mut out = search_results(&data);
@@ -7425,17 +7430,7 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             let target = if let Some(space) = arg_str(args, "spaceId") {
                 format!("spaceId={}", urlencode(&space))
             } else {
-                let repo = match arg_str(args, "repo") {
-                    Some(r) => r,
-                    None => {
-                        let dir = context_dir(args, original_dir(host(), std::env::var("OWD").ok()));
-                        let url = git_remote(&dir)?;
-                        github_repo_from_remote(&url).ok_or_else(|| {
-                            format!("The git remote of {dir} ({url}) is not a GitHub repository. Pass spaceId.")
-                        })?
-                    }
-                };
-                format!("repo={}", urlencode(&repo))
+                format!("repo={}", urlencode(&work_repo(args)?))
             };
             let mut parts = vec![target];
             push_q(&mut parts, "since", arg_str(args, "since"));
@@ -9809,6 +9804,59 @@ fn move_target(args: &Value) -> Result<Option<String>, String> {
         },
         (None, None) => Ok(None),
     }
+}
+
+/// The GitHub repo of the work: `repo` if given, otherwise the git remote of
+/// the folder (`path`, or where the session was opened). get_context and
+/// search resolve the space and its org through it.
+fn work_repo(args: &Value) -> Result<String, String> {
+    if let Some(r) = arg_str(args, "repo") {
+        return Ok(r);
+    }
+    let dir = context_dir(args, original_dir(host(), std::env::var("OWD").ok()));
+    let url = git_remote(&dir)?;
+    github_repo_from_remote(&url)
+        .ok_or_else(|| format!("The git remote of {dir} ({url}) is not a GitHub repository. Pass spaceId."))
+}
+
+/// Org per (server, repo), resolved once per process: the repo of a session
+/// does not change, and every search would otherwise cost a get_context.
+static WORK_ORGS: std::sync::Mutex<Option<std::collections::HashMap<(String, String), String>>> =
+    std::sync::Mutex::new(None);
+
+/// The organization of the work in course, as get_context resolves it from
+/// the repo. Unknown → an error that lists the organizations the token is a
+/// member of and asks for orgId: never a search across all of them.
+fn work_org(cfg: &Cfg, args: &Value) -> Result<String, String> {
+    let resolved = work_repo(args).and_then(|repo| {
+        let key = (cfg.base.clone(), repo.clone());
+        if let Some(org) = WORK_ORGS.lock().unwrap().as_ref().and_then(|m| m.get(&key)) {
+            return Ok(org.clone());
+        }
+        let map = api_get(cfg, &format!("/api/v1/context?repo={}&only=tree", urlencode(&repo)))?;
+        let org = map
+            .pointer("/space/orgId")
+            .and_then(Value::as_str)
+            .filter(|o| !o.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| format!("the repo {repo} is not linked to any space in cac"))?;
+        WORK_ORGS.lock().unwrap().get_or_insert_with(Default::default).insert(key, org.clone());
+        Ok(org)
+    });
+    resolved.map_err(|why| {
+        let orgs = api_get(cfg, "/api/v1/organizations/")
+            .ok()
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter(|o| o.get("role").and_then(Value::as_str).is_some_and(|r| !r.is_empty()))
+            .map(|o| format!("{} (orgId {})", o["name"].as_str().unwrap_or("?"), o["id"].as_str().unwrap_or("?")))
+            .collect::<Vec<_>>();
+        let list = if orgs.is_empty() { "none found".to_string() } else { orgs.join(", ") };
+        format!(
+            "search needs orgId: the organization of this work is not known ({why}). A search does not cross organizations. Pass orgId, one of: {list}."
+        )
+    })
 }
 
 /// La URL del remote `origin` del repo en `dir` (o del primero que haya).
@@ -12889,11 +12937,11 @@ mod tests {
                 json!({ "tabs": [{ "key": "runbook", "body": "## Soltar\n\nCon /soltar.\n\n## Otra\n\nno" }] })
             }
         });
-        let out = call_tool(&cfg, "search", &json!({ "query": "soltar release" })).unwrap();
+        let out = call_tool(&cfg, "search", &json!({ "query": "soltar release", "orgId": "o1" })).unwrap();
         assert!(out["docs"][0].get("text").is_none(), "sin expand no se lee nada");
         assert_eq!(log.lock().unwrap().len(), 1);
 
-        let out = call_tool(&cfg, "search", &json!({ "query": "soltar release", "expand": true })).unwrap();
+        let out = call_tool(&cfg, "search", &json!({ "query": "soltar release", "orgId": "o1", "expand": true })).unwrap();
         let docs = out["docs"].as_array().unwrap();
         assert_eq!(docs[0]["text"], "## Soltar\n\nCon /soltar.\n\n");
         assert_eq!(docs[1]["textTruncated"], true);
@@ -12916,8 +12964,83 @@ mod tests {
                     "sections": [{ "id": "n1", "heading": "Notas", "index": 0 }, { "id": "n2", "heading": "Notas", "index": 1 }] } })
             }
         });
-        let out = call_tool(&cfg, "search", &json!({ "query": "segunda", "expand": true })).unwrap();
+        let out = call_tool(&cfg, "search", &json!({ "query": "segunda", "orgId": "o1", "expand": true })).unwrap();
         assert_eq!(out["docs"][0]["text"], "## Notas\n\nla segunda\n", "{}", out["docs"][0]);
+    }
+
+    /// A throwaway checkout whose origin is github.com/<repo>.
+    fn checkout_of(tag: &str, repo: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("cac-work-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        for args in [vec!["init", "-q"], vec!["remote", "add", "origin", &format!("git@github.com:{repo}.git")]] {
+            assert!(std::process::Command::new("git").arg("-C").arg(&d).args(&args).output().unwrap().status.success());
+        }
+        d
+    }
+
+    /// Without orgId a search goes to the work's org — the one get_context
+    /// resolves from the repo — and only there, asked once per process; with
+    /// orgId, that one (decision 498a13c8).
+    ///
+    /// Breakages caught: searching with no org (the server then merges every
+    /// membership); resolving the org on every search; resolving it when
+    /// orgId was given.
+    #[test]
+    fn search_without_org_goes_to_the_work_org_only() {
+        let dir = checkout_of("one", "acme/work698a");
+        let (cfg, log) = fake_cac(|_, p, _| {
+            if p.starts_with("/api/v1/context") {
+                json!({ "space": { "id": "s1", "orgId": "o-work" } })
+            } else {
+                json!({ "tasks": [], "notes": [], "docs": [] })
+            }
+        });
+        let path = dir.to_str().unwrap();
+        call_tool(&cfg, "search", &json!({ "query": "despliegue", "path": path })).unwrap();
+        call_tool(&cfg, "search", &json!({ "query": "despliegue otra vez", "path": path })).unwrap();
+        call_tool(&cfg, "search", &json!({ "query": "despliegue", "orgId": "o-other", "path": path })).unwrap();
+        let paths: Vec<String> = log.lock().unwrap().iter().map(|(_, p, _)| p.clone()).collect();
+        let contexts: Vec<&String> = paths.iter().filter(|p| p.starts_with("/api/v1/context")).collect();
+        assert_eq!(contexts.len(), 1, "the work's org is asked once: {paths:?}");
+        assert!(contexts[0].contains("repo=acme%2Fwork698a"), "{}", contexts[0]);
+        let searches: Vec<&String> = paths.iter().filter(|p| p.starts_with("/api/v1/search/")).collect();
+        assert_eq!(searches.len(), 3, "{paths:?}");
+        assert!(searches[0].contains("orgId=o-work") && searches[1].contains("orgId=o-work"), "{searches:?}");
+        assert!(searches[2].contains("orgId=o-other") && !searches[2].contains("o-work"), "{searches:?}");
+        let defs = tool_defs();
+        let desc = tool(&defs, "search")["inputSchema"]["properties"]["orgId"]["description"].as_str().unwrap().to_string();
+        assert!(desc.contains("never across") && desc.contains("get_context"), "{desc}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// When the work's org is not known (the repo is linked to no space, or
+    /// the folder is no repo), the search does not run: the answer lists the
+    /// organizations the token is a member of and asks for orgId.
+    ///
+    /// Breakages caught: falling back to a search across every org; listing
+    /// an org the token only sees as a superadmin (role empty).
+    #[test]
+    fn search_without_a_known_org_asks_for_one() {
+        let dir = checkout_of("none", "acme/unlinked698");
+        let bare = std::env::temp_dir().join(format!("cac-work-bare-{}", std::process::id()));
+        std::fs::create_dir_all(&bare).unwrap();
+        let (cfg, log) = fake_cac(|_, p, _| {
+            if p.starts_with("/api/v1/context") {
+                json!({ "nodes": [] })
+            } else if p.starts_with("/api/v1/organizations") {
+                json!([{ "id": "o1", "name": "Uno", "role": "member" }, { "id": "o2", "name": "Ajena", "role": "" }])
+            } else {
+                json!({ "tasks": [], "notes": [], "docs": [] })
+            }
+        });
+        for path in [dir.to_str().unwrap(), bare.to_str().unwrap()] {
+            let e = call_tool(&cfg, "search", &json!({ "query": "despliegue", "path": path })).unwrap_err();
+            assert!(e.contains("orgId") && e.contains("Uno (orgId o1)") && !e.contains("o2"), "{path}: {e}");
+        }
+        assert!(log.lock().unwrap().iter().all(|(_, p, _)| !p.starts_with("/api/v1/search/")), "searched without an org");
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(bare);
     }
 
     /// Roturas que detecta: no mandar `since`, `only` o `node` al backend.
@@ -13252,7 +13375,7 @@ mod tests {
             "docs": [{ "link": "/tasks?doc=space:s1&page=p1", "children": [{ "link": "/app/notes/n1" }] }],
             "notes": [{ "link": "https://example.com/x" }]
         }));
-        let out = call_tool(&cfg, "search", &json!({ "query": "egress" })).unwrap();
+        let out = call_tool(&cfg, "search", &json!({ "query": "egress", "orgId": "o1" })).unwrap();
         let base = cfg.base.trim_end_matches('/').to_string();
         assert_eq!(out["tasks"][0]["link"], format!("{base}/app/tasks?task=t1"));
         assert_eq!(out["docs"][0]["link"], format!("{base}/app/tasks?doc=space:s1&page=p1"));

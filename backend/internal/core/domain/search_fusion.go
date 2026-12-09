@@ -154,6 +154,15 @@ func (r SearchResults) MissKind() string {
 	return ""
 }
 
+// NoLexicalForAnAgent: nothing an agent sees came from the words — no task,
+// no note, and every doc (if any) found by meaning alone. The second round
+// ("any of the words") is decided on this, not on NothingForAnAgent: the
+// production exam of 08-12 lost 20 right answers because a semantic
+// neighbour was enough to skip it (command-and-control-698).
+func (r SearchResults) NoLexicalForAnAgent() bool {
+	return len(r.Tasks) == 0 && len(r.Notes) == 0 && (len(r.Docs) == 0 || allSemantic(r.Docs))
+}
+
 func allSemantic(hits []SearchHit) bool {
 	for _, h := range hits {
 		if h.Match != BranchSemantic {

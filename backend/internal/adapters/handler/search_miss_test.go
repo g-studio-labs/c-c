@@ -61,10 +61,12 @@ type fakeSearcher struct {
 	missed      []string
 	missesAsked []string
 	opts        []domain.SearchOptions
+	orgsAsked   []string
 }
 
 func (f *fakeSearcher) SearchWith(q, orgID, userID string, limit int, opts domain.SearchOptions) (domain.SearchResults, error) {
 	f.opts = append(f.opts, opts)
+	f.orgsAsked = append(f.orgsAsked, orgID)
 	return f.res, nil
 }
 func (f *fakeSearcher) SearchOrgsWith(q string, orgIDs []string, userID string, limit int, opts domain.SearchOptions) (domain.SearchResults, error) {
