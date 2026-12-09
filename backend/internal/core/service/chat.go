@@ -462,6 +462,12 @@ func (s *ChatService) write(
 	return m, nil
 }
 
+// maxAgentRun bounds how long agent-written lines may keep waking agents: a
+// line an agent wrote wakes the seated identities only while the run of
+// consecutive agent-written lines ending in it is shorter than this. A line a
+// person wrote always wakes and starts the count again.
+const maxAgentRun = 4
+
 // wakeAgents writes `agent:message` in the owner's journal for each identity
 // seated on the channel. Not through `anotarAvisos`: the owner who writes must
 // hear it too (the notifier skips the author), and there is no bell row. The
@@ -469,6 +475,15 @@ func (s *ChatService) write(
 func (s *ChatService) wakeAgents(m *domain.ChatMessage, repliedTo string) {
 	if journalOut == nil {
 		return
+	}
+	if m.AgentName != "" {
+		// The line is already stored, so the run includes it.
+		if run, err := s.repo.AgentRun(m.SpaceID, maxAgentRun); err != nil || run >= maxAgentRun {
+			if err != nil {
+				lg.Warn("chat: could not measure the run of agent lines: " + err.Error())
+			}
+			return
+		}
 	}
 	seated, err := s.repo.SeatedAgents(m.SpaceID)
 	if err != nil || len(seated) == 0 {

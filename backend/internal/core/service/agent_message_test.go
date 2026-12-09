@@ -271,3 +271,114 @@ func TestOnlyItsOwnerSeatsAnIdentityOnAChannel(t *testing.T) {
 		t.Fatalf("revoking left the seat: %+v, %d rows", seated, rows)
 	}
 }
+
+func (r *agentMessageRig) wokeFor(messageID string) int {
+	n := 0
+	for _, e := range r.events() {
+		if decode2(e).MessageID == messageID {
+			n++
+		}
+	}
+	return n
+}
+
+func decode2(e domain.UserEvent) agentMessageData {
+	var d agentMessageData
+	_ = json.Unmarshal(e.Data, &d)
+	return d
+}
+
+// Breakages it catches: no bound at all (two seated identities answering each
+// other forever); a bound that counts people's lines as part of the run; an
+// off-by-one that lets one more line through or cuts one too soon.
+func TestAChainOfAgentLinesIsCutAtTheBound(t *testing.T) {
+	r := newAgentMessageRig(t)
+	if _, err := r.chat.SetAgents("esp-1", "org-1", idAna, []string{r.anaBot}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.chat.SetAgents("esp-1", "org-1", idBea, []string{r.anaBot, r.beaBot}); err != nil {
+		t.Fatal(err)
+	}
+	ana := &domain.AgentStamp{Name: "foundry-ana", TokenID: r.anaBot}
+	bea := &domain.AgentStamp{Name: "foundry-bea", TokenID: r.beaBot}
+
+	if m := r.say(t, idBea, nil, "start"); r.wokeFor(m.ID) != 2 {
+		t.Fatalf("a person's line must wake both identities")
+	}
+	// Each line of the chain wakes the other identity while the run is below
+	// the bound; the line that reaches it wakes nobody.
+	for i := 1; i < maxAgentRun; i++ {
+		stamp := ana
+		if i%2 == 0 {
+			stamp = bea
+		}
+		m := r.say(t, idAna, stamp, "chain")
+		if r.wokeFor(m.ID) != 1 {
+			t.Fatalf("line %d of the run must wake the other identity", i)
+		}
+	}
+	for i := 0; i < 3; i++ {
+		stamp := bea
+		if (maxAgentRun+i)%2 == 1 {
+			stamp = ana
+		}
+		m := r.say(t, idAna, stamp, "past the bound")
+		if n := r.wokeFor(m.ID); n != 0 {
+			t.Fatalf("a line past the bound woke %d identities", n)
+		}
+	}
+}
+
+// Breakages it catches: a person's line that does not reset the run (the chain
+// stays cut for good); a person's line that is itself subject to the bound; a
+// system line counted as part of the run.
+func TestAPersonsLineAlwaysWakesAndResetsTheRun(t *testing.T) {
+	r := newAgentMessageRig(t)
+	if _, err := r.chat.SetAgents("esp-1", "org-1", idAna, []string{r.anaBot}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.chat.SetAgents("esp-1", "org-1", idBea, []string{r.anaBot, r.beaBot}); err != nil {
+		t.Fatal(err)
+	}
+	other := &domain.AgentStamp{Name: "foundry-other", TokenID: "tok-other"}
+	for i := 0; i < maxAgentRun+2; i++ {
+		r.say(t, idAna, other, "loud")
+	}
+	if m := r.say(t, idAna, other, "cut"); r.wokeFor(m.ID) != 0 {
+		t.Fatalf("the run was not cut")
+	}
+	if m := r.say(t, idBea, nil, "a person speaks"); r.wokeFor(m.ID) != 2 {
+		t.Fatalf("a person's line must always wake")
+	}
+	if m := r.say(t, idAna, other, "agent again"); r.wokeFor(m.ID) != 2 {
+		t.Fatalf("the person's line must have reset the run")
+	}
+	for i := 1; i < maxAgentRun-1; i++ {
+		r.say(t, idAna, other, "more")
+	}
+	if _, err := r.chat.PostSystem("esp-1", "org-1", idBea, "Recording ready", "Recording ready"); err != nil {
+		t.Fatal(err)
+	}
+	if m := r.say(t, idAna, other, "the run reaches the bound"); r.wokeFor(m.ID) != 0 {
+		t.Fatalf("a system line must not reset the run")
+	}
+}
+
+// Breakages it catches: a bound that also silences the people who talk to a
+// single seated identity, or one that counts the identity's own answers
+// against what people say.
+func TestASingleSeatedIdentityIsNotAffectedByTheBound(t *testing.T) {
+	r := newAgentMessageRig(t)
+	if _, err := r.chat.SetAgents("esp-1", "org-1", idAna, []string{r.anaBot}); err != nil {
+		t.Fatal(err)
+	}
+	ana := &domain.AgentStamp{Name: "foundry-ana", TokenID: r.anaBot}
+	for i := 0; i < maxAgentRun*3; i++ {
+		if m := r.say(t, idBea, nil, "question"); r.wokeFor(m.ID) != 1 {
+			t.Fatalf("question %d did not wake the identity", i)
+		}
+		if m := r.say(t, idAna, ana, "answer"); r.wokeFor(m.ID) != 0 {
+			t.Fatalf("answer %d woke the identity that wrote it", i)
+		}
+	}
+}

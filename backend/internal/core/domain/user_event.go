@@ -34,8 +34,12 @@ const (
 	// UserEventAgentAssigned: a task was handed to one of the person's token
 	// identities. Only in the journal: no bell row, no push.
 	UserEventAgentAssigned = "agent:assigned"
-	// UserEventAgentMessage: a person wrote in a channel where one of the
+	// UserEventAgentMessage: a line was written in a channel where one of the
 	// person's token identities sits. Only in the journal, in its owner's.
+	// Lines people write always produce it; a line an agent identity wrote
+	// produces it only while the run of consecutive agent-written lines ending
+	// in it is shorter than 4 (service.maxAgentRun), so two seated identities
+	// cannot wake each other without end. A person's line starts the run again.
 	UserEventAgentMessage = "agent:message"
 )
 

@@ -539,6 +539,26 @@ func (r *ChatRepository) LinksOf(spaceID, query string, before time.Time, limit 
 	return page, nil
 }
 
+// AgentRun: how many of the channel's latest lines written by people or
+// agents (system lines and withdrawn ones do not count) were written by an
+// agent identity, counting back from the newest until a person's line. It
+// never looks past `limit`.
+func (r *ChatRepository) AgentRun(spaceID string, limit int) (int, error) {
+	names := []string{}
+	err := r.db.Model(&domain.ChatMessage{}).
+		Where("space_id = ? AND kind = ?", spaceID, domain.ChatKindUser).
+		Order("created_at DESC, id DESC").Limit(limit).
+		Pluck("COALESCE(agent_name, '')", &names).Error
+	run := 0
+	for _, n := range names {
+		if n == "" {
+			break
+		}
+		run++
+	}
+	return run, err
+}
+
 // SeatedAgentIDs: the token ids seated on a channel.
 func (r *ChatRepository) SeatedAgentIDs(spaceID string) ([]string, error) {
 	out := []string{}
