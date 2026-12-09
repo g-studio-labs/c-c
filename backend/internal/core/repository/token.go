@@ -57,6 +57,9 @@ func (r *TokenRepository) Delete(id, userID string) error {
 		if res.RowsAffected == 0 {
 			return ErrTokenNotFound
 		}
+		if err := tx.Where("token_id = ?", id).Delete(&domain.SpaceAgent{}).Error; err != nil {
+			return err
+		}
 		return tx.Where("token_id = ?", id).Delete(&domain.ItemAgentAssignee{}).Error
 	})
 }

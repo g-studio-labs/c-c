@@ -135,6 +135,44 @@ func (h *taskHandler) WithdrawChat(w http.ResponseWriter, r *http.Request) {
 	SendResult(w, http.StatusOK, domain.APIResponse[any]{Success: true, Message: "Message withdrawn"})
 }
 
+// ChatAgents: `GET …/chat/agents`, the token identities seated on the channel.
+func (h *taskHandler) ChatAgents(w http.ResponseWriter, r *http.Request) {
+	sp, ok := h.resolveSpace(w, r, chi.URLParam(r, "id"), false)
+	if !ok {
+		return
+	}
+	agents, err := h.chat.Agents(sp.ID)
+	if err != nil {
+		SendErrorResponse(w, http.StatusInternalServerError, "Failed to list the channel's agents", err.Error())
+		return
+	}
+	SendResult(w, http.StatusOK, domain.APIResponse[[]domain.TaskAgent]{Success: true, Data: agents})
+}
+
+// SetChatAgents: `PUT …/chat/agents`, replaces the identities seated on the
+// channel. Only the owner of each one added or removed may do it; the errors
+// are the ones of agent assignees on a task.
+func (h *taskHandler) SetChatAgents(w http.ResponseWriter, r *http.Request) {
+	sp, ok := h.resolveSpace(w, r, chi.URLParam(r, "id"), true)
+	if !ok {
+		return
+	}
+	req, err := ValidateRequest[domain.ChatAgentsRequest](r)
+	if err != nil {
+		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
+		return
+	}
+	user, _ := currentUser(r)
+	agents, err := h.chat.SetAgents(sp.ID, sp.OrgID, user.UserID, req.AgentIDs)
+	if err != nil {
+		if !mapTaskError(w, err) {
+			SendErrorResponse(w, http.StatusInternalServerError, "Failed to seat the agents", err.Error())
+		}
+		return
+	}
+	SendResult(w, http.StatusOK, domain.APIResponse[[]domain.TaskAgent]{Success: true, Data: agents})
+}
+
 func (h *taskHandler) MarkChatRead(w http.ResponseWriter, r *http.Request) {
 	sp, ok := h.resolveSpace(w, r, chi.URLParam(r, "id"), false)
 	if !ok {

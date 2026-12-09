@@ -456,7 +456,122 @@ func (s *ChatService) write(
 		mentions:  s.mentioned(orgID, body),
 		repliedTo: repliedTo, via: domain.NormalizeVia(via), agentName: m.AgentName,
 	})
+	if kind == domain.ChatKindUser {
+		s.wakeAgents(m, repliedTo)
+	}
 	return m, nil
+}
+
+// wakeAgents writes `agent:message` in the owner's journal for each identity
+// seated on the channel. Not through `anotarAvisos`: the owner who writes must
+// hear it too (the notifier skips the author), and there is no bell row. The
+// identity that wrote the line is skipped, so an agent never wakes itself.
+func (s *ChatService) wakeAgents(m *domain.ChatMessage, repliedTo string) {
+	if journalOut == nil {
+		return
+	}
+	seated, err := s.repo.SeatedAgents(m.SpaceID)
+	if err != nil || len(seated) == 0 {
+		if err != nil {
+			lg.Warn("chat: could not read the seated agents: " + err.Error())
+		}
+		return
+	}
+	channel, person := s.repo.Rotulos(m.SpaceID, m.AuthorUserID)
+	author := map[string]any{"id": m.AuthorUserID, "name": person}
+	if m.AgentName != "" {
+		author["agentName"] = m.AgentName
+	}
+	for _, a := range seated {
+		if m.AgentTokenID != "" && m.AgentTokenID == a.ID {
+			continue
+		}
+		data := map[string]any{
+			"spaceId": m.SpaceID, "spaceName": channel, "messageId": m.ID,
+			"author": author,
+			"agent":  map[string]any{"tokenId": a.ID, "name": a.Name},
+			"link":   "/chat?space=" + m.SpaceID,
+		}
+		putText(data, "body", m.Body)
+		if m.ReplyToID != nil {
+			data["repliedTo"] = map[string]any{"messageId": *m.ReplyToID, "authorId": repliedTo}
+		}
+		_, _, _ = journalOut.Append(domain.UserEventInput{
+			UserID: a.OwnerID, OrgID: m.OrgID, Type: domain.UserEventAgentMessage, Mine: true,
+			Key: "agent:message:" + m.ID + ":" + a.ID, Data: data,
+		})
+	}
+}
+
+// Agents: the identities seated on a channel.
+func (s *ChatService) Agents(spaceID string) ([]domain.TaskAgent, error) {
+	return s.repo.SeatedAgents(spaceID)
+}
+
+// SetAgents replaces the identities seated on a channel, under the rules of
+// agent assignees on a task (TaskService.setAgents): each one added or removed
+// must be the actor's own token, and its owner a member of the organization.
+func (s *ChatService) SetAgents(spaceID, orgID, actorID string, tokenIDs []string) ([]domain.TaskAgent, error) {
+	want := []string{}
+	seen := map[string]bool{}
+	for _, id := range tokenIDs {
+		if id = strings.TrimSpace(id); id != "" && !seen[id] {
+			seen[id] = true
+			want = append(want, id)
+		}
+	}
+	before, err := s.repo.SeatedAgentIDs(spaceID)
+	if err != nil {
+		return nil, err
+	}
+	had := map[string]bool{}
+	for _, id := range before {
+		had[id] = true
+	}
+	var changed []string
+	for _, id := range want {
+		if !had[id] {
+			changed = append(changed, id)
+		}
+	}
+	for _, id := range before {
+		if !seen[id] {
+			changed = append(changed, id)
+		}
+	}
+	tokens, err := s.repo.TokensByID(changed)
+	if err != nil {
+		return nil, err
+	}
+	byID := map[string]domain.PersonalAccessToken{}
+	for _, t := range tokens {
+		byID[t.ID] = t
+	}
+	for _, id := range changed {
+		t, ok := byID[id]
+		if !seen[id] {
+			// A token revoked in between leaves no owner to ask.
+			if ok && t.UserID != actorID {
+				return nil, ErrAgentNotYours
+			}
+			continue
+		}
+		if !ok || t.AgentName == "" {
+			return nil, ErrAgentNotFound
+		}
+		if t.UserID != actorID {
+			return nil, ErrAgentNotYours
+		}
+		if member, err := s.repo.MembersOf(orgID, []string{t.UserID}); err != nil {
+			return nil, err
+		} else if len(member) == 0 {
+			return nil, ErrAssigneeNotMember
+		}
+	}
+	if err := s.repo.SetSeatedAgents(spaceID, want); err != nil {
+		return nil, err
+	}
+	return s.repo.SeatedAgents(spaceID)
 }
 
 // authoredBy answers whether this caller may change this message.

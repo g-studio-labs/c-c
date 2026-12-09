@@ -34,12 +34,16 @@ const (
 	// UserEventAgentAssigned: a task was handed to one of the person's token
 	// identities. Only in the journal: no bell row, no push.
 	UserEventAgentAssigned = "agent:assigned"
+	// UserEventAgentMessage: a person wrote in a channel where one of the
+	// person's token identities sits. Only in the journal, in its owner's.
+	UserEventAgentMessage = "agent:message"
 )
 
 // JournalEventTypes: every type the journal writes. The listen skill's table
 // names exactly these (TestTheListenSkillNamesWhatTheJournalWrites).
 var JournalEventTypes = []string{
 	UserEventNotification, UserEventBasecamp, RequestAnsweredEvent, UserEventAgentAssigned,
+	UserEventAgentMessage,
 	UserEventGap, UserEventSkipped,
 }
 

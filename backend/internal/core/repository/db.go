@@ -162,6 +162,7 @@ func DBConnection() {
 		&domain.ChatMessage{},
 		&domain.ChatRead{},
 		&domain.ChatAttachment{},
+		&domain.SpaceAgent{},
 		// Las reacciones de los chats, una tabla para todos (domain/reaction.go).
 		&domain.ChatReaction{},
 		// The unified model. See item_migration.go.

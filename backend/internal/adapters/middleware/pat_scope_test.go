@@ -134,6 +134,8 @@ func TestEachEndpointAsksForTheRightScope(t *testing.T) {
 		{http.MethodDelete, "/api/v1/task-spaces/s1/chat/0b9c2f4e-6a1d-4c3b-9e8f-1a2b3c4d5e6f", domain.ScopeChatManage},
 		{http.MethodPatch, "/api/v1/dm/c1/messages/0b9c2f4e-6a1d-4c3b-9e8f-1a2b3c4d5e6f", domain.ScopeChatManage},
 		{http.MethodDelete, "/api/v1/dm/c1/messages/0b9c2f4e-6a1d-4c3b-9e8f-1a2b3c4d5e6f", domain.ScopeChatManage},
+		// Sentar identidades de agente en un canal: manage, no write.
+		{http.MethodPut, "/api/v1/task-spaces/s1/chat/agents", domain.ScopeChatManage},
 		// La config de un servidor y las plantillas (31-oct-2026).
 		{http.MethodPut, "/api/v1/servers/s1/config", domain.ScopeServersManage},
 		{http.MethodPost, "/api/v1/organizations/o1/server-templates", domain.ScopeServersManage},
@@ -191,6 +193,25 @@ func TestChatManageOnlyTouchesMessages(t *testing.T) {
 		if scope, ok := patScopeFor(req(c.method, c.path)); ok && scope == domain.ScopeChatManage {
 			t.Errorf("%s %s no puede abrirse con chat:manage", c.method, c.path)
 		}
+	}
+}
+
+// Seating an agent on a channel decides which sessions what is written there
+// wakes: it takes chat:manage, which chat:write does not carry, and it is only
+// the PUT on that exact path.
+func TestSeatingAnAgentNeedsChatManage(t *testing.T) {
+	for _, c := range []struct{ method, path string }{
+		{http.MethodPost, "/api/v1/task-spaces/s1/chat/agents"},
+		{http.MethodPatch, "/api/v1/task-spaces/s1/chat/agents"},
+		{http.MethodDelete, "/api/v1/task-spaces/s1/chat/agents"},
+		{http.MethodPut, "/api/v1/task-spaces/s1/chat/agents/x"},
+	} {
+		if scope, ok := patScopeFor(req(c.method, c.path)); ok && (scope == domain.ScopeChatWrite || scope == domain.ScopeChatManage) {
+			t.Errorf("%s %s no puede abrirse con un scope de chat", c.method, c.path)
+		}
+	}
+	if scope, ok := patScopeFor(req(http.MethodPut, "/api/v1/task-spaces/s1/chat/agents")); !ok || scope == domain.ScopeChatWrite {
+		t.Errorf("PUT chat/agents: (%q, %v), want chat:manage and never chat:write", scope, ok)
 	}
 }
 

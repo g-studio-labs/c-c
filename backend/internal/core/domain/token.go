@@ -209,7 +209,9 @@ const (
 	// directo (command-and-control-547). Aparte de chat:write por el mismo
 	// corte que el resto: cambia lo que ya se dijo. El servicio sólo deja tocar
 	// lo del dueño del token —ni el de un superadmin toca lo ajeno— y retirar,
-	// sólo lo que escribió un agente (domain.MessageChanger).
+	// sólo lo que escribió un agente (domain.MessageChanger). También sentar o
+	// levantar identidades de agente en un canal: cambia qué sesiones despierta
+	// lo que se escribe ahí.
 	ScopeChatManage = "chat:manage"
 	// ScopeEventsRead: escuchar el diario de eventos del dueño del token —el
 	// stream y su backlog— desde una máquina (`cac-mcp listen`,

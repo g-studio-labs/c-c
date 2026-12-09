@@ -3740,6 +3740,19 @@ fn tool_defs() -> Value {
             }
         },
         {
+            "name": "set_channel_agents",
+            "description": "Seat your own agent identities (tokens with an agent name, such as `foundry-jose`) on a channel, or take them off: `agents` is the whole list that stays seated, and an empty list clears it. While one is seated, every message a person writes there (also yours) reaches the owner's journal as an `agent:message` event, and `cac-mcp listen` hands it to the session whose token carries that name, which answers in the channel; what the identity itself writes never wakes it. Only the owner of an identity seats or unseats it, and the owner must belong to the channel's organization. Nothing is posted in the channel. Needs `chat:manage`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "The space whose chat to seat them on: its id, or its name as list_task_spaces shows it." },
+                    "agents": { "type": "array", "items": { "type": "string" }, "description": "Agent names that stay seated (your own tokens' names; an unknown one fails and lists who exists). `[]` takes them all off." },
+                    "dryRun": { "type": "boolean" }
+                },
+                "required": ["channel", "agents"]
+            }
+        },
+        {
             "name": "withdraw_message",
             "description": "Withdraw a message from a channel or a direct message: it disappears for everyone, without notifying anybody. A token only withdraws messages an agent wrote for its owner (`viaAgent: true` in read_messages); what the person typed themselves is refused, and only they can withdraw it, in cac. Confirm with the user before withdrawing. Needs `chat:manage`.",
             "inputSchema": {
@@ -6072,6 +6085,28 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                     Ok(json!({ "withdrawn": true, "where": where_, "id": id }))
                 }
             }
+        }
+
+        "set_channel_agents" => {
+            let names = arg_names(args, "agents").ok_or("agents is required: the names that stay seated, or [] for none")?;
+            let tree = api_get(cfg, "/api/v1/task-spaces/")?;
+            let (id, where_) = resolve_channel(&tree, &arg_str(args, "channel").ok_or("channel is required")?)?;
+            let org = tree
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|sp| sp.get("id").and_then(|v| v.as_str()) == Some(id.as_str()))
+                .and_then(|sp| sp.get("orgId").and_then(|v| v.as_str()))
+                .ok_or("cac did not say which organization the channel is in")?
+                .to_string();
+            let agents = api_get(cfg, &format!("/api/v1/organizations/{}/agents", urlencode(&org)))?;
+            let ids = resolve_names(&names, &tag_pairs(&agents), "agent")?;
+            if arg_bool(args, "dryRun") {
+                return dry_run(cfg, "chat:manage", Ok(json!({})));
+            }
+            let seated = api_put(cfg, &format!("/api/v1/task-spaces/{}/chat/agents", urlencode(&id)), json!({ "agentIds": ids }))?;
+            let names: Vec<Value> = seated.as_array().into_iter().flatten().filter_map(|a| a.get("name").cloned()).collect();
+            Ok(json!({ "channel": format!("#{where_}"), "seated": names }))
         }
 
         "find_person" => {
@@ -13365,6 +13400,53 @@ mod tests {
         }
     }
 
+    /// Breakages it catches: the names not resolved to token ids (or sent under
+    /// another key than `agentIds`); an unknown name accepted, or its error not
+    /// listing who exists; the PUT going to another path or another channel;
+    /// `[]` not clearing; a dry run that writes, or that asks for another scope
+    /// than `chat:manage`; the tool missing from the catalog or not saying its
+    /// scope.
+    #[test]
+    fn set_channel_agents_seats_by_name_and_replaces_the_set() {
+        let (cfg, log) = fake_cac(|m, p, _b| {
+            if p == "/api/v1/task-spaces/" {
+                json!([{ "id": "s1", "name": "Proteus", "orgId": "o1", "lists": [] }])
+            } else if p == "/api/v1/organizations/o1/agents" {
+                json!([
+                    { "id": "tok-foundry", "name": "foundry-jose", "ownerId": "u-j", "ownerName": "José" },
+                    { "id": "tok-review", "name": "review-jose", "ownerId": "u-j", "ownerName": "José" }
+                ])
+            } else if p == "/api/v1/auth/me" {
+                json!({ "scopes": ["chat:manage"] })
+            } else if m == "PUT" && p == "/api/v1/task-spaces/s1/chat/agents" {
+                json!([{ "id": "tok-foundry", "name": "foundry-jose", "ownerId": "u-j", "ownerName": "José" }])
+            } else {
+                json!({})
+            }
+        });
+        let puts = || -> Vec<Value> {
+            log.lock().unwrap().iter().filter(|(m, _, _)| m == "PUT").map(|(_, _, b)| b.clone()).collect()
+        };
+
+        let e = call_tool(&cfg, "set_channel_agents", &json!({ "channel": "Proteus", "agents": ["nobody"] })).unwrap_err();
+        assert!(e.contains("No such agent: \"nobody\"") && e.contains("foundry-jose") && e.contains("review-jose"), "{e}");
+        assert!(puts().is_empty(), "an unknown agent writes nothing");
+
+        let dry = call_tool(&cfg, "set_channel_agents", &json!({ "channel": "Proteus", "agents": ["foundry-jose"], "dryRun": true })).unwrap();
+        assert_eq!(dry["requiredScope"], "chat:manage", "{dry}");
+        assert!(puts().is_empty(), "a dry run writes nothing");
+
+        let out = call_tool(&cfg, "set_channel_agents", &json!({ "channel": "proteus", "agents": ["Foundry-Jose"] })).unwrap();
+        assert_eq!(puts(), vec![json!({ "agentIds": ["tok-foundry"] })]);
+        assert_eq!(out["seated"], json!(["foundry-jose"]), "{out}");
+
+        call_tool(&cfg, "set_channel_agents", &json!({ "channel": "Proteus", "agents": [] })).unwrap();
+        assert_eq!(puts().last().unwrap(), &json!({ "agentIds": [] }), "an empty list takes them all off");
+
+        let defs = tool_catalog();
+        assert!(tool(&defs, "set_channel_agents")["description"].as_str().unwrap().contains("chat:manage"));
+    }
+
     /// Roturas que detecta: devolver la ruta suelta (`/tasks?…`, que pegada
     /// sobre el dominio da error), olvidar el `/app`, ponerlo dos veces, o
     /// dejar sin arreglar una liga anidada (la de un resultado de búsqueda).
@@ -14549,6 +14631,7 @@ mod tests {
             "| `basecamp:event` |",
             "| `request:answered` |",
             "| `agent:assigned` |",
+            "| `agent:message` |",
             "**Sólo actúa la sesión cuyo token lleva ese nombre**",
             "| `cac:gap` |",
             "| `cac:skipped` |",

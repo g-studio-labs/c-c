@@ -466,7 +466,7 @@ dependencies = [
 
 [[package]]
 name = "cac-mcp"
-version = "1.46.1"
+version = "1.47.0"
 dependencies = [
  "cac-core",
  "image",
