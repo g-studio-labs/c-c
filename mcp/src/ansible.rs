@@ -4193,7 +4193,7 @@ playbooks:
     that:
       - not foundry_td_harness_dir.stat.exists
       - (foundry_prefix ~ '-apply') not in ansible_facts['getent_passwd']
-    fail_msg: "{{ foundry_root }}/opt or the user {{ foundry_prefix }}-apply exists: tear the harness down first with playbooks/foundry-harness-teardown.yml (this role does not remove its pieces)."
+    fail_msg: "{{ foundry_root }}/opt or the user {{ foundry_prefix }}-apply exists: tear the harness down first with tcg/playbooks/foundry-harness-teardown.yml (this role does not remove its pieces)."
     quiet: true
 
 # file: state=absent walks into mounts (it does not stop at a device change):
@@ -4350,7 +4350,7 @@ playbooks:
         assert_eq!(stat["ansible.builtin.stat"]["path"].as_str(), Some("{{ foundry_root }}/opt"));
         let guard = task_named(&t, "The harness is not installed");
         assert_eq!(that_of(guard), ["not foundry_td_harness_dir.stat.exists", "(foundry_prefix ~ '-apply') not in ansible_facts['getent_passwd']"]);
-        assert!(guard["ansible.builtin.assert"]["fail_msg"].as_str().unwrap().contains("tear the harness down first with playbooks/foundry-harness-teardown.yml"));
+        assert!(guard["ansible.builtin.assert"]["fail_msg"].as_str().unwrap().contains("tear the harness down first with tcg/playbooks/foundry-harness-teardown.yml"));
         assert!(task_position(&t, "The harness is not installed") < task_position(&t, "No linger"), "nothing is removed before the guard");
         assert!(task_keys(guard) == ["ansible.builtin.assert", "name"]);
     }
