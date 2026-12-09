@@ -297,6 +297,19 @@ struct Live {
     child: Box<dyn Child + Send + Sync>,
 }
 
+/// `cac_mcp::host::clean` for a program that goes to a pty: without the
+/// AppImage variables the system `ssh` would load the image's libraries.
+fn clean_pty(command: &mut CommandBuilder) {
+    let env: Vec<(String, String)> = std::env::vars().collect();
+    let (remove, path) = cac_mcp::host::appimage_cleanup(&env);
+    for key in remove {
+        command.env_remove(key);
+    }
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
+}
+
 /// Una sesión abierta. Cerrar es matar: soltarla sin cerrarla dejaría un
 /// `ssh` vivo en la máquina, así que `Drop` también la mata.
 pub struct TerminalSession {
@@ -330,14 +343,7 @@ impl TerminalSession {
     /// Lanza cualquier programa en un pty, con el entorno limpio de la
     /// AppImage. `open_ssh` lo usa; las pruebas, con un `sh` local.
     pub fn spawn(mut command: CommandBuilder, rows: u16, cols: u16, changed: impl Fn() + Send + 'static, ended: impl FnOnce(TerminalEnd) + Send + 'static) -> Result<TerminalSession, String> {
-        let env: Vec<(String, String)> = std::env::vars().collect();
-        let (remove, path) = cac_mcp::host::appimage_cleanup(&env);
-        for key in remove {
-            command.env_remove(key);
-        }
-        if let Some(path) = path {
-            command.env("PATH", path);
-        }
+        clean_pty(&mut command);
         command.env("TERM", "xterm-256color");
         let size = PtySize { rows: rows.max(1), cols: cols.max(1), pixel_width: 0, pixel_height: 0 };
         let pair = native_pty_system().openpty(size).map_err(|e| format!("Could not open a terminal: {e}"))?;

@@ -33,6 +33,8 @@ export interface ChatMessage {
   spaceId: string;
   authorUserId: string;
   authorName: string;
+  /** The agent identity that wrote it: another participant, even to its owner. */
+  agent?: { name: string };
   /** `mcp`: lo escribió un agente con el token de esa persona. */
   via?: string;
   /**
@@ -64,6 +66,7 @@ export interface ChatLatest {
   spaceId: string;
   authorUserId: string;
   authorName: string;
+  agentName?: string;
   kind?: "user" | "system";
   body: string;
   createdAt: string;

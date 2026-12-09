@@ -31,6 +31,8 @@ vi.mock("@/store/chat.store", () => ({
     sel({
       messages: [
         { id: "m1", authorUserId: ME, authorName: "yo", body: "lo mio", createdAt: new Date().toISOString(), updatedAt: "" },
+        { id: "m3", authorUserId: ME, authorName: "yo", agent: { name: "foundry-yo" }, via: "mcp", body: "lo de mi agente", createdAt: new Date().toISOString(), updatedAt: "" },
+        { id: "m4", authorUserId: ME, authorName: "yo", via: "mcp", body: "lo mio por mcp", createdAt: new Date().toISOString(), updatedAt: "" },
         { id: "m2", authorUserId: "otro", authorName: "Ana", body: "lo de ana", createdAt: new Date().toISOString(), updatedAt: "" },
       ],
       loading: false, hasMore: false, loadingOlder: false, spaceId: "sp-1",
@@ -70,9 +72,16 @@ describe("de qué lado cae cada mensaje", () => {
     expect(rowOf("lo de ana").className).not.toContain("items-end");
   });
 
+  it("lo que escribe mi agente es de otro: a la izquierda y con su nombre; lo mío por MCP sigue siendo mío", () => {
+    render(<ChannelView spaceId="sp-1" spaceName="uno" />);
+    expect(rowOf("lo de mi agente").className).not.toContain("items-end");
+    expect(screen.getByText("foundry-yo")).toBeTruthy();
+    expect(rowOf("lo mio por mcp").className).toContain("items-end");
+  });
+
   it("y quien habla se dice sin leer el nombre", () => {
     render(<ChannelView spaceId="sp-1" spaceName="uno" />);
-    expect(screen.getByText("You")).toBeTruthy();
+    expect(screen.getAllByText("You").length).toBeGreaterThan(0);
     expect(screen.getByText("Ana")).toBeTruthy();
   });
 

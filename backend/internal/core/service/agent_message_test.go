@@ -50,7 +50,7 @@ func newAgentMessageRig(t *testing.T) *agentMessageRig {
 	t.Helper()
 	db, cleanup := agentIdentityDB(t)
 	t.Cleanup(cleanup)
-	if err := db.AutoMigrate(&domain.ChatMessage{}, &domain.SpaceAgent{}); err != nil {
+	if err := db.AutoMigrate(&domain.ChatMessage{}, &domain.SpaceAgent{}, &domain.SpaceMute{}, &domain.ChatRead{}); err != nil {
 		t.Fatal(err)
 	}
 	SetEventJournal(NewEventJournal(repository.NewUserEventRepository(db), nil))
@@ -269,5 +269,200 @@ func TestOnlyItsOwnerSeatsAnIdentityOnAChannel(t *testing.T) {
 	r.db.Model(&domain.SpaceAgent{}).Where("token_id = ?", r.anaBot).Count(&rows)
 	if len(seated) != 1 || seated[0].Name != "foundry-bea" || rows != 0 {
 		t.Fatalf("revoking left the seat: %+v, %d rows", seated, rows)
+	}
+}
+
+func (r *agentMessageRig) wokeFor(messageID string) int {
+	n := 0
+	for _, e := range r.events() {
+		if decode2(e).MessageID == messageID {
+			n++
+		}
+	}
+	return n
+}
+
+func decode2(e domain.UserEvent) agentMessageData {
+	var d agentMessageData
+	_ = json.Unmarshal(e.Data, &d)
+	return d
+}
+
+// Breakages it catches: no bound at all (two seated identities answering each
+// other forever); a bound that counts people's lines as part of the run; an
+// off-by-one that lets one more line through or cuts one too soon.
+func TestAChainOfAgentLinesIsCutAtTheBound(t *testing.T) {
+	r := newAgentMessageRig(t)
+	if _, err := r.chat.SetAgents("esp-1", "org-1", idAna, []string{r.anaBot}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.chat.SetAgents("esp-1", "org-1", idBea, []string{r.anaBot, r.beaBot}); err != nil {
+		t.Fatal(err)
+	}
+	ana := &domain.AgentStamp{Name: "foundry-ana", TokenID: r.anaBot}
+	bea := &domain.AgentStamp{Name: "foundry-bea", TokenID: r.beaBot}
+
+	if m := r.say(t, idBea, nil, "start"); r.wokeFor(m.ID) != 2 {
+		t.Fatalf("a person's line must wake both identities")
+	}
+	// Each line of the chain wakes the other identity while the run is below
+	// the bound; the line that reaches it wakes nobody.
+	for i := 1; i < maxAgentRun; i++ {
+		stamp := ana
+		if i%2 == 0 {
+			stamp = bea
+		}
+		m := r.say(t, idAna, stamp, "chain")
+		if r.wokeFor(m.ID) != 1 {
+			t.Fatalf("line %d of the run must wake the other identity", i)
+		}
+	}
+	for i := 0; i < 3; i++ {
+		stamp := bea
+		if (maxAgentRun+i)%2 == 1 {
+			stamp = ana
+		}
+		m := r.say(t, idAna, stamp, "past the bound")
+		if n := r.wokeFor(m.ID); n != 0 {
+			t.Fatalf("a line past the bound woke %d identities", n)
+		}
+	}
+}
+
+// Breakages it catches: a person's line that does not reset the run (the chain
+// stays cut for good); a person's line that is itself subject to the bound; a
+// system line counted as part of the run.
+func TestAPersonsLineAlwaysWakesAndResetsTheRun(t *testing.T) {
+	r := newAgentMessageRig(t)
+	if _, err := r.chat.SetAgents("esp-1", "org-1", idAna, []string{r.anaBot}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.chat.SetAgents("esp-1", "org-1", idBea, []string{r.anaBot, r.beaBot}); err != nil {
+		t.Fatal(err)
+	}
+	other := &domain.AgentStamp{Name: "foundry-other", TokenID: "tok-other"}
+	for i := 0; i < maxAgentRun+2; i++ {
+		r.say(t, idAna, other, "loud")
+	}
+	if m := r.say(t, idAna, other, "cut"); r.wokeFor(m.ID) != 0 {
+		t.Fatalf("the run was not cut")
+	}
+	if m := r.say(t, idBea, nil, "a person speaks"); r.wokeFor(m.ID) != 2 {
+		t.Fatalf("a person's line must always wake")
+	}
+	if m := r.say(t, idAna, other, "agent again"); r.wokeFor(m.ID) != 2 {
+		t.Fatalf("the person's line must have reset the run")
+	}
+	for i := 1; i < maxAgentRun-1; i++ {
+		r.say(t, idAna, other, "more")
+	}
+	if _, err := r.chat.PostSystem("esp-1", "org-1", idBea, "Recording ready", "Recording ready"); err != nil {
+		t.Fatal(err)
+	}
+	if m := r.say(t, idAna, other, "the run reaches the bound"); r.wokeFor(m.ID) != 0 {
+		t.Fatalf("a system line must not reset the run")
+	}
+}
+
+// Breakages it catches: a bound that also silences the people who talk to a
+// single seated identity, or one that counts the identity's own answers
+// against what people say.
+func TestASingleSeatedIdentityIsNotAffectedByTheBound(t *testing.T) {
+	r := newAgentMessageRig(t)
+	if _, err := r.chat.SetAgents("esp-1", "org-1", idAna, []string{r.anaBot}); err != nil {
+		t.Fatal(err)
+	}
+	ana := &domain.AgentStamp{Name: "foundry-ana", TokenID: r.anaBot}
+	for i := 0; i < maxAgentRun*3; i++ {
+		if m := r.say(t, idBea, nil, "question"); r.wokeFor(m.ID) != 1 {
+			t.Fatalf("question %d did not wake the identity", i)
+		}
+		if m := r.say(t, idAna, ana, "answer"); r.wokeFor(m.ID) != 0 {
+			t.Fatalf("answer %d woke the identity that wrote it", i)
+		}
+	}
+}
+
+type seenNotices struct{ got []domain.Aviso }
+
+func (s *seenNotices) Notify(a domain.Aviso) { s.got = append(s.got, a) }
+
+func (s *seenNotices) kinds(userID string) []string {
+	var out []string
+	for _, a := range s.got {
+		if a.UserID == userID {
+			out = append(out, a.Kind)
+		}
+	}
+	return out
+}
+
+// Breakages it catches: an owner who never hears an answer written with their
+// identity (the author skip applied to agent lines); an identity line that
+// does not carry the agent's name; a reply to the owner that is not a
+// mention; a person's own typed line notifying them; a muted owner who never
+// spoke being notified anyway; a muted owner who did talk being left out.
+func TestTheOwnerHearsWhatTheirIdentityAnswers(t *testing.T) {
+	r := newAgentMessageRig(t)
+	seen := &seenNotices{}
+	r.chat.WithNotifier(seen)
+	ana := &domain.AgentStamp{Name: "foundry-ana", TokenID: r.anaBot}
+
+	typed := r.say(t, idAna, nil, "question")
+	if k := seen.kinds(idAna); len(k) != 0 {
+		t.Fatalf("a person was notified of what they typed: %v", k)
+	}
+
+	r.say(t, idAna, ana, "plain answer")
+	k := seen.kinds(idAna)
+	if len(k) != 1 || k[0] != "chat:message" {
+		t.Fatalf("owner after an identity line: %v", k)
+	}
+	if last := seen.got[len(seen.got)-1]; !strings.HasPrefix(last.Body, "foundry-ana: ") || last.Detail.(map[string]any)["agentName"] != "foundry-ana" {
+		t.Fatalf("not marked with the agent: %+v", last)
+	}
+
+	seen.got = nil
+	if _, err := r.chat.ReplyAs(domain.ViaMCP, ana, "esp-1", "org-1", idAna, "reply", typed.ID); err != nil {
+		t.Fatal(err)
+	}
+	if k := seen.kinds(idAna); len(k) != 1 || k[0] != "chat:mention" {
+		t.Fatalf("owner after a reply from their identity: %v", k)
+	}
+	if k := seen.kinds(idBea); len(k) != 1 {
+		t.Fatalf("the other member still hears it once: %v", k)
+	}
+
+	// Muted and never wrote as a person: nothing. Muted but wrote: heard.
+	if err := r.chat.Unfollow("esp-1", idBea); err != nil {
+		t.Fatal(err)
+	}
+	seen.got = nil
+	r.say(t, idBea, &domain.AgentStamp{Name: "foundry-bea", TokenID: r.beaBot}, "bea's identity speaks")
+	if k := seen.kinds(idBea); len(k) != 0 {
+		t.Fatalf("a muted owner who never wrote was notified: %v", k)
+	}
+	r.say(t, idBea, nil, "now bea writes")
+	seen.got = nil
+	r.say(t, idBea, &domain.AgentStamp{Name: "foundry-bea", TokenID: r.beaBot}, "bea's identity again")
+	if k := seen.kinds(idBea); len(k) != 1 {
+		t.Fatalf("a muted owner who wrote was left out: %v", k)
+	}
+}
+
+// Breakages it catches: the owner's unread badge ignoring what their identity
+// wrote (author filter); the list preview losing the agent's name.
+func TestAnIdentityLineCountsAsUnreadAndSignsTheListPreview(t *testing.T) {
+	r := newAgentMessageRig(t)
+	r.say(t, idAna, nil, "typed by ana")
+	r.say(t, idAna, &domain.AgentStamp{Name: "foundry-ana", TokenID: r.anaBot}, "answered by the identity")
+
+	unread, err := r.chat.repo.UnreadBySpace(idAna, []string{"org-1"}, false)
+	if err != nil || len(unread) != 1 || unread[0].Count != 1 {
+		t.Fatalf("unread for the owner: %+v, %v", unread, err)
+	}
+	latest, err := r.chat.repo.LatestBySpace([]string{"org-1"}, false)
+	if err != nil || len(latest) != 1 || latest[0].AgentName != "foundry-ana" {
+		t.Fatalf("latest: %+v, %v", latest, err)
 	}
 }

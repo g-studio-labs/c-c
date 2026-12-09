@@ -12,12 +12,14 @@ import { quoteText } from "@/lib/quote";
  * en vez de enseñar su markdown.
  */
 export function previewLine(
-  last: { body: string; kind?: "user" | "system"; authorName?: string; mine: boolean },
+  last: { body: string; kind?: "user" | "system"; authorName?: string; agentName?: string; mine: boolean },
   labels: { you: string; callEnded: string },
   withAuthor: boolean,
 ): string {
   if (last.kind === "system") return callIdInBody(last.body) ? labels.callEnded : quoteText(last.body);
   const text = quoteText(last.body);
+  // An agent identity is another participant, even to the person who owns it.
+  if (last.agentName) return `${last.agentName}: ${text}`;
   if (last.mine) return `${labels.you}: ${text}`;
   return withAuthor && last.authorName ? `${last.authorName}: ${text}` : text;
 }

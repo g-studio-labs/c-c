@@ -185,7 +185,7 @@ func (r *ChatRepository) UnreadBySpace(userID string, orgIDs []string, superadmi
 		Select("m.space_id, COUNT(*) AS count").
 		Joins("LEFT JOIN chat_reads r ON r.space_id = m.space_id AND r.user_id = ?", userID).
 		Where("m.deleted_at IS NULL").
-		Where("m.author_user_id <> ?", userID).
+		Where("(m.author_user_id <> ? OR COALESCE(m.agent_name, '') <> '')", userID).
 		Where("r.last_read_at IS NULL OR m.created_at > r.last_read_at")
 	if !superadmin {
 		if len(orgIDs) == 0 {
@@ -212,6 +212,7 @@ func (r *ChatRepository) LatestBySpace(orgIDs []string, superadmin bool) ([]doma
 		SELECT DISTINCT ON (m.space_id)
 		       m.space_id, m.author_user_id,
 		       COALESCE((SELECT `+nombreVisible+` FROM users WHERE id = m.author_user_id), '') AS author_name,
+		       COALESCE(m.agent_name, '') AS agent_name,
 		       m.kind, LEFT(m.body, 200) AS body, m.created_at
 		FROM chat_messages m
 		WHERE m.deleted_at IS NULL`+scope+`
@@ -537,6 +538,36 @@ func (r *ChatRepository) LinksOf(spaceID, query string, before time.Time, limit 
 		}
 	}
 	return page, nil
+}
+
+// AgentRun: how many of the channel's latest lines written by people or
+// agents (system lines and withdrawn ones do not count) were written by an
+// agent identity, counting back from the newest until a person's line. It
+// never looks past `limit`.
+func (r *ChatRepository) AgentRun(spaceID string, limit int) (int, error) {
+	names := []string{}
+	err := r.db.Model(&domain.ChatMessage{}).
+		Where("space_id = ? AND kind = ?", spaceID, domain.ChatKindUser).
+		Order("created_at DESC, id DESC").Limit(limit).
+		Pluck("COALESCE(agent_name, '')", &names).Error
+	run := 0
+	for _, n := range names {
+		if n == "" {
+			break
+		}
+		run++
+	}
+	return run, err
+}
+
+// HasWrittenAsPerson: the user typed at least one line in the channel
+// themselves (not through an agent identity).
+func (r *ChatRepository) HasWrittenAsPerson(spaceID, userID string) (bool, error) {
+	var n int64
+	err := r.db.Model(&domain.ChatMessage{}).
+		Where("space_id = ? AND author_user_id = ? AND kind = ? AND COALESCE(agent_name, '') = ''", spaceID, userID, domain.ChatKindUser).
+		Limit(1).Count(&n).Error
+	return n > 0, err
 }
 
 // SeatedAgentIDs: the token ids seated on a channel.

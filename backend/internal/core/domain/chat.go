@@ -253,12 +253,15 @@ type ChatLinkPage struct {
 // en la lista, como en WhatsApp (jose, 15-oct-2026). Recortada: es un
 // adelanto, no el mensaje.
 type ChatLatest struct {
-	SpaceID      string    `json:"spaceId"`
-	AuthorUserID string    `json:"authorUserId"`
-	AuthorName   string    `json:"authorName"`
-	Kind         ChatKind  `json:"kind"`
-	Body         string    `json:"body"`
-	CreatedAt    time.Time `json:"createdAt"`
+	SpaceID      string `json:"spaceId"`
+	AuthorUserID string `json:"authorUserId"`
+	AuthorName   string `json:"authorName"`
+	// AgentName: the identity that wrote the line, so the list can sign it
+	// with the agent and not as the owner.
+	AgentName string    `json:"agentName,omitempty"`
+	Kind      ChatKind  `json:"kind"`
+	Body      string    `json:"body"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 // ChatUnread is one space's unread count for the badge in the navigator.
