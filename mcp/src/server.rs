@@ -2399,8 +2399,8 @@ fn resolve_or_create_tags(
     let to_create = missing(&known);
     if !to_create.is_empty() && !dry_run {
         known = list()?;
-        for name in missing(&known) {
-            if known.iter().any(|(k, _)| k.eq_ignore_ascii_case(&name)) {
+        for name in &to_create {
+            if !missing(&known).contains(name) {
                 continue;
             }
             let tag = api_post(
@@ -13420,6 +13420,34 @@ mod tests {
         assert!(calls.iter().any(|(m, _, b)| m == "PATCH" && b["tagIds"] == json!(["tag-new-one"])), "{calls:?}");
         let e = call_tool(&cfg, "create_task", &json!({ "listId": "l1", "title": "x", "agents": ["zz"], "dryRun": true })).unwrap_err();
         assert!(e.contains("No such agent: \"zz\""), "{e}");
+
+        // Two spellings of one new tag in the same call make one tag.
+        let (cfg, log) = tags_and_agents_cac();
+        call_tool(&cfg, "update_task", &json!({ "id": "t1", "tags": ["Fresh", "fresh"] })).unwrap();
+        assert_eq!(posts(&log).len(), 1, "{:?}", posts(&log));
+    }
+
+    /// command-and-control-699. A tag another session creates between the
+    /// first read and the creation is reused, not duplicated. Breakage it
+    /// catches: creating from the first read without listing again.
+    #[test]
+    fn a_tag_created_meanwhile_is_reused() {
+        let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (cfg, log) = fake_cac(move |m, p, _| {
+            if p.starts_with("/api/v1/task-tags/") {
+                let n = reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                return if n == 0 { json!([]) } else { json!([{ "id": "tag-late", "name": "late" }]) };
+            }
+            if m == "POST" {
+                return json!({ "id": "tag-dup", "name": "late" });
+            }
+            json!({ "task": { "id": "t1", "orgId": "o1" } })
+        });
+        call_tool(&cfg, "update_task", &json!({ "id": "t1", "tags": ["late"] })).unwrap();
+        let calls = log.lock().unwrap().clone();
+        assert!(!calls.iter().any(|(m, p, _)| m == "POST" && p == "/api/v1/task-tags"), "{calls:?}");
+        let patch = calls.iter().rev().find(|(m, _, _)| m == "PATCH").expect("patches the task");
+        assert_eq!(patch.2["tagIds"], json!(["tag-late"]));
     }
 
     /// Roturas que detecta: volver a recortar un mensaje largo (el agente leía
