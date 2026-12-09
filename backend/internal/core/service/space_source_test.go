@@ -16,7 +16,7 @@ func sourcesDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := incidentDB(t)
 	if err := db.AutoMigrate(&domain.GraphLink{}, &domain.SpaceKeyAlias{}, &domain.ItemComment{}, &domain.DocPageVersion{},
-		&domain.SpaceSource{}); err != nil {
+		&domain.SpaceSource{}, &domain.CerebroHook{}); err != nil {
 		t.Fatal(err)
 	}
 	return db

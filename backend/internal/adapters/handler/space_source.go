@@ -40,8 +40,8 @@ var sourceErrors = map[error]struct {
 	status int
 	msg    string
 }{
-	domain.ErrSourceRole:       {http.StatusBadRequest, "A source's role is one of: tracker, rules, rules-copy, decisions, open-questions"},
-	domain.ErrSourceSystem:     {http.StatusBadRequest, "A source's system is one of: jira, notion, cac, other"},
+	domain.ErrSourceRole:       {http.StatusBadRequest, "A source's role is one of: tracker, rules, rules-copy, decisions, open-questions, knowledge"},
+	domain.ErrSourceSystem:     {http.StatusBadRequest, "A source's system is one of: jira, notion, cac, other, basecamp, cerebro"},
 	domain.ErrSourceRef:        {http.StatusBadRequest, "A source needs a ref: the Jira project key, the page URL, or the id of the cac page"},
 	domain.ErrSourcePattern:    {http.StatusBadRequest, "A rules source needs a pattern: a regular expression of at most 40 characters that matches a whole rule id, such as R-\\d+"},
 	domain.ErrSourceRulesInCac: {http.StatusBadRequest, "The rules registry lives in cac: system cac, and ref the id of its page"},
@@ -49,6 +49,7 @@ var sourceErrors = map[error]struct {
 	domain.ErrSourceRepeated:   {http.StatusBadRequest, "The same source (role, system and ref) is listed twice"},
 	domain.ErrSourcePage:       {http.StatusBadRequest, "No documentation page with that id in this organization"},
 	domain.ErrSourceNotFound:   {http.StatusNotFound, "No source with that id in this space"},
+	domain.ErrSourceKnowledge:  {http.StatusBadRequest, "A knowledge source has role knowledge and system cerebro, and its ref is the tenant name"},
 	domain.ErrSourceSyncFuture: {http.StatusBadRequest, "A source cannot be read up to a moment that has not happened yet"},
 }
 
