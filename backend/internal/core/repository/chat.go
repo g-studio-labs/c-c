@@ -538,3 +538,57 @@ func (r *ChatRepository) LinksOf(spaceID, query string, before time.Time, limit 
 	}
 	return page, nil
 }
+
+// SeatedAgentIDs: the token ids seated on a channel.
+func (r *ChatRepository) SeatedAgentIDs(spaceID string) ([]string, error) {
+	out := []string{}
+	err := r.db.Model(&domain.SpaceAgent{}).Where("space_id = ?", spaceID).
+		Order("created_at, token_id").Pluck("token_id", &out).Error
+	return out, err
+}
+
+// SetSeatedAgents replaces the identities on a channel, keeping the rows that
+// stay so their seating time does not move.
+func (r *ChatRepository) SetSeatedAgents(spaceID string, tokenIDs []string) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		q := tx.Where("space_id = ?", spaceID)
+		if len(tokenIDs) > 0 {
+			q = q.Where("token_id NOT IN ?", tokenIDs)
+		}
+		if err := q.Delete(&domain.SpaceAgent{}).Error; err != nil {
+			return err
+		}
+		now := time.Now()
+		for _, id := range tokenIDs {
+			if err := tx.Exec(`INSERT INTO space_agents (space_id, token_id, created_at)
+				VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, spaceID, id, now).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// SeatedAgents: the live identities seated on a channel, with their owner's
+// name. An expired token is left out: nobody can use it to answer.
+func (r *ChatRepository) SeatedAgents(spaceID string) ([]domain.TaskAgent, error) {
+	out := []domain.TaskAgent{}
+	err := r.db.Table("space_agents a").
+		Select(`t.id, t.agent_name AS name, t.user_id AS owner_id,
+			COALESCE((SELECT `+nombreVisible+` FROM users WHERE id = t.user_id), '') AS owner_name`).
+		Joins("JOIN personal_access_tokens t ON t.id = a.token_id").
+		Where("a.space_id = ? AND t.agent_name <> '' AND (t.expires_at IS NULL OR t.expires_at > ?)", spaceID, time.Now()).
+		Order("a.created_at, t.agent_name").
+		Scan(&out).Error
+	return out, err
+}
+
+// TokensByID: the tokens among `ids`, named or not.
+func (r *ChatRepository) TokensByID(ids []string) ([]domain.PersonalAccessToken, error) {
+	out := []domain.PersonalAccessToken{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	err := r.db.Where("id IN ?", ids).Find(&out).Error
+	return out, err
+}

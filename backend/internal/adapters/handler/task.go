@@ -48,6 +48,8 @@ type TaskHandler interface {
 	WithdrawDM(w http.ResponseWriter, r *http.Request)
 	MarkDMRead(w http.ResponseWriter, r *http.Request)
 	MarkChatRead(w http.ResponseWriter, r *http.Request)
+	ChatAgents(w http.ResponseWriter, r *http.Request)
+	SetChatAgents(w http.ResponseWriter, r *http.Request)
 	FollowChannel(w http.ResponseWriter, r *http.Request)
 	Statuses(w http.ResponseWriter, r *http.Request)
 	VoiceToken(w http.ResponseWriter, r *http.Request)

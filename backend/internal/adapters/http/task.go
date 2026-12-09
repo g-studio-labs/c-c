@@ -122,6 +122,8 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 		r.Patch("/{id}/chat/{messageId}", h.EditChat)
 		r.Delete("/{id}/chat/{messageId}", h.WithdrawChat)
 		r.Post("/{id}/chat/{messageId}/reactions", h.ReactChat)
+		r.Get("/{id}/chat/agents", h.ChatAgents)
+		r.Put("/{id}/chat/agents", h.SetChatAgents)
 		r.Post("/{id}/chat/read", h.MarkChatRead)
 		r.Post("/{id}/chat/follow", h.FollowChannel)
 		r.Delete("/{id}/chat/follow", h.UnfollowChannel)

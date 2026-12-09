@@ -464,6 +464,11 @@ var patWritable = []struct {
 	// sigue exigiendo la autoría —también al token de un superadmin— y, para
 	// retirar, que lo escribiera un agente (domain.MessageChanger). El id es un
 	// UUID y no `[^/]+`: si no, `DELETE …/chat/follow` también entraría.
+	// Sentar o levantar identidades de agente en un canal: reemplaza qué
+	// sesiones despierta lo que se escriba ahí, así que cambia lo que hay
+	// (manage) y no sólo añade. Sólo el dueño de cada identidad puede, y el
+	// servicio lo exige también al token de un superadmin.
+	{http.MethodPut, regexp.MustCompile(`^/api/v1/task-spaces/[^/]+/chat/agents/?$`), domain.ScopeChatManage},
 	{http.MethodPatch, regexp.MustCompile(`^/api/v1/task-spaces/[^/]+/chat/[0-9a-fA-F-]{36}$`), domain.ScopeChatManage},
 	{http.MethodDelete, regexp.MustCompile(`^/api/v1/task-spaces/[^/]+/chat/[0-9a-fA-F-]{36}$`), domain.ScopeChatManage},
 	{http.MethodPatch, regexp.MustCompile(`^/api/v1/dm/[^/]+/messages/[0-9a-fA-F-]{36}$`), domain.ScopeChatManage},

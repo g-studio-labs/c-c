@@ -92,6 +92,22 @@ type ChatMessage struct {
 	CreatedAt time.Time      `gorm:"index:idx_chat_space_time,priority:2"      json:"createdAt"`
 }
 
+// SpaceAgent: a token's agent identity seated on a space's channel. The token
+// stays its owner's; only the owner seats or unseats it, and revoking the token
+// removes these rows.
+type SpaceAgent struct {
+	SpaceID   string    `gorm:"type:varchar(36);primaryKey" json:"spaceId"`
+	TokenID   string    `gorm:"type:varchar(36);primaryKey;index" json:"tokenId"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+func (SpaceAgent) TableName() string { return "space_agents" }
+
+// ChatAgentsRequest replaces the identities seated on a channel.
+type ChatAgentsRequest struct {
+	AgentIDs []string `json:"agentIds" validate:"max=50"`
+}
+
 // ChatKind: who is speaking.
 //
 // Only the service writes `system`, through PostSystem, and no request carries

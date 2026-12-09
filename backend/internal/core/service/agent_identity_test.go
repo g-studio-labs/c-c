@@ -273,7 +273,7 @@ func agentIdentityDB(t *testing.T) (*gorm.DB, func()) {
 	if err := db.AutoMigrate(
 		&domain.User{}, &domain.Organization{}, &domain.OrgMembership{}, &domain.PersonalAccessToken{},
 		&domain.TaskSpace{}, &domain.TaskList{}, &domain.Item{}, &domain.ItemAssignee{}, &domain.ItemAgentAssignee{},
-		&domain.ItemComment{}, &domain.ReportProject{},
+		&domain.ItemComment{}, &domain.ReportProject{}, &domain.SpaceAgent{},
 		&domain.Notification{}, &domain.NotificationPrefs{}, &domain.UserEvent{}, &domain.UserEventHead{},
 	); err != nil {
 		t.Fatal(err)
