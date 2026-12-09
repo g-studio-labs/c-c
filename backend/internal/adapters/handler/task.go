@@ -1503,12 +1503,16 @@ func (h *taskHandler) CreateTag(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.authorizeOrg(w, r, req.OrgID, true); !ok {
 		return
 	}
-	tag, err := h.svc.CreateTag(req)
+	tag, created, err := h.svc.CreateTag(req)
 	if err != nil {
 		SendErrorResponse(w, http.StatusInternalServerError, "Failed to create tag", err.Error())
 		return
 	}
-	SendResult(w, http.StatusCreated, domain.APIResponse[*domain.TaskTag]{Success: true, Data: tag})
+	code := http.StatusCreated
+	if !created {
+		code = http.StatusOK
+	}
+	SendResult(w, code, domain.APIResponse[*domain.TaskTag]{Success: true, Data: tag})
 }
 
 // UpdateTag cambia el nombre o el color de una etiqueta, con permiso de

@@ -9,6 +9,7 @@ import (
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	"github.com/guz-studio/cac/backend/internal/core/rank"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var (
@@ -1133,6 +1134,27 @@ func (r *TaskRepository) ListTags(orgIDs []string, superadmin bool, orgID string
 }
 
 func (r *TaskRepository) CreateTag(t *domain.TaskTag) error { return r.db.Create(t).Error }
+
+// CreateTagOnce inserts the tag unless the org already has one with that name,
+// and returns whichever is stored. ON CONFLICT on the (org_id, name) unique
+// index, not a read first, so two agents tagging at once cannot both insert.
+func (r *TaskRepository) CreateTagOnce(t *domain.TaskTag) (*domain.TaskTag, bool, error) {
+	res := r.db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "org_id"}, {Name: "name"}},
+		DoNothing: true,
+	}).Create(t)
+	if res.Error != nil {
+		return nil, false, res.Error
+	}
+	if res.RowsAffected == 1 {
+		return t, true, nil
+	}
+	var existing domain.TaskTag
+	if err := r.db.Where("org_id = ? AND name = ?", t.OrgID, t.Name).First(&existing).Error; err != nil {
+		return nil, false, err
+	}
+	return &existing, false, nil
+}
 
 func (r *TaskRepository) FindTag(id string) (*domain.TaskTag, error) {
 	var t domain.TaskTag

@@ -30,6 +30,8 @@ func TestEachEndpointAsksForTheRightScope(t *testing.T) {
 		{http.MethodPost, "/api/v1/task-spaces/abc/folders", domain.ScopeTasksWrite},
 		{http.MethodPost, "/api/v1/task-spaces/abc/lists", domain.ScopeTasksWrite},
 		{http.MethodPost, "/api/v1/tasks/abc/comments", domain.ScopeTasksWrite},
+		// Creating a tag adds; renaming one is not reachable (command-and-control-699).
+		{http.MethodPost, "/api/v1/task-tags", domain.ScopeTasksWrite},
 		{http.MethodPatch, "/api/v1/tasks/abc", domain.ScopeTasksManage},
 		// Renaming a list or a space, and pointing one at a tenant's channel.
 		// Manage rather than write: the binding decides whether work created there
@@ -243,6 +245,7 @@ func TestUnlistedEndpointsAreUnreachable(t *testing.T) {
 		req(http.MethodPost, "/api/v1/task-lists/abc/tasks/extra"),
 		req(http.MethodPost, "/api/v1/task-lists/abc/statuses"),
 		req(http.MethodPost, "/api/v1/users/"),
+		req(http.MethodPatch, "/api/v1/task-tags/abc"),
 		// Creating a collection is allowed; everything that touches one that
 		// already exists — or hands it to someone else — is not.
 		req(http.MethodDelete, "/api/v1/collections/abc"),
