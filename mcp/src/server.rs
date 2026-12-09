@@ -14632,6 +14632,8 @@ mod tests {
             "| `request:answered` |",
             "| `agent:assigned` |",
             "| `agent:message` |",
+            "| `cerebro:changed` |",
+            "| `cerebro:spec-approved` |",
             "**Sólo actúa la sesión cuyo token lleva ese nombre**",
             "| `cac:gap` |",
             "| `cac:skipped` |",

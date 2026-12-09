@@ -97,6 +97,7 @@ func InitRoutes(db *gorm.DB) *chi.Mux {
 	// Basecamp (command-and-control-516): conectar, sus webhooks y la
 	// renovación de los tokens, que caducan a las dos semanas.
 	InitBasecampRoutesWith(r, basecamp)
+	InitCerebroRoutes(db, r)
 	startBasecampRefresher(basecamp)
 	InitActivityRoutes(db, r)
 

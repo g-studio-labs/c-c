@@ -78,6 +78,7 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 	// comparten el servicio y el repositorio de tareas.
 	goals := handler.NewGoalHandler(service.NewGoalService(repository.NewGoalRepository(db, taskRepo), svc).WithNotifier(inbox), h)
 	sources := handler.NewSpaceSourceHandler(service.NewSpaceSourceService(repository.NewSpaceSourceRepository(db)), taskRepo)
+	cerebro := newCerebroHandler(db)
 
 	pins := handler.NewPinHandler(pinSvc, taskRepo)
 	r.Route("/api/v1/pins", func(r chi.Router) {
@@ -109,6 +110,7 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 		r.Get("/{id}/sources", sources.List)
 		r.Put("/{id}/sources", sources.Replace)
 		r.Post("/{id}/sources/{sourceId}/synced", sources.Synced)
+		r.Put("/{id}/sources/{sourceId}/secret", cerebro.SetSecret)
 		// The channel into this space: the credential work arrives with, and the
 		// rules it arrives under.
 		r.Get("/{id}/channel", h.GetChannel)

@@ -38,9 +38,12 @@ const (
 	SourceDecisions SourceRole = "decisions"
 	// SourceOpenQuestions: lo que está por definir.
 	SourceOpenQuestions SourceRole = "open-questions"
+	// SourceKnowledge: a knowledge base (system cerebro, ref = tenant) that
+	// sends signed notices when something changes (see cerebro_notice.go).
+	SourceKnowledge SourceRole = "knowledge"
 )
 
-var SourceRoles = []SourceRole{SourceTracker, SourceRules, SourceRulesCopy, SourceDecisions, SourceOpenQuestions}
+var SourceRoles = []SourceRole{SourceTracker, SourceRules, SourceRulesCopy, SourceDecisions, SourceOpenQuestions, SourceKnowledge}
 
 // SourceSystem: dónde vive.
 type SourceSystem string
@@ -53,9 +56,11 @@ const (
 	// SystemBasecamp: un proyecto de Basecamp. Lo apunta la integración al
 	// enlazar el proyecto (ver basecamp.go); su ref es la URL del proyecto.
 	SystemBasecamp SourceSystem = "basecamp"
+	// SystemCerebro: the TCG knowledge base. Its ref is the tenant name.
+	SystemCerebro SourceSystem = "cerebro"
 )
 
-var SourceSystems = []SourceSystem{SystemJira, SystemNotion, SystemCac, SystemOther, SystemBasecamp}
+var SourceSystems = []SourceSystem{SystemJira, SystemNotion, SystemCac, SystemOther, SystemBasecamp, SystemCerebro}
 
 // SpaceSourcesMax: cuántas fuentes caben en un espacio. Son un puñado; más es
 // un error de quien llama.
@@ -118,6 +123,7 @@ var (
 	ErrSourceNotFound   = errors.New("source-not-found")
 	ErrSourcePage       = errors.New("rules-page-not-found")
 	ErrSourceSyncFuture = errors.New("sync-in-the-future")
+	ErrSourceKnowledge  = errors.New("knowledge-needs-cerebro")
 )
 
 // Normalize deja la fuente como se guarda, o dice por qué no vale.
@@ -131,6 +137,9 @@ func (in SpaceSourceInput) Normalize() (SpaceSourceInput, error) {
 	}
 	if in.Ref == "" {
 		return in, ErrSourceRef
+	}
+	if (in.Role == SourceKnowledge) != (in.System == SystemCerebro) {
+		return in, ErrSourceKnowledge
 	}
 	if in.Role != SourceRules {
 		// Un patrón sin registro no nombra nada: se tira en vez de guardarlo.

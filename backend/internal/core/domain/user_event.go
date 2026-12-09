@@ -41,13 +41,20 @@ const (
 	// in it is shorter than 4 (service.maxAgentRun), so two seated identities
 	// cannot wake each other without end. A person's line starts the run again.
 	UserEventAgentMessage = "agent:message"
+	// UserEventCerebroChanged: documents, proposals or retractions entered a
+	// knowledge-base tenant that a space follows. One per tenant per delivery,
+	// with counts and a cursor, never content. Only in the journal.
+	UserEventCerebroChanged = "cerebro:changed"
+	// UserEventCerebroSpecApproved: a spec of that tenant became approved. One
+	// per spec and version. Only in the journal.
+	UserEventCerebroSpecApproved = "cerebro:spec-approved"
 )
 
 // JournalEventTypes: every type the journal writes. The listen skill's table
 // names exactly these (TestTheListenSkillNamesWhatTheJournalWrites).
 var JournalEventTypes = []string{
 	UserEventNotification, UserEventBasecamp, RequestAnsweredEvent, UserEventAgentAssigned,
-	UserEventAgentMessage,
+	UserEventAgentMessage, UserEventCerebroChanged, UserEventCerebroSpecApproved,
 	UserEventGap, UserEventSkipped,
 }
 

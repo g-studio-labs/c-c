@@ -77,6 +77,9 @@ func (r *SpaceSourceRepository) Replace(orgID, spaceID string, in []domain.Space
 		}
 		for _, h := range had {
 			if !kept[h.ID] {
+				if err := tx.Delete(&domain.CerebroHook{}, "source_id = ?", h.ID).Error; err != nil {
+					return err
+				}
 				if err := tx.Delete(&domain.SpaceSource{}, "id = ?", h.ID).Error; err != nil {
 					return err
 				}

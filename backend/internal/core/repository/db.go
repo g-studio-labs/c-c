@@ -204,7 +204,7 @@ func DBConnection() {
 		// Qué carpetas toca cada commit: qué artefacto lleva (command-and-control-526).
 		&domain.CommitDirs{},
 		// Las fuentes de cada espacio (ver domain/space_source.go).
-		&domain.SpaceSource{},
+		&domain.SpaceSource{}, &domain.CerebroHook{},
 		// Lo fijado en cada espacio (ver domain/pin.go).
 		&domain.Pin{},
 		// Basecamp (ver domain/basecamp.go, command-and-control-516).
