@@ -11,6 +11,14 @@
     group: "{{ foundry_harness_apply_group }}"
     mode: "0750"
 
+- name: The repo's migrations per project ref, root-owned so no session and not even the apply user can edit what the queue compares with
+  ansible.builtin.file:
+    path: "{{ foundry_harness_repo_migrations }}"
+    state: directory
+    owner: root
+    group: "{{ foundry_harness_apply_group }}"
+    mode: "0750"
+
 - name: The vendored scripts, the queue runner and the checks it imports
   ansible.builtin.copy:
     src: "{{ item }}"
