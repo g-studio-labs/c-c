@@ -694,3 +694,67 @@ func TestABasecampRefusalIsHandledButAnOutageIsRetried(t *testing.T) {
 		t.Fatal("the retry after an outage made no task")
 	}
 }
+
+// Un proyecto enlazado elige la lista de sus tareas y puede no crearlas
+// (command-and-control-700): los to-dos de Crossfire no caen en la primera
+// lista del espacio.
+//
+// Roturas que atrapa: ignorar la lista elegida (cae en la primera); crear
+// tarea con el espejo apagado; aceptar una lista de otro espacio; que volver a
+// enlazar el proyecto deshaga lo elegido; no avisar a quien enlazó cuando no
+// hay tarea.
+func TestAProjectChoosesItsListAndCanSkipMirrorTasks(t *testing.T) {
+	f := newBasecampFixture(t)
+	second := &domain.TaskList{SpaceID: "sp-1", Name: "Crossfire", Rank: "0.9"}
+	second.ID = "l-2"
+	mustCreate(t, f.db, second)
+	other := &domain.TaskSpace{OrgID: "org-1", Name: "Otro", Key: "ot", Rank: "0.7"}
+	other.ID = "sp-2"
+	mustCreate(t, f.db, other)
+	foreign := &domain.TaskList{SpaceID: "sp-2", Name: "Ajena", Rank: "0.5"}
+	foreign.ID = "l-x"
+	mustCreate(t, f.db, foreign)
+
+	if _, err := f.svc.SetProjectSettings("org-1", bcProject, domain.BasecampProjectSettingsRequest{ListID: ptr("l-x")}); err == nil {
+		t.Fatal("a list of another space was accepted")
+	}
+
+	if _, err := f.svc.SetProjectSettings("org-1", bcProject, domain.BasecampProjectSettingsRequest{ListID: ptr("l-2")}); err != nil {
+		t.Fatal(err)
+	}
+	f.setTodo(bcNewTodo, "Revisar el checkout", "", bcBob)
+	f.deliver(t, todoEvent(500, domain.BasecampTodoCreated, bcNewTodo, bcClient))
+	if task := f.taskOf(t, bcNewTodo); task == nil || task.ListID != "l-2" {
+		t.Fatalf("the task did not land in the chosen list: %+v", task)
+	}
+
+	// Volver a enlazar el proyecto conserva lo elegido.
+	if _, err := f.svc.LinkProject("org-1", "u-ana", bcProject, "sp-1"); err != nil {
+		t.Fatal(err)
+	}
+	f.secret = strings.TrimPrefix(f.fake.hookPayloadURL, "https://cac.example/webhooks/basecamp/")
+	f.setTodo(6002, "Otro", "", bcBob)
+	f.deliver(t, todoEvent(501, domain.BasecampTodoCreated, 6002, bcClient))
+	if task := f.taskOf(t, 6002); task == nil || task.ListID != "l-2" {
+		t.Fatalf("re-linking lost the chosen list: %+v", task)
+	}
+
+	on := true
+	if _, err := f.svc.SetProjectSettings("org-1", bcProject, domain.BasecampProjectSettingsRequest{NoMirror: &on}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.LinkProject("org-1", "u-ana", bcProject, "sp-1"); err != nil {
+		t.Fatal(err)
+	}
+	f.secret = strings.TrimPrefix(f.fake.hookPayloadURL, "https://cac.example/webhooks/basecamp/")
+	before := f.countItems(t)
+	f.inbox.reset()
+	f.setTodo(6003, "Sin espejo", "", bcBob)
+	f.deliver(t, todoEvent(502, domain.BasecampTodoCreated, 6003, bcClient))
+	if f.taskOf(t, 6003) != nil || f.countItems(t) != before {
+		t.Fatal("a project that does not mirror still made a task")
+	}
+	if got := f.inbox.of("u-ana"); len(got) != 1 {
+		t.Fatalf("whoever linked the project should hear it once, got %v", kinds(got))
+	}
+}

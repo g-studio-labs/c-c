@@ -678,6 +678,14 @@ func (s *BasecampService) LinkProject(orgID, userID string, projectID int64, spa
 		AppURL: domain.SafeBasecampURL(wire.AppURL), WebhookID: hook.ID,
 		SecretHash: domain.BasecampSecretHash(secret), LinkedByID: userID,
 		WebhookTypes: domain.BasecampTypesKey(domain.BasecampWebhookTypes)}
+	// Volver a enlazar no deshace lo que se eligió del proyecto; la lista solo
+	// vale en el mismo espacio.
+	if old != nil {
+		p.NoMirror = old.NoMirror
+		if old.SpaceID == spaceID {
+			p.ListID = old.ListID
+		}
+	}
 	if err := s.repo.SaveProject(p); err != nil {
 		// El webhook nuevo no tiene fila que lo reciba: fuera, para que no
 		// quede uno huérfano mandando a una dirección muerta. El viejo sigue.
@@ -690,6 +698,32 @@ func (s *BasecampService) LinkProject(orgID, userID string, projectID int64, spa
 	}
 	s.syncPeople(orgID, projectID)
 	return p, nil
+}
+
+// SetProjectSettings cambia a qué lista van las tareas de un proyecto enlazado y
+// si las crea; lo que llega nil no se toca.
+func (s *BasecampService) SetProjectSettings(orgID string, projectID int64, req domain.BasecampProjectSettingsRequest) (*domain.BasecampProject, error) {
+	p, err := s.repo.Project(orgID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	set := map[string]any{}
+	if req.ListID != nil {
+		if *req.ListID != "" && !s.repo.ListInSpace(*req.ListID, p.SpaceID) {
+			return nil, ErrListOutsideSpace
+		}
+		set["list_id"] = *req.ListID
+	}
+	if req.NoMirror != nil {
+		set["no_mirror"] = *req.NoMirror
+	}
+	if len(set) == 0 {
+		return p, nil
+	}
+	if err := s.repo.UpdateProjectSettings(p.ID, set); err != nil {
+		return nil, err
+	}
+	return s.repo.Project(orgID, projectID)
 }
 
 func newBasecampSecret() (string, error) {

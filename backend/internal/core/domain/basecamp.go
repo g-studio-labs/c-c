@@ -106,6 +106,13 @@ type BasecampProject struct {
 	// WebhookTypes: los tipos con que quedó dado de alta el webhook
 	// (BasecampTypesKey). Vacío: los de la fase 1.
 	WebhookTypes string `gorm:"type:varchar(300);not null;default:''" json:"-"`
+	// ListID: la lista del espacio donde caen las tareas que trae este proyecto.
+	// Vacío (o una lista que ya no es del espacio): la primera del espacio.
+	ListID string `gorm:"type:varchar(36);not null;default:''" json:"listId"`
+	// NoMirror: este proyecto no crea tarea por cada to-do (command-and-control-700).
+	// Al revés de «mirror» a propósito: con `default:true`, GORM guardaría `true`
+	// donde la fila pide `false`.
+	NoMirror bool `gorm:"not null;default:false" json:"noMirror"`
 }
 
 func (BasecampProject) TableName() string { return "basecamp_projects" }
@@ -513,6 +520,13 @@ type BasecampAvailableProject struct {
 // LinkBasecampProjectRequest: `PUT …/basecamp/projects/{projectId}`.
 type LinkBasecampProjectRequest struct {
 	SpaceID string `json:"spaceId" validate:"required,max=36"`
+}
+
+// BasecampProjectSettingsRequest: `PATCH …/basecamp/projects/{projectId}`. Lo
+// ausente no se toca; `listId` vacío vuelve a la primera lista del espacio.
+type BasecampProjectSettingsRequest struct {
+	ListID   *string `json:"listId" validate:"omitempty,max=36"`
+	NoMirror *bool   `json:"noMirror"`
 }
 
 // MatchBasecampPersonRequest: `PUT …/basecamp/people/{personId}`. Lleva uno
