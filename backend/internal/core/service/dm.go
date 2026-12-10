@@ -78,6 +78,20 @@ func (s *DMService) publishAs(toUserID, orgID, conversationID, messageID, actorI
 			"authorName": de, "edited": edited, "agentName": agentName,
 		},
 	})
+	// Lo que un agente escribe con el token del autor no pasó por la consola
+	// del autor, así que no hay copia optimista que esperar: se le avisa a él
+	// también, o el chat abierto sólo lo enseña tras recargar
+	// (command-and-control-701). Sin fila en la campana: lo escribió él.
+	if via == domain.ViaMCP && actorID != "" {
+		s.hub.Publish(events.Event{
+			Type:   "dm:message",
+			UserID: actorID,
+			Data: map[string]any{
+				"conversationId": conversationID, "messageId": messageID, "actorId": actorID,
+				"authorName": de, "edited": edited, "agentName": agentName, "viaAgent": true,
+			},
+		})
+	}
 	if s.notifier != nil && !edited {
 		// El nombre de quien escribe en el título; el mensaje **no**.
 		//
