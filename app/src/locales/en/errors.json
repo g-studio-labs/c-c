@@ -129,6 +129,7 @@
   "server-template-name-taken": "There's already a template with that name.",
   "server-template-not-found": "That template doesn't exist in this organization.",
   "space-outside-org": "That space isn't in this organization.",
+  "list-outside-space": "That list isn't in the project's space.",
   "store-disabled": "That store is switched off on this server.",
   "subtasks-open": "It can't be finished or closed: it has open subtasks. Finish or close them first.",
   "superadmin-only": "Only a superadmin can do this.",

@@ -129,6 +129,7 @@
   "server-template-name-taken": "Ya hay una plantilla con ese nombre.",
   "server-template-not-found": "Esa plantilla no existe en esta organización.",
   "space-outside-org": "Ese espacio no es de esta organización.",
+  "list-outside-space": "Esa lista no es del espacio del proyecto.",
   "store-disabled": "Ese almacén está apagado en este servidor.",
   "subtasks-open": "No se puede terminar ni cerrar: tiene subtareas abiertas. Termínalas o ciérralas primero.",
   "superadmin-only": "Sólo un superadministrador puede hacer esto.",
