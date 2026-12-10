@@ -23,6 +23,18 @@
       retries: 30
       delay: 10
 
+    # Un pod rechazado (Pod Security, cuota, un volumen que no existe) no sale
+    # en el listener: el EphemeralRunner queda en Failed y los jobs esperan.
+    - name: Ningún runner en Failed
+      ansible.builtin.shell:
+        cmd: kubectl -n {{ ns }} get ephemeralrunners -o jsonpath='{.items[*].status.phase}'
+      register: runners
+      changed_when: false
+      check_mode: false
+      until: "'Failed' not in runners.stdout"
+      retries: 12
+      delay: 10
+
     - name: Sin Docker privilegiado
       ansible.builtin.shell:
         cmd: >-
@@ -66,6 +78,20 @@
         or 'ABIERTO postgres' in net.stdout or 'ABIERTO valkey' in net.stdout
         or 'ABIERTO cac-service' in net.stdout or 'ABIERTO livekit' in net.stdout
         or 'cerrado kubernetes' in net.stdout or 'internet ok' not in net.stdout
+
+    # Con el usuario del runner (1001), no como root: lo que importa es que sus
+    # jobs puedan escribir. local-path crea la carpeta 0777; si un día no, aquí
+    # se ve antes que en un job.
+    - name: Un pod escribe en /ci-share
+      ansible.builtin.shell:
+        cmd: >-
+          kubectl -n {{ ns }} run sharecheck-{{ 99999 | random }} --rm -i --restart=Never --quiet --image=busybox:1.37
+          --overrides='{"spec":{"securityContext":{"runAsUser":1001},"containers":[{"name":"sharecheck","image":"busybox:1.37","command":["sh","-c","f=/ci-share/.verify-$$; touch $f && rm $f && echo ci-share-writable"],"volumeMounts":[{"name":"s","mountPath":"/ci-share"}]}],"volumes":[{"name":"s","persistentVolumeClaim":{"claimName":"ci-share"}}]}}'
+      register: share
+      changed_when: false
+      check_mode: false
+      failed_when: share.rc != 0 or 'ci-share-writable' not in share.stdout
+      when: runner_isolated_shared_volume_size | default('') | length > 0
 
     - name: Resultado
       ansible.builtin.debug:

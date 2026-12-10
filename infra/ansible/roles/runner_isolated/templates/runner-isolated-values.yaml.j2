@@ -41,3 +41,13 @@ template:
           # reserva aquí se le quita a cac para desplegar (gstd: 12 CPU).
           requests: {cpu: 500m, memory: 2Gi}
           limits: {memory: 6Gi}
+{% if runner_isolated_shared_volume_size | default('') | length > 0 %}
+        # Carpeta que los jobs de un mismo repo se pasan entre sí (el e2e de
+        # Crossfire deja ahí su build): un PVC del namespace, no una carpeta del nodo
+        # (Pod Security `baseline` rechaza los volúmenes del nodo, y con razón aquí).
+        volumeMounts:
+          - {name: ci-share, mountPath: /ci-share}
+    volumes:
+      - name: ci-share
+        persistentVolumeClaim: {claimName: ci-share}
+{% endif %}

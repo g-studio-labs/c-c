@@ -2120,7 +2120,7 @@ playbooks:
         }
 
         let values = std::fs::read_to_string(root.join("roles/runner_isolated/templates/runner-isolated-values.yaml.j2")).unwrap();
-        let v: serde_yaml::Value = serde_yaml::from_str(&values.replace("{{ runner_isolated_max }}", "4")).unwrap();
+        let v: serde_yaml::Value = serde_yaml::from_str(&render_isolated_values(&values, false)).unwrap();
         assert_eq!(v["containerMode"]["type"].as_str(), Some("kubernetes"), "los jobs de otra org con Docker privilegiado");
         assert_eq!(v["minRunners"].as_i64(), Some(0), "hay runners encendidos sin jobs");
         assert!(v["template"]["spec"]["serviceAccountName"].is_null(), "los pods no usan la cuenta que el chart limita a su namespace");
@@ -2132,6 +2132,66 @@ playbooks:
         for target in ["postgres-rw.data:5432", "valkey.data:6379", "cac-service.cac:80"] {
             assert!(verify.contains(target), "el verify no prueba que {target} queda fuera");
         }
+    }
+
+    // Lo justo de Jinja para esta plantilla: las líneas `{% if %}` / `{% endif %}` (con el cuerpo o sin él) y el máximo.
+    fn render_isolated_values(template: &str, shared_volume: bool) -> String {
+        let mut keep = true;
+        let mut out = Vec::new();
+        for line in template.lines() {
+            if line.trim_start().starts_with("{% if") {
+                keep = shared_volume;
+            } else if line.trim_start().starts_with("{% endif") {
+                keep = true;
+            } else if keep {
+                out.push(line.replace("{{ runner_isolated_max }}", "4"));
+            }
+        }
+        out.join("\n")
+    }
+
+    // El volumen de /ci-share es opcional y es un PVC, nunca un hostPath: el namespace del runner aislado exige Pod
+    // Security `baseline`, que lo rechaza, y un hostPath tumbó el runner `tcg` el 10-12 (cada pod nuevo, rechazado).
+    // Roturas que atrapa: un hostPath o un initContainer root en los values; el volumen puesto aunque la variable no
+    // lo pida (el scale set de otro cliente cambiaría con solo actualizar); un PVC que se crea siempre; una cuota sin
+    // sitio para él; un verify que no mira los EphemeralRunner Failed ni escribe en /ci-share.
+    #[test]
+    fn the_isolated_runner_shared_volume_is_an_optional_claim_never_a_host_path() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible");
+        let m = parse_manifest(&std::fs::read_to_string(root.join(MANIFEST_FILE)).unwrap()).unwrap();
+        for id in ["runner-isolated", "runner-isolated-verify"] {
+            let pb = m.playbooks.iter().find(|p| p.id == id).unwrap();
+            let var = pb.vars.iter().find(|v| v.name == "runner_isolated_shared_volume_size").unwrap_or_else(|| panic!("{id} no declara la variable"));
+            assert!(!var.required && var.default.is_none(), "{id}: sin valor tiene que no cambiar nada");
+        }
+
+        let template = std::fs::read_to_string(root.join("roles/runner_isolated/templates/runner-isolated-values.yaml.j2")).unwrap();
+        let guard = template.lines().find(|l| l.trim_start().starts_with("{% if")).expect("los values no condicionan el volumen");
+        assert!(guard.contains("runner_isolated_shared_volume_size"), "el volumen compartido no depende de la variable");
+        let off: serde_yaml::Value = serde_yaml::from_str(&render_isolated_values(&template, false)).unwrap();
+        assert!(off["template"]["spec"]["volumes"].is_null(), "sin la variable, el scale set monta un volumen");
+        assert!(!render_isolated_values(&template, false).contains("ci-share"), "sin la variable, los values hablan de /ci-share");
+        let on_text = render_isolated_values(&template, true);
+        let on: serde_yaml::Value = serde_yaml::from_str(&on_text).unwrap();
+        let volume = &on["template"]["spec"]["volumes"][0];
+        assert_eq!((volume["name"].as_str(), volume["persistentVolumeClaim"]["claimName"].as_str()), (Some("ci-share"), Some("ci-share")));
+        let runner = &on["template"]["spec"]["containers"][0];
+        assert_eq!((runner["name"].as_str(), runner["volumeMounts"][0]["mountPath"].as_str()), (Some("runner"), Some("/ci-share")));
+        for forbidden in ["hostPath", "initContainers", "runAsUser", "privileged"] {
+            assert!(!on_text.contains(forbidden), "el volumen compartido usa {forbidden}");
+        }
+
+        let role = std::fs::read_to_string(root.join("roles/runner_isolated/tasks/main.yml")).unwrap();
+        let tasks = ansible_tasks(&role);
+        assert!(!tasks.iter().any(|t| serde_yaml::to_string(t).unwrap().contains("hostPath")), "el rol crea un hostPath");
+        let claim = tasks.iter().find(|t| serde_yaml::to_string(t).unwrap().contains("kind: PersistentVolumeClaim")).expect("nada crea el PVC");
+        assert!(claim["when"].as_str().is_some_and(|w| w.contains("runner_isolated_shared_volume_size")), "el PVC se crea aunque la variable no lo pida");
+        let quota = tasks.iter().filter_map(|t| t.get("ansible.builtin.shell")?.get("stdin")?.as_str()).find(|s| s.contains("kind: ResourceQuota")).unwrap();
+        assert!(quota.contains("runner_isolated_shared_volume_size"), "la cuota de PVC no cuenta el compartido");
+
+        let verify = std::fs::read_to_string(root.join("playbooks/runner-isolated-verify.yml")).unwrap();
+        assert!(verify.contains("get ephemeralrunners") && verify.contains("'Failed' not in runners.stdout"), "el verify no mira los runners en Failed");
+        assert!(verify.contains("runAsUser\":1001") && verify.contains("claimName\":\"ci-share\"") && verify.contains("ci-share-writable"), "el verify no escribe en /ci-share como el usuario del runner");
     }
 
     // Los secretos de cac no pasan por GitHub: los pone el playbook

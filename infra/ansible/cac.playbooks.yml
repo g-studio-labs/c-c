@@ -449,6 +449,8 @@ playbooks:
       - { name: runner_isolated_memory, description: "Memoria reservada como mucho entre todos sus pods (cuota).", default: 16Gi }
       - { name: runner_isolated_work_class, description: "Dónde vive el directorio de trabajo de cada job. local-ram (RAM del host, de k8s-site) quita la E/S de disco que frenaba al nodo; local-path lo devuelve al disco.", default: local-ram }
       - { name: runner_isolated_work_size, description: "Tamaño pedido para ese directorio. Un job de TCG usa 0,5–0,8 GB; con local-ram sale de la RAM.", default: 2Gi }
+      - { name: runner_isolated_shared_volume_size, description: "Opcional (sin valor no cambia nada). Crea un PVC `ci-share` y lo monta en /ci-share en cada runner, para que los jobs de un workflow se pasen archivos sin artifacts de GitHub. Pide poco (10Gi): local-path no impone el tope, el CI que lo usa tiene que limpiar sus carpetas (Crossfire borra las de más de 2 días). Cuota y red del namespace no cambian, salvo un PVC más en la cuota." }
+      - { name: runner_isolated_shared_volume_class, description: "StorageClass de ese volumen. local-path: el disco del nodo, sin la E/S de local-ram ni su tope de RAM.", default: local-path }
       - name: runner_isolated_github_app_id
         secret: true
         from: ISOLATED_ARC_GITHUB_APP_ID
@@ -464,15 +466,17 @@ playbooks:
     file: playbooks/runner-isolated-verify.yml
     name: Verificar el runner aislado
     description: >-
-      Listener conectado, sin Docker privilegiado, la cuenta del runner sin
-      permisos fuera de su namespace, y un pod de prueba (se borra solo) que no
-      llega a Postgres, Valkey ni cac pero sí al API y a internet.
+      Listener conectado, ningún runner en Failed, sin Docker privilegiado, la
+      cuenta del runner sin permisos fuera de su namespace, un pod de prueba
+      (se borra solo) que no llega a Postgres, Valkey ni cac pero sí al API y a
+      internet y, si hay /ci-share, otro que escribe ahí.
     hosts: k8s_control_plane
     risk: read
     become: true
     become_password_from: OPS_PASSWORD
     vars:
       - { name: runner_isolated_name, required: true }
+      - { name: runner_isolated_shared_volume_size, description: "Si el scale set tiene /ci-share, el mismo valor que en runner-isolated: el verify prueba que un pod escribe ahí." }
 
   - id: cac-secrets
     file: playbooks/cac-secrets-site.yml

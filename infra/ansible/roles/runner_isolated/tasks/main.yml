@@ -72,7 +72,7 @@
         hard:
           requests.cpu: "{{ runner_isolated_cpu }}"
           requests.memory: "{{ runner_isolated_memory }}"
-          persistentvolumeclaims: "{{ runner_isolated_max | int * 2 }}"
+          persistentvolumeclaims: "{{ runner_isolated_max | int * 2 + (1 if runner_isolated_shared_volume_size | default('') | length > 0 else 0) }}"
       ---
       # Los pods del job los crea el hook de ARC sin recursos: esto les pone
       # reserva y tope, y nadie pasa de 8Gi.
@@ -133,6 +133,29 @@
   register: isolated_secret
   changed_when: "'serverside-applied' in isolated_secret.stdout and 'unchanged' not in isolated_secret.stdout"
   no_log: true
+
+# Opcional: sin `runner_isolated_shared_volume_size` no se crea y el scale set
+# queda como estaba. local-path no pone tope al tamaño (llenó el disco de gstd,
+# command-and-control-580): lo que lo contiene es que el CI que lo usa borra
+# sus carpetas viejas, no el número de aquí. ReadWriteOnce basta: un solo nodo,
+# y RWO deja montarlo a todos los pods que corren en él.
+- name: Volumen compartido entre los jobs (/ci-share)
+  ansible.builtin.shell:
+    cmd: kubectl apply --server-side --force-conflicts -f -
+    stdin: |
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata: {name: ci-share, namespace: {{ runner_isolated_namespace }}}
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: {{ runner_isolated_shared_volume_class | default('local-path') }}
+        resources:
+          requests:
+            storage: {{ runner_isolated_shared_volume_size }}
+    stdin_add_newline: false
+  register: isolated_share
+  changed_when: "'serverside-applied' in isolated_share.stdout and 'unchanged' not in isolated_share.stdout"
+  when: runner_isolated_shared_volume_size | default('') | length > 0
 
 - name: Values del scale set
   ansible.builtin.template:
