@@ -691,8 +691,15 @@ export function useReportEvents() {
           const p = parse(data) as Payload & {
             conversationId?: string;
             authorName?: string;
+            viaAgent?: boolean;
           };
-          if (!p.conversationId || mine(p)) break;
+          if (!p.conversationId) break;
+          // Lo que un agente escribió con tu token no tiene copia optimista en
+          // esta consola: se refresca, sin aviso ni campana por tus propias palabras.
+          if (mine(p)) {
+            if (p.viaAgent) void useDMStore.getState().onIncoming(p.conversationId);
+            break;
+          }
           void useDMStore.getState().onIncoming(p.conversationId);
 
           const dm = useDMStore.getState();

@@ -399,3 +399,50 @@ func TestCorrectingADirectDoesNotRingAgain(t *testing.T) {
 		t.Errorf("lo nuevo sin marca, corregir y retirar marcados; fue %v", marks)
 	}
 }
+
+// A line an agent writes with the author's token reaches the author's own
+// stream too, so an open chat paints it live (command-and-control-701). One
+// written in the app does not: that console already has its own copy.
+//
+// Breakages it catches: not publishing to the author on the MCP path;
+// publishing to the author on the app path; ringing the author's bell for
+// their own words.
+func TestAnAgentLineReachesItsAuthorLive(t *testing.T) {
+	db, cleanup := dmDB(t)
+	defer cleanup()
+	repo := repository.NewDMRepository(db)
+	hub := events.NewHub()
+	authorHears, closeAuthor := hub.Subscribe("u-ana", []string{"org-1"})
+	defer closeAuthor()
+	spy := &notificadorEspia{}
+	svc := NewDMService(repo, hub).WithNotifier(spy)
+	c, _ := repo.OpenWith("org-1", "u-ana", "u-bea")
+
+	if _, err := svc.Post(c.ID, "u-ana", "typed in the app"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case e := <-authorHears:
+		t.Fatalf("the app already painted its own line, got %s", e.Type)
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	m, err := svc.ReplyVia(domain.ViaMCP, c.ID, "u-ana", "sent by the agent", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case e := <-authorHears:
+		data, _ := e.Data.(map[string]any)
+		if e.Type != "dm:message" || data["messageId"] != m.ID || data["viaAgent"] != true {
+			t.Errorf("the author must hear the agent's line: %s %v", e.Type, data)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("the author never heard their agent's line")
+	}
+	for _, to := range spy.paraQuien("dm:message") {
+		if to == "u-ana" {
+			t.Error("no bell row for your own words")
+		}
+	}
+}
