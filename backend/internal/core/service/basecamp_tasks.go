@@ -131,7 +131,14 @@ func (s *BasecampService) taskFor(proj *domain.BasecampProject, ev domain.Baseca
 		}
 		return it, false, err
 	}
-	listID := s.repo.FirstListOf(proj.SpaceID)
+	// Un proyecto que no espeja no crea tarea: cae en el aviso de «sin tarea».
+	if proj.NoMirror {
+		return nil, false, nil
+	}
+	listID := proj.ListID
+	if listID == "" || !s.repo.ListInSpace(listID, proj.SpaceID) {
+		listID = s.repo.FirstListOf(proj.SpaceID)
+	}
 	if listID == "" {
 		return nil, false, nil
 	}

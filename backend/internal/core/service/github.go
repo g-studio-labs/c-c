@@ -25,9 +25,10 @@ import (
 )
 
 var (
-	ErrGitHubOff       = errors.New("github app not configured")
-	ErrBadLinkState    = errors.New("bad or expired github link state")
-	ErrSpaceOutsideOrg = errors.New("space is not in this org")
+	ErrGitHubOff        = errors.New("github app not configured")
+	ErrBadLinkState     = errors.New("bad or expired github link state")
+	ErrSpaceOutsideOrg  = errors.New("space is not in this org")
+	ErrListOutsideSpace = errors.New("list is not in this space")
 	// ErrNotAPullURL: lo pegado no es la URL de una PR de GitHub.
 	ErrNotAPullURL = errors.New("not a github pull request url")
 	// ErrRepoNotInOrg: la PR es de un repo que la App de esta org no ve.

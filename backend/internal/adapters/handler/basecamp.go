@@ -79,6 +79,8 @@ func basecampError(w http.ResponseWriter, err error) {
 		SendErrorResponse(w, http.StatusBadRequest, "That user is not in this organization", "user-outside-org")
 	case errors.Is(err, service.ErrSpaceOutsideOrg):
 		SendErrorResponse(w, http.StatusBadRequest, "That space is not in this organization", "space-outside-org")
+	case errors.Is(err, service.ErrListOutsideSpace):
+		SendErrorResponse(w, http.StatusBadRequest, "That list is not in the project's space", "list-outside-space")
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
 	case errors.Is(err, domain.ErrBasecampReconnect):
@@ -185,6 +187,25 @@ func (h *BasecampHandler) LinkProject(w http.ResponseWriter, r *http.Request) {
 	}
 	user, _ := currentUser(r)
 	p, err := h.svc.LinkProject(orgID, user.UserID, int64Param(r, "projectId"), req.SpaceID)
+	if err != nil {
+		basecampError(w, err)
+		return
+	}
+	SendResult(w, http.StatusOK, domain.APIResponse[*domain.BasecampProject]{Success: true, Data: p})
+}
+
+// ProjectSettings: `PATCH …/basecamp/projects/{projectId}` con `{listId?, noMirror?}`, admin.
+func (h *BasecampHandler) ProjectSettings(w http.ResponseWriter, r *http.Request) {
+	orgID, ok := scopeOrg(w, r, domain.OrgRoleAdmin)
+	if !ok {
+		return
+	}
+	req, err := ValidateRequest[domain.BasecampProjectSettingsRequest](r)
+	if err != nil {
+		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
+		return
+	}
+	p, err := h.svc.SetProjectSettings(orgID, int64Param(r, "projectId"), req)
 	if err != nil {
 		basecampError(w, err)
 		return

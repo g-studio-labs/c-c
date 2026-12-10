@@ -53,6 +53,7 @@ func InitBasecampRoutesWith(r *chi.Mux, svc *service.BasecampService) {
 		r.Post("/connect", h.Connect)
 		r.Get("/projects", h.AvailableProjects)
 		r.Put("/projects/{projectId}", h.LinkProject)
+		r.Patch("/projects/{projectId}", h.ProjectSettings)
 		r.Delete("/projects/{projectId}", h.UnlinkProject)
 		r.Get("/awaiting", h.Awaiting)
 		r.Post("/backfill", h.Backfill)

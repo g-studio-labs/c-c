@@ -464,6 +464,20 @@ func (r *BasecampRepository) FirstListOf(spaceID string) string {
 	return ids[0]
 }
 
+// ListInSpace: si la lista es de ese espacio.
+func (r *BasecampRepository) ListInSpace(listID, spaceID string) bool {
+	var n int64
+	r.db.Model(&domain.TaskList{}).Where("id = ? AND space_id = ?", listID, spaceID).Count(&n)
+	return n > 0
+}
+
+// UpdateProjectSettings: lista destino y espejo de un proyecto, sin volver a
+// enlazarlo (volver a enlazar cambia el webhook y su secreto).
+func (r *BasecampRepository) UpdateProjectSettings(id string, set map[string]any) error {
+	set["updated_at"] = time.Now().UTC()
+	return r.db.Model(&domain.BasecampProject{}).Where("id = ?", id).Updates(set).Error
+}
+
 // CreateLinkedTask crea la tarea y su enlace al recording en una sola
 // transacción, o devuelve la que ya estaba enlazada (created=false).
 //
