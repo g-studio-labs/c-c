@@ -437,6 +437,11 @@ var patWritable = []struct {
 	// las páginas que necesita.
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/docs/[^/]+/[^/]+/pages/?$`), domain.ScopeDocsWrite},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/docs/[^/]+/[^/]+/pages/[^/]+/append/?$`), domain.ScopeDocsWrite},
+	// Uploading a picture or a PDF to a doc only adds a file (writableDoc still
+	// checks the doc). Left out when the MCP's add_doc_page_attachment shipped
+	// (command-and-control-577), so every agent's upload answered
+	// endpoint-not-scoped. Deleting one stays off this list.
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/docs/[^/]+/attachments/?$`), domain.ScopeDocsWrite},
 	// Creating a collection, so an agent that just described an API can leave it
 	// ready to run. Sharing one is not here on purpose: that reaches other
 	// people, and it should take a person to decide.

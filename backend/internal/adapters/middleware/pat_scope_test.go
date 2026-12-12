@@ -23,6 +23,7 @@ func TestEachEndpointAsksForTheRightScope(t *testing.T) {
 		// Contestar en un punto y marcarlo (command-and-control-577).
 		{http.MethodPost, "/api/v1/docs/list/abc/pages/p1/points/1.1/messages", domain.ScopeDocsWrite},
 		{http.MethodPost, "/api/v1/docs/list/abc/pages/p1/points/_/messages", domain.ScopeDocsWrite},
+		{http.MethodPost, "/api/v1/docs/d1/attachments", domain.ScopeDocsWrite},
 		{http.MethodPatch, "/api/v1/docs/list/abc/pages/p1/points/1.1", domain.ScopeDocsWrite},
 		// The tree a task lives in. Adding to it is append-only; removing from
 		// it is not on the allowlist at all.
@@ -262,6 +263,7 @@ func TestUnlistedEndpointsAreUnreachable(t *testing.T) {
 		req(http.MethodDelete, "/api/v1/tasks/abc"),
 		// Adjuntar sí; quitar un adjunto, no.
 		req(http.MethodDelete, "/api/v1/tasks/abc/attachments/a1"),
+		req(http.MethodDelete, "/api/v1/docs/d1/attachments/a1"),
 		req(http.MethodDelete, "/api/v1/task-lists/abc/tasks"),
 		req(http.MethodPost, "/api/v1/task-lists/abc/tasks/extra"),
 		req(http.MethodPost, "/api/v1/task-lists/abc/statuses"),
