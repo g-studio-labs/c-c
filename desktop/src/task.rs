@@ -2055,7 +2055,7 @@ impl TaskView {
                 .leading_xs()
                 .font_weight(FontWeight::MEDIUM)
                 .map(|this| match tone {
-                    Some(tone) => this.bg(tone.opacity(0.15)).text_color(tone),
+                    Some(tone) => this.bg(tone.opacity(0.15)).border_1().border_color(tone.opacity(0.2)).text_color(tone),
                     None => this.bg(unknown).text_color(muted),
                 })
                 .child(sheet.status_name.clone())
@@ -2185,6 +2185,8 @@ impl TaskView {
                 .py_0p5()
                 .rounded(px(4.))
                 .bg(tone.opacity(0.15))
+                .border_1()
+                .border_color(tone.opacity(0.2))
                 .leading_xs()
                 .text_color(foreground)
                 .child(div().size_2().flex_none().rounded_full().bg(tone))

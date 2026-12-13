@@ -113,6 +113,8 @@ fn card_face(card: &BoardCard, cx: &App) -> Div {
                 .py_0p5()
                 .rounded(px(4.))
                 .bg(tone.opacity(0.15))
+                .border_1()
+                .border_color(tone.opacity(0.2))
                 .text_size(px(11.))
                 .leading_xs()
                 .text_color(theme.foreground)

@@ -107,7 +107,7 @@ pub(crate) fn priority_chip_shown(priority: &str, cx: &App) -> Div {
         .px_1p5()
         .py(px(1.))
         .rounded_full()
-        .when(!none, |this| this.bg(tone.opacity(0.15)))
+        .when(!none, |this| this.bg(tone.opacity(0.15)).border_1().border_color(tone.opacity(0.2)))
         .leading_xs()
         .font_weight(FontWeight::MEDIUM)
         .text_color(tone)
