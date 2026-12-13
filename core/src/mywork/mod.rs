@@ -48,12 +48,6 @@ const COALESCE: Duration = Duration::from_millis(400);
 
 const PREFERENCES_KEY: &str = "mywork";
 
-/// Who asked for the brief and on which local day.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct BriefAsk {
-    user: Option<String>,
-    day: Option<chrono::NaiveDate>,
-}
 
 /// Lo que se recuerda entre arranques: la lente y el interruptor.
 ///
@@ -321,7 +315,7 @@ impl MyWork {
 
     async fn load_brief_on(&self, today: chrono::NaiveDate) {
         let user = self.core.session().map(|session| session.id);
-        *self.core.inner.brief_ask.lock().expect("brief ask lock") = BriefAsk { user: user.clone(), day: Some(today) };
+        *self.core.inner.brief_asked_on.lock().expect("brief ask lock") = Some(today);
         let answer = self.core.get_optional::<Brief>("/api/v1/me/brief").await;
         if self.core.session().map(|session| session.id) != user {
             return;
@@ -352,13 +346,13 @@ impl MyWork {
     }
 
     pub(crate) fn day_turned(&self, today: chrono::NaiveDate) -> bool {
-        self.core.inner.brief_ask.lock().expect("brief ask lock").day.is_some_and(|day| day != today)
+        self.core.inner.brief_asked_on.lock().expect("brief ask lock").is_some_and(|day| day != today)
     }
 
     /// The stream came back, or the server said a brief is ready: read it
     /// again, if it was ever asked for.
     pub(crate) async fn reload_brief(&self) {
-        if self.core.inner.brief_ask.lock().expect("brief ask lock").day.is_some() {
+        if self.core.inner.brief_asked_on.lock().expect("brief ask lock").is_some() {
             self.load_brief().await;
         }
     }
@@ -367,7 +361,7 @@ impl MyWork {
     /// Only the lens and the closed switch survive, which are this
     /// machine's preferences.
     pub(crate) fn clear(&self) {
-        *self.core.inner.brief_ask.lock().expect("brief ask lock") = BriefAsk::default();
+        *self.core.inner.brief_asked_on.lock().expect("brief ask lock") = None;
         *self.core.inner.brief_owner.lock().expect("brief owner lock") = None;
         self.core.inner.my_work_reloads.fetch_add(1, Ordering::SeqCst);
         self.update(|state| {

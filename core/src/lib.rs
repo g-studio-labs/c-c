@@ -331,9 +331,9 @@ pub(crate) struct Inner {
     /// El turno para renovar la sesión: ver `Core::refresh`.
     pub(crate) refreshing: tokio::sync::Mutex<()>,
     pub(crate) my_work: Mutex<MyWorkState>,
-    /// Who asked for the brief and when, and whose the brief on hand is:
-    /// see `MyWork::load_brief`.
-    pub(crate) brief_ask: Mutex<mywork::BriefAsk>,
+    /// On which local day the brief was last asked for, and whose the brief
+    /// on hand is: see `MyWork::load_brief`.
+    pub(crate) brief_asked_on: Mutex<Option<chrono::NaiveDate>>,
     pub(crate) brief_owner: Mutex<Option<String>>,
     pub(crate) orgs: Mutex<OrgsState>,
     pub(crate) tree: Mutex<TreeState>,
@@ -420,7 +420,7 @@ impl Core {
                 held: Mutex::new(None),
                 refreshing: tokio::sync::Mutex::new(()),
                 my_work: Mutex::new(MyWorkState::default()),
-                brief_ask: Mutex::new(mywork::BriefAsk::default()),
+                brief_asked_on: Mutex::new(None),
                 brief_owner: Mutex::new(None),
                 orgs: Mutex::new(OrgsState::default()),
                 tree: Mutex::new(TreeState::default()),
