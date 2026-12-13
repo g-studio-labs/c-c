@@ -569,9 +569,10 @@ mod tests {
 
             apply(ThemeMode::Light, cx);
             let theme = cx.theme();
-            assert_eq!(theme.background, Hsla::from(rgb(0xffffff)));
-            assert_eq!(theme.button_primary, Hsla::from(rgb(0x00717D)));
-            assert_eq!(theme.muted_foreground, Hsla::from(rgb(0x676767)));
+            assert_eq!(theme.background, Hsla::from(rgb(0xF3F4F6)));
+            assert_eq!(theme.group_box, Hsla::from(rgb(0xFFFFFF)));
+            assert_eq!(theme.button_primary, Hsla::from(rgb(0x0F766E)));
+            assert_eq!(theme.muted_foreground, Hsla::from(rgb(0x5B626B)));
         });
     }
     fn emoji_face() -> ttf_parser::Face<'static> {
