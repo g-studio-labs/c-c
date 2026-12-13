@@ -3211,25 +3211,27 @@ impl TaskView {
             // Se comenta en la conversación; las notas de agentes son suyas.
             .when(thread == Thread::Talk, |this| this.child(self.render_composer(sheet.client_reads, sheet.no_reporter, cx)));
 
+        // Cada bloque va en su card: el fondo oscuro sólo se ve entre ellas.
+        let (card_bg, card_border) = (cx.theme().group_box, border);
+        let card = move || div().flex().flex_col().gap_4().p_4().rounded_lg().border_1().border_color(card_border).bg(card_bg);
+        let development = (git_panel.is_some() || link_pr.is_some())
+            .then(|| card().child(div().flex().flex_col().gap_3().children(git_panel).children(link_pr)));
+
         div()
             .flex()
             .flex_col()
-            .gap_5()
+            .gap_4()
             .child(title)
             .children(problem.map(|phrase| div().id("task-problem").aria_label(phrase.clone()).leading_sm().text_color(danger).child(phrase).test_support()))
-            // «Dónde quedó» y la descripción van seguidas, sin el hueco de
-            // las demás secciones: en `TaskDetailDrawer.tsx` las dos viven
-            // dentro de la misma zona para soltar ficheros (`FileDropZone`),
-            // que es un solo hijo del `space-y-5`.
-            .child(div().flex().flex_col().child(handoff).child(description))
-            .children(attachments)
-            .children(reported)
-            .children(telemetry)
-            .children(decisions)
-            .child(subtasks)
-            .children(git_panel)
-            .children(link_pr)
-            .child(thread_section)
+            // «Dónde quedó» y la descripción van seguidas, en la misma card.
+            .child(card().gap_2().child(handoff).child(description))
+            .children(attachments.map(|attachments| card().child(attachments)))
+            .children(reported.map(|reported| card().child(reported)))
+            .children(telemetry.map(|telemetry| card().child(telemetry)))
+            .children(decisions.map(|decisions| card().child(decisions)))
+            .child(card().child(subtasks))
+            .children(development)
+            .child(card().child(thread_section))
     }
 }
 
@@ -3320,8 +3322,8 @@ impl Render for TaskView {
                 })
         });
         let theme = cx.theme();
-        let (background, foreground, muted, border, primary, danger) =
-            (theme.background, theme.foreground, theme.muted_foreground, theme.border, theme.primary, theme.danger);
+        let (background, foreground, muted, border, primary, danger, sidebar) =
+            (theme.background, theme.foreground, theme.muted_foreground, theme.border, theme.primary, theme.danger, theme.sidebar);
         let hover = crate::theme::ghost_hover(cx);
         let waiting = state.waiting_reason().map(|key| tr(cx, key));
         // Un detalle que no cargó dice qué contestó el servidor y si quedó
@@ -3473,6 +3475,7 @@ impl Render for TaskView {
                         .p_4()
                         .border_l_1()
                         .border_color(border)
+                        .bg(sidebar)
                         .child(properties)
                 }))
                 .into_any_element()
@@ -3485,7 +3488,7 @@ impl Render for TaskView {
                 .flex()
                 .flex_col()
                 .child(div().p_4().child(reading))
-                .children(properties.map(|properties| div().p_4().border_t_1().border_color(border).child(properties)))
+                .children(properties.map(|properties| div().p_4().border_t_1().border_color(border).bg(sidebar).child(properties)))
                 .test_support()
                 .into_any_element()
         };
