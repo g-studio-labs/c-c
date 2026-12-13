@@ -181,7 +181,10 @@ def main():
         "decision": "block",
         "reason": "Antes de parar, escribe el «dónde quedó» de " + what
         + " con update_task y handoff: qué está hecho, el siguiente paso y cómo comprobar si ya salió. "
-        "Es lo que la siguiente sesión lee sin abrir la tarea.",
+        "Es lo que la siguiente sesión lee sin abrir la tarea. Y responde una pregunta: ¿algo de lo que "
+        "encontraste conviene que lo encuentre otra sesión (una URL, un id, una ruta, dónde vive un dato)? "
+        "Si sí, una línea con remember y as: \"map\" (what, where, task). Si no, «nada que mapear» es una "
+        "respuesta válida: no hace falta escribir nada.",
     }, ensure_ascii=False))
 
 
