@@ -77,42 +77,42 @@
     /* Rebranding grafito + cian (handoff del rediseño). El claro se queda
        neutro; lo que cambia respecto a antes es que `--accent` y `--border`
        pierden el tinte azulado. */
-    --background: #ffffff;
-    --foreground: #252525;
-    --card: #ffffff;
-    --card-foreground: #252525;
-    --popover: #ffffff;
-    --popover-foreground: #252525;
-    --primary: #00717D;
-    --primary-foreground: #F2F5F9;
-    --secondary: #f7f7f7;
+    --background: #F3F4F6;
+    --foreground: #1F2328;
+    --card: #FFFFFF;
+    --card-foreground: #1F2328;
+    --popover: #FFFFFF;
+    --popover-foreground: #1F2328;
+    --primary: #0F766E;
+    --primary-foreground: #FFFFFF;
+    --secondary: #EDEFF2;
     --secondary-foreground: #343434;
-    --muted: #f7f7f7;
+    --muted: #EDEFF2;
     /* El handoff propone #797979, que da 4.35 sobre fondo y 4.17 sobre el
        sidebar: por debajo del 4.5 de WCAG AA para texto normal, y
        `theme.contrast.test.ts` lo caza. #737373 es el gris más claro que pasa
        los tres casos (4.74 / 4.74 / 4.54) — seis puntos de hex, invisible a
        ojo. Y #676767 desde las capas (18-oct-2026): sobre la superficie
        hundida y en el chip de prioridad baja, #737373 se quedaba en 4.3. */
-    --muted-foreground: #676767;
-    --accent: #f2f4f6;
+    --muted-foreground: #5B626B;
+    --accent: #E9ECEF;
     --accent-foreground: #343434;
     --destructive: #BE123C;
-    --border: #e8eaee;
-    --input: #e8eaee;
-    --ring: #00717D;
+    --border: #E1E4E8;
+    --input: #E1E4E8;
+    --ring: #0F766E;
     --radius: 0.625rem;
 
-    --sidebar: #fafafa;
-    --sidebar-foreground: #252525;
-    --sidebar-primary: #00717D;
-    --sidebar-primary-foreground: #F2F5F9;
-    --sidebar-accent: #f2f4f6;
+    --sidebar: #E9ECEF;
+    --sidebar-foreground: #1F2328;
+    --sidebar-primary: #0F766E;
+    --sidebar-primary-foreground: #FFFFFF;
+    --sidebar-accent: #DDE1E6;
     --sidebar-accent-foreground: #343434;
-    --sidebar-border: #e8eaee;
-    --sidebar-ring: #00717D;
+    --sidebar-border: #E1E4E8;
+    --sidebar-ring: #0F766E;
 
-    --success: #007554;
+    --success: #047857;
     --warning: #A94900;
     --info: #0369A1;
 
@@ -129,8 +129,8 @@
     /* Capas (18-oct-2026). Antes todo era el mismo gris y nada se separaba de
        nada: ahora el fondo, lo hundido (las columnas de un tablero) y lo que
        se levanta encima (una tarjeta) son tres superficies distintas. */
-    --sunken: #F3F4F6;
-    --raised: #ffffff;
+    --sunken: #EDEFF2;
+    --raised: #FFFFFF;
 
     /* El calendario (command-and-control-333). Los valores oscuros son los del
        diseño de jose; los claros, su equivalente en este tema. El calor va en
@@ -150,9 +150,9 @@
        pinta `lib/status-color.ts`; el hex que manda el servidor no cambia con
        el tema y por eso no se usa. */
     --status-open: #1D4ED8;
-    --status-progress: #9E4400;
-    --status-done: #006D4E;
-    --status-closed: #5F5F6B;
+    --status-progress: #964000;
+    --status-done: #006548;
+    --status-closed: #585864;
 
     /* Una paleta de ocho para lo que necesita distinguirse sin significar
        nada: personas (avatares) y espacios sin color propio. El cian queda
@@ -168,65 +168,66 @@
 }
 
 .dark {
-    /* Grafito neutro: se va el navy del fondo, se queda el cian del acento.
-       Aclarado el 07-12: con #101013 de fondo se leía como negro (Diego e Itzel). */
-    --background: #1B1B20;
-    --foreground: #ECECEE;
-    --card: #202026;
-    --card-foreground: #ECECEE;
+    /* Obsidiana y menta (13-12): tinta casi negra, un solo acento menta para lo
+       que se toca, y «sano» en verde aparte. Los #RRGGBBAA llevan su alfa: el
+       hover es blanco al 4 %, los bordes blanco al 6-9 %. */
+    --background: #17191D;
+    --foreground: #F3F4F6;
+    --card: #1F2227;
+    --card-foreground: #F3F4F6;
     /* Lo que flota (menús, diálogos) va en la capa levantada: con el mismo
        gris que la tarjeta de debajo, un menú abierto no se despegaba. */
-    --popover: #232329;
-    --popover-foreground: #ECECEE;
-    --primary: #20D9E8;
-    --primary-foreground: #0B0B0E;
-    --secondary: #27272E;
-    --secondary-foreground: #ECECEE;
-    --muted: #1F1F25;
-    --muted-foreground: #A8A8B2;
-    --accent: #2F2F37;
-    --accent-foreground: #ECECEE;
+    --popover: #282C32;
+    --popover-foreground: #F3F4F6;
+    --primary: #2DD4BF;
+    --primary-foreground: #08090A;
+    --secondary: #282C32;
+    --secondary-foreground: #F3F4F6;
+    --muted: #282C32;
+    --muted-foreground: #94949E;
+    --accent: #FFFFFF0A;
+    --accent-foreground: #F3F4F6;
     --destructive: #FB7185;
-    --border: #393942;
-    --input: #393942;
-    --ring: #20D9E8;
+    --border: #FFFFFF17;
+    --input: #FFFFFF17;
+    --ring: #2DD4BF66;
 
-    --sidebar: #16161A;
-    --sidebar-foreground: #ECECEE;
-    --sidebar-primary: #20D9E8;
-    --sidebar-primary-foreground: #0B0B0E;
-    --sidebar-accent: #2F2F37;
-    --sidebar-accent-foreground: #ECECEE;
-    --sidebar-border: #2E2E36;
-    --sidebar-ring: #20D9E8;
+    --sidebar: #1D2025;
+    --sidebar-foreground: #F3F4F6;
+    --sidebar-primary: #2DD4BF;
+    --sidebar-primary-foreground: #08090A;
+    --sidebar-accent: #134E4A4D;
+    --sidebar-accent-foreground: #CCFBF1;
+    --sidebar-border: #FFFFFF0F;
+    --sidebar-ring: #2DD4BF66;
 
-    --success: #34D399;
-    --warning: #FBBF24;
+    --success: #22C55E;
+    --warning: #F59E0B;
     --info: #38BDF8;
 
-    --chart-1: #20D9E8;
+    --chart-1: #2DD4BF;
     --chart-2: #8B5CF6;
     --chart-3: #3B82F6;
-    --chart-4: #34D399;
+    --chart-4: #22C55E;
     --chart-5: #F59E0B;
     --error: #FB7185;
 
-    --sunken: #18181D;
-    --raised: #232329;
+    --sunken: #0C0E10;
+    --raised: #1B1F24;
 
-    --muted-soft: #6F6F7B;
-    --border-strong: #4A4A55;
-    --heat-1: #1F1F25;
-    --heat-2: #25252B;
-    --heat-3: #2B2B32;
-    --heat-hover: #28282F;
-    --today-column: #20232A;
-    --track: #27272E;
+    --muted-soft: #7A7A83;
+    --border-strong: #FFFFFF26;
+    --heat-1: #14171A;
+    --heat-2: #181C20;
+    --heat-3: #1B1F24;
+    --heat-hover: #1F2429;
+    --today-column: #0F1B1B;
+    --track: #1B1F24;
 
     --status-open: #60A5FA;
-    --status-progress: #FBBF24;
-    --status-done: #34D399;
-    --status-closed: #9A9AA4;
+    --status-progress: #F59E0B;
+    --status-done: #22C55E;
+    --status-closed: #9CA3AF;
 
     --hue-1: #60A5FA;
     --hue-2: #B49EFB;

@@ -52,11 +52,25 @@ const TOKENS: [&str; 34] = [
     "hue-8",
 ];
 
-/// Los colores de un bloque del CSS (`:root` o `.dark`): `--nombre: #RRGGBB;`.
+/// Un color del CSS: sus tres canales y su alfa (1 si el valor trae seis cifras).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Colour {
+    rgb: u32,
+    alpha: f32,
+}
+
+impl Colour {
+    fn hsla(self) -> Hsla {
+        Hsla::from(rgb(self.rgb)).opacity(self.alpha)
+    }
+}
+
+/// Los colores de un bloque del CSS (`:root` o `.dark`): `--nombre: #RRGGBB;`
+/// o `#RRGGBBAA;`.
 ///
-/// Sólo los que son un hexadecimal de seis cifras; lo demás del bloque (un
-/// radio, un color calculado) no es de aquí.
-fn palette(css: &str, selector: &str) -> HashMap<String, u32> {
+/// Sólo los que son un hexadecimal de seis u ocho cifras; lo demás del bloque
+/// (un radio, un color calculado) no es de aquí.
+fn palette(css: &str, selector: &str) -> HashMap<String, Colour> {
     let opening = format!("\n{selector} {{");
     let Some(start) = css.find(&opening) else { return HashMap::new() };
     let block = &css[start + opening.len()..];
@@ -66,7 +80,12 @@ fn palette(css: &str, selector: &str) -> HashMap<String, u32> {
         .filter_map(|line| {
             let (name, value) = line.trim().strip_prefix("--")?.split_once(':')?;
             let hex = value.trim().trim_end_matches(';').strip_prefix('#')?;
-            (hex.len() == 6).then(|| u32::from_str_radix(hex, 16).ok()).flatten().map(|rgb| (name.to_string(), rgb))
+            let value = match hex.len() {
+                6 | 8 => u32::from_str_radix(hex, 16).ok()?,
+                _ => return None,
+            };
+            let (rgb, alpha) = if hex.len() == 8 { (value >> 8, (value & 0xFF) as f32 / 255.) } else { (value, 1.) };
+            Some((name.to_string(), Colour { rgb, alpha }))
         })
         .collect()
 }
@@ -87,7 +106,7 @@ fn selector(mode: ThemeMode) -> &'static str {
 pub fn space_color(color: &str, hue: u32, cx: &App) -> Hsla {
     let own = color.strip_prefix('#').filter(|hex| hex.len() == 6).and_then(|hex| u32::from_str_radix(hex, 16).ok());
     use gpui_kit::component::ActiveTheme as _;
-    let value = own.or_else(|| hue_value(cx.theme().mode.is_dark(), hue)).unwrap_or(0x888888);
+    let value = own.or_else(|| hue_value(cx.theme().mode.is_dark(), hue).map(|colour| colour.rgb)).unwrap_or(0x888888);
     Hsla::from(rgb(value))
 }
 
@@ -96,18 +115,18 @@ pub fn space_color(color: &str, hue: u32, cx: &App) -> Hsla {
 /// exista sale gris, que se ve y no rompe.
 pub fn css_color(token: &str, cx: &App) -> Hsla {
     use gpui_kit::component::ActiveTheme as _;
-    Hsla::from(rgb(css_value(cx.theme().mode.is_dark(), token).unwrap_or(0x888888)))
+    css_value(cx.theme().mode.is_dark(), token).map(Colour::hsla).unwrap_or_else(|| Hsla::from(rgb(0x888888)))
 }
 
 /// Las paletas se leen del CSS una vez.
-fn css_value(dark: bool, token: &str) -> Option<u32> {
-    static PALETTES: std::sync::OnceLock<[HashMap<String, u32>; 2]> = std::sync::OnceLock::new();
+fn css_value(dark: bool, token: &str) -> Option<Colour> {
+    static PALETTES: std::sync::OnceLock<[HashMap<String, Colour>; 2]> = std::sync::OnceLock::new();
     let palettes = PALETTES.get_or_init(|| [palette(CSS, selector(ThemeMode::Light)), palette(CSS, selector(ThemeMode::Dark))]);
     palettes[usize::from(dark)].get(token).copied()
 }
 
 /// El `--hue-N` de ese tema.
-fn hue_value(dark: bool, hue: u32) -> Option<u32> {
+fn hue_value(dark: bool, hue: u32) -> Option<Colour> {
     css_value(dark, &format!("hue-{}", hue % cac_core::HUES + 1))
 }
 
@@ -127,7 +146,7 @@ pub fn apply(mode: ThemeMode, cx: &mut App) {
     let palette = palette(CSS, selector(mode));
     // Un color que faltara se queda con el de GPUI Kit: una pantalla con un
     // tono raro es mejor que una que no abre. Que no falte lo dice la prueba.
-    let color = |name: &str, fallback: Hsla| palette.get(name).map(|value| Hsla::from(rgb(*value))).unwrap_or(fallback);
+    let color = |name: &str, fallback: Hsla| palette.get(name).map(|value| value.hsla()).unwrap_or(fallback);
 
     // Por `Theme::update` y no tocando el global a mano: GPUI Kit guarda cada
     // color dos veces (el color y lo que pinta de verdad el componente), y
@@ -449,12 +468,12 @@ mod tests {
             gpui_kit::component::init(cx);
             apply(ThemeMode::Dark, cx);
             assert_eq!(super::space_color("#20D9E8", 3, cx), Hsla::from(rgb(0x20D9E8)));
-            assert_eq!(super::space_color("", 0, cx), Hsla::from(rgb(dark["hue-1"])));
-            assert_eq!(super::space_color("", 7, cx), Hsla::from(rgb(dark["hue-8"])));
-            assert_eq!(super::space_color("no es un color", 3, cx), Hsla::from(rgb(dark["hue-4"])));
+            assert_eq!(super::space_color("", 0, cx), Hsla::from(rgb(dark["hue-1"].rgb)));
+            assert_eq!(super::space_color("", 7, cx), Hsla::from(rgb(dark["hue-8"].rgb)));
+            assert_eq!(super::space_color("no es un color", 3, cx), Hsla::from(rgb(dark["hue-4"].rgb)));
             apply(ThemeMode::Light, cx);
-            assert_eq!(super::space_color("", 0, cx), Hsla::from(rgb(light["hue-1"])));
-            assert_ne!(light["hue-1"], dark["hue-1"]);
+            assert_eq!(super::space_color("", 0, cx), Hsla::from(rgb(light["hue-1"].rgb)));
+            assert_ne!(light["hue-1"].rgb, dark["hue-1"].rgb);
         });
     }
 
@@ -470,10 +489,10 @@ mod tests {
             assert!(light.contains_key(token), "al tema claro le falta --{token}");
             assert!(dark.contains_key(token), "al tema oscuro le falta --{token}");
         }
-        assert_eq!(dark["background"], 0x1B1B20);
-        assert_eq!(dark["primary"], 0x20D9E8);
-        assert_eq!(light["background"], 0xffffff);
-        assert_eq!(light["primary"], 0x00717D);
+        assert_eq!(dark["background"].rgb, 0x17191D);
+        assert_eq!(dark["primary"].rgb, 0x2DD4BF);
+        assert_eq!(light["background"].rgb, 0xF3F4F6);
+        assert_eq!(light["primary"].rgb, 0x0F766E);
     }
 
     /// Lo que no es un color de seis cifras no entra, y un bloque que no
@@ -486,9 +505,45 @@ mod tests {
         let css = "\n:root {\n    --radius: 0.625rem;\n    --ink: #252525;\n    --short: #fff;\n}\n\n.dark {\n    --ink: #ECECEE;\n}\n";
         let light = palette(css, ":root");
         assert_eq!(light.len(), 1);
-        assert_eq!(light["ink"], 0x252525);
-        assert_eq!(palette(css, ".dark")["ink"], 0xECECEE);
+        assert_eq!(light["ink"].rgb, 0x252525);
+        assert_eq!(palette(css, ".dark")["ink"].rgb, 0xECECEE);
         assert!(palette(css, ".sepia").is_empty());
+    }
+
+    /// Un `#RRGGBBAA` guarda su alfa y sus canales; uno de seis cifras es opaco;
+    /// uno de siete o nueve no es un color.
+    ///
+    /// Roturas que atrapa: leer los ocho dígitos como RGB (el alfa pasa a ser
+    /// parte del color); tirar el alfa (el hover blanco al 4 % sale blanco
+    /// sólido); un hover que pinta tapando lo de debajo.
+    #[test]
+    fn an_eight_digit_colour_keeps_its_alpha() {
+        let css = "\n.dark {\n    --hover: #FFFFFF0A;\n    --half: #2DD4BF80;\n    --solid: #2DD4BF;\n    --odd: #2DD4BF8;\n}\n";
+        let dark = palette(css, ".dark");
+        assert_eq!(dark["hover"].rgb, 0xFFFFFF);
+        assert!((dark["hover"].alpha - 10. / 255.).abs() < 1e-6);
+        assert_eq!(dark["half"].rgb, 0x2DD4BF);
+        assert!((dark["half"].alpha - 128. / 255.).abs() < 1e-6);
+        assert_eq!(dark["solid"].alpha, 1.);
+        assert!(!dark.contains_key("odd"));
+        assert_eq!(dark["half"].hsla().a, dark["half"].alpha);
+    }
+
+    /// Los colores con alfa del tema oscuro llegan con él al tema del kit.
+    ///
+    /// Roturas que atrapa: `apply` que sigue pasando el alfa por alto (el
+    /// hover, el borde y el foco salen opacos y planos).
+    #[gpui_kit::test]
+    fn the_dark_theme_carries_translucent_colours(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            apply(ThemeMode::Dark, cx);
+            let theme = cx.theme();
+            assert!(theme.accent.a < 0.1 && theme.accent.a > 0.0);
+            assert!(theme.border.a < 0.2 && theme.border.a > 0.0);
+            assert!(theme.ring.a < 0.5 && theme.ring.a > 0.0);
+            assert_eq!(theme.primary.a, 1.);
+        });
     }
 
     /// El tema de la app queda con los colores de cac, en claro y en oscuro.
@@ -502,15 +557,15 @@ mod tests {
             gpui_kit::init(cx);
             apply(ThemeMode::Dark, cx);
             let theme = cx.theme();
-            assert_eq!(theme.background, Hsla::from(rgb(0x1B1B20)));
-            assert_eq!(theme.button_primary, Hsla::from(rgb(0x20D9E8)));
+            assert_eq!(theme.background, Hsla::from(rgb(0x17191D)));
+            assert_eq!(theme.button_primary, Hsla::from(rgb(0x2DD4BF)));
             // Lo que el botón pinta de verdad, que GPUI Kit guarda aparte.
-            assert_eq!(theme.tokens.button_primary.color, Hsla::from(rgb(0x20D9E8)));
-            assert_eq!(theme.tokens.sidebar.color, Hsla::from(rgb(0x16161A)));
-            assert_eq!(theme.button_primary_foreground, Hsla::from(rgb(0x0B0B0E)));
-            assert_eq!(theme.group_box, Hsla::from(rgb(0x202026)));
+            assert_eq!(theme.tokens.button_primary.color, Hsla::from(rgb(0x2DD4BF)));
+            assert_eq!(theme.tokens.sidebar.color, Hsla::from(rgb(0x1D2025)));
+            assert_eq!(theme.button_primary_foreground, Hsla::from(rgb(0x08090A)));
+            assert_eq!(theme.group_box, Hsla::from(rgb(0x1F2227)));
             assert_eq!(theme.danger, Hsla::from(rgb(0xFB7185)));
-            assert_eq!(theme.sidebar, Hsla::from(rgb(0x16161A)));
+            assert_eq!(theme.sidebar, Hsla::from(rgb(0x1D2025)));
 
             apply(ThemeMode::Light, cx);
             let theme = cx.theme();

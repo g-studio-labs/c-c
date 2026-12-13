@@ -191,6 +191,8 @@ fn pill(id: SharedString, text: String, tone: Hsla) -> impl IntoElement {
         .py_0p5()
         .rounded(px(6.))
         .bg(tone.opacity(0.15))
+        .border_1()
+        .border_color(tone.opacity(0.2))
         .leading_xs()
         .font_weight(FontWeight::MEDIUM)
         .text_color(tone)
