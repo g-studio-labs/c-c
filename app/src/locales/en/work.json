@@ -1085,6 +1085,10 @@
       "reviews": "Waiting on your review",
       "staleHandoff": "In progress with an old handoff",
       "basecampTeam": "Team's Basecamp"
+    },
+    "refused": {
+      "orgGone": "Can't open it: that task belongs to an organization you're no longer in.",
+      "docUnsaved": "Can't open it yet: you have documentation half written. Save or discard it first."
     }
   }
 }

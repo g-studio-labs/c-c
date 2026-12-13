@@ -368,6 +368,9 @@ impl Stream {
         tokio::spawn(async move { core.wall().refresh().await });
         let core = self.core.clone();
         tokio::spawn(async move { core.overview().refresh().await });
+        // A brief built during the gap only came as an event.
+        let core = self.core.clone();
+        tokio::spawn(async move { core.my_work().reload_brief().await });
         // Y quien llamó a la puerta de la reunión en la que estás.
         let core = self.core.clone();
         tokio::spawn(async move { core.voice().load_lobby().await });
@@ -385,7 +388,18 @@ impl Stream {
 
     fn dispatch(&self, event: ServerEvent) {
         if event.event == "ping" {
+            // The ping is the clock that runs while the app is open: a day
+            // that turns overnight is seen here, not at the next click.
+            let today = chrono::Local::now().date_naive();
+            if self.core.my_work().day_turned(today) {
+                let core = self.core.clone();
+                tokio::spawn(async move { core.my_work().new_day(today).await });
+            }
             return;
+        }
+        if event.event == "brief:ready" {
+            let core = self.core.clone();
+            tokio::spawn(async move { core.my_work().reload_brief().await });
         }
         if let Some(kind) = event.event.strip_prefix("task:") {
             let task_id = serde_json::from_str::<TaskEvent>(&event.data).ok().and_then(|e| e.task_id);

@@ -33,7 +33,10 @@ pub use calendar::{
 };
 pub use filter::{filter_options, AssigneeOption, matches_filter, FilterOptions, TaskFilter, NOBODY, PRIORITIES};
 pub use list::{day_and_month, due_label, empty_reason, work_groups, DueLabel, WorkGroup, WorkRow};
-pub use today::{today_sections, today_target, Brief, BriefCounts, BriefLine, BriefSections, TodaySection, TodayTarget};
+pub use today::{
+    today_refusal_phrase, today_sections, today_target, Brief, BriefCounts, BriefLine, BriefSections, TodayOpened, TodaySection, TodayTarget,
+    TODAY_DOC_UNSAVED, TODAY_ORG_GONE,
+};
 pub use types::{MyWorkState, OpenTask, ScopeKind, WorkLens, WorkScope};
 
 /// Un respiro antes de recargar.
@@ -44,6 +47,7 @@ pub use types::{MyWorkState, OpenTask, ScopeKind, WorkLens, WorkScope};
 const COALESCE: Duration = Duration::from_millis(400);
 
 const PREFERENCES_KEY: &str = "mywork";
+
 
 /// Lo que se recuerda entre arranques: la lente y el interruptor.
 ///
@@ -303,26 +307,81 @@ impl MyWork {
         Ok(())
     }
 
-    /// Today's brief. A failure leaves what was there: the brief is an
-    /// extra on top of the list, and the list does not wait for it.
+    /// Today's brief. A failure leaves what was there only when it is this
+    /// same person's: after a change of account it would be someone else's.
     pub async fn load_brief(&self) {
-        if let Ok(brief) = self.core.get_optional::<Brief>("/api/v1/me/brief").await {
-            self.update(|state| state.brief = brief);
+        self.load_brief_on(chrono::Local::now().date_naive()).await;
+    }
+
+    async fn load_brief_on(&self, today: chrono::NaiveDate) {
+        let user = self.core.session().map(|session| session.id);
+        *self.core.inner.brief_asked_on.lock().expect("brief ask lock") = Some(today);
+        let answer = self.core.get_optional::<Brief>("/api/v1/me/brief").await;
+        if self.core.session().map(|session| session.id) != user {
+            return;
+        }
+        let mut held = self.core.inner.brief_owner.lock().expect("brief owner lock");
+        match answer {
+            Ok(brief) => {
+                *held = user;
+                drop(held);
+                self.update(|state| state.brief = brief);
+            }
+            Err(_) if *held != user => {
+                *held = None;
+                drop(held);
+                self.update(|state| state.brief = None);
+            }
+            Err(_) => {}
         }
     }
 
-    /// «Visto»: marked here first, so the panel folds on the click.
-    pub async fn mark_brief_seen(&self) -> Result<(), ApiError> {
+    /// The local day turned since the brief was last asked for: yesterday's
+    /// is no longer «Hoy», and today's may be there by now. Only a brief
+    /// someone asked for is followed.
+    pub async fn new_day(&self, today: chrono::NaiveDate) {
+        if self.day_turned(today) {
+            self.load_brief_on(today).await;
+        }
+    }
+
+    pub(crate) fn day_turned(&self, today: chrono::NaiveDate) -> bool {
+        self.core.inner.brief_asked_on.lock().expect("brief ask lock").is_some_and(|day| day != today)
+    }
+
+    /// The stream came back, or the server said a brief is ready: read it
+    /// again, if it was ever asked for.
+    pub(crate) async fn reload_brief(&self) {
+        if self.core.inner.brief_asked_on.lock().expect("brief ask lock").is_some() {
+            self.load_brief().await;
+        }
+    }
+
+    /// Logging out: nothing of this person's work stays for the next one.
+    /// Only the lens and the closed switch survive, which are this
+    /// machine's preferences.
+    pub(crate) fn clear(&self) {
+        *self.core.inner.brief_asked_on.lock().expect("brief ask lock") = None;
+        *self.core.inner.brief_owner.lock().expect("brief owner lock") = None;
+        self.core.inner.my_work_reloads.fetch_add(1, Ordering::SeqCst);
+        self.update(|state| {
+            *state = MyWorkState { lens: state.lens, include_closed: state.include_closed, ..MyWorkState::default() };
+        });
+    }
+
+    /// «Visto» on the brief of `day`, the one on screen. If another brief
+    /// arrived in between, that one has not been seen, and stays unmarked.
+    pub async fn mark_brief_seen(&self, day: &str) -> Result<(), ApiError> {
         let Some(brief) = self.state().brief else { return Ok(()) };
-        if brief.seen_at.is_some() {
+        if brief.day != day || brief.seen_at.is_some() {
             return Ok(());
         }
         self.update(|state| {
-            if let Some(b) = state.brief.as_mut() {
+            if let Some(b) = state.brief.as_mut().filter(|b| b.day == day) {
                 b.seen_at = Some(chrono::Utc::now().to_rfc3339());
             }
         });
-        let path = format!("/api/v1/me/brief/seen?day={}", brief.day);
+        let path = format!("/api/v1/me/brief/seen?day={day}");
         let result = self.core.call_ok("POST", &path, Some(serde_json::json!({}))).await;
         if result.is_err() {
             self.load_brief().await;
@@ -330,27 +389,30 @@ impl MyWork {
         result
     }
 
-    /// Follows a line of «Hoy». Returns the address to open outside the app,
-    /// when it leads there.
-    pub async fn open_today(&self, target: TodayTarget) -> Option<String> {
+    /// Follows a line of «Hoy».
+    pub async fn open_today(&self, target: TodayTarget) -> TodayOpened {
         match target {
             TodayTarget::Request { code } => {
                 if self.core.requests().show(Some(code)) {
                     self.core.requests().load().await;
                 }
-                None
+                TodayOpened::Here
             }
             TodayTarget::Task { task_id, org_id } => {
-                if self.core.orgs().state().current_org_id.as_deref() != Some(org_id.as_str()) && !self.core.switch_org(&org_id).await {
-                    return None;
+                if self.core.orgs().state().current_org_id.as_deref() != Some(org_id.as_str()) {
+                    let gone = !self.core.orgs().state().orgs.iter().any(|org| org.id == org_id);
+                    if !self.core.switch_org(&org_id).await {
+                        let code = if gone { TODAY_ORG_GONE } else { TODAY_DOC_UNSAVED };
+                        return TodayOpened::Refused { code: code.to_string() };
+                    }
                 }
                 self.core.overview().leave();
                 self.core.requests().leave();
                 self.core.tasks().open(&task_id).await;
-                None
+                TodayOpened::Here
             }
-            TodayTarget::External { url } => Some(url),
-            TodayTarget::Nowhere => None,
+            TodayTarget::External { url } => TodayOpened::Outside { url },
+            TodayTarget::Nowhere => TodayOpened::Here,
         }
     }
 
