@@ -1071,5 +1071,24 @@
       "budget": "a budget above 0",
       "piece": "at least one open piece"
     }
+  },
+  "brief": {
+    "title": "Today",
+    "seen": "Seen",
+    "more": "and {{count}} more",
+    "sections": {
+      "awaitingMe": "Waiting on your yes",
+      "due": "Due today or overdue",
+      "blocked": "Holding you up",
+      "basecampMine": "Waiting on you in Basecamp",
+      "ciRed": "Red CI on your branches",
+      "reviews": "Waiting on your review",
+      "staleHandoff": "In progress with an old handoff",
+      "basecampTeam": "Team's Basecamp"
+    },
+    "refused": {
+      "orgGone": "Can't open it: that task belongs to an organization you're no longer in.",
+      "docUnsaved": "Can't open it yet: you have documentation half written. Save or discard it first."
+    }
   }
 }

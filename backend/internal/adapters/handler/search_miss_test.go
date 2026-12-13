@@ -59,6 +59,7 @@ func TestOnlyAnAgentSearchThatFoundNothingIsRecorded(t *testing.T) {
 type fakeSearcher struct {
 	res         domain.SearchResults
 	missed      []string
+	resolved    []string
 	missesAsked []string
 	opts        []domain.SearchOptions
 	orgsAsked   []string
@@ -76,6 +77,14 @@ func (f *fakeSearcher) SearchOrgsWith(q string, orgIDs []string, userID string, 
 func (f *fakeSearcher) Misses(orgID string, unscoped bool, days int) ([]domain.SearchMissSummary, error) {
 	f.missesAsked = append(f.missesAsked, orgID)
 	return []domain.SearchMissSummary{}, nil
+}
+func (f *fakeSearcher) ResolveMisses(userID, orgID string, hit domain.SearchHit) error {
+	f.resolved = append(f.resolved, userID+"|"+orgID+"|"+hit.ID)
+	return nil
+}
+func (f *fakeSearcher) MapProposals(orgID string, unscoped bool, days int) ([]domain.MapProposal, error) {
+	f.missesAsked = append(f.missesAsked, orgID)
+	return []domain.MapProposal{}, nil
 }
 func (f *fakeSearcher) RecordMiss(userID, orgID, q, kind string) error {
 	f.missed = append(f.missed, userID+"|"+orgID+"|"+q+"|"+kind)
@@ -152,5 +161,28 @@ func TestAMissWithoutOrgKeepsTheOnlyOrgOfTheToken(t *testing.T) {
 	}
 	if got := missOrg(two, "org-2"); got != "org-2" {
 		t.Errorf("la pedida: %q", got)
+	}
+}
+
+// Breakage caught: resolving on a miss, on an app search, or not at all; and
+// resolving with someone else's identity or org.
+func TestAnAgentSearchThatFoundSomethingResolvesItsMisses(t *testing.T) {
+	f := &fakeSearcher{res: domain.SearchResults{Docs: []domain.SearchHit{{ID: "d1", Match: domain.BranchLexical}}}}
+	h := &searchHandler{svc: f}
+	claims := &domain.ClaimsJWT{UserID: "u-ana", Orgs: []domain.OrgMembershipClaim{{OrgID: "org-1", Role: domain.OrgRoleMember}}}
+	req := func(via string) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/search/?q=soltar&orgId=org-1", nil)
+		ctx := context.WithValue(r.Context(), repository.UserContextKey, claims)
+		return r.WithContext(domain.WithVia(ctx, via))
+	}
+	h.Search(httptest.NewRecorder(), req(domain.ViaMCP))
+	h.Search(httptest.NewRecorder(), req(domain.ViaApp))
+	if len(f.resolved) != 1 || f.resolved[0] != "u-ana|org-1|d1" || len(f.missed) != 0 {
+		t.Fatalf("resolved %v, missed %v", f.resolved, f.missed)
+	}
+	f.res = domain.SearchResults{}
+	h.Search(httptest.NewRecorder(), req(domain.ViaMCP))
+	if len(f.resolved) != 1 {
+		t.Errorf("a miss resolved something: %v", f.resolved)
 	}
 }

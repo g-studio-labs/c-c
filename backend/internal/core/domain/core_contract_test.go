@@ -373,6 +373,7 @@ func TestTheCoreReadsWhatTheServerWrites(t *testing.T) {
 		"state_machines.json": stateMachines(),
 		"doc_points.json":     docPointsContract(),
 		"doc_point_wire.json": docPointWireContract(),
+		"day_brief.json":      briefContract(),
 	}
 
 	dir := filepath.Join("..", "..", "..", "..", "core", "tests", "fixtures")
@@ -605,4 +606,29 @@ func stateMachines() map[string]any {
 	}
 	return map[string]any{"transitions": pairs, "flows": owners, "priorities": priorities,
 		"subtaskBlocks": blocks, "verdictBlocks": verdicts}
+}
+
+// briefContract: GET /me/brief with every field of every line set, so the
+// core's «Hoy» notices a renamed or new field (command-and-control-601).
+func briefContract() BriefView {
+	since := time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
+	class := int16(4)
+	full := func(title string) []BriefLine {
+		return []BriefLine{{
+			OrgID: "o1", TaskID: "t1", Ref: "cc-7", Code: "Q-12", Class: &class, Title: title,
+			Link: "https://example.test/x", Who: "Bea", Since: &since, Due: "2026-12-14", Overdue: true,
+		}}
+	}
+	seen := time.Date(2026, 12, 14, 15, 30, 0, 0, time.UTC)
+	return BriefView{
+		ID:      "b1",
+		Day:     "2026-12-14",
+		BuiltAt: time.Date(2026, 12, 14, 14, 0, 0, 0, time.UTC),
+		SeenAt:  &seen,
+		Counts:  BriefCounts{Due: 1, StaleHandoff: 1, AwaitingMe: 1, Blocked: 1, BasecampMine: 1, BasecampTeam: 1, CIRed: 1, Reviews: 1},
+		Sections: BriefSections{
+			Due: full("due"), StaleHandoff: full("stale"), AwaitingMe: full("awaiting"), Blocked: full("blocked"),
+			BasecampMine: full("mine"), BasecampTeam: full("team"), CIRed: full("ci"), Reviews: full("review"),
+		},
+	}
 }

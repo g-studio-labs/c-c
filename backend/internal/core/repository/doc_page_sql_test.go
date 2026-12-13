@@ -550,3 +550,38 @@ func TestASnippetKeepsWhatIsBetweenAngleBrackets(t *testing.T) {
 		t.Fatalf("fragmento: %q", s)
 	}
 }
+
+// Breakage caught: resolving another person's misses, another org's, the ones
+// older than the window or the already resolved ones; and reading back the ones
+// that were never resolved.
+func TestASuccessfulSearchResolvesThePersonsRecentMisses(t *testing.T) {
+	f := newPagesFixture(t, "o1")
+	if err := f.db.AutoMigrate(&domain.SearchMiss{}); err != nil {
+		t.Fatal(err)
+	}
+	s := NewSearchRepository(f.db)
+	old := time.Now().Add(-time.Hour)
+	for _, m := range []domain.SearchMiss{
+		{ID: "mine", UserID: "u", OrgID: "o1", Query: "a"},
+		{ID: "other-user", UserID: "v", OrgID: "o1", Query: "b"},
+		{ID: "other-org", UserID: "u", OrgID: "o2", Query: "c"},
+		{ID: "stale", UserID: "u", OrgID: "o1", Query: "d", CreatedAt: old},
+	} {
+		f.db.Create(&m)
+	}
+	hit := domain.SearchHit{Kind: domain.SearchDoc, ID: "d1", Title: "Soltar", Link: "/docs/d1"}
+	if err := s.ResolveMisses("u", "o1", hit, domain.MissResolveWindow); err != nil {
+		t.Fatal(err)
+	}
+	later := domain.SearchHit{Kind: domain.SearchDoc, ID: "d2"}
+	if err := s.ResolveMisses("u", "o1", later, domain.MissResolveWindow); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ResolvedMisses("o1", false, time.Now().AddDate(0, 0, -2), 10)
+	if err != nil || len(got) != 1 || got[0].ID != "mine" || got[0].ResolvedID != "d1" || got[0].ResolvedLink != "/docs/d1" {
+		t.Fatalf("resolved: %+v %v", got, err)
+	}
+	if all, _ := s.ResolvedMisses("", false, time.Now().AddDate(0, 0, -2), 10); len(all) != 0 {
+		t.Errorf("no org and not a superadmin reads: %+v", all)
+	}
+}

@@ -710,6 +710,37 @@ func (r *SearchRepository) RecordMiss(userID, orgID, query, kind string) error {
 	return r.db.Where("created_at < ?", time.Now().AddDate(0, 0, -90)).Delete(&domain.SearchMiss{}).Error
 }
 
+// ResolveMisses marks the person's unresolved misses of the window as found by
+// `hit`. Best effort, like RecordMiss.
+func (r *SearchRepository) ResolveMisses(userID, orgID string, hit domain.SearchHit, window time.Duration) error {
+	title := hit.Title
+	if t := []rune(title); len(t) > 200 {
+		title = string(t[:200])
+	}
+	return r.db.Model(&domain.SearchMiss{}).
+		Where("user_id = ? AND org_id = ? AND resolved_at IS NULL AND created_at > ?", userID, orgID, time.Now().Add(-window)).
+		Updates(map[string]any{
+			"resolved_at": time.Now(), "resolved_kind": string(hit.Kind), "resolved_id": hit.ID,
+			"resolved_title": title, "resolved_link": hit.Link,
+		}).Error
+}
+
+// ResolvedMisses: the resolved misses since `since`, same fences as Misses.
+func (r *SearchRepository) ResolvedMisses(orgID string, unscoped bool, since time.Time, limit int) ([]domain.SearchMiss, error) {
+	out := []domain.SearchMiss{}
+	q := r.db.Where("resolved_at IS NOT NULL AND created_at > ?", since)
+	switch {
+	case orgID != "" && unscoped:
+		q = q.Where("org_id = ? OR org_id = ''", orgID)
+	case orgID != "":
+		q = q.Where("org_id = ?", orgID)
+	case !unscoped:
+		return out, nil
+	}
+	err := q.Order("created_at DESC").Limit(limit).Find(&out).Error
+	return out, err
+}
+
 // Misses: las búsquedas de agente sin aciertos desde `since`, agrupadas por
 // consulta (sin distinguir mayúsculas), las más repetidas primero.
 //

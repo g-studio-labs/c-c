@@ -166,6 +166,10 @@ pub struct MyWorkView {
     pub(crate) list_board_loading: bool,
     /// Lo que el calendario recuerda mientras está abierto (`calendar.rs`).
     pub(crate) calendar: crate::calendar::CalendarState,
+    /// «Hoy» (`today.rs`): whether the brief was asked for, and the brief
+    /// whose folding the person flipped by hand.
+    pub(crate) brief_asked: bool,
+    pub(crate) today_toggled: Option<String>,
 }
 
 impl MyWorkView {
@@ -189,6 +193,8 @@ impl MyWorkView {
             list_board_key: None,
             list_board_loading: false,
             calendar: crate::calendar::CalendarState::new(cx),
+            brief_asked: false,
+            today_toggled: None,
         }
     }
 
@@ -820,6 +826,8 @@ impl MyWorkView {
 impl Render for MyWorkView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_members(cx);
+        self.ensure_brief(cx);
+        let today = self.render_today(cx);
         let theme = cx.theme();
         let (background, foreground, muted) = (theme.background, theme.foreground, theme.muted_foreground);
         let filter = self.filter(cx);
@@ -849,6 +857,7 @@ impl Render for MyWorkView {
                 .flex()
                 .flex_col()
                 .p_4()
+                .children(today)
                 .children(self.new_task.clone().map(|row| div().mb_3().child(row)))
                 .children(state.error.clone().map(|error| {
                     div()

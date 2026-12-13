@@ -88,7 +88,9 @@ jobs:
         # (28-nov, handler+events con Postgres): 100 s sin -race, 110 s con él;
         # sin base, todo ./internal/... pasa de 37 s a 33 s (ruido): el coste es
         # la compilación, y va en caché.
-        run: go test -race ./internal/...
+        # `./k8s/...` son las pruebas de manifiestos: fuera del CI, un rojo ahí
+        # (command-and-control-697) no frenaba nada.
+        run: go test -race ./internal/... ./k8s/...
 
   build-push:
     runs-on: ubuntu-latest

@@ -515,6 +515,14 @@ class Hooks(unittest.TestCase):
         self.assertIn("cc-7", out["reason"])
         self.assertIn("handoff", out["reason"])
 
+    def test_the_stop_reason_asks_the_map_question_and_accepts_nothing_to_map(self):
+        ANSWERS["/api/v1/tasks/by-ref/cc-7"] = (200, {"task": {"handoffAt": "2020-01-01T00:00:00Z"}})
+        r = run_hook("cac-handoff", {"cwd": os.path.join(self.repo, "app"), "stop_hook_active": False}, self.env)
+        reason = json.loads(r.stdout)["reason"]
+        self.assertIn("remember", reason)
+        self.assertIn('as: "map"', reason)
+        self.assertIn("nada que mapear", reason.lower())
+
     def test_stop_passes_with_a_fresh_handoff_or_when_already_continuing(self):
         ANSWERS["/api/v1/tasks/by-ref/cc-7"] = (200, {"task": {"handoffAt": "2999-01-01T00:00:00Z"}})
         r = run_hook("cac-handoff", {"cwd": self.repo, "stop_hook_active": False}, self.env)

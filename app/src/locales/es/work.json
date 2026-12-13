@@ -1071,5 +1071,24 @@
       "budget": "un presupuesto mayor que 0",
       "piece": "al menos una pieza abierta"
     }
+  },
+  "brief": {
+    "title": "Hoy",
+    "seen": "Visto",
+    "more": "y {{count}} más",
+    "sections": {
+      "awaitingMe": "Espera tu sí",
+      "due": "Vence hoy o ya venció",
+      "blocked": "Te detiene",
+      "basecampMine": "Te esperan en Basecamp",
+      "ciRed": "CI rojo en tus ramas",
+      "reviews": "Esperan tu revisión",
+      "staleHandoff": "En curso con el handoff viejo",
+      "basecampTeam": "Basecamp del equipo"
+    },
+    "refused": {
+      "orgGone": "No se puede abrir: esa tarea es de una organización en la que ya no estás.",
+      "docUnsaved": "No se puede abrir todavía: tienes documentación a medio escribir. Guárdala o descártala primero."
+    }
   }
 }
