@@ -4,6 +4,7 @@
 # `cac-desktop` pointed at it. One launch and one PNG per screen, in $CAC_OUT.
 #
 #   scripts/remote.sh --out captures -- scripts/visual-pass.sh requests organization
+#   CAC_VISUAL_THEME=light scripts/remote.sh --out captures -- scripts/visual-pass.sh task   # light theme (dark is the default)
 #   scripts/visual-pass.sh --list
 #
 # Fails, before building anything, if a screen does not exist; and fails if a
@@ -110,6 +111,8 @@ capture() {
   local super=""
   [[ -n "${SUPERADMIN[$1]:-}" ]] && super=',"superadmin":true'
   printf '%s' '{"session":{"id":"u1","username":"ana","name":"Ana Ruiz"'"$super"'},"accessToken":"access","refreshToken":"refresh"}' >"$data/cac-desktop/session.json"
+  # The theme is a saved preference like any other: pre-seeding it is the whole switch, and the app's own code is untouched.
+  [[ "${CAC_VISUAL_THEME:-}" == light ]] && printf '"light"' >"$data/cac-desktop/theme.json"
   local mark
   mark="$(wc -l <"$work/server.log")"
   local args=()

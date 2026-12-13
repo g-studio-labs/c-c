@@ -77,42 +77,42 @@
     /* Rebranding grafito + cian (handoff del rediseño). El claro se queda
        neutro; lo que cambia respecto a antes es que `--accent` y `--border`
        pierden el tinte azulado. */
-    --background: #ffffff;
-    --foreground: #252525;
-    --card: #ffffff;
-    --card-foreground: #252525;
-    --popover: #ffffff;
-    --popover-foreground: #252525;
-    --primary: #00717D;
-    --primary-foreground: #F2F5F9;
-    --secondary: #f7f7f7;
+    --background: #F3F4F6;
+    --foreground: #1F2328;
+    --card: #FFFFFF;
+    --card-foreground: #1F2328;
+    --popover: #FFFFFF;
+    --popover-foreground: #1F2328;
+    --primary: #0F766E;
+    --primary-foreground: #FFFFFF;
+    --secondary: #EDEFF2;
     --secondary-foreground: #343434;
-    --muted: #f7f7f7;
+    --muted: #EDEFF2;
     /* El handoff propone #797979, que da 4.35 sobre fondo y 4.17 sobre el
        sidebar: por debajo del 4.5 de WCAG AA para texto normal, y
        `theme.contrast.test.ts` lo caza. #737373 es el gris más claro que pasa
        los tres casos (4.74 / 4.74 / 4.54) — seis puntos de hex, invisible a
        ojo. Y #676767 desde las capas (18-oct-2026): sobre la superficie
        hundida y en el chip de prioridad baja, #737373 se quedaba en 4.3. */
-    --muted-foreground: #676767;
-    --accent: #f2f4f6;
+    --muted-foreground: #5B626B;
+    --accent: #E9ECEF;
     --accent-foreground: #343434;
     --destructive: #BE123C;
-    --border: #e8eaee;
-    --input: #e8eaee;
-    --ring: #00717D;
+    --border: #E1E4E8;
+    --input: #E1E4E8;
+    --ring: #0F766E;
     --radius: 0.625rem;
 
-    --sidebar: #fafafa;
-    --sidebar-foreground: #252525;
-    --sidebar-primary: #00717D;
-    --sidebar-primary-foreground: #F2F5F9;
-    --sidebar-accent: #f2f4f6;
+    --sidebar: #E9ECEF;
+    --sidebar-foreground: #1F2328;
+    --sidebar-primary: #0F766E;
+    --sidebar-primary-foreground: #FFFFFF;
+    --sidebar-accent: #DDE1E6;
     --sidebar-accent-foreground: #343434;
-    --sidebar-border: #e8eaee;
-    --sidebar-ring: #00717D;
+    --sidebar-border: #E1E4E8;
+    --sidebar-ring: #0F766E;
 
-    --success: #007554;
+    --success: #047857;
     --warning: #A94900;
     --info: #0369A1;
 
@@ -129,8 +129,8 @@
     /* Capas (18-oct-2026). Antes todo era el mismo gris y nada se separaba de
        nada: ahora el fondo, lo hundido (las columnas de un tablero) y lo que
        se levanta encima (una tarjeta) son tres superficies distintas. */
-    --sunken: #F3F4F6;
-    --raised: #ffffff;
+    --sunken: #EDEFF2;
+    --raised: #FFFFFF;
 
     /* El calendario (command-and-control-333). Los valores oscuros son los del
        diseño de jose; los claros, su equivalente en este tema. El calor va en
@@ -150,9 +150,9 @@
        pinta `lib/status-color.ts`; el hex que manda el servidor no cambia con
        el tema y por eso no se usa. */
     --status-open: #1D4ED8;
-    --status-progress: #9E4400;
-    --status-done: #006D4E;
-    --status-closed: #5F5F6B;
+    --status-progress: #964000;
+    --status-done: #006548;
+    --status-closed: #585864;
 
     /* Una paleta de ocho para lo que necesita distinguirse sin significar
        nada: personas (avatares) y espacios sin color propio. El cian queda

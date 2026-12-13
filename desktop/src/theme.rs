@@ -491,8 +491,8 @@ mod tests {
         }
         assert_eq!(dark["background"].rgb, 0x17191D);
         assert_eq!(dark["primary"].rgb, 0x2DD4BF);
-        assert_eq!(light["background"].rgb, 0xffffff);
-        assert_eq!(light["primary"].rgb, 0x00717D);
+        assert_eq!(light["background"].rgb, 0xF3F4F6);
+        assert_eq!(light["primary"].rgb, 0x0F766E);
     }
 
     /// Lo que no es un color de seis cifras no entra, y un bloque que no
