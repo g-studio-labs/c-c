@@ -3,7 +3,7 @@
 //! Which sections show, in what order and where each line leads is the
 //! core's (`mywork::today`). Here only the folding and the paint.
 
-use cac_core::{today_sections, today_target, Brief, BriefLine, TodaySection};
+use cac_core::{today_refusal_phrase, today_sections, today_target, Brief, BriefLine, TodayOpened, TodaySection};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
@@ -67,9 +67,11 @@ impl MyWorkView {
                     .test_support(),
             )
             .when(brief.seen_at.is_none(), |this| {
-                this.child(Button::new("today-seen").small().ghost().label(tr(cx, "work:brief.seen")).on_click(cx.listener(|_, _, _, cx| {
+                let day = brief.day.clone();
+                this.child(Button::new("today-seen").small().ghost().label(tr(cx, "work:brief.seen")).on_click(cx.listener(move |_, _, _, cx| {
+                    let day = day.clone();
                     Backend::run(cx, |core| async move {
-                        let _ = core.my_work().mark_brief_seen().await;
+                        let _ = core.my_work().mark_brief_seen(&day).await;
                     });
                 })))
             });
@@ -129,10 +131,14 @@ impl MyWorkView {
             .on_click(move |_, _, cx| {
                 let target = target.clone();
                 let answer = Backend::ask(cx, move |core| async move { core.my_work().open_today(target).await });
-                cx.spawn(async move |cx| {
-                    if let Ok(Some(url)) = answer.await {
+                cx.spawn(async move |cx| match answer.await {
+                    Ok(TodayOpened::Outside { url }) => {
                         cx.update(|cx| cx.open_url(&url));
                     }
+                    Ok(TodayOpened::Refused { code }) => {
+                        cx.update(|cx| crate::account::say_line(today_refusal_phrase(crate::lang::locale(cx), &code), cx));
+                    }
+                    _ => {}
                 })
                 .detach();
             })

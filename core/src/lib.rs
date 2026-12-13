@@ -151,7 +151,8 @@ pub use mywork::{
     can_drop, work_board, BoardAssignee, BoardCard, BoardColumn, BoardPr, BoardTag, BoardStatus, DropVerdict, BAD_TRANSITION, COLUMN_MISSING,
     day_and_month, due_label, empty_reason, filter_options, in_scope, AssigneeOption, work_groups, DueLabel, FilterOptions, MyWork, MyWorkState, OpenTask,
     ScopeKind, TaskFilter, WorkGroup, WorkLens, WorkRow, WorkScope, NOBODY, PRIORITIES,
-    today_sections, today_target, Brief, BriefCounts, BriefLine, BriefSections, TodaySection, TodayTarget,
+    today_refusal_phrase, today_sections, today_target, Brief, BriefCounts, BriefLine, BriefSections, TodayOpened, TodaySection, TodayTarget,
+    TODAY_DOC_UNSAVED, TODAY_ORG_GONE,
 };
 pub use mywork::{
     calendar_chips, calendar_tone, day_detail_opens_up, day_title, lane_open_by_default, month_start, month_title, month_view, tone_is_high, unscheduled,
@@ -330,6 +331,10 @@ pub(crate) struct Inner {
     /// El turno para renovar la sesión: ver `Core::refresh`.
     pub(crate) refreshing: tokio::sync::Mutex<()>,
     pub(crate) my_work: Mutex<MyWorkState>,
+    /// Who asked for the brief and when, and whose the brief on hand is:
+    /// see `MyWork::load_brief`.
+    pub(crate) brief_ask: Mutex<mywork::BriefAsk>,
+    pub(crate) brief_owner: Mutex<Option<String>>,
     pub(crate) orgs: Mutex<OrgsState>,
     pub(crate) tree: Mutex<TreeState>,
     pub(crate) docs: Mutex<DocsState>,
@@ -415,6 +420,8 @@ impl Core {
                 held: Mutex::new(None),
                 refreshing: tokio::sync::Mutex::new(()),
                 my_work: Mutex::new(MyWorkState::default()),
+                brief_ask: Mutex::new(mywork::BriefAsk::default()),
+                brief_owner: Mutex::new(None),
                 orgs: Mutex::new(OrgsState::default()),
                 tree: Mutex::new(TreeState::default()),
                 docs: Mutex::new(DocsState::default()),

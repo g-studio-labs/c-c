@@ -1085,6 +1085,10 @@
       "reviews": "Esperan tu revisión",
       "staleHandoff": "En curso con el handoff viejo",
       "basecampTeam": "Basecamp del equipo"
+    },
+    "refused": {
+      "orgGone": "No se puede abrir: esa tarea es de una organización en la que ya no estás.",
+      "docUnsaved": "No se puede abrir todavía: tienes documentación a medio escribir. Guárdala o descártala primero."
     }
   }
 }

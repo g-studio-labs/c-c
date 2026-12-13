@@ -192,6 +192,7 @@ impl Core {
         self.requests().clear();
         self.wall().clear();
         self.overview().clear();
+        self.my_work().clear();
         self.notes().clear();
         self.chat().clear();
         self.voice().clear();
@@ -223,6 +224,11 @@ impl Core {
         access_token: String,
         refresh_token: String,
     ) -> Result<(), ApiError> {
+        // Another person coming in without the previous one logging out:
+        // nothing of theirs stays on screen either.
+        if self.session().is_some_and(|before| before.id != session.id) {
+            self.my_work().clear();
+        }
         let result = self.keep(Held { session: session.clone(), access_token, refresh_token });
         self.inner.listener.session_changed(Some(session));
         result

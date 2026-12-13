@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::texts::{text, Locale};
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
@@ -98,6 +100,31 @@ pub enum TodayTarget {
     /// Outside cac: a Basecamp thread, a pull request, a CI run.
     External { url: String },
     Nowhere,
+}
+
+/// What following a line of «Hoy» came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum TodayOpened {
+    /// Opened inside the app, or nothing to open.
+    Here,
+    /// Open this address outside the app.
+    Outside { url: String },
+    /// It could not open; say why (`today_refusal_phrase`).
+    Refused { code: String },
+}
+
+/// A line's task lives in an organization this person no longer has.
+pub const TODAY_ORG_GONE: &str = "org-gone";
+/// Documentation is half written; leaving it is asked first.
+pub const TODAY_DOC_UNSAVED: &str = "doc-unsaved";
+
+/// Why a line of «Hoy» did not open, for whoever clicked it.
+pub fn today_refusal_phrase(locale: Locale, code: &str) -> String {
+    match code {
+        TODAY_DOC_UNSAVED => text(locale, "work:brief.refused.docUnsaved"),
+        _ => text(locale, "work:brief.refused.orgGone"),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
