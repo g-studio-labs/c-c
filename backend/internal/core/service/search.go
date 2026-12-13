@@ -414,3 +414,23 @@ func (s *SearchService) Misses(orgID string, unscoped bool, days int) ([]domain.
 	}
 	return s.repo.Misses(orgID, unscoped, time.Now().AddDate(0, 0, -days), 200)
 }
+
+// ResolveMisses: see domain.SearchMiss. Callers pass a hit from
+// SearchResults.ResolvingHit.
+func (s *SearchService) ResolveMisses(userID, orgID string, hit domain.SearchHit) error {
+	return s.repo.ResolveMisses(userID, orgID, hit, domain.MissResolveWindow)
+}
+
+// MapProposals: one proposed «Mapa» line per thing found after failing, with
+// every query that failed before finding it. The ones that landed on the map
+// itself are left out: the line already exists.
+func (s *SearchService) MapProposals(orgID string, unscoped bool, days int) ([]domain.MapProposal, error) {
+	if days <= 0 || days > 90 {
+		days = 30
+	}
+	rows, err := s.repo.ResolvedMisses(orgID, unscoped, time.Now().AddDate(0, 0, -days), 500)
+	if err != nil {
+		return nil, err
+	}
+	return domain.ProposeMapLines(rows), nil
+}

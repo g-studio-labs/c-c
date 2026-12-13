@@ -12,6 +12,7 @@ import (
 type SearchHandler interface {
 	Search(w http.ResponseWriter, r *http.Request)
 	Misses(w http.ResponseWriter, r *http.Request)
+	MapProposals(w http.ResponseWriter, r *http.Request)
 }
 
 // searcher: lo que el handler usa de service.SearchService. Interfaz para que
@@ -21,6 +22,8 @@ type searcher interface {
 	SearchOrgsWith(query string, orgIDs []string, userID string, limit int, opts domain.SearchOptions) (domain.SearchResults, error)
 	RecordMiss(userID, orgID, query, kind string) error
 	Misses(orgID string, unscoped bool, days int) ([]domain.SearchMissSummary, error)
+	ResolveMisses(userID, orgID string, hit domain.SearchHit) error
+	MapProposals(orgID string, unscoped bool, days int) ([]domain.MapProposal, error)
 }
 
 type searchHandler struct{ svc searcher }
@@ -67,6 +70,10 @@ func (h *searchHandler) Search(w http.ResponseWriter, r *http.Request) {
 	}
 	if agentFoundNothing(r.Context(), res) {
 		_ = h.svc.RecordMiss(user.UserID, missOrg(user, orgID), r.URL.Query().Get("q"), res.MissKind())
+	} else if domain.ViaFrom(r.Context()) == domain.ViaMCP {
+		if hit, ok := res.ResolvingHit(); ok {
+			_ = h.svc.ResolveMisses(user.UserID, missOrg(user, orgID), hit)
+		}
 	}
 	SendResult(w, http.StatusOK, domain.APIResponse[domain.SearchResults]{Success: true, Data: res})
 }
@@ -129,18 +136,9 @@ func missOrg(user *domain.ClaimsJWT, orgID string) string {
 // el texto de una puede ser de una tarea que quien pregunta no ve. Las que se
 // guardaron sin org sólo las ve un superadmin.
 func (h *searchHandler) Misses(w http.ResponseWriter, r *http.Request) {
-	user, ok := currentUser(r)
+	user, orgID, days, ok := missesReader(w, r)
 	if !ok {
-		SendErrorResponse(w, http.StatusUnauthorized, "Unauthorized", "no-claims")
 		return
-	}
-	orgID := r.URL.Query().Get("orgId")
-	days, _ := strconv.Atoi(r.URL.Query().Get("days"))
-	if !user.Superadmin {
-		if role, member := user.RoleInOrg(orgID); orgID == "" || !member || role != domain.OrgRoleAdmin {
-			SendErrorResponse(w, http.StatusForbidden, "Only an admin of the organization can read its failed searches", "insufficient-role")
-			return
-		}
 	}
 	out, err := h.svc.Misses(orgID, user.Superadmin, days)
 	if err != nil {
@@ -148,4 +146,38 @@ func (h *searchHandler) Misses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	SendResult(w, http.StatusOK, domain.APIResponse[[]domain.SearchMissSummary]{Success: true, Data: out})
+}
+
+// missesReader: who may read the team's failed searches, shared by Misses and
+// MapProposals. It answers the error itself when it refuses.
+func missesReader(w http.ResponseWriter, r *http.Request) (user *domain.ClaimsJWT, orgID string, days int, ok bool) {
+	user, ok = currentUser(r)
+	if !ok {
+		SendErrorResponse(w, http.StatusUnauthorized, "Unauthorized", "no-claims")
+		return
+	}
+	orgID = r.URL.Query().Get("orgId")
+	days, _ = strconv.Atoi(r.URL.Query().Get("days"))
+	if !user.Superadmin {
+		if role, member := user.RoleInOrg(orgID); orgID == "" || !member || role != domain.OrgRoleAdmin {
+			SendErrorResponse(w, http.StatusForbidden, "Only an admin of the organization can read its failed searches", "insufficient-role")
+			return user, orgID, days, false
+		}
+	}
+	return user, orgID, days, true
+}
+
+// MapProposals: GET /api/v1/search/map-proposals?orgId=&days=. Lines for the
+// «Mapa» that failed-then-resolved searches suggest. Proposals only.
+func (h *searchHandler) MapProposals(w http.ResponseWriter, r *http.Request) {
+	user, orgID, days, ok := missesReader(w, r)
+	if !ok {
+		return
+	}
+	out, err := h.svc.MapProposals(orgID, user.Superadmin, days)
+	if err != nil {
+		SendErrorResponse(w, http.StatusInternalServerError, "Failed to read the map proposals", err.Error())
+		return
+	}
+	SendResult(w, http.StatusOK, domain.APIResponse[[]domain.MapProposal]{Success: true, Data: out})
 }
