@@ -162,4 +162,6 @@ pub struct MyWorkState {
     /// Lo que pidió la última carga buena. Con eso `ensure_loaded` sabe si lo
     /// que hay ya responde a la pregunta.
     pub loaded_key: Option<String>,
+    /// Today's brief, if the server built one (command-and-control-601).
+    pub brief: Option<super::today::Brief>,
 }

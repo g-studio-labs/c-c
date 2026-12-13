@@ -10,6 +10,7 @@ pub mod board;
 pub mod calendar;
 pub mod filter;
 pub mod list;
+pub mod today;
 mod types;
 
 use std::sync::atomic::Ordering;
@@ -32,6 +33,7 @@ pub use calendar::{
 };
 pub use filter::{filter_options, AssigneeOption, matches_filter, FilterOptions, TaskFilter, NOBODY, PRIORITIES};
 pub use list::{day_and_month, due_label, empty_reason, work_groups, DueLabel, WorkGroup, WorkRow};
+pub use today::{today_sections, today_target, Brief, BriefCounts, BriefLine, BriefSections, TodaySection, TodayTarget};
 pub use types::{MyWorkState, OpenTask, ScopeKind, WorkLens, WorkScope};
 
 /// Un respiro antes de recargar.
@@ -299,6 +301,57 @@ impl MyWork {
             self.forget(task_id);
         }
         Ok(())
+    }
+
+    /// Today's brief. A failure leaves what was there: the brief is an
+    /// extra on top of the list, and the list does not wait for it.
+    pub async fn load_brief(&self) {
+        if let Ok(brief) = self.core.get_optional::<Brief>("/api/v1/me/brief").await {
+            self.update(|state| state.brief = brief);
+        }
+    }
+
+    /// «Visto»: marked here first, so the panel folds on the click.
+    pub async fn mark_brief_seen(&self) -> Result<(), ApiError> {
+        let Some(brief) = self.state().brief else { return Ok(()) };
+        if brief.seen_at.is_some() {
+            return Ok(());
+        }
+        self.update(|state| {
+            if let Some(b) = state.brief.as_mut() {
+                b.seen_at = Some(chrono::Utc::now().to_rfc3339());
+            }
+        });
+        let path = format!("/api/v1/me/brief/seen?day={}", brief.day);
+        let result = self.core.call_ok("POST", &path, Some(serde_json::json!({}))).await;
+        if result.is_err() {
+            self.load_brief().await;
+        }
+        result
+    }
+
+    /// Follows a line of «Hoy». Returns the address to open outside the app,
+    /// when it leads there.
+    pub async fn open_today(&self, target: TodayTarget) -> Option<String> {
+        match target {
+            TodayTarget::Request { code } => {
+                if self.core.requests().show(Some(code)) {
+                    self.core.requests().load().await;
+                }
+                None
+            }
+            TodayTarget::Task { task_id, org_id } => {
+                if self.core.orgs().state().current_org_id.as_deref() != Some(org_id.as_str()) && !self.core.switch_org(&org_id).await {
+                    return None;
+                }
+                self.core.overview().leave();
+                self.core.requests().leave();
+                self.core.tasks().open(&task_id).await;
+                None
+            }
+            TodayTarget::External { url } => Some(url),
+            TodayTarget::Nowhere => None,
+        }
     }
 
     /// Esa tarea ya no existe: fuera de aquí.

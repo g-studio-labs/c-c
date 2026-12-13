@@ -13,6 +13,7 @@
 use std::collections::BTreeSet;
 
 use cac_core::{
+    Brief,
     ChatLatest, ChatMessage, ChatUnread, DmMessage, DmReadEvent, DmSummary, InboxFeed, Person,
     IncomingRing, MeetToken, VoiceToken,
     can_transition, canonical_priority, clean_verdict_block, flow_for, open_subtasks_block, DocDecision, DocInfo, DocMark, DocPageView, DocTab, Flow, Goal, GoalDetail, OpenTask, Organization, Session, SpaceTree, TaskDetail,
@@ -94,6 +95,14 @@ fn the_goal_list_is_read_whole() {
     let goals: Vec<Goal> = fixture("goal_list.json").as_array().unwrap().iter().map(|goal| reads_every_field(goal)).collect();
     assert_eq!(goals.len(), 1);
     assert_eq!(goals[0].status, "active");
+}
+
+/// The brief of «Hoy», every section and every line field (command-and-control-601).
+#[test]
+fn a_brief_is_read_whole() {
+    let brief: Brief = reads_every_field(&fixture("day_brief.json"));
+    assert_eq!(brief.counts.ci_red, 1);
+    assert_eq!(brief.sections.reviews[0].class, Some(4));
 }
 
 #[test]
