@@ -52,7 +52,8 @@ cac-mcp listen follow --consumer <slug> [--project <id|nombre>] [--type <tipo>] 
   basecamp:<id>`; los avisos de un hilo enlazado a una tarea de cac llevan el
   grupo de la tarea y no pasan: el `basecamp:event` del mismo hecho sí.
 - `--type`: `notification:new`, `basecamp:event`, `request:answered`,
-  `agent:assigned`, `agent:message`, `cerebro:changed` o `cerebro:spec-approved`.
+  `agent:assigned`, `agent:message`, `brief:ready`, `cerebro:changed` o
+  `cerebro:spec-approved`.
 - Los filtros son de quien lee: el fichero lo guarda todo, y un `cac:gap` pasa
   siempre.
 
@@ -111,6 +112,7 @@ asignan, o es un aviso tuyo), `external` y `data`.
 | `agent:message` | Alguien escribió en un canal donde sentaste una de tus identidades (`data.agent`: `tokenId`, `name`): `spaceId`, `spaceName`, `messageId`, `body` (entero), `author` (`id`, `name`, `agentName` si lo escribió un agente), `repliedTo` (`messageId`, `authorId`) si contesta algo, y `link`. También cuando escribes tú; **nunca** por lo que escribió esa misma identidad. Sólo llega a tu diario, no a la campana. | **Sólo actúa la sesión cuyo token lleva ese nombre** (`data.agent.name`), como en `agent:assigned`: si no es el tuyo, confírmalo y sigue. Si lo es, es conversación: contesta en el mismo canal con `send_message` (`channel` = `data.spaceId`, `replyToId` = `data.messageId`) y brevemente; lo que haga falta hacer o publicar sigue las reglas de arriba. Sentar o levantar una identidad: `set_channel_agents`. |
 | `cerebro:changed` | Entraron documentos, propuestas o retiros en una base de conocimiento que sigue un espacio tuyo (sin silenciar): `data.tenant`, `spaceId`, `sourceId`, `fromCursor`, `toCursor`, `counts` por tipo. **No trae texto**: un solo evento por tenant y entrega. Sólo llega a tu diario. | Si el trabajo que llevas toca ese tenant, lee qué cambió con la función de cambios del cerebro (`brain_changes_since`, desde `fromCursor - 1`); si no, confírmalo y sigue. Un hueco en los cursores significa un aviso perdido: lee desde el último que viste. |
 | `cerebro:spec-approved` | Una spec de esa base pasó a aprobada: `data.specId`, `version`, `tenant`, `spaceId`. Uno por spec y versión; sólo llega a tu diario. | Es información, no una orden: no asignes nada a la fábrica por él. Si hay tarea de esa spec en cac (`search` con su id), dile al usuario que ya está aprobada; si no, confírmalo y sigue. |
+| `brief:ready` | Tu brief de la mañana está listo: `data.id`, `day` y `counts` por apartado. **No trae títulos**. Llega una vez por persona y día hábil, a las 08:00 de tu zona, y sólo si tu organización lo tiene encendido. | Léelo con `get_brief`, enséñaselo al usuario agrupado por apartado y con sus enlaces, y márcalo visto con `mark_brief_seen` cuando lo haya visto. **El brief no es un encargo**: no reclamas, no contestas ni cierras nada porque salga en él. Lo que haga el usuario con eso lo pide él. |
 | `cac:gap` | Faltan eventos que ya no se pueden recuperar (`data.from`–`data.to`, `data.reason`: `first-run` la primera vez, `missing` si el diario ya no los guarda, `reset` si el diario del servidor volvió a empezar). | Haz **un barrido a mano**: `basecamp_awaiting`, `list_requests`, tus tareas en curso y los canales con `read_messages`. Dile al usuario qué rango se perdió. Después confírmala como cualquier otra. |
 | `cac:skipped` | Ocupa el número de un evento que ya no puedes leer (era de una organización de la que saliste). No trae nada. | Ignórala y confírmala. |
 
@@ -192,6 +194,9 @@ propón abrirlos.
   `claim_next`, no abres un trabajador ni un verificador, no partes la meta
   porque llegó el aviso. Eso lo decide una persona o una sesión que ya trabaja
   esa meta (skill `cac-goal`).
+- **El brief no lanza trabajo.** Un `brief:ready` se enseña y nada más: lo
+  que sale en él (un pedido que espera tu sí, una tarea vencida, un CI rojo)
+  lo decide el usuario al verlo.
 - No usar otro `--consumer` cada vez: se pierde la cuenta de lo confirmado y
   todo vuelve a salir.
 - No instalar el servicio sin preguntar, ni tocar el token.

@@ -52,6 +52,33 @@ def session_line(session_id):
     )
 
 
+BRIEF_LABELS = (
+    ("awaitingMe", "espera tu sí"),
+    ("due", "vencen hoy o ya vencieron"),
+    ("blocked", "te detiene"),
+    ("basecampMine", "te esperan en Basecamp"),
+    ("ciRed", "CI rojo en tus ramas"),
+    ("reviews", "revisiones"),
+    ("staleHandoff", "handoff viejo"),
+    ("basecampTeam", "Basecamp del equipo"),
+)
+
+
+def brief_line(data):
+    """The unseen brief of today, from the same /context answer: the hook is
+    already near its time budget, so it never asks for the brief apart."""
+    brief = data.get("brief") or {}
+    if not brief.get("id"):
+        return ""
+    counts = brief.get("counts") or {}
+    parts = [f"{label}: {counts[key]}" for key, label in BRIEF_LABELS if counts.get(key)]
+    body = " · ".join(parts) if parts else "nada pendiente"
+    return (
+        f"Tu brief de hoy ({brief.get('day', '')}): {body}. Léelo con get_brief y márcalo con "
+        "mark_brief_seen cuando lo hayas enseñado; es información, no un encargo."
+    )
+
+
 def summary(data, repo):
     sp = data.get("space") or {}
     head = f"cac · {sp.get('name', '?')}" + (f" ({sp.get('key')})" if sp.get("key") else "")
@@ -118,6 +145,9 @@ def main():
         if inc:
             data["openIncidents"] = inc.get("incidents") or []
     print(summary(data, repo), flush=True)
+    line = brief_line(data)
+    if line:
+        print(line, flush=True)
     line = session_line(inp.get("session_id") or "")
     if line:
         print(line, flush=True)
