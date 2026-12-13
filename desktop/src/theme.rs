@@ -557,15 +557,15 @@ mod tests {
             gpui_kit::init(cx);
             apply(ThemeMode::Dark, cx);
             let theme = cx.theme();
-            assert_eq!(theme.background, Hsla::from(rgb(0x08090A)));
+            assert_eq!(theme.background, Hsla::from(rgb(0x0B0C0E)));
             assert_eq!(theme.button_primary, Hsla::from(rgb(0x2DD4BF)));
             // Lo que el botón pinta de verdad, que GPUI Kit guarda aparte.
             assert_eq!(theme.tokens.button_primary.color, Hsla::from(rgb(0x2DD4BF)));
-            assert_eq!(theme.tokens.sidebar.color, Hsla::from(rgb(0x0C0E10)));
+            assert_eq!(theme.tokens.sidebar.color, Hsla::from(rgb(0x111317)));
             assert_eq!(theme.button_primary_foreground, Hsla::from(rgb(0x08090A)));
             assert_eq!(theme.group_box, Hsla::from(rgb(0x14171A)));
-            assert_eq!(theme.danger, Hsla::from(rgb(0xF43F5E)));
-            assert_eq!(theme.sidebar, Hsla::from(rgb(0x0C0E10)));
+            assert_eq!(theme.danger, Hsla::from(rgb(0xFB7185)));
+            assert_eq!(theme.sidebar, Hsla::from(rgb(0x111317)));
 
             apply(ThemeMode::Light, cx);
             let theme = cx.theme();
