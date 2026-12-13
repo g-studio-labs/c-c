@@ -12214,8 +12214,11 @@ mod tests {
     /// salir de la máquina: `get` no mira el esquema, eso lo hace
     /// `vet_destination` antes.
     fn local_server(ip: &str, port: u16, reply: Vec<u8>) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        serve(std::net::TcpListener::bind((ip, port)).unwrap(), reply)
+    }
+
+    fn serve(listener: std::net::TcpListener, reply: Vec<u8>) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
         use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind((ip, port)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
         let log = seen.clone();
@@ -12249,8 +12252,17 @@ mod tests {
     /// vuelve a resolver el nombre por su cuenta al conectar.
     #[test]
     fn the_real_transport_connects_to_the_checked_ip_not_to_what_the_name_resolves_to_now() {
-        let (port, checked) = local_server("127.0.0.2", 0, ok_reply(PNG));
-        let (_, rebound) = local_server("127.0.0.1", port, ok_reply(b"intranet"));
+        // A port free on 127.0.0.2 can be taken on 127.0.0.1 by a test running
+        // alongside, so the pair is picked together.
+        let (checked_listener, rebound_listener) = loop {
+            let a = std::net::TcpListener::bind(("127.0.0.2", 0)).unwrap();
+            let port = a.local_addr().unwrap().port();
+            if let Ok(b) = std::net::TcpListener::bind(("127.0.0.1", port)) {
+                break (a, b);
+            }
+        };
+        let (port, checked) = serve(checked_listener, ok_reply(PNG));
+        let (_, rebound) = serve(rebound_listener, ok_reply(b"intranet"));
         let url = reqwest::Url::parse(&format!("http://localhost:{port}/a.png")).unwrap();
         let got = (real_net().get)(&url, "127.0.0.2".parse().unwrap(), 1024);
         assert!(matches!(&got, Ok(Hop::Body(b)) if b == PNG), "{:?}", got.as_ref().map(|_| ()));
