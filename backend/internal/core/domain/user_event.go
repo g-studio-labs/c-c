@@ -55,7 +55,7 @@ const (
 var JournalEventTypes = []string{
 	UserEventNotification, UserEventBasecamp, RequestAnsweredEvent, UserEventAgentAssigned,
 	UserEventAgentMessage, UserEventCerebroChanged, UserEventCerebroSpecApproved,
-	UserEventGap, UserEventSkipped,
+	UserEventBriefReady, UserEventGap, UserEventSkipped,
 }
 
 // Retención del diario.
