@@ -96,6 +96,9 @@ spec:
             value: /call
         - path:
             type: PathPrefix
+            value: /desktop-authorize
+        - path:
+            type: PathPrefix
             value: /chat
         - path:
             type: PathPrefix
