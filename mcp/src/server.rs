@@ -3368,6 +3368,26 @@ fn tool_defs() -> Value {
             }
         },
         {
+            "name": "get_brief",
+            "description": "The morning brief of the person this token belongs to. The server builds it without AI at 08:00 in their timezone on business days, once per person and day, from the organizations that turned it on. Sections, each line with its link: `due` (overdue or due today), `staleHandoff` (in progress with a handoff older than two business days), `awaitingMe` (open requests waiting on this person, with code and class), `blocked` (what blocks their tasks and who has it, and their open requests to others), `basecampMine` (Basecamp threads linked to their tasks), `basecampTeam`, `ciRed` (the last run failed on the branch of one of their tasks) and `reviews`. `counts` are the real totals; a section shows at most seven lines. `brief: null` when that day has none (a weekend, before 08:00, or the organization has it off). Only your own brief: nobody reads someone else's. Read-only: reading does not mark it seen. The brief is information, not an assignment: show it to the person and act only on what they ask.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "day": { "type": "string", "description": "Optional. YYYY-MM-DD; today in the person's timezone if left out." }
+                }
+            }
+        },
+        {
+            "name": "mark_brief_seen",
+            "description": "Mark the person's brief of a day as seen, so the session start stops announcing it. Call it only after showing the brief to the person. Answers `seen: false` when there was no brief or it was already seen. Needs `tasks:write`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "day": { "type": "string", "description": "Optional. YYYY-MM-DD; today in the person's timezone if left out." }
+                }
+            }
+        },
+        {
             "name": "basecamp_mark_person",
             "description": "Mark (or unmark) a Basecamp person as «no reply expected»: what they say stops counting in `basecamp_awaiting`: it neither opens nor closes a thread (someone who left, an account that only posts). Marking clears right away what was awaiting because their word was the last outsider's; unmarking does not reopen anything until they speak again or the next backfill. It changes cac's shared state that the whole team reads: ASK THE USER FIRST. Needs an admin of the organization and a token with `tasks:manage`. `personId` is Basecamp's, as `basecamp_people` shows it.",
             "inputSchema": {
@@ -6254,6 +6274,16 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             Ok(out)
         }
 
+        "get_brief" => {
+            let data = api_get(cfg, &brief_path("/api/v1/me/brief", args))?;
+            Ok(json!({ "brief": data }))
+        }
+
+        "mark_brief_seen" => {
+            let data = api_post(cfg, &brief_path("/api/v1/me/brief/seen", args), json!({}))?;
+            Ok(json!({ "seen": data["seen"].as_bool().unwrap_or(false) }))
+        }
+
         "basecamp_people" => {
             let org = arg_str(args, "orgId").ok_or("orgId is required")?;
             let data = api_get(cfg, &format!("/api/v1/organizations/{}/basecamp/people", urlencode(&org)))?;
@@ -8883,6 +8913,13 @@ fn pin_task(cfg: &Cfg, id: &str) -> Result<(String, String, String), String> {
     let task_id = task["id"].as_str().ok_or("no task with that id or ref")?.to_string();
     let field = |key: &str| task[key].as_str().unwrap_or_default().to_string();
     Ok((task_id, field("spaceId"), field("orgId")))
+}
+
+fn brief_path(base: &str, args: &Value) -> String {
+    match arg_str(args, "day") {
+        Some(d) => format!("{base}?day={}", urlencode(&d)),
+        None => base.to_string(),
+    }
 }
 
 fn is_read_only(name: &str) -> bool {
@@ -14653,11 +14690,14 @@ mod tests {
             "`data.kind`\nempieza por `basecamp:`",
             "un LaunchAgent de launchd en macOS",
             "La sesión nunca lo marca por su cuenta",
+            "| `brief:ready` |",
+            "**El brief no es un encargo**",
+            "**El brief no lanza trabajo.**",
         ] {
             assert!(LISTEN_SKILL.contains(needle), "la skill de escuchar ya no dice {needle}");
         }
         let defs = tool_defs();
-        for t in ["basecamp_awaiting", "get_task", "get_request", "read_messages", "create_request", "list_requests", "install_listener", "list_doc_page_responses", "wait_doc_responses", "reply_doc_point", "set_doc_point"] {
+        for t in ["basecamp_awaiting", "get_task", "get_request", "read_messages", "create_request", "list_requests", "install_listener", "list_doc_page_responses", "wait_doc_responses", "reply_doc_point", "set_doc_point", "get_brief", "mark_brief_seen"] {
             assert!(LISTEN_SKILL.contains(&format!("`{t}`")), "la skill ya no nombra {t}");
             assert!(defs.as_array().unwrap().iter().any(|d| d["name"] == t), "la skill nombra {t}, que no existe");
         }
@@ -15134,6 +15174,40 @@ mod tests {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 1, "con orgId no se pregunta por las demás");
         assert_eq!(seen[0].1, "/api/v1/organizations/org-9/basecamp/awaiting");
+    }
+
+    /// The brief is only ever the token owner's: no tool argument names a
+    /// person, `get_brief` only reads, and `mark_brief_seen` is the one write.
+    /// Breaks it catches: a person parameter, marking seen on read, a wrong
+    /// path, dropping `day`, or reporting `seen` the server did not say.
+    #[test]
+    fn the_brief_is_read_for_the_token_owner_and_only_marked_seen_on_request() {
+        let defs = annotate(tool_defs());
+        assert_eq!(tool(&defs, "get_brief")["annotations"]["readOnlyHint"], json!(true));
+        assert_eq!(tool(&defs, "mark_brief_seen")["annotations"]["readOnlyHint"], json!(false));
+        for t in ["get_brief", "mark_brief_seen"] {
+            let props = tool(&defs, t)["inputSchema"]["properties"].as_object().unwrap().clone();
+            assert_eq!(props.keys().collect::<Vec<_>>(), ["day"], "{t} only takes the day");
+            assert!(!LOCAL_TOOLS.contains(&t));
+        }
+
+        let (cfg, seen) = fake_cac(|m, path, _| match (m, path) {
+            ("GET", "/api/v1/me/brief") => json!({ "id": "b-1", "counts": { "due": 2 } }),
+            ("GET", "/api/v1/me/brief?day=2026-12-14") => Value::Null,
+            ("POST", "/api/v1/me/brief/seen?day=2026-12-14") => json!({ "seen": true }),
+            ("POST", "/api/v1/me/brief/seen") => json!({ "seen": false }),
+            _ => json!({ "__status": 404, "error": "not-found" }),
+        });
+        let today = call_tool(&cfg, "get_brief", &json!({})).unwrap();
+        assert_eq!(today["brief"]["id"], "b-1", "{today}");
+        let none = call_tool(&cfg, "get_brief", &json!({ "day": "2026-12-14" })).unwrap();
+        assert_eq!(none["brief"], Value::Null, "{none}");
+        assert!(seen.lock().unwrap().iter().all(|(m, _, _)| m == "GET"), "reading the brief writes nothing");
+
+        let marked = call_tool(&cfg, "mark_brief_seen", &json!({ "day": "2026-12-14" })).unwrap();
+        assert_eq!(marked, json!({ "seen": true }));
+        let again = call_tool(&cfg, "mark_brief_seen", &json!({})).unwrap();
+        assert_eq!(again, json!({ "seen": false }));
     }
 
     /// `basecamp_backfill` lanza la carga **en ensayo** si no se le pide

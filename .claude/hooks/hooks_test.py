@@ -191,6 +191,31 @@ class Hooks(unittest.TestCase):
         self.assertIn("cc-7", r.stdout)
         self.assertNotIn("Autoridad", r.stdout, "en off el hook calla")
 
+    def test_session_tells_the_unseen_brief_from_the_same_context_answer(self):
+        """The brief comes in the /context answer the hook already asks for:
+        one line with the non-zero counts, nothing without a brief, and no
+        second request. Breaks it catches: fetching /me/brief apart, printing
+        zero counts, or speaking when there is no brief."""
+        ctx = {"space": {"name": "cac"}, "inProgress": []}
+        ANSWERS["/api/v1/context?repo=guz-studio%2Fcac"] = (200, ctx)
+        r = run_hook("cac-session", {"cwd": self.repo}, self.env)
+        self.assertNotIn("brief", r.stdout)
+
+        GETS.clear()
+        ANSWERS["/api/v1/context?repo=guz-studio%2Fcac"] = (200, dict(ctx, brief={
+            "id": "b-1", "day": "2026-12-14",
+            "counts": {"awaitingMe": 3, "due": 1, "blocked": 0, "basecampMine": 2, "ciRed": 0},
+        }))
+        r = run_hook("cac-session", {"cwd": self.repo}, self.env)
+        lines = [l for l in r.stdout.splitlines() if "brief" in l]
+        self.assertEqual(len(lines), 1, r.stdout)
+        self.assertIn("Tu brief de hoy (2026-12-14): espera tu sí: 3 · vencen hoy o ya vencieron: 1 · "
+                      "te esperan en Basecamp: 2.", lines[0])
+        self.assertNotIn("te detiene", lines[0], "a zero count is left out")
+        self.assertIn("get_brief", lines[0])
+        self.assertFalse([g for g in GETS if "/brief" in g], GETS)
+        self.assertEqual(len([g for g in GETS if g.startswith("/api/v1/context")]), 1, GETS)
+
     def test_session_summary_is_out_before_the_mode_is_asked(self):
         """Si la consulta del modo tarda, el resumen ya salió y el hook termina
         en el plazo corto. Rotura que atrapa: imprimir todo al final (el
