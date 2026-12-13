@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -390,6 +391,54 @@ type SearchMiss struct {
 	// Rows from before the column read as none.
 	Kind      string    `gorm:"type:varchar(16);not null;default:'none'" json:"kind"`
 	CreatedAt time.Time `gorm:"index" json:"createdAt"`
+	// Resolved*: what the same person's next successful search found (see
+	// MissResolveWindow). There is no session on the wire, so «the same
+	// session» is the same person within the window; it only feeds proposals.
+	ResolvedAt    *time.Time `json:"resolvedAt,omitempty"`
+	ResolvedKind  string     `gorm:"type:varchar(16);not null;default:''" json:"resolvedKind,omitempty"`
+	ResolvedID    string     `gorm:"type:varchar(64);not null;default:''" json:"resolvedId,omitempty"`
+	ResolvedTitle string     `gorm:"type:varchar(200);not null;default:''" json:"resolvedTitle,omitempty"`
+	ResolvedLink  string     `gorm:"type:varchar(400);not null;default:''" json:"resolvedLink,omitempty"`
+}
+
+// MissResolveWindow: how long after a failed search a successful one from the
+// same person still counts as what they were looking for.
+const MissResolveWindow = 30 * time.Minute
+
+// MapProposal: a line for the «Mapa» that a failed-then-resolved search
+// suggests. Only a proposal: nothing writes the map by itself (decision
+// af82cc9e); the session or the person decides. Queries are what was asked
+// before finding it; Hit is where it was found.
+type MapProposal struct {
+	Queries []string  `json:"queries"`
+	Count   int       `json:"count"`
+	LastAt  time.Time `json:"lastAt"`
+	Hit     SearchHit `json:"hit"`
+	// What and Where are the arguments of remember as:"map"; the task is the
+	// one that produced the thing, which only the proposer's reader knows.
+	What  string `json:"what"`
+	Where string `json:"where"`
+}
+
+// MapTitle is the title of the page a map line goes to: a hit on it needs no
+// new line.
+const MapTitle = "Mapa"
+
+// ResolvingHit: the hit of a successful agent search worth proposing: the first
+// doc or task found by the words (not by meaning alone). Notes are private and
+// a map is shared, so they never qualify.
+func (r SearchResults) ResolvingHit() (SearchHit, bool) {
+	if r.Partial || r.MissKind() != "" {
+		return SearchHit{}, false
+	}
+	for _, list := range [][]SearchHit{r.Docs, r.Tasks} {
+		for _, h := range list {
+			if h.Match != BranchSemantic {
+				return h, true
+			}
+		}
+	}
+	return SearchHit{}, false
 }
 
 // SearchMissSummary: una consulta fallida, con cuántas veces y la última.
@@ -455,4 +504,46 @@ func SubtaskWhere(list string, parentSeq int, parentTitle string) string {
 		t = append(t[:SubtaskMaxParentTitle], '…')
 	}
 	return fmt.Sprintf("%s › #%d %s", list, parentSeq, string(t))
+}
+
+// ProposeMapLines groups resolved misses (newest first) by what resolved them.
+// Same query twice counts twice but is listed once.
+func ProposeMapLines(rows []SearchMiss) []MapProposal {
+	out := []MapProposal{}
+	at := map[string]int{}
+	for _, m := range rows {
+		if m.ResolvedID == "" || m.ResolvedTitle == MapTitle {
+			continue
+		}
+		key := m.ResolvedKind + "|" + m.ResolvedID
+		i, ok := at[key]
+		if !ok {
+			i = len(out)
+			at[key] = i
+			out = append(out, MapProposal{
+				LastAt: m.CreatedAt,
+				Hit:    SearchHit{Kind: SearchKind(m.ResolvedKind), ID: m.ResolvedID, Title: m.ResolvedTitle, Link: m.ResolvedLink, OrgID: m.OrgID},
+				Where:  m.ResolvedLink,
+			})
+		}
+		out[i].Count++
+		q := strings.ToLower(strings.TrimSpace(m.Query))
+		if !containsString(out[i].Queries, q) {
+			out[i].Queries = append(out[i].Queries, q)
+		}
+	}
+	for i := range out {
+		out[i].What = out[i].Hit.Title + " (searched as: " + strings.Join(out[i].Queries, "; ") + ")"
+	}
+	sort.SliceStable(out, func(a, b int) bool { return out[a].Count > out[b].Count })
+	return out
+}
+
+func containsString(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }
