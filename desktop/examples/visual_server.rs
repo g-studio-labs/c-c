@@ -153,6 +153,19 @@ async fn run() {
         get("/api/v1/docs/space/a/pages").respond_with(ok(json!([]))),
         get("/api/v1/goals").and(query_param("space", "a")).respond_with(ok(json!([ana_goal, other_goal]))),
         get(&format!("/api/v1/goals/{GOAL_ID}")).respond_with(ok(goal_detail)),
+        // «Hoy» on top of «Mi trabajo» (command-and-control-601).
+        get("/api/v1/me/brief").respond_with(ok(json!({
+            "id": "b1", "day": "2026-12-14", "builtAt": "2026-12-14T14:00:00Z",
+            "counts": { "due": 1, "staleHandoff": 0, "awaitingMe": 9, "blocked": 1, "basecampMine": 1, "basecampTeam": 0, "ciRed": 1, "reviews": 0 },
+            "sections": {
+                "awaitingMe": [{ "orgId": "o1", "code": "Q-7", "title": "Approve the release notes", "who": "Agente" }],
+                "due": [{ "orgId": "o1", "taskId": TASK_ID, "ref": "cc-12", "title": "Ship the backend", "due": "2026-12-14" }],
+                "blocked": [{ "orgId": "o1", "taskId": TASK_ID, "ref": "cc-9", "title": "Rotate the database password", "who": "Luis" }],
+                "basecampMine": [{ "orgId": "o1", "taskId": TASK_ID, "ref": "cc-12", "title": "Launch date question", "link": "https://example.test/thread" }],
+                "ciRed": [{ "orgId": "o1", "taskId": TASK_ID, "ref": "cc-12", "title": "c-c · cc-12-api · backend", "link": "https://example.test/run" }],
+                "staleHandoff": null, "basecampTeam": null, "reviews": null
+            }
+        }))),
         get("/api/v1/tasks/").respond_with(ok(json!([task]))),
         get(&format!("/api/v1/tasks/{TASK_ID}")).respond_with(ok(detail)),
         Mock::given(method("GET")).and(path_regex("^/api/v1/task-lists/[^/]+/statuses$")).respond_with(ok(json!([column]))),

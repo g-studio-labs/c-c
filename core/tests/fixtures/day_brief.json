@@ -1,0 +1,138 @@
+{
+  "id": "b1",
+  "day": "2026-12-14",
+  "builtAt": "2026-12-14T14:00:00Z",
+  "seenAt": "2026-12-14T15:30:00Z",
+  "counts": {
+    "due": 1,
+    "staleHandoff": 1,
+    "awaitingMe": 1,
+    "blocked": 1,
+    "basecampMine": 1,
+    "basecampTeam": 1,
+    "ciRed": 1,
+    "reviews": 1
+  },
+  "sections": {
+    "due": [
+      {
+        "orgId": "o1",
+        "taskId": "t1",
+        "ref": "cc-7",
+        "code": "Q-12",
+        "class": 4,
+        "title": "due",
+        "link": "https://example.test/x",
+        "who": "Bea",
+        "since": "2026-12-10T15:00:00Z",
+        "due": "2026-12-14",
+        "overdue": true
+      }
+    ],
+    "staleHandoff": [
+      {
+        "orgId": "o1",
+        "taskId": "t1",
+        "ref": "cc-7",
+        "code": "Q-12",
+        "class": 4,
+        "title": "stale",
+        "link": "https://example.test/x",
+        "who": "Bea",
+        "since": "2026-12-10T15:00:00Z",
+        "due": "2026-12-14",
+        "overdue": true
+      }
+    ],
+    "awaitingMe": [
+      {
+        "orgId": "o1",
+        "taskId": "t1",
+        "ref": "cc-7",
+        "code": "Q-12",
+        "class": 4,
+        "title": "awaiting",
+        "link": "https://example.test/x",
+        "who": "Bea",
+        "since": "2026-12-10T15:00:00Z",
+        "due": "2026-12-14",
+        "overdue": true
+      }
+    ],
+    "blocked": [
+      {
+        "orgId": "o1",
+        "taskId": "t1",
+        "ref": "cc-7",
+        "code": "Q-12",
+        "class": 4,
+        "title": "blocked",
+        "link": "https://example.test/x",
+        "who": "Bea",
+        "since": "2026-12-10T15:00:00Z",
+        "due": "2026-12-14",
+        "overdue": true
+      }
+    ],
+    "basecampMine": [
+      {
+        "orgId": "o1",
+        "taskId": "t1",
+        "ref": "cc-7",
+        "code": "Q-12",
+        "class": 4,
+        "title": "mine",
+        "link": "https://example.test/x",
+        "who": "Bea",
+        "since": "2026-12-10T15:00:00Z",
+        "due": "2026-12-14",
+        "overdue": true
+      }
+    ],
+    "basecampTeam": [
+      {
+        "orgId": "o1",
+        "taskId": "t1",
+        "ref": "cc-7",
+        "code": "Q-12",
+        "class": 4,
+        "title": "team",
+        "link": "https://example.test/x",
+        "who": "Bea",
+        "since": "2026-12-10T15:00:00Z",
+        "due": "2026-12-14",
+        "overdue": true
+      }
+    ],
+    "ciRed": [
+      {
+        "orgId": "o1",
+        "taskId": "t1",
+        "ref": "cc-7",
+        "code": "Q-12",
+        "class": 4,
+        "title": "ci",
+        "link": "https://example.test/x",
+        "who": "Bea",
+        "since": "2026-12-10T15:00:00Z",
+        "due": "2026-12-14",
+        "overdue": true
+      }
+    ],
+    "reviews": [
+      {
+        "orgId": "o1",
+        "taskId": "t1",
+        "ref": "cc-7",
+        "code": "Q-12",
+        "class": 4,
+        "title": "review",
+        "link": "https://example.test/x",
+        "who": "Bea",
+        "since": "2026-12-10T15:00:00Z",
+        "due": "2026-12-14",
+        "overdue": true
+      }
+    ]
+  }
+}

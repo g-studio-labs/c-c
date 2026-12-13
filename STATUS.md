@@ -26,8 +26,18 @@ también salta al guardar una página fijada), el panel en el Resumen de la
 nativa (fijados y «trabajando ahora»), fijar desde la cabecera de una tarea y
 el menú de una página, y `pin_item`/`unpin_item` en el MCP. La web, después.
 
+**13-dic, el brief de la mañana, encendido y en la nativa**
+(command-and-control-601, fases 2 y 3). Encendido en producción para la org
+G Studio (`organizations_bk_601`; la vuelta atrás, en la tarea). MCP:
+`get_brief` y `mark_brief_seen`; `cac-listen` enseña `brief:ready` sin
+actuar; el hook de arranque dice las cuentas del brief sin ver (`cac-hooks
+v9`). Nativa: «Hoy» encima de la lista de «Mi trabajo» (`core/src/mywork/today.rs`,
+`desktop/src/today.rs`), con los apartados no vacíos en orden fijo, un pedido
+que abre «Por atender» y «Visto». Faltan las fases 4 (cierre del día) y 5
+(reporte a TCG).
+
 **1-dic, el brief de la mañana en el backend** (command-and-control-601,
-fase 1), en la rama `command-and-control-601-p1`. `day_briefs` (uno por
+fase 1), ya en `main` y desplegado. `day_briefs` (uno por
 persona, día y tipo), `users.timezone`, `organizations.daily_brief` (apagado),
 el armador cada 5 min en cada réplica (`service/brief.go`, 08:00 locales,
 días hábiles), `GET /me/brief`, `POST /me/brief/seen` y el campo `brief` de
