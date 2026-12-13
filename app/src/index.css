@@ -171,28 +171,28 @@
     /* Obsidiana y menta (13-12): tinta casi negra, un solo acento menta para lo
        que se toca, y «sano» en verde aparte. Los #RRGGBBAA llevan su alfa: el
        hover es blanco al 4 %, los bordes blanco al 6-9 %. */
-    --background: #08090A;
+    --background: #1A1D21;
     --foreground: #F3F4F6;
-    --card: #14171A;
+    --card: #22262B;
     --card-foreground: #F3F4F6;
     /* Lo que flota (menús, diálogos) va en la capa levantada: con el mismo
        gris que la tarjeta de debajo, un menú abierto no se despegaba. */
-    --popover: #1B1F24;
+    --popover: #2A2F35;
     --popover-foreground: #F3F4F6;
     --primary: #2DD4BF;
     --primary-foreground: #08090A;
-    --secondary: #1B1F24;
+    --secondary: #2A2F35;
     --secondary-foreground: #F3F4F6;
-    --muted: #1B1F24;
-    --muted-foreground: #7A7A83;
+    --muted: #2A2F35;
+    --muted-foreground: #94949E;
     --accent: #FFFFFF0A;
     --accent-foreground: #F3F4F6;
-    --destructive: #F43F5E;
+    --destructive: #FB7185;
     --border: #FFFFFF17;
     --input: #FFFFFF17;
     --ring: #2DD4BF66;
 
-    --sidebar: #0C0E10;
+    --sidebar: #15181B;
     --sidebar-foreground: #F3F4F6;
     --sidebar-primary: #2DD4BF;
     --sidebar-primary-foreground: #08090A;
@@ -210,7 +210,7 @@
     --chart-3: #3B82F6;
     --chart-4: #22C55E;
     --chart-5: #F59E0B;
-    --error: #F43F5E;
+    --error: #FB7185;
 
     --sunken: #0C0E10;
     --raised: #1B1F24;
