@@ -4092,6 +4092,12 @@ mod tests {
             kept.runbook = "## Desplegar\n\nCon cuidado.".into();
         }
         let (window, _) = open_without_waiting(&server, 1400., cx);
+        // A click before the document arrives is undone by its load, which
+        // opens on the summary.
+        wait_until(cx, "llega el documento", |cx| cx.update(|cx| {
+            let docs = &Backend::snapshot(cx).read(cx).docs;
+            !docs.tabs.is_empty() && !docs.loading
+        }));
         click(window, "doc-tab-runbook", cx);
         wait_until(cx, "se lee el runbook", |cx| on_screen(window, "doc-body", cx));
         assert!(!on_screen(window, "doc-templates", cx));
