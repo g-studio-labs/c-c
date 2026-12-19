@@ -7,6 +7,7 @@ import (
 	"github.com/guz-studio/cac/backend/internal/adapters/embedder"
 	"github.com/guz-studio/cac/backend/internal/adapters/handler"
 	"github.com/guz-studio/cac/backend/internal/adapters/middleware"
+	"github.com/guz-studio/cac/backend/internal/core/domain"
 	"github.com/guz-studio/cac/backend/internal/core/events"
 	"github.com/guz-studio/cac/backend/internal/core/repository"
 	"github.com/guz-studio/cac/backend/internal/core/service"
@@ -36,8 +37,8 @@ func InitNotificationRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, push *serv
 	// Qué herramientas usan los agentes y si lo que les enseñan los hooks se
 	// abre (command-and-control-347).
 	usage := repository.NewAgentUsageRepository(db)
-	middleware.UseAgentCallRecorder(func(userID, tool, callID, target string) {
-		_ = usage.RecordCall(userID, tool, callID, target)
+	middleware.UseAgentCallRecorder(func(userID, tool, callID, target string, meta domain.AgentCallMeta) {
+		_ = usage.RecordCall(userID, tool, callID, target, meta)
 	})
 	agents := handler.NewAgentUsageHandler(usage)
 	r.Route("/api/v1/agents", func(r chi.Router) {
