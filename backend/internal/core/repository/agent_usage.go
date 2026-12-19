@@ -18,13 +18,22 @@ func NewAgentUsageRepository(db *gorm.DB) *AgentUsageRepository { return &AgentU
 
 // RecordCall apunta una llamada. La misma `callID` otra vez —la siguiente
 // petición de la misma herramienta— no suma.
-func (r *AgentUsageRepository) RecordCall(userID, tool, callID, target string) error {
+func (r *AgentUsageRepository) RecordCall(userID, tool, callID, target string, meta domain.AgentCallMeta) error {
 	tool, target = domain.NormalizeAgentTool(tool), domain.NormalizeAgentTarget(target)
 	if userID == "" || tool == "" || callID == "" || len(callID) > 64 {
 		return nil
 	}
 	return r.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "call_id"}}, DoNothing: true}).
-		Create(&domain.AgentCall{ID: uuid.NewString(), CallID: callID, UserID: userID, Tool: tool, Target: target}).Error
+		Create(&domain.AgentCall{
+			ID:             uuid.NewString(),
+			CallID:         callID,
+			UserID:         userID,
+			Tool:           tool,
+			Target:         target,
+			SkillVersion:   domain.NormalizeAgentSkillVersion(meta.SkillVersion),
+			HarnessVersion: domain.NormalizeAgentHarnessVersion(meta.HarnessVersion),
+			HarnessAgent:   domain.NormalizeAgentHarnessAgent(meta.HarnessAgent),
+		}).Error
 }
 
 // RecordShown apunta lo que un hook enseñó, una fila por cosa, y poda lo
@@ -52,27 +61,70 @@ func (r *AgentUsageRepository) RecordShown(userID string, req domain.AgentShownR
 	return r.db.Where("created_at < ?", time.Now().Add(-domain.AgentCallRetention)).Delete(&domain.AgentCall{}).Error
 }
 
-// Usage: desde `since`, por herramienta y por hook. Con `userID`, sólo lo
-// suyo; vacío, todo el mundo.
-func (r *AgentUsageRepository) Usage(userID string, since time.Time) (domain.AgentUsage, error) {
-	out := domain.AgentUsage{Since: since, Tools: []domain.AgentToolUsage{}, Shown: []domain.AgentShownUsage{}}
-	scope := func(q *gorm.DB, alias string) *gorm.DB {
-		q = q.Where(alias+".created_at >= ?", since)
-		if userID != "" {
-			q = q.Where(alias+".user_id = ?", userID)
+// Usage aggregates tool calls, provenance breakdowns, and hook open rates since filter.Since.
+func (r *AgentUsageRepository) Usage(filter domain.AgentUsageFilter) (domain.AgentUsage, error) {
+	out := domain.AgentUsage{
+		Since:            filter.Since,
+		Tools:            []domain.AgentToolUsage{},
+		Shown:            []domain.AgentShownUsage{},
+		BySkillVersion:   []domain.AgentSkillVersionUsage{},
+		ByHarnessAgent:   []domain.AgentHarnessAgentUsage{},
+		ByHarnessVersion: []domain.AgentHarnessVersionUsage{},
+	}
+	baseScope := func(q *gorm.DB, alias string) *gorm.DB {
+		q = q.Where(alias+".created_at >= ?", filter.Since)
+		if filter.UserID != "" {
+			q = q.Where(alias+".user_id = ?", filter.UserID)
 		}
 		return q
 	}
-	err := scope(r.db.Table("agent_calls c"), "c").
+	// Coalesce NULL (pre-migration rows) and '' (older binaries) so both land in one bucket.
+	callScope := func(q *gorm.DB, alias string) *gorm.DB {
+		q = baseScope(q, alias).Where(alias+".tool NOT LIKE ?", domain.AgentHookPrefix+"%")
+		if filter.SkillVersion != "" {
+			q = q.Where("COALESCE("+alias+".skill_version, '') = ?", filter.SkillVersion)
+		}
+		if filter.HarnessVersion != "" {
+			q = q.Where("COALESCE("+alias+".harness_version, '') = ?", filter.HarnessVersion)
+		}
+		if filter.HarnessAgent != "" {
+			q = q.Where("COALESCE("+alias+".harness_agent, '') = ?", filter.HarnessAgent)
+		}
+		return q
+	}
+	if err := callScope(r.db.Table("agent_calls c"), "c").
 		Select("c.tool, COUNT(*) AS calls, COUNT(DISTINCT c.user_id) AS users, MAX(c.created_at) AS last_at").
-		Where("c.tool NOT LIKE ?", domain.AgentHookPrefix+"%").
-		Group("c.tool").Order("calls DESC, c.tool").Scan(&out.Tools).Error
-	if err != nil {
+		Group("c.tool").Order("calls DESC, c.tool").Scan(&out.Tools).Error; err != nil {
 		return out, err
 	}
+	if err := callScope(r.db.Table("agent_calls c"), "c").
+		Select("COALESCE(c.skill_version, '') AS skill_version, COUNT(*) AS calls, COUNT(DISTINCT c.user_id) AS users, MAX(c.created_at) AS last_at").
+		Group("COALESCE(c.skill_version, '')").Order("calls DESC, skill_version").Scan(&out.BySkillVersion).Error; err != nil {
+		return out, err
+	}
+	if err := callScope(r.db.Table("agent_calls c"), "c").
+		Select("COALESCE(c.harness_agent, '') AS harness_agent, COUNT(*) AS calls, COUNT(DISTINCT c.user_id) AS users, MAX(c.created_at) AS last_at").
+		Group("COALESCE(c.harness_agent, '')").Order("calls DESC, harness_agent").Scan(&out.ByHarnessAgent).Error; err != nil {
+		return out, err
+	}
+	if err := callScope(r.db.Table("agent_calls c"), "c").
+		Select("COALESCE(c.harness_version, '') AS harness_version, COUNT(*) AS calls, COUNT(DISTINCT c.user_id) AS users, MAX(c.created_at) AS last_at").
+		Group("COALESCE(c.harness_version, '')").Order("calls DESC, harness_version").Scan(&out.ByHarnessVersion).Error; err != nil {
+		return out, err
+	}
+
+	if groupBy, ok := domain.NormalizeAgentUsageGroupBy(filter.GroupBy); ok && groupBy != "" {
+		groups, err := r.usageGroups(callScope, groupBy, &out)
+		if err != nil {
+			return out, err
+		}
+		out.GroupBy = groupBy
+		out.Groups = groups
+	}
+
 	// Abierto = la misma persona pidió ese mismo id o ref con una herramienta
 	// (no otro hook) poco después de que se lo enseñaran.
-	err = scope(r.db.Table("agent_calls s"), "s").
+	err := baseScope(r.db.Table("agent_calls s"), "s").
 		Select(`substr(s.tool, ?) AS hook, COUNT(*) AS shown,
 			COUNT(*) FILTER (WHERE EXISTS (
 				SELECT 1 FROM agent_calls o
@@ -82,4 +134,70 @@ func (r *AgentUsageRepository) Usage(userID string, since time.Time) (domain.Age
 		Where("s.tool LIKE ?", domain.AgentHookPrefix+"%").
 		Group("s.tool").Order("shown DESC").Scan(&out.Shown).Error
 	return out, err
+}
+
+func (r *AgentUsageRepository) usageGroups(
+	callScope func(*gorm.DB, string) *gorm.DB,
+	groupBy string,
+	summary *domain.AgentUsage,
+) ([]domain.AgentUsageGroup, error) {
+	colMap := map[string]string{
+		domain.AgentGroupSkillVersion:   "skill_version",
+		domain.AgentGroupHarnessAgent:   "harness_agent",
+		domain.AgentGroupHarnessVersion: "harness_version",
+	}
+	col := colMap[groupBy]
+	type groupToolRow struct {
+		GroupKey string    `gorm:"column:group_key"`
+		Tool     string    `gorm:"column:tool"`
+		Calls    int       `gorm:"column:calls"`
+		Users    int       `gorm:"column:users"`
+		LastAt   time.Time `gorm:"column:last_at"`
+	}
+	var rows []groupToolRow
+	if err := callScope(r.db.Table("agent_calls c"), "c").
+		Select("COALESCE(c."+col+", '') AS group_key, c.tool, COUNT(*) AS calls, COUNT(DISTINCT c.user_id) AS users, MAX(c.created_at) AS last_at").
+		Group("COALESCE(c." + col + ", ''), c.tool").
+		Order("group_key, calls DESC, c.tool").
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	toolsByKey := map[string][]domain.AgentToolUsage{}
+	for _, row := range rows {
+		toolsByKey[row.GroupKey] = append(toolsByKey[row.GroupKey], domain.AgentToolUsage{
+			Tool:   row.Tool,
+			Calls:  row.Calls,
+			Users:  row.Users,
+			LastAt: row.LastAt,
+		})
+	}
+	groups := []domain.AgentUsageGroup{}
+	appendGroup := func(key string, calls, users int, lastAt time.Time) {
+		tools := toolsByKey[key]
+		if tools == nil {
+			tools = []domain.AgentToolUsage{}
+		}
+		groups = append(groups, domain.AgentUsageGroup{
+			Key:    key,
+			Calls:  calls,
+			Users:  users,
+			LastAt: lastAt,
+			Tools:  tools,
+		})
+	}
+	switch groupBy {
+	case domain.AgentGroupSkillVersion:
+		for _, g := range summary.BySkillVersion {
+			appendGroup(g.SkillVersion, g.Calls, g.Users, g.LastAt)
+		}
+	case domain.AgentGroupHarnessAgent:
+		for _, g := range summary.ByHarnessAgent {
+			appendGroup(g.HarnessAgent, g.Calls, g.Users, g.LastAt)
+		}
+	case domain.AgentGroupHarnessVersion:
+		for _, g := range summary.ByHarnessVersion {
+			appendGroup(g.HarnessVersion, g.Calls, g.Users, g.LastAt)
+		}
+	}
+	return groups, nil
 }

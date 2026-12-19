@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/guz-studio/cac/backend/internal/core/domain"
@@ -12,7 +13,7 @@ import (
 // AgentUsageStore: lo que el handler necesita del repositorio.
 type AgentUsageStore interface {
 	RecordShown(userID string, req domain.AgentShownRequest) error
-	Usage(userID string, since time.Time) (domain.AgentUsage, error)
+	Usage(filter domain.AgentUsageFilter) (domain.AgentUsage, error)
 }
 
 type AgentUsageHandler struct{ store AgentUsageStore }
@@ -63,7 +64,42 @@ func (h *AgentUsageHandler) Usage(w http.ResponseWriter, r *http.Request) {
 	if user.Superadmin && r.URL.Query().Get("all") == "1" {
 		who = ""
 	}
-	out, err := h.store.Usage(who, time.Now().AddDate(0, 0, -days))
+	q := r.URL.Query()
+	groupBy, validGroup := domain.NormalizeAgentUsageGroupBy(q.Get("groupBy"))
+	if !validGroup {
+		SendErrorResponse(w, http.StatusBadRequest, "groupBy must be skillVersion, harnessAgent, or harnessVersion", "invalid-group-by")
+		return
+	}
+	var skillVersion, harnessVersion, harnessAgent string
+	if raw := strings.TrimSpace(q.Get("skillVersion")); raw != "" {
+		skillVersion = domain.NormalizeAgentSkillVersion(raw)
+		if skillVersion == "" {
+			SendErrorResponse(w, http.StatusBadRequest, "Invalid skillVersion filter", "invalid-skill-version")
+			return
+		}
+	}
+	if raw := strings.TrimSpace(q.Get("harnessVersion")); raw != "" {
+		harnessVersion = domain.NormalizeAgentHarnessVersion(raw)
+		if harnessVersion == "" {
+			SendErrorResponse(w, http.StatusBadRequest, "Invalid harnessVersion filter", "invalid-harness-version")
+			return
+		}
+	}
+	if raw := strings.TrimSpace(q.Get("harnessAgent")); raw != "" {
+		harnessAgent = domain.NormalizeAgentHarnessAgent(raw)
+		if harnessAgent == "" {
+			SendErrorResponse(w, http.StatusBadRequest, "Invalid harnessAgent filter", "invalid-harness-agent")
+			return
+		}
+	}
+	out, err := h.store.Usage(domain.AgentUsageFilter{
+		UserID:         who,
+		Since:          time.Now().AddDate(0, 0, -days),
+		SkillVersion:   skillVersion,
+		HarnessVersion: harnessVersion,
+		HarnessAgent:   harnessAgent,
+		GroupBy:        groupBy,
+	})
 	if err != nil {
 		SendErrorResponse(w, http.StatusInternalServerError, "Failed to read the agents' usage", err.Error())
 		return

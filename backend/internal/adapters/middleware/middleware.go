@@ -167,7 +167,7 @@ func UseSeenRecorder(fn SeenRecorder) { seenRecorder = fn }
 
 // AgentCallRecorder apunta qué herramienta del MCP hizo una petición (ver
 // domain.AgentCall). Opcional, como seenRecorder: se pone al cablear.
-type AgentCallRecorder func(userID, tool, callID, target string)
+type AgentCallRecorder func(userID, tool, callID, target string, meta domain.AgentCallMeta)
 
 var agentCallRecorder AgentCallRecorder
 
@@ -185,7 +185,12 @@ func recordAgentCall(r *http.Request, userID string) {
 		return
 	}
 	target := r.Header.Get(domain.HeaderAgentTarget)
-	go agentCallRecorder(userID, tool, call, target)
+	meta := domain.AgentCallMeta{
+		SkillVersion:   r.Header.Get(domain.HeaderAgentSkillVersion),
+		HarnessVersion: r.Header.Get(domain.HeaderAgentHarnessVersion),
+		HarnessAgent:   r.Header.Get(domain.HeaderAgentHarnessAgent),
+	}
+	go agentCallRecorder(userID, tool, call, target, meta)
 }
 
 // UsePATAuthenticator wires PAT support into AuthMiddleware.

@@ -32,6 +32,9 @@ pub(crate) struct Cfg {
 /// omitirla. Sirve para ser honesto con quien lee, no para impedir nada.
 const VIA_HEADER: &str = "X-Cac-Via";
 const VIA_MCP: &str = "mcp";
+const SKILL_VERSION_HEADER: &str = "X-Cac-Skill-Version";
+const HARNESS_VERSION_HEADER: &str = "X-Cac-Harness-Version";
+const HARNESS_AGENT_HEADER: &str = "X-Cac-Harness-Agent";
 
 thread_local! {
     /// La herramienta que se está atendiendo: su nombre, un id propio y lo que
@@ -43,13 +46,84 @@ thread_local! {
     static CURRENT_CALL: std::cell::RefCell<Option<(String, String, String)>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Las cabeceras de toda petición a cac: la marca del MCP y, durante una
-/// llamada, qué herramienta la hace. Como `Via`, una declaración para contar,
-/// no una credencial.
-fn agent_headers() -> reqwest::header::HeaderMap {
+type SkillCacheKey = (std::path::PathBuf, Option<std::time::SystemTime>, u64);
+static INSTALLED_SKILL_CACHE: std::sync::Mutex<Option<(SkillCacheKey, String)>> = std::sync::Mutex::new(None);
+
+fn first_env(env: &dyn Fn(&str) -> Option<String>, keys: &[&str]) -> Option<String> {
+    keys.iter()
+        .filter_map(|k| env(k))
+        .map(|v| v.trim().to_string())
+        .find(|v| !v.is_empty())
+}
+
+fn skill_candidate_paths(env: &dyn Fn(&str) -> Option<String>) -> Vec<std::path::PathBuf> {
+    if let Some(claude_dir) = first_env(env, &["CLAUDE_CONFIG_DIR"]) {
+        return vec![std::path::PathBuf::from(claude_dir).join("skills").join(WORK_SKILL_NAME).join("SKILL.md")];
+    }
+    if let Some(home) = first_env(env, &["HOME"]) {
+        let base = std::path::PathBuf::from(home);
+        return vec![
+            base.join(".claude").join("skills").join(WORK_SKILL_NAME).join("SKILL.md"),
+            base.join(".agents").join("skills").join(WORK_SKILL_NAME).join("SKILL.md"),
+        ];
+    }
+    vec![]
+}
+
+fn installed_skill_version_with(env: &dyn Fn(&str) -> Option<String>) -> String {
+    for path in skill_candidate_paths(env) {
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        let key: SkillCacheKey = (path.clone(), meta.modified().ok(), meta.len());
+        if let Ok(cache) = INSTALLED_SKILL_CACHE.lock() {
+            if let Some((cached_key, cached_ver)) = &*cache {
+                if cached_key == &key {
+                    return cached_ver.clone();
+                }
+            }
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let ver = match skill_version(&text) {
+            Some(v) => format!("v{v}"),
+            None => "unversioned".to_string(),
+        };
+        if let Ok(mut cache) = INSTALLED_SKILL_CACHE.lock() {
+            *cache = Some((key, ver.clone()));
+        }
+        return ver;
+    }
+    "uninstalled".to_string()
+}
+
+fn harness_identity_with(env: &dyn Fn(&str) -> Option<String>) -> (Option<String>, Option<String>) {
+    let version = first_env(env, &["CAC_HARNESS_VERSION", "FOUNDRY_HARNESS_VERSION", "SESSION_HARNESS_VERSION"]);
+    // foundry_harness sets SESSION_ROLE per profile; explicit env vars win when both are present.
+    let agent = first_env(env, &["CAC_HARNESS_AGENT", "FOUNDRY_ROLE", "SESSION_ROLE"]);
+    (version, agent)
+}
+
+fn agent_headers_with(env: &dyn Fn(&str) -> Option<String>) -> reqwest::header::HeaderMap {
     use reqwest::header::HeaderValue;
     let mut h = reqwest::header::HeaderMap::new();
     h.insert(VIA_HEADER, HeaderValue::from_static(VIA_MCP));
+    let skill_ver = installed_skill_version_with(env);
+    if let Ok(v) = HeaderValue::from_str(&skill_ver) {
+        h.insert(SKILL_VERSION_HEADER, v);
+    }
+    let (harness_ver, harness_agent) = harness_identity_with(env);
+    if let Some(hv) = harness_ver {
+        if let Ok(v) = HeaderValue::from_str(&hv) {
+            h.insert(HARNESS_VERSION_HEADER, v);
+        }
+    }
+    if let Some(ha) = harness_agent {
+        if let Ok(v) = HeaderValue::from_str(&ha) {
+            h.insert(HARNESS_AGENT_HEADER, v);
+        }
+    }
     CURRENT_CALL.with(|c| {
         if let Some((tool, call, target)) = &*c.borrow() {
             for (k, v) in [("X-Cac-Tool", tool), ("X-Cac-Call", call), ("X-Cac-Target", target)] {
@@ -60,6 +134,13 @@ fn agent_headers() -> reqwest::header::HeaderMap {
         }
     });
     h
+}
+
+/// Las cabeceras de toda petición a cac: la marca del MCP y, durante una
+/// llamada, qué herramienta la hace. Como `Via`, una declaración para contar,
+/// no una credencial.
+fn agent_headers() -> reqwest::header::HeaderMap {
+    agent_headers_with(&|k| std::env::var(k).ok())
 }
 
 /// Lo que toca una llamada, para cruzarlo: el primer id o ref que traiga, si
@@ -3689,12 +3770,16 @@ fn tool_defs() -> Value {
         },
         {
             "name": "agent_usage",
-            "description": "How agents use cac: calls per MCP tool (how many, by how many people, the last one), and of what each hook put in front of an agent (an incident, a task), how much that same person opened afterwards with a tool (same id or ref, within two hours). It is the data to decide whether a hook helps or is noise, and which tools nobody uses. Your own usage; a superadmin sees everyone's with all: true.",
+            "description": "How agents use cac: calls per MCP tool (how many, by how many people, the last one), breakdowns by installed cac-work skill version, harness agent role and harness version, and of what each hook put in front of an agent (an incident, a task), how much that same person opened afterwards with a tool (same id or ref, within two hours). It is the data to decide whether a hook helps or is noise, compare rule versions, and see which tools nobody uses. Your own usage; a superadmin sees everyone's with all: true.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "days": { "type": "integer", "description": "1–90, default 30." },
-                    "all": { "type": "boolean", "description": "Everyone's, not only yours. Superadmin only; ignored otherwise." }
+                    "all": { "type": "boolean", "description": "Everyone's, not only yours. Superadmin only; ignored otherwise." },
+                    "groupBy": { "type": "string", "enum": ["skillVersion", "harnessAgent", "harnessVersion"], "description": "Optional breakdown of tool calls grouped by skillVersion, harnessAgent, or harnessVersion." },
+                    "skillVersion": { "type": "string", "description": "Optional filter to a single cac-work skill version (e.g. v33, uninstalled)." },
+                    "harnessAgent": { "type": "string", "description": "Optional filter to a single harness agent role (e.g. sorter, planner, builder, reviewer, orchestrator)." },
+                    "harnessVersion": { "type": "string", "description": "Optional filter to a single harness version." }
                 }
             }
         },
@@ -6391,8 +6476,23 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
 
         "agent_usage" => {
             let days = arg_i64(args, "days").unwrap_or(30).clamp(1, 90);
-            let all = if arg_bool(args, "all") { "&all=1" } else { "" };
-            api_get(cfg, &format!("/api/v1/agents/usage?days={days}{all}"))
+            let mut query = format!("days={days}");
+            if arg_bool(args, "all") {
+                query.push_str("&all=1");
+            }
+            if let Some(group_by) = arg_str(args, "groupBy") {
+                query.push_str(&format!("&groupBy={}", urlencode(&group_by)));
+            }
+            if let Some(sv) = arg_str(args, "skillVersion") {
+                query.push_str(&format!("&skillVersion={}", urlencode(&sv)));
+            }
+            if let Some(ha) = arg_str(args, "harnessAgent") {
+                query.push_str(&format!("&harnessAgent={}", urlencode(&ha)));
+            }
+            if let Some(hv) = arg_str(args, "harnessVersion") {
+                query.push_str(&format!("&harnessVersion={}", urlencode(&hv)));
+            }
+            api_get(cfg, &format!("/api/v1/agents/usage?{query}"))
         }
 
         "get_decision" => {
@@ -10302,6 +10402,9 @@ fn install_skill(dir: &std::path::Path, dry_run: bool) -> Result<Value, String> 
     std::fs::create_dir_all(path.parent().unwrap_or(dir))
         .map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
     std::fs::write(&path, WORK_SKILL).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+    if let Ok(mut cache) = INSTALLED_SKILL_CACHE.lock() {
+        *cache = None;
+    }
     let mut also = vec![];
     for (name, text) in [(CONSOLIDATE_SKILL_NAME, CONSOLIDATE_SKILL), (CATCH_UP_SKILL_NAME, CATCH_UP_SKILL), (LISTEN_SKILL_NAME, LISTEN_SKILL), (GOAL_SKILL_NAME, GOAL_SKILL),
         (BOARD_SKILL_NAME, BOARD_SKILL)] {
@@ -14454,6 +14557,105 @@ mod tests {
         let after = headers.lock().unwrap().drain(..).next().unwrap();
         assert!(!after.contains_key("x-cac-tool"), "la llamada sigue pegada después: {after:?}");
         assert_eq!(call_target(&json!({ "id": "una frase con espacios", "ownerId": "s1" })), "s1", "manda texto como id");
+    }
+
+    #[test]
+    fn agent_headers_report_installed_skill_and_harness_provenance() {
+        let root = std::env::temp_dir().join(format!("cac-mcp-prov-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let claude_dir = root.join("claude");
+        let home_dir = root.join("home");
+        let env_from = |pairs: Vec<(&str, String)>| {
+            let map: std::collections::HashMap<String, String> =
+                pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+            move |k: &str| map.get(k).cloned()
+        };
+
+        // Missing skill on disk reports uninstalled even when embedded WORK_SKILL exists.
+        let h_empty = agent_headers_with(&env_from(vec![
+            ("CLAUDE_CONFIG_DIR", claude_dir.display().to_string()),
+            ("HOME", home_dir.display().to_string()),
+        ]));
+        assert_eq!(h_empty.get(SKILL_VERSION_HEADER).and_then(|v| v.to_str().ok()), Some("uninstalled"));
+        assert!(h_empty.get(HARNESS_VERSION_HEADER).is_none());
+        assert!(h_empty.get(HARNESS_AGENT_HEADER).is_none());
+
+        // Installed skill in CLAUDE_CONFIG_DIR takes precedence and reports its exact vN.
+        let claude_skill = claude_dir.join("skills").join(WORK_SKILL_NAME).join("SKILL.md");
+        std::fs::create_dir_all(claude_skill.parent().unwrap()).unwrap();
+        std::fs::write(&claude_skill, "body\n<!-- cac-work v31 -->\n").unwrap();
+        let h_claude = agent_headers_with(&env_from(vec![
+            ("CLAUDE_CONFIG_DIR", claude_dir.display().to_string()),
+            ("SESSION_ROLE", "builder".into()),
+            ("FOUNDRY_HARNESS_VERSION", "2.1.0".into()),
+        ]));
+        assert_eq!(h_claude.get(SKILL_VERSION_HEADER).and_then(|v| v.to_str().ok()), Some("v31"));
+        assert_eq!(h_claude.get(HARNESS_VERSION_HEADER).and_then(|v| v.to_str().ok()), Some("2.1.0"));
+        assert_eq!(h_claude.get(HARNESS_AGENT_HEADER).and_then(|v| v.to_str().ok()), Some("builder"));
+
+        // Updating the skill file invalidates the mtime/size cache cleanly.
+        std::fs::write(&claude_skill, "updated body\n<!-- cac-work v33 -->\n").unwrap();
+        let h_updated = agent_headers_with(&env_from(vec![
+            ("CLAUDE_CONFIG_DIR", claude_dir.display().to_string()),
+        ]));
+        assert_eq!(h_updated.get(SKILL_VERSION_HEADER).and_then(|v| v.to_str().ok()), Some("v33"));
+
+        // Without CLAUDE_CONFIG_DIR, falls back to ~/.agents/skills when ~/.claude/skills lacks it.
+        let agents_skill = home_dir.join(".agents").join("skills").join(WORK_SKILL_NAME).join("SKILL.md");
+        std::fs::create_dir_all(agents_skill.parent().unwrap()).unwrap();
+        std::fs::write(&agents_skill, "<!-- cac-work v29 -->\n").unwrap();
+        let h_agents = agent_headers_with(&env_from(vec![
+            ("HOME", home_dir.display().to_string()),
+            ("CAC_HARNESS_VERSION", "3.0.0".into()),
+            ("FOUNDRY_HARNESS_VERSION", "2.1.0".into()),
+            ("CAC_HARNESS_AGENT", "reviewer".into()),
+            ("SESSION_ROLE", "builder".into()),
+        ]));
+        assert_eq!(h_agents.get(SKILL_VERSION_HEADER).and_then(|v| v.to_str().ok()), Some("v29"));
+        assert_eq!(h_agents.get(HARNESS_VERSION_HEADER).and_then(|v| v.to_str().ok()), Some("3.0.0"));
+        assert_eq!(h_agents.get(HARNESS_AGENT_HEADER).and_then(|v| v.to_str().ok()), Some("reviewer"));
+
+        // Skill file without version marker reports unversioned.
+        std::fs::write(&agents_skill, "custom skill without marker").unwrap();
+        let h_unversioned = agent_headers_with(&env_from(vec![
+            ("HOME", home_dir.display().to_string()),
+        ]));
+        assert_eq!(h_unversioned.get(SKILL_VERSION_HEADER).and_then(|v| v.to_str().ok()), Some("unversioned"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn agent_usage_forwards_grouping_and_filters_to_backend() {
+        let (cfg, seen) = fake_cac(|_, _, _| json!({ "tools": [], "shown": [] }));
+        let out = handle(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "agent_usage",
+                    "arguments": {
+                        "days": 14,
+                        "all": true,
+                        "groupBy": "skillVersion",
+                        "skillVersion": "v33",
+                        "harnessAgent": "builder",
+                        "harnessVersion": "1.4.0"
+                    }
+                }
+            }),
+            &Ok(cfg),
+        )
+        .unwrap();
+        assert_ne!(out["result"]["isError"], json!(true), "{out}");
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, "GET");
+        assert_eq!(
+            seen[0].1,
+            "/api/v1/agents/usage?days=14&all=1&groupBy=skillVersion&skillVersion=v33&harnessAgent=builder&harnessVersion=1.4.0"
+        );
     }
 
     /// Cerrar una tarea es handoff + estado + comentario, y se hace en una
