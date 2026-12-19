@@ -999,6 +999,7 @@
     "rehearsed": "Rehearsal sent to cac: review the request below",
     "rehearseCancelled": "The rehearsal was cancelled",
     "noRisk": "“{{id}}” declares no risk in cac.playbooks.yml",
+    "playbookNotInManifest": "“{{playbook}}” is not in your folder's manifest (missing a git pull?).",
     "riskChanged": "“{{playbook}}” no longer has the risk it was approved with in the manifest: ask again.",
     "confirmGrant": "Runs with the approved authorization and version {{seq}} of the config, then its verification ({{verify}}). Secrets are read from 1Password here; cac keeps what was applied, never a value.",
     "confirmVerifyOnly": "“{{playbook}}” was already applied; this runs only its verification. It is read-only: nothing changes on the server.",

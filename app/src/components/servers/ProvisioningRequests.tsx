@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Copy } from "lucide-react";
 import { useT } from "@/lib/i18n";
@@ -86,39 +86,88 @@ function isRequest(x: unknown): x is ProvisioningRequest {
  * rechaza. **Sólo aquí**: el backend no deja decidir con un token. También en
  * un servidor de pruebas: allí es un simulacro, con el mismo protocolo.
  */
+/** Poll interval while the Provisioning tab is open; the backend emits no SSE events for provisioning requests. */
+export const POLL_MS = 5_000;
+
+function requestSignature(list: ProvisioningRequest[]): string {
+  return list.map((r) => `${r.id}:${r.status}:${r.runId ?? ""}:${r.verifyRunId ?? ""}:${r.configSeq}`).join("|");
+}
+
 export default function ProvisioningRequests({
   server,
   canDecide,
   onRun,
+  onUpdated,
   refreshKey = 0,
 }: {
   server: { id: string; name: string };
   canDecide: boolean;
-  /** Correr una autorizada desde aquí (la app, manifiesto v2). Sin él, sólo el comando. */
+  /** Run an authorized request from here (desktop app, v2 manifest). Without it, only the CLI command is shown. */
   onRun?: (req: ProvisioningRequest) => void;
-  /** Sube cuando la pestaña ensayó o corrió algo: se relee. */
+  /** Fired when polled requests appear or change state after the initial load. */
+  onUpdated?: () => void;
+  /** Bumped when the tab rehearsed or ran something so requests reload immediately. */
   refreshKey?: number;
 }) {
   const { t } = useT();
   const [requests, setRequests] = useState<ProvisioningRequest[]>([]);
   const [showAll, setShowAll] = useState(false);
+  const activeServerId = useRef(server.id);
+  activeServerId.current = server.id;
+  const mounted = useRef(true);
+  const inFlightFor = useRef<string | null>(null);
+  const lastSignature = useRef<string | null>(null);
+  const onUpdatedRef = useRef(onUpdated);
+  onUpdatedRef.current = onUpdated;
 
-  const load = useCallback(async () => {
-    const res = await api.get<APIResponse<unknown>>(`/api/v1/servers/${server.id}/provisioning-requests`, true).catch(() => null);
-    const data = res?.data;
-    setRequests(Array.isArray(data) ? data.filter(isRequest) : []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    setRequests([]);
+    lastSignature.current = null;
+  }, [server.id]);
+
+  const load = useCallback(async (background = false) => {
+    const targetId = server.id;
+    if (background && inFlightFor.current === targetId) return;
+    inFlightFor.current = targetId;
+    try {
+      const res = await api.get<APIResponse<unknown>>(`/api/v1/servers/${targetId}/provisioning-requests`, true).catch(() => null);
+      if (!mounted.current || activeServerId.current !== targetId || !res) return;
+      const data = res.data;
+      const next = Array.isArray(data) ? data.filter(isRequest) : [];
+      setRequests(next);
+      const sig = requestSignature(next);
+      const prev = lastSignature.current;
+      lastSignature.current = sig;
+      if (prev !== null && prev !== sig) onUpdatedRef.current?.();
+    } finally {
+      if (inFlightFor.current === targetId) inFlightFor.current = null;
+    }
   }, [server.id]);
 
   useEffect(() => {
     void load();
   }, [load, refreshKey]);
 
-  const anyLive = requests.some((r) => LIVE.has(r.status) && !isStale(r));
   useEffect(() => {
-    if (!anyLive) return;
-    const id = setInterval(() => void load(), 15_000);
-    return () => clearInterval(id);
-  }, [anyLive, load]);
+    const tick = () => {
+      if (!document.hidden) void load(true);
+    };
+    const id = setInterval(tick, POLL_MS);
+    document.addEventListener("visibilitychange", tick);
+    window.addEventListener("focus", tick);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", tick);
+      window.removeEventListener("focus", tick);
+    };
+  }, [load]);
 
   if (requests.length === 0) return null;
   const { shown, hidden } = visibleRequests(requests, showAll);
