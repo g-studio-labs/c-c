@@ -1,0 +1,12 @@
+---
+- name: Render media-core manifest
+  ansible.builtin.template:
+    src: media-core.yaml.j2
+    dest: /etc/cac/media-core.yaml
+    mode: "0600"
+
+- name: Apply media-core manifest
+  ansible.builtin.command: kubectl apply --server-side --force-conflicts -f /etc/cac/media-core.yaml
+  register: media_core_apply
+  changed_when: "'serverside-applied' in media_core_apply.stdout and 'unchanged' not in media_core_apply.stdout"
+  when: not ansible_check_mode

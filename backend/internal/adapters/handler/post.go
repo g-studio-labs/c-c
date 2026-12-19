@@ -5,7 +5,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/guz-studio/cac/backend/internal/adapters/imageservice"
+	"github.com/guz-studio/cac/backend/internal/adapters/mediacore"
 	"github.com/guz-studio/cac/backend/internal/adapters/mediastore"
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	"github.com/guz-studio/cac/backend/internal/core/repository"
@@ -16,13 +16,13 @@ import (
 // decide el servicio (`canSee`); aquí sólo se traduce a HTTP. Lo que no puedes
 // ver contesta 404, igual que lo que no existe.
 type PostHandler struct {
-	svc    *service.PostService
-	images *imageservice.Client
-	store  *mediastore.Store
+	svc   *service.PostService
+	media *mediacore.Client
+	store *mediastore.Store
 }
 
-func NewPostHandler(svc *service.PostService, images *imageservice.Client, store *mediastore.Store) *PostHandler {
-	return &PostHandler{svc: svc, images: images, store: store}
+func NewPostHandler(svc *service.PostService, media *mediacore.Client, store *mediastore.Store) *PostHandler {
+	return &PostHandler{svc: svc, media: media, store: store}
 }
 
 func (h *PostHandler) List(w http.ResponseWriter, r *http.Request) {
@@ -178,11 +178,11 @@ func (h *PostHandler) Seen(w http.ResponseWriter, r *http.Request) {
 // escribiendo. Pasa por image-service, como las del chat.
 func (h *PostHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	c, _ := currentUser(r)
-	data, header, ok := readUploadWith(h.images, w, r)
+	data, header, ok := readUploadWith(h.media, h.store, w, r)
 	if !ok {
 		return
 	}
-	res, err := storeAttachment(r.Context(), h.images, attachmentUpload{Name: header.Filename, Data: data, Folder: "posts/" + c.UserID})
+	res, err := storeAttachment(r.Context(), h.media, h.store, attachmentUpload{Name: header.Filename, Data: data, Folder: "posts/" + c.UserID})
 	if err != nil {
 		SendErrorResponse(w, http.StatusBadRequest, "Upload rejected", err.Error())
 		return

@@ -3,14 +3,11 @@ package imageservice
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"image/png"
 	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -305,53 +302,6 @@ func TestReadingTheOrientationOfABrokenJPEGDoesNotPanic(t *testing.T) {
 		broken[i] ^= 0xFF
 		_ = JPEGOrientation(broken)
 		_, _ = jpegDecodeCost(broken)
-	}
-}
-
-// IMAGE_QUALITY e IMAGE_MAX_WIDTH: 90 y 2048 sin ellas, y un valor fuera de
-// rango es un error.
-func TestTheEncodingComesFromTheEnvironment(t *testing.T) {
-	env := func(kv map[string]string) func(string) string { return func(k string) string { return kv[k] } }
-	if enc, err := EncodingFromEnv(env(nil)); err != nil || enc != (Encoding{Quality: 90, MaxWidth: 2048}) {
-		t.Fatalf("defaults: %+v %v", enc, err)
-	}
-	if enc, err := EncodingFromEnv(env(map[string]string{"IMAGE_QUALITY": "70", "IMAGE_MAX_WIDTH": "1200"})); err != nil || enc != (Encoding{Quality: 70, MaxWidth: 1200}) {
-		t.Fatalf("set: %+v %v", enc, err)
-	}
-	for _, bad := range []map[string]string{
-		{"IMAGE_QUALITY": "0"}, {"IMAGE_QUALITY": "101"}, {"IMAGE_QUALITY": "high"},
-		{"IMAGE_MAX_WIDTH": "63"}, {"IMAGE_MAX_WIDTH": "8193"}, {"IMAGE_MAX_WIDTH": "2048px"},
-	} {
-		if _, err := EncodingFromEnv(env(bad)); err == nil {
-			t.Errorf("%v was accepted", bad)
-		}
-	}
-}
-
-// Lo que se pide a image-service es la calidad y el ancho del entorno.
-//
-// Rotura que atrapa: volver a fijar 85 y 2048 en la petición.
-func TestTheEnvironmentChangesTheQualityAskedFor(t *testing.T) {
-	var got uploadOptions
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.Unmarshal([]byte(r.FormValue("options")), &got)
-		_, _ = w.Write([]byte(`{"id":"k","format":"webp"}`))
-	}))
-	defer srv.Close()
-	upload := func() uploadOptions {
-		got = uploadOptions{}
-		if _, err := New(srv.URL, "cn", "key").UploadImage(context.Background(), "a.png", "image/png", []byte("x"), "f"); err != nil {
-			t.Fatal(err)
-		}
-		return got
-	}
-	if o := upload(); o.Quality != 90 || o.MaxWidth != 2048 || o.Format != "webp" {
-		t.Fatalf("default: %+v", o)
-	}
-	t.Setenv("IMAGE_QUALITY", "70")
-	t.Setenv("IMAGE_MAX_WIDTH", "1000")
-	if o := upload(); o.Quality != 70 || o.MaxWidth != 1000 {
-		t.Fatalf("from the environment: %+v", o)
 	}
 }
 

@@ -6,7 +6,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/guz-studio/cac/backend/internal/adapters/handler"
-	"github.com/guz-studio/cac/backend/internal/adapters/imageservice"
+	"github.com/guz-studio/cac/backend/internal/adapters/mediacore"
 	"github.com/guz-studio/cac/backend/internal/adapters/mediastore"
 	"github.com/guz-studio/cac/backend/internal/adapters/middleware"
 	"github.com/guz-studio/cac/backend/internal/core/events"
@@ -22,15 +22,11 @@ func InitReportRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub) {
 	orgRepo := repository.NewOrganizationRepository(db)
 	authRepo := repository.NewAuthRepository(db)
 
-	imgClient := imageservice.New(
-		repository.GetEnv("IMAGE_SERVICE_URL", ""),
-		repository.GetEnv("IMAGE_SERVICE_CERT_CN", ""),
-		repository.GetEnv("IMAGE_SERVICE_API_KEY", ""),
-	)
-	if imgClient.Enabled() {
-		lg.Info("image uploads enabled")
+	mediaClient := mediacore.New(repository.GetEnv("MEDIA_CORE_URL", ""))
+	if mediaClient.Enabled() {
+		lg.Info("media-core compression enabled")
 	} else {
-		lg.Warn("IMAGE_SERVICE_API_KEY not set — report screenshots disabled")
+		lg.Info("MEDIA_CORE_URL not set — report images will upload without compression")
 	}
 
 	store, err := mediastore.New(
@@ -102,7 +98,7 @@ func InitReportRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub) {
 	projectSvc := service.NewReportProjectService(projectRepo, orgRepo)
 	// Con buzón: lo que escribe un cliente es justo lo que hay que poder leer
 	// más tarde, y el aviso en vivo sólo lo oye quien tenga la app abierta.
-	reportSvc := service.NewReportService(reportRepo, orgRepo, authRepo, imgClient, hub).
+	reportSvc := service.NewReportService(reportRepo, orgRepo, authRepo, mediaClient, store, hub).
 		WithNotifier(service.NewNotificationService(repository.NewNotificationRepository(db)))
 
 	projects := handler.NewReportProjectHandler(projectSvc)

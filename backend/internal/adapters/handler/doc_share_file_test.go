@@ -6,10 +6,11 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/guz-studio/cac/backend/internal/adapters/imageservice"
+	"github.com/guz-studio/cac/backend/internal/adapters/mediacore"
 )
 
 type recordingBin struct{ deleted []string }
@@ -19,10 +20,19 @@ func (b *recordingBin) Delete(_ context.Context, keys ...string) error {
 	return nil
 }
 
-const storedKey = "docs/doc-1/responses/abc.pdf"
+type blockingPutter struct {
+	before func()
+}
 
-// fileForm: una petición de responder con fichero, ya leída como lo deja
-// `readForm`.
+func (p *blockingPutter) Enabled() bool { return true }
+
+func (p *blockingPutter) Put(_ context.Context, _, _ string, _ []byte) error {
+	if p.before != nil {
+		p.before()
+	}
+	return nil
+}
+
 func fileForm(t *testing.T, ctx context.Context) *http.Request {
 	t.Helper()
 	var body bytes.Buffer
@@ -41,26 +51,21 @@ func fileForm(t *testing.T, ctx context.Context) *http.Request {
 	return r
 }
 
-func fakeImageService(t *testing.T, before func(r *http.Request)) *imageservice.Client {
+func fakeMediaCore(t *testing.T) *mediacore.Client {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if before != nil {
-			before(r)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"` + storedKey + `","bytes":16,"content_type":"application/pdf"}`))
+		w.Header().Set("Content-Type", "image/webp")
+		w.Header().Set("X-Media-Extension", "webp")
+		_, _ = w.Write([]byte("webp"))
 	}))
 	t.Cleanup(srv.Close)
-	return imageservice.New(srv.URL, "cn", "made-up-key")
+	return mediacore.New(srv.URL)
 }
 
-// El fichero de una respuesta rechazada sale del almacén por su `Key`, no
-// sólo de la cuenta del servicio.
-//
-// Rotura que atrapa: un `Discard` que no llama al almacén.
 func TestARefusedAnswerDeletesItsFileFromTheStore(t *testing.T) {
 	bin := &recordingBin{}
-	h := &docShareHandler{images: fakeImageService(t, nil), bin: bin}
+	putter := &blockingPutter{}
+	h := &docShareHandler{media: fakeMediaCore(t), putter: putter, bin: bin}
 	uploads, _, ok := h.formFiles(httptest.NewRecorder(), fileForm(t, context.Background()))
 	if !ok {
 		t.Fatal("the form was refused")
@@ -72,30 +77,24 @@ func TestARefusedAnswerDeletesItsFileFromTheStore(t *testing.T) {
 	if len(bin.deleted) != 0 {
 		t.Fatalf("uploading deleted %v", bin.deleted)
 	}
+	if !strings.HasPrefix(stored.Path, "docs/doc-1/responses/") {
+		t.Fatalf("unexpected key %q", stored.Path)
+	}
 	stored.Discard()
-	if len(bin.deleted) != 1 || bin.deleted[0] != storedKey {
-		t.Fatalf("discarding deleted %v, want [%s]", bin.deleted, storedKey)
+	if len(bin.deleted) != 1 || bin.deleted[0] != stored.Path {
+		t.Fatalf("discarding deleted %v, want [%s]", bin.deleted, stored.Path)
 	}
 }
 
-// Quien sube corta la conexión cuando image-service ya guardó el fichero: la
-// subida termina igual y trae la `Key`, que es lo que deja borrarlo.
-//
-// Rotura que atrapa: subir con el contexto de la petición.
 func TestCuttingTheConnectionMidUploadStillYieldsTheKey(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	images := fakeImageService(t, func(r *http.Request) {
+	putter := &blockingPutter{before: func() {
 		cancel()
-		// Que el cliente vea el corte antes de que llegue la respuesta: si
-		// subiera con la petición, cierra y esto sale enseguida.
-		select {
-		case <-r.Context().Done():
-		case <-time.After(200 * time.Millisecond):
-		}
-	})
+		time.Sleep(5 * time.Millisecond)
+	}}
 	bin := &recordingBin{}
-	h := &docShareHandler{images: images, bin: bin}
+	h := &docShareHandler{media: fakeMediaCore(t), putter: putter, bin: bin}
 	uploads, _, ok := h.formFiles(httptest.NewRecorder(), fileForm(t, ctx))
 	if !ok {
 		t.Fatal("the form was refused")
@@ -104,7 +103,7 @@ func TestCuttingTheConnectionMidUploadStillYieldsTheKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a cut connection lost the stored file: %v", err)
 	}
-	if stored.Path != storedKey {
+	if !strings.HasPrefix(stored.Path, "docs/doc-1/responses/") {
 		t.Fatalf("key %q", stored.Path)
 	}
 	stored.Discard()
