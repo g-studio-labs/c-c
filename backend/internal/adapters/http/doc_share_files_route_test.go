@@ -2,6 +2,7 @@ package http
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"mime/multipart"
@@ -13,24 +14,28 @@ import (
 	"testing"
 
 	"github.com/guz-studio/cac/backend/internal/adapters/handler"
-	"github.com/guz-studio/cac/backend/internal/adapters/imageservice"
+	"github.com/guz-studio/cac/backend/internal/adapters/mediacore"
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	"github.com/guz-studio/cac/backend/internal/core/repository"
 )
 
-func countingImageService(t *testing.T) (*imageservice.Client, *int64) {
-	var n int64
+type countingPutter struct{ n int64 }
+
+func (p *countingPutter) Enabled() bool { return true }
+
+func (p *countingPutter) Put(_ context.Context, _, _ string, _ []byte) error {
+	atomic.AddInt64(&p.n, 1)
+	return nil
+}
+
+func countingMediaCore(t *testing.T) (*mediacore.Client, *countingPutter) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, header, err := r.FormFile("file")
-		if err != nil {
-			http.Error(w, "no file", http.StatusBadRequest)
-			return
-		}
-		atomic.AddInt64(&n, 1)
-		json.NewEncoder(w).Encode(map[string]any{"id": "docs/d/responses/" + header.Filename, "bytes": 10, "content_type": "image/png"})
+		w.Header().Set("Content-Type", "image/webp")
+		w.Header().Set("X-Media-Extension", "webp")
+		_, _ = w.Write([]byte("webp"))
 	}))
 	t.Cleanup(srv.Close)
-	return imageservice.New(srv.URL, "test", "key"), &n
+	return mediacore.New(srv.URL), &countingPutter{}
 }
 
 func answerWithFiles(t *testing.T, r http.Handler, token, pageID, point string, files int) *httptest.ResponseRecorder {
@@ -70,8 +75,9 @@ func answerWithFiles(t *testing.T, r http.Handler, token, pageID, point string, 
 // el fichero a un enlace de otra página.
 func TestAnswerFilesOnlyGoThroughALiveRespondLinkOfThatPage(t *testing.T) {
 	db := docShareDB(t)
-	images, uploads := countingImageService(t)
-	r := shareRouterWith(t, db, images)
+	media, putter := countingMediaCore(t)
+	uploads := &putter.n
+	r := shareRouterWith(t, db, media, putter)
 	sp := &domain.TaskSpace{OrgID: "org1", Name: "Proteus"}
 	db.Create(sp)
 	l := &domain.TaskList{SpaceID: sp.ID, Name: "Apps"}

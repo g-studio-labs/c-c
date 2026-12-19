@@ -6,6 +6,7 @@
 package mediastore
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -57,6 +58,28 @@ func New(ctx context.Context, bucket, region, accessKeyID, secretKey string) (*S
 }
 
 func (s *Store) Enabled() bool { return s != nil && s.client != nil }
+
+// Put uploads raw bytes to key in the private S3 bucket.
+func (s *Store) Put(ctx context.Context, key, contentType string, data []byte) error {
+	if !s.Enabled() {
+		return ErrDisabled
+	}
+	if key == "" {
+		return errors.New("mediastore: empty key")
+	}
+	in := &s3.PutObjectInput{
+		Bucket: aws.String(s.bucket),
+		Key:    aws.String(key),
+		Body:   bytes.NewReader(data),
+	}
+	if contentType != "" {
+		in.ContentType = aws.String(contentType)
+	}
+	if _, err := s.client.PutObject(ctx, in); err != nil {
+		return fmt.Errorf("mediastore: put %s: %w", key, err)
+	}
+	return nil
+}
 
 // Get streams the object at key from the bucket.
 func (s *Store) Get(ctx context.Context, key string) (*Object, error) {

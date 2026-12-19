@@ -1,0 +1,148 @@
+# {{ ansible_managed }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: "{{ media_core_namespace }}"
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: media-core
+  namespace: "{{ media_core_namespace }}"
+  labels:
+    app: media-core
+spec:
+  replicas: {{ media_core_replicas }}
+  selector:
+    matchLabels:
+      app: media-core
+  template:
+    metadata:
+      labels:
+        app: media-core
+    spec:
+      # Default priority stays below cac-production so gstd disk pressure evicts media-core before cac-service.
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: media-core
+          image: "{{ media_core_image }}"
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: grpc
+              containerPort: 50051
+          env:
+            - name: MEDIA_CORE_CONCURRENCY
+              value: "{{ media_core_concurrency }}"
+            - name: LOG_FORMAT
+              value: "json"
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: "{{ media_core_cpu_request }}"
+              memory: "{{ media_core_memory_request }}"
+              ephemeral-storage: "{{ media_core_ephemeral_request }}"
+            limits:
+              cpu: "{{ media_core_cpu_limit }}"
+              memory: "{{ media_core_memory_limit }}"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 20
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: "{{ media_core_tmp_size_limit }}"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: media-core
+  namespace: "{{ media_core_namespace }}"
+  labels:
+    app: media-core
+spec:
+  type: ClusterIP
+  selector:
+    app: media-core
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+    - name: grpc
+      port: 50051
+      targetPort: 50051
+---
+# media-core has no built-in auth, so Cilium limits ingress to allowed client pods and host probes.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: media-core-ingress
+  namespace: "{{ media_core_namespace }}"
+  labels:
+    app: media-core
+spec:
+  endpointSelector:
+    matchLabels:
+      app: media-core
+  ingress:
+    - fromEndpoints:
+{% for client in media_core_allowed_clients %}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: "{{ client.namespace }}"
+            app: "{{ client.app }}"
+{% endfor %}
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+            - port: "50051"
+              protocol: TCP
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+            - port: "50051"
+              protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: media-core-no-egress
+  namespace: "{{ media_core_namespace }}"
+  labels:
+    app: media-core
+spec:
+  podSelector:
+    matchLabels:
+      app: media-core
+  policyTypes: [Egress]
+  egress: []

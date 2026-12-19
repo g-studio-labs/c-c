@@ -9,7 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"github.com/guz-studio/cac/backend/internal/adapters/imageservice"
+	"github.com/guz-studio/cac/backend/internal/adapters/mediacore"
 	"github.com/guz-studio/cac/backend/internal/adapters/mediastore"
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	lg "github.com/guz-studio/cac/backend/internal/core/logger"
@@ -51,13 +51,13 @@ type DocHandler interface {
 }
 
 type docHandler struct {
-	svc    *service.DocService
-	images *imageservice.Client
-	store  *mediastore.Store
+	svc   *service.DocService
+	media *mediacore.Client
+	store *mediastore.Store
 }
 
-func NewDocHandler(svc *service.DocService, images *imageservice.Client, store *mediastore.Store) DocHandler {
-	return &docHandler{svc: svc, images: images, store: store}
+func NewDocHandler(svc *service.DocService, media *mediacore.Client, store *mediastore.Store) DocHandler {
+	return &docHandler{svc: svc, media: media, store: store}
 }
 
 // resolveOwner validates the {kind}/{id} pair in the URL and checks the caller
@@ -689,8 +689,8 @@ func (h *docHandler) UploadAttachment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if h.images == nil || !h.images.Enabled() {
-		SendErrorResponse(w, http.StatusServiceUnavailable, "Attachments unavailable", "image-service-not-configured")
+	if h.store == nil || !h.store.Enabled() {
+		SendErrorResponse(w, http.StatusServiceUnavailable, "Attachments unavailable", "store-disabled")
 		return
 	}
 	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(attachmentReadWindow)); err != nil {
@@ -720,7 +720,7 @@ func (h *docHandler) UploadAttachment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	user, _ := currentUser(r)
-	res, err := storeAttachment(r.Context(), h.images, attachmentUpload{Name: header.Filename, Data: data, Folder: "docs/" + d.ID})
+	res, err := storeAttachment(r.Context(), h.media, h.store, attachmentUpload{Name: header.Filename, Data: data, Folder: "docs/" + d.ID})
 	if err != nil {
 		SendErrorResponse(w, http.StatusBadRequest, "Upload rejected", err.Error())
 		return

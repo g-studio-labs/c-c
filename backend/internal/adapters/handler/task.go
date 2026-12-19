@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/guz-studio/cac/backend/internal/adapters/imageservice"
+	"github.com/guz-studio/cac/backend/internal/adapters/mediacore"
 	"github.com/guz-studio/cac/backend/internal/adapters/mediastore"
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	lg "github.com/guz-studio/cac/backend/internal/core/logger"
@@ -128,11 +128,10 @@ type taskHandler struct {
 	// voice acuña las entradas a las salas del SFU. Puede no estar configurado:
 	// una instalación sin voz es legítima y el handler lo dice con un 501.
 	voice *service.VoiceService
-	// images proxies attachment uploads so the API key and bucket stay
-	// server-side; nil/disabled simply turns attachments off.
-	images *imageservice.Client
-	// store reads the bytes back out for RawAttachment. The bucket is private,
-	// so serving attachments is our job, not the bucket's.
+	// media compresses image attachments via media-core; nil/disabled simply
+	// turns attachments off.
+	media *mediacore.Client
+	// store writes and reads attachment bytes in the private S3 bucket.
 	store *mediastore.Store
 }
 
@@ -142,12 +141,12 @@ func NewTaskHandler(
 	chat *service.ChatService,
 	dms *service.DMService,
 	repo *repository.TaskRepository,
-	images *imageservice.Client,
+	media *mediacore.Client,
 	store *mediastore.Store,
 	voice *service.VoiceService,
 	docs *service.DocService,
 ) TaskHandler {
-	return &taskHandler{svc: svc, channels: channels, chat: chat, dms: dms, repo: repo, images: images, store: store, voice: voice, docs: docs}
+	return &taskHandler{svc: svc, channels: channels, chat: chat, dms: dms, repo: repo, media: media, store: store, voice: voice, docs: docs}
 }
 
 func mapTaskError(w http.ResponseWriter, err error) bool {

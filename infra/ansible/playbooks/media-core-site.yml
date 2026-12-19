@@ -1,0 +1,7 @@
+---
+# Internal stateless media compression service (media-core) on Kubernetes.
+- name: Media Core
+  hosts: k8s_control_plane
+  become: true
+  roles:
+    - {role: media_core, tags: [media_core]}

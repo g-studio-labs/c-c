@@ -6,7 +6,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/guz-studio/cac/backend/internal/adapters/handler"
-	"github.com/guz-studio/cac/backend/internal/adapters/imageservice"
+	"github.com/guz-studio/cac/backend/internal/adapters/mediacore"
 	"github.com/guz-studio/cac/backend/internal/adapters/mediastore"
 	"github.com/guz-studio/cac/backend/internal/adapters/middleware"
 	"github.com/guz-studio/cac/backend/internal/core/events"
@@ -19,11 +19,7 @@ import (
 // InitPostRoutes: el muro de feedback y comunicados (ver domain/post.go). Las
 // imágenes van por el mismo image-service y el mismo bucket que las del chat.
 func InitPostRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub) {
-	images := imageservice.New(
-		repository.GetEnv("IMAGE_SERVICE_URL", ""),
-		repository.GetEnv("IMAGE_SERVICE_CERT_CN", ""),
-		repository.GetEnv("IMAGE_SERVICE_API_KEY", ""),
-	)
+	media := mediacore.New(repository.GetEnv("MEDIA_CORE_URL", ""))
 	store, err := mediastore.New(
 		context.Background(),
 		repository.GetEnv("REPORTS_MEDIA_BUCKET", ""),
@@ -37,7 +33,7 @@ func InitPostRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub) {
 	inbox := service.NewNotificationService(repository.NewNotificationRepository(db))
 	svc := service.NewPostService(repository.NewPostRepository(db), repository.NewReactionRepository(db), hub).
 		WithNotifier(inbox)
-	mountPostRoutes(r, handler.NewPostHandler(svc, images, store))
+	mountPostRoutes(r, handler.NewPostHandler(svc, media, store))
 }
 
 type postRoutes interface {

@@ -234,7 +234,7 @@ func (h *taskHandler) UploadDMAttachment(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	res, err := storeAttachment(r.Context(), h.images, attachmentUpload{Name: header.Filename, Data: data, Folder: "dm/" + id})
+	res, err := storeAttachment(r.Context(), h.media, h.store, attachmentUpload{Name: header.Filename, Data: data, Folder: "dm/" + id})
 	if err != nil {
 		SendErrorResponse(w, http.StatusBadRequest, "Upload rejected", err.Error())
 		return

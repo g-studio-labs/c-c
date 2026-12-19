@@ -165,7 +165,7 @@ func reportSvcRuta(db *gorm.DB) *ReportService {
 		repository.NewReportRepository(db),
 		repository.NewOrganizationRepository(db),
 		repository.NewAuthRepository(db),
-		nil, nil,
+		nil, nil, nil,
 	)
 }
 
