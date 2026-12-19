@@ -46,6 +46,9 @@ func (s *DocService) CreatePage(
 	if err != nil {
 		return nil, err
 	}
+	if err := s.repo.RestoreCitedAttachments(p.DocID, req.Body); err != nil {
+		return nil, err
+	}
 	_, p.PointWarnings = domain.ParsePoints(req.Body)
 	return p, nil
 }
@@ -182,6 +185,9 @@ func (s *DocService) SavePage(
 		return nil, err
 	}
 	if req.Body != nil {
+		if err := s.repo.RestoreCitedAttachments(doc.ID, *req.Body); err != nil {
+			return nil, err
+		}
 		s.pruneUncited(doc.ID, antes, *req.Body)
 	}
 	_, out, err := s.page(kind, ownerID, pageID)
@@ -202,6 +208,9 @@ func (s *DocService) AppendPage(kind domain.DocOwnerKind, ownerID, pageID, text,
 	}
 	warnings := s.pointWarnings(p.ID, p.Body+"\n\n"+text)
 	if err := s.repo.AppendPage(p.ID, text, userID); err != nil {
+		return nil, err
+	}
+	if err := s.repo.RestoreCitedAttachments(p.DocID, text); err != nil {
 		return nil, err
 	}
 	_, out, err := s.page(kind, ownerID, pageID)
@@ -267,6 +276,9 @@ func (s *DocService) RestorePageVersion(
 	}
 	v, err := s.repo.FindPageVersion(p.ID, versionID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.repo.RestoreCitedAttachments(p.DocID, v.Body); err != nil {
 		return nil, err
 	}
 	body := v.Body

@@ -178,7 +178,7 @@ func (r *NoteRepository) Purge(ids []string, ownerID string) error {
 		return nil
 	}
 	return r.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("note_id IN ?", ids).
+		if err := tx.Unscoped().Where("note_id IN ?", ids).
 			Delete(&domain.NoteAttachment{}).Error; err != nil {
 			return err
 		}
@@ -382,4 +382,16 @@ func (r *NoteRepository) FindAttachment(id string) (*domain.NoteAttachment, erro
 
 func (r *NoteRepository) DeleteAttachment(id string) error {
 	return r.db.Delete(&domain.NoteAttachment{}, "id = ?", id).Error
+}
+
+// RestoreCitedAttachments un-deletes soft-deleted attachments belonging to
+// noteID that are cited in body so undo or revision re-saves serve them again.
+func (r *NoteRepository) RestoreCitedAttachments(noteID, body string) error {
+	ids := domain.ExtractMediaCitationIDs(body)
+	if len(ids) == 0 {
+		return nil
+	}
+	return r.db.Unscoped().Model(&domain.NoteAttachment{}).
+		Where("note_id = ? AND id IN ? AND deleted_at IS NOT NULL", noteID, ids).
+		Update("deleted_at", nil).Error
 }
