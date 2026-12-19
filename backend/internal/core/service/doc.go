@@ -76,6 +76,9 @@ func (s *DocService) Save(orgID string, kind domain.DocOwnerKind, id, body, user
 	if err != nil {
 		return nil, err
 	}
+	if err := s.repo.RestoreCitedAttachments(d.ID, body); err != nil {
+		return nil, err
+	}
 	s.dropRemovedAttachments(d.ID, before, body)
 	s.stampAuthor(d)
 	return d, nil
@@ -130,6 +133,9 @@ func (s *DocService) SaveTabRenaming(
 	if err != nil {
 		return nil, err
 	}
+	if err := s.repo.RestoreCitedAttachments(doc.ID, body); err != nil {
+		return nil, err
+	}
 	if antes != body {
 		// Ya guardado: `AttachmentCited` pregunta a la base por todas las
 		// pestañas y páginas, la que se acaba de escribir incluida.
@@ -156,6 +162,9 @@ func (s *DocService) AppendTab(
 	if err != nil {
 		return nil, err
 	}
+	if err := s.repo.RestoreCitedAttachments(doc.ID, texto); err != nil {
+		return nil, err
+	}
 	s.stampAuthor(doc)
 	return doc, nil
 }
@@ -177,10 +186,20 @@ func (s *DocService) Restore(
 	if err != nil {
 		return nil, err
 	}
-	// Sin `baseHash`: restaurar es deliberado —alguien eligió esta versión de una
-	// lista— así que lo que haya ahora es justamente lo que se quiere reemplazar,
-	// y va al historial como cualquier otro guardado.
-	return s.SaveTab(orgID, kind, ownerID, v.Key, v.Body, userID, nil)
+	if err := s.repo.RestoreCitedAttachments(docID, v.Body); err != nil {
+		return nil, err
+	}
+	var baseHash *string
+	if tabs, err := s.repo.Tabs(docID); err == nil {
+		for _, t := range tabs {
+			if t.Key == v.Key {
+				h := t.BodyHash
+				baseHash = &h
+				break
+			}
+		}
+	}
+	return s.SaveTab(orgID, kind, ownerID, v.Key, v.Body, userID, baseHash)
 }
 
 // ErrDecisionUnaddressed: el origen no trae con qué volver.

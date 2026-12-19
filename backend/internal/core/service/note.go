@@ -66,6 +66,9 @@ func (s *NoteService) Update(id, ownerID string, req domain.UpdateNoteRequest) (
 		if err := s.repo.Create(conflict); err != nil {
 			return nil, err
 		}
+		if err := s.repo.RestoreCitedAttachments(prev.ID, *req.Body); err != nil {
+			return nil, err
+		}
 		return &domain.UpdateNoteResult{
 			Note:     prev,
 			Conflict: &domain.NoteConflictInfo{ID: conflict.ID, Title: conflict.Title},
@@ -98,6 +101,9 @@ func (s *NoteService) Update(id, ownerID string, req domain.UpdateNoteRequest) (
 		return nil, err
 	}
 	if req.Body != nil {
+		if err := s.repo.RestoreCitedAttachments(id, *req.Body); err != nil {
+			return nil, err
+		}
 		s.dropRemovedAttachments(id, prev.Body, *req.Body)
 	}
 	updated, err := s.repo.Find(id, ownerID)

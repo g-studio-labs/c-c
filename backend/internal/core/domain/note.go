@@ -61,8 +61,9 @@ type NoteAttachment struct {
 	Path        string `gorm:"type:text"          json:"-"`
 	FileName    string `gorm:"type:varchar(255)"  json:"fileName"`
 	ContentType string `gorm:"type:varchar(120)"  json:"contentType"`
-	Bytes       int64  `json:"bytes"`
-	UploadedBy  string `gorm:"type:varchar(36)"   json:"uploadedBy"`
+	Bytes       int64          `json:"bytes"`
+	UploadedBy  string         `gorm:"type:varchar(36)"   json:"uploadedBy"`
+	DeletedAt   gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
 func NoteAttachmentRef(noteID, attachmentID string) string {

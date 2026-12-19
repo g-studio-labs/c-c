@@ -100,14 +100,10 @@ func (h *taskHandler) UploadAttachment(w http.ResponseWriter, r *http.Request) {
 	SendResult(w, http.StatusCreated, domain.APIResponse[*domain.TaskAttachment]{Success: true, Data: att})
 }
 
-// DeleteAttachment removes the record. The blob stays in the bucket, **for
-// good**: deleting it here would break any markdown still referencing it from
-// an edit history (DocVersion, NoteRevision).
-//
-// Antes decía que el fichero quedaba «al ciclo de vida de image-service». Ese
-// ciclo no existe: image-service no borra nada, y la única regla del bucket
-// (`infra/terraform/reports-media/s3.tf`) limpia subidas multiparte a medias.
-// Lo que se deja aquí se queda para siempre. Ver la tarjeta #4.
+// DeleteAttachment removes the record. The blob is left in S3 so historical
+// markdown revisions (DocVersion, NoteRevision) are never broken on delete;
+// unreferenced objects older than the grace window are collected later by the
+// orphan media sweeper (command-and-control-4).
 func (h *taskHandler) DeleteAttachment(w http.ResponseWriter, r *http.Request) {
 	t, ok := h.resolveTask(w, r, chi.URLParam(r, "id"), true)
 	if !ok {
