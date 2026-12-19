@@ -15,6 +15,7 @@ import type { MessageKey } from "@/lib/i18n";
 
 import { STATUS_LABEL_KEYS, normalizeStatus } from "@/types/report";
 import { urlTicket } from "@/lib/url-ticket";
+import { nombreDe } from "@/lib/nombres";
 import { useAuthStore } from "@/store/auth.store";
 import { useCalls, type CallKnock } from "@/store/calls.store";
 import { useDeploymentsStore, type DeployLogEvent } from "@/store/deployments.store";
@@ -710,9 +711,8 @@ export function useReportEvents() {
           // abierto la sección de directos. Quien recibe un directo con el
           // tablero delante no la tiene, y el aviso decía «Direct message» —
           // indistinguible de cualquier otro.
-          const who =
-            p.authorName ||
-            dm.conversations.find((c) => c.conversationId === p.conversationId)?.username;
+          const matched = dm.conversations.find((c) => c.conversationId === p.conversationId);
+          const who = p.authorName || (matched ? nombreDe(matched) : undefined);
           toast.message(who ? `${who} wrote to you` : "New direct message");
           // Sin cuerpo: el texto de un directo no sale de la conversación, ni
           // aquí ni en la fila de la bandeja. Con el nombre en el título basta

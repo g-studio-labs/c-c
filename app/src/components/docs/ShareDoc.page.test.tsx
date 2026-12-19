@@ -8,12 +8,14 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
  */
 
 const postChat = vi.fn(async (_id: string, _body: string) => {});
+const postDM = vi.fn(async (_id: string, _body: string) => {});
+let dmConversations: Array<{ conversationId: string; orgId: string; userId: string; username: string; name?: string; unread: number }> = [];
 vi.mock("@/store/chat.store", () => ({
   useChatStore: (sel: (s: unknown) => unknown) => sel({ post: postChat }),
 }));
 vi.mock("@/store/dm.store", () => ({
   useDMStore: (sel: (s: unknown) => unknown) =>
-    sel({ conversations: [], fetchConversations: async () => {}, post: vi.fn() }),
+    sel({ conversations: dmConversations, fetchConversations: async () => {}, post: postDM }),
 }));
 vi.mock("@/store/tasks.store", () => ({
   useTasksStore: (sel: (s: unknown) => unknown) => sel({ tree: [{ id: "c1", name: "general" }] }),
@@ -24,6 +26,8 @@ const { default: ShareDoc } = await import("@/components/docs/ShareDoc");
 afterEach(() => {
   cleanup();
   postChat.mockClear();
+  postDM.mockClear();
+  dmConversations = [];
 });
 
 const doc = { id: "d1", orgId: "o1", ownerKind: "list", ownerId: "l1", stale: false } as never;
@@ -50,5 +54,17 @@ describe("compartir", () => {
     const body = await mandar();
     expect(body).toContain("(/tasks?doc=list:l1&tab=runbook)");
     expect(etiqueta).toBe("This section");
+  });
+
+  it("lists direct conversations by display name with username fallback", async () => {
+    dmConversations = [
+      { conversationId: "dm-1", orgId: "o1", userId: "u2", username: "luis", name: "Luis Mora", unread: 0 },
+      { conversationId: "dm-2", orgId: "o1", userId: "u3", username: "bea", unread: 0 },
+    ];
+    render(<ShareDoc doc={doc} nombre="Apps" tab="runbook" />);
+    fireEvent.click(screen.getByText("Share"));
+    expect(await screen.findByText("Luis Mora")).toBeTruthy();
+    expect(await screen.findByText("bea")).toBeTruthy();
+    expect(screen.queryByText("luis")).toBeNull();
   });
 });

@@ -467,10 +467,35 @@ fn a_channel_line_and_a_direct_line_are_read_whole() {
     assert_eq!(quote.agent.as_ref().map(|agent| agent.name.as_str()), Some("foundry-ana"));
 
     let direct: DmMessage = reads_every_field(&fixture("dm_message_response.json"));
-    assert_eq!((direct.conversation_id.as_str(), direct.author_user_id.as_str()), ("c1", "u2"));
+    assert_eq!((direct.conversation_id.as_str(), direct.author_user_id.as_str(), direct.author_name.as_str()), ("c1", "u2", "Luis Mora"));
     assert_eq!(direct.reactions[0].names, ["Ana Pérez"]);
-    assert!(direct.reply_to.as_ref().unwrap().gone);
+    let direct_quote = direct.reply_to.as_ref().unwrap();
+    assert_eq!(direct_quote.author_name, "Ana Pérez");
+    assert!(direct_quote.gone);
     assert_eq!(direct.agent.map(|agent| agent.name), Some("foundry-luis".to_string()));
+}
+
+#[test]
+fn older_payloads_without_display_name_fields_still_parse_and_fall_back() {
+    let legacy_dm: DmSummary = serde_json::from_str(r#"{"conversationId":"c1","orgId":"o1","userId":"u2","username":"luis","unread":1}"#).unwrap();
+    assert_eq!(legacy_dm.name, None);
+    assert_eq!(legacy_dm.shown_name(), "luis");
+
+    let blank_name_dm: DmSummary =
+        serde_json::from_str(r#"{"conversationId":"c1","orgId":"o1","userId":"u2","username":"luis","name":"   ","unread":0}"#).unwrap();
+    assert_eq!(blank_name_dm.shown_name(), "luis");
+
+    let legacy_chat: ChatMessage = serde_json::from_str(
+        r#"{"id":"m1","spaceId":"s1","authorUserId":"u2","body":"hello","createdAt":"2026-09-30T00:00:00Z","updatedAt":"2026-09-30T00:00:00Z"}"#,
+    )
+    .unwrap();
+    assert_eq!(legacy_chat.author_name, "");
+
+    let legacy_direct_msg: DmMessage = serde_json::from_str(
+        r#"{"id":"d1","conversationId":"c1","authorUserId":"u2","body":"hello","createdAt":"2026-09-30T00:00:00Z","updatedAt":"2026-09-30T00:00:00Z"}"#,
+    )
+    .unwrap();
+    assert_eq!(legacy_direct_msg.author_name, "");
 }
 
 /// Lo que pinta la lista de comunicación se lee entero: la última línea de

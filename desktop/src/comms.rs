@@ -842,11 +842,11 @@ mod tests {
 
     fn directs() -> Value {
         json!([
-            { "conversationId": "c1", "orgId": "o1", "userId": "u2", "username": "luis", "unread": 2, "lastMessageAt": "2026-01-05T15:00:00Z",
+            { "conversationId": "c1", "orgId": "o1", "userId": "u2", "username": "luis", "name": "Luis Mora", "unread": 2, "lastMessageAt": "2026-01-05T15:00:00Z",
               "lastBody": "¿vienes?", "lastAuthorId": "u2", "lastSeenAt": "2020-01-01T00:00:00Z" },
             { "conversationId": "c3", "orgId": "o1", "userId": "u4", "username": "caro", "unread": 0, "lastMessageAt": "2026-01-04T15:00:00Z",
               "lastBody": "**hecho**", "lastAuthorId": "u1", "otherReadAt": "2026-01-04T16:00:00Z" },
-            { "conversationId": "c9", "orgId": "o2", "userId": "u9", "username": "zoe", "unread": 40, "lastBody": "de otra organización", "lastAuthorId": "u9" },
+            { "conversationId": "c9", "orgId": "o2", "userId": "u9", "username": "zoe", "name": "Zoe Vega", "unread": 40, "lastBody": "de otra organización", "lastAuthorId": "u9" },
         ])
     }
 
@@ -1033,11 +1033,12 @@ mod tests {
         assert_eq!(label(window, "comms-channels-count", cx), "4");
         assert_eq!(label(window, "comms-directs-count", cx), "2");
 
-        assert_eq!(label(window, "comms-direct-c1", cx), "luis");
+        assert_eq!(label(window, "comms-direct-c1", cx), "Luis Mora");
         assert_eq!(label(window, "comms-direct-c1-preview", cx), "¿vienes?");
         assert_eq!(label(window, "comms-direct-c1-badge", cx), "2");
         assert!(!on_screen(window, "comms-direct-c1-ticks", cx), "palomitas en lo que escribió el otro");
         assert_eq!(label(window, "comms-direct-c1-presence", cx), "sin actividad reciente");
+        assert_eq!(label(window, "comms-direct-c3", cx), "caro");
         assert_eq!(label(window, "comms-direct-c3-preview", cx), "hecho");
         assert_eq!(label(window, "comms-direct-c3-ticks", cx), "Leído");
         assert!(!on_screen(window, "comms-direct-c3-badge", cx));
@@ -1075,7 +1076,7 @@ mod tests {
         assert_eq!(selected(cx), Some(Conversation::Channel { space_id: "a".into() }));
 
         click(window, "comms-direct-c1", cx);
-        wait_until(cx, "el directo elegido está delante", |cx| label(window, "conversation-title", cx) == "luis");
+        wait_until(cx, "el directo elegido está delante", |cx| label(window, "conversation-title", cx) == "Luis Mora");
         assert_eq!(which(cx), ["comms-direct-c1"]);
 
         // Fuera de comunicación no hay conversación delante que marcar; al
@@ -1085,7 +1086,7 @@ mod tests {
         click(window, "rail-comms", cx);
         wait_until(cx, "vuelve la lista", |cx| on_screen(window, "comms-direct-c1", cx));
         assert_eq!(which(cx), ["comms-direct-c1"]);
-        assert_eq!(label(window, "conversation-title", cx), "luis");
+        assert_eq!(label(window, "conversation-title", cx), "Luis Mora");
         stop(cx);
     }
 
@@ -1268,7 +1269,7 @@ mod tests {
         wait_until(cx, "y se dice", |cx| on_screen(window, "thread-notice", cx));
 
         click(window, "comms-direct-c1", cx);
-        wait_until(cx, "el directo está delante", |cx| label(window, "conversation-title", cx) == "luis");
+        wait_until(cx, "el directo está delante", |cx| label(window, "conversation-title", cx) == "Luis Mora");
         assert!(!on_screen(window, "conversation-follow", cx), "un directo no se sigue");
         stop(cx);
     }

@@ -24,13 +24,14 @@ vi.mock("@/store/auth.store", () => ({
 }));
 vi.mock("@/components/markdown/MarkdownEditor", () => ({
   default: forwardRef(function Caja(
-    p: { value: string; onChange: (v: string) => void; onSubmit?: () => void },
+    p: { value: string; onChange: (v: string) => void; onSubmit?: () => void; placeholder?: string },
     ref,
   ) {
     useImperativeHandle(ref, () => ({ focus: () => {}, insertLink: () => {}, insertFiles: () => {} }));
     return (
       <textarea
         aria-label="composer"
+        placeholder={p.placeholder}
         value={p.value}
         onChange={(e) => p.onChange(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && p.onSubmit?.()}
@@ -109,5 +110,28 @@ describe("las palomitas de lo mío", () => {
     });
     render(<DMThread onBack={() => {}} />);
     expect(rowOf("m-yo").querySelector('[aria-label="Read"]')).toBeTruthy();
+  });
+});
+
+describe("display names in direct threads", () => {
+  it("renders the display name in header and composer placeholder and falls back to username", () => {
+    useDMStore.setState({
+      conversations: [
+        { conversationId: "c-1", orgId: "o", userId: BEA, username: "bea", name: "Bea Soto", unread: 0, otherReadAt: null },
+      ],
+    });
+    const first = render(<DMThread onBack={() => {}} />);
+    expect(screen.getByRole("heading", { name: "Bea Soto" })).toBeTruthy();
+    expect(screen.getByLabelText("composer").getAttribute("placeholder")).toBe("Message Bea Soto");
+    first.unmount();
+
+    useDMStore.setState({
+      conversations: [
+        { conversationId: "c-1", orgId: "o", userId: BEA, username: "bea", unread: 0, otherReadAt: null },
+      ],
+    });
+    render(<DMThread onBack={() => {}} />);
+    expect(screen.getByRole("heading", { name: "bea" })).toBeTruthy();
+    expect(screen.getByLabelText("composer").getAttribute("placeholder")).toBe("Message bea");
   });
 });

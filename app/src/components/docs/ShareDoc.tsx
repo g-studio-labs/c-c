@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { docHref } from "@/components/markdown/card-menu";
 import { fecha } from "@/lib/fechas";
 import { useT, type MessageKey } from "@/lib/i18n";
+import { nombreDe } from "@/lib/nombres";
 import { cn } from "@/lib/utils";
 import { useChatStore } from "@/store/chat.store";
 import { useDMStore } from "@/store/dm.store";
@@ -85,7 +86,7 @@ export default function ShareDoc({
       key: `d:${c.conversationId}`,
       kind: "dm" as const,
       id: c.conversationId,
-      label: c.username,
+      label: nombreDe(c),
     }));
     return [...canales, ...directos].filter((d) => !q || d.label.toLowerCase().includes(q));
   }, [tree, conversations, filtro]);
