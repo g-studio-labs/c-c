@@ -17,6 +17,13 @@ fn exe_link_says_deleted(link: Option<&std::path::Path>) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Overrides `op::read` in tests so provisioning flows can simulate 1Password without touching the host CLI.
+    pub(crate) static TEST_OP_READ: std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&str) -> Result<String, String>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Lee una referencia `op://` en la cuenta de 1Password que la tenga.
 ///
 /// Una referencia no dice de qué cuenta es, y con varias abiertas (la
@@ -26,6 +33,10 @@ fn exe_link_says_deleted(link: Option<&std::path::Path>) -> bool {
 /// gstd). Si la de por defecto contesta que no está, se prueba en las demás, y
 /// la que acierta se recuerda para esa bóveda.
 pub fn read(reference: &str) -> Result<String, String> {
+    #[cfg(test)]
+    if let Some(f) = TEST_OP_READ.with(|r| r.borrow().clone()) {
+        return f(reference);
+    }
     retry_while_refused(
         || op_read_across(reference, op_vault_accounts(), op_read_in, op_accounts),
         OP_REFUSED_ATTEMPTS,

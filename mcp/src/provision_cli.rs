@@ -112,10 +112,13 @@ struct Context {
 }
 
 fn context(server: &str, folder: &str) -> Result<Context, String> {
+    context_with(cfg()?, server, folder)
+}
+
+fn context_with(c: Cfg, server: &str, folder: &str) -> Result<Context, String> {
     let path = std::fs::canonicalize(folder).map_err(|e| format!("{folder}: {e}"))?;
     let folder = path.to_string_lossy().into_owned();
-    let manifest = ansible::ansible_manifest(folder.clone())?;
-    let c = cfg()?;
+    let manifest = ansible::require_manifest(&folder)?;
     let server = pick_server(&api_get(&c, "/api/v1/servers")?, server)?;
     let server_id = server["id"].as_str().unwrap_or_default().to_string();
     let project = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -191,7 +194,11 @@ fn plan(a: &CliArgs) -> Result<i32, String> {
 /// correr un playbook de verdad. Es la que usa la herramienta MCP
 /// `request_provisioning`, y una prueba lo fija.
 pub fn request(server: &str, playbook_id: &str, reason: &str, folder: &str, echo: bool) -> Result<Value, String> {
-    let ctx = context(server, folder)?;
+    request_with(cfg()?, server, playbook_id, reason, folder, echo)
+}
+
+pub(crate) fn request_with(c: Cfg, server: &str, playbook_id: &str, reason: &str, folder: &str, echo: bool) -> Result<Value, String> {
+    let ctx = context_with(c, server, folder)?;
     let pb = playbook(&ctx.manifest, playbook_id)?;
     let risk = pb.risk.clone().ok_or_else(|| {
         format!("`{playbook_id}` declares no risk: {} needs version 2 with `risk`", ansible::MANIFEST_FILE)
@@ -203,6 +210,7 @@ pub fn request(server: &str, playbook_id: &str, reason: &str, folder: &str, echo
     }
     let (spec, gaps) = ansible::plan_run(&ctx.folder, &ctx.manifest, playbook_id, &effective)?;
     gaps.check()?;
+    ansible::check_preflight(&spec)?;
 
     let req = api_post(
         &ctx.c,
@@ -221,7 +229,15 @@ pub fn request(server: &str, playbook_id: &str, reason: &str, folder: &str, echo
     if echo {
         println!("cac provision: petición {id} · {playbook_id} ({risk}) → {} (config v{config_seq}) · ensayo…", ctx.name());
     }
-    let (code, lines) = dry_run(spec, echo)?;
+    let (code, lines) = match dry_run(spec, echo) {
+        Ok(res) => res,
+        Err(e) => {
+            // If a local step after opening the request fails (e.g. 1Password refused or the dry run was cancelled),
+            // discard the un-rehearsed request so it never stays stuck in `checking`.
+            let _ = api_post(&ctx.c, &format!("{}/{}/discard", ctx.requests_path(), urlencode(&id)), json!({}));
+            return Err(e);
+        }
+    };
     let report = check_report(&lines, code.unwrap_or(-1));
     api_put(&ctx.c, &format!("{}/{}/check", ctx.requests_path(), urlencode(&id)), report)
 }
@@ -747,14 +763,21 @@ mod tests {
     #[test]
     fn a_request_only_ever_dry_runs() {
         let src = include_str!("provision_cli.rs");
-        let body = src
+        let outer = src
             .split("pub fn request(")
             .nth(1)
             .and_then(|r| r.split("\n}\n").next())
             .expect("request()");
-        assert!(body.contains("dry_run(spec"), "request no ensaya");
-        assert!(!body.contains("play(") && !body.contains("run_playbook") && !body.contains("execute("), "request corre algo de verdad");
+        assert!(outer.contains("request_with("), "request delegates to request_with");
+        assert!(!outer.contains("play(") && !outer.contains("run_playbook") && !outer.contains("execute("));
+        let body = src
+            .split("pub(crate) fn request_with(")
+            .nth(1)
+            .and_then(|r| r.split("\n}\n").next())
+            .expect("request_with()");
+        assert!(body.contains("dry_run(spec"), "request_with does not dry-run");
+        assert!(!body.contains("play(") && !body.contains("run_playbook") && !body.contains("execute("), "request_with runs something for real");
         let dry = src.split("fn dry_run(").nth(1).and_then(|r| r.split("\n}\n").next()).unwrap();
-        assert!(dry.contains("spec.check = true;"), "el ensayo no pone --check");
+        assert!(dry.contains("spec.check = true;"), "dry_run does not enable --check");
     }
 }
