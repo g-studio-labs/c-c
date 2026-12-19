@@ -28,15 +28,21 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
-const { confirmar } = vi.hoisted(() => ({ confirmar: vi.fn() }));
+const { confirmar, toast } = vi.hoisted(() => ({
+  confirmar: vi.fn(),
+  toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() },
+}));
 vi.mock("@/components/ConfirmDialog", () => ({ useConfirm: () => confirmar }));
-vi.mock("sonner", () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }));
+vi.mock("sonner", () => ({ toast }));
 vi.mock("./ServerLayout", () => ({
   useServerContext: () => ({ server: { id: "srv-1", name: "tds", host: "1.2.3.4", agentPort: 9090 } }),
 }));
 
 const { default: ServerProvision, live } = await import("./ServerProvision");
+const { POLL_MS } = await import("@/components/servers/ProvisioningRequests");
 const { useProvisionStore } = await import("@/store/provision.store");
+const { useAuthStore } = await import("@/store/auth.store");
+const enCommon = (await import("@/locales/en/common.json")).default;
 
 const manifest = {
   version: 1,
@@ -80,14 +86,21 @@ beforeEach(() => {
   channels.length = 0;
   live.backendRunId = null;
   useProvisionStore.setState({ prefs: { "srv-1": { projectDir: "/p", limit: "", playbookId: "" } }, inFlight: null, lines: [], history: {} });
+  useAuthStore.setState({ session: null } as never);
   api.get.mockReset().mockResolvedValue({ success: true, data: [] });
   api.post.mockReset().mockResolvedValue({ success: true, data: { id: "run-cac-1" } });
   api.patch.mockReset().mockResolvedValue({ success: true });
   confirmar.mockReset().mockResolvedValue(true);
+  toast.info.mockReset();
+  toast.error.mockReset();
+  toast.success.mockReset();
   invoke.mockReset();
   tauri();
 });
-afterEach(cleanup);
+afterEach(() => {
+  vi.useRealTimers();
+  cleanup();
+});
 
 const boton = () => screen.getByRole("button", { name: /^(aplicar|apply|aplicando…|applying…)$/i }) as HTMLButtonElement;
 
@@ -349,5 +362,153 @@ describe("correr una autorizada", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^(correr la verificación|run the verification)$/i }));
     await waitFor(() => expect(started()).toEqual(["k8s-verify"]));
     expect(invoke.mock.calls.filter((c) => c[0] === "ansible_run_with_config").map((c) => c[1].playbookId)).toEqual(["k8s-verify"]);
+  });
+
+  // command-and-control-311: a playbook added on disk after the tab opened is
+  // picked up by re-reading the manifest instead of blaming a risk change.
+  it("re-reads the folder manifest when the playbook is missing and runs it once found", async () => {
+    const v2Updated = {
+      ...v2,
+      playbooks: [
+        ...v2.playbooks,
+        {
+          id: "cac-secrets",
+          file: "playbooks/cac-secrets.yml",
+          name: "CAC Secrets",
+          description: "",
+          hosts: "k8s",
+          become: true,
+          risk: "change",
+          verify: "",
+          rollback: "manual",
+          vars: [{ name: "secret_bundle", description: "", from: null, secret: false, required: false }],
+        },
+      ],
+    };
+    let manifestReads = 0;
+    serveV2(req({ playbook: "cac-secrets", risk: "change", verify: "" }));
+    invoke.mockImplementation(async (cmd: string) => {
+      switch (cmd) {
+        case "ansible_manifest":
+          manifestReads += 1;
+          return manifestReads === 1 ? v2 : v2Updated;
+        case "ansible_tools":
+          return { platformSupported: true, reason: "", ansiblePlaybook: "/p/.venv/bin/ansible-playbook", op: "/usr/bin/op" };
+        case "ansible_plan_gaps":
+          return { vars: [], secrets: [] };
+        case "ansible_run_with_config":
+          return { runId: `rust-${channels.length}`, varNames: [], target: "gstd" };
+      }
+      throw new Error(`unexpected command ${cmd}`);
+    });
+
+    render(<ServerProvision />);
+    fireEvent.click(await screen.findByRole("button", { name: /^(correr ahora|run now)$/i }));
+    await waitFor(() => expect(started()).toEqual(["cac-secrets"]));
+    expect(manifestReads).toBe(2);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(confirmar.mock.calls[0][0].title).toContain("CAC Secrets");
+    const runBody = api.post.mock.calls.find((c) => String(c[0]).endsWith("/provisioning-runs"))![1];
+    expect(runBody.varNames).toContain("secret_bundle");
+  });
+
+  it("reports a missing playbook separately after re-reading the folder manifest without consuming the grant", async () => {
+    let manifestReads = 0;
+    serveV2(req({ playbook: "cac-secrets", risk: "change", verify: "" }));
+    invoke.mockImplementation(async (cmd: string) => {
+      switch (cmd) {
+        case "ansible_manifest":
+          manifestReads += 1;
+          return v2;
+        case "ansible_tools":
+          return { platformSupported: true, reason: "", ansiblePlaybook: "/p/.venv/bin/ansible-playbook", op: "/usr/bin/op" };
+        case "ansible_plan_gaps":
+          return { vars: [], secrets: [] };
+      }
+      throw new Error(`unexpected command ${cmd}`);
+    });
+
+    render(<ServerProvision />);
+    fireEvent.click(await screen.findByRole("button", { name: /^(correr ahora|run now)$/i }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    expect(manifestReads).toBe(2);
+    expect(toast.error).toHaveBeenCalledWith(enCommon.provision.playbookNotInManifest.replace("{{playbook}}", "cac-secrets"));
+    expect(toast.error).not.toHaveBeenCalledWith(enCommon.provision.riskChanged.replace("{{playbook}}", "cac-secrets"));
+    expect(confirmar).not.toHaveBeenCalled();
+    expect(started()).toEqual([]);
+    expect(invoke).not.toHaveBeenCalledWith("ansible_run_with_config", expect.anything());
+  });
+
+  it("reports when the playbook risk changed in the manifest without consuming the grant", async () => {
+    serveV2(req({ playbook: "k8s", risk: "read" }));
+    render(<ServerProvision />);
+    fireEvent.click(await screen.findByRole("button", { name: /^(correr ahora|run now)$/i }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    expect(toast.error).toHaveBeenCalledWith(enCommon.provision.riskChanged.replace("{{playbook}}", "k8s"));
+    expect(toast.error).not.toHaveBeenCalledWith(enCommon.provision.playbookNotInManifest.replace("{{playbook}}", "k8s"));
+    expect(confirmar).not.toHaveBeenCalled();
+    expect(started()).toEqual([]);
+    expect(invoke).not.toHaveBeenCalledWith("ansible_run_with_config", expect.anything());
+  });
+
+  // command-and-control-712: while the Provisioning tab is open, an MCP request
+  // and its later CLI execution show up without switching tabs.
+  it("shows an MCP request with its Approve button and refreshes run history live without switching tabs", async () => {
+    vi.useFakeTimers();
+    useAuthStore.setState({ session: { id: "u-admin", superadmin: true } } as never);
+    let requests: unknown[] = [];
+    let runs: unknown[] = [];
+    invoke.mockImplementation(async (cmd: string) => {
+      switch (cmd) {
+        case "ansible_manifest": return v2;
+        case "ansible_tools": return { platformSupported: true, reason: "", ansiblePlaybook: "/p/.venv/bin/ansible-playbook", op: "/usr/bin/op" };
+        case "ansible_plan_gaps": return { vars: [], secrets: [] };
+      }
+      return [];
+    });
+    api.get.mockImplementation(async (url: string) => {
+      if (url.includes("/config/effective")) return { success: true, data: effective };
+      if (url.endsWith("/provisioning-requests")) return { success: true, data: requests };
+      if (url.endsWith("/provisioning-runs")) return { success: true, data: runs };
+      return { success: true, data: [] };
+    });
+
+    render(<ServerProvision />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("button", { name: enCommon.provisionRequests.approve })).toBeNull();
+
+    requests = [req({ id: "rq-712", playbook: "foundry-harness-site", source: "mcp", status: "awaiting_approval" })];
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    expect(screen.getByText("foundry-harness-site")).toBeTruthy();
+    expect(screen.getByRole("button", { name: enCommon.provisionRequests.approve })).toBeTruthy();
+
+    runs = [
+      {
+        id: "run-cli-1",
+        serverId: "srv-1",
+        kind: "playbook",
+        project: "ansible",
+        playbook: "foundry-harness-site",
+        target: "gstd",
+        varNames: "",
+        startedBy: "u-admin",
+        startedByName: "Jose",
+        startedAt: new Date().toISOString(),
+        status: "succeeded",
+        source: "cli",
+        configSeq: 5,
+      },
+    ];
+    requests = [req({ id: "rq-712", playbook: "foundry-harness-site", source: "mcp", status: "succeeded", runId: "run-cli-1" })];
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    expect(screen.getByText(enCommon.provisionRequests.status.succeeded)).toBeTruthy();
+    expect(screen.getByText(enCommon.provision.fromTerminal)).toBeTruthy();
   });
 });

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 /**
  * La bandeja de peticiones de ejecución (decisión 4d28f4ab).
@@ -22,7 +22,7 @@ vi.mock("@/components/ConfirmDialog", () => ({ useConfirm: () => confirmar }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock("@/lib/clipboard", () => ({ copyText: vi.fn(async () => {}) }));
 
-const { default: ProvisioningRequests, canApprove, grantCommand, isStale, STALE_CHECK_MS, visibleRequests, RECENT_CLOSED } = await import("./ProvisioningRequests");
+const { default: ProvisioningRequests, canApprove, grantCommand, isStale, POLL_MS, STALE_CHECK_MS, visibleRequests, RECENT_CLOSED } = await import("./ProvisioningRequests");
 const { useAuthStore } = await import("@/store/auth.store");
 const en = (await import("@/locales/en/common.json")).default.provisionRequests;
 const disabled = (el: HTMLElement) => (el as HTMLButtonElement).disabled;
@@ -50,7 +50,11 @@ beforeEach(() => {
   api.post.mockReset().mockResolvedValue({ success: true });
   confirmar.mockReset().mockResolvedValue(true);
 });
-afterEach(cleanup);
+afterEach(() => {
+  vi.useRealTimers();
+  Object.defineProperty(document, "hidden", { configurable: true, value: false });
+  cleanup();
+});
 
 describe("aprobar sigue el protocolo", () => {
   // Roturas que atrapa: aceptar el nombre con otra caja, o ignorar una
@@ -325,5 +329,97 @@ describe("una aplicada sin verificación", () => {
     render(<ProvisioningRequests server={server} canDecide onRun={onRun} />);
     await screen.findByText(/swarm/);
     expect(screen.queryByRole("button", { name: en.runVerify })).toBeNull();
+  });
+});
+
+describe("live updates while the tab is open", () => {
+  it("discovers an MCP request created while no requests were open and follows its state transitions", async () => {
+    vi.useFakeTimers();
+    const onUpdated = vi.fn();
+    let current: unknown[] = [];
+    api.get.mockImplementation(async () => ({ success: true, data: current }));
+
+    const { unmount } = render(<ProvisioningRequests server={server} canDecide onUpdated={onUpdated} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("button", { name: en.approve })).toBeNull();
+    expect(onUpdated).not.toHaveBeenCalled();
+
+    // MCP creates a provisioning request while the list was empty.
+    current = [request({ id: "rq-mcp", playbook: "foundry-harness-site", status: "awaiting_approval" })];
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    expect(screen.getByText("foundry-harness-site")).toBeTruthy();
+    expect(disabled(screen.getByRole("button", { name: en.approve }))).toBe(false);
+    expect(onUpdated).toHaveBeenCalledTimes(1);
+
+    // Another session approves, runs, and finishes the request.
+    current = [request({ id: "rq-mcp", playbook: "foundry-harness-site", status: "approved" })];
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    expect(screen.getByText(en.status.approved)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: en.approve })).toBeNull();
+    expect(onUpdated).toHaveBeenCalledTimes(2);
+
+    current = [request({ id: "rq-mcp", playbook: "foundry-harness-site", status: "running", runId: "run-1" })];
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    expect(screen.getByText(en.status.running)).toBeTruthy();
+    expect(onUpdated).toHaveBeenCalledTimes(3);
+
+    current = [request({ id: "rq-mcp", playbook: "foundry-harness-site", status: "succeeded", runId: "run-1" })];
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    expect(screen.getByText(en.status.succeeded)).toBeTruthy();
+    expect(onUpdated).toHaveBeenCalledTimes(4);
+
+    // Polling stops as soon as the component unmounts.
+    const callsBeforeUnmount = api.get.mock.calls.length;
+    unmount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS * 3);
+    });
+    expect(api.get.mock.calls.length).toBe(callsBeforeUnmount);
+  });
+
+  it("skips background polling while hidden and refreshes immediately on visibility return or window focus", async () => {
+    vi.useFakeTimers();
+    let hidden = false;
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+    let current: unknown[] = [];
+    api.get.mockImplementation(async () => ({ success: true, data: current }));
+
+    render(<ProvisioningRequests server={server} canDecide />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const afterInitial = api.get.mock.calls.length;
+
+    hidden = true;
+    current = [request({ id: "rq-hidden", playbook: "foundry-harness-site", status: "awaiting_approval" })];
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS * 2);
+    });
+    expect(api.get.mock.calls.length).toBe(afterInitial);
+    expect(screen.queryByRole("button", { name: en.approve })).toBeNull();
+
+    hidden = false;
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("button", { name: en.approve })).toBeTruthy();
+
+    current = [request({ id: "rq-hidden", playbook: "foundry-harness-site", status: "running", runId: "run-2" })];
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await Promise.resolve();
+    });
+    expect(screen.getByText(en.status.running)).toBeTruthy();
   });
 });
