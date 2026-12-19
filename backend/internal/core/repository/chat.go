@@ -32,10 +32,10 @@ func NewChatRepository(db *gorm.DB) *ChatRepository { return &ChatRepository{db:
 // that. An offset would renumber everything each time somebody posts.
 //
 // `deleted_at IS NULL` is written out rather than left to GORM's scope, because
-// this query names its table as a string to join the author — and Table() opts
-// out of that scope silently. That exact omission shipped this week on the item
-// threads: withdrawing a comment appeared to fail, the line stayed on screen,
-// and trying again answered "not found" about something plainly visible.
+// this query names its table as a string to join the quoted reply — and Table()
+// opts out of that scope silently. That exact omission shipped this week on the
+// item threads: withdrawing a comment appeared to fail, the line stayed on
+// screen, and trying again answered "not found" about something plainly visible.
 //
 // **The Select is a literal, so a new column does not appear on its own.** It
 // is the standing trap of this style: the row the service just wrote comes back
@@ -75,11 +75,9 @@ func (r *ChatRepository) list(spaceID, query string, before time.Time, limit int
 			m.created_at, m.updated_at,
 			m.reply_to_id, COALESCE((SELECT `+nombreVisible+` FROM users WHERE id = r.author_user_id), '') AS reply_author, COALESCE(r.agent_name, '') AS reply_agent_name,
 			COALESCE(LEFT(r.body, 400),'') AS reply_body, (r.id IS NULL OR r.deleted_at IS NOT NULL) AS reply_withdrawn`).
-		Joins("LEFT JOIN users u ON u.id = m.author_user_id").
 		// La cita: lo que se contesta, leído ahora y no copiado al escribir.
 		// Ver domain/reply.go.
 		Joins("LEFT JOIN chat_messages r ON r.id = m.reply_to_id").
-		Joins("LEFT JOIN users ru ON ru.id = r.author_user_id").
 		Where("m.space_id = ?", spaceID)
 	if tombstones {
 		q = q.Where("(m.deleted_at IS NULL OR m.kind = ?)", domain.ChatKindUser)
@@ -414,7 +412,6 @@ func (r *ChatRepository) citing(spaceID, needle, query string, before time.Time,
 	}
 	q := r.db.Table("chat_messages m").
 		Select(`m.id, m.body, m.created_at, COALESCE((SELECT `+nombreVisible+` FROM users WHERE id = m.author_user_id), '') AS author_name`).
-		Joins("LEFT JOIN users u ON u.id = m.author_user_id").
 		// deleted_at written out for the same reason as in List: Table() names
 		// the table as a string and opts out of the soft-delete scope silently.
 		// Without it, withdrawing a message would leave its images in the tab.

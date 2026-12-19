@@ -4,61 +4,127 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
 
+var (
+	coalesceUsernamePattern   = regexp.MustCompile(`(?i)COALESCE\(\s*(?:\w+\.)?username\b[^)]*\)(?:\s+AS\s+(\w+))?`)
+	handRolledNullIfPattern   = regexp.MustCompile(`(?i)NULLIF\(\s*(?:\w+\.)?name\s*,`)
+	aliasedUsernamePattern    = regexp.MustCompile(`(?i)(?:\bSELECT\s+(?:\w+\.)?username\b[^;\n]*?\bAS\s+(\w+)|(?:^|[,("\s])(?:\w+\.)?username\s+AS\s+(\w+))`)
+	bareUsernameLookupPattern = regexp.MustCompile(`(?i)(?:\bSELECT\s+(?:\w+\.)?username\s+FROM\s+users\b|\.Select\(\s*"(?:\w+\.)?username"\s*\))`)
+
+	// Legacy wire fields that intentionally carry the login handle rather than a
+	// display name (external report comments expose actor_name via nombreVisible
+	// separately; invitations and collections expose handles).
+	exemptUsernameAliases = map[string]bool{
+		"collection.go:owner_name":   true,
+		"invitation.go:invited_by":   true,
+		"invitation.go:invited_user": true,
+		"report.go:assignee_name":    true,
+		"report.go:author_name":      true,
+	}
+)
+
+func findHandRolledDisplayNames(file, source string) []string {
+	var hits []string
+	for i, line := range strings.Split(source, "\n") {
+		loc := file + ":" + strconv.Itoa(i+1)
+		flagged := false
+
+		for _, match := range coalesceUsernamePattern.FindAllStringSubmatch(line, -1) {
+			if !strings.EqualFold(match[1], "username") {
+				flagged = true
+			}
+		}
+		if handRolledNullIfPattern.MatchString(line) {
+			flagged = true
+		}
+		for _, match := range aliasedUsernamePattern.FindAllStringSubmatch(line, -1) {
+			alias := strings.ToLower(match[1] + match[2])
+			if alias != "username" && !exemptUsernameAliases[file+":"+alias] {
+				flagged = true
+			}
+		}
+		if file != "report.go" && bareUsernameLookupPattern.MatchString(line) {
+			flagged = true
+		}
+
+		if flagged {
+			hits = append(hits, loc)
+		}
+	}
+	return hits
+}
+
 // Nadie resuelve el nombre de una persona por su cuenta.
 //
-// La expresión vive en un solo sitio porque tres superficies pintan bylines —la
-// documentación, el chat y los directos— y las tres tienen que decir el mismo
-// nombre. Escrita por separado bastaba con que alguien arreglara una para que
-// las otras dos siguieran diciendo otra cosa sobre la misma persona: eso es
-// exactamente lo que pasó, y por eso la campana decía «rvolkov» cuando la
-// documentación ya decía «Romanshk Volkov».
-//
-// Se vigila leyendo el fuente porque el fallo es de **copiar y pegar**: nada
-// falla, nada se rompe, y la única señal es que dos pantallas llaman distinto a
-// la misma persona. Precedente en la casa: `TestLoadEnvNeverLogsAValue` y
-// `TestLasPuertasDeLaSalaGeneralEstanVigiladas`.
+// The previous guard only matched unaliased `COALESCE(username`, which missed
+// table-aliased `COALESCE(u.username, '') AS author_name` in chat.go and dm.go,
+// hand-rolled `COALESCE(NULLIF(u.name, ''), u.username, '')` in dm.go, and bare
+// `u.username AS author_name` / `SELECT username FROM users` queries.
 func TestNadieResuelveElNombreASuAire(t *testing.T) {
-	// `username` sacado de la tabla de usuarios para enseñarlo. Lo que se busca
-	// es la forma exacta que había repetida en tres sitios.
-	suelto := regexp.MustCompile(`COALESCE\(\s*username`)
-
-	ficheros, err := filepath.Glob("*.go")
+	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var culpables []string
-	for _, f := range ficheros {
-		if strings.HasSuffix(f, "_test.go") || f == "nombres.go" {
+	var offenders []string
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") || file == "nombres.go" {
 			continue
 		}
-		b, err := os.ReadFile(f)
+		raw, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for i, linea := range strings.Split(string(b), "\n") {
-			if suelto.MatchString(linea) {
-				culpables = append(culpables, f+":"+itoa(i+1))
-			}
-		}
+		offenders = append(offenders, findHandRolledDisplayNames(file, string(raw))...)
 	}
-	if len(culpables) > 0 {
-		t.Fatalf("resuelven el nombre a mano en vez de usar `nombreVisible`, "+
-			"así que enseñarán el usuario donde el resto enseña el nombre: %v", culpables)
+	if len(offenders) > 0 {
+		t.Fatalf("resolve display names by hand instead of `nombreVisible`, "+
+			"which shows login usernames where cac shows people's names: %v", offenders)
 	}
 }
 
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
+func TestDisplayNameGuardCatchesBypasses(t *testing.T) {
+	bypasses := []struct {
+		name string
+		file string
+		sql  string
+	}{
+		{"unaliased coalesce username", "doc.go", `SELECT COALESCE(username, '') FROM users WHERE id = ?`},
+		{"table-aliased coalesce author_name", "chat.go", `COALESCE(u.username, '') AS author_name`},
+		{"table-aliased coalesce reply_author", "dm.go", `COALESCE(ru.username, '') AS reply_author`},
+		{"same-line username and display alias", "dm.go", `COALESCE(u.username, '') AS username, COALESCE(u.username, '') AS name`},
+		{"hand-rolled nullif display name", "dm.go", `COALESCE(NULLIF(u.name, ''), u.username, '') AS name`},
+		{"bare aliased author_name", "chat.go", `SELECT m.id, u.username AS author_name FROM chat_messages m`},
+		{"subquery username as author_name", "dm.go", `COALESCE((SELECT username FROM users WHERE id = m.author_user_id), '') AS author_name`},
+		{"direct select username from users", "dm.go", `SELECT username FROM users WHERE id = ?`},
+		{"gorm select username", "doc.go", `r.db.Table("users").Select("username").Where("id = ?", userID)`},
 	}
-	var b []byte
-	for n > 0 {
-		b = append([]byte{byte('0' + n%10)}, b...)
-		n /= 10
+	for _, tc := range bypasses {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := findHandRolledDisplayNames(tc.file, tc.sql); len(got) == 0 {
+				t.Fatalf("expected guard to flag %q in %s", tc.sql, tc.file)
+			}
+		})
 	}
-	return string(b)
+
+	allowed := []struct {
+		name string
+		file string
+		sql  string
+	}{
+		{"coalesce into username field", "dm.go", `COALESCE(u.username, '') AS username`},
+		{"lowercased username lookup", "chat.go", `SELECT u.id, lower(u.username) AS username FROM users u`},
+		{"explicit username column alias", "task.go", `Select("u.id AS user_id, u.username AS username")`},
+		{"exempt report comment handle", "report.go", `SELECT c.id, u.username AS author_name FROM item_comments c`},
+	}
+	for _, tc := range allowed {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := findHandRolledDisplayNames(tc.file, tc.sql); len(got) != 0 {
+				t.Fatalf("expected guard to allow %q in %s, got %v", tc.sql, tc.file, got)
+			}
+		})
+	}
 }

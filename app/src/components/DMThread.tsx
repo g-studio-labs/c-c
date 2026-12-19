@@ -184,7 +184,7 @@ export default function DMThread({ onBack }: { onBack: () => void }) {
           maxHeight="40vh"
           onSubmit={send}
           onUpload={upload}
-          placeholder={other ? t("common:misc.messageTo", { name: other.username }) : t("common:misc.message")}
+          placeholder={other ? t("common:misc.messageTo", { name: nombreDe(other) }) : t("common:misc.message")}
         />
         <div className="mt-1 flex justify-end">
           <Button size="sm" onClick={send} disabled={sending || !draft.trim()}>
