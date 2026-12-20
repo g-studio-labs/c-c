@@ -23,7 +23,7 @@ usuario). Cada fuente dice qué es y hasta cuándo se leyó ya (`lastSyncAt`):
 
 | `role` | Qué es | Con qué se lee |
 |---|---|---|
-| `tracker` | el tablero donde se mueven los tickets (`ref`: la clave del proyecto de Jira) | el MCP de Atlassian |
+| `tracker` | el tablero donde se mueven los tickets (`ref`: la clave del proyecto de Jira, o el proyecto de Basecamp si `system` es `basecamp`) | el MCP de Atlassian o, para Basecamp, `basecamp_catchup` (y `refresh_basecamp_catchup` si hace falta releer) |
 | `decisions` | donde el cliente apunta lo resuelto (`ref`: la URL) | el MCP de Notion |
 | `open-questions` | lo que está por definir | el MCP de Notion |
 | `rules` | el registro de reglas: una página **de cac** (`ref`: su id; `pattern`: cómo se escribe una regla) | `get_doc_page` |
@@ -56,6 +56,14 @@ siete días, y díselo al usuario. Nunca el proyecto entero.
     comentarios se corrigen después de escritos.
   - Muchos tickets «actualizados» sólo cambiaron un campo en bloque. Sin
     comentario nuevo ni cambio de estado, no hay nada que proponer.
+- **`tracker` (Basecamp, `system: "basecamp"`):** corre solo cada mañana
+  (sólo lectura contra Basecamp: **nunca escribe en Basecamp**) y guarda la
+  lista diaria por espacio, deduplicada por URL canónica, clasificada
+  (`pending`, `answered`, `no_reply_needed`) y ordenada por urgencia. Léela
+  con `basecamp_catchup` (o reléela al momento con
+  `refresh_basecamp_catchup`): descarta notas de estado, avisos FYI,
+  agradecimientos y preguntas dirigidas a otra persona del cliente, y resuelve
+  respuestas dejadas en otros hilos enlazados.
 - **`decisions`** y **`open-questions`**: la página, y qué entradas no están
   todavía en cac (`search` con dos o tres palabras de cada una).
 - **`rules`**: el registro, para saber qué reglas existen. Una regla citada
@@ -127,9 +135,11 @@ Sólo lo aprobado, fila por fila:
   **Estado:** reemplazada por R-nnn (`write_doc_page_section`).
 - **Tickets sin tarea** que el usuario eligió: `create_task`, con la línea
   `**Jira:** PROTEUS-165` en la descripción, que es lo que la hace la tarea
-  de ese ticket.
+  de ese ticket (o `**Basecamp:** <URL canónica>` y el pedido para hilos de
+  Basecamp sin tarea; si el hilo ya tiene tarea enlazada, propón un pedido
+  con `create_request`).
 
-**En el tracker no se escribe nada.** Ni un comentario, ni un cambio de
+**En el tracker (Jira o Basecamp) no se escribe nada.** Ni un comentario, ni un cambio de
 estado: aquí se lee. Si algo de cac tiene que llegar allí, se le dice al
 usuario.
 
@@ -169,9 +179,9 @@ fuente.
 ## Lo que no se hace
 
 - No escribir nada sin haberlo enseñado antes.
-- No escribir en Jira ni mover tickets.
+- No escribir en Jira ni en Basecamp, ni mover tickets.
 - No crear una tarea por cada ticket del tablero.
 - No leer más atrás del cursor «por si acaso».
 - No mover el cursor de una fuente que no se leyó entera.
 
-<!-- cac-catch-up v1 -->
+<!-- cac-catch-up v2 -->

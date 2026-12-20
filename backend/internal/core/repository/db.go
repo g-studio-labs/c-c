@@ -210,7 +210,7 @@ func DBConnection() {
 		// Basecamp (ver domain/basecamp.go, command-and-control-516).
 		&domain.BasecampConnection{}, &domain.BasecampProject{}, &domain.BasecampPerson{},
 		&domain.BasecampLink{}, &domain.BasecampEvent{}, &domain.BasecampOAuthState{}, &domain.BasecampAssignment{},
-		&domain.BasecampThread{}, &domain.BasecampBackfillRun{},
+		&domain.BasecampThread{}, &domain.BasecampBackfillRun{}, &domain.BasecampCatchup{},
 	); err != nil {
 		panic("failed to run migrations: " + err.Error())
 	}
