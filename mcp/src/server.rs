@@ -15,6 +15,7 @@ use std::io::{BufRead, Write};
 
 const PROTOCOL_VERSION: &str = "2024-11-05";
 
+#[derive(Clone)]
 pub(crate) struct Cfg {
     base: String,
     token: String,
@@ -5829,13 +5830,20 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             let reason = arg_str(args, "reason").ok_or("reason is required: the approver reads it")?;
             let folder = arg_str(args, "folder").unwrap_or_else(|| ".".into());
             if arg_bool(args, "dryRun") {
+                let path = std::fs::canonicalize(&folder).map_err(|e| format!("{folder}: {e}"))?;
+                let folder_str = path.to_string_lossy().into_owned();
+                let manifest = crate::ansible::require_manifest(&folder_str)?;
                 let found = crate::provision_cli::pick_server(&api_get(cfg, "/api/v1/servers")?, &server)?;
                 let id = found["id"].as_str().unwrap_or_default().to_string();
-                return dry_run(cfg, "servers:manage", api_get(cfg, &format!("/api/v1/servers/{}/config/effective", urlencode(&id))));
+                let eff = api_get(cfg, &format!("/api/v1/servers/{}/config/effective", urlencode(&id)))?;
+                let (spec, gaps) = crate::ansible::plan_run(&folder_str, &manifest, &playbook, &eff)?;
+                gaps.check()?;
+                crate::ansible::check_preflight(&spec)?;
+                return dry_run(cfg, "servers:manage", Ok(eff));
             }
-            // Sólo ensaya: `request` no tiene camino para correr de verdad
+            // Only rehearses: `request_with` has no path to run a playbook for real
             // (provision_cli::tests::a_request_only_ever_dry_runs).
-            let req = crate::provision_cli::request(&server, &playbook, &reason, &folder, false)?;
+            let req = crate::provision_cli::request_with(cfg.clone(), &server, &playbook, &reason, &folder, false)?;
             let next = match req["status"].as_str() {
                 Some("approved") => format!(
                     "Pre-authorized (a clean read). Run it in the person's terminal: cac provision run --server {} --grant {} --folder {}",
@@ -12578,13 +12586,13 @@ mod tests {
             vec!["list_provisioning_runs", "request_provisioning", "get_provisioning_request"],
             "una herramienta que aplica algo"
         );
-        // Y el MCP sólo llega a Ansible por `provision_cli::request`, que sólo
-        // ensaya: ni `run_playbook`, ni la ejecución con autorización.
+        // And the MCP only reaches Ansible through `provision_cli::request_with` (plus preflight checks for dryRun),
+        // which only rehearses: never `run_playbook`, nor execution with a grant.
         let src = include_str!("server.rs");
         let code = crate::host::production_code(src);
-        assert!(code.contains("crate::provision_cli::request("));
+        assert!(code.contains("crate::provision_cli::request_with("));
         for forbidden in ["run_playbook", "provision_cli::run", "provision_cli::main", "run_grant", "execute("] {
-            assert!(!code.contains(forbidden), "el MCP llama a {forbidden}");
+            assert!(!code.contains(forbidden), "MCP calls {forbidden}");
         }
     }
 
@@ -12604,6 +12612,157 @@ mod tests {
             let d = tool(&defs, name)["description"].as_str().unwrap().to_string();
             assert!(d.contains("failures") && d.contains("logTail"), "{name} no dice dónde mirar");
         }
+    }
+
+    #[test]
+    fn request_provisioning_checks_local_prerequisites_before_opening_a_request_and_discards_when_dry_run_cannot_start() {
+        struct SearchPathGuard;
+        impl Drop for SearchPathGuard {
+            fn drop(&mut self) {
+                crate::ansible::TEST_SEARCH_PATH.with(|p| *p.borrow_mut() = None);
+                crate::op::TEST_OP_READ.with(|r| *r.borrow_mut() = None);
+            }
+        }
+        let _guard = SearchPathGuard;
+        crate::ansible::TEST_SEARCH_PATH.with(|p| *p.borrow_mut() = Some(vec![]));
+
+        let provisioning_backend = || {
+            fake_cac(|m, p, _| match (m, p) {
+                ("GET", "/api/v1/servers") => json!([{ "id": "srv-1", "name": "gstd" }]),
+                ("GET", "/api/v1/servers/srv-1/config/effective") => json!({
+                    "configSeq": 3,
+                    "vars": {},
+                    "opRefs": { "OPS_PASSWORD": "op://Employee/gstd/password" },
+                    "connection": { "name": "gstd", "host": "192.0.2.10", "sshPort": 7337, "sshUser": "ops" }
+                }),
+                ("POST", "/api/v1/servers/srv-1/provisioning-requests") => json!({
+                    "id": "req-1",
+                    "serverId": "srv-1",
+                    "playbook": "build-box",
+                    "risk": "change",
+                    "status": "checking"
+                }),
+                ("POST", "/api/v1/servers/srv-1/provisioning-requests/req-1/discard") => json!({
+                    "id": "req-1",
+                    "status": "discarded"
+                }),
+                ("PUT", "/api/v1/servers/srv-1/provisioning-requests/req-1/check") => json!({
+                    "id": "req-1",
+                    "serverId": "srv-1",
+                    "playbook": "build-box",
+                    "risk": "change",
+                    "status": "awaiting_approval",
+                    "flags": []
+                }),
+                ("GET", "/api/v1/servers/srv-1/incidents") => json!({ "incidents": [] }),
+                _ => json!({}),
+            })
+        };
+
+        let dir = std::env::temp_dir().join(format!("cac-681-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("playbooks")).unwrap();
+        let folder = dir.to_string_lossy().into_owned();
+        let args = json!({
+            "serverId": "gstd",
+            "playbook": "build-box",
+            "reason": "test preflight",
+            "folder": folder,
+        });
+
+        // 1. Folder does not exist -> fails before contacting cac.
+        let missing_args = json!({
+            "serverId": "gstd",
+            "playbook": "build-box",
+            "reason": "test preflight",
+            "folder": dir.join("no-such-folder").to_string_lossy(),
+        });
+        let (cfg, seen) = provisioning_backend();
+        let err = run_tool(&cfg, "request_provisioning", &missing_args).unwrap_err();
+        assert!(err.contains("no-such-folder"), "{err}");
+        assert!(seen.lock().unwrap().is_empty(), "contacted cac for a missing folder: {:?}", *seen.lock().unwrap());
+
+        // 2. Folder exists and has playbooks/, but no cac.playbooks.yml -> fails without contacting cac or opening a request.
+        std::fs::write(dir.join("playbooks/build-box.yml"), "- hosts: all\n").unwrap();
+        let (cfg, seen) = provisioning_backend();
+        let err = run_tool(&cfg, "request_provisioning", &args).unwrap_err();
+        assert!(err.contains("cac.playbooks.yml"), "{err}");
+        assert!(seen.lock().unwrap().is_empty(), "contacted cac without cac.playbooks.yml: {:?}", *seen.lock().unwrap());
+
+        // 3. Invalid cac.playbooks.yml -> fails without contacting cac or opening a request.
+        std::fs::write(dir.join("cac.playbooks.yml"), "version: 99\nplaybooks: []\n").unwrap();
+        let (cfg, seen) = provisioning_backend();
+        let err = run_tool(&cfg, "request_provisioning", &args).unwrap_err();
+        assert!(err.contains("cac.playbooks.yml"), "{err}");
+        assert!(seen.lock().unwrap().is_empty(), "contacted cac with invalid cac.playbooks.yml: {:?}", *seen.lock().unwrap());
+
+        // 4. Valid v2 cac.playbooks.yml, but playbook file is missing -> fails before opening a request.
+        let _ = std::fs::remove_file(dir.join("playbooks/build-box.yml"));
+        std::fs::write(
+            dir.join("cac.playbooks.yml"),
+            "version: 2\nvenv: .venv\nplaybooks:\n  - id: build-box\n    file: playbooks/build-box.yml\n    name: Build box\n    risk: change\n    verify: build-box-verify\n    rollback: manual\n    become: true\n    become_password_from: OPS_PASSWORD\n  - id: build-box-verify\n    file: playbooks/verify.yml\n    name: Verify\n    risk: read\n",
+        )
+        .unwrap();
+        let (cfg, seen) = provisioning_backend();
+        let err = run_tool(&cfg, "request_provisioning", &args).unwrap_err();
+        assert!(err.contains("playbooks/build-box.yml"), "{err}");
+        assert!(
+            !seen.lock().unwrap().iter().any(|(m, p, _)| m == "POST" && p == "/api/v1/servers/srv-1/provisioning-requests"),
+            "opened a request when playbook file was missing: {:?}",
+            *seen.lock().unwrap()
+        );
+
+        // 5. Playbook file exists, but .venv/bin/ansible-playbook is missing -> fails before opening a request (and dryRun fails too).
+        std::fs::write(dir.join("playbooks/build-box.yml"), "- hosts: all\n").unwrap();
+        let (cfg, seen) = provisioning_backend();
+        let err = run_tool(&cfg, "request_provisioning", &args).unwrap_err();
+        assert!(err.contains("ansible-playbook not found"), "{err}");
+        assert!(
+            !seen.lock().unwrap().iter().any(|(m, p, _)| m == "POST" && p == "/api/v1/servers/srv-1/provisioning-requests"),
+            "opened a checking request without ansible-playbook: {:?}",
+            *seen.lock().unwrap()
+        );
+        let mut dry_args = args.clone();
+        dry_args["dryRun"] = json!(true);
+        let (cfg, _) = provisioning_backend();
+        let dry_err = run_tool(&cfg, "request_provisioning", &dry_args).unwrap_err();
+        assert!(dry_err.contains("ansible-playbook not found"), "{dry_err}");
+
+        // 6. ansible-playbook exists, but 1Password fails after opening the request -> request is discarded, never left in checking.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::create_dir_all(dir.join(".venv/bin")).unwrap();
+            let fake_bin = dir.join(".venv/bin/ansible-playbook");
+            std::fs::write(&fake_bin, "#!/bin/sh\necho 'PLAY RECAP ****'\necho 'gstd : ok=1 changed=0 unreachable=0 failed=0'\nexit 0\n").unwrap();
+            std::fs::set_permissions(&fake_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+            crate::op::TEST_OP_READ.with(|r| {
+                *r.borrow_mut() = Some(std::rc::Rc::new(|_| Err("1Password refused the connection".into())));
+            });
+            let (cfg, seen) = provisioning_backend();
+            let err = run_tool(&cfg, "request_provisioning", &args).unwrap_err();
+            assert!(err.contains("1Password"), "{err}");
+            let calls: Vec<(String, String)> = seen.lock().unwrap().iter().map(|(m, p, _)| (m.clone(), p.clone())).collect();
+            assert!(calls.contains(&("POST".into(), "/api/v1/servers/srv-1/provisioning-requests".into())), "{calls:?}");
+            assert!(
+                calls.contains(&("POST".into(), "/api/v1/servers/srv-1/provisioning-requests/req-1/discard".into())),
+                "failed dry-run launch left request in checking without discarding: {calls:?}"
+            );
+
+            // 7. Both ansible-playbook and 1Password work -> opens the request, runs dry-run, and submits check.
+            crate::op::TEST_OP_READ.with(|r| {
+                *r.borrow_mut() = Some(std::rc::Rc::new(|_| Ok("secret-sudo-password".into())));
+            });
+            let (cfg, seen) = provisioning_backend();
+            let out = run_tool(&cfg, "request_provisioning", &args).unwrap();
+            assert_eq!(out["request"]["status"], "awaiting_approval");
+            let calls: Vec<(String, String)> = seen.lock().unwrap().iter().map(|(m, p, _)| (m.clone(), p.clone())).collect();
+            assert!(calls.contains(&("POST".into(), "/api/v1/servers/srv-1/provisioning-requests".into())), "{calls:?}");
+            assert!(calls.contains(&("PUT".into(), "/api/v1/servers/srv-1/provisioning-requests/req-1/check".into())), "{calls:?}");
+            assert!(!calls.contains(&("POST".into(), "/api/v1/servers/srv-1/provisioning-requests/req-1/discard".into())), "{calls:?}");
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// La config nueva es la actual con lo pedido encima; `replace` es sólo lo

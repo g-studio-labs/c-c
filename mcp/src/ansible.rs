@@ -589,6 +589,30 @@ pub fn build_args(spec: &RunSpec, vars_file: &Path, inventory_file: Option<&Path
     args
 }
 
+fn base_search_path() -> Vec<PathBuf> {
+    #[cfg(test)]
+    if let Some(dirs) = TEST_SEARCH_PATH.with(|p| p.borrow().clone()) {
+        return dirs;
+    }
+    let mut path: Vec<PathBuf> = ["/opt/homebrew/bin", "/usr/local/bin"]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+    // The app's PATH without any AppImage mount directories (see `appimage_cleanup`).
+    let own: Vec<(String, String)> = std::env::vars().collect();
+    let base = appimage_cleanup(&own).1.or_else(|| std::env::var("PATH").ok());
+    if let Some(p) = base.filter(|p| !p.is_empty()) {
+        path.extend(p.split(':').filter(|s| !s.is_empty()).map(PathBuf::from));
+    }
+    path
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Overrides system PATH directories in tests so preflight checks do not depend on the host machine.
+    pub(crate) static TEST_SEARCH_PATH: std::cell::RefCell<Option<Vec<PathBuf>>> = const { std::cell::RefCell::new(None) };
+}
+
 /// El entorno: el venv delante en el PATH (con los sitios donde vive `op` en
 /// una app abierta desde el escritorio, que no hereda el PATH de la shell), y
 /// salida con color y sin búfer para verla en vivo.
@@ -601,18 +625,7 @@ pub fn build_env(
     if let Some(v) = venv {
         path.push(project.join(v).join("bin").to_string_lossy().into_owned());
     }
-    path.extend(
-        ["/opt/homebrew/bin", "/usr/local/bin"]
-            .iter()
-            .map(|s| s.to_string()),
-    );
-    // El PATH de esta app, sin las carpetas de la AppImage (ver
-    // `appimage_cleanup`).
-    let own: Vec<(String, String)> = std::env::vars().collect();
-    let base = appimage_cleanup(&own).1.or_else(|| std::env::var("PATH").ok());
-    if let Some(p) = base.filter(|p| !p.is_empty()) {
-        path.push(p);
-    }
+    path.extend(base_search_path().into_iter().map(|d| d.to_string_lossy().into_owned()));
     let mut env = vec![
         ("PATH".to_string(), path.join(":")),
         ("ANSIBLE_FORCE_COLOR".into(), "1".into()),
@@ -893,6 +906,38 @@ pub fn ansible_tools(project_dir: String, venv: Option<String>) -> AnsibleTools 
     }
 }
 
+pub fn resolve_ansible_playbook(project: &Path, venv: Option<&str>) -> Result<String, String> {
+    if cfg!(windows) {
+        return Err("Ansible doesn't run on Windows".into());
+    }
+    let dirs = search_path(project, venv);
+    find_in(&dirs, "ansible-playbook")
+        .ok_or_else(|| "ansible-playbook not found (create the project's venv)".into())
+}
+
+/// Checks everything local that `run_playbook` needs before touching cac or 1Password:
+/// the spec is valid, the playbook file exists inside the project, and `ansible-playbook` is installed.
+pub fn check_preflight(spec: &RunSpec) -> Result<String, String> {
+    validate(spec)?;
+    let project = Path::new(&spec.project_dir);
+    if !project.join(&spec.playbook).is_file() {
+        return Err(format!("playbook `{}` does not exist in {}", spec.playbook, spec.project_dir));
+    }
+    resolve_ansible_playbook(project, spec.venv.as_deref())
+}
+
+/// Read an explicit `cac.playbooks.yml` from `project_dir` without falling back to discovery.
+pub fn require_manifest(project_dir: &str) -> Result<Manifest, String> {
+    let project = Path::new(project_dir);
+    if !project.is_dir() {
+        return Err(format!("{project_dir} is not a folder"));
+    }
+    let manifest_path = project.join(MANIFEST_FILE);
+    let text = std::fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
+    parse_manifest(&text)
+}
+
 /// El manifest del proyecto, o lo que se deduce del repo si no tiene.
 pub fn ansible_manifest(project_dir: String) -> Result<Manifest, String> {
     let project = Path::new(&project_dir);
@@ -1046,6 +1091,7 @@ pub fn run_playbook(spec: RunSpec, on_event: Sink) -> Result<String, String> {
     }
     validate(&spec)?;
     let project = PathBuf::from(&spec.project_dir);
+    let bin = resolve_ansible_playbook(&project, spec.venv.as_deref())?;
 
     // Lo de 1Password se lee aquí, y todo lo secreto se tacha de la salida.
     let mut secrets: Vec<String> = Vec::new();
@@ -1093,9 +1139,6 @@ pub fn run_playbook(spec: RunSpec, on_event: Sink) -> Result<String, String> {
         }
         None => None,
     };
-    let dirs = search_path(&project, spec.venv.as_deref());
-    let bin = find_in(&dirs, "ansible-playbook")
-        .ok_or("ansible-playbook not found (create the project's venv)")?;
 
     let mut cmd = Command::new(bin);
     without_appimage(&mut cmd);
