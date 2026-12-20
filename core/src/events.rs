@@ -11,6 +11,7 @@ use crate::inbox::InboxState;
 use crate::mywork::MyWorkState;
 use crate::notes::NotesState;
 use crate::notice::Announcement;
+use crate::org_skills::OrgSkillsState;
 use crate::overview::OverviewState;
 use crate::orgs::OrgsState;
 use crate::platform::PlatformState;
@@ -34,6 +35,9 @@ pub trait Listener: Send + Sync {
 
     /// Llegaron las organizaciones, o se cambió de una a otra.
     fn orgs_changed(&self, _state: OrgsState) {}
+
+    /// Organization skills catalog or inspected skill detail changed.
+    fn org_skills_changed(&self, _state: OrgSkillsState) {}
 
     /// Llegó el árbol de espacios, o se vació al cambiar de organización.
     fn tree_changed(&self, _state: TreeState) {}

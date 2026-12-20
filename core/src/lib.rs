@@ -55,6 +55,7 @@ pub mod org_admin;
 pub mod org_basecamp;
 pub mod org_github;
 pub mod org_integrations;
+pub mod org_skills;
 pub mod telemetry_config;
 pub mod list_board;
 pub mod org_meetings;
@@ -179,6 +180,9 @@ pub use server_summary::{server_summary, ServerSummary};
 pub use org_basecamp::{assignable_members, ordered_projects, unmatched_people, BasecampAvailable, BasecampLinked, BasecampPerson, BasecampStatus};
 pub use telemetry_config::{form_errors as telemetry_form_errors, from_form as telemetry_from_form, leaf_paths as telemetry_leaf_paths, path_suggestions as telemetry_path_suggestions, to_form as telemetry_to_form, ConfigForm as TelemetryForm, FormError as TelemetryFormError, TelemetryConfig};
 pub use org_integrations::{inbox_lists, list_path, lists_by_space, ListPath, ProjectForm, ProjectPatch};
+pub use org_skills::{
+    can_write_org_skills, filter_org_skills, slugify_skill_name, validate_skill_file_path, validate_skill_input, validate_skill_slug, OrgSkillDecisionCandidate, OrgSkillDecisionRef, OrgSkillDetail, OrgSkillFile, OrgSkillInput, OrgSkillSummary, OrgSkillVersionSummary, OrgSkills, OrgSkillsState,
+};
 pub use goals::{
     budget_line, budget_percent, can_offer_activate, holder, not_ready_phrase, holder_line, is_live, lease_line, ordered, piece_state, piece_state_phrase, pr_line, progress_line, status_phrase, usd, verdict_failed, verdict_line, Goal,
     GoalDetail, GoalEntry, GoalPiece, GoalProgress, Goals, Holder, PieceBlocker, PieceClaim, PiecePr, PieceState, SpaceGoals,
@@ -336,6 +340,9 @@ pub(crate) struct Inner {
     pub(crate) brief_asked_on: Mutex<Option<chrono::NaiveDate>>,
     pub(crate) brief_owner: Mutex<Option<String>>,
     pub(crate) orgs: Mutex<OrgsState>,
+    pub(crate) org_skills: Mutex<org_skills::OrgSkillsState>,
+    pub(crate) org_skills_turn: std::sync::atomic::AtomicU64,
+    pub(crate) org_skills_detail_turn: std::sync::atomic::AtomicU64,
     pub(crate) tree: Mutex<TreeState>,
     pub(crate) docs: Mutex<DocsState>,
     pub(crate) notes: Mutex<notes::NotesData>,
@@ -425,6 +432,9 @@ impl Core {
                 brief_asked_on: Mutex::new(None),
                 brief_owner: Mutex::new(None),
                 orgs: Mutex::new(OrgsState::default()),
+                org_skills: Mutex::new(org_skills::OrgSkillsState::default()),
+                org_skills_turn: std::sync::atomic::AtomicU64::new(0),
+                org_skills_detail_turn: std::sync::atomic::AtomicU64::new(0),
                 tree: Mutex::new(TreeState::default()),
                 docs: Mutex::new(DocsState::default()),
                 notes: Mutex::new(notes::NotesData::default()),

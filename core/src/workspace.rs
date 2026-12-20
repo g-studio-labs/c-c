@@ -45,6 +45,7 @@ impl Core {
         // El documento y la tarea abiertos son de la organización que se deja.
         self.docs().close_now();
         self.tasks().close();
+        self.org_skills().clear();
         self.load_current_org().await;
     }
 

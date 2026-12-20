@@ -180,6 +180,7 @@ pub enum OrgTab {
     Meetings,
     Shares,
     Authority,
+    Skills,
     General,
 }
 
@@ -195,6 +196,7 @@ impl OrgTab {
             OrgTab::Meetings => "org:tab.meetings",
             OrgTab::Shares => "org:tab.shares",
             OrgTab::Authority => "org:tab.authority",
+            OrgTab::Skills => "org:tab.skills",
             OrgTab::General => "org:tab.general",
         }
     }
@@ -210,6 +212,7 @@ impl OrgTab {
             OrgTab::Meetings => "meetings",
             OrgTab::Shares => "shares",
             OrgTab::Authority => "authority",
+            OrgTab::Skills => "skills",
             OrgTab::General => "general",
         }
     }
@@ -225,7 +228,7 @@ pub fn can_manage_org(org: &Organization, superadmin: bool) -> bool {
 /// administra: a los demás el servidor no les da la primera, y Basecamp es de
 /// quien conecta la cuenta y asigna a la gente.
 pub fn org_tabs(can_manage: bool) -> Vec<OrgTab> {
-    [OrgTab::Members, OrgTab::Invites, OrgTab::Spaces, OrgTab::Integrations, OrgTab::GitHub, OrgTab::Basecamp, OrgTab::Meetings, OrgTab::Shares, OrgTab::Authority, OrgTab::General]
+    [OrgTab::Members, OrgTab::Invites, OrgTab::Spaces, OrgTab::Integrations, OrgTab::GitHub, OrgTab::Basecamp, OrgTab::Meetings, OrgTab::Shares, OrgTab::Authority, OrgTab::Skills, OrgTab::General]
         .into_iter()
         .filter(|tab| !matches!(tab, OrgTab::Invites | OrgTab::Basecamp) || can_manage)
         .collect()
