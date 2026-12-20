@@ -208,26 +208,35 @@ func specificity(pattern string) int {
 func Classify(rules []AuthorityRule, action, surface string, taskFloor, minClass ActionClass) (Classification, error) {
 	action = normalizeKey(action)
 	var best *AuthorityRule
+	var lockedForbidden *AuthorityRule
 	lockedFloor := ActionClass(0)
 	for i := range rules {
 		r := &rules[i]
 		if normalizeKey(r.Action) != action || !surfaceMatches(r.Surface, surface) {
 			continue
 		}
-		if r.Locked && ActionClass(r.Class) > lockedFloor {
-			lockedFloor = ActionClass(r.Class)
+		if r.Locked {
+			if ActionClass(r.Class) > lockedFloor {
+				lockedFloor = ActionClass(r.Class)
+			}
+			if r.OwnerKind == OwnerForbidden && (lockedForbidden == nil || specificity(r.Surface) > specificity(lockedForbidden.Surface)) {
+				lockedForbidden = r
+			}
 		}
 		if best == nil {
 			best = r
 			continue
 		}
 		s, bs := specificity(r.Surface), specificity(best.Surface)
-		// A igual concreción, la de clase más alta: falla cerrado.
-		if s > bs || (s == bs && r.Class > best.Class) {
+		// At equal specificity, higher class wins; on equal class, forbidden wins (fail closed).
+		if s > bs || (s == bs && (r.Class > best.Class || (r.Class == best.Class && r.OwnerKind == OwnerForbidden && best.OwnerKind != OwnerForbidden))) {
 			best = r
 		}
 	}
 	out := Classification{Class: ClassHuman, Reason: ReasonNoRule}
+	if lockedForbidden != nil {
+		return out, &ForbiddenActionError{Action: action, Surface: surface, Source: lockedForbidden.Source}
+	}
 	if best != nil {
 		if best.OwnerKind == OwnerForbidden {
 			return out, &ForbiddenActionError{Action: action, Surface: surface, Source: best.Source}
@@ -320,6 +329,7 @@ func IsOutward(surface string) bool {
 var authoritySeedJSON []byte
 
 type AuthoritySeedRule struct {
+	Batch                string `json:"batch,omitempty"`
 	Action               string `json:"action"`
 	Surface              string `json:"surface"`
 	Class                int16  `json:"class"`
@@ -349,14 +359,18 @@ func LoadAuthoritySeed() (AuthoritySeed, error) {
 	return s, nil
 }
 
-// SeedRules: las filas de la semilla para una organización.
+// SeedRules returns the seed rows for an organization, honoring per-rule batch overrides.
 func (s AuthoritySeed) SeedRules(orgID string) []AuthorityRule {
 	out := make([]AuthorityRule, 0, len(s.Rules))
 	for _, r := range s.Rules {
+		batch := s.Batch
+		if b := strings.TrimSpace(r.Batch); b != "" {
+			batch = b
+		}
 		out = append(out, AuthorityRule{
 			OrgID: orgID, Action: r.Action, Surface: r.Surface, Class: r.Class, Locked: r.Locked,
 			Promotable: r.Promotable, OwnerKind: r.OwnerKind, FallbackAfterMinutes: r.FallbackAfterMinutes,
-			Source: r.Source, SeedBatch: s.Batch,
+			Source: r.Source, SeedBatch: batch,
 		})
 	}
 	return out

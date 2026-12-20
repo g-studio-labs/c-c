@@ -125,6 +125,19 @@ func TestAPersonalTokenCannotRewriteTheAuthorityMap(t *testing.T) {
 	if _, err := auth.WriteRule(AuthorityAuthor{UserID: "u-ana", Admin: true}, raise); !errors.Is(err, repository.ErrAuthorityRuleReplaced) {
 		t.Fatalf("one rule replaced twice: %v", err)
 	}
+	// A locked forbidden rule cannot be superseded by a non-forbidden Class 4 rule.
+	var forbidden domain.AuthorityRuleView
+	for _, r := range rules {
+		if r.Action == "decision.stack" && r.Surface == "client:*" {
+			forbidden = r
+		}
+	}
+	if _, err := auth.WriteRule(AuthorityAuthor{UserID: "u-ana", Admin: true}, domain.WriteAuthorityRuleRequest{
+		OrgID: "org-1", Action: forbidden.Action, Surface: forbidden.Surface, Class: 4, Locked: true,
+		OwnerKind: domain.OwnerTokenOwner, Why: "try to unlock forbidden boundary", Supersedes: forbidden.ID,
+	}); !errors.Is(err, ErrAuthorityLocked) {
+		t.Fatalf("a locked forbidden rule was superseded by token_owner: %v", err)
+	}
 }
 
 // En sombra el pedido sale igual que sin mapa —a la misma persona, con el
@@ -308,7 +321,7 @@ func TestAClientQuestionThatChangesNothingStaysInside(t *testing.T) {
 	rules, _ := auth.Rules("org-1", false)
 	var question domain.AuthorityRuleView
 	for _, r := range rules {
-		if r.Action == domain.ActionQuestionClient {
+		if r.Action == domain.ActionQuestionClient && r.Surface == "tcg:*" {
 			question = r
 		}
 	}
@@ -374,7 +387,7 @@ func TestAnUnansweredOwnerQuestionMovesToTheNext(t *testing.T) {
 	rules, _ := auth.Rules("org-1", false)
 	var uncertain domain.AuthorityRuleView
 	for _, r := range rules {
-		if r.Action == "decision.technical.uncertain" {
+		if r.Action == "decision.technical.uncertain" && r.Surface == "dwit:*" {
 			uncertain = r
 		}
 	}
@@ -508,5 +521,131 @@ func TestOnlyTheAddresseeMarksARequestAsMisrouted(t *testing.T) {
 	}
 	if reread := f.svc.View(f.find(t, v.Code), "u-bea", false); reread.Misrouted == nil || reread.Misrouted.Reason != "already_answered" {
 		t.Fatalf("the mark is stored: %+v", reread.Misrouted)
+	}
+}
+
+// Universal internal:* / client:* boundary: stack, architecture, and infra
+// decisions stay internal (Class 1 within standards, Class 3 on change) and
+// are strictly forbidden on client:* and tcg:* surfaces. Universal client:*
+// questions without ClientWouldNotice still reroute to Class 3, while
+// outward client:* Class 4 requests require answer-in-person.
+func TestUniversalClientBoundaryAndStackInfraInternalOnly(t *testing.T) {
+	f := newAuthorityFixture(t, domain.PolicyEnforce)
+	f.assign(t, "it-0", "u-bea")
+	auth := f.svc.Authority()
+	task := f.task(t, "it-0")
+
+	// Stack, architecture, and infra decisions are forbidden toward clients and TCG.
+	for _, action := range []string{
+		"decision.stack", "decision.stack.change",
+		"decision.architecture", "decision.architecture.change",
+		"decision.infra", "decision.infra.change",
+	} {
+		for _, surface := range []string{"client:basecamp", "tcg:basecamp"} {
+			if _, err := auth.ClassifyView(task, "u-ana", action, surface); !errors.Is(err, domain.ErrActionForbidden) {
+				t.Fatalf("ClassifyView(%s, %s) = %v, want action-forbidden", action, surface, err)
+			}
+			if _, err := f.declare(t, "u-ana", "", domain.RequestObtain, obtainBody, action, surface, fullContext); !errors.Is(err, domain.ErrActionForbidden) {
+				t.Fatalf("Create(%s, %s) = %v, want action-forbidden", action, surface, err)
+			}
+		}
+	}
+
+	// Within house standards on internal:* and dwit:*, they are Class 1 (act & log).
+	for _, action := range []string{"decision.stack", "decision.architecture", "decision.infra"} {
+		for _, surface := range []string{"internal:app", "dwit:cac"} {
+			if _, err := f.declare(t, "u-ana", "", domain.RequestObtain, obtainBody, action, surface, nil); !errors.Is(err, ErrRequestNotNeeded) {
+				t.Fatalf("Create(%s, %s) = %v, want request-not-needed", action, surface, err)
+			}
+			rec, err := auth.RecordAction(task, "u-ana", domain.ViaMCP, domain.RecordActionRequest{
+				TaskID: "it-0", Action: action, Surface: surface, Summary: "Followed house standard",
+			})
+			if err != nil || rec.Class != 1 {
+				t.Fatalf("RecordAction(%s, %s) = (%+v, %v), want class 1", action, surface, rec, err)
+			}
+		}
+	}
+
+	// Stack, architecture, and infra changes on internal:* route to Class 3 internal owner.
+	for _, action := range []string{"decision.stack.change", "decision.architecture.change", "decision.infra.change"} {
+		v, err := f.declare(t, "u-ana", "", domain.RequestObtain, obtainBody, action, "internal:app", nil)
+		if err != nil {
+			t.Fatalf("Create(%s, internal:app): %v", action, err)
+		}
+		if v.Class != 3 || v.RequestedOf.ID != "u-bea" {
+			t.Fatalf("%s on internal:app: class %d to %s, want class 3 to u-bea", action, v.Class, v.RequestedOf.ID)
+		}
+	}
+
+	// Universal question.client on client:* without ClientWouldNotice stays internal (Class 3).
+	inside, err := f.declare(t, "u-ana", "", domain.RequestObtain, obtainBody, "question.client", "client:email",
+		&domain.RequestContext{Why: "Clarify spacing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inside.Class != 3 || inside.RoutedReason != domain.ReasonDecideInternally || inside.RequestedOf.ID != "u-bea" {
+		t.Fatalf("universal question.client without notice: class %d (%q) to %s", inside.Class, inside.RoutedReason, inside.RequestedOf.ID)
+	}
+
+	// Universal message.client on client:* is outward Class 4 and must be answered in person.
+	outward, err := f.declare(t, "u-ana", "", domain.RequestApproveMessage, `{"draft":"Hello","destination":"client channel"}`, "message.client", "client:email", fullContext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outward.Class != 4 {
+		t.Fatalf("message.client class = %d, want 4", outward.Class)
+	}
+	if _, err := f.svc.Answer(f.find(t, outward.Code), "u-ana", true, domain.RequestAnswer{Note: "approved"}); !errors.Is(err, ErrAnswerInPerson) {
+		t.Fatalf("session answered outward client:* class 4: %v", err)
+	}
+}
+
+// An organization that was previously seeded with 605-seed-1 automatically
+// receives missing 605-seed-2 rules on the next service check, without
+// overwriting custom rules the org already configured.
+func TestSeededOrgReceivesAdditiveUniversalRulesWithoutClobberingCustom(t *testing.T) {
+	f := newAuthorityFixture(t, domain.PolicyEnforce)
+	fullSeed, err := domain.LoadAuthoritySeed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v1Rules []domain.AuthoritySeedRule
+	for _, r := range fullSeed.Rules {
+		if r.Batch != "605-seed-2" {
+			v1Rules = append(v1Rules, r)
+		}
+	}
+	repo := repository.NewAuthorityRepository(f.db)
+	if _, err := repo.Seed("org-1", domain.AuthoritySeed{Batch: fullSeed.Batch, Rules: v1Rules}); err != nil {
+		t.Fatal(err)
+	}
+	custom := &domain.AuthorityRule{
+		OrgID:       "org-1",
+		Action:      "decision.infra.change",
+		Surface:     "internal:*",
+		Class:       4,
+		OwnerKind:   domain.OwnerTokenOwner,
+		Why:         "custom policy kept across additive seed",
+		CreatedByID: "u-ana",
+	}
+	if err := repo.CreateRule(custom); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fresh AuthorityService (empty in-memory seeded cache, simulating restart/deploy).
+	freshAuth := NewAuthorityService(repo, f.svc.authority.name)
+	task := f.task(t, "it-0")
+
+	// Missing 605-seed-2 forbidden boundary is now active.
+	if _, err := freshAuth.ClassifyView(task, "u-ana", "decision.stack", "client:app"); !errors.Is(err, domain.ErrActionForbidden) {
+		t.Fatalf("additive seed did not apply client boundary: %v", err)
+	}
+	// Custom rule for decision.infra.change on internal:* was preserved (class 4, not downgraded to 3).
+	view, err := freshAuth.ClassifyView(task, "u-ana", "decision.infra.change", "internal:app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Class != 4 || view.Rule == nil || view.Rule.ID != custom.ID {
+		t.Fatalf("custom rule was overwritten: %+v", view)
 	}
 }

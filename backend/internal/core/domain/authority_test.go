@@ -59,6 +59,35 @@ func TestEveryActionClassifiesByTheWorstDimension(t *testing.T) {
 		{"provisioning.apply", "server:gstd", 0, 0, 4, ReasonRule},
 		{"scope.change", "tcg:proteus", 0, 0, 4, ReasonRule},
 		{"product.behavior", "tcg:proteus", 0, 0, 4, ReasonRule},
+		// Universal internal:* and client:* rules.
+		{"code.branch", "internal:app", 0, 0, 1, ReasonRule},
+		{"code.draft_pr", "internal:app", 0, 0, 1, ReasonRule},
+		{"comment.internal", "internal:app", 0, 0, 1, ReasonRule},
+		{"doc.draft", "internal:app", 0, 0, 1, ReasonRule},
+		{"decision.technical", "internal:app", 0, 0, 1, ReasonRule},
+		{"decision.technical.uncertain", "internal:app", 0, 0, 3, ReasonRule},
+		{"prod.data_change", "internal:prod:app", 0, 0, 2, ReasonRule},
+		{"prod.data_change.irreversible", "internal:prod:app", 0, 0, 4, ReasonRule},
+		{"message.internal", "internal:app", 0, 0, 4, ReasonRule},
+		{"prod.deploy", "client:app", 0, 0, 4, ReasonRule},
+		{"merge", "client:app", 0, 0, 4, ReasonRule},
+		{"message.client", "client:basecamp", 0, 0, 4, ReasonRule},
+		{"question.client", "client:basecamp", 0, 0, 4, ReasonRule},
+		{"scope.change", "client:basecamp", 0, 0, 4, ReasonRule},
+		{"product.behavior", "client:basecamp", 0, 0, 4, ReasonRule},
+		// Stack, architecture, and infrastructure decisions are internal-only.
+		{"decision.stack", "internal:app", 0, 0, 1, ReasonRule},
+		{"decision.stack", "dwit:cac", 0, 0, 1, ReasonRule},
+		{"decision.stack.change", "internal:app", 0, 0, 3, ReasonRule},
+		{"decision.stack.change", "dwit:cac", 0, 0, 3, ReasonRule},
+		{"decision.architecture", "internal:app", 0, 0, 1, ReasonRule},
+		{"decision.architecture", "dwit:cac", 0, 0, 1, ReasonRule},
+		{"decision.architecture.change", "internal:app", 0, 0, 3, ReasonRule},
+		{"decision.architecture.change", "dwit:cac", 0, 0, 3, ReasonRule},
+		{"decision.infra", "internal:app", 0, 0, 1, ReasonRule},
+		{"decision.infra", "dwit:cac", 0, 0, 1, ReasonRule},
+		{"decision.infra.change", "internal:app", 0, 0, 3, ReasonRule},
+		{"decision.infra.change", "dwit:cac", 0, 0, 3, ReasonRule},
 		// Fuera de su superficie no hay regla: clase 4.
 		{"code.branch", "tcg:proteus", 0, 0, 4, ReasonNoRule},
 		// El suelo de la tarea y lo que pide el agente sólo suben.
@@ -99,6 +128,46 @@ func TestWritingToTheFinalClientIsForbiddenAndSaysWhy(t *testing.T) {
 	}
 	if msg := err.Error(); msg == "" || msg == ErrActionForbidden.Error() {
 		t.Fatalf("the refusal does not say why: %q", msg)
+	}
+}
+
+// Stack, architecture, and infrastructure decisions are locked out of client
+// and TCG reach, and cannot be bypassed by concrete overrides or tie-breaking.
+func TestStackArchitectureAndInfraAreForbiddenToClientsAndInternalOnly(t *testing.T) {
+	rules := seededRules(t)
+	for _, action := range []string{
+		"decision.stack", "decision.stack.change",
+		"decision.architecture", "decision.architecture.change",
+		"decision.infra", "decision.infra.change",
+	} {
+		for _, surface := range []string{"client:acme", "client:basecamp", "client:final", "tcg:basecamp", "tcg:proteus"} {
+			_, err := Classify(rules, action, surface, 0, 0)
+			if !errors.Is(err, ErrActionForbidden) {
+				t.Fatalf("%s on %s: err = %v, want action-forbidden", action, surface, err)
+			}
+			// A concrete non-locked override (Class 1 or Class 4) must still be forbidden.
+			for _, override := range []AuthorityRule{
+				{BaseModel: BaseModel{ID: "override-low"}, Action: action, Surface: surface, Class: 1, OwnerKind: OwnerNone},
+				{BaseModel: BaseModel{ID: "override-high"}, Action: action, Surface: surface, Class: 4, OwnerKind: OwnerTokenOwner},
+			} {
+				withOverride := append(append([]AuthorityRule(nil), rules...), override)
+				_, err := Classify(withOverride, action, surface, 0, 0)
+				if !errors.Is(err, ErrActionForbidden) {
+					t.Fatalf("%s on %s with %s: err = %v, want action-forbidden", action, surface, override.ID, err)
+				}
+			}
+		}
+		if !IsOutward("client:basecamp") || !IsOutward("tcg:basecamp") || IsOutward("internal:app") {
+			t.Fatal("IsOutward must treat client: and tcg: as outward and internal: as inward")
+		}
+	}
+	// Equal-specificity and equal-class tie-breaking prefers OwnerForbidden even when unlocked.
+	tieRules := []AuthorityRule{
+		{BaseModel: BaseModel{ID: "allow"}, Action: "decision.stack", Surface: "client:acme", Class: 4, OwnerKind: OwnerTokenOwner},
+		{BaseModel: BaseModel{ID: "deny"}, Action: "decision.stack", Surface: "client:acme", Class: 4, OwnerKind: OwnerForbidden, Source: "tie-forbidden"},
+	}
+	if _, err := Classify(tieRules, "decision.stack", "client:acme", 0, 0); !errors.Is(err, ErrActionForbidden) {
+		t.Fatalf("equal specificity/class tie-break did not prefer OwnerForbidden: %v", err)
 	}
 }
 

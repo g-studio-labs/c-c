@@ -56,18 +56,34 @@ def specificity(pattern: str) -> int:
 def classify(rules: list[dict], action: str, surface: str, task_floor: int = 0, min_class: int = 0) -> tuple[int, dict | None]:
     """El mismo cálculo que `domain.Classify`. Devuelve la clase y la regla."""
     action = action.strip().lower()
-    best, locked_floor = None, 0
+    best, locked_forbidden, locked_floor = None, None, 0
     for r in rules:
         if r["action"].lower() != action or not surface_matches(r["surface"], surface):
             continue
         if r.get("locked"):
             locked_floor = max(locked_floor, r["class"])
+            if r.get("ownerKind") == "forbidden" and (
+                locked_forbidden is None or specificity(r["surface"]) > specificity(locked_forbidden["surface"])
+            ):
+                locked_forbidden = r
         if best is None:
             best = r
             continue
         s, bs = specificity(r["surface"]), specificity(best["surface"])
-        if s > bs or (s == bs and r["class"] > best["class"]):
+        if s > bs or (
+            s == bs
+            and (
+                r["class"] > best["class"]
+                or (
+                    r["class"] == best["class"]
+                    and r.get("ownerKind") == "forbidden"
+                    and best.get("ownerKind") != "forbidden"
+                )
+            )
+        ):
             best = r
+    if locked_forbidden is not None:
+        return max(HUMAN, locked_floor, task_floor, min_class), locked_forbidden
     cls = best["class"] if best else HUMAN
     return max(cls, locked_floor, task_floor, min_class), best
 
@@ -90,39 +106,60 @@ def guess_action(req: dict) -> tuple[str, str]:
     tcg = _has(text + " " + dest, "tcg", "basecamp", "javier", "proteus", "boaty")
 
     if kind == "approve_message":
-        if _has(dest + " " + text, "cliente final", "huésped", "guest"):
+        if _has(dest + " " + text, "cliente final", "huésped", "guest", "final client"):
             return "message.client_final", "client:final"
         if _has(dest, "basecamp", "3.basecamp", "tcg") or tcg:
             return "message.tcg", "tcg:basecamp"
-        return "message.internal", "dwit:cac"
+        if _has(dest, "client", "cliente") or _has(text, "al cliente", "to client", "to the client"):
+            return "message.client", "client:channel"
+        return "message.internal", "internal:team"
     if kind == "run":
         if _has(text, "touch id", "contraseña", "password", "sudo", "1password", "op read", "biométric", "login"):
-            return "human.step", "dwit:internal"
+            return "human.step", "internal:workstation"
         if _has(text, "deploy", "despleg", "desplieg", "release"):
+            if _has(text + " " + dest, "client", "cliente"):
+                return "prod.deploy", "client:repo"
             return "prod.deploy", "tcg:repo" if tcg else "dwit:cac"
         if _has(text, "insert", "update ", "delete", "migraci", "producción", "prod ", "psql"):
             undo = (body.get("undo") or "").strip()
-            return ("prod.data_change" if undo else "prod.data_change.irreversible"), "dwit:prod:db"
-        return "sandbox.run", "dwit:internal"
+            return ("prod.data_change" if undo else "prod.data_change.irreversible"), "internal:prod:db"
+        return "sandbox.run", "internal:sandbox"
     if kind == "obtain":
         if _has(text, "secret", "token", "clave", "credencial", "password", "contraseña", "api key"):
-            return "secret.obtain", "dwit:internal"
+            return "secret.obtain", "internal:secrets"
         if tcg:
             return "question.client", "tcg:basecamp"
-        return "human.step", "dwit:internal"
+        if _has(text + " " + dest, "client", "cliente"):
+            return "question.client", "client:channel"
+        return "human.step", "internal:workstation"
     if kind == "decide":
         if _has(text, "merge", "fusionar"):
-            return "merge", "tcg:repo" if tcg else "dwit:cac"
+            if tcg:
+                return "merge", "tcg:repo"
+            if _has(text + " " + dest, "client", "cliente"):
+                return "merge", "client:repo"
+            return "merge", "dwit:cac"
         if _has(text, "pago", "costo", "precio", "factura", "usd", "mxn"):
-            return "money.spend", "dwit:internal"
+            return "money.spend", "internal:billing"
+        client_side = _has(text + " " + dest, "client", "cliente")
+        if _has(text, "stack"):
+            return ("decision.stack", "tcg:basecamp" if tcg else ("client:channel" if client_side else "internal:app"))
+        if _has(text, "arquitectura", "architecture"):
+            return ("decision.architecture", "tcg:basecamp" if tcg else ("client:channel" if client_side else "internal:app"))
+        if _has(text, "infraestructura", "infra ", "terraform", "kubernetes"):
+            return ("decision.infra", "tcg:basecamp" if tcg else ("client:channel" if client_side else "internal:app"))
         if tcg:
             if _has(text, "alcance", "scope"):
                 return "scope.change", "tcg:basecamp"
             return "question.client", "tcg:basecamp"
-        return "decision.technical.uncertain", "dwit:cac"
+        if client_side:
+            if _has(text, "alcance", "scope"):
+                return "scope.change", "client:channel"
+            return "question.client", "client:channel"
+        return "decision.technical.uncertain", "internal:app"
     if kind == "test":
-        return "human.step", "dwit:internal"
-    return "unknown", "dwit:internal"
+        return "human.step", "internal:workstation"
+    return "unknown", "internal:app"
 
 
 def classify_request(rules: list[dict], req: dict) -> tuple[str, str, int, str]:

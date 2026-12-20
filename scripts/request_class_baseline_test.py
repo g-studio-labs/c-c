@@ -19,27 +19,66 @@ import request_class_baseline as rb  # noqa: E402
 EXPECTED = {
     ("sandbox.run", "dwit:internal"): 1,
     ("code.branch", "dwit:cac"): 1,
+    ("code.branch", "internal:app"): 1,
     ("code.draft_pr", "dwit:cac"): 1,
+    ("code.draft_pr", "internal:app"): 1,
     ("comment.internal", "dwit:cac"): 1,
+    ("comment.internal", "internal:app"): 1,
     ("doc.draft", "dwit:cac"): 1,
+    ("doc.draft", "internal:app"): 1,
     ("decision.technical", "dwit:cac"): 1,
+    ("decision.technical", "internal:app"): 1,
     ("decision.technical.uncertain", "dwit:cac"): 3,
+    ("decision.technical.uncertain", "internal:app"): 3,
+    ("decision.stack", "internal:app"): 1,
+    ("decision.stack", "dwit:cac"): 1,
+    ("decision.stack.change", "internal:app"): 3,
+    ("decision.stack.change", "dwit:cac"): 3,
+    ("decision.stack", "client:basecamp"): 4,
+    ("decision.stack", "tcg:basecamp"): 4,
+    ("decision.stack.change", "client:basecamp"): 4,
+    ("decision.stack.change", "tcg:basecamp"): 4,
+    ("decision.architecture", "internal:app"): 1,
+    ("decision.architecture", "dwit:cac"): 1,
+    ("decision.architecture.change", "internal:app"): 3,
+    ("decision.architecture.change", "dwit:cac"): 3,
+    ("decision.architecture", "client:basecamp"): 4,
+    ("decision.architecture", "tcg:basecamp"): 4,
+    ("decision.architecture.change", "client:basecamp"): 4,
+    ("decision.architecture.change", "tcg:basecamp"): 4,
+    ("decision.infra", "internal:app"): 1,
+    ("decision.infra", "dwit:cac"): 1,
+    ("decision.infra.change", "internal:app"): 3,
+    ("decision.infra.change", "dwit:cac"): 3,
+    ("decision.infra", "client:basecamp"): 4,
+    ("decision.infra", "tcg:basecamp"): 4,
+    ("decision.infra.change", "client:basecamp"): 4,
+    ("decision.infra.change", "tcg:basecamp"): 4,
     ("prod.data_change", "dwit:prod:db"): 2,
+    ("prod.data_change", "internal:prod:db"): 2,
     ("prod.data_change.irreversible", "dwit:prod:db"): 4,
+    ("prod.data_change.irreversible", "internal:prod:db"): 4,
     ("prod.deploy", "dwit:cac"): 2,
     ("prod.deploy", "tcg:repo"): 4,
+    ("prod.deploy", "client:repo"): 4,
     ("merge", "tcg:repo"): 4,
+    ("merge", "client:repo"): 4,
     ("message.internal", "dwit:cac"): 4,
+    ("message.internal", "internal:app"): 4,
     ("message.tcg", "tcg:basecamp"): 4,
+    ("message.client", "client:basecamp"): 4,
     ("message.client_final", "client:final"): 4,
     ("question.client", "tcg:basecamp"): 4,
+    ("question.client", "client:basecamp"): 4,
     ("credential.use", "dwit:internal"): 4,
     ("secret.obtain", "dwit:internal"): 4,
     ("human.step", "dwit:internal"): 4,
     ("money.spend", "dwit:internal"): 4,
     ("provisioning.apply", "server:gstd"): 4,
     ("scope.change", "tcg:basecamp"): 4,
+    ("scope.change", "client:basecamp"): 4,
     ("product.behavior", "tcg:basecamp"): 4,
+    ("product.behavior", "client:basecamp"): 4,
 }
 
 
@@ -69,6 +108,34 @@ class CatalogTest(unittest.TestCase):
         lower = self.rules + [{"action": "merge", "surface": "tcg:repo", "class": 1, "ownerKind": "none"}]
         self.assertEqual(rb.classify(lower, "merge", "tcg:repo")[0], 4)
         self.assertEqual(rb.classify(self.rules, "launch.rocket", "dwit:internal")[0], 4)
+
+    def test_stack_architecture_and_infra_are_locked_forbidden_to_clients(self):
+        for action in (
+            "decision.stack",
+            "decision.stack.change",
+            "decision.architecture",
+            "decision.architecture.change",
+            "decision.infra",
+            "decision.infra.change",
+        ):
+            for surface in ("client:acme", "client:basecamp", "tcg:acme", "tcg:basecamp"):
+                cls, rule = rb.classify(self.rules, action, surface)
+                self.assertEqual(cls, 4)
+                self.assertTrue(rule["locked"])
+                self.assertEqual(rule["ownerKind"], "forbidden")
+                for override in (
+                    {"action": action, "surface": surface, "class": 1, "ownerKind": "none"},
+                    {"action": action, "surface": surface, "class": 4, "ownerKind": "token_owner"},
+                ):
+                    got_cls, got_rule = rb.classify(self.rules + [override], action, surface)
+                    self.assertEqual(got_cls, 4)
+                    self.assertEqual(got_rule["ownerKind"], "forbidden")
+        tie_rules = [
+            {"action": "decision.stack", "surface": "client:acme", "class": 4, "ownerKind": "token_owner"},
+            {"action": "decision.stack", "surface": "client:acme", "class": 4, "ownerKind": "forbidden"},
+        ]
+        _, tie_rule = rb.classify(tie_rules, "decision.stack", "client:acme")
+        self.assertEqual(tie_rule["ownerKind"], "forbidden")
 
 
 class HeuristicTest(unittest.TestCase):
