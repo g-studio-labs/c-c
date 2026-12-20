@@ -83,20 +83,19 @@ func (s *SearchService) SearchWith(query, orgID, userID string, limit int, opts 
 		return out, err
 	}
 	out.Tasks, out.Notes, out.Partial = l.Tasks, l.Notes, true
-	out.Docs = withLooseDocs(l.Docs, out.Docs, limit)
+	out.Docs = withLooseDocs(query, l.Docs, out.Docs, limit)
 	return out, nil
 }
 
-// withLooseDocs: the second round's docs first, then the semantic-only ones
-// the first round had. A doc with some of the words outranks a neighbour by
-// meaning: in production the similarities of junk and of real phrases share
-// the same 0.82–0.89 band (exam of 08-12), so meaning alone is the weaker
-// evidence.
-func withLooseDocs(loose, semantic []domain.SearchHit, limit int) []domain.SearchHit {
+// withLooseDocs: fuses the second lexical round ("any of the words") with
+// the semantic-only hits from the first round using RRF (keeping codes first).
+// Pages found by both branches beat single-word stopword hits from the loose
+// pass, while tie-breaking keeps lexical first when scores match.
+func withLooseDocs(query string, loose, semantic []domain.SearchHit, limit int) []domain.SearchHit {
 	if len(semantic) == 0 {
 		return loose
 	}
-	return domain.FuseRRF(loose, semantic, true, limit)
+	return domain.FuseRRF(loose, semantic, domain.LooksLikeCode(query), limit)
 }
 
 // searchPlan: cómo se busca una consulta. `id`, si es un id pegado (se busca
@@ -360,7 +359,7 @@ func (s *SearchService) SearchOrgsWith(query string, orgIDs []string, userID str
 	}
 	out.Partial = !out.NothingForAnAgent()
 	if out.Partial {
-		out.Docs = withLooseDocs(out.Docs, semantic, limit)
+		out.Docs = withLooseDocs(query, out.Docs, semantic, limit)
 	} else {
 		out.Docs = semantic
 	}

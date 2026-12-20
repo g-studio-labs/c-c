@@ -208,7 +208,7 @@ func (f *fakeSemantic) serve(t *testing.T) *embedder.Client {
 			}
 			vecs := make([][]float32, len(req.Texts))
 			for i, text := range req.Texts {
-				vecs[i] = vecAxis(383)
+				vecs[i] = vecAxis(domain.EmbeddingDims - 1)
 				if req.Kind == domain.EmbedKindQuery {
 					if v, ok := f.queries[text]; ok {
 						vecs[i] = v

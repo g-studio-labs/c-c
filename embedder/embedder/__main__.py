@@ -15,9 +15,18 @@ def main() -> int:
 
     def load():
         try:
-            state.encoder = Encoder(config.model_dir(), config.model_sha256(), config.tokenizer_sha256(), config.threads())
-            logging.getLogger("embedder").info("model ready: %s", state.encoder.name)
-        except (ModelFileError, OSError) as e:
+            state.encoder = Encoder(
+                config.model_dir(),
+                config.model_sha256(),
+                config.tokenizer_sha256(),
+                config.threads(),
+                model_name=config.model_name(),
+                dims=config.dims(),
+                max_tokens=config.max_tokens(),
+                pooling_mode=config.pooling(),
+            )
+            logging.getLogger("embedder").info("model ready: %s (dims=%d pooling=%s)", state.encoder.name, state.encoder.dims, state.encoder.pooling_mode)
+        except (ModelFileError, OSError, ValueError) as e:
             logging.getLogger("embedder").error("cannot start: %s", e)
             failed.append(e)
             server.shutdown()

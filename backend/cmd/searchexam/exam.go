@@ -64,7 +64,7 @@ func loadMisses(db *gorm.DB, since time.Time) ([]Miss, error) {
 		SELECT query, user_id, org_id, count, last_at FROM (
 			SELECT query, user_id, coalesce(org_id, '') AS org_id, created_at AS last_at,
 			       count(*) OVER (PARTITION BY lower(query)) AS count,
-			       row_number() OVER (PARTITION BY lower(query) ORDER BY created_at DESC) AS rn
+			       row_number() OVER (PARTITION BY lower(query) ORDER BY (coalesce(org_id, '') <> '') DESC, created_at DESC) AS rn
 			FROM search_misses WHERE created_at > ?) x
 		WHERE rn = 1
 		ORDER BY count DESC, last_at DESC, query`, since).Scan(&out).Error

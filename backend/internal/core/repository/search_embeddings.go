@@ -54,6 +54,7 @@ func EnsureSearchEmbeddings(db *gorm.DB) error {
 		if err := tx.Exec(`SELECT pg_advisory_xact_lock(?)`, searchEmbeddingsDDLLock).Error; err != nil {
 			return err
 		}
+		wantType := "halfvec(" + strconv.Itoa(domain.EmbeddingDims) + ")"
 		for _, s := range []string{
 			`CREATE TABLE IF NOT EXISTS search_embeddings (
 				id          varchar(36) PRIMARY KEY,
@@ -66,19 +67,40 @@ func EnsureSearchEmbeddings(db *gorm.DB) error {
 				chunk       smallint    NOT NULL DEFAULT 0,
 				model       varchar(80) NOT NULL,
 				source_hash char(32)    NOT NULL,
-				embedding   halfvec(` + strconv.Itoa(domain.EmbeddingDims) + `) NOT NULL,
+				embedding   ` + wantType + ` NOT NULL,
 				created_at  timestamptz NOT NULL DEFAULT now()
 			)`,
 			`CREATE UNIQUE INDEX IF NOT EXISTS ux_search_embeddings_unit ON search_embeddings
 				(doc_id, tab, coalesce(page_id, ''), coalesce(section_id, ''), unit, chunk, model)`,
-			`CREATE INDEX IF NOT EXISTS idx_search_embeddings_hnsw ON search_embeddings
-				USING hnsw (embedding halfvec_cosine_ops) WITH (m = 16, ef_construction = 64)`,
 		} {
 			if err := tx.Exec(s).Error; err != nil {
 				return err
 			}
 		}
-		return nil
+		// Upgrade stale vector widths (e.g. halfvec(384) from e5-small) so
+		// fresh and unmigrated databases never mix dimensions. Incompatible
+		// rows are cleared and the filler repopulates them for the active model.
+		var colType string
+		if err := tx.Raw(`SELECT format_type(a.atttypid, a.atttypmod)
+			FROM pg_attribute a
+			WHERE a.attrelid = 'search_embeddings'::regclass AND a.attname = 'embedding' AND NOT a.attisdropped`).
+			Scan(&colType).Error; err != nil {
+			return err
+		}
+		if colType != "" && colType != wantType {
+			lg.Warn("search: migrating search_embeddings.embedding from " + colType + " to " + wantType + " (clearing stale vectors)")
+			for _, s := range []string{
+				`DROP INDEX IF EXISTS idx_search_embeddings_hnsw`,
+				`DELETE FROM search_embeddings`,
+				`ALTER TABLE search_embeddings ALTER COLUMN embedding TYPE ` + wantType,
+			} {
+				if err := tx.Exec(s).Error; err != nil {
+					return err
+				}
+			}
+		}
+		return tx.Exec(`CREATE INDEX IF NOT EXISTS idx_search_embeddings_hnsw ON search_embeddings
+			USING hnsw (embedding halfvec_cosine_ops) WITH (m = 16, ef_construction = 64)`).Error
 	})
 }
 

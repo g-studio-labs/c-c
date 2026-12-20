@@ -8,9 +8,9 @@ import (
 
 // Semantic search vectors (command-and-control-687, decision 819a4eed).
 
-// EmbeddingDims is the width of the `search_embeddings.embedding` column. A
-// model with another width needs a new table, not a different value here.
-const EmbeddingDims = 384
+// EmbeddingDims is the width of the `search_embeddings.embedding` column
+// (1024 for BAAI/bge-m3 dense vectors). Changing it requires migrating the column.
+const EmbeddingDims = 1024
 
 // What a vector stands for.
 const (

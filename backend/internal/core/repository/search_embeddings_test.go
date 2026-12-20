@@ -461,3 +461,90 @@ func TestOtherModelsAreDroppedKeepingTheCurrentOne(t *testing.T) {
 	}
 }
 
+// Upgrading from e5-small (halfvec(384)) to bge-m3 (halfvec(1024)) clears the
+// incompatible 384-dim rows, alters the column to halfvec(1024), and rebuilds
+// the HNSW index idempotently.
+//
+// Breakage caught: skipping the width check in EnsureSearchEmbeddings (the
+// column stays halfvec(384) and inserting 1024-dim vectors fails).
+func TestEnsureSearchEmbeddingsUpgradesStaleVectorWidth(t *testing.T) {
+	admin := embeddingsAdmin(t)
+	const name = "cac_test_upgrade_embeddings"
+	admin.Exec("DROP DATABASE IF EXISTS " + name + " WITH (FORCE)")
+	if err := admin.Exec("CREATE DATABASE " + name).Error; err != nil {
+		t.Fatal(err)
+	}
+	db, err := gorm.Open(postgres.Open(embeddingsDSN(GetEnv("DB_USER", "postgres"), GetEnv("DB_PASSWORD", ""), name)),
+		&gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if s, _ := db.DB(); s != nil {
+			s.Close()
+		}
+		admin.Exec("DROP DATABASE IF EXISTS " + name + " WITH (FORCE)")
+	})
+	if err := db.Exec(`CREATE EXTENSION IF NOT EXISTS vector`).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{
+		`CREATE TABLE search_embeddings (
+			id          varchar(36) PRIMARY KEY,
+			org_id      varchar(36) NOT NULL,
+			doc_id      varchar(36) NOT NULL,
+			tab         varchar(20) NOT NULL DEFAULT '',
+			page_id     varchar(36),
+			section_id  varchar(36),
+			unit        varchar(16) NOT NULL,
+			chunk       smallint    NOT NULL DEFAULT 0,
+			model       varchar(80) NOT NULL,
+			source_hash char(32)    NOT NULL,
+			embedding   halfvec(384) NOT NULL,
+			created_at  timestamptz NOT NULL DEFAULT now()
+		)`,
+		`CREATE UNIQUE INDEX ux_search_embeddings_unit ON search_embeddings
+			(doc_id, tab, coalesce(page_id, ''), coalesce(section_id, ''), unit, chunk, model)`,
+		`CREATE INDEX idx_search_embeddings_hnsw ON search_embeddings
+			USING hnsw (embedding halfvec_cosine_ops) WITH (m = 16, ef_construction = 64)`,
+		`INSERT INTO search_embeddings (id, org_id, doc_id, unit, model, source_hash, embedding)
+			VALUES ('stale-1', 'org-1', 'doc-1', 'lead', 'multilingual-e5-small-int8@old', repeat('0', 32),
+			        ('[' || repeat('1,', 383) || '1]')::halfvec(384))`,
+	} {
+		if err := db.Exec(s).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for i := range 2 {
+		if err := EnsureSearchEmbeddings(db); err != nil {
+			t.Fatalf("EnsureSearchEmbeddings #%d: %v", i+1, err)
+		}
+	}
+	var colType string
+	if err := db.Raw(`SELECT format_type(a.atttypid, a.atttypmod) FROM pg_attribute a
+		WHERE a.attrelid = 'search_embeddings'::regclass AND a.attname = 'embedding' AND NOT a.attisdropped`).Scan(&colType).Error; err != nil {
+		t.Fatal(err)
+	}
+	if colType != "halfvec(1024)" {
+		t.Fatalf("embedding column type = %q, want halfvec(1024)", colType)
+	}
+	var staleCount int64
+	db.Raw(`SELECT count(*) FROM search_embeddings`).Scan(&staleCount)
+	if staleCount != 0 {
+		t.Fatalf("stale 384-dim rows survived migration: %d", staleCount)
+	}
+	var idx int64
+	db.Raw(`SELECT count(*) FROM pg_indexes WHERE tablename = 'search_embeddings'
+		AND indexname = 'idx_search_embeddings_hnsw' AND indexdef ILIKE '%hnsw%halfvec_cosine_ops%'`).Scan(&idx)
+	if idx != 1 {
+		t.Fatal("HNSW index missing after migration")
+	}
+	r := NewEmbeddingRepository(db)
+	if err := r.UpsertEmbedding("bge-m3-int8@test", domain.EmbeddingUnit{
+		Unit: domain.EmbeddingUnitLead, OrgID: "org-1", DocID: "doc-1", Hash: strings.Repeat("a", 32),
+	}, fakeVec(0.5)); err != nil {
+		t.Fatalf("inserting 1024-dim vector after upgrade: %v", err)
+	}
+}
+

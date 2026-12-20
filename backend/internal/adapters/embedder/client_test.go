@@ -58,12 +58,12 @@ func fakeServiceSaying(t *testing.T, said, width int, got *embedRequest) *httpte
 // taking the model from anywhere but the answer.
 func TestEmbedFollowsTheContract(t *testing.T) {
 	var got embedRequest
-	c := New(fakeService(t, 384, &got).URL + "/")
+	c := New(fakeService(t, 1024, &got).URL + "/")
 	model, vecs, err := c.Embed(context.Background(), "passage", []string{"uno", "dos"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if model != "fake@1" || len(vecs) != 2 || len(vecs[0]) != 384 {
+	if model != "fake@1" || len(vecs) != 2 || len(vecs[0]) != 1024 {
 		t.Fatalf("model %q, %d vectors", model, len(vecs))
 	}
 	if got.Kind != "passage" || len(got.Texts) != 2 || got.Texts[0] != "uno" {
@@ -75,17 +75,17 @@ func TestEmbedFollowsTheContract(t *testing.T) {
 }
 
 // A service answering another width is down for us: those vectors do not fit
-// the halfvec(384) column, and another model needs another table.
+// the halfvec(1024) column, and another model needs a migration.
 //
-// Breakage caught: not checking dims (the 1024 vectors are returned).
+// Breakage caught: not checking dims (the 384 vectors are returned).
 func TestEmbedderDimsMismatchIsAnOutage(t *testing.T) {
 	var got embedRequest
-	c := New(fakeService(t, 1024, &got).URL)
+	c := New(fakeService(t, 384, &got).URL)
 	if _, vecs, err := c.Embed(context.Background(), "query", []string{"x"}); !errors.Is(err, ErrDims) || vecs != nil {
-		t.Fatalf("Embed with dims 1024: %v, %d vectors", err, len(vecs))
+		t.Fatalf("Embed with dims 384: %v, %d vectors", err, len(vecs))
 	}
 	if _, err := c.Model(context.Background()); !errors.Is(err, ErrDims) {
-		t.Fatalf("Model with dims 1024: %v", err)
+		t.Fatalf("Model with dims 384: %v", err)
 	}
 }
 
@@ -111,7 +111,7 @@ func TestNoURLNoClient(t *testing.T) {
 
 func TestTooManyTextsAreRefusedBeforeCalling(t *testing.T) {
 	var got embedRequest
-	c := New(fakeService(t, 384, &got).URL)
+	c := New(fakeService(t, 1024, &got).URL)
 	if _, _, err := c.Embed(context.Background(), "passage", make([]string, MaxTexts+1)); err == nil {
 		t.Fatal("17 texts accepted")
 	}

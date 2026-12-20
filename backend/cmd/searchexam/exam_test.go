@@ -173,7 +173,7 @@ func fakeEmbedder(t *testing.T) *embedder.Client {
 			case strings.Contains(strings.ToLower(text), "facturas"):
 				vecs[i] = axis(1)
 			default:
-				vecs[i] = axis(383)
+				vecs[i] = axis(domain.EmbeddingDims - 1)
 			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"model": "fake@1", "dims": domain.EmbeddingDims, "embeddings": vecs})
@@ -250,15 +250,19 @@ func TestTheExamReplaysMissesInTheirFenceAndRecordsNone(t *testing.T) {
 		}
 	}
 	now := time.Now()
-	for i, m := range []struct{ user, org, query string }{
-		{"u-1", "org-1", "when are invoices issued"},
-		{"u-1", "org-1", "When are invoices issued"},
-		{"u-1", "org-1", "d-039"},
-		{"u-1", "org-2", "Ajeno"},
-		{"u-1", "", "Cobranza"},
+	for i, m := range []struct {
+		user, org, query string
+		at               time.Time
+	}{
+		{"u-1", "org-1", "when are invoices issued", now},
+		{"u-1", "org-1", "When are invoices issued", now.Add(-1 * time.Hour)},
+		{"u-1", "", "when are invoices issued", now.Add(1 * time.Hour)},
+		{"u-1", "org-1", "d-039", now.Add(-3 * time.Hour)},
+		{"u-1", "org-2", "Ajeno", now.Add(-4 * time.Hour)},
+		{"u-1", "", "Cobranza", now.Add(-5 * time.Hour)},
 	} {
 		if err := rw.Exec(`INSERT INTO search_misses (id, user_id, org_id, query, kind, created_at) VALUES (?,?,?,?,'none',?)`,
-			fmt.Sprintf("m%d", i), m.user, m.org, m.query, now.Add(-time.Duration(i)*time.Hour)).Error; err != nil {
+			fmt.Sprintf("m%d", i), m.user, m.org, m.query, m.at).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -282,8 +286,8 @@ func TestTheExamReplaysMissesInTheirFenceAndRecordsNone(t *testing.T) {
 	got := out.String()
 
 	english := block(got, "invoices issued")
-	if !strings.Contains(english, "×2") || !strings.Contains(english, "[english]") {
-		t.Errorf("the two spellings are one miss of category english:\n%s", english)
+	if !strings.Contains(english, "×3") || !strings.Contains(english, "[english]") {
+		t.Errorf("the spellings (including a no-org row) collapse to one org-scoped miss of category english:\n%s", english)
 	}
 	if !strings.Contains(english, "lexical: 0 docs") {
 		t.Errorf("the lexical run should find nothing for the English query:\n%s", english)
@@ -315,8 +319,8 @@ func TestTheExamReplaysMissesInTheirFenceAndRecordsNone(t *testing.T) {
 
 	var n int64
 	rw.Raw(`SELECT count(*) FROM search_misses`).Scan(&n)
-	if n != 5 {
-		t.Fatalf("the exam recorded misses: %d rows, want 5", n)
+	if n != 6 {
+		t.Fatalf("the exam recorded misses: %d rows, want 6", n)
 	}
 }
 

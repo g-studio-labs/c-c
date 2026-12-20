@@ -38,6 +38,10 @@ func TestTheEmbedderStaysBelowProductionAndAsksForDisk(t *testing.T) {
 		if m(res, "limits", "ephemeral-storage") != nil {
 			t.Fatalf("%v caps ephemeral storage: going over would evict it", m(c, "name"))
 		}
+		if m(res, "requests", "memory") != "1Gi" || m(res, "limits", "memory") != "2Gi" {
+			t.Fatalf("%v memory bounds (%v / %v) do not match bge-m3 int8 budget on gstd (1Gi / 2Gi)",
+				m(c, "name"), m(res, "requests", "memory"), m(res, "limits", "memory"))
+		}
 	}
 }
 
@@ -139,16 +143,23 @@ func TestTheEmbedderServiceProbesAndBackendURLAgree(t *testing.T) {
 	}
 
 	url := ""
+	semanticEnv := ""
 	for _, c := range m(find(t, docs(t, "2-deployment.yaml"), "Deployment", "cac-service"), "spec", "template", "spec", "containers").([]any) {
 		envs, _ := m(c, "env").([]any)
 		for _, e := range envs {
 			if e.(doc)["name"] == "EMBEDDER_URL" {
 				url, _ = e.(doc)["value"].(string)
 			}
+			if e.(doc)["name"] == "SEARCH_SEMANTIC" {
+				semanticEnv, _ = e.(doc)["value"].(string)
+			}
 		}
 	}
 	if url != "http://embedder.cac.svc:8080" {
 		t.Fatalf("cac-service EMBEDDER_URL is %q", url)
+	}
+	if strings.EqualFold(strings.TrimSpace(semanticEnv), "on") {
+		t.Fatalf("cac-service SEARCH_SEMANTIC is %q: must stay off until searchexam -force-hybrid proves bge-m3", semanticEnv)
 	}
 }
 
