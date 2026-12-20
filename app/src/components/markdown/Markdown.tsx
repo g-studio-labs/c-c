@@ -14,6 +14,9 @@ import { attachmentPath, isPdfAttachment, mediaSrc, openAttachment } from "@/lib
 import Lightbox from "@/components/Lightbox";
 import PdfPreview from "@/components/PdfPreview";
 import PdfCard from "@/components/PdfCard";
+import ZipPreview from "@/components/ZipPreview";
+import ZipCard from "@/components/ZipCard";
+import { isZipAttachment } from "@/lib/zip";
 import RepoInclude from "@/components/docs/RepoInclude";
 import { matchRepoBlobUrl } from "@/lib/repo-links";
 import { sectionsByLine } from "@/lib/doc-sections";
@@ -181,12 +184,14 @@ export default function Markdown({
     };
   const [zoomed, setZoomed] = useState<{ src: string; alt: string } | null>(null);
   const [pdf, setPdf] = useState<{ url: string; fileName: string } | null>(null);
+  const [zip, setZip] = useState<{ url: string; fileName: string } | null>(null);
 
   return (
     <PointChipRender.Provider value={pointChip}>
       <div className={cn("md-body text-sm leading-relaxed", className)}>
         {zoomed && <Lightbox {...zoomed} onClose={() => setZoomed(null)} />}
         {pdf && <PdfPreview {...pdf} onClose={() => setPdf(null)} />}
+        {zip && <ZipPreview {...zip} onClose={() => setZip(null)} />}
         <ReactMarkdown
           urlTransform={urlTransform}
           remarkPlugins={[remarkGfm, remarkPointMarkers]}
@@ -233,10 +238,14 @@ export default function Markdown({
               const isFile = !!href && !!attachmentPath(href);
               const label = children?.toString() ?? "file";
               const isPdf = isPdfAttachment(href, label);
+              const isZip = isZipAttachment(href, label);
               // Un PDF adjunto se ve como tarjeta con su primera página, como en
               // Slack, y no como un enlace con su nombre.
               if (isPdf && href) {
                 return <PdfCard url={href} fileName={label} onOpen={() => setPdf({ url: href, fileName: label })} />;
+              }
+              if (isZip && href) {
+                return <ZipCard fileName={label} onOpen={() => setZip({ url: href, fileName: label })} />;
               }
               return (
                 <a

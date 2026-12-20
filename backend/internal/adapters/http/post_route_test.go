@@ -21,6 +21,8 @@ func (stubPosts) React(w http.ResponseWriter, r *http.Request)         { ok(w, r
 func (stubPosts) Seen(w http.ResponseWriter, r *http.Request)          { ok(w, r) }
 func (stubPosts) Upload(w http.ResponseWriter, r *http.Request)        { ok(w, r) }
 func (stubPosts) Raw(w http.ResponseWriter, r *http.Request)           { ok(w, r) }
+func (stubPosts) Zip(w http.ResponseWriter, r *http.Request)           { ok(w, r) }
+func (stubPosts) ZipEntry(w http.ResponseWriter, r *http.Request)      { ok(w, r) }
 func (stubPosts) Update(w http.ResponseWriter, r *http.Request)        { ok(w, r) }
 func (stubPosts) Pin(w http.ResponseWriter, r *http.Request)           { ok(w, r) }
 func (stubPosts) Publish(w http.ResponseWriter, r *http.Request)       { ok(w, r) }
@@ -39,7 +41,7 @@ func TestOnlyTheRawPostImageSkipsAuth(t *testing.T) {
 		path := strings.NewReplacer("{id}", "p", "{commentId}", "c", "{attachmentId}", "a").Replace(route)
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
-		if strings.HasSuffix(route, "/raw") {
+		if strings.HasSuffix(route, "/raw") || strings.HasSuffix(route, "/zip") || strings.HasSuffix(route, "/zip/entry") {
 			open++
 			if rec.Code == http.StatusUnauthorized {
 				t.Errorf("%s %s pide JWT y la pide un <img>", method, route)
@@ -54,7 +56,7 @@ func TestOnlyTheRawPostImageSkipsAuth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if seen < 10 || open != 1 {
+	if seen < 10 || open != 3 {
 		t.Fatalf("el recorrido vio %d rutas y %d públicas", seen, open)
 	}
 }

@@ -53,6 +53,9 @@ import { mediaSrc, openAttachment } from "@/lib/media";
 import Lightbox from "@/components/Lightbox";
 import PdfPreview from "@/components/PdfPreview";
 import PdfAttachment, { isPdfFile } from "@/components/PdfAttachment";
+import ZipPreview from "@/components/ZipPreview";
+import { isZipFile } from "@/lib/zip";
+import { FileArchive } from "lucide-react";
 import CopyId from "@/components/CopyId";
 import TelemetryTimeline from "@/components/TelemetryTimeline";
 import { commentByline } from "@/lib/byline";
@@ -412,6 +415,7 @@ function Content() {
   }, [detail?.task.listId, statusesOf]);
 
   const [pdf, setPdf] = useState<{ url: string; fileName: string } | null>(null);
+  const [zip, setZip] = useState<{ url: string; fileName: string } | null>(null);
   const [zoom, setZoom] = useState<{ src: string; alt: string } | null>(null);
 
   /**
@@ -433,7 +437,8 @@ function Content() {
   const imagenes = detail.attachments.filter(esImagen);
   // Los PDF, como tarjeta con su primera página; lo demás, en la lista.
   const pdfs = detail.attachments.filter((a) => !esImagen(a) && isPdfFile(a.fileName));
-  const otros = detail.attachments.filter((a) => !esImagen(a) && !isPdfFile(a.fileName));
+  const zips = detail.attachments.filter((a) => !esImagen(a) && !isPdfFile(a.fileName) && isZipFile(a.fileName));
+  const otros = detail.attachments.filter((a) => !esImagen(a) && !isPdfFile(a.fileName) && !isZipFile(a.fileName));
 
   /** Quitar un adjunto, desde la miniatura o desde la lista. */
   const quitar = async (a: { id: string; fileName: string }) => {
@@ -559,6 +564,7 @@ function Content() {
         orgId={task.orgId}
       />
       {pdf && <PdfPreview {...pdf} onClose={() => setPdf(null)} />}
+      {zip && <ZipPreview {...zip} onClose={() => setZip(null)} />}
       {zoom && <Lightbox {...zoom} onClose={() => setZoom(null)} />}
       <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
         <span className="truncate text-xs text-muted-foreground">
@@ -761,6 +767,36 @@ function Content() {
                 {pdfs.map((a) => (
                   <li key={a.id}>
                     <PdfAttachment url={a.url} fileName={a.fileName} onRemove={() => void quitar(a)} />
+                  </li>
+                ))}
+              </ul>
+            )}
+            {zips.length > 0 && (
+              <ul className="space-y-1">
+                {zips.map((a) => (
+                  <li key={a.id} className="group flex items-center gap-2 text-xs">
+                    <FileArchive className="size-3.5 shrink-0 text-amber-600" />
+                    <button
+                      type="button"
+                      className="truncate text-left text-primary underline"
+                      onClick={() => setZip({ url: a.url, fileName: a.fileName })}
+                    >
+                      {a.fileName}
+                    </button>
+                    <span className="shrink-0 text-muted-foreground">{Math.round(a.bytes / 1024)} KB</span>
+                    {task.description.includes(a.id) && (
+                      <span className="shrink-0 rounded bg-muted px-1 text-xs text-muted-foreground">
+                        {t("work:task.citedHere")}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="ml-auto shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-destructive"
+                      title={t("work:task.removeAttachment")}
+                      onClick={() => void quitar(a)}
+                    >
+                      <Trash2 className="size-3" />
+                    </button>
                   </li>
                 ))}
               </ul>

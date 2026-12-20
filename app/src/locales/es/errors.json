@@ -369,5 +369,14 @@
   "agent-name-taken": "Ese nombre ya lo usa una persona, otro agente o está reservado. Elige otro.",
   "agent-name-invalid": "El nombre del agente va en minúsculas, sin espacios: letras, números, punto, guion o guion bajo (hasta 60).",
   "agent-not-yours": "Un agente sólo lo asigna su dueño.",
-  "agent-not-found": "Ese agente ya no existe o no tiene nombre."
+  "agent-not-found": "Ese agente ya no existe o no tiene nombre.",
+  "zip-too-large": "Este archivo ZIP supera el límite de 32 MB y no se puede abrir dentro de cac. Descarga el archivo completo para abrirlo en tu equipo.",
+  "zip-too-many-entries": "Este archivo ZIP contiene más de 500 entradas y no se puede abrir dentro de cac. Descarga el archivo completo para revisarlo.",
+  "zip-uncompressed-limit": "Este archivo ZIP supera el límite descomprimido (256 MB) y no se puede abrir dentro de cac. Descarga el archivo completo para revisarlo.",
+  "zip-ratio-limit": "Este archivo ZIP tiene una proporción de compresión insegura (posible zip bomb) y no se puede abrir dentro de cac. Descárgalo sólo si confías en su origen.",
+  "zip-size-mismatch": "Esta entrada del ZIP se expande más allá de su tamaño declarado y no se puede abrir dentro de cac. Descárgalo sólo si confías en su origen.",
+  "zip-encrypted": "Este archivo ZIP está cifrado y no se puede abrir dentro de cac. Descarga el archivo completo para abrirlo en tu equipo.",
+  "zip-corrupt": "Este archivo ZIP no es válido o está dañado y no se puede abrir dentro de cac. Aún puedes descargar el archivo original.",
+  "zip-busy": "Hay demasiadas extracciones en curso. Prueba de nuevo en un momento.",
+  "invalid-index": "No se encontró esa entrada del archivo."
 }

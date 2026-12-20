@@ -34,9 +34,13 @@ type TaskHandler interface {
 	MoveList(w http.ResponseWriter, r *http.Request)
 	MoveSpace(w http.ResponseWriter, r *http.Request)
 	RawChatAttachment(w http.ResponseWriter, r *http.Request)
+	ZipChatAttachment(w http.ResponseWriter, r *http.Request)
+	ZipChatAttachmentEntry(w http.ResponseWriter, r *http.Request)
 	UploadChatAttachment(w http.ResponseWriter, r *http.Request)
 	UploadDMAttachment(w http.ResponseWriter, r *http.Request)
 	RawDMAttachment(w http.ResponseWriter, r *http.Request)
+	ZipDMAttachment(w http.ResponseWriter, r *http.Request)
+	ZipDMAttachmentEntry(w http.ResponseWriter, r *http.Request)
 	ChatUnread(w http.ResponseWriter, r *http.Request)
 	ChatLatest(w http.ResponseWriter, r *http.Request)
 	OpenDM(w http.ResponseWriter, r *http.Request)
@@ -105,6 +109,8 @@ type TaskHandler interface {
 	UpdateTag(w http.ResponseWriter, r *http.Request)
 	UploadAttachment(w http.ResponseWriter, r *http.Request)
 	RawAttachment(w http.ResponseWriter, r *http.Request)
+	ZipAttachment(w http.ResponseWriter, r *http.Request)
+	ZipAttachmentEntry(w http.ResponseWriter, r *http.Request)
 	DeleteAttachment(w http.ResponseWriter, r *http.Request)
 }
 

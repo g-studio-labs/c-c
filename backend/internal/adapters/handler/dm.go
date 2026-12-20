@@ -254,20 +254,44 @@ func (h *taskHandler) UploadDMAttachment(w http.ResponseWriter, r *http.Request)
 	SendResult(w, http.StatusCreated, domain.APIResponse[*domain.DMAttachment]{Success: true, Data: att})
 }
 
+func (h *taskHandler) resolveDMAttachment(w http.ResponseWriter, r *http.Request) (*domain.DMAttachment, bool) {
+	claims, err := claimsFromHeaderOrTicket(r, repository.URLScopeMedia)
+	if err != nil {
+		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
+		return nil, false
+	}
+	att, err := h.dms.Attachment(chi.URLParam(r, "id"), chi.URLParam(r, "attachmentId"), claims.UserID)
+	if err != nil {
+		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
+		return nil, false
+	}
+	return att, true
+}
+
 // RawDMAttachment manda los bytes. Fuera del grupo con JWT, como los demás
 // adjuntos: un `<img>` no manda cabeceras, así que acepta también el pase de
 // URL (`?token=`). Sólo para las dos personas de la conversación: a cualquier
 // otra, 404, como si no existiera.
 func (h *taskHandler) RawDMAttachment(w http.ResponseWriter, r *http.Request) {
-	claims, err := claimsFromHeaderOrTicket(r, repository.URLScopeMedia)
-	if err != nil {
-		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
-		return
-	}
-	att, err := h.dms.Attachment(chi.URLParam(r, "id"), chi.URLParam(r, "attachmentId"), claims.UserID)
-	if err != nil {
-		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
+	att, ok := h.resolveDMAttachment(w, r)
+	if !ok {
 		return
 	}
 	h.streamStored(w, r, att.Path, att.ContentType, att.FileName)
+}
+
+func (h *taskHandler) ZipDMAttachment(w http.ResponseWriter, r *http.Request) {
+	att, ok := h.resolveDMAttachment(w, r)
+	if !ok {
+		return
+	}
+	serveZipListing(w, r, h.store, att.Path, att.FileName, defaultZipLimits)
+}
+
+func (h *taskHandler) ZipDMAttachmentEntry(w http.ResponseWriter, r *http.Request) {
+	att, ok := h.resolveDMAttachment(w, r)
+	if !ok {
+		return
+	}
+	serveZipEntry(w, r, h.store, att.Path, defaultZipLimits)
 }

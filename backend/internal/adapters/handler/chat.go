@@ -358,29 +358,53 @@ func (h *taskHandler) UploadChatAttachment(w http.ResponseWriter, r *http.Reques
 	SendResult(w, http.StatusCreated, domain.APIResponse[*domain.ChatAttachment]{Success: true, Data: att})
 }
 
+func (h *taskHandler) resolveChatAttachment(w http.ResponseWriter, r *http.Request) (*domain.ChatAttachment, bool) {
+	att, err := h.chat.FindAttachment(chi.URLParam(r, "attachmentId"))
+	if err != nil || att.SpaceID != chi.URLParam(r, "id") {
+		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
+		return nil, false
+	}
+	sp, err := h.svc.FindSpace(att.SpaceID)
+	if err != nil {
+		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
+		return nil, false
+	}
+	// Authorization before anything else, so a caller who shouldn't see this
+	// learns nothing about how it is stored.
+	if !attachmentViewer(r, sp.OrgID) {
+		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
+		return nil, false
+	}
+	return att, true
+}
+
 // RawChatAttachment streams the bytes back.
 //
 // Outside the JWT group because an <img> in a webview cannot set an
 // Authorization header — same as task and doc attachments, and it accepts the
 // same ?token= through attachmentViewer.
 func (h *taskHandler) RawChatAttachment(w http.ResponseWriter, r *http.Request) {
-	att, err := h.chat.FindAttachment(chi.URLParam(r, "attachmentId"))
-	if err != nil || att.SpaceID != chi.URLParam(r, "id") {
-		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
-		return
-	}
-	sp, err := h.svc.FindSpace(att.SpaceID)
-	if err != nil {
-		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
-		return
-	}
-	// Authorization before anything else, so a caller who shouldn't see this
-	// learns nothing about how it is stored.
-	if !attachmentViewer(r, sp.OrgID) {
-		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
+	att, ok := h.resolveChatAttachment(w, r)
+	if !ok {
 		return
 	}
 	h.streamStored(w, r, att.Path, att.ContentType, att.FileName)
+}
+
+func (h *taskHandler) ZipChatAttachment(w http.ResponseWriter, r *http.Request) {
+	att, ok := h.resolveChatAttachment(w, r)
+	if !ok {
+		return
+	}
+	serveZipListing(w, r, h.store, att.Path, att.FileName, defaultZipLimits)
+}
+
+func (h *taskHandler) ZipChatAttachmentEntry(w http.ResponseWriter, r *http.Request) {
+	att, ok := h.resolveChatAttachment(w, r)
+	if !ok {
+		return
+	}
+	serveZipEntry(w, r, h.store, att.Path, defaultZipLimits)
 }
 
 // readUpload lee el fichero de una subida (`file`, multipart) con el tope de

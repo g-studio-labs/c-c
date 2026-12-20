@@ -169,7 +169,12 @@ async function sendThroughCore(
   }
 }
 
-async function request<T>(path: string, options: RequestOptions = {}, retry = true): Promise<T> {
+async function dispatchRequest<T>(
+  path: string,
+  options: RequestOptions,
+  retry: boolean,
+  parseBody: (reply: Reply) => T,
+): Promise<T> {
   const { auth = false, ...init } = options;
 
   if (inTauri) {
@@ -179,7 +184,7 @@ async function request<T>(path: string, options: RequestOptions = {}, retry = tr
       typeof init.body === "string" ? init.body : undefined,
       auth,
     );
-    return settle<T>(reply, () => {
+    return settleWith<T>(reply, parseBody, () => {
       // Sigue caducado después de que el core renovara y repitiera: no hay
       // más que hacer aquí. Sin sesión de por medio es un error como otro.
       if (auth) throw new Error("session-expired");
@@ -208,16 +213,24 @@ async function request<T>(path: string, options: RequestOptions = {}, retry = tr
   } catch {
     // Transport failure. Retry once on a fresh connection before surfacing it,
     // so a single dead socket heals itself instead of reaching the user.
-    if (retry) return request<T>(path, options, false);
+    if (retry) return dispatchRequest<T>(path, options, false, parseBody);
     useConnectionStore.getState().markFail("Can't reach the server");
     throw new Error("network-error");
   }
-  return settle<T>(reply, async () => {
+  return settleWith<T>(reply, parseBody, async () => {
     if (!auth || !retry) return undefined;
     const newToken = await tryRefresh();
-    if (newToken) return request<T>(path, options, false);
+    if (newToken) return dispatchRequest<T>(path, options, false, parseBody);
     throw new Error("session-expired");
   });
+}
+
+async function request<T>(path: string, options: RequestOptions = {}, retry = true): Promise<T> {
+  return dispatchRequest<T>(path, options, retry, (reply) => parse(reply) as T);
+}
+
+async function requestText(path: string, auth = true): Promise<string> {
+  return dispatchRequest<string>(path, { method: "GET", auth }, true, (reply) => reply.body);
 }
 
 /**
@@ -228,8 +241,9 @@ async function request<T>(path: string, options: RequestOptions = {}, retry = tr
  * el escritorio ya lo intentó en el core. Si devuelve `undefined`, el error
  * sale como cualquier otro.
  */
-async function settle<T>(
+async function settleWith<T>(
   reply: Reply,
+  parseBody: (reply: Reply) => T,
   onExpired: () => Promise<T | undefined> | T | undefined,
 ): Promise<T> {
   // A 5xx is a degraded backend, not a successful round trip — a reachable
@@ -237,9 +251,8 @@ async function settle<T>(
   if (reply.status >= 500) useConnectionStore.getState().markFail(`Server error (${reply.status})`);
   else useConnectionStore.getState().markOk();
 
-  const json = parse(reply);
-
   if (reply.status >= 400) {
+    const json = parse(reply);
     /**
      * Dos campos con dos oficios, y hay que no confundirlos.
      *
@@ -264,7 +277,7 @@ async function settle<T>(
     throw errorDeApi(detalle, errorMsg);
   }
 
-  return json as T;
+  return parseBody(reply);
 }
 
 // postForm sends multipart/form-data (attachments). Stays on `fetch`: uploads are
@@ -396,6 +409,8 @@ export async function refreshSession(): Promise<void> {
 export const api = {
   get: <T>(path: string, auth = true) =>
     request<T>(path, { method: "GET", auth }),
+
+  getText: requestText,
 
   postForm,
   patchForm,

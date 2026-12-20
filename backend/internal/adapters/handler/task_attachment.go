@@ -125,25 +125,40 @@ func (h *taskHandler) DeleteAttachment(w http.ResponseWriter, r *http.Request) {
 	SendResult(w, http.StatusOK, domain.APIResponse[any]{Success: true, Message: "Attachment deleted"})
 }
 
+func (h *taskHandler) resolveTaskAttachment(w http.ResponseWriter, r *http.Request) (*domain.TaskAttachment, string, bool) {
+	att, err := h.svc.FindAttachment(chi.URLParam(r, "attachmentId"))
+	if err != nil || att.ItemID != chi.URLParam(r, "id") {
+		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
+		return nil, "", false
+	}
+
+	orgID, err := h.svc.OrgIDForTask(att.ItemID)
+	if err != nil {
+		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
+		return nil, "", false
+	}
+	if !attachmentViewer(r, orgID) {
+		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
+		return nil, "", false
+	}
+
+	// Rows written before the proxy existed hold the bucket URL instead of a
+	// key; recover the key from it so old attachments keep working.
+	key := att.Path
+	if key == "" {
+		key = keyFromBucketURL(att.URL)
+	}
+	return att, key, true
+}
+
 // RawAttachment streams the bytes from the private bucket.
 //
 // Lives outside the JWT-authenticated group because a webview's <img>/<a>
 // cannot set an Authorization header — it accepts `?token=` too, exactly like
 // the report image proxy. Non-members get 404, never 403 (anti-IDOR).
 func (h *taskHandler) RawAttachment(w http.ResponseWriter, r *http.Request) {
-	att, err := h.svc.FindAttachment(chi.URLParam(r, "attachmentId"))
-	if err != nil || att.ItemID != chi.URLParam(r, "id") {
-		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
-		return
-	}
-
-	orgID, err := h.svc.OrgIDForTask(att.ItemID)
-	if err != nil {
-		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
-		return
-	}
-	if !attachmentViewer(r, orgID) {
-		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
+	att, key, ok := h.resolveTaskAttachment(w, r)
+	if !ok {
 		return
 	}
 
@@ -152,13 +167,6 @@ func (h *taskHandler) RawAttachment(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil || !h.store.Enabled() {
 		SendErrorResponse(w, http.StatusServiceUnavailable, "Attachment storage unavailable", "store-disabled")
 		return
-	}
-
-	// Rows written before the proxy existed hold the bucket URL instead of a
-	// key; recover the key from it so old attachments keep working.
-	key := att.Path
-	if key == "" {
-		key = keyFromBucketURL(att.URL)
 	}
 	if key == "" {
 		SendErrorResponse(w, http.StatusNotFound, "Not found", "no-key")
@@ -188,6 +196,22 @@ func (h *taskHandler) RawAttachment(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusOK)
 	io.Copy(w, obj.Body)
+}
+
+func (h *taskHandler) ZipAttachment(w http.ResponseWriter, r *http.Request) {
+	att, key, ok := h.resolveTaskAttachment(w, r)
+	if !ok {
+		return
+	}
+	serveZipListing(w, r, h.store, key, att.FileName, defaultZipLimits)
+}
+
+func (h *taskHandler) ZipAttachmentEntry(w http.ResponseWriter, r *http.Request) {
+	_, key, ok := h.resolveTaskAttachment(w, r)
+	if !ok {
+		return
+	}
+	serveZipEntry(w, r, h.store, key, defaultZipLimits)
 }
 
 // attachmentViewer reports whether the request carries a valid access token

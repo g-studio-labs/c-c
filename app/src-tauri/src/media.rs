@@ -136,6 +136,11 @@ mod tests {
                 .as_deref(),
             Some("/api/v1/tasks/t1/attachments/a1/raw")
         );
+        assert_eq!(
+            backend_path("cacmedia://localhost/%2Fapi%2Fv1%2Fdm%2Fc1%2Fattachments%2Fa1%2Fzip%2Fentry%3Findex%3D4%26preview%3D1")
+                .as_deref(),
+            Some("/api/v1/dm/c1/attachments/a1/zip/entry?index=4&preview=1")
+        );
     }
 
     /// The handler end to end against a running backend: upload an attachment,

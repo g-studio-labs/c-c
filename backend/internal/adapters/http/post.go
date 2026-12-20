@@ -51,6 +51,8 @@ type postRoutes interface {
 	Seen(http.ResponseWriter, *http.Request)
 	Upload(http.ResponseWriter, *http.Request)
 	Raw(http.ResponseWriter, *http.Request)
+	Zip(http.ResponseWriter, *http.Request)
+	ZipEntry(http.ResponseWriter, *http.Request)
 }
 
 // mountPostRoutes: todo con JWT salvo los bytes de una imagen, que pide un
@@ -58,6 +60,8 @@ type postRoutes interface {
 // TestOnlyTheRawPostImageSkipsAuth.
 func mountPostRoutes(r chi.Router, h postRoutes) {
 	r.Get("/api/v1/posts/attachments/{attachmentId}/raw", h.Raw)
+	r.Get("/api/v1/posts/attachments/{attachmentId}/zip", h.Zip)
+	r.Get("/api/v1/posts/attachments/{attachmentId}/zip/entry", h.ZipEntry)
 	r.Route("/api/v1/posts", func(r chi.Router) {
 		r.Use(middleware.AuthMiddleware)
 		r.Get("/", h.List)

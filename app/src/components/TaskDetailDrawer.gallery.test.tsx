@@ -40,6 +40,7 @@ const detalle = {
     // Y con la clave vacía, que es el otro caso que existió.
     adjunto("a-tipo-vacio", "tercera.webp", ""),
     adjunto("a-pdf", "contrato.pdf", "application/pdf"),
+    adjunto("a-zip", "capturas.zip", "application/zip"),
   ],
   comments: [], subtasks: [], tags: [], assignees: [],
   listName: "tasks", spaceName: "Portento", folio: "portento-100",
@@ -127,5 +128,12 @@ describe("la galería de una tarjeta", () => {
     // El lightbox monta una segunda copia, a tamaño completo, fuera del cajón.
     const copias = screen.getAllByRole("img").filter((i) => i.getAttribute("alt") === "Captura de pantalla.png");
     expect(copias.length).toBe(2);
+  });
+
+  it("a zip attachment opens the in-app zip viewer instead of launching externally", () => {
+    render(<TaskDetailDrawer />);
+    const zipBtn = screen.getByRole("button", { name: "capturas.zip" });
+    fireEvent.click(zipBtn);
+    expect(screen.getByRole("dialog", { name: "capturas.zip" })).toBeTruthy();
   });
 });

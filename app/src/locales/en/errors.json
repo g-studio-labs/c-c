@@ -369,5 +369,14 @@
   "agent-name-taken": "That name belongs to a person, another agent, or is reserved. Pick another.",
   "agent-name-invalid": "An agent name is lowercase, no spaces: letters, digits, dot, dash or underscore (up to 60).",
   "agent-not-yours": "Only an agent's owner can assign it.",
-  "agent-not-found": "That agent no longer exists or has no name."
+  "agent-not-found": "That agent no longer exists or has no name.",
+  "zip-too-large": "This ZIP archive exceeds the 32 MB limit and cannot be opened inside cac. Download the full archive to open it on your device.",
+  "zip-too-many-entries": "This ZIP archive contains more than 500 entries and cannot be opened inside cac. Download the full archive to inspect it.",
+  "zip-uncompressed-limit": "This ZIP archive exceeds the uncompressed size limit (256 MB) and cannot be opened inside cac. Download the full archive to inspect it.",
+  "zip-ratio-limit": "This ZIP archive has an unsafe compression ratio (possible zip bomb) and cannot be opened inside cac. Download the full archive only if you trust its source.",
+  "zip-size-mismatch": "This ZIP entry expands beyond its declared size and cannot be opened inside cac. Download the full archive only if you trust its source.",
+  "zip-encrypted": "This ZIP archive is encrypted and cannot be opened inside cac. Download the full archive to open it on your device.",
+  "zip-corrupt": "This ZIP archive is invalid or corrupted and cannot be opened inside cac. You can still download the original file.",
+  "zip-busy": "Too many archive extractions are in progress. Try again in a moment.",
+  "invalid-index": "That archive entry could not be found."
 }

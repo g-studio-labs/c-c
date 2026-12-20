@@ -245,10 +245,16 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 	// so this one authorizes from `?token=` as well. Same pattern as the report
 	// image proxy.
 	r.Get("/api/v1/tasks/{id}/attachments/{attachmentId}/raw", h.RawAttachment)
+	r.Get("/api/v1/tasks/{id}/attachments/{attachmentId}/zip", h.ZipAttachment)
+	r.Get("/api/v1/tasks/{id}/attachments/{attachmentId}/zip/entry", h.ZipAttachmentEntry)
 	r.Get("/api/v1/task-spaces/{id}/chat/attachments/{attachmentId}/raw", h.RawChatAttachment)
+	r.Get("/api/v1/task-spaces/{id}/chat/attachments/{attachmentId}/zip", h.ZipChatAttachment)
+	r.Get("/api/v1/task-spaces/{id}/chat/attachments/{attachmentId}/zip/entry", h.ZipChatAttachmentEntry)
 	// Los de un directo: sólo las dos personas de la conversación (ver
 	// DMService.Attachment).
 	r.Get("/api/v1/dm/{id}/attachments/{attachmentId}/raw", h.RawDMAttachment)
+	r.Get("/api/v1/dm/{id}/attachments/{attachmentId}/zip", h.ZipDMAttachment)
+	r.Get("/api/v1/dm/{id}/attachments/{attachmentId}/zip/entry", h.ZipDMAttachmentEntry)
 
 	// El mapa de contexto de un espacio para un agente: árbol, índices de su
 	// documentación, decisiones, docs del repo y lo que está en curso, sin
@@ -328,6 +334,8 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 	})
 	// Outside the JWT group: an <img> can't send the Authorization header.
 	r.Get("/api/v1/docs/{id}/attachments/{attachmentId}/raw", docH.RawAttachment)
+	r.Get("/api/v1/docs/{id}/attachments/{attachmentId}/zip", docH.ZipAttachment)
+	r.Get("/api/v1/docs/{id}/attachments/{attachmentId}/zip/entry", docH.ZipAttachmentEntry)
 	mountDocShareRoutes(r, shareH)
 	requestSvc := service.NewRequestService(
 		repository.NewRequestRepository(db), taskRepo, repository.NewDocRepository(db), hub, inbox)

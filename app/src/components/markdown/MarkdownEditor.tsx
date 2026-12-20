@@ -32,6 +32,7 @@ import { usePrompt } from "@/components/PromptDialog";
 import { useOptionalConfirm } from "@/components/ConfirmDialog";
 import { attachmentPath, linkClickAction, mediaSrc, openAttachment } from "@/lib/media";
 import PdfPreview from "@/components/PdfPreview";
+import ZipPreview from "@/components/ZipPreview";
 import { PdfCards } from "./pdf-cards";
 import { looksLikeStrippedImage, readClipboardImage } from "@/lib/clipboard";
 import { acceptFileDrag, carriesFiles, readDropped, takeTransfer } from "@/lib/dropped";
@@ -305,6 +306,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
   const [dragging, setDragging] = useState(false);
   // El PDF adjunto que se está viendo, en el visor de la app.
   const [pdf, setPdf] = useState<{ url: string; fileName: string } | null>(null);
+  const [zip, setZip] = useState<{ url: string; fileName: string } | null>(null);
 
   const editor = useEditor({
     extensions: [
@@ -437,6 +439,10 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
     const action = linkClickAction(href, label || "file");
     if (action === "preview-pdf") {
       setPdf({ url: href, fileName: label || "file" });
+      return;
+    }
+    if (action === "preview-zip") {
+      setZip({ url: href, fileName: label || "file" });
       return;
     }
     if (action === "open-file") {
@@ -804,6 +810,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
         <EditorContent editor={editor} />
         <LinkBubble editor={editor} onOpen={openLink} onEdit={() => void promptForLink(editor, prompt, t)} />
         {pdf && <PdfPreview {...pdf} onClose={() => setPdf(null)} />}
+        {zip && <ZipPreview {...zip} onClose={() => setZip(null)} />}
         {isEmpty && (
           <p className="pointer-events-none -mt-[1.6rem] text-sm text-muted-foreground/60">
             {placeholder ?? t("common:editor.writeInMarkdown")}
