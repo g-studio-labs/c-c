@@ -91,8 +91,9 @@ func (c *Client) getInto(ctx context.Context, path string, out any) error {
 // ─── minimal typed views (only the fields the hub renders) ────────────────────
 
 type meta struct {
-	Name      string `json:"name"`
-	Namespace string `json:"namespace"`
+	Name              string     `json:"name"`
+	Namespace         string     `json:"namespace"`
+	CreationTimestamp *time.Time `json:"creationTimestamp"`
 }
 type condition struct {
 	Type   string `json:"type"`
@@ -329,6 +330,56 @@ func (c *Client) CNPGClusters(ctx context.Context) ([]PGClusterInfo, error) {
 			Instances: p.Spec.Instances,
 			Ready:     p.Status.ReadyInstances,
 			Phase:     p.Status.Phase,
+		})
+	}
+	return out, nil
+}
+
+type CNPGBackupInfo struct {
+	Name      string
+	Namespace string
+	Cluster   string
+	BackupID  string
+	Phase     string
+	CreatedAt *time.Time
+	StartedAt *time.Time
+	StoppedAt *time.Time
+	Error     string
+}
+
+func (c *Client) CNPGBackups(ctx context.Context) ([]CNPGBackupInfo, error) {
+	var resp struct {
+		Items []struct {
+			Metadata meta `json:"metadata"`
+			Spec     struct {
+				Cluster struct {
+					Name string `json:"name"`
+				} `json:"cluster"`
+			} `json:"spec"`
+			Status struct {
+				BackupID  string     `json:"backupId"`
+				Phase     string     `json:"phase"`
+				StartedAt *time.Time `json:"startedAt"`
+				StoppedAt *time.Time `json:"stoppedAt"`
+				Error     string     `json:"error"`
+			} `json:"status"`
+		} `json:"items"`
+	}
+	if err := c.getInto(ctx, "/apis/postgresql.cnpg.io/v1/backups", &resp); err != nil {
+		return nil, err
+	}
+	out := make([]CNPGBackupInfo, 0, len(resp.Items))
+	for _, b := range resp.Items {
+		out = append(out, CNPGBackupInfo{
+			Name:      b.Metadata.Name,
+			Namespace: b.Metadata.Namespace,
+			Cluster:   b.Spec.Cluster.Name,
+			BackupID:  b.Status.BackupID,
+			Phase:     b.Status.Phase,
+			CreatedAt: b.Metadata.CreationTimestamp,
+			StartedAt: b.Status.StartedAt,
+			StoppedAt: b.Status.StoppedAt,
+			Error:     b.Status.Error,
 		})
 	}
 	return out, nil

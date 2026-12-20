@@ -248,3 +248,21 @@ func (s *K8sHubService) Health(ctx context.Context) (*domain.K8sHealth, error) {
 	}
 	return data.(*domain.K8sHealth), nil
 }
+
+// CNPGClusters returns cached CloudNativePG clusters from the platform cluster.
+func (s *K8sHubService) CNPGClusters(ctx context.Context) ([]k8s.PGClusterInfo, error) {
+	data, err := s.cached("cnpg-clusters", func() (any, error) { return s.client.CNPGClusters(ctx) })
+	if err != nil {
+		return nil, err
+	}
+	return data.([]k8s.PGClusterInfo), nil
+}
+
+// CNPGBackups returns cached CloudNativePG Backup resources from the platform cluster.
+func (s *K8sHubService) CNPGBackups(ctx context.Context) ([]k8s.CNPGBackupInfo, error) {
+	data, err := s.cached("cnpg-backups", func() (any, error) { return s.client.CNPGBackups(ctx) })
+	if err != nil {
+		return nil, err
+	}
+	return data.([]k8s.CNPGBackupInfo), nil
+}

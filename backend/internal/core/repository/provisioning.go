@@ -51,6 +51,17 @@ func (r *ProvisioningRepository) ListByServer(serverID string, limit int) ([]dom
 	return out, err
 }
 
+// ListPlaybookRuns returns finished runs of one playbook on a server, newest first.
+func (r *ProvisioningRepository) ListPlaybookRuns(serverID, playbook string, limit int) ([]domain.ProvisioningRun, error) {
+	out := []domain.ProvisioningRun{}
+	err := r.db.Where("server_id = ? AND playbook = ? AND status IN ?",
+		serverID, playbook, []string{domain.ProvisioningSucceeded, domain.ProvisioningFailed}).
+		Order("started_at DESC").
+		Limit(limit).
+		Find(&out).Error
+	return out, err
+}
+
 // ─── Peticiones de ejecución ──────────────────────────────────────────────────
 
 // Cada cambio de estado de una petición es una sola sentencia condicionada al

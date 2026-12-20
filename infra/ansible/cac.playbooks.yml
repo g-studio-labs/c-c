@@ -266,6 +266,26 @@ playbooks:
     become: true
     become_password_from: OPS_PASSWORD
 
+  - id: cnpg-restore-test
+    file: playbooks/cnpg-restore-test.yml
+    name: CNPG restore drill
+    description: >-
+      Creates an isolated temporary recovery Cluster from the latest S3 backup
+      up to a fresh restore point, compares row counts across all user tables
+      against the live postgres cluster, writes the drill report, and deletes
+      the temporary cluster and PVCs. Never modifies the live cluster.
+    hosts: k8s_control_plane
+    risk: read
+    become: true
+    become_password_from: OPS_PASSWORD
+    vars:
+      - { name: cnpg_namespace, description: "Kubernetes namespace for CNPG clusters.", default: "data" }
+      - { name: cnpg_cluster_name, description: "Live CNPG cluster name to verify against.", default: "postgres" }
+      - { name: cnpg_drill_cluster_name, description: "Isolated temporary recovery Cluster name.", default: "postgres-restore-drill" }
+      - { name: cnpg_restore_drill_timeout_seconds, description: "Max seconds to wait for temporary cluster recovery.", default: 900 }
+      - { name: cnpg_restore_drill_row_tolerance, description: "Allowed row-count delta for concurrent writes.", default: 5 }
+      - { name: cnpg_restore_drill_max_disk_percent, description: "Abort drill if node disk usage meets or exceeds this percent.", default: 80 }
+
   - id: valkey
     file: playbooks/valkey-site.yml
     name: Valkey

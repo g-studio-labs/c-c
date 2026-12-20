@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/guz-studio/cac/backend/internal/adapters/k8s"
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	"github.com/guz-studio/cac/backend/internal/core/events"
 	"github.com/guz-studio/cac/backend/internal/core/repository"
@@ -105,6 +106,7 @@ func backupDB(t *testing.T) *gorm.DB {
 	if err := db.AutoMigrate(&domain.Organization{}, &domain.OrgMembership{}, &domain.User{}, &domain.Server{},
 		&domain.Deployable{}, &domain.Deployment{}, &domain.ImageBuild{},
 		&domain.Notification{}, &domain.NotificationPrefs{},
+		&domain.ProvisioningRun{}, &domain.ProvisioningRequest{},
 		&domain.BackupTarget{}, &domain.Backup{}, &domain.BackupRecipient{}); err != nil {
 		t.Fatal(err)
 	}
@@ -460,5 +462,198 @@ func TestAPostgresContainerWithAPasswordFileIsBackedUp(t *testing.T) {
 	json.Unmarshal(rec.Body.Bytes(), &job)
 	if job.Data.ServiceName != "boaty-postgres" || job.Data.Username != "postgres" || job.Data.CredentialEnv != "POSTGRES_PASSWORD_FILE" {
 		t.Fatalf("el trabajo: %+v", job.Data)
+	}
+}
+
+type fakeCNPGK8s struct {
+	ownedHost string
+	clusters  []k8s.PGClusterInfo
+	backups   []k8s.CNPGBackupInfo
+}
+
+func (f *fakeCNPGK8s) Available() bool { return true }
+func (f *fakeCNPGK8s) Owns(_ context.Context, host string) bool {
+	return host == f.ownedHost
+}
+func (f *fakeCNPGK8s) CNPGClusters(context.Context) ([]k8s.PGClusterInfo, error) {
+	return f.clusters, nil
+}
+func (f *fakeCNPGK8s) CNPGBackups(context.Context) ([]k8s.CNPGBackupInfo, error) {
+	return f.backups, nil
+}
+
+func TestCNPGBackupStatusTargetsAndHistorySurfaceRestoreDrill(t *testing.T) {
+	db := backupDB(t)
+	prevStore, prevClock := newBackupStore, startBackupClockFn
+	newBackupStore = func() service.BackupStore { return &fakeBackupStore{} }
+	startBackupClockFn = func(*service.BackupService) {}
+	defer func() { newBackupStore, startBackupClockFn = prevStore, prevClock }()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := db.Exec(`INSERT INTO servers (id, org_id, name, host, ssh_port, ssh_user, type, agent_port, status, created_at, updated_at)
+		VALUES ('srv-k8s', 'org-1', 'gstd', '13.140.235.112', 22, 'infra_devops', 'kubernetes', 9090, 'online', ?, ?)`, now, now).Error; err != nil {
+		t.Fatal(err)
+	}
+	olderFinish := now.Add(-48 * time.Hour)
+	latestFinish := now.Add(-1 * time.Hour)
+	for _, run := range []domain.ProvisioningRun{
+		{
+			BaseModel:  domain.BaseModel{ID: "run-old-fail"},
+			ServerID:   "srv-k8s",
+			OrgID:      "org-1",
+			Kind:       domain.ProvisioningKindPlaybook,
+			Playbook:   service.CNPGDrillPlaybookID,
+			StartedBy:  "u-viewer",
+			StartedAt:  olderFinish.Add(-90 * time.Second),
+			FinishedAt: &olderFinish,
+			Status:     domain.ProvisioningFailed,
+			LogTail:    `CNPG_RESTORE_DRILL_REPORT={"testedAt":"` + olderFinish.Format(time.RFC3339) + `","durationSeconds":90,"backupId":"20261104T040000","tablesCompared":95,"status":"failed"}`,
+		},
+		{
+			BaseModel:  domain.BaseModel{ID: "run-latest-pass"},
+			ServerID:   "srv-k8s",
+			OrgID:      "org-1",
+			Kind:       domain.ProvisioningKindPlaybook,
+			Playbook:   service.CNPGDrillPlaybookID,
+			StartedBy:  "u-viewer",
+			StartedAt:  latestFinish.Add(-87 * time.Second),
+			FinishedAt: &latestFinish,
+			Status:     domain.ProvisioningSucceeded,
+			LogTail:    `    "msg": "CNPG_RESTORE_DRILL_REPORT={\"testedAt\":\"` + latestFinish.Format(time.RFC3339) + `\",\"durationSeconds\":87,\"backupId\":\"20261106T025048\",\"tablesCompared\":99,\"status\":\"passed\"}"`,
+		},
+	} {
+		if err := db.Create(&run).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	r := chi.NewRouter()
+	InitServerRoutes(db, r, events.NewHub())
+	pair, err := repository.GenerateTokens("u-viewer", "viewer", false, []domain.OrgMembershipClaim{{OrgID: "org-1", Role: domain.OrgRoleViewer}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+pair.AccessToken)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+
+	statusRec := get("/api/v1/servers/srv-k8s/backups/status")
+	if statusRec.Code != http.StatusOK {
+		t.Fatalf("status -> %d %s", statusRec.Code, statusRec.Body.String())
+	}
+	var statusResp struct {
+		Data struct {
+			LatestRestoreDrill *domain.CNPGDrillReport `json:"latestRestoreDrill"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(statusRec.Body.Bytes(), &statusResp); err != nil {
+		t.Fatal(err)
+	}
+	if statusResp.Data.LatestRestoreDrill == nil || statusResp.Data.LatestRestoreDrill.BackupID != "20261106T025048" || statusResp.Data.LatestRestoreDrill.TablesCompared != 99 || statusResp.Data.LatestRestoreDrill.Status != "passed" {
+		t.Fatalf("unexpected status drill report: %+v", statusResp.Data.LatestRestoreDrill)
+	}
+
+	targetsRec := get("/api/v1/servers/srv-k8s/backups/targets")
+	if targetsRec.Code != http.StatusOK {
+		t.Fatalf("targets -> %d %s", targetsRec.Code, targetsRec.Body.String())
+	}
+	var targetsResp struct {
+		Data []domain.BackupTarget `json:"data"`
+	}
+	if err := json.Unmarshal(targetsRec.Body.Bytes(), &targetsResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(targetsResp.Data) != 1 || targetsResp.Data[0].ID != service.CNPGTargetID || targetsResp.Data[0].LastRestoreTestOK == nil || !*targetsResp.Data[0].LastRestoreTestOK || targetsResp.Data[0].RestoreDrill == nil {
+		t.Fatalf("unexpected cnpg targets: %+v", targetsResp.Data)
+	}
+
+	histRec := get("/api/v1/servers/srv-k8s/backups/targets/cnpg/history?limit=10")
+	if histRec.Code != http.StatusOK {
+		t.Fatalf("history -> %d %s", histRec.Code, histRec.Body.String())
+	}
+	var histResp struct {
+		Data []domain.Backup `json:"data"`
+	}
+	if err := json.Unmarshal(histRec.Body.Bytes(), &histResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(histResp.Data) != 2 || histResp.Data[0].Status != domain.BackupSucceeded || histResp.Data[0].SourceBackupID != "20261106T025048" || histResp.Data[1].Status != domain.BackupFailed {
+		t.Fatalf("unexpected cnpg history: %+v", histResp.Data)
+	}
+
+	// Swarm server must not expose Kubernetes CNPG targets or drill reports.
+	swarmStatus := get("/api/v1/servers/srv-1/backups/status")
+	if strings.Contains(swarmStatus.Body.String(), "latestRestoreDrill") {
+		t.Fatalf("swarm server leaked latestRestoreDrill: %s", swarmStatus.Body.String())
+	}
+}
+
+func TestCNPGServiceMergesLiveBackupsAndHonorsClusterOwnership(t *testing.T) {
+	db := backupDB(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	bStop := now.Add(-2 * time.Hour)
+	bStart := bStop.Add(-30 * time.Second)
+	drillAt := now.Add(-30 * time.Minute)
+	if err := db.Exec(`INSERT INTO servers (id, org_id, name, host, ssh_port, ssh_user, type, agent_port, status, created_at, updated_at)
+		VALUES ('srv-owned', 'org-1', 'gstd', '13.140.235.112', 22, 'infra_devops', 'kubernetes', 9090, 'online', ?, ?),
+		       ('srv-foreign', 'org-1', 'pixel', '154.53.49.30', 22, 'infra_devops', 'kubernetes', 9090, 'online', ?, ?)`,
+		now, now, now, now).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&domain.ProvisioningRun{
+		BaseModel:  domain.BaseModel{ID: "run-1"},
+		ServerID:   "srv-owned",
+		OrgID:      "org-1",
+		Kind:       domain.ProvisioningKindPlaybook,
+		Playbook:   service.CNPGDrillPlaybookID,
+		StartedBy:  "u-admin",
+		StartedAt:  drillAt.Add(-60 * time.Second),
+		FinishedAt: &drillAt,
+		Status:     domain.ProvisioningSucceeded,
+		LogTail:    `CNPG_RESTORE_DRILL_REPORT={"testedAt":"` + drillAt.Format(time.RFC3339) + `","durationSeconds":60,"backupId":"20261106T040000","tablesCompared":105,"status":"passed"}`,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	svc := service.NewBackupService(
+		repository.NewBackupRepository(db),
+		repository.NewServerRepository(db),
+		repository.NewOrganizationRepository(db),
+		&fakeBackupStore{}, nil, &countingInbox{},
+	).WithCNPG(repository.NewProvisioningRepository(db), &fakeCNPGK8s{
+		ownedHost: "13.140.235.112",
+		clusters:  []k8s.PGClusterInfo{{Name: "postgres", Namespace: "data", Instances: 1, Ready: 1, Phase: "Cluster in healthy state"}},
+		backups:   []k8s.CNPGBackupInfo{{Name: "postgres-daily-20261106", Namespace: "data", Cluster: "postgres", BackupID: "20261106T040000", Phase: "completed", CreatedAt: &bStart, StartedAt: &bStart, StoppedAt: &bStop}},
+	})
+
+	ownedSrv := &domain.ServerResponse{ID: "srv-owned", OrgID: "org-1", Host: "13.140.235.112", Type: domain.ServerTypeKubernetes}
+	targets, err := svc.ListTargetsForServer(context.Background(), ownedSrv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(targets) != 1 || targets[0].LastSuccessAt == nil || !targets[0].LastSuccessAt.Equal(bStop) || targets[0].RestoreDrill == nil {
+		t.Fatalf("expected cnpg target with lastSuccessAt and restoreDrill, got: %+v", targets)
+	}
+
+	hist, err := svc.HistoryForServer(context.Background(), ownedSrv, service.CNPGTargetID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hist) != 2 || hist[0].Kind != domain.BackupKindRestoreTest || hist[1].Kind != domain.BackupKindScheduled || hist[1].ObjectKey != "20261106T040000" {
+		t.Fatalf("expected merged restore drill + CNPG backup newest first, got: %+v", hist)
+	}
+
+	// Foreign k8s server must not inherit gstd's live CNPG backups.
+	foreignSrv := &domain.ServerResponse{ID: "srv-foreign", OrgID: "org-1", Host: "154.53.49.30", Type: domain.ServerTypeKubernetes}
+	foreignTargets, err := svc.ListTargetsForServer(context.Background(), foreignSrv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(foreignTargets) != 0 {
+		t.Fatalf("foreign k8s server leaked owned cluster backups: %+v", foreignTargets)
 	}
 }
