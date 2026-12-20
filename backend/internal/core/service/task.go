@@ -1457,6 +1457,12 @@ func linkedPageIDs(description string, comments []domain.TaskCommentResponse) []
 	return ids
 }
 
+// Sources loads all same-organization governing sources linked to a task
+// (including ancestor deliverable tasks when opts.IncludeParent is true).
+func (s *TaskService) Sources(taskID string, opts domain.TaskSourceOptions) (*domain.TaskSourcesResponse, error) {
+	return s.repo.LoadTaskSources(taskID, opts)
+}
+
 // ─── Tags ─────────────────────────────────────────────────────────────────────
 
 func (s *TaskService) ListTags(orgIDs []string, superadmin bool, orgID string) ([]domain.TaskTag, error) {

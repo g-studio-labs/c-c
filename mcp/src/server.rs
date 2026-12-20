@@ -3091,6 +3091,26 @@ fn tool_defs() -> Value {
             }
         },
         {
+            "name": "get_task_sources",
+            "description": "Load all governing client and project sources linked to a task (and its parent deliverable task by default) in one read-only call before building: linked doc pages and home doc tabs (with version, bodyHash, updatedAt, section outline, citedSection, relevantText, and bounded body), linked repo docs, active non-superseded decisions, and task/linked-page attachments (metadata + downloadUrl for get_attachment). Pass `since` (RFC 3339) and/or `knownVersions` (`{sourceId: versionOrHash}`) to detect what changed (`changed` per item and top-level `anyChanged`).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "taskId": { "type": "string", "description": "Task UUID, ref (`proteus-12`, `acme-7`), Jira key (`PROTEUS-165`), or Basecamp/GitHub URL." },
+                    "since": { "type": "string", "description": "Optional RFC 3339 timestamp (e.g. handoffAt or last read time). Sources updated after this instant are marked changed: true." },
+                    "knownVersions": {
+                        "type": "object",
+                        "additionalProperties": { "type": "string" },
+                        "description": "Optional map `{sourceId: versionOrBodyHash}` from an earlier read. Sources whose current version or bodyHash differs are marked changed: true."
+                    },
+                    "includeParent": { "type": "boolean", "description": "Optional, defaults to true. Inherit sources linked on parent deliverable task(s)." },
+                    "includeBodies": { "type": "boolean", "description": "Optional, defaults to true. Set false to fetch metadata, versions, hashes, and section outlines without bodies." },
+                    "maxCharsPerSource": { "type": "integer", "description": "Optional maximum characters per source body (defaults to server default 24000)." }
+                },
+                "required": ["taskId"]
+            }
+        },
+        {
             "name": "create_task",
             "description": "Create a task in a list. Use list_task_spaces first to resolve the list name to its listId. Needs a token with the `tasks:write` scope.\n\nIf the list belongs to a client's channel (list_task_spaces shows a projectId on it), what you create there stays INTERNAL by default: the team sees it, the client does not. Publish it only when the user asks: pass visibility:\"public\" here, or later update_task with visibility:\"public\". Publishing puts it on their board, takes a number from their folio sequence — permanently, even if withdrawn later — and fires their webhook.\n\nA checklist inside a task is its SUBTASKS: pass them as `subtasks` in this same call (or create each line later with parentId), and tick each off with update_task + status: done. Don't keep pending items as text in comments — nobody can tell which ones are done.",
             "inputSchema": {
@@ -5499,7 +5519,7 @@ fn task_id_fields(tool: &str) -> &'static [&'static str] {
         "update_task" | "add_task_comment" | "edit_task_comment" | "delete_task_comment"
         | "add_task_attachment" | "link_pull_request" | "link_basecamp" | "report_to_task" | "record_verdict" => &["id"],
         "create_task" => &["parentId"],
-        "create_request" | "list_requests" | "classify_action" | "record_action" | "list_actions" | "get_authority_map" => &["taskId"],
+        "create_request" | "list_requests" | "classify_action" | "record_action" | "list_actions" | "get_authority_map" | "get_task_sources" => &["taskId"],
         "record_decision" | "record_incident" => &["originTaskId"],
         _ => &[],
     }
@@ -6237,6 +6257,47 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             tracker_hint(&mut d);
             attach_goal(cfg, &mut d);
             Ok(d)
+        }
+
+        "get_task_sources" => {
+            let raw_id = arg_str(args, "taskId").ok_or("taskId is required")?;
+            let task_id = if looks_like_url(&raw_id) {
+                let d = api_get(cfg, &format!("/api/v1/tasks/by-url?url={}", urlencode(raw_id.trim())))?;
+                d.get("task")
+                    .and_then(|t| t.get("id"))
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+                    .ok_or_else(|| format!("cac did not say which task {raw_id} is"))?
+            } else {
+                raw_id.trim().to_string()
+            };
+            let mut q = Vec::new();
+            push_q(&mut q, "since", arg_str(args, "since"));
+            if let Some(b) = args.get("includeParent").and_then(|v| v.as_bool()) {
+                q.push(format!("includeParent={b}"));
+            }
+            if let Some(b) = args.get("includeBodies").and_then(|v| v.as_bool()) {
+                q.push(format!("includeBodies={b}"));
+            }
+            if let Some(n) = arg_i64(args, "maxCharsPerSource") {
+                if n <= 0 {
+                    return Err("maxCharsPerSource must be a positive integer".into());
+                }
+                q.push(format!("maxChars={n}"));
+            }
+            if let Some(kv) = args.get("knownVersions").filter(|v| !v.is_null()) {
+                let obj = kv.as_object().ok_or("knownVersions must be an object {sourceId: versionOrHash}")?;
+                let mut clean = serde_json::Map::new();
+                for (k, v) in obj {
+                    let s = v.as_str().ok_or("every knownVersions value must be a string")?;
+                    clean.insert(k.clone(), json!(s));
+                }
+                if !clean.is_empty() {
+                    let encoded = serde_json::to_string(&Value::Object(clean)).map_err(|e| e.to_string())?;
+                    q.push(format!("versions={}", urlencode(&encoded)));
+                }
+            }
+            api_get(cfg, &format!("/api/v1/tasks/{}/sources{}", urlencode(&task_id), qs(q)))
         }
 
         "remember" if arg_str(args, "as").as_deref() == Some("map") => {
@@ -17746,5 +17807,87 @@ mod tests {
             &json!({ "id": "t-pub", "body": "Internal runbook ref", "pages": [own_page] }),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn get_task_sources_resolves_ref_forwards_options_and_keeps_attachment_urls() {
+        let defs = annotate(tool_defs());
+        let def = defs.as_array().unwrap().iter().find(|t| t["name"] == "get_task_sources").unwrap();
+        assert_eq!(def["annotations"]["readOnlyHint"], json!(true));
+
+        let (cfg, seen) = fake_cac(|method, path, _| {
+            if method == "GET" && path == "/api/v1/tasks/by-ref/proteus-12" {
+                return json!({ "task": { "id": "t-12" } });
+            }
+            if method == "GET" && path.starts_with("/api/v1/tasks/t-12/sources") {
+                return json!({
+                    "taskId": "t-12",
+                    "anyChanged": true,
+                    "sources": [{
+                        "kind": "doc_page",
+                        "id": "p-1",
+                        "title": "Auth Spec",
+                        "link": "/tasks?doc=list:l1&page=p-1",
+                        "version": 2,
+                        "bodyHash": "h2",
+                        "changed": true
+                    }],
+                    "decisions": [],
+                    "attachments": [{
+                        "id": "att-1",
+                        "filename": "spec.pdf",
+                        "downloadUrl": "/api/v1/tasks/t-12/attachments/att-1/raw",
+                        "url": "/api/v1/tasks/t-12/attachments/att-1/raw"
+                    }]
+                });
+            }
+            json!({})
+        });
+
+        let out = call_tool(&cfg, "get_task_sources", &json!({
+            "taskId": "proteus-12",
+            "since": "2026-12-01T10:00:00Z",
+            "knownVersions": { "p-1": "h1" },
+            "includeParent": false,
+            "includeBodies": true,
+            "maxCharsPerSource": 4000
+        })).unwrap();
+
+        let calls = seen.lock().unwrap();
+        assert_eq!(calls[0].1, "/api/v1/tasks/by-ref/proteus-12");
+        assert!(calls[1].1.starts_with("/api/v1/tasks/t-12/sources?"), "{}", calls[1].1);
+        assert!(calls[1].1.contains("since=2026-12-01T10%3A00%3A00Z"));
+        assert!(calls[1].1.contains("includeParent=false"));
+        assert!(calls[1].1.contains("includeBodies=true"));
+        assert!(calls[1].1.contains("maxChars=4000"));
+        assert!(calls[1].1.contains("versions=%7B%22p-1%22%3A%22h1%22%7D"));
+
+        assert_eq!(out["sources"][0]["link"], json!(format!("{}/app/tasks?doc=list:l1&page=p-1", cfg.base)));
+        assert_eq!(out["attachments"][0]["downloadUrl"], json!("/api/v1/tasks/t-12/attachments/att-1/raw"));
+    }
+
+    #[test]
+    fn get_task_sources_resolves_url_and_validates_known_versions() {
+        let (cfg, seen) = fake_cac(|method, path, _| {
+            if method == "GET" && path.starts_with("/api/v1/tasks/by-url?url=") {
+                return json!({ "task": { "id": "t-url" } });
+            }
+            if method == "GET" && path == "/api/v1/tasks/t-url/sources" {
+                return json!({ "taskId": "t-url", "anyChanged": false, "sources": [], "decisions": [], "attachments": [] });
+            }
+            json!({})
+        });
+
+        let out = call_tool(&cfg, "get_task_sources", &json!({
+            "taskId": "https://3.basecamp.com/1/buckets/2/todos/90000001"
+        })).unwrap();
+        assert_eq!(out["taskId"], json!("t-url"));
+        assert_eq!(seen.lock().unwrap()[1].1, "/api/v1/tasks/t-url/sources");
+
+        let err = call_tool(&cfg, "get_task_sources", &json!({
+            "taskId": "t-url",
+            "knownVersions": { "p1": 123 }
+        })).unwrap_err();
+        assert!(err.contains("string"), "{err}");
     }
 }

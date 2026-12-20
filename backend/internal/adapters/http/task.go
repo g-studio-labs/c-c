@@ -219,6 +219,7 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 		// Por una URL de Basecamp o GitHub que la tarea es o cita (?url=).
 		r.Get("/by-url", h.GetTaskByURL)
 		r.Get("/{id}", h.GetTask)
+		r.Get("/{id}/sources", h.TaskSources)
 		// Lo de GitHub enlazado a la tarea, para que el panel se refresque solo
 		// con el evento `task:git` sin volver a pedir el detalle entero.
 		r.Get("/{id}/git", h.TaskGit)
