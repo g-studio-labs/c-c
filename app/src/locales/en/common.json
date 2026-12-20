@@ -1735,6 +1735,13 @@
     "binaryHint": "Binary file. Download it to open on your device.",
     "close": "Close",
     "backToList": "Back to files",
+    "backToGallery": "Back to gallery",
+    "searchPlaceholder": "Filter files...",
+    "noMatchingFiles": "No files match your filter.",
+    "matchingCount": "{{shown}} of {{total}}",
+    "previousPage": "Previous page",
+    "nextPage": "Next page",
+    "pageCounter": "Page {{current}} of {{total}}",
     "removeZip": "Remove ZIP"
   }
 }

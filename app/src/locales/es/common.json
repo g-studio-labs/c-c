@@ -1735,6 +1735,13 @@
     "binaryHint": "Archivo binario. Descárgalo para abrirlo en tu equipo.",
     "close": "Cerrar",
     "backToList": "Volver a archivos",
+    "backToGallery": "Volver a la galería",
+    "searchPlaceholder": "Filtrar archivos...",
+    "noMatchingFiles": "Ningún archivo coincide con el filtro.",
+    "matchingCount": "{{shown}} de {{total}}",
+    "previousPage": "Página anterior",
+    "nextPage": "Página siguiente",
+    "pageCounter": "Página {{current}} de {{total}}",
     "removeZip": "Quitar ZIP"
   }
 }

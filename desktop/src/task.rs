@@ -413,6 +413,14 @@ impl TaskView {
         let Some(task_id) = Self::open_task_id(cx) else { return };
         self.problem = None;
         cx.notify();
+        let core = Backend::core(cx);
+        if cac_core::is_zip_file(&name) {
+            if let Ok(url) = core.tasks().attachment_url(&file_id) {
+                if crate::zip_viewer::open_zip(url, name.clone(), window, cx) {
+                    return;
+                }
+            }
+        }
         let answer = Backend::ask(cx, move |core| async move {
             files::fetch_for_opening(&std::env::temp_dir(), &name, |target| async move { core.tasks().save_attachment(&file_id, &target).await }).await
         });
@@ -604,6 +612,14 @@ impl TaskView {
                 self.open_file(file.id, file.file_name, window, cx);
             }
         } else {
+            let base_url = Backend::core(cx).base_url().to_string();
+            if let Some(path) = cac_core::attachment_url_path(url, &base_url) {
+                if cac_core::is_zip_attachment(Some(&path), url, &base_url)
+                    && crate::zip_viewer::open_zip(path, String::new(), window, cx)
+                {
+                    return;
+                }
+            }
             if matches!(Backend::core(cx).app_link(url), cac_core::AppLink::Doc { .. }) {
                 Backend::core(cx).tasks().close();
             }
@@ -615,10 +631,21 @@ impl TaskView {
     /// [`Self::follow_link`].
     fn prose(&self, id: String, text: String, cx: &mut Context<Self>) -> Div {
         let view = cx.entity().downgrade();
+        let raw_text = text.clone();
         crate::theme::prose_with_links(
             id,
             text,
             move |url, window, cx| {
+                let base_url = Backend::core(cx).base_url().to_string();
+                if let Some(path) = cac_core::attachment_url_path(url, &base_url) {
+                    if let Some(label) = cac_core::markdown_link_label(&raw_text, url, &base_url) {
+                        if cac_core::is_zip_attachment(Some(&path), &label, &base_url)
+                            && crate::zip_viewer::open_zip(path, label, window, cx)
+                        {
+                            return;
+                        }
+                    }
+                }
                 let _ = view.update(cx, |this, cx| this.follow_link(url, window, cx));
             },
             cx,
@@ -815,7 +842,11 @@ impl TaskView {
             .items_center()
             .gap_2()
             .leading_xs()
-            .child(Icon::new(Lucide::Paperclip).size_3().flex_none().text_color(muted))
+            .child(if cac_core::is_zip_file(&file.name) {
+                Icon::new(Lucide::Archive).size_3().flex_none().text_color(theme.warning)
+            } else {
+                Icon::new(Lucide::Paperclip).size_3().flex_none().text_color(muted)
+            })
             .child(
                 div()
                     .id(SharedString::from(format!("task-file-{}", file.id)))

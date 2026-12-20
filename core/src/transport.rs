@@ -159,3 +159,51 @@ pub async fn receive_to_file(client: &reqwest::Client, request: RawRequest, file
     out.sync_all().map_err(local)?;
     Ok(RawReply { status, body: Vec::new() })
 }
+
+/// Streams a GET response via chunks and stops as soon as `max_bytes` have
+/// been buffered, dropping the response stream without buffering huge bodies.
+pub async fn receive_bounded(
+    client: &reqwest::Client,
+    request: RawRequest,
+    max_bytes: usize,
+) -> Result<RawReply, ApiError> {
+    let mut builder = client.get(&request.url);
+    for (name, value) in &request.headers {
+        builder = builder.header(name, value);
+    }
+    let stalled = || ApiError::Network("timed out".to_string());
+    let response = tokio::time::timeout(request.timeout, builder.send())
+        .await
+        .map_err(|_| stalled())?
+        .map_err(|e| {
+            ApiError::Network(if e.is_timeout() {
+                "timed out".to_string()
+            } else if e.is_connect() {
+                "could not connect".to_string()
+            } else {
+                e.to_string()
+            })
+        })?;
+
+    let status = response.status().as_u16();
+    let cap = if status >= 400 {
+        max_bytes.max(64 * 1024).min(256 * 1024)
+    } else {
+        max_bytes
+    };
+    let mut body = Vec::with_capacity(cap.min(64 * 1024));
+    let mut response = response;
+    while body.len() < cap {
+        let Some(chunk) = tokio::time::timeout(request.timeout, response.chunk())
+            .await
+            .map_err(|_| stalled())?
+            .map_err(|e| ApiError::Network(format!("response body: {e}")))?
+        else {
+            break;
+        };
+        let remaining = cap - body.len();
+        let take = chunk.len().min(remaining);
+        body.extend_from_slice(&chunk[..take]);
+    }
+    Ok(RawReply { status, body })
+}

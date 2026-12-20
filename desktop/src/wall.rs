@@ -430,14 +430,69 @@ impl WallView {
     /// [`Self::follow_link`].
     fn prose(id: String, text: &str, cx: &mut Context<Self>) -> Div {
         let view = cx.entity().downgrade();
-        crate::theme::prose_with_links(id, text.to_string(), move |url, _, cx| Self::follow_link(url, view.clone(), cx), cx)
+        let raw_text = text.to_string();
+        crate::theme::prose_with_links(
+            id,
+            text.to_string(),
+            move |url, window, cx| Self::follow_link(url, &raw_text, view.clone(), window, cx),
+            cx,
+        )
     }
 
     /// Sigue un enlace de lo que se lee en el muro: el core abre lo de dentro
     /// (una tarea, un documento) como en un mensaje, y aquí queda el navegador
     /// y decir lo que no se pudo abrir.
-    fn follow_link(url: &str, view: WeakEntity<Self>, cx: &mut App) {
+    pub(crate) fn follow_link(url: &str, markdown: &str, view: WeakEntity<Self>, window: &mut Window, cx: &mut App) {
         if !crate::theme::leads_somewhere(url) {
+            return;
+        }
+        let core = Backend::core(cx);
+        if let cac_core::ThreadLink::File { path } = core.chat().link(url) {
+            let base_url = core.base_url().to_string();
+            let name = cac_core::markdown_link_label(markdown, &path, &base_url)
+                .or_else(|| cac_core::markdown_link_label(markdown, url, &base_url))
+                .unwrap_or_else(|| {
+                    path.rsplit('/')
+                        .find(|part| !part.is_empty() && *part != "raw")
+                        .unwrap_or("file")
+                        .to_string()
+                });
+            if cac_core::is_zip_attachment(Some(&path), &name, &base_url)
+                && crate::zip_viewer::open_zip(path.clone(), name.clone(), window, cx)
+            {
+                return;
+            }
+            let answer = Backend::ask(cx, move |core| async move {
+                crate::files::fetch_for_opening(&std::env::temp_dir(), &name, |target| async move {
+                    core.save_attachment_url(&path, &target).await
+                })
+                .await
+            });
+            let view_for_say = view.clone();
+            cx.spawn(async move |cx| {
+                let Ok(result) = answer.await else { return };
+                cx.update(|cx| match result {
+                    Ok(file_path) => {
+                        let _ = view_for_say.update(cx, |_, cx| {
+                            crate::files::open_document(&file_path, cx, |this, text, cx| {
+                                this.problem = Some(text);
+                                cx.notify();
+                            });
+                        });
+                    }
+                    Err(Some(error)) => {
+                        let _ = view_for_say.update(cx, |this, cx| this.say(&error, cx));
+                    }
+                    Err(None) => {
+                        let text = tr(cx, "work:task.errOpenFile");
+                        let _ = view_for_say.update(cx, |this, cx| {
+                            this.problem = Some(text);
+                            cx.notify();
+                        });
+                    }
+                });
+            })
+            .detach();
             return;
         }
         let href = url.to_string();

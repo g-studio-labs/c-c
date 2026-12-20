@@ -51,6 +51,7 @@ pub struct NotesView {
     attaching: bool,
     /// Por qué no se pudo adjuntar el último fichero.
     attach_problem: Option<String>,
+    zip: Option<(Entity<crate::zip_viewer::ZipViewer>, Subscription)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -124,12 +125,78 @@ fn modal(id: &'static str, card: impl IntoElement, window: &Window) -> impl Into
 
 /// Un clic en un enlace del texto: otra nota se abre aquí; lo demás de cac,
 /// en su sitio, y una dirección web, en el navegador (`links::open`).
-fn follow_link(url: &str, cx: &mut App) {
+pub(crate) fn follow_link(url: &str, markdown: &str, view: WeakEntity<NotesView>, window: &mut Window, cx: &mut App) {
     if let Some(id) = note_link_target(url) {
         Backend::run(cx, move |core| async move { core.notes().open(&id).await });
-    } else {
-        crate::links::open(url, cx);
+        return;
     }
+    let core = Backend::core(cx);
+    let base_url = core.base_url().to_string();
+    if let Some(path) = cac_core::attachment_url_path(url, &base_url) {
+        let name = core
+            .notes()
+            .state()
+            .detail
+            .as_ref()
+            .and_then(|detail| {
+                detail
+                    .attachments
+                    .iter()
+                    .find(|att| cac_core::attachment_url_path(&att.url, &base_url).as_deref() == Some(path.as_str()))
+                    .map(|att| att.file_name.clone())
+            })
+            .or_else(|| cac_core::markdown_link_label(markdown, url, &base_url))
+            .or_else(|| cac_core::markdown_link_label(markdown, &path, &base_url))
+            .unwrap_or_else(|| {
+                path.rsplit('/')
+                    .find(|part| !part.is_empty() && *part != "raw")
+                    .unwrap_or("file")
+                    .to_string()
+            });
+        if cac_core::is_zip_attachment(Some(&path), &name, &base_url) {
+            if !crate::zip_viewer::open_zip(path.clone(), name.clone(), window, cx) {
+                let _ = view.update(cx, |this, cx| this.open_zip(path, name, window, cx));
+            }
+            return;
+        }
+        let answer = Backend::ask(cx, move |core| async move {
+            crate::files::fetch_for_opening(&std::env::temp_dir(), &name, |target| async move {
+                core.save_attachment_url(&path, &target).await
+            })
+            .await
+        });
+        let view_for_say = view.clone();
+        cx.spawn(async move |cx| {
+            let Ok(result) = answer.await else { return };
+            cx.update(|cx| match result {
+                Ok(file_path) => {
+                    let _ = view_for_say.update(cx, |_, cx| {
+                        crate::files::open_document(&file_path, cx, |this, text, cx| {
+                            this.attach_problem = Some(text);
+                            cx.notify();
+                        });
+                    });
+                }
+                Err(Some(error)) => {
+                    let text = crate::lang::error_text(cx, &error, "work:task.errOpenFile");
+                    let _ = view_for_say.update(cx, |this, cx| {
+                        this.attach_problem = Some(text);
+                        cx.notify();
+                    });
+                }
+                Err(None) => {
+                    let text = tr(cx, "work:task.errOpenFile");
+                    let _ = view_for_say.update(cx, |this, cx| {
+                        this.attach_problem = Some(text);
+                        cx.notify();
+                    });
+                }
+            });
+        })
+        .detach();
+        return;
+    }
+    crate::links::open(url, cx);
 }
 
 /// Todas las páginas a una carpeta de `.md` dentro de la que se elija, con
@@ -165,8 +232,11 @@ fn export_notes(cx: &mut App) {
     .detach();
 }
 
-fn markdown(id: impl Into<ElementId>, text: &str, cx: &App) -> TextView {
-    crate::diagrams::markdown(id, cac_core::prose_for_painting(text)).style(crate::docs::reading_style(cx)).on_link_click(|url, _, _, cx| follow_link(url, cx))
+fn markdown(id: impl Into<ElementId>, text: &str, view: WeakEntity<NotesView>, cx: &App) -> TextView {
+    let raw_text = text.to_string();
+    crate::diagrams::markdown(id, cac_core::prose_for_painting(text))
+        .style(crate::docs::reading_style(cx))
+        .on_link_click(move |url, _, window, cx| follow_link(url, &raw_text, view.clone(), window, cx))
 }
 
 impl NotesView {
@@ -206,8 +276,19 @@ impl NotesView {
             was_searching: false,
             attaching: false,
             attach_problem: None,
+            zip: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    fn open_zip(&mut self, url: String, file_name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let viewer = cx.new(|cx| crate::zip_viewer::ZipViewer::new(url, file_name, window, cx));
+        let sub = cx.subscribe(&viewer, |this, _, _: &crate::zip_viewer::ZipClosed, cx| {
+            this.zip = None;
+            cx.notify();
+        });
+        self.zip = Some((viewer, sub));
+        cx.notify();
     }
 
     /// Pregunta qué ficheros y los adjunta citándolos en la página: es el
@@ -610,7 +691,7 @@ impl NotesView {
                         if previewed.is_empty() {
                             this.child(div().leading_sm().text_color(muted).child(tr(cx, "work:docs.emptyTab")))
                         } else {
-                            this.child(div().id("note-edit-preview-text").test_support().size_full().child(markdown(SharedString::from(format!("note-edit-preview-{}", note.id)), &previewed, cx).scrollable(true)))
+                            this.child(div().id("note-edit-preview-text").test_support().size_full().child(markdown(SharedString::from(format!("note-edit-preview-{}", note.id)), &previewed, cx.entity().downgrade(), cx).scrollable(true)))
                         }
                     });
                 div()
@@ -715,7 +796,7 @@ impl NotesView {
                             .child(if body.is_empty() {
                                 div().id("note-empty").test_support().leading_sm().text_color(muted).child(tr(cx, "work:notes.writePlaceholder")).into_any_element()
                             } else {
-                                div().id("note-body").test_support().text_size(px(15.)).line_height(relative(1.75)).child(markdown(SharedString::from(format!("note-text-{}", note.id)), &body, cx)).into_any_element()
+                                div().id("note-body").test_support().text_size(px(15.)).line_height(relative(1.75)).child(markdown(SharedString::from(format!("note-text-{}", note.id)), &body, cx.entity().downgrade(), cx)).into_any_element()
                             })
                             .when(!children.is_empty(), |this| {
                                 this.child(
@@ -953,6 +1034,7 @@ impl Render for NotesView {
             .children(search)
             .children(trash)
             .children(asking)
+            .children(self.zip.as_ref().map(|(viewer, _)| viewer.clone()))
     }
 }
 

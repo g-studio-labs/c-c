@@ -523,6 +523,36 @@ impl Core {
         Ok(reply.body)
     }
 
+    /// Streams a GET attachment response up to `max_bytes`, preserving 401/404
+    /// token refresh retry without buffering multi-megabyte bodies in memory.
+    pub(crate) async fn download_bounded(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, ApiError> {
+        let fetch = |bearer: Option<String>| {
+            let mut headers = Vec::new();
+            if let Some(token) = bearer {
+                headers.push(("Authorization".to_string(), format!("Bearer {token}")));
+            }
+            let request = RawRequest {
+                method: "GET".into(),
+                url: format!("{}{}", self.inner.config.base_url, path),
+                headers,
+                body: None,
+                timeout: FILE_TIMEOUT,
+            };
+            transport::receive_bounded(&self.inner.http, request, max_bytes)
+        };
+        let token = self.access_token();
+        let mut reply = fetch(token.clone()).await?;
+        if matches!(reply.status, 401 | 404) {
+            if let Some(fresh) = self.refresh(token).await {
+                reply = fetch(Some(fresh)).await?;
+            }
+        }
+        if reply.status >= 400 {
+            return Err(Self::file_error(&reply));
+        }
+        Ok(reply.body)
+    }
+
     /// Lo mismo que [`Self::download`], pero los bytes van llegando a
     /// `target` en vez de juntarse en memoria.
     ///

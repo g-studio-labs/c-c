@@ -285,7 +285,7 @@ impl ReadingRows {
                     // La prosa en su medida y centrada; lo ancho (tablas,
                     // código), a todo lo que da la página.
                     .when(!piece.wide, |this| this.max_w(px(READING_MEASURE)).mx_auto())
-                    .child(DocsView::doc_text(id, piece.text.clone(), reading_style(cx)))
+                    .child(DocsView::doc_text_for(id, piece.text.clone(), reading_style(cx), Some(self.me.clone())))
                     .children(mark)
                     .test_support();
                 // El primero dice que hay texto que leer.
@@ -402,6 +402,7 @@ pub struct DocsView {
     /// El nodo del que se eligió «empezar en blanco»: ahí ya no se ofrecen
     /// las plantillas.
     blank_for: Option<String>,
+    zip: Option<(Entity<crate::zip_viewer::ZipViewer>, Subscription)>,
 }
 
 /// Qué hacer con el panel de respuestas cuando la página que se lee es
@@ -498,6 +499,7 @@ impl DocsView {
             responses: None,
             review: None,
             blank_for: None,
+            zip: None,
         }
     }
 
@@ -831,7 +833,7 @@ impl DocsView {
                                     .size_full()
                                     .text_size(px(15.))
                                     .line_height(relative(1.75))
-                                    .child(Self::doc_text(id, previewed, reading_style(cx)).scrollable(true))
+                                    .child(Self::doc_text_for(id, previewed, reading_style(cx), Some(cx.entity().downgrade())).scrollable(true))
                                     .test_support(),
                             )
                         }
@@ -1705,11 +1707,70 @@ impl DocsView {
         Backend::run(cx, move |core| async move { core.docs().follow_link(&href).await });
     }
 
+    pub(crate) fn follow_link_in(url: &str, markdown: &str, view: Option<WeakEntity<DocsView>>, window: &mut Window, cx: &mut App) {
+        let core = Backend::core(cx);
+        let base_url = core.base_url().to_string();
+        if let Some(path) = cac_core::attachment_url_path(url, &base_url) {
+            let name = cac_core::markdown_link_label(markdown, url, &base_url)
+                .or_else(|| cac_core::markdown_link_label(markdown, &path, &base_url))
+                .unwrap_or_else(|| {
+                    path.rsplit('/')
+                        .find(|part| !part.is_empty() && *part != "raw")
+                        .unwrap_or("file")
+                        .to_string()
+                });
+            if cac_core::is_zip_attachment(Some(&path), &name, &base_url) {
+                if !crate::zip_viewer::open_zip(path.clone(), name.clone(), window, cx) {
+                    if let Some(view) = view {
+                        let _ = view.update(cx, |this, cx| this.open_zip(path, name, window, cx));
+                    }
+                }
+                return;
+            }
+            let answer = Backend::ask(cx, move |core| async move {
+                crate::files::fetch_for_opening(&std::env::temp_dir(), &name, |target| async move {
+                    core.save_attachment_url(&path, &target).await
+                })
+                .await
+            });
+            cx.spawn(async move |cx| {
+                let Ok(Ok(file_path)) = answer.await else { return };
+                cx.update(|cx| {
+                    if let Some(view) = view {
+                        let _ = view.update(cx, |_, cx| {
+                            crate::files::open_document(&file_path, cx, |_, _, _| {});
+                        });
+                    }
+                });
+            })
+            .detach();
+            return;
+        }
+        Self::follow_link(url, cx);
+    }
+
+    fn open_zip(&mut self, url: String, file_name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let viewer = cx.new(|cx| crate::zip_viewer::ZipViewer::new(url, file_name, window, cx));
+        let sub = cx.subscribe(&viewer, |this, _, _: &crate::zip_viewer::ZipClosed, cx| {
+            this.zip = None;
+            cx.notify();
+        });
+        self.zip = Some((viewer, sub));
+        cx.notify();
+    }
+
     /// Un texto del documento, pintado, con sus enlaces seguidos por
     /// [`Self::follow_link`].
     fn doc_text(id: SharedString, markdown: String, style: TextViewStyle) -> TextView {
+        Self::doc_text_for(id, markdown, style, None)
+    }
+
+    fn doc_text_for(id: SharedString, markdown: String, style: TextViewStyle, view: Option<WeakEntity<DocsView>>) -> TextView {
         // Un título de tercer nivel, como etiqueta de sección (`.md-body h3`).
-        crate::diagrams::markdown(id, cac_core::prose_for_painting(&markdown)).style(style).on_link_click(|url, _, _, cx| Self::follow_link(url, cx))
+        let raw_markdown = markdown.clone();
+        crate::diagrams::markdown(id, cac_core::prose_for_painting(&markdown))
+            .style(style)
+            .on_link_click(move |url, _, window, cx| Self::follow_link_in(url, &raw_markdown, view.clone(), window, cx))
     }
 
     /// El aviso de que un enlace no se pudo abrir: el de la app de siempre
@@ -2468,6 +2529,7 @@ impl Render for DocsView {
             .children(manage)
             .children(self.decision.as_ref().map(|(form, _)| div().id("doc-decision-over").absolute().inset_0().child(form.clone())))
             .children(self.linking.as_ref().map(|(dialog, _)| div().id("doc-linker-over").absolute().inset_0().child(dialog.clone())))
+            .children(self.zip.as_ref().map(|(viewer, _)| viewer.clone()))
     }
 }
 
