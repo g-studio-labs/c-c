@@ -3565,7 +3565,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "install_skill",
-            "description": "Install (or update) the cac skills for Claude Code on this machine: cac-work (how to find a repository's place in cac, read its docs before starting, register the work as a task, record decisions and keep it all up to date), cac-consolidar (the weekly pass that proposes what to promote, record or retire), cac-catch-up (the catch-up that brings into a space what happened outside, in Jira and Notion, since the last time), cac-listen (how to listen to cac without losing events and what to do with each one), cac-goal (the three roles of a goal: coordinator, worker, verifier), and cac-tablero (tidy the board: close what shipped, find related and duplicate tasks, group them by deliverable). Writes six fixed files, skills/cac-work/SKILL.md, skills/cac-consolidar/SKILL.md, skills/cac-catch-up/SKILL.md, skills/cac-listen/SKILL.md, skills/cac-goal/SKILL.md and skills/cac-tablero/SKILL.md in the Claude Code config folder, with the text shipped inside this MCP server — nothing is downloaded. ASK THE USER FIRST; call it only when they agreed. It takes effect in the next session. Needs no scope; it never touches cac.",
+            "description": "Install (or update) the cac skills for agent CLIs on this machine: cac-work (how to find a repository's place in cac, read its docs before starting, register the work as a task, record decisions and keep it all up to date), cac-consolidar (the weekly pass that proposes what to promote, record or retire), cac-catch-up (the catch-up that brings into a space what happened outside, in Jira and Notion, since the last time), cac-listen (how to listen to cac without losing events and what to do with each one), cac-goal (the three roles of a goal: coordinator, worker, verifier), cac-tablero (tidy the board: close what shipped, find related and duplicate tasks, group them by deliverable), and cac-workstreams (universal English guide to organize work by parallel deliverables over any ingested source, enforce a source-first requirements gate, and keep stack/architecture/infrastructure decisions internal). Writes seven fixed files, skills/cac-work/SKILL.md, skills/cac-consolidar/SKILL.md, skills/cac-catch-up/SKILL.md, skills/cac-listen/SKILL.md, skills/cac-goal/SKILL.md, skills/cac-tablero/SKILL.md and skills/cac-workstreams/SKILL.md into `$CLAUDE_CONFIG_DIR/skills` when `CLAUDE_CONFIG_DIR` is set, or into both `$HOME/.claude/skills` and `$HOME/.agents/skills` when it is not, with the text shipped inside this MCP server — nothing is downloaded. ASK THE USER FIRST; call it only when they agreed. It takes effect in the next session. Needs no scope; it never touches cac.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -4401,7 +4401,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "create_request",
-            "description": "BEFORE ASKING, classify_action: classes 1 and 2 are not asked for, you do them and log them with record_action; only class 3 (an internal owner) and class 4 (a person's approval, with `context`) are requests, and the server, not you, picks the class and who gets it (`action`, `surface`, `minClass` and `context` say what and why). Leave a request for a person on a task, when you need them and cannot go on alone: it waits in their «Por atender» inbox in the app (with a notification) and survives this session. Returns its short `code` (req-…): tell the user, who can answer with a button or here. Kinds and their `body`: approve_message {draft: the exact text, destination, destinationUrl?} — you may only publish the approved `finalText`; test {url?, steps[], expected}; decide {question?, options: 2-4 of {label, consequence, recommended?}} — the recommended one goes first; run {command, where, expected, undo?} — ONLY for a command the person pastes and runs; for something to do BY HAND (create an organization in a provider's panel, click through a settings page) use run with `steps[]` instead of `command`: {steps[], where (the screen or panel), expected, undo?}, shown as a numbered list that asks for an optional note, not command output; obtain {what, from}. One request goes to ONE person; for two people, make two. FILES: when the person has to paste or run a file you wrote (apply.sql, restore.sql), ATTACH it with `files` instead of writing «paste all of /path/apply.sql»: its content travels with the request and the app shows it with a «Copy apply.sql» button next to the command (role apply) or under undo (role undo). Never name a file by its bare name (apply.sql): write its ABSOLUTE path or attach it. Links are clickable in the app: write full URLs (https://…), ABSOLUTE file paths (/home/…, ~/…, C:\\…) and cac links (/app/tasks?task=…) in any text field; never relative paths, one path per mention, no wrapping quotes needed. In `enforce`, class 3 goes to the task's or module's owner (in shadow, to whom you ask); a question to the client (`question.client`) goes out only with `context.changesWhatClientSeesOrPays: true` and its why, else it is rerouted to class 3 (decide-internally); a class 4 needs `context` with why, ifYes and ifNo (400 request-context-missing without them); and a class 4 towards TCG or a client is answered by the person in the app, never from a session (403 answer-in-person): give them the link and wait with wait_request. Then park the task and follow it with wait_request or get_request. Needs `tasks:write`.",
+            "description": "BEFORE ASKING, classify_action: classes 1 and 2 are not asked for, you do them and log them with record_action; only class 3 (an internal owner) and class 4 (a person's approval, with `context`) are requests, and the server, not you, picks the class and who gets it (`action`, `surface`, `minClass` and `context` say what and why). Use universal `internal:*` / `client:*` (or `dwit:*` / `tcg:*`) surfaces; stack, engineering architecture, and infrastructure decisions are internal-only and forbidden on `client:*` and `tcg:*`. Leave a request for a person on a task, when you need them and cannot go on alone: it waits in their «Por atender» inbox in the app (with a notification) and survives this session. Returns its short `code` (req-…): tell the user, who can answer with a button or here. Kinds and their `body`: approve_message {draft: the exact text, destination, destinationUrl?} — you may only publish the approved `finalText`; test {url?, steps[], expected}; decide {question?, options: 2-4 of {label, consequence, recommended?}} — the recommended one goes first; run {command, where, expected, undo?} — ONLY for a command the person pastes and runs; for something to do BY HAND (create an organization in a provider's panel, click through a settings page) use run with `steps[]` instead of `command`: {steps[], where (the screen or panel), expected, undo?}, shown as a numbered list that asks for an optional note, not command output; obtain {what, from}. One request goes to ONE person; for two people, make two. FILES: when the person has to paste or run a file you wrote (apply.sql, restore.sql), ATTACH it with `files` instead of writing «paste all of /path/apply.sql»: its content travels with the request and the app shows it with a «Copy apply.sql» button next to the command (role apply) or under undo (role undo). Never name a file by its bare name (apply.sql): write its ABSOLUTE path or attach it. Links are clickable in the app: write full URLs (https://…), ABSOLUTE file paths (/home/…, ~/…, C:\\…) and cac links (/app/tasks?task=…) in any text field; never relative paths, one path per mention, no wrapping quotes needed. In `enforce`, class 3 goes to the task's or module's owner (in shadow, to whom you ask); a question to the client (`question.client`) goes out only with `context.changesWhatClientSeesOrPays: true` and its why, else it is rerouted to class 3 (decide-internally); a class 4 needs `context` with why, ifYes and ifNo (400 request-context-missing without them); and a class 4 towards TCG or a client is answered by the person in the app, never from a session (403 answer-in-person): give them the link and wait with wait_request. Then park the task and follow it with wait_request or get_request. Needs `tasks:write`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -4411,8 +4411,8 @@ fn tool_defs() -> Value {
                     "body": { "type": "object", "description": "The kind's fields, as above." },
                     "files": { "type": "array", "description": "Text files to attach, read from THIS machine: absolute paths (\"/home/…/apply.sql\" or \"~/…\") or {path, role} with role apply (shown next to the command) or undo (shown under undo). Up to 5, 256 KB each, UTF-8 text; symbolic links that leave their folder and secrets (.env, keys, credentials) are refused with the reason.", "items": { "anyOf": [ { "type": "string" }, { "type": "object", "properties": { "path": { "type": "string" }, "role": { "type": "string", "enum": ["apply", "undo"] } }, "required": ["path"] } ] } },
                     "requestedOf": { "type": "string", "description": "Username or name of a member. Default: the token's owner." },
-                    "action": { "type": "string", "description": "What you want allowed, as the authority map names it (message.tcg, prod.data_change, merge…). Run classify_action first." },
-                    "surface": { "type": "string", "description": "Where it happens (dwit:cac, tcg:basecamp, client:final…)." },
+                    "action": { "type": "string", "description": "What you want allowed, as the authority map names it (message.client, message.tcg, prod.data_change, merge, decision.stack.change…). Run classify_action first. Stack, architecture, and infra decisions are internal-only and forbidden on client:* / tcg:*." },
+                    "surface": { "type": "string", "description": "Where it happens (internal:app, internal:prod:…, client:basecamp, client:final, dwit:cac, tcg:basecamp…)." },
                     "minClass": { "type": "integer", "minimum": 1, "maximum": 4, "description": "Raises the class, never lowers it: the server decides the class and who gets it." },
                     "context": { "type": "object", "description": "What the person needs to answer without asking back: why, checked (what you already looked up and where), ifYes, ifNo, changesWhatClientSeesOrPays (boolean, for question.client), whyNotAgent (kind run), links. A class 4 request needs why, ifYes and ifNo." }
                 },
@@ -4452,8 +4452,8 @@ fn tool_defs() -> Value {
                     "body": { "type": "object", "description": "The whole new body of its kind (needed when the kind changes)." },
                     "files": { "type": "array", "description": "Text files to attach, read from THIS machine: absolute paths (\"/home/…/apply.sql\" or \"~/…\") or {path, role} with role apply (shown next to the command) or undo (shown under undo). Up to 5, 256 KB each, UTF-8 text; symbolic links that leave their folder and secrets (.env, keys, credentials) are refused with the reason.", "items": { "anyOf": [ { "type": "string" }, { "type": "object", "properties": { "path": { "type": "string" }, "role": { "type": "string", "enum": ["apply", "undo"] } }, "required": ["path"] } ] } },
                     "requestedOf": { "type": "string" },
-                    "action": { "type": "string", "description": "What you want allowed, as the authority map names it. Run classify_action first." },
-                    "surface": { "type": "string", "description": "Where it happens (dwit:cac, tcg:basecamp, client:final…)." },
+                    "action": { "type": "string", "description": "What you want allowed, as the authority map names it. Run classify_action first. Stack, architecture, and infra decisions are internal-only and forbidden on client:* / tcg:*." },
+                    "surface": { "type": "string", "description": "Where it happens (internal:app, internal:prod:…, client:basecamp, client:final, dwit:cac, tcg:basecamp…)." },
                     "minClass": { "type": "integer", "minimum": 1, "maximum": 4, "description": "Raises the class, never lowers it." },
                     "context": { "type": "object", "description": "why, checked, ifYes, ifNo, changesWhatClientSeesOrPays, whyNotAgent, links: what the person needs to answer without asking back." },
                     "publishedUrl": { "type": "string", "description": "Only this, on an approved message: where you published it." }
@@ -4499,13 +4499,13 @@ fn tool_defs() -> Value {
         },
         {
             "name": "classify_action",
-            "description": "Ask the authority map what an action is BEFORE you ask a person for it: its class (1 act alone, 2 act and tell, 3 ask the internal owner, 4 a person's approval), who it goes to, the rule and why. Classes 1 and 2 are not requested: do them and log them with record_action. Class 3 and 4 go with create_request (class 4 with `context`: why, ifYes, ifNo). An action the map does not know is class 4 for the token's owner. `mode` says whether the organization only measures (shadow) or applies the map (enforce). Read-only; it needs no scope beyond being a member. Class 2 needs a backup first, then the act, then a read that it took, and record_action with `backup`, `revert` and `verified`. In `enforce`, asking for class 1 or 2 is refused (422 request-not-needed: do it and log it), and record_action of a class 3 or 4 is refused (422 action-needs-request: ask). In shadow nothing is refused: the class is only saved to measure, and the rerouting, the relay and the 403 answer-in-person apply only in `enforce`. The map itself is changed by a person in the app, never from here.",
+            "description": "Ask the authority map what an action is BEFORE you ask a person for it: its class (1 act alone, 2 act and tell, 3 ask the internal owner, 4 a person's approval), who it goes to, the rule and why. Classes 1 and 2 are not requested: do them and log them with record_action. Class 3 and 4 go with create_request (class 4 with `context`: why, ifYes, ifNo). Stack, engineering architecture, and infrastructure decisions (`decision.stack`, `decision.architecture`, `decision.infra` as Class 1 within standards on `internal:*`/`dwit:*`, and `.change` as Class 3 to internal owner) are strictly internal-only and forbidden on `client:*` and `tcg:*` surfaces—never ask clients to decide stack, architecture, or infra. An action the map does not know is class 4 for the token's owner. `mode` says whether the organization only measures (shadow) or applies the map (enforce). Read-only; it needs no scope beyond being a member. Class 2 needs a backup first, then the act, then a read that it took, and record_action with `backup`, `revert` and `verified`. In `enforce`, asking for class 1 or 2 is refused (422 request-not-needed: do it and log it), and record_action of a class 3 or 4 is refused (422 action-needs-request: ask). In shadow nothing is refused: the class is only saved to measure, and the rerouting, the relay and the 403 answer-in-person apply only in `enforce`. The map itself is changed by a person in the app, never from here.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "taskId": { "type": "string", "description": "The task's id or ref (proteus-12): its organization's map and its owners." },
-                    "action": { "type": "string", "description": "As the map names it: sandbox.run, code.branch, prod.data_change, prod.deploy, merge, message.internal, message.tcg, question.client, credential.use, money.spend… (get_authority_map lists them)." },
-                    "surface": { "type": "string", "description": "Where it happens: dwit:cac, dwit:prod:…, tcg:basecamp, client:final…" }
+                    "action": { "type": "string", "description": "As the map names it: sandbox.run, code.branch, decision.stack, decision.stack.change, decision.architecture, decision.infra, prod.data_change, prod.deploy, merge, message.internal, message.client, message.tcg, question.client, credential.use, money.spend… (get_authority_map lists them)." },
+                    "surface": { "type": "string", "description": "Where it happens: internal:app, internal:prod:…, client:basecamp, client:final, dwit:cac, dwit:prod:…, tcg:basecamp…" }
                 },
                 "required": ["taskId", "action"]
             }
@@ -9233,7 +9233,7 @@ fn handle(req: &Value, cfg: &Result<Cfg, String>) -> Option<Value> {
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "cac", "version": host().version },
-                "instructions": instructions(skills_dir().as_deref().map(skill_state))
+                "instructions": instructions(skill_dirs().as_deref().map(skills_state))
                     + hooks_note(claude_config_dir().as_deref().map(crate::hooks_install::state))
                     + &update_note_at_start().map(|note| format!("\n\n{note}")).unwrap_or_default()
             }),
@@ -10613,15 +10613,42 @@ const GOAL_SKILL_NAME: &str = "cac-goal";
 /// La sexta: ordenar el tablero y relacionar tareas (command-and-control-686).
 const BOARD_SKILL: &str = include_str!("../skills/cac-tablero/SKILL.md");
 const BOARD_SKILL_NAME: &str = "cac-tablero";
+/// Seventh skill: universal workstreams by parallel deliverables and internal stack/infra autonomy.
+const WORKSTREAMS_SKILL: &str = include_str!("../skills/cac-workstreams/SKILL.md");
+const WORKSTREAMS_SKILL_NAME: &str = "cac-workstreams";
 
-/// La versión de una copia de la skill, de su marca final `<!-- cac-work vN -->`.
-/// Se sube a mano al cambiar la skill: es lo que hace que se ofrezca actualizar.
-fn skill_version(text: &str) -> Option<u32> {
-    let tail = text.rsplit("<!-- cac-work v").next()?;
+const ALL_SKILLS: &[(&str, &str)] = &[
+    (WORK_SKILL_NAME, WORK_SKILL),
+    (CONSOLIDATE_SKILL_NAME, CONSOLIDATE_SKILL),
+    (CATCH_UP_SKILL_NAME, CATCH_UP_SKILL),
+    (LISTEN_SKILL_NAME, LISTEN_SKILL),
+    (GOAL_SKILL_NAME, GOAL_SKILL),
+    (BOARD_SKILL_NAME, BOARD_SKILL),
+    (WORKSTREAMS_SKILL_NAME, WORKSTREAMS_SKILL),
+];
+
+const EXTRA_SKILLS: &[(&str, &str)] = &[
+    (CONSOLIDATE_SKILL_NAME, CONSOLIDATE_SKILL),
+    (CATCH_UP_SKILL_NAME, CATCH_UP_SKILL),
+    (LISTEN_SKILL_NAME, LISTEN_SKILL),
+    (GOAL_SKILL_NAME, GOAL_SKILL),
+    (BOARD_SKILL_NAME, BOARD_SKILL),
+    (WORKSTREAMS_SKILL_NAME, WORKSTREAMS_SKILL),
+];
+
+/// Parses the `<!-- <skill-name> vN -->` version marker from a skill document.
+fn skill_version_for(name: &str, text: &str) -> Option<u32> {
+    let prefix = format!("<!-- {name} v");
+    let tail = text.rsplit(&prefix).next()?;
     if tail.len() == text.len() {
         return None;
     }
     tail.split_whitespace().next()?.parse().ok()
+}
+
+/// Reads the version number from a skill's trailing `<!-- cac-work vN -->` marker.
+fn skill_version(text: &str) -> Option<u32> {
+    skill_version_for(WORK_SKILL_NAME, text)
 }
 
 #[derive(Debug, PartialEq)]
@@ -10631,17 +10658,35 @@ enum SkillState {
     Current,
 }
 
-/// Dónde busca Claude Code las skills de la persona: `CLAUDE_CONFIG_DIR` si
-/// está puesta (el MCP la hereda de Claude Code), y si no `~/.claude`.
-fn skills_dir() -> Option<std::path::PathBuf> {
-    Some(claude_config_dir()?.join("skills"))
+fn skill_dirs_from(claude_config: Option<&std::ffi::OsStr>, home: Option<&std::ffi::OsStr>) -> Option<Vec<std::path::PathBuf>> {
+    if let Some(dir) = claude_config.filter(|v| !v.is_empty()) {
+        return Some(vec![std::path::PathBuf::from(dir).join("skills")]);
+    }
+    let home = home.filter(|v| !v.is_empty())?;
+    let home = std::path::Path::new(home);
+    Some(vec![home.join(".claude").join("skills"), home.join(".agents").join("skills")])
+}
+
+/// Target skill directories: only `$CLAUDE_CONFIG_DIR/skills` when explicitly
+/// set (keeping hermetic tests/sandboxes isolated), otherwise both
+/// `$HOME/.claude/skills` and `$HOME/.agents/skills`.
+fn skill_dirs() -> Option<Vec<std::path::PathBuf>> {
+    skill_dirs_from(
+        std::env::var_os("CLAUDE_CONFIG_DIR").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+    )
 }
 
 /// La carpeta de Claude Code de la persona (skills, hooks, settings.json).
 fn claude_config_dir() -> Option<std::path::PathBuf> {
     std::env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".claude")))
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .map(|h| std::path::Path::new(&h).join(".claude"))
+        })
 }
 
 /// Lo que se añade a las instrucciones cuando los hooks globales faltan o
@@ -10665,14 +10710,52 @@ fn hooks_note(state: Option<crate::hooks_install::HooksState>) -> &'static str {
 }
 
 fn skill_state(dir: &std::path::Path) -> SkillState {
-    let Ok(text) = std::fs::read_to_string(dir.join(WORK_SKILL_NAME).join("SKILL.md")) else {
+    let mut any_present = false;
+    let mut outdated = false;
+    for (name, shipped) in ALL_SKILLS {
+        let Ok(text) = std::fs::read_to_string(dir.join(name).join("SKILL.md")) else {
+            outdated = true;
+            continue;
+        };
+        any_present = true;
+        if let Some(ship) = skill_version_for(name, shipped) {
+            match skill_version_for(name, &text) {
+                Some(have) if have >= ship => {}
+                _ => outdated = true,
+            }
+        }
+    }
+    if !any_present {
+        SkillState::Missing
+    } else if outdated {
+        SkillState::Outdated
+    } else {
+        SkillState::Current
+    }
+}
+
+fn skills_state(dirs: &[std::path::PathBuf]) -> SkillState {
+    if dirs.is_empty() {
         return SkillState::Missing;
-    };
-    // Una copia sin marca o más vieja se ofrece actualizar; una más nueva (de
-    // una app más reciente en otra parte) se deja como está.
-    match (skill_version(&text), skill_version(WORK_SKILL)) {
-        (Some(have), Some(ship)) if have >= ship => SkillState::Current,
-        _ => SkillState::Outdated,
+    }
+    let mut all_missing = true;
+    let mut all_current = true;
+    for dir in dirs {
+        match skill_state(dir) {
+            SkillState::Missing => all_current = false,
+            SkillState::Outdated => {
+                all_missing = false;
+                all_current = false;
+            }
+            SkillState::Current => all_missing = false,
+        }
+    }
+    if all_missing {
+        SkillState::Missing
+    } else if all_current {
+        SkillState::Current
+    } else {
+        SkillState::Outdated
     }
 }
 
@@ -10746,12 +10829,13 @@ fn instructions(state: Option<SkillState>) -> String {
     s
 }
 
-/// Escribe la skill en `dir`. No pisa una copia más nueva.
-fn install_skill(dir: &std::path::Path, dry_run: bool) -> Result<Value, String> {
-    let path = dir.join(WORK_SKILL_NAME).join("SKILL.md");
-    let before = std::fs::read_to_string(&path).ok();
-    let had = before.as_deref().and_then(skill_version);
-    let ship = skill_version(WORK_SKILL);
+fn check_skill_upgrade(dir: &std::path::Path, name: &str, shipped: &str) -> Result<(), String> {
+    let path = dir.join(name).join("SKILL.md");
+    let Ok(before) = std::fs::read_to_string(&path) else {
+        return Ok(());
+    };
+    let had = skill_version_for(name, &before);
+    let ship = skill_version_for(name, shipped);
     if let (Some(h), Some(v)) = (had, ship) {
         if h > v {
             return Err(format!(
@@ -10760,11 +10844,33 @@ fn install_skill(dir: &std::path::Path, dry_run: bool) -> Result<Value, String> 
             ));
         }
     }
+    Ok(())
+}
+
+fn check_all_skill_upgrades(dir: &std::path::Path) -> Result<(), String> {
+    for (name, shipped) in ALL_SKILLS {
+        check_skill_upgrade(dir, name, shipped)?;
+    }
+    Ok(())
+}
+
+/// Writes the shipped skills into `dir`, refusing to downgrade any newer copy on disk.
+fn install_skill(dir: &std::path::Path, dry_run: bool) -> Result<Value, String> {
+    check_all_skill_upgrades(dir)?;
+    let path = dir.join(WORK_SKILL_NAME).join("SKILL.md");
+    let before = std::fs::read_to_string(&path).ok();
+    let had = before.as_deref().and_then(skill_version);
+    let ship = skill_version(WORK_SKILL);
+    let also: Vec<String> = EXTRA_SKILLS
+        .iter()
+        .map(|(name, _)| dir.join(name).join("SKILL.md").display().to_string())
+        .collect();
     let result = json!({
         "path": path.display().to_string(),
         "version": ship,
         "replaced": before.is_some(),
         "previousVersion": had,
+        "also": also,
     });
     if dry_run {
         return Ok(json!({ "wouldWrite": result, "dryRun": true }));
@@ -10775,18 +10881,57 @@ fn install_skill(dir: &std::path::Path, dry_run: bool) -> Result<Value, String> 
     if let Ok(mut cache) = INSTALLED_SKILL_CACHE.lock() {
         *cache = None;
     }
-    let mut also = vec![];
-    for (name, text) in [(CONSOLIDATE_SKILL_NAME, CONSOLIDATE_SKILL), (CATCH_UP_SKILL_NAME, CATCH_UP_SKILL), (LISTEN_SKILL_NAME, LISTEN_SKILL), (GOAL_SKILL_NAME, GOAL_SKILL),
-        (BOARD_SKILL_NAME, BOARD_SKILL)] {
+    for (name, text) in EXTRA_SKILLS {
         let other = dir.join(name).join("SKILL.md");
         std::fs::create_dir_all(other.parent().unwrap_or(dir))
             .map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
         std::fs::write(&other, text).map_err(|e| format!("Could not write {}: {e}", other.display()))?;
-        also.push(other.display().to_string());
     }
-    let mut result = result;
-    result["also"] = json!(also);
     Ok(result)
+}
+
+fn collect_skill_paths(entry: &Value) -> Vec<String> {
+    let mut paths = vec![];
+    if let Some(p) = entry.get("path").and_then(|v| v.as_str()) {
+        paths.push(p.to_string());
+    }
+    if let Some(also) = entry.get("also").and_then(|v| v.as_array()) {
+        for p in also {
+            if let Some(s) = p.as_str() {
+                paths.push(s.to_string());
+            }
+        }
+    }
+    paths
+}
+
+fn install_skills(dirs: &[std::path::PathBuf], dry_run: bool) -> Result<Value, String> {
+    // Validate upgrade guards across all skills and targets before writing to any directory.
+    for dir in dirs {
+        check_all_skill_upgrades(dir)?;
+    }
+    let mut results = Vec::with_capacity(dirs.len());
+    for dir in dirs {
+        results.push(install_skill(dir, dry_run)?);
+    }
+    if results.len() == 1 {
+        return Ok(results.pop().unwrap());
+    }
+    if dry_run {
+        let targets: Vec<Value> = results.iter().map(|r| r["wouldWrite"].clone()).collect();
+        let all_paths: Vec<String> = targets.iter().flat_map(collect_skill_paths).collect();
+        return Ok(json!({
+            "dryRun": true,
+            "wouldWrite": targets.first().cloned().unwrap_or(Value::Null),
+            "targets": targets,
+            "paths": all_paths,
+        }));
+    }
+    let all_paths: Vec<String> = results.iter().flat_map(collect_skill_paths).collect();
+    let mut out = results.first().cloned().unwrap_or_else(|| json!({}));
+    out["targets"] = json!(results);
+    out["paths"] = json!(all_paths);
+    Ok(out)
 }
 
 /// `install_listener`: lo mismo que `cac-mcp listen install`, sin escribir
@@ -10816,8 +10961,8 @@ fn call_local_tool(name: &str, args: &Value) -> Result<Value, String> {
         // Escribe un fichero fijo y conocido, con el texto que va dentro del
         // binario: ni la ruta ni el contenido los elige quien llama.
         "install_skill" => {
-            let dir = skills_dir().ok_or("Could not find the Claude Code config folder (no HOME).")?;
-            install_skill(&dir, arg_bool(args, "dryRun"))
+            let dirs = skill_dirs().ok_or("Could not find the Claude Code config folder (no HOME).")?;
+            install_skills(&dirs, arg_bool(args, "dryRun"))
         }
         // Igual que la skill: ficheros fijos con el texto que va en el
         // binario, y sus entradas en el settings.json sin tocar las demás.
@@ -15488,6 +15633,9 @@ mod tests {
         for needle in ["classify_action", "changesWhatClientSeesOrPays", "decide-internally", "request-context-missing", "answer-in-person", "in shadow, to whom you ask", "wait_request"] {
             assert!(said("create_request").contains(needle), "create_request ya no dice {needle}");
         }
+        assert!(said("classify_action").contains("internal:*") && said("classify_action").contains("client:*"));
+        assert!(said("classify_action").contains("decision.stack") && said("classify_action").contains("forbidden on `client:*`"));
+        assert!(said("create_request").contains("client:*") && said("create_request").contains("internal:*"));
         assert!(said("record_action").contains("`backup`") && said("record_action").contains("`verified`"));
         assert!(said("answer_request").contains("answer-in-person"));
         assert!(!WORK_SKILL.contains("classify_action"), "la sección de clasificar ya no vive en cac-work");
@@ -15513,10 +15661,10 @@ mod tests {
         assert_eq!(skill_version("x\n<!-- cac-work v7 -->\n"), Some(7));
         assert_eq!(skill_version("sin marca"), None);
         assert!(WORK_SKILL.starts_with("---\nname: cac-work\n"), "el nombre de la skill es el de su carpeta");
+        assert_eq!(skill_version_for(WORKSTREAMS_SKILL_NAME, WORKSTREAMS_SKILL), Some(1));
+        assert_eq!(skill_version_for(WORKSTREAMS_SKILL_NAME, "x\n<!-- cac-workstreams v2 -->\n"), Some(2));
     }
 
-    /// Roturas que detecta: dar por buena una copia vieja o sin marca, u
-    /// ofrecer "actualizar" una más nueva.
     #[test]
     fn the_installed_skill_is_missing_outdated_or_current() {
         let ship = skill_version(WORK_SKILL).unwrap();
@@ -15525,12 +15673,30 @@ mod tests {
         write_installed(&d, "una copia a mano");
         assert_eq!(skill_state(&d), SkillState::Outdated);
         write_installed(&d, &format!("<!-- cac-work v{} -->", ship.saturating_sub(1)));
-        assert_eq!(skill_state(&d), if ship == 0 { SkillState::Current } else { SkillState::Outdated });
+        assert_eq!(skill_state(&d), SkillState::Outdated);
+        // Having cac-work at the shipped version without cac-workstreams/extra skills must report Outdated.
         write_installed(&d, WORK_SKILL);
+        assert_eq!(skill_state(&d), SkillState::Outdated);
+
+        install_skill(&d, false).unwrap();
         assert_eq!(skill_state(&d), SkillState::Current);
+
+        // Removing cac-workstreams triggers Outdated even when cac-work is current.
+        std::fs::remove_file(d.join(WORKSTREAMS_SKILL_NAME).join("SKILL.md")).unwrap();
+        assert_eq!(skill_state(&d), SkillState::Outdated);
+        install_skill(&d, false).unwrap();
+        assert_eq!(skill_state(&d), SkillState::Current);
+
         write_installed(&d, &format!("<!-- cac-work v{} -->", ship + 1));
         assert_eq!(skill_state(&d), SkillState::Current);
+
+        // Across multiple CLI skill dirs, missing a second target dir (e.g. ~/.agents/skills) reports Outdated.
+        let second = skills_tmp("state-second");
+        assert_eq!(skills_state(&[d.clone(), second.clone()]), SkillState::Outdated);
+        install_skill(&second, false).unwrap();
+        assert_eq!(skills_state(&[d.clone(), second.clone()]), SkillState::Current);
         let _ = std::fs::remove_dir_all(d);
+        let _ = std::fs::remove_dir_all(second);
     }
 
     /// Roturas que detecta: no recordar siempre lo de la tarea (era el
@@ -15580,7 +15746,10 @@ mod tests {
         assert_eq!(std::fs::read_to_string(d.join(GOAL_SKILL_NAME).join("SKILL.md")).unwrap(), GOAL_SKILL);
         assert!(LISTEN_SKILL.starts_with("---\nname: cac-listen\n"));
         assert_eq!(std::fs::read_to_string(d.join(BOARD_SKILL_NAME).join("SKILL.md")).unwrap(), BOARD_SKILL);
-        assert_eq!(out["also"].as_array().map(|a| a.len()), Some(5), "{out}");
+        assert_eq!(std::fs::read_to_string(d.join(WORKSTREAMS_SKILL_NAME).join("SKILL.md")).unwrap(), WORKSTREAMS_SKILL);
+        assert!(WORKSTREAMS_SKILL.starts_with("---\nname: cac-workstreams\n"));
+        assert_eq!(out["also"].as_array().map(|a| a.len()), Some(6), "{out}");
+        assert_eq!(dry["wouldWrite"]["also"].as_array().map(|a| a.len()), Some(6), "{dry}");
         // Lo que la skill promete es lo que el MCP sabe hacer: las
         // herramientas que nombra existen, y los papeles son los del esquema.
         let defs = tool_defs();
@@ -15602,6 +15771,14 @@ mod tests {
         write_installed(&d, &newer);
         assert!(install_skill(&d, false).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
+
+        // Downgrade protection applies to extra skills (e.g. cac-workstreams) even when cac-work is current.
+        write_installed(&d, WORK_SKILL);
+        let ws_path = d.join(WORKSTREAMS_SKILL_NAME).join("SKILL.md");
+        let newer_ws = format!("<!-- {WORKSTREAMS_SKILL_NAME} v{} -->", skill_version_for(WORKSTREAMS_SKILL_NAME, WORKSTREAMS_SKILL).unwrap() + 1);
+        std::fs::write(&ws_path, &newer_ws).unwrap();
+        assert!(install_skill(&d, false).is_err());
+        assert_eq!(std::fs::read_to_string(&ws_path).unwrap(), newer_ws);
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -15612,9 +15789,125 @@ mod tests {
         assert!(LOCAL_TOOLS.contains(&"install_skill"));
         let defs = tool_defs();
         let def = defs.as_array().unwrap().iter().find(|t| t["name"] == "install_skill").expect("anunciada");
-        assert!(def["description"].as_str().unwrap().contains("ASK THE USER FIRST"));
+        let desc = def["description"].as_str().unwrap();
+        assert!(desc.contains("ASK THE USER FIRST"));
+        assert!(desc.contains("cac-workstreams"));
+        assert!(desc.contains(".agents/skills"));
         let init = handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" }), &Err("sin token".into())).unwrap();
         assert!(init["result"]["instructions"].as_str().unwrap().contains("update the task"));
+    }
+
+    #[test]
+    fn install_skill_supports_multi_cli_and_respects_claude_config_dir() {
+        use std::ffi::OsStr;
+        assert_eq!(
+            skill_dirs_from(Some(OsStr::new("/tmp/custom-claude")), Some(OsStr::new("/tmp/home"))),
+            Some(vec![std::path::PathBuf::from("/tmp/custom-claude/skills")])
+        );
+        assert_eq!(
+            skill_dirs_from(None, Some(OsStr::new("/tmp/home"))),
+            Some(vec![
+                std::path::PathBuf::from("/tmp/home/.claude/skills"),
+                std::path::PathBuf::from("/tmp/home/.agents/skills"),
+            ])
+        );
+        assert_eq!(
+            skill_dirs_from(Some(OsStr::new("")), Some(OsStr::new("/tmp/home"))),
+            Some(vec![
+                std::path::PathBuf::from("/tmp/home/.claude/skills"),
+                std::path::PathBuf::from("/tmp/home/.agents/skills"),
+            ])
+        );
+        assert_eq!(skill_dirs_from(None, None), None);
+
+        let root = skills_tmp("multi-cli");
+        let claude_dir = root.join(".claude").join("skills");
+        let agents_dir = root.join(".agents").join("skills");
+        let dirs = vec![claude_dir.clone(), agents_dir.clone()];
+
+        let dry = install_skills(&dirs, true).unwrap();
+        assert_eq!(dry["dryRun"], json!(true));
+        assert_eq!(dry["targets"].as_array().map(|a| a.len()), Some(2), "{dry}");
+        assert_eq!(dry["paths"].as_array().map(|a| a.len()), Some(14), "{dry}");
+        assert!(!claude_dir.exists() && !agents_dir.exists(), "dryRun must not create directories");
+
+        let paths: Vec<String> = dry["paths"].as_array().unwrap().iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+        for dir in [&claude_dir, &agents_dir] {
+            for name in [WORK_SKILL_NAME, CONSOLIDATE_SKILL_NAME, CATCH_UP_SKILL_NAME, LISTEN_SKILL_NAME, GOAL_SKILL_NAME, BOARD_SKILL_NAME, WORKSTREAMS_SKILL_NAME] {
+                let p = dir.join(name).join("SKILL.md").display().to_string();
+                assert!(paths.contains(&p), "dryRun missing target path {p}");
+            }
+        }
+
+        let out = install_skills(&dirs, false).unwrap();
+        assert_eq!(out["targets"].as_array().map(|a| a.len()), Some(2));
+        assert_eq!(out["paths"].as_array().map(|a| a.len()), Some(14));
+        for dir in [&claude_dir, &agents_dir] {
+            assert_eq!(std::fs::read_to_string(dir.join(WORKSTREAMS_SKILL_NAME).join("SKILL.md")).unwrap(), WORKSTREAMS_SKILL);
+            assert_eq!(std::fs::read_to_string(dir.join(WORK_SKILL_NAME).join("SKILL.md")).unwrap(), WORK_SKILL);
+        }
+
+        // If any target directory already has a newer version of any skill, refuse before writing either.
+        let root_guard = skills_tmp("multi-cli-guard");
+        let c_guard = root_guard.join(".claude").join("skills");
+        let a_guard = root_guard.join(".agents").join("skills");
+        let newer = format!("<!-- cac-work v{} -->", skill_version(WORK_SKILL).unwrap() + 1);
+        write_installed(&a_guard, &newer);
+        assert!(install_skills(&[c_guard.clone(), a_guard.clone()], false).is_err());
+        assert!(!c_guard.exists(), "upgrade guard must fail before writing any target");
+
+        let root_extra_guard = skills_tmp("multi-cli-extra-guard");
+        let ce_guard = root_extra_guard.join(".claude").join("skills");
+        let ae_guard = root_extra_guard.join(".agents").join("skills");
+        std::fs::create_dir_all(ae_guard.join(WORKSTREAMS_SKILL_NAME)).unwrap();
+        let newer_ws = format!(
+            "<!-- {WORKSTREAMS_SKILL_NAME} v{} -->",
+            skill_version_for(WORKSTREAMS_SKILL_NAME, WORKSTREAMS_SKILL).unwrap() + 1
+        );
+        std::fs::write(ae_guard.join(WORKSTREAMS_SKILL_NAME).join("SKILL.md"), &newer_ws).unwrap();
+        assert!(install_skills(&[ce_guard.clone(), ae_guard.clone()], false).is_err());
+        assert!(!ce_guard.exists(), "extra-skill upgrade guard must fail before writing any target");
+        assert_eq!(std::fs::read_to_string(ae_guard.join(WORKSTREAMS_SKILL_NAME).join("SKILL.md")).unwrap(), newer_ws);
+
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(root_guard);
+        let _ = std::fs::remove_dir_all(root_extra_guard);
+    }
+
+    #[test]
+    fn the_workstreams_skill_teaches_deliverables_gate_and_internal_autonomy() {
+        assert!(WORKSTREAMS_SKILL.starts_with("---\nname: cac-workstreams\n"));
+        assert!(WORKSTREAMS_SKILL.trim_end().ends_with("<!-- cac-workstreams v1 -->"));
+        for needle in [
+            "parallel deliverables",
+            "requirements gate",
+            "stop before building",
+            "decision.stack",
+            "decision.architecture",
+            "decision.infra",
+            "decision.stack.change",
+            "strictly forbidden",
+            "changesWhatClientSeesOrPays: true",
+            "decide-internally",
+            "disjoint `touches`",
+            "PASA",
+            "FALLA",
+            "end-to-end verification",
+        ] {
+            assert!(WORKSTREAMS_SKILL.contains(needle), "cac-workstreams missing {needle}");
+        }
+        let defs = tool_defs();
+        let known: Vec<&str> = defs.as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+        let mut checked = 0;
+        for (i, piece) in WORKSTREAMS_SKILL.split('`').enumerate() {
+            if i % 2 == 0 { continue; }
+            let snake = !piece.is_empty() && piece.contains('_') && piece.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+            if snake {
+                assert!(known.contains(&piece), "cac-workstreams names `{piece}`, which is not in the MCP tool catalog");
+                checked += 1;
+            }
+        }
+        assert!(checked >= 12, "only checked {checked} tool names in cac-workstreams");
     }
 
     /// Rotura que detecta: que comprimir un PDF pida token (no habla con cac)

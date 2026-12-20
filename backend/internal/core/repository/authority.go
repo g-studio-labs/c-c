@@ -85,11 +85,37 @@ func (r *AuthorityRepository) CreateRule(rule *domain.AuthorityRule) error {
 	return err
 }
 
-// Seed: la semilla de una organización. Lo que ya está —mismo org, acción,
-// superficie y lote— se salta, así que correrla dos veces no falla ni
-// duplica. Devuelve cuántas filas entraron.
+// Seed inserts missing seed rules for an organization without overwriting or
+// duplicating existing (action, surface) rules, including custom user-edited ones.
 func (r *AuthorityRepository) Seed(orgID string, seed domain.AuthoritySeed) (int64, error) {
-	rows := seed.SeedRules(orgID)
+	all := seed.SeedRules(orgID)
+	if len(all) == 0 {
+		return 0, nil
+	}
+	type actionSurface struct {
+		Action  string
+		Surface string
+	}
+	var existing []actionSurface
+	if err := r.db.Model(&domain.AuthorityRule{}).
+		Select("action, surface").
+		Where("org_id = ?", orgID).
+		Find(&existing).Error; err != nil {
+		return 0, err
+	}
+	seen := make(map[string]bool, len(existing))
+	for _, e := range existing {
+		seen[strings.ToLower(strings.TrimSpace(e.Action))+"\x00"+strings.ToLower(strings.TrimSpace(e.Surface))] = true
+	}
+	rows := make([]domain.AuthorityRule, 0, len(all))
+	for _, row := range all {
+		key := strings.ToLower(strings.TrimSpace(row.Action)) + "\x00" + strings.ToLower(strings.TrimSpace(row.Surface))
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		rows = append(rows, row)
+	}
 	if len(rows) == 0 {
 		return 0, nil
 	}

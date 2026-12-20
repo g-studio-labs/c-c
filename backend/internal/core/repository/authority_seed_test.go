@@ -106,3 +106,85 @@ func TestTheSeedRunsTwiceWithoutDuplicating(t *testing.T) {
 		t.Fatalf("replacing an already replaced rule: %v, want authority-rule-replaced", err)
 	}
 }
+
+// An org seeded with 605-seed-1 receives only the missing 605-seed-2 rules on
+// the next seed pass, without overwriting or duplicating custom user-edited rules.
+func TestAdditiveSeedMigratesWithoutOverwritingCustomRules(t *testing.T) {
+	db := authorityDB(t)
+	repo := NewAuthorityRepository(db)
+	fullSeed, err := domain.LoadAuthoritySeed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v1Rules []domain.AuthoritySeedRule
+	var v2Rules []domain.AuthoritySeedRule
+	for _, r := range fullSeed.Rules {
+		if r.Batch == "605-seed-2" {
+			v2Rules = append(v2Rules, r)
+		} else {
+			v1Rules = append(v1Rules, r)
+		}
+	}
+	if len(v1Rules) == 0 || len(v2Rules) == 0 {
+		t.Fatalf("expected both 605-seed-1 (%d) and 605-seed-2 (%d) rules", len(v1Rules), len(v2Rules))
+	}
+	v1Seed := domain.AuthoritySeed{Batch: fullSeed.Batch, Rules: v1Rules}
+	n, err := repo.Seed("org-1", v1Seed)
+	if err != nil || n != int64(len(v1Rules)) {
+		t.Fatalf("initial v1 seed: %d, %v", n, err)
+	}
+	// User adds a custom rule for one of the v2 (action, surface) pairs before v2 runs.
+	custom := &domain.AuthorityRule{
+		OrgID:       "org-1",
+		Action:      "decision.stack",
+		Surface:     "internal:*",
+		Class:       3,
+		OwnerKind:   domain.OwnerTaskAssignee,
+		Why:         "custom team policy before seed v2",
+		CreatedByID: "u-ana",
+	}
+	if err := repo.CreateRule(custom); err != nil {
+		t.Fatal(err)
+	}
+
+	// Now full seed (v1 + v2) runs: v1 and the custom (decision.stack, internal:*) are skipped.
+	added, err := repo.Seed("org-1", fullSeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAdded := int64(len(v2Rules) - 1)
+	if added != wantAdded {
+		t.Fatalf("additive seed inserted %d rows, want %d", added, wantAdded)
+	}
+
+	all, err := repo.Rules("org-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := domain.CurrentRules(all)
+	var foundCustom, foundForbidden bool
+	stackInternalCount := 0
+	for _, r := range current {
+		if r.Action == "decision.stack" && r.Surface == "internal:*" {
+			stackInternalCount++
+			if r.ID == custom.ID && r.Class == 3 && r.SeedBatch == "" {
+				foundCustom = true
+			}
+		}
+		if r.Action == "decision.stack" && r.Surface == "client:*" && r.Locked && r.OwnerKind == domain.OwnerForbidden {
+			foundForbidden = true
+		}
+	}
+	if stackInternalCount != 1 || !foundCustom {
+		t.Fatalf("custom rule was clobbered or duplicated (count=%d, foundCustom=%v)", stackInternalCount, foundCustom)
+	}
+	if !foundForbidden {
+		t.Fatal("missing 605-seed-2 rule for decision.stack on client:*")
+	}
+
+	// Running the full seed again inserts 0 rows.
+	again, err := repo.Seed("org-1", fullSeed)
+	if err != nil || again != 0 {
+		t.Fatalf("repeat seed inserted %d rows (%v), want 0", again, err)
+	}
+}

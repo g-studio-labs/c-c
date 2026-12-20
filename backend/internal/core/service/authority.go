@@ -258,7 +258,7 @@ func (s *AuthorityService) WriteRule(author AuthorityAuthor, req domain.WriteAut
 		if err != nil || old.OrgID != req.OrgID {
 			return nil, repository.ErrAuthorityRuleNotFound
 		}
-		if old.Locked && (!rule.Locked || rule.Class < old.Class) {
+		if old.Locked && (!rule.Locked || rule.Class < old.Class || (old.OwnerKind == domain.OwnerForbidden && rule.OwnerKind != domain.OwnerForbidden)) {
 			return nil, ErrAuthorityLocked
 		}
 		rule.SupersedesID = old.ID
