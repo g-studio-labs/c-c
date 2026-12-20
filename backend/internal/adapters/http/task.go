@@ -74,6 +74,14 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 	// comparten el servicio y el repositorio de tareas.
 	goals := handler.NewGoalHandler(service.NewGoalService(repository.NewGoalRepository(db, taskRepo), svc).WithNotifier(inbox), h)
 	sources := handler.NewSpaceSourceHandler(service.NewSpaceSourceService(repository.NewSpaceSourceRepository(db)), taskRepo)
+	bcSvc, _ := links.(*service.BasecampService)
+	basecampCatchup := service.NewBasecampCatchupService(
+		repository.NewBasecampCatchupRepository(db),
+		repository.NewBasecampRepository(db),
+		repository.NewSpaceSourceRepository(db),
+		bcSvc,
+	)
+	basecampCatchupH := handler.NewBasecampCatchupHandler(basecampCatchup, taskRepo)
 	cerebro := newCerebroHandler(db)
 
 	pins := handler.NewPinHandler(pinSvc, taskRepo)
@@ -107,6 +115,8 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 		r.Put("/{id}/sources", sources.Replace)
 		r.Post("/{id}/sources/{sourceId}/synced", sources.Synced)
 		r.Put("/{id}/sources/{sourceId}/secret", cerebro.SetSecret)
+		r.Get("/{id}/basecamp/catchup", basecampCatchupH.Get)
+		r.Post("/{id}/basecamp/catchup", basecampCatchupH.Refresh)
 		// The channel into this space: the credential work arrives with, and the
 		// rules it arrives under.
 		r.Get("/{id}/channel", h.GetChannel)
@@ -261,7 +271,8 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 	// cuerpos. Ver domain/context.go.
 	// El brief de la mañana (command-and-control-601): su armador corre en
 	// cada réplica, y la base deja uno por persona y día.
-	briefs := service.NewBriefService(repository.NewBriefRepository(db), service.Journal())
+	briefs := service.NewBriefService(repository.NewBriefRepository(db), service.Journal()).
+		WithBeforeTick(basecampCatchup.MorningTick)
 	briefs.StartBriefs()
 	briefH := handler.NewBriefHandler(briefs)
 	r.With(middleware.AuthMiddleware).Get("/api/v1/me/brief", briefH.Get)

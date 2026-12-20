@@ -26,10 +26,17 @@ type BriefService struct {
 	// las pruebas.
 	beforeInsert  func(userID string)
 	beforePublish func(userID string)
+	beforeTick    func() error
 }
 
 func NewBriefService(repo *repository.BriefRepository, journal *EventJournal) *BriefService {
 	return &BriefService{repo: repo, journal: journal, now: time.Now}
+}
+
+// WithBeforeTick registers a morning pre-pass (e.g. Basecamp catch-up) run before briefs are built.
+func (s *BriefService) WithBeforeTick(fn func() error) *BriefService {
+	s.beforeTick = fn
+	return s
 }
 
 // WithClock: el reloj, para las pruebas.
@@ -41,6 +48,11 @@ func (s *BriefService) WithClock(now func() time.Time) *BriefService {
 // BriefTick es una pasada del armador. Devuelve cuántos briefs insertó esta
 // réplica.
 func (s *BriefService) BriefTick() (int, error) {
+	if s.beforeTick != nil {
+		if err := s.beforeTick(); err != nil {
+			lg.Warn("brief pre-tick failed: " + err.Error())
+		}
+	}
 	now := s.now()
 	people, err := s.repo.Candidates()
 	if err != nil {
@@ -81,7 +93,7 @@ func (s *BriefService) buildFor(p repository.BriefCandidate, now time.Time) (boo
 		// lo intenten a la vez dejan uno.
 		return false, s.republish(existing)
 	}
-	in, err := s.repo.Inputs(p.UserID, p.OrgIDs)
+	in, err := s.repo.InputsForDay(p.UserID, p.OrgIDs, day)
 	if err != nil {
 		return false, err
 	}

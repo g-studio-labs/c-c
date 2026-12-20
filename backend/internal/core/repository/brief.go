@@ -3,6 +3,7 @@ package repository
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/google/uuid"
@@ -111,6 +112,12 @@ const assignedTo = `(%[1]s.assignee_user_id = @user OR EXISTS (
 
 // Inputs lee los hechos del brief de una persona en esas organizaciones.
 func (r *BriefRepository) Inputs(userID string, orgIDs []string) (domain.BriefInputs, error) {
+	return r.InputsForDay(userID, orgIDs, time.Time{})
+}
+
+// InputsForDay loads a person's brief inputs for a calendar day, filtering and
+// ordering Basecamp threads by that day's classified catch-up when available.
+func (r *BriefRepository) InputsForDay(userID string, orgIDs []string, day time.Time) (domain.BriefInputs, error) {
 	in := domain.BriefInputs{PolicyModes: map[string]string{}}
 	if len(orgIDs) == 0 {
 		return in, nil
@@ -200,12 +207,13 @@ func (r *BriefRepository) Inputs(userID string, orgIDs []string) (domain.BriefIn
 	// Los hilos de Basecamp que esperan en mis organizaciones; «míos» si están
 	// enlazados a una tarea asignada a mí.
 	type threadRow struct {
+		RecordingID                           int64
 		OrgID, Title, AppURL, ItemID, TaskRef string
 		Mine                                  bool
 		AwaitingSince                         *time.Time
 	}
 	var threads []threadRow
-	if err := r.db.Raw(`SELECT t.org_id, t.title, t.app_url, t.awaiting_since,
+	if err := r.db.Raw(`SELECT t.recording_id, t.org_id, t.title, t.app_url, t.awaiting_since,
 			COALESCE(i.id, '') AS item_id,
 			CASE WHEN i.id IS NULL THEN '' ELSE `+taskRefSQL("i")+` END AS task_ref,
 			(i.id IS NOT NULL AND `+fmt.Sprintf(assignedTo, "i")+`) AS mine
@@ -218,9 +226,38 @@ func (r *BriefRepository) Inputs(userID string, orgIDs []string) (domain.BriefIn
 		LIMIT 500`, args).Scan(&threads).Error; err != nil {
 		return in, err
 	}
+	var classified map[int64]domain.BasecampCatchupItem
+	if !day.IsZero() && r.db.Migrator().HasTable(&domain.BasecampCatchup{}) {
+		if m, err := (&BasecampCatchupRepository{db: r.db}).CatchupItemsForOrgDay(orgIDs, day); err == nil {
+			classified = m
+		}
+	}
+	type rankedThread struct {
+		thread domain.BriefThread
+		score  int
+	}
+	var ranked []rankedThread
 	for _, x := range threads {
-		in.Threads = append(in.Threads, domain.BriefThread{OrgID: x.OrgID, Title: x.Title, URL: domain.SafeBasecampURL(x.AppURL),
-			TaskID: x.ItemID, TaskRef: x.TaskRef, Mine: x.Mine, Since: x.AwaitingSince})
+		score := 0
+		if c, ok := classified[x.RecordingID]; ok {
+			if c.Status != domain.CatchupStatusPending {
+				continue
+			}
+			score = c.UrgencyScore
+		}
+		ranked = append(ranked, rankedThread{
+			thread: domain.BriefThread{OrgID: x.OrgID, Title: x.Title, URL: domain.SafeBasecampURL(x.AppURL),
+				TaskID: x.ItemID, TaskRef: x.TaskRef, Mine: x.Mine, Since: x.AwaitingSince},
+			score: score,
+		})
+	}
+	if len(classified) > 0 {
+		sort.SliceStable(ranked, func(i, j int) bool {
+			return ranked[i].score > ranked[j].score
+		})
+	}
+	for _, r := range ranked {
+		in.Threads = append(in.Threads, r.thread)
 	}
 
 	// El último run de cada workflow en cada rama de una tarea mía.

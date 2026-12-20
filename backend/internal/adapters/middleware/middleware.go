@@ -507,6 +507,7 @@ var patWritable = []struct {
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/pins/?$`), domain.ScopeTasksWrite},
 	{http.MethodDelete, regexp.MustCompile(`^/api/v1/pins/[0-9a-fA-F-]{36}$`), domain.ScopeTasksManage},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/task-spaces/[^/]+/sources/[^/]+/synced$`), domain.ScopeTasksManage},
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/task-spaces/[^/]+/basecamp/catchup/?$`), domain.ScopeTasksManage},
 	{http.MethodPatch, regexp.MustCompile(`^/api/v1/tasks/[^/]+$`), domain.ScopeTasksManage},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/tasks/[^/]+/move/?$`), domain.ScopeTasksManage},
 	// Reclamar mueve la tarea y añade responsable: cambia, no añade. Faltó al
