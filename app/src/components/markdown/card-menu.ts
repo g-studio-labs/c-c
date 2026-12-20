@@ -75,8 +75,8 @@ export function docHref(kind: string, id: string, tab?: string, page?: string): 
 export function docRefFromHref(
   href: string,
 ): { kind: string; id: string; tab?: string; page?: string } | null {
-  const prefix = "/tasks?";
-  if (!href.startsWith(prefix)) return null;
+  const prefix = ["/tasks?", "/app/tasks?", "/docs?", "/app/docs?"].find((p) => href.startsWith(p));
+  if (!prefix) return null;
   const q = new URLSearchParams(href.slice(prefix.length));
   const ref = q.get("doc");
   if (!ref) return null;

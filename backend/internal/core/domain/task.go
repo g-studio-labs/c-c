@@ -1382,4 +1382,17 @@ type TaskDetail struct {
 	// OpenRequests: los pedidos abiertos de la tarea y a quién esperan. Nulo
 	// sin ninguno. Ver domain/request.go.
 	OpenRequests *TaskOpenRequests `json:"openRequests,omitempty"`
+	// Pages carries live titles and breadcrumb paths for same-org doc pages
+	// linked from the task's description or comments.
+	Pages []TaskDocPage `json:"pages,omitempty"`
+}
+
+// TaskDocPage is a live-resolved documentation page linked from a task.
+type TaskDocPage struct {
+	PageID    string `json:"pageId"`
+	Title     string `json:"title"`
+	OwnerKind string `json:"ownerKind"`
+	OwnerID   string `json:"ownerId"`
+	Path      string `json:"path"`
+	URL       string `json:"url"`
 }

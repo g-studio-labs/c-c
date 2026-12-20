@@ -89,6 +89,9 @@ describe("el enlace a un documento", () => {
       page: "p9",
     });
     expect(docRefFromHref("/tasks?doc=space:s1&page=p2")?.page).toBe("p2");
+    expect(docRefFromHref("/app/tasks?doc=space:s1&page=p2")?.page).toBe("p2");
+    expect(docRefFromHref("/docs?doc=space:s1&page=p2")?.page).toBe("p2");
+    expect(docRefFromHref("/app/docs?doc=list:l1&page=p3")?.page).toBe("p3");
     expect(docRefFromHref(docHref("list", "l1"))?.page).toBeUndefined();
   });
 
@@ -103,6 +106,7 @@ describe("el enlace a un documento", () => {
    */
   it("un enlace externo no es nuestro", () => {
     expect(docRefFromHref("https://ejemplo.com/tasks?doc=list:l1")).toBeNull();
+    expect(docRefFromHref("https://ejemplo.com/docs?doc=list:l1")).toBeNull();
     expect(docRefFromHref("https://ejemplo.com/tasks?a=1&doc=list:l1")).toBeNull();
     expect(taskIdFromHref("https://ejemplo.com/tasks?a=1&task=t1")).toBeNull();
   });

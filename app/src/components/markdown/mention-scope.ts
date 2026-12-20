@@ -12,3 +12,11 @@
 export function mentionsAllowed(clientReads: boolean, commentInternal: boolean): boolean {
   return !clientReads || commentInternal;
 }
+
+/**
+ * Where the `[[` doc-page picker may be offered. Internal documentation pages
+ * follow the same boundary as teammate mentions: never in client-visible text.
+ */
+export function docLinksAllowed(clientReads: boolean, commentInternal: boolean): boolean {
+  return !clientReads || commentInternal;
+}

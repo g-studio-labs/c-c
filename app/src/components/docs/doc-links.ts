@@ -79,3 +79,33 @@ export async function docLinks(query: string): Promise<DocLinkRef[]> {
   const vistos = new Set(aqui.map((x) => x.href));
   return [...aqui, ...fuera.filter((x) => !vistos.has(x.href))];
 }
+
+interface OrgDocPageHit {
+  id: string;
+  title: string;
+  ownerName?: string;
+  path?: string;
+  url: string;
+}
+
+/**
+ * Searches non-deleted documentation pages inside a specific organization for
+ * the task description/comment `[[` picker.
+ */
+export async function orgDocPageLinks(orgId: string, query: string): Promise<DocLinkRef[]> {
+  if (!orgId) return [];
+  try {
+    const q = query.trim();
+    const res = await api.get<APIResponse<OrgDocPageHit[]>>(
+      `/api/v1/docs/pages?orgId=${encodeURIComponent(orgId)}&q=${encodeURIComponent(q)}`,
+      true,
+    );
+    return (res.data ?? []).map((p) => ({
+      href: p.url,
+      title: p.title || i18next.t("work:docs.untitled"),
+      where: p.path || p.ownerName || undefined,
+    }));
+  } catch {
+    return [];
+  }
+}

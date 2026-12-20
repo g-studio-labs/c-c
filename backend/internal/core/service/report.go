@@ -359,7 +359,7 @@ func (s *ReportService) ReporterView(reportID string) (*domain.ReporterReportVie
 		out = append(out, domain.ReporterCommentView{
 			Author:     author,
 			AuthorName: name,
-			Body:       c.Body,
+			Body:       domain.RedactInternalDocLinks(c.Body),
 			Images:     byComment[c.ID],
 			CreatedAt:  c.CreatedAt,
 		})
@@ -369,7 +369,7 @@ func (s *ReportService) ReporterView(reportID string) (*domain.ReporterReportVie
 		ID:          report.ID,
 		Folio:       domain.Folio(project.Slug, report.Seq),
 		Title:       report.Title,
-		Description: report.Description,
+		Description: domain.RedactInternalDocLinks(report.Description),
 		Status:      report.Status,
 		CreatedAt:   report.CreatedAt,
 		UpdatedAt:   report.UpdatedAt,
@@ -549,9 +549,16 @@ func (s *ReportService) Detail(reportID string, includeWithdrawn bool) (*domain.
 	}
 	for i := range comments {
 		comments[i].Images = byComment[comments[i].ID]
+		if !includeWithdrawn {
+			comments[i].Body = domain.RedactInternalDocLinks(comments[i].Body)
+		}
 	}
 	if comments == nil {
 		comments = []domain.ReportCommentResponse{}
+	}
+	description := report.Description
+	if !includeWithdrawn {
+		description = domain.RedactInternalDocLinks(description)
 	}
 
 	assigneeName := ""
@@ -578,7 +585,7 @@ func (s *ReportService) Detail(reportID string, includeWithdrawn bool) (*domain.
 		Seq:            report.Seq,
 		Folio:          domain.Folio(project.Slug, report.Seq),
 		Title:          report.Title,
-		Description:    report.Description,
+		Description:    description,
 		Status:         report.Status,
 		Category:       report.Category,
 		Priority:       domain.ReportPriority(report.Priority.ReportWire()),

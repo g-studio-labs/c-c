@@ -14,7 +14,7 @@ vi.mock("@/store/tasks.store", () => ({
 }));
 vi.mock("@/store/orgs.store", () => ({ useOrgsStore: { getState: () => ({ currentOrgId: "o1" }) } }));
 
-const { docLinks } = await import("@/components/docs/doc-links");
+const { docLinks, orgDocPageLinks } = await import("@/components/docs/doc-links");
 const { useDocPages } = await import("@/store/doc-pages.store");
 
 const fila = (id: string, title: string, parentId?: string) => ({
@@ -63,5 +63,38 @@ describe("lo que ofrece [[", () => {
     get.mockRejectedValue(new Error("caído"));
     const r = await docLinks("configuracion");
     expect(r.map((x) => x.title)).toEqual(["Configuración"]);
+  });
+});
+
+describe("orgDocPageLinks", () => {
+  it("queries org-scoped pages even for empty or single-character queries", async () => {
+    get.mockResolvedValue({
+      data: [
+        {
+          id: "p1",
+          title: "Runbook",
+          ownerName: "Platform",
+          path: "Platform › Guides",
+          url: "/tasks?doc=space:s1&page=p1",
+        },
+      ],
+    });
+    const res = await orgDocPageLinks("o1", "R");
+    expect(get).toHaveBeenCalledWith("/api/v1/docs/pages?orgId=o1&q=R");
+    expect(res).toEqual([
+      {
+        href: "/tasks?doc=space:s1&page=p1",
+        title: "Runbook",
+        where: "Platform › Guides",
+      },
+    ]);
+  });
+
+  it("returns an empty list when the request fails or orgId is blank", async () => {
+    expect(await orgDocPageLinks("", "runbook")).toEqual([]);
+    expect(get).not.toHaveBeenCalled();
+
+    get.mockRejectedValue(new Error("network"));
+    expect(await orgDocPageLinks("o1", "runbook")).toEqual([]);
   });
 });

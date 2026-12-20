@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mentionsAllowed } from "./mention-scope";
+import { docLinksAllowed, mentionsAllowed } from "./mention-scope";
 
 // The rule that keeps a teammate's name out of anything a client reads.
 
@@ -15,5 +15,13 @@ describe("when the mention picker is offered", () => {
   it("never on a client's card in a comment they will read", () => {
     // The one that matters: this is the case where a name leaks.
     expect(mentionsAllowed(true, false)).toBe(false);
+  });
+});
+
+describe("when the doc-page picker is offered", () => {
+  it("allows internal tasks and internal notes on client tasks, blocks public client comments", () => {
+    expect(docLinksAllowed(false, false)).toBe(true);
+    expect(docLinksAllowed(true, true)).toBe(true);
+    expect(docLinksAllowed(true, false)).toBe(false);
   });
 });

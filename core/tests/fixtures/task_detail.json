@@ -353,5 +353,15 @@
         }
       }
     ]
-  }
+  },
+  "pages": [
+    {
+      "pageId": "pg1",
+      "title": "Architecture",
+      "ownerKind": "space",
+      "ownerId": "sp1",
+      "path": "Command and control",
+      "url": "/tasks?doc=space:sp1\u0026page=pg1"
+    }
+  ]
 }

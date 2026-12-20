@@ -640,3 +640,116 @@ func (r *DocRepository) PageBacklinks(orgID, pageID string) ([]domain.DocBacklin
 	}
 	return out, nil
 }
+
+// SearchPages lists or searches non-deleted documentation pages within orgID,
+// returning live titles, breadcrumb paths, and canonical URLs.
+func (r *DocRepository) SearchPages(orgID, q string, ids []string, limit int) ([]domain.DocPageHit, error) {
+	out := []domain.DocPageHit{}
+	if orgID == "" {
+		return out, nil
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	type row struct {
+		ID, Title, OwnerKind, OwnerID, OwnerName string
+	}
+	where := `p.org_id = @org AND d.org_id = @org AND p.deleted_at IS NULL`
+	order := `p.updated_at DESC, length(p.title), p.title`
+	args := []any{sql.Named("org", orgID), sql.Named("limit", limit)}
+	if len(ids) > 0 {
+		where += ` AND p.id IN @ids`
+		args = append(args, sql.Named("ids", ids))
+	} else if trimmed := strings.TrimSpace(q); trimmed != "" {
+		pat := "%" + escapeLike(trimmed) + "%"
+		where += ` AND (p.title ILIKE @pat OR COALESCE(sp.name, f.name, l.name, '') ILIKE @pat)`
+		order = `CASE WHEN p.title ILIKE @pat THEN 0 ELSE 1 END, ` + order
+		args = append(args, sql.Named("pat", pat))
+	}
+	var rows []row
+	err := r.db.Raw(`
+		SELECT p.id, p.title, d.owner_kind, d.owner_id,
+		       COALESCE(sp.name, f.name, l.name, '') AS owner_name
+		FROM doc_pages p
+		JOIN docs d ON d.id = p.doc_id
+		LEFT JOIN task_spaces sp ON d.owner_kind = 'space' AND sp.id = d.owner_id
+		LEFT JOIN task_folders f ON d.owner_kind = 'folder' AND f.id = d.owner_id
+		LEFT JOIN task_lists l ON d.owner_kind = 'list' AND l.id = d.owner_id
+		WHERE `+where+`
+		ORDER BY `+order+`
+		LIMIT @limit`, args...).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	pageIDs := make([]string, len(rows))
+	for i, x := range rows {
+		pageIDs[i] = x.ID
+	}
+	crumbs := r.Breadcrumbs(pageIDs)
+	for _, x := range rows {
+		parts := make([]string, 0, len(crumbs[x.ID])+1)
+		if x.OwnerName != "" {
+			parts = append(parts, x.OwnerName)
+		}
+		for _, c := range crumbs[x.ID] {
+			if c.Title != "" {
+				parts = append(parts, c.Title)
+			}
+		}
+		kind := domain.DocOwnerKind(x.OwnerKind)
+		out = append(out, domain.DocPageHit{
+			ID:        x.ID,
+			Title:     x.Title,
+			OwnerKind: kind,
+			OwnerID:   x.OwnerID,
+			OwnerName: x.OwnerName,
+			Path:      strings.Join(parts, " › "),
+			URL:       domain.DocPageURL(kind, x.OwnerID, x.ID),
+		})
+	}
+	return out, nil
+}
+
+// LinkedDocPages resolves live page metadata for pageIDs within orgID,
+// preserving the caller's order and omitting trashed or cross-org pages.
+func (r *DocRepository) LinkedDocPages(orgID string, pageIDs []string) ([]domain.TaskDocPage, error) {
+	if orgID == "" || len(pageIDs) == 0 {
+		return nil, nil
+	}
+	unique := make([]string, 0, len(pageIDs))
+	seen := make(map[string]bool, len(pageIDs))
+	for _, id := range pageIDs {
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return nil, nil
+	}
+	hits, err := r.SearchPages(orgID, "", unique, len(unique))
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]domain.DocPageHit, len(hits))
+	for _, h := range hits {
+		byID[h.ID] = h
+	}
+	out := make([]domain.TaskDocPage, 0, len(byID))
+	for _, id := range unique {
+		h, ok := byID[id]
+		if !ok {
+			continue
+		}
+		out = append(out, domain.TaskDocPage{
+			PageID:    h.ID,
+			Title:     h.Title,
+			OwnerKind: string(h.OwnerKind),
+			OwnerID:   h.OwnerID,
+			Path:      h.Path,
+			URL:       h.URL,
+		})
+	}
+	return out, nil
+}

@@ -1398,6 +1398,11 @@ func (s *TaskService) Detail(id string) (*domain.TaskDetail, error) {
 		detail.Git = git
 	}
 	detail.OpenRequests = OpenRequestsOfTasks(s.repo.RequestRepo(), []string{id})[id]
+	if pageIDs := linkedPageIDs(t.Description, comments); len(pageIDs) > 0 {
+		if pages, err := s.repo.LinkedDocPages(t.OrgID, pageIDs); err == nil && len(pages) > 0 {
+			detail.Pages = pages
+		}
+	}
 	// What this card is when it arrived through a client's channel. Guarded on
 	// ProjectID rather than on the fields being non-empty: an internal task must
 	// never be handed a folio, because a folio names a number in a client's
@@ -1429,6 +1434,27 @@ func (s *TaskService) Detail(id string) (*domain.TaskDetail, error) {
 		}
 	}
 	return detail, nil
+}
+
+func linkedPageIDs(description string, comments []domain.TaskCommentResponse) []string {
+	var ids []string
+	seen := map[string]bool{}
+	collect := func(text string) {
+		for _, ref := range domain.ExtractEntityLinks(text) {
+			if ref.Kind == domain.EntityPage && !seen[ref.ID] {
+				seen[ref.ID] = true
+				ids = append(ids, ref.ID)
+			}
+		}
+	}
+	collect(description)
+	for _, c := range comments {
+		if c.Source != "" {
+			continue
+		}
+		collect(c.Body)
+	}
+	return ids
 }
 
 // ─── Tags ─────────────────────────────────────────────────────────────────────

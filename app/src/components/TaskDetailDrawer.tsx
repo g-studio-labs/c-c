@@ -68,12 +68,15 @@ import DatePicker from "@/components/DatePicker";
 import { toISODate, dueDay, dueDatePatch } from "@/lib/month";
 import { useTasksStore } from "@/store/tasks.store";
 import { usePeopleStore } from "@/store/people.store";
-import { mentionsAllowed } from "@/components/markdown/mention-scope";
+import { docLinksAllowed, mentionsAllowed } from "@/components/markdown/mention-scope";
+import type { DocLinkRef } from "@/components/markdown/page-menu";
+import { orgDocPageLinks } from "@/components/docs/doc-links";
+import { docRefFromHref } from "@/components/markdown/card-menu";
+import { openInternalRef } from "@/lib/open-ref";
+import { matchRepoBlobUrl } from "@/lib/repo-links";
 import { useAuthStore } from "@/store/auth.store";
 import { PRIORITIES } from "@/types/task";
-import type { TaskStatus } from "@/types/task";
-import type { TaskComment } from "@/types/task";
-import type { Task } from "@/types/task";
+import type { TaskDocPage, TaskStatus, TaskComment, Task } from "@/types/task";
 import { cn } from "@/lib/utils";
 import { originRef } from "@/lib/motion-origin";
 import { statusTone } from "@/lib/status-color";
@@ -176,12 +179,18 @@ function CommentItem({
   taskId,
   onUpload,
   clientReads,
+  docLinks,
+  docPages,
+  onInternalLink,
 }: {
   comment: TaskComment;
   taskId: string;
   onUpload: (file: File) => Promise<{ url: string; fileName: string } | null>;
   /** Whether this card's thread is one a client can read at all. */
   clientReads: boolean;
+  docLinks?: (query: string) => Promise<DocLinkRef[]>;
+  docPages?: TaskDocPage[];
+  onInternalLink?: (href: string) => boolean;
 }) {
   const { t } = useT();
   const session = useAuthStore((s) => s.session);
@@ -303,6 +312,8 @@ function CommentItem({
             value={draft}
             onChange={setDraft}
             onUpload={onUpload}
+            docLinks={docLinksAllowed(clientReads, c.visibility === "internal") ? docLinks : undefined}
+            onLinkClick={onInternalLink}
             minHeight="4rem"
             autoFocus
           />
@@ -317,7 +328,12 @@ function CommentItem({
           </div>
         </div>
       ) : (
-        <Markdown>{c.body}</Markdown>
+        <Markdown
+          docPages={docLinksAllowed(clientReads, c.visibility === "internal") ? docPages : undefined}
+          onInternalLink={onInternalLink}
+        >
+          {c.body}
+        </Markdown>
       )}
     </div>
   );
@@ -482,6 +498,19 @@ function Content() {
   // choice is one click away. Public by default — the thread on their board and
   // the one here have to be the same conversation, or both are misleading.
   const clientReads = Boolean(task.projectId) && task.visibility !== "internal";
+  const taskDocLinks = useCallback(
+    (q: string) => orgDocPageLinks(task.orgId, q),
+    [task.orgId],
+  );
+  const openTaskLink = useCallback(
+    (href: string) => {
+      if (!openInternalRef(href)) return false;
+      // Docs open behind the full-screen drawer, so leave the drawer when navigating to one.
+      if (docRefFromHref(href) || matchRepoBlobUrl(href)) leave();
+      return true;
+    },
+    [leave],
+  );
   const [commentInternal, setCommentInternal] = useState(false);
   // El hilo, en dos: la conversación y lo que anotaron los agentes.
   const [threadTab, setThreadTab] = useState<"talk" | "notes">("talk");
@@ -631,6 +660,8 @@ function Content() {
                   value={draft}
                   onChange={setDraft}
                   onUpload={upload}
+                  docLinks={clientReads ? undefined : taskDocLinks}
+                  onLinkClick={openTaskLink}
                   minHeight="10rem"
                   autoFocus
                 />
@@ -658,7 +689,12 @@ function Content() {
                 </div>
               </div>
             ) : task.description ? (
-              <Markdown>{task.description}</Markdown>
+              <Markdown
+                docPages={clientReads ? undefined : (detail.pages ?? [])}
+                onInternalLink={openTaskLink}
+              >
+                {task.description}
+              </Markdown>
             ) : (
               <p className="text-sm text-muted-foreground">{t("work:task.noDescription")}</p>
             )}
@@ -964,7 +1000,16 @@ function Content() {
               <p className="text-xs text-muted-foreground">{t("work:task.thread.agentNotesHint")}</p>
             )}
             {(threadTab === "notes" && thread.notes.length > 0 ? thread.notes : thread.talk).map((c) => (
-              <CommentItem key={c.id} comment={c} taskId={task.id} onUpload={upload} clientReads={clientReads} />
+              <CommentItem
+                key={c.id}
+                comment={c}
+                taskId={task.id}
+                onUpload={upload}
+                clientReads={clientReads}
+                docLinks={taskDocLinks}
+                docPages={detail.pages ?? []}
+                onInternalLink={openTaskLink}
+              />
             ))}
 
             <div className="space-y-2">
@@ -987,6 +1032,8 @@ function Content() {
                 // either way. So on a client-visible thread the extension simply
                 // isn't loaded, and `@` stays an ordinary character.
                 people={mentionsAllowed(clientReads, commentInternal) ? people : undefined}
+                docLinks={docLinksAllowed(clientReads, commentInternal) ? taskDocLinks : undefined}
+                onLinkClick={openTaskLink}
                 placeholder={
                   mentionsAllowed(clientReads, commentInternal)
                     ? t("work:task.writeComment")

@@ -523,6 +523,10 @@ func fullTaskDetail(day time.Time) TaskDetail {
 			Summary:  GitSummary{Branches: 1, PRs: 1, Commits: 1, PRBadge: PRStateOpen},
 			Branches: []TaskGitLink{link}, PRs: []TaskGitLink{link}, Commits: []TaskGitLink{link},
 		},
+		Pages: []TaskDocPage{{
+			PageID: "pg1", Title: "Architecture", OwnerKind: "space", OwnerID: "sp1",
+			Path: "Command and control", URL: "/tasks?doc=space:sp1&page=pg1",
+		}},
 	}
 }
 

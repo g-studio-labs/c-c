@@ -299,6 +299,7 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 		r.Post("/decisions/{id}/links", docH.LinkDecision)
 		r.Delete("/decisions/{id}/links/{linkId}", docH.UnlinkDecision)
 		r.Get("/sections", docH.Sections) // ?orgId=&q=
+		r.Get("/pages", docH.Pages)       // ?orgId=&q=&ids=
 		r.Get("/{kind}/{ownerId}", docH.Get)
 		// El guardado entero se queda: una app de una versión anterior lo sigue
 		// usando, y escribe en la pestaña que le corresponde.

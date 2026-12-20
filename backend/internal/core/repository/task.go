@@ -1662,3 +1662,8 @@ func (r *TaskRepository) RequestRepo() *RequestRepository { return NewRequestRep
 func (r *TaskRepository) Decisions(taskID string) ([]domain.DecisionRef, error) {
 	return NewDocRepository(r.db).TaskDecisions(taskID)
 }
+
+// LinkedDocPages resolves same-org doc pages referenced by a task.
+func (r *TaskRepository) LinkedDocPages(orgID string, pageIDs []string) ([]domain.TaskDocPage, error) {
+	return NewDocRepository(r.db).LinkedDocPages(orgID, pageIDs)
+}
