@@ -198,14 +198,131 @@ def release(held):
         os.close(fd)
 
 
+def _chmod_retry(func, path, _exc):
+    # GOMODCACHE directories are read-only (0555) unless -modcacherw was set; make writable before unlinking.
+    for target in (os.path.dirname(path), path):
+        try:
+            os.chmod(target, os.lstat(target).st_mode | stat.S_IRWXU)
+        except OSError:
+            pass
+    func(path)
+
+
 def remove(path):
     try:
         if os.path.isdir(path) and not os.path.islink(path):
-            shutil.rmtree(path, ignore_errors=True)
+            kw = {"onexc": _chmod_retry} if sys.version_info >= (3, 12) else {"onerror": _chmod_retry}
+            try:
+                shutil.rmtree(path, **kw)
+            except OSError:
+                shutil.rmtree(path, ignore_errors=True)
         else:
-            os.unlink(path)
+            try:
+                os.unlink(path)
+            except PermissionError:
+                os.chmod(os.path.dirname(path), os.stat(os.path.dirname(path)).st_mode | stat.S_IRWXU)
+                os.unlink(path)
     except FileNotFoundError:
         pass
+
+
+def cache_units(cache_root):
+    """Sweepable cache entries under /work/cache (go-build, go-mod, bun, npm, xdg)."""
+    found = []
+    if not os.path.isdir(cache_root):
+        return found
+
+    go_build = os.path.join(cache_root, "go-build")
+    for bucket in listdir(go_build):
+        bpath = os.path.join(go_build, bucket)
+        if len(bucket) == 2 and os.path.isdir(bpath):
+            for entry in listdir(bpath):
+                epath = os.path.join(bpath, entry)
+                if os.path.isfile(epath) or os.path.islink(epath):
+                    found.append([epath])
+
+    go_mod = os.path.join(cache_root, "go-mod")
+    if os.path.isdir(go_mod):
+        dl = os.path.join(go_mod, "cache", "download")
+        if os.path.isdir(dl):
+            for here, dirs, _ in os.walk(dl):
+                if os.path.basename(here) == "@v":
+                    found.append([here])
+                    dirs[:] = []
+        for entry in listdir(go_mod):
+            if entry == "cache":
+                continue
+            epath = os.path.join(go_mod, entry)
+            if os.path.isdir(epath):
+                for here, dirs, _ in os.walk(epath):
+                    if "@" in os.path.basename(here):
+                        found.append([here])
+                        dirs[:] = []
+
+    bun = os.path.join(cache_root, "bun")
+    for entry in listdir(bun):
+        epath = os.path.join(bun, entry)
+        if entry.startswith("@") and os.path.isdir(epath):
+            for sub in listdir(epath):
+                found.append([os.path.join(epath, sub)])
+        else:
+            found.append([epath])
+
+    npm = os.path.join(cache_root, "npm")
+    if os.path.isdir(npm):
+        cacache = os.path.join(npm, "_cacache")
+        for sub in ("content-v2", "index-v5"):
+            sdir = os.path.join(cacache, sub)
+            if os.path.isdir(sdir):
+                for here, dirs, files in os.walk(sdir):
+                    for f in files:
+                        found.append([os.path.join(here, f)])
+                    if not dirs and not files:
+                        pass
+        for entry in listdir(npm):
+            if entry != "_cacache":
+                found.append([os.path.join(npm, entry)])
+
+    xdg = os.path.join(cache_root, "xdg")
+    for entry in listdir(xdg):
+        found.append([os.path.join(xdg, entry)])
+
+    return found
+
+
+def reap_stale_pg(dirs, now):
+    """Remove leftover cac-pg* cluster dirs whose postmaster PID is no longer alive."""
+    reaped = []
+    for base in dirs:
+        for entry in listdir(base):
+            if not entry.startswith("cac-pg"):
+                continue
+            path = os.path.join(base, entry)
+            if not os.path.isdir(path):
+                continue
+            pidfile = os.path.join(path, "data", "postmaster.pid")
+            alive = False
+            try:
+                with open(pidfile, encoding="utf-8") as handle:
+                    first = handle.readline().strip()
+                if first.isdigit():
+                    try:
+                        os.kill(int(first), 0)
+                        alive = True
+                    except ProcessLookupError:
+                        alive = False
+                    except PermissionError:
+                        alive = True
+            except OSError:
+                try:
+                    if now - os.stat(path).st_mtime < 60:
+                        alive = True
+                except OSError:
+                    pass
+            if not alive:
+                remove(path)
+                reaped.append(path)
+    return reaped
 
 
 def drop_stale_copies(root, keep, stale_days, now):
@@ -230,14 +347,16 @@ def drop_stale_copies(root, keep, stale_days, now):
 class Result:
     dropped: list = field(default_factory=list)
     removed: int = 0
+    cache_removed: int = 0
     freed: int = 0
     percent: int = 0
     recent: int = 0
     busy: list = field(default_factory=list)
 
 
-def sweep(root, keep, high, low, stale_days, disk, now=None, recent_minutes=60, busy_hours=6):
+def sweep(root, keep, high, low, stale_days, disk, now=None, recent_minutes=60, busy_hours=6, pg_dirs=None):
     now = time.time() if now is None else now
+    reap_stale_pg(["/dev/shm", os.path.join(root, "tmp")] if pg_dirs is None else pg_dirs, now)
     result = Result(dropped=drop_stale_copies(root, keep, stale_days, now))
     used, total = disk.usage()
     result.percent = used * 100 // max(total, 1)
@@ -255,10 +374,18 @@ def sweep(root, keep, high, low, stale_days, disk, now=None, recent_minutes=60, 
         goal = low * total // 100
         # A build holding the lock only keeps what it touched lately: it reads
         # the fingerprint of every unit it uses when it starts.
-        candidates = [(u, recent_minutes * 60) for u in units(list(taken))]
-        candidates += [(u, busy_hours * 3600) for u in units([os.path.join(target, b) for b in result.busy])]
+        candidates = [(u, recent_minutes * 60, "target") for u in units(list(taken))]
+        candidates += [(u, busy_hours * 3600, "target") for u in units([os.path.join(target, b) for b in result.busy])]
+        seen = set()
+        for paths in cache_units(os.path.join(root, "cache")):
+            size, newest = 0, 0.0
+            for p in paths:
+                s, n = size_of(p, seen)
+                size += s
+                newest = max(newest, n)
+            candidates.append(((newest, size, paths), recent_minutes * 60, "cache"))
         candidates.sort(key=lambda c: c[0][0])
-        for (newest, size, paths), grace in candidates:
+        for (newest, size, paths), grace, kind in candidates:
             if used - result.freed <= goal:
                 break
             if now - newest < grace:
@@ -266,14 +393,17 @@ def sweep(root, keep, high, low, stale_days, disk, now=None, recent_minutes=60, 
                 continue
             for p in paths:
                 remove(p)
-            parent = os.path.dirname(paths[-1])
-            if os.path.basename(os.path.dirname(parent)) == "build":
-                try:
-                    os.rmdir(parent)
-                except OSError:
-                    pass
+            if kind == "target":
+                parent = os.path.dirname(paths[-1])
+                if os.path.basename(os.path.dirname(parent)) == "build":
+                    try:
+                        os.rmdir(parent)
+                    except OSError:
+                        pass
+                result.removed += 1
+            else:
+                result.cache_removed += 1
             result.freed += size
-            result.removed += 1
     finally:
         for held in taken.values():
             release(held)
@@ -293,10 +423,10 @@ def describe(result, high, recent_minutes=60, busy_hours=6):
         )
     if result.recent:
         lines.append(f"no toqué {result.recent} unidades de target/ usadas en los últimos {recent_minutes} minutos")
-    if result.removed:
+    if result.removed or result.cache_removed:
         lines.append(
-            f"purgué {result.removed} unidades viejas de target/ ({result.freed / 2**30:.1f} GiB); "
-            f"el volumen queda al {result.percent}%"
+            f"swept {result.removed} stale target/ units and {result.cache_removed} cache/ entries ({result.freed / 2**30:.1f} GiB); "
+            f"volume is now at {result.percent}%"
         )
     if result.percent >= high:
         lines.append(f"AVISO: el volumen de la caja está al {result.percent}% y no queda nada que se pueda purgar")

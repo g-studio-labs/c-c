@@ -2881,6 +2881,87 @@ playbooks:
         assert!(verify.contains("mountpoint -q") && verify.contains("rust-box-work"), "la verificación no mira el volumen");
     }
 
+    // No development cache may land on an uncapped volume or node ephemeral disk on gstd:
+    // Go, Bun, npm, and XDG caches must stay inside /work, disposable Postgres must run in RAM-backed /dev/shm,
+    // and toolchain versions must match backend.yml and app.yml (command-and-control-532).
+    #[test]
+    fn the_build_box_provisions_go_bun_postgres_with_bounded_caches() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let dockerfile = std::fs::read_to_string(root.join("infra/build-box/Dockerfile")).unwrap();
+        assert!(!dockerfile.contains("http://apt.postgresql.org"), "pgdg repo must use HTTPS");
+        for needle in [
+            "node_24.x",
+            "nodejs",
+            "https://apt.postgresql.org/pub/repos/apt",
+            "postgresql-18",
+            "postgresql-18-pgvector",
+            "(pg_dropcluster 18 main || true)",
+            "go.dev/dl/go",
+            "bun.sh/install",
+            "/usr/local/bin/with-ephemeral-postgres",
+            "node --version",
+            "go version",
+            "bun --version",
+            "postgres --version",
+            "/usr/share/postgresql/18/extension/vector.control",
+        ] {
+            assert!(dockerfile.contains(needle), "infra/build-box/Dockerfile is missing {needle}");
+        }
+
+        let helper = std::fs::read_to_string(root.join("infra/build-box/with-ephemeral-postgres.sh")).unwrap();
+        for needle in [
+            "--locale=C --encoding=UTF8",
+            "fsync=off",
+            "synchronous_commit=off",
+            "unix_socket_directories",
+            "trap cleanup EXIT",
+            "CAC_WORKTREE",
+            "reap_stale_clusters",
+            "/dev/shm",
+        ] {
+            assert!(helper.contains(needle), "with-ephemeral-postgres.sh is missing {needle}");
+        }
+
+        let docs = k8s_docs(&std::fs::read_to_string(root.join("infra/ansible/roles/build_box/templates/build-box.yaml.j2")).unwrap());
+        let box_ = k8s_doc(&docs, "StatefulSet", "rust-box");
+        let pod = &box_["spec"]["template"]["spec"];
+        assert_eq!(pod["priorityClassName"].as_str(), Some("build-low"));
+
+        let dshm = pod["volumes"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .find(|v| v["name"].as_str() == Some("dshm"))
+            .expect("missing dshm volume for disposable Postgres");
+        assert_eq!(dshm["emptyDir"]["medium"].as_str(), Some("Memory"));
+        assert!(!dshm["emptyDir"]["sizeLimit"].is_null(), "dshm must have a sizeLimit");
+
+        let container = &pod["containers"][0];
+        let mounts = container["volumeMounts"].as_sequence().unwrap();
+        assert!(mounts.iter().any(|m| m["name"].as_str() == Some("dshm") && m["mountPath"].as_str() == Some("/dev/shm")));
+
+        let env = container["env"].as_sequence().unwrap();
+        for var in [
+            "HOME",
+            "CARGO_HOME",
+            "CARGO_TARGET_DIR",
+            "TMPDIR",
+            "GOCACHE",
+            "GOMODCACHE",
+            "GOPATH",
+            "BUN_INSTALL_CACHE_DIR",
+            "npm_config_cache",
+            "XDG_CACHE_HOME",
+        ] {
+            let val = env
+                .iter()
+                .find(|e| e["name"].as_str() == Some(var))
+                .and_then(|e| e["value"].as_str())
+                .unwrap_or_else(|| panic!("build-box container missing env {var}"));
+            assert!(val.starts_with("/work/"), "{var}={val} must stay inside the capped /work volume");
+        }
+    }
+
     // Con el disco del nodo lleno, el kubelet desaloja antes a quien gasta más
     // disco efímero del que pidió y después por prioridad; el 28-nov-2026 se
     // llevó cac-service por delante de la caja (command-and-control-580). El

@@ -101,20 +101,22 @@ def tests_in(path):
         return []
 
 
-def local_plan(changed):
-    """Lo que no es la app nativa corre aquí: la app web/Tauri, su lado Rust,
-    el backend y los hooks. Una línea por suite, en el orden de la puerta."""
+def local_plan(changed, box_full=False):
+    """Suites that run on the local machine, one command per line.
+
+    When box_full is enabled, backend and app run inside the build box instead of locally.
+    """
     steps = []
 
     def touched(*prefixes):
         return any(path.startswith(prefixes) for path in changed)
 
-    if touched("app/") and any(not p.startswith("app/src-tauri/") for p in changed if p.startswith("app/")):
+    if not box_full and touched("app/") and any(not p.startswith("app/src-tauri/") for p in changed if p.startswith("app/")):
         steps.append("cd app && npx tsc --noEmit && bun run test")
-    # La app de Tauri enlaza el core, el MCP y ops por ruta.
+    # Tauri links core, mcp, and ops by path.
     if touched("app/src-tauri/", "core/", "mcp/", "ops/"):
         steps.append("cd app/src-tauri && cargo check --locked")
-    if touched("backend/"):
+    if not box_full and touched("backend/"):
         steps.append("cd backend && go build ./... && go vet ./... && go test -timeout 30m ./...")
     if touched("embedder/"):
         steps.append("cd embedder && uv run --frozen pytest -q")
@@ -124,15 +126,18 @@ def local_plan(changed):
         steps.append("python3 -I scripts/test_changed_plan_test.py")
     if touched("scripts/remote.sh", "scripts/box_sweep"):
         steps.append("python3 -I scripts/box_sweep_test.py")
+    if touched("infra/build-box/"):
+        steps.append("python3 -I infra/build-box/with_ephemeral_postgres_test.py")
     if touched("infra/ansible/roles/disk_alert/"):
         steps.append("python3 -I infra/ansible/roles/disk_alert/files/disk_alert_test.py")
     return steps
 
 
 def main():
+    box_full = "--box-full" in sys.argv or os.environ.get("CAC_BOX_FULL") == "1"
     changed = [line.strip() for line in sys.stdin if line.strip()]
     if "--local" in sys.argv:
-        print("\n".join(local_plan(changed)))
+        print("\n".join(local_plan(changed, box_full=box_full)))
         return
     plan = {name: Crate() for name in CRATES}
     touched = set()
@@ -225,11 +230,29 @@ def main():
             f"{{ {step} 2>&1 | cac_guard{' --expect-tests' if step in guarded else ''}; s=(\"${{PIPESTATUS[@]}}\"); test ${{s[0]}} -eq 0 -a ${{s[1]}} -eq 0; }}"
             for step in steps
         )
-        lines.append(f'echo "== {name}"; (cd {name} && {joined}) || {{ echo "test-changed.sh: FALLÓ {name}" >&2; fail=1; }}')
+        lines.append(
+            f'echo "== {name}"; (cd {name} && {joined}) || {{ s=$?; echo "test-changed.sh: FAILED {name}" >&2; fail=$((fail + 1)); rc=$s; }}'
+        )
+    if box_full and any(p.startswith("backend/") for p in changed):
+        pg_cmd = (
+            "if [ -f ../infra/build-box/with-ephemeral-postgres.sh ]; then "
+            "bash ../infra/build-box/with-ephemeral-postgres.sh go test -race -timeout 30m ./...; "
+            "else with-ephemeral-postgres go test -race -timeout 30m ./...; fi"
+        )
+        lines.append(
+            f'echo "== backend"; (cd backend && go build ./... && go vet ./... && {pg_cmd}) '
+            '|| { s=$?; echo "test-changed.sh: FAILED backend" >&2; fail=$((fail + 1)); rc=$s; }'
+        )
+    if box_full and any(p.startswith("app/") and not p.startswith("app/src-tauri/") for p in changed):
+        lines.append(
+            'echo "== app"; (cd app && bun install --frozen-lockfile && npx tsc --noEmit && TZ=America/Mexico_City bun run test) '
+            '|| { s=$?; echo "test-changed.sh: FAILED app" >&2; fail=$((fail + 1)); rc=$s; }'
+        )
     if lines:
-        lines.insert(0, f"cac_guard() {{ python3 -I -c {shlex.quote(guard_source())} \"$@\"; }}")
-        lines.insert(1, "fail=0")
-        lines.append('exit "$fail"')
+        if any("cac_guard" in l for l in lines):
+            lines.insert(0, f"cac_guard() {{ python3 -I -c {shlex.quote(guard_source())} \"$@\"; }}")
+        lines.insert(1 if any("cac_guard" in l for l in lines) else 0, "fail=0; rc=0")
+        lines.append('if [ "$fail" -eq 1 ]; then exit "$rc"; elif [ "$fail" -gt 1 ]; then exit 1; fi')
     print("\n".join(lines))
 
 

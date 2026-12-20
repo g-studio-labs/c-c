@@ -54,8 +54,8 @@ class Planner(unittest.TestCase):
         with open(os.path.join(self.dir.name, path), "a", encoding="utf-8") as handle:
             handle.write(text)
 
-    def plan(self, *changed, local=False):
-        args = [sys.executable, "-I", PLANNER] + (["--local"] if local else [])
+    def plan(self, *changed, local=False, box_full=False):
+        args = [sys.executable, "-I", PLANNER] + (["--local"] if local else []) + (["--box-full"] if box_full else [])
         out = subprocess.run(args, input="\n".join(changed), capture_output=True, text=True, cwd=self.dir.name, check=True)
         return out.stdout
 
@@ -106,12 +106,30 @@ class Planner(unittest.TestCase):
 
     def test_a_failure_makes_the_whole_run_fail(self):
         plan = self.plan("desktop/src/chat.rs")
-        self.assertIn("fail=1", plan)
+        self.assertIn("fail=$((fail + 1))", plan)
         self.assertIn("PIPESTATUS", plan)
-        self.assertTrue(plan.rstrip().endswith('exit "$fail"'))
+        self.assertIn('exit "$rc"', plan)
 
-    def test_nothing_native_plans_nothing_in_the_box(self):
+    def test_nothing_native_plans_nothing_in_the_box_without_box_full(self):
         self.assertEqual(self.plan("backend/main.go", "app/src/App.tsx").strip(), "")
+
+    def test_box_full_moves_backend_and_app_to_the_box_leaving_only_tauri_local(self):
+        box_plan = self.plan("backend/main.go", "app/src/App.tsx", "app/src-tauri/src/lib.rs", box_full=True)
+        self.assertIn('echo "== backend"', box_plan)
+        self.assertIn("with-ephemeral-postgres", box_plan)
+        self.assertIn("go test -race -timeout 30m ./...", box_plan)
+        self.assertIn('echo "== app"', box_plan)
+        self.assertIn("bun install --frozen-lockfile", box_plan)
+        self.assertIn("npx tsc --noEmit", box_plan)
+        self.assertIn("TZ=America/Mexico_City bun run test", box_plan)
+        local_steps = self.plan("backend/main.go", "app/src/App.tsx", "app/src-tauri/src/lib.rs", local=True, box_full=True).splitlines()
+        self.assertEqual(local_steps, ["cd app/src-tauri && cargo check --locked"])
+
+    def test_build_box_changes_run_ephemeral_postgres_tests_locally(self):
+        self.assertEqual(
+            self.plan("infra/build-box/Dockerfile", local=True).splitlines(),
+            ["python3 -I infra/build-box/with_ephemeral_postgres_test.py"],
+        )
 
     def test_the_rest_runs_here_by_suite(self):
         self.assertEqual(self.plan("app/src/App.tsx", local=True).splitlines(), ["cd app && npx tsc --noEmit && bun run test"])
@@ -262,15 +280,53 @@ class Script(unittest.TestCase):
         self.write("bin/cargo", f'#!/usr/bin/env bash\necho "{line}"\nexit {code}\n')
         os.chmod(os.path.join(self.bin, "cargo"), 0o755)
 
-    def run_script(self, *args):
-        env = {**os.environ, "PATH": self.bin + os.pathsep + os.environ["PATH"]}
+    def run_script(self, *args, extra_env=None):
+        env = {**os.environ, "PATH": self.bin + os.pathsep + os.environ["PATH"], **(extra_env or {})}
         return subprocess.run(["bash", os.path.join(self.root, "scripts", "test-changed.sh"), *args], cwd=self.root, env=env, capture_output=True, text=True)
+
+    def setup_fake_box_and_gate(self, available=True, full_gate=None, go_code=0, bun_code=0, tsc_code=0):
+        if full_gate is None:
+            full_gate = available
+        # Record whether go/bun/npx were launched locally vs inside remote.sh (CAC_BOX=1).
+        local_log = os.path.join(self.root, "local-ran.log")
+        box_log = os.path.join(self.root, "box-ran.log")
+        remote = os.path.join(self.root, "scripts", "remote.sh")
+        avail_rc = 0 if available else 1
+        full_rc = 0 if full_gate else 1
+        self.write(
+            "scripts/remote.sh",
+            f'#!/usr/bin/env bash\n'
+            f'if [ "${{1:-}}" = "--available" ]; then exit {avail_rc}; fi\n'
+            f'if [ "${{1:-}}" = "--full-gate-available" ]; then exit {full_rc}; fi\n'
+            f'shift\nexport CAC_BOX=1\nexec "$@"\n',
+        )
+        os.chmod(remote, 0o755)
+        self.write(
+            "infra/build-box/with-ephemeral-postgres.sh",
+            '#!/usr/bin/env bash\necho "pg" >> "' + box_log + '"\nexec "$@"\n',
+        )
+        os.chmod(os.path.join(self.root, "infra", "build-box", "with-ephemeral-postgres.sh"), 0o755)
+        for tool, code in (("go", go_code), ("bun", bun_code), ("npx", tsc_code)):
+            self.write(
+                f"bin/{tool}",
+                f'#!/usr/bin/env bash\n'
+                f'if [ "${{CAC_BOX:-0}}" = "1" ]; then echo "{tool} $*" >> "{box_log}"; else echo "{tool} $*" >> "{local_log}"; fi\n'
+                f'exit {code}\n',
+            )
+            os.chmod(os.path.join(self.bin, tool), 0o755)
+        self.write("scripts/box_sweep_test.py", "import sys\nsys.exit(0)\n")
+        self.write("infra/build-box/with_ephemeral_postgres_test.py", "import sys\nsys.exit(0)\n")
+        self.write("backend/go.mod", "module test\n")
+        self.write("app/package.json", "{}\n")
+        self.git("add", ".")
+        self.git("-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-qm", "gate")
+        return local_log, box_log
 
     def test_a_failing_local_suite_fails_the_script_and_names_it(self):
         self.write(".claude/hooks/hooks_test.py", "import sys\nsys.exit(1)\n")
         done = self.run_script()
         self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("FALLÓ", done.stderr)
+        self.assertIn("FAILED", done.stderr)
         self.assertIn("hooks_test.py", done.stderr)
 
     def test_a_green_local_suite_exits_zero(self):
@@ -289,7 +345,7 @@ class Script(unittest.TestCase):
         self.fake_cargo(101, "error: nope")
         done = self.run_script()
         self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("FALLÓ", done.stderr)
+        self.assertIn("FAILED", done.stderr)
 
     def test_a_failing_crate_with_quiet_output_still_fails_under_all(self):
         self.fake_cargo(101, "nothing the filter keeps")
@@ -304,7 +360,86 @@ class Script(unittest.TestCase):
     def test_an_unknown_since_reference_is_an_error_not_nothing_to_test(self):
         done = self.run_script("--since", "no-such-ref")
         self.assertNotEqual(done.returncode, 0)
-        self.assertNotIn("nada que probar", done.stdout)
+        self.assertNotIn("nothing to test", done.stdout)
+
+    def test_backend_and_app_dispatch_to_box_without_running_locally(self):
+        local_log, box_log = self.setup_fake_box_and_gate(available=True)
+        self.write("backend/main.go", "package main\n")
+        self.write("app/src/App.tsx", "export const A = 1;\n")
+        done = self.run_script("--since", "HEAD~1", extra_env={"CI": "", "CAC_TEST_BOX": "auto"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertFalse(os.path.exists(local_log), "go/vitest ran locally instead of in the box")
+        with open(box_log, encoding="utf-8") as handle:
+            ran = handle.read()
+        self.assertIn("pg", ran)
+        self.assertIn("go test -race -timeout 30m ./...", ran)
+        self.assertIn("bun install --frozen-lockfile", ran)
+        self.assertIn("npx tsc --noEmit", ran)
+        self.assertIn("bun run test", ran)
+
+    def test_backend_and_app_fall_back_cleanly_when_box_offline(self):
+        local_log, box_log = self.setup_fake_box_and_gate(available=False)
+        self.write("backend/main.go", "package main\n")
+        self.write("app/src/App.tsx", "export const A = 1;\n")
+        done = self.run_script("--since", "HEAD~1", extra_env={"CI": "", "CAC_TEST_BOX": "auto"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertFalse(os.path.exists(box_log))
+        with open(local_log, encoding="utf-8") as handle:
+            ran = handle.read()
+        self.assertIn("go test -timeout 30m ./...", ran)
+        self.assertIn("bun run test", ran)
+
+    def test_box_single_suite_failure_preserves_exit_code_and_names_only_failed_suite(self):
+        self.setup_fake_box_and_gate(available=True, go_code=3, bun_code=0, tsc_code=0)
+        self.write("backend/main.go", "package main\n")
+        self.write("app/src/App.tsx", "export const A = 1;\n")
+        done = self.run_script("--box")
+        self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
+        self.assertIn("box: backend", done.stderr)
+        self.assertNotIn("box: app", done.stderr)
+
+    def test_box_app_failure_preserves_exit_code_and_names_app(self):
+        self.setup_fake_box_and_gate(available=True, go_code=0, bun_code=4, tsc_code=0)
+        self.write("backend/main.go", "package main\n")
+        self.write("app/src/App.tsx", "export const A = 1;\n")
+        done = self.run_script("--box")
+        self.assertEqual(done.returncode, 4, done.stdout + done.stderr)
+        self.assertIn("box: app", done.stderr)
+        self.assertNotIn("box: backend", done.stderr)
+
+    def test_box_multiple_suite_failures_name_every_failed_suite(self):
+        self.setup_fake_box_and_gate(available=True, go_code=2, bun_code=5, tsc_code=0)
+        self.write("backend/main.go", "package main\n")
+        self.write("app/src/App.tsx", "export const A = 1;\n")
+        done = self.run_script("--box")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("box: backend", done.stderr)
+        self.assertIn("box: app", done.stderr)
+
+    def test_rust_only_box_falls_back_backend_app_locally_in_auto_mode(self):
+        local_log, box_log = self.setup_fake_box_and_gate(available=True, full_gate=False)
+        self.fake_cargo(0, "test result: ok. 1 passed")
+        self.write("app/src-tauri/Cargo.toml", "")
+        self.write("core/src/lib.rs", "pub fn changed() {}\n")
+        self.write("backend/main.go", "package main\n")
+        self.write("app/src/App.tsx", "export const A = 1;\n")
+        done = self.run_script("--since", "HEAD~1", extra_env={"CI": "", "CAC_TEST_BOX": "auto"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        with open(local_log, encoding="utf-8") as handle:
+            local_ran = handle.read()
+        self.assertIn("go test -timeout 30m ./...", local_ran)
+        self.assertIn("bun run test", local_ran)
+        self.assertFalse(os.path.exists(box_log))
+        self.assertIn("== core", done.stdout)
+
+    def test_explicit_box_fails_loudly_when_full_gate_not_provisioned(self):
+        local_log, box_log = self.setup_fake_box_and_gate(available=True, full_gate=False)
+        self.write("backend/main.go", "package main\n")
+        done = self.run_script("--box")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("not provisioned", done.stderr)
+        self.assertFalse(os.path.exists(local_log))
+        self.assertFalse(os.path.exists(box_log))
 
 
 if __name__ == "__main__":
