@@ -18,6 +18,7 @@ mod members;
 pub(crate) mod pickers;
 pub mod received;
 mod shares;
+mod skills;
 mod spaces;
 
 pub use github::OpenRepoActivity;
@@ -94,6 +95,7 @@ pub struct OrgView {
     meetings: meetings::MeetingsTab,
     authority: authority::AuthorityTab,
     shares: shares::SharesTab,
+    skills: skills::SkillsTab,
     github: github::GitHubTab,
     basecamp: basecamp::BasecampTab,
     integrations: integrations::IntegrationsTab,
@@ -197,6 +199,7 @@ impl OrgView {
             meetings: Default::default(),
             authority: Default::default(),
             shares: Default::default(),
+            skills: skills::SkillsTab::new(window, cx),
             github: Default::default(),
             basecamp: Default::default(),
             integrations: Default::default(),
@@ -261,6 +264,7 @@ impl OrgView {
         self.meetings = Default::default();
         self.authority = Default::default();
         self.shares = Default::default();
+        self.skills.reset_for_org(window, cx);
         self.github = Default::default();
         self.basecamp = Default::default();
         self.integrations = Default::default();
@@ -418,10 +422,12 @@ impl OrgView {
             })
     }
 
-    fn render_tabs(&self, manage: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_tabs(&self, org_id: &str, manage: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (border, primary, muted, foreground) = (theme.border, theme.primary, theme.muted_foreground, theme.foreground);
         let spaces = Self::current_spaces(cx).map(|spaces| spaces.len());
+        let skills_state = &Backend::snapshot(cx).read(cx).org_skills;
+        let skills_count = (skills_state.org_id.as_deref() == Some(org_id)).then_some(skills_state.skills.len());
         // Cuentan las pestañas que son listas; al lado de un formulario, un
         // «0» es ruido.
         let count = |tab: OrgTab| match tab {
@@ -429,6 +435,7 @@ impl OrgView {
             OrgTab::Invites => Some(self.invites.len()),
             OrgTab::Spaces => spaces,
             OrgTab::Shares => self.shares.list.as_ref().map(|shares| shares.len()),
+            OrgTab::Skills => skills_count,
             _ => None,
         };
         div().flex().flex_none().flex_wrap().gap_x_4().gap_y_1().border_b_1().border_color(border).children(org_tabs(manage).into_iter().map(|tab| {
@@ -495,6 +502,8 @@ impl Render for OrgView {
                 self.tab = tab;
             }
         }
+        let superadmin = Backend::snapshot(cx).read(cx).session.as_ref().is_some_and(|session| session.superadmin);
+        let can_write_skills = cac_core::can_write_org_skills(&org, superadmin);
         let body = match self.tab {
             OrgTab::Members => self.render_members(&org, manage, cx),
             OrgTab::Invites => self.render_invites(&org, manage, cx),
@@ -506,8 +515,12 @@ impl Render for OrgView {
             OrgTab::Meetings => self.render_meetings(manage, cx),
             OrgTab::Shares => self.render_shares(cx),
             OrgTab::Authority => self.render_authority(manage, cx),
+            OrgTab::Skills => self.render_skills(&org, can_write_skills, cx),
         };
-        let dialog = self.render_delete_dialog(&org, window, cx).or_else(|| self.render_rule_dialog(window, cx));
+        let dialog = self
+            .render_delete_dialog(&org, window, cx)
+            .or_else(|| self.render_rule_dialog(window, cx))
+            .or_else(|| self.render_skill_dialog(window, cx));
         let account_link = self.render_account_link(window, cx);
         div()
             .relative()
@@ -526,7 +539,7 @@ impl Render for OrgView {
                         .leading_sm()
                         .child(self.render_header(&org, manage, cx))
                         .children(self.render_key(cx))
-                        .child(self.render_tabs(manage, cx))
+                        .child(self.render_tabs(&org.id, manage, cx))
                         .children(self.render_notice(cx))
                         .child(body),
                 ),

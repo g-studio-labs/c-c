@@ -196,6 +196,7 @@ impl Core {
         self.notes().clear();
         self.chat().clear();
         self.voice().clear();
+        self.org_skills().clear();
         self.inner.listener.session_changed(None);
     }
 

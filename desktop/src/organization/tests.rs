@@ -1486,3 +1486,397 @@ fn a_rule_replaced_by_someone_else_rereads_the_map_and_closes_the_dialog(cx: &mu
     assert_eq!(rule_writes(&server).len(), 1);
     stop_stream(cx);
 }
+
+fn sample_skill_summary(id: &str, slug: &str, name: &str, space_id: &str, enabled: bool, version: i64) -> serde_json::Value {
+    json!({
+        "id": id,
+        "orgId": "o1",
+        "spaceId": space_id,
+        "slug": slug,
+        "name": name,
+        "description": format!("Instructions for {name}"),
+        "enabled": enabled,
+        "version": version,
+        "renderedSha256": format!("sha-{id}-v{version}"),
+        "decisionIds": ["d1"],
+        "resolvedDecisions": [],
+        "fileCount": 1,
+        "updatedAt": "2026-12-20T00:00:00Z",
+        "createdAt": "2026-12-19T00:00:00Z"
+    })
+}
+
+fn sample_skill_detail(id: &str, slug: &str, name: &str, space_id: &str, enabled: bool, version: i64, effective_version: i64) -> serde_json::Value {
+    json!({
+        "id": id,
+        "orgId": "o1",
+        "spaceId": space_id,
+        "slug": slug,
+        "name": name,
+        "description": format!("Instructions for {name}"),
+        "body": format!("# {name} v{effective_version}\n\n1. Verify every detail."),
+        "enabled": enabled,
+        "version": version,
+        "effectiveVersion": effective_version,
+        "renderedMarkdown": format!("---\nname: {slug}\ndescription: >-\n  Instructions for {name}\n---\n# {name} v{effective_version}\n\n1. Verify every detail.\n"),
+        "renderedSha256": format!("abcdef123456-v{effective_version}"),
+        "decisionIds": ["d1"],
+        "resolvedDecisions": [{
+            "id": "d2",
+            "resolvedFromId": "d1",
+            "title": "Use theme tokens",
+            "body": "Always read desktop/src/theme.rs",
+            "decidedAt": "2026-12-18T12:00:00Z",
+            "superseded": true
+        }],
+        "files": [{ "path": "scripts/check.sh", "content": "#!/bin/sh\necho ok\n" }],
+        "versions": [
+            {
+                "id": "ver-2",
+                "version": 2,
+                "renderedSha256": "abcdef123456-v2",
+                "changeNote": "Added script check",
+                "createdById": "u1",
+                "createdByName": "ana",
+                "createdAt": "2026-12-20T00:00:00Z"
+            },
+            {
+                "id": "ver-1",
+                "version": 1,
+                "renderedSha256": "abcdef123456-v1",
+                "changeNote": "Initial draft",
+                "createdById": "u1",
+                "createdByName": "ana",
+                "createdAt": "2026-12-19T00:00:00Z"
+            }
+        ],
+        "createdById": "u1",
+        "updatedById": "u1",
+        "createdAt": "2026-12-19T00:00:00Z",
+        "updatedAt": "2026-12-20T00:00:00Z"
+    })
+}
+
+fn open_org_skills(server: FakeServer, cx: &mut TestAppContext) -> (FakeServer, AnyWindowHandle) {
+    server.install(cx);
+    cx.update(|cx| cx.set_global(crate::lang::SystemLanguage(Some("en_US.UTF-8".into()))));
+    let window = open_sized(1200., cx);
+    wait_until(cx, "tree loads", |cx| on_screen(window, "tree-a", cx));
+    click(window, "rail-organization", cx);
+    wait_until(cx, "members load", |cx| on_screen(window, "org-member-u2", cx));
+    click(window, "org-tab-skills", cx);
+    (server, window)
+}
+
+#[gpui_kit::test]
+fn skills_tab_lists_and_inspects_rendered_markdown_files_decisions_and_history(cx: &mut TestAppContext) {
+    let server = org_server("viewer");
+    server.mount(
+        Mock::given(method("GET"))
+            .and(path("/api/v1/orgs/o1/skills"))
+            .respond_with(ok(json!([
+                sample_skill_summary("sk-1", "ux-review", "UX Review", "", true, 2),
+                sample_skill_summary("sk-2", "db-guard", "DB Guard", "a", false, 1),
+            ]))),
+    );
+    server.mount(
+        Mock::given(method("GET"))
+            .and(path("/api/v1/orgs/o1/skills/ux-review"))
+            .and(wiremock::matchers::query_param("version", "1"))
+            .respond_with(ok(sample_skill_detail("sk-1", "ux-review", "UX Review", "", true, 2, 1)))
+            .with_priority(1),
+    );
+    server.mount(
+        Mock::given(method("GET"))
+            .and(path("/api/v1/orgs/o1/skills/ux-review"))
+            .respond_with(ok(sample_skill_detail("sk-1", "ux-review", "UX Review", "", true, 2, 2)))
+            .with_priority(5),
+    );
+
+    let (server, window) = open_org_skills(server, cx);
+    wait_until(cx, "skills list and detail load", |cx| {
+        on_screen(window, "org-skill-card-ux-review", cx) && on_screen(window, "org-skill-detail-name", cx)
+    });
+
+    assert!(on_screen(window, "org-skill-card-db-guard", cx));
+    assert_eq!(label(window, "org-skill-detail-name", cx), "UX Review");
+    assert_eq!(label(window, "org-skill-detail-version", cx), "v2");
+    assert_eq!(label(window, "org-skill-status-ux-review", cx), "Enabled");
+    assert_eq!(label(window, "org-skill-status-db-guard", cx), "Disabled");
+    assert!(on_screen(window, "org-skill-rendered-body", cx));
+
+    click(window, "org-skill-copy-markdown", cx);
+    let copied = cx.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
+    assert!(copied.contains("name: ux-review"), "copied markdown missing frontmatter: {copied}");
+
+    // Filter by search query.
+    type_into(window, "org-skills-search", "guard", cx);
+    wait_until(cx, "search filters skills list", |cx| !on_screen(window, "org-skill-card-ux-review", cx));
+    assert!(on_screen(window, "org-skill-card-db-guard", cx));
+
+    // Inspect decisions and supporting files tab.
+    click(window, "org-skill-tab-parts", cx);
+    wait_until(cx, "decisions and files render", |cx| {
+        on_screen(window, "org-skill-decision-d2", cx) && on_screen(window, "org-skill-file-0", cx)
+    });
+
+    // Inspect historical version v1 and return to latest v2.
+    click(window, "org-skill-tab-history", cx);
+    wait_until(cx, "history versions render", |cx| on_screen(window, "org-skill-inspect-1", cx));
+    click(window, "org-skill-inspect-1", cx);
+    wait_until(cx, "v1 loads", |cx| label(window, "org-skill-detail-version", cx) == "v1");
+    assert!(on_screen(window, "org-skill-back-to-latest", cx));
+    assert!(server.requests().iter().any(|r| r.url.path() == "/api/v1/orgs/o1/skills/ux-review" && r.url.query() == Some("version=1")));
+
+    click(window, "org-skill-back-to-latest", cx);
+    wait_until(cx, "returns to v2", |cx| label(window, "org-skill-detail-version", cx) == "v2");
+    stop_stream(cx);
+}
+
+#[gpui_kit::test]
+fn skills_viewer_is_read_only_while_member_can_write(cx: &mut TestAppContext) {
+    let viewer_server = org_server("viewer");
+    viewer_server.mount(Mock::given(method("GET")).and(path("/api/v1/orgs/o1/skills")).respond_with(ok(json!([
+        sample_skill_summary("sk-1", "ux-review", "UX Review", "", true, 1),
+    ]))));
+    viewer_server.mount(Mock::given(method("GET")).and(path("/api/v1/orgs/o1/skills/ux-review")).respond_with(ok(
+        sample_skill_detail("sk-1", "ux-review", "UX Review", "", true, 1, 1),
+    )));
+
+    let (_server, viewer_window) = open_org_skills(viewer_server, cx);
+    wait_until(cx, "viewer sees skill detail", |cx| on_screen(viewer_window, "org-skill-detail-name", cx));
+    assert!(!on_screen(viewer_window, "org-skills-new", cx));
+    assert!(!on_screen(viewer_window, "org-skill-toggle-enabled", cx));
+    assert!(!on_screen(viewer_window, "org-skill-edit", cx));
+    assert!(!on_screen(viewer_window, "org-skill-delete", cx));
+    stop_stream(cx);
+
+    let member_server = org_server("member");
+    member_server.mount(Mock::given(method("GET")).and(path("/api/v1/orgs/o1/skills")).respond_with(ok(json!([
+        sample_skill_summary("sk-1", "ux-review", "UX Review", "", true, 1),
+    ]))));
+    member_server.mount(Mock::given(method("GET")).and(path("/api/v1/orgs/o1/skills/ux-review")).respond_with(ok(
+        sample_skill_detail("sk-1", "ux-review", "UX Review", "", true, 1, 1),
+    )));
+
+    let (_server, member_window) = open_org_skills(member_server, cx);
+    wait_until(cx, "member sees skill write actions", |cx| on_screen(member_window, "org-skill-detail-name", cx));
+    assert!(on_screen(member_window, "org-skills-new", cx));
+    assert!(on_screen(member_window, "org-skill-toggle-enabled", cx));
+    assert!(on_screen(member_window, "org-skill-edit", cx));
+    assert!(on_screen(member_window, "org-skill-delete", cx));
+    stop_stream(cx);
+}
+
+#[gpui_kit::test]
+fn creating_editing_and_toggling_a_skill_validates_and_sends_expected_payloads(cx: &mut TestAppContext) {
+    let server = org_server("member");
+    server.mount(Mock::given(method("GET")).and(path("/api/v1/orgs/o1/skills")).respond_with(ok(json!([]))).up_to_n_times(1));
+    server.mount(
+        Mock::given(method("GET"))
+            .and(path("/api/v1/orgs/o1/skills"))
+            .respond_with(ok(json!([sample_skill_summary("sk-new", "deploy-check", "Deploy Check", "", true, 1)]))),
+    );
+    server.mount(
+        Mock::given(method("POST"))
+            .and(path("/api/v1/orgs/o1/skills"))
+            .respond_with(ok(sample_skill_detail("sk-new", "deploy-check", "Deploy Check", "", true, 1, 1))),
+    );
+    server.mount(
+        Mock::given(method("PUT"))
+            .and(path("/api/v1/orgs/o1/skills/sk-new"))
+            .respond_with(ok(sample_skill_detail("sk-new", "deploy-check", "Deploy Check v2", "", true, 2, 2))),
+    );
+
+    let (server, window) = open_org_skills(server, cx);
+    wait_until(cx, "empty state renders", |cx| on_screen(window, "org-skills-empty", cx));
+
+    click(window, "org-skills-new", cx);
+    wait_until(cx, "skill dialog opens", |cx| on_screen(window, "org-skill-dialog", cx));
+
+    // Submitting blank shows an explicit validation error and never hits POST.
+    click(window, "org-skill-dialog-submit", cx);
+    wait_until(cx, "validation error appears", |cx| on_screen(window, "org-skill-dialog-error", cx));
+    assert_eq!(count_of(&server, "POST", "/api/v1/orgs/o1/skills"), 0);
+
+    type_into(window, "org-skill-field-name", "Deploy Check", cx);
+    type_into(window, "org-skill-field-description", "Check deploys safely", cx);
+    type_into(window, "org-skill-field-body", "# Steps\n1. Check diff", cx);
+    reveal(window, "org-skill-dialog-scroll", "org-skill-decision-manual", cx);
+    type_into(window, "org-skill-decision-manual", "dec-42", cx);
+    click(window, "org-skill-decision-add-manual", cx);
+    reveal(window, "org-skill-dialog-scroll", "org-skill-file-add", cx);
+    click(window, "org-skill-file-add", cx);
+    wait_until(cx, "file row renders", |cx| on_screen(window, "org-skill-file-row-0", cx));
+    reveal(window, "org-skill-dialog-scroll", "org-skill-field-change-note", cx);
+    type_into(window, "org-skill-field-change-note", "Initial release", cx);
+
+    click(window, "org-skill-dialog-submit", cx);
+    wait_until(cx, "skill is created and dialog closes", |cx| {
+        count_of(&server, "POST", "/api/v1/orgs/o1/skills") == 1 && !on_screen(window, "org-skill-dialog", cx)
+    });
+
+    let post_body: serde_json::Value = server
+        .requests()
+        .into_iter()
+        .find(|r| r.method.as_str() == "POST" && r.url.path() == "/api/v1/orgs/o1/skills")
+        .map(|r| serde_json::from_slice(&r.body).unwrap())
+        .unwrap();
+    assert_eq!(post_body["slug"], "deploy-check");
+    assert_eq!(post_body["name"], "Deploy Check");
+    assert_eq!(post_body["decisionIds"], json!(["dec-42"]));
+    assert_eq!(post_body["files"][0]["path"], "references/notes.md");
+    assert_eq!(post_body["changeNote"], "Initial release");
+
+    wait_until(cx, "created skill detail is visible", |cx| on_screen(window, "org-skill-edit", cx));
+    click(window, "org-skill-edit", cx);
+    wait_until(cx, "edit dialog opens", |cx| on_screen(window, "org-skill-dialog", cx));
+    reveal(window, "org-skill-dialog-scroll", "org-skill-field-change-note", cx);
+    type_into(window, "org-skill-field-change-note", "Second pass", cx);
+    click(window, "org-skill-dialog-submit", cx);
+    wait_until(cx, "skill is updated", |cx| {
+        count_of(&server, "PUT", "/api/v1/orgs/o1/skills/sk-new") == 1 && !on_screen(window, "org-skill-dialog", cx)
+    });
+
+    click(window, "org-skill-toggle-enabled", cx);
+    wait_until(cx, "toggle enabled sends PUT", |_cx| count_of(&server, "PUT", "/api/v1/orgs/o1/skills/sk-new") == 2);
+    let put_bodies: Vec<serde_json::Value> = server
+        .requests()
+        .into_iter()
+        .filter(|r| r.method.as_str() == "PUT" && r.url.path() == "/api/v1/orgs/o1/skills/sk-new")
+        .map(|r| serde_json::from_slice(&r.body).unwrap())
+        .collect();
+    assert_eq!(put_bodies[1], json!({ "enabled": false }));
+    stop_stream(cx);
+}
+
+#[gpui_kit::test]
+fn deleting_a_skill_requires_confirmation_and_cancels_cleanly(cx: &mut TestAppContext) {
+    let server = org_server("admin");
+    server.mount(Mock::given(method("GET")).and(path("/api/v1/orgs/o1/skills")).respond_with(ok(json!([
+        sample_skill_summary("sk-1", "ux-review", "UX Review", "", true, 1),
+    ]))));
+    server.mount(Mock::given(method("GET")).and(path("/api/v1/orgs/o1/skills/ux-review")).respond_with(ok(
+        sample_skill_detail("sk-1", "ux-review", "UX Review", "", true, 1, 1),
+    )));
+    server.mount(Mock::given(method("DELETE")).and(path("/api/v1/orgs/o1/skills/sk-1")).respond_with(ok(json!({ "deleted": true }))));
+
+    let (server, window) = open_org_skills(server, cx);
+    wait_until(cx, "detail renders", |cx| on_screen(window, "org-skill-delete", cx));
+
+    click(window, "org-skill-delete", cx);
+    let (title, body) = cx.pending_prompt().expect("delete ran without confirmation prompt");
+    assert_eq!(title, "Delete UX Review?");
+    assert!(body.contains("ux-review"), "{body}");
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(count_of(&server, "DELETE", "/api/v1/orgs/o1/skills/sk-1"), 0);
+
+    click(window, "org-skill-delete", cx);
+    cx.simulate_prompt_answer("Delete");
+    wait_until(cx, "delete request is sent", |_| count_of(&server, "DELETE", "/api/v1/orgs/o1/skills/sk-1") == 1);
+    stop_stream(cx);
+}
+
+#[gpui_kit::test]
+fn switching_organization_on_skills_tab_never_shows_old_org_skills_and_loads_new_org(cx: &mut TestAppContext) {
+    let server = org_server("admin");
+    let o1_refresh_gate = Gate::default();
+    server.mount(
+        Mock::given(method("GET"))
+            .and(path("/api/v1/orgs/o1/skills"))
+            .respond_with(ok(json!([sample_skill_summary("sk-1", "ux-review", "UX Review", "", true, 1)])))
+            .up_to_n_times(1)
+            .with_priority(1),
+    );
+    server.mount(
+        Mock::given(method("GET"))
+            .and(path("/api/v1/orgs/o1/skills"))
+            .respond_with(o1_refresh_gate.hold(ok(json!([
+                sample_skill_summary("sk-1", "ux-review", "UX Review", "", true, 1),
+            ]))))
+            .with_priority(5),
+    );
+    server.mount(Mock::given(method("GET")).and(path("/api/v1/orgs/o1/skills/ux-review")).respond_with(ok(
+        sample_skill_detail("sk-1", "ux-review", "UX Review", "", true, 1, 1),
+    )));
+
+    let o1_write_gate = Gate::default();
+    server.mount(
+        Mock::given(method("POST"))
+            .and(path("/api/v1/orgs/o1/skills"))
+            .respond_with(o1_write_gate.hold(ok(sample_skill_detail("sk-late", "late-o1", "Late O1", "", true, 1, 1)))),
+    );
+
+    let o2_list_gate = Gate::default();
+    server.mount(
+        Mock::given(method("GET"))
+            .and(path("/api/v1/orgs/o2/skills"))
+            .respond_with(o2_list_gate.hold(ok(json!([
+                sample_skill_summary("sk-o2", "billing-audit", "Billing Audit", "", true, 1),
+            ])))),
+    );
+    server.mount(
+        Mock::given(method("GET"))
+            .and(path("/api/v1/orgs/o2/skills/billing-audit"))
+            .respond_with(ok(sample_skill_detail("sk-o2", "billing-audit", "Billing Audit", "", true, 1, 1))),
+    );
+
+    let (server, window) = open_org_skills(server, cx);
+    wait_until(cx, "o1 skills and detail render", |cx| {
+        on_screen(window, "org-skill-card-ux-review", cx) && on_screen(window, "org-skill-detail-name", cx)
+    });
+    assert_eq!(label(window, "org-skill-detail-name", cx), "UX Review");
+
+    // Start both an in-flight o1 refresh (setting raw_state.loading = true) and an in-flight o1 write.
+    click(window, "org-skills-refresh", cx);
+    wait_until(cx, "o1 refresh is in flight", |_| o1_refresh_gate.held() == 1);
+    cx.update(|cx| {
+        Backend::run(cx, |core| async move {
+            let input = cac_core::OrgSkillInput {
+                slug: "late-o1".into(),
+                name: "Late O1".into(),
+                description: "Late".into(),
+                body: "# Late".into(),
+                ..Default::default()
+            };
+            let _ = core.org_skills().create("o1", &input).await;
+        });
+    });
+    wait_until(cx, "o1 write is in flight", |_| o1_write_gate.held() == 1);
+
+    // Flip current org to o2 while o1's refresh is still loading:
+    // o1's loading must not block o2 from loading, and o1's skills must never show under o2.
+    cx.update(|cx| {
+        assert!(Backend::core(cx).orgs().set_current("o2"));
+    });
+    wait_until(cx, "o2 org title renders and o2 skills request is in flight", |cx| {
+        on_screen(window, "org-page-title", cx)
+            && label(window, "org-page-title", cx) == "Cliente"
+            && o2_list_gate.held() == 1
+    });
+    assert!(on_screen(window, "org-skills-loading", cx));
+    assert!(!on_screen(window, "org-skill-card-ux-review", cx));
+    assert!(!on_screen(window, "org-skill-detail-name", cx));
+
+    // Releasing the in-flight o1 refresh and write must not leak o1 state or reload o1 under o2.
+    let o1_list_hits = server.hits("/api/v1/orgs/o1/skills");
+    o1_refresh_gate.open();
+    o1_write_gate.open();
+    cx.run_until_parked();
+    assert!(on_screen(window, "org-skills-loading", cx));
+    assert!(!on_screen(window, "org-skill-card-ux-review", cx));
+    assert!(!on_screen(window, "org-skill-card-late-o1", cx));
+    assert!(!on_screen(window, "org-skill-detail-name", cx));
+    assert_eq!(server.hits("/api/v1/orgs/o1/skills"), o1_list_hits);
+
+    // Releasing o2's list renders o2's skill and detail cleanly.
+    o2_list_gate.open();
+    wait_until(cx, "o2 skill and detail render", |cx| {
+        on_screen(window, "org-skill-card-billing-audit", cx)
+            && on_screen(window, "org-skill-detail-name", cx)
+            && label(window, "org-skill-detail-name", cx) == "Billing Audit"
+    });
+    assert!(!on_screen(window, "org-skill-card-ux-review", cx));
+    stop_stream(cx);
+}

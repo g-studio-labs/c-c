@@ -17,7 +17,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use cac_core::{
-    Announcement, ApiError, CommsState, InboxState, Config, ConnectionState, Core, CountersState, DocsState, Listener, MyWorkState, NotesState, OrgsState, OverviewState, PlatformState, RequestsState, Session, Storage,
+    Announcement, ApiError, CommsState, InboxState, Config, ConnectionState, Core, CountersState, DocsState, Listener, MyWorkState, NotesState, OrgSkillsState, OrgsState, OverviewState, PlatformState, RequestsState, Session, Storage,
     TaskState, ThreadState, TreeState, VoiceState, WallState,
 };
 use gpui_kit::{App, AppContext, Entity, Global};
@@ -28,6 +28,7 @@ enum CoreEvent {
     Session(Option<Session>),
     MyWork(MyWorkState),
     Orgs(OrgsState),
+    OrgSkills(OrgSkillsState),
     Tree(TreeState),
     Docs(DocsState),
     Notes(NotesState),
@@ -72,6 +73,9 @@ impl Listener for Forwarder {
     }
     fn orgs_changed(&self, state: OrgsState) {
         self.send(CoreEvent::Orgs(state));
+    }
+    fn org_skills_changed(&self, state: OrgSkillsState) {
+        self.send(CoreEvent::OrgSkills(state));
     }
     fn tree_changed(&self, state: TreeState) {
         self.send(CoreEvent::Tree(state));
@@ -136,6 +140,7 @@ pub struct Snapshot {
     pub session: Option<Session>,
     pub my_work: MyWorkState,
     pub orgs: OrgsState,
+    pub org_skills: OrgSkillsState,
     pub tree: TreeState,
     pub docs: DocsState,
     /// Notas: el árbol de páginas personales y la que se lee o se escribe.
@@ -174,6 +179,7 @@ impl Snapshot {
             CoreEvent::Session(session) => self.session = session,
             CoreEvent::MyWork(state) => self.my_work = state,
             CoreEvent::Orgs(state) => self.orgs = state,
+            CoreEvent::OrgSkills(state) => self.org_skills = state,
             CoreEvent::Tree(state) => self.tree = state,
             CoreEvent::Docs(state) => self.docs = state,
             CoreEvent::Notes(state) => self.notes = state,
