@@ -1571,7 +1571,7 @@ mod tests {
         server.mount(get("/api/v1/chat/unread").respond_with(ok(json!([]))));
         server.mount(get("/api/v1/chat/latest").respond_with(ok(json!([]))));
         server.mount(get("/api/v1/dm/").respond_with(ok(json!([
-            { "conversationId": "c1", "orgId": "o1", "userId": "u2", "username": "luis", "unread": 0, "lastMessageAt": "2020-01-05T12:00:00Z",
+            { "conversationId": "c1", "orgId": "o1", "userId": "u2", "username": "luis", "name": "Luis Mora", "unread": 0, "lastMessageAt": "2020-01-05T12:00:00Z",
               "lastBody": "¿vienes?", "lastAuthorId": "u2", "otherReadAt": "2020-01-05T12:00:01Z" },
         ]))));
         server.mount(get("/api/v1/users/search").respond_with(ok(json!([
@@ -1894,12 +1894,13 @@ mod tests {
         enter(window, Conversation::Direct { conversation_id: "c1".into() }, cx);
         wait_until(cx, "se pintan los mensajes", |cx| on_screen(window, "thread-line-d3", cx));
 
-        assert_eq!(label(window, "conversation-title", cx), "luis");
+        assert_eq!(label(window, "conversation-title", cx), "Luis Mora");
         assert!(on_screen(window, "conversation-private", cx) && !on_screen(window, "conversation-tabs", cx) && !on_screen(window, "conversation-around", cx));
+        assert_eq!(label(window, "thread-author-d2", cx), "Luis Mora");
         assert_eq!(label(window, "thread-ticks-d1", cx), "Leído");
         assert_eq!(label(window, "thread-ticks-d3", cx), "Enviado");
         assert!(!on_screen(window, "thread-ticks-d2", cx), "palomitas en lo que escribió el otro");
-        assert_eq!(label(window, "thread-composer", cx), "Escríbele a luis");
+        assert_eq!(label(window, "thread-composer", cx), "Escríbele a Luis Mora");
 
         *talk.lock().unwrap() = Vec::new();
         refresh(cx);

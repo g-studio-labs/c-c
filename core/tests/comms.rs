@@ -136,7 +136,9 @@ fn both_orgs_latest() -> Value {
 }
 
 fn both_orgs_dms() -> Value {
-    json!([dm("c1", "o1", "luis", 2, "¿vienes?", "u-luis"), dm("c9", "o2", "zoe", 500, "de otra organización", "u-zoe")])
+    let mut first = dm("c1", "o1", "luis", 2, "¿vienes?", "u-luis");
+    first["name"] = json!("Luis Mora");
+    json!([first, dm("c9", "o2", "zoe", 500, "de otra organización", "u-zoe")])
 }
 
 /// Un stream que entrega esos eventos una vez, cuando la prueba abre la
@@ -230,6 +232,7 @@ async fn the_list_is_the_organizations_and_nobody_elses() {
     let panel = rig.core.comms().panel("", Locale::Es, &now);
     assert_eq!((panel.channels.badge.as_deref(), panel.directs.badge.as_deref()), (Some("4"), Some("2")));
     assert_eq!(panel.channels.rows[1].preview.as_deref(), Some("Luis Mora: ¿sale hoy?"));
+    assert_eq!(panel.directs.rows[0].name, "Luis Mora");
     assert_eq!(rig.core.counters().state().comms, Some(6));
     rig.core.stream().stop();
 }

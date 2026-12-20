@@ -55,7 +55,13 @@ case "$(uname -s)" in
     asset="livekit_${VERSION}_windows_amd64.zip"
     curl -fsSL --retry 3 -o "$work/$asset" "$base/$asset"
     verify "$work/$asset" "$SHA256_WINDOWS_AMD64"
-    unzip -q "$work/$asset" -d "$work"
+    if command -v unzip >/dev/null 2>&1; then
+      unzip -q "$work/$asset" -d "$work"
+    elif [ -x /c/Windows/System32/tar.exe ]; then
+      /c/Windows/System32/tar.exe -xf "$(cygpath -w "$work/$asset")" -C "$(cygpath -w "$work")"
+    else
+      powershell.exe -NoProfile -Command "Expand-Archive -LiteralPath '$(cygpath -w "$work/$asset")' -DestinationPath '$(cygpath -w "$work")' -Force"
+    fi
     cp "$work/livekit-server.exe" "$dest/livekit-server.exe"
     binary=$(cygpath -w "$dest/livekit-server.exe")
     ;;
