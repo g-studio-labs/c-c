@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
@@ -34,6 +35,13 @@ type Object struct {
 	// tal cual: es lo que el navegador necesita para saber qué trozo recibió y
 	// cuánto mide el total.
 	ContentRange string
+}
+
+// ObjectInfo describes one object returned by List.
+type ObjectInfo struct {
+	Key          string
+	LastModified time.Time
+	Size         int64
 }
 
 // New builds an S3 reader. When bucket/region are empty the store is disabled
@@ -137,6 +145,32 @@ func (s *Store) GetRange(ctx context.Context, key, rng string) (*Object, error) 
 	return obj, nil
 }
 
+// List returns all objects in the bucket whose key starts with prefix.
+func (s *Store) List(ctx context.Context, prefix string) ([]ObjectInfo, error) {
+	if !s.Enabled() {
+		return nil, ErrDisabled
+	}
+	p := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{
+		Bucket: aws.String(s.bucket),
+		Prefix: aws.String(prefix),
+	})
+	var out []ObjectInfo
+	for p.HasMorePages() {
+		page, err := p.NextPage(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("mediastore: list %s: %w", prefix, err)
+		}
+		for _, obj := range page.Contents {
+			out = append(out, ObjectInfo{
+				Key:          aws.ToString(obj.Key),
+				LastModified: aws.ToTime(obj.LastModified),
+				Size:         aws.ToInt64(obj.Size),
+			})
+		}
+	}
+	return out, nil
+}
+
 // Delete removes objects, one call each.
 //
 // Una grabación son unas pocas pistas más el montaje, así que el lote no
@@ -174,3 +208,7 @@ func (s *Store) Delete(ctx context.Context, keys ...string) error {
 // Cualquier lectura o escritura sobre él revienta a propósito: si una prueba
 // empieza a usarlo de verdad, que se entere.
 func Fake() *Store { return &Store{client: &s3.Client{}, bucket: "fake"} }
+
+func newWithClient(client *s3.Client, bucket string) *Store {
+	return &Store{client: client, bucket: bucket}
+}

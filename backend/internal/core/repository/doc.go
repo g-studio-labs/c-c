@@ -530,6 +530,18 @@ func (r *DocRepository) DeleteAttachment(id string) error {
 	return r.db.Delete(&domain.DocAttachment{}, "id = ?", id).Error
 }
 
+// RestoreCitedAttachments un-deletes soft-deleted attachments cited by a
+// restored document version so RawAttachment serves them again.
+func (r *DocRepository) RestoreCitedAttachments(docID, body string) error {
+	ids := domain.ExtractMediaCitationIDs(body)
+	if len(ids) == 0 {
+		return nil
+	}
+	return r.db.Unscoped().Model(&domain.DocAttachment{}).
+		Where("doc_id = ? AND id IN ? AND deleted_at IS NOT NULL", docID, ids).
+		Update("deleted_at", nil).Error
+}
+
 // Patch cambia los metadatos de un documento, creándolo si aún no había.
 //
 // Crear aquí por la misma razón que `SaveTab`: poner responsable a una lista que

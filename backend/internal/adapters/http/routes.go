@@ -99,6 +99,7 @@ func InitRoutes(db *gorm.DB) *chi.Mux {
 	InitBasecampRoutesWith(r, basecamp)
 	InitCerebroRoutes(db, r)
 	startBasecampRefresher(basecamp)
+	startMediaSweepClock(db)
 	InitActivityRoutes(db, r)
 
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
