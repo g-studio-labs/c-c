@@ -786,3 +786,31 @@ fn the_scope_pill_names_each_kind_of_node() {
     assert_eq!(said(ScopeKind::Space, Locale::Es), "Espacio");
     assert_eq!(said(ScopeKind::List, Locale::Es), "Lista");
 }
+
+#[tokio::test]
+async fn scope_is_forwarded_to_server_and_included_in_ensure_loaded_key() {
+    let rig = rig(vec![]).await;
+    let work = rig.core.my_work();
+
+    work.ensure_loaded(Some("org1".into())).await;
+    work.set_scope(Some(scope(ScopeKind::Space, "sp1", "org1")));
+    work.ensure_loaded(Some("org1".into())).await;
+    work.ensure_loaded(Some("org1".into())).await;
+    work.set_scope(Some(scope(ScopeKind::List, "li1", "org1")));
+    work.ensure_loaded(Some("org1".into())).await;
+    work.set_scope(Some(scope(ScopeKind::Folder, "fo1", "org1")));
+    work.ensure_loaded(Some("org1".into())).await;
+    work.set_scope(None);
+    work.ensure_loaded(Some("org1".into())).await;
+
+    assert_eq!(
+        queries(&rig.server).await,
+        [
+            "orgId=org1&assignee=me&origin=any&limit=200",
+            "orgId=org1&assignee=me&origin=any&spaceId=sp1&limit=200",
+            "orgId=org1&assignee=me&origin=any&listId=li1&limit=200",
+            "orgId=org1&assignee=me&origin=any&limit=200",
+            "orgId=org1&assignee=me&origin=any&limit=200",
+        ]
+    );
+}

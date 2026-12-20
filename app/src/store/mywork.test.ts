@@ -88,13 +88,26 @@ describe("el alcance que pone el árbol", () => {
     expect(Object.keys(despues).sort()).toEqual(Object.keys(guardado).sort());
   });
 
-  it("no cambia la pregunta que se le hace al servidor", async () => {
+  it("forwards spaceId and listId when scoped and omits them when cleared", async () => {
     get.mockResolvedValue({ success: true, data: [] });
     useMyWorkStore.setState({ lens: "assigned", scope: { kind: "list", id: "li-1", name: "Una", orgId: "org-1" } });
     await useMyWorkStore.getState().load("org-1");
-    // El alcance acota en el cliente: la lente sigue siendo la pregunta, y
-    // mandarlo al servidor sería una segunda forma de decir lo mismo.
     expect(String(get.mock.calls[0][0])).toContain("assignee=me");
-    expect(String(get.mock.calls[0][0])).not.toContain("li-1");
+    expect(String(get.mock.calls[0][0])).toContain("listId=li-1");
+    expect(String(get.mock.calls[0][0])).not.toContain("spaceId=");
+
+    get.mockReset();
+    get.mockResolvedValue({ success: true, data: [] });
+    useMyWorkStore.setState({ lens: "all", scope: { kind: "space", id: "sp-1", name: "Space", orgId: "org-1" } });
+    await useMyWorkStore.getState().load("org-1");
+    expect(String(get.mock.calls[0][0])).toContain("spaceId=sp-1");
+    expect(String(get.mock.calls[0][0])).not.toContain("listId=");
+
+    get.mockReset();
+    get.mockResolvedValue({ success: true, data: [] });
+    useMyWorkStore.setState({ lens: "all", scope: null });
+    await useMyWorkStore.getState().load("org-1");
+    expect(String(get.mock.calls[0][0])).not.toContain("spaceId=");
+    expect(String(get.mock.calls[0][0])).not.toContain("listId=");
   });
 });

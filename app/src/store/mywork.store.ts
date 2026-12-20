@@ -242,8 +242,13 @@ export async function connectMyWorkToCore(): Promise<void> {
 }
 
 /** Qué pregunta responde una carga. */
-const keyOf = (orgId: string | null, s: { lens: string; includeClosed: boolean }) =>
-  `${orgId ?? ""}|${s.lens}|${s.includeClosed}`;
+const scopeKey = (scope: Pick<WorkScope, "kind" | "id"> | null | undefined) =>
+  scope ? `${scope.kind}:${scope.id}` : "";
+
+const keyOf = (
+  orgId: string | null,
+  s: { lens: string; includeClosed: boolean; scope?: Pick<WorkScope, "kind" | "id"> | null },
+) => `${orgId ?? ""}|${s.lens}|${s.includeClosed}|${scopeKey(s.scope)}`;
 let temporizador: ReturnType<typeof setTimeout> | null = null;
 
 export const useMyWorkStore = create<MyWorkState>()(
@@ -302,18 +307,30 @@ export const useMyWorkStore = create<MyWorkState>()(
         const { scope } = get();
         if (scope && scope.orgId !== orgId) set({ scope: null });
         set({ orgId, loading: true, error: null });
+        const asked = {
+          lens: get().lens,
+          includeClosed: get().includeClosed,
+          scope: get().scope,
+        };
         try {
+          const scopeQuery =
+            asked.scope?.kind === "space"
+              ? `spaceId=${encodeURIComponent(asked.scope.id)}`
+              : asked.scope?.kind === "list"
+                ? `listId=${encodeURIComponent(asked.scope.id)}`
+                : "";
           const partes = [
             orgId ? `orgId=${orgId}` : "",
-            LENS_QUERY[get().lens],
-            get().includeClosed ? "status=all" : "",
+            LENS_QUERY[asked.lens],
+            asked.includeClosed ? "status=all" : "",
+            scopeQuery,
             "limit=200",
           ].filter(Boolean);
           const res = await api.get<APIResponse<OpenTask[]>>(
             `/api/v1/tasks/?${partes.join("&")}`,
             true,
           );
-          set({ tasks: res.data ?? [], loading: false, loadedKey: keyOf(orgId, get()) });
+          set({ tasks: res.data ?? [], loading: false, loadedKey: keyOf(orgId, asked) });
         } catch (e) {
           set({ error: String(e), loading: false, tasks: [] });
         }

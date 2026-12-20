@@ -59,9 +59,27 @@ describe("entrar en Mi trabajo", () => {
   it("con las tareas ya cargadas para esa pregunta, no las vuelve a pedir", async () => {
     const { api } = await import("@/lib/api");
     vi.mocked(api.get).mockClear();
-    useMyWorkStore.setState({ lens: "all", includeClosed: false, loadedKey: "org-1|all|false" } as never);
+    useMyWorkStore.setState({ lens: "all", includeClosed: false, loadedKey: "org-1|all|false|list:l-1" } as never);
     mount();
     expect(vi.mocked(api.get).mock.calls.map((c) => String(c[0])).filter((p) => p.startsWith("/api/v1/tasks/?"))).toEqual([]);
+  });
+
+  it("reloads from the server when scope changes or clears", async () => {
+    const { api } = await import("@/lib/api");
+    vi.mocked(api.get).mockClear();
+    useMyWorkStore.setState({
+      lens: "all",
+      includeClosed: false,
+      scope: { kind: "space", id: "sp-1", name: "Command", orgId: "org-1" },
+      loadedKey: "org-1|all|false|space:sp-1",
+    } as never);
+    mount();
+    expect(vi.mocked(api.get).mock.calls.map((c) => String(c[0])).filter((p) => p.startsWith("/api/v1/tasks/?"))).toEqual([]);
+
+    fireEvent.click(screen.getByTitle("Show everything again"));
+    const urls = vi.mocked(api.get).mock.calls.map((c) => String(c[0])).filter((p) => p.startsWith("/api/v1/tasks/?"));
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).not.toContain("spaceId=");
   });
 });
 

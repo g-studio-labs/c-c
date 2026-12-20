@@ -378,5 +378,14 @@
   "zip-encrypted": "This ZIP archive is encrypted and cannot be opened inside cac. Download the full archive to open it on your device.",
   "zip-corrupt": "This ZIP archive is invalid or corrupted and cannot be opened inside cac. You can still download the original file.",
   "zip-busy": "Too many archive extractions are in progress. Try again in a moment.",
-  "invalid-index": "That archive entry could not be found."
+  "invalid-index": "That archive entry could not be found.",
+  "invalid-group-by": "That grouping isn't valid (use skillVersion, harnessAgent, or harnessVersion).",
+  "invalid-skill-version": "That skill version filter isn't valid.",
+  "invalid-harness-version": "That harness version filter isn't valid.",
+  "invalid-harness-agent": "That harness agent filter isn't valid.",
+  "basecamp-catchup-bad-status": "That catch-up status isn't valid (use pending, answered, or no_reply_needed).",
+  "org-skill-invalid": "The organization skill details aren't valid.",
+  "org-skill-slug-taken": "A skill with that slug already exists in this organization.",
+  "org-skill-invalid-version": "The skill version must be a positive integer.",
+  "bad-query": "One of the query parameters isn't valid."
 }

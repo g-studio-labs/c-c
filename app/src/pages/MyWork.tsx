@@ -237,11 +237,12 @@ export default function MyWork() {
   const viewBar = useSlidingIndicator<HTMLSpanElement>(view);
   useEffect(() => {
     ensureLoaded(orgId).catch(() => {});
-  }, [ensureLoaded, orgId, lens, includeClosed]);
+  }, [ensureLoaded, orgId, lens, includeClosed, scope?.kind, scope?.id]);
 
-  // Narrowed in the client rather than re-asked: every row already says which
-  // space and list it is in, so pointing the same answer at a smaller part of
-  // it costs nothing and keeps the tree instant.
+  // Space and list scopes re-ask the server (`spaceId` / `listId`) so active
+  // tasks inside the chosen scope are never evicted by completed work in other
+  // spaces; this client-side filter keeps the view consistent during reloads
+  // and handles scopes (such as folders) that aggregate multiple lists locally.
   const visible = useMemo(() => {
     if (!scope) return tasks;
     return tasks.filter((t) =>

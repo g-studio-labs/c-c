@@ -378,5 +378,14 @@
   "zip-encrypted": "Este archivo ZIP está cifrado y no se puede abrir dentro de cac. Descarga el archivo completo para abrirlo en tu equipo.",
   "zip-corrupt": "Este archivo ZIP no es válido o está dañado y no se puede abrir dentro de cac. Aún puedes descargar el archivo original.",
   "zip-busy": "Hay demasiadas extracciones en curso. Prueba de nuevo en un momento.",
-  "invalid-index": "No se encontró esa entrada del archivo."
+  "invalid-index": "No se encontró esa entrada del archivo.",
+  "invalid-group-by": "Esa agrupación no es válida (usa skillVersion, harnessAgent o harnessVersion).",
+  "invalid-skill-version": "Ese filtro de versión de skill no es válido.",
+  "invalid-harness-version": "Ese filtro de versión de harness no es válido.",
+  "invalid-harness-agent": "Ese filtro de agente de harness no es válido.",
+  "basecamp-catchup-bad-status": "Ese estado de puesta al día no es válido (usa pending, answered o no_reply_needed).",
+  "org-skill-invalid": "Los datos de la skill de la organización no son válidos.",
+  "org-skill-slug-taken": "Ya existe una skill con ese slug en esta organización.",
+  "org-skill-invalid-version": "La versión de la skill tiene que ser un entero positivo.",
+  "bad-query": "Alguno de los parámetros de la consulta no es válido."
 }

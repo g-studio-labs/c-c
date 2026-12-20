@@ -385,6 +385,8 @@ pub(crate) struct Inner {
     /// Cuántas recargas de «Mi trabajo» se han pedido: la que espera su
     /// respiro sólo carga si sigue siendo la última.
     pub(crate) my_work_reloads: std::sync::atomic::AtomicU64,
+    pub(crate) my_work_turn: std::sync::atomic::AtomicU64,
+    pub(crate) my_work_loading_key: Mutex<Option<(u64, String)>>,
     pub(crate) voice: Mutex<voice::VoiceData>,
     /// Qué entrada a una sala es la vigente: ver `Voice::join_channel`.
     pub(crate) voice_turn: std::sync::atomic::AtomicU64,
@@ -449,6 +451,8 @@ impl Core {
                 connection: Mutex::new(ConnectionState::default()),
                 stream_turn: std::sync::atomic::AtomicU64::new(0),
                 my_work_reloads: std::sync::atomic::AtomicU64::new(0),
+                my_work_turn: std::sync::atomic::AtomicU64::new(0),
+                my_work_loading_key: Mutex::new(None),
                 voice: Mutex::new(voice::VoiceData::default()),
                 voice_turn: std::sync::atomic::AtomicU64::new(0),
                 occupancy_turn: std::sync::atomic::AtomicU64::new(0),

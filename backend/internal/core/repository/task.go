@@ -731,8 +731,10 @@ func (r *TaskRepository) ListOpen(orgIDs []string, superadmin bool, orgID string
 	if !superadmin && len(orgIDs) == 0 {
 		return []domain.OpenTask{}, nil
 	}
-	if limit <= 0 || limit > 200 {
+	if limit <= 0 {
 		limit = 50
+	} else if limit > 500 {
+		limit = 500
 	}
 
 	// The column names are rendered from the state now, so the SQL only has to
@@ -793,6 +795,12 @@ func (r *TaskRepository) ListOpen(orgIDs []string, superadmin bool, orgID string
 	if len(f.Autonomy) > 0 {
 		q = q.Where("t.autonomy IN ?", f.Autonomy)
 	}
+	if f.SpaceID != "" {
+		q = q.Where("sp.id = ?", f.SpaceID)
+	}
+	if f.ListID != "" {
+		q = q.Where("l.id = ?", f.ListID)
+	}
 
 	if !superadmin {
 		q = q.Where("t.org_id IN ?", orgIDs)
@@ -813,7 +821,10 @@ func (r *TaskRepository) ListOpen(orgIDs []string, superadmin bool, orgID string
 	// Sólo se ordenaban bien las que alguien había editado, porque editar
 	// guardaba `normal` crudo (#83).
 	out := []domain.OpenTask{}
-	err := q.Order(`CASE t.priority
+	// Always keep open and in-progress tasks ahead of resolved/closed tasks so
+	// high-priority completed history never evicts active work out of LIMIT.
+	err := q.Order("CASE WHEN t.status IN ('resolved', 'closed') THEN 1 ELSE 0 END").
+		Order(`CASE t.priority
 			WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2
 			WHEN 'low' THEN 3 ELSE 4 END`).
 		Order("t.due_at ASC NULLS LAST").
