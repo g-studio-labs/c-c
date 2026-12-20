@@ -3,7 +3,6 @@ package handler
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -15,7 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/guz-studio/cac/backend/internal/adapters/imageservice"
+	"github.com/guz-studio/cac/backend/internal/adapters/mediacore"
 	"github.com/guz-studio/cac/backend/internal/adapters/mediastore"
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	"github.com/guz-studio/cac/backend/internal/core/service"
@@ -63,30 +62,29 @@ func readFiles(h *docShareHandler, req *http.Request) ([]service.Uploader, int64
 	return ups, total, rec
 }
 
-// recordingImageService: image-service de mentira. Apunta con qué nombre y tipo le
-// llegó cada fichero, y contesta un tipo falso para ver que no se usa.
-type recordingImageService struct {
-	mu    sync.Mutex
-	names []string
+type recordingMediaStore struct {
+	mu   sync.Mutex
+	keys []string
 }
 
-func (f *recordingImageService) start(t *testing.T) *imageservice.Client {
+func (s *recordingMediaStore) Enabled() bool { return s != nil }
+
+func (s *recordingMediaStore) Put(_ context.Context, key, _ string, _ []byte) error {
+	s.mu.Lock()
+	s.keys = append(s.keys, key)
+	s.mu.Unlock()
+	return nil
+}
+
+func startTestMediaCore(t *testing.T) *mediacore.Client {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		file, header, err := r.FormFile("file")
-		if err != nil {
-			http.Error(w, "no file", http.StatusBadRequest)
-			return
-		}
-		data, _ := io.ReadAll(file)
-		f.mu.Lock()
-		f.names = append(f.names, header.Filename)
-		f.mu.Unlock()
-		json.NewEncoder(w).Encode(map[string]any{
-			"id": "docs/d/responses/" + header.Filename, "bytes": len(data), "content_type": "text/html",
-		})
+		w.Header().Set("Content-Type", "image/webp")
+		w.Header().Set("X-Media-Extension", "webp")
+		_, _ = w.Write([]byte("webp"))
 	}))
 	t.Cleanup(srv.Close)
-	return imageservice.New(srv.URL, "test", "key")
+	return mediacore.New(srv.URL)
 }
 
 // Lo que no es de la lista se rechaza por sus bytes, se llame como se llame
@@ -96,8 +94,8 @@ func (f *recordingImageService) start(t *testing.T) *imageservice.Client {
 // Roturas que atrapa: fiarse del Content-Type o de la extensión; quitar el
 // tope de ficheros, el de uno o el de todos juntos.
 func TestOnlyCheckedFilesWithinTheCapsGetThrough(t *testing.T) {
-	images := &recordingImageService{}
-	h := &docShareHandler{limiter: newIngestLimiter(), images: images.start(t)}
+	store := &recordingMediaStore{}
+	h := &docShareHandler{limiter: newIngestLimiter(), media: startTestMediaCore(t), putter: store}
 	for what, data := range map[string][]byte{
 		"html":       []byte("<!doctype html><script>alert(1)</script>"),
 		"svg":        []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`),
@@ -137,8 +135,8 @@ func TestOnlyCheckedFilesWithinTheCapsGetThrough(t *testing.T) {
 	if _, _, rec := readFiles(h, filesRequest(t)); rec.Code != http.StatusBadRequest {
 		t.Errorf("a form without files: %d %s", rec.Code, rec.Body)
 	}
-	if len(images.names) != 0 {
-		t.Fatalf("refused files reached the store: %v", images.names)
+	if len(store.keys) != 0 {
+		t.Fatalf("refused files reached the store: %v", store.keys)
 	}
 }
 
@@ -150,8 +148,8 @@ func TestOnlyCheckedFilesWithinTheCapsGetThrough(t *testing.T) {
 // Roturas que atrapa: subir con el nombre que llega; guardar el Content-Type
 // del navegador o el de image-service; enseñar la ruta.
 func TestAcceptedFilesAreStoredUnderARandomKeyWithTheirCheckedType(t *testing.T) {
-	images := &recordingImageService{}
-	h := &docShareHandler{limiter: newIngestLimiter(), images: images.start(t)}
+	store := &recordingMediaStore{}
+	h := &docShareHandler{limiter: newIngestLimiter(), media: startTestMediaCore(t), putter: store}
 	ups, total, rec := readFiles(h, filesRequest(t,
 		answerPart{"informe.html", "text/html", pdfBytes},
 		answerPart{"../../../etc/portada.png", "application/octet-stream", pngBytes}))
@@ -170,9 +168,10 @@ func TestAcceptedFilesAreStoredUnderARandomKeyWithTheirCheckedType(t *testing.T)
 		stored[1].FileName != "portada.webp" || stored[1].ContentType != "image/webp" {
 		t.Errorf("what is shown: %+v %+v", stored[0], stored[1])
 	}
-	for i, name := range images.names {
-		if strings.Contains(name, "informe") || strings.Contains(name, "portada") || strings.Contains(name, "/") || len(name) < 36 {
-			t.Errorf("file %d went to the store as %q", i, name)
+	for i, key := range store.keys {
+		base := key[strings.LastIndex(key, "/")+1:]
+		if strings.Contains(key, "informe") || strings.Contains(key, "portada") || len(base) < 36 {
+			t.Errorf("file %d went to the store as %q", i, key)
 		}
 	}
 }

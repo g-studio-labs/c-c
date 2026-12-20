@@ -12,7 +12,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"github.com/guz-studio/cac/backend/internal/adapters/imageservice"
 	"github.com/guz-studio/cac/backend/internal/adapters/mediastore"
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	lg "github.com/guz-studio/cac/backend/internal/core/logger"
@@ -332,7 +331,7 @@ func (h *taskHandler) UploadChatAttachment(w http.ResponseWriter, r *http.Reques
 	}
 
 	user, _ := currentUser(r)
-	res, err := storeAttachment(r.Context(), h.images, attachmentUpload{Name: header.Filename, Data: data, Folder: "chat/" + sp.ID})
+	res, err := storeAttachment(r.Context(), h.media, h.store, attachmentUpload{Name: header.Filename, Data: data, Folder: "chat/" + sp.ID})
 	if err != nil {
 		// image-service owns the allowlist; pass its reason through so the person
 		// learns which types are accepted.
@@ -388,14 +387,14 @@ func (h *taskHandler) RawChatAttachment(w http.ResponseWriter, r *http.Request) 
 // 30 MB. Lo comparten los adjuntos de canal y de directos. Si algo falla ya ha
 // contestado, y devuelve false.
 func (h *taskHandler) readUpload(w http.ResponseWriter, r *http.Request) ([]byte, *multipart.FileHeader, bool) {
-	return readUploadWith(h.images, w, r)
+	return readUploadWith(h.media, h.store, w, r)
 }
 
 // readUploadWith: readUpload sin el handler de tareas, para quien sube por su
 // cuenta (el muro).
-func readUploadWith(images *imageservice.Client, w http.ResponseWriter, r *http.Request) ([]byte, *multipart.FileHeader, bool) {
-	if images == nil || !images.Enabled() {
-		SendErrorResponse(w, http.StatusServiceUnavailable, "Attachments unavailable", "image-service-not-configured")
+func readUploadWith(media ImageCompressor, store ObjectPutter, w http.ResponseWriter, r *http.Request) ([]byte, *multipart.FileHeader, bool) {
+	if store == nil || !store.Enabled() {
+		SendErrorResponse(w, http.StatusServiceUnavailable, "Attachments unavailable", "store-disabled")
 		return nil, nil, false
 	}
 	// The server-wide ReadTimeout is tuned for small JSON and would cut a large

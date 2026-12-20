@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/guz-studio/cac/backend/internal/adapters/imageservice"
+	"github.com/guz-studio/cac/backend/internal/adapters/mediacore"
 	"github.com/guz-studio/cac/backend/internal/adapters/mediastore"
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	lg "github.com/guz-studio/cac/backend/internal/core/logger"
@@ -35,13 +35,13 @@ type NoteHandler interface {
 }
 
 type noteHandler struct {
-	svc    *service.NoteService
-	images *imageservice.Client
-	store  *mediastore.Store
+	svc   *service.NoteService
+	media *mediacore.Client
+	store *mediastore.Store
 }
 
-func NewNoteHandler(svc *service.NoteService, images *imageservice.Client, store *mediastore.Store) NoteHandler {
-	return &noteHandler{svc: svc, images: images, store: store}
+func NewNoteHandler(svc *service.NoteService, media *mediacore.Client, store *mediastore.Store) NoteHandler {
+	return &noteHandler{svc: svc, media: media, store: store}
 }
 
 func mapNoteError(w http.ResponseWriter, err error) bool {
@@ -319,8 +319,8 @@ func (h *noteHandler) UploadAttachment(w http.ResponseWriter, r *http.Request) {
 		mapNoteError(w, err)
 		return
 	}
-	if h.images == nil || !h.images.Enabled() {
-		SendErrorResponse(w, http.StatusServiceUnavailable, "Attachments unavailable", "image-service-not-configured")
+	if h.store == nil || !h.store.Enabled() {
+		SendErrorResponse(w, http.StatusServiceUnavailable, "Attachments unavailable", "store-disabled")
 		return
 	}
 	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(attachmentReadWindow)); err != nil {
@@ -349,7 +349,7 @@ func (h *noteHandler) UploadAttachment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := storeAttachment(r.Context(), h.images, attachmentUpload{Name: header.Filename, Data: data, Folder: "notes/" + n.ID})
+	res, err := storeAttachment(r.Context(), h.media, h.store, attachmentUpload{Name: header.Filename, Data: data, Folder: "notes/" + n.ID})
 	if err != nil {
 		SendErrorResponse(w, http.StatusBadRequest, "Upload rejected", err.Error())
 		return

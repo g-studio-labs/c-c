@@ -2026,6 +2026,86 @@ playbooks:
         assert!(verify.contains("NOAUTH") && verify.contains("PONG") && verify.contains("appendonly"), "el verify no prueba la negativa, el PONG o el AOF");
     }
 
+    // media-core replaces Dwit's image-service as an internal stateless service
+    // in the media namespace: zero secrets, non-root user 65532, read-only rootfs,
+    // bounded CPU/memory, ephemeral-storage request with no eviction-triggering
+    // limit (matching gstd disk-pressure guards), ClusterIP only, and
+    // CiliumNetworkPolicy ingress restricted to cac-service in namespace cac plus
+    // host probes.
+    #[test]
+    fn media_core_is_its_own_playbook_with_internal_network_and_bounded_resources() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible");
+        let m = parse_manifest(&std::fs::read_to_string(root.join(MANIFEST_FILE)).unwrap()).unwrap();
+        let k8s = m.playbooks.iter().find(|p| p.id == "k8s").unwrap();
+        assert!(!k8s.vars.iter().any(|v| v.name.starts_with("media_core")), "media-core lives inside k8s");
+
+        let pb = m.playbooks.iter().find(|p| p.id == "media-core").expect("missing media-core playbook");
+        assert_eq!((pb.risk.as_deref(), pb.verify.as_deref(), pb.rollback.as_deref()), (Some(RISK_CHANGE), Some("media-core-verify"), Some("manual")));
+        assert!(pb.vars.iter().all(|v| !v.secret), "media-core must not require secrets");
+        let default_str = |name: &str| {
+            pb.vars.iter().find(|v| v.name == name).and_then(|v| v.default.as_ref()).and_then(|d| d.as_str()).unwrap_or_else(|| panic!("missing {name}"))
+        };
+        assert_eq!(default_str("media_core_image"), "ghcr.io/g-studio-labs/media-core:0.2.0");
+        assert_eq!(default_str("media_core_namespace"), "media");
+
+        let raw_tpl = std::fs::read_to_string(root.join("roles/media_core/templates/media-core.yaml.j2")).unwrap();
+        let rendered = raw_tpl
+            .replace("{{ media_core_namespace }}", "media")
+            .replace("{{ media_core_image }}", "ghcr.io/g-studio-labs/media-core:0.2.0")
+            .replace("{{ media_core_replicas }}", "1")
+            .replace("{{ media_core_concurrency }}", "2")
+            .replace("{{ media_core_cpu_request }}", "100m")
+            .replace("{{ media_core_cpu_limit }}", "2")
+            .replace("{{ media_core_memory_request }}", "256Mi")
+            .replace("{{ media_core_memory_limit }}", "1Gi")
+            .replace("{{ media_core_ephemeral_request }}", "256Mi")
+            .replace("{{ media_core_tmp_size_limit }}", "1200Mi")
+            .replace("{% for client in media_core_allowed_clients %}\n", "")
+            .replace("{% endfor %}\n", "")
+            .replace("{{ client.namespace }}", "cac")
+            .replace("{{ client.app }}", "cac-service");
+        let docs: Vec<serde_yaml::Value> = serde_yaml::Deserializer::from_str(&rendered)
+            .map(|d| serde_yaml::Value::deserialize(d).unwrap())
+            .filter(|v| !v.is_null())
+            .collect();
+
+        let ns = k8s_doc(&docs, "Namespace", "media");
+        assert_eq!(ns["metadata"]["labels"]["pod-security.kubernetes.io/enforce"].as_str(), Some("restricted"));
+
+        let dep = k8s_doc(&docs, "Deployment", "media-core");
+        let pod_spec = &dep["spec"]["template"]["spec"];
+        assert!(pod_spec.get("priorityClassName").is_none(), "media-core must stay at default priority below cac-production");
+        assert_eq!(pod_spec["automountServiceAccountToken"].as_bool(), Some(false));
+        assert_eq!(pod_spec["securityContext"]["runAsNonRoot"].as_bool(), Some(true));
+        assert_eq!(pod_spec["securityContext"]["runAsUser"].as_u64(), Some(65532));
+
+        let c = &pod_spec["containers"][0];
+        assert_eq!(c["securityContext"]["readOnlyRootFilesystem"].as_bool(), Some(true));
+        assert_eq!(c["securityContext"]["allowPrivilegeEscalation"].as_bool(), Some(false));
+        assert!(!c["resources"]["requests"]["ephemeral-storage"].is_null(), "ephemeral-storage request missing");
+        assert!(c["resources"]["limits"]["ephemeral-storage"].is_null(), "ephemeral-storage limit must stay unset under gstd disk-pressure guards");
+        assert!(!c["resources"]["limits"]["cpu"].is_null() && !c["resources"]["limits"]["memory"].is_null());
+        assert_eq!(c["readinessProbe"]["httpGet"]["path"].as_str(), Some("/healthz"));
+        assert_eq!(c["livenessProbe"]["httpGet"]["path"].as_str(), Some("/healthz"));
+        assert_eq!(pod_spec["volumes"][0]["emptyDir"]["sizeLimit"].as_str(), Some("1200Mi"));
+
+        let svc = k8s_doc(&docs, "Service", "media-core");
+        assert_eq!(svc["spec"]["type"].as_str(), Some("ClusterIP"));
+
+        let cnp = k8s_doc(&docs, "CiliumNetworkPolicy", "media-core-ingress");
+        assert_eq!(cnp["spec"]["endpointSelector"]["matchLabels"]["app"].as_str(), Some("media-core"));
+        let ing = cnp["spec"]["ingress"].as_sequence().unwrap();
+        assert_eq!(ing[0]["fromEndpoints"][0]["matchLabels"]["k8s:io.kubernetes.pod.namespace"].as_str(), Some("cac"));
+        assert_eq!(ing[0]["fromEndpoints"][0]["matchLabels"]["app"].as_str(), Some("cac-service"));
+        assert_eq!(ing[1]["fromEntities"][0].as_str(), Some("host"));
+
+        let np = k8s_doc(&docs, "NetworkPolicy", "media-core-no-egress");
+        assert_eq!(np["spec"]["egress"].as_sequence().unwrap().len(), 0);
+
+        let verify = std::fs::read_to_string(root.join("playbooks/media-core-verify.yml")).unwrap();
+        assert!(verify.contains("/healthz") && verify.contains("ClusterIP") && verify.contains("65532"), "verify playbook missing core checks");
+    }
+
     // El runner de GitHub Actions (ARC), como el `dwit-kb` de Dwit: su propio
     // playbook con la GitHub App como secreto, controlador y scale set con la
     // misma versión, un pod por job con dind, y una cuenta de servicio sin
@@ -2193,7 +2273,7 @@ playbooks:
 
         // Las claves que lee cac-service: las mismas que deploy.sh exige.
         let keys = [
-            "DATABASE_URL", "JWT_SECRET_ACCESS", "JWT_SECRET_REFRESH", "IMAGE_SERVICE_URL", "IMAGE_SERVICE_CERT_CN", "IMAGE_SERVICE_API_KEY",
+            "DATABASE_URL", "JWT_SECRET_ACCESS", "JWT_SECRET_REFRESH",
             "REPORTS_MEDIA_BUCKET", "REPORTS_MEDIA_REGION", "REPORTS_MEDIA_ACCESS_KEY_ID", "REPORTS_MEDIA_SECRET_ACCESS_KEY",
             "BACKUPS_BUCKET", "BACKUPS_REGION", "BACKUPS_PREFIX", "BACKUPS_ACCESS_KEY_ID", "BACKUPS_SECRET_ACCESS_KEY",
             "EMAIL_REGION", "EMAIL_FROM", "EMAIL_CONFIGURATION_SET", "EMAIL_ACCESS_KEY_ID", "EMAIL_SECRET_ACCESS_KEY",
@@ -2233,7 +2313,18 @@ playbooks:
             .find(|t| t.get("ansible.builtin.command").and_then(|c| c.as_str()).is_some_and(|c| c.contains("rollout restart")))
             .expect("cac-service no se reinicia al cambiar un secreto");
         let when = serde_yaml::to_string(&restart["when"]).unwrap();
-        assert!(when.contains("cac_secrets is changed"), "cac-service se reinicia aunque nada cambiara");
+        assert!(when.contains("cac_secrets is changed") && when.contains("cac_secrets_prune is changed"), "cac-service restart guard missing secret/prune checks: {when}");
+
+        let prune = tasks
+            .iter()
+            .find(|t| t.get("ansible.builtin.command").and_then(|c| c.get("cmd")).and_then(|c| c.as_str()).is_some_and(|c| c.contains("patch secret cac-secret")))
+            .expect("cac-secrets does not prune retired IMAGE_SERVICE_* keys from .data");
+        let patch_cmd = prune["ansible.builtin.command"]["cmd"].as_str().unwrap();
+        for retired in ["IMAGE_SERVICE_URL", "IMAGE_SERVICE_CERT_CN", "IMAGE_SERVICE_API_KEY"] {
+            assert!(patch_cmd.contains(&format!("\"{retired}\":null")), "prune patch omits {retired}: {patch_cmd}");
+        }
+        let prune_when = serde_yaml::to_string(&prune["when"]).unwrap();
+        assert!(prune_when.contains("not ansible_check_mode") && prune_when.contains("cac_retired_keys"), "prune task missing check-mode or presence guard: {prune_when}");
     }
 
     // En gstd la salida por IPv6 cortaba las capas grandes de GHCR a medias

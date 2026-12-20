@@ -302,6 +302,43 @@ playbooks:
     become: true
     become_password_from: OPS_PASSWORD
 
+  - id: media-core
+    file: playbooks/media-core-site.yml
+    name: Media Core
+    description: >-
+      Stateless internal image compression service (media-core) in the media
+      namespace on Kubernetes, with non-root user 65532, bounded resources,
+      ClusterIP service, and CiliumNetworkPolicy ingress restricted to allowed
+      cluster clients and host probes. Idempotent. Zero secrets.
+    hosts: k8s_control_plane
+    risk: change
+    verify: media-core-verify
+    rollback: manual
+    become: true
+    become_password_from: OPS_PASSWORD
+    vars:
+      - { name: media_core_namespace, description: Kubernetes namespace for media-core., default: media }
+      - { name: media_core_image, description: Container image and tag for media-core., default: "ghcr.io/g-studio-labs/media-core:0.2.0" }
+      - { name: media_core_replicas, description: Number of media-core replicas., default: 1 }
+      - { name: media_core_concurrency, description: Max concurrent image jobs per pod., default: "2" }
+      - { name: media_core_cpu_request, default: "100m" }
+      - { name: media_core_cpu_limit, default: "2" }
+      - { name: media_core_memory_request, default: "256Mi" }
+      - { name: media_core_memory_limit, default: "1Gi" }
+      - { name: media_core_ephemeral_request, default: "256Mi" }
+      - { name: media_core_tmp_size_limit, default: "1200Mi" }
+
+  - id: media-core-verify
+    file: playbooks/media-core-verify.yml
+    name: Verify Media Core
+    description: Verifies media-core rollout, non-root security context, ClusterIP service, network policies, and /healthz. Read-only.
+    hosts: k8s_control_plane
+    risk: read
+    become: true
+    become_password_from: OPS_PASSWORD
+    vars:
+      - { name: media_core_namespace, default: media }
+
   - id: runner
     file: playbooks/runner-site.yml
     name: Runner de GitHub Actions
@@ -493,9 +530,6 @@ playbooks:
       - { name: cac_database_url, secret: true, from: DATABASE_URL }
       - { name: cac_jwt_secret_access, secret: true, from: JWT_SECRET_ACCESS }
       - { name: cac_jwt_secret_refresh, secret: true, from: JWT_SECRET_REFRESH }
-      - { name: cac_image_service_url, secret: true, from: IMAGE_SERVICE_URL }
-      - { name: cac_image_service_cert_cn, secret: true, from: IMAGE_SERVICE_CERT_CN }
-      - { name: cac_image_service_api_key, secret: true, from: IMAGE_SERVICE_API_KEY }
       - { name: cac_reports_media_bucket, secret: true, from: REPORTS_MEDIA_BUCKET }
       - { name: cac_reports_media_region, secret: true, from: REPORTS_MEDIA_REGION }
       - { name: cac_reports_media_access_key_id, secret: true, from: REPORTS_MEDIA_ACCESS_KEY_ID }

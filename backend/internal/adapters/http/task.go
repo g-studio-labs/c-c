@@ -5,7 +5,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/guz-studio/cac/backend/internal/adapters/handler"
-	"github.com/guz-studio/cac/backend/internal/adapters/imageservice"
+	"github.com/guz-studio/cac/backend/internal/adapters/mediacore"
 	"github.com/guz-studio/cac/backend/internal/adapters/mediastore"
 	"github.com/guz-studio/cac/backend/internal/adapters/middleware"
 	"github.com/guz-studio/cac/backend/internal/core/events"
@@ -35,13 +35,9 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 		repository.NewReportProjectRepository(db),
 		repository.NewOrganizationRepository(db),
 	)
-	// Same image-service client as reports: attachments are proxied so its API
-	// key and the bucket never reach the desktop app.
-	images := imageservice.New(
-		repository.GetEnv("IMAGE_SERVICE_URL", ""),
-		repository.GetEnv("IMAGE_SERVICE_CERT_CN", ""),
-		repository.GetEnv("IMAGE_SERVICE_API_KEY", ""),
-	)
+	// media-core compresses image attachments internally; store writes/reads
+	// directly in S3 so no Dwit image-service credentials are needed.
+	media := mediacore.New(repository.GetEnv("MEDIA_CORE_URL", ""))
 	// Same private bucket as report screenshots: attachments are streamed back
 	// through us because the bucket denies anonymous reads.
 	store, err := mediastore.New(
@@ -73,7 +69,7 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 	// fijada avisa al panel «En vivo».
 	pinSvc := service.NewPinService(repository.NewPinRepository(db), hub)
 	docSvc := service.NewDocService(repository.NewDocRepository(db)).WithNotifier(inbox).WithPins(pinSvc)
-	h := handler.NewTaskHandler(svc, channels, chat, dms, taskRepo, images, store, voice, docSvc)
+	h := handler.NewTaskHandler(svc, channels, chat, dms, taskRepo, media, store, voice, docSvc)
 	// Las metas (command-and-control-606): sus piezas son tareas, así que
 	// comparten el servicio y el repositorio de tareas.
 	goals := handler.NewGoalHandler(service.NewGoalService(repository.NewGoalRepository(db, taskRepo), svc).WithNotifier(inbox), h)
@@ -269,7 +265,7 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 
 	// Docs: one markdown overview per space/folder/list, sharing the task
 	// module's image-service client and media store.
-	docH := handler.NewDocHandler(docSvc, images, store)
+	docH := handler.NewDocHandler(docSvc, media, store)
 	// El registro de lo que mordió: cuelga de un nodo y se encuentra por
 	// servidor y por área. Ver domain/incident.go.
 	incH := handler.NewIncidentHandler(
@@ -286,7 +282,7 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 	shareH := handler.WithDocShareImages(handler.NewDocShareHandler(
 		service.NewDocShareService(repository.NewDocShareRepository(db), repository.NewDocRepository(db)).
 			WithEvents(hub, inbox),
-		docSvc, store), images)
+		docSvc, store), media)
 	r.Route("/api/v1/docs", func(r chi.Router) {
 		r.Use(middleware.AuthMiddleware)
 		r.Get("/", docH.Index) // ?orgId= — which nodes have a document
@@ -349,5 +345,5 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 	// Mounted here, not given its own InitRoutes call, so it reuses the
 	// image-service client and media store already built above instead of
 	// constructing a third copy of both from the same env vars.
-	InitNoteRoutes(db, r, images, store)
+	InitNoteRoutes(db, r, media, store)
 }

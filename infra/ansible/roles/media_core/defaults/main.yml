@@ -1,0 +1,14 @@
+---
+media_core_namespace: media
+media_core_image: "ghcr.io/g-studio-labs/media-core:0.2.0"
+media_core_replicas: 1
+media_core_concurrency: "2"
+media_core_cpu_request: "100m"
+media_core_cpu_limit: "2"
+media_core_memory_request: "256Mi"
+media_core_memory_limit: "1Gi"
+media_core_ephemeral_request: "256Mi"
+media_core_tmp_size_limit: "1200Mi"
+media_core_allowed_clients:
+  - namespace: cac
+    app: cac-service

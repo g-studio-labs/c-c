@@ -17,7 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"github.com/guz-studio/cac/backend/internal/adapters/imageservice"
+	"github.com/guz-studio/cac/backend/internal/adapters/mediacore"
 	"github.com/guz-studio/cac/backend/internal/adapters/mediastore"
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	"github.com/guz-studio/cac/backend/internal/core/repository"
@@ -61,7 +61,8 @@ type docShareHandler struct {
 	store   *mediastore.Store
 	bin     fileDeleter
 	src     fileGetter
-	images  *imageservice.Client
+	putter  ObjectPutter
+	media   *mediacore.Client
 	limiter *ingestLimiter
 }
 
@@ -80,18 +81,21 @@ type fileDeleter interface {
 func NewDocShareHandler(svc *service.DocShareService, docs *service.DocService, store *mediastore.Store) DocShareHandler {
 	h := &docShareHandler{svc: svc, docs: docs, store: store, limiter: newIngestLimiter()}
 	if store != nil && store.Enabled() {
-		h.bin, h.src = store, store
+		h.bin, h.src, h.putter = store, store, store
 	} else if store != nil {
 		h.bin = store
 	}
 	return h
 }
 
-// WithImages: el servicio que sube el adjunto de una respuesta. Sin él, una
-// respuesta con fichero contesta 503.
-func WithDocShareImages(h DocShareHandler, images *imageservice.Client) DocShareHandler {
+// WithDocShareImages configures the media-core client (and optional putter)
+// for uploads on shared doc responses.
+func WithDocShareImages(h DocShareHandler, media *mediacore.Client, putter ...ObjectPutter) DocShareHandler {
 	if d, ok := h.(*docShareHandler); ok {
-		d.images = images
+		d.media = media
+		if len(putter) > 0 && putter[0] != nil {
+			d.putter = putter[0]
+		}
 	}
 	return h
 }
@@ -544,8 +548,8 @@ func (h *docShareHandler) formFiles(w http.ResponseWriter, r *http.Request) ([]s
 		}
 		files = append(files, checked{name: domain.CleanAnswerFileName(header.Filename, ct), contentType: ct, data: data})
 	}
-	if h.images == nil || !h.images.Enabled() {
-		SendErrorResponse(w, http.StatusServiceUnavailable, "Files cannot be received right now", "image-service-not-configured")
+	if h.putter == nil || !h.putter.Enabled() {
+		SendErrorResponse(w, http.StatusServiceUnavailable, "Files cannot be received right now", "store-disabled")
 		return nil, 0, false
 	}
 	uploads := make([]service.Uploader, 0, len(files))
@@ -575,7 +579,7 @@ func (h *docShareHandler) storeUpload(r *http.Request, name, contentType string,
 	return func(docID string) (*service.StoredFile, error) {
 		// Sin cancelar con la petición: si quien sube corta cuando
 		// image-service ya guardó, nos quedaríamos sin `Key` que borrar.
-		res, err := storeAttachment(context.WithoutCancel(r.Context()), h.images, attachmentUpload{
+		res, err := storeAttachment(context.WithoutCancel(r.Context()), h.media, h.putter, attachmentUpload{
 			Name: uuid.NewString() + domain.AnswerFileExt(contentType), Data: data,
 			Folder: "docs/" + docID + "/responses", Untrusted: true,
 		})

@@ -1,15 +1,19 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"path"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/guz-studio/cac/backend/internal/adapters/imageservice"
+	"github.com/guz-studio/cac/backend/internal/adapters/mediacore"
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	"github.com/guz-studio/cac/backend/internal/core/events"
 	lg "github.com/guz-studio/cac/backend/internal/core/logger"
@@ -84,11 +88,25 @@ var (
 	ErrImageInComment = errors.New("this image belongs to a comment; edit the comment to remove it")
 )
 
+// ImageCompressor compresses images via media-core.
+type ImageCompressor interface {
+	Enabled() bool
+	Encoding() mediacore.Encoding
+	Image(ctx context.Context, file io.Reader, opts mediacore.ImageOptions) (*mediacore.ImageResult, error)
+}
+
+// ObjectStore writes uploaded media objects to S3.
+type ObjectStore interface {
+	Enabled() bool
+	Put(ctx context.Context, key, contentType string, data []byte) error
+}
+
 type ReportService struct {
 	repo     *repository.ReportRepository
 	orgRepo  *repository.OrganizationRepository
 	authRepo *repository.AuthRepository
-	images   *imageservice.Client
+	media    ImageCompressor
+	store    ObjectStore
 	hub      *events.Hub
 	// avisos escribe en la campana; ver el comentario del tipo.
 	avisos *avisos
@@ -106,10 +124,15 @@ func NewReportService(
 	repo *repository.ReportRepository,
 	orgRepo *repository.OrganizationRepository,
 	authRepo *repository.AuthRepository,
-	images *imageservice.Client,
+	media ImageCompressor,
+	store ObjectStore,
 	hub *events.Hub,
 ) *ReportService {
-	return &ReportService{repo: repo, orgRepo: orgRepo, authRepo: authRepo, images: images, hub: hub}
+	return &ReportService{repo: repo, orgRepo: orgRepo, authRepo: authRepo, media: media, store: store, hub: hub}
+}
+
+func (s *ReportService) imagesReady() bool {
+	return s.store != nil && s.store.Enabled()
 }
 
 // emit publishes a report event scoped to the report's org (best-effort; a
@@ -180,7 +203,7 @@ func emitItemEvent(hub *events.Hub, repo *repository.ReportRepository,
 // System-origin reports dedup by title against open reports of the same project
 // (portento's createSystemBugTicket behavior) so retries don't flood the board.
 func (s *ReportService) Ingest(ctx context.Context, project *domain.ReportProject, in domain.IngestReportInput) (*domain.IngestReportResult, error) {
-	if len(in.Images) > 0 && !s.images.Enabled() {
+	if len(in.Images) > 0 && !s.imagesReady() {
 		return nil, ErrImagesUnavailable
 	}
 
@@ -381,7 +404,7 @@ func (s *ReportService) ReporterView(reportID string) (*domain.ReporterReportVie
 // ReporterComment adds a comment from the reporter (author nil = reporter, per
 // the model) plus optional images, and notifies the console.
 func (s *ReportService) ReporterComment(ctx context.Context, reportID, body string, images []domain.IngestImage) (*domain.ReporterReportView, error) {
-	if len(images) > 0 && !s.images.Enabled() {
+	if len(images) > 0 && !s.imagesReady() {
 		return nil, ErrImagesUnavailable
 	}
 	c := &domain.ReportComment{ItemID: reportID, Kind: domain.CommentKindUser, Body: body}
@@ -395,18 +418,12 @@ func (s *ReportService) ReporterComment(ctx context.Context, reportID, body stri
 			return nil, err
 		}
 		folder := s.storageFolder(project, reportID)
-		var persisted []domain.ReportImage
-		for _, img := range images {
-			res, err := s.images.UploadImage(ctx, img.FileName, img.ContentType, img.Data, folder)
-			if err != nil {
-				continue
-			}
-			ri := domain.ReportImage{ItemID: reportID, CommentID: &c.ID, Path: res.Key, FileName: img.FileName}
-			ri.ID = uuid.NewString()
-			persisted = append(persisted, ri)
-		}
+		persisted, lastErr := s.uploadImages(ctx, reportID, &c.ID, images, folder)
 		if err := s.repo.AddImages(persisted); err != nil {
 			return nil, err
+		}
+		if len(persisted) == 0 && lastErr != nil {
+			return nil, fmt.Errorf("%w: %v", ErrImagesUnavailable, lastErr)
 		}
 	}
 	s.emit("report:comment", reportID, "reporter", map[string]any{"reportId": reportID, "commentId": c.ID})
@@ -455,29 +472,105 @@ func (s *ReportService) storageFolder(project *domain.ReportProject, reportID st
 	return fmt.Sprintf("org/%s/project/%s/%s", orgSlug, project.Slug, reportID)
 }
 
-// uploadImages pushes files to image-service and returns the rows to persist.
+func buildObjectKey(folder, ext string) string {
+	prefix := strings.TrimRight(folder, "/")
+	ext = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(ext)), ".")
+	name := uuid.NewString()
+	if ext != "" {
+		name += "." + ext
+	}
+	if prefix == "" {
+		return name
+	}
+	return prefix + "/" + name
+}
+
+func extForContentType(contentType, fileName string) string {
+	switch contentType {
+	case domain.ImageWebP:
+		return "webp"
+	case domain.ImagePNG:
+		return "png"
+	case domain.ImageJPEG:
+		return "jpg"
+	case domain.ImageHEIC:
+		return "heic"
+	case "image/gif":
+		return "gif"
+	default:
+		return path.Ext(fileName)
+	}
+}
+
+// uploadImages compresses screenshots through media-core (falling back to
+// direct S3 upload on transient unavailability), stores every file via
+// mediastore, and returns the report_images rows to persist.
 func (s *ReportService) uploadImages(ctx context.Context, reportID string, commentID *string, images []domain.IngestImage, folder string) ([]domain.ReportImage, error) {
 	var persisted []domain.ReportImage
 	var lastErr error
 	for _, img := range images {
 		ri := domain.ReportImage{ItemID: reportID, CommentID: commentID, FileName: img.FileName}
 		if strings.HasPrefix(img.ContentType, "image/") {
-			res, err := s.images.UploadImage(ctx, img.FileName, img.ContentType, img.Data, folder)
-			if err != nil {
+			enc := mediacore.DefaultEncoding
+			if s.media != nil {
+				enc = s.media.Encoding()
+			}
+			payload, payloadType, _ := imageservice.Prepare(ctx, img.Data, domain.SniffImage(img.Data), enc.MaxWidth)
+
+			var (
+				uploadData []byte
+				uploadCT   string
+				uploadExt  string
+			)
+			if s.media != nil && s.media.Enabled() {
+				res, err := s.media.Image(ctx, bytes.NewReader(payload), mediacore.ImageOptions{
+					Quality:  enc.Quality,
+					MaxWidth: enc.MaxWidth,
+					Format:   "webp",
+				})
+				if err == nil {
+					uploadData = res.Data
+					uploadCT = res.MIME
+					if uploadCT == "" {
+						uploadCT = domain.ImageWebP
+					}
+					uploadExt = res.Extension
+					if uploadExt == "" {
+						uploadExt = "webp"
+					}
+				} else if mediacore.Refused(err) {
+					lastErr = err
+					continue
+				} else {
+					lg.Warn("report upload: media-core unavailable, storing image without re-encoding: " + err.Error())
+				}
+			} else {
+				lg.Warn("report upload: media-core disabled, storing image without re-encoding")
+			}
+			if uploadData == nil {
+				uploadData = payload
+				uploadCT = payloadType
+				if uploadCT == "" {
+					uploadCT = img.ContentType
+				}
+				uploadExt = extForContentType(uploadCT, img.FileName)
+			}
+			key := buildObjectKey(folder, uploadExt)
+			if err := s.store.Put(ctx, key, uploadCT, uploadData); err != nil {
 				lastErr = err
 				continue
 			}
-			ri.Path = res.Key
+			ri.Path = key
+			ri.ContentType = uploadCT
+			ri.Bytes = int64(len(uploadData))
 		} else {
-			// Documentos (CSV, Excel, PDF): tal cual, sin pasar a WebP. Se guarda
-			// el tipo para servirlo como descarga y para que el cliente sepa que
-			// no es una imagen.
-			res, err := s.images.UploadFile(ctx, img.FileName, img.ContentType, img.Data, folder)
-			if err != nil {
+			ext := path.Ext(img.FileName)
+			key := buildObjectKey(folder, ext)
+			if err := s.store.Put(ctx, key, img.ContentType, img.Data); err != nil {
 				lastErr = err
 				continue
 			}
-			ri.Path = res.Key
+			ri.Path = key
 			ri.ContentType = img.ContentType
 			ri.Bytes = int64(len(img.Data))
 		}
@@ -763,7 +856,7 @@ func (s *ReportService) addComment(ctx context.Context, author commentAuthor, re
 	if body == "" && len(images) == 0 {
 		return nil, ErrEmptyComment
 	}
-	if len(images) > 0 && !s.images.Enabled() {
+	if len(images) > 0 && !s.imagesReady() {
 		return nil, ErrImagesUnavailable
 	}
 	report, err := s.repo.FindByID(reportID)
@@ -903,7 +996,7 @@ func (s *ReportService) editComment(ctx context.Context, author commentAuthor, r
 	if !ownsComment(author, c) {
 		return nil, ErrNotCommentAuthor
 	}
-	if len(edit.Add) > 0 && !s.images.Enabled() {
+	if len(edit.Add) > 0 && !s.imagesReady() {
 		return nil, ErrImagesUnavailable
 	}
 
@@ -992,7 +1085,7 @@ func (s *ReportService) AttachImages(ctx context.Context, actor, reportID string
 	if len(images) == 0 {
 		return nil, ErrEmptyComment
 	}
-	if !s.images.Enabled() {
+	if !s.imagesReady() {
 		return nil, ErrImagesUnavailable
 	}
 	if _, err := s.repo.FindByID(reportID); err != nil {

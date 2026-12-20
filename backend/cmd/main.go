@@ -24,7 +24,7 @@ import (
 
 	"github.com/guz-studio/cac/backend/internal/adapters/handler"
 	httpRoutes "github.com/guz-studio/cac/backend/internal/adapters/http"
-	"github.com/guz-studio/cac/backend/internal/adapters/imageservice"
+	"github.com/guz-studio/cac/backend/internal/adapters/mediacore"
 	"github.com/guz-studio/cac/backend/internal/banner"
 	"github.com/guz-studio/cac/backend/internal/core/repository"
 )
@@ -42,7 +42,7 @@ func main() {
 	}
 	// Una calidad o un ancho de imagen que no sirven paran el arranque, en
 	// vez de comprimir cada foto con un valor que nadie pidió.
-	if _, err := imageservice.EncodingFromEnv(os.Getenv); err != nil {
+	if _, err := mediacore.EncodingFromEnv(os.Getenv); err != nil {
 		log.Fatalf("refusing to start: %v", err)
 	}
 	port := repository.GetEnv("PORT", "8080")

@@ -3,7 +3,7 @@ package http
 import (
 	"github.com/go-chi/chi/v5"
 	"github.com/guz-studio/cac/backend/internal/adapters/handler"
-	"github.com/guz-studio/cac/backend/internal/adapters/imageservice"
+	"github.com/guz-studio/cac/backend/internal/adapters/mediacore"
 	"github.com/guz-studio/cac/backend/internal/adapters/mediastore"
 	"github.com/guz-studio/cac/backend/internal/adapters/middleware"
 	"github.com/guz-studio/cac/backend/internal/core/repository"
@@ -14,8 +14,8 @@ import (
 // InitNoteRoutes mounts the personal notes module. Called from InitTaskRoutes,
 // which already builds the shared image-service client and media store — see
 // the call site for why a third construction was worth avoiding.
-func InitNoteRoutes(db *gorm.DB, r *chi.Mux, images *imageservice.Client, store *mediastore.Store) {
-	h := handler.NewNoteHandler(service.NewNoteService(repository.NewNoteRepository(db)), images, store)
+func InitNoteRoutes(db *gorm.DB, r *chi.Mux, media *mediacore.Client, store *mediastore.Store) {
+	h := handler.NewNoteHandler(service.NewNoteService(repository.NewNoteRepository(db)), media, store)
 
 	r.Route("/api/v1/notes", func(r chi.Router) {
 		r.Use(middleware.AuthMiddleware)

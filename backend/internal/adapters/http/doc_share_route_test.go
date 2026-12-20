@@ -16,7 +16,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/guz-studio/cac/backend/internal/adapters/handler"
-	"github.com/guz-studio/cac/backend/internal/adapters/imageservice"
+	"github.com/guz-studio/cac/backend/internal/adapters/mediacore"
 	"github.com/guz-studio/cac/backend/internal/adapters/middleware"
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	"github.com/guz-studio/cac/backend/internal/core/repository"
@@ -134,9 +134,9 @@ func docShareDB(t *testing.T) *gorm.DB {
 
 // shareRouter: el grupo de docs con su JWT y las rutas de compartir, como en
 // InitTaskRoutes. Los tokens personales de la prueba son `cac_pat_<org>_<scope>`.
-func shareRouter(t *testing.T, db *gorm.DB) *chi.Mux { return shareRouterWith(t, db, nil) }
+func shareRouter(t *testing.T, db *gorm.DB) *chi.Mux { return shareRouterWith(t, db, nil, nil) }
 
-func shareRouterWith(t *testing.T, db *gorm.DB, images *imageservice.Client) *chi.Mux {
+func shareRouterWith(t *testing.T, db *gorm.DB, media *mediacore.Client, putter handler.ObjectPutter) *chi.Mux {
 	t.Helper()
 	middleware.UsePATAuthenticator(func(tok string) (*domain.ClaimsJWT, error) {
 		parts := strings.SplitN(strings.TrimPrefix(tok, repository.PATPrefix), "_", 2)
@@ -152,8 +152,8 @@ func shareRouterWith(t *testing.T, db *gorm.DB, images *imageservice.Client) *ch
 	h := handler.NewDocShareHandler(
 		service.NewDocShareService(repository.NewDocShareRepository(db), docs),
 		service.NewDocService(docs), nil)
-	if images != nil {
-		h = handler.WithDocShareImages(h, images)
+	if media != nil {
+		h = handler.WithDocShareImages(h, media, putter)
 	}
 	r := chi.NewRouter()
 	r.Route("/api/v1/docs", func(r chi.Router) {

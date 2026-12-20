@@ -285,8 +285,9 @@ func reportSvcDePrueba(db *gorm.DB, espia Notifier) *ReportService {
 		repository.NewReportRepository(db),
 		repository.NewOrganizationRepository(db),
 		repository.NewAuthRepository(db),
-		nil, // sin imágenes: ningún test de aquí manda ninguna
-		nil, // sin hub
+		nil, // no compressor: tests here upload no images
+		nil, // no object store
+		nil, // no hub
 	).WithNotifier(espia)
 }
 
