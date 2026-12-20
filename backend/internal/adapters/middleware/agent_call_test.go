@@ -38,20 +38,60 @@ func patRequest(method, path string, headers map[string]string) *http.Request {
 // que enseñan los hooks.
 func TestAnAgentCallIsCountedWhenTheMCPNamesItsTool(t *testing.T) {
 	withPAT(t)
-	got := make(chan [4]string, 4)
-	UseAgentCallRecorder(func(u, tool, call, target string) { got <- [4]string{u, tool, call, target} })
+	type recordedCall struct {
+		userID, tool, callID, target string
+		meta                         domain.AgentCallMeta
+	}
+	got := make(chan recordedCall, 4)
+	UseAgentCallRecorder(func(u, tool, call, target string, meta domain.AgentCallMeta) {
+		got <- recordedCall{u, tool, call, target, meta}
+	})
 	h := AuthMiddleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	mcp := map[string]string{domain.HeaderVia: domain.ViaMCP, domain.HeaderAgentTool: "get_incident",
-		domain.HeaderAgentCall: "c-1", domain.HeaderAgentTarget: "inc-9"}
+	mcp := map[string]string{
+		domain.HeaderVia:                 domain.ViaMCP,
+		domain.HeaderAgentTool:           "get_incident",
+		domain.HeaderAgentCall:           "c-1",
+		domain.HeaderAgentTarget:         "inc-9",
+		domain.HeaderAgentSkillVersion:   "v33",
+		domain.HeaderAgentHarnessVersion: "1.4.0",
+		domain.HeaderAgentHarnessAgent:   "builder",
+	}
 
 	h.ServeHTTP(httptest.NewRecorder(), patRequest(http.MethodGet, "/api/v1/incidents/inc-9", mcp))
 	select {
 	case g := <-got:
-		if g != [4]string{"u1", "get_incident", "c-1", "inc-9"} {
-			t.Errorf("cuenta otra cosa: %v", g)
+		want := recordedCall{
+			userID: "u1",
+			tool:   "get_incident",
+			callID: "c-1",
+			target: "inc-9",
+			meta: domain.AgentCallMeta{
+				SkillVersion:   "v33",
+				HarnessVersion: "1.4.0",
+				HarnessAgent:   "builder",
+			},
+		}
+		if g != want {
+			t.Errorf("got %+v, want %+v", g, want)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("no cuenta la llamada del MCP")
+	}
+
+	// Older cac-mcp binaries omit provenance headers; the call must still be recorded.
+	legacy := map[string]string{
+		domain.HeaderVia:       domain.ViaMCP,
+		domain.HeaderAgentTool: "get_task",
+		domain.HeaderAgentCall: "c-legacy",
+	}
+	h.ServeHTTP(httptest.NewRecorder(), patRequest(http.MethodGet, "/api/v1/tasks/t1", legacy))
+	select {
+	case g := <-got:
+		if g.tool != "get_task" || g.callID != "c-legacy" || g.meta != (domain.AgentCallMeta{}) {
+			t.Errorf("unexpected legacy call record: %+v", g)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("legacy MCP call without provenance headers was not recorded")
 	}
 
 	app := map[string]string{domain.HeaderAgentTool: "get_incident", domain.HeaderAgentCall: "c-2"}

@@ -126,3 +126,84 @@ fn version_and_unknown_arguments_do_not_start_a_server() {
     std::io::Read::read_to_string(&mut child.stdout.take().unwrap(), &mut stdout).unwrap();
     assert!(stdout.is_empty(), "stdout es del protocolo: {stdout}");
 }
+
+#[test]
+fn stdio_binary_attaches_skill_and_harness_headers_to_http_calls() {
+    use std::net::TcpListener;
+
+    let scratch = std::env::temp_dir().join(format!("cac-mcp-stdio-headers-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    let skill = scratch.join("claude").join("skills").join("cac-work").join("SKILL.md");
+    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    std::fs::write(&skill, "<!-- cac-work v33 -->\n").unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut req_line = String::new();
+            reader.read_line(&mut req_line).unwrap();
+            let mut hdrs = std::collections::BTreeMap::new();
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line.trim().is_empty() {
+                    break;
+                }
+                if let Some((k, v)) = line.split_once(':') {
+                    hdrs.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+                }
+            }
+            let _ = tx.send((req_line, hdrs));
+            let body = r#"{"success":true,"data":{"tools":[],"shown":[],"bySkillVersion":[],"byHarnessAgent":[],"byHarnessVersion":[]}}"#;
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_cac-mcp"))
+        .env("CAC_TOKEN", "cac_pat_test")
+        .env("CAC_URL", format!("http://{addr}"))
+        .env("CLAUDE_CONFIG_DIR", scratch.join("claude"))
+        .env("HOME", &scratch)
+        .env("SESSION_ROLE", "sorter")
+        .env("FOUNDRY_HARNESS_VERSION", "2026.12")
+        .env("CAC_MCP_NO_UPDATE_CHECK", "1")
+        .env("CAC_MCP_STATE_DIR", scratch.join("state"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        let req = json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": { "name": "agent_usage", "arguments": { "groupBy": "skillVersion" } }
+        });
+        writeln!(stdin, "{req}").unwrap();
+    }
+    let lines: Vec<String> = BufReader::new(child.stdout.take().unwrap()).lines().map(|l| l.unwrap()).collect();
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(0));
+    assert_eq!(lines.len(), 1);
+    let resp: Value = serde_json::from_str(&lines[0]).unwrap();
+    assert_ne!(resp["result"]["isError"], json!(true), "{resp}");
+
+    let (req_line, hdrs) = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    assert!(req_line.starts_with("GET /api/v1/agents/usage?days=30&groupBy=skillVersion "), "{req_line}");
+    assert_eq!(hdrs.get("x-cac-via").map(String::as_str), Some("mcp"));
+    assert_eq!(hdrs.get("x-cac-tool").map(String::as_str), Some("agent_usage"));
+    assert_eq!(hdrs.get("x-cac-skill-version").map(String::as_str), Some("v33"));
+    assert_eq!(hdrs.get("x-cac-harness-agent").map(String::as_str), Some("sorter"));
+    assert_eq!(hdrs.get("x-cac-harness-version").map(String::as_str), Some("2026.12"));
+
+    let _ = std::fs::remove_dir_all(&scratch);
+}

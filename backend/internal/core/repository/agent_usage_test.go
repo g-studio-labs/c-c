@@ -75,7 +75,7 @@ func TestUsageCountsCallsOnceAndWhatWasShownThenOpened(t *testing.T) {
 		{"u1", "get_incident", "c4", "inc-3"}, // antes de enseñarlo
 		{"u1", "get_incident", "c5", "inc-4"}, // tres horas después
 	} {
-		if err := r.RecordCall(c[0], c[1], c[2], c[3]); err != nil {
+		if err := r.RecordCall(c[0], c[1], c[2], c[3], domain.AgentCallMeta{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -93,7 +93,7 @@ func TestUsageCountsCallsOnceAndWhatWasShownThenOpened(t *testing.T) {
 	at("c4", -2*time.Hour)
 	at("c5", 2*time.Hour)
 
-	all, err := r.Usage("", time.Now().Add(-24*time.Hour))
+	all, err := r.Usage(domain.AgentUsageFilter{Since: time.Now().Add(-24 * time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,8 +115,116 @@ func TestUsageCountsCallsOnceAndWhatWasShownThenOpened(t *testing.T) {
 		t.Errorf("que otro hook lo enseñe no es abrirlo: %+v", shown["cac-edit"])
 	}
 
-	mine, _ := r.Usage("u2", time.Now().Add(-24*time.Hour))
+	mine, _ := r.Usage(domain.AgentUsageFilter{UserID: "u2", Since: time.Now().Add(-24 * time.Hour)})
 	if len(mine.Tools) != 1 || mine.Tools[0].Calls != 1 || len(mine.Shown) != 0 {
 		t.Errorf("u2 ve lo de otros: %+v", mine)
+	}
+}
+
+func TestUsageGroupsAndFiltersBySkillVersionAndHarnessAgent(t *testing.T) {
+	db := agentUsageDB(t)
+	r := NewAgentUsageRepository(db)
+
+	seed := []struct {
+		user, tool, callID, target string
+		meta                       domain.AgentCallMeta
+	}{
+		{"u1", "get_task", "cv1", "cc-1", domain.AgentCallMeta{SkillVersion: "V33", HarnessVersion: "1.2.0", HarnessAgent: "Builder"}},
+		{"u1", "update_task", "cv2", "cc-1", domain.AgentCallMeta{SkillVersion: "v33", HarnessVersion: "1.2.0", HarnessAgent: "builder"}},
+		{"u2", "get_task", "cv3", "cc-2", domain.AgentCallMeta{SkillVersion: "v33", HarnessVersion: "1.2.0", HarnessAgent: "reviewer"}},
+		{"u1", "search", "cv4", "", domain.AgentCallMeta{SkillVersion: "v32", HarnessVersion: "1.1.0", HarnessAgent: "sorter"}},
+		{"u3", "get_context", "cv5", "", domain.AgentCallMeta{SkillVersion: "uninstalled"}},
+		{"u4", "get_task", "cv6", "cc-3", domain.AgentCallMeta{}}, // empty provenance from older binary
+	}
+	for _, s := range seed {
+		if err := r.RecordCall(s.user, s.tool, s.callID, s.target, s.meta); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Simulate a pre-migration row with NULL provenance columns to confirm COALESCE merges NULL with ''.
+	if err := db.Exec(
+		`INSERT INTO agent_calls (id, call_id, user_id, tool, target, skill_version, harness_version, harness_agent, created_at)
+		 VALUES ('legacy-null', 'cv7', 'u4', 'search', '', NULL, NULL, NULL, NOW())`,
+	).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Hook rows must not pollute version/agent call breakdowns.
+	if err := r.RecordShown("u1", domain.AgentShownRequest{Hook: "cac-prompt", Targets: []string{"cc-1"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	since := time.Now().Add(-24 * time.Hour)
+	bySkill, err := r.Usage(domain.AgentUsageFilter{Since: since, GroupBy: domain.AgentGroupSkillVersion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bySkill.GroupBy != domain.AgentGroupSkillVersion {
+		t.Fatalf("GroupBy = %q", bySkill.GroupBy)
+	}
+
+	skillCounts := map[string][2]int{}
+	for _, s := range bySkill.BySkillVersion {
+		skillCounts[s.SkillVersion] = [2]int{s.Calls, s.Users}
+	}
+	if skillCounts["v33"] != [2]int{3, 2} || skillCounts["v32"] != [2]int{1, 1} ||
+		skillCounts["uninstalled"] != [2]int{1, 1} || skillCounts[""] != [2]int{2, 1} {
+		t.Fatalf("unexpected BySkillVersion: %+v", bySkill.BySkillVersion)
+	}
+
+	agentCounts := map[string][2]int{}
+	for _, a := range bySkill.ByHarnessAgent {
+		agentCounts[a.HarnessAgent] = [2]int{a.Calls, a.Users}
+	}
+	if agentCounts["builder"] != [2]int{2, 1} || agentCounts["reviewer"] != [2]int{1, 1} ||
+		agentCounts["sorter"] != [2]int{1, 1} || agentCounts[""] != [2]int{3, 2} {
+		t.Fatalf("unexpected ByHarnessAgent: %+v", bySkill.ByHarnessAgent)
+	}
+
+	hvCounts := map[string][2]int{}
+	for _, h := range bySkill.ByHarnessVersion {
+		hvCounts[h.HarnessVersion] = [2]int{h.Calls, h.Users}
+	}
+	if hvCounts["1.2.0"] != [2]int{3, 2} || hvCounts["1.1.0"] != [2]int{1, 1} || hvCounts[""] != [2]int{3, 2} {
+		t.Fatalf("unexpected ByHarnessVersion: %+v", bySkill.ByHarnessVersion)
+	}
+
+	var v33Group *domain.AgentUsageGroup
+	for i := range bySkill.Groups {
+		if bySkill.Groups[i].Key == "v33" {
+			v33Group = &bySkill.Groups[i]
+			break
+		}
+	}
+	if v33Group == nil || v33Group.Calls != 3 || v33Group.Users != 2 || len(v33Group.Tools) != 2 {
+		t.Fatalf("unexpected v33 group: %+v", v33Group)
+	}
+	if v33Group.Tools[0].Tool != "get_task" || v33Group.Tools[0].Calls != 2 || v33Group.Tools[1].Tool != "update_task" || v33Group.Tools[1].Calls != 1 {
+		t.Fatalf("unexpected v33 tools: %+v", v33Group.Tools)
+	}
+
+	byAgent, err := r.Usage(domain.AgentUsageFilter{Since: since, GroupBy: domain.AgentGroupHarnessAgent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byAgent.Groups) != 4 {
+		t.Fatalf("expected 4 harness agent groups (builder, reviewer, sorter, empty), got %+v", byAgent.Groups)
+	}
+
+	filtered, err := r.Usage(domain.AgentUsageFilter{
+		Since:        since,
+		SkillVersion: "v33",
+		HarnessAgent: "builder",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filtered.Tools) != 2 || filtered.Tools[0].Calls != 1 || filtered.Tools[1].Calls != 1 {
+		t.Fatalf("filtered tools mismatch: %+v", filtered.Tools)
+	}
+	if len(filtered.BySkillVersion) != 1 || filtered.BySkillVersion[0].SkillVersion != "v33" || filtered.BySkillVersion[0].Calls != 2 {
+		t.Fatalf("filtered BySkillVersion mismatch: %+v", filtered.BySkillVersion)
+	}
+	if len(filtered.Shown) != 1 || filtered.Shown[0].Hook != "cac-prompt" {
+		t.Fatalf("hook shown metrics should stay independent of call filters: %+v", filtered.Shown)
 	}
 }
