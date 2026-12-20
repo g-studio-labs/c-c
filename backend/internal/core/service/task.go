@@ -1403,6 +1403,7 @@ func (s *TaskService) Detail(id string) (*domain.TaskDetail, error) {
 			detail.Pages = pages
 		}
 	}
+	detail.OutboundMessages = OutboundMessagesOfTask(s.repo.RequestRepo(), id)
 	// What this card is when it arrived through a client's channel. Guarded on
 	// ProjectID rather than on the fields being non-empty: an internal task must
 	// never be handed a folio, because a folio names a number in a client's
@@ -1455,6 +1456,12 @@ func linkedPageIDs(description string, comments []domain.TaskCommentResponse) []
 		collect(c.Body)
 	}
 	return ids
+}
+
+// Sources loads all same-organization governing sources linked to a task
+// (including ancestor deliverable tasks when opts.IncludeParent is true).
+func (s *TaskService) Sources(taskID string, opts domain.TaskSourceOptions) (*domain.TaskSourcesResponse, error) {
+	return s.repo.LoadTaskSources(taskID, opts)
 }
 
 // ─── Tags ─────────────────────────────────────────────────────────────────────

@@ -367,6 +367,20 @@ export interface TaskDocPage {
   url: string;
 }
 
+export interface OutboundMessage {
+  requestCode: string;
+  destination: string;
+  destinationUrl?: string;
+  finalText: string;
+  edited?: boolean;
+  approvedById?: string;
+  approvedBy: string;
+  approvedAt?: string;
+  approvedVia?: "app" | "session";
+  sentUrl?: string;
+  sentAt?: string;
+}
+
 export interface TaskDetail {
   task: Task;
   listName: string;
@@ -399,6 +413,8 @@ export interface TaskDetail {
   git?: TaskGitLinks;
   /** Same-org documentation pages linked from the task, with live titles. */
   pages?: TaskDocPage[];
+  /** Approved approve_message requests tied to this task. */
+  outboundMessages?: OutboundMessage[];
 }
 
 export interface UpdateTaskPayload {

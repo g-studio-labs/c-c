@@ -66,6 +66,7 @@ import { useSlidingIndicator } from "@/lib/use-sliding-indicator";
 import TaskGitPanel from "@/components/TaskGitPanel";
 import DecisionForm, { type DecisionDraft } from "@/components/docs/DecisionForm";
 import TaskDecisions from "@/components/tasks/TaskDecisions";
+import TaskOutboundMessages from "@/components/tasks/TaskOutboundMessages";
 import { describeAgent } from "@/lib/user-agent";
 import DatePicker from "@/components/DatePicker";
 import { toISODate, dueDay, dueDatePatch } from "@/lib/month";
@@ -997,6 +998,8 @@ function Content() {
         {/* Ramas, PRs y commits de GitHub. Encima de la actividad, como el
             panel Development de Jira: es el estado del trabajo, no la charla. */}
         <TaskGitPanel git={detail.git} taskId={task.id} onLinked={() => void refreshOpenTask()} />
+
+        <TaskOutboundMessages messages={detail.outboundMessages ?? []} />
 
         {/* Comments. Zona para soltar: va al comentario nuevo. */}
         <FileDropZone

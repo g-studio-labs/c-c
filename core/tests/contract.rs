@@ -187,6 +187,9 @@ fn a_task_detail_is_read_whole() {
     assert_eq!(detail.comments[0].agent.as_ref().and_then(|agent| agent.name.as_deref()), Some("foundry-ana"));
     assert_eq!(detail.git.unwrap().commits[0].released_in.as_ref().unwrap().tag, "v1.33.0");
     assert_eq!((detail.agents[0].name.as_str(), detail.agents[0].owner_name.as_str()), ("foundry-ana", "Ana Pérez"));
+    assert_eq!(detail.outbound_messages[0].request_code, "req-7k2m9x");
+    assert_eq!(detail.outbound_messages[0].approved_by, "Ana Pérez");
+    assert_eq!(detail.outbound_messages[0].sent_url.as_deref(), Some("https://3.basecamp.com/1/buckets/2/messages/9#__recording_10"));
 }
 
 /// Go escribe `null` donde una lista no se creó, y el core lo lee como vacía.
@@ -196,11 +199,11 @@ fn a_task_detail_is_read_whole() {
 #[test]
 fn a_task_with_empty_lists_written_as_null_is_read() {
     let mut written = fixture("task_detail.json");
-    for key in ["tags", "assignees", "agents", "comments", "attachments", "subtasks", "blockedBy", "decisions"] {
+    for key in ["tags", "assignees", "agents", "comments", "attachments", "subtasks", "blockedBy", "decisions", "outboundMessages"] {
         written[key] = Value::Null;
     }
     let detail: TaskDetail = serde_json::from_value(written).expect("un null es una lista vacía");
-    assert!(detail.tags.is_empty() && detail.comments.is_empty() && detail.blocked_by.is_empty() && detail.agents.is_empty());
+    assert!(detail.tags.is_empty() && detail.comments.is_empty() && detail.blocked_by.is_empty() && detail.agents.is_empty() && detail.outbound_messages.is_empty());
 }
 
 #[derive(Deserialize)]

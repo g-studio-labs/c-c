@@ -92,6 +92,7 @@ type TaskHandler interface {
 	DeleteStatus(w http.ResponseWriter, r *http.Request)
 	CreateTask(w http.ResponseWriter, r *http.Request)
 	GetTask(w http.ResponseWriter, r *http.Request)
+	TaskSources(w http.ResponseWriter, r *http.Request)
 	OrgAgents(w http.ResponseWriter, r *http.Request)
 	GetTaskByRef(w http.ResponseWriter, r *http.Request)
 	GetTaskByURL(w http.ResponseWriter, r *http.Request)
@@ -1287,6 +1288,99 @@ func (h *taskHandler) GetTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	SendResult(w, http.StatusOK, domain.APIResponse[*domain.TaskDetail]{Success: true, Data: detail})
+}
+
+func (h *taskHandler) TaskSources(w http.ResponseWriter, r *http.Request) {
+	t, ok := h.resolveTask(w, r, chi.URLParam(r, "id"), false)
+	if !ok {
+		return
+	}
+	opts, err := parseTaskSourceOptions(r)
+	if err != nil {
+		SendErrorResponse(w, http.StatusBadRequest, err.Error(), "bad-query")
+		return
+	}
+	res, err := h.svc.Sources(t.ID, opts)
+	if err != nil {
+		if !mapTaskError(w, err) {
+			SendErrorResponse(w, http.StatusInternalServerError, "Failed to load task sources", err.Error())
+		}
+		return
+	}
+	SendResult(w, http.StatusOK, domain.APIResponse[*domain.TaskSourcesResponse]{Success: true, Data: res})
+}
+
+func parseTaskSourceOptions(r *http.Request) (domain.TaskSourceOptions, error) {
+	q := r.URL.Query()
+	opts := domain.TaskSourceOptions{
+		IncludeParent: true,
+		IncludeBodies: true,
+		MaxChars:      domain.DefaultMaxSourceBodyChars,
+		KnownVersions: map[string]string{},
+	}
+	if raw := strings.TrimSpace(q.Get("since")); raw != "" {
+		parsed, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			return opts, errors.New("since must be an RFC 3339 timestamp")
+		}
+		opts.Since = &parsed
+	}
+	if raw := strings.TrimSpace(q.Get("includeParent")); raw != "" {
+		b, err := strconv.ParseBool(raw)
+		if err != nil {
+			return opts, errors.New("includeParent must be true or false")
+		}
+		opts.IncludeParent = b
+	}
+	if raw := strings.TrimSpace(q.Get("includeBodies")); raw != "" {
+		b, err := strconv.ParseBool(raw)
+		if err != nil {
+			return opts, errors.New("includeBodies must be true or false")
+		}
+		opts.IncludeBodies = b
+	}
+	if raw := strings.TrimSpace(q.Get("maxChars")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 {
+			return opts, errors.New("maxChars must be a positive integer")
+		}
+		if n > domain.MaxAllowedSourceBodyChars {
+			n = domain.MaxAllowedSourceBodyChars
+		}
+		opts.MaxChars = n
+	}
+	for _, key := range []string{"versions", "version"} {
+		for _, val := range q[key] {
+			val = strings.TrimSpace(val)
+			if val == "" {
+				continue
+			}
+			if strings.HasPrefix(val, "{") {
+				var m map[string]string
+				if err := json.Unmarshal([]byte(val), &m); err != nil {
+					return opts, errors.New("versions JSON must be a map of id to version string")
+				}
+				for k, v := range m {
+					if k != "" {
+						opts.KnownVersions[k] = v
+					}
+				}
+				continue
+			}
+			for _, part := range strings.Split(val, ",") {
+				part = strings.TrimSpace(part)
+				if part == "" {
+					continue
+				}
+				id, ver, ok := strings.Cut(part, ":")
+				if !ok || strings.TrimSpace(id) == "" {
+					return opts, errors.New("version entries must be formatted as <sourceId>:<versionOrHash>")
+				}
+				opts.KnownVersions[strings.TrimSpace(id)] = strings.TrimSpace(ver)
+			}
+		}
+	}
+	return opts, nil
 }
 
 // OrgAgents: `GET /api/v1/organizations/{id}/agents`, the token identities a

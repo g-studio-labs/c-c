@@ -205,6 +205,15 @@
     "title": "Title",
     "dropToDescription": "Drop to attach to the description",
     "dropToComment": "Drop to attach to the comment",
+    "outbound": {
+      "title": "Outbound messages",
+      "approvedBy": "Approved by {{name}}",
+      "approvedByAt": "Approved by {{name}} · {{when}}",
+      "edited": "edited",
+      "pendingSend": "Approved, pending send",
+      "sentLink": "See sent message",
+      "sentAt": "Sent {{when}}"
+    },
     "git": {
       "development": "Development",
       "branches_one": "{{count}} branch",

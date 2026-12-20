@@ -475,6 +475,38 @@ pub struct TaskDocPage {
     pub url: String,
 }
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// Recorded outbound message tied to an approved `approve_message` request on a task.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct OutboundMessage {
+    pub request_code: String,
+    #[serde(default)]
+    pub destination: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination_url: Option<String>,
+    #[serde(default)]
+    pub final_text: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub edited: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_by_id: Option<String>,
+    #[serde(default)]
+    pub approved_by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_via: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_at: Option<String>,
+}
+
 /// Todo lo que enseña el detalle de una tarea. Espejo de `domain.TaskDetail`.
 ///
 /// `telemetry` es el rastro de un reporte de fallo: un JSON sin forma fija,
@@ -537,4 +569,6 @@ pub struct TaskDetail {
     pub telemetry: Option<String>,
     #[serde(default, deserialize_with = "or_empty", skip_serializing_if = "Vec::is_empty")]
     pub pages: Vec<TaskDocPage>,
+    #[serde(default, deserialize_with = "or_empty", skip_serializing_if = "Vec::is_empty")]
+    pub outbound_messages: Vec<OutboundMessage>,
 }

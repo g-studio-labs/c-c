@@ -363,5 +363,20 @@
       "path": "Command and control",
       "url": "/tasks?doc=space:sp1\u0026page=pg1"
     }
+  ],
+  "outboundMessages": [
+    {
+      "requestCode": "req-7k2m9x",
+      "destination": "Basecamp thread",
+      "destinationUrl": "https://3.basecamp.com/1/buckets/2/messages/9",
+      "finalText": "Approved text",
+      "edited": true,
+      "approvedById": "u1",
+      "approvedBy": "Ana Pérez",
+      "approvedAt": "2026-11-14T20:17:40Z",
+      "approvedVia": "app",
+      "sentUrl": "https://3.basecamp.com/1/buckets/2/messages/9#__recording_10",
+      "sentAt": "2026-11-14T20:17:40Z"
+    }
   ]
 }

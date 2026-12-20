@@ -527,6 +527,19 @@ func fullTaskDetail(day time.Time) TaskDetail {
 			PageID: "pg1", Title: "Architecture", OwnerKind: "space", OwnerID: "sp1",
 			Path: "Command and control", URL: "/tasks?doc=space:sp1&page=pg1",
 		}},
+		OutboundMessages: []OutboundMessage{{
+			RequestCode:    "req-7k2m9x",
+			Destination:    "Basecamp thread",
+			DestinationURL: "https://3.basecamp.com/1/buckets/2/messages/9",
+			FinalText:      "Approved text",
+			Edited:         true,
+			ApprovedByID:   "u1",
+			ApprovedBy:     "Ana Pérez",
+			ApprovedAt:     &at,
+			ApprovedVia:    AnsweredViaApp,
+			SentURL:        "https://3.basecamp.com/1/buckets/2/messages/9#__recording_10",
+			SentAt:         &at,
+		}},
 	}
 }
 

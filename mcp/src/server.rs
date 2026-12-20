@@ -3083,11 +3083,31 @@ fn tool_defs() -> Value {
         },
         {
             "name": "get_task",
-            "description": "Full detail of one task, with its `ref` — how to name it in a commit message, branch or PR so cac links it by itself: its space key and number (`proteus-12`), or a client's folio (`acme-7`): its `handoff` (where the last session left it: read this before the thread), `tracker` when the task IS an outside ticket (`tickets`: the keys on its **Jira:** line, or in its title; `since`: when the handoff was written — read that ticket's comments after it with the tracker's own tool), what it waits for (`blockedBy`, each with whether it is still open; `openRequests` {count, waitingOn, codes}: the requests waiting on a person, read with get_request), the decisions that apply to it (`decisions`; one superseded says by which, read with get_decision), `pages` (`[{pageId, title, ownerKind, ownerId, path, url}]`: live metadata for same-org doc pages linked from the description or comments, ready for get_doc_page without searching), its markdown description, status, priority, tags, assignees, attachments, the comment thread (people and agents only: GitHub's commit notes are left out, they are the same commits as `git.commits`), its subtasks — which are its checklist — and `git`: the GitHub branches, pull requests (with state open/draft/merged/closed) and commits linked to it, by the task named in a commit/PR or by the branch name (cac-12-…, acme-7-…); each commit carries `releasedIn` {tag, at, url} once it went out in a GitHub release of its repo. get_board does not list subtasks; it only shows how many are done.",
+            "description": "Full detail of one task, with its `ref` — how to name it in a commit message, branch or PR so cac links it by itself: its space key and number (`proteus-12`), or a client's folio (`acme-7`): its `handoff` (where the last session left it: read this before the thread), `tracker` when the task IS an outside ticket (`tickets`: the keys on its **Jira:** line, or in its title; `since`: when the handoff was written — read that ticket's comments after it with the tracker's own tool), what it waits for (`blockedBy`, each with whether it is still open; `openRequests` {count, waitingOn, codes}: the requests waiting on a person, read with get_request), `outboundMessages` (approved `approve_message` drafts on the task, each with its `requestCode`, `destination`, `destinationUrl`, exact `finalText`, `approvedBy`, `approvedAt`, and `sentUrl`/`sentAt` once sent), the decisions that apply to it (`decisions`; one superseded says by which, read with get_decision), `pages` (`[{pageId, title, ownerKind, ownerId, path, url}]`: live metadata for same-org doc pages linked from the description or comments, ready for get_doc_page without searching), its markdown description, status, priority, tags, assignees, attachments, the comment thread (people and agents only: GitHub's commit notes are left out, they are the same commits as `git.commits`), its subtasks — which are its checklist — and `git`: the GitHub branches, pull requests (with state open/draft/merged/closed) and commits linked to it, by the task named in a commit/PR or by the branch name (cac-12-…, acme-7-…); each commit carries `releasedIn` {tag, at, url} once it went out in a GitHub release of its repo. get_board does not list subtasks; it only shows how many are done.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "id": { "type": "string", "description": "The task id, or its ref as people write it: `proteus-12` (space key and number) or a client's folio `acme-7`. A tracker key in capitals (`PROTEUS-165`, Jira) resolves to the task that names it in its title or description — numbered apart from refs, so `proteus-165` is another task; several tasks naming it are listed instead. A full Basecamp or GitHub URL (to-do, message, document, pull request, issue, commit) resolves to the task linked to it, or else to the one that cites it in its title, description or thread; several are listed instead. `cac#12` does not resolve: a number without its space." } },
                 "required": ["id"]
+            }
+        },
+        {
+            "name": "get_task_sources",
+            "description": "Load all governing client and project sources linked to a task (and its parent deliverable task by default) in one read-only call before building: linked doc pages and home doc tabs (with version, bodyHash, updatedAt, section outline, citedSection, relevantText, and bounded body), linked repo docs, active non-superseded decisions, and task/linked-page attachments (metadata + downloadUrl for get_attachment). Pass `since` (RFC 3339) and/or `knownVersions` (`{sourceId: versionOrHash}`) to detect what changed (`changed` per item and top-level `anyChanged`).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "taskId": { "type": "string", "description": "Task UUID, ref (`proteus-12`, `acme-7`), Jira key (`PROTEUS-165`), or Basecamp/GitHub URL." },
+                    "since": { "type": "string", "description": "Optional RFC 3339 timestamp (e.g. handoffAt or last read time). Sources updated after this instant are marked changed: true." },
+                    "knownVersions": {
+                        "type": "object",
+                        "additionalProperties": { "type": "string" },
+                        "description": "Optional map `{sourceId: versionOrBodyHash}` from an earlier read. Sources whose current version or bodyHash differs are marked changed: true."
+                    },
+                    "includeParent": { "type": "boolean", "description": "Optional, defaults to true. Inherit sources linked on parent deliverable task(s)." },
+                    "includeBodies": { "type": "boolean", "description": "Optional, defaults to true. Set false to fetch metadata, versions, hashes, and section outlines without bodies." },
+                    "maxCharsPerSource": { "type": "integer", "description": "Optional maximum characters per source body (defaults to server default 24000)." }
+                },
+                "required": ["taskId"]
             }
         },
         {
@@ -4442,7 +4462,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "update_request",
-            "description": "Re-issue an open request after talking it over with the user: new summary, body, kind, person, `action`, `surface`, `minClass` or `context`; the previous version stays in its history and the person is notified again. Also, once you published an approved message, `publishedUrl` records where it went. Needs `tasks:write`. Files go attached with `files` (absolute paths, read from this machine) and replace the ones it had; never name a file by its bare name. In the new text, links are clickable in the app: write full URLs (https://…), ABSOLUTE file paths (/home/…, ~/…, C:\\…) and cac links (/app/tasks?task=…) in any text field; never relative paths, one path per mention, no wrapping quotes needed.",
+            "description": "Re-issue an open request after talking it over with the user: new summary, body, kind, person, `action`, `surface`, `minClass` or `context`; the previous version stays in its history and the person is notified again. Also, once you published an approved message, `publishedUrl` (or `record_outbound_message`) records where it went. Needs `tasks:write`. Files go attached with `files` (absolute paths, read from this machine) and replace the ones it had; never name a file by its bare name. In the new text, links are clickable in the app: write full URLs (https://…), ABSOLUTE file paths (/home/…, ~/…, C:\\…) and cac links (/app/tasks?task=…) in any text field; never relative paths, one path per mention, no wrapping quotes needed.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -4495,6 +4515,18 @@ fn tool_defs() -> Value {
                 "type": "object",
                 "properties": { "id": { "type": "string", "description": "req-… code." } },
                 "required": ["id"]
+            }
+        },
+        {
+            "name": "record_outbound_message",
+            "description": "Record the published URL/permalink after sending an approved `approve_message` request. Refuses any request that is not an approved `approve_message` (open, rejected, withdrawn or another kind). The approved text, destination, approver and sent link appear on the task detail (`get_task`). Needs `tasks:write`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "req-… code or id of the approved approve_message request." },
+                    "sentUrl": { "type": "string", "description": "Published URL/permalink where the approved message was sent (Basecamp message/comment URL, Slack permalink, mailto:, etc.)." }
+                },
+                "required": ["id", "sentUrl"]
             }
         },
         {
@@ -5499,7 +5531,7 @@ fn task_id_fields(tool: &str) -> &'static [&'static str] {
         "update_task" | "add_task_comment" | "edit_task_comment" | "delete_task_comment"
         | "add_task_attachment" | "link_pull_request" | "link_basecamp" | "report_to_task" | "record_verdict" => &["id"],
         "create_task" => &["parentId"],
-        "create_request" | "list_requests" | "classify_action" | "record_action" | "list_actions" | "get_authority_map" => &["taskId"],
+        "create_request" | "list_requests" | "classify_action" | "record_action" | "list_actions" | "get_authority_map" | "get_task_sources" => &["taskId"],
         "record_decision" | "record_incident" => &["originTaskId"],
         _ => &[],
     }
@@ -6237,6 +6269,47 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             tracker_hint(&mut d);
             attach_goal(cfg, &mut d);
             Ok(d)
+        }
+
+        "get_task_sources" => {
+            let raw_id = arg_str(args, "taskId").ok_or("taskId is required")?;
+            let task_id = if looks_like_url(&raw_id) {
+                let d = api_get(cfg, &format!("/api/v1/tasks/by-url?url={}", urlencode(raw_id.trim())))?;
+                d.get("task")
+                    .and_then(|t| t.get("id"))
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+                    .ok_or_else(|| format!("cac did not say which task {raw_id} is"))?
+            } else {
+                raw_id.trim().to_string()
+            };
+            let mut q = Vec::new();
+            push_q(&mut q, "since", arg_str(args, "since"));
+            if let Some(b) = args.get("includeParent").and_then(|v| v.as_bool()) {
+                q.push(format!("includeParent={b}"));
+            }
+            if let Some(b) = args.get("includeBodies").and_then(|v| v.as_bool()) {
+                q.push(format!("includeBodies={b}"));
+            }
+            if let Some(n) = arg_i64(args, "maxCharsPerSource") {
+                if n <= 0 {
+                    return Err("maxCharsPerSource must be a positive integer".into());
+                }
+                q.push(format!("maxChars={n}"));
+            }
+            if let Some(kv) = args.get("knownVersions").filter(|v| !v.is_null()) {
+                let obj = kv.as_object().ok_or("knownVersions must be an object {sourceId: versionOrHash}")?;
+                let mut clean = serde_json::Map::new();
+                for (k, v) in obj {
+                    let s = v.as_str().ok_or("every knownVersions value must be a string")?;
+                    clean.insert(k.clone(), json!(s));
+                }
+                if !clean.is_empty() {
+                    let encoded = serde_json::to_string(&Value::Object(clean)).map_err(|e| e.to_string())?;
+                    q.push(format!("versions={}", urlencode(&encoded)));
+                }
+            }
+            api_get(cfg, &format!("/api/v1/tasks/{}/sources{}", urlencode(&task_id), qs(q)))
         }
 
         "remember" if arg_str(args, "as").as_deref() == Some("map") => {
@@ -8412,6 +8485,16 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             }
             let out = api_post(cfg, &format!("/api/v1/requests/{}/answer", urlencode(&id)), body)
                 .map_err(|e| explain_answer_in_person(cfg, &id, e))?;
+            Ok(request_view(&out))
+        }
+
+        "record_outbound_message" => {
+            let id = request_id(args)?;
+            let sent_url = arg_str(args, "sentUrl")
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .ok_or("sentUrl is required: the published URL/permalink where the approved message was sent")?;
+            let out = api_post(cfg, &format!("/api/v1/requests/{}/published", urlencode(&id)), json!({ "url": sent_url }))?;
             Ok(request_view(&out))
         }
 
@@ -12237,6 +12320,78 @@ mod tests {
         let log = seen.lock().unwrap();
         assert_eq!(*log, [("POST".to_string(), "/api/v1/requests/req-7k2m9x/answer".to_string(),
             json!({ "works": false, "note": "sale 07:00" }))]);
+    }
+
+    #[test]
+    fn record_outbound_message_is_declared_and_records_sent_url() {
+        let defs = annotate(tool_defs());
+        let def = tool(&defs, "record_outbound_message");
+        assert_eq!(def["inputSchema"]["required"], json!(["id", "sentUrl"]));
+        assert_eq!(def["annotations"]["readOnlyHint"], false);
+        assert_eq!(def["annotations"]["destructiveHint"], false);
+        assert!(tool(&defs, "get_task")["description"].as_str().unwrap().contains("outboundMessages"));
+
+        let (cfg, seen) = fake_cac(|_, _, _| {
+            let mut r = a_request("answered");
+            r["kind"] = json!("approve_message");
+            r["body"] = json!({ "draft": "Hello", "destination": "Basecamp" });
+            r["answer"] = json!({ "approved": true, "finalText": "Hello final" });
+            r["answeredBy"] = json!({ "id": "u-bea", "name": "Bea Gil" });
+            r["publishedUrl"] = json!("https://3.basecamp.com/1/buckets/2/messages/9");
+            r["publishedAt"] = json!("2026-12-19T12:00:00Z");
+            r
+        });
+        let blank = call(&cfg, "record_outbound_message", json!({ "id": "req-7k2m9x", "sentUrl": "   " }));
+        assert_eq!(blank["isError"], true);
+        assert!(seen.lock().unwrap().is_empty());
+
+        let out = call(&cfg, "record_outbound_message", json!({
+            "id": "REQ-7K2M9X",
+            "sentUrl": "https://3.basecamp.com/1/buckets/2/messages/9"
+        }));
+        assert_eq!(*seen.lock().unwrap(), [(
+            "POST".to_string(),
+            "/api/v1/requests/req-7k2m9x/published".to_string(),
+            json!({ "url": "https://3.basecamp.com/1/buckets/2/messages/9" }),
+        )]);
+        assert_eq!(out["publishedUrl"], json!("https://3.basecamp.com/1/buckets/2/messages/9"));
+        assert_eq!(out["publishedAt"], json!("2026-12-19T12:00:00Z"));
+        assert_eq!(out["answeredBy"], json!("Bea Gil"));
+    }
+
+    #[test]
+    fn get_task_surfaces_outbound_messages() {
+        let (cfg, _) = fake_cac(|_, _, _| json!({
+            "task": { "id": "t1", "seq": 12, "title": "Updates", "status": "in_progress" },
+            "outboundMessages": [
+                {
+                    "requestCode": "req-aaaaaa",
+                    "destination": "Basecamp",
+                    "destinationUrl": "https://3.basecamp.com/1/buckets/2/messages/1",
+                    "finalText": "First exact text",
+                    "approvedBy": "Bea Gil",
+                    "approvedAt": "2026-12-19T10:05:00Z",
+                    "sentUrl": "https://3.basecamp.com/1/buckets/2/messages/1#__recording_2",
+                    "sentAt": "2026-12-19T10:15:00Z"
+                },
+                {
+                    "requestCode": "req-bbbbbb",
+                    "destination": "Slack #ops",
+                    "finalText": "Second exact text",
+                    "approvedBy": "Ana Ruiz",
+                    "approvedAt": "2026-12-19T10:10:00Z"
+                }
+            ]
+        }));
+        let out = call(&cfg, "get_task", json!({ "id": "t1" }));
+        let msgs = out["outboundMessages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0]["requestCode"], "req-aaaaaa");
+        assert_eq!(msgs[0]["finalText"], "First exact text");
+        assert_eq!(msgs[0]["sentUrl"], "https://3.basecamp.com/1/buckets/2/messages/1#__recording_2");
+        assert_eq!(msgs[1]["requestCode"], "req-bbbbbb");
+        assert_eq!(msgs[1]["destination"], "Slack #ops");
+        assert!(msgs[1].get("sentUrl").is_none());
     }
 
     // ── Autoridad de los pedidos (command-and-control-605) ──────────────────
@@ -17746,5 +17901,87 @@ mod tests {
             &json!({ "id": "t-pub", "body": "Internal runbook ref", "pages": [own_page] }),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn get_task_sources_resolves_ref_forwards_options_and_keeps_attachment_urls() {
+        let defs = annotate(tool_defs());
+        let def = defs.as_array().unwrap().iter().find(|t| t["name"] == "get_task_sources").unwrap();
+        assert_eq!(def["annotations"]["readOnlyHint"], json!(true));
+
+        let (cfg, seen) = fake_cac(|method, path, _| {
+            if method == "GET" && path == "/api/v1/tasks/by-ref/proteus-12" {
+                return json!({ "task": { "id": "t-12" } });
+            }
+            if method == "GET" && path.starts_with("/api/v1/tasks/t-12/sources") {
+                return json!({
+                    "taskId": "t-12",
+                    "anyChanged": true,
+                    "sources": [{
+                        "kind": "doc_page",
+                        "id": "p-1",
+                        "title": "Auth Spec",
+                        "link": "/tasks?doc=list:l1&page=p-1",
+                        "version": 2,
+                        "bodyHash": "h2",
+                        "changed": true
+                    }],
+                    "decisions": [],
+                    "attachments": [{
+                        "id": "att-1",
+                        "filename": "spec.pdf",
+                        "downloadUrl": "/api/v1/tasks/t-12/attachments/att-1/raw",
+                        "url": "/api/v1/tasks/t-12/attachments/att-1/raw"
+                    }]
+                });
+            }
+            json!({})
+        });
+
+        let out = call_tool(&cfg, "get_task_sources", &json!({
+            "taskId": "proteus-12",
+            "since": "2026-12-01T10:00:00Z",
+            "knownVersions": { "p-1": "h1" },
+            "includeParent": false,
+            "includeBodies": true,
+            "maxCharsPerSource": 4000
+        })).unwrap();
+
+        let calls = seen.lock().unwrap();
+        assert_eq!(calls[0].1, "/api/v1/tasks/by-ref/proteus-12");
+        assert!(calls[1].1.starts_with("/api/v1/tasks/t-12/sources?"), "{}", calls[1].1);
+        assert!(calls[1].1.contains("since=2026-12-01T10%3A00%3A00Z"));
+        assert!(calls[1].1.contains("includeParent=false"));
+        assert!(calls[1].1.contains("includeBodies=true"));
+        assert!(calls[1].1.contains("maxChars=4000"));
+        assert!(calls[1].1.contains("versions=%7B%22p-1%22%3A%22h1%22%7D"));
+
+        assert_eq!(out["sources"][0]["link"], json!(format!("{}/app/tasks?doc=list:l1&page=p-1", cfg.base)));
+        assert_eq!(out["attachments"][0]["downloadUrl"], json!("/api/v1/tasks/t-12/attachments/att-1/raw"));
+    }
+
+    #[test]
+    fn get_task_sources_resolves_url_and_validates_known_versions() {
+        let (cfg, seen) = fake_cac(|method, path, _| {
+            if method == "GET" && path.starts_with("/api/v1/tasks/by-url?url=") {
+                return json!({ "task": { "id": "t-url" } });
+            }
+            if method == "GET" && path == "/api/v1/tasks/t-url/sources" {
+                return json!({ "taskId": "t-url", "anyChanged": false, "sources": [], "decisions": [], "attachments": [] });
+            }
+            json!({})
+        });
+
+        let out = call_tool(&cfg, "get_task_sources", &json!({
+            "taskId": "https://3.basecamp.com/1/buckets/2/todos/90000001"
+        })).unwrap();
+        assert_eq!(out["taskId"], json!("t-url"));
+        assert_eq!(seen.lock().unwrap()[1].1, "/api/v1/tasks/t-url/sources");
+
+        let err = call_tool(&cfg, "get_task_sources", &json!({
+            "taskId": "t-url",
+            "knownVersions": { "p1": 123 }
+        })).unwrap_err();
+        assert!(err.contains("string"), "{err}");
     }
 }

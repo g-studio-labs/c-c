@@ -80,6 +80,7 @@ export interface AgentRequest {
   answeredAt?: string;
   answeredVia?: "app" | "session";
   publishedUrl?: string;
+  publishedAt?: string;
   withdrawnAt?: string;
   canAnswer: boolean;
   link: string;

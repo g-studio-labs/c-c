@@ -102,8 +102,32 @@ func (r *RequestRepository) SetMisrouted(id string, raw []byte) error {
 	return r.db.Model(&domain.Request{}).Where("id = ?", id).Update("misrouted", raw).Error
 }
 
-func (r *RequestRepository) SetPublished(id, url string) error {
-	return r.db.Model(&domain.Request{}).Where("id = ?", id).Update("published_url", url).Error
+func (r *RequestRepository) SetPublished(id, url string, at time.Time) error {
+	// Guard at the row level so an unapproved or concurrent state change never
+	// receives a delivery URL.
+	res := r.db.Model(&domain.Request{}).
+		Where("id = ? AND kind = ? AND status = ?", id, domain.RequestApproveMessage, domain.RequestAnswered).
+		Updates(map[string]any{"published_url": url, "published_at": at})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrRequestNotFound
+	}
+	return nil
+}
+
+// ApprovedMessagesOfTask returns answered approve_message requests for a task
+// in chronological approval order.
+func (r *RequestRepository) ApprovedMessagesOfTask(taskID string) ([]domain.Request, error) {
+	var out []domain.Request
+	if taskID == "" {
+		return out, nil
+	}
+	err := r.db.Where("task_id = ? AND kind = ? AND status = ?", taskID, domain.RequestApproveMessage, domain.RequestAnswered).
+		Order("answered_at ASC, created_at ASC").
+		Find(&out).Error
+	return out, err
 }
 
 func (r *RequestRepository) History(id string) ([]domain.RequestVersion, error) {
