@@ -330,7 +330,8 @@ impl TerminalSession {
             None => None,
         };
         let identity = staged.as_ref().map(|staged| staged.path.to_string_lossy().into_owned());
-        let mut command = CommandBuilder::new("ssh");
+        let program = "ssh";
+        let mut command = CommandBuilder::new(program);
         command.args(terminal_ssh_args(server, identity.as_deref(), target)?);
         if let Some(socket) = cac_mcp::ssh_agent::resolve_agent_socket() {
             command.env("SSH_AUTH_SOCK", socket);

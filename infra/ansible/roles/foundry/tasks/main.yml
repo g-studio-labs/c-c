@@ -26,3 +26,5 @@
   ansible.builtin.import_tasks: containers.yml
 - name: Claude Code per user
   ansible.builtin.import_tasks: claude.yml
+- name: Signing wrapper on every path to git
+  ansible.builtin.import_tasks: git.yml

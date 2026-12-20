@@ -4457,4 +4457,55 @@ playbooks:
             assert_eq!(prefix.default.as_ref().and_then(|d| d.as_str()), Some("foundry"));
         }
     }
+
+    // /usr/bin/git called by full path skipped the signing wrapper (command-and-control-639):
+    // the real git must leave /usr/bin, /usr/bin/git must lead to the wrapper, and the link
+    // must wait until the wrapper calls the diverted path (else it execs itself forever).
+    // The remote refuses unsigned commits through a ruleset the repo carries.
+    #[test]
+    fn every_path_to_git_meets_the_signing_wrapper_and_the_remote_requires_signatures() {
+        let main = foundry_tasks("main.yml");
+        assert_eq!(task_named(&main, "Signing wrapper on every path to git")["ansible.builtin.import_tasks"].as_str(), Some("git.yml"));
+        let git = foundry_tasks("git.yml");
+        let names: Vec<&str> = git.iter().filter_map(|t| t["name"].as_str()).collect();
+        let (check, divert, link) = (
+            task_position(&git, "Where the wrapper calls the real git"),
+            task_position(&git, "The real git moves out of /usr/bin"),
+            task_position(&git, "/usr/bin/git is the wrapper"),
+        );
+        assert!(check < divert && divert < link, "{names:?}");
+        let div = cmd_of(&git[divert]);
+        assert!(div.contains("dpkg-divert") && div.contains("--rename") && div.contains("--add /usr/bin/git"), "{div}");
+        let l = &git[link]["ansible.builtin.file"];
+        assert_eq!((l["dest"].as_str(), l["state"].as_str(), l["src"].as_str()), (Some("/usr/bin/git"), Some("link"), Some("{{ foundry_git_wrapper }}")));
+        assert!(cmd_of(&git[check]).contains("REAL_GIT = os.environ.get(\"GIT_WRAPPER_REAL\", \"{{ foundry_git_real }}\")"));
+
+        // Debian 12 (git 2.39.5) ships two regular binaries; git-push, git-commit... link to the
+        // second. Each must be diverted AND become a link to the wrapper, or its full path skips it.
+        let core = task_position(&git, "The second Debian binary, git-core/git, moves out too");
+        let core_div = cmd_of(&git[core]);
+        assert!(core_div.contains("dpkg-divert") && core_div.contains("--rename") && core_div.contains("--add /usr/lib/git-core/git"), "{core_div}");
+        assert!(core_div.contains("--divert {{ foundry_git_core_real }}"), "{core_div}");
+        let core_link = &git[task_position(&git, "/usr/lib/git-core/git is the wrapper, so git-push and git-commit reach it")]["ansible.builtin.file"];
+        assert_eq!((core_link["dest"].as_str(), core_link["state"].as_str(), core_link["src"].as_str()), (Some("/usr/lib/git-core/git"), Some("link"), Some("{{ foundry_git_wrapper }}")));
+        assert!(task_position(&git, "/usr/lib/git-core/git is the wrapper, so git-push and git-commit reach it") > core);
+        // the copy nobody calls cannot stay executable, and the two diverts must not share a target
+        let locked = &git[task_position(&git, "The diverted git-core copy is root's alone")]["ansible.builtin.file"];
+        assert_eq!((locked["path"].as_str(), locked["mode"].as_str()), (Some("{{ foundry_git_core_real }}"), Some("0000")));
+        let defaults = std::fs::read_to_string(ansible_root().join("roles/foundry/defaults/main.yml")).unwrap();
+        let line = |k: &str| defaults.lines().find(|l| l.starts_with(k)).unwrap_or("").to_string();
+        assert!(line("foundry_git_real:").ends_with("/git-real"), "{defaults}");
+        assert!(line("foundry_git_core_real:").contains("git-core-real"), "{defaults}");
+        // the home of the diverted binaries can be traversed but not listed
+        let home = &git[task_position(&git, "Home of the diverted git")]["ansible.builtin.file"];
+        assert_eq!(home["mode"].as_str(), Some("0711"));
+
+        let rule = ansible_root().join("github/rulesets/main-signed-commits.json");
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(rule).unwrap()).unwrap();
+        assert_eq!(v["enforcement"], "active");
+        assert_eq!(v["target"], "branch");
+        assert_eq!(v["conditions"]["ref_name"]["include"], serde_json::json!(["~DEFAULT_BRANCH"]));
+        assert_eq!(v["rules"], serde_json::json!([{"type": "required_signatures"}]));
+        assert_eq!(v["bypass_actors"], serde_json::json!([]), "an actor that bypasses brings the unsigned push back");
+    }
 }
