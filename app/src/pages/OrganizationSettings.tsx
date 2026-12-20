@@ -10,6 +10,7 @@ import OrgIntegrations from "@/components/org/OrgIntegrations";
 import OrgGitHub from "@/components/org/OrgGitHub";
 import OrgMeetings from "@/components/org/OrgMeetings";
 import OrgSpaces from "@/components/org/OrgSpaces";
+import OrgSkills from "@/components/org/OrgSkills";
 import OrgInvitations from "@/components/org/OrgInvitations";
 import MemberName from "@/components/org/MemberName";
 import OrgGeneral from "@/components/org/OrgGeneral";
@@ -58,6 +59,7 @@ const PESTANAS = [
   { key: "github", labelKey: "org:tab.github" },
   // Las reuniones periódicas: lo que suena a una hora sin que nadie lo pida.
   { key: "meetings", labelKey: "org:tab.meetings" },
+  { key: "skills", labelKey: "org:tab.skills" },
   { key: "general", labelKey: "org:tab.general" },
 ] as const;
 
@@ -126,6 +128,7 @@ export default function OrganizationSettings() {
 
   const orgId = current?.id;
   const canManage = superadmin || current?.role === "admin";
+  const canWriteSkills = canManage || current?.role === "member";
   const myId = useAuthStore((s) => s.session?.id);
   const iAmAMember = members.some((m) => m.userId === myId);
 
@@ -450,6 +453,8 @@ export default function OrganizationSettings() {
         {pestana === "github" && <OrgGitHub canManage={canManage} />}
 
         {pestana === "meetings" && <OrgMeetings canManage={canManage} />}
+
+        {pestana === "skills" && <OrgSkills canWrite={canWriteSkills} />}
 
       </div>
     </div>

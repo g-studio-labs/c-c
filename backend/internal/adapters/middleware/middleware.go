@@ -617,6 +617,9 @@ var patWritable = []struct {
 	// terminar de aplicar. Leer los hilos y esperar respuestas son GET.
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/docs/[^/]+/[^/]+/pages/[^/]+/points/[^/]+/messages/?$`), domain.ScopeDocsWrite},
 	{http.MethodPatch, regexp.MustCompile(`^/api/v1/docs/[^/]+/[^/]+/pages/[^/]+/points/[^/]+$`), domain.ScopeDocsWrite},
+	// Organization skills: creating and updating append an immutable version row without erasing history.
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/orgs/[^/]+/skills/?$`), domain.ScopeTasksWrite},
+	{http.MethodPut, regexp.MustCompile(`^/api/v1/orgs/[^/]+/skills/[^/]+$`), domain.ScopeTasksWrite},
 }
 
 // patScopeFor reports the scope this request needs, and whether it's reachable

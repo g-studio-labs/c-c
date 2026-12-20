@@ -197,6 +197,7 @@ var publicPathParams = map[string]bool{
 	"deviceId":       true,
 	"guestId":        true,
 	"identity":       true,
+	"slugOrId":       true,
 }
 
 type lockedBuffer struct {

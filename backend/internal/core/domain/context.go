@@ -34,7 +34,7 @@ type ContextOptions struct {
 }
 
 // ContextSections: lo que `Only` puede nombrar.
-var ContextSections = []string{"tree", "docs", "repoDocs", "inProgress", "changes", "ready"}
+var ContextSections = []string{"tree", "docs", "repoDocs", "inProgress", "changes", "ready", "orgSkills"}
 
 // Wants dice si una parte va en la respuesta.
 func (o ContextOptions) Wants(section string) bool {
@@ -121,6 +121,17 @@ type ContextMap struct {
 	// Brief: las cuentas del brief de la mañana de hoy de quien pregunta, si
 	// lo hay y no lo ha visto (command-and-control-601). Sólo con inProgress.
 	Brief *BriefSummary `json:"brief,omitempty"`
+	// OrgSkills lists active organization skills so MCP can detect missing or outdated local copies.
+	OrgSkills []ContextOrgSkill `json:"orgSkills,omitempty"`
+}
+
+// ContextOrgSkill summarizes an active organization skill for sync checks in get_context.
+type ContextOrgSkill struct {
+	Slug           string `json:"slug"`
+	Name           string `json:"name,omitempty"`
+	Version        int    `json:"version"`
+	RenderedSHA256 string `json:"renderedSha256"`
+	SpaceID        string `json:"spaceId,omitempty"`
 }
 
 type ContextSpace struct {
