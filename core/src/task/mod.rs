@@ -13,6 +13,7 @@ mod flow;
 mod git_panel;
 mod mention;
 mod new;
+mod pages;
 mod reported;
 mod sheet;
 mod types;
@@ -38,10 +39,14 @@ pub use flow::{
     can_transition, canonical_priority, canonical_status, clean_verdict_block, flow_for, open_subtasks_block, status_refusal, status_refusal_phrase, Flow, BAD_TRANSITION, NEEDS_CLEAN_VERDICT,
     SUBTASKS_OPEN,
 };
+pub use pages::{
+    append_doc_page_link, canonical_doc_page_url, description_links_page, doc_links_allowed, doc_page_search_route,
+    remove_doc_page_link, safe_external_url, sheet_doc_pages, sheet_outbound_messages, SheetDocPage, SheetOutboundMessage,
+};
 pub use reported::{decision_href, describe_agent, reported_rows, sheet_decisions, telemetry_view, ReportedRow, SheetDecision, TelemetryLine, TelemetryView};
-pub use sheet::{reaches_no_one, client_reads, can_change_comment, is_agent_note, says_something, task_sheet, SheetActivity, SheetBlocker, SheetComment, SheetFile, SheetSubtask, SheetTag, StatusChoice, TaskSheet};
+pub use sheet::{reaches_no_one, client_reads, can_change_comment, is_agent_note, says_something, task_sheet, task_sheet_with_access, SheetActivity, SheetBlocker, SheetComment, SheetFile, SheetSubtask, SheetTag, StatusChoice, TaskSheet};
 pub use types::{
-    AgentSignature, CommentAuthor, DecisionRef, GitSummary, OutboundMessage, ReleaseRef, Task, TaskAttachment, TaskBlocker, TaskCard,
+    AgentSignature, CommentAuthor, DecisionRef, DocPageHit, GitSummary, OutboundMessage, ReleaseRef, Task, TaskAttachment, TaskBlocker, TaskCard,
     TaskComment, TaskDetail, TaskDocPage, TaskGitLink, TaskGitLinks, TaskAgent, TaskStatus, TaskTag, UserSummary,
 };
 

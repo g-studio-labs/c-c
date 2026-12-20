@@ -214,6 +214,15 @@
       "sentLink": "See sent message",
       "sentAt": "Sent {{when}}"
     },
+    "docPages": {
+      "title": "Linked pages",
+      "link": "+ Link page",
+      "unlink": "Unlink {{title}}",
+      "search": "Search documentation pages…",
+      "noMatches": "No pages match",
+      "errLink": "Could not link the page",
+      "errUnlink": "Could not unlink the page"
+    },
     "git": {
       "development": "Development",
       "branches_one": "{{count}} branch",

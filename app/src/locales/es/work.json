@@ -214,6 +214,15 @@
       "sentLink": "Ver envío",
       "sentAt": "Enviado {{when}}"
     },
+    "docPages": {
+      "title": "Páginas enlazadas",
+      "link": "+ Enlazar página",
+      "unlink": "Desenlazar {{title}}",
+      "search": "Buscar páginas de documentación…",
+      "noMatches": "Ninguna página coincide",
+      "errLink": "No se pudo enlazar la página",
+      "errUnlink": "No se pudo desenlazar la página"
+    },
     "git": {
       "development": "Desarrollo",
       "branches_one": "{{count}} rama",

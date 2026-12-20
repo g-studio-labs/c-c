@@ -149,7 +149,7 @@ fn toggled(mut ids: Vec<String>, id: &str) -> Vec<String> {
 }
 
 impl Tasks {
-    fn open_detail(&self) -> Result<TaskDetail, ApiError> {
+    pub(super) fn open_detail(&self) -> Result<TaskDetail, ApiError> {
         self.state().detail.ok_or_else(|| super::refused("no-task-open", "No task is open"))
     }
 

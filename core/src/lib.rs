@@ -228,7 +228,7 @@ pub use stream::{backoff, parse_frame, Connection, ConnectionState, FrameBuffer,
 pub use task::{
     can_transition, canonical_priority, canonical_status, clean_verdict_block, due_instant, flow_for, new_task_body, open_subtasks_block, patch_body,
     status_refusal, status_refusal_phrase, NEEDS_CLEAN_VERDICT, SUBTASKS_OPEN,
-    AgentSignature, CommentAuthor, DecisionRef, DueChange, Flow, GitSummary, NewTask, OutboundMessage, ReleaseRef, StatusOption, Task,
+    AgentSignature, CommentAuthor, DecisionRef, DocPageHit, DueChange, Flow, GitSummary, NewTask, OutboundMessage, ReleaseRef, StatusOption, Task,
     TaskAttachment, TaskBlocker, TaskCard, TaskComment, TaskDetail, TaskDocPage, TaskGitLink, TaskGitLinks, TaskPatch,
     TaskAgent, TaskState, TaskStatus, TaskTag, Tasks, UserSummary,
 };
@@ -244,7 +244,11 @@ pub use task::{
 pub use task::{compose, continue_list, ComposeAction, ComposeEdit};
 pub use editor_menu::{card_links, link_apply, link_markdown, menu_trigger, own_paragraph, page_links, subpage_link, slash_apply, slash_rows, MenuKind, MenuKinds, MenuLink, MenuTrigger, SlashCommand, SlashRow, MENU_LIMIT};
 pub use task::{agent_choices, assignee_choices, AgentChoice, retitled, shown_name, tag_choices, tag_color_for, title_line, Choice, MAX_TAG_NAME, TAG_PALETTE};
-pub use task::{reaches_no_one, decision_href, describe_agent, reported_rows, sheet_decisions, telemetry_view, ReportedRow, SheetDecision, TelemetryLine, TelemetryView, can_change_comment, is_agent_note, says_something, task_sheet, SheetActivity, SheetBlocker, SheetComment, SheetFile, SheetSubtask, SheetTag, StatusChoice, TaskSheet};
+pub use task::{
+    append_doc_page_link, canonical_doc_page_url, description_links_page, doc_links_allowed, doc_page_search_route,
+    remove_doc_page_link, safe_external_url, sheet_doc_pages, sheet_outbound_messages, SheetDocPage, SheetOutboundMessage,
+};
+pub use task::{reaches_no_one, decision_href, describe_agent, reported_rows, sheet_decisions, telemetry_view, ReportedRow, SheetDecision, TelemetryLine, TelemetryView, can_change_comment, is_agent_note, says_something, task_sheet, task_sheet_with_access, SheetActivity, SheetBlocker, SheetComment, SheetFile, SheetSubtask, SheetTag, StatusChoice, TaskSheet};
 pub use texts::{error_key, error_phrase, pick_locale, strip_tags, text, text_count, text_count_unit, text_with, Locale};
 pub use transport::Reply;
 pub use ring_tone::{render_ring, ring_cycle, RingTone};

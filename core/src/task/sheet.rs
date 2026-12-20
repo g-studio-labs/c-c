@@ -240,6 +240,10 @@ pub struct TaskSheet {
     pub telemetry: Option<super::TelemetryView>,
     /// Las decisiones que se le aplican.
     pub decisions: Vec<super::SheetDecision>,
+    pub org_id: String,
+    pub doc_pages: Vec<super::SheetDocPage>,
+    pub can_link_doc_pages: bool,
+    pub outbound_messages: Vec<super::SheetOutboundMessage>,
 }
 
 /// Si eso es un comentario que mandar: uno en blanco no lo es, y el botón de
@@ -264,7 +268,7 @@ pub fn client_reads(detail: &TaskDetail) -> bool {
 /// Cuándo se dijo algo, en la hora de quien mira y con el formato de los
 /// sellos de tiempo de la app de siempre (`fechaYHora`): la firma del «dónde
 /// quedó», el pie y cada comentario.
-fn said_at(locale: Locale, instant: &str) -> String {
+pub(super) fn said_at(locale: Locale, instant: &str) -> String {
     let Ok(at) = chrono::DateTime::parse_from_rfc3339(instant) else { return String::new() };
     date_and_time(locale, at.with_timezone(&chrono::Local).naive_local())
 }
@@ -277,6 +281,18 @@ pub fn task_sheet(
     locale: Locale,
     today: NaiveDate,
     viewer: Option<&Session>,
+) -> TaskSheet {
+    task_sheet_with_access(detail, statuses, locale, today, viewer, false)
+}
+
+/// Builds a [`TaskSheet`] with explicit writer permission for doc-page linking controls.
+pub fn task_sheet_with_access(
+    detail: &TaskDetail,
+    statuses: &[StatusOption],
+    locale: Locale,
+    today: NaiveDate,
+    viewer: Option<&Session>,
+    can_edit: bool,
 ) -> TaskSheet {
     let task = &detail.task;
     let client_reads = client_reads(detail);
@@ -393,6 +409,10 @@ pub fn task_sheet(
         reported: super::reported_rows(detail, locale),
         telemetry: super::telemetry_view(detail.telemetry.as_deref()),
         decisions: super::sheet_decisions(detail, locale),
+        org_id: task.org_id.clone(),
+        doc_pages: super::sheet_doc_pages(detail, locale, can_edit),
+        can_link_doc_pages: can_edit && !client_reads,
+        outbound_messages: super::sheet_outbound_messages(detail, locale),
     }
 }
 
@@ -445,7 +465,7 @@ impl Tasks {
         let state = self.state();
         let detail = state.detail.as_ref()?;
         let today = today_in(self.core.orgs().state().current_zone(), Utc::now(), &chrono::Local);
-        Some(task_sheet(detail, &state.statuses, locale, today, self.core.session().as_ref()))
+        Some(task_sheet_with_access(detail, &state.statuses, locale, today, self.core.session().as_ref(), self.can_edit_open()))
     }
 }
 

@@ -475,6 +475,26 @@ pub struct TaskDocPage {
     pub url: String,
 }
 
+/// Live documentation page returned by `GET /api/v1/docs/pages`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct DocPageHit {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub owner_kind: String,
+    #[serde(default)]
+    pub owner_id: String,
+    #[serde(default)]
+    pub owner_name: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub url: String,
+}
+
 fn is_false(b: &bool) -> bool {
     !*b
 }
