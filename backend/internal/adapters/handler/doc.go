@@ -36,6 +36,8 @@ type DocHandler interface {
 	UploadAttachment(w http.ResponseWriter, r *http.Request)
 	DeleteAttachment(w http.ResponseWriter, r *http.Request)
 	RawAttachment(w http.ResponseWriter, r *http.Request)
+	ZipAttachment(w http.ResponseWriter, r *http.Request)
+	ZipAttachmentEntry(w http.ResponseWriter, r *http.Request)
 
 	// Páginas (ver doc_page.go).
 	PageTree(w http.ResponseWriter, r *http.Request)
@@ -762,22 +764,30 @@ func (h *docHandler) DeleteAttachment(w http.ResponseWriter, r *http.Request) {
 	SendResult(w, http.StatusOK, domain.APIResponse[any]{Success: true, Message: "Attachment deleted"})
 }
 
-// RawAttachment streams the bytes. Lives outside the JWT group for the same
-// reason the task one does: an <img> can't set an Authorization header, so the
-// token is accepted from the query string too.
-func (h *docHandler) RawAttachment(w http.ResponseWriter, r *http.Request) {
+func (h *docHandler) resolveAuthorizedAttachment(w http.ResponseWriter, r *http.Request) (*domain.DocAttachment, bool) {
 	att, err := h.svc.FindAttachment(chi.URLParam(r, "attachmentId"))
 	if err != nil || att.DocID != chi.URLParam(r, "id") {
 		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
-		return
+		return nil, false
 	}
 	d, err := h.svc.FindByID(att.DocID)
 	if err != nil {
 		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
-		return
+		return nil, false
 	}
 	if !attachmentViewer(r, d.OrgID) {
 		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
+		return nil, false
+	}
+	return att, true
+}
+
+// RawAttachment streams the bytes. Lives outside the JWT group for the same
+// reason the task one does: an <img> can't set an Authorization header, so the
+// token is accepted from the query string too.
+func (h *docHandler) RawAttachment(w http.ResponseWriter, r *http.Request) {
+	att, ok := h.resolveAuthorizedAttachment(w, r)
+	if !ok {
 		return
 	}
 	if h.store == nil || !h.store.Enabled() {
@@ -807,4 +817,20 @@ func (h *docHandler) RawAttachment(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusOK)
 	io.Copy(w, obj.Body)
+}
+
+func (h *docHandler) ZipAttachment(w http.ResponseWriter, r *http.Request) {
+	att, ok := h.resolveAuthorizedAttachment(w, r)
+	if !ok {
+		return
+	}
+	serveZipListing(w, r, h.store, att.Path, att.FileName, defaultZipLimits)
+}
+
+func (h *docHandler) ZipAttachmentEntry(w http.ResponseWriter, r *http.Request) {
+	att, ok := h.resolveAuthorizedAttachment(w, r)
+	if !ok {
+		return
+	}
+	serveZipEntry(w, r, h.store, att.Path, defaultZipLimits)
 }

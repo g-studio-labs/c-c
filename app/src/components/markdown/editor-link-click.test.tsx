@@ -13,7 +13,7 @@ import type { Editor } from "@tiptap/react";
  * Ctrl+clic jose no lo encontraba. Editarlo va por la burbuja.
  */
 const { openExternal } = vi.hoisted(() => ({ openExternal: vi.fn() }));
-vi.mock("@/lib/api", () => ({ api: {}, apiUrl: (p: string) => `http://localhost${p}` }));
+vi.mock("@/lib/api", () => ({ api: { get: vi.fn(() => Promise.reject(new Error("stub"))) }, apiUrl: (p: string) => `http://localhost${p}` }));
 vi.mock("@/lib/platform", async (orig) => ({ ...(await orig<object>()), openExternal }));
 const { default: MarkdownEditor } = await import("@/components/markdown/MarkdownEditor");
 const { PromptProvider } = await import("@/components/PromptDialog");
@@ -155,5 +155,11 @@ describe("un enlace en el editor", () => {
     await waitFor(() =>
       expect(onChange.mock.calls[onChange.mock.calls.length - 1]?.[0]).toBe("Ver [ejemplo](https://otro.com) aquí"),
     );
+  });
+
+  it("a zip attachment link in a note opens the in-app zip inspector on click", async () => {
+    mount("[captures.zip](/api/v1/notes/n1/attachments/a1/raw)");
+    expect(pmClick(await link())).toBe(true);
+    await waitFor(() => expect(document.querySelector('[role="dialog"][aria-label="captures.zip"]')).toBeTruthy());
   });
 });

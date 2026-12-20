@@ -32,6 +32,8 @@ type NoteHandler interface {
 	UploadAttachment(w http.ResponseWriter, r *http.Request)
 	DeleteAttachment(w http.ResponseWriter, r *http.Request)
 	RawAttachment(w http.ResponseWriter, r *http.Request)
+	ZipAttachment(w http.ResponseWriter, r *http.Request)
+	ZipAttachmentEntry(w http.ResponseWriter, r *http.Request)
 }
 
 type noteHandler struct {
@@ -396,6 +398,22 @@ func (h *noteHandler) DeleteAttachment(w http.ResponseWriter, r *http.Request) {
 	SendResult(w, http.StatusOK, domain.APIResponse[any]{Success: true, Message: "Attachment deleted"})
 }
 
+func (h *noteHandler) resolveAuthorizedAttachment(w http.ResponseWriter, r *http.Request) (*domain.NoteAttachment, bool) {
+	att, err := h.svc.FindAttachment(chi.URLParam(r, "attachmentId"))
+	if err != nil || att.NoteID != chi.URLParam(r, "id") {
+		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
+		return nil, false
+	}
+	// Get() scopes by owner in the query itself, so this is both the ownership
+	// check and the existence check: a wrong or missing token, or someone else's
+	// note, all fail here identically.
+	if _, err := h.svc.Get(att.NoteID, noteAttachmentOwner(r)); err != nil {
+		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
+		return nil, false
+	}
+	return att, true
+}
+
 // RawAttachment streams the bytes. Lives outside the JWT group — an <img> can't
 // set an Authorization header — so the token is accepted from the query string
 // too, same as the task/doc proxies.
@@ -406,16 +424,8 @@ func (h *noteHandler) DeleteAttachment(w http.ResponseWriter, r *http.Request) {
 // happen to run the platform would make "private" a lie. This is the one place
 // in the codebase where that rule is inverted, and it's inverted on purpose.
 func (h *noteHandler) RawAttachment(w http.ResponseWriter, r *http.Request) {
-	att, err := h.svc.FindAttachment(chi.URLParam(r, "attachmentId"))
-	if err != nil || att.NoteID != chi.URLParam(r, "id") {
-		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
-		return
-	}
-	// Get() scopes by owner in the query itself, so this is both the ownership
-	// check and the existence check: a wrong or missing token, or someone else's
-	// note, all fail here identically.
-	if _, err := h.svc.Get(att.NoteID, noteAttachmentOwner(r)); err != nil {
-		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
+	att, ok := h.resolveAuthorizedAttachment(w, r)
+	if !ok {
 		return
 	}
 
@@ -445,6 +455,22 @@ func (h *noteHandler) RawAttachment(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusOK)
 	io.Copy(w, obj.Body)
+}
+
+func (h *noteHandler) ZipAttachment(w http.ResponseWriter, r *http.Request) {
+	att, ok := h.resolveAuthorizedAttachment(w, r)
+	if !ok {
+		return
+	}
+	serveZipListing(w, r, h.store, att.Path, att.FileName, defaultZipLimits)
+}
+
+func (h *noteHandler) ZipAttachmentEntry(w http.ResponseWriter, r *http.Request) {
+	att, ok := h.resolveAuthorizedAttachment(w, r)
+	if !ok {
+		return
+	}
+	serveZipEntry(w, r, h.store, att.Path, defaultZipLimits)
 }
 
 // noteAttachmentOwner extracts the caller's user id from the header or a

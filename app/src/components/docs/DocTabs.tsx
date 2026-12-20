@@ -29,6 +29,8 @@ import { openInternalRef } from "@/lib/open-ref";
 import { openAttachment } from "@/lib/media";
 import PdfPreview from "@/components/PdfPreview";
 import { isPdfFile } from "@/components/PdfAttachment";
+import ZipPreview from "@/components/ZipPreview";
+import { isZipFile } from "@/lib/zip";
 import { cn } from "@/lib/utils";
 import CopyId from "@/components/CopyId";
 import ViewSwitch, { type ListView } from "@/components/tasks/ViewSwitch";
@@ -89,6 +91,7 @@ export default function DocTabs({
   const [editing, setEditing] = useState(false);
   // El PDF adjunto que se está viendo, en el visor de la app.
   const [pdf, setPdf] = useState<{ url: string; fileName: string } | null>(null);
+  const [zip, setZip] = useState<{ url: string; fileName: string } | null>(null);
   const [draft, setDraft] = useState("");
   // Cuando alguien pulsa «empezar en blanco» sobre un nodo sin nada escrito: no
   // hay documento que enseñar y tampoco hay que volver a ofrecer las plantillas.
@@ -433,7 +436,9 @@ export default function DocTabs({
                         onClick={() =>
                           isPdfFile(a.fileName)
                             ? setPdf({ url: a.url, fileName: a.fileName })
-                            : openAttachment(a.url, a.fileName).catch((e) => toast.error(String(e)))
+                            : isZipFile(a.fileName)
+                              ? setZip({ url: a.url, fileName: a.fileName })
+                              : openAttachment(a.url, a.fileName).catch((e) => toast.error(String(e)))
                         }
                       >
                         {a.fileName}
@@ -447,6 +452,7 @@ export default function DocTabs({
         )}
       </div>
       {pdf && <PdfPreview {...pdf} onClose={() => setPdf(null)} />}
+      {zip && <ZipPreview {...zip} onClose={() => setZip(null)} />}
       <DecisionForm
         open={addingDecision}
         onOpenChange={setAddingDecision}

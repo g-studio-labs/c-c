@@ -132,15 +132,19 @@ export async function openAttachment(url: string, fileName: string): Promise<voi
 export async function saveAttachment(url: string, fileName: string): Promise<string | null> {
   const path = attachmentPath(url);
   if (!path) throw new Error("Not an attachment path");
+  const base = fileName.slice(Math.max(fileName.lastIndexOf("/"), fileName.lastIndexOf("\\")) + 1)
+    .replaceAll(/["\r\n\0]/g, "_")
+    .replace(/[.\s]+$/u, "")
+    .replace(/^[.\s]+/u, "") || "file";
   if (!inTauri) {
     const a = document.createElement("a");
     a.href = mediaSrc(url) ?? url;
-    a.download = fileName;
+    a.download = base;
     a.click();
     return null;
   }
   const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<string>("save_attachment", { path, fileName });
+  return invoke<string>("save_attachment", { path, fileName: base });
 }
 
 /**
@@ -154,7 +158,13 @@ export function isPdfAttachment(href: string | undefined, label: string): boolea
   return pdf.test(label.trim()) || pdf.test(href);
 }
 
-export type LinkClick = "preview-pdf" | "open-file" | "follow";
+export function isZipAttachmentPath(href: string | undefined, label: string): boolean {
+  if (!href || !attachmentPath(href)) return false;
+  const zip = /\.zip(\?|#|$)/i;
+  return zip.test(label.trim()) || zip.test(href);
+}
+
+export type LinkClick = "preview-pdf" | "preview-zip" | "open-file" | "follow";
 
 /**
  * Qué hace un clic en un enlace dentro del editor: **abrirlo**, como en Notion.
@@ -172,7 +182,11 @@ export type LinkClick = "preview-pdf" | "open-file" | "follow";
  * Y en ningún caso navega la ventana: eso lo hace quien llama, siempre.
  */
 export function linkClickAction(href: string, label: string): LinkClick {
-  if (attachmentPath(href)) return isPdfAttachment(href, label) ? "preview-pdf" : "open-file";
+  if (attachmentPath(href)) {
+    if (isPdfAttachment(href, label)) return "preview-pdf";
+    if (isZipAttachmentPath(href, label)) return "preview-zip";
+    return "open-file";
+  }
   return "follow";
 }
 

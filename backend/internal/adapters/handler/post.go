@@ -198,21 +198,45 @@ func (h *PostHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	SendResult(w, http.StatusCreated, domain.APIResponse[*domain.PostAttachment]{Success: true, Data: att})
 }
 
-// Raw sirve los bytes. Fuera del grupo con JWT porque un <img> no manda
-// cabeceras: acepta la sesión o un `?token=` de medios, como las del chat. Lo
-// que no puedes ver es un 404, antes de tocar el almacén.
-func (h *PostHandler) Raw(w http.ResponseWriter, r *http.Request) {
+func (h *PostHandler) resolveAttachment(w http.ResponseWriter, r *http.Request) (*domain.PostAttachment, bool) {
 	c, err := claimsFromHeaderOrTicket(r, repository.URLScopeMedia)
 	if err != nil || c == nil {
 		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
-		return
+		return nil, false
 	}
 	att, err := h.svc.Attachment(c, chi.URLParam(r, "attachmentId"))
 	if err != nil {
 		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
+		return nil, false
+	}
+	return att, true
+}
+
+// Raw sirve los bytes. Fuera del grupo con JWT porque un <img> no manda
+// cabeceras: acepta la sesión o un `?token=` de medios, como las del chat. Lo
+// que no puedes ver es un 404, antes de tocar el almacén.
+func (h *PostHandler) Raw(w http.ResponseWriter, r *http.Request) {
+	att, ok := h.resolveAttachment(w, r)
+	if !ok {
 		return
 	}
 	streamStoredWith(h.store, w, r, att.Path, att.ContentType, att.FileName)
+}
+
+func (h *PostHandler) Zip(w http.ResponseWriter, r *http.Request) {
+	att, ok := h.resolveAttachment(w, r)
+	if !ok {
+		return
+	}
+	serveZipListing(w, r, h.store, att.Path, att.FileName, defaultZipLimits)
+}
+
+func (h *PostHandler) ZipEntry(w http.ResponseWriter, r *http.Request) {
+	att, ok := h.resolveAttachment(w, r)
+	if !ok {
+		return
+	}
+	serveZipEntry(w, r, h.store, att.Path, defaultZipLimits)
 }
 
 func postError(w http.ResponseWriter, err error) {

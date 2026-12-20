@@ -1,8 +1,11 @@
-import { Loader2, Paperclip } from "lucide-react";
+import { useState } from "react";
+import { FileArchive, Loader2, Paperclip } from "lucide-react";
 
+import ZipPreview from "@/components/ZipPreview";
 import { fecha } from "@/lib/fechas";
 import { useT } from "@/lib/i18n";
 import { mediaSrc } from "@/lib/media";
+import { isZipFile } from "@/lib/zip";
 import { useTabPage } from "@/components/chat/tab-page";
 import { TabState } from "@/components/chat/TabState";
 import type { ChatMediaItem } from "@/store/chat.store";
@@ -23,6 +26,7 @@ import type { ChatMediaItem } from "@/store/chat.store";
 export default function MediaTab({ spaceId, query }: { spaceId: string; query: string }) {
   const { t } = useT();
   const { items, loading, error, hasMore, more } = useTabPage<ChatMediaItem>(spaceId, "media", query);
+  const [zip, setZip] = useState<{ url: string; fileName: string } | null>(null);
 
   if (items.length === 0) {
     // El vacío dice dónde buscar lo que no está aquí. Una imagen pegada de otra
@@ -35,21 +39,32 @@ export default function MediaTab({ spaceId, query }: { spaceId: string; query: s
     <div className="space-y-3 p-3">
       <div className="grid grid-cols-2 gap-2">
         {items.map((f) => (
-          <Tile key={f.id} f={f} />
+          <Tile key={f.id} f={f} onOpenZip={() => setZip({ url: f.url, fileName: f.fileName })} />
         ))}
       </div>
       {hasMore && <LoadOlder loading={loading} onClick={more} />}
+      {zip && <ZipPreview {...zip} onClose={() => setZip(null)} />}
     </div>
   );
 }
 
-function Tile({ f }: { f: ChatMediaItem }) {
+function Tile({ f, onOpenZip }: { f: ChatMediaItem; onOpenZip: () => void }) {
   const isImage = (f.contentType ?? "").startsWith("image/");
+  const isZip = !isImage && isZipFile(f.fileName);
   const src = mediaSrc(f.url);
   return (
     <figure className="overflow-hidden rounded-md border">
       {isImage && src ? (
         <img src={src} alt={f.fileName} className="h-28 w-full bg-muted/30 object-cover" />
+      ) : isZip ? (
+        <button
+          type="button"
+          onClick={onOpenZip}
+          className="flex h-28 w-full items-center justify-center bg-muted/30 text-amber-600 transition-colors hover:bg-muted/60"
+          title={f.fileName}
+        >
+          <FileArchive className="size-6" />
+        </button>
       ) : (
         // Lo que no es una imagen no se intenta pintar: un `<img>` sobre un PDF
         // da un icono roto, que se lee como «esto se perdió».
@@ -59,7 +74,13 @@ function Tile({ f }: { f: ChatMediaItem }) {
       )}
       <figcaption className="space-y-0.5 p-1.5">
         <p className="truncate text-xs font-medium" title={f.fileName}>
-          {f.fileName}
+          {isZip ? (
+            <button type="button" onClick={onOpenZip} className="truncate text-left underline hover:text-primary">
+              {f.fileName}
+            </button>
+          ) : (
+            f.fileName
+          )}
         </p>
         <p className="truncate text-[11px] text-muted-foreground">
           {[f.authorName, fecha(f.postedAt)].filter(Boolean).join(" · ")}

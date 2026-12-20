@@ -18,6 +18,10 @@ describe("un clic en un enlace del editor", () => {
     expect(linkClickAction(PDF, "informe.pdf")).toBe("preview-pdf");
   });
 
+  it("opens a zip attachment in the in-app viewer on click", () => {
+    expect(linkClickAction(PDF, "capturas.zip")).toBe("preview-zip");
+  });
+
   it("otro adjunto se abre con su programa, con un clic normal", () => {
     expect(linkClickAction(PDF, "hoja.xlsx")).toBe("open-file");
   });

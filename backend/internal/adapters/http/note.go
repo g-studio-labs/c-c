@@ -39,4 +39,6 @@ func InitNoteRoutes(db *gorm.DB, r *chi.Mux, images *imageservice.Client, store 
 	// Outside the JWT group: an <img> can't send the Authorization header, so
 	// this one accepts `?token=` too. Same pattern as tasks and docs.
 	r.Get("/api/v1/notes/{id}/attachments/{attachmentId}/raw", h.RawAttachment)
+	r.Get("/api/v1/notes/{id}/attachments/{attachmentId}/zip", h.ZipAttachment)
+	r.Get("/api/v1/notes/{id}/attachments/{attachmentId}/zip/entry", h.ZipAttachmentEntry)
 }
