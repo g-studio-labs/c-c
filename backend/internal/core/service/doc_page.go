@@ -31,6 +31,11 @@ func (s *DocService) PageTree(kind domain.DocOwnerKind, ownerID string, trashed 
 	return s.repo.PageTree(doc.ID, trashed)
 }
 
+// SearchPages lists or searches non-deleted doc pages within orgID.
+func (s *DocService) SearchPages(orgID, q string, ids []string, limit int) ([]domain.DocPageHit, error) {
+	return s.repo.SearchPages(orgID, q, ids, limit)
+}
+
 func (s *DocService) CreatePage(
 	orgID string, kind domain.DocOwnerKind, ownerID string, req domain.CreateDocPageRequest, userID string,
 ) (*domain.DocPage, error) {

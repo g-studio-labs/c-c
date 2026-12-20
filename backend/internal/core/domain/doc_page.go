@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"regexp"
 	"time"
 
 	"gorm.io/gorm"
@@ -197,4 +198,39 @@ type MoveDocPageRequest struct {
 
 type AppendDocPageRequest struct {
 	Text string `json:"text" validate:"required"`
+}
+
+// DocPageHit is a live documentation page returned by the org-scoped page
+// picker/lookup endpoint without loading full page bodies.
+type DocPageHit struct {
+	ID        string       `json:"id"`
+	Title     string       `json:"title"`
+	OwnerKind DocOwnerKind `json:"ownerKind"`
+	OwnerID   string       `json:"ownerId"`
+	OwnerName string       `json:"ownerName"`
+	Path      string       `json:"path"`
+	URL       string       `json:"url"`
+}
+
+// DocPageURL builds the canonical app URL for a doc page so graph_links and
+// deep links match across backend, app, and MCP.
+func DocPageURL(ownerKind DocOwnerKind, ownerID, pageID string) string {
+	return "/tasks?doc=" + string(ownerKind) + ":" + ownerID + "&page=" + pageID
+}
+
+var (
+	internalDocMarkdownLink = regexp.MustCompile(`\[(?:\\.|[^\[\]]|\[[^\[\]]*\])*\]\((?:https?://[^)\s]+)?(?:/app)?(?:/tasks|/docs)?\?(?:[^)\s]*&)?(?:doc=(?:space|folder|list):[^)\s]*|page=[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}[^)\s]*)(?:\s+"[^"]*"|\s+'[^']*')?\)`)
+	internalDocBareURL      = regexp.MustCompile(`(?:https?://[^\s<>()]+)?(?:/app)?(?:/tasks|/docs)?\?(?:[^\s<>()]*&)?(?:doc=(?:space|folder|list):[^\s<>()]*|page=[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}[^\s<>()]*)`)
+	internalPageToken       = regexp.MustCompile(`\[\[[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\]\]`)
+)
+
+// RedactInternalDocLinks strips internal documentation titles and URLs before
+// task descriptions or public comments reach client or reporter endpoints.
+func RedactInternalDocLinks(text string) string {
+	if text == "" {
+		return ""
+	}
+	out := internalDocMarkdownLink.ReplaceAllString(text, "[internal doc]")
+	out = internalDocBareURL.ReplaceAllString(out, "[internal doc]")
+	return internalPageToken.ReplaceAllString(out, "[internal doc]")
 }

@@ -358,6 +358,15 @@ export interface TaskBlocker {
   open: boolean;
 }
 
+export interface TaskDocPage {
+  pageId: string;
+  title: string;
+  ownerKind: DocOwnerKind;
+  ownerId: string;
+  path: string;
+  url: string;
+}
+
 export interface TaskDetail {
   task: Task;
   listName: string;
@@ -388,6 +397,8 @@ export interface TaskDetail {
   telemetry?: ReportTelemetry;
   /** Lo de GitHub enlazado a la tarea. Ausente si no hay nada. */
   git?: TaskGitLinks;
+  /** Same-org documentation pages linked from the task, with live titles. */
+  pages?: TaskDocPage[];
 }
 
 export interface UpdateTaskPayload {

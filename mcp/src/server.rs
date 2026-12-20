@@ -11,6 +11,7 @@
 //! dialog). Data is always fetched live — freshness is the point.
 
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::io::{BufRead, Write};
 
 const PROTOCOL_VERSION: &str = "2024-11-05";
@@ -2449,6 +2450,148 @@ fn resolve_task_extras(
     Ok(())
 }
 
+/// Extracts unique UUIDs written as `[[<uuid>]]` in markdown text.
+fn extract_bracketed_page_ids(text: &str) -> Vec<String> {
+    let mut ids = vec![];
+    let mut rest = text;
+    while let Some(start) = rest.find("[[") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("]]") else {
+            break;
+        };
+        let token = after[..end].trim();
+        if is_uuid(token) && !ids.iter().any(|x| x == token) {
+            ids.push(token.to_string());
+        }
+        rest = &after[end + 2..];
+    }
+    ids
+}
+
+fn page_ids_arg(args: &Value) -> Result<Vec<String>, String> {
+    let Some(val) = args.get("pages") else {
+        return Ok(vec![]);
+    };
+    let arr = val
+        .as_array()
+        .ok_or("pages must be an array of doc page IDs")?;
+    let mut out = vec![];
+    for item in arr {
+        let s = item
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or("pages entries must be non-empty doc page ID strings")?;
+        if !out.iter().any(|x| x == s) {
+            out.push(s.to_string());
+        }
+    }
+    Ok(out)
+}
+
+/// Resolves same-org doc pages to `(escaped_title, canonical_url)`, failing with a
+/// generic not-found message if any page is missing, trashed, or in another org.
+fn resolve_doc_pages_in_org(
+    cfg: &Cfg,
+    org_id: &str,
+    ids: &[String],
+) -> Result<HashMap<String, (String, String)>, String> {
+    let mut unique = vec![];
+    for id in ids {
+        let t = id.trim();
+        if !t.is_empty() && !unique.iter().any(|x| x == t) {
+            unique.push(t.to_string());
+        }
+    }
+    let mut map = HashMap::new();
+    if unique.is_empty() {
+        return Ok(map);
+    }
+    if org_id.is_empty() {
+        return Err("Could not tell which organization this task belongs to".into());
+    }
+    let res = api_get(
+        cfg,
+        &format!(
+            "/api/v1/docs/pages?orgId={}&ids={}",
+            urlencode(org_id),
+            urlencode(&unique.join(","))
+        ),
+    )?;
+    for p in res.as_array().into_iter().flatten() {
+        let Some(id) = p.get("id").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let raw_title = p.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let title = if raw_title.is_empty() {
+            "Untitled".to_string()
+        } else {
+            raw_title.replace('[', "\\[").replace(']', "\\]")
+        };
+        let url = p
+            .get("url")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .or_else(|| {
+                let kind = p.get("ownerKind").and_then(|v| v.as_str())?;
+                let owner = p.get("ownerId").and_then(|v| v.as_str())?;
+                Some(page_link(kind, owner, id))
+            })
+            .unwrap_or_default();
+        if !url.is_empty() {
+            map.insert(id.to_string(), (title, url));
+        }
+    }
+    for id in &unique {
+        if !map.contains_key(id) {
+            return Err(format!("Doc page {id} not found in this organization"));
+        }
+    }
+    Ok(map)
+}
+
+fn apply_doc_page_links(
+    text: &str,
+    explicit_pages: &[String],
+    resolved: &HashMap<String, (String, String)>,
+) -> String {
+    let mut out = text.to_string();
+    for (id, (title, url)) in resolved {
+        let bracketed = format!("[[{id}]]");
+        if out.contains(&bracketed) {
+            out = out.replace(&bracketed, &format!("[{title}]({url})"));
+        }
+    }
+    let mut appended = vec![];
+    for id in explicit_pages {
+        if let Some((title, url)) = resolved.get(id) {
+            if !out.contains(url.as_str()) && !out.contains(&format!("page={id}")) {
+                appended.push(format!("[{title}]({url})"));
+            }
+        }
+    }
+    if appended.is_empty() {
+        return out;
+    }
+    let row = appended.join(" · ");
+    if out.trim().is_empty() {
+        row
+    } else {
+        format!("{}\n\n{row}", out.trim_end())
+    }
+}
+
+fn task_is_client_visible(task: &Value) -> bool {
+    let has_project = task
+        .get("projectId")
+        .and_then(|v| v.as_str())
+        .map(|s| !s.is_empty())
+        .unwrap_or(false);
+    let vis = task.get("visibility").and_then(|v| v.as_str()).unwrap_or("");
+    has_project && vis != "internal"
+}
+
 /// Tag names to ids, creating the ones the org does not have yet
 /// (command-and-control-699). A dry run creates nothing and only checks the
 /// names it could resolve. The list is read again right before creating so a
@@ -2940,7 +3083,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "get_task",
-            "description": "Full detail of one task, with its `ref` — how to name it in a commit message, branch or PR so cac links it by itself: its space key and number (`proteus-12`), or a client's folio (`acme-7`): its `handoff` (where the last session left it: read this before the thread), `tracker` when the task IS an outside ticket (`tickets`: the keys on its **Jira:** line, or in its title; `since`: when the handoff was written — read that ticket's comments after it with the tracker's own tool), what it waits for (`blockedBy`, each with whether it is still open; `openRequests` {count, waitingOn, codes}: the requests waiting on a person, read with get_request), the decisions that apply to it (`decisions`; one superseded says by which, read with get_decision), its markdown description, status, priority, tags, assignees, attachments, the comment thread (people and agents only: GitHub's commit notes are left out, they are the same commits as `git.commits`), its subtasks — which are its checklist — and `git`: the GitHub branches, pull requests (with state open/draft/merged/closed) and commits linked to it, by the task named in a commit/PR or by the branch name (cac-12-…, acme-7-…); each commit carries `releasedIn` {tag, at, url} once it went out in a GitHub release of its repo. get_board does not list subtasks; it only shows how many are done.",
+            "description": "Full detail of one task, with its `ref` — how to name it in a commit message, branch or PR so cac links it by itself: its space key and number (`proteus-12`), or a client's folio (`acme-7`): its `handoff` (where the last session left it: read this before the thread), `tracker` when the task IS an outside ticket (`tickets`: the keys on its **Jira:** line, or in its title; `since`: when the handoff was written — read that ticket's comments after it with the tracker's own tool), what it waits for (`blockedBy`, each with whether it is still open; `openRequests` {count, waitingOn, codes}: the requests waiting on a person, read with get_request), the decisions that apply to it (`decisions`; one superseded says by which, read with get_decision), `pages` (`[{pageId, title, ownerKind, ownerId, path, url}]`: live metadata for same-org doc pages linked from the description or comments, ready for get_doc_page without searching), its markdown description, status, priority, tags, assignees, attachments, the comment thread (people and agents only: GitHub's commit notes are left out, they are the same commits as `git.commits`), its subtasks — which are its checklist — and `git`: the GitHub branches, pull requests (with state open/draft/merged/closed) and commits linked to it, by the task named in a commit/PR or by the branch name (cac-12-…, acme-7-…); each commit carries `releasedIn` {tag, at, url} once it went out in a GitHub release of its repo. get_board does not list subtasks; it only shows how many are done.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "id": { "type": "string", "description": "The task id, or its ref as people write it: `proteus-12` (space key and number) or a client's folio `acme-7`. A tracker key in capitals (`PROTEUS-165`, Jira) resolves to the task that names it in its title or description — numbered apart from refs, so `proteus-165` is another task; several tasks naming it are listed instead. A full Basecamp or GitHub URL (to-do, message, document, pull request, issue, commit) resolves to the task linked to it, or else to the one that cites it in its title, description or thread; several are listed instead. `cac#12` does not resolve: a number without its space." } },
@@ -2960,7 +3103,11 @@ fn tool_defs() -> Value {
                         "type": "string",
                         "description": "Optional. Makes this a subtask of that task. Two rules that surprise people: the parent must be in the SAME list — a subtask elsewhere would be unreachable from its parent's board — and a subtask of a client-visible item stays internal, so it never spends one of their folio numbers on a checklist line."
                     },
-                    "description": { "type": "string", "description": "Optional markdown body." },
+                    "description": { "type": "string", "description": "Optional markdown body. Supports [[pageId]] tokens for same-org doc pages." },
+                    "pages": {
+                        "type": "array", "items": { "type": "string" },
+                        "description": "Optional same-org doc page IDs (from list_doc_pages or get_context) to link in the task description as canonical doc links."
+                    },
                     "priority": {
                         "type": "string",
                         "enum": ["none", "low", "normal", "high", "urgent"],
@@ -3007,7 +3154,11 @@ fn tool_defs() -> Value {
                 "properties": {
                     "id": { "type": "string", "description": "The task: its id, or its ref (proteus-12)." },
                     "title": { "type": "string" },
-                    "description": { "type": "string", "description": "Markdown. Replaces the current body — read it with get_task first if you mean to add to it." },
+                    "description": { "type": "string", "description": "Markdown. Replaces the current body — read it with get_task first if you mean to add to it. Supports [[pageId]] tokens for same-org doc pages." },
+                    "pages": {
+                        "type": "array", "items": { "type": "string" },
+                        "description": "Optional same-org doc page IDs to link as canonical doc links (appended to `description`, or to `comment` when only `comment` is sent, or to the current description)."
+                    },
                     "priority": { "type": "string", "enum": ["none", "low", "normal", "high", "urgent"] },
                     "tags": {
                         "type": "array", "items": { "type": "string" },
@@ -3095,7 +3246,11 @@ fn tool_defs() -> Value {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string" },
-                    "body": { "type": "string", "description": "Markdown." },
+                    "body": { "type": "string", "description": "Markdown. Supports [[pageId]] tokens for same-org doc pages." },
+                    "pages": {
+                        "type": "array", "items": { "type": "string" },
+                        "description": "Optional same-org doc page IDs to append as canonical doc links."
+                    },
                     "visibility": { "type": "string", "enum": ["internal", "public"], "description": "internal (default): a note for the team. public: the client reads it and is notified; only meaningful on a task they can see." },
                     "agent": agent_schema(),
                     "dryRun": { "type": "boolean", "description": "Validate without writing." }
@@ -6556,14 +6711,32 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             if let Some(v) = arg_str(args, "visibility") {
                 body["visibility"] = json!(v);
             }
+            let explicit_pages = page_ids_arg(args)?;
+            let desc_text = body
+                .get("description")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let mut all_page_ids = extract_bracketed_page_ids(&desc_text);
+            for id in &explicit_pages {
+                if !all_page_ids.iter().any(|x| x == id) {
+                    all_page_ids.push(id.clone());
+                }
+            }
+            if !all_page_ids.is_empty() && arg_str(args, "visibility").as_deref() == Some("public") {
+                return Err(
+                    "Cannot link internal doc pages on a client-visible task description; add them in an internal comment instead"
+                        .into(),
+                );
+            }
             // Etiquetas, responsables y vencimiento se resuelven **antes** de
             // crear: un nombre que no existe tiene que fallar sin dejar detrás
             // una tarea a medias.
             let wants_names = arg_names(args, "tags").is_some()
                 || arg_names(args, "assignees").is_some()
                 || args.get("agents").is_some();
-            if wants_names || arg_str(args, "dueAt").is_some() {
-                let org_id = if wants_names {
+            if wants_names || !all_page_ids.is_empty() || arg_str(args, "dueAt").is_some() {
+                let org_id = if wants_names || !all_page_ids.is_empty() {
                     let spaces = api_get(cfg, "/api/v1/task-spaces/")?;
                     org_of_list(&spaces, &list_id)
                         .ok_or_else(|| format!("List {list_id} is not in any space you can see"))?
@@ -6571,6 +6744,13 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                     String::new()
                 };
                 resolve_task_extras(cfg, &org_id, args, &mut body)?;
+                if !all_page_ids.is_empty() {
+                    let resolved = resolve_doc_pages_in_org(cfg, &org_id, &all_page_ids)?;
+                    let rewritten = apply_doc_page_links(&desc_text, &explicit_pages, &resolved);
+                    if !rewritten.is_empty() {
+                        body["description"] = json!(rewritten);
+                    }
+                }
             }
             // El ensayo, después de resolver los nombres: un responsable o una
             // etiqueta que no existe falla igual que al crear.
@@ -6660,6 +6840,39 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 Some(l) => Some(list_target(cfg, &l)?),
                 None => None,
             };
+            let explicit_pages = page_ids_arg(args)?;
+            let raw_desc = arg_str(args, "description");
+            let raw_comment = arg_str(args, "comment");
+            let desc_bracket_ids = raw_desc
+                .as_deref()
+                .map(extract_bracketed_page_ids)
+                .unwrap_or_default();
+            let comment_bracket_ids = raw_comment
+                .as_deref()
+                .map(extract_bracketed_page_ids)
+                .unwrap_or_default();
+            let pages_to_comment =
+                !explicit_pages.is_empty() && raw_desc.is_none() && raw_comment.is_some();
+            let pages_to_desc =
+                !explicit_pages.is_empty() && !pages_to_comment;
+            let mut all_page_ids = vec![];
+            for pid in desc_bracket_ids
+                .iter()
+                .chain(comment_bracket_ids.iter())
+                .chain(explicit_pages.iter())
+            {
+                if !all_page_ids.iter().any(|x| x == pid) {
+                    all_page_ids.push(pid.clone());
+                }
+            }
+            let linking_to_desc = !desc_bracket_ids.is_empty() || pages_to_desc;
+            let linking_to_comment = !comment_bracket_ids.is_empty() || pages_to_comment;
+            if linking_to_comment && arg_str(args, "commentVisibility").as_deref() == Some("public") {
+                return Err(
+                    "Cannot link internal doc pages in a public comment; omit commentVisibility to post an internal note"
+                        .into(),
+                );
+            }
             if arg_bool(args, "dryRun") {
                 let target = api_get(cfg, &format!("/api/v1/tasks/{}", urlencode(&id)));
                 // El ensayo también resuelve los nombres: decía `wouldSucceed`
@@ -6668,6 +6881,23 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 if let Ok(t) = &target {
                     let org_id = t.get("task").and_then(|t| t.get("orgId")).and_then(|v| v.as_str()).unwrap_or("");
                     resolve_task_extras(cfg, org_id, args, &mut json!({}))?;
+                    if !all_page_ids.is_empty() {
+                        if linking_to_desc {
+                            let task_obj = t.get("task").unwrap_or(&Value::Null);
+                            let becomes_public = match arg_str(args, "visibility").as_deref() {
+                                Some("public") => true,
+                                Some("internal") => false,
+                                _ => task_is_client_visible(task_obj),
+                            };
+                            if becomes_public {
+                                return Err(
+                                    "Cannot link internal doc pages on a client-visible task description; add them in an internal comment instead"
+                                        .into(),
+                                );
+                            }
+                        }
+                        resolve_doc_pages_in_org(cfg, org_id, &all_page_ids)?;
+                    }
                 }
                 return dry_run(cfg, "tasks:manage", target);
             }
@@ -6716,20 +6946,52 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             if let Some(l) = &list_id {
                 body["listId"] = json!(l);
             }
-            // Etiquetas y responsables se resuelven contra la organización de la
-            // tarea, que sólo se sabe preguntando por ella.
+            let mut comment = raw_comment;
+            // Etiquetas, responsables y páginas se resuelven contra la organización
+            // de la tarea, que sólo se sabe preguntando por ella.
             if arg_names(args, "tags").is_some()
                 || arg_names(args, "assignees").is_some()
                 || args.get("agents").is_some()
+                || !all_page_ids.is_empty()
             {
                 let current = api_get(cfg, &format!("/api/v1/tasks/{}", urlencode(&id)))?;
-                let org_id = current
-                    .get("task")
-                    .and_then(|t| t.get("orgId"))
+                let task_obj = current.get("task").unwrap_or(&Value::Null);
+                let org_id = task_obj
+                    .get("orgId")
                     .and_then(|v| v.as_str())
                     .ok_or("Could not tell which organization this task belongs to")?
                     .to_string();
                 resolve_task_extras(cfg, &org_id, args, &mut body)?;
+                if !all_page_ids.is_empty() {
+                    if linking_to_desc {
+                        let becomes_public = match arg_str(args, "visibility").as_deref() {
+                            Some("public") => true,
+                            Some("internal") => false,
+                            _ => task_is_client_visible(task_obj),
+                        };
+                        if becomes_public {
+                            return Err(
+                                "Cannot link internal doc pages on a client-visible task description; add them in an internal comment instead"
+                                    .into(),
+                            );
+                        }
+                    }
+                    let resolved = resolve_doc_pages_in_org(cfg, &org_id, &all_page_ids)?;
+                    if let Some(d) = raw_desc.as_deref() {
+                        let extra = if pages_to_desc { &explicit_pages[..] } else { &[] };
+                        body["description"] = json!(apply_doc_page_links(d, extra, &resolved));
+                    } else if pages_to_desc {
+                        let existing = task_obj
+                            .get("description")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        body["description"] = json!(apply_doc_page_links(existing, &explicit_pages, &resolved));
+                    }
+                    if let Some(c) = comment.as_deref() {
+                        let extra = if pages_to_comment { &explicit_pages[..] } else { &[] };
+                        comment = Some(apply_doc_page_links(c, extra, &resolved));
+                    }
+                }
             } else {
                 resolve_task_extras(cfg, "", args, &mut body)?;
             }
@@ -6738,7 +7000,6 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             let status_id = move_target(args)?;
             // `ifStatus` solo no es un cambio: acompaña a otro.
             let only_guard = body.as_object().map(|o| o.keys().all(|k| k == "ifStatus")).unwrap_or(true);
-            let comment = arg_str(args, "comment");
             let release = arg_bool(args, "release");
             if only_guard && status_id.is_none() && !claimed && !release && comment.is_none() {
                 return Err(
@@ -6921,10 +7182,43 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
         }
         "add_task_comment" => {
             let id = arg_str(args, "id").ok_or("id is required")?;
-            let body_md = arg_str(args, "body").ok_or("body is required")?;
+            let mut body_md = arg_str(args, "body").ok_or("body is required")?;
+            let explicit_pages = page_ids_arg(args)?;
+            let mut all_page_ids = extract_bracketed_page_ids(&body_md);
+            for pid in &explicit_pages {
+                if !all_page_ids.iter().any(|x| x == pid) {
+                    all_page_ids.push(pid.clone());
+                }
+            }
+            if !all_page_ids.is_empty() && arg_str(args, "visibility").as_deref() == Some("public") {
+                return Err(
+                    "Cannot link internal doc pages in a public comment; omit visibility to post an internal note"
+                        .into(),
+                );
+            }
             if arg_bool(args, "dryRun") {
                 let target = api_get(cfg, &format!("/api/v1/tasks/{}", urlencode(&id)));
+                if let Ok(t) = &target {
+                    if !all_page_ids.is_empty() {
+                        let org_id = t
+                            .get("task")
+                            .and_then(|t| t.get("orgId"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        resolve_doc_pages_in_org(cfg, org_id, &all_page_ids)?;
+                    }
+                }
                 return dry_run(cfg, "tasks:write", target);
+            }
+            if !all_page_ids.is_empty() {
+                let current = api_get(cfg, &format!("/api/v1/tasks/{}", urlencode(&id)))?;
+                let org_id = current
+                    .get("task")
+                    .and_then(|t| t.get("orgId"))
+                    .and_then(|v| v.as_str())
+                    .ok_or("Could not tell which organization this task belongs to")?;
+                let resolved = resolve_doc_pages_in_org(cfg, org_id, &all_page_ids)?;
+                body_md = apply_doc_page_links(&body_md, &explicit_pages, &resolved);
             }
             // The endpoint answers with the whole task detail (the app uses it to
             // refresh the drawer), so the new comment is the last of the thread.
@@ -16807,5 +17101,236 @@ mod tests {
             assert!(md.starts_with(&format!("{header}\n\n**Hallazgos**\n- Ninguno.\n")), "{key} solo: {md}");
             assert!(code_spans(header).is_empty(), "{key} solo, literal: {md}");
         }
+    }
+
+    fn doc_page_links_cac() -> (Cfg, std::sync::Arc<std::sync::Mutex<Vec<(String, String, Value)>>>) {
+        let own_page = "11111111-1111-1111-1111-111111111111";
+        let second_page = "22222222-2222-2222-2222-222222222222";
+        fake_cac(move |method, path, _body| {
+            if path == "/api/v1/task-spaces/" {
+                return json!([{
+                    "id": "sp1", "orgId": "o1", "name": "Platform",
+                    "lists": [{ "id": "l1", "name": "Backend" }],
+                    "folders": []
+                }]);
+            }
+            if path.starts_with("/api/v1/docs/pages?") {
+                let is_o1 = path.contains("orgId=o1");
+                let mut hits = vec![];
+                if is_o1 && path.contains(own_page) {
+                    hits.push(json!({
+                        "id": own_page,
+                        "title": "Deploy Runbook",
+                        "ownerKind": "space",
+                        "ownerId": "sp1",
+                        "ownerName": "Platform",
+                        "path": "Platform",
+                        "url": format!("/tasks?doc=space:sp1&page={own_page}")
+                    }));
+                }
+                if is_o1 && path.contains(second_page) {
+                    hits.push(json!({
+                        "id": second_page,
+                        "title": "Auth Design",
+                        "ownerKind": "list",
+                        "ownerId": "l1",
+                        "ownerName": "Backend",
+                        "path": "Backend",
+                        "url": format!("/tasks?doc=list:l1&page={second_page}")
+                    }));
+                }
+                return json!(hits);
+            }
+            if path == "/api/v1/task-lists/l1/tasks" && method == "POST" {
+                return json!({ "id": "t-new", "seq": 42, "title": "Deploy", "listId": "l1", "statusId": "s1", "priority": "none" });
+            }
+            if path == "/api/v1/tasks/t-new" && method == "GET" {
+                return json!({
+                    "task": { "id": "t-new", "orgId": "o1", "listId": "l1", "seq": 42, "title": "Deploy" },
+                    "ref": "plat-42",
+                    "pages": [{
+                        "pageId": own_page,
+                        "title": "Deploy Runbook",
+                        "ownerKind": "space",
+                        "ownerId": "sp1",
+                        "path": "Platform",
+                        "url": format!("/tasks?doc=space:sp1&page={own_page}")
+                    }]
+                });
+            }
+            if path == "/api/v1/tasks/t1" && method == "GET" {
+                return json!({
+                    "task": { "id": "t1", "orgId": "o1", "listId": "l1", "seq": 1, "title": "T1", "description": "Existing", "visibility": "internal" },
+                    "ref": "plat-1",
+                    "pages": [{
+                        "pageId": own_page,
+                        "title": "Deploy Runbook",
+                        "ownerKind": "space",
+                        "ownerId": "sp1",
+                        "path": "Platform",
+                        "url": format!("/tasks?doc=space:sp1&page={own_page}")
+                    }]
+                });
+            }
+            if path == "/api/v1/tasks/t-pub" && method == "GET" {
+                return json!({
+                    "task": { "id": "t-pub", "orgId": "o1", "listId": "l1", "projectId": "proj1", "seq": 2, "title": "Client bug", "visibility": "public" },
+                    "ref": "acme-2"
+                });
+            }
+            if path == "/api/v1/tasks/t1" && method == "PATCH" {
+                return json!({});
+            }
+            if path.ends_with("/comments") && method == "POST" {
+                return json!({ "comments": [{ "id": "c1", "visibility": "internal", "authorName": "Agent", "createdAt": "2026-12-19T00:00:00Z" }] });
+            }
+            json!({})
+        })
+    }
+
+    #[test]
+    fn create_update_comment_and_get_task_handle_doc_page_links() {
+        let own_page = "11111111-1111-1111-1111-111111111111";
+        let second_page = "22222222-2222-2222-2222-222222222222";
+        let (cfg, log) = doc_page_links_cac();
+
+        // create_task resolves both [[pageId]] inline and `pages: [pageId]` appended.
+        let created = call_tool(
+            &cfg,
+            "create_task",
+            &json!({
+                "listId": "l1",
+                "title": "Deploy",
+                "description": format!("Follow [[{own_page}]] carefully."),
+                "pages": [own_page, second_page]
+            }),
+        )
+        .unwrap();
+        assert_eq!(created["id"], "t-new");
+        let post_task = log
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(m, p, _)| m == "POST" && p == "/api/v1/task-lists/l1/tasks")
+            .unwrap()
+            .2
+            .clone();
+        let desc = post_task["description"].as_str().unwrap();
+        assert!(
+            desc.contains(&format!("[Deploy Runbook](/tasks?doc=space:sp1&page={own_page})")),
+            "{desc}"
+        );
+        assert!(
+            desc.contains(&format!("[Auth Design](/tasks?doc=list:l1&page={second_page})")),
+            "{desc}"
+        );
+        assert_eq!(
+            desc.matches(&format!("page={own_page}")).count(),
+            1,
+            "already-linked page is not duplicated: {desc}"
+        );
+
+        // update_task with `pages` alone appends canonical link to existing description.
+        call_tool(&cfg, "update_task", &json!({ "id": "t1", "pages": [own_page] })).unwrap();
+        let patch = log
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|(m, p, _)| m == "PATCH" && p == "/api/v1/tasks/t1")
+            .unwrap()
+            .2
+            .clone();
+        assert_eq!(
+            patch["description"],
+            format!("Existing\n\n[Deploy Runbook](/tasks?doc=space:sp1&page={own_page})")
+        );
+
+        // add_task_comment resolves `pages` and [[pageId]] into canonical links.
+        call_tool(
+            &cfg,
+            "add_task_comment",
+            &json!({ "id": "t1", "body": format!("Notes in [[{own_page}]]"), "pages": [second_page] }),
+        )
+        .unwrap();
+        let cmt = log
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|(m, p, _)| m == "POST" && p == "/api/v1/tasks/t1/comments")
+            .unwrap()
+            .2
+            .clone();
+        let cmt_body = cmt["body"].as_str().unwrap();
+        assert!(cmt_body.contains(&format!("[Deploy Runbook](/tasks?doc=space:sp1&page={own_page})")));
+        assert!(cmt_body.contains(&format!("[Auth Design](/tasks?doc=list:l1&page={second_page})")));
+
+        // get_task surfaces live `pages` metadata ready for get_doc_page.
+        let task = call_tool(&cfg, "get_task", &json!({ "id": "t-new" })).unwrap();
+        assert_eq!(task["pages"][0]["pageId"], own_page);
+        assert_eq!(task["pages"][0]["title"], "Deploy Runbook");
+        assert_eq!(task["pages"][0]["ownerKind"], "space");
+        assert_eq!(task["pages"][0]["ownerId"], "sp1");
+    }
+
+    #[test]
+    fn mcp_enforces_cross_org_and_client_visibility_boundaries_for_doc_pages() {
+        let own_page = "11111111-1111-1111-1111-111111111111";
+        let foreign_page = "99999999-9999-9999-9999-999999999999";
+        let (cfg, log) = doc_page_links_cac();
+
+        // Cross-org pageId is rejected before creating/mutating tasks or comments (and in dryRun).
+        let err = call_tool(
+            &cfg,
+            "create_task",
+            &json!({ "listId": "l1", "title": "X", "pages": [foreign_page] }),
+        )
+        .unwrap_err();
+        assert!(err.contains("not found in this organization"), "{err}");
+        let err = call_tool(
+            &cfg,
+            "add_task_comment",
+            &json!({ "id": "t1", "body": format!("[[{foreign_page}]]"), "dryRun": true }),
+        )
+        .unwrap_err();
+        assert!(err.contains("not found in this organization"), "{err}");
+        assert!(
+            !log.lock().unwrap().iter().any(|(m, _, _)| m == "POST" || m == "PATCH"),
+            "failed cross-org resolution must not write anything"
+        );
+
+        // Client-visible tasks/comments reject linking internal doc pages publicly.
+        let err = call_tool(
+            &cfg,
+            "create_task",
+            &json!({ "listId": "l1", "title": "Public", "visibility": "public", "pages": [own_page] }),
+        )
+        .unwrap_err();
+        assert!(err.contains("client-visible"), "{err}");
+
+        let err = call_tool(
+            &cfg,
+            "update_task",
+            &json!({ "id": "t-pub", "description": format!("[[{own_page}]]") }),
+        )
+        .unwrap_err();
+        assert!(err.contains("client-visible"), "{err}");
+
+        let err = call_tool(
+            &cfg,
+            "add_task_comment",
+            &json!({ "id": "t-pub", "body": "Public reply", "visibility": "public", "pages": [own_page] }),
+        )
+        .unwrap_err();
+        assert!(err.contains("public comment"), "{err}");
+
+        // Internal note on a client-visible task IS allowed to link internal doc pages.
+        call_tool(
+            &cfg,
+            "add_task_comment",
+            &json!({ "id": "t-pub", "body": "Internal runbook ref", "pages": [own_page] }),
+        )
+        .unwrap();
     }
 }

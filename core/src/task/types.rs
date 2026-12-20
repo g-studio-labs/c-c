@@ -457,6 +457,24 @@ pub struct TaskGitLinks {
     pub commits: Vec<TaskGitLink>,
 }
 
+/// Live metadata for a documentation page linked from a task.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct TaskDocPage {
+    pub page_id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub owner_kind: String,
+    #[serde(default)]
+    pub owner_id: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub url: String,
+}
+
 /// Todo lo que enseña el detalle de una tarea. Espejo de `domain.TaskDetail`.
 ///
 /// `telemetry` es el rastro de un reporte de fallo: un JSON sin forma fija,
@@ -517,4 +535,6 @@ pub struct TaskDetail {
     pub git: Option<TaskGitLinks>,
     #[serde(default, deserialize_with = "raw_json", serialize_with = "raw_json_out", skip_serializing_if = "Option::is_none")]
     pub telemetry: Option<String>,
+    #[serde(default, deserialize_with = "or_empty", skip_serializing_if = "Vec::is_empty")]
+    pub pages: Vec<TaskDocPage>,
 }

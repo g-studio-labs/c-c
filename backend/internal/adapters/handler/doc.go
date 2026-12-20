@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -29,6 +30,7 @@ type DocHandler interface {
 	LinkDecision(w http.ResponseWriter, r *http.Request)
 	UnlinkDecision(w http.ResponseWriter, r *http.Request)
 	Sections(w http.ResponseWriter, r *http.Request)
+	Pages(w http.ResponseWriter, r *http.Request)
 	RequestReview(w http.ResponseWriter, r *http.Request)
 	RequestChanges(w http.ResponseWriter, r *http.Request)
 	AppendTab(w http.ResponseWriter, r *http.Request)
@@ -480,6 +482,41 @@ func (h *docHandler) Sections(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	SendResult(w, http.StatusOK, domain.APIResponse[[]domain.DocSectionHit]{Success: true, Data: hits})
+}
+
+// Pages searches or resolves non-deleted documentation pages in one organization
+// (?orgId=&q=&ids=&limit=). Non-members always receive an empty slice.
+func (h *docHandler) Pages(w http.ResponseWriter, r *http.Request) {
+	user, ok := currentUser(r)
+	if !ok {
+		SendErrorResponse(w, http.StatusUnauthorized, "Unauthorized", "no-claims")
+		return
+	}
+	orgID := r.URL.Query().Get("orgId")
+	if orgID == "" {
+		SendErrorResponse(w, http.StatusBadRequest, "orgId is required", "no-org")
+		return
+	}
+	if _, member := user.RoleInOrg(orgID); !member {
+		SendResult(w, http.StatusOK, domain.APIResponse[[]domain.DocPageHit]{Success: true, Data: []domain.DocPageHit{}})
+		return
+	}
+	var ids []string
+	for _, raw := range strings.Split(r.URL.Query().Get("ids"), ",") {
+		if id := strings.TrimSpace(raw); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	if id := strings.TrimSpace(r.URL.Query().Get("id")); id != "" {
+		ids = append(ids, id)
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	hits, err := h.svc.SearchPages(orgID, r.URL.Query().Get("q"), ids, limit)
+	if err != nil {
+		SendErrorResponse(w, http.StatusInternalServerError, "Failed to search pages", err.Error())
+		return
+	}
+	SendResult(w, http.StatusOK, domain.APIResponse[[]domain.DocPageHit]{Success: true, Data: hits})
 }
 
 func (h *docHandler) AddDecision(w http.ResponseWriter, r *http.Request) {

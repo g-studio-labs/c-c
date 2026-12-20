@@ -8,7 +8,7 @@ import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import { openExternal } from "@/lib/platform";
-import { ImageOff, Paperclip } from "lucide-react";
+import { FileText, ImageOff, Paperclip } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { attachmentPath, isPdfAttachment, mediaSrc, openAttachment } from "@/lib/media";
 import Lightbox from "@/components/Lightbox";
@@ -18,7 +18,8 @@ import RepoInclude from "@/components/docs/RepoInclude";
 import { matchRepoBlobUrl } from "@/lib/repo-links";
 import { sectionsByLine } from "@/lib/doc-sections";
 import { remarkPointMarkers } from "@/lib/point-marker";
-import type { DocSection } from "@/types/task";
+import { docRefFromHref } from "@/components/markdown/card-menu";
+import type { DocSection, TaskDocPage } from "@/types/task";
 
 /**
  * Read-only markdown. Used wherever stored markdown is displayed (task
@@ -111,7 +112,13 @@ export default function Markdown({
   sections,
   sectionMark,
   pointChip,
+  docPages,
 }: {
+  /**
+   * Live-resolved documentation pages for the surrounding task. When present,
+   * matching page links render as chips displaying the current page title.
+   */
+  docPages?: TaskDocPage[];
   /**
    * Qué se pinta donde la página tiene un marcador de punto (`[[1.1 aprobar]]`).
    * Sin esto, una ficha pequeña con el id: el marcador crudo es ruido en una
@@ -151,6 +158,10 @@ export default function Markdown({
 }) {
   const { t } = useT();
   const byLine = useMemo(() => sectionsByLine(children, sections), [children, sections]);
+  const docPageById = useMemo(
+    () => new Map((docPages ?? []).map((p) => [p.pageId, p])),
+    [docPages],
+  );
   const heading = (level: number) =>
     function Heading({ children, node }: { children?: ReactNode; node?: HastNode }) {
       // Los títulos llevan ancla, con **la misma** función que usa el índice
@@ -194,6 +205,28 @@ export default function Markdown({
             // Links must not navigate the webview away from the app; hand them to
             // the OS browser instead.
             a: ({ href, children }) => {
+              const docRef = href && docPages ? docRefFromHref(href) : null;
+              const livePage = docRef?.page ? docPageById.get(docRef.page) : undefined;
+              if (href && livePage) {
+                const liveTitle = livePage.title || t("work:docs.untitled");
+                const tooltip = livePage.path ? `${livePage.path} › ${liveTitle}` : liveTitle;
+                return (
+                  <a
+                    href={href}
+                    title={tooltip}
+                    data-doc-page-chip="true"
+                    data-page-id={livePage.pageId}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onInternalLink?.(href);
+                    }}
+                    className="mx-0.5 inline-flex max-w-full items-center gap-1 rounded-md border bg-muted/60 px-1.5 py-0.5 align-baseline text-xs font-medium text-foreground no-underline transition-colors hover:bg-accent"
+                  >
+                    <FileText className="size-3 shrink-0 text-muted-foreground" />
+                    <span className="truncate">{liveTitle}</span>
+                  </a>
+                );
+              }
               // A file reads differently from a link to somewhere: it downloads
               // and opens in another program. Marking it says so before it's
               // clicked, instead of leaving a PDF looking like a web address.
@@ -247,7 +280,7 @@ export default function Markdown({
               if (href) return <RepoInclude href={href}>{children}</RepoInclude>;
               // Un enlace a otra página, solo en su línea: bloque de página, como
               // en el editor (ver `page-block.ts`).
-              if (lonePageLink(node)) return <p {...rest} className="page-block">{children}</p>;
+              if (!docPages && lonePageLink(node)) return <p {...rest} className="page-block">{children}</p>;
               // Con lo que traiga (un `<p align="center">` de un README).
               return <p {...rest}>{children}</p>;
             },
