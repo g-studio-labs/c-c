@@ -62,14 +62,18 @@ func (h *BackupHandler) Status(w http.ResponseWriter, r *http.Request) {
 		backupError(w, err)
 		return
 	}
-	SendResult(w, http.StatusOK, domain.APIResponse[map[string]any]{Success: true, Data: map[string]any{
+	data := map[string]any{
 		"enabled":       h.svc.Enabled(),
 		"agentReady":    server.AgentVersion >= domain.AgentVersionBackups,
 		"agentVersion":  server.AgentVersion,
 		"minAgent":      domain.AgentVersionBackups,
 		"hasRecipients": len(keys) > 0,
 		"everyHours":    domain.BackupEveryHours,
-	}})
+	}
+	if drill := h.svc.LatestCNPGDrill(server); drill != nil {
+		data["latestRestoreDrill"] = drill
+	}
+	SendResult(w, http.StatusOK, domain.APIResponse[map[string]any]{Success: true, Data: data})
 }
 
 func (h *BackupHandler) ListTargets(w http.ResponseWriter, r *http.Request) {
@@ -77,7 +81,7 @@ func (h *BackupHandler) ListTargets(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	out, err := h.svc.ListTargets(server.ID)
+	out, err := h.svc.ListTargetsForServer(r.Context(), server)
 	if err != nil {
 		backupError(w, err)
 		return
@@ -167,7 +171,7 @@ func (h *BackupHandler) History(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	out, err := h.svc.History(server.ID, chi.URLParam(r, "tid"), limit)
+	out, err := h.svc.HistoryForServer(r.Context(), server, chi.URLParam(r, "tid"), limit)
 	if err != nil {
 		backupError(w, err)
 		return

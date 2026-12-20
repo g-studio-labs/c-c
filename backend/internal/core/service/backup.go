@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"time"
 
+	"github.com/guz-studio/cac/backend/internal/adapters/k8s"
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	"github.com/guz-studio/cac/backend/internal/core/events"
 	"github.com/guz-studio/cac/backend/internal/core/repository"
@@ -41,6 +43,11 @@ type BackupStore interface {
 	DeleteAllVersions(ctx context.Context, key string) error
 }
 
+const (
+	CNPGTargetID        = "cnpg"
+	CNPGDrillPlaybookID = "cnpg-restore-test"
+)
+
 type backupServers interface {
 	FindByID(id string) (*domain.Server, error)
 }
@@ -49,16 +56,37 @@ type backupOrgs interface {
 	AdminIDs(orgID string) ([]string, error)
 }
 
+type backupProvisioning interface {
+	ListPlaybookRuns(serverID, playbook string, limit int) ([]domain.ProvisioningRun, error)
+}
+
+type backupK8s interface {
+	Available() bool
+	Owns(ctx context.Context, host string) bool
+	CNPGClusters(ctx context.Context) ([]k8s.PGClusterInfo, error)
+	CNPGBackups(ctx context.Context) ([]k8s.CNPGBackupInfo, error)
+}
+
 type BackupService struct {
 	repo    *repository.BackupRepository
 	servers backupServers
 	orgs    backupOrgs
 	store   BackupStore
+	prov    backupProvisioning
+	k8s     backupK8s
 	hub     *events.Hub
 	inbox   Notifier
 	now     func() time.Time
 	// Lo que vive una URL de bajada para una persona y para el agente.
 	personTTL, agentTTL time.Duration
+}
+
+// WithCNPG wires provisioning history and live cluster queries so CNPG
+// clusters and restore drills surface in backup listings.
+func (s *BackupService) WithCNPG(prov backupProvisioning, k8sSrc backupK8s) *BackupService {
+	s.prov = prov
+	s.k8s = k8sSrc
+	return s
 }
 
 func NewBackupService(repo *repository.BackupRepository, servers backupServers, orgs backupOrgs, store BackupStore, hub *events.Hub, inbox Notifier) *BackupService {
@@ -80,6 +108,75 @@ func (s *BackupService) publish(orgID, kind string, data any) {
 
 func (s *BackupService) ListTargets(serverID string) ([]domain.BackupTarget, error) {
 	return s.repo.ListTargets(serverID)
+}
+
+// LatestCNPGDrill returns the newest cnpg-restore-test drill report for a Kubernetes server.
+func (s *BackupService) LatestCNPGDrill(server *domain.ServerResponse) *domain.CNPGDrillReport {
+	if s.prov == nil || server == nil || server.Type != domain.ServerTypeKubernetes {
+		return nil
+	}
+	runs, err := s.prov.ListPlaybookRuns(server.ID, CNPGDrillPlaybookID, 1)
+	if err != nil || len(runs) == 0 {
+		return nil
+	}
+	return domain.ParseCNPGDrillReport(runs[0].LogTail, runs[0].FinishedAt, runs[0].StartedAt, runs[0].Status)
+}
+
+// ListTargetsForServer returns configured backup targets plus a read-only CNPG
+// target on Kubernetes servers that run CNPG or have restore-drill runs.
+func (s *BackupService) ListTargetsForServer(ctx context.Context, server *domain.ServerResponse) ([]domain.BackupTarget, error) {
+	out, err := s.repo.ListTargets(server.ID)
+	if err != nil {
+		return nil, err
+	}
+	if server.Type != domain.ServerTypeKubernetes {
+		return out, nil
+	}
+	drill := s.LatestCNPGDrill(server)
+	var clusters []k8s.PGClusterInfo
+	var backups []k8s.CNPGBackupInfo
+	if s.k8s != nil && s.k8s.Available() && s.k8s.Owns(ctx, server.Host) {
+		clusters, _ = s.k8s.CNPGClusters(ctx)
+		backups, _ = s.k8s.CNPGBackups(ctx)
+	}
+	if len(clusters) == 0 && len(backups) == 0 && drill == nil {
+		return out, nil
+	}
+	clusterName := "postgres"
+	if len(clusters) > 0 && clusters[0].Name != "" {
+		clusterName = clusters[0].Name
+	}
+	var lastSuccess *time.Time
+	for _, b := range backups {
+		if b.Phase == "completed" && b.StoppedAt != nil {
+			if lastSuccess == nil || b.StoppedAt.After(*lastSuccess) {
+				t := *b.StoppedAt
+				lastSuccess = &t
+			}
+		}
+	}
+	target := domain.BackupTarget{
+		BaseModel:     domain.BaseModel{ID: CNPGTargetID},
+		OrgID:         server.OrgID,
+		ServerID:      server.ID,
+		ServiceName:   clusterName,
+		Engine:        domain.BackupEnginePostgres,
+		Database:      "postgres",
+		EveryHours:    24,
+		AnchorTime:    "04:00",
+		Timezone:      "UTC",
+		KeepDays:      30,
+		Enabled:       true,
+		LastSuccessAt: lastSuccess,
+	}
+	if drill != nil {
+		t := drill.TestedAt
+		ok := drill.Status == "passed"
+		target.LastRestoreTestAt = &t
+		target.LastRestoreTestOK = &ok
+		target.RestoreDrill = drill
+	}
+	return append(out, target), nil
 }
 
 // applyRequest copia el formulario a la base y la pone en hora.
@@ -194,6 +291,88 @@ func (s *BackupService) History(serverID, targetID string, limit int) ([]domain.
 		limit = 50
 	}
 	return s.repo.ListBackups(serverID, targetID, limit)
+}
+
+// HistoryForServer merges CNPG S3 backups and restore-drill runs when targetID is CNPGTargetID.
+func (s *BackupService) HistoryForServer(ctx context.Context, server *domain.ServerResponse, targetID string, limit int) ([]domain.Backup, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	if targetID != CNPGTargetID || server == nil || server.Type != domain.ServerTypeKubernetes {
+		return s.repo.ListBackups(server.ID, targetID, limit)
+	}
+	out := []domain.Backup{}
+	if s.k8s != nil && s.k8s.Available() && s.k8s.Owns(ctx, server.Host) {
+		if backups, err := s.k8s.CNPGBackups(ctx); err == nil {
+			for _, b := range backups {
+				createdAt := time.Time{}
+				if b.CreatedAt != nil {
+					createdAt = *b.CreatedAt
+				} else if b.StartedAt != nil {
+					createdAt = *b.StartedAt
+				}
+				status := domain.BackupRunning
+				switch b.Phase {
+				case "completed":
+					status = domain.BackupSucceeded
+				case "failed":
+					status = domain.BackupFailed
+				}
+				out = append(out, domain.Backup{
+					BaseModel:  domain.BaseModel{ID: b.Name, CreatedAt: createdAt},
+					OrgID:      server.OrgID,
+					ServerID:   server.ID,
+					TargetID:   CNPGTargetID,
+					Kind:       domain.BackupKindScheduled,
+					Status:     status,
+					ObjectKey:  b.BackupID,
+					Error:      b.Error,
+					StartedAt:  b.StartedAt,
+					FinishedAt: b.StoppedAt,
+				})
+			}
+		}
+	}
+	if s.prov != nil {
+		if runs, err := s.prov.ListPlaybookRuns(server.ID, CNPGDrillPlaybookID, limit); err == nil {
+			for _, run := range runs {
+				rep := domain.ParseCNPGDrillReport(run.LogTail, run.FinishedAt, run.StartedAt, run.Status)
+				status := domain.BackupFailed
+				if run.Status == domain.ProvisioningSucceeded && (rep == nil || rep.Status == "passed") {
+					status = domain.BackupSucceeded
+				}
+				sourceBackupID := ""
+				if rep != nil {
+					sourceBackupID = rep.BackupID
+				}
+				errMsg := ""
+				if status == domain.BackupFailed {
+					errMsg = "cnpg-restore-drill-failed"
+				}
+				started := run.StartedAt
+				out = append(out, domain.Backup{
+					BaseModel:      domain.BaseModel{ID: run.ID, CreatedAt: run.StartedAt},
+					OrgID:          server.OrgID,
+					ServerID:       server.ID,
+					TargetID:       CNPGTargetID,
+					Kind:           domain.BackupKindRestoreTest,
+					Status:         status,
+					SourceBackupID: sourceBackupID,
+					Error:          errMsg,
+					StartedAt:      &started,
+					FinishedAt:     run.FinishedAt,
+					RestoreDrill:   rep,
+				})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].CreatedAt.After(out[j].CreatedAt)
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 func (s *BackupService) Backup(serverID, id string) (*domain.Backup, error) {

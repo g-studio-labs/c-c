@@ -1,8 +1,10 @@
 package domain
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -86,9 +88,10 @@ type BackupTarget struct {
 	Enabled           bool       `gorm:"not null;default:true" json:"enabled"`
 	NextRunAt         *time.Time `gorm:"index" json:"nextRunAt,omitempty"`
 	LastSuccessAt     *time.Time `json:"lastSuccessAt,omitempty"`
-	NextRestoreTestAt *time.Time `json:"nextRestoreTestAt,omitempty"`
-	LastRestoreTestAt *time.Time `json:"lastRestoreTestAt,omitempty"`
-	LastRestoreTestOK *bool      `json:"lastRestoreTestOk,omitempty"`
+	NextRestoreTestAt *time.Time       `json:"nextRestoreTestAt,omitempty"`
+	LastRestoreTestAt *time.Time       `json:"lastRestoreTestAt,omitempty"`
+	LastRestoreTestOK *bool            `json:"lastRestoreTestOk,omitempty"`
+	RestoreDrill      *CNPGDrillReport `gorm:"-" json:"restoreDrill,omitempty"`
 	// StaleNotifiedAt: cuándo se avisó de que se quedó sin backup. Se borra
 	// con el siguiente bueno, para avisar una vez por racha y no en cada vuelta
 	// del reloj.
@@ -114,11 +117,68 @@ type Backup struct {
 	RetainUntil    *time.Time `json:"retainUntil,omitempty"`
 	Log            string     `gorm:"type:text" json:"log,omitempty"`
 	Error          string     `gorm:"type:text" json:"error"`
-	StartedAt      *time.Time `json:"startedAt,omitempty"`
-	FinishedAt     *time.Time `json:"finishedAt,omitempty"`
+	StartedAt  *time.Time       `json:"startedAt,omitempty"`
+	FinishedAt *time.Time       `json:"finishedAt,omitempty"`
 	// PurgedAt: cuándo lo borró el conserje de S3, vencido. La fila se queda
 	// como historia.
-	PurgedAt *time.Time `json:"purgedAt,omitempty"`
+	PurgedAt     *time.Time       `json:"purgedAt,omitempty"`
+	RestoreDrill *CNPGDrillReport `gorm:"-" json:"restoreDrill,omitempty"`
+}
+
+// CNPGDrillReport records the result emitted by the cnpg-restore-test playbook.
+type CNPGDrillReport struct {
+	TestedAt        time.Time `json:"testedAt"`
+	DurationSeconds int       `json:"durationSeconds"`
+	BackupID        string    `json:"backupId"`
+	TablesCompared  int       `json:"tablesCompared"`
+	Status          string    `json:"status"`
+}
+
+// CNPGDrillReportMarker prefixes the single-line JSON drill report in playbook output.
+const CNPGDrillReportMarker = "CNPG_RESTORE_DRILL_REPORT="
+
+// ParseCNPGDrillReport extracts the drill report from a playbook log tail,
+// falling back to the run timestamps when a run crashed before emitting one.
+func ParseCNPGDrillReport(logTail string, finishedAt *time.Time, startedAt time.Time, runStatus string) *CNPGDrillReport {
+	lines := strings.Split(logTail, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		idx := strings.Index(lines[i], CNPGDrillReportMarker)
+		if idx < 0 {
+			continue
+		}
+		raw := strings.TrimSpace(lines[i][idx+len(CNPGDrillReportMarker):])
+		raw = strings.TrimSuffix(raw, ",")
+		// Ansible's default callback escapes quotes inside JSON-formatted debug output.
+		if strings.HasSuffix(raw, `"`) && !strings.HasPrefix(raw, `"`) {
+			if unquoted, err := strconv.Unquote(`"` + strings.TrimSuffix(raw, `"`) + `"`); err == nil {
+				raw = unquoted
+			}
+		}
+		var rep CNPGDrillReport
+		if err := json.Unmarshal([]byte(raw), &rep); err == nil && !rep.TestedAt.IsZero() {
+			return &rep
+		}
+	}
+	if runStatus != ProvisioningSucceeded && runStatus != ProvisioningFailed {
+		return nil
+	}
+	testedAt := startedAt
+	dur := 0
+	if finishedAt != nil && !finishedAt.IsZero() {
+		testedAt = *finishedAt
+		if finishedAt.After(startedAt) {
+			dur = int(finishedAt.Sub(startedAt).Seconds())
+		}
+	}
+	status := "failed"
+	if runStatus == ProvisioningSucceeded {
+		status = "passed"
+	}
+	return &CNPGDrillReport{
+		TestedAt:        testedAt.UTC(),
+		DurationSeconds: dur,
+		Status:          status,
+	}
 }
 
 // BackupRecipient: una llave pública age para la que se cifran los backups de

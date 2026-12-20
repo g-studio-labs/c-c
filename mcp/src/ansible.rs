@@ -4672,4 +4672,70 @@ playbooks:
             assert_eq!(prefix.default.as_ref().and_then(|d| d.as_str()), Some("foundry"));
         }
     }
+
+    // Monthly/on-demand CNPG restore drill must stay read-only against the live
+    // postgres cluster, enforce disk headroom before creating temporary storage,
+    // recover using backupID + targetName without WAL archiving back to live,
+    // and always delete the temporary cluster and PVCs even on failure.
+    #[test]
+    fn cnpg_restore_drill_is_read_isolated_and_always_cleans_up() {
+        let root = ansible_root();
+        let m = parse_manifest(&std::fs::read_to_string(root.join(MANIFEST_FILE)).unwrap()).unwrap();
+        let drill = m.playbooks.iter().find(|p| p.id == "cnpg-restore-test").expect("missing cnpg-restore-test playbook");
+        assert_eq!(drill.risk.as_deref(), Some(RISK_READ), "restore drill must be risk: read");
+        assert_eq!(drill.file, "playbooks/cnpg-restore-test.yml");
+        assert_eq!(drill.hosts.as_deref(), Some("k8s_control_plane"));
+        assert!(drill.become_ && drill.become_password_from.as_deref() == Some("OPS_PASSWORD"));
+        let max_disk = drill
+            .vars
+            .iter()
+            .find(|v| v.name == "cnpg_restore_drill_max_disk_percent")
+            .and_then(|v| v.default.as_ref())
+            .and_then(|v| v.as_u64())
+            .expect("missing cnpg_restore_drill_max_disk_percent default");
+        assert!(max_disk < 85, "disk limit {max_disk}% would allow starting near kubelet eviction");
+
+        let raw = std::fs::read_to_string(root.join(&drill.file)).unwrap();
+        let plays: Vec<serde_yaml::Value> = serde_yaml::from_str(&raw).unwrap();
+        assert_eq!(plays.len(), 1);
+        let vars = &plays[0]["vars"];
+        assert_ne!(vars["cnpg_drill_cluster_name"].as_str(), vars["cnpg_cluster_name"].as_str());
+
+        let top_tasks = plays[0]["tasks"].as_sequence().unwrap();
+        let guard = top_tasks[0]
+            .get("ansible.builtin.assert")
+            .expect("first task must assert drill cluster differs from live cluster");
+        assert!(serde_yaml::to_string(&guard["that"]).unwrap().contains("cnpg_drill_cluster_name != cnpg_cluster_name"));
+
+        let drill_block = top_tasks
+            .iter()
+            .find(|t| t.get("block").is_some())
+            .expect("missing block/always around drill execution");
+        assert_eq!(drill_block["when"].as_str(), Some("not ansible_check_mode"));
+        let always = drill_block["always"].as_sequence().expect("drill block must have an always cleanup section");
+        let always_text = serde_yaml::to_string(always).unwrap();
+        assert!(always_text.contains("delete cluster {{ cnpg_drill_cluster_name }}"), "always must delete temporary cluster");
+        assert!(always_text.contains("delete pvc -l cnpg.io/cluster={{ cnpg_drill_cluster_name }}"), "always must delete temporary PVCs");
+        assert!(always_text.contains("CNPG_RESTORE_DRILL_REPORT="), "always must emit structured drill report");
+
+        // Ensure no task ever deletes or archives into the live postgres cluster.
+        let all_tasks = ansible_tasks(&raw);
+        for task in &all_tasks {
+            for mod_name in ["ansible.builtin.command", "ansible.builtin.shell"] {
+                if task.get(mod_name).is_some() {
+                    assert_eq!(task.get("changed_when").and_then(|v| v.as_bool()), Some(false), "task `{:?}` must set changed_when: false", task["name"]);
+                    assert_eq!(task.get("check_mode").and_then(|v| v.as_bool()), Some(false), "task `{:?}` must set check_mode: false", task["name"]);
+                }
+            }
+            let yaml_str = serde_yaml::to_string(task).unwrap();
+            assert!(!yaml_str.contains("delete cluster {{ cnpg_cluster_name }}"), "must never delete live cluster");
+            assert!(!yaml_str.contains("delete cluster postgres "), "must never delete live postgres cluster");
+        }
+
+        assert!(raw.contains("backupID"), "recoveryTarget must pass backupID for barman-cloud plugin");
+        assert!(raw.contains("targetName"), "recoveryTarget must pass targetName restore point");
+        assert!(raw.contains("barman-cloud.cloudnative-pg.io"), "externalClusters must wire barman-cloud plugin");
+        assert!(!raw.contains("isWALArchiver"), "temporary drill cluster must never archive WAL back to live S3 prefix");
+        assert!(raw.contains("ContinuousArchiving") && raw.contains("pg_is_in_recovery"), "must verify archiving and recovery promotion");
+    }
 }

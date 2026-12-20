@@ -49,8 +49,10 @@ func InitServerRoutesWith(db *gorm.DB, r *chi.Mux, bus *events.Hub, gh *service.
 	}
 	// Los backups de bases (#166). Sin BACKUPS_BUCKET el servicio queda
 	// apagado: las rutas contestan 503 y la app lo dice.
+	provRepo := repository.NewProvisioningRepository(db)
 	store := newBackupStore()
-	backupSvc := service.NewBackupService(repository.NewBackupRepository(db), repository.NewServerRepository(db), orgs, store, bus, inbox)
+	backupSvc := service.NewBackupService(repository.NewBackupRepository(db), repository.NewServerRepository(db), orgs, store, bus, inbox).
+		WithCNPG(provRepo, hub)
 	backupH := handler.NewBackupHandler(svc, backupSvc)
 	startBackupClockFn(backupSvc)
 	agentH := handler.NewAgentHandler(svc, deploySvc).WithBackups(backupSvc)
@@ -59,7 +61,7 @@ func InitServerRoutesWith(db *gorm.DB, r *chi.Mux, bus *events.Hub, gh *service.
 	// repo de Ansible sólo tiene los playbooks. Ver domain/server_config.go.
 	configSvc := service.NewServerConfigService(repository.NewServerConfigRepository(db), repository.NewServerRepository(db))
 	configH := handler.NewServerConfigHandler(svc, configSvc)
-	provH := handler.NewProvisioningHandler(svc, service.NewProvisioningService(repository.NewProvisioningRepository(db)).WithConfigs(configSvc))
+	provH := handler.NewProvisioningHandler(svc, service.NewProvisioningService(provRepo).WithConfigs(configSvc))
 
 	incH := handler.NewIncidentHandler(
 		service.NewIncidentService(repository.NewIncidentRepository(db), repository.NewDocRepository(db)),

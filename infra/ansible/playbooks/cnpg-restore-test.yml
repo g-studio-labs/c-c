@@ -1,0 +1,514 @@
+---
+# Monthly/on-demand CNPG backup verification drill: recovers the latest S3
+# base backup + WAL to an isolated temporary Cluster up to a fresh restore
+# point, compares exact user-table row counts against the live cluster, emits a
+# structured drill report, and deletes the temporary cluster and PVCs.
+# Never mutates or drops the live postgres cluster.
+- name: CNPG restore drill
+  hosts: k8s_control_plane
+  become: true
+  gather_facts: false
+  module_defaults:
+    ansible.builtin.shell:
+      executable: /bin/bash
+  vars:
+    cnpg_namespace: data
+    cnpg_cluster_name: postgres
+    cnpg_drill_cluster_name: postgres-restore-drill
+    cnpg_restore_drill_timeout_seconds: 900
+    cnpg_restore_drill_row_tolerance: 5
+    cnpg_restore_drill_max_disk_percent: 80
+    cnpg_restore_drill_report_path: /var/lib/cac/cnpg-restore-drill.json
+  tasks:
+    - name: Ensure drill cluster name differs from live cluster
+      ansible.builtin.assert:
+        that:
+          - cnpg_drill_cluster_name | length > 0
+          - cnpg_drill_cluster_name != cnpg_cluster_name
+        fail_msg: "cnpg_drill_cluster_name must be non-empty and different from cnpg_cluster_name"
+        quiet: true
+
+    - name: Inspect live CNPG cluster, ObjectStore, and latest completed S3 backup
+      ansible.builtin.shell:
+        cmd: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+          import time
+
+          ns = os.environ["CNPG_NAMESPACE"]
+          live_name = os.environ["CNPG_CLUSTER_NAME"]
+          drill_name = os.environ["CNPG_DRILL_CLUSTER_NAME"]
+
+          def kubectl_json(*args):
+              out = subprocess.check_output(["kubectl", "-n", ns, *args, "-o", "json"], text=True)
+              return json.loads(out)
+
+          cluster = kubectl_json("get", "cluster", live_name)
+          conds = {c.get("type"): c.get("status") for c in cluster.get("status", {}).get("conditions", [])}
+          if conds.get("Ready") != "True":
+              sys.exit(f"live cluster {ns}/{live_name} is not Ready: {conds}")
+          if conds.get("ContinuousArchiving") != "True":
+              sys.exit(f"live cluster {ns}/{live_name} does not have ContinuousArchiving=True: {conds}")
+
+          live_primary = cluster.get("status", {}).get("currentPrimary", "")
+          spec = cluster.get("spec", {})
+          image_name = spec.get("imageName", "")
+          storage = spec.get("storage", {})
+          storage_size = storage.get("size", "")
+          storage_class = storage.get("storageClass", "")
+          if not live_primary or not image_name or not storage_size:
+              sys.exit("live cluster missing currentPrimary, imageName, or storage.size")
+
+          barman_object_name = ""
+          barman_server_name = live_name
+          for plugin in spec.get("plugins", []):
+              if plugin.get("name") == "barman-cloud.cloudnative-pg.io":
+                  params = plugin.get("parameters", {})
+                  barman_object_name = params.get("barmanObjectName", "")
+                  barman_server_name = params.get("serverName", "") or live_name
+                  break
+          if not barman_object_name:
+              sys.exit(f"live cluster {ns}/{live_name} has no barman-cloud plugin barmanObjectName")
+
+          kubectl_json("get", "objectstore", barman_object_name)
+
+          backups = kubectl_json("get", "backup").get("items", [])
+          completed = [
+              b for b in backups
+              if b.get("spec", {}).get("cluster", {}).get("name") == live_name
+              and b.get("status", {}).get("phase") == "completed"
+              and b.get("status", {}).get("backupId")
+          ]
+          if not completed:
+              sys.exit(f"no completed S3 backup with status.backupId found for {ns}/{live_name}")
+          completed.sort(
+              key=lambda b: b.get("status", {}).get("stoppedAt") or b.get("metadata", {}).get("creationTimestamp", ""),
+              reverse=True,
+          )
+          latest = completed[0]
+
+          existing_cluster = subprocess.check_output(
+              ["kubectl", "-n", ns, "get", "cluster", drill_name, "--ignore-not-found", "-o", "name"],
+              text=True,
+          ).strip()
+          if existing_cluster:
+              sys.exit(f"stale drill cluster {existing_cluster} already exists in {ns}; clean it up first")
+
+          existing_pvcs = subprocess.check_output(
+              ["kubectl", "-n", ns, "get", "pvc", "-l", f"cnpg.io/cluster={drill_name}", "-o", "name"],
+              text=True,
+          ).strip()
+          if existing_pvcs:
+              sys.exit(f"stale drill PVCs already exist in {ns}: {existing_pvcs}")
+
+          print(json.dumps({
+              "livePrimary": live_primary,
+              "imageName": image_name,
+              "storageSize": storage_size,
+              "storageClass": storage_class,
+              "barmanObjectName": barman_object_name,
+              "serverName": barman_server_name,
+              "backupId": latest["status"]["backupId"],
+              "backupName": latest["metadata"]["name"],
+              "startEpoch": int(time.time()),
+          }))
+          PY
+      environment:
+        CNPG_NAMESPACE: "{{ cnpg_namespace }}"
+        CNPG_CLUSTER_NAME: "{{ cnpg_cluster_name }}"
+        CNPG_DRILL_CLUSTER_NAME: "{{ cnpg_drill_cluster_name }}"
+      register: drill_preflight
+      changed_when: false
+      check_mode: false
+
+    - name: Set drill preflight facts
+      ansible.builtin.set_fact:
+        drill_meta: "{{ drill_preflight.stdout | from_json }}"
+        drill_passed: false
+        drill_tables_compared: 0
+
+    # Kubelet triggers DiskPressure around 85% and evicts production pods; refuse before allocating temporary storage.
+    - name: Check node disk headroom before restore drill
+      ansible.builtin.shell:
+        cmd: |
+          python3 - <<'PY'
+          import os
+          import subprocess
+          import sys
+
+          max_pct = int(os.environ["MAX_DISK_PERCENT"])
+          paths = ["/"]
+          if os.path.exists("/var/lib/kubelet"):
+              paths.append("/var/lib/kubelet")
+          for p in paths:
+              out = subprocess.check_output(["df", "-P", p], text=True).strip().splitlines()
+              if len(out) < 2:
+                  sys.exit(f"unexpected df output for {p}: {out}")
+              parts = out[-1].split()
+              pct = int(parts[4].rstrip("%"))
+              if pct >= max_pct:
+                  sys.exit(f"disk usage on {p} ({parts[5]}) is {pct}%, at or above limit {max_pct}%")
+              print(f"{parts[5]}: {pct}% used (limit < {max_pct}%)")
+          PY
+      environment:
+        MAX_DISK_PERCENT: "{{ cnpg_restore_drill_max_disk_percent | int }}"
+      changed_when: false
+      check_mode: false
+
+    - name: Execute isolated CNPG restore drill
+      when: not ansible_check_mode
+      block:
+        - name: Create restore point, switch WAL, and snapshot live row counts
+          ansible.builtin.shell:
+            cmd: |
+              python3 - <<'PY'
+              import datetime
+              import json
+              import os
+              import subprocess
+              import sys
+
+              ns = os.environ["CNPG_NAMESPACE"]
+              primary = os.environ["LIVE_PRIMARY"]
+
+              def psql(db, sql):
+                  return subprocess.check_output(
+                      ["kubectl", "-n", ns, "exec", primary, "-c", "postgres", "--",
+                       "psql", "-U", "postgres", "-d", db, "-v", "ON_ERROR_STOP=1", "-Atq", "-c", sql],
+                      text=True,
+                  ).strip()
+
+              ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+              restore_point = f"cnpg_restore_drill_{ts}"
+
+              target_wal = psql("postgres", f"SELECT pg_walfile_name(pg_create_restore_point('{restore_point}'))")
+              if len(target_wal) < 24:
+                  sys.exit(f"unexpected target WAL filename: {target_wal!r}")
+              psql("postgres", "SELECT pg_switch_wal()")
+
+              dbs_raw = psql("postgres", "SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY 1")
+              databases = [d for d in dbs_raw.splitlines() if d.strip()]
+              if not databases:
+                  sys.exit("no non-template databases found on live cluster")
+
+              count_sql = """
+              BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
+              SELECT coalesce(
+                json_agg(
+                  json_build_object(
+                    'schema', n.nspname,
+                    'table', c.relname,
+                    'rows', (xpath('/row/cnt/text()', query_to_xml(format('SELECT count(*) AS cnt FROM %I.%I', n.nspname, c.relname), false, true, '')))[1]::text::bigint
+                  )
+                  ORDER BY n.nspname, c.relname
+                ),
+                '[]'::json
+              )::text
+              FROM pg_class c
+              JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE c.relkind = 'r'
+                AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+                AND n.nspname NOT LIKE 'pg_toast%'
+                AND n.nspname NOT LIKE 'pg_temp%';
+              COMMIT;
+              """
+
+              snapshot = {}
+              for db in databases:
+                  rows = json.loads(psql(db, count_sql))
+                  snapshot[db] = {f"{r['schema']}.{r['table']}": int(r["rows"]) for r in rows}
+
+              print(json.dumps({
+                  "restorePointName": restore_point,
+                  "targetWal": target_wal,
+                  "databases": databases,
+                  "snapshot": snapshot,
+              }))
+              PY
+          environment:
+            CNPG_NAMESPACE: "{{ cnpg_namespace }}"
+            LIVE_PRIMARY: "{{ drill_meta.livePrimary }}"
+          register: drill_snapshot_raw
+          changed_when: false
+          check_mode: false
+
+        - name: Save live snapshot facts
+          ansible.builtin.set_fact:
+            drill_snapshot: "{{ drill_snapshot_raw.stdout | from_json }}"
+
+        # Target recovery fails if the WAL segment containing the restore point has not finished archiving to S3.
+        - name: Wait for restore point WAL segment to archive to S3
+          ansible.builtin.shell:
+            cmd: |
+              python3 - <<'PY'
+              import os
+              import subprocess
+              import sys
+
+              ns = os.environ["CNPG_NAMESPACE"]
+              primary = os.environ["LIVE_PRIMARY"]
+              target = os.environ["TARGET_WAL"]
+
+              def wal_key(w):
+                  return (int(w[0:8], 16), int(w[8:16], 16), int(w[16:24], 16))
+
+              archived = subprocess.check_output(
+                  ["kubectl", "-n", ns, "exec", primary, "-c", "postgres", "--",
+                   "psql", "-U", "postgres", "-At", "-c", "SELECT last_archived_wal FROM pg_stat_archiver"],
+                  text=True,
+              ).strip()
+              if len(archived) < 24 or wal_key(archived) < wal_key(target):
+                  sys.exit(f"waiting for WAL archive: last_archived_wal={archived!r} < target={target!r}")
+              print(f"archived={archived} target={target}")
+              PY
+          environment:
+            CNPG_NAMESPACE: "{{ cnpg_namespace }}"
+            LIVE_PRIMARY: "{{ drill_meta.livePrimary }}"
+            TARGET_WAL: "{{ drill_snapshot.targetWal }}"
+          register: wal_archive
+          changed_when: false
+          check_mode: false
+          until: wal_archive.rc == 0
+          retries: 30
+          delay: 5
+
+        # Do not attach a barman-cloud archiver plugin here so the drill cluster never writes WAL into the live serverName path.
+        - name: Deploy isolated temporary recovery Cluster
+          ansible.builtin.shell:
+            cmd: |
+              python3 - <<'PY'
+              import json
+              import os
+              import subprocess
+
+              ns = os.environ["CNPG_NAMESPACE"]
+              drill_name = os.environ["CNPG_DRILL_CLUSTER_NAME"]
+              meta = json.loads(os.environ["DRILL_META_JSON"])
+              restore_point = os.environ["RESTORE_POINT"]
+
+              storage = {"size": meta["storageSize"]}
+              if meta.get("storageClass"):
+                  storage["storageClass"] = meta["storageClass"]
+
+              manifest = {
+                  "apiVersion": "postgresql.cnpg.io/v1",
+                  "kind": "Cluster",
+                  "metadata": {
+                      "name": drill_name,
+                      "namespace": ns,
+                      "labels": {"app.kubernetes.io/part-of": "cnpg-restore-drill"},
+                  },
+                  "spec": {
+                      "instances": 1,
+                      "imageName": meta["imageName"],
+                      "storage": storage,
+                      "resources": {
+                          "requests": {"cpu": "250m", "memory": "512Mi", "ephemeral-storage": "512Mi"},
+                          "limits": {"memory": "2Gi"},
+                      },
+                      "bootstrap": {
+                          "recovery": {
+                              "source": "origin",
+                              "recoveryTarget": {
+                                  "backupID": meta["backupId"],
+                                  "targetName": restore_point,
+                              },
+                          }
+                      },
+                      "externalClusters": [
+                          {
+                              "name": "origin",
+                              "plugin": {
+                                  "name": "barman-cloud.cloudnative-pg.io",
+                                  "parameters": {
+                                      "barmanObjectName": meta["barmanObjectName"],
+                                      "serverName": meta["serverName"],
+                                  },
+                              },
+                          }
+                      ],
+                  },
+              }
+              subprocess.run(
+                  ["kubectl", "apply", "-f", "-"],
+                  input=json.dumps(manifest),
+                  text=True,
+                  check=True,
+              )
+              PY
+          environment:
+            CNPG_NAMESPACE: "{{ cnpg_namespace }}"
+            CNPG_DRILL_CLUSTER_NAME: "{{ cnpg_drill_cluster_name }}"
+            DRILL_META_JSON: "{{ drill_meta | to_json }}"
+            RESTORE_POINT: "{{ drill_snapshot.restorePointName }}"
+          changed_when: false
+          check_mode: false
+
+        - name: Wait for temporary recovery Cluster to reach Ready
+          ansible.builtin.command: >-
+            kubectl -n {{ cnpg_namespace }} wait cluster/{{ cnpg_drill_cluster_name }}
+            --for=condition=Ready --timeout={{ cnpg_restore_drill_timeout_seconds }}s
+          changed_when: false
+          check_mode: false
+
+        - name: Verify promotion and compare all user table row counts against live snapshot
+          ansible.builtin.shell:
+            cmd: |
+              python3 - <<'PY'
+              import json
+              import os
+              import subprocess
+              import sys
+
+              ns = os.environ["CNPG_NAMESPACE"]
+              drill_name = os.environ["CNPG_DRILL_CLUSTER_NAME"]
+              tolerance = int(os.environ["ROW_TOLERANCE"])
+              live_snapshot = json.loads(os.environ["LIVE_SNAPSHOT_JSON"])
+
+              cluster = json.loads(subprocess.check_output(
+                  ["kubectl", "-n", ns, "get", "cluster", drill_name, "-o", "json"],
+                  text=True,
+              ))
+              drill_primary = cluster.get("status", {}).get("currentPrimary", "")
+              if not drill_primary:
+                  sys.exit("temporary drill cluster has no status.currentPrimary")
+
+              def psql(db, sql):
+                  return subprocess.check_output(
+                      ["kubectl", "-n", ns, "exec", drill_primary, "-c", "postgres", "--",
+                       "psql", "-U", "postgres", "-d", db, "-v", "ON_ERROR_STOP=1", "-Atq", "-c", sql],
+                      text=True,
+                  ).strip()
+
+              in_recovery = psql("postgres", "SELECT pg_is_in_recovery()")
+              if in_recovery != "f":
+                  sys.exit(f"temporary drill cluster did not promote out of recovery: pg_is_in_recovery()={in_recovery!r}")
+
+              dbs_raw = psql("postgres", "SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY 1")
+              drill_dbs = [d for d in dbs_raw.splitlines() if d.strip()]
+              live_dbs = sorted(live_snapshot.keys())
+              if sorted(drill_dbs) != live_dbs:
+                  sys.exit(f"database set mismatch: live={live_dbs} restored={sorted(drill_dbs)}")
+
+              count_sql = """
+              BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
+              SELECT coalesce(
+                json_agg(
+                  json_build_object(
+                    'schema', n.nspname,
+                    'table', c.relname,
+                    'rows', (xpath('/row/cnt/text()', query_to_xml(format('SELECT count(*) AS cnt FROM %I.%I', n.nspname, c.relname), false, true, '')))[1]::text::bigint
+                  )
+                  ORDER BY n.nspname, c.relname
+                ),
+                '[]'::json
+              )::text
+              FROM pg_class c
+              JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE c.relkind = 'r'
+                AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+                AND n.nspname NOT LIKE 'pg_toast%'
+                AND n.nspname NOT LIKE 'pg_temp%';
+              COMMIT;
+              """
+
+              tables_compared = 0
+              mismatches = []
+              for db in live_dbs:
+                  restored_rows = json.loads(psql(db, count_sql))
+                  restored_map = {f"{r['schema']}.{r['table']}": int(r["rows"]) for r in restored_rows}
+                  live_map = live_snapshot[db]
+
+                  live_tables = set(live_map.keys())
+                  restored_tables = set(restored_map.keys())
+                  for missing in sorted(live_tables - restored_tables):
+                      mismatches.append(f"{db}.{missing}: missing in restored cluster (live={live_map[missing]})")
+                  for extra in sorted(restored_tables - live_tables):
+                      mismatches.append(f"{db}.{extra}: unexpected extra table in restored cluster (restored={restored_map[extra]})")
+
+                  for tbl in sorted(live_tables & restored_tables):
+                      tables_compared += 1
+                      delta = abs(restored_map[tbl] - live_map[tbl])
+                      if delta > tolerance:
+                          mismatches.append(
+                              f"{db}.{tbl}: live={live_map[tbl]} restored={restored_map[tbl]} delta={delta} > tolerance={tolerance}"
+                          )
+
+              if mismatches:
+                  sys.stderr.write("Restore drill table mismatches:\n" + "\n".join(mismatches) + "\n")
+                  sys.exit(1)
+
+              print(json.dumps({"tablesCompared": tables_compared}))
+              PY
+          environment:
+            CNPG_NAMESPACE: "{{ cnpg_namespace }}"
+            CNPG_DRILL_CLUSTER_NAME: "{{ cnpg_drill_cluster_name }}"
+            ROW_TOLERANCE: "{{ cnpg_restore_drill_row_tolerance | int }}"
+            LIVE_SNAPSHOT_JSON: "{{ drill_snapshot.snapshot | to_json }}"
+          register: drill_compare
+          changed_when: false
+          check_mode: false
+
+        - name: Record drill pass state
+          ansible.builtin.set_fact:
+            drill_passed: true
+            drill_tables_compared: "{{ (drill_compare.stdout | from_json).tablesCompared | int }}"
+
+      always:
+        # Leaking a temporary PVC on gstd's single node disk would push kubelet toward DiskPressure.
+        - name: Delete temporary recovery Cluster and its PVCs
+          ansible.builtin.shell:
+            cmd: |
+              set -euo pipefail
+              kubectl -n {{ cnpg_namespace }} delete cluster {{ cnpg_drill_cluster_name }} --ignore-not-found --wait=true --timeout=180s
+              kubectl -n {{ cnpg_namespace }} delete pvc -l cnpg.io/cluster={{ cnpg_drill_cluster_name }} --ignore-not-found --wait=true --timeout=180s
+              leftovers=$(kubectl -n {{ cnpg_namespace }} get cluster,pod,pvc -l cnpg.io/cluster={{ cnpg_drill_cluster_name }} -o name 2>/dev/null || true)
+              if [ -n "$leftovers" ]; then
+                echo "leftover drill resources: $leftovers" >&2
+                exit 1
+              fi
+          changed_when: false
+          check_mode: false
+
+        - name: Write restore drill report
+          ansible.builtin.shell:
+            cmd: |
+              python3 - <<'PY'
+              import datetime
+              import json
+              import os
+              import time
+
+              start_epoch = int(os.environ.get("START_EPOCH") or 0)
+              now_epoch = int(time.time())
+              duration = max(0, now_epoch - start_epoch) if start_epoch > 0 else 0
+              report = {
+                  "testedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                  "durationSeconds": duration,
+                  "backupId": os.environ.get("BACKUP_ID", ""),
+                  "tablesCompared": int(os.environ.get("TABLES_COMPARED") or 0),
+                  "status": "passed" if os.environ.get("DRILL_PASSED", "").lower() == "true" else "failed",
+              }
+              path = os.environ["REPORT_PATH"]
+              os.makedirs(os.path.dirname(path), exist_ok=True)
+              payload = json.dumps(report, separators=(",", ":"))
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(payload + "\n")
+              print(payload)
+              PY
+          environment:
+            START_EPOCH: "{{ drill_meta.startEpoch | default(0) | int }}"
+            BACKUP_ID: "{{ drill_meta.backupId | default('') }}"
+            TABLES_COMPARED: "{{ drill_tables_compared | default(0) | int }}"
+            DRILL_PASSED: "{{ drill_passed | default(false) | bool }}"
+            REPORT_PATH: "{{ cnpg_restore_drill_report_path }}"
+          register: drill_report_task
+          changed_when: false
+          check_mode: false
+
+        - name: Emit restore drill report
+          ansible.builtin.debug:
+            msg: "CNPG_RESTORE_DRILL_REPORT={{ drill_report_task.stdout | trim }}"

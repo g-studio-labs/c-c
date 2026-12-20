@@ -190,3 +190,27 @@ func TestBackupNoticesHaveTheirOwnSwitch(t *testing.T) {
 		}
 	}
 }
+
+func TestParseCNPGDrillReportExtractsMarkerAndFallsBack(t *testing.T) {
+	rawLog := "TASK [Emit restore drill report]\n" +
+		`CNPG_RESTORE_DRILL_REPORT={"testedAt":"2026-11-06T02:56:00Z","durationSeconds":87,"backupId":"20261106T025048","tablesCompared":99,"status":"passed"}` + "\n"
+	rep := ParseCNPGDrillReport(rawLog, nil, time.Now(), ProvisioningSucceeded)
+	if rep == nil || rep.Status != "passed" || rep.DurationSeconds != 87 || rep.BackupID != "20261106T025048" || rep.TablesCompared != 99 {
+		t.Fatalf("unexpected raw report: %+v", rep)
+	}
+
+	ansibleDebugLog := "ok: [gstd] => {\n" +
+		`    "msg": "CNPG_RESTORE_DRILL_REPORT={\"testedAt\":\"2026-11-07T04:10:00Z\",\"durationSeconds\":112,\"backupId\":\"20261107T040000\",\"tablesCompared\":102,\"status\":\"failed\"}"` + "\n" +
+		"}\n"
+	rep = ParseCNPGDrillReport(ansibleDebugLog, nil, time.Now(), ProvisioningFailed)
+	if rep == nil || rep.Status != "failed" || rep.DurationSeconds != 112 || rep.BackupID != "20261107T040000" || rep.TablesCompared != 102 {
+		t.Fatalf("unexpected escaped ansible report: %+v", rep)
+	}
+
+	start := time.Date(2026, 11, 8, 4, 0, 0, 0, time.UTC)
+	end := start.Add(45 * time.Second)
+	rep = ParseCNPGDrillReport("ssh connection dropped", &end, start, ProvisioningFailed)
+	if rep == nil || rep.Status != "failed" || rep.DurationSeconds != 45 || !rep.TestedAt.Equal(end) {
+		t.Fatalf("unexpected fallback report: %+v", rep)
+	}
+}

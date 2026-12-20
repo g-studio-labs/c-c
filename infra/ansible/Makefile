@@ -32,7 +32,7 @@ need_server = $(if $(SERVER),,$(error falta SERVER=<nombre o id del servidor en 
 provision   = $(call need_server)$(CAC) provision request --server '$(SERVER)' --playbook $(1) --reason '$(REASON)' --folder .
 
 .DEFAULT_GOAL := help
-.PHONY: help setup syntax plan run test baseline swarm swarm-verify swarm-down k8s k8s-verify k8s-down cnpg cnpg-verify valkey valkey-verify runner runner-verify cac-secrets cac-secrets-verify
+.PHONY: help setup syntax plan run test baseline swarm swarm-verify swarm-down k8s k8s-verify k8s-down cnpg cnpg-verify cnpg-restore-test valkey valkey-verify runner runner-verify cac-secrets cac-secrets-verify
 
 help: ## Esta ayuda
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-13s\033[0m %s\n", $$1, $$2}'
@@ -86,6 +86,9 @@ cnpg: ## Postgres con CloudNativePG encima de k8s (backups a S3)
 
 cnpg-verify: ## Verificar Postgres
 	$(call provision,cnpg-verify)
+
+cnpg-restore-test: ## CNPG restore drill (temporary S3 recovery and row comparison)
+	$(call provision,cnpg-restore-test)
 
 valkey: ## Valkey (el bus de cac-service) encima de k8s
 	$(call provision,valkey)
