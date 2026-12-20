@@ -415,14 +415,28 @@ export default function ServerProvision() {
    */
   const runGrant = async (req: ProvisioningRequest) => {
     if (!manifest) return;
-    const pb = manifest.playbooks.find((p) => p.id === req.playbook);
-    if (!pb || pb.risk !== req.risk) {
+    let activeManifest = manifest;
+    let pb = activeManifest.playbooks.find((p) => p.id === req.playbook);
+    if (!pb && prefs.projectDir) {
+      // The manifest in memory may predate a commit that added this playbook; re-read from disk before refusing.
+      const fresh = await invoke<AnsibleManifest>("ansible_manifest", { projectDir: prefs.projectDir }).catch(() => null);
+      if (fresh) {
+        setManifest(fresh);
+        activeManifest = fresh;
+        pb = fresh.playbooks.find((p) => p.id === req.playbook);
+      }
+    }
+    if (!pb) {
+      toast.error(t("common:provision.playbookNotInManifest", { playbook: req.playbook }));
+      return;
+    }
+    if (pb.risk !== req.risk) {
       toast.error(t("common:provision.riskChanged", { playbook: req.playbook }));
       return;
     }
     const ok = await confirm({
       title: t("common:provision.confirmTitle", {
-        playbook: req.status === "verifying" ? (manifest.playbooks.find((p) => p.id === req.verify)?.name ?? req.verify) : pb.name,
+        playbook: req.status === "verifying" ? (activeManifest.playbooks.find((p) => p.id === req.verify)?.name ?? req.verify) : pb.name,
         server: server.name,
       }),
       description:
@@ -439,7 +453,7 @@ export default function ServerProvision() {
       const at = eff?.data;
       if (!at) throw new Error(eff?.error ?? "config/effective");
       const one = async (id: string) => {
-        const p = manifest.playbooks.find((x) => x.id === id);
+        const p = activeManifest.playbooks.find((x) => x.id === id);
         const varNames = [...new Set([...(p?.vars ?? []).map((v) => v.name), ...Object.keys(at.vars)])].sort();
         const { ended } = await execute(
           {
@@ -666,6 +680,10 @@ export default function ServerProvision() {
           server={server}
           canDecide={isAdmin || superadmin}
           refreshKey={requestsKey}
+          onUpdated={() => {
+            void loadHistory(server.id).catch(() => {});
+            void loadEffective();
+          }}
           onRun={v2 && tools?.ansiblePlaybook && !busy ? (r) => void runGrant(r) : undefined}
         />
 

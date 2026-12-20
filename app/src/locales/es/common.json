@@ -999,6 +999,7 @@
     "rehearsed": "Ensayo enviado a cac: revisa la petición abajo",
     "rehearseCancelled": "Se canceló el ensayo",
     "noRisk": "«{{id}}» no declara su riesgo en cac.playbooks.yml",
+    "playbookNotInManifest": "«{{playbook}}» no está en el manifiesto de tu carpeta (¿falta un git pull?).",
     "riskChanged": "«{{playbook}}» ya no tiene en el manifiesto el riesgo con el que se aprobó: hay que pedirlo otra vez.",
     "confirmGrant": "Corre con la autorización aprobada y la versión {{seq}} de la config, y después su verificación ({{verify}}). Los secretos se leen de 1Password aquí; en cac queda lo aplicado, nunca un valor.",
     "confirmVerifyOnly": "«{{playbook}}» ya se aplicó; esto corre sólo su verificación. Es de lectura: no cambia nada en el servidor.",
