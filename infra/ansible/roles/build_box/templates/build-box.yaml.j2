@@ -199,12 +199,17 @@ spec:
         fsGroup: 1000
         fsGroupChangePolicy: OnRootMismatch
         seccompProfile: {type: RuntimeDefault}
+      volumes:
+        # Disposable per-run Postgres clusters live in RAM-backed /dev/shm so they stay fast and never consume node disk.
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 2Gi
       containers:
         - name: box
           image: "{{ build_box_image }}"
-          # El volumen nace vacío: sin estas carpetas, lo primero que use
-          # TMPDIR o HOME falla.
-          command: [sh, -c, "mkdir -p /work/home /work/tmp /work/src /work/out && exec sleep infinity"]
+          # Create required directories on the empty capped volume so tools never fall back to container ephemeral storage.
+          command: [sh, -c, "mkdir -p /work/home /work/tmp /work/src /work/out /work/cache/go-build /work/cache/go-mod /work/cache/gopath /work/cache/bun /work/cache/npm /work/cache/xdg && exec sleep infinity"]
           workingDir: /work
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           env:
@@ -212,18 +217,26 @@ spec:
             - {name: CARGO_HOME, value: /work/cargo}
             - {name: CARGO_TARGET_DIR, value: /work/target}
             - {name: CARGO_BUILD_JOBS, value: "{{ build_box_cpu }}"}
-            # Sin esto `target/` crece al doble; las trazas siguen con línea.
+            # Without this `target/` doubles in size; backtraces still keep file/line info.
             - {name: CARGO_PROFILE_DEV_DEBUG, value: line-tables-only}
             - {name: CARGO_PROFILE_TEST_DEBUG, value: line-tables-only}
-            # En el volumen, no en el disco efímero del contenedor.
+            # Keep temporary files inside the capped volume instead of container ephemeral storage.
             - {name: TMPDIR, value: /work/tmp}
-          # Reserva baja y techo alto: si hay pelea por CPU o memoria, cede
-          # la caja antes que nada de producción.
+            # Keep Go, Bun, npm, and XDG caches inside the fixed-size /work volume so gstd's node disk can never fill up.
+            - {name: GOCACHE, value: /work/cache/go-build}
+            - {name: GOMODCACHE, value: /work/cache/go-mod}
+            - {name: GOPATH, value: /work/cache/gopath}
+            - {name: GOFLAGS, value: -modcacherw}
+            - {name: BUN_INSTALL_CACHE_DIR, value: /work/cache/bun}
+            - {name: npm_config_cache, value: /work/cache/npm}
+            - {name: XDG_CACHE_HOME, value: /work/cache/xdg}
+          # Low requests and high limits so production always wins CPU/memory contention.
           resources:
             requests: {cpu: 500m, memory: 2Gi}
             limits: {cpu: "{{ build_box_cpu }}", memory: "{{ build_box_memory_gi }}Gi"}
           volumeMounts:
             - {name: work, mountPath: /work}
+            - {name: dshm, mountPath: /dev/shm}
   # El volumen de tamaño fijo del rol (ver tasks/main.yml), no `local-path`:
   # `local-path` no pone tope y llenó el disco de gstd (command-and-control-580).
   # Las plantillas de volumen de un StatefulSet no se pueden cambiar: pasar de

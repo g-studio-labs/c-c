@@ -455,3 +455,48 @@ func TestCacServiceOutranksTheBuildBoxWhenTheDiskFills(t *testing.T) {
 		}
 	}
 }
+
+// The build box runs Go, Bun/Node, and Postgres inside gstd with bounded caches:
+// all development caches stay inside /work (the fixed-size loop volume), disposable Postgres uses RAM-backed /dev/shm,
+// and build-low remains strictly below cac-production (command-and-control-532).
+func TestBuildBoxBoundedCachesAndPriority(t *testing.T) {
+	prod := asInt(find(t, docs(t, "0-priority-cluster.yaml"), "PriorityClass", "cac-production")["value"])
+	boxDocs := docs(t, "../../infra/ansible/roles/build_box/templates/build-box.yaml.j2")
+	low := asInt(find(t, boxDocs, "PriorityClass", "build-low")["value"])
+	if low >= prod || low >= 0 {
+		t.Fatalf("build-low priority %d must be negative and below cac-production %d", low, prod)
+	}
+
+	ss := find(t, boxDocs, "StatefulSet", "rust-box")
+	pod := m(ss, "spec", "template", "spec").(doc)
+	if pod["priorityClassName"] != "build-low" {
+		t.Fatalf("rust-box priorityClassName = %v, want build-low", pod["priorityClassName"])
+	}
+
+	var hasMemoryShm bool
+	for _, v := range pod["volumes"].([]any) {
+		vv := v.(doc)
+		if vv["name"] == "dshm" && m(vv, "emptyDir", "medium") == "Memory" && m(vv, "emptyDir", "sizeLimit") != nil {
+			hasMemoryShm = true
+		}
+	}
+	if !hasMemoryShm {
+		t.Fatal("rust-box must mount a bounded Memory emptyDir at /dev/shm for ephemeral Postgres")
+	}
+
+	container := pod["containers"].([]any)[0].(doc)
+	envMap := map[string]string{}
+	for _, e := range container["env"].([]any) {
+		ee := e.(doc)
+		if k, ok := ee["name"].(string); ok {
+			if val, ok := ee["value"].(string); ok {
+				envMap[k] = val
+			}
+		}
+	}
+	for _, k := range []string{"GOCACHE", "GOMODCACHE", "GOPATH", "BUN_INSTALL_CACHE_DIR", "npm_config_cache", "XDG_CACHE_HOME", "CARGO_HOME", "CARGO_TARGET_DIR", "TMPDIR"} {
+		if !strings.HasPrefix(envMap[k], "/work/") {
+			t.Fatalf("%s = %q: must live inside the capped /work volume", k, envMap[k])
+		}
+	}
+}

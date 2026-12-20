@@ -1,20 +1,19 @@
-# La caja donde se compila y se prueba la app nativa (`desktop/`, `core/`,
-# `voice/`) en gstd, para no hacerlo en la máquina de quien desarrolla.
-# Ver «Diseño · Compilar la app nativa en gstd» y command-and-control-464.
+# Build box image for gstd (`rust-box`), running the full verification gate:
+# Rust (`core/`, `desktop/`, `voice/`, `mcp/`, `ops/`, `diagram/`), Go + Postgres 18/pgvector (`backend/`),
+# and TypeScript/ESLint/Vitest (`app/`).
 #
-# Sin secretos: no hace falta ninguno para compilar ni para probar.
+# No secrets: none are needed to build or run tests.
 FROM ubuntu:24.04
 
 ARG CLANG_MAJOR=21
+ARG GO_VERSION=1.27.4
+ARG BUN_VERSION=1.4.2
 ENV DEBIAN_FRONTEND=noninteractive
 
-# Lo que GPUI y el motor de voz enlazan en Linux. Es la lista de
-# `desktop/packaging/linux/install-build-deps.sh`, que vive con la app en su
-# rama; si aquélla cambia, ésta también. El resto es para las pasadas a ojo
-# (Xvfb con lavapipe, xdotool, maim) y para `/mutar` (python3).
+# GPUI/voice Linux dependencies, Xvfb visual-pass tools, Python for box_sweep/tests, and unzip for Bun.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl wget gnupg lsb-release software-properties-common \
-      git rsync tar xz-utils zstd python3 pkg-config make \
+      git rsync tar xz-utils zstd unzip python3 pkg-config make \
       gcc g++ clang libfontconfig-dev libwayland-dev libxkbcommon-x11-dev \
       libx11-xcb-dev libssl-dev libzstd-dev libasound2-dev \
       vulkan-validationlayers libvulkan1 libglib2.0-dev \
@@ -22,20 +21,51 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       mold \
     && rm -rf /var/lib/apt/lists/*
 
-# libwebrtc trae su propio libc++ y `webrtc-sys` se niega a compilar con un
-# clang por debajo del que ese libc++ pide. Ubuntu 24.04 trae el 18.
+# libwebrtc bundles its own libc++, and webrtc-sys refuses to build with Ubuntu 24.04's default clang 18.
 RUN wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh \
     && bash /tmp/llvm.sh "$CLANG_MAJOR" \
     && rm -rf /tmp/llvm.sh /var/lib/apt/lists/*
 ENV CC=clang-${CLANG_MAJOR} CXX=clang++-${CLANG_MAJOR}
 
-# La cadena de Rust va en la imagen; `CARGO_HOME` y `target/` van en el
-# volumen (los pone el StatefulSet), que es lo que tiene que durar.
-ENV RUSTUP_HOME=/opt/rustup PATH=/opt/cargo-bin/bin:$PATH
+# Match CI versions for app (Node 24 + Bun) and backend (PostgreSQL 18 + pgvector).
+RUN install -d -m 0755 /etc/apt/keyrings \
+    && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg \
+    && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_24.x nodistro main" > /etc/apt/sources.list.d/nodesource.list \
+    && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /etc/apt/keyrings/pgdg.gpg \
+    && echo "deb [signed-by=/etc/apt/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update && apt-get install -y --no-install-recommends \
+      nodejs \
+      postgresql-18 \
+      postgresql-18-pgvector \
+    && (pg_dropcluster 18 main || true) \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Go matching backend CI / Dockerfile.
+RUN curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" -o /tmp/go.tgz \
+    && tar -C /usr/local -xzf /tmp/go.tgz \
+    && rm -f /tmp/go.tgz
+
+# Install Bun system-wide; runtime cache stays in /work/cache/bun via Pod env.
+ENV BUN_INSTALL=/opt/bun
+RUN curl -fsSL https://bun.sh/install | bash -s -- "bun-v${BUN_VERSION}" \
+    && chmod -R a+rX /opt/bun
+
+# Rust toolchain lives in the image; CARGO_HOME and CARGO_TARGET_DIR live on the capped /work volume.
+ENV RUSTUP_HOME=/opt/rustup \
+    PATH=/opt/cargo-bin/bin:/usr/local/go/bin:/opt/bun/bin:/usr/lib/postgresql/18/bin:$PATH
 RUN curl -sSf https://sh.rustup.rs | CARGO_HOME=/opt/cargo-bin sh -s -- -y --profile minimal --default-toolchain stable --no-modify-path \
     && chmod -R a+rX /opt/rustup /opt/cargo-bin
 
-# Ubuntu 24.04 ya trae el usuario `ubuntu` con uid 1000.
+COPY with-ephemeral-postgres.sh /usr/local/bin/with-ephemeral-postgres
+RUN chmod 0755 /usr/local/bin/with-ephemeral-postgres \
+    && node --version \
+    && go version \
+    && bun --version \
+    && /usr/lib/postgresql/18/bin/postgres --version \
+    && test -f /usr/share/postgresql/18/extension/vector.control \
+    && test -x /usr/local/bin/with-ephemeral-postgres
+
+# Ubuntu 24.04 already provides user `ubuntu` with uid 1000.
 USER 1000:1000
 WORKDIR /work/src
 CMD ["sleep", "infinity"]

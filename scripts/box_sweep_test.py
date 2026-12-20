@@ -239,6 +239,49 @@ class Sweep(unittest.TestCase):
         mine = os.path.join(self.root, "src", "mine")
         self.assertEqual(os.stat(mine).st_mtime, now, "la copia que llama no queda marcada como usada")
 
+    def test_go_and_bun_caches_are_swept_lru_and_readonly_gomod_is_removed(self):
+        go_old = os.path.join(self.root, "cache", "go-build", "aa", "deadbeef-d")
+        go_new = os.path.join(self.root, "cache", "go-build", "bb", "cafebabe-d")
+        bun_old = os.path.join(self.root, "cache", "bun", "oldpkg.npm")
+        bun_scoped_new = os.path.join(self.root, "cache", "bun", "@scope", "fresh@1.0.0", "pkg.tgz")
+        gomod_old_dir = os.path.join(self.root, "cache", "go-mod", "example.com", "mod@v1.0.0")
+        gomod_old_file = os.path.join(gomod_old_dir, "go.mod")
+
+        write(go_old, 4 * MIB, 30)
+        write(go_new, 4 * MIB, 0)
+        write(bun_old, 4 * MIB, 20)
+        write(bun_scoped_new, 4 * MIB, 0)
+        write(gomod_old_file, 4 * MIB, 25)
+        os.chmod(gomod_old_file, 0o444)
+        os.chmod(gomod_old_dir, 0o555)
+        try:
+            # ~20 MiB used in 22 MiB -> 90% > 70% high mark; goal 11 MiB -> 3 oldest removed.
+            result = self.run_sweep(total=22 * MIB)
+        finally:
+            if os.path.exists(gomod_old_dir):
+                os.chmod(gomod_old_dir, 0o755)
+        self.assertEqual(result.cache_removed, 3)
+        self.assertLess(result.percent, 50)
+        self.assertFalse(os.path.exists(go_old))
+        self.assertFalse(os.path.exists(bun_old))
+        self.assertFalse(os.path.exists(gomod_old_dir))
+        self.assertTrue(os.path.exists(go_new))
+        self.assertTrue(os.path.exists(bun_scoped_new))
+
+    def test_reap_stale_pg_removes_dead_clusters_and_keeps_live_ones(self):
+        pg_base = os.path.join(self.root, "shm")
+        dead_dir = os.path.join(pg_base, "cac-pg-wt1.dead01")
+        live_dir = os.path.join(pg_base, "cac-pg-wt2.live01")
+        write(os.path.join(dead_dir, "data", "postmaster.pid"), 16, 0)
+        with open(os.path.join(dead_dir, "data", "postmaster.pid"), "w", encoding="utf-8") as handle:
+            handle.write("999999\n")
+        write(os.path.join(live_dir, "data", "postmaster.pid"), 16, 0)
+        with open(os.path.join(live_dir, "data", "postmaster.pid"), "w", encoding="utf-8") as handle:
+            handle.write(f"{os.getpid()}\n")
+        box_sweep.sweep(self.root, "", 70, 50, 14, FakeDisk(self.root, 100 * MIB), now=time.time(), pg_dirs=[pg_base])
+        self.assertFalse(os.path.exists(dead_dir))
+        self.assertTrue(os.path.exists(live_dir))
+
 
 STRICT_ENV = "BOX_SWEEP_STRICTATIME"
 
@@ -332,6 +375,15 @@ class RemoteSh(unittest.TestCase):
 
     def test_builds_in_the_box_are_not_incremental(self):
         self.assertIn("export CARGO_INCREMENTAL=0", self.text)
+
+    def test_remote_sync_excludes_node_modules_and_supports_available_probe(self):
+        rsync_line = next(l for l in self.text.splitlines() if l.startswith("rsync "))
+        self.assertIn("--exclude=node_modules", rsync_line)
+        self.assertIn("--available)", self.text)
+        self.assertIn("--full-gate-available)", self.text)
+        self.assertIn("CAC_REQUIRE_FULL_GATE", self.text)
+        self.assertIn("CAC_WORKTREE", self.text)
+        self.assertIn("/dev/shm/cac-pg-", self.text)
 
 
 if __name__ == "__main__":

@@ -59,19 +59,56 @@ fi
 
 usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
-out="" sync_only=false off=false kill_only=false
+out="" sync_only=false off=false kill_only=false check_available=false check_full_gate=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) out="$2"; shift 2 ;;
     --sync-only) sync_only=true; shift ;;
     --off) off=true; shift ;;
     --kill) kill_only=true; shift ;;
+    --available) check_available=true; shift ;;
+    --full-gate-available) check_full_gate=true; shift ;;
     -h | --help) usage ;;
     --) shift; break ;;
     *) echo "remote.sh: no entiendo «$1»" >&2; usage 2 >&2 ;;
   esac
 done
 
+if $check_available; then
+  # Fast non-interactive probe so test-changed.sh can fall back cleanly when offline or in CI.
+  command -v ssh >/dev/null 2>&1 || exit 1
+  "${SSH[@]}" -o ConnectTimeout=3 "$HOST" "kubectl -n $NS get statefulset $BOX >/dev/null 2>&1"
+  exit $?
+fi
+if $check_full_gate; then
+  # Verify the StatefulSet template has dshm + bounded Go/Bun caches without waking a replicas=0 pod.
+  command -v ssh >/dev/null 2>&1 || exit 1
+  ss_json="$("${SSH[@]}" -o ConnectTimeout=3 "$HOST" "kubectl -n $NS get statefulset $BOX -o json 2>/dev/null")" || exit 1
+  ready="$(
+    python3 -I -c '
+import json, sys
+ss = json.loads(sys.stdin.read())
+pod = ss.get("spec", {}).get("template", {}).get("spec", {})
+vols = {v.get("name"): v for v in pod.get("volumes", []) if isinstance(v, dict)}
+dshm = vols.get("dshm", {}).get("emptyDir", {})
+if dshm.get("medium") != "Memory" or not dshm.get("sizeLimit"):
+    sys.exit(1)
+c = (pod.get("containers") or [{}])[0]
+mounts = {m.get("name"): m.get("mountPath") for m in c.get("volumeMounts", []) if isinstance(m, dict)}
+if mounts.get("dshm") != "/dev/shm":
+    sys.exit(1)
+env = {e.get("name"): e.get("value", "") for e in c.get("env", []) if isinstance(e, dict)}
+for k in ("GOCACHE", "GOMODCACHE", "BUN_INSTALL_CACHE_DIR"):
+    if not env.get(k, "").startswith("/work/"):
+        sys.exit(1)
+print(ss.get("status", {}).get("readyReplicas", 0))
+' <<<"$ss_json"
+  )" || exit 1
+  if [[ "$ready" == "1" ]]; then
+    kube exec "$POD" -- sh -c 'command -v go >/dev/null 2>&1 && command -v bun >/dev/null 2>&1 && command -v npx >/dev/null 2>&1 && command -v with-ephemeral-postgres >/dev/null 2>&1 && (command -v initdb >/dev/null 2>&1 || ls /usr/lib/postgresql/*/bin/initdb >/dev/null 2>&1) && (command -v pg_ctl >/dev/null 2>&1 || ls /usr/lib/postgresql/*/bin/pg_ctl >/dev/null 2>&1)' || exit 1
+  fi
+  exit 0
+fi
 if $off; then
   kube scale statefulset "$BOX" --replicas=0
   exit
@@ -95,14 +132,33 @@ touch_box() { kube annotate statefulset "$BOX" "cac.build/last-used=$(date +%s)"
 # alcanza también lo que se salió de su grupo o quedó de una corrida cuyo
 # `remote.sh` murió sin avisar (un SIGKILL aquí no deja hacer nada). Dice
 # cuántos cortó.
+# Kill any process belonging to this worktree (including daemonized postmaster clusters in /dev/shm or /work/tmp) and remove its cluster dirs.
 sweep() {
-  kube exec "$POD" -- sh -c "n=0
+  local wt="${name//[^a-zA-Z0-9._-]/_}"
+  kube exec "$POD" -- sh -c '
+    src="$1"; wt="$2"; n=0
+    self_ppid=$(awk "/^PPid:/{print \$2}" /proc/$$/status 2>/dev/null)
     for d in /proc/[0-9]*; do
-      case \"\$(readlink \$d/cwd 2>/dev/null)\" in
-        $src | $src/*) kill -KILL \${d#/proc/} 2>/dev/null && n=\$((n + 1)) ;;
+      pid=${d#/proc/}
+      [ "$pid" = "$$" ] && continue
+      [ -n "$self_ppid" ] && [ "$pid" = "$self_ppid" ] && continue
+      cwd=$(readlink "$d/cwd" 2>/dev/null)
+      case "$cwd" in
+        "$src"|"$src"/*|"/dev/shm/cac-pg-$wt".*|"/work/tmp/cac-pg-$wt".*)
+          kill -KILL "$pid" 2>/dev/null && n=$((n + 1))
+          continue
+          ;;
+      esac
+      cmd=$(tr "\0" " " <"$d/cmdline" 2>/dev/null || true)
+      case "$cmd" in
+        *"/dev/shm/cac-pg-$wt."* | *"/work/tmp/cac-pg-$wt."*)
+          kill -KILL "$pid" 2>/dev/null && n=$((n + 1))
+          ;;
       esac
     done
-    echo \$n"
+    rm -rf "/dev/shm/cac-pg-$wt".* "/work/tmp/cac-pg-$wt".* 2>/dev/null || true
+    echo "$n"
+  ' sh "$src" "$wt"
 }
 say_swept() {
   [[ "${1:-0}" -gt 0 ]] && echo "remote.sh: corté $1 procesos que seguían corriendo de $name" >&2
@@ -144,9 +200,25 @@ kube exec -i "$POD" -- python3 - --root /work --keep "$name" <"$scripts_dir/box_
 # último build, y cargo daba por bueno el binario con la rotura dentro (24-nov,
 # un rojo falso en core y otro en el MCP). Así sólo lo que cambió de contenido
 # se reescribe, con la hora de ahora, y cargo lo recompila.
-rsync -a --no-times --checksum --delete --exclude=/.git --exclude-from="$ignored" -e "$0 --rsh" "$root/" "pod:$src/"
+# Never sync local node_modules or build artifacts; remote app/node_modules stays populated inside the box via bun install.
+rsync -a --no-times --checksum --delete --exclude=/.git --exclude=node_modules --exclude=/app/dist --exclude=/app/dist-web --exclude=target/ --exclude-from="$ignored" -e "$0 --rsh" "$root/" "pod:$src/"
 
 $sync_only && exit 0
+
+if [[ "${CAC_REQUIRE_FULL_GATE:-0}" == "1" ]]; then
+  kube exec "$POD" -- sh -c '
+    for cmd in go bun npx with-ephemeral-postgres; do
+      command -v "$cmd" >/dev/null 2>&1 || exit 1
+    done
+    (command -v initdb >/dev/null 2>&1 || ls /usr/lib/postgresql/*/bin/initdb >/dev/null 2>&1) || exit 1
+    (command -v pg_ctl >/dev/null 2>&1 || ls /usr/lib/postgresql/*/bin/pg_ctl >/dev/null 2>&1) || exit 1
+    case "${GOCACHE:-}" in /work/*) ;; *) exit 1 ;; esac
+    case "${BUN_INSTALL_CACHE_DIR:-}" in /work/*) ;; *) exit 1 ;; esac
+  ' || {
+    echo "remote.sh: build box lacks full-gate tools/caches; re-provision build-box on gstd or pass --local" >&2
+    exit 1
+  }
+fi
 
 # Mientras el comando corre, se apunta el uso: una pasada de `/mutar` dura
 # más de las dos horas del apagado. Si esta máquina se cae, deja de apuntarse
@@ -195,6 +267,7 @@ kube exec -i "$POD" -- setsid --wait bash -c "
   rm -rf $(printf %q "$remote_out") && mkdir -p $(printf %q "$remote_out")
   export CAC_OUT=$(printf %q "$remote_out")
   export CAC_BOX=1
+  export CAC_WORKTREE=$(printf %q "$name")
   # Cada worktree da hashes propios a nuestros crates, y su caché incremental
   # (~1,3 GB por crate) era la mitad de lo que llenaba la caja (07-dic-2026):
   # aquí cada worktree compila pocas veces y no la reaprovecha.
