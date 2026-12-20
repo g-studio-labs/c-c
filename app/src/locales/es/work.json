@@ -205,6 +205,15 @@
     "title": "Título",
     "dropToDescription": "Suelta para adjuntar a la descripción",
     "dropToComment": "Suelta para adjuntar al comentario",
+    "outbound": {
+      "title": "Mensajes de salida",
+      "approvedBy": "Aprobado por {{name}}",
+      "approvedByAt": "Aprobado por {{name}} · {{when}}",
+      "edited": "editado",
+      "pendingSend": "Aprobado, pendiente de envío",
+      "sentLink": "Ver envío",
+      "sentAt": "Enviado {{when}}"
+    },
     "git": {
       "development": "Desarrollo",
       "branches_one": "{{count}} rama",

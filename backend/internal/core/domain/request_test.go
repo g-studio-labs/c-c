@@ -184,3 +184,45 @@ func TestARunRequestAcceptsManualStepsInsteadOfACommand(t *testing.T) {
 		}
 	}
 }
+
+func TestValidatePublishedURL(t *testing.T) {
+	good := map[string]string{
+		" https://3.basecamp.com/1/buckets/2/messages/9 ": "https://3.basecamp.com/1/buckets/2/messages/9",
+		"http://localhost:8080/thread/1":                  "http://localhost:8080/thread/1",
+		"mailto:client@example.com":                       "mailto:client@example.com",
+	}
+	for in, want := range good {
+		got, err := ValidatePublishedURL(in)
+		if err != nil || got != want {
+			t.Errorf("ValidatePublishedURL(%q) = (%q, %v), want (%q, nil)", in, got, err, want)
+		}
+	}
+	bad := []string{
+		"",
+		"   ",
+		"not-a-url",
+		"javascript:alert(1)",
+		"https://",
+		"mailto:",
+		"https://example.com/" + strings.Repeat("a", 2000),
+	}
+	for _, in := range bad {
+		if got, err := ValidatePublishedURL(in); !errors.Is(err, ErrRequestBody) {
+			t.Errorf("ValidatePublishedURL(%q) = (%q, %v), want ErrRequestBody", in, got, err)
+		}
+	}
+}
+
+func TestApproveMessageRejectsUnsafeDestinationURL(t *testing.T) {
+	for _, safe := range []string{"", "https://3.basecamp.com/1/buckets/2/messages/9", "http://localhost:8080/thread", "mailto:client@example.com"} {
+		got, err := (RequestBody{Draft: "Hello", Destination: "Channel", DestinationURL: safe}).Normalize(RequestApproveMessage)
+		if err != nil || got.DestinationURL != safe {
+			t.Fatalf("Normalize safe destinationUrl %q = (%+v, %v)", safe, got, err)
+		}
+	}
+	for _, unsafe := range []string{"javascript:alert(1)", "data:text/html,<script>alert(1)</script>", "/relative/path", "ftp://files.example.com"} {
+		if _, err := (RequestBody{Draft: "Hello", Destination: "Channel", DestinationURL: unsafe}).Normalize(RequestApproveMessage); !errors.Is(err, ErrRequestBody) {
+			t.Errorf("Normalize unsafe destinationUrl %q must return ErrRequestBody, got %v", unsafe, err)
+		}
+	}
+}

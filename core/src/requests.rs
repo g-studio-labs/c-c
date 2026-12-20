@@ -402,6 +402,8 @@ pub struct AgentRequest {
     pub answered_at: Option<String>,
     pub answered_via: String,
     pub published_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published_at: Option<String>,
     /// Quien mira es a quien se le pidió y sigue abierto. En «Equipo» se ven
     /// los de los demás sin poder contestarlos por ellos.
     pub can_answer: bool,

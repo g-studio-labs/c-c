@@ -228,7 +228,7 @@ pub use stream::{backoff, parse_frame, Connection, ConnectionState, FrameBuffer,
 pub use task::{
     can_transition, canonical_priority, canonical_status, clean_verdict_block, due_instant, flow_for, new_task_body, open_subtasks_block, patch_body,
     status_refusal, status_refusal_phrase, NEEDS_CLEAN_VERDICT, SUBTASKS_OPEN,
-    AgentSignature, CommentAuthor, DecisionRef, DueChange, Flow, GitSummary, NewTask, ReleaseRef, StatusOption, Task,
+    AgentSignature, CommentAuthor, DecisionRef, DueChange, Flow, GitSummary, NewTask, OutboundMessage, ReleaseRef, StatusOption, Task,
     TaskAttachment, TaskBlocker, TaskCard, TaskComment, TaskDetail, TaskDocPage, TaskGitLink, TaskGitLinks, TaskPatch,
     TaskAgent, TaskState, TaskStatus, TaskTag, Tasks, UserSummary,
 };

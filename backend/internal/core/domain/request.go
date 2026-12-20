@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -83,6 +84,7 @@ type Request struct {
 	// PublishedURL: dónde publicó el agente el mensaje aprobado. El texto
 	// aprobado queda congelado en la respuesta; esto dice dónde acabó.
 	PublishedURL string     `gorm:"type:text" json:"publishedUrl,omitempty"`
+	PublishedAt  *time.Time `json:"publishedAt,omitempty"`
 	WithdrawnAt  *time.Time `json:"withdrawnAt,omitempty"`
 
 	// La clase (command-and-control-605, ver authority.go). Todo nullable y
@@ -242,6 +244,13 @@ func (b RequestBody) Normalize(kind RequestKind) (RequestBody, error) {
 		out = RequestBody{Draft: t(b.Draft), Destination: t(b.Destination), DestinationURL: t(b.DestinationURL)}
 		if out.Draft == "" || out.Destination == "" {
 			return out, bodyErr("approve_message needs draft (the exact text) and destination (where it goes)")
+		}
+		if out.DestinationURL != "" {
+			clean, err := ValidatePublishedURL(out.DestinationURL)
+			if err != nil {
+				return out, bodyErr("destinationUrl must use http, https or mailto")
+			}
+			out.DestinationURL = clean
 		}
 	case RequestTest:
 		out = RequestBody{URL: t(b.URL), Expected: t(b.Expected)}
@@ -500,7 +509,53 @@ type UpdateRequestRequest struct {
 }
 
 type PublishedRequest struct {
-	URL string `json:"url" validate:"required,max=2000"`
+	URL     string `json:"url" validate:"max=2000"`
+	SentURL string `json:"sentUrl" validate:"max=2000"`
+}
+
+// ValidatePublishedURL enforces an absolute http(s) or mailto permalink so
+// blank strings or unsafe schemes are never recorded as outbound deliveries.
+func ValidatePublishedURL(raw string) (string, error) {
+	u := strings.TrimSpace(raw)
+	if u == "" {
+		return "", bodyErr("sentUrl is required")
+	}
+	if len(u) > 2000 {
+		return "", bodyErr("sentUrl is longer than 2000 bytes")
+	}
+	parsed, err := url.Parse(u)
+	if err != nil {
+		return "", bodyErr("sentUrl must be a valid URL")
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "http", "https":
+		if parsed.Host == "" {
+			return "", bodyErr("sentUrl must include a host")
+		}
+	case "mailto":
+		if strings.TrimSpace(parsed.Opaque) == "" {
+			return "", bodyErr("sentUrl must include an email address")
+		}
+	default:
+		return "", bodyErr("sentUrl must use http, https or mailto")
+	}
+	return u, nil
+}
+
+// OutboundMessage is a recorded outbound message tied to an approved
+// approve_message request on a task.
+type OutboundMessage struct {
+	RequestCode    string     `json:"requestCode"`
+	Destination    string     `json:"destination"`
+	DestinationURL string     `json:"destinationUrl,omitempty"`
+	FinalText      string     `json:"finalText"`
+	Edited         bool       `json:"edited,omitempty"`
+	ApprovedByID   string     `json:"approvedById,omitempty"`
+	ApprovedBy     string     `json:"approvedBy"`
+	ApprovedAt     *time.Time `json:"approvedAt,omitempty"`
+	ApprovedVia    string     `json:"approvedVia,omitempty"`
+	SentURL        string     `json:"sentUrl,omitempty"`
+	SentAt         *time.Time `json:"sentAt,omitempty"`
 }
 
 // RequestPerson: alguien en un pedido, con su nombre para enseñar.
@@ -540,6 +595,7 @@ type RequestView struct {
 	AnsweredAt  *time.Time     `json:"answeredAt,omitempty"`
 	AnsweredVia string         `json:"answeredVia,omitempty"`
 	Published   string         `json:"publishedUrl,omitempty"`
+	PublishedAt *time.Time     `json:"publishedAt,omitempty"`
 	WithdrawnAt *time.Time     `json:"withdrawnAt,omitempty"`
 	// CanAnswer: quien mira es a quien se le pidió y sigue abierto. En
 	// «Equipo» se ven los de los demás sin poder contestarlos por ellos.

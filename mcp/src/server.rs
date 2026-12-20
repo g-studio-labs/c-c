@@ -3083,7 +3083,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "get_task",
-            "description": "Full detail of one task, with its `ref` — how to name it in a commit message, branch or PR so cac links it by itself: its space key and number (`proteus-12`), or a client's folio (`acme-7`): its `handoff` (where the last session left it: read this before the thread), `tracker` when the task IS an outside ticket (`tickets`: the keys on its **Jira:** line, or in its title; `since`: when the handoff was written — read that ticket's comments after it with the tracker's own tool), what it waits for (`blockedBy`, each with whether it is still open; `openRequests` {count, waitingOn, codes}: the requests waiting on a person, read with get_request), the decisions that apply to it (`decisions`; one superseded says by which, read with get_decision), `pages` (`[{pageId, title, ownerKind, ownerId, path, url}]`: live metadata for same-org doc pages linked from the description or comments, ready for get_doc_page without searching), its markdown description, status, priority, tags, assignees, attachments, the comment thread (people and agents only: GitHub's commit notes are left out, they are the same commits as `git.commits`), its subtasks — which are its checklist — and `git`: the GitHub branches, pull requests (with state open/draft/merged/closed) and commits linked to it, by the task named in a commit/PR or by the branch name (cac-12-…, acme-7-…); each commit carries `releasedIn` {tag, at, url} once it went out in a GitHub release of its repo. get_board does not list subtasks; it only shows how many are done.",
+            "description": "Full detail of one task, with its `ref` — how to name it in a commit message, branch or PR so cac links it by itself: its space key and number (`proteus-12`), or a client's folio (`acme-7`): its `handoff` (where the last session left it: read this before the thread), `tracker` when the task IS an outside ticket (`tickets`: the keys on its **Jira:** line, or in its title; `since`: when the handoff was written — read that ticket's comments after it with the tracker's own tool), what it waits for (`blockedBy`, each with whether it is still open; `openRequests` {count, waitingOn, codes}: the requests waiting on a person, read with get_request), `outboundMessages` (approved `approve_message` drafts on the task, each with its `requestCode`, `destination`, `destinationUrl`, exact `finalText`, `approvedBy`, `approvedAt`, and `sentUrl`/`sentAt` once sent), the decisions that apply to it (`decisions`; one superseded says by which, read with get_decision), `pages` (`[{pageId, title, ownerKind, ownerId, path, url}]`: live metadata for same-org doc pages linked from the description or comments, ready for get_doc_page without searching), its markdown description, status, priority, tags, assignees, attachments, the comment thread (people and agents only: GitHub's commit notes are left out, they are the same commits as `git.commits`), its subtasks — which are its checklist — and `git`: the GitHub branches, pull requests (with state open/draft/merged/closed) and commits linked to it, by the task named in a commit/PR or by the branch name (cac-12-…, acme-7-…); each commit carries `releasedIn` {tag, at, url} once it went out in a GitHub release of its repo. get_board does not list subtasks; it only shows how many are done.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "id": { "type": "string", "description": "The task id, or its ref as people write it: `proteus-12` (space key and number) or a client's folio `acme-7`. A tracker key in capitals (`PROTEUS-165`, Jira) resolves to the task that names it in its title or description — numbered apart from refs, so `proteus-165` is another task; several tasks naming it are listed instead. A full Basecamp or GitHub URL (to-do, message, document, pull request, issue, commit) resolves to the task linked to it, or else to the one that cites it in its title, description or thread; several are listed instead. `cac#12` does not resolve: a number without its space." } },
@@ -4462,7 +4462,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "update_request",
-            "description": "Re-issue an open request after talking it over with the user: new summary, body, kind, person, `action`, `surface`, `minClass` or `context`; the previous version stays in its history and the person is notified again. Also, once you published an approved message, `publishedUrl` records where it went. Needs `tasks:write`. Files go attached with `files` (absolute paths, read from this machine) and replace the ones it had; never name a file by its bare name. In the new text, links are clickable in the app: write full URLs (https://…), ABSOLUTE file paths (/home/…, ~/…, C:\\…) and cac links (/app/tasks?task=…) in any text field; never relative paths, one path per mention, no wrapping quotes needed.",
+            "description": "Re-issue an open request after talking it over with the user: new summary, body, kind, person, `action`, `surface`, `minClass` or `context`; the previous version stays in its history and the person is notified again. Also, once you published an approved message, `publishedUrl` (or `record_outbound_message`) records where it went. Needs `tasks:write`. Files go attached with `files` (absolute paths, read from this machine) and replace the ones it had; never name a file by its bare name. In the new text, links are clickable in the app: write full URLs (https://…), ABSOLUTE file paths (/home/…, ~/…, C:\\…) and cac links (/app/tasks?task=…) in any text field; never relative paths, one path per mention, no wrapping quotes needed.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -4515,6 +4515,18 @@ fn tool_defs() -> Value {
                 "type": "object",
                 "properties": { "id": { "type": "string", "description": "req-… code." } },
                 "required": ["id"]
+            }
+        },
+        {
+            "name": "record_outbound_message",
+            "description": "Record the published URL/permalink after sending an approved `approve_message` request. Refuses any request that is not an approved `approve_message` (open, rejected, withdrawn or another kind). The approved text, destination, approver and sent link appear on the task detail (`get_task`). Needs `tasks:write`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "req-… code or id of the approved approve_message request." },
+                    "sentUrl": { "type": "string", "description": "Published URL/permalink where the approved message was sent (Basecamp message/comment URL, Slack permalink, mailto:, etc.)." }
+                },
+                "required": ["id", "sentUrl"]
             }
         },
         {
@@ -8476,6 +8488,16 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             Ok(request_view(&out))
         }
 
+        "record_outbound_message" => {
+            let id = request_id(args)?;
+            let sent_url = arg_str(args, "sentUrl")
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .ok_or("sentUrl is required: the published URL/permalink where the approved message was sent")?;
+            let out = api_post(cfg, &format!("/api/v1/requests/{}/published", urlencode(&id)), json!({ "url": sent_url }))?;
+            Ok(request_view(&out))
+        }
+
         "classify_action" => {
             let task = arg_str(args, "taskId").ok_or("taskId is required")?;
             let action = arg_str(args, "action").ok_or("action is required: as the authority map names it (get_authority_map lists them)")?;
@@ -12298,6 +12320,78 @@ mod tests {
         let log = seen.lock().unwrap();
         assert_eq!(*log, [("POST".to_string(), "/api/v1/requests/req-7k2m9x/answer".to_string(),
             json!({ "works": false, "note": "sale 07:00" }))]);
+    }
+
+    #[test]
+    fn record_outbound_message_is_declared_and_records_sent_url() {
+        let defs = annotate(tool_defs());
+        let def = tool(&defs, "record_outbound_message");
+        assert_eq!(def["inputSchema"]["required"], json!(["id", "sentUrl"]));
+        assert_eq!(def["annotations"]["readOnlyHint"], false);
+        assert_eq!(def["annotations"]["destructiveHint"], false);
+        assert!(tool(&defs, "get_task")["description"].as_str().unwrap().contains("outboundMessages"));
+
+        let (cfg, seen) = fake_cac(|_, _, _| {
+            let mut r = a_request("answered");
+            r["kind"] = json!("approve_message");
+            r["body"] = json!({ "draft": "Hello", "destination": "Basecamp" });
+            r["answer"] = json!({ "approved": true, "finalText": "Hello final" });
+            r["answeredBy"] = json!({ "id": "u-bea", "name": "Bea Gil" });
+            r["publishedUrl"] = json!("https://3.basecamp.com/1/buckets/2/messages/9");
+            r["publishedAt"] = json!("2026-12-19T12:00:00Z");
+            r
+        });
+        let blank = call(&cfg, "record_outbound_message", json!({ "id": "req-7k2m9x", "sentUrl": "   " }));
+        assert_eq!(blank["isError"], true);
+        assert!(seen.lock().unwrap().is_empty());
+
+        let out = call(&cfg, "record_outbound_message", json!({
+            "id": "REQ-7K2M9X",
+            "sentUrl": "https://3.basecamp.com/1/buckets/2/messages/9"
+        }));
+        assert_eq!(*seen.lock().unwrap(), [(
+            "POST".to_string(),
+            "/api/v1/requests/req-7k2m9x/published".to_string(),
+            json!({ "url": "https://3.basecamp.com/1/buckets/2/messages/9" }),
+        )]);
+        assert_eq!(out["publishedUrl"], json!("https://3.basecamp.com/1/buckets/2/messages/9"));
+        assert_eq!(out["publishedAt"], json!("2026-12-19T12:00:00Z"));
+        assert_eq!(out["answeredBy"], json!("Bea Gil"));
+    }
+
+    #[test]
+    fn get_task_surfaces_outbound_messages() {
+        let (cfg, _) = fake_cac(|_, _, _| json!({
+            "task": { "id": "t1", "seq": 12, "title": "Updates", "status": "in_progress" },
+            "outboundMessages": [
+                {
+                    "requestCode": "req-aaaaaa",
+                    "destination": "Basecamp",
+                    "destinationUrl": "https://3.basecamp.com/1/buckets/2/messages/1",
+                    "finalText": "First exact text",
+                    "approvedBy": "Bea Gil",
+                    "approvedAt": "2026-12-19T10:05:00Z",
+                    "sentUrl": "https://3.basecamp.com/1/buckets/2/messages/1#__recording_2",
+                    "sentAt": "2026-12-19T10:15:00Z"
+                },
+                {
+                    "requestCode": "req-bbbbbb",
+                    "destination": "Slack #ops",
+                    "finalText": "Second exact text",
+                    "approvedBy": "Ana Ruiz",
+                    "approvedAt": "2026-12-19T10:10:00Z"
+                }
+            ]
+        }));
+        let out = call(&cfg, "get_task", json!({ "id": "t1" }));
+        let msgs = out["outboundMessages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0]["requestCode"], "req-aaaaaa");
+        assert_eq!(msgs[0]["finalText"], "First exact text");
+        assert_eq!(msgs[0]["sentUrl"], "https://3.basecamp.com/1/buckets/2/messages/1#__recording_2");
+        assert_eq!(msgs[1]["requestCode"], "req-bbbbbb");
+        assert_eq!(msgs[1]["destination"], "Slack #ops");
+        assert!(msgs[1].get("sentUrl").is_none());
     }
 
     // ── Autoridad de los pedidos (command-and-control-605) ──────────────────

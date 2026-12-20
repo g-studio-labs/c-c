@@ -298,7 +298,7 @@ func (h *RequestHandler) Misrouted(w http.ResponseWriter, r *http.Request) {
 	sendRequest(w, http.StatusOK, v)
 }
 
-// Published: POST /api/v1/requests/{id}/published {url}.
+// Published: POST /api/v1/requests/{id}/published {url} or {sentUrl}.
 func (h *RequestHandler) Published(w http.ResponseWriter, r *http.Request) {
 	q, user, ok := h.request(w, r, true)
 	if !ok {
@@ -309,7 +309,11 @@ func (h *RequestHandler) Published(w http.ResponseWriter, r *http.Request) {
 		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
 		return
 	}
-	v, err := h.svc.Publish(q, user.UserID, req.URL)
+	rawURL := req.URL
+	if strings.TrimSpace(rawURL) == "" {
+		rawURL = req.SentURL
+	}
+	v, err := h.svc.Publish(q, user.UserID, rawURL)
 	if err != nil {
 		agentRequestError(w, err)
 		return

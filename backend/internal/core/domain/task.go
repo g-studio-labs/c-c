@@ -1385,6 +1385,8 @@ type TaskDetail struct {
 	// Pages carries live titles and breadcrumb paths for same-org doc pages
 	// linked from the task's description or comments.
 	Pages []TaskDocPage `json:"pages,omitempty"`
+	// OutboundMessages: approved approve_message requests on this task.
+	OutboundMessages []OutboundMessage `json:"outboundMessages,omitempty"`
 }
 
 // TaskDocPage is a live-resolved documentation page linked from a task.

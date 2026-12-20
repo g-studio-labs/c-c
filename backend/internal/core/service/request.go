@@ -456,19 +456,31 @@ func (s *RequestService) MarkMisrouted(q *domain.Request, callerID string, req d
 	return &v, nil
 }
 
-// Publish: dónde acabó el mensaje aprobado.
+// Publish records the published permalink for an approved approve_message request.
 func (s *RequestService) Publish(q *domain.Request, callerID, url string) (*domain.RequestView, error) {
 	var a domain.RequestAnswer
 	_ = json.Unmarshal(q.Answer, &a)
-	if q.Kind != domain.RequestApproveMessage || q.Status != domain.RequestAnswered || a.Approved == nil || !*a.Approved {
+	if q.Kind != domain.RequestApproveMessage || q.Status != domain.RequestAnswered || a.Approved == nil || !*a.Approved || strings.TrimSpace(a.FinalText) == "" {
 		return nil, ErrRequestNotPublishable
 	}
-	if err := s.repo.SetPublished(q.ID, strings.TrimSpace(url)); err != nil {
+	cleanURL, err := domain.ValidatePublishedURL(url)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.repo.SetPublished(q.ID, cleanURL, s.now()); err != nil {
 		return nil, err
 	}
 	fresh, err := s.repo.Find(q.ID)
 	if err != nil {
 		return nil, err
+	}
+	s.announce(domain.RequestUpdatedEvent, fresh)
+	if s.hub != nil {
+		if task, err := s.tasks.FindTask(fresh.TaskID); err == nil {
+			s.hub.Publish(events.Event{Type: "task:update", OrgID: task.OrgID, Data: map[string]string{
+				"listId": task.ListID, "taskId": task.ID,
+			}})
+		}
 	}
 	v := s.View(fresh, callerID, false)
 	return &v, nil
@@ -550,7 +562,7 @@ func (s *RequestService) view(q *domain.Request, viewerID string, detail bool,
 		Version: q.Version, Status: q.Status, Via: q.Via, CreatedAt: q.CreatedAt, UpdatedAt: q.UpdatedAt,
 		RequestedOf: domain.RequestPerson{ID: q.RequestedOfID, Name: name(q.RequestedOfID)},
 		RequestedBy: domain.RequestPerson{ID: q.RequestedByID, Name: name(q.RequestedByID)},
-		AnsweredAt:  q.AnsweredAt, AnsweredVia: q.AnsweredVia, Published: q.PublishedURL, WithdrawnAt: q.WithdrawnAt,
+		AnsweredAt:  q.AnsweredAt, AnsweredVia: q.AnsweredVia, Published: q.PublishedURL, PublishedAt: q.PublishedAt, WithdrawnAt: q.WithdrawnAt,
 		CanAnswer: q.Status == domain.RequestOpen && q.RequestedOfID == viewerID,
 		Link:      domain.RequestLink(q.Code),
 		Action:    q.Action, Surface: q.Surface, RuleID: q.RuleID, RoutedReason: q.RoutedReason,
@@ -653,6 +665,65 @@ func OpenRequestsOfTasks(repo *repository.RequestRepository, taskIDs []string) m
 			mark.WaitingOn = append(mark.WaitingOn, n)
 		}
 		out[taskID] = mark
+	}
+	return out
+}
+
+// OutboundMessagesOfTask builds the recorded outbound messages for a task
+// from its approved approve_message requests.
+func OutboundMessagesOfTask(repo *repository.RequestRepository, taskID string) []domain.OutboundMessage {
+	if repo == nil || taskID == "" {
+		return nil
+	}
+	rows, err := repo.ApprovedMessagesOfTask(taskID)
+	if err != nil || len(rows) == 0 {
+		return nil
+	}
+	names := map[string]string{}
+	out := make([]domain.OutboundMessage, 0, len(rows))
+	for _, q := range rows {
+		var a domain.RequestAnswer
+		if json.Unmarshal(q.Answer, &a) != nil || a.Approved == nil || !*a.Approved {
+			continue
+		}
+		if strings.TrimSpace(a.FinalText) == "" {
+			continue
+		}
+		var b domain.RequestBody
+		_ = json.Unmarshal(q.Body, &b)
+		approver := ""
+		if q.AnsweredByID != "" {
+			n, ok := names[q.AnsweredByID]
+			if !ok {
+				n = repo.DisplayName(q.AnsweredByID)
+				names[q.AnsweredByID] = n
+			}
+			approver = n
+		}
+		destURL := ""
+		if clean, err := domain.ValidatePublishedURL(b.DestinationURL); err == nil {
+			destURL = clean
+		}
+		sentURL := ""
+		if clean, err := domain.ValidatePublishedURL(q.PublishedURL); err == nil {
+			sentURL = clean
+		}
+		out = append(out, domain.OutboundMessage{
+			RequestCode:    q.Code,
+			Destination:    b.Destination,
+			DestinationURL: destURL,
+			FinalText:      a.FinalText,
+			Edited:         a.Edited,
+			ApprovedByID:   q.AnsweredByID,
+			ApprovedBy:     approver,
+			ApprovedAt:     q.AnsweredAt,
+			ApprovedVia:    q.AnsweredVia,
+			SentURL:        sentURL,
+			SentAt:         q.PublishedAt,
+		})
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
