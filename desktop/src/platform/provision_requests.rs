@@ -5,9 +5,8 @@
 //! autorizado se corre aquí («Correr ahora») o desde una terminal.
 
 use std::collections::HashMap;
-use std::time::Duration;
 
-use cac_core::{can_approve, grant_command, is_stale, provision_phrase, run_blocker, time_ago, visible_requests, FlagLevel, PlatformState, ProvisionError, ProvisionState, ProvisioningRequest, Risk, Server, GRANT_MINUTES};
+use cac_core::{can_approve, grant_command, is_stale, provision_phrase, run_blocker, time_ago, visible_requests, AnsibleManifest, FlagLevel, PlatformSection, PlatformState, ProvisionError, ProvisionState, ProvisioningRequest, Risk, Server, ServerTab, GRANT_MINUTES};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
@@ -22,9 +21,6 @@ use crate::lang::{locale, tr};
 use super::provision::card;
 use super::provision_engine::engine;
 use super::services::pill;
-
-/// Cada cuánto se relee mientras haya algo que se mueve.
-const POLL: Duration = Duration::from_secs(15);
 
 /// Lo escrito para decidir una petición.
 struct Decision {
@@ -47,21 +43,47 @@ pub struct RequestsPanel {
 }
 
 impl RequestsPanel {
-    pub fn new(server_id: String, cx: &mut Context<Self>) -> Self {
-        let poll = cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(POLL).await;
-            let Ok(live) = this.update(cx, |this, cx| {
-                let state = Backend::snapshot(cx).read(cx).platform.clone();
-                let now = chrono::Utc::now();
-                state.provision.as_ref().filter(|p| p.server_id == this.server_id).is_some_and(|p| p.requests.iter().any(|r| r.is_live() && !is_stale(r, now)))
-            }) else {
+    pub fn new(server_id: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let poll_every = Backend::core(cx).provision_poll_every();
+        // Refresh requests while the Provisioning tab is visible (including when
+        // empty, so requests created by MCP appear live without switching tabs).
+        let poll = cx.spawn_in(window, async move |this, cx| loop {
+            cx.background_executor().timer(poll_every).await;
+            if this
+                .update_in(cx, |this, window, cx| {
+                    if window.is_window_active() && this.is_viewing_provision(cx) {
+                        Backend::run(cx, |core| async move { core.platform().poll_requests().await });
+                    }
+                })
+                .is_err()
+            {
                 return;
-            };
-            if live {
-                let _ = cx.update(|cx| Backend::run(cx, |core| async move { core.platform().reload_requests().await }));
             }
         });
-        RequestsPanel { server_id, show_all: false, decisions: HashMap::new(), open_diff: Vec::new(), open_log: Vec::new(), busy: false, line: None, _subscriptions: Vec::new(), _poll: poll }
+        let on_return = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() && this.is_viewing_provision(cx) {
+                Backend::run(cx, |core| async move { core.platform().poll_requests().await });
+            }
+        });
+        RequestsPanel {
+            server_id,
+            show_all: false,
+            decisions: HashMap::new(),
+            open_diff: Vec::new(),
+            open_log: Vec::new(),
+            busy: false,
+            line: None,
+            _subscriptions: vec![on_return],
+            _poll: poll,
+        }
+    }
+
+    fn is_viewing_provision(&self, cx: &App) -> bool {
+        let state = &Backend::snapshot(cx).read(cx).platform;
+        state.on_screen
+            && state.section == PlatformSection::Servers
+            && state.open_server.as_deref() == Some(self.server_id.as_str())
+            && state.tab == ServerTab::Provision
     }
 
     fn decision(&mut self, id: &str, server_name: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -151,6 +173,40 @@ impl RequestsPanel {
     /// Correr una autorizada, o la verificación que se quedó sin correr.
     fn run(&mut self, request: &ProvisioningRequest, provision: &ProvisionState, server: &Server, window: &mut Window, cx: &mut Context<Self>) {
         let manifest = provision.project.as_ref().and_then(|p| p.manifest.as_ref());
+        let matches_loaded = manifest
+            .and_then(|m| m.playbook(&request.playbook))
+            .is_some_and(|p| p.risk.as_deref().and_then(cac_core::Risk::parse) == Some(request.risk));
+        if matches_loaded {
+            self.prompt_run(request, manifest, server, window, cx);
+            return;
+        }
+        // Re-read cac.playbooks.yml from disk before refusing: a git pull may have added
+        // the playbook after the tab opened, or a missing playbook must not blame risk.
+        let (id, engine, server_copy) = (request.id.clone(), engine(cx), server.clone());
+        self.busy = true;
+        self.line = None;
+        cx.notify();
+        let answer = Backend::ask(cx, move |core| Box::pin(async move { core.platform().prepare_grant(engine, &id).await }));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(result) = answer.await else { return };
+            this.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                match result {
+                    Ok((fresh_request, fresh_manifest)) => {
+                        this.prompt_run(&fresh_request, Some(&fresh_manifest), &server_copy, window, cx);
+                    }
+                    Err(error) => {
+                        this.line = Some((provision_phrase(locale(cx), &error, "common:misc.errSave"), true));
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn prompt_run(&mut self, request: &ProvisioningRequest, manifest: Option<&AnsibleManifest>, server: &Server, window: &mut Window, cx: &mut Context<Self>) {
         let name_of = |id: &str| manifest.and_then(|m| m.playbook(id)).map(|p| p.name.clone()).unwrap_or_else(|| id.to_string());
         let language = locale(cx);
         let verifying = request.status == "verifying";

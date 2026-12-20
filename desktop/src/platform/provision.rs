@@ -641,7 +641,7 @@ impl Render for ProvisionView {
         let playbook = self.playbook_card(&server, &state, &provision, window, cx);
         let server_id = server.id.clone();
         let config = self.config.get_or_insert_with(|| cx.new(|cx| ConfigPanel::new(server_id.clone(), window, cx))).clone();
-        let requests = self.requests.get_or_insert_with(|| cx.new(|cx| RequestsPanel::new(server_id, cx))).clone();
+        let requests = self.requests.get_or_insert_with(|| cx.new(|cx| RequestsPanel::new(server_id, window, cx))).clone();
         let left = div().w(px(FORM_WIDTH)).flex_none().flex().flex_col().gap_3().child(project).children(playbook).children(line).child(config);
         let right = div().flex_1().min_w_0().flex().flex_col().gap_4().child(self.output(&server, &state, cx)).child(requests).child(self.history(&provision, cx));
         div().id("server-provision").flex().flex_col().gap_3().children(error).child(div().flex().items_start().gap_4().child(left).child(right)).test_support().into_any_element()

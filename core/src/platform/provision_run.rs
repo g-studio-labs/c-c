@@ -564,6 +564,48 @@ impl Platform {
         Ok(())
     }
 
+    async fn refresh_manifest_for_grant(&self, engine: &Arc<dyn AnsibleEngine>, server_id: &str, dir: &str, current: AnsibleManifest) -> AnsibleManifest {
+        if dir.is_empty() {
+            return current;
+        }
+        let reading = engine.clone();
+        let read_dir = dir.to_string();
+        let Ok(Ok(fresh)) = tokio::task::spawn_blocking(move || reading.manifest(&read_dir)).await else {
+            return current;
+        };
+        if !fresh.is_v2() {
+            return current;
+        }
+        let tools = {
+            let reading = engine.clone();
+            let read_dir = dir.to_string();
+            let venv = fresh.venv.clone();
+            tokio::task::spawn_blocking(move || reading.tools(&read_dir, venv.as_deref())).await.ok()
+        };
+        let updated = fresh.clone();
+        self.edit_provision(server_id, |state| {
+            if state.project_dir == dir {
+                if let Some(project) = state.project.as_mut() {
+                    project.manifest = Some(fresh);
+                    if let Some(tools) = tools {
+                        project.tools = Some(tools);
+                    }
+                }
+            }
+        });
+        updated
+    }
+
+    /// Re-reads the project manifest from disk and verifies the playbook
+    /// still exists with the approved risk before prompting or running.
+    pub async fn prepare_grant(&self, engine: Arc<dyn AnsibleEngine>, request_id: &str) -> Result<(ProvisioningRequest, AnsibleManifest), ProvisionError> {
+        let (server, provision, manifest) = self.v2_project()?;
+        let request = provision.request(request_id).cloned().ok_or(ProvisionError::RequestGone)?;
+        let manifest = self.refresh_manifest_for_grant(&engine, &server.id, &provision.project_dir, manifest).await;
+        validate_grant_manifest(&manifest, &request, &provision.project_dir)?;
+        Ok((request, manifest))
+    }
+
     /// Corre una petición autorizada: gasta la autorización (el backend
     /// comprueba playbook, versión y caducidad) y, si acaba bien, su
     /// verificación. Una que se quedó «verificando» sin verificación sólo
@@ -572,10 +614,8 @@ impl Platform {
     pub async fn run_grant(&self, engine: Arc<dyn AnsibleEngine>, request_id: &str) -> Result<(), ProvisionError> {
         let (server, provision, manifest) = self.v2_project()?;
         let request = provision.request(request_id).cloned().ok_or(ProvisionError::RequestGone)?;
-        let same_risk = manifest.playbook(&request.playbook).and_then(|p| p.risk.as_deref()).and_then(Risk::parse) == Some(request.risk);
-        if !same_risk {
-            return Err(ProvisionError::RiskChanged(request.playbook.clone()));
-        }
+        let manifest = self.refresh_manifest_for_grant(&engine, &server.id, &provision.project_dir, manifest).await;
+        validate_grant_manifest(&manifest, &request, &provision.project_dir)?;
         let _busy = self.begin_run(&server, &request.playbook, RunKind::Grant)?;
         let raw: Value = self.core.get(&format!("/api/v1/servers/{}/config/effective?seq={}", server.id, request.config_seq)).await?;
         let effective: EffectiveConfig = serde_json::from_value(raw.clone()).map_err(|error| ProvisionError::Engine(error.to_string()))?;
@@ -668,6 +708,26 @@ struct Grant<'a> {
     effective: &'a EffectiveConfig,
     effective_json: String,
     request: &'a ProvisioningRequest,
+}
+
+fn manifest_path(project_dir: &str) -> String {
+    let trimmed = project_dir.trim_end_matches('/');
+    if trimmed.is_empty() {
+        String::new()
+    } else {
+        format!("{trimmed}/cac.playbooks.yml")
+    }
+}
+
+fn validate_grant_manifest(manifest: &AnsibleManifest, request: &ProvisioningRequest, project_dir: &str) -> Result<(), ProvisionError> {
+    let Some(playbook) = manifest.playbook(&request.playbook) else {
+        return Err(ProvisionError::PlaybookNotInManifest { playbook: request.playbook.clone(), manifest_path: manifest_path(project_dir) });
+    };
+    let same_risk = playbook.risk.as_deref().and_then(Risk::parse) == Some(request.risk);
+    if !same_risk {
+        return Err(ProvisionError::RiskChanged(request.playbook.clone()));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

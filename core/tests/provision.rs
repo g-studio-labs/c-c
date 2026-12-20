@@ -461,3 +461,116 @@ async fn the_sudo_password_stays_out_of_the_state_and_the_output() {
     let opened: Value = serde_json::from_slice(&writes(&rig).await[0].body).unwrap();
     assert_eq!(opened, json!({ "kind": "playbook", "project": "ansible", "playbook": "tds.yml", "target": "gstd", "varNames": ["api_token", "region"] }));
 }
+
+#[tokio::test]
+async fn missing_playbook_re_reads_manifest_and_errors_separately_from_risk_change() {
+    let (rig, engine) = grant_rig(None).await;
+    let mut missing_req = approved("r5", "change");
+    missing_req["playbook"] = json!("cac-secrets");
+    missing_req["verify"] = json!("");
+    get("/api/v1/servers/s/provisioning-requests")
+        .respond_with(ok(json!([approved("r3", "change"), missing_req])))
+        .with_priority(1)
+        .mount(&rig.server)
+        .await;
+    rig.core.platform().reload_requests().await;
+
+    // 1. Re-reading the manifest from disk picks up a playbook added after the tab opened.
+    *engine.manifest.lock().unwrap() = Some(json!({
+        "version": 2,
+        "playbooks": [
+            { "id": "swarm", "file": "swarm.yml", "name": "Swarm", "risk": "destructive" },
+            { "id": "cac-secrets", "file": "cac-secrets.yml", "name": "CAC Secrets", "risk": "change", "vars": [{ "name": "secret_bundle" }] },
+        ]
+    }));
+    rig.core.platform().run_grant(engine.clone(), "r5").await.unwrap();
+    assert_eq!(*engine.runs.lock().unwrap(), [("cac-secrets".to_string(), false)]);
+    let opened: Value = serde_json::from_slice(&writes(&rig).await.into_iter().find(|r| r.method.as_str() == "POST").unwrap().body).unwrap();
+    assert!(opened["varNames"].as_array().unwrap().contains(&json!("secret_bundle")));
+
+    // 2. When the playbook is still missing after re-reading, error distinctly with the manifest path and preserve the grant.
+    rig.server.reset().await;
+    engine.runs.lock().unwrap().clear();
+    *engine.manifest.lock().unwrap() = Some(json!({
+        "version": 2,
+        "playbooks": [{ "id": "swarm", "file": "swarm.yml", "name": "Swarm", "risk": "destructive" }]
+    }));
+    let err = rig.core.platform().run_grant(engine.clone(), "r5").await.unwrap_err();
+    assert_eq!(
+        err,
+        ProvisionError::PlaybookNotInManifest {
+            playbook: "cac-secrets".into(),
+            manifest_path: "/home/ana/infra/ansible/cac.playbooks.yml".into(),
+        }
+    );
+    let phrase = cac_core::provision_phrase(cac_core::Locale::En, &err, "common:misc.errSave");
+    assert!(phrase.contains("cac-secrets") && phrase.contains("/home/ana/infra/ansible/cac.playbooks.yml"), "{phrase}");
+    assert!(!phrase.contains("no longer has the risk"), "{phrase}");
+    assert!(engine.runs.lock().unwrap().is_empty());
+    assert!(writes(&rig).await.is_empty());
+
+    // 3. Risk mismatch returns RiskChanged (re-reading from disk) and also preserves the grant.
+    let risk_err = rig.core.platform().run_grant(engine.clone(), "r3").await.unwrap_err();
+    assert_eq!(risk_err, ProvisionError::RiskChanged("swarm".into()));
+    assert!(engine.runs.lock().unwrap().is_empty());
+    assert!(writes(&rig).await.is_empty());
+}
+
+#[tokio::test]
+async fn poll_requests_discovers_mcp_requests_refreshes_runs_and_skips_overlapping_polls() {
+    let rig = provision_as("admin").await;
+    rig.server.reset().await;
+
+    // Start with an empty request list and empty run history.
+    get("/api/v1/servers/s/provisioning-requests").respond_with(ok(json!([]))).mount(&rig.server).await;
+    get("/api/v1/servers/s/provisioning-runs").respond_with(ok(json!([]))).mount(&rig.server).await;
+    get("/api/v1/servers/s/config/effective").respond_with(ok(effective())).mount(&rig.server).await;
+    rig.core.platform().load_provision().await;
+    assert!(rig.core.platform().state().provision.unwrap().requests.is_empty());
+
+    // MCP creates a new request while the Provisioning tab is open.
+    rig.server.reset().await;
+    get("/api/v1/servers/s/provisioning-requests")
+        .respond_with(ok(json!([request_row("rq-mcp", "change", "awaiting_approval", json!([]))])))
+        .mount(&rig.server)
+        .await;
+    get("/api/v1/servers/s/provisioning-runs").respond_with(ok(json!([]))).mount(&rig.server).await;
+    get("/api/v1/servers/s/config/effective").respond_with(ok(effective())).mount(&rig.server).await;
+    rig.core.platform().poll_requests().await;
+    let state = rig.core.platform().state().provision.unwrap();
+    assert_eq!(state.requests.len(), 1);
+    assert_eq!(state.requests[0].id, "rq-mcp");
+
+    // When the request transitions (e.g. CLI run finishes), poll_requests also refreshes runs and effective config.
+    rig.server.reset().await;
+    let mut done_req = request_row("rq-mcp", "change", "succeeded", json!([]));
+    done_req["runId"] = json!("run-cli-1");
+    get("/api/v1/servers/s/provisioning-requests").respond_with(ok(json!([done_req]))).mount(&rig.server).await;
+    get("/api/v1/servers/s/provisioning-runs")
+        .respond_with(ok(json!([{ "id": "run-cli-1", "playbook": "swarm", "status": "succeeded", "source": "cli", "startedAt": "2026-12-20T01:00:00Z", "configSeq": 4 }])))
+        .mount(&rig.server)
+        .await;
+    get("/api/v1/servers/s/config/effective").respond_with(ok(effective())).mount(&rig.server).await;
+    rig.core.platform().poll_requests().await;
+    let state = rig.core.platform().state().provision.unwrap();
+    assert_eq!(state.requests[0].status, "succeeded");
+    assert_eq!(state.runs.len(), 1);
+    assert_eq!(state.runs[0].id, "run-cli-1");
+
+    // Concurrent poll_requests calls must not overlap in-flight HTTP fetches.
+    rig.server.reset().await;
+    get("/api/v1/servers/s/provisioning-requests")
+        .respond_with(ok(json!([request_row("rq-mcp", "change", "succeeded", json!([]))])).set_delay(Duration::from_millis(120)))
+        .mount(&rig.server)
+        .await;
+    let (p1, p2) = (rig.core.platform(), rig.core.platform());
+    tokio::join!(p1.poll_requests(), p2.poll_requests());
+    let req_hits = rig.server.received_requests().await.unwrap().iter().filter(|r| r.url.path().ends_with("/provisioning-requests")).count();
+    assert_eq!(req_hits, 1, "overlapping poll_requests sent concurrent fetches");
+
+    // Leaving the Provisioning tab stops poll_requests from hitting the server.
+    rig.core.platform().select_tab(ServerTab::Overview);
+    rig.core.platform().poll_requests().await;
+    let req_hits_after = rig.server.received_requests().await.unwrap().iter().filter(|r| r.url.path().ends_with("/provisioning-requests")).count();
+    assert_eq!(req_hits_after, 1);
+}

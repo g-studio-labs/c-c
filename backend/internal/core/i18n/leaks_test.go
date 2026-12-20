@@ -26,8 +26,10 @@ func TestElServidorNoEscribeEnCastellano(t *testing.T) {
 	raiz := filepath.Join("..", "..", "..", "internal")
 
 	// El catálogo es el único sitio donde el castellano es el trabajo.
+	// basecamp_catchup_lexicon.go holds input-matching tokens to classify client Basecamp messages and is never emitted.
 	permitidos := map[string]bool{
-		filepath.Join("core", "i18n", "catalog.go"): true,
+		filepath.Join("core", "i18n", "catalog.go"):               true,
+		filepath.Join("core", "domain", "basecamp_catchup_lexicon.go"): true,
 	}
 	// Y esto no es una frase sino un dato: el nombre de una organización real,
 	// que se llama como se llama.
