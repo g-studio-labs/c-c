@@ -55,7 +55,11 @@ case "$(uname -s)" in
     asset="livekit_${VERSION}_windows_amd64.zip"
     curl -fsSL --retry 3 -o "$work/$asset" "$base/$asset"
     verify "$work/$asset" "$SHA256_WINDOWS_AMD64"
-    unzip -q "$work/$asset" -d "$work"
+    if command -v unzip >/dev/null 2>&1; then
+      unzip -q "$work/$asset" -d "$work"
+    else
+      tar -xf "$work/$asset" -C "$work"
+    fi
     cp "$work/livekit-server.exe" "$dest/livekit-server.exe"
     binary=$(cygpath -w "$dest/livekit-server.exe")
     ;;
