@@ -6,18 +6,20 @@ import urllib.request
 
 import pytest
 
+from embedder import config
 from embedder.server import State, make_server
 
 
 class FakeEncoder:
     name = "fake@000000000000"
+    dims = config.DIMS
 
     def __init__(self):
         self.seen = []
 
     def encode(self, texts, batched=False):
         self.seen.extend(texts)
-        return [[1.0] + [0.0] * 383 for _ in texts]
+        return [[1.0] + [0.0] * (self.dims - 1) for _ in texts]
 
 
 class Service:
@@ -61,13 +63,26 @@ def loading_service():
 
 
 @pytest.fixture(scope="session")
-def encoder():
-    from embedder import config
-    from embedder.model import Encoder
-
+def model_path():
     path = config.model_dir()
     if not os.path.exists(os.path.join(path, "onnx", "model_quantized.onnx")):
         if os.environ.get("EMBED_REQUIRE_MODEL") == "1":
             pytest.fail(f"EMBED_REQUIRE_MODEL=1 but no model in {path}")
         pytest.skip(f"no model in {path}")
-    return Encoder(path, config.model_sha256(), config.tokenizer_sha256(), threads=2)
+    return path
+
+
+@pytest.fixture(scope="session")
+def encoder(model_path):
+    from embedder.model import Encoder
+
+    return Encoder(
+        model_path,
+        config.model_sha256(),
+        config.tokenizer_sha256(),
+        threads=2,
+        model_name=config.model_name(),
+        dims=config.dims(),
+        max_tokens=config.max_tokens(),
+        pooling_mode=config.pooling(),
+    )

@@ -208,10 +208,10 @@ func TestFillerOnlyOneReplicaWorksAtATime(t *testing.T) {
 // success. The client's own dims checks are guarded in adapters/embedder.
 func TestFillerWritesNothingWhenTheDimsDoNotMatch(t *testing.T) {
 	db := fillerDB(t)
-	fake := &fakeEmbedder{model: "big@1", embedDims: 1024}
+	fake := &fakeEmbedder{model: "old-e5@1", embedDims: 384}
 	f := NewEmbeddingFiller(repository.NewEmbeddingRepository(db), fake.serve(t))
 	if _, err := f.Round(context.Background()); err == nil {
-		t.Fatal("a 1024-wide answer was accepted")
+		t.Fatal("a 384-wide answer was accepted")
 	}
 	if got := vectorRows(t, db); len(got) != 0 {
 		t.Fatalf("rows written from a bad answer: %v", got)

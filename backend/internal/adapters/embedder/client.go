@@ -2,11 +2,11 @@
 // root). The contract is fixed in the plan of command-and-control-687:
 //
 //	POST /embed   {"kind":"query"|"passage","texts":[…≤16]}
-//	  200 {"model":"…","dims":384,"embeddings":[[…], …]}
-//	GET  /healthz {"ok":true,"model":"…","dims":384}
+//	  200 {"model":"…","dims":1024,"embeddings":[[…], …]}
+//	GET  /healthz {"ok":true,"model":"…","dims":1024}
 //
-// The service adds the e5 prefixes itself, so a model change does not touch
-// this side. Texts are never logged: they are as sensitive as the docs.
+// The service handles any model prefixes itself, so a model change does not
+// touch this side. Texts are never logged: they are as sensitive as the docs.
 package embedder
 
 import (
@@ -42,7 +42,7 @@ func New(url string) *Client {
 	if url == "" {
 		return nil
 	}
-	return &Client{base: url, http: &http.Client{Timeout: 10 * time.Second}}
+	return &Client{base: url, http: &http.Client{Timeout: 30 * time.Second}}
 }
 
 // FromEnv reads EMBEDDER_URL.

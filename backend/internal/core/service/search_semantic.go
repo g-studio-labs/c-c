@@ -31,22 +31,17 @@ const (
 	// Without a floor the nearest neighbours always return something, junk
 	// queries get answers and search_misses stops counting failures.
 	//
-	// e5 squeezes cosines into a narrow high band. Measured on 08-12 with the
-	// production image (multilingual-e5-small-int8@f80102d3f2a1), six
-	// invented Spanish sections against invented queries, best hit each:
-	// Spanish paraphrases 0.88-0.91, English questions 0.83-0.85, junk
-	// 0.76-0.79, but an off-topic Spanish phrase reached 0.83. 0.82 lets
-	// every right answer in and keeps 5 of 6 junk queries out; what slips
-	// through is recorded as a `semantic` miss, so it stays visible.
-	//
-	// Calibrated by 693a on the invented exam (search_exam_test.go: 24
-	// natural/English queries, 8 junk): right answers found in the top 5 and
-	// junk queries answered, per floor: 0.78 21/5, 0.80 20/5, 0.81 19/2,
-	// 0.82 20/1, 0.83 18/1, 0.84 16/0, 0.86 13/0. 0.82 stays: 0.84 closes
-	// the last leak (gibberish with digits) at the price of 4 right answers
-	// out of 24. Change it with SEARCH_SEMANTIC_MIN_SIM in
+	// Calibrated on 19-12-2026 with bge-m3-int8@0826f8c1ab9e on the invented
+	// exam (search_exam_test.go: 24 natural/English queries, 8 junk):
+	// right answers found in the top 5 and junk queries answered, per floor:
+	//   0.35 21/6, 0.40 21/3, 0.45 21/0, 0.48 21/0, 0.50 21/0, 0.52 21/0,
+	//   0.55 20/0, 0.58 19/0, 0.60 18/0.
+	// Unlike e5-small (which compressed everything into 0.76-0.91 and leaked
+	// 1 junk query at 0.82), bge-m3 separates junk (max <= 0.421) from real
+	// matches cleanly across 0.45-0.52. 0.48 sits in the middle of the
+	// zero-junk band. Override with SEARCH_SEMANTIC_MIN_SIM in
 	// backend/k8s/2-deployment.yaml (no build).
-	DefaultSemanticMinSim = 0.82
+	DefaultSemanticMinSim = 0.48
 	// SemanticDepth: how deep each branch goes before the fusion.
 	SemanticDepth = 30
 

@@ -19,12 +19,13 @@ type Embedder interface {
 const (
 	// EmbeddingBatch: units per round. The pending query costs the same for
 	// 16 or 64 (it hashes every unit to compare), so a round takes 64 and
-	// embeds them in calls of embedder.MaxTexts.
+	// embeds them in calls of embedCallTexts.
 	EmbeddingBatch = 64
-	embedCallTexts = 16
-	// How long one /embed may take. The fill lock is held meanwhile, so the
-	// other replica does not spend the same work twice.
-	embedCallTimeout = 10 * time.Second
+	embedCallTexts = 8
+	// How long one /embed may take. bge-m3 int8 runs one passage at a time on
+	// CPU (~0.5-1.6s per passage), so 8 passages need >10s headroom. The fill
+	// lock is held meanwhile, so the other replica does not spend the work twice.
+	embedCallTimeout = 30 * time.Second
 	fillBusyTick     = 5 * time.Second
 	// fillIdleMax caps how far apart idle rounds get: a change waits at most
 	// this long to get its vector. Lexical search covers it meanwhile.

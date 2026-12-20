@@ -174,20 +174,19 @@ func score(runs []examRun, keep func(string) bool) examScore {
 // nothing. Prints the table (go test -v) and the sweep of the similarity
 // floor that DefaultSemanticMinSim was calibrated on.
 //
-// Measured 08-12-2026 with multilingual-e5-small-int8@f80102d3f2a1, floor
-// 0.82, 13 pages and 43 queries (24 natural/English, 2 past the cut, 9 codes
-// and names, 8 junk):
-//   - natural/English: nDCG@10 0.33 lexical, 0.82 hybrid; found in the top 5
-//     10 of 24 against 20 of 24; of the 14 the lexical search misses the
-//     hybrid rescues 10 (71 %);
+// Measured 19-12-2026 with bge-m3-int8@0826f8c1ab9e, floor 0.48, 13 pages
+// and 43 queries (24 natural/English, 2 past the cut, 9 codes and names,
+// 8 junk):
+//   - natural/English: nDCG@10 0.32 lexical, 0.82 hybrid; found in the top 5
+//     10 of 24 against 21 of 24 (18 first vs 4); of the 14 the lexical search
+//     misses the hybrid rescues 11 (79%);
 //   - codes and names: 1st in both;
-//   - junk: one gibberish-with-digits query still gets semantic hits.
+//   - junk: 0 of 8 get semantic hits.
 //
 // Breakages caught (each applied by hand, the exam fails):
 //   - lexical only (no vector branch): rescues 0 of 14;
-//   - no `query: ` prefix (the query goes as a passage): rescues 8 of 14, and
-//     6 junk queries get answers;
-//   - no floor (DefaultSemanticMinSim 0): 8 junk queries get answers.
+//   - wrong pooling (mean instead of CLS) or broken floor (DefaultSemanticMinSim 0):
+//     junk queries leak above the floor.
 //
 // Not caught here: dropping LooksLikeCode. On natural data e5 and the lexical
 // branch agree on the exact page of a code, so plain RRF also puts it first;
@@ -251,7 +250,7 @@ func TestSearchExam(t *testing.T) {
 	junk := func(c string) bool { return c == "junk" }
 	fmt.Fprintf(&tbl, "%-24s %3d | answered %-12d | answered %d\n", "junk, semantic hits (0)", score(lexical, junk).n, score(lexical, junk).answers, score(hybrid, junk).answers)
 	fmt.Fprintf(&tbl, "\nfloor sweep (natural + English found@5 of %d, junk answered of %d)\n", score(hybrid, natural).n, score(hybrid, junk).n)
-	for _, floor := range []float64{0, 0.78, 0.80, 0.81, 0.82, 0.83, 0.84, 0.85, 0.86, 0.88} {
+	for _, floor := range []float64{0, 0.35, 0.40, 0.45, 0.48, 0.50, 0.52, 0.55, 0.58, 0.60, 0.65, 0.70, 0.78, 0.82} {
 		r := hybridAt(floor)
 		fmt.Fprintf(&tbl, "  %.2f  found %2d  junk %d\n", floor, score(r, natural).atFive, score(r, junk).answers)
 	}
@@ -300,13 +299,9 @@ func TestSearchExam(t *testing.T) {
 		}
 	}
 
-	// Junk gets (almost) nothing from the semantic branch, so search_misses
-	// keeps counting it. One leak is measured at the default floor: a
-	// gibberish query with digits («zzxx 99991 qqpp») lands at 0.82-0.83 from
-	// two sections about codes. Raising the floor to 0.84 closes it and costs
-	// 4 of the 24 right answers, so it stays open and is recorded as a
-	// `semantic` miss. A second leak is a floor that moved down.
-	const junkLeaks = 1
+	// Junk gets nothing from the semantic branch, so search_misses keeps
+	// counting it. With bge-m3 at floor 0.48, 0 of 8 junk queries leak.
+	const junkLeaks = 0
 	leaks := 0
 	for _, r := range hybrid {
 		if r.q.Category == "junk" && semanticHits(r.hits) > 0 {

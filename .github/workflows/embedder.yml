@@ -1,6 +1,7 @@
 name: embedder
 
-# Prueba, publica y despliega el servicio de embeddings (command-and-control-694).
+# Prueba, publica y despliega el servicio de embeddings (command-and-control-694,
+# upgraded to bge-m3 in command-and-control-687).
 # Sin provisioning: el Role `ci-deploy` del runner ya permite deployments,
 # services y ciliumnetworkpolicies en `cac`.
 on:
@@ -19,10 +20,10 @@ concurrency:
 env:
   IMAGE: ghcr.io/g-studio-labs/c-c/embedder
   # Los mismos sha que `embedder/embedder/config.py` y los ARG del Dockerfile;
-  # `manifests_test.go` vigila que casen.
-  MODEL_SHA256: f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193
-  TOKENIZER_SHA256: 0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39
-  MODEL_URL: https://huggingface.co/Xenova/multilingual-e5-small/resolve/main
+  # `embedder_test.go` vigila que casen.
+  MODEL_SHA256: 0826f8c1ab9edf1801db86c61919d4d108e8bfc0b809ec823ad366882ff0b77d
+  TOKENIZER_SHA256: 6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790
+  MODEL_URL: https://huggingface.co/Xenova/bge-m3/resolve/main
 
 jobs:
   test:
@@ -41,29 +42,29 @@ jobs:
         id: model
         uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}/e5-small
-          key: e5-small-${{ env.MODEL_SHA256 }}-${{ env.TOKENIZER_SHA256 }}
+          path: ${{ runner.temp }}/bge-m3
+          key: bge-m3-${{ env.MODEL_SHA256 }}-${{ env.TOKENIZER_SHA256 }}
 
       - name: Download the model
         if: steps.model.outputs.cache-hit != 'true'
         run: |
-          mkdir -p "$RUNNER_TEMP/e5-small/onnx"
-          curl -fL --retry 5 -o "$RUNNER_TEMP/e5-small/onnx/model_quantized.onnx" "$MODEL_URL/onnx/model_quantized.onnx"
-          curl -fL --retry 5 -o "$RUNNER_TEMP/e5-small/tokenizer.json" "$MODEL_URL/tokenizer.json"
+          mkdir -p "$RUNNER_TEMP/bge-m3/onnx"
+          curl -fL --retry 5 -o "$RUNNER_TEMP/bge-m3/onnx/model_quantized.onnx" "$MODEL_URL/onnx/model_quantized.onnx"
+          curl -fL --retry 5 -o "$RUNNER_TEMP/bge-m3/tokenizer.json" "$MODEL_URL/tokenizer.json"
 
       # También con la caché: lo que se prueba es el modelo fijado, no lo que
       # haya quedado guardado.
       - name: Check the model against its pin
         run: |
-          echo "$MODEL_SHA256  $RUNNER_TEMP/e5-small/onnx/model_quantized.onnx" | sha256sum -c -
-          echo "$TOKENIZER_SHA256  $RUNNER_TEMP/e5-small/tokenizer.json" | sha256sum -c -
+          echo "$MODEL_SHA256  $RUNNER_TEMP/bge-m3/onnx/model_quantized.onnx" | sha256sum -c -
+          echo "$TOKENIZER_SHA256  $RUNNER_TEMP/bge-m3/tokenizer.json" | sha256sum -c -
 
       # REQUIRE: sin el modelo las pruebas `model` se saltarían y el verde no
       # probaría nada.
       - name: Test
         working-directory: embedder
         env:
-          EMBED_MODEL_DIR: ${{ runner.temp }}/e5-small
+          EMBED_MODEL_DIR: ${{ runner.temp }}/bge-m3
           EMBED_REQUIRE_MODEL: "1"
         run: uv run --frozen pytest -q
 

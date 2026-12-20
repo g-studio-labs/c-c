@@ -37,8 +37,9 @@ def make_handler(state: State):
         def do_GET(self):
             started = time.monotonic()
             enc = state.encoder
+            dims = enc.dims if enc else config.dims()
             if self.path == "/healthz":
-                status, body = 200, {"ok": True, "model": enc.name if enc else None, "dims": config.DIMS}
+                status, body = 200, {"ok": True, "model": enc.name if enc else None, "dims": dims}
             elif self.path == "/readyz":
                 status, body = (200, {"ok": True}) if enc else (503, {"ok": False})
             else:
@@ -69,7 +70,8 @@ def make_handler(state: State):
                 return 400, {"error": "invalid JSON"}, 0
             kind = req.get("kind") if isinstance(req, dict) else None
             texts = req.get("texts") if isinstance(req, dict) else None
-            if kind not in config.PREFIXES:
+            prefixes = config.prefixes()
+            if kind not in prefixes:
                 return 400, {"error": "kind must be query or passage"}, 0
             if not isinstance(texts, list) or not texts or not all(isinstance(t, str) for t in texts):
                 return 400, {"error": "texts must be a non-empty list of strings"}, 0
@@ -78,9 +80,9 @@ def make_handler(state: State):
             enc = state.encoder
             if enc is None:
                 return 503, {"error": "model loading"}, len(texts)
-            prefix = config.PREFIXES[kind]
+            prefix = prefixes[kind]
             vecs = enc.encode([prefix + t for t in texts])
-            return 200, {"model": enc.name, "dims": config.DIMS, "embeddings": vecs}, len(texts)
+            return 200, {"model": enc.name, "dims": enc.dims, "embeddings": vecs}, len(texts)
 
     return Handler
 

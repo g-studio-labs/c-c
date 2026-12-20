@@ -1,5 +1,5 @@
-# Embeddings service (command-and-control-694). Stateless: the model is inside
-# the image, so there are no volumes and no secrets.
+# Embeddings service (command-and-control-694, upgraded to bge-m3 in 687).
+# Stateless: the model is inside the image, so there are no volumes and no secrets.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -27,12 +27,14 @@ spec:
           resources:
             requests:
               cpu: 100m
-              memory: 512Mi
+              memory: 1Gi
               ephemeral-storage: 256Mi
             limits:
               # Throttling only makes it slower, which nobody notices here.
+              # bge-m3 int8 peaks around ~952 MiB RSS at 512 tokens; 2Gi keeps it
+              # safely bounded on gstd without OOMKills.
               cpu: "2"
-              memory: 1Gi
+              memory: 2Gi
           readinessProbe:
             httpGet:
               path: /readyz

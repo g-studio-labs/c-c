@@ -1,7 +1,7 @@
 [project]
 name = "cac-embedder"
-version = "0.1.0"
-description = "Embeddings service for cac search: multilingual-e5-small int8 on the CPU"
+version = "0.2.0"
+description = "Embeddings service for cac search: BAAI/bge-m3 int8 on the CPU"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "onnxruntime>=1.20,<2",
