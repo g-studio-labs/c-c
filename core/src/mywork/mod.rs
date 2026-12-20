@@ -71,8 +71,15 @@ struct Envelope {
 }
 
 /// Qué pregunta responde una carga.
-fn key_of(org_id: Option<&str>, lens: WorkLens, include_closed: bool) -> String {
-    format!("{}|{:?}|{}", org_id.unwrap_or(""), lens, include_closed)
+fn scope_key(scope: Option<&WorkScope>) -> String {
+    match scope {
+        Some(scope) => format!("{:?}:{}", scope.kind, scope.id),
+        None => String::new(),
+    }
+}
+
+fn key_of(org_id: Option<&str>, lens: WorkLens, include_closed: bool, scope: Option<&WorkScope>) -> String {
+    format!("{}|{:?}|{}|{}", org_id.unwrap_or(""), lens, include_closed, scope_key(scope))
 }
 
 /// Las tareas que caen dentro de un ámbito.
@@ -164,13 +171,14 @@ impl MyWork {
     /// menudo y cada aviso repinta la pantalla. Salvo con una carpeta, que
     /// avisa siempre: lo que hay dentro se le pregunta al árbol, y una lista
     /// creada o movida a ella trae sus tareas sin que el ámbito cambie.
-    pub(crate) fn tree_reloaded(&self) {
-        let Some(scope) = self.state().scope else { return };
+    pub(crate) fn tree_reloaded(&self) -> bool {
+        let Some(scope) = self.state().scope else { return false };
         let spaces = self.core.tree().state().spaces;
         let name = node_name(&spaces, scope.kind.node_kind(), &scope.id);
         if scope.kind != ScopeKind::Folder && name.as_deref() == Some(scope.name.as_str()) {
-            return;
+            return false;
         }
+        let mut dropped = false;
         self.update(|state| {
             // El mismo de antes: si mientras tanto se acotó a otro nodo, lo
             // que se sabe de aquél no es de éste.
@@ -183,9 +191,13 @@ impl MyWork {
                         now.name = name;
                     }
                 }
-                None => state.scope = None,
+                None => {
+                    state.scope = None;
+                    dropped = true;
+                }
             }
         });
+        dropped
     }
 
     /// Lo que hay que pintar: las tareas cargadas, dentro del ámbito puesto.
@@ -207,6 +219,7 @@ impl MyWork {
     }
 
     pub async fn load(&self, org_id: Option<String>) {
+        let turn = self.core.inner.my_work_turn.fetch_add(1, Ordering::SeqCst) + 1;
         // Un filtro de otra organización se tira.
         //
         // Una lista es de una organización concreta, así que al cambiar se
@@ -225,6 +238,9 @@ impl MyWork {
         });
 
         let asked = self.state();
+        let asked_key = key_of(org_id.as_deref(), asked.lens, asked.include_closed, asked.scope.as_ref());
+        *self.core.inner.my_work_loading_key.lock().expect("my work loading lock") = Some((turn, asked_key.clone()));
+
         let mut parts: Vec<String> = Vec::new();
         if let Some(org) = &org_id {
             parts.push(format!("orgId={org}"));
@@ -233,18 +249,35 @@ impl MyWork {
         if asked.include_closed {
             parts.push("status=all".to_string());
         }
+        if let Some(scope) = &asked.scope {
+            match scope.kind {
+                ScopeKind::Space => parts.push(format!("spaceId={}", crate::chat::query_escaped(&scope.id))),
+                ScopeKind::List => parts.push(format!("listId={}", crate::chat::query_escaped(&scope.id))),
+                ScopeKind::Folder => {}
+            }
+        }
         parts.push("limit=200".to_string());
         let path = format!("/api/v1/tasks/?{}", parts.join("&"));
 
-        match self.fetch(&path).await {
+        let result = self.fetch(&path).await;
+        {
+            let mut loading_key = self.core.inner.my_work_loading_key.lock().expect("my work loading lock");
+            if loading_key.as_ref().is_some_and(|(t, _)| *t == turn) {
+                *loading_key = None;
+            }
+        }
+        if self.core.inner.my_work_turn.load(Ordering::SeqCst) != turn {
+            return;
+        }
+
+        match result {
             Ok(tasks) => self.update(|state| {
                 state.tasks = tasks;
                 state.loading = false;
                 // Con lo que **se preguntó**, no con lo que haya puesto ahora:
                 // si la lente cambió mientras llegaba la respuesta, lo cargado
                 // no responde a la nueva y `ensure_loaded` tiene que verlo.
-                state.loaded_key =
-                    Some(key_of(org_id.as_deref(), asked.lens, asked.include_closed));
+                state.loaded_key = Some(asked_key);
             }),
             Err(error) => self.update(|state| {
                 state.error = Some(error.to_string());
@@ -270,6 +303,42 @@ impl MyWork {
         Ok(tasks)
     }
 
+    fn is_stale(&self, state: &MyWorkState, org_id: Option<&str>) -> bool {
+        let foreign_scope = state.scope.as_ref().is_some_and(|scope| scope.org_id.as_deref() != org_id);
+        let answered = state.loaded_key.as_deref()
+            == Some(key_of(org_id, state.lens, state.include_closed, state.scope.as_ref()).as_str());
+        foreign_scope || !answered
+    }
+
+    fn is_loading_key(&self, key: &str) -> bool {
+        self.core
+            .inner
+            .my_work_loading_key
+            .lock()
+            .expect("my work loading lock")
+            .as_ref()
+            .is_some_and(|(_, loading)| loading == key)
+    }
+
+    pub(crate) fn has_loaded_or_loading(&self) -> bool {
+        self.state().loaded_key.is_some()
+            || self.core.inner.my_work_loading_key.lock().expect("my work loading lock").is_some()
+    }
+
+    /// Whether a settled, error-free task list has drifted from its current
+    /// scope/lens and needs `ensure_loaded`. Never returns `true` before the
+    /// initial load, while a load for the same key is running, or after an
+    /// error (so reactive observers never spin in a retry loop).
+    pub fn needs_scope_reload(&self, org_id: Option<&str>) -> bool {
+        let state = self.state();
+        let target_key = key_of(org_id, state.lens, state.include_closed, state.scope.as_ref());
+        state.loaded_key.is_some()
+            && !state.loading
+            && state.error.is_none()
+            && !self.is_loading_key(&target_key)
+            && self.is_stale(&state, org_id)
+    }
+
     /// Carga sólo si lo que hay no responde ya a lo que se pregunta.
     ///
     /// Volver a «Mi trabajo» pedía la lista entera cada vez aunque no hubiera
@@ -278,10 +347,11 @@ impl MyWork {
     /// última carga falló.
     pub async fn ensure_loaded(&self, org_id: Option<String>) {
         let state = self.state();
-        let foreign_scope = state.scope.as_ref().is_some_and(|scope| scope.org_id != org_id);
-        let answered = state.loaded_key.as_deref()
-            == Some(key_of(org_id.as_deref(), state.lens, state.include_closed).as_str());
-        if foreign_scope || !answered || state.error.is_some() {
+        let target_key = key_of(org_id.as_deref(), state.lens, state.include_closed, state.scope.as_ref());
+        if self.is_loading_key(&target_key) {
+            return;
+        }
+        if self.is_stale(&state, org_id.as_deref()) || state.error.is_some() {
             self.load(org_id).await;
         }
     }

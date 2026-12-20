@@ -63,6 +63,13 @@ impl Core {
         self.my_work().ensure_loaded(self.orgs().state().current_org_id).await;
     }
 
+    /// Narrows "My work" to a space, folder, or list (or clears it with
+    /// `None`) and reloads when the current rows do not already answer it.
+    pub async fn show_scope(&self, scope: Option<crate::mywork::WorkScope>) {
+        self.my_work().set_scope(scope);
+        self.my_work().ensure_loaded(self.orgs().state().current_org_id).await;
+    }
+
     /// El árbol, sus marcas de documentación, «Mi trabajo», los contadores y
     /// las últimas líneas de los canales de la organización que se mira, a
     /// la vez.

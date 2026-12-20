@@ -237,10 +237,22 @@ impl Backend {
                     CoreEvent::Alert(alert) => crate::notifier::show_alert(alert, cx),
                     CoreEvent::Toast(line) => crate::account::say_org_line(line, cx),
                     CoreEvent::ShowRequest => crate::notifier::bring_to_front(cx),
-                    event => target.update(cx, |snapshot, cx| {
-                        snapshot.apply(event);
-                        cx.notify();
-                    }),
+                    event => {
+                        let my_work_changed = matches!(event, CoreEvent::MyWork(_));
+                        target.update(cx, |snapshot, cx| {
+                            snapshot.apply(event);
+                            cx.notify();
+                        });
+                        if my_work_changed {
+                            let core = Backend::core(cx);
+                            let org_id = core.orgs().state().current_org_id;
+                            if core.my_work().needs_scope_reload(org_id.as_deref()) {
+                                Backend::run(cx, move |core| async move {
+                                    core.my_work().ensure_loaded(org_id).await;
+                                });
+                            }
+                        }
+                    }
                 });
             }
         })

@@ -44,6 +44,25 @@ describe("cargar Mi trabajo", () => {
     expect(api.get).toHaveBeenCalledTimes(4);
   });
 
+  it("reloads when scope is set, switched, or cleared", async () => {
+    await useMyWorkStore.getState().ensureLoaded("org-a");
+    useMyWorkStore.setState({ scope: { kind: "space", id: "sp-1", name: "Command", orgId: "org-a" } });
+    await useMyWorkStore.getState().ensureLoaded("org-a");
+    await useMyWorkStore.getState().ensureLoaded("org-a");
+    useMyWorkStore.setState({ scope: { kind: "list", id: "li-1", name: "tasks", orgId: "org-a" } });
+    await useMyWorkStore.getState().ensureLoaded("org-a");
+    useMyWorkStore.setState({ scope: null });
+    await useMyWorkStore.getState().ensureLoaded("org-a");
+
+    const urls = vi.mocked(api.get).mock.calls.map((c) => String(c[0]));
+    expect(urls).toHaveLength(4);
+    expect(urls[0]).not.toContain("spaceId=");
+    expect(urls[1]).toContain("spaceId=sp-1");
+    expect(urls[2]).toContain("listId=li-1");
+    expect(urls[3]).not.toContain("spaceId=");
+    expect(urls[3]).not.toContain("listId=");
+  });
+
   it("si la última falló, se vuelve a intentar", async () => {
     vi.mocked(api.get).mockRejectedValueOnce(new Error("red"));
     await useMyWorkStore.getState().ensureLoaded("org-a");

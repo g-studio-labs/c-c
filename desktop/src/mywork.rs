@@ -431,6 +431,10 @@ impl MyWorkView {
         Backend::run(cx, move |core| async move { core.show_closed(on).await });
     }
 
+    fn show_scope(scope: Option<cac_core::WorkScope>, cx: &App) {
+        Backend::run(cx, move |core| async move { core.show_scope(scope).await });
+    }
+
     fn render_header(&self, shown: usize, filter: &TaskFilter, cx: &mut Context<Self>) -> impl IntoElement {
         let filters = self.render_filters(filter, cx);
         let theme = cx.theme();
@@ -529,7 +533,7 @@ impl MyWorkView {
                         .leading_xs()
                         .cursor_pointer()
                         .hover(move |style| style.bg(accent))
-                        .on_click(|_, _, cx| Backend::core(cx).my_work().set_scope(None))
+                        .on_click(|_, _, cx| Self::show_scope(None, cx))
                         .child(div().min_w_0().truncate().child(scope))
                         .child(Icon::new(Lucide::X).size_3().flex_none())
                         .tooltip(move |window, cx| Tooltip::new(show_everything.clone()).build(window, cx))
@@ -1168,6 +1172,75 @@ mod tests {
         click(window, "scope-clear", cx);
         wait_until(cx, "vuelven todas", |cx| on_screen(window, "work-row-t1", cx));
         assert!(!on_screen(window, "scope-clear", cx));
+        stop(cx);
+    }
+
+    #[gpui_kit::test]
+    fn clearing_a_server_filtered_scope_reloads_all_tasks(cx: &mut TestAppContext) {
+        use wiremock::matchers::{method, path, query_param};
+        use wiremock::Mock;
+
+        let server = crate::testing::FakeServer::start();
+        let org = json!({
+            "id": "o1", "name": "G Studio", "slug": "g", "role": "member", "memberCount": 2,
+            "createdAt": "2026-06-09T12:00:00Z", "timezone": "",
+        });
+        let space = |id: &str| json!({
+            "id": id, "orgId": "o1", "name": format!("Space {id}"), "color": "#888", "folders": [],
+            "lists": [{ "id": format!("l-{id}"), "name": "List", "openCount": 1, "taskCount": 1 }], "people": [],
+        });
+        server.mount(Mock::given(method("GET")).and(path("/api/v1/organizations/")).respond_with(crate::testing::ok(json!([org]))));
+        server.mount(Mock::given(method("GET")).and(path("/api/v1/task-spaces/")).respond_with(crate::testing::ok(json!([space("a"), space("b")]))));
+        server.mount(Mock::given(method("GET")).and(path("/api/v1/docs/")).respond_with(crate::testing::ok(json!({}))));
+        let all_tasks = tasks();
+        let only_a = vec![all_tasks[1].clone()];
+        server.mount(
+            Mock::given(method("GET"))
+                .and(path("/api/v1/tasks/"))
+                .and(query_param("spaceId", "a"))
+                .respond_with(crate::testing::ok(serde_json::Value::Array(only_a)))
+                .with_priority(1),
+        );
+        server.mount(
+            Mock::given(method("GET"))
+                .and(path("/api/v1/tasks/"))
+                .respond_with(crate::testing::ok(serde_json::Value::Array(all_tasks)))
+                .with_priority(5),
+        );
+
+        let window = open(&server, cx);
+        wait_until(cx, "initial tasks arrive", |cx| on_screen(window, "work-row-t1", cx) && on_screen(window, "tree-a", cx));
+
+        click(window, "tree-a", cx);
+        wait_until(cx, "scoped to space a from server", |cx| {
+            on_screen(window, "scope-clear", cx)
+                && on_screen(window, "work-row-t2", cx)
+                && !on_screen(window, "work-row-t1", cx)
+                && cx.update(|cx| Backend::snapshot(cx).read(cx).my_work.tasks.len() == 1)
+        });
+
+        click(window, "scope-clear", cx);
+        wait_until(cx, "clearing scope-clear reloads all tasks", |cx| {
+            !on_screen(window, "scope-clear", cx)
+                && on_screen(window, "work-row-t1", cx)
+                && on_screen(window, "work-row-t2", cx)
+                && cx.update(|cx| Backend::snapshot(cx).read(cx).my_work.tasks.len() == 2)
+        });
+
+        click(window, "tree-a", cx);
+        wait_until(cx, "re-scoped to space a", |cx| {
+            on_screen(window, "scope-clear", cx) && !on_screen(window, "work-row-t1", cx)
+        });
+
+        click(window, "tree-everything", cx);
+        wait_until(cx, "show_all_work reloads all tasks", |cx| {
+            !on_screen(window, "scope-clear", cx)
+                && on_screen(window, "work-row-t1", cx)
+                && on_screen(window, "work-row-t2", cx)
+        });
+
+        assert!(server.queries("/api/v1/tasks/").iter().any(|q| q.contains("spaceId=a")));
+        assert!(!server.queries("/api/v1/tasks/").last().unwrap().contains("spaceId="));
         stop(cx);
     }
 }

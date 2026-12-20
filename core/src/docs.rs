@@ -552,6 +552,10 @@ impl Core {
             self.requests().leave();
             self.overview().leave();
             self.notes().leave();
+            if self.my_work().has_loaded_or_loading() {
+                let org_id = self.orgs().state().current_org_id.or_else(|| self.tree().state().org_id);
+                self.my_work().ensure_loaded(org_id).await;
+            }
         }
         if click == TreeClick::OpenDocs {
             self.docs().open(id).await;

@@ -473,6 +473,8 @@ func openTaskFilter(r *http.Request, callerID string) domain.OpenTaskFilter {
 		WatcherID:     quien("watcher"),
 		IncludeClosed: q.Get("status") == "all",
 		Origin:        domain.OpenTaskOrigin(q.Get("origin")),
+		SpaceID:       strings.TrimSpace(q.Get("spaceId")),
+		ListID:        strings.TrimSpace(q.Get("listId")),
 	}
 	for _, a := range strings.Split(q.Get("autonomy"), ",") {
 		if a := domain.TaskAutonomy(strings.TrimSpace(a)); a.IsValid() {

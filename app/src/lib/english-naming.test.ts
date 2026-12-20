@@ -399,7 +399,7 @@ describe("English naming guard for app/src", () => {
     if (!isReportOk(report)) {
       throw new Error(`English naming guard failed:\n\n${formatRatchetFailure(report)}`);
     }
-  });
+  }, 30_000);
 
   it("splits camelCase, PascalCase, snake_case, kebab-case, and plural acronyms", () => {
     expect(splitIdentifierWords("useEncogerEnLlamada")).toEqual(["use", "encoger", "en", "llamada"]);

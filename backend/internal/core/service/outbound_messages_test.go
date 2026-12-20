@@ -143,7 +143,7 @@ func TestOutboundMessagesRequireApprovalAndBindToTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	reportSvc := NewReportService(repository.NewReportRepository(f.db), repository.NewOrganizationRepository(f.db),
-		repository.NewAuthRepository(f.db), nil, nil)
+		repository.NewAuthRepository(f.db), nil, nil, nil)
 	tenantView, err := reportSvc.Detail("it-1", false)
 	if err != nil {
 		t.Fatal(err)

@@ -1235,6 +1235,11 @@ type OpenTaskFilter struct {
 	// Autonomy: sólo las de estos niveles (`?autonomy=auto,approve`): «lo que
 	// un agente puede tomar solo» (command-and-control-501). Vacío, todas.
 	Autonomy []TaskAutonomy
+	// SpaceID and ListID optionally narrow the query server-side so finished
+	// work in other spaces cannot push active tasks in the chosen scope out
+	// of the row limit.
+	SpaceID string
+	ListID  string
 }
 
 // OpenTaskOrigin: work raised inside cac, work that came from a client, or

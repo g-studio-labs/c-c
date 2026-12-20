@@ -661,7 +661,9 @@ impl Tree {
                 });
                 // El ámbito de «Mi trabajo» es un nodo de este árbol: con
                 // uno nuevo hay que volver a mirar si sigue y cómo se llama.
-                self.core.my_work().tree_reloaded();
+                if self.core.my_work().tree_reloaded() && self.core.my_work().state().loaded_key.is_some() {
+                    self.core.my_work().ensure_loaded(Some(org_id.to_string())).await;
+                }
             }
             Err(_) if stale => {}
             Err(error) => self.update(|state| {

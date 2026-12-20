@@ -122,6 +122,167 @@ func TestListOpenSkipsFinishedSubtasksAndArchived(t *testing.T) {
 	}
 }
 
+func TestListOpenOrdersActiveBeforeFinished(t *testing.T) {
+	db, cleanup := openTaskDB(t)
+	defer cleanup()
+
+	const org = "org-order"
+	space := &domain.TaskSpace{OrgID: org, Name: "Command"}
+	space.ID = "sp-order"
+	list := &domain.TaskList{SpaceID: space.ID, Name: "tasks"}
+	list.ID = "li-order"
+	for _, m := range []any{space, list} {
+		if err := db.Create(m).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	seq := 1
+	mk := func(id, title string, p domain.ItemPriority, status domain.ReportStatus) {
+		task := &domain.Task{
+			ListID: list.ID, SpaceID: space.ID, Status: status, OrgID: org, Seq: seq,
+			Title: title, Priority: p,
+		}
+		seq++
+		task.ID = id
+		if err := db.Create(task).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// More high/urgent finished rows than the requested limit (8).
+	for i := 0; i < 6; i++ {
+		mk(fmt.Sprintf("done-%d", i), "finished urgent", domain.ItemPriorityUrgent, domain.ReportResolved)
+		mk(fmt.Sprintf("closed-%d", i), "closed high", domain.ItemPriorityHigh, domain.ReportClosed)
+	}
+	// Low/none priority active tasks that previously got pushed past LIMIT.
+	mk("open-none", "open without priority", domain.ItemPriorityNone, domain.ReportPending)
+	mk("open-low", "open low", domain.ItemPriorityLow, domain.ReportPending)
+	mk("prog-none", "in progress without priority", domain.ItemPriorityNone, domain.ReportInProgress)
+	mk("prog-low", "in progress low", domain.ItemPriorityLow, domain.ReportInProgress)
+
+	repo := repository.NewTaskRepository(db)
+
+	got, err := repo.ListOpen([]string{org}, false, org, 8, domain.OpenTaskFilter{IncludeClosed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 8 {
+		t.Fatalf("expected 8 tasks, got %d", len(got))
+	}
+
+	// All four active tasks must appear first, before any finished task.
+	activeFirst := map[string]bool{}
+	for i := 0; i < 4; i++ {
+		if got[i].Status == domain.ReportResolved || got[i].Status == domain.ReportClosed {
+			t.Fatalf("finished task %q (%s) appeared at index %d ahead of active work", got[i].ID, got[i].Status, i)
+		}
+		activeFirst[got[i].ID] = true
+	}
+	for _, wantID := range []string{"open-none", "open-low", "prog-none", "prog-low"} {
+		if !activeFirst[wantID] {
+			t.Fatalf("active task %q was evicted by finished tasks: %+v", wantID, got)
+		}
+	}
+	for i := 4; i < 8; i++ {
+		if got[i].Status != domain.ReportResolved && got[i].Status != domain.ReportClosed {
+			t.Fatalf("expected finished task at index %d, got %+v", i, got[i])
+		}
+	}
+
+	// Requesting a limit above 200 (up to 500) must be honored rather than snapping back to 50.
+	all, err := repo.ListOpen([]string{org}, false, org, 300, domain.OpenTaskFilter{IncludeClosed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 16 {
+		t.Fatalf("expected all 16 tasks with limit 300, got %d", len(all))
+	}
+}
+
+func TestListOpenFiltersBySpaceAndListWithoutCrossOrgLeak(t *testing.T) {
+	db, cleanup := openTaskDB(t)
+	defer cleanup()
+
+	const orgA, orgB = "org-a", "org-b"
+	spA1 := &domain.TaskSpace{OrgID: orgA, Name: "Space A1"}
+	spA1.ID = "sp-a1"
+	spA2 := &domain.TaskSpace{OrgID: orgA, Name: "Space A2"}
+	spA2.ID = "sp-a2"
+	spB1 := &domain.TaskSpace{OrgID: orgB, Name: "Space B1"}
+	spB1.ID = "sp-b1"
+
+	liA1 := &domain.TaskList{SpaceID: spA1.ID, Name: "List A1"}
+	liA1.ID = "li-a1"
+	liA2 := &domain.TaskList{SpaceID: spA1.ID, Name: "List A2"}
+	liA2.ID = "li-a2"
+	liA3 := &domain.TaskList{SpaceID: spA2.ID, Name: "List A3"}
+	liA3.ID = "li-a3"
+	liB1 := &domain.TaskList{SpaceID: spB1.ID, Name: "List B1"}
+	liB1.ID = "li-b1"
+
+	for _, m := range []any{spA1, spA2, spB1, liA1, liA2, liA3, liB1} {
+		if err := db.Create(m).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mk := func(id, org, spID, liID string) {
+		task := &domain.Task{
+			OrgID: org, SpaceID: spID, ListID: liID,
+			Status: domain.ReportPending, Seq: 1, Title: id, Priority: domain.ItemPriorityMedium,
+		}
+		task.ID = id
+		if err := db.Create(task).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("t-a1", orgA, spA1.ID, liA1.ID)
+	mk("t-a2", orgA, spA1.ID, liA2.ID)
+	mk("t-a3", orgA, spA2.ID, liA3.ID)
+	mk("t-b1", orgB, spB1.ID, liB1.ID)
+
+	repo := repository.NewTaskRepository(db)
+
+	bySpace, err := repo.ListOpen([]string{orgA}, false, orgA, 50, domain.OpenTaskFilter{SpaceID: spA1.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bySpace) != 2 {
+		t.Fatalf("expected 2 tasks in sp-a1, got %d: %+v", len(bySpace), bySpace)
+	}
+	for _, row := range bySpace {
+		if row.SpaceID != spA1.ID {
+			t.Fatalf("unexpected space in filtered result: %+v", row)
+		}
+	}
+
+	byList, err := repo.ListOpen([]string{orgA}, false, orgA, 50, domain.OpenTaskFilter{ListID: liA2.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byList) != 1 || byList[0].ID != "t-a2" {
+		t.Fatalf("expected only t-a2 for li-a2, got %+v", byList)
+	}
+
+	// Cross-org spaceId or listId must never leak rows from orgB to an orgA caller.
+	leakSpace, err := repo.ListOpen([]string{orgA}, false, orgA, 50, domain.OpenTaskFilter{SpaceID: spB1.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(leakSpace) != 0 {
+		t.Fatalf("cross-org spaceId leaked rows: %+v", leakSpace)
+	}
+
+	leakList, err := repo.ListOpen([]string{orgA}, false, orgA, 50, domain.OpenTaskFilter{ListID: liB1.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(leakList) != 0 {
+		t.Fatalf("cross-org listId leaked rows: %+v", leakList)
+	}
+}
+
 func openTaskDB(t *testing.T) (*gorm.DB, func()) {
 	t.Helper()
 	loadEnvFile("../../../.env")

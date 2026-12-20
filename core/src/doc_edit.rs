@@ -601,8 +601,16 @@ impl Docs {
                     let _ = core.set_work_layout(layout);
                 }
                 core.back_to_tasks();
+                if core.my_work().state().loaded_key.is_some() {
+                    core.my_work().ensure_loaded(core.orgs().state().current_org_id).await;
+                }
             }
-            DocLeave::AllWork => core.show_all_work(),
+            DocLeave::AllWork => {
+                core.show_all_work();
+                if core.my_work().state().loaded_key.is_some() {
+                    core.my_work().ensure_loaded(core.orgs().state().current_org_id).await;
+                }
+            }
             DocLeave::Org { id } => {
                 core.switch_org(&id).await;
             }
