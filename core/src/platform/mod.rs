@@ -147,6 +147,7 @@ pub(crate) struct PlatformData {
     deploys: Option<DeploysState>,
     secrets: Option<SecretsState>,
     provision: Option<ProvisionState>,
+    requests_polling: Option<String>,
     provision_output: Option<provision_run::OutputData>,
     backups: Option<BackupsState>,
     activity: Option<activity::ActivityState>,
@@ -1049,6 +1050,7 @@ pub(super) fn close(data: &mut PlatformData) {
     data.deploys = None;
     data.secrets = None;
     data.provision = None;
+    data.requests_polling = None;
     data.backups = None;
 }
 

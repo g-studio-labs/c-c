@@ -18,12 +18,12 @@ const BUILTIN_SLUGS = new Set([
   "cac-ux-review",
 ]);
 
-export function validateSkillSlug(slug: string): string | null {
-  const s = slug.trim();
-  if (!s || s.length > 64 || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(s)) {
+export function validateSkillSlug(raw: string): string | null {
+  const slug = raw.trim();
+  if (!slug || slug.length > 64 || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug)) {
     return "invalid-slug";
   }
-  if (BUILTIN_SLUGS.has(s) || s.startsWith("cac-")) {
+  if (BUILTIN_SLUGS.has(slug) || slug.startsWith("cac-")) {
     return "reserved-slug";
   }
   return null;

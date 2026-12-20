@@ -945,7 +945,7 @@ func classifyNonRequestReason(extWindow []BasecampCatchupEntry) string {
 
 var (
 	reStripLeadingMention = regexp.MustCompile(`^(?:@[A-Za-zÀ-ÿ0-9._-]+(?:\s+[A-Za-zÀ-ÿ0-9._-]+)?[,:\s]+)+`)
-	rePunctTrim           = regexp.MustCompile(`^[\s!.,:;¡¿\-_]+|[\s!.,:;¡¿\-_]+$`)
+	rePunctTrim           = catchupPunctTrimPattern
 )
 
 func stripSalutation(s string) string {
@@ -955,7 +955,7 @@ func stripSalutation(s string) string {
 }
 
 func hasQuestion(s string) bool {
-	return strings.ContainsAny(s, "?¿")
+	return strings.ContainsAny(s, catchupQuestionMarks)
 }
 
 func isPureAcknowledgment(s string) bool {
@@ -969,16 +969,7 @@ func isPureAcknowledgment(s string) bool {
 	if len([]rune(clean)) > 80 {
 		return false
 	}
-	acks := []string{
-		"thanks", "thank you", "thx", "ty", "gracias", "muchas gracias", "mil gracias",
-		"got it", "noted", "understood", "entendido", "enterado", "enterada",
-		"ok", "okay", "vale", "de acuerdo", "perfecto", "perfect", "awesome", "great",
-		"genial", "excelente", "listo", "recibido", "received", "sounds good",
-		"looks good", "all good", "todo bien", "super", "súper", "copy that",
-		"gracias, entendido", "gracias, perfecto", "perfecto, gracias", "genial, gracias",
-		"ok gracias", "ok, gracias", "thanks, got it", "got it, thanks", "sounds good, thanks",
-	}
-	for _, a := range acks {
+	for _, a := range catchupAckPhrases {
 		if clean == a {
 			return true
 		}
@@ -988,13 +979,7 @@ func isPureAcknowledgment(s string) bool {
 
 func isSelfResolved(s string) bool {
 	low := strings.ToLower(s)
-	phrases := []string{
-		"nevermind", "never mind", "disregard", "already fixed", "we fixed it", "issue resolved",
-		"problem solved", "no longer needed", "all set now", "no action needed",
-		"ya quedó", "ya quedo", "ya lo resolvimos", "ya se resolvió", "ya se resolvio",
-		"no hace falta", "ya no es necesario", "cancelamos esto", "caso cerrado", "omitir",
-	}
-	for _, p := range phrases {
+	for _, p := range catchupSelfResolvedPhrases {
 		if strings.Contains(low, p) {
 			return true
 		}
@@ -1004,25 +989,12 @@ func isSelfResolved(s string) bool {
 
 func isStatusOrFYI(s string) bool {
 	low := strings.ToLower(strings.TrimSpace(stripSalutation(s)))
-	prefixes := []string{
-		"fyi", "for your information", "para su conocimiento", "status update", "status:",
-		"update:", "actualización", "actualizacion", "avance:", "avances:", "nota:", "note:",
-		"just an update", "keeping you posted", "solo para avisar", "sólo para avisar",
-		"les aviso", "te aviso", "les comparto", "te comparto", "solo informando", "sólo informando",
-	}
-	for _, p := range prefixes {
+	for _, p := range catchupStatusPrefixes {
 		if strings.HasPrefix(low, p) {
 			return true
 		}
 	}
-	markers := []string{
-		"no action needed", "no requiere acción", "no requiere accion", "sin acción requerida",
-		"para que estén enterados", "para que esten enterados", "de nuestro lado ya quedó",
-		"de nuestro lado ya quedo", "lo vemos internamente", "we will handle this internally",
-		"we're handling this", "we are working on it", "estamos trabajando en ello",
-		"queda pendiente de nuestro lado", "already completed on our side",
-	}
-	for _, m := range markers {
+	for _, m := range catchupStatusMarkers {
 		if strings.Contains(low, m) {
 			return true
 		}
@@ -1032,15 +1004,7 @@ func isStatusOrFYI(s string) bool {
 
 func hasTeamAskSignal(s string) bool {
 	low := strings.ToLower(s)
-	signals := []string{
-		"can you", "could you", "would you", "will you", "please", "por favor",
-		"need you", "we need", "necesitamos", "favor de", "help", "ayuda", "ayúdenos",
-		"review", "revisar", "revisen", "check", "checar", "chequen", "confirm", "confirmar", "confirmen",
-		"approve", "aprobar", "aprueben", "send us", "envíen", "envien", "mándenos", "mandenos",
-		"let me know", "let us know", "avísenme", "avisenme", "avísenos", "avisenos",
-		"fix", "corregir", "corrijan", "update us", "deploy", "desplegar", "urgente", "urgent", "asap",
-	}
-	for _, sig := range signals {
+	for _, sig := range catchupTeamAskSignals {
 		if strings.Contains(low, sig) {
 			return true
 		}
@@ -1088,22 +1052,12 @@ func extractDateFromText(text string, refDay time.Time) string {
 	}
 	low := strings.ToLower(text)
 	switch {
-	case containsWordOrPhrase(low, "today", "hoy", "eod", "end of day", "para hoy"):
+	case containsWordOrPhrase(low, catchupTodayPhrases...):
 		return DayString(refDay)
-	case containsWordOrPhrase(low, "tomorrow", "mañana"):
+	case containsWordOrPhrase(low, catchupTomorrowPhrases...):
 		return DayString(refDay.AddDate(0, 0, 1))
 	}
-	weekdays := []struct {
-		wd      time.Weekday
-		phrases []string
-	}{
-		{time.Monday, []string{"by monday", "this monday", "para el lunes", "el lunes"}},
-		{time.Tuesday, []string{"by tuesday", "this tuesday", "para el martes", "el martes"}},
-		{time.Wednesday, []string{"by wednesday", "this wednesday", "para el miércoles", "para el miercoles", "el miércoles", "el miercoles"}},
-		{time.Thursday, []string{"by thursday", "this thursday", "para el jueves", "el jueves"}},
-		{time.Friday, []string{"by friday", "this friday", "para el viernes", "el viernes"}},
-	}
-	for _, w := range weekdays {
+	for _, w := range catchupWeekdayPhrases {
 		if containsWordOrPhrase(low, w.phrases...) {
 			offset := (int(w.wd) - int(refDay.Weekday()) + 7) % 7
 			return DayString(refDay.AddDate(0, 0, offset))
@@ -1139,16 +1093,6 @@ func computeUrgency(title string, extWindow []BasecampCatchupEntry, dueOn string
 		combined += " " + strings.ToLower(entryPlainText(e))
 	}
 
-	urgentKeywords := []string{
-		"urgent", "urgente", "asap", "blocker", "bloqueante", "bloqueado", "blocked",
-		"critical", "crítico", "critico", "outage", "caído", "caido", "production down",
-		"immediately", "inmediato", "hoy mismo", "eod",
-	}
-	highKeywords := []string{
-		"soon", "pronto", "cuanto antes", "priority", "prioridad", "prioritario",
-		"important", "importante", "tomorrow", "mañana", "esta semana", "this week",
-	}
-
 	daysWaiting := 0
 	bizWaiting := 0
 	if awaitingSince != nil && !awaitingSince.IsZero() {
@@ -1177,11 +1121,11 @@ func computeUrgency(title string, extWindow []BasecampCatchupEntry, dueOn string
 	base := 200
 
 	isUrgent := (dueOn != "" && dueOn <= todayStr) ||
-		containsAnyPhrase(combined, urgentKeywords) ||
+		containsAnyPhrase(combined, catchupUrgentKeywords) ||
 		bizWaiting >= 5 || daysWaiting >= 7
 
 	isHigh := (dueDeltaDays != nil && *dueDeltaDays >= 1 && (dueBizDays != nil && *dueBizDays <= 2 || *dueDeltaDays <= 3)) ||
-		containsAnyPhrase(combined, highKeywords) ||
+		containsAnyPhrase(combined, catchupHighKeywords) ||
 		bizWaiting >= 2 || daysWaiting >= 3
 
 	switch {
@@ -1297,11 +1241,11 @@ func buildCatchupProposal(
 func inferRequestKind(text string) string {
 	low := strings.ToLower(text)
 	switch {
-	case containsAnyPhrase(low, []string{"decide", "decidir", "decisión", "decision", "option", "opción", "opcion", "approve", "aprobar", "aprueben"}):
+	case containsAnyPhrase(low, catchupDecideKeywords):
 		return string(RequestDecide)
-	case containsAnyPhrase(low, []string{"access", "acceso", "credential", "credencial", "password", "archivo", "file", "send", "enviar", "mandar", "provide", "compartir"}):
+	case containsAnyPhrase(low, catchupObtainKeywords):
 		return string(RequestObtain)
-	case containsAnyPhrase(low, []string{"test", "probar", "prueben", "qa", "verify", "verificar"}):
+	case containsAnyPhrase(low, catchupTestKeywords):
 		return string(RequestTest)
 	default:
 		return string(RequestApproveMessage)

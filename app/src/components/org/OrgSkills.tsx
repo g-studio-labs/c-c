@@ -371,7 +371,7 @@ export default function OrgSkills({ canWrite = false }: { canWrite?: boolean }) 
                     type="button"
                     onClick={() => setDetailTab("rendered")}
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors",
+                      "motion-press inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors",
                       detailTab === "rendered"
                         ? "bg-muted font-medium text-foreground"
                         : "text-muted-foreground hover:text-foreground",
@@ -384,7 +384,7 @@ export default function OrgSkills({ canWrite = false }: { canWrite?: boolean }) 
                     type="button"
                     onClick={() => setDetailTab("parts")}
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors",
+                      "motion-press inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors",
                       detailTab === "parts"
                         ? "bg-muted font-medium text-foreground"
                         : "text-muted-foreground hover:text-foreground",
@@ -397,7 +397,7 @@ export default function OrgSkills({ canWrite = false }: { canWrite?: boolean }) 
                     type="button"
                     onClick={() => setDetailTab("history")}
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors",
+                      "motion-press inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors",
                       detailTab === "history"
                         ? "bg-muted font-medium text-foreground"
                         : "text-muted-foreground hover:text-foreground",

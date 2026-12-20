@@ -12,6 +12,8 @@ use cac_core::{AnsibleEngine, AnsibleManifest, AnsibleTools, EngineEvent, Engine
 struct FakeEngine {
     /// Cada ejecución: el playbook y si era un ensayo.
     runs: Mutex<Vec<(String, bool)>>,
+    manifest: Mutex<Option<AnsibleManifest>>,
+    manifest_reads: Mutex<usize>,
 }
 
 fn manifest() -> AnsibleManifest {
@@ -28,7 +30,8 @@ fn manifest() -> AnsibleManifest {
 
 impl AnsibleEngine for FakeEngine {
     fn manifest(&self, _project_dir: &str) -> Result<AnsibleManifest, String> {
-        Ok(manifest())
+        *self.manifest_reads.lock().unwrap() += 1;
+        Ok(self.manifest.lock().unwrap().clone().unwrap_or_else(manifest))
     }
     fn tools(&self, _project_dir: &str, _venv: Option<&str>) -> AnsibleTools {
         AnsibleTools { platform_supported: true, reason: String::new(), ansible_playbook: Some("/usr/bin/ansible-playbook".into()) }
@@ -306,5 +309,141 @@ fn a_new_template_comes_from_the_chosen_stages(cx: &mut TestAppContext) {
     let body = writes(&server).into_iter().find(|(_, route, _)| route.contains("server-templates")).and_then(|(_, _, body)| body).unwrap();
     assert_eq!((body["name"].clone(), body["playbooks"].clone(), body["vars"].clone(), body["requires"].clone(), body["perServer"].clone()), (json!("Nueva"), json!(["swarm"]), json!({ "traefik_version": "3.1" }), json!(["OPS_PASSWORD"]), json!(["OPS_PASSWORD"])));
     wait_until(cx, "se cierra", |cx| !on_screen(window, "template-dialog", cx));
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
+fn custom_request_row(id: &str, playbook: &str, risk: &str, status: &str, verify: &str) -> serde_json::Value {
+    let mut row = request_row(id, risk, status, json!([]));
+    row["playbook"] = json!(playbook);
+    row["verify"] = json!(verify);
+    row
+}
+
+#[gpui_kit::test]
+fn live_polling_discovers_mcp_requests_and_refreshes_on_window_return(cx: &mut TestAppContext) {
+    let (server, window, _) = provision_as("admin", json!([]), cx);
+    let current_requests = Arc::new(Mutex::new(json!([])));
+    let current_runs = Arc::new(Mutex::new(json!([])));
+    let req_state = current_requests.clone();
+    let run_state = current_runs.clone();
+    server.mount(
+        Mock::given(method("GET"))
+            .and(path("/api/v1/servers/s1/provisioning-requests"))
+            .respond_with(move |_: &wiremock::Request| ok(req_state.lock().unwrap().clone()))
+            .with_priority(1),
+    );
+    server.mount(
+        Mock::given(method("GET"))
+            .and(path("/api/v1/servers/s1/provisioning-runs"))
+            .respond_with(move |_: &wiremock::Request| ok(run_state.lock().unwrap().clone()))
+            .with_priority(1),
+    );
+    cx.update_window(window, |_, window, _| window.activate_window()).unwrap();
+    cx.run_until_parked();
+    assert!(!on_screen(window, "request-approve-rq-mcp", cx));
+
+    // MCP creates a request while Provisioning is open with an empty inbox.
+    let hits_before_mcp = server.hits("/api/v1/servers/s1/provisioning-requests");
+    *current_requests.lock().unwrap() = json!([custom_request_row("rq-mcp", "swarm", "change", "awaiting_approval", "swarm-check")]);
+    cx.executor().advance_clock(std::time::Duration::from_secs(5));
+    wait_until(cx, "approve button appears live", |cx| on_screen(window, "request-approve-rq-mcp", cx));
+    assert!(server.hits("/api/v1/servers/s1/provisioning-requests") > hits_before_mcp);
+
+    // Deactivate window: polling pauses while inactive, then refreshes immediately on window return.
+    gpui_kit::VisualTestContext::from_window(window.into(), cx).deactivate_window();
+    cx.run_until_parked();
+    let hits_while_away = server.hits("/api/v1/servers/s1/provisioning-requests");
+
+    let mut done_row = custom_request_row("rq-mcp", "swarm", "change", "succeeded", "swarm-check");
+    done_row["runId"] = json!("run-cli-1");
+    *current_requests.lock().unwrap() = json!([done_row]);
+    *current_runs.lock().unwrap() = json!([
+        { "id": "run-cli-1", "playbook": "swarm", "status": "succeeded", "startedAt": "2026-12-20T01:00:00Z", "configSeq": 4, "target": "pixel-vps", "startedByName": "Ana", "source": "cli" }
+    ]);
+
+    cx.executor().advance_clock(std::time::Duration::from_secs(10));
+    cx.run_until_parked();
+    assert_eq!(server.hits("/api/v1/servers/s1/provisioning-requests"), hits_while_away);
+
+    cx.update_window(window, |_, window, _| window.activate_window()).unwrap();
+    wait_until(cx, "cli run history appears on window focus", |cx| on_screen(window, "provision-run-run-cli-1", cx));
+    assert!(!on_screen(window, "request-approve-rq-mcp", cx));
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
+#[gpui_kit::test]
+fn run_now_re_reads_manifest_and_separates_missing_playbook_from_risk_change(cx: &mut TestAppContext) {
+    let requests = json!([
+        custom_request_row("r-missing", "cac-secrets", "change", "approved", ""),
+        custom_request_row("r-risk", "swarm", "destructive", "approved", ""),
+    ]);
+    let (server, window, engine) = provision_as("admin", requests, cx);
+    server.mount(Mock::given(method("POST")).and(path("/api/v1/servers/s1/provisioning-runs")).respond_with(ok(json!({ "id": "run1" }))));
+    server.mount(Mock::given(method("PATCH")).and(path("/api/v1/servers/s1/provisioning-runs/run1")).respond_with(ok(json!(null))));
+    server.mount(
+        Mock::given(method("GET"))
+            .and(path("/api/v1/servers/s1/config/effective"))
+            .and(wiremock::matchers::query_param("seq", "4"))
+            .respond_with(ok(json!({
+                "serverId": "s1", "configSeq": 4, "playbooks": ["swarm", "cac-secrets"], "vars": { "domain": "x.dev" }, "opRefs": {}, "requires": [], "perServer": [], "missing": [],
+                "connection": { "name": "pixel-vps", "host": "127.0.0.1", "sshPort": 22, "sshUser": "deploy" }
+            })))
+            .with_priority(1),
+    );
+    wait_until(cx, "requests appear", |cx| on_screen(window, "request-run-r-missing", cx));
+    let reads_before = *engine.manifest_reads.lock().unwrap();
+
+    // 1. Playbook still missing after re-reading disk manifest: distinct error with manifest path, no prompt, grant preserved.
+    click(window, "request-run-r-missing", cx);
+    wait_until(cx, "missing playbook error appears", |cx| on_screen(window, "requests-line", cx));
+    assert!(*engine.manifest_reads.lock().unwrap() > reads_before);
+    assert!(cx.pending_prompt().is_none());
+    assert!(engine.runs.lock().unwrap().is_empty());
+    assert!(writes(&server).is_empty());
+    let missing_msg = label(window, "requests-line", cx);
+    let expected_missing = cac_core::provision_phrase(
+        cac_core::Locale::Es,
+        &cac_core::ProvisionError::PlaybookNotInManifest {
+            playbook: "cac-secrets".into(),
+            manifest_path: "/home/ana/infra/ansible/cac.playbooks.yml".into(),
+        },
+        "common:misc.errSave",
+    );
+    assert_eq!(missing_msg, expected_missing);
+
+    // 2. Adding the playbook on disk lets Run now re-read the manifest, prompt with its name, and run it.
+    let updated: AnsibleManifest = serde_json::from_value(json!({
+        "version": 2,
+        "playbooks": [
+            { "id": "swarm", "file": "swarm.yml", "name": "Swarm", "risk": "change", "verify": "swarm-check" },
+            { "id": "cac-secrets", "file": "cac-secrets.yml", "name": "CAC Secrets", "risk": "change" },
+        ]
+    }))
+    .unwrap();
+    *engine.manifest.lock().unwrap() = Some(updated);
+    click(window, "request-run-r-missing", cx);
+    wait_until(cx, "confirm prompt opens after manifest re-read", |cx| cx.pending_prompt().is_some());
+    let (title, _) = cx.pending_prompt().unwrap();
+    assert_eq!(title, cac_core::text_with(cac_core::Locale::Es, "common:provision.confirmTitle", &[("playbook", "CAC Secrets"), ("server", "pixel-vps")]));
+    let confirm_label = cac_core::text(cac_core::Locale::Es, "common:provision.run");
+    cx.simulate_prompt_answer(&confirm_label);
+    wait_until(cx, "runs cac-secrets", |_| *engine.runs.lock().unwrap() == [("cac-secrets".to_string(), false)]);
+
+    // 3. Risk mismatch reports RiskChanged distinctly without prompting or consuming the grant.
+    let writes_before_risk = writes(&server).len();
+    reveal(window, "server-body", "request-run-r-risk", cx);
+    click(window, "request-run-r-risk", cx);
+    wait_until(cx, "risk changed error appears", |cx| on_screen(window, "requests-line", cx) && label(window, "requests-line", cx).contains("swarm"));
+    assert!(cx.pending_prompt().is_none());
+    assert_eq!(*engine.runs.lock().unwrap(), [("cac-secrets".to_string(), false)]);
+    assert_eq!(writes(&server).len(), writes_before_risk);
+    let risk_msg = label(window, "requests-line", cx);
+    let expected_risk = cac_core::provision_phrase(
+        cac_core::Locale::Es,
+        &cac_core::ProvisionError::RiskChanged("swarm".into()),
+        "common:misc.errSave",
+    );
+    assert_eq!(risk_msg, expected_risk);
+    assert_ne!(missing_msg, risk_msg);
     cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
 }

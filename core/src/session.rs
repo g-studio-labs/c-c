@@ -204,6 +204,11 @@ impl Core {
         &self.inner.config.base_url
     }
 
+    /// Configured polling interval for live provisioning requests.
+    pub fn provision_poll_every(&self) -> std::time::Duration {
+        self.inner.config.provision_poll_every
+    }
+
     /// Quién está dentro, si hay alguien.
     pub fn session(&self) -> Option<Session> {
         self.held().map(|held| held.session)

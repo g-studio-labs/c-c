@@ -439,6 +439,14 @@ fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
+fn request_signature(requests: &[ProvisioningRequest]) -> String {
+    requests
+        .iter()
+        .map(|r| format!("{}:{}:{}:{}:{}", r.id, r.status, r.run_id, r.verify_run_id, r.config_seq))
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
 /// El comando con el que se corre una autorizada desde una terminal. No hay
 /// `cac` en el PATH: el CLI vive en la AppImage de Tauri; `folder` es el
 /// proyecto Ansible, porque sin él busca en el directorio actual.
@@ -1057,6 +1065,9 @@ pub enum ProvisionError {
     /// El playbook no declara su riesgo.
     #[error("no-risk: {0}")]
     NoRisk(String),
+    /// The playbook is missing from the folder's manifest.
+    #[error("playbook-not-in-manifest: {playbook}")]
+    PlaybookNotInManifest { playbook: String, manifest_path: String },
     /// El riesgo del manifiesto ya no es el aprobado.
     #[error("risk-changed: {0}")]
     RiskChanged(String),
@@ -1088,6 +1099,14 @@ pub fn provision_phrase(locale: Locale, error: &ProvisionError, fallback_key: &s
         ProvisionError::NoProject => text(locale, "common:serverConfig.pickFolderForPlaybooks"),
         ProvisionError::NoConfig => text(locale, "common:provision.noConfig"),
         ProvisionError::NoRisk(id) => text_with(locale, "common:provision.noRisk", &[("id", id)]),
+        ProvisionError::PlaybookNotInManifest { playbook, manifest_path } => {
+            let base = text_with(locale, "common:provision.playbookNotInManifest", &[("playbook", playbook)]);
+            if manifest_path.is_empty() {
+                base
+            } else {
+                format!("{base} ({manifest_path})")
+            }
+        }
         ProvisionError::RiskChanged(id) => text_with(locale, "common:provision.riskChanged", &[("playbook", id)]),
         ProvisionError::Cancelled => text(locale, "common:provision.rehearseCancelled"),
         ProvisionError::BadVars(lines) => text_with(locale, "common:provision.badVars", &[("lines", lines)]),
@@ -1193,6 +1212,59 @@ impl Platform {
         let Some(server) = self.open() else { return };
         if let Ok(requests) = self.core.get_list::<ProvisioningRequest>(&format!("/api/v1/servers/{}/provisioning-requests", server.id)).await {
             self.edit_provision(&server.id, |provision| provision.requests = requests);
+        }
+    }
+
+    /// Refreshes provisioning requests while Provisioning is open without
+    /// overlapping an in-flight background fetch. Refreshes run history and
+    /// effective config when requests appear or change state.
+    pub async fn poll_requests(&self) {
+        let Some(server) = self.open() else { return };
+        let prev_sig = {
+            let mut data = self.data();
+            if data.section != super::PlatformSection::Servers || data.tab != super::ServerTab::Provision {
+                return;
+            }
+            if data.requests_polling.as_deref() == Some(server.id.as_str()) {
+                return;
+            }
+            let Some(provision) = data.provision.as_ref().filter(|p| p.server_id == server.id) else {
+                return;
+            };
+            let sig = request_signature(&provision.requests);
+            data.requests_polling = Some(server.id.clone());
+            sig
+        };
+        struct PollGuard(Platform, String);
+        impl Drop for PollGuard {
+            fn drop(&mut self) {
+                let mut data = self.0.data();
+                if data.requests_polling.as_deref() == Some(self.1.as_str()) {
+                    data.requests_polling = None;
+                }
+            }
+        }
+        let _guard = PollGuard(self.core.platform(), server.id.clone());
+        let Ok(requests) = self.core.get_list::<ProvisioningRequest>(&format!("/api/v1/servers/{}/provisioning-requests", server.id)).await else {
+            return;
+        };
+        let next_sig = request_signature(&requests);
+        let mut updated = false;
+        self.change(|data| {
+            if data.open_server.as_deref() != Some(server.id.as_str()) {
+                return;
+            }
+            if let Some(provision) = data.provision.as_mut().filter(|p| p.server_id == server.id) {
+                provision.requests = requests;
+                updated = true;
+            }
+        });
+        if updated && next_sig != prev_sig {
+            let runs_platform = self.core.platform();
+            let runs = tokio::spawn(async move { runs_platform.reload_runs().await });
+            let eff_platform = self.core.platform();
+            let effective = tokio::spawn(async move { eff_platform.reload_effective().await });
+            let _ = (runs.await, effective.await);
         }
     }
 
