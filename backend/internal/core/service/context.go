@@ -20,6 +20,7 @@ type ContextService struct {
 	github *repository.GitHubRepository
 	repo   *repository.ContextRepository
 	inc    *repository.IncidentRepository
+	skills *OrgSkillService
 }
 
 func NewContextService(db *gorm.DB) *ContextService {
@@ -29,6 +30,7 @@ func NewContextService(db *gorm.DB) *ContextService {
 		github: repository.NewGitHubRepository(db),
 		repo:   repository.NewContextRepository(db),
 		inc:    repository.NewIncidentRepository(db),
+		skills: NewOrgSkillService(repository.NewOrgSkillRepository(db)),
 	}
 }
 
@@ -175,6 +177,12 @@ func (s *ContextService) MapWith(orgID, spaceID string, repo *domain.ContextRepo
 			out.Truncated = append(out.Truncated, "changes.incidents")
 		}
 		out.Changes = &changes
+	}
+
+	if opts.Wants("orgSkills") && s.skills != nil {
+		if orgSkills, err := s.skills.ContextSkills(orgID, spaceID); err == nil && len(orgSkills) > 0 {
+			out.OrgSkills = orgSkills
+		}
 	}
 	return out, nil
 }

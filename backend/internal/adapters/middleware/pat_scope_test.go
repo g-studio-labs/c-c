@@ -418,3 +418,18 @@ func TestRequestsAreWrittenWithTasksWrite(t *testing.T) {
 		t.Error("«lo abrí» es de la app: un token no lo puede decir")
 	}
 }
+
+func TestOrgSkillsAreVersionedWithTasksWriteAndDeleteStaysRefused(t *testing.T) {
+	for _, r := range []*http.Request{
+		req(http.MethodPost, "/api/v1/orgs/org-1/skills"),
+		req(http.MethodPost, "/api/v1/orgs/org-1/skills/"),
+		req(http.MethodPut, "/api/v1/orgs/org-1/skills/ux-review"),
+	} {
+		if got, ok := patScopeFor(r); !ok || got != domain.ScopeTasksWrite {
+			t.Errorf("%s %s -> (%q, %v), want tasks:write", r.Method, r.URL.Path, got, ok)
+		}
+	}
+	if _, ok := patScopeFor(req(http.MethodDelete, "/api/v1/orgs/org-1/skills/ux-review")); ok {
+		t.Error("DELETE org skill must stay out of reach for personal access tokens")
+	}
+}

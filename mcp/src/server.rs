@@ -215,6 +215,50 @@ pub(crate) fn api_get(cfg: &Cfg, path: &str) -> Result<Value, String> {
     })
 }
 
+/// GET returning `Ok(None)` on 404 so upsert flows can tell "does not exist" from real errors.
+fn api_get_optional(cfg: &Cfg, path: &str) -> Result<Option<Value>, String> {
+    let url = format!("{}{}", cfg.base, path);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    rt.block_on(async {
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let res = client
+            .get(&url)
+            .header("Authorization", format!("Bearer {}", cfg.token))
+            .headers(agent_headers())
+            .send()
+            .await
+            .map_err(|e| format!("request failed: {e}"))?;
+
+        let status = res.status();
+        if status.as_u16() == 404 {
+            return Ok(None);
+        }
+        let body: Value = res
+            .json()
+            .await
+            .map_err(|e| format!("bad response from cac: {e}"))?;
+        if !status.is_success() {
+            let msg = body
+                .get("error")
+                .and_then(|v| v.as_str())
+                .or_else(|| body.get("message").and_then(|v| v.as_str()))
+                .unwrap_or("request failed");
+            if let Some(scope) = msg.strip_prefix("missing-scope:") {
+                return Err(missing_scope_remedy(scope));
+            }
+            return Err(format!("cac returned {status}: {msg}"));
+        }
+        Ok(Some(body.get("data").cloned().unwrap_or(Value::Null)))
+    })
+}
+
 /// Qué hacer cuando al token le falta un permiso: el camino exacto, no sólo
 /// el código. Lo usan las lecturas y las escrituras, para que un `missing-scope`
 /// se explique igual venga de donde venga (command-and-control-571).
@@ -3042,7 +3086,7 @@ fn tool_defs() -> Value {
                     "repo": { "type": "string", "description": "Optional. owner/name of a GitHub repository, instead of reading the git remote." },
                     "path": { "type": "string", "description": "Optional. The folder whose git remote to read. Defaults to the folder Claude Code opened (inside the AppImage, the folder it was launched from)." },
                     "since": { "type": "string", "description": "Optional. An RFC 3339 instant (2026-10-22T08:00:00Z): adds `changes`, what moved since then — tasks touched (with status, ref and handoff), decisions recorded, tabs and pages edited, repo files updated. What the next session of a piece of work wants to know." },
-                    "only": { "type": "array", "items": { "type": "string", "enum": ["tree", "docs", "repoDocs", "inProgress", "changes", "ready"] }, "description": "Optional. Which parts to return; the tree always comes. Use it to ask again for what `truncated` cut, or to keep a big space's map small. `ready` (only when named) lists the open tasks that wait for no open task: where to start." },
+                    "only": { "type": "array", "items": { "type": "string", "enum": ["tree", "docs", "repoDocs", "inProgress", "changes", "ready", "orgSkills"] }, "description": "Optional. Which parts to return; the tree always comes. Use it to ask again for what `truncated` cut, or to keep a big space's map small. `ready` (only when named) lists the open tasks that wait for no open task: where to start." },
                     "node": { "type": "string", "description": "Optional. Only this node's document (space, folder or list id)." }
                 }
             }
@@ -3585,11 +3629,16 @@ fn tool_defs() -> Value {
         },
         {
             "name": "install_skill",
-            "description": "Install (or update) the cac skills for agent CLIs on this machine: cac-work (how to find a repository's place in cac, read its docs before starting, register the work as a task, record decisions and keep it all up to date), cac-consolidar (the weekly pass that proposes what to promote, record or retire), cac-catch-up (the catch-up that brings into a space what happened outside, in Jira and Notion, since the last time), cac-listen (how to listen to cac without losing events and what to do with each one), cac-goal (the three roles of a goal: coordinator, worker, verifier), cac-tablero (tidy the board: close what shipped, find related and duplicate tasks, group them by deliverable), and cac-workstreams (universal English guide to organize work by parallel deliverables over any ingested source, enforce a source-first requirements gate, and keep stack/architecture/infrastructure decisions internal). Writes seven fixed files, skills/cac-work/SKILL.md, skills/cac-consolidar/SKILL.md, skills/cac-catch-up/SKILL.md, skills/cac-listen/SKILL.md, skills/cac-goal/SKILL.md, skills/cac-tablero/SKILL.md and skills/cac-workstreams/SKILL.md into `$CLAUDE_CONFIG_DIR/skills` when `CLAUDE_CONFIG_DIR` is set, or into both `$HOME/.claude/skills` and `$HOME/.agents/skills` when it is not, with the text shipped inside this MCP server — nothing is downloaded. ASK THE USER FIRST; call it only when they agreed. It takes effect in the next session. Needs no scope; it never touches cac.",
+            "description": "Install (or update) cac built-in skills (cac-work, cac-consolidar, cac-catch-up, cac-listen, cac-goal, cac-tablero, cac-workstreams, cac-ux-review) AND enabled Organization Skills from cac into both ~/.claude/skills/ and ~/.agents/skills/ (or `$CLAUDE_CONFIG_DIR/skills` when `CLAUDE_CONFIG_DIR` is set, or project-scoped .claude/skills/ and .agents/skills/ when scope is \"project\"). Writes supporting scripts/ and references/ files with safe relative paths only and never downgrades newer local versions. Built-in skills work offline without a token; syncing Organization Skills uses the configured cac token (resolved from orgId, spaceId, repo remote, or member organizations). ASK THE USER FIRST; call it only when they agreed. Needs no write scope.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "dryRun": { "type": "boolean", "description": "Report where it would write without writing." }
+                    "scope": { "type": "string", "enum": ["user", "project"], "description": "Optional. \"user\" (default) installs into ~/.claude/skills and ~/.agents/skills; \"project\" installs into .claude/skills and .agents/skills under `path` (or the current directory)." },
+                    "path": { "type": "string", "description": "Optional project root directory when scope is \"project\"." },
+                    "orgId": { "type": "string", "description": "Optional organization ID to sync Organization Skills from." },
+                    "spaceId": { "type": "string", "description": "Optional space ID to include space-scoped skills alongside org-wide skills." },
+                    "slugs": { "type": "array", "items": { "type": "string" }, "description": "Optional list of organization skill slugs to install (defaults to all enabled skills)." },
+                    "dryRun": { "type": "boolean", "description": "Report what would be written without writing anything." }
                 }
             }
         },
@@ -4755,6 +4804,63 @@ fn tool_defs() -> Value {
                     "id": { "type": "string", "description": "What was pinned: page id, task id or ref, list id or goal id." },
                     "orgId": { "type": "string", "description": "The organization, to find the pin by kind and id. Not needed for a task." }
                 }
+            }
+        },
+        {
+            "name": "list_org_skills",
+            "description": "List Organization Skills for an organization (with live renderedSha256, version, enabled status, space scope, and resolved decision summaries). Read-only. Without orgId it resolves the organization from the repository's git remote.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "orgId": { "type": "string", "description": "Optional. Organization ID (defaults to the repo's organization)." },
+                    "spaceId": { "type": "string", "description": "Optional. Filter to org-wide skills plus skills scoped to this space." },
+                    "includeDisabled": { "type": "boolean", "description": "Optional. Include disabled skills (default false)." }
+                }
+            }
+        },
+        {
+            "name": "get_org_skill",
+            "description": "Get full details of one Organization Skill by slug or ID, including its rendered SKILL.md markdown, live renderedSha256, resolved decisions, supporting scripts/ and references/ files, and immutable version history. Read-only.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "slugOrId": { "type": "string", "description": "Skill slug or UUID." },
+                    "orgId": { "type": "string", "description": "Optional. Organization ID (defaults to the repo's organization)." },
+                    "version": { "type": "integer", "description": "Optional. Inspect a specific historical version number." }
+                },
+                "required": ["slugOrId"]
+            }
+        },
+        {
+            "name": "upsert_org_skill",
+            "description": "Create a new Organization Skill (v1) or update an existing one (appending immutable v2, v3...) by slug. Supports linking same-org decisionIds (automatically resolved to active heads on render) and supporting text files under scripts/<name> or references/<name>. Needs `tasks:write`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "slug": { "type": "string", "description": "Lowercase hyphenated identifier (1-64 chars, cannot collide with built-in cac-* skills)." },
+                    "orgId": { "type": "string", "description": "Optional. Organization ID (defaults to the repo's organization)." },
+                    "name": { "type": "string", "description": "Human-readable skill title (required when creating)." },
+                    "description": { "type": "string", "description": "Frontmatter description explaining when to use the skill (required when creating)." },
+                    "body": { "type": "string", "description": "Markdown instructions body (required when creating)." },
+                    "spaceId": { "type": "string", "description": "Optional space UUID to scope the skill; empty string makes it org-wide." },
+                    "decisionIds": { "type": "array", "items": { "type": "string" }, "description": "Optional array of same-org decision UUIDs to resolve into the rendered SKILL.md." },
+                    "files": {
+                        "type": "array",
+                        "description": "Optional supporting text files under scripts/<name> or references/<name> (max 128 KiB each).",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "path": { "type": "string" },
+                                "content": { "type": "string" }
+                            },
+                            "required": ["path", "content"]
+                        }
+                    },
+                    "enabled": { "type": "boolean", "description": "Optional. Enable or disable the skill (default true on create)." },
+                    "changeNote": { "type": "string", "description": "Optional summary of what changed in this version." },
+                    "dryRun": { "type": "boolean", "description": "Check permissions and report what would be written without writing." }
+                },
+                "required": ["slug"]
             }
         }
     ])
@@ -8095,6 +8201,7 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 }
             }
             attach_active_goals(cfg, &mut map, &only_names);
+            check_org_skills_staleness(&mut map, args);
             Ok(map)
         }
 
@@ -8621,6 +8728,113 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 return Err("Nothing to change: send owner and/or pinnedLine".into());
             }
             api_patch(cfg, &format!("/api/v1/docs/{kind}/{id}"), body)
+        }
+
+        "list_org_skills" => {
+            let org_id = match arg_str(args, "orgId") {
+                Some(id) if !id.trim().is_empty() => id,
+                _ => work_org(cfg, args)?,
+            };
+            let mut parts = Vec::new();
+            push_q(&mut parts, "spaceId", arg_str(args, "spaceId"));
+            if arg_bool(args, "includeDisabled") {
+                parts.push("includeDisabled=true".to_string());
+            }
+            let path = format!("/api/v1/orgs/{}/skills{}", urlencode(&org_id), qs(parts));
+            api_get(cfg, &path)
+        }
+
+        "get_org_skill" => {
+            let slug_or_id = arg_str(args, "slugOrId").ok_or("slugOrId is required")?;
+            let org_id = match arg_str(args, "orgId") {
+                Some(id) if !id.trim().is_empty() => id,
+                _ => work_org(cfg, args)?,
+            };
+            let mut parts = Vec::new();
+            if let Some(v) = arg_i64(args, "version") {
+                if v < 1 {
+                    return Err("version must be >= 1".into());
+                }
+                parts.push(format!("version={v}"));
+            }
+            let path = format!(
+                "/api/v1/orgs/{}/skills/{}{}",
+                urlencode(&org_id),
+                urlencode(slug_or_id.trim()),
+                qs(parts)
+            );
+            api_get(cfg, &path)
+        }
+
+        "upsert_org_skill" => {
+            let raw_slug = arg_str(args, "slug").ok_or("slug is required")?;
+            let slug = raw_slug.trim().to_string();
+            validate_org_skill_slug(&slug)?;
+            if let Some(files) = args.get("files") {
+                validate_org_skill_files_value(files)?;
+            }
+            let org_id = match arg_str(args, "orgId") {
+                Some(id) if !id.trim().is_empty() => id,
+                _ => work_org(cfg, args)?,
+            };
+            if arg_bool(args, "dryRun") {
+                return dry_run(
+                    cfg,
+                    "tasks:write",
+                    api_get(cfg, &format!("/api/v1/orgs/{}/skills?includeDisabled=true", urlencode(&org_id))),
+                );
+            }
+            let existing = api_get_optional(
+                cfg,
+                &format!("/api/v1/orgs/{}/skills/{}", urlencode(&org_id), urlencode(&slug)),
+            )?;
+            if existing.is_some() {
+                let mut body = json!({});
+                for key in ["name", "description", "body", "spaceId", "changeNote"] {
+                    if let Some(v) = arg_str(args, key) {
+                        body[key] = json!(v);
+                    }
+                }
+                if let Some(ids) = args.get("decisionIds") {
+                    body["decisionIds"] = ids.clone();
+                }
+                if let Some(files) = args.get("files") {
+                    body["files"] = files.clone();
+                }
+                if let Some(en) = args.get("enabled").and_then(|v| v.as_bool()) {
+                    body["enabled"] = json!(en);
+                }
+                api_put(
+                    cfg,
+                    &format!("/api/v1/orgs/{}/skills/{}", urlencode(&org_id), urlencode(&slug)),
+                    body,
+                )
+            } else {
+                let name = arg_str(args, "name").ok_or("name is required when creating a new organization skill")?;
+                let description = arg_str(args, "description").ok_or("description is required when creating a new organization skill")?;
+                let skill_body = arg_str(args, "body").ok_or("body is required when creating a new organization skill")?;
+                let mut body = json!({
+                    "slug": slug,
+                    "name": name,
+                    "description": description,
+                    "body": skill_body,
+                });
+                for key in ["spaceId", "changeNote"] {
+                    if let Some(v) = arg_str(args, key) {
+                        body[key] = json!(v);
+                    }
+                }
+                if let Some(ids) = args.get("decisionIds") {
+                    body["decisionIds"] = ids.clone();
+                }
+                if let Some(files) = args.get("files") {
+                    body["files"] = files.clone();
+                }
+                if let Some(en) = args.get("enabled").and_then(|v| v.as_bool()) {
+                    body["enabled"] = json!(en);
+                }
+                api_post(cfg, &format!("/api/v1/orgs/{}/skills", urlencode(&org_id)), body)
+            }
         }
 
         other => Err(format!("unknown tool: {other}")),
@@ -9332,6 +9546,8 @@ fn handle(req: &Value, cfg: &Result<Cfg, String>) -> Option<Value> {
             CURRENT_CALL.with(|c| *c.borrow_mut() = Some((name.to_string(), uuid::Uuid::new_v4().to_string(), call_target(&args))));
             let res = if let Err(e) = known_args(name, &args) {
                 Err(e)
+            } else if name == "install_skill" {
+                install_skill_tool(cfg.as_ref().ok(), &args)
             } else if LOCAL_TOOLS.contains(&name) {
                 call_local_tool(name, &args)
             } else {
@@ -10699,8 +10915,11 @@ const BOARD_SKILL_NAME: &str = "cac-tablero";
 /// Seventh skill: universal workstreams by parallel deliverables and internal stack/infra autonomy.
 const WORKSTREAMS_SKILL: &str = include_str!("../skills/cac-workstreams/SKILL.md");
 const WORKSTREAMS_SKILL_NAME: &str = "cac-workstreams";
+/// Eighth skill: portable UX review skill converted from the specialist rubric.
+const UX_REVIEW_SKILL: &str = include_str!("../skills/cac-ux-review/SKILL.md");
+const UX_REVIEW_SKILL_NAME: &str = "cac-ux-review";
 
-const ALL_SKILLS: &[(&str, &str)] = &[
+const BUILTIN_SKILLS: &[(&str, &str)] = &[
     (WORK_SKILL_NAME, WORK_SKILL),
     (CONSOLIDATE_SKILL_NAME, CONSOLIDATE_SKILL),
     (CATCH_UP_SKILL_NAME, CATCH_UP_SKILL),
@@ -10708,7 +10927,10 @@ const ALL_SKILLS: &[(&str, &str)] = &[
     (GOAL_SKILL_NAME, GOAL_SKILL),
     (BOARD_SKILL_NAME, BOARD_SKILL),
     (WORKSTREAMS_SKILL_NAME, WORKSTREAMS_SKILL),
+    (UX_REVIEW_SKILL_NAME, UX_REVIEW_SKILL),
 ];
+
+const ALL_SKILLS: &[(&str, &str)] = BUILTIN_SKILLS;
 
 const EXTRA_SKILLS: &[(&str, &str)] = &[
     (CONSOLIDATE_SKILL_NAME, CONSOLIDATE_SKILL),
@@ -10717,9 +10939,10 @@ const EXTRA_SKILLS: &[(&str, &str)] = &[
     (GOAL_SKILL_NAME, GOAL_SKILL),
     (BOARD_SKILL_NAME, BOARD_SKILL),
     (WORKSTREAMS_SKILL_NAME, WORKSTREAMS_SKILL),
+    (UX_REVIEW_SKILL_NAME, UX_REVIEW_SKILL),
 ];
 
-/// Parses the `<!-- <skill-name> vN -->` version marker from a skill document.
+/// Parses the version number from a `<!-- <name> vN ... -->` marker.
 fn skill_version_for(name: &str, text: &str) -> Option<u32> {
     let prefix = format!("<!-- {name} v");
     let tail = text.rsplit(&prefix).next()?;
@@ -10734,6 +10957,22 @@ fn skill_version(text: &str) -> Option<u32> {
     skill_version_for(WORK_SKILL_NAME, text)
 }
 
+/// Parses `<!-- <slug> v<N> sha256:<hex> -->` or `<!-- <slug> v<N> -->` from an installed org skill.
+fn parse_org_skill_marker(slug: &str, text: &str) -> Option<(u32, Option<String>)> {
+    let prefix = format!("<!-- {slug} v");
+    let tail = text.rsplit(&prefix).next()?;
+    if tail.len() == text.len() {
+        return None;
+    }
+    let body = tail.split("-->").next()?;
+    let mut parts = body.split_whitespace();
+    let ver = parts.next()?.parse::<u32>().ok()?;
+    let sha = parts
+        .find_map(|tok| tok.strip_prefix("sha256:"))
+        .filter(|h| !h.is_empty())
+        .map(str::to_string);
+    Some((ver, sha))
+}
 #[derive(Debug, PartialEq)]
 enum SkillState {
     Missing,
@@ -10758,6 +10997,126 @@ fn skill_dirs() -> Option<Vec<std::path::PathBuf>> {
         std::env::var_os("CLAUDE_CONFIG_DIR").as_deref(),
         std::env::var_os("HOME").as_deref(),
     )
+}
+
+fn skill_roots_for(scope: &str, project_path: Option<&str>) -> Result<Vec<std::path::PathBuf>, String> {
+    match scope {
+        "user" => skill_dirs()
+            .ok_or_else(|| "Could not find the skills folder (no HOME or CLAUDE_CONFIG_DIR).".into()),
+        "project" => {
+            let base = project_path
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| std::path::PathBuf::from("."));
+            Ok(vec![
+                base.join(".claude").join("skills"),
+                base.join(".agents").join("skills"),
+            ])
+        }
+        other => Err(format!("Unknown scope \"{other}\": use \"user\" or \"project\"")),
+    }
+}
+
+fn validate_org_skill_slug(slug: &str) -> Result<(), String> {
+    if slug.is_empty() || slug.len() > 64 {
+        return Err("Skill slug must be 1-64 characters".into());
+    }
+    if BUILTIN_SKILLS.iter().any(|(name, _)| *name == slug) || slug.starts_with("cac-") {
+        return Err(format!("Skill slug {slug:?} collides with built-in cac-* skill namespace"));
+    }
+    let bytes = slug.as_bytes();
+    if bytes.first() == Some(&b'-') || bytes.last() == Some(&b'-') || slug.contains("--") {
+        return Err(format!("Invalid skill slug {slug:?}: must be lowercase hyphenated"));
+    }
+    if !bytes.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-') {
+        return Err(format!("Invalid skill slug {slug:?}: only a-z, 0-9, and - are allowed"));
+    }
+    Ok(())
+}
+
+fn validate_skill_file_path(path: &str) -> Result<(&str, &str), String> {
+    if path.is_empty()
+        || path != path.trim()
+        || path.contains('\0')
+        || path.contains('\\')
+        || path.starts_with('/')
+        || path.contains("..")
+    {
+        return Err(format!("Unsafe skill file path {path:?}"));
+    }
+    let mut parts = path.split('/');
+    let dir = parts.next().ok_or_else(|| format!("Invalid skill file path {path:?}"))?;
+    let name = parts.next().ok_or_else(|| format!("Invalid skill file path {path:?}"))?;
+    if parts.next().is_some() {
+        return Err(format!("Skill file path must be scripts/<name> or references/<name>, got {path:?}"));
+    }
+    if dir != "scripts" && dir != "references" {
+        return Err(format!("Skill file path must start with scripts/ or references/, got {path:?}"));
+    }
+    let first_ok = name.as_bytes().first().is_some_and(|b| b.is_ascii_alphanumeric());
+    if name.is_empty()
+        || name.len() > 128
+        || name == "."
+        || name == ".."
+        || !first_ok
+        || name.ends_with('.')
+        || !name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return Err(format!("Unsafe skill file name in {path:?}"));
+    }
+    Ok((dir, name))
+}
+
+fn validate_org_skill_files_value(files: &Value) -> Result<Vec<(String, String)>, String> {
+    let arr = files.as_array().ok_or("files must be an array of {path, content}")?;
+    if arr.len() > 50 {
+        return Err("Too many supporting files (max 50)".into());
+    }
+    let mut out = Vec::with_capacity(arr.len());
+    let mut seen = std::collections::HashSet::new();
+    for (i, item) in arr.iter().enumerate() {
+        let path = item
+            .get("path")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| format!("files[{i}] is missing path"))?;
+        let content = item
+            .get("content")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| format!("files[{i}] is missing content"))?;
+        validate_skill_file_path(path)?;
+        if !seen.insert(path.to_string()) {
+            return Err(format!("Duplicate supporting file path {path:?}"));
+        }
+        if content.len() > 128 * 1024 {
+            return Err(format!("Supporting file {path:?} exceeds 128 KiB limit"));
+        }
+        if content.contains('\0') {
+            return Err(format!("Supporting file {path:?} contains null bytes"));
+        }
+        out.push((path.to_string(), content.to_string()));
+    }
+    Ok(out)
+}
+
+fn reject_symlink(path: &std::path::Path) -> Result<(), String> {
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(format!("Refusing symlink at {}", path.display()));
+        }
+    }
+    Ok(())
+}
+
+fn ensure_dir_no_symlink(root: &std::path::Path, rel_parts: &[&str]) -> Result<std::path::PathBuf, String> {
+    reject_symlink(root)?;
+    let mut cur = root.to_path_buf();
+    for part in rel_parts {
+        cur.push(part);
+        reject_symlink(&cur)?;
+    }
+    std::fs::create_dir_all(&cur).map_err(|e| format!("Could not create {}: {e}", cur.display()))?;
+    Ok(cur)
 }
 
 /// La carpeta de Claude Code de la persona (skills, hooks, settings.json).
@@ -10931,14 +11290,14 @@ fn check_skill_upgrade(dir: &std::path::Path, name: &str, shipped: &str) -> Resu
 }
 
 fn check_all_skill_upgrades(dir: &std::path::Path) -> Result<(), String> {
-    for (name, shipped) in ALL_SKILLS {
+    for (name, shipped) in BUILTIN_SKILLS {
         check_skill_upgrade(dir, name, shipped)?;
     }
     Ok(())
 }
 
-/// Writes the shipped skills into `dir`, refusing to downgrade any newer copy on disk.
-fn install_skill(dir: &std::path::Path, dry_run: bool) -> Result<Value, String> {
+/// Writes the shipped built-in skills into `dir`, refusing to downgrade any newer copy on disk.
+fn install_builtin_skills_to_root(dir: &std::path::Path, dry_run: bool) -> Result<Value, String> {
     check_all_skill_upgrades(dir)?;
     let path = dir.join(WORK_SKILL_NAME).join("SKILL.md");
     let before = std::fs::read_to_string(&path).ok();
@@ -10958,21 +11317,30 @@ fn install_skill(dir: &std::path::Path, dry_run: bool) -> Result<Value, String> 
     if dry_run {
         return Ok(json!({ "wouldWrite": result, "dryRun": true }));
     }
-    std::fs::create_dir_all(path.parent().unwrap_or(dir))
-        .map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
+    reject_symlink(dir)?;
+    ensure_dir_no_symlink(dir, &[WORK_SKILL_NAME])?;
+    reject_symlink(&path)?;
     std::fs::write(&path, WORK_SKILL).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
     if let Ok(mut cache) = INSTALLED_SKILL_CACHE.lock() {
         *cache = None;
     }
     for (name, text) in EXTRA_SKILLS {
         let other = dir.join(name).join("SKILL.md");
-        std::fs::create_dir_all(other.parent().unwrap_or(dir))
-            .map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
+        if let Ok(existing) = std::fs::read_to_string(&other) {
+            if let (Some(local_v), Some(ship_v)) = (skill_version_for(name, &existing), skill_version_for(name, text)) {
+                if local_v > ship_v {
+                    continue;
+                }
+            }
+        }
+        ensure_dir_no_symlink(dir, &[name])?;
+        reject_symlink(&other)?;
         std::fs::write(&other, text).map_err(|e| format!("Could not write {}: {e}", other.display()))?;
     }
     Ok(result)
 }
 
+#[cfg(test)]
 fn collect_skill_paths(entry: &Value) -> Vec<String> {
     let mut paths = vec![];
     if let Some(p) = entry.get("path").and_then(|v| v.as_str()) {
@@ -10988,6 +11356,7 @@ fn collect_skill_paths(entry: &Value) -> Vec<String> {
     paths
 }
 
+#[cfg(test)]
 fn install_skills(dirs: &[std::path::PathBuf], dry_run: bool) -> Result<Value, String> {
     // Validate upgrade guards across all skills and targets before writing to any directory.
     for dir in dirs {
@@ -10995,7 +11364,7 @@ fn install_skills(dirs: &[std::path::PathBuf], dry_run: bool) -> Result<Value, S
     }
     let mut results = Vec::with_capacity(dirs.len());
     for dir in dirs {
-        results.push(install_skill(dir, dry_run)?);
+        results.push(install_builtin_skills_to_root(dir, dry_run)?);
     }
     if results.len() == 1 {
         return Ok(results.pop().unwrap());
@@ -11015,6 +11384,335 @@ fn install_skills(dirs: &[std::path::PathBuf], dry_run: bool) -> Result<Value, S
     out["targets"] = json!(results);
     out["paths"] = json!(all_paths);
     Ok(out)
+}
+
+/// Escribe la skill en `dir`. No pisa una copia más nueva.
+#[cfg(test)]
+fn install_skill(dir: &std::path::Path, dry_run: bool) -> Result<Value, String> {
+    install_builtin_skills_to_root(dir, dry_run)
+}
+
+fn remove_stale_skill_files(dir: &std::path::Path, expected_names: &std::collections::HashSet<&str>) -> Result<(), String> {
+    if !dir.exists() {
+        return Ok(());
+    }
+    reject_symlink(dir)?;
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("Could not read {}: {e}", dir.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("Could not read entry in {}: {e}", dir.display()))?;
+        let p = entry.path();
+        reject_symlink(&p)?;
+        if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+            if !expected_names.contains(name) && p.is_file() {
+                std::fs::remove_file(&p).map_err(|e| format!("Could not remove stale {}: {e}", p.display()))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn write_org_skill_to_root(
+    root: &std::path::Path,
+    slug: &str,
+    remote_version: u32,
+    remote_sha: &str,
+    rendered_md: &str,
+    files: &[(String, String)],
+    dry_run: bool,
+) -> Result<&'static str, String> {
+    validate_org_skill_slug(slug)?;
+    let skill_dir = root.join(slug);
+    let skill_md_path = skill_dir.join("SKILL.md");
+
+    // Reject symlinks before any read, existence check, or dry-run short-circuit.
+    reject_symlink(root)?;
+    reject_symlink(&skill_dir)?;
+    reject_symlink(&skill_md_path)?;
+    reject_symlink(&skill_dir.join("scripts"))?;
+    reject_symlink(&skill_dir.join("references"))?;
+    for (rel, _) in files {
+        validate_skill_file_path(rel)?;
+        reject_symlink(&skill_dir.join(rel))?;
+    }
+
+    let existing = std::fs::read_to_string(&skill_md_path).ok();
+    if let Some(ref text) = existing {
+        if let Some((local_v, local_sha)) = parse_org_skill_marker(slug, text) {
+            if local_v > remote_version {
+                return Ok("skipped_newer");
+            }
+            if local_v == remote_version && local_sha.as_deref() == Some(remote_sha) {
+                let all_files_present = files.iter().all(|(rel, _)| skill_dir.join(rel).is_file());
+                if all_files_present {
+                    return Ok("up_to_date");
+                }
+            }
+        }
+    }
+
+    if dry_run {
+        return Ok("would_write");
+    }
+
+    ensure_dir_no_symlink(root, &[slug])?;
+    reject_symlink(&skill_md_path)?;
+    std::fs::write(&skill_md_path, rendered_md)
+        .map_err(|e| format!("Could not write {}: {e}", skill_md_path.display()))?;
+
+    let mut expected_scripts = std::collections::HashSet::new();
+    let mut expected_refs = std::collections::HashSet::new();
+    for (rel, _) in files {
+        let (dir_name, file_name) = validate_skill_file_path(rel)?;
+        if dir_name == "scripts" {
+            expected_scripts.insert(file_name);
+        } else {
+            expected_refs.insert(file_name);
+        }
+    }
+    remove_stale_skill_files(&skill_dir.join("scripts"), &expected_scripts)?;
+    remove_stale_skill_files(&skill_dir.join("references"), &expected_refs)?;
+
+    for (rel, content) in files {
+        let (dir_name, file_name) = validate_skill_file_path(rel)?;
+        let sub_dir = ensure_dir_no_symlink(root, &[slug, dir_name])?;
+        let target = sub_dir.join(file_name);
+        reject_symlink(&target)?;
+        std::fs::write(&target, content)
+            .map_err(|e| format!("Could not write {}: {e}", target.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = if dir_name == "scripts" && content.starts_with("#!") {
+                0o755
+            } else {
+                0o644
+            };
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(mode))
+                .map_err(|e| format!("Could not set permissions on {}: {e}", target.display()))?;
+        }
+    }
+
+    Ok("written")
+}
+
+fn resolve_org_skill_sync_targets(cfg: &Cfg, args: &Value) -> Result<Vec<(String, Option<String>)>, String> {
+    if let Some(org_id) = arg_str(args, "orgId").filter(|s| !s.trim().is_empty()) {
+        return Ok(vec![(org_id, arg_str(args, "spaceId"))]);
+    }
+    if let Some(space_id) = arg_str(args, "spaceId").filter(|s| !s.trim().is_empty()) {
+        let map = api_get(cfg, &format!("/api/v1/context?spaceId={}&only=tree", urlencode(&space_id)))?;
+        let org_id = map
+            .pointer("/space/orgId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or("Could not resolve organization from spaceId")?
+            .to_string();
+        return Ok(vec![(org_id, Some(space_id))]);
+    }
+    if let Ok(repo) = work_repo(args) {
+        if let Ok(map) = api_get(cfg, &format!("/api/v1/context?repo={}&only=tree", urlencode(&repo))) {
+            if let Some(org_id) = map.pointer("/space/orgId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                let space_id = map.pointer("/space/id").and_then(Value::as_str).map(str::to_string);
+                return Ok(vec![(org_id.to_string(), space_id)]);
+            }
+        }
+    }
+    let orgs = api_get(cfg, "/api/v1/organizations/")?;
+    let list = orgs
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|o| o.get("role").and_then(Value::as_str).is_some_and(|r| !r.is_empty()))
+        .filter_map(|o| o.get("id").and_then(Value::as_str).map(str::to_string))
+        .collect::<Vec<_>>();
+    Ok(list.into_iter().map(|id| (id, None)).collect())
+}
+
+fn install_skills_to_roots(roots: &[std::path::PathBuf], cfg: Option<&Cfg>, args: &Value) -> Result<Value, String> {
+    let dry_run = arg_bool(args, "dryRun");
+    let mut builtin_results = Vec::with_capacity(roots.len());
+    for root in roots {
+        builtin_results.push(install_builtin_skills_to_root(root, dry_run)?);
+    }
+
+    let explicit_org_or_space = arg_str(args, "orgId").is_some() || arg_str(args, "spaceId").is_some();
+    let Some(cfg) = cfg else {
+        if explicit_org_or_space {
+            return Err("CAC_TOKEN is not set: cannot sync Organization Skills without authentication.".into());
+        }
+        return Ok(json!({
+            "dryRun": dry_run,
+            "roots": roots.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+            "builtin": builtin_results,
+            "orgSkills": [],
+        }));
+    };
+
+    let selected_slugs: Option<std::collections::HashSet<String>> = args
+        .get("slugs")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect());
+
+    let targets = resolve_org_skill_sync_targets(cfg, args)?;
+    let mut org_installed = Vec::new();
+    let mut org_skipped = Vec::new();
+    let mut org_up_to_date = Vec::new();
+    let mut org_would_write = Vec::new();
+
+    for (org_id, space_id) in targets {
+        let mut parts = Vec::new();
+        if let Some(ref sp) = space_id {
+            parts.push(format!("spaceId={}", urlencode(sp)));
+        }
+        let summaries = api_get(cfg, &format!("/api/v1/orgs/{}/skills{}", urlencode(&org_id), qs(parts)))?;
+        let Some(items) = summaries.as_array() else {
+            continue;
+        };
+        for item in items {
+            let Some(slug) = item.get("slug").and_then(Value::as_str) else {
+                continue;
+            };
+            if let Some(ref filter) = selected_slugs {
+                if !filter.contains(slug) {
+                    continue;
+                }
+            }
+            if !item.get("enabled").and_then(Value::as_bool).unwrap_or(true) {
+                continue;
+            }
+            validate_org_skill_slug(slug)?;
+            let detail = api_get(
+                cfg,
+                &format!("/api/v1/orgs/{}/skills/{}", urlencode(&org_id), urlencode(slug)),
+            )?;
+            let remote_version = detail
+                .get("version")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| format!("Org skill {slug:?} is missing version"))? as u32;
+            let remote_sha = detail
+                .get("renderedSha256")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("Org skill {slug:?} is missing renderedSha256"))?;
+            let rendered_md = detail
+                .get("renderedMarkdown")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("Org skill {slug:?} is missing renderedMarkdown"))?;
+            let files = match detail.get("files") {
+                Some(f) if !f.is_null() => validate_org_skill_files_value(f)?,
+                _ => Vec::new(),
+            };
+
+            for root in roots {
+                let status = write_org_skill_to_root(
+                    root,
+                    slug,
+                    remote_version,
+                    remote_sha,
+                    rendered_md,
+                    &files,
+                    dry_run,
+                )?;
+                let entry = json!({
+                    "slug": slug,
+                    "orgId": org_id,
+                    "version": remote_version,
+                    "sha256": remote_sha,
+                    "path": root.join(slug).join("SKILL.md").display().to_string(),
+                    "fileCount": files.len(),
+                });
+                match status {
+                    "written" => org_installed.push(entry),
+                    "skipped_newer" => org_skipped.push(entry),
+                    "up_to_date" => org_up_to_date.push(entry),
+                    "would_write" => org_would_write.push(entry),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    Ok(json!({
+        "dryRun": dry_run,
+        "roots": roots.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        "builtin": builtin_results,
+        "orgSkills": org_installed,
+        "orgSkillsUpToDate": org_up_to_date,
+        "orgSkillsSkipped": org_skipped,
+        "orgSkillsWouldWrite": org_would_write,
+    }))
+}
+
+fn install_skill_tool(cfg: Option<&Cfg>, args: &Value) -> Result<Value, String> {
+    let scope = arg_str(args, "scope").unwrap_or_else(|| "user".to_string());
+    let project_path = if scope == "project" {
+        Some(
+            arg_str(args, "path")
+                .unwrap_or_else(|| context_dir(args, original_dir(host(), std::env::var("OWD").ok()))),
+        )
+    } else {
+        arg_str(args, "path")
+    };
+    let roots = skill_roots_for(&scope, project_path.as_deref())?;
+    install_skills_to_roots(&roots, cfg, args)
+}
+
+fn check_org_skills_staleness_in_roots(map: &mut Value, roots: &[std::path::PathBuf]) {
+    let Some(skills) = map.get("orgSkills").and_then(Value::as_array).cloned() else {
+        return;
+    };
+    if skills.is_empty() || roots.is_empty() {
+        return;
+    }
+
+    let mut outdated = Vec::new();
+    for sk in skills {
+        let Some(slug) = sk.get("slug").and_then(Value::as_str) else {
+            continue;
+        };
+        let remote_v = sk.get("version").and_then(Value::as_u64).unwrap_or(1) as u32;
+        let remote_sha = sk.get("renderedSha256").and_then(Value::as_str).unwrap_or("");
+
+        let mut any_missing = false;
+        let mut any_outdated = false;
+        for root in roots {
+            let p = root.join(slug).join("SKILL.md");
+            match std::fs::read_to_string(&p) {
+                Err(_) => any_missing = true,
+                Ok(text) => match parse_org_skill_marker(slug, &text) {
+                    Some((local_v, _)) if local_v > remote_v => {}
+                    Some((local_v, Some(local_sha))) if local_v == remote_v && local_sha == remote_sha => {}
+                    _ => any_outdated = true,
+                },
+            }
+        }
+        if any_outdated || any_missing {
+            outdated.push(json!({
+                "slug": slug,
+                "status": if any_outdated { "outdated" } else { "missing" },
+                "remoteVersion": remote_v,
+                "remoteSha256": remote_sha,
+            }));
+        }
+    }
+
+    if !outdated.is_empty() {
+        let slugs: Vec<&str> = outdated
+            .iter()
+            .filter_map(|item| item.get("slug").and_then(Value::as_str))
+            .collect();
+        map["orgSkillsNotice"] = json!(format!(
+            "Organization skills are missing or outdated locally ({}). Ask the user and run install_skill to sync ~/.claude/skills and ~/.agents/skills.",
+            slugs.join(", ")
+        ));
+        map["outdatedOrgSkills"] = Value::Array(outdated);
+    }
+}
+
+fn check_org_skills_staleness(map: &mut Value, _args: &Value) {
+    if let Ok(roots) = skill_roots_for("user", None) {
+        check_org_skills_staleness_in_roots(map, &roots);
+    }
 }
 
 /// `install_listener`: lo mismo que `cac-mcp listen install`, sin escribir
@@ -11044,8 +11742,7 @@ fn call_local_tool(name: &str, args: &Value) -> Result<Value, String> {
         // Escribe un fichero fijo y conocido, con el texto que va dentro del
         // binario: ni la ruta ni el contenido los elige quien llama.
         "install_skill" => {
-            let dirs = skill_dirs().ok_or("Could not find the Claude Code config folder (no HOME).")?;
-            install_skills(&dirs, arg_bool(args, "dryRun"))
+            install_skill_tool(None, args)
         }
         // Igual que la skill: ficheros fijos con el texto que va en el
         // binario, y sus entradas en el settings.json sin tocar las demás.
@@ -15610,12 +16307,13 @@ mod tests {
         for t in tools.as_array().unwrap() {
             assert!(t["annotations"]["readOnlyHint"].is_boolean(), "{} sin annotations", t["name"]);
         }
-        for read in ["get_context", "search", "get_task", "list_incidents", "read_messages", "search_misses"] {
+        for read in ["get_context", "search", "get_task", "list_incidents", "read_messages", "search_misses", "list_org_skills", "get_org_skill"] {
             assert!(hint(read, "readOnlyHint"), "{read} no es lectura");
         }
-        for write in ["update_task", "record_decision", "remember", "get_attachment", "compress_pdf", "install_hooks"] {
+        for write in ["update_task", "record_decision", "remember", "get_attachment", "compress_pdf", "install_hooks", "upsert_org_skill"] {
             assert!(!hint(write, "readOnlyHint"), "{write} pasa por lectura");
         }
+        assert!(!hint("upsert_org_skill", "destructiveHint"));
         assert!(hint("delete_doc_page", "destructiveHint"));
         assert!(hint("write_doc_tab", "destructiveHint"));
         assert!(!hint("record_decision", "destructiveHint"), "apuntar algo no borra nada");
@@ -15903,8 +16601,9 @@ mod tests {
         assert_eq!(std::fs::read_to_string(d.join(BOARD_SKILL_NAME).join("SKILL.md")).unwrap(), BOARD_SKILL);
         assert_eq!(std::fs::read_to_string(d.join(WORKSTREAMS_SKILL_NAME).join("SKILL.md")).unwrap(), WORKSTREAMS_SKILL);
         assert!(WORKSTREAMS_SKILL.starts_with("---\nname: cac-workstreams\n"));
-        assert_eq!(out["also"].as_array().map(|a| a.len()), Some(6), "{out}");
-        assert_eq!(dry["wouldWrite"]["also"].as_array().map(|a| a.len()), Some(6), "{dry}");
+        assert_eq!(std::fs::read_to_string(d.join(UX_REVIEW_SKILL_NAME).join("SKILL.md")).unwrap(), UX_REVIEW_SKILL);
+        assert_eq!(out["also"].as_array().map(|a| a.len()), Some(7), "{out}");
+        assert_eq!(dry["wouldWrite"]["also"].as_array().map(|a| a.len()), Some(7), "{dry}");
         // Lo que la skill promete es lo que el MCP sabe hacer: las
         // herramientas que nombra existen, y los papeles son los del esquema.
         let defs = tool_defs();
@@ -15983,12 +16682,12 @@ mod tests {
         let dry = install_skills(&dirs, true).unwrap();
         assert_eq!(dry["dryRun"], json!(true));
         assert_eq!(dry["targets"].as_array().map(|a| a.len()), Some(2), "{dry}");
-        assert_eq!(dry["paths"].as_array().map(|a| a.len()), Some(14), "{dry}");
+        assert_eq!(dry["paths"].as_array().map(|a| a.len()), Some(16), "{dry}");
         assert!(!claude_dir.exists() && !agents_dir.exists(), "dryRun must not create directories");
 
         let paths: Vec<String> = dry["paths"].as_array().unwrap().iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
         for dir in [&claude_dir, &agents_dir] {
-            for name in [WORK_SKILL_NAME, CONSOLIDATE_SKILL_NAME, CATCH_UP_SKILL_NAME, LISTEN_SKILL_NAME, GOAL_SKILL_NAME, BOARD_SKILL_NAME, WORKSTREAMS_SKILL_NAME] {
+            for name in [WORK_SKILL_NAME, CONSOLIDATE_SKILL_NAME, CATCH_UP_SKILL_NAME, LISTEN_SKILL_NAME, GOAL_SKILL_NAME, BOARD_SKILL_NAME, WORKSTREAMS_SKILL_NAME, UX_REVIEW_SKILL_NAME] {
                 let p = dir.join(name).join("SKILL.md").display().to_string();
                 assert!(paths.contains(&p), "dryRun missing target path {p}");
             }
@@ -15996,9 +16695,10 @@ mod tests {
 
         let out = install_skills(&dirs, false).unwrap();
         assert_eq!(out["targets"].as_array().map(|a| a.len()), Some(2));
-        assert_eq!(out["paths"].as_array().map(|a| a.len()), Some(14));
+        assert_eq!(out["paths"].as_array().map(|a| a.len()), Some(16));
         for dir in [&claude_dir, &agents_dir] {
             assert_eq!(std::fs::read_to_string(dir.join(WORKSTREAMS_SKILL_NAME).join("SKILL.md")).unwrap(), WORKSTREAMS_SKILL);
+            assert_eq!(std::fs::read_to_string(dir.join(UX_REVIEW_SKILL_NAME).join("SKILL.md")).unwrap(), UX_REVIEW_SKILL);
             assert_eq!(std::fs::read_to_string(dir.join(WORK_SKILL_NAME).join("SKILL.md")).unwrap(), WORK_SKILL);
         }
 
@@ -17983,5 +18683,289 @@ mod tests {
             "knownVersions": { "p1": 123 }
         })).unwrap_err();
         assert!(err.contains("string"), "{err}");
+    }
+
+    #[test]
+    fn shipped_ux_review_skill_is_portable_english_and_versioned() {
+        assert!(UX_REVIEW_SKILL.starts_with("---\nname: cac-ux-review\n"));
+        assert_eq!(skill_version_for(UX_REVIEW_SKILL_NAME, UX_REVIEW_SKILL), Some(1));
+        assert!(UX_REVIEW_SKILL.contains("add_task_comment"));
+        assert!(!UX_REVIEW_SKILL.contains("Por atender"));
+    }
+
+    #[test]
+    fn install_skill_syncs_dual_roots_supporting_files_and_never_downgrades_org_skills() {
+        let base = skills_tmp("org-sync");
+        let claude_root = base.join("claude-skills");
+        let agents_root = base.join("agents-skills");
+        let roots = vec![claude_root.clone(), agents_root.clone()];
+
+        let sha_v2_a = "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111";
+        let sha_v2_b = "bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222";
+        let state_sha = std::sync::Arc::new(std::sync::Mutex::new(sha_v2_a.to_string()));
+        let state_sha_srv = state_sha.clone();
+
+        let (cfg, _) = fake_cac(move |_method, path, _body| {
+            let cur_sha = state_sha_srv.lock().unwrap().clone();
+            if path.starts_with("/api/v1/orgs/org-1/skills?") || path == "/api/v1/orgs/org-1/skills" {
+                json!([
+                    { "slug": "db-safe-change", "enabled": true, "version": 2, "renderedSha256": cur_sha },
+                    { "slug": "disabled-skill", "enabled": false, "version": 1, "renderedSha256": "cccc" }
+                ])
+            } else if path == "/api/v1/orgs/org-1/skills/db-safe-change" {
+                json!({
+                    "slug": "db-safe-change",
+                    "version": 2,
+                    "renderedSha256": cur_sha,
+                    "renderedMarkdown": format!("---\nname: db-safe-change\ndescription: >-\n  Safe DB check.\n---\n<!-- db-safe-change v2 sha256:{cur_sha} -->\n\n# Body\n"),
+                    "files": [
+                        { "path": "scripts/check.sh", "content": "#!/usr/bin/env bash\necho ok\n" },
+                        { "path": "references/guide.md", "content": "# Reference\n" }
+                    ]
+                })
+            } else {
+                json!({ "__status": 404, "error": "not-found" })
+            }
+        });
+
+        let args = json!({ "orgId": "org-1" });
+        let out = install_skills_to_roots(&roots, Some(&cfg), &args).unwrap();
+        assert_eq!(out["orgSkills"].as_array().unwrap().len(), 2);
+
+        for root in [&claude_root, &agents_root] {
+            assert!(root.join("cac-work").join("SKILL.md").is_file());
+            assert!(root.join("cac-ux-review").join("SKILL.md").is_file());
+            let skill_md = std::fs::read_to_string(root.join("db-safe-change").join("SKILL.md")).unwrap();
+            assert!(skill_md.contains(&format!("<!-- db-safe-change v2 sha256:{sha_v2_a} -->")));
+            let script_path = root.join("db-safe-change").join("scripts").join("check.sh");
+            let ref_path = root.join("db-safe-change").join("references").join("guide.md");
+            assert!(script_path.is_file());
+            assert!(ref_path.is_file());
+            assert!(!root.join("disabled-skill").exists());
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let script_mode = std::fs::metadata(&script_path).unwrap().permissions().mode() & 0o777;
+                let ref_mode = std::fs::metadata(&ref_path).unwrap().permissions().mode() & 0o777;
+                assert_eq!(script_mode, 0o755);
+                assert_eq!(ref_mode, 0o644);
+            }
+        }
+
+        // Same version + same sha stays up-to-date.
+        let again = install_skills_to_roots(&roots, Some(&cfg), &args).unwrap();
+        assert_eq!(again["orgSkillsUpToDate"].as_array().unwrap().len(), 2);
+        assert_eq!(again["orgSkills"].as_array().unwrap().len(), 0);
+
+        // Same version + different sha (e.g. referenced decision superseded) overwrites both roots!
+        *state_sha.lock().unwrap() = sha_v2_b.to_string();
+        let refreshed = install_skills_to_roots(&roots, Some(&cfg), &args).unwrap();
+        assert_eq!(refreshed["orgSkills"].as_array().unwrap().len(), 2);
+        let updated_md = std::fs::read_to_string(agents_root.join("db-safe-change").join("SKILL.md")).unwrap();
+        assert!(updated_md.contains(&format!("sha256:{sha_v2_b}")));
+
+        // Higher local version (v3 > server v2) must NEVER be downgraded.
+        let local_v3 = "---\nname: db-safe-change\n---\n<!-- db-safe-change v3 sha256:local -->\n\n# Local v3\n";
+        std::fs::write(claude_root.join("db-safe-change").join("SKILL.md"), local_v3).unwrap();
+        let after_local_v3 = install_skills_to_roots(&roots, Some(&cfg), &args).unwrap();
+        assert_eq!(after_local_v3["orgSkillsSkipped"].as_array().unwrap().len(), 1);
+        assert_eq!(std::fs::read_to_string(claude_root.join("db-safe-change").join("SKILL.md")).unwrap(), local_v3);
+
+        // Project scope resolves to <project>/.claude/skills and <project>/.agents/skills.
+        let proj_roots = skill_roots_for("project", Some(base.join("repo").to_str().unwrap())).unwrap();
+        assert_eq!(proj_roots, vec![base.join("repo/.claude/skills"), base.join("repo/.agents/skills")]);
+
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn org_skill_path_traversal_and_symlink_checks_block_unsafe_writes() {
+        let long_name = format!("scripts/{}", "a".repeat(129));
+        for bad in [
+            "../escape",
+            "/etc/passwd",
+            "scripts/../x.sh",
+            "scripts\\x.sh",
+            "scripts/sub/x.sh",
+            "other/x.md",
+            "scripts/.",
+            "scripts/check.",
+            "scripts/.bashrc",
+            "scripts/-rf",
+            " scripts/check.sh",
+            "scripts/check.sh ",
+            long_name.as_str(),
+        ] {
+            assert!(validate_skill_file_path(bad).is_err(), "expected {bad:?} to be rejected");
+        }
+        assert!(validate_skill_file_path("scripts/run.sh").is_ok());
+        assert!(validate_skill_file_path("references/rubric.md").is_ok());
+        assert!(validate_skill_file_path(&format!("scripts/{}", "a".repeat(128))).is_ok());
+
+        for bad_slug in ["cac-work", "cac-custom", "../bad", "BadSlug", "a--b"] {
+            assert!(validate_org_skill_slug(bad_slug).is_err(), "expected slug {bad_slug:?} to be rejected");
+        }
+
+        #[cfg(unix)]
+        {
+            let base = skills_tmp("symlink-guard");
+            let root = base.join("skills");
+            let outside = base.join("outside");
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::create_dir_all(&outside).unwrap();
+            std::os::unix::fs::symlink(&outside, root.join("evil-skill")).unwrap();
+            let err = write_org_skill_to_root(
+                &root,
+                "evil-skill",
+                1,
+                "deadbeef",
+                "---\nname: evil-skill\n---\n",
+                &[],
+                false,
+            )
+            .unwrap_err();
+            assert!(err.contains("symlink"), "{err}");
+
+            // Symlinked SKILL.md with a matching/newer version marker must still be rejected on dry_run and up_to_date.
+            let sym_md_skill = root.join("sym-md");
+            std::fs::create_dir_all(&sym_md_skill).unwrap();
+            let outside_md = outside.join("SKILL.md");
+            std::fs::write(&outside_md, "<!-- sym-md v5 sha256:deadbeef -->").unwrap();
+            std::os::unix::fs::symlink(&outside_md, sym_md_skill.join("SKILL.md")).unwrap();
+            for (ver, dry) in [(5, false), (5, true), (2, false)] {
+                let err = write_org_skill_to_root(
+                    &root,
+                    "sym-md",
+                    ver,
+                    "deadbeef",
+                    "---\nname: sym-md\n---\n",
+                    &[],
+                    dry,
+                )
+                .unwrap_err();
+                assert!(err.contains("symlink"), "ver={ver} dry={dry}: {err}");
+            }
+
+            // Symlinked scripts/ dir with a matching SKILL.md must be rejected even on dry_run and up_to_date.
+            let sym_scripts_skill = root.join("sym-scripts");
+            std::fs::create_dir_all(&sym_scripts_skill).unwrap();
+            std::fs::write(sym_scripts_skill.join("SKILL.md"), "<!-- sym-scripts v2 sha256:deadbeef -->").unwrap();
+            std::fs::write(outside.join("check.sh"), "#!/bin/sh\n").unwrap();
+            std::os::unix::fs::symlink(&outside, sym_scripts_skill.join("scripts")).unwrap();
+            let files = vec![("scripts/check.sh".to_string(), "#!/bin/sh\n".to_string())];
+            for dry in [true, false] {
+                let err = write_org_skill_to_root(
+                    &root,
+                    "sym-scripts",
+                    2,
+                    "deadbeef",
+                    "---\nname: sym-scripts\n---\n",
+                    &files,
+                    dry,
+                )
+                .unwrap_err();
+                assert!(err.contains("symlink"), "dry={dry}: {err}");
+            }
+
+            let _ = std::fs::remove_dir_all(base);
+        }
+    }
+
+    #[test]
+    fn org_skill_mcp_tools_and_context_staleness_notice() {
+        let base = skills_tmp("tools-staleness");
+        let r1 = base.join("claude-skills");
+        let r2 = base.join("agents-skills");
+        std::fs::create_dir_all(&r1).unwrap();
+        std::fs::create_dir_all(&r2).unwrap();
+
+        let (cfg, seen) = fake_cac(|method, path, body| match (method, path) {
+            ("GET", "/api/v1/orgs/org-1/skills") => json!([{ "slug": "ux-review", "version": 1 }]),
+            ("GET", "/api/v1/orgs/org-1/skills/ux-review") => json!({ "__status": 404, "error": "not-found" }),
+            ("POST", "/api/v1/orgs/org-1/skills") => json!({ "slug": body["slug"], "version": 1 }),
+            ("GET", "/api/v1/orgs/org-1/skills/existing-skill") => json!({ "slug": "existing-skill", "version": 1 }),
+            ("PUT", "/api/v1/orgs/org-1/skills/existing-skill") => json!({ "slug": "existing-skill", "version": 2 }),
+            _ => Value::Null,
+        });
+
+        let listed = call_tool(&cfg, "list_org_skills", &json!({ "orgId": "org-1" })).unwrap();
+        assert_eq!(listed.as_array().unwrap().len(), 1);
+
+        let created = call_tool(
+            &cfg,
+            "upsert_org_skill",
+            &json!({
+                "orgId": "org-1",
+                "slug": "ux-review",
+                "name": "UX Review",
+                "description": "Audit UI flows.",
+                "body": "# Steps",
+                "decisionIds": ["dec-1"],
+                "files": [{ "path": "references/rules.md", "content": "# Rules" }]
+            }),
+        )
+        .unwrap();
+        assert_eq!(created["version"], 1);
+
+        let updated = call_tool(
+            &cfg,
+            "upsert_org_skill",
+            &json!({
+                "orgId": "org-1",
+                "slug": "existing-skill",
+                "body": "# Updated",
+                "changeNote": "Bump"
+            }),
+        )
+        .unwrap();
+        assert_eq!(updated["version"], 2);
+        assert!(seen.lock().unwrap().iter().any(|(m, p, _)| m == "PUT" && p == "/api/v1/orgs/org-1/skills/existing-skill"));
+
+        // Reject unsafe files before hitting the server.
+        assert!(call_tool(
+            &cfg,
+            "upsert_org_skill",
+            &json!({
+                "orgId": "org-1",
+                "slug": "good-slug",
+                "name": "Good",
+                "description": "Desc",
+                "body": "Body",
+                "files": [{ "path": "../escape", "content": "x" }]
+            })
+        )
+        .is_err());
+
+        // Verify get_context `only` enum includes orgSkills.
+        let defs = tool_defs();
+        let ctx_only = tool(&defs, "get_context")["inputSchema"]["properties"]["only"]["items"]["enum"].as_array().unwrap();
+        assert!(ctx_only.iter().any(|v| v == "orgSkills"));
+
+        // Check get_context staleness detection across dual roots.
+        let mut map = json!({
+            "orgSkills": [
+                { "slug": "ux-review", "version": 2, "renderedSha256": "newhash" }
+            ]
+        });
+        check_org_skills_staleness_in_roots(&mut map, &[r1.clone(), r2.clone()]);
+        assert!(map["orgSkillsNotice"].as_str().unwrap().contains("install_skill"));
+        assert_eq!(map["outdatedOrgSkills"][0]["status"], "missing");
+
+        // Write outdated copy to r1 and current copy to r2 -> reports outdated.
+        std::fs::create_dir_all(r1.join("ux-review")).unwrap();
+        std::fs::create_dir_all(r2.join("ux-review")).unwrap();
+        std::fs::write(r1.join("ux-review/SKILL.md"), "<!-- ux-review v2 sha256:oldhash -->").unwrap();
+        std::fs::write(r2.join("ux-review/SKILL.md"), "<!-- ux-review v2 sha256:newhash -->").unwrap();
+        let mut map2 = json!({ "orgSkills": [{ "slug": "ux-review", "version": 2, "renderedSha256": "newhash" }] });
+        check_org_skills_staleness_in_roots(&mut map2, &[r1.clone(), r2.clone()]);
+        assert_eq!(map2["outdatedOrgSkills"][0]["status"], "outdated");
+
+        // Both roots current -> no notice emitted.
+        std::fs::write(r1.join("ux-review/SKILL.md"), "<!-- ux-review v2 sha256:newhash -->").unwrap();
+        let mut map3 = json!({ "orgSkills": [{ "slug": "ux-review", "version": 2, "renderedSha256": "newhash" }] });
+        check_org_skills_staleness_in_roots(&mut map3, &[r1, r2]);
+        assert!(map3.get("orgSkillsNotice").is_none());
+
+        let _ = std::fs::remove_dir_all(base);
     }
 }

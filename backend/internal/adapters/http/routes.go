@@ -56,6 +56,7 @@ func InitRoutes(db *gorm.DB) *chi.Mux {
 	accounts := NewAccountHandlerFor(db, hub, MailerFromEnv())
 	mountPublicAccountRoutes(r, accounts)
 	InitOrganizationRoutes(db, r, hub, accounts)
+	InitOrgSkillRoutes(db, r)
 	// Los servidores también: un deploy cuenta por el hub por dónde va.
 	// La GitHub App la comparten servidores (sigue cada deploy en GitHub) y sus
 	// propias rutas (webhooks y la pestaña de la org).
