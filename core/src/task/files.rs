@@ -272,6 +272,10 @@ impl Tasks {
         self.core.download_to(&path, target).await
     }
 
+    pub fn attachment_url(&self, attachment_id: &str) -> Result<String, ApiError> {
+        self.attachment_route(attachment_id)
+    }
+
     fn attachment_route(&self, attachment_id: &str) -> Result<String, ApiError> {
         let file = self.attachment(attachment_id)?;
         attachment_path(&file.url)

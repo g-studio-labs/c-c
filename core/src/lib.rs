@@ -95,6 +95,7 @@ pub mod voice;
 pub mod voice_ring;
 pub mod wall;
 pub mod workspace;
+pub mod zip;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -265,6 +266,9 @@ pub use voice_ring::{ring_clock, ring_tone_now};
 pub use voice::{
     disconnect_reason, join_names, DeviceChoices, person_initials, voice_error_phrase, voice_layout, voice_room_name, voice_status, voice_tiles, Publishing, ScreenSource, ScreenSources, StageItem, VideoSource, VoiceFocus, VoiceLayout, VoiceTile, IncomingRing, MeetToken, MeetingStart, MovedCall, OccupancyWatch, OutgoingRing, Voice, VoiceCaller, VoiceEngine, VoiceError, VoiceEvent, VoiceFuture,
     VoicePeer, VoicePhase, VoiceRecording, VoiceState, VoiceToken,
+};
+pub use zip::{
+    attachment_url_path, classify_zip_entry, filter_zip_entries, format_zip_bytes, is_zip_attachment, is_zip_file, markdown_link_label, safe_zip_download_name, zip_entry_path, zip_listing_path, ZipArchiveListing, ZipEntryClassification, ZipEntryInfo, ZipEntryKind, ZipTextPreview, ZIP_TEXT_PREVIEW_LIMIT_BYTES,
 };
 
 /// Con qué servidor habla el core y cómo se presenta.

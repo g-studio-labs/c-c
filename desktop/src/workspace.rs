@@ -157,8 +157,8 @@ struct NameField {
 /// repinta una vista cuando cambia algo que leyó. No hace falta suscribirse.
 pub struct Workspace {
     pub(crate) my_work: Entity<MyWorkView>,
-    docs: Entity<DocsView>,
-    notes: Entity<crate::notes::NotesView>,
+    pub(crate) docs: Entity<DocsView>,
+    pub(crate) notes: Entity<crate::notes::NotesView>,
     /// La tabla de toda la documentación: la pantalla de Documentación
     /// cuando no se lee nada.
     doc_index: Entity<crate::docs_module::DocIndexView>,
@@ -170,7 +170,7 @@ pub struct Workspace {
     /// «Resumen».
     overview: Entity<crate::overview::OverviewScreen>,
     /// El muro de feedback, en comunicación.
-    wall: Entity<crate::wall::WallView>,
+    pub(crate) wall: Entity<crate::wall::WallView>,
     /// La lista de comunicación: lo que el panel enseña mientras se está en
     /// ese módulo.
     pub(crate) comms: Entity<CommsView>,
@@ -247,6 +247,7 @@ pub struct Workspace {
     pub(crate) notice_prefs: Option<(Entity<crate::notice_prefs::PrefsDialog>, Subscription)>,
     /// El canal de un espacio o una lista, abierto desde su menú.
     channel_dialog: Option<(Entity<crate::channel_dialog::ChannelDialog>, Subscription)>,
+    zip: Option<(Entity<crate::zip_viewer::ZipViewer>, Subscription)>,
     /// Lo que dice el menú de la cuenta de lo último que se hizo desde él
     /// (la contraseña cambiada): esta app no tiene avisos flotantes.
     pub(crate) account_notice: Option<AccountNotice>,
@@ -328,6 +329,10 @@ impl Workspace {
         crate::links::on_open_goals(cx, move |goal, cx| {
             let _ = this.update(cx, |this, cx| this.open_goals(goal, cx));
         });
+        let this = cx.entity().downgrade();
+        crate::zip_viewer::on_open_zip(cx, move |url, file_name, window, cx| {
+            let _ = this.update(cx, |this, cx| this.open_zip(url, file_name, window, cx));
+        });
         let on_connect = [
             // Lo que sabe cambia desde otro hilo (mirar la máquina, instalar):
             // el punto del menú se repinta con ello.
@@ -402,8 +407,19 @@ impl Workspace {
             create_org: None,
             notice_prefs: None,
             channel_dialog: None,
+            zip: None,
             account_notice: None,
         }
+    }
+
+    fn open_zip(&mut self, url: String, file_name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let viewer = cx.new(|cx| crate::zip_viewer::ZipViewer::new(url, file_name, window, cx));
+        let sub = cx.subscribe(&viewer, |this, _, _: &crate::zip_viewer::ZipClosed, cx| {
+            this.zip = None;
+            cx.notify();
+        });
+        self.zip = Some((viewer, sub));
+        cx.notify();
     }
 
     /// Abre el buscador encima de todo, o lo cierra si ya estaba.
@@ -2645,6 +2661,7 @@ impl Render for Workspace {
         let notice_prefs = self.notice_prefs.as_ref().map(|(dialog, _)| dialog.clone());
         let channel_dialog = self.channel_dialog.as_ref().map(|(dialog, _)| dialog.clone());
         let audio_report = self.audio_report.as_ref().map(|(dialog, _)| dialog.clone());
+        let zip = self.zip.as_ref().map(|(viewer, _)| viewer.clone());
         // Un clic en el panel que lleva a otra cosa cierra la pantalla de al
         // lado; cambiar de organización no.
         if self.aside.is_some() {
@@ -2834,7 +2851,8 @@ impl Render for Workspace {
                     .children(lobby_card)
                     // Quien te llama, encima de todo, estés donde estés.
                     .children(incoming)
-                    .children(meeting_start),
+                    .children(meeting_start)
+                    .children(zip),
             )
     }
 }

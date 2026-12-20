@@ -95,6 +95,7 @@ mod voice_settings;
 mod voice_video;
 mod wall;
 mod workspace;
+mod zip_viewer;
 #[cfg(test)]
 mod testing;
 

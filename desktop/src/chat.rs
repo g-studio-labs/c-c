@@ -446,7 +446,7 @@ impl ChatView {
             this.update_in(cx, |this, window, cx| match link {
                 ThreadLink::Web { url } => cx.open_url(&url),
                 ThreadLink::File { path } => {
-                    let name = this.file_name(&path);
+                    let name = this.file_name(&path, cx);
                     this.open_file(path, name, window, cx);
                 }
                 ThreadLink::Recording { id } => cx.emit(OpenRecording { id }),
@@ -463,18 +463,38 @@ impl ChatView {
 
     /// Cómo se llama el fichero de esa ruta: como lo nombra el mensaje que
     /// lo cita.
-    fn file_name(&self, path: &str) -> String {
-        self.bodies
+    fn file_name(&self, path: &str, cx: &App) -> String {
+        if let Some(name) = self
+            .bodies
             .values()
             .flat_map(|body| body.parts.pictures.iter().chain(&body.parts.files))
             .find(|file| file.path == path && !file.name.trim().is_empty())
             .map(|file| file.name.clone())
-            .unwrap_or_else(|| path.rsplit('/').find(|part| !part.is_empty() && *part != "raw").unwrap_or("file").to_string())
+        {
+            return name;
+        }
+        let base_url = Backend::core(cx).base_url().to_string();
+        if let Some(name) = Backend::snapshot(cx)
+            .read(cx)
+            .thread
+            .messages
+            .iter()
+            .find_map(|msg| cac_core::markdown_link_label(&msg.body, path, &base_url))
+        {
+            return name;
+        }
+        path.rsplit('/').find(|part| !part.is_empty() && *part != "raw").unwrap_or("file").to_string()
     }
 
     /// Baja un fichero de un mensaje y lo abre con el programa del sistema
     /// que lo entiende. Su dirección pide sesión: lo baja el core.
     pub(crate) fn open_file(&mut self, path: String, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let base_url = Backend::core(cx).base_url().to_string();
+        if cac_core::is_zip_attachment(Some(&path), &name, &base_url)
+            && crate::zip_viewer::open_zip(path.clone(), name.clone(), window, cx)
+        {
+            return;
+        }
         let answer = Backend::ask(cx, move |core| async move {
             files::fetch_for_opening(&std::env::temp_dir(), &name, |target| async move { core.chat().save_file(&path, &target).await }).await
         });
@@ -913,7 +933,11 @@ impl ChatView {
             .items_center()
             .gap_2()
             .leading_xs()
-            .child(Icon::new(Lucide::Paperclip).size_3().flex_none().text_color(muted))
+            .child(if cac_core::is_zip_file(&file.name) {
+                Icon::new(Lucide::Archive).size_3().flex_none().text_color(theme.warning)
+            } else {
+                Icon::new(Lucide::Paperclip).size_3().flex_none().text_color(muted)
+            })
             .child(
                 div()
                     .id(SharedString::from(format!("thread-file-{}", file.path)))

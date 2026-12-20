@@ -408,6 +408,12 @@ impl ChannelTabsView {
 
     /// Baja un fichero de Multimedia y lo abre con el programa del sistema.
     fn open_media(&mut self, url: String, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let base_url = Backend::core(cx).base_url().to_string();
+        if cac_core::is_zip_attachment(Some(&url), &name, &base_url)
+            && crate::zip_viewer::open_zip(url.clone(), name.clone(), window, cx)
+        {
+            return;
+        }
         let answer = Backend::ask(cx, move |core| async move {
             files::fetch_for_opening(&std::env::temp_dir(), &name, |target| async move { core.chat().save_file(&url, &target).await }).await
         });
@@ -761,6 +767,7 @@ impl ChannelTabsView {
                 let meta = cac_core::row_meta(item.author_name.as_deref(), &item.posted_at, None, locale(cx), &zone);
                 let picture = match self.thumbs.get(&item.url) {
                     Some(Thumb::Ready(image)) => img(image.clone()).size_full().object_fit(ObjectFit::Cover).into_any_element(),
+                    _ if cac_core::is_zip_file(&item.file_name) => Icon::new(Lucide::Archive).size_5().text_color(theme.warning).into_any_element(),
                     _ => Icon::new(Lucide::Paperclip).size_5().text_color(muted).into_any_element(),
                 };
                 let (url, name, is_image) = (item.url.clone(), item.file_name.clone(), item.is_image());
