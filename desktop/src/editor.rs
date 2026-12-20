@@ -231,6 +231,7 @@ pub struct MarkdownEditor {
     placeholder: Option<SharedString>,
     fill: bool,
     menus: Option<MenuKinds>,
+    page_org: Option<String>,
     subpage: Option<crate::editor_menu::MakeSubpage>,
 }
 
@@ -238,7 +239,7 @@ impl MarkdownEditor {
     /// `prefix` nombra sus piezas: el campo es `<prefix>-input` y cada botón
     /// `<prefix>-bold`, `<prefix>-attach`…
     pub fn new(prefix: &'static str, state: &Entity<TextareaState>) -> Self {
-        Self { prefix, state: state.clone(), attach: None, take_files: None, attaching: false, placeholder: None, fill: false, menus: None, subpage: None }
+        Self { prefix, state: state.clone(), attach: None, take_files: None, attaching: false, placeholder: None, fill: false, menus: None, page_org: None, subpage: None }
     }
 
     /// Con esto la barra lleva el clip: lo que hace al pulsarlo, y qué se
@@ -272,6 +273,13 @@ impl MarkdownEditor {
     /// no abre ninguno.
     pub fn menus(mut self, kinds: MenuKinds) -> Self {
         self.menus = Some(kinds);
+        self
+    }
+
+    /// Scopes `[[` doc page autocomplete to `org_id` via `GET /api/v1/docs/pages`.
+    pub fn doc_page_org(mut self, org_id: impl Into<String>) -> Self {
+        let org_id = org_id.into();
+        self.page_org = (!org_id.trim().is_empty()).then_some(org_id);
         self
     }
 
@@ -338,7 +346,10 @@ impl RenderOnce for MarkdownEditor {
         let menu = self.menus.map(|kinds| {
             let field = self.state.clone();
             let subpage = self.subpage.clone();
-            window.use_keyed_state(SharedString::from(format!("{prefix}-menu")), cx, move |_, cx| EditorMenu::new(&field, kinds, subpage, true, cx))
+            let page_org = self.page_org.clone();
+            let entity = window.use_keyed_state(SharedString::from(format!("{prefix}-menu")), cx, move |_, cx| EditorMenu::new(&field, kinds, subpage, true, cx));
+            entity.update(cx, |menu, _| menu.configure(kinds, page_org));
+            entity
         });
         let (for_keys, for_enter) = (self.state.clone(), self.state.clone());
         let (menu_enter, menu_escape, menu_up, menu_down, menu_tab) = (menu.clone(), menu.clone(), menu.clone(), menu.clone(), menu.clone());

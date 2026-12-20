@@ -55,6 +55,8 @@ pub struct EditorMenu {
     field: Entity<TextareaState>,
     kinds: MenuKinds,
     subpage: Option<MakeSubpage>,
+    /// When set, `[[` queries `/api/v1/docs/pages` scoped to this organization.
+    page_org: Option<String>,
     /// La lista sale junto al cursor, y no donde la ponga quien la usa.
     at_caret: bool,
     key: Option<Key>,
@@ -77,7 +79,20 @@ impl EditorMenu {
                 this.refresh(cx);
             }
         });
-        Self { field: field.clone(), kinds, subpage, at_caret, key: None, rows: Vec::new(), answered: false, highlighted: 0, dismissed: None, serial: 0, scroll: ScrollHandle::new(), _change: change }
+        Self { field: field.clone(), kinds, subpage, page_org: None, at_caret, key: None, rows: Vec::new(), answered: false, highlighted: 0, dismissed: None, serial: 0, scroll: ScrollHandle::new(), _change: change }
+    }
+
+    /// Updates menu permissions and org scope when task visibility or audience toggles change.
+    pub fn configure(&mut self, kinds: MenuKinds, page_org: Option<String>) {
+        if self.kinds == kinds && self.page_org == page_org {
+            return;
+        }
+        self.kinds = kinds;
+        self.page_org = page_org;
+        self.key = None;
+        self.rows.clear();
+        self.answered = false;
+        self.serial += 1;
     }
 
     fn written(&self, cx: &App) -> (String, usize) {
@@ -126,6 +141,12 @@ impl EditorMenu {
     /// Las filas de `[[` y `#` salen de la búsqueda del servidor, que sólo
     /// contesta con dos letras; con menos, no se ofrece nada.
     fn search(&mut self, kind: MenuKind, query: String, cx: &mut Context<Self>) {
+        if kind == MenuKind::Page {
+            if let Some(org_id) = self.page_org.clone().filter(|id| !id.is_empty()) {
+                self.search_org_doc_pages(org_id, query, cx);
+                return;
+            }
+        }
         if !search_ready(&query) {
             self.rows.clear();
             self.answered = false;
@@ -163,6 +184,46 @@ impl EditorMenu {
                 if kind == MenuKind::Page && this.subpage.is_some() && !typed.is_empty() && !this.rows.iter().any(|row| row.title.to_lowercase() == typed.to_lowercase()) {
                     this.rows.push(Row { title: format!("{}: “{typed}”", tr(cx, "work:notes.newPage")), detail: String::new(), pick: Pick::NewNote(typed.to_string()) });
                 }
+                this.answered = true;
+                this.highlighted = 0;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn search_org_doc_pages(&mut self, org_id: String, query: String, cx: &mut Context<Self>) {
+        self.answered = false;
+        let serial = self.serial;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DEBOUNCE).await;
+            let Ok(current) = this.update(cx, |this, _| this.serial == serial) else { return };
+            if !current {
+                return;
+            }
+            let asked = query.clone();
+            let answer = cx.update(|cx| Backend::ask(cx, move |core| async move { core.tasks().search_doc_pages(&org_id, &asked).await }));
+            let Ok(result) = answer.await else { return };
+            this.update(cx, |this, cx| {
+                if this.serial != serial {
+                    return;
+                }
+                let untitled = tr(cx, "work:docs.untitled");
+                let hits = result.unwrap_or_default();
+                this.rows = hits
+                    .into_iter()
+                    .take(cac_core::MENU_LIMIT)
+                    .filter_map(|hit| {
+                        let href = cac_core::canonical_doc_page_url(&hit.owner_kind, &hit.owner_id, &hit.id, &hit.url);
+                        if href.is_empty() {
+                            return None;
+                        }
+                        let title = if hit.title.trim().is_empty() { untitled.clone() } else { hit.title };
+                        let link = MenuLink { title: title.clone(), place: hit.path.clone(), href };
+                        Some(Row { title, detail: hit.path, pick: Pick::Link(link) })
+                    })
+                    .collect();
                 this.answered = true;
                 this.highlighted = 0;
                 cx.notify();
@@ -298,7 +359,7 @@ impl Render for EditorMenu {
             let cursor = geometry.cursor_bounds().origin;
             point(cursor.x - px(4.), cursor.y + geometry.scroll_offset().y + geometry.line_height() + px(4.))
         });
-        let list = div().id("editor-menu").flex().flex_col().p_1().max_h(px(220.)).overflow_y_scroll().track_scroll(&self.scroll).rounded(radius).border_1().border_color(border).bg(popover).shadow_lg();
+        let list = div().id("editor-menu").test_support().flex().flex_col().p_1().max_h(px(220.)).overflow_y_scroll().track_scroll(&self.scroll).rounded(radius).border_1().border_color(border).bg(popover).shadow_lg();
         // Junto al cursor: anclada a la ventana y diferida, para que no la
         // recorte la caja ni la tape lo que viene después.
         let place = move |list: AnyElement| match caret {
@@ -313,6 +374,7 @@ impl Render for EditorMenu {
         place(list.children(self.rows.iter().cloned().enumerate().map(|(at, row)| {
             div()
                 .id(SharedString::from(format!("editor-menu-{at}")))
+                .test_support()
                 .when(at == highlighted, |this| this.bg(hover))
                 .flex()
                 .items_center()

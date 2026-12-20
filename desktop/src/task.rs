@@ -13,8 +13,8 @@
 //! pintura. Cada cambio se le pide al core, que es quien sabe qué mandar.
 
 use cac_core::{
-    ApiError, Choice, MentionMenu, MentionPerson, SheetBlocker, SheetComment, SheetFile, SheetSubtask, SheetTag, TaskAttachment, TaskSheet,
-    PRIORITIES,
+    ApiError, Choice, DocPageHit, MentionMenu, MentionPerson, MenuKinds, SheetBlocker, SheetComment, SheetDocPage, SheetFile,
+    SheetOutboundMessage, SheetSubtask, SheetTag, TaskAttachment, TaskSheet, PRIORITIES,
 };
 use chrono::NaiveDate;
 use gpui_kit::assets::IconName as Lucide;
@@ -164,6 +164,14 @@ pub struct TaskView {
     commits_open: bool,
     pr_url: Entity<InputState>,
     _pr_entered: Subscription,
+    /// Task ID for which the "+ Link page" picker is open.
+    linking_page: Option<String>,
+    page_search: Entity<InputState>,
+    _page_search_changed: Subscription,
+    page_hits: Vec<DocPageHit>,
+    page_search_serial: u64,
+    page_searching: bool,
+    page_search_answered: bool,
     /// Hay ficheros subiendo para citarlos, y en cuál de las cajas: treinta
     /// megas tardan, y un clip quieto parece no haber hecho nada.
     citing: Option<Draft>,
@@ -280,6 +288,13 @@ impl TaskView {
                 this.link_pr(window, cx);
             }
         });
+        let page_placeholder = tr(cx, "work:task.docPages.search");
+        let page_search = cx.new(|cx| InputState::new(window, cx).placeholder(page_placeholder));
+        let page_search_changed = cx.subscribe_in(&page_search, window, |this, _, event: &InputEvent, _, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.refresh_page_search(cx);
+            }
+        });
         let title_input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, TITLE_ROWS));
         // Salir del campo guarda: el `onBlur={saveTitle}` de la app de
         // siempre. Enter y Escape salen de él, cada uno a su manera.
@@ -321,6 +336,13 @@ impl TaskView {
             commits_open: false,
             pr_url,
             _pr_entered: pr_entered,
+            linking_page: None,
+            page_search,
+            _page_search_changed: page_search_changed,
+            page_hits: Vec::new(),
+            page_search_serial: 0,
+            page_searching: false,
+            page_search_answered: false,
             citing: None,
             thumbs: Thumbs::default(),
             viewer: None,
@@ -527,8 +549,34 @@ impl TaskView {
     /// que adjunta citando en ella y lo que se le suelte o se le pegue.
     fn render_draft(&self, prefix: &'static str, draft: Draft, cx: &mut Context<Self>) -> MarkdownEditor {
         let (choose, take) = (cx.entity().downgrade(), cx.entity().downgrade());
-        MarkdownEditor::new(prefix, self.draft(draft))
+        let tasks = Backend::core(cx).tasks();
+        let can_edit = tasks.can_edit_open();
+        let doc_links = match draft {
+            Draft::Description => tasks.doc_links_allowed(false),
+            Draft::Comment => tasks.doc_links_allowed(self.internal),
+            Draft::CommentEdit => {
+                let internal = self.editing_comment.as_deref().is_some_and(|comment_id| {
+                    Backend::snapshot(cx)
+                        .read(cx)
+                        .task
+                        .detail
+                        .as_ref()
+                        .and_then(|detail| detail.comments.iter().find(|comment| comment.id == comment_id))
+                        .is_some_and(|comment| comment.visibility == "internal")
+                });
+                tasks.doc_links_allowed(internal)
+            }
+        };
+        let org_id = Backend::snapshot(cx)
+            .read(cx)
+            .task
+            .detail
+            .as_ref()
+            .map(|detail| detail.task.org_id.clone())
+            .unwrap_or_default();
+        let editor = MarkdownEditor::new(prefix, self.draft(draft))
             .attaching(self.citing == Some(draft))
+            .menus(MenuKinds { slash: false, page: doc_links, card: can_edit })
             .attach(
                 move |window, cx| {
                     let _ = choose.update(cx, |this, cx| this.attach_to(draft, window, cx));
@@ -536,7 +584,12 @@ impl TaskView {
                 move |files, window, cx| {
                     let _ = take.update(cx, |this, cx| this.cite_files(draft, files, window, cx));
                 },
-            )
+            );
+        if doc_links && !org_id.is_empty() {
+            editor.doc_page_org(org_id)
+        } else {
+            editor
+        }
     }
 
     /// Sigue un enlace de lo que se lee en la tarea. El de un fichero suyo
@@ -551,6 +604,9 @@ impl TaskView {
                 self.open_file(file.id, file.file_name, window, cx);
             }
         } else {
+            if matches!(Backend::core(cx).app_link(url), cac_core::AppLink::Doc { .. }) {
+                Backend::core(cx).tasks().close();
+            }
             crate::links::open(url, cx);
         }
     }
@@ -1371,6 +1427,434 @@ impl TaskView {
             .when(!git.branches.is_empty(), |this| this.child(branches))
             .children(commits)
             .test_support()
+    }
+
+    pub(crate) fn start_linking_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(task_id) = Self::open_task_id(cx) else { return };
+        self.linking_page = Some(task_id);
+        self.page_hits.clear();
+        self.page_search_answered = false;
+        self.page_search.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.focus(window, cx);
+        });
+        self.refresh_page_search(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_linking_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.linking_page = None;
+        self.page_hits.clear();
+        self.page_search_serial += 1;
+        self.page_searching = false;
+        self.page_search_answered = false;
+        self.page_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn refresh_page_search(&mut self, cx: &mut Context<Self>) {
+        let Some(task_id) = self.linking_page.clone() else { return };
+        let org_id = Backend::snapshot(cx)
+            .read(cx)
+            .task
+            .detail
+            .as_ref()
+            .filter(|detail| detail.task.id == task_id)
+            .map(|detail| detail.task.org_id.clone())
+            .unwrap_or_default();
+        if org_id.is_empty() {
+            return;
+        }
+        let query = self.page_search.read(cx).value().to_string();
+        self.page_search_serial += 1;
+        let serial = self.page_search_serial;
+        self.page_searching = true;
+        cx.notify();
+        let answer = Backend::ask(cx, move |core| async move { core.tasks().search_doc_pages(&org_id, &query).await });
+        cx.spawn(async move |this, cx| {
+            let Ok(result) = answer.await else { return };
+            this.update(cx, |this, cx| {
+                if this.page_search_serial != serial || this.linking_page.as_deref() != Some(task_id.as_str()) {
+                    return;
+                }
+                this.page_searching = false;
+                this.page_search_answered = true;
+                this.page_hits = result.unwrap_or_default();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn link_doc_page(&mut self, page: DocPageHit, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_linking_page(window, cx);
+        self.save(
+            "work:task.docPages.errLink",
+            move |core| async move { core.tasks().link_doc_page(&page).await },
+            |_, _, _| {},
+            window,
+            cx,
+        );
+    }
+
+    pub(crate) fn unlink_doc_page(&mut self, page_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.save(
+            "work:task.docPages.errUnlink",
+            move |core| async move { core.tasks().unlink_doc_page(&page_id).await },
+            |_, _, _| {},
+            window,
+            cx,
+        );
+    }
+
+    fn render_doc_pages(&self, sheet: &TaskSheet, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (muted, foreground, border, soft, hover, radius) =
+            (theme.muted_foreground, theme.foreground, theme.border, theme.muted, crate::theme::ghost_hover(cx), theme.radius);
+        let linking = sheet.can_link_doc_pages && self.linking_page.as_deref() == Some(sheet.id.as_str());
+
+        let chips = (!sheet.doc_pages.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_1p5()
+                .children(sheet.doc_pages.iter().map(|page| self.render_doc_page_chip(page, cx)))
+        });
+
+        let picker = linking.then(|| {
+            let untitled = tr(cx, "work:docs.untitled");
+            let unlinked_hits: Vec<DocPageHit> = self
+                .page_hits
+                .iter()
+                .filter(|hit| !sheet.doc_pages.iter().any(|linked| linked.page_id == hit.id))
+                .cloned()
+                .collect();
+            let list = if !unlinked_hits.is_empty() {
+                div()
+                    .id("task-doc-page-hits")
+                    .flex()
+                    .flex_col()
+                    .max_h(px(200.))
+                    .overflow_y_scroll()
+                    .rounded(radius)
+                    .border_1()
+                    .border_color(border)
+                    .bg(soft.opacity(0.35))
+                    .p_1()
+                    .children(unlinked_hits.into_iter().map(|hit| {
+                        let title = if hit.title.trim().is_empty() { untitled.clone() } else { hit.title.clone() };
+                        let path = hit.path.clone();
+                        let row_id = SharedString::from(format!("task-doc-page-hit-{}", hit.id));
+                        div()
+                            .id(row_id)
+                            .test_support()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .px_2()
+                            .py_1()
+                            .rounded(px(4.))
+                            .leading_sm()
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(hover))
+                            .on_click(cx.listener(move |this, _, window, cx| this.link_doc_page(hit.clone(), window, cx)))
+                            .child(div().min_w_0().truncate().text_color(foreground).child(title))
+                            .when(!path.is_empty(), |this| {
+                                this.child(div().flex_none().max_w(px(180.)).truncate().leading_xs().text_color(muted).child(path))
+                            })
+                    }))
+                    .into_any_element()
+            } else if self.page_search_answered && !self.page_searching {
+                div()
+                    .id("task-doc-page-empty")
+                    .test_support()
+                    .px_2()
+                    .py_1()
+                    .leading_xs()
+                    .text_color(muted)
+                    .child(tr(cx, "work:task.docPages.noMatches"))
+                    .into_any_element()
+            } else {
+                div().into_any_element()
+            };
+
+            div()
+                .id("task-doc-page-picker")
+                .test_support()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                    this.cancel_linking_page(window, cx);
+                    cx.stop_propagation();
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(div().id("task-doc-page-search").flex_1().min_w_0().child(Input::new(&self.page_search)).test_support())
+                        .child(
+                            Button::new("task-doc-page-picker-cancel")
+                                .ghost()
+                                .xsmall()
+                                .h_7()
+                                .px_2p5()
+                                .label(tr(cx, "work:task.cancel"))
+                                .on_click(cx.listener(|this, _, window, cx| this.cancel_linking_page(window, cx))),
+                        ),
+                )
+                .child(list)
+        });
+
+        div()
+            .id("task-doc-pages")
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(section_title(tr(cx, "work:task.docPages.title"), cx))
+                    .when(sheet.can_link_doc_pages && !linking, |this| {
+                        this.child(
+                            section_action("task-link-doc-page", tr(cx, "work:task.docPages.link"), cx)
+                                .on_click(cx.listener(|this, _, window, cx| this.start_linking_page(window, cx)))
+                                .test_support(),
+                        )
+                    }),
+            )
+            .children(chips)
+            .children(picker)
+    }
+
+    fn render_doc_page_chip(&self, page: &SheetDocPage, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (muted, foreground, border, soft, hover) =
+            (theme.muted_foreground, theme.foreground, theme.border, theme.muted, crate::theme::ghost_hover(cx));
+        let tooltip = if page.path.is_empty() { page.title.clone() } else { format!("{} › {}", page.path, page.title) };
+        let open_url = page.url.clone();
+        let page_id = page.page_id.clone();
+        let unlink_hint = cac_core::text_with(locale(cx), "work:task.docPages.unlink", &[("title", &page.title)]);
+        div()
+            .id(SharedString::from(format!("task-doc-page-{}", page.page_id)))
+            .test_support()
+            .flex()
+            .items_center()
+            .gap_1()
+            .max_w_full()
+            .px_2()
+            .py_1()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(border)
+            .bg(soft.opacity(0.45))
+            .leading_xs()
+            .child(
+                div()
+                    .id(SharedString::from(format!("task-doc-page-open-{}", page.page_id)))
+                    .aria_label(page.title.clone())
+                    .test_support()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .rounded(px(4.))
+                    .when(!open_url.is_empty(), |this| {
+                        this.cursor_pointer().hover(move |style| style.bg(hover)).on_click(move |_, _, cx| {
+                            Backend::core(cx).tasks().close();
+                            crate::links::open(&open_url, cx);
+                        })
+                    })
+                    .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                    .child(Icon::new(Lucide::FileText).size_3p5().flex_none().text_color(muted))
+                    .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(foreground).child(page.title.clone()))
+                    .when(!page.path.is_empty(), |this| {
+                        this.child(div().min_w_0().truncate().text_color(muted).child(format!("· {}", page.path)))
+                    }),
+            )
+            .when(page.removable, |this| {
+                this.child(
+                    div()
+                        .id(SharedString::from(format!("task-doc-page-remove-{}", page.page_id)))
+                        .test_support()
+                        .flex_none()
+                        .p_0p5()
+                        .rounded(px(4.))
+                        .text_color(muted)
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(hover).text_color(foreground))
+                        .on_click(cx.listener(move |this, _, window, cx| this.unlink_doc_page(page_id.clone(), window, cx)))
+                        .child(Icon::new(Lucide::X).size_3())
+                        .tooltip(move |window, cx| Tooltip::new(unlink_hint.clone()).build(window, cx)),
+                )
+            })
+    }
+
+    fn render_outbound_messages(&self, messages: &[SheetOutboundMessage], cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (muted, foreground, border, primary, soft) =
+            (theme.muted_foreground, theme.foreground, theme.border, theme.primary, theme.muted);
+        let mono = theme.mono_font_family.clone();
+        div()
+            .id("task-outbound-messages")
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(Icon::new(Lucide::Send).size_3p5().text_color(muted))
+                    .child(section_title(format!("{} ({})", tr(cx, "work:task.outbound.title"), messages.len()), cx)),
+            )
+            .child(div().flex().flex_col().gap_2().children(messages.iter().map(|message| {
+                let code = message.request_code.clone();
+                let dest_el = match message.destination_url.clone() {
+                    Some(url) => {
+                        let tip = url.clone();
+                        div()
+                            .id(SharedString::from(format!("outbound-dest-link-{code}")))
+                            .aria_label(message.destination.clone())
+                            .test_support()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(primary)
+                            .cursor_pointer()
+                            .hover(|style| style.underline())
+                            .on_click(move |_, _, cx| cx.open_url(&url))
+                            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                            .child(message.destination.clone())
+                            .child(Icon::new(Lucide::ExternalLink).size_3().flex_none())
+                            .into_any_element()
+                    }
+                    None => div()
+                        .id(SharedString::from(format!("outbound-dest-text-{code}")))
+                        .aria_label(message.destination.clone())
+                        .test_support()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(foreground)
+                        .child(message.destination.clone())
+                        .into_any_element(),
+                };
+                let sent_el = match message.sent_url.clone() {
+                    Some(url) => {
+                        let tip = url.clone();
+                        let label = tr(cx, "work:task.outbound.sentLink");
+                        div()
+                            .id(SharedString::from(format!("outbound-sent-link-{code}")))
+                            .aria_label(label.clone())
+                            .test_support()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(primary)
+                            .cursor_pointer()
+                            .hover(|style| style.underline())
+                            .on_click(move |_, _, cx| cx.open_url(&url))
+                            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                            .child(label)
+                            .child(Icon::new(Lucide::ExternalLink).size_3().flex_none())
+                            .into_any_element()
+                    }
+                    None => {
+                        let label = tr(cx, "work:task.outbound.pendingSend");
+                        div()
+                            .id(SharedString::from(format!("outbound-pending-{code}")))
+                            .aria_label(label.clone())
+                            .test_support()
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(border)
+                            .text_size(px(11.))
+                            .text_color(muted)
+                            .child(label)
+                            .into_any_element()
+                    }
+                };
+                div()
+                    .id(SharedString::from(format!("outbound-message-{code}")))
+                    .test_support()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(border)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .leading_xs()
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("outbound-code-{code}")))
+                                    .aria_label(message.request_code.clone())
+                                    .test_support()
+                                    .px_1p5()
+                                    .py_0p5()
+                                    .rounded(px(4.))
+                                    .bg(soft)
+                                    .font_family(mono.clone())
+                                    .text_size(px(11.))
+                                    .text_color(muted)
+                                    .child(message.request_code.clone()),
+                            )
+                            .child(dest_el)
+                            .child(div().ml_auto().flex().items_center().gap_2().child(sent_el)),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("outbound-text-{code}")))
+                            .aria_label(message.final_text.clone())
+                            .test_support()
+                            .p_2p5()
+                            .rounded(px(4.))
+                            .bg(soft.opacity(0.6))
+                            .leading_xs()
+                            .text_color(foreground)
+                            .child(message.final_text.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .leading_xs()
+                            .text_color(muted)
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("outbound-approved-{code}")))
+                                    .aria_label(message.approved_line.clone())
+                                    .test_support()
+                                    .child(message.approved_line.clone()),
+                            )
+                            .children(message.sent_line.as_ref().map(|line| {
+                                div()
+                                    .id(SharedString::from(format!("outbound-sent-at-{code}")))
+                                    .aria_label(line.clone())
+                                    .test_support()
+                                    .ml_auto()
+                                    .child(line.clone())
+                            })),
+                    )
+            })))
     }
 
     /// Marca o desmarca una línea del checklist.
@@ -3211,6 +3695,9 @@ impl TaskView {
             // Se comenta en la conversación; las notas de agentes son suyas.
             .when(thread == Thread::Talk, |this| this.child(self.render_composer(sheet.client_reads, sheet.no_reporter, cx)));
 
+        let doc_pages = (!sheet.doc_pages.is_empty() || sheet.can_link_doc_pages).then(|| self.render_doc_pages(&sheet, cx));
+        let outbound_messages = (!sheet.outbound_messages.is_empty()).then(|| self.render_outbound_messages(&sheet.outbound_messages, cx));
+
         // Cada bloque va en su card: el fondo oscuro sólo se ve entre ellas.
         let (card_bg, card_border) = (cx.theme().group_box, border);
         let card = move || div().flex().flex_col().gap_4().p_4().rounded_lg().border_1().border_color(card_border).bg(card_bg);
@@ -3224,13 +3711,14 @@ impl TaskView {
             .child(title)
             .children(problem.map(|phrase| div().id("task-problem").aria_label(phrase.clone()).leading_sm().text_color(danger).child(phrase).test_support()))
             // «Dónde quedó» y la descripción van seguidas, en la misma card.
-            .child(card().gap_2().child(handoff).child(description))
+            .child(card().gap_2().child(handoff).child(description).children(doc_pages))
             .children(attachments.map(|attachments| card().child(attachments)))
             .children(reported.map(|reported| card().child(reported)))
             .children(telemetry.map(|telemetry| card().child(telemetry)))
             .children(decisions.map(|decisions| card().child(decisions)))
             .child(card().child(subtasks))
             .children(development)
+            .children(outbound_messages.map(|section| card().child(section)))
             .child(card().child(thread_section))
     }
 }
@@ -3580,6 +4068,8 @@ mod tests {
         let mut noted = note;
         noted["id"] = json!("noted");
         detail["comments"] = json!([said, noted]);
+        detail["pages"] = json!([]);
+        detail["outboundMessages"] = json!([]);
         detail["task"]["id"] = json!(id);
         detail
     }
@@ -6991,6 +7481,293 @@ mod tests {
         open_first_task(window, cx);
         assert!(on_screen(window, "task-attachments", cx) && on_screen(window, "task-file-a1", cx));
         assert!(on_screen(window, "task-link-pr", cx));
+        stop(cx);
+    }
+
+    #[gpui_kit::test]
+    fn linked_doc_pages_render_chips_navigate_and_link_unlink_for_writers(cx: &mut TestAppContext) {
+        let server = server();
+        let mut initial = detail("t1");
+        initial["task"]["projectId"] = json!("");
+        initial["task"]["visibility"] = json!("internal");
+        initial["task"]["description"] = json!("See [Old Name](/tasks?doc=space:a&page=pg1)");
+        initial["pages"] = json!([{
+            "pageId": "pg1",
+            "title": "Live Runbook",
+            "ownerKind": "space",
+            "ownerId": "a",
+            "path": "Platform › Guides",
+            "url": "/tasks?doc=space:a&page=pg1"
+        }]);
+
+        let mut linked = initial.clone();
+        linked["task"]["description"] = json!("See [Old Name](/tasks?doc=space:a&page=pg1)\n\n[Deploy Guide](/tasks?doc=space:a&page=pg2)");
+        linked["pages"] = json!([
+            initial["pages"][0].clone(),
+            {
+                "pageId": "pg2",
+                "title": "Deploy Guide",
+                "ownerKind": "space",
+                "ownerId": "a",
+                "path": "Platform › Deploys",
+                "url": "/tasks?doc=space:a&page=pg2"
+            }
+        ]);
+
+        let unlinked = initial.clone();
+
+        server.mount(Mock::given(method("GET")).and(path("/api/v1/tasks/t1")).respond_with(ok(initial)).with_priority(1));
+        server.mount(
+            Mock::given(method("GET"))
+                .and(path("/api/v1/docs/space/a"))
+                .respond_with(ok(json!({ "ownerKind": "space", "ownerId": "a", "tabs": [], "pages": 1 }))),
+        );
+        server.mount(
+            Mock::given(method("GET"))
+                .and(path("/api/v1/docs/space/a/pages"))
+                .respond_with(ok(json!([{ "id": "pg1", "title": "Live Runbook", "subpages": 0 }]))),
+        );
+        server.mount(
+            Mock::given(method("GET"))
+                .and(path("/api/v1/docs/space/a/pages/pg1"))
+                .respond_with(ok(json!({
+                    "page": { "id": "pg1", "title": "Live Runbook", "body": "# Live Runbook" },
+                    "backlinks": []
+                }))),
+        );
+        server.mount(
+            Mock::given(method("GET"))
+                .and(path("/api/v1/docs/pages"))
+                .and(wiremock::matchers::query_param("orgId", "o1"))
+                .respond_with(ok(json!([
+                    {
+                        "id": "pg1",
+                        "title": "Live Runbook",
+                        "ownerKind": "space",
+                        "ownerId": "a",
+                        "ownerName": "Platform",
+                        "path": "Platform › Guides",
+                        "url": "/tasks?doc=space:a&page=pg1"
+                    },
+                    {
+                        "id": "pg2",
+                        "title": "Deploy Guide",
+                        "ownerKind": "space",
+                        "ownerId": "a",
+                        "ownerName": "Platform",
+                        "path": "Platform › Deploys",
+                        "url": "/tasks?doc=space:a&page=pg2"
+                    }
+                ]))),
+        );
+        server.mount(
+            Mock::given(method("PATCH"))
+                .and(path("/api/v1/tasks/t1"))
+                .and(wiremock::matchers::body_json(json!({
+                    "description": "See [Old Name](/tasks?doc=space:a&page=pg1)\n\n[Deploy Guide](/tasks?doc=space:a&page=pg2)"
+                })))
+                .respond_with(ok(linked)),
+        );
+        server.mount(
+            Mock::given(method("PATCH"))
+                .and(path("/api/v1/tasks/t1"))
+                .and(wiremock::matchers::body_json(json!({
+                    "description": "See [Old Name](/tasks?doc=space:a&page=pg1)"
+                })))
+                .respond_with(ok(unlinked)),
+        );
+
+        let window = open(&server, cx);
+        open_first_task(window, cx);
+        wait_until(cx, "writer controls load", |cx| on_screen(window, "task-link-doc-page", cx));
+
+        assert!(on_screen(window, "task-doc-page-pg1", cx));
+        assert!(on_screen(window, "task-doc-page-remove-pg1", cx));
+
+        // Clicking the chip navigates to the doc page in the native workspace.
+        click(window, "task-doc-page-open-pg1", cx);
+        wait_until(cx, "task closes and doc page opens", |cx| {
+            !on_screen(window, "task-page", cx)
+                && cx.update(|cx| {
+                    let docs = &Backend::snapshot(cx).read(cx).docs;
+                    docs.target.as_ref().map(|t| t.id.as_str()) == Some("a") && docs.page_id.as_deref() == Some("pg1")
+                })
+        });
+
+        // Re-open task and link a second page using the picker.
+        cx.update(|cx| Backend::run(cx, |core| async move { core.tasks().open("t1").await }));
+        wait_until(cx, "task reopens", |cx| on_screen(window, "task-link-doc-page", cx));
+        click(window, "task-link-doc-page", cx);
+        wait_until(cx, "picker shows pg2 hit", |cx| on_screen(window, "task-doc-page-hit-pg2", cx));
+        assert!(!on_screen(window, "task-doc-page-hit-pg1", cx), "already-linked page should be excluded from picker");
+
+        click(window, "task-doc-page-hit-pg2", cx);
+        wait_until(cx, "pg2 chip renders after link", |cx| on_screen(window, "task-doc-page-pg2", cx));
+
+        // Unlink pg2 using the chip remove button.
+        click(window, "task-doc-page-remove-pg2", cx);
+        wait_until(cx, "pg2 chip disappears after unlink", |cx| !on_screen(window, "task-doc-page-pg2", cx));
+        assert_eq!(patches(&server).len(), 2);
+        stop(cx);
+    }
+
+    #[gpui_kit::test]
+    fn doc_page_picker_hides_for_viewers_and_double_bracket_respects_client_boundary(cx: &mut TestAppContext) {
+        // 1. Read-only viewer sees chips but no link or remove actions.
+        let viewer_server = server();
+        viewer_server.mount(
+            Mock::given(method("GET"))
+                .and(path("/api/v1/organizations/"))
+                .respond_with(ok(json!([{
+                    "id": "o1", "name": "G Studio", "slug": "g", "role": "viewer",
+                    "memberCount": 2, "createdAt": "2026-06-09T12:00:00Z", "timezone": "",
+                }])))
+                .with_priority(1),
+        );
+        let mut viewer_detail = detail("t1");
+        viewer_detail["task"]["projectId"] = json!("");
+        viewer_detail["task"]["visibility"] = json!("internal");
+        viewer_detail["task"]["description"] = json!("See [Live Runbook](/tasks?doc=space:a&page=pg1)");
+        viewer_detail["pages"] = json!([{
+            "pageId": "pg1",
+            "title": "Live Runbook",
+            "ownerKind": "space",
+            "ownerId": "a",
+            "path": "Platform",
+            "url": "/tasks?doc=space:a&page=pg1"
+        }]);
+        viewer_server.mount(Mock::given(method("GET")).and(path("/api/v1/tasks/t1")).respond_with(ok(viewer_detail)).with_priority(1));
+
+        let window = open(&viewer_server, cx);
+        open_first_task(window, cx);
+        wait_until(cx, "org role loads", |cx| cx.update(|cx| Backend::snapshot(cx).read(cx).orgs.current().is_some()));
+        assert!(on_screen(window, "task-doc-page-pg1", cx));
+        assert!(!on_screen(window, "task-link-doc-page", cx));
+        assert!(!on_screen(window, "task-doc-page-remove-pg1", cx));
+        stop(cx);
+        cx.update_window(window, |_, window, _| window.remove_window()).unwrap();
+
+        // 2. Client-visible task disables [[ in public comment and enables it when switched to internal note.
+        let writer_server = server();
+        let mut client_detail = detail("t1");
+        client_detail["task"]["projectId"] = json!("p1");
+        client_detail["task"]["visibility"] = json!("public");
+        writer_server.mount(Mock::given(method("GET")).and(path("/api/v1/tasks/t1")).respond_with(ok(client_detail)).with_priority(1));
+        writer_server.mount(
+            Mock::given(method("GET"))
+                .and(path("/api/v1/docs/pages"))
+                .and(wiremock::matchers::query_param("orgId", "o1"))
+                .respond_with(ok(json!([{
+                    "id": "pg1",
+                    "title": "Live Runbook",
+                    "ownerKind": "space",
+                    "ownerId": "a",
+                    "ownerName": "Platform",
+                    "path": "Platform",
+                    "url": "/tasks?doc=space:a&page=pg1"
+                }]))),
+        );
+
+        let (window, view) = open_with_view(&writer_server, cx);
+        open_first_task(window, cx);
+        wait_until(cx, "org loads", |cx| cx.update(|cx| Backend::snapshot(cx).read(cx).orgs.current().is_some()));
+        assert!(!on_screen(window, "task-link-doc-page", cx), "client-visible task must not allow linking into description");
+
+        // Typing [[ in public comment composer must NOT open the page picker.
+        click(window, "comment-input", cx);
+        type_more(window, "[[Li", cx);
+        cx.executor().advance_clock(std::time::Duration::from_millis(250));
+        cx.run_until_parked();
+        assert!(!on_screen(window, "editor-menu", cx), "public comment on client task must not offer [[ doc pages");
+        assert!(writer_server.queries("/api/v1/docs/pages").is_empty());
+
+        // Switching to internal note enables [[ and clicking the result inserts the markdown link.
+        with_view(window, &view, cx, |view, window, cx| {
+            view.set_internal(true, cx);
+            view.comment.update(cx, |input, cx| input.set_value("", window, cx));
+        });
+        click(window, "comment-input", cx);
+        type_more(window, "[[Li", cx);
+        cx.executor().advance_clock(std::time::Duration::from_millis(250));
+        cx.run_until_parked();
+        wait_until(cx, "[[ menu opens on internal note", |cx| on_screen(window, "editor-menu-0", cx));
+        click(window, "editor-menu-0", cx);
+        let typed_comment = cx.update(|cx| view.read(cx).comment.read(cx).value().to_string());
+        assert_eq!(typed_comment, "[Live Runbook](/tasks?doc=space:a&page=pg1) ");
+        stop(cx);
+    }
+
+    #[gpui_kit::test]
+    fn outbound_messages_hide_when_empty_and_validate_external_urls(cx: &mut TestAppContext) {
+        // 1. Empty outboundMessages hides the section.
+        let empty_server = server();
+        let mut without_outbound = detail("t1");
+        without_outbound["outboundMessages"] = json!([]);
+        empty_server.mount(Mock::given(method("GET")).and(path("/api/v1/tasks/t1")).respond_with(ok(without_outbound)).with_priority(1));
+        let window = open(&empty_server, cx);
+        open_first_task(window, cx);
+        assert!(!on_screen(window, "task-outbound-messages", cx));
+        stop(cx);
+        cx.update_window(window, |_, window, _| window.remove_window()).unwrap();
+
+        // 2. Multiple outbound messages render with strict URL validation.
+        let server = server();
+        let mut with_outbound = detail("t1");
+        with_outbound["outboundMessages"] = json!([
+            {
+                "requestCode": "req-safe1",
+                "destination": "Basecamp thread",
+                "destinationUrl": "https://3.basecamp.com/1/buckets/2/messages/9",
+                "finalText": "Exact approved message 1",
+                "edited": true,
+                "approvedBy": "Ana Ruiz",
+                "approvedAt": "2026-11-14T20:17:40Z",
+                "sentUrl": "https://3.basecamp.com/1/buckets/2/messages/9#__recording_10",
+                "sentAt": "2026-11-14T20:20:00Z"
+            },
+            {
+                "requestCode": "req-unsafe",
+                "destination": "Unsafe Target",
+                "destinationUrl": "javascript:alert(1)",
+                "finalText": "Exact approved message 2",
+                "edited": false,
+                "approvedBy": "Bea Gil",
+                "approvedAt": "2026-11-14T20:25:00Z",
+                "sentUrl": "data:text/html,<script>alert(1)</script>",
+                "sentAt": "2026-11-14T20:30:00Z"
+            }
+        ]);
+        server.mount(Mock::given(method("GET")).and(path("/api/v1/tasks/t1")).respond_with(ok(with_outbound)).with_priority(1));
+
+        let window = open(&server, cx);
+        open_first_task(window, cx);
+
+        assert!(on_screen(window, "task-outbound-messages", cx));
+        crate::testing::reveal(window, "task-scroll", "outbound-message-req-safe1", cx);
+        assert!(on_screen(window, "outbound-message-req-safe1", cx));
+        assert_eq!(label_of(window, "outbound-text-req-safe1", cx), "Exact approved message 1");
+
+        // Safe links are clickable and open externally.
+        assert!(on_screen(window, "outbound-dest-link-req-safe1", cx));
+        assert!(on_screen(window, "outbound-sent-link-req-safe1", cx));
+        click(window, "outbound-dest-link-req-safe1", cx);
+        assert_eq!(cx.opened_url().as_deref(), Some("https://3.basecamp.com/1/buckets/2/messages/9"));
+        click(window, "outbound-sent-link-req-safe1", cx);
+        assert_eq!(cx.opened_url().as_deref(), Some("https://3.basecamp.com/1/buckets/2/messages/9#__recording_10"));
+
+        // Unsafe javascript: / data: URLs never render clickable links and fall back to plain text / pending badge.
+        crate::testing::reveal(window, "task-scroll", "outbound-message-req-unsafe", cx);
+        assert!(on_screen(window, "outbound-message-req-unsafe", cx));
+        assert_eq!(label_of(window, "outbound-text-req-unsafe", cx), "Exact approved message 2");
+        assert!(!on_screen(window, "outbound-dest-link-req-unsafe", cx));
+        assert!(!on_screen(window, "outbound-sent-link-req-unsafe", cx));
+        assert!(on_screen(window, "outbound-dest-text-req-unsafe", cx));
+        assert!(on_screen(window, "outbound-pending-req-unsafe", cx));
+
+        let previous = cx.opened_url();
+        click(window, "outbound-dest-text-req-unsafe", cx);
+        click(window, "outbound-pending-req-unsafe", cx);
+        assert_eq!(cx.opened_url(), previous, "clicking unsafe outbound items must not open a URL");
         stop(cx);
     }
 }

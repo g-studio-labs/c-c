@@ -1863,3 +1863,142 @@ async fn a_server_refusal_for_open_subtasks_is_said_with_what_the_task_now_shows
         cac_core::text(cac_core::Locale::Es, "work:task.errMoveList")
     );
 }
+
+#[tokio::test]
+async fn doc_page_search_and_task_link_unlink_respect_org_and_client_boundaries() {
+    let rig = rig().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/organizations/"))
+        .respond_with(ok(json!([{
+            "id": "o1", "name": "Org 1", "slug": "o1", "role": "member",
+            "memberCount": 2, "createdAt": "2026-06-09T12:00:00Z", "timezone": "",
+        }])))
+        .mount(&rig.server)
+        .await;
+    rig.core.orgs().load().await;
+
+    let mut initial = detail("t1", "Internal task", "pending", "", "internal");
+    initial["task"]["orgId"] = json!("o1");
+    initial["task"]["description"] = json!("Initial notes");
+
+    let mut linked = initial.clone();
+    linked["task"]["description"] = json!("Initial notes\n\n[Runbook](/tasks?doc=space:sp1&page=pg-1)");
+    linked["pages"] = json!([{
+        "pageId": "pg-1",
+        "title": "Runbook",
+        "ownerKind": "space",
+        "ownerId": "sp1",
+        "path": "Platform › Ops",
+        "url": "/tasks?doc=space:sp1&page=pg-1"
+    }]);
+
+    let mut unlinked = initial.clone();
+    unlinked["pages"] = json!([]);
+
+    Mock::given(method("GET")).and(path("/api/v1/tasks/t1")).respond_with(ok(initial.clone())).mount(&rig.server).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/docs/pages"))
+        .and(query_param("orgId", "o1"))
+        .and(query_param("q", "Runbook"))
+        .respond_with(ok(json!([{
+            "id": "pg-1",
+            "title": "Runbook",
+            "ownerKind": "space",
+            "ownerId": "sp1",
+            "ownerName": "Platform",
+            "path": "Platform › Ops",
+            "url": "/tasks?doc=space:sp1&page=pg-1"
+        }])))
+        .mount(&rig.server)
+        .await;
+    Mock::given(method("PATCH"))
+        .and(path("/api/v1/tasks/t1"))
+        .and(body_json(json!({ "description": "Initial notes\n\n[Runbook](/tasks?doc=space:sp1&page=pg-1)" })))
+        .respond_with(ok(linked))
+        .mount(&rig.server)
+        .await;
+    Mock::given(method("PATCH"))
+        .and(path("/api/v1/tasks/t1"))
+        .and(body_json(json!({ "description": "Initial notes" })))
+        .respond_with(ok(unlinked))
+        .mount(&rig.server)
+        .await;
+
+    rig.core.tasks().open("t1").await;
+    let hits = rig.core.tasks().search_doc_pages("o1", "Runbook").await.unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].title, "Runbook");
+
+    rig.core.tasks().link_doc_page(&hits[0]).await.unwrap();
+    let sheet_after_link = rig.core.tasks().sheet(cac_core::Locale::En).unwrap();
+    assert_eq!(sheet_after_link.doc_pages.len(), 1);
+    assert_eq!(sheet_after_link.doc_pages[0].title, "Runbook");
+    assert!(sheet_after_link.doc_pages[0].removable);
+    assert!(sheet_after_link.can_link_doc_pages);
+
+    rig.core.tasks().unlink_doc_page("pg-1").await.unwrap();
+    let sheet_after_unlink = rig.core.tasks().sheet(cac_core::Locale::En).unwrap();
+    assert!(sheet_after_unlink.doc_pages.is_empty());
+
+    // Client-visible task refuses linking a doc page into description.
+    let mut public_task = detail("t-pub", "Public task", "pending", "p1", "public");
+    public_task["task"]["orgId"] = json!("o1");
+    Mock::given(method("GET")).and(path("/api/v1/tasks/t-pub")).respond_with(ok(public_task)).mount(&rig.server).await;
+    rig.core.tasks().open("t-pub").await;
+    let public_sheet = rig.core.tasks().sheet(cac_core::Locale::En).unwrap();
+    assert!(!public_sheet.can_link_doc_pages);
+    assert!(!rig.core.tasks().doc_links_allowed(false));
+    assert!(rig.core.tasks().doc_links_allowed(true));
+    assert!(rig.core.tasks().link_doc_page(&hits[0]).await.is_err());
+
+    // Read-only viewer cannot link or unlink doc pages.
+    Mock::given(method("GET"))
+        .and(path("/api/v1/organizations/"))
+        .respond_with(ok(json!([{
+            "id": "o1", "name": "Org 1", "slug": "o1", "role": "viewer",
+            "memberCount": 2, "createdAt": "2026-06-09T12:00:00Z", "timezone": "",
+        }])))
+        .with_priority(1)
+        .mount(&rig.server)
+        .await;
+    rig.core.orgs().load().await;
+    rig.core.tasks().open("t1").await;
+    let viewer_sheet = rig.core.tasks().sheet(cac_core::Locale::En).unwrap();
+    assert!(!viewer_sheet.can_link_doc_pages);
+    assert!(rig.core.tasks().link_doc_page(&hits[0]).await.is_err());
+    assert!(rig.core.tasks().unlink_doc_page("pg-1").await.is_err());
+}
+
+#[tokio::test]
+async fn can_edit_open_does_not_inherit_current_org_role_for_foreign_task() {
+    let rig = rig().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/organizations/"))
+        .respond_with(ok(json!([{
+            "id": "org-own", "name": "Own Org", "slug": "own", "role": "member",
+            "memberCount": 2, "createdAt": "2026-06-09T12:00:00Z", "timezone": "",
+        }])))
+        .mount(&rig.server)
+        .await;
+    rig.core.orgs().load().await;
+    assert_eq!(rig.core.orgs().state().current().map(|org| org.id.as_str()), Some("org-own"));
+
+    let mut foreign = detail("t-foreign", "Foreign task", "pending", "", "internal");
+    foreign["task"]["orgId"] = json!("org-foreign");
+    foreign["task"]["description"] = json!("See [Runbook](/tasks?doc=space:sp9&page=pg-9)");
+    foreign["pages"] = json!([{
+        "pageId": "pg-9",
+        "title": "Runbook",
+        "ownerKind": "space",
+        "ownerId": "sp9",
+        "path": "Foreign",
+        "url": "/tasks?doc=space:sp9&page=pg-9"
+    }]);
+    Mock::given(method("GET")).and(path("/api/v1/tasks/t-foreign")).respond_with(ok(foreign)).mount(&rig.server).await;
+
+    rig.core.tasks().open("t-foreign").await;
+    assert!(!rig.core.tasks().can_edit_open());
+    let sheet = rig.core.tasks().sheet(cac_core::Locale::En).unwrap();
+    assert!(!sheet.can_link_doc_pages);
+    assert!(!sheet.doc_pages[0].removable);
+}
