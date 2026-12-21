@@ -681,7 +681,7 @@ func (s *BasecampService) LinkProject(orgID, userID string, projectID int64, spa
 	// Volver a enlazar no deshace lo que se eligió del proyecto; la lista solo
 	// vale en el mismo espacio.
 	if old != nil {
-		p.NoMirror = old.NoMirror
+		p.MirrorTasks = old.MirrorTasks
 		if old.SpaceID == spaceID {
 			p.ListID = old.ListID
 		}
@@ -714,8 +714,8 @@ func (s *BasecampService) SetProjectSettings(orgID string, projectID int64, req 
 		}
 		set["list_id"] = *req.ListID
 	}
-	if req.NoMirror != nil {
-		set["no_mirror"] = *req.NoMirror
+	if req.MirrorTasks != nil {
+		set["mirror_tasks"] = *req.MirrorTasks
 	}
 	if len(set) == 0 {
 		return p, nil
