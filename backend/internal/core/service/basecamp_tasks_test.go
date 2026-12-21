@@ -739,8 +739,8 @@ func TestAProjectChoosesItsListAndCanSkipMirrorTasks(t *testing.T) {
 		t.Fatalf("re-linking lost the chosen list: %+v", task)
 	}
 
-	on := true
-	if _, err := f.svc.SetProjectSettings("org-1", bcProject, domain.BasecampProjectSettingsRequest{NoMirror: &on}); err != nil {
+	off := false
+	if _, err := f.svc.SetProjectSettings("org-1", bcProject, domain.BasecampProjectSettingsRequest{MirrorTasks: &off}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.svc.LinkProject("org-1", "u-ana", bcProject, "sp-1"); err != nil {
@@ -753,6 +753,23 @@ func TestAProjectChoosesItsListAndCanSkipMirrorTasks(t *testing.T) {
 	f.deliver(t, todoEvent(502, domain.BasecampTodoCreated, 6003, bcClient))
 	if f.taskOf(t, 6003) != nil || f.countItems(t) != before {
 		t.Fatal("a project that does not mirror still made a task")
+	}
+	if got := f.inbox.of("u-ana"); len(got) != 1 {
+		t.Fatalf("whoever linked the project should hear it once, got %v", kinds(got))
+	}
+}
+
+// command-and-control-700: a freshly linked project makes no task per to-do;
+// the to-do reaches whoever linked the project as one notice, and the team
+// files it under a deliverable task.
+func TestAFreshlyLinkedProjectDoesNotMirrorTodos(t *testing.T) {
+	f := newUnmirroredBasecampFixture(t)
+	before := f.countItems(t)
+	f.inbox.reset()
+	f.setTodo(bcNewTodo, "Revisar el checkout", "", bcBob)
+	f.deliver(t, todoEvent(600, domain.BasecampTodoCreated, bcNewTodo, bcClient))
+	if f.taskOf(t, bcNewTodo) != nil || f.countItems(t) != before {
+		t.Fatal("a project that was never set to mirror made a task")
 	}
 	if got := f.inbox.of("u-ana"); len(got) != 1 {
 		t.Fatalf("whoever linked the project should hear it once, got %v", kinds(got))

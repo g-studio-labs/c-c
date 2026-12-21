@@ -194,7 +194,7 @@ func (h *BasecampHandler) LinkProject(w http.ResponseWriter, r *http.Request) {
 	SendResult(w, http.StatusOK, domain.APIResponse[*domain.BasecampProject]{Success: true, Data: p})
 }
 
-// ProjectSettings: `PATCH …/basecamp/projects/{projectId}` con `{listId?, noMirror?}`, admin.
+// ProjectSettings: `PATCH …/basecamp/projects/{projectId}` con `{listId?, mirrorTasks?}`, admin.
 func (h *BasecampHandler) ProjectSettings(w http.ResponseWriter, r *http.Request) {
 	orgID, ok := scopeOrg(w, r, domain.OrgRoleAdmin)
 	if !ok {

@@ -109,10 +109,11 @@ type BasecampProject struct {
 	// ListID: la lista del espacio donde caen las tareas que trae este proyecto.
 	// Vacío (o una lista que ya no es del espacio): la primera del espacio.
 	ListID string `gorm:"type:varchar(36);not null;default:''" json:"listId"`
-	// NoMirror: este proyecto no crea tarea por cada to-do (command-and-control-700).
-	// Al revés de «mirror» a propósito: con `default:true`, GORM guardaría `true`
-	// donde la fila pide `false`.
-	NoMirror bool `gorm:"not null;default:false" json:"noMirror"`
+	// MirrorTasks: este proyecto crea una tarea por cada to-do. Apagado por
+	// defecto (command-and-control-700): los equipos agrupan to-dos en tareas de
+	// entregable, y una tarea por to-do les llena el tablero; sin espejo, el
+	// to-do llega como aviso. La columna vieja `no_mirror` queda sin uso.
+	MirrorTasks bool `gorm:"not null;default:false" json:"mirrorTasks"`
 }
 
 func (BasecampProject) TableName() string { return "basecamp_projects" }
@@ -525,8 +526,8 @@ type LinkBasecampProjectRequest struct {
 // BasecampProjectSettingsRequest: `PATCH …/basecamp/projects/{projectId}`. Lo
 // ausente no se toca; `listId` vacío vuelve a la primera lista del espacio.
 type BasecampProjectSettingsRequest struct {
-	ListID   *string `json:"listId" validate:"omitempty,max=36"`
-	NoMirror *bool   `json:"noMirror"`
+	ListID      *string `json:"listId" validate:"omitempty,max=36"`
+	MirrorTasks *bool   `json:"mirrorTasks"`
 }
 
 // MatchBasecampPersonRequest: `PUT …/basecamp/people/{personId}`. Lleva uno

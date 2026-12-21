@@ -131,8 +131,8 @@ func (s *BasecampService) taskFor(proj *domain.BasecampProject, ev domain.Baseca
 		}
 		return it, false, err
 	}
-	// Un proyecto que no espeja no crea tarea: cae en el aviso de «sin tarea».
-	if proj.NoMirror {
+	// Sin espejo (lo normal) no se crea tarea: cae en el aviso de «sin tarea».
+	if !proj.MirrorTasks {
 		return nil, false, nil
 	}
 	listID := proj.ListID

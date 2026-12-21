@@ -390,7 +390,20 @@ func (f *bcFixture) clock() time.Time { return f.now }
 
 // newBasecampFixture: org-1 con Ana (admin), Bob y Carla; el espacio sp-1 con
 // la tarea t-1 (de Ana y Bob); Basecamp conectado y el proyecto 42 enlazado.
+// newBasecampFixture links a project that mirrors to-dos as tasks, the
+// behaviour most Basecamp tests exercise; newUnmirroredBasecampFixture keeps
+// the default a fresh link gets.
 func newBasecampFixture(t *testing.T) *bcFixture {
+	t.Helper()
+	f := newUnmirroredBasecampFixture(t)
+	on := true
+	if _, err := f.svc.SetProjectSettings("org-1", bcProject, domain.BasecampProjectSettingsRequest{MirrorTasks: &on}); err != nil {
+		t.Fatalf("mirror tasks: %v", err)
+	}
+	return f
+}
+
+func newUnmirroredBasecampFixture(t *testing.T) *bcFixture {
 	t.Helper()
 	t.Setenv("REPORTS_KEK", base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
 	db := basecampDB(t)
