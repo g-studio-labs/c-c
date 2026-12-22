@@ -75,6 +75,7 @@ pub mod platform;
 pub mod platform;
 pub(crate) mod person;
 mod drafts;
+pub use drafts::CommentDraft;
 mod kept_writing;
 pub mod pkce;
 pub mod prefs;
@@ -389,7 +390,7 @@ pub(crate) struct Inner {
     /// get it back.
     pub(crate) kept_writing: Mutex<Vec<kept_writing::KeptWriting>>,
     /// Lo escrito sin mandar, por persona y sitio: ver `drafts.rs`.
-    pub(crate) drafts: Mutex<std::collections::HashMap<(String, String), String>>,
+    pub(crate) drafts: Mutex<std::collections::HashMap<(String, String), CommentDraft>>,
 }
 
 impl Core {
