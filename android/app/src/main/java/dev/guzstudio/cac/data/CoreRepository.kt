@@ -5,25 +5,34 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import dev.guzstudio.cac.BuildConfig
 import dev.guzstudio.cac.core.CacCore
+import dev.guzstudio.cac.core.CacException
+import dev.guzstudio.cac.core.Changed
 import dev.guzstudio.cac.core.CoreListener
 import dev.guzstudio.cac.core.MobileConfig
+import dev.guzstudio.cac.core.TaskView
 import dev.guzstudio.cac.core.connectionNeedsNotice
+import dev.guzstudio.cac.core.forgetStoredSession
 import dev.guzstudio.cac.core.text
 import dev.guzstudio.cac.core.Workspace as CoreWorkspace
+import dev.guzstudio.cac.ui.sharedFiles
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uniffi.cac_core.ConnectionState
 import uniffi.cac_core.Gate
 import uniffi.cac_core.Locale
@@ -44,8 +53,12 @@ class CoreRepository(context: Context) {
     private val notices = MutableStateFlow(0L)
     private val current = MutableStateFlow<CoreWorkspace?>(null)
     private val opened = MutableStateFlow<ULong?>(null)
+    private val locked = MutableStateFlow(false)
+    private val retries = Channel<Unit>(Channel.CONFLATED)
 
-    val stage: StateFlow<Stage> = combine(current, opened) { now, opened -> now?.let { stageOf(it, opened) } ?: Stage.Starting }
+    val stage: StateFlow<Stage> = combine(current, opened, locked) { now, opened, locked ->
+        if (locked) Stage.Locked else now?.let { stageOf(it, opened) } ?: Stage.Starting
+    }
         .stateIn(scope, SharingStarted.Eagerly, Stage.Starting)
 
     /** The «no connection» notice. */
@@ -53,6 +66,43 @@ class CoreRepository(context: Context) {
         .stateIn(scope, SharingStarted.Eagerly, false)
 
     suspend fun core(): CacCore = started.await()
+
+    /** A number that goes up with every notice of the core: what was read is read again. */
+    val ticks: StateFlow<Long> get() = notices
+
+    /** The open task, read again on every notice of the core. */
+    fun task(locale: Locale): Flow<TaskView> = notices.map { core().taskView(locale) }.flowOn(Dispatchers.Default)
+
+    /** From [Stage.Locked]: try to read the saved session again. */
+    fun retryStart() {
+        retries.trySend(Unit)
+    }
+
+    /** From [Stage.Locked], only when the person asks: the unreadable session is deleted and they sign in. */
+    fun signInAgain() {
+        scope.launch(Dispatchers.IO) {
+            try {
+                forgetStoredSession(KeystoreStorage(application))
+            } catch (_: CacException.Storage) {
+                // Sigue sin poderse: la pantalla se queda como está.
+            }
+            retries.trySend(Unit)
+        }
+    }
+
+    /** A session that cannot be read is not «signed out»: it waits, untouched. */
+    private suspend fun openCore(): CacCore {
+        while (true) {
+            try {
+                val core = CacCore(MobileConfig(BuildConfig.CAC_URL, BuildConfig.ALLOW_PLAIN_HTTP), KeystoreStorage(application), listener)
+                locked.value = false
+                return core
+            } catch (_: CacException.Storage) {
+                locked.value = true
+                retries.receive()
+            }
+        }
+    }
 
     /** With the app in view and someone in, the workspace is open; in the background the stream stops. */
     private suspend fun followTheApp(core: CacCore) {
@@ -71,6 +121,11 @@ class CoreRepository(context: Context) {
         }
     }
 
+    /** Files handed to other apps belong to who downloaded them: gone when they leave, and at the next start. */
+    private suspend fun forgetFiles() {
+        current.map { it?.visit }.distinctUntilChanged().collect { withContext(Dispatchers.IO) { sharedFiles(application).deleteRecursively() } }
+    }
+
     /**
      * The core's notices, which arrive on its threads and can overtake each
      * other. What they carry is not used: a notice only says «read again», and
@@ -83,17 +138,19 @@ class CoreRepository(context: Context) {
         override fun treeChanged(state: TreeState) = changed()
         override fun myWorkChanged(state: MyWorkState) = changed()
         override fun connectionChanged(state: ConnectionState) = changed()
+        override fun changed(what: Changed) = changed()
         override fun serverEvent(event: ServerEvent) = Unit
     }
 
     init {
         // Off the main thread: it loads the library and reads the Keystore.
         scope.launch(Dispatchers.IO) {
-            val core = CacCore(MobileConfig(BuildConfig.CAC_URL, BuildConfig.ALLOW_PLAIN_HTTP), KeystoreStorage(application), listener)
+            val core = openCore()
             // Parses the catalogs here and not in the first frame.
             text(Locale.EN, "common:misc.signIn")
             started.complete(core)
             launch { notices.collect { current.value = core.workspace() } }
+            launch { forgetFiles() }
             followTheApp(core)
         }
     }

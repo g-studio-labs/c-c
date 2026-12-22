@@ -11,7 +11,7 @@ use std::task::{Context, Waker};
 use std::time::{Duration, Instant};
 
 use cac_core::{ConnectionState, Gate, Locale, MyWorkState, OrgsState, ServerEvent, Session, TaskFilter, TreeState, WorkLens};
-use cac_mobile::{CacCore, CacError, CoreListener, HostError, MobileConfig, SecureStorage};
+use cac_mobile::{forget_stored_session, CacCore, CacError, Changed, CoreListener, HostError, MobileConfig, SecureStorage};
 use pollster::block_on;
 use serde_json::{json, Value};
 use wiremock::matchers::{header, method, path, query_param};
@@ -21,10 +21,13 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 struct Phone {
     stored: Arc<Mutex<HashMap<String, String>>>,
     events: Arc<Mutex<Vec<String>>>,
+    changes: Arc<Mutex<Vec<Changed>>>,
     sessions: Arc<Mutex<Vec<Option<String>>>>,
     /// What a listener or a storage that throws looks like from Rust.
     listener_throws: bool,
     reads_throw: bool,
+    /// Sólo se lee la sesión: lo demás que guarda el core está roto.
+    other_reads_throw: bool,
     writes_throw: bool,
 }
 
@@ -42,7 +45,7 @@ impl Phone {
 
 impl SecureStorage for Phone {
     fn get(&self, key: String) -> Result<Option<String>, HostError> {
-        if self.reads_throw {
+        if self.reads_throw || (self.other_reads_throw && key != "session") {
             return Err(HostError::Failed { reason: "locked".into() });
         }
         Ok(self.stored.lock().unwrap().get(&key).cloned())
@@ -75,6 +78,10 @@ impl CoreListener for Phone {
         self.answer()
     }
     fn connection_changed(&self, _state: ConnectionState) -> Result<(), HostError> {
+        self.answer()
+    }
+    fn changed(&self, what: Changed) -> Result<(), HostError> {
+        self.changes.lock().unwrap().push(what);
         self.answer()
     }
     fn server_event(&self, event: ServerEvent) -> Result<(), HostError> {
@@ -205,10 +212,41 @@ fn a_listener_that_throws_only_loses_its_notice() {
 
 /// Catches: an unreadable store closing the app at start.
 #[test]
-fn a_store_that_cannot_be_read_is_nobody_signed_in() {
-    let phone = Phone { reads_throw: true, ..Phone::default() };
+fn a_store_that_cannot_be_read_is_said_and_nothing_is_touched() {
+    let phone = Phone::default();
     signed_in(&phone);
+    let kept = phone.stored_session();
+    let locked = Phone { reads_throw: true, ..phone.clone() };
+    let config = MobileConfig { base_url: "http://127.0.0.1:9".into(), allow_plain_http: true };
+
+    // Ni «no hay nadie» (se vería la pantalla de entrar sin saber por qué) ni
+    // una sesión borrada: cuando el almacén vuelve, sigue dentro.
+    let refused = CacCore::new(config, Box::new(locked.clone()), Box::new(locked));
+    assert!(matches!(refused, Err(CacError::Storage { .. })));
+    assert_eq!(phone.stored_session(), kept);
+    assert_eq!(core_at("http://127.0.0.1:9", &phone).gate(), Gate::Open);
+}
+
+/// Un fallo que no se pasa solo: la persona pide entrar de nuevo, y sólo
+/// entonces se borra lo que no se puede leer.
+#[test]
+fn an_unreadable_session_is_forgotten_only_when_asked() {
+    let phone = Phone::default();
+    signed_in(&phone);
+    let broken = Phone { reads_throw: true, ..phone.clone() };
+
+    forget_stored_session(Box::new(broken)).unwrap();
+
+    assert_eq!(phone.stored_session(), None);
     assert_eq!(core_at("http://127.0.0.1:9", &phone).gate(), Gate::SignIn);
+}
+
+/// Sólo la sesión decide si se arranca: otra cosa ilegible se da por vacía.
+#[test]
+fn something_else_unreadable_does_not_stop_the_start() {
+    let phone = Phone { other_reads_throw: true, ..Phone::default() };
+    signed_in(&phone);
+    assert_eq!(core_at("http://127.0.0.1:9", &phone).gate(), Gate::Open);
 }
 
 /// A server that answers what `answer` says to the head of each request, and

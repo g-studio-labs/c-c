@@ -37,7 +37,8 @@ handled: an error with a `message` field (`ApiError` is `flat_error`; use
 
 ## From Swift
 
-Written from what the generator emits; **nobody has built it on a Mac yet**.
+Built on a Mac by the iOS work (22-12-2026): the generated Swift compiles
+unchanged in Swift 6 mode.
 
 `generated/swift/` has two modules, because the core's types live in their own
 crate: `cac_core.swift` (records and enums: `Session`, `MyWorkState`,
@@ -89,6 +90,15 @@ final class KeychainStorage: SecureStorage, @unchecked Sendable {
 
 Throw `HostError.Failed(reason:)` with the `OSStatus`, not with the value.
 
+If `get` throws while starting, `CacCore(...)` throws `CacError.Storage`
+instead of starting signed out (a Keychain read before the first unlock, say).
+Nothing is deleted: say it and construct again when the person retries.
+
+Some failures never pass, and retrying would be a dead end: offer «Sign in
+again» (`common:misc.signInAgain`) too. It calls
+`forgetStoredSession(storage:)`, which removes the stored session, and then
+constructs again. Never call it on your own.
+
 ### Notices on the main thread
 
 `CoreListener` is called from the core's threads, and two notices can overtake
@@ -103,8 +113,9 @@ each other. So use a notice as «read again» and take everything from
     @ObservationIgnored private var core: CacCore!
 
     func start() async throws {
-        let listener = Listener { [weak self] in Task { @MainActor in self?.read() } }
-        core = try await Task.detached {
+        // `Task` is also a type of the core: Swift's one is `_Concurrency.Task`.
+        let listener = Listener { [weak self] in _Concurrency.Task { @MainActor in self?.read() } }
+        core = try await _Concurrency.Task.detached {
             try CacCore(
                 config: MobileConfig(baseUrl: "https://cac.guz-studio.dev", allowPlainHttp: false),
                 storage: KeychainStorage(), listener: listener)
@@ -116,7 +127,8 @@ each other. So use a notice as «read again» and take everything from
     /// foreground, and on «Retry».
     func open(visit: UInt64) async {
         await core.openWorkspace()
-        opened = visit
+        // The load of whoever left can end after this one.
+        opened = max(opened ?? 0, visit)
     }
 
     private func read() {
@@ -133,6 +145,7 @@ final class Listener: CoreListener {
     func treeChanged(state: TreeState) { changed() }
     func myWorkChanged(state: MyWorkState) { changed() }
     func connectionChanged(state: ConnectionState) { changed() }
+    func changed(what: Changed) { changed() }
     func serverEvent(event: ServerEvent) {}
 }
 ```
@@ -163,6 +176,55 @@ tasks and organizations. These are the ways to get there, and out:
 In Android this is one function, `stageOf` in `data/Stage.kt`, and screens only
 ever get its result. Do the same: a rule that every screen has to remember is
 one that the next screen forgets.
+
+### The open task
+
+`mobile/src/task.rs`. One task is open at a time.
+
+- `openTask(written:)` takes an id or a ref (`proteus-12`) and answers the id;
+  `closeTask()` when no screen shows one. `taskView(locale:)` is what to paint,
+  read again on `changed(.task)`: a sheet whose `visit` or `taskId` is not the
+  one of the screen is not painted. `taskId == nil` after it was open: someone
+  deleted it.
+- `addTaskComment(body:internal:)`, `taskMentions` and `mentionIn` (positions in
+  UTF-16 units, as a text field counts them) and `commentReachesNoOne`.
+- The field holds the markdown and shows names: `composerChips(text:)` says what
+  to show as a chip and `composerChange(before:after:cursor:)` erases a chip
+  whole (`mobile/src/composer.rs`, also for messages).
+- `keepCommentDraft(owner:taskId:text:)` on every keystroke, with the id of the
+  session that is typing; `commentDraft(taskId:)` when the field appears. It
+  survives leaving and signing out, and only whoever wrote it gets it back.
+- Files: `taskFile(attachmentId:)` downloads with the session, `linkedTaskFile`
+  says whether a link in a text is one of them, `attachToTask` uploads and
+  answers how to cite it, `maxAttachmentBytes()`.
+- Links: `linkTarget(href:)` for the screen to open, `webAddress(href:)` for what
+  the phone has no screen for.
+- Texts with format are drawn from `markdown(text:)`, already split into blocks
+  (`mobile/src/markdown.rs`).
+
+### Documentation (`src/docs.rs`)
+
+- `docTreeRows(query:locale:)` is the tree of spaces, their documents and the
+  pages known of each; `docAttention(query:locale:)`, what is stale or has no
+  owner.
+- `docView(locale:)` is everything a document screen paints, read at once. Drop
+  one whose `visit` is not the one on screen. `target == nil` means none open.
+- The text comes in `pieces`, each one markdown: put them in a lazy list, so
+  that a long document is not laid out at once. `jumpPiece` asks to scroll to
+  one; answer with `docJumpDone()`.
+- Follow links with `followDocLink(href:)`. Ask `docLinkOf(href:)` first: a
+  `web` one is the platform's to open.
+- Pictures of this server need the session: `docImage(path:)` gives the bytes.
+- Nobody announces that a document changed: call `refreshDoc()` when the app
+  comes back to the front.
+
+Writing (`src/doc_edit.rs`): `startDocEdit()` or `newDocPage(parentId:)` when
+`editable` or `canAddPages`, and `docView().edit` is the draft. Fill the fields
+when `session` changes and send every keystroke with it (`draftDocBody`,
+`draftDocTitle`). `saveDoc()`; if someone saved first, `conflict` and `theirs`
+are there and nothing is overwritten until `askDocOverwrite()` or
+`askDocLoadTheirs()` is answered. Whatever would lose text leaves a `question`
+instead: show it and call `answerDocQuestion(yes:)`.
 
 ### What the app has to do
 

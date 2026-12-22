@@ -41,6 +41,8 @@ pub(crate) struct Person {
     /// `MyWork::load_brief`.
     pub(crate) brief_asked_on: Mutex<Option<chrono::NaiveDate>>,
     pub(crate) orgs: Mutex<OrgsState>,
+    /// Ya hay quien está volviendo a pedir las organizaciones.
+    pub(crate) healing_orgs: AtomicBool,
     pub(crate) org_skills: Mutex<org_skills::OrgSkillsState>,
     pub(crate) org_skills_turn: AtomicU64,
     pub(crate) org_skills_detail_turn: AtomicU64,
@@ -315,7 +317,7 @@ mod tests {
             .collect();
         assert_eq!(
             fields,
-            ["config", "http", "storage", "listener", "voice_engine", "seat_change", "person", "kept_writing"],
+            ["config", "http", "storage", "listener", "voice_engine", "seat_change", "person", "kept_writing", "drafts"],
             "is it of whoever is in? Then it goes in `Person`"
         );
     }

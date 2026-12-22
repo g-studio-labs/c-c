@@ -1,0 +1,158 @@
+"""Invented documents for `fake_server.py`: a space with a cover page, its four
+tabs, nested pages, decisions and a picture."""
+
+import struct
+import zlib
+
+WHEN = "2026-12-18T16:30:00Z"
+
+OVERVIEW = """## What this is
+
+The **demo product**: a small shop where people order printed posters. Read the [runbook](/tasks?doc=space:s1&tab=runbook) before touching production, and see [how we ship](/tasks?doc=space:s1&page=p1).
+
+## Who does what
+
+| Area | Person | Backup | Where it lives | Last checked |
+|---|---|---|---|---|
+| Checkout and payments | Ana Ruiz | Bob Lane | `services/checkout` | 12 Dec |
+| Print queue | Carla Mox | Ana Ruiz | `workers/print` | 3 Nov |
+| Support mail | Dan Vey | Carla Mox | shared inbox | never |
+
+### Environments
+
+- **Staging** restarts every night.
+- Production is deployed by hand:
+  1. Tag the release.
+  2. Press *Deploy*.
+- [x] Alerts wired
+- [ ] Load test before the holidays
+
+> If the print queue stops, do not restart the whole host.
+
+![The order flow](/api/v1/docs/d1/attachments/a1/raw)
+
+## Links that leave
+
+The public status page is at https://status.example.test and the old one [no longer exists](/tasks?doc=list:gone).
+"""
+
+RUNBOOK = """## Deploy
+
+```sh
+git tag v$(date +%Y.%m.%d) && git push --tags   # the pipeline takes it from here, do not run it twice
+./scripts/check.sh --production
+```
+
+## Roll back
+
+Deploy the previous tag. The database is not rolled back: migrations only add.
+
+## When the queue is stuck
+
+1. Look at the worker log.
+2. Retry the stuck job from the admin page.
+
+""" + "".join(f"## Case {n}\n\nWhat to do when case {n} happens: look, write it down, then act.\n\n" for n in range(1, 9))
+
+PAGES = [
+    {"id": "p1", "rank": "1", "title": "How we ship", "hasBody": True, "updatedAt": WHEN, "subpages": 1},
+    {"id": "p2", "parentId": "p1", "rank": "1", "title": "Release checklist for the week of the holiday sale", "hasBody": True, "updatedAt": WHEN},
+    {"id": "p3", "rank": "2", "title": "Meeting notes", "hasBody": False, "updatedAt": WHEN},
+]
+
+BODIES = {
+    "p1": "## Branches\n\nWork on a branch, open a pull request, merge when green. The list is in the [release checklist](/tasks?doc=space:s1&page=p2).\n\n## Freeze\n\nNothing ships on Friday afternoon.",
+    "p2": "- [x] Tag\n- [ ] Announce\n- [ ] Watch the graphs for an hour",
+    "p3": "",
+}
+
+DECISIONS = [
+    {"id": "dec2", "title": "Payments go through one provider", "body": "Two providers doubled the support work.", "tag": "payments", "authorName": "Ana Ruiz", "decidedAt": "2026-12-10T15:00:00Z", "origin": "task", "originTaskId": "t12", "originTitle": "Ship the sign-in screen", "supersedesId": "dec1", "links": []},
+    {"id": "dec1", "title": "Offer two payment providers", "body": "So that one outage does not stop sales.", "authorName": "Bob Lane", "decidedAt": "2026-10-02T15:00:00Z", "origin": "message", "originTitle": "product", "via": "mcp", "supersededById": "dec2", "links": []},
+]
+
+
+def png(width=480, height=200):
+    """A picture with three blocks, so that it is clear it was painted."""
+    colours = [(62, 99, 221), (44, 160, 130), (235, 160, 60)]
+    row = b"\x00" + b"".join(bytes(colours[x * 3 // width]) for x in range(width))
+    raw = row * height
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+
+def marks(org):
+    if org != "o1":
+        return {}
+    return {
+        "space:s1": {"written": True, "maintainerId": "u1", "maintainerName": "Ana Ruiz", "reviewedAt": "2026-12-01T12:00:00Z", "pages": 3},
+        "list:l2": {"written": True, "stale": True, "reviewedAt": "2026-07-01T12:00:00Z"},
+    }
+
+
+def sections(body, prefix):
+    found, fenced = [], False
+    for line in body.split("\n"):
+        if line.startswith("```"):
+            fenced = not fenced
+        level = len(line) - len(line.lstrip("#"))
+        if not fenced and 1 <= level <= 6 and line[level:].startswith(" "):
+            found.append({"id": f"{prefix}-{len(found)}", "heading": line[level:].strip(), "level": level, "index": len(found)})
+    return found
+
+
+def tab(key, body):
+    return {"key": key, "body": body, "bodyHash": f"h-{key}", "updatedAt": WHEN, "updatedByName": "Ana Ruiz", "sections": sections(body, key)}
+
+
+def document(node):
+    if node != "s1":
+        return {"doc": None, "tabs": [], "decisions": []}
+    info = {
+        "id": "d1", "updatedAt": WHEN, "maintainerId": "u1", "maintainerName": "Ana Ruiz",
+        "reviewedAt": "2026-12-01T12:00:00Z", "reviewedByName": "Ana Ruiz", "pinnedLine": "Deploys: Tuesdays and Thursdays", "stale": False,
+    }
+    return {"doc": info, "tabs": [tab("overview", OVERVIEW), tab("runbook", RUNBOOK), tab("links", "")], "decisions": DECISIONS}
+
+
+def page(page_id):
+    item = next((p for p in PAGES if p["id"] == page_id), None)
+    if not item:
+        return None
+    body = BODIES[page_id]
+    parent = next((p for p in PAGES if p["id"] == item.get("parentId")), None)
+    return {
+        "page": {"id": page_id, "title": item["title"], "body": body, "bodyHash": f"h-{page_id}", "updatedAt": WHEN, "updatedByName": "Bob Lane", "sections": sections(body, page_id), **({"parentId": item["parentId"]} if parent else {})},
+        "breadcrumb": [{"id": parent["id"], "title": parent["title"]}] if parent else [],
+        "children": [p for p in PAGES if p.get("parentId") == page_id],
+        "referencedFrom": [{"kind": "tab", "title": "Product", "where": "overview", "link": "/tasks?doc=space:s1&tab=overview"}] if page_id == "p1" else [],
+    }
+
+
+def get(handler, path, query, mode):
+    """Answers a GET under `/api/v1/docs/`; `False` if it is not one of these."""
+    if not path.startswith("/api/v1/docs/"):
+        return False
+    parts = path.removeprefix("/api/v1/docs/").strip("/").split("/")
+    if parts == [""]:
+        handler.ok({} if mode == "empty" else marks(query.get("orgId", [""])[0]))
+    elif parts[1:] == ["attachments", "a1", "raw"]:
+        data = png()
+        handler.send_response(200)
+        handler.send_header("Content-Type", "image/png")
+        handler.send_header("Content-Length", str(len(data)))
+        handler.end_headers()
+        handler.wfile.write(data)
+        handler.say(200)
+    elif len(parts) == 2:
+        handler.ok({"doc": None, "tabs": [], "decisions": []} if mode == "empty" else document(parts[1]))
+    elif parts[2:] == ["pages"]:
+        handler.ok(PAGES if parts[1] == "s1" and mode != "empty" else [])
+    elif len(parts) == 4 and parts[2] == "pages" and page(parts[3]):
+        handler.ok(page(parts[3]))
+    else:
+        handler.refuse(404, "not-found", "Not served by the fake")
+    return True

@@ -4,8 +4,13 @@
 //! every app gets it. What this crate owns is what a phone cannot give the
 //! core: a tokio runtime, and callbacks that may throw.
 
+mod composer;
+mod doc_edit;
+mod docs;
 mod error;
 mod host;
+mod markdown;
+mod task;
 mod text;
 
 use std::future::Future;
@@ -14,8 +19,13 @@ use std::sync::Arc;
 use cac_core::{Config, ConnectionState, Core, Gate, Locale, MyWorkState, OrgsState, Reply, Session, TaskFilter, TreeState, WorkGroup, WorkLens, WorkScope};
 use tokio::runtime::Runtime;
 
+pub use composer::*;
+pub use doc_edit::*;
+pub use docs::*;
 pub use error::CacError;
-pub use host::{CoreListener, HostError, SecureStorage};
+pub use host::{forget_stored_session, Changed, CoreListener, HostError, SecureStorage};
+pub use markdown::*;
+pub use task::*;
 pub use text::*;
 
 use host::Host;
@@ -99,7 +109,8 @@ impl Drop for CacCore {
 #[uniffi::export]
 impl CacCore {
     /// Starts with whatever session was stored. It reads `storage`, so not on
-    /// the main thread.
+    /// the main thread. `CacError::Storage`: that session could not be read;
+    /// nothing was touched, so say so and construct again.
     #[uniffi::constructor]
     pub fn new(config: MobileConfig, storage: Box<dyn SecureStorage>, listener: Box<dyn CoreListener>) -> Result<Arc<Self>, CacError> {
         if !config.base_url.starts_with("https://") && !config.allow_plain_http {
@@ -115,11 +126,14 @@ impl CacCore {
         // The backend only knows `web` and `desktop`, and `web` is the one that
         // cannot reach servers or mint tokens, which phones do not offer.
         core_config.client = Some("web".into());
-        let host = Arc::new(Host { storage, listener });
+        let host = Arc::new(Host { storage, listener, unreadable: Default::default() });
         let core = {
             let _inside = runtime.enter();
-            Core::new(core_config, host.clone(), host)?
+            Core::new(core_config, host.clone(), host.clone())?
         };
+        if let Some(reason) = host.unreadable.get() {
+            return Err(CacError::Storage { reason: reason.clone() });
+        }
         Ok(Arc::new(Self { core, runtime: Some(runtime) }))
     }
 
