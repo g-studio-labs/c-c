@@ -65,8 +65,10 @@ pub type VoiceFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 /// Los fallos van como **etiquetas** (`voice-no-mic`), no como frases: la
 /// frase la pone quien la lee, en su idioma (`voice_error_phrase`).
 pub trait VoiceEngine: Send + Sync {
-    /// Conecta con la sala. Lo que pase dentro llega por
-    /// `Voice::engine_event`. Devuelve la identidad propia en la sala.
+    /// Conecta con la sala, **con el micrófono cerrado y oyendo**: quien
+    /// entra puede haberse silenciado mientras conectaba, y sólo el core lo
+    /// sabe. Lo abre él, con `set_mic`, cuando esto termina. Lo que pase
+    /// dentro llega por `Voice::engine_event`. Devuelve la identidad propia.
     fn join(&self, url: String, token: String, noise_suppression: bool) -> VoiceFuture<Result<String, String>>;
     /// Sale de la sala, si hay alguna. No falla: salir de nada es nada.
     fn leave(&self) -> VoiceFuture<()>;
@@ -351,6 +353,10 @@ pub struct VoiceState {
     /// Tu identidad en la sala.
     pub me: Option<String>,
     pub mic: bool,
+    /// La persona cerró su micrófono (silenciándose o ensordeciéndose). Manda
+    /// también antes de estar dentro y al pasar de una sala a otra: sólo lo
+    /// borra abrirlo o colgar.
+    pub self_muted: bool,
     /// Dentro sólo a escuchar, y por qué (la etiqueta del fallo del
     /// micrófono). Mientras dura, el micrófono no se abre.
     pub listen_only: Option<String>,
@@ -387,6 +393,9 @@ pub struct VoiceState {
     /// Tu cámara y tu pantalla, como las ve tu botón. Que se vean en la sala
     /// lo dicen `cameras` y `screens`, igual que las de los demás.
     pub camera: Publishing,
+    /// Tu cámara estaba encendida y se apagó al dejar de verse la app
+    /// (`Voice::pause_camera`). No vuelve sola.
+    pub camera_paused: bool,
     pub sharing: Publishing,
     /// Hay varias pantallas o ventanas y se está eligiendo cuál compartir.
     pub picking: Option<ScreenSources>,
@@ -433,6 +442,7 @@ impl Default for VoiceState {
             latency_ms: None,
             me: None,
             mic: true,
+            self_muted: false,
             listen_only: None,
             deaf: false,
             recording: None,
@@ -450,6 +460,7 @@ impl Default for VoiceState {
             occupancy: HashMap::new(),
             noise_suppression: true,
             camera: Publishing::Off,
+            camera_paused: false,
             sharing: Publishing::Off,
             picking: None,
             cameras: Vec::new(),
@@ -468,7 +479,8 @@ impl VoiceState {
     /// de ella (quién te llama, la mudanza, quién anda por los canales, la
     /// preferencia de ruido). La grabación también se va: el punto rojo de
     /// la última llamada encendido en la siguiente es la clase de mentira que
-    /// nadie se para a comprobar.
+    /// nadie se para a comprobar. Quien se silenció sigue silenciado: si se
+    /// cae o no conecta y vuelve a entrar, no entra hablando.
     fn outside(&self) -> VoiceState {
         VoiceState {
             incoming: self.incoming.clone(),
@@ -479,8 +491,15 @@ impl VoiceState {
             lobbies: self.lobbies.clone(),
             knocks: self.knocks.clone(),
             recordings_rev: self.recordings_rev,
+            mic: !self.self_muted,
+            self_muted: self.self_muted,
             ..VoiceState::default()
         }
+    }
+
+    /// Entrando a una sala: como fuera, y sordo quien ya lo estuviera.
+    fn entering(&self) -> VoiceState {
+        VoiceState { phase: VoicePhase::Joining, stage_open: true, deaf: self.deaf, ..self.outside() }
     }
 
     /// Si estás en la sala de este canal (o entrando).
@@ -875,7 +894,7 @@ impl Voice {
             return;
         }
         if state.phase != VoicePhase::Out {
-            self.leave().await;
+            self.leave_room(|state| VoiceState { deaf: state.deaf, ..state.outside() }).await;
         }
         if self.engine().is_none() {
             self.say_no_engine(Some(space_id.into()));
@@ -887,7 +906,7 @@ impl Voice {
         // La sala se abre ya, mientras conecta: entrar lleva un segundo largo,
         // y sin nada que mirar parece que el botón no hizo nada.
         self.change(|state| {
-            *state = VoiceState { space_id: Some(space_id.into()), org_id, space_name, phase: VoicePhase::Joining, stage_open: true, ..state.outside() };
+            *state = VoiceState { space_id: Some(space_id.into()), org_id, space_name, ..state.entering() };
         });
         let entry = self.core.call::<VoiceToken>("POST", &format!("/api/v1/task-spaces/{space_id}/voice/token"), Some(serde_json::json!({}))).await;
         if !self.is_turn(turn) {
@@ -928,14 +947,14 @@ impl Voice {
             return;
         }
         if state.phase != VoicePhase::Out {
-            self.leave().await;
+            self.leave_room(|state| VoiceState { deaf: state.deaf, ..state.outside() }).await;
         }
         if self.engine().is_none() {
             self.say_no_engine(None);
             return;
         }
         let turn = self.next_turn();
-        self.change(|state| *state = VoiceState { meet_id: Some(invite_id.into()), phase: VoicePhase::Joining, stage_open: true, ..state.outside() });
+        self.change(|state| *state = VoiceState { meet_id: Some(invite_id.into()), ..state.entering() });
         let entry = self.core.call::<MeetToken>("POST", &format!("/api/v1/call-invites/{invite_id}/voice/token"), Some(serde_json::json!({}))).await;
         if !self.is_turn(turn) {
             return;
@@ -981,16 +1000,18 @@ impl Voice {
         }
         match joined {
             Ok(identity) => {
-                // Sin micrófono (`MicUnavailable` llegó mientras entraba) se
+                // Quien se silenció mientras conectaba entra silenciado. Y
+                // sin micrófono (`MicUnavailable` llegó mientras entraba) se
                 // queda cerrado: abrirlo aquí diría «se te oye» sin nada.
                 self.change(|state| {
                     state.phase = VoicePhase::In;
-                    state.mic = state.listen_only.is_none();
+                    state.mic = !state.self_muted && state.listen_only.is_none();
                     if !state.mic {
                         state.muted.insert(identity.clone(), true);
                     }
                     state.me = Some(identity);
                 });
+                self.tell_engine_audio();
                 engine.watch_video(self.state().stage_open);
                 self.occupancy_soon();
                 // De esto depende que el botón de grabar exista.
@@ -1006,12 +1027,17 @@ impl Voice {
     /// Cuelga. Si estabas llamando a alguien, primero le calla el teléfono:
     /// si no, le seguiría sonando una invitación a una sala vacía.
     pub async fn leave(&self) {
+        // Colgar a mano acaba la llamada, y con ella lo que se eligió en ella.
+        self.leave_room(|state| VoiceState { mic: true, self_muted: false, ..state.outside() }).await;
+    }
+
+    async fn leave_room(&self, after: impl FnOnce(&VoiceState) -> VoiceState) {
         if self.state().outgoing.is_some() {
             self.cancel_ring().await;
         }
         self.next_turn();
         let was_in = self.state().phase != VoicePhase::Out;
-        self.change(|state| *state = state.outside());
+        self.change(|state| *state = after(state));
         if let Some(engine) = self.engine() {
             engine.leave().await;
         }
@@ -1071,14 +1097,27 @@ impl Voice {
         let next = !self.state().mic;
         self.change(|state| {
             state.mic = next;
+            state.self_muted = !next;
             if let Some(me) = state.me.clone() {
                 state.muted.insert(me, !next);
             }
             state.error = None;
         });
-        if let Some(engine) = self.engine() {
-            engine.set_mic(next);
-        }
+        self.tell_engine_audio();
+    }
+
+    /// Le dice al motor cómo tienen que estar el micrófono y lo que se oye.
+    /// Lee el estado **con el turno cogido**: si dos avisos se cruzan (entrar
+    /// y silenciarse a la vez), el último que llega al motor lleva lo último
+    /// que se eligió, nunca lo anterior. Hasta estar dentro no se le dice
+    /// nada: entra cerrado, y al terminar de conectar se pasa por aquí.
+    fn tell_engine_audio(&self) {
+        let own = self.core.own();
+        let _turn = own.voice_audio.lock().expect("voice audio lock");
+        let state = self.state();
+        let Some(engine) = self.engine().filter(|_| state.phase == VoicePhase::In) else { return };
+        engine.set_deaf(state.deaf);
+        engine.set_mic(state.mic);
     }
 
     /// Enciende o apaga tu cámara. Encender espera al motor (`Publishing`);
@@ -1090,6 +1129,7 @@ impl Voice {
         let on = state.camera.is_off();
         self.change(|state| {
             state.error = None;
+            state.camera_paused = false;
             if on {
                 state.camera = Publishing::Starting;
             } else {
@@ -1097,6 +1137,22 @@ impl Voice {
             }
         });
         engine.set_camera(on);
+    }
+
+    /// La app dejó de verse (teléfono bloqueado, otra app delante): tu cámara
+    /// se apaga, también si estaba arrancando, y la sala lo dice
+    /// (`camera_paused`). Volver no la enciende: eso lo hace la persona.
+    pub fn pause_camera(&self) {
+        if self.state().camera.is_off() {
+            return;
+        }
+        self.change(|state| {
+            state.camera_paused = true;
+            stop_own(state, VideoSource::Camera);
+        });
+        if let Some(engine) = self.engine() {
+            engine.set_camera(false);
+        }
     }
 
     /// Compartir pantalla: si ya compartes (o lo estás pidiendo), para; si no
@@ -1158,17 +1214,13 @@ impl Voice {
             state.deaf = next;
             if next {
                 state.mic = false;
+                state.self_muted = true;
                 if let Some(me) = state.me.clone() {
                     state.muted.insert(me, true);
                 }
             }
         });
-        if let Some(engine) = self.engine() {
-            engine.set_deaf(next);
-            if next {
-                engine.set_mic(false);
-            }
-        }
+        self.tell_engine_audio();
     }
 
     /// La supresión de ruido: se recuerda, y se aplica ya si hay llamada.

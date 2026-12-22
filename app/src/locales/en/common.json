@@ -52,6 +52,7 @@
     "deafen": "Deafen — stop hearing and being heard",
     "cameraOff": "Turn your camera off",
     "cameraOn": "Turn your camera on",
+    "cameraPaused": "Your camera turned off when you left the app.",
     "noCameraConnected": "No camera is connected",
     "stopSharing": "Stop sharing your screen",
     "share": "Share your screen",

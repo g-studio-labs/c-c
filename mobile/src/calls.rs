@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use cac_core::{
-    room_metadata_event, voice_error_phrase, voice_layout, voice_room_name, voice_status, CallInvite, Channel, Locale, MeetingLobby, VoiceEngine, VoiceEvent, VoiceFuture, VoicePeer,
+    room_metadata_event, voice_error_phrase, voice_layout, voice_room_name, voice_status, CallInvite, Channel, IncomingRing, Locale, MeetingLobby, VoiceEngine, VoiceEvent, VoiceFuture, VoicePeer,
     VideoSource, VoiceLayout, VoiceState,
 };
 
@@ -31,8 +31,10 @@ impl From<uniffi::UnexpectedUniFFICallbackError> for CallEngineError {
 #[uniffi::export(with_foreign)]
 #[async_trait::async_trait]
 pub trait CallEngine: Send + Sync {
-    /// Connects and publishes the microphone. Returns your identity in the
-    /// room. Without a microphone it joins all the same and reports
+    /// Connects **with the microphone closed** and returns your identity in
+    /// the room. The core opens it with `set_mic` right after, unless the
+    /// person muted while it was connecting: never open it here. Without a
+    /// microphone it joins all the same and reports
     /// `VoiceEvent::MicUnavailable`.
     async fn join(&self, url: String, token: String) -> Result<String, CallEngineError>;
     /// Leaves the room and lets go of the microphone and the camera. Leaving
@@ -205,6 +207,13 @@ impl CacCore {
         self.within(|core| core.voice().toggle_camera())
     }
 
+    /// The app is out of sight (another app, a locked phone): the camera turns
+    /// off and `Call.state.camera_paused` says so. It stays off on the way back
+    /// until the person turns it on.
+    pub fn pause_call_camera(&self) {
+        self.within(|core| core.voice().pause_camera())
+    }
+
     /// The call screen is up (`true`) or put away. Putting it away does not hang up.
     pub fn show_call(&self, on: bool) {
         self.within(|core| if on { core.voice().open_stage() } else { core.voice().close_stage() })
@@ -228,12 +237,14 @@ impl CacCore {
         self.within(|core| core.voice().engine_event(room_metadata_event(&metadata)))
     }
 
-    pub async fn accept_call_ring(&self) {
-        self.run(|core| async move { core.voice().accept_ring().await }).await
+    /// Joins the room of `ring`, the one the button was painted for: another
+    /// may have come in since.
+    pub async fn accept_call_ring(&self, ring: IncomingRing) {
+        self.run(move |core| async move { core.voice().accept_ring(ring).await }).await
     }
 
-    pub async fn decline_call_ring(&self) {
-        self.run(|core| async move { core.voice().decline_ring().await }).await
+    pub async fn decline_call_ring(&self, ring: IncomingRing) {
+        self.run(move |core| async move { core.voice().decline_ring(ring).await }).await
     }
 
     pub async fn admit_call_guest(&self, invite_id: String, guest_id: String) -> Result<(), CacError> {

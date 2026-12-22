@@ -373,6 +373,8 @@ impl Workspace {
     /// Quién te llama, encima de todo, estés donde estés.
     pub(crate) fn render_incoming(&self, voice: &VoiceState, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ring = voice.incoming.as_ref()?;
+        // Los botones llevan el timbre que se pinta, no el que haya al pulsar.
+        let (accepted, declined) = (ring.clone(), ring.clone());
         let theme = cx.theme();
         let (background, card, border, muted, success, danger) = (theme.background, theme.group_box, theme.border, theme.muted_foreground, theme.success, theme.danger);
         let lang = locale(cx);
@@ -407,6 +409,9 @@ impl Workspace {
                         .flex_col()
                         .items_center()
                         .shadow_2xl()
+                        // Una tarjeta por timbre: un clic empezado sobre la de uno no
+                        // acaba en la del que llega encima.
+                        .id(SharedString::from(ring.ring_id.clone()))
                         .child(face(&ring.from.name, 72., 20., cx).border_2().border_color(success.opacity(0.5)))
                         .child(div().id("voice-incoming-name").mt_4().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).aria_label(ring.from.name.clone()).child(ring.from.name.clone()).test_support())
                         .child(
@@ -446,7 +451,10 @@ impl Workspace {
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(danger)
                                         .cursor_pointer()
-                                        .on_click(|_, _, cx| Backend::run(cx, |core| async move { core.voice().decline_ring().await }))
+                                        .on_click(move |_, _, cx| {
+                                            let ring = declined.clone();
+                                            Backend::run(cx, |core| async move { core.voice().decline_ring(ring).await })
+                                        })
                                         .child(Icon::new(Lucide::PhoneOff).size_4())
                                         .child(tr(cx, "calls:declineCall"))
                                         .test_support(),
@@ -465,11 +473,12 @@ impl Workspace {
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(background)
                                         .cursor_pointer()
-                                        .on_click(|_, _, cx| {
+                                        .on_click(move |_, _, cx| {
+                                            let ring = accepted.clone();
                                             // A comunicación, donde está la sala.
                                             let core = Backend::core(cx);
                                             core.comms().enter();
-                                            Backend::run(cx, |core| async move { core.voice().accept_ring().await });
+                                            Backend::run(cx, |core| async move { core.voice().accept_ring(ring).await });
                                         })
                                         .child(tr(cx, "calls:join"))
                                         .test_support(),

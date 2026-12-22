@@ -54,7 +54,7 @@ class LiveKitCallEngine(
     private val scope: CoroutineScope = MainScope()
     private var room: Room? = null
     private var events: Job? = null
-    private var micWanted = true
+    private var micWanted = false
     private var deaf = false
 
     private val heard = MutableStateFlow(CallAudio())
@@ -68,9 +68,11 @@ class LiveKitCallEngine(
         end()
         val joining = LiveKit.create(context, RoomOptions(adaptiveStream = true, dynacast = true))
         room = joining
-        micWanted = true
+        // Closed until the core asks: whoever joins may have muted while this was connecting.
+        micWanted = false
         deaf = false
         try {
+            joining.setMicrophoneMute(true)
             prepareAudio(joining)
             events = scope.launch(start = CoroutineStart.UNDISPATCHED) { joining.events.collect { onEvent(joining, it) } }
             joining.connect(url, token)
@@ -83,13 +85,9 @@ class LiveKitCallEngine(
         }
         val me = joining.localParticipant.identity?.value.orEmpty()
         val microphone = granted(Manifest.permission.RECORD_AUDIO)
-        // Before publishing: the service is what lets the microphone run with the screen off.
+        // Before the core opens the microphone: the service is what lets the microphone run with the screen off.
         CallService.start(context, microphone = microphone, camera = false)
-        if (!microphone) {
-            report(VoiceEvent.MicUnavailable("voice-mic-denied"))
-        } else if (!runCatching { joining.localParticipant.setMicrophoneEnabled(true) }.getOrDefault(false)) {
-            report(VoiceEvent.MicUnavailable("voice-mic-open"))
-        }
+        if (!microphone) report(VoiceEvent.MicUnavailable("voice-mic-denied"))
         joining.remoteParticipants.values.forEach { announce(it) }
         metadata(joining.metadata.orEmpty())
         me
@@ -199,7 +197,11 @@ class LiveKitCallEngine(
     private suspend fun applyMic() {
         val now = room ?: return
         if (!granted(Manifest.permission.RECORD_AUDIO)) return
-        runCatching { now.localParticipant.setMicrophoneEnabled(micWanted && !heard.value.interrupted) }
+        val open = micWanted && !heard.value.interrupted
+        // At once: closing the track waits for whatever is still being published.
+        now.setMicrophoneMute(!open)
+        val done = runCatching { now.localParticipant.setMicrophoneEnabled(open) }.getOrDefault(false)
+        if (open && !done && room === now && micWanted) report(VoiceEvent.MicUnavailable("voice-mic-open"))
     }
 
     private fun announce(participant: Participant) {
