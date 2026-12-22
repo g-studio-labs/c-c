@@ -13,6 +13,11 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**22-dic, «Mi PC»** (command-and-control-738): escribirle desde el teléfono a
+las sesiones de Claude de tu computadora. Backend, `cac-mcp pc`, core, pantalla
+de Android y «Conectar esta PC» en la nativa. Sin publicar; la pantalla de
+Android cuelga de «Más» hasta que exista Comunicación.
+
 **21-dic, el core en el teléfono** (command-and-control-726): `mobile/`
 (`cac-mobile`) exporta el core a Kotlin y Swift con UniFFI, y `android/` es la
 app en Compose con entrar, organizaciones y Mi trabajo. Probada en un emulador
