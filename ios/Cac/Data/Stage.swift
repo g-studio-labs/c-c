@@ -27,6 +27,10 @@ enum Stage: Equatable {
         let tree: TreeState
         let myWork: MyWorkState
     }
+
+    var session: Session? {
+        if case .inside(let inside) = self { inside.session } else { nil }
+    }
 }
 
 extension Stage {
