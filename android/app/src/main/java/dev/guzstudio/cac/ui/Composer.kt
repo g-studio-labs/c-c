@@ -166,7 +166,7 @@ internal fun Composer(
         }
         if (view.draft.unsent && !view.sending && !closed) {
             Row(Modifier.fillMaxWidth().background(colours.errorContainer).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(texts["common:last.couldNotSend"], Modifier.weight(1f), colours.error, style = MaterialTheme.typography.bodyMedium)
+                Text(texts["common:last.sentUnknown"], Modifier.weight(1f), colours.error, style = MaterialTheme.typography.bodyMedium)
                 TextButton({ send() }, enabled = !busy) { Text(texts["chat:retry"]) }
                 IconButton({ closed = true }) { Icon(painterResource(R.drawable.ic_close), texts["work:board.filter.clear"], Modifier.size(18.dp), colours.error) }
             }

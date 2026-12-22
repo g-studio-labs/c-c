@@ -214,12 +214,15 @@ pub struct NoteEdit {
     pub focus_title: bool,
     /// En una ventana estrecha: si se mira la vista previa en vez de la caja.
     pub previewing: bool,
+    /// El texto de un guardado del que no se supo: antes de mandar otro se
+    /// mira si llegó, o chocaría contra sí mismo.
+    pub unconfirmed: Option<String>,
 }
 
 impl NoteEdit {
     /// El editor que se guardó en disco, como sesión nueva.
     pub(crate) fn restored(id: String, base_title: String, base_body: String, base_hash: Option<String>, title: String, body: String) -> Self {
-        Self { session: next_session(), id, base_title, base_body, base_hash, title, body, saving: false, error: None, focus_title: false, previewing: false }
+        Self { session: next_session(), id, base_title, base_body, base_hash, title, body, saving: false, error: None, focus_title: false, previewing: false, unconfirmed: None }
     }
 
     fn begin(note: &Note, focus_title: bool) -> Self {
@@ -235,6 +238,7 @@ impl NoteEdit {
             error: None,
             focus_title,
             previewing: false,
+            unconfirmed: None,
         }
     }
 
@@ -1020,9 +1024,14 @@ impl Notes {
             self.update(|state| state.edit = None);
             return;
         }
+        if let Some(sent) = edit.unconfirmed.clone() {
+            return Box::pin(self.save_after_doubt(untitled, edit, sent)).await;
+        }
         self.change_edit(|edit| {
             edit.saving = true;
             edit.error = None;
+            // Antes de mandar: si la app muere a mitad, queda apuntado.
+            edit.unconfirmed = (edit.body != edit.base_body).then(|| edit.body.clone());
         });
         let title = Some(edit.title.trim()).filter(|title| !title.is_empty()).unwrap_or(untitled).to_string();
         let renamed = edit.title != edit.base_title;
@@ -1076,6 +1085,7 @@ impl Notes {
                     }
                     let Some(edit) = state.edit.as_mut().filter(|edit| edit.session == session) else { return };
                     edit.saving = false;
+                    edit.unconfirmed = None;
                     let still_writing = edit.body != sent_body || edit.title != sent_title;
                     if !has_conflict {
                         edit.base_hash = saved.note.body_hash.clone();
@@ -1098,9 +1108,43 @@ impl Notes {
             Err(error) => self.core.settle_notes(session, |state| {
                 if let Some(edit) = state.edit.as_mut().filter(|edit| edit.session == session) {
                     edit.saving = false;
+                    if !error.in_doubt() {
+                        edit.unconfirmed = None;
+                    }
                     // Que la sesión terminara ya se ve: está en la entrada.
                     edit.error = Some(DocEditError::from(&error)).filter(|_| error != ApiError::SessionExpired);
                 }
+            }),
+        }
+    }
+
+    /// Guardar tras un envío del que no se supo: se lee la nota, y si es lo
+    /// que se mandó, ésa es ya la versión de partida.
+    async fn save_after_doubt(&self, untitled: &str, edit: NoteEdit, sent: String) {
+        self.change_edit(|edit| {
+            edit.saving = true;
+            edit.error = None;
+        });
+        let read = self.core.get::<NoteDetail>(&format!("/api/v1/notes/{}", edit.id)).await;
+        match read {
+            Ok(detail) => {
+                self.change_edit(|edit| {
+                    edit.saving = false;
+                    edit.unconfirmed = None;
+                    if detail.note.body == sent {
+                        edit.base_hash = detail.note.body_hash.clone();
+                        edit.base_body = sent.clone();
+                        edit.base_title = detail.note.title.clone();
+                    }
+                });
+                Box::pin(self.save(untitled)).await;
+                if detail.note.body == sent {
+                    self.load_tree().await;
+                }
+            }
+            Err(error) => self.change_edit(|edit| {
+                edit.saving = false;
+                edit.error = Some(DocEditError::from(&error));
             }),
         }
     }

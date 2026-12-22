@@ -211,6 +211,8 @@ impl cac_core::Listener for Told {
 }
 
 struct Rig {
+    /// Con esto, el siguiente guardado se aplica y su respuesta no llega.
+    lose: Arc<std::sync::atomic::AtomicBool>,
     told: Arc<Told>,
     server: MockServer,
     core: Core,
@@ -260,6 +262,10 @@ fn space(id: &str) -> Value {
 /// Ana dentro, con ese papel, y la documentación del espacio `a` abierta:
 /// un resumen ya escrito (versión `h1`) y dos páginas, `p1` y dentro `p2`.
 async fn rig_as(role: &str, superadmin: bool) -> Rig {
+    rig_waiting(role, superadmin, Config::new("").request_timeout).await
+}
+
+async fn rig_waiting(role: &str, superadmin: bool, timeout: std::time::Duration) -> Rig {
     let server = MockServer::start().await;
     let org = |id: &str| json!({ "id": id, "name": format!("Org {id}"), "slug": id, "role": role, "memberCount": 2, "createdAt": "2026-06-09T12:00:00Z", "timezone": "" });
     Mock::given(method("GET")).and(path("/api/v1/organizations/")).respond_with(ok(json!([org("o1"), org("o2")]))).mount(&server).await;
@@ -273,7 +279,18 @@ async fn rig_as(role: &str, superadmin: bool) -> Rig {
     world.pages = vec![("p1".into(), page("Arquitectura", None, "## Capas\n\nTres.")), ("p2".into(), page("", Some("p1"), ""))];
     let world = Arc::new(Mutex::new(world));
     let seen = world.clone();
-    Mock::given(path_regex("^/api/v1/docs/space/a(/|$)")).respond_with(move |request: &Request| answer(&seen, request)).mount(&server).await;
+    let lose = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let losing = lose.clone();
+    Mock::given(path_regex("^/api/v1/docs/space/a(/|$)"))
+        .respond_with(move |request: &Request| {
+            let reply = answer(&seen, request);
+            if request.method.as_str() != "GET" && losing.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                return reply.set_delay(std::time::Duration::from_secs(30));
+            }
+            reply
+        })
+        .mount(&server)
+        .await;
     // El otro espacio no tiene nada escrito.
     Mock::given(method("GET"))
         .and(path_regex("^/api/v1/docs/(space/b|list/l-a)$"))
@@ -284,13 +301,15 @@ async fn rig_as(role: &str, superadmin: bool) -> Rig {
 
     let told = Arc::new(Told::default());
     let storage = Arc::new(MemoryStorage::default());
-    let core = Core::new(Config::new(front(&server.uri())), storage.clone(), told.clone()).unwrap();
+    let mut config = Config::new(front(&server.uri()));
+    config.request_timeout = timeout;
+    let core = Core::new(config, storage.clone(), told.clone()).unwrap();
     let ana = serde_json::from_value(json!({ "id": "u1", "username": "ana", "superadmin": superadmin })).unwrap();
     core.sign_in(ana, "access".into(), "refresh".into()).unwrap();
     core.orgs().load().await;
     core.tree().load("o1").await;
     core.docs().open("a").await;
-    Rig { told, server, core, world, storage }
+    Rig { lose, told, server, core, world, storage }
 }
 
 async fn rig() -> Rig {
@@ -1344,4 +1363,29 @@ async fn typing_outside_a_runtime_is_saved_too() {
     std::thread::spawn(move || core.keep_comment_draft("u9", "t1", "from the window", true)).join().unwrap();
 
     until("se guarda", || storage.get("drafts-u9").is_some()).await;
+}
+
+/// El servidor guardó la pestaña y la respuesta se perdió.
+///
+/// Roturas que atrapa: repetir solo un guardado con versión; enseñar como
+/// choque lo que uno mismo mandó, se haya seguido escribiendo o no.
+#[tokio::test]
+async fn saving_again_after_a_lost_answer_is_not_a_conflict() {
+    for more in ["", " Y más."] {
+        let rig = rig_waiting("member", false, std::time::Duration::from_secs(2)).await;
+        rig.write("Lo nuevo.");
+        let docs = rig.core.docs();
+        rig.lose.store(true, std::sync::atomic::Ordering::SeqCst);
+        docs.save().await;
+        let edit = docs.state().edit.expect("sigue abierto");
+        assert!(edit.error.is_some() && edit.conflict.is_none(), "{:?}", edit);
+
+        let written = format!("Lo nuevo.{more}");
+        docs.draft_body(&written);
+        docs.save().await;
+
+        let state = docs.state();
+        assert!(state.edit.is_none(), "{:?}", state.edit);
+        assert_eq!(state.tabs.iter().find(|tab| tab.key == state.tab).map(|tab| tab.body.as_str()), Some(written.as_str()));
+    }
 }

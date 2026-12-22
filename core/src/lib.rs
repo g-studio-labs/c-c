@@ -35,6 +35,7 @@ pub mod doc_header;
 pub mod doc_links;
 pub mod doc_manage;
 pub mod doc_pages;
+pub mod doc_point_panel;
 pub mod doc_reading;
 pub mod doc_points;
 pub mod doc_responses;
@@ -289,7 +290,7 @@ pub use task::{
     remove_doc_page_link, safe_external_url, sheet_doc_pages, sheet_outbound_messages, SheetDocPage, SheetOutboundMessage,
 };
 pub use task::{reaches_no_one, decision_href, describe_agent, reported_rows, sheet_decisions, telemetry_view, ReportedRow, SheetDecision, TelemetryLine, TelemetryView, can_change_comment, is_agent_note, says_something, task_sheet, task_sheet_with_access, SheetActivity, SheetBlocker, SheetComment, SheetFile, SheetSubtask, SheetTag, StatusChoice, TaskSheet};
-pub use texts::{error_key, error_phrase, pick_locale, strip_tags, text, text_count, text_count_unit, text_with, Locale};
+pub use texts::{error_key, error_phrase, pick_locale, send_phrase, strip_tags, text, text_count, text_count_unit, text_with, Locale};
 pub use transport::Reply;
 pub use ring_tone::{render_ring, ring_cycle, RingTone};
 pub use call_chat::{chat_space, chat_tabs, has_chat, shown_tab, CallChat, CallChatTab, CallMessage};
@@ -399,6 +400,8 @@ pub(crate) struct Inner {
     pub(crate) kept_writing: Mutex<Vec<kept_writing::KeptWriting>>,
     /// Lo escrito sin mandar, por persona y sitio: ver `drafts.rs`.
     pub(crate) drafts: Mutex<std::collections::HashMap<(String, String), CommentDraft>>,
+    /// Que escribir los borradores y borrarlos al salir no se crucen.
+    pub(crate) disk: Mutex<()>,
 }
 
 impl Core {
@@ -419,6 +422,7 @@ impl Core {
                 person: Mutex::default(),
                 kept_writing: Mutex::default(),
                 drafts: Mutex::default(),
+                disk: Mutex::default(),
             }),
             tied: None,
         };

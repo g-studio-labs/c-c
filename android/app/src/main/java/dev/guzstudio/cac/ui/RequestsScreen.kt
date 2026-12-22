@@ -95,7 +95,7 @@ internal fun RequestsScreen(repository: CoreRepository, stage: Stage.Ready) {
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
-            IconButton(navigator::back) { Icon(painterResource(R.drawable.ic_back), texts["chat:back"], Modifier.size(22.dp)) }
+            IconButton(navigator::back) { Icon(painterResource(R.drawable.ic_back), texts.resource(R.string.back), Modifier.size(22.dp)) }
             Text(texts["work:requests.title"], Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
         }
         Text(

@@ -35,11 +35,14 @@ pub struct CommentDraft {
     /// la tarea tiene que enterarse.
     #[serde(default)]
     pub failed: bool,
+    /// Ese fallo no dice que no llegara: antes de repetir hay que mirar.
+    #[serde(default)]
+    pub unconfirmed: bool,
 }
 
 impl CommentDraft {
     fn new(internal: bool) -> Self {
-        Self { text: String::new(), internal, sending: false, uploading: Vec::new(), failed: false }
+        Self { text: String::new(), internal, sending: false, uploading: Vec::new(), failed: false, unconfirmed: false }
     }
 
     /// Sin nada que recordar. «Interno» encendido sí se recuerda.
@@ -65,7 +68,7 @@ impl Core {
         let drafts = self.inner.drafts.lock().expect("drafts lock");
         let mut tasks: Vec<String> = drafts
             .iter()
-            .filter(|((who, _), draft)| *who == owner && draft.failed && !draft.sending)
+            .filter(|((who, _), draft)| *who == owner && draft.failed)
             .map(|((_, task), _)| task.clone())
             .collect();
         tasks.sort();
@@ -78,13 +81,21 @@ impl Core {
     ///
     /// Sin texto se olvida, salvo que sea interno: quien encendió «interno» y
     /// se fue a mirar otra cosa lo encuentra encendido.
+    ///
+    /// Vacío y de quien ya no está no borra nada: no es alguien limpiando la
+    /// caja, es una pantalla que dejó de poder leerla.
     pub fn keep_comment_draft(&self, owner: &str, task_id: &str, text: &str, internal: bool) {
+        let gone = self.seated().session().is_none_or(|session| session.id != owner);
         let mut drafts = self.inner.drafts.lock().expect("drafts lock");
         let at = (owner.to_string(), task_id.to_string());
+        if gone && text.is_empty() && drafts.get(&at).is_some_and(|draft| !draft.text.is_empty()) {
+            return;
+        }
         let mut draft = drafts.remove(&at).unwrap_or_else(|| CommentDraft::new(internal));
         draft.text = text.to_string();
         draft.internal = internal;
         draft.failed &= !text.is_empty();
+        draft.unconfirmed &= draft.failed;
         if !draft.is_blank() {
             drafts.insert(at, draft);
         }
@@ -109,11 +120,14 @@ impl Core {
                 Some(draft) if !draft.sending => {
                     draft.sending = true;
                     draft.failed = false;
+                    draft.unconfirmed = false;
                     draft.clone()
                 }
                 _ => return Ok(()),
             }
         };
+        // Antes de mandar: queda apuntado que va en camino.
+        self.save_drafts(&owner);
         self.tell_drafts();
         let result = self.tasks().say(&sent.text, sent.internal).await;
         {
@@ -121,12 +135,19 @@ impl Core {
             if let Some(draft) = drafts.get_mut(&at) {
                 draft.sending = false;
                 draft.failed = result.is_err();
+                draft.unconfirmed = result.as_ref().is_err_and(ApiError::in_doubt);
                 if result.is_ok() && draft.text == sent.text && draft.internal == sent.internal {
-                    drafts.remove(&at);
+                    // Quien escribía en interno lo sigue haciendo.
+                    if sent.internal {
+                        *draft = CommentDraft::new(true);
+                    } else {
+                        drafts.remove(&at);
+                    }
                 }
             }
         }
-        self.comment_drafts_changed(&owner);
+        // Sin esperar turno: lo publicado no se queda en el aparato.
+        self.save_drafts(&owner);
         self.tell_drafts();
         result
     }
