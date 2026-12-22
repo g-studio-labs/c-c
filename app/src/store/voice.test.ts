@@ -69,6 +69,7 @@ describe("la sala de voz", () => {
       "voice_leave",
       "voice_set_noise_suppression",
       "voice_join",
+      "voice_set_mic",
     ]);
   });
 
@@ -729,6 +730,7 @@ describe("el aviso de error", () => {
     useVoice.setState({
       error: "la cámara dejó de dar imagen",
       errorSpaceId: "esp-1",
+      estado: "dentro",
       mic: true,
       yo: "u-1",
     });

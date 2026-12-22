@@ -45,6 +45,7 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
   let room: LK.Room | null = null;
   let emit: (e: VoiceEvent) => void = () => {};
   let sordo = false;
+  let micWanted = false;
   // Salir es cosa nuestra: la desconexión que provoca no es un error que
   // enseñar.
   let saliendo = false;
@@ -197,6 +198,8 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
     async join({ url, token, onEvent }) {
       emit = onEvent;
       saliendo = false;
+      sordo = false;
+      micWanted = false;
       const L = (lk ??= await load());
       const r = new L.Room({
         adaptiveStream: true,
@@ -210,12 +213,6 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
       // El clic de «entrar» es el gesto que el navegador exige para sonar.
       // Si aun así no deja, la siguiente interacción lo desbloquea.
       await r.startAudio().catch(() => {});
-      try {
-        await r.localParticipant.setMicrophoneEnabled(true);
-      } catch (e) {
-        throw new Error(errorDeMedios(e, "mic"));
-      }
-
       const yo = r.localParticipant.identity;
       emit({ kind: "connected", identity: yo });
       for (const p of r.remoteParticipants.values()) {
@@ -245,13 +242,22 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
     },
 
     async setMic(enabled) {
-      await room?.localParticipant.setMicrophoneEnabled(enabled);
+      micWanted = enabled;
+      const me = room?.localParticipant;
+      try {
+        await me?.setMicrophoneEnabled(enabled);
+      } catch (e) {
+        throw new Error(errorDeMedios(e, "mic"));
+      }
+      // Abrirlo tarda lo que tarde el permiso, y cerrarlo mientras tanto no
+      // encuentra pista que cerrar: lo último que se pidió se aplica al acabar.
+      if (enabled && !micWanted) await me?.setMicrophoneEnabled(false);
     },
 
     async setDeaf(enabled) {
       sordo = enabled;
       for (const p of room?.remoteParticipants.values() ?? []) volumen(p);
-      if (enabled) await room?.localParticipant.setMicrophoneEnabled(false);
+      if (enabled) await engine.setMic(false);
     },
 
     async setCamera(enabled) {

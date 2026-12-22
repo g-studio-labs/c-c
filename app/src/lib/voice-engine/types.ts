@@ -90,7 +90,11 @@ export interface MicReading {
 }
 
 export interface VoiceEngine {
-  /** Entra a la sala. Devuelve tu identidad. */
+  /**
+   * Entra a la sala **con el micrófono cerrado y oyendo**. Lo abre el store,
+   * con `setMic`, si la persona no se silenció mientras conectaba. Devuelve tu
+   * identidad.
+   */
   join(a: { url: string; token: string; meta: VoiceMeta; onEvent: (e: VoiceEvent) => void }): Promise<string>;
   /**
    * Engancharse a la llamada que ya estaba en curso, tras recargar la página.

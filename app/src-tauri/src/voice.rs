@@ -213,6 +213,16 @@ impl Drop for StreamGuard {
 
 static SESSION: LazyLock<Mutex<Option<VoiceSession>>> = LazyLock::new(|| Mutex::new(None));
 
+/// La pista del micrófono, silenciada desde antes de publicarse: quien entra
+/// puede haberse silenciado mientras conectaba, y eso lo sabe el store. La abre
+/// él con `voice_set_mic`.
+fn closed_track(source: NativeAudioSource) -> LocalAudioTrack {
+    MUTED.store(true, std::sync::atomic::Ordering::Relaxed);
+    let track = LocalAudioTrack::create_audio_track("micro", RtcAudioSource::Native(source));
+    track.mute();
+    track
+}
+
 /// Entrar a una sala. Una a la vez: estar en dos conversaciones de voz al mismo
 /// tiempo no es algo que nadie quiera, y permitirlo sería mezclar dos micrófonos
 /// abiertos sin que se note cuál es cuál.
@@ -266,8 +276,7 @@ pub async fn voice_join(
         CHANNELS,
         1_000,
     );
-    let track_rtc =
-        LocalAudioTrack::create_audio_track("micro", RtcAudioSource::Native(source_handle.clone()));
+    let track_rtc = closed_track(source_handle.clone());
 
     // Todo lo que puede fallar **después de estar conectado**, junto y en un
     // solo sitio, para poder cerrar la sala si algo se tuerce.
@@ -3844,6 +3853,25 @@ mod recording_tests {
 }
 
 /// Engancharse a una llamada en curso después de recargar la página.
+#[cfg(test)]
+mod microphone_tests {
+    use super::*;
+
+    /// Se entra con el micrófono cerrado: la pista se publica silenciada y lo
+    /// capturado son ceros hasta que el store lo abra.
+    ///
+    /// Roturas que atrapa: publicar la pista abierta; empezar capturando voz.
+    #[test]
+    fn a_call_starts_with_the_microphone_closed() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _inside = runtime.enter();
+        MUTED.store(false, std::sync::atomic::Ordering::Relaxed);
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, CHANNELS, 100);
+        assert!(closed_track(source).is_muted(), "la pista sale abierta");
+        assert!(MUTED.load(std::sync::atomic::Ordering::Relaxed), "se captura voz antes de que nadie la pida");
+    }
+}
+
 #[cfg(test)]
 mod attach_tests {
     use super::{snapshot, RemotePeer};

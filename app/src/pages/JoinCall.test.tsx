@@ -47,6 +47,19 @@ describe("la sala de espera", () => {
     expect(entrar).not.toHaveBeenCalled();
   });
 
+  // Lo que se elige aquí es el micrófono de la llamada. La rotura que atrapa:
+  // una copia que sólo se aplicaba al estar ya dentro.
+  it("cerrar el micrófono antes de entrar vale desde que se entra", async () => {
+    useVoice.setState({ mic: true, selfMuted: false });
+    post.mockResolvedValue(info());
+    render(<JoinCall />);
+    const button = await screen.findByRole("button", { name: "Microphone" });
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    expect(useVoice.getState().selfMuted).toBe(true);
+    useVoice.setState({ mic: true, selfMuted: false });
+  });
+
   // Y entra sola cuando le dejan, con la entrada que da el servidor.
   it("entra cuando un miembro le deja pasar", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
