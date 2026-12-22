@@ -7,6 +7,7 @@ struct MessageRow: View {
     private let retry: (() -> Void)?
 
     @Environment(\.texts) private var texts
+    @Environment(\.verticalSizeClass) private var height
 
     init(_ phrase: Text, retry: (() -> Void)? = nil) {
         self.phrase = phrase
@@ -25,7 +26,8 @@ struct MessageRow: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 48)
+        // En horizontal, con el margen entero el botón queda debajo de la barra.
+        .padding(.vertical, height == .compact ? 8 : 48)
         .bareRow()
     }
 }

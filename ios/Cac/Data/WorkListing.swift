@@ -8,19 +8,19 @@ enum WorkListing: Equatable {
     case noOrganization
     case empty(reason: String)
 
-    init(_ content: WorkContent?, of ready: Stage.Ready) {
-        let work = ready.myWork
+    init(_ content: WorkContent?) {
         guard let content else {
             self = .loading
             return
         }
+        let work = content.ready.myWork
         if !content.groups.isEmpty {
             self = .groups(content.groups)
         } else if !content.query.allSatisfy(\.isWhitespace), !work.tasks.isEmpty {
             self = .noMatch
         } else if work.error != nil {
             self = .failed(reason: content.emptyReason)
-        } else if ready.orgs.currentOrgId == nil {
+        } else if content.ready.orgs.currentOrgId == nil {
             self = .noOrganization
         } else if work.loading || work.loadedKey == nil {
             self = .loading

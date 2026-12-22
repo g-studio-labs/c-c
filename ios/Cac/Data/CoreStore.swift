@@ -16,7 +16,11 @@ final class CoreStore {
     /// El aviso de «sin conexión».
     private(set) var disconnected = false
 
+    /// Aparte para que una prueba ponga su core.
+    typealias MakeCore = @MainActor @Sendable (any SecureStorage, any CoreListener) async throws -> CacCore
+
     @ObservationIgnored private let storage: any SecureStorage
+    @ObservationIgnored private let makeCore: MakeCore
     @ObservationIgnored private(set) var core: CacCore?
     @ObservationIgnored let turn = TaskTurn()
     @ObservationIgnored let files = SharedFiles()
@@ -24,10 +28,15 @@ final class CoreStore {
     @ObservationIgnored private var visible = false
     @ObservationIgnored private var visit: UInt64?
     @ObservationIgnored private var watch = WorkspaceWatch()
-    @ObservationIgnored private let backgroundTime = BackgroundTime()
+    @ObservationIgnored private let backgroundTime: BackgroundTime
 
-    init(storage: any SecureStorage = KeychainStorage()) {
+    init(
+        storage: any SecureStorage = KeychainStorage(), backgroundTime: BackgroundTime = BackgroundTime(),
+        makeCore: @escaping MakeCore = CoreStore.realCore
+    ) {
         self.storage = storage
+        self.backgroundTime = backgroundTime
+        self.makeCore = makeCore
     }
 
     /// En el idioma de quien está dentro; si no hay nadie, en el del teléfono.
@@ -43,7 +52,8 @@ final class CoreStore {
 
     func appIs(visible: Bool) {
         self.visible = visible
-        if visible { backgroundTime.release() }
+        // Haya quien haya: también desde una puerta puede haber un token en camino.
+        if visible { backgroundTime.release() } else { backgroundTime.hold() }
         if visible, stage == .locked { start() }
         read()
     }
@@ -51,7 +61,7 @@ final class CoreStore {
     private func run() async {
         let (changes, changed) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         do {
-            core = try await Self.makeCore(storage: storage, listener: CoreNotices(changed))
+            core = try await makeCore(storage, CoreNotices(changed))
         } catch CacError.Storage {
             stage = .locked
             running = nil
@@ -70,7 +80,7 @@ final class CoreStore {
     /// Fuera del hilo principal: lee el llavero. De paso deja leído el catálogo,
     /// que si no se lee en el primer fotograma.
     @concurrent
-    private nonisolated static func makeCore(storage: any SecureStorage, listener: CoreNotices) async throws -> CacCore {
+    nonisolated static func realCore(storage: any SecureStorage, listener: any CoreListener) async throws -> CacCore {
         _ = text(locale: .en, key: "common:misc.signIn")
         return try CacCore(config: .ofThisBuild, storage: storage, listener: listener)
     }
@@ -101,9 +111,7 @@ final class CoreStore {
                 watch.finishedOpening(visit)
                 read()
             }
-        case .close:
-            backgroundTime.hold()
-            core.stopStream()
+        case .close: core.stopStream()
         case nil: break
         }
     }
@@ -117,12 +125,15 @@ extension CoreStore {
     func showLens(_ lens: WorkLens) { ask { await $0.showLens(lens: lens) } }
     func showScope(_ scope: WorkScope?) { ask { await $0.showScope(scope: scope) } }
     func showFinished(_ on: Bool) { ask { await $0.showClosed(on: on) } }
-    func logOut() { ask { await $0.logout() } }
     /// Si falla sigue siendo la misma sesión, y la pantalla no cambia.
     func askAgainWhoIsIn() { ask { _ = try? await $0.me() } }
 
+    /// Contesta cuando ha salido, para que se vea la espera.
+    func logOut() async { await core?.logout() }
     func reloadMyWork() async { await core?.reloadMyWork() }
-    func workContent(query: String, locale: Locale) async -> WorkContent? { await core?.workContent(query: query, locale: locale) }
+    func workContent(of ready: Stage.Ready, query: String, locale: Locale) async -> WorkContent? {
+        await core?.workContent(of: ready, query: query, locale: locale)
+    }
 
     private func ask(_ work: @escaping @Sendable (CacCore) async -> Void) {
         guard let core else { return }

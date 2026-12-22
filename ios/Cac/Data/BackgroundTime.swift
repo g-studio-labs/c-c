@@ -11,6 +11,8 @@ import UIKit
 final class BackgroundTime {
     private var held = UIBackgroundTaskIdentifier.invalid
 
+    var isHeld: Bool { held != .invalid }
+
     func hold() {
         release()
         held = UIApplication.shared.beginBackgroundTask { [weak self] in self?.release() }

@@ -2,7 +2,7 @@ import Foundation
 
 /// `mobile/scripts/fake_server.py`, que tiene que estar en marcha.
 enum FakeServer {
-    /// La misma dirección para la app y para la prueba; otra, con `TEST_RUNNER_CAC_URL`.
+    /// Otra se pone con `TEST_RUNNER_CAC_URL`; la app que lanza el robot va a la misma.
     static let address = ProcessInfo.processInfo.environment["CAC_URL"] ?? "http://127.0.0.1:8787"
 
     private struct State: Decodable { let streams: Int }

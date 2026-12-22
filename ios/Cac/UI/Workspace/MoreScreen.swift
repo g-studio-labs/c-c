@@ -4,7 +4,7 @@ import SwiftUI
 struct MoreScreen: View {
     let inside: Stage.Inside
     let switchOrg: (String) -> Void
-    let logOut: () -> Void
+    let logOut: () async -> Void
 
     @Environment(\.texts) private var texts
 
@@ -13,14 +13,17 @@ struct MoreScreen: View {
             if case .ready(let ready) = inside.content, !ready.orgs.orgs.isEmpty { organizations(ready) }
             Section {
                 PersonRow(session: inside.session)
-                Button(action: logOut) {
+                LogOutButton(logOut: logOut) { leaving in
                     Label {
-                        Text(texts["nav:account.logOut"]).foregroundStyle(Palette.foreground)
+                        Text(texts["nav:account.logOut"]).foregroundStyle(leaving ? Palette.mutedForeground : Palette.foreground)
                     } icon: {
-                        Image(systemName: "rectangle.portrait.and.arrow.right").foregroundStyle(Palette.mutedForeground)
+                        if leaving {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "rectangle.portrait.and.arrow.right").foregroundStyle(Palette.mutedForeground)
+                        }
                     }
                 }
-                .accessibilityIdentifier("log-out")
             } footer: {
                 Text(version).foregroundStyle(Palette.mutedForeground)
             }

@@ -28,11 +28,18 @@ extension OpenTask {
         subtasksTotal: 0, parentSeq: nil, parentTitle: nil, assignee: nil, folio: nil, tags: [], category: "", area: "")
 }
 
+extension ConnectionState {
+    static let fine = ConnectionState(status: .open, detail: nil, lasting: false, failures: 0, lastError: nil)
+    static let lost = ConnectionState(status: .down, detail: nil, lasting: true, failures: 0, lastError: nil)
+}
+
 extension Workspace {
-    static func of(_ orgs: OrgsState, visit: UInt64 = 2, session: Session? = .bob, gate: Gate = .open) -> Workspace {
+    static func of(
+        _ orgs: OrgsState, visit: UInt64 = 2, session: Session? = .bob, gate: Gate = .open, connection: ConnectionState = .fine
+    ) -> Workspace {
         Workspace(
             visit: visit, gate: gate, session: session, orgs: orgs, tree: .none, myWork: .none,
-            connection: ConnectionState(status: .open, detail: nil, lasting: false, failures: 0, lastError: nil))
+            connection: connection)
     }
 }
 
