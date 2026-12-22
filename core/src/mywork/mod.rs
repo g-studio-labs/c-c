@@ -124,6 +124,20 @@ impl MyWork {
         self.core.tell(|to| to.my_work_changed(state));
     }
 
+    /// Ya no hay organización: fuera sus tareas. La lente y lo demás que se
+    /// eligió se quedan.
+    pub(crate) fn forget_org(&self) {
+        self.update(|state| {
+            state.org_id = None;
+            state.scope = None;
+            state.tasks = Vec::new();
+            state.loading = false;
+            state.error = None;
+            state.loaded_key = None;
+            state.brief = None;
+        });
+    }
+
     pub(crate) fn restore_preferences(&self) {
         let Some(raw) = self.core.inner.storage.get(PREFERENCES_KEY) else { return };
         let Ok(saved) = serde_json::from_str::<Preferences>(&raw) else { return };

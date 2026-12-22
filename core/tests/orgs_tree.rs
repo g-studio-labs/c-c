@@ -1527,3 +1527,42 @@ async fn a_refresh_that_fails_keeps_what_was_being_read() {
     assert_eq!((state.body(), state.empty_reason()), ("lo leído", None));
     assert!(!state.page_loading);
 }
+
+/// A quien sacan de su única organización no le queda nada de ella en
+/// memoria.
+///
+/// Rotura que atrapa: salir antes de vaciar porque ya no hay organización que
+/// pedir, y seguir enseñando sus tareas y su árbol.
+#[tokio::test]
+async fn being_removed_from_the_only_organization_leaves_nothing_of_it() {
+    let rig = rig().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/organizations/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": [org("o1", "")] })))
+        .up_to_n_times(1)
+        .mount(&rig.server)
+        .await;
+    mount_orgs(&rig.server, vec![]).await;
+    mount_tree(&rig.server, "o1", vec![space("a", None)]).await;
+    let task = serde_json::json!({
+        "id": "t1", "seq": 1, "title": "Tarea", "priority": "normal", "status": "pending", "statusName": "Open",
+        "statusKind": "open", "listId": "l1", "listName": "Lista", "spaceId": "a", "spaceName": "Espacio",
+        "updatedAt": "2026-11-14T00:00:00Z",
+    });
+    Mock::given(method("GET"))
+        .and(path("/api/v1/tasks/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": [task] })))
+        .mount(&rig.server)
+        .await;
+    rig.core.open_workspace().await;
+    rig.core.stream().stop();
+    assert_eq!(rig.core.my_work().state().tasks.len(), 1);
+    assert_eq!(rig.core.tree().state().spaces.len(), 1);
+
+    rig.core.orgs().reload_membership().await;
+
+    assert_eq!(rig.core.orgs().state().current_org_id, None);
+    assert_eq!(rig.core.my_work().state().tasks, vec![]);
+    assert_eq!(rig.core.my_work().state().loaded_key, None);
+    assert!(rig.core.tree().state().spaces.is_empty());
+}
