@@ -32,6 +32,26 @@ enum Stage: Equatable {
 extension Stage {
     /// `opened` es la última visita cuyo espacio terminó de cargar, bien o mal.
     init(_ now: Workspace, opened: UInt64?) {
-        self = .starting
+        switch (now.gate, now.session) {
+        case (.newPassword, _): self = .newPassword
+        case (.signIn, _), (_, nil): self = .signIn
+        case (.open, let session?): self = .inside(Inside(visit: now.visit, session: session, content: Content(now, opened: opened)))
+        }
+    }
+}
+
+extension Stage.Content {
+    fileprivate init(_ now: Workspace, opened: UInt64?) {
+        let ready = Self.ready(Stage.Ready(orgs: now.orgs, tree: now.tree, myWork: now.myWork))
+        if !now.orgs.orgs.isEmpty {
+            // Una recarga fallida deja lo que esta misma persona ya tenía.
+            self = ready
+        } else if now.orgs.error != nil {
+            self = .failed
+        } else if now.orgs.loading || opened != now.visit {
+            self = .opening
+        } else {
+            self = ready
+        }
     }
 }
