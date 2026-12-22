@@ -18,9 +18,9 @@ sobre la misma fachada: entrar, organizaciones, Mi trabajo con su búsqueda y su
 ámbitos, el detalle de una tarea y «Más». La tarea se lee entera, se comenta con
 menciones y se le adjunta una foto o un fichero; cambiarle el estado, las fechas
 o los textos todavía no. En un iPad la lista se queda al lado. La sesión va en el
-llavero y no sale del teléfono. Probada en el simulador contra un servidor de mentira, no en
-un teléfono; sin firma ni publicar. `ios/scripts/build-core.sh` compila el core
-en una Mac, y las pruebas las corre `ios.yml`.
+llavero y no sale del teléfono. Probada en el simulador contra un servidor de
+mentira, no en un teléfono; sin firma ni publicar. `ios/scripts/build-core.sh`
+compila el core en una Mac, y las pruebas las corre `ios.yml`.
 
 **21-dic, el core en el teléfono** (command-and-control-726): `mobile/`
 (`cac-mobile`) exporta el core a Kotlin y Swift con UniFFI, y `android/` es la
