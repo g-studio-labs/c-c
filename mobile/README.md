@@ -226,6 +226,15 @@ are there and nothing is overwritten until `askDocOverwrite()` or
 `askDocLoadTheirs()` is answered. Whatever would lose text leaves a `question`
 instead: show it and call `answerDocQuestion(yes:)`.
 
+### Personal notes (`src/notes.rs`)
+
+`openNotes()` on entering and read `notesView(locale:)` again on
+`changed(.notes)`; drop one of another `visit`. `openNote`, `createNote`,
+`toggleNoteFavorite`, `askDeleteNote`, `searchNotes`. Writing is `startNoteEdit()`,
+`draftNoteTitle/Body(session:)` and `saveNote(locale:)`. Whatever would lose text
+or delete leaves a `question`: answer it with `answerNoteQuestion(yes:)`. If
+another device saved first, `conflict` says which page kept the text.
+
 ### What the app has to do
 
 - `openWorkspace()` after signing in, on starting with `gate() == .open`, and on
