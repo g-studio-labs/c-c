@@ -116,10 +116,18 @@ func (r *AuthRepository) RevokeRefreshFamily(tokenID string, now time.Time) erro
 // RevokeAllRefresh cierra todas las sesiones de una persona: cada familia de
 // refresh que tenga. Es lo que hace cambiar la contraseña —si la cambias
 // porque te la robaron, quien la usó no puede seguir dentro con su refresh—.
+// Con ellas caen sus computadoras conectadas («Mi PC»), que no tienen refresh
+// propio. Antes que los refresh: así un canje de QR a medias termina primero y
+// su sesión también se cierra.
 func (r *AuthRepository) RevokeAllRefresh(userID string, now time.Time) error {
-	return r.db.Model(&domain.RefreshSession{}).
-		Where("user_id = ? AND revoked_at IS NULL", userID).
-		Update("revoked_at", now).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := disconnectPCs(tx, now, "user_id = ?", userID); err != nil {
+			return err
+		}
+		return tx.Model(&domain.RefreshSession{}).
+			Where("user_id = ? AND revoked_at IS NULL", userID).
+			Update("revoked_at", now).Error
+	})
 }
 
 // PruneRefresh borra los que ya caducaron hace un día. Una fila caducada no
