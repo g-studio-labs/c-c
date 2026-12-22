@@ -157,6 +157,38 @@ fn a_disconnected_computer_says_so_and_stops() {
     let out = machine.run(&["pc", "listen", "--name", "a", "--session", "s-1"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).contains("disconnected"), "{}", text(&out.stderr));
+
+    // Y si la desconectan mientras escucha, se dice por stdout, que es lo que
+    // lee la sesión.
+    let (url, _) = fake(|r| {
+        if r.line.starts_with("POST /api/v1/linked-pc-agent/sessions ") {
+            (200, r#"{"success":true,"data":{"key":"llave-1"}}"#.into())
+        } else {
+            (401, r#"{"success":false,"error":"invalid-token"}"#.into())
+        }
+    });
+    let machine = Machine::new("cut", &url);
+    let out = machine.run(&["pc", "listen", "--name", "a", "--session", "s-1"]);
+    assert_eq!(out.status.code(), Some(1));
+    let line: serde_json::Value = serde_json::from_str(text(&out.stdout).trim()).unwrap();
+    assert_eq!(line["type"], "pc:disconnected");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_access_kept_in_a_file_is_readable_only_by_its_owner() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("cac-pc-test-{}-mode", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("credential.json");
+    // Las demás pruebas dan la variable a sus procesos, así que no les afecta.
+    unsafe { std::env::set_var("CAC_PC_CREDENTIAL_FILE", &file) };
+    let credential: cac_mcp::pc::PcCredential =
+        serde_json::from_str(r#"{"url":"https://cac.example","token":"cac_pc_inventado","pcId":"pc-1","name":"portatil"}"#).unwrap();
+    cac_mcp::pc::store(&credential).unwrap();
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(mode, 0o600, "{mode:o}");
 }
 
 #[test]

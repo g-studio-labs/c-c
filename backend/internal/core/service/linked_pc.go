@@ -134,19 +134,13 @@ func (s *LinkedPCService) List(userID string) ([]domain.PCView, error) {
 	return out, nil
 }
 
-// Disconnect corta el acceso de la máquina. La conversación se queda por si
+// Disconnect corta el acceso de la máquina y saca a sus teléfonos. La conversación se queda por si
 // vuelve a conectarse con el mismo nombre.
 func (s *LinkedPCService) Disconnect(pcID, userID string) error {
-	pc, err := s.repo.Owned(pcID, userID)
-	if err != nil {
+	if _, err := s.repo.Owned(pcID, userID); err != nil {
 		return err
 	}
-	now := s.now()
-	pc.RevokedAt = &now
-	if err := s.repo.Save(pc); err != nil {
-		return err
-	}
-	return s.repo.DropSessions(pc.ID, "")
+	return s.repo.Disconnect(pcID, s.now())
 }
 
 // Messages reparte lo que haya que repartir y devuelve la conversación.
@@ -291,7 +285,11 @@ func (s *LinkedPCService) dispatch(tx *repository.LinkedPCRepository, pc *domain
 			if alive && (!late || !others) {
 				continue
 			}
-			tried = append(tried, m.SessionID)
+			// Sólo queda descartada quien dejó vencer el plazo estando viva. La que
+			// se ausentó (equipo dormido, sin red) vuelve a poder recibirlo.
+			if alive {
+				tried = append(tried, m.SessionID)
+			}
 			m.SessionID, m.SessionName, m.OfferedAt = "", "", nil
 			m.Tried = strings.Join(tried, "\n")
 			if err := tx.Save(m); err != nil {
@@ -615,10 +613,10 @@ func (s *LinkedPCService) LinkStatus(pcID, userID, linkID string) (*domain.PCLin
 	}
 	out := &domain.PCLinkStatus{LinkID: l.ID, DeviceName: l.DeviceName, DeviceOS: l.DeviceOS, Check: l.Check}
 	switch {
-	case l.ExchangedAt != nil:
-		out.Status = domain.PCLinkDone
 	case l.RejectedAt != nil:
 		out.Status = domain.PCLinkRejected
+	case l.ExchangedAt != nil:
+		out.Status = domain.PCLinkDone
 	case s.now().After(l.ExpiresAt):
 		out.Status = domain.PCLinkExpired
 	case l.ConfirmedAt != nil:
@@ -632,24 +630,35 @@ func (s *LinkedPCService) LinkStatus(pcID, userID, linkID string) (*domain.PCLin
 }
 
 // DecideLink: la persona, en el escritorio, deja entrar (o no) a ese teléfono.
+// El «no» gana siempre: si el teléfono ya había canjeado, se le cierra.
 func (s *LinkedPCService) DecideLink(pcID, userID, linkID string, ok bool) error {
-	l, err := s.ownedLink(pcID, userID, linkID)
-	if err != nil {
+	if _, err := s.repo.Owned(pcID, userID); err != nil {
 		return err
 	}
-	now := s.now()
-	switch {
-	case now.After(l.ExpiresAt):
-		return ErrPCLinkGone
-	case l.ClaimedAt == nil || l.ExchangedAt != nil || l.RejectedAt != nil:
-		return ErrPCLinkUsed
-	}
-	if ok {
+	return s.repo.LinkLocked(pcID, linkID, func(tx *repository.LinkedPCRepository, l *domain.PCLink) error {
+		now := s.now()
+		if l.ClaimedAt == nil {
+			return ErrPCLinkUsed
+		}
+		if !ok {
+			l.RejectedAt = &now
+			if l.ExchangedAt != nil {
+				l.RevokedAt = &now
+				if err := tx.RevokeFamily(l.RefreshID, now); err != nil {
+					return err
+				}
+			}
+			return tx.Save(l)
+		}
+		switch {
+		case now.After(l.ExpiresAt):
+			return ErrPCLinkGone
+		case l.ExchangedAt != nil || l.RejectedAt != nil || l.RevokedAt != nil:
+			return ErrPCLinkUsed
+		}
 		l.ConfirmedAt = &now
-	} else {
-		l.RejectedAt = &now
-	}
-	return s.repo.Save(l)
+		return tx.Save(l)
+	})
 }
 
 func pcCheckCode() (string, error) {
@@ -669,7 +678,7 @@ func (s *LinkedPCService) Claim(req domain.ClaimPCLinkRequest) (*domain.ClaimPCL
 	err := s.repo.LinkByCode(req.Code, func(tx *repository.LinkedPCRepository, l *domain.PCLink, pc *domain.LinkedPC) error {
 		now := s.now()
 		switch {
-		case now.After(l.ExpiresAt):
+		case now.After(l.ExpiresAt) || l.RevokedAt != nil:
 			return ErrPCLinkGone
 		case l.ClaimedAt != nil:
 			return ErrPCLinkUsed
@@ -711,7 +720,7 @@ func (s *LinkedPCService) Exchange(req domain.ExchangeDesktopCodeRequest) (*doma
 				return err
 			}
 			return tx.Save(l)
-		case l.RejectedAt != nil:
+		case l.RejectedAt != nil || l.RevokedAt != nil:
 			return ErrPCLinkRejected
 		case now.After(l.ExpiresAt.Add(domain.PCLinkExchangeGrace)):
 			return ErrPCLinkGone
@@ -756,14 +765,15 @@ func (s *LinkedPCService) Phones(pcID, userID string) ([]domain.PCPhoneView, err
 // RevokePhone: teléfono perdido. Su refresh deja de valer; el access que tenga
 // caduca solo en menos de una hora.
 func (s *LinkedPCService) RevokePhone(pcID, userID, linkID string) error {
-	l, err := s.ownedLink(pcID, userID, linkID)
-	if err != nil {
+	if _, err := s.repo.Owned(pcID, userID); err != nil {
 		return err
 	}
-	now := s.now()
-	l.RevokedAt = &now
-	if err := s.repo.RevokeFamily(l.RefreshID, now); err != nil {
-		return err
-	}
-	return s.repo.Save(l)
+	return s.repo.LinkLocked(pcID, linkID, func(tx *repository.LinkedPCRepository, l *domain.PCLink) error {
+		now := s.now()
+		l.RevokedAt = &now
+		if err := tx.RevokeFamily(l.RefreshID, now); err != nil {
+			return err
+		}
+		return tx.Save(l)
+	})
 }

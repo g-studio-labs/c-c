@@ -1764,7 +1764,7 @@
     "write": "Write to your PC",
     "send": "Send",
     "disconnect": "Disconnect",
-    "disconnectAsk": "Disconnect this computer from cac?",
+    "disconnectAsk": "Disconnect this computer from cac? Phones that signed in with its QR are signed out too.",
     "limit": "Use it to ask for work. Anything irreversible is approved on the computer.",
     "scan": "Scan your PC's QR",
     "to": "To:",

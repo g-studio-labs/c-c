@@ -46,7 +46,7 @@ func authDB(t *testing.T) *AuthService {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&domain.User{}, &domain.Organization{}, &domain.OrgMembership{}, &domain.RefreshSession{}); err != nil {
+	if err := db.AutoMigrate(&domain.User{}, &domain.Organization{}, &domain.OrgMembership{}, &domain.RefreshSession{}, &domain.LinkedPC{}, &domain.PCSession{}, &domain.PCLink{}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {

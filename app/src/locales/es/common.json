@@ -1764,7 +1764,7 @@
     "write": "Escribe a tu PC",
     "send": "Enviar",
     "disconnect": "Desconectar",
-    "disconnectAsk": "¿Desconectar esta computadora de cac?",
+    "disconnectAsk": "¿Desconectar esta computadora de cac? Los teléfonos que entraron con su QR salen también.",
     "limit": "Sirve para pedir trabajo. Lo irreversible se aprueba en la computadora.",
     "scan": "Escanear el QR de tu PC",
     "to": "Para:",

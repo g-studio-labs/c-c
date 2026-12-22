@@ -127,6 +127,51 @@ func (r *LinkedPCRepository) Link(pcID, linkID string) (*domain.PCLink, error) {
 	return first[domain.PCLink](r.db.Where("pc_id = ? AND id = ?", pcID, linkID))
 }
 
+// LinkLocked: decidir sobre un QR o quitar un teléfono, con su fila bloqueada
+// para que no se cruce con el canje.
+func (r *LinkedPCRepository) LinkLocked(pcID, linkID string, fn func(*LinkedPCRepository, *domain.PCLink) error) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		link, err := first[domain.PCLink](tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("pc_id = ? AND id = ?", pcID, linkID))
+		if err != nil {
+			return err
+		}
+		return fn(&LinkedPCRepository{db: tx}, link)
+	})
+}
+
+// Disconnect corta una PC con todo lo que colgaba de ella.
+func (r *LinkedPCRepository) Disconnect(pcID string, now time.Time) error {
+	return r.db.Transaction(func(tx *gorm.DB) error { return disconnectPCs(tx, now, "id = ?", pcID) })
+}
+
+// disconnectPCs: el acceso de la máquina, sus sesiones, sus QR pendientes y los
+// teléfonos que entraron con ellos. La fila de la PC primero, que es la que
+// bloquea el reparto; luego las de los QR, esperando a un canje a medias para
+// cerrar también la sesión que saque.
+func disconnectPCs(tx *gorm.DB, now time.Time, where string, arg string) error {
+	var ids []string
+	if err := tx.Model(&domain.LinkedPC{}).Where(where, arg).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
+		return err
+	}
+	if err := tx.Model(&domain.LinkedPC{}).Where("id IN ? AND revoked_at IS NULL", ids).Update("revoked_at", now).Error; err != nil {
+		return err
+	}
+	var links []domain.PCLink
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("pc_id IN ? AND revoked_at IS NULL", ids).
+		Order("id").Find(&links).Error; err != nil {
+		return err
+	}
+	for _, l := range links {
+		if err := (&LinkedPCRepository{db: tx}).RevokeFamily(l.RefreshID, now); err != nil {
+			return err
+		}
+	}
+	if err := tx.Model(&domain.PCLink{}).Where("pc_id IN ? AND revoked_at IS NULL", ids).Update("revoked_at", now).Error; err != nil {
+		return err
+	}
+	return tx.Where("pc_id IN ?", ids).Delete(&domain.PCSession{}).Error
+}
+
 // LinkByCode bloquea la fila: reclamar y canjear son de un solo uso.
 func (r *LinkedPCRepository) LinkByCode(code string, fn func(*LinkedPCRepository, *domain.PCLink, *domain.LinkedPC) error) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
