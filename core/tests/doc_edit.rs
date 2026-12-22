@@ -1216,3 +1216,25 @@ async fn a_save_refused_after_the_session_ended_keeps_the_text() {
     assert_eq!(rig.edit().body, "No llegó.");
     assert!(!rig.edit().saving && rig.edit().is_dirty());
 }
+
+/// Roturas que atrapa: la página creada no sale en el árbol de quien volvió a
+/// entrar, y parece que el texto se perdió.
+#[tokio::test]
+async fn a_new_page_answered_after_they_are_back_shows_in_the_tree() {
+    let rig = rig().await;
+    write_new_page(&rig, "Texto.");
+    let (gate, saving) = session_ends_while_saving(&rig).await;
+    come_in(&rig.core, "u1", "ana");
+    rig.core.orgs().load().await;
+    rig.core.tree().load("o1").await;
+    rig.core.docs().open("a").await;
+    // Como si el servidor aún no la tuviera cuando se volvió a abrir.
+    let kept = rig.world.lock().unwrap().pages.pop().unwrap();
+    rig.core.docs().reload_pages().await;
+    assert_eq!(rig.core.docs().state().pages.len(), 2);
+    rig.world.lock().unwrap().pages.push(kept);
+    gate.open();
+    saving.await.unwrap();
+
+    assert_eq!(rig.core.docs().state().pages.len(), 3);
+}
