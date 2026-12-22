@@ -7,6 +7,7 @@ struct MessageRow: View {
     var retry: (() -> Void)?
 
     @Environment(\.texts) private var texts
+    @Environment(\.verticalSizeClass) private var height
 
     var body: some View {
         VStack(spacing: 16) {
@@ -16,7 +17,8 @@ struct MessageRow: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 48)
+        // En horizontal, con el margen entero el botón queda debajo de la barra.
+        .padding(.vertical, height == .compact ? 8 : 48)
         .bareRow()
     }
 }
