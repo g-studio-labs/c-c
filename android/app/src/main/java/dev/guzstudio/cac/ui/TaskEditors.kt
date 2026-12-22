@@ -169,5 +169,5 @@ internal suspend fun CacCore.attempt(locale: Locale, refusal: ((Locale, CacExcep
     what()
     null
 } catch (error: CacException) {
-    refusal?.invoke(locale, error) ?: errorPhrase(locale, error, "errors:fallback.generic")
+    refusal?.invoke(locale, error) ?: errorPhrase(locale, error, "common:misc.errSave")
 }

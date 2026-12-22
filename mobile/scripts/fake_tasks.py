@@ -236,6 +236,11 @@ def serve(handler, method, url, user, rows):
         return True
     if STATE["writes"] == "slow":
         time.sleep(3)
+    # Refused late: whoever wrote has had time to leave the screen.
+    if STATE["writes"] == "slow-failing":
+        time.sleep(4)
+        handler.refuse(500, "internal", "The fake is failing")
+        return True
     task = detail["task"]
     if rest and rest.startswith("/attachments"):
         if method == "POST":

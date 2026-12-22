@@ -36,6 +36,9 @@ pub(crate) struct Person {
     pub(crate) unsaved: AtomicBool,
     /// El turno para renovar la sesión: ver `Core::refresh`.
     pub(crate) refreshing: tokio::sync::Mutex<()>,
+    /// El turno para cambiar etiquetas, personas o agentes de una tarea: ver
+    /// `Tasks::change_list`.
+    pub(crate) listing: tokio::sync::Mutex<()>,
     pub(crate) my_work: Mutex<MyWorkState>,
     /// On which local day the brief was last asked for: see
     /// `MyWork::load_brief`.
