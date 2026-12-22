@@ -478,7 +478,7 @@ private fun CallChatPanel(call: Call, send: suspend (String) -> Unit) {
             Box(Modifier.weight(1f)) {
                 Field(draft, { draft = it }, placeholder = texts.resource(R.string.call_message_hint), keyboard = KeyboardOptions(imeAction = ImeAction.Send), actions = KeyboardActions(onSend = { submit() }))
             }
-            IconButton48(R.drawable.ic_send, texts.resource(R.string.call_message_hint), tint = MaterialTheme.colorScheme.primary, onClick = ::submit)
+            IconButton48(R.drawable.ic_send, texts["chat:send"], tint = MaterialTheme.colorScheme.primary, onClick = ::submit)
         }
     }
 }
