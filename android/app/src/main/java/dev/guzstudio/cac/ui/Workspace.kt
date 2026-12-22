@@ -112,6 +112,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                                 is Route.Conversation -> ThreadScreen(repository, ready, route)
                                 is Route.Task -> TaskScreen(repository, ready, route.id)
                                 Route.Docs -> DocsScreen(repository, ready, navigator::back)
+                                Route.Requests -> RequestsScreen(repository, ready)
                                 Route.Notes -> NotesScreen(repository, ready, navigator::back)
                                 Route.Calls -> CallRoomsScreen(repository, ready)
                                 Route.Call -> CallScreen(repository)
@@ -126,8 +127,17 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
     }
 
     if (more) {
+        val locale = LocalTexts.current.locale
+        val waiting by produceState(0L, changes) {
+            value = repository.core().requestsView(locale).takeIf { it.visit == stage.visit }?.state?.mineCount ?: 0L
+        }
         MoreSheet(
             stage,
+            waiting = waiting,
+            onRequests = {
+                more = false
+                navigator.open(Route.Requests)
+            },
             onDismiss = { more = false },
             onNotes = {
                 more = false

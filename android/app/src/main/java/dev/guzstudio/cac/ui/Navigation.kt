@@ -50,6 +50,11 @@ sealed interface Route : Serializable {
         private fun readResolve(): Any = Notes
     }
 
+    /** What agents are waiting for from a person. */
+    data object Requests : Route {
+        private fun readResolve(): Any = Requests
+    }
+
     /** The documentation: its tree, or the document that is open in the core. */
     data object Docs : Route {
         private fun readResolve(): Any = Docs
