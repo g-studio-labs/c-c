@@ -1777,3 +1777,193 @@ async fn a_call_summary_is_built_from_what_the_server_says_of_the_call() {
     assert!(rig.core.chat().call_card("viejo", cac_core::Locale::Es).await.is_err());
     rig.core.stream().stop();
 }
+
+// ── Borradores ──────────────────────────────────────────────────────────
+
+/// El canal `a` abierto, con lo que el servidor guarda en `talk`.
+async fn drafting() -> (Rig, History) {
+    let rig = rig().await;
+    let talk = history(vec![line("m1", "u2", "hola", 1), line("m2", "u1", "ok", 2)]);
+    mount_history(&rig.server, CHAT_A, &talk, Duration::ZERO).await;
+    mount_history(&rig.server, CHAT_B, &history(vec![]), Duration::ZERO).await;
+    rig.core.open_workspace().await;
+    open(&rig, channel("a")).await;
+    (rig, talk)
+}
+
+fn failed_post(status: u16) -> ResponseTemplate {
+    ResponseTemplate::new(status).set_body_json(json!({ "success": false, "error": "nope", "message": "No" }))
+}
+
+/// Cada conversación guarda lo suyo mientras se va a otra y se vuelve.
+///
+/// Roturas que atrapa: un solo borrador para todas; perderlo al cambiar de
+/// conversación; guardar una cadena vacía como borrador con respuesta.
+#[tokio::test]
+async fn each_conversation_keeps_its_own_draft() {
+    let (rig, _talk) = drafting().await;
+    let chat = rig.core.chat();
+    chat.write_draft(channel("a"), "para producto".into());
+    chat.draft_reply(channel("a"), Some("m1".into()));
+    open(&rig, channel("b")).await;
+    assert_eq!(chat.draft(&channel("b")).text, "");
+    chat.write_draft(channel("b"), "para diseño".into());
+    open(&rig, channel("a")).await;
+    let kept = chat.draft(&channel("a"));
+    assert_eq!((kept.text.as_str(), kept.reply_to.as_deref()), ("para producto", Some("m1")));
+    assert_eq!(chat.draft(&channel("b")).text, "para diseño");
+}
+
+/// Mandar el borrador manda el texto con su cita y lo vacía.
+///
+/// Roturas que atrapa: dejar el texto en la caja tras mandarlo (se manda dos
+/// veces con el siguiente toque); mandar sin la cita.
+#[tokio::test(flavor = "multi_thread")]
+async fn sending_the_draft_empties_it() {
+    let (rig, talk) = drafting().await;
+    mount_writes(&rig.server, CHAT_A, &talk, None).await;
+    let chat = rig.core.chat();
+    chat.write_draft(channel("a"), "  listo \n".into());
+    chat.draft_reply(channel("a"), Some("m1".into()));
+    chat.send_draft(channel("a")).await.unwrap();
+    assert_eq!(chat.draft(&channel("a")), cac_core::ChatDraft::default());
+    let sent = sent_bodies(&requests(&rig.server, "POST", CHAT_A).await);
+    assert_eq!(sent, [json!({ "body": "listo", "replyToId": "m1" })]);
+}
+
+/// El servidor guarda el mensaje y la respuesta se pierde: al reintentar no
+/// se publica otra vez.
+///
+/// Roturas que atrapa: reintentar a ciegas (el mensaje sale dos veces); dar
+/// por enviado sin mirar; dejar el texto en la caja después de encontrarlo.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retry_does_not_publish_what_the_server_already_kept() {
+    let (rig, talk) = drafting().await;
+    let kept = talk.clone();
+    post(CHAT_A)
+        .respond_with(move |_: &Request| {
+            let mut written = line("w9", "u1", "una vez", 60);
+            written["authorName"] = json!("Ana Ruiz");
+            kept.lock().unwrap().push(written);
+            failed_post(502)
+        })
+        .mount(&rig.server)
+        .await;
+    let chat = rig.core.chat();
+    chat.write_draft(channel("a"), "una vez".into());
+    assert!(chat.send_draft(channel("a")).await.is_err());
+    let after = chat.draft(&channel("a"));
+    assert_eq!((after.text.as_str(), after.unsent), ("una vez", true));
+
+    chat.send_draft(channel("a")).await.unwrap();
+    assert_eq!(hits(&rig.server, "POST", CHAT_A).await, 1);
+    assert_eq!(chat.draft(&channel("a")), cac_core::ChatDraft::default());
+    assert!(ids(&chat.state()).contains(&"w9".to_string()));
+}
+
+/// Si no llegó, reintentar lo manda; y un «ok» de antes no cuenta como el de
+/// ahora.
+///
+/// Roturas que atrapa: tomar por enviado un mensaje igual y anterior al
+/// intento (lo nuevo no sale nunca y desaparece de la caja).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_earlier_identical_message_is_not_the_one_that_failed() {
+    let (rig, talk) = drafting().await;
+    post(CHAT_A).respond_with(failed_post(500)).up_to_n_times(1).mount(&rig.server).await;
+    mount_writes(&rig.server, CHAT_A, &talk, None).await;
+    let chat = rig.core.chat();
+    chat.write_draft(channel("a"), "ok".into());
+    assert!(chat.send_draft(channel("a")).await.is_err());
+    chat.send_draft(channel("a")).await.unwrap();
+    assert_eq!(hits(&rig.server, "POST", CHAT_A).await, 2);
+    assert_eq!(chat.draft(&channel("a")).text, "");
+}
+
+/// Un «no» del servidor no deja el mensaje en duda.
+///
+/// Roturas que atrapa: tratar un 403 o un 400 como respuesta perdida y decir
+/// que quizá se envió.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_is_not_in_doubt() {
+    let (rig, _talk) = drafting().await;
+    post(CHAT_A).respond_with(failed_post(403)).mount(&rig.server).await;
+    let chat = rig.core.chat();
+    chat.write_draft(channel("a"), "no pasa".into());
+    assert!(chat.send_draft(channel("a")).await.is_err());
+    let after = chat.draft(&channel("a"));
+    assert_eq!((after.text.as_str(), after.unsent), ("no pasa", false));
+}
+
+/// Corregir aparta lo que se estaba escribiendo y lo devuelve al acabar.
+///
+/// Roturas que atrapa: que corregir se coma el borrador; que cancelar deje el
+/// texto del mensaje en la caja; que guardar la corrección publique un
+/// mensaje nuevo.
+#[tokio::test(flavor = "multi_thread")]
+async fn editing_puts_the_draft_aside_and_gives_it_back() {
+    let (rig, _talk) = drafting().await;
+    Mock::given(method("PATCH")).and(path(format!("{CHAT_A}/m2"))).respond_with(ok(json!(null))).mount(&rig.server).await;
+    let chat = rig.core.chat();
+    chat.write_draft(channel("a"), "a medias".into());
+    chat.draft_reply(channel("a"), Some("m1".into()));
+
+    chat.start_edit(channel("a"), "m2".into());
+    let editing = chat.draft(&channel("a"));
+    assert_eq!((editing.text.as_str(), editing.editing.as_deref(), editing.reply_to.as_deref()), ("ok", Some("m2"), None));
+    chat.cancel_edit(channel("a"));
+    let back = chat.draft(&channel("a"));
+    assert_eq!((back.text.as_str(), back.editing.as_deref(), back.reply_to.as_deref()), ("a medias", None, Some("m1")));
+
+    chat.start_edit(channel("a"), "m2".into());
+    chat.write_draft(channel("a"), "ok, visto".into());
+    chat.send_draft(channel("a")).await.unwrap();
+    assert_eq!(hits(&rig.server, "PATCH", &format!("{CHAT_A}/m2")).await, 1);
+    assert_eq!(hits(&rig.server, "POST", CHAT_A).await, 0);
+    assert_eq!(chat.draft(&channel("a")).text, "a medias");
+}
+
+/// Lo adjuntado queda citado en el borrador de su conversación, aunque ya se
+/// esté en otra.
+///
+/// Roturas que atrapa: subir y no citar (el fichero no aparece en ningún
+/// mensaje); citar pisando lo escrito; una imagen citada como enlace.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_lands_in_the_draft_of_its_conversation() {
+    let (rig, _talk) = drafting().await;
+    post(&format!("{CHAT_A}/attachments"))
+        .respond_with(ok(json!({ "id": "f1", "url": "/api/v1/task-spaces/a/chat/attachments/f1/raw", "fileName": "foto.png", "contentType": "image/png" })))
+        .mount(&rig.server)
+        .await;
+    let chat = rig.core.chat();
+    chat.write_draft(channel("a"), "mira".into());
+    chat.attach_to_draft(channel("a"), "foto.png".into(), vec![1, 2, 3]).await.unwrap();
+    assert_eq!(chat.draft(&channel("a")).text, "mira\n![foto.png](/api/v1/task-spaces/a/chat/attachments/f1/raw)\n");
+}
+
+/// La sesión caduca con algo a medio escribir: vuelve con su dueña y con
+/// nadie más.
+///
+/// Roturas que atrapa: perderlo; dárselo a la siguiente persona; perderlo
+/// cuando la otra entra y sale antes de que vuelva la dueña.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_expired_session_keeps_the_drafts_for_whoever_wrote_them() {
+    let (rig, _talk) = drafting().await;
+    rig.core.chat().write_draft(channel("a"), "a medias".into());
+    let refused = |code: &str| ResponseTemplate::new(401).set_body_json(json!({ "success": false, "error": code, "message": "No" }));
+    Mock::given(method("POST")).and(path("/api/v1/auth/refresh")).respond_with(refused("invalid-token")).mount(&rig.server).await;
+    Mock::given(method("GET")).and(path("/api/v1/auth/me")).respond_with(refused("expired-token")).mount(&rig.server).await;
+    Mock::given(method("POST")).and(path("/api/v1/auth/logout")).respond_with(ok(json!(null))).mount(&rig.server).await;
+    let _ = rig.core.me().await;
+    assert_eq!(rig.core.session(), None);
+    assert_eq!(rig.core.chat().draft(&channel("a")).text, "");
+
+    let come_in = |id: &str| {
+        let session = serde_json::from_value(json!({ "id": id, "username": id })).unwrap();
+        rig.core.sign_in(session, format!("{id}-access"), format!("{id}-refresh")).unwrap();
+    };
+    come_in("u2");
+    assert_eq!(rig.core.chat().draft(&channel("a")).text, "");
+    rig.core.logout().await;
+    come_in("u1");
+    assert_eq!(rig.core.chat().draft(&channel("a")).text, "a medias");
+}

@@ -4,7 +4,11 @@
 //! put aside here, and comes back when that same person does. Nobody else
 //! gets it, and it lives as long as the process: it is never stored.
 
+use std::collections::HashMap;
 use std::sync::Arc;
+
+use crate::chat_drafts::DraftData;
+use crate::comms::Conversation;
 
 use crate::docs::DocsState;
 use crate::notes::NotesState;
@@ -16,6 +20,7 @@ pub(crate) struct KeptWriting {
     person: String,
     docs: Option<DocsState>,
     notes: Option<NotesState>,
+    chat: HashMap<Conversation, DraftData>,
 }
 
 impl Core {
@@ -24,8 +29,9 @@ impl Core {
         let Some(held) = left.held() else { return };
         let docs = left.docs.lock().expect("docs lock").unsaved();
         let notes = left.notes.lock().expect("notes lock").unsaved();
-        if docs.is_some() || notes.is_some() {
-            self.inner.kept_writing.lock().expect("kept lock").push(KeptWriting { person: held.session.id, docs, notes });
+        let chat = left.chat.lock().expect("chat lock").drafts.clone();
+        if docs.is_some() || notes.is_some() || !chat.is_empty() {
+            self.inner.kept_writing.lock().expect("kept lock").push(KeptWriting { person: held.session.id, docs, notes, chat });
         }
     }
 
@@ -38,6 +44,7 @@ impl Core {
             all.iter().position(|kept| kept.person == held.session.id).map(|at| all.remove(at))
         };
         let Some(kept) = kept else { return };
+        person.chat.lock().expect("chat lock").drafts = kept.chat;
         if let Some(docs) = kept.docs {
             *person.docs.lock().expect("docs lock") = docs;
         }
@@ -62,7 +69,7 @@ impl Core {
                         kept.docs = None;
                     }
                 }
-                all.retain(|kept| kept.docs.is_some() || kept.notes.is_some());
+                all.retain(|kept| kept.docs.is_some() || kept.notes.is_some() || !kept.chat.is_empty());
                 return true;
             }
         }
@@ -94,7 +101,7 @@ impl Core {
                         kept.notes = None;
                     }
                 }
-                all.retain(|kept| kept.docs.is_some() || kept.notes.is_some());
+                all.retain(|kept| kept.docs.is_some() || kept.notes.is_some() || !kept.chat.is_empty());
                 return;
             }
         }
