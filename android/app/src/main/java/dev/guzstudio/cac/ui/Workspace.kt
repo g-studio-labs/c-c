@@ -71,6 +71,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                 Scaffold(bottomBar = { TabBar(more, onMore = { more = true }) }) { padding ->
                     Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
                         if (disconnected) DisconnectedNotice(reopen)
+                        UnsentNotice(repository, reading = null)
                         Loaded(stage, reopen) { MyWorkScreen(repository, it) }
                     }
                 }
@@ -80,6 +81,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                 Scaffold { padding ->
                     Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
                         if (disconnected) DisconnectedNotice(reopen)
+                        UnsentNotice(repository, reading = (route as? Route.Task)?.id)
                         Loaded(stage, reopen) { ready ->
                             when (route) {
                                 is Route.Task -> TaskScreen(repository, ready, route.id)
