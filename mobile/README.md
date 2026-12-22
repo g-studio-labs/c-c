@@ -294,11 +294,19 @@ Implement `CallEngine` with LiveKit's SDK for your platform (`join`, `leave`,
 `setMic`, `setDeaf`, `setCamera`), give it to `setCallEngine` once, and report
 what happens in the room:
 
+- `join` connects with the microphone **closed**; the core opens it with
+  `setMic` when it returns, unless the person muted meanwhile. `setMic(false)`
+  silences at once, without waiting for the network.
 - `callEngineEvent`: who joined or left, who speaks, who is muted, whose video
   is on, a disconnection. `join` returns your identity and reports
   `MicUnavailable` if it got in without a microphone.
 - `callRoomMetadata`: the room's metadata as it is, on joining and on every
   change. It is what lights the recording warning.
+
+Call `pauseCallCamera()` when the app goes out of sight (another app, a locked
+phone): the camera turns off, `state.cameraPaused` is there to be said in the
+call (`common:voice.cameraPaused`), and only the person turns it on again.
+`acceptCallRing` and `declineCallRing` take the ring that was on screen.
 
 Paint `call(locale)` again on each `Changed.Call`. `callRooms()` and
 `openMeetings()` say where one can talk; `watchCallRooms(true)` while that list
