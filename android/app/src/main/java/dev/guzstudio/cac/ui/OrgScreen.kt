@@ -49,6 +49,8 @@ import dev.guzstudio.cac.core.OrgRole
 import dev.guzstudio.cac.core.OrgView
 import dev.guzstudio.cac.core.errorPhrase
 import dev.guzstudio.cac.core.isValidEmail
+import dev.guzstudio.cac.core.memberChangePhrase
+import dev.guzstudio.cac.core.roleChangeLabel
 import dev.guzstudio.cac.data.CoreRepository
 import kotlinx.coroutines.launch
 import uniffi.cac_core.AddOutcome
@@ -81,7 +83,7 @@ internal fun OrgScreen(repository: CoreRepository, onBack: () -> Unit) {
     LaunchedEffect(query, reload, texts.locale, repository.ticks()) {
         val read = repository.core().orgView(query, texts.locale)
         // A re-read that fails keeps what was on screen and only says why.
-        view = view?.takeIf { read.problem != null && it.name == read.name }?.copy(problem = read.problem) ?: read
+        view = view?.takeIf { read.problem != null && it.loaded && it.name == read.name }?.copy(problem = read.problem) ?: read
     }
     val actions = OrgActions(said, busy) { at, fallback, done ->
         busy = true
@@ -90,7 +92,7 @@ internal fun OrgScreen(repository: CoreRepository, onBack: () -> Unit) {
             said = try {
                 Said(at, repository.core().done()).also { reload++ }
             } catch (error: CacException) {
-                Said(at, errorPhrase(texts.locale, error, fallback), true)
+                Said(at, memberChangePhrase(texts.locale, error, fallback), true)
             } finally {
                 busy = false
             }
@@ -115,9 +117,10 @@ internal fun OrgScreen(repository: CoreRepository, onBack: () -> Unit) {
                 Note(it, failed = true)
                 TextButton({ reload++ }) { Text(texts["nav:updater.retry"]) }
             }
+            if (!now.loaded) return@Column
             Received(now.received, actions)
 
-            Heading(texts["org:tab.members"])
+            OrgHeading(texts["org:tab.members"])
             Field(query, { query = it }, placeholder = texts["org:searchMember"])
             Notice(actions, "members")
             now.members.forEach { member -> Member(member, now, actions, ::ask) { link = it } }
@@ -141,7 +144,7 @@ internal fun OrgScreen(repository: CoreRepository, onBack: () -> Unit) {
 @Composable
 private fun Integrations(integrations: List<OrgIntegrationRow>) {
     val texts = LocalTexts.current
-    Heading(texts["org:reportProjects"])
+    OrgHeading(texts["org:reportProjects"])
     if (integrations.isEmpty()) Note(texts["org:nothingWired"])
     integrations.forEach { project ->
         Column {
@@ -152,7 +155,7 @@ private fun Integrations(integrations: List<OrgIntegrationRow>) {
 }
 
 @Composable
-private fun Heading(title: String) =
+private fun OrgHeading(title: String) =
     Text(title, Modifier.padding(top = 4.dp).semantics { heading() }, style = MaterialTheme.typography.titleSmall)
 
 @Composable
@@ -188,7 +191,7 @@ private fun Received(received: List<OrgInviteRow>, actions: OrgActions) {
     val texts = LocalTexts.current
     Notice(actions, "received")
     if (received.isEmpty()) return
-    Heading(texts["common:misc.invitations"])
+    OrgHeading(texts["common:misc.invitations"])
     received.forEach { invitation ->
         Column {
             Text(invitation.who, style = MaterialTheme.typography.bodyMedium)
@@ -233,8 +236,12 @@ private fun Member(
         }
         Notice(actions, member.userId)
         if (!open || !editable) return@Column
-        Roles(view.roles, member.role, !actions.busy) { role ->
-            actions.run(member.userId, "org:errRole") { setOrgRole(member.userId, role); "" }
+        var chosen by rememberSaveable(member.role) { mutableStateOf(member.role) }
+        Roles(view.roles, chosen, !actions.busy) { chosen = it }
+        if (chosen != member.role) {
+            PrimaryButton(roleChangeLabel(member.name, chosen, texts.locale), enabled = !actions.busy) {
+                actions.run(member.userId, "org:errRole") { setOrgRole(member.userId, chosen); "" }
+            }
         }
         if (member.setupPending) {
             TextButton({
@@ -286,7 +293,7 @@ private fun Invite(repository: CoreRepository, org: String, roles: List<OrgRole>
             typed = ""
         }
     }
-    Heading(texts["org:inviteSomeone"])
+    OrgHeading(texts["org:inviteSomeone"])
     Field(typed, { typed = it; picked = null }, placeholder = texts["org:searchByUsername"])
     failure?.let { Note(it, failed = true) }
     if (picked == null) {
@@ -322,7 +329,7 @@ private fun Create(roles: List<OrgRole>, actions: OrgActions, showLink: (Account
     var name by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
     var role by rememberSaveable { mutableStateOf("member") }
-    Heading(texts["common:account.createTitle"])
+    OrgHeading(texts["common:account.createTitle"])
     Note(texts["common:account.createLead"])
     Field(name, { name = it }, label = texts["common:account.name"])
     Field(email, { email = it }, label = texts["common:account.email"], keyboard = KeyboardOptions(keyboardType = KeyboardType.Email))
@@ -347,7 +354,7 @@ private fun Link(notice: AccountNotice.ShowLink) {
     val texts = LocalTexts.current
     val context = LocalContext.current
     var copied by remember(notice.link) { mutableStateOf(false) }
-    Heading(texts["common:account.linkTitle"])
+    OrgHeading(texts["common:account.linkTitle"])
     Note(notice.lead)
     Text(notice.link, style = MaterialTheme.typography.bodySmall)
     TextButton({
@@ -360,7 +367,7 @@ private fun Link(notice: AccountNotice.ShowLink) {
 @Composable
 private fun Sent(sent: List<OrgInviteRow>, actions: OrgActions, ask: (String, String, String, () -> Unit) -> Unit) {
     val texts = LocalTexts.current
-    Heading(texts["org:pending"].replace("{{count}}", sent.size.toString()))
+    OrgHeading(texts["org:pending"].replace("{{count}}", sent.size.toString()))
     Notice(actions, "sent")
     if (sent.isEmpty()) Note(texts["org:noPending"])
     sent.forEach { invitation ->

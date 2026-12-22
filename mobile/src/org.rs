@@ -55,6 +55,8 @@ pub struct OrgView {
     pub name: String,
     pub summary: String,
     pub can_manage: bool,
+    /// Se leyó la organización: sin ella no hay nada que ofrecer.
+    pub loaded: bool,
     pub roles: Vec<OrgRole>,
     pub members: Vec<OrgMemberRow>,
     pub sent: Vec<OrgInviteRow>,
@@ -119,6 +121,26 @@ pub fn is_valid_email(email: String) -> bool {
     valid_email(&email)
 }
 
+/// Lo que dice el botón que confirma un cambio de papel.
+#[uniffi::export]
+pub fn role_change_label(who: String, role: String, locale: Locale) -> String {
+    let key = match role.as_str() {
+        "admin" => "org:makeAdmin",
+        "viewer" => "org:makeViewer",
+        _ => "org:makeMember",
+    };
+    text_with(locale, key, &[("who", &who)])
+}
+
+/// Por qué no se pudo cambiar o quitar a alguien. Un 409 es una regla del
+/// servidor (no dejar la organización sin quien la administre): se dice la suya.
+#[uniffi::export]
+pub fn member_change_phrase(locale: Locale, error: CacError, fallback_key: String) -> String {
+    let error = error.into_core();
+    let fallback = (!matches!(error, ApiError::Server { status: 409, .. })).then_some(fallback_key.as_str());
+    error_phrase(locale, &error, fallback)
+}
+
 #[uniffi::export]
 impl CacCore {
     /// `query` filtra los miembros por usuario o correo.
@@ -133,6 +155,7 @@ impl CacCore {
                 name: org.as_ref().map(|org| org.name.clone()).unwrap_or_default(),
                 summary: org.as_ref().map(|org| org_summary(org, superadmin, 0, locale)).unwrap_or_default(),
                 can_manage,
+                loaded: false,
                 roles: ORG_ROLES.iter().map(|role| OrgRole { role: role.to_string(), label: role_label(role, locale) }).collect(),
                 members: Vec::new(),
                 sent: Vec::new(),
@@ -147,7 +170,10 @@ impl CacCore {
             }
             let Some(org) = org else { return view };
             match core.orgs().members(&org.id).await {
-                Ok(members) => view.members = members_matching(&members, &query, "").iter().map(|member| member_row(member, &me, locale)).collect(),
+                Ok(members) => {
+                    view.loaded = true;
+                    view.members = members_matching(&members, &query, "").iter().map(|member| member_row(member, &me, locale)).collect();
+                }
                 Err(error) => view.problem = failed(error),
             }
             // Las que mandó la organización sólo las ve quien administra.

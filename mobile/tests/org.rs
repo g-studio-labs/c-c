@@ -58,3 +58,30 @@ fn adding_invites_when_the_server_asks_for_it() {
     assert_eq!(block_on(core.add_org_member("u5".into(), "member".into())), Ok(cac_core::AddOutcome::Invited));
     assert!(block_on(core.add_org_member("u5".into(), "member".into())).is_err());
 }
+
+/// Catches: a button that does not say what it is about to do.
+#[test]
+fn the_role_button_says_what_will_happen() {
+    assert_eq!(cac_mobile::role_change_label("Bob Lane".into(), "admin".into(), Locale::Es), "Hacer administrador a Bob Lane");
+}
+
+/// Catches: forms offered over an organization that could not be read.
+#[test]
+fn an_organization_that_could_not_be_read_says_so() {
+    let (runtime, server, core) = signed_in();
+    runtime.block_on(Mock::given(method("GET")).and(path("/api/v1/organizations/o1/members")).respond_with(ResponseTemplate::new(500)).mount(&server));
+
+    let view = block_on(core.org_view("".into(), Locale::En));
+    assert!(!view.loaded && view.problem.is_some());
+}
+
+/// Catches: the reason the last admin stays replaced by a generic failure.
+#[test]
+fn the_server_reason_for_keeping_someone_is_told() {
+    let (runtime, server, core) = signed_in();
+    let last = ResponseTemplate::new(409).set_body_json(json!({ "success": false, "error": "cannot remove the last admin of an organization", "message": "Cannot remove last admin" }));
+    runtime.block_on(Mock::given(method("DELETE")).and(path("/api/v1/organizations/o1/members/u9")).respond_with(last).mount(&server));
+
+    let error = block_on(core.remove_org_member("u9".into())).unwrap_err();
+    assert_eq!(cac_mobile::member_change_phrase(Locale::En, error, "org:errRemove".into()), "Cannot remove last admin");
+}

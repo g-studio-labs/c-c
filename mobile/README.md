@@ -372,6 +372,10 @@ previous one on screen. `add_org_member` answers `Invited` when the server asks
 for consent. `create_org_account` and `resend_org_account_link` return an
 `AccountNotice`; `ShowLink` means the mail did not leave.
 
+Without `loaded` there is nothing to offer: show the problem and a retry. A role
+is chosen and then confirmed with `role_change_label`; a failed change or
+removal is worded by `member_change_phrase`.
+
 Both screens also list, read-only, what is managed from the desktop:
 `personal_tokens(locale)` (never a token value) and `OrgView.integrations`
 (never an ingest key).

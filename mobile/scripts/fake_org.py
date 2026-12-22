@@ -24,8 +24,17 @@ PROJECTS = [
 ]
 
 
+# The organization where `ana` administers nothing.
+HARBOR = [
+    {"userId": "u1", "username": "ana", "name": "Ana Ruiz", "email": "ana@example.test", "role": "member"},
+    {"userId": "u3", "username": "bob", "name": "Bob Lane", "email": "bob@example.test", "role": "admin"},
+]
+
+
 def get(handler, path):
-    if path == "/api/v1/organizations/o1/members":
+    if path == "/api/v1/organizations/o2/members":
+        handler.ok(HARBOR)
+    elif path == "/api/v1/organizations/o1/members":
         handler.ok(MEMBERS)
     elif path == "/api/v1/organizations/o1/invitations":
         handler.ok(SENT)
