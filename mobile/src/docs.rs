@@ -6,7 +6,8 @@ use cac_core::{
     doc_index, doc_link, DocIndexRow, DocBacklinkRow, DocHeader, DocHeading, DocLink, DocPageLink, DocPageRow, DocPiece, DocTarget, DocTreeRow, Locale, NodeKind, DOC_TABS,
 };
 
-use crate::{CacCore, CacError};
+use crate::doc_edit::doc_edit_view;
+use crate::{CacCore, CacError, DocEditView};
 
 /// Una pestaña de la portada.
 #[derive(Debug, Clone, uniffi::Record)]
@@ -72,6 +73,11 @@ pub struct DocView {
     pub failed: bool,
     /// Cambia con cada enlace que no se pudo abrir.
     pub link_failed: Option<u64>,
+    /// Se ofrece «Editar».
+    pub editable: bool,
+    pub can_add_pages: bool,
+    /// Lo que se está escribiendo; tapa a lo que se lee.
+    pub edit: Option<DocEditView>,
 }
 
 /// Lo que es un enlace de un texto de cac.
@@ -158,6 +164,9 @@ impl CacCore {
                     loading: state.loading || state.page_loading,
                     failed: if on_page { state.page_error.is_some() } else { state.error.is_some() },
                     link_failed: state.link_failed.as_ref().map(|failure| failure.serial),
+                    editable: state.editable(),
+                    can_add_pages: state.can_add_pages(),
+                    edit: doc_edit_view(&state, locale),
                 }
             })
         });

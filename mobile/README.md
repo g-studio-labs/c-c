@@ -211,6 +211,14 @@ one that the next screen forgets.
 - Nobody announces that a document changed: call `refreshDoc()` when the app
   comes back to the front.
 
+Writing (`src/doc_edit.rs`): `startDocEdit()` or `newDocPage(parentId:)` when
+`editable` or `canAddPages`, and `docView().edit` is the draft. Fill the fields
+when `session` changes and send every keystroke with it (`draftDocBody`,
+`draftDocTitle`). `saveDoc()`; if someone saved first, `conflict` and `theirs`
+are there and nothing is overwritten until `askDocOverwrite()` or
+`askDocLoadTheirs()` is answered. Whatever would lose text leaves a `question`
+instead: show it and call `answerDocQuestion(yes:)`.
+
 ### What the app has to do
 
 - `openWorkspace()` after signing in, on starting with `gate() == .open`, and on

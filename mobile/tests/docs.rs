@@ -6,7 +6,7 @@ use cac_core::{Gate, Locale};
 use cac_mobile::{CacCore, Changed, CoreListener, HostError, MobileConfig, SecureStorage};
 use pollster::block_on;
 use serde_json::{json, Value};
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 struct Phone;
@@ -169,4 +169,69 @@ fn nothing_of_the_documentation_outlives_the_session() {
     assert_ne!(view.visit, visit);
     assert!(view.target.is_none() && view.pieces.is_empty() && view.decisions.is_empty());
     assert!(core.doc_tree_rows(String::new(), Locale::En).is_empty());
+}
+
+/// The server already has another version of the overview.
+fn someone_saved_first(runtime: &tokio::runtime::Runtime, server: &MockServer) {
+    let theirs = json!({ "doc": null, "decisions": [],
+        "tabs": [{ "key": "overview", "body": "Theirs.", "bodyHash": "h2", "updatedByName": "Bob", "updatedAt": WHEN, "sections": [] }] });
+    let refused = ResponseTemplate::new(409).set_body_json(json!({ "success": false, "error": "doc-conflict", "message": "Raw", "data": theirs }));
+    // Sólo se rechaza lo que sale de la versión leída.
+    runtime.block_on(
+        Mock::given(method("PUT")).and(path("/api/v1/docs/space/s1/tabs/overview")).and(body_partial_json(json!({ "baseHash": "h" }))).respond_with(refused).mount(server),
+    );
+}
+
+/// Catches: a save that does not say which version it started from, and a
+/// conflict that loses what was typed or hides what is stored.
+#[test]
+fn someone_elses_save_leaves_both_texts_to_look_at() {
+    let (runtime, server, core) = signed_in();
+    someone_saved_first(&runtime, &server);
+    block_on(core.open_doc("s1".into()));
+    assert!(core.doc_view(Locale::En).editable);
+    assert!(core.start_doc_edit());
+    let session = core.doc_view(Locale::En).edit.unwrap().session;
+    core.draft_doc_body(session, "Mine.".into());
+    block_on(core.save_doc());
+
+    let edit = core.doc_view(Locale::En).edit.unwrap();
+    assert_eq!(edit.body, "Mine.");
+    assert_eq!(edit.theirs.as_deref(), Some("Theirs."));
+    assert!(edit.conflict.unwrap().contains("Bob"));
+    assert!(!edit.can_save);
+}
+
+/// Catches: a keystroke of an abandoned box written into the next draft.
+#[test]
+fn a_keystroke_of_another_draft_is_dropped() {
+    let (_runtime, _server, core) = signed_in();
+    block_on(core.open_doc("s1".into()));
+    core.start_doc_edit();
+    let old = core.doc_view(Locale::En).edit.unwrap().session;
+    core.cancel_doc_edit();
+    core.new_doc_page(None);
+    core.draft_doc_body(old, "Stale.".into());
+    core.draft_doc_title(old, "Stale".into());
+
+    let edit = core.doc_view(Locale::En).edit.unwrap();
+    assert_eq!((edit.body.as_str(), edit.title.as_str()), ("", ""));
+    assert!(edit.has_title && edit.heading.is_some());
+}
+
+/// Catches: leaving with unsaved text without asking.
+#[test]
+fn leaving_with_unsaved_text_asks_first() {
+    let (_runtime, _server, core) = signed_in();
+    block_on(core.open_doc("s1".into()));
+    core.start_doc_edit();
+    let session = core.doc_view(Locale::En).edit.unwrap().session;
+    core.draft_doc_body(session, "Mine.".into());
+    core.close_doc();
+
+    let view = core.doc_view(Locale::En);
+    assert!(view.target.is_some());
+    assert!(view.edit.unwrap().question.is_some());
+    block_on(core.answer_doc_question(false));
+    assert_eq!(core.doc_view(Locale::En).edit.unwrap().body, "Mine.");
 }
