@@ -25,12 +25,19 @@ struct OrgMenu: View {
                 .accessibilityHint(texts["common:misc.switchOrg"])
                 .accessibilityIdentifier("org")
             } else {
-                name(of: current)
+                name(of: current).padding(.horizontal, 6)
             }
         }
     }
 
+    /// Con su ancho y un tope: sin pedirlo, la barra deja un texto suelto en el
+    /// hueco de un icono; sin tope, uno largo echa los botones a un menú «…».
     private func name(of org: Organization) -> some View {
-        Text(org.name).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.foreground).lineLimit(1)
+        Text(org.name)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Palette.foreground)
+            .lineLimit(1)
+            .frame(maxWidth: 200)
+            .fixedSize()
     }
 }
