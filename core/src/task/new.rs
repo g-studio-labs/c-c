@@ -11,7 +11,7 @@ use super::edit::shown_name;
 use super::{Choice, NewTask, Task, Tasks, UserSummary};
 use crate::mywork::{ScopeKind, WorkScope};
 use crate::person::Person;
-use crate::tree::{find_folder, FolderTree, SpaceTree};
+use crate::tree::{find_folder, FolderTree, ListSummary, SpaceTree};
 use crate::ApiError;
 
 /// Una lista donde puede nacer una tarea.
@@ -46,10 +46,16 @@ impl Destinations {
     }
 }
 
+/// El cliente lee lo que nace en su lista o en cualquier lista de su espacio,
+/// como resuelve el servidor (`EffectiveChannel`); la carpeta no cuenta.
+fn for_client(list: &ListSummary, space: &SpaceTree) -> bool {
+    [&list.project_id, &space.project_id].into_iter().flatten().any(|id| !id.is_empty())
+}
+
 /// `only` es la carpeta a la vista, si la hay: hasta llegar a ella no se
 /// ofrece nada, y de ella para abajo todo. El camino se sigue llevando desde
 /// el espacio, se ofrezca o no lo de en medio.
-fn folder_lists(folders: &[FolderTree], prefix: &str, only: Option<&str>, out: &mut Vec<Destination>) {
+fn folder_lists(space: &SpaceTree, folders: &[FolderTree], prefix: &str, only: Option<&str>, out: &mut Vec<Destination>) {
     for folder in folders {
         let here = format!("{prefix} / {}", folder.name);
         let only = only.filter(|only| *only != folder.id);
@@ -58,11 +64,11 @@ fn folder_lists(folders: &[FolderTree], prefix: &str, only: Option<&str>, out: &
                 out.push(Destination {
                     list_id: list.id.clone(),
                     label: format!("{here} / {}", list.name),
-                    client: list.project_id.is_some(),
+                    client: for_client(list, space),
                 });
             }
         }
-        folder_lists(&folder.folders, &here, only, out);
+        folder_lists(space, &folder.folders, &here, only, out);
     }
 }
 
@@ -91,11 +97,11 @@ pub fn destinations(spaces: &[SpaceTree], org_id: Option<&str>, scope: Option<&W
                 options.push(Destination {
                     list_id: list.id.clone(),
                     label: format!("{} / {}", space.name, list.name),
-                    client: list.project_id.is_some(),
+                    client: for_client(list, space),
                 });
             }
         }
-        folder_lists(&space.folders, &space.name, folder, &mut options);
+        folder_lists(space, &space.folders, &space.name, folder, &mut options);
     }
     // Sin mirar si lo acotado es una lista: con un espacio a la vista sólo
     // quedan sus listas, y ninguna lleva el id de su espacio. Con una carpeta

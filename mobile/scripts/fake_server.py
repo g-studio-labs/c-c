@@ -36,7 +36,7 @@ PEOPLE = {
     "bob": {"id": "u3", "username": "bob", "name": "Bob Lane", "email": "bob@example.test"},
     "newbie": {"id": "u2", "username": "newbie", "mustChangePassword": True},
 }
-STATE = {"mode": "ok", "delay": 3, "minted": 0, "access": {}, "refresh": {}, "streams": []}
+STATE = {"client_list": "", "client_space": "", "mode": "ok", "delay": 3, "minted": 0, "access": {}, "refresh": {}, "streams": []}
 ORGS = [
     {"id": "o1", "name": "Demo Org", "slug": "demo", "role": "admin", "memberCount": 5, "createdAt": "2026-06-09T12:00:00Z", "timezone": "America/Mexico_City"},
     {"id": "o2", "name": "Harbor Studio", "slug": "harbor", "role": "member", "memberCount": 1, "createdAt": "2026-06-09T12:00:00Z"},
@@ -93,7 +93,7 @@ def tasks(query):
 
 def tree(org):
     return [
-        {"id": s, "orgId": org, "name": name, "color": "", "folders": [], "lists": [{"id": l, "name": lname, "openCount": 3, "taskCount": 5}], "people": []}
+        {"id": s, "orgId": org, "name": name, "color": "", "folders": [], "lists": [{"id": l, "name": lname, "openCount": 3, "taskCount": 5, **({"projectId": "p1"} if l == STATE["client_list"] else {})}], "people": [], **({"projectId": "p1"} if s == STATE["client_space"] else {})}
         for s, name, l, lname in SPACES.get(org, [])
     ]
 
@@ -190,6 +190,8 @@ class Handler(BaseHTTPRequestHandler):
     def control(self, body):
         with LOCK:
             STATE["mode"] = body.get("mode", STATE["mode"])
+            STATE["client_list"] = body.get("clientList", STATE["client_list"])
+            STATE["client_space"] = body.get("clientSpace", STATE["client_space"])
             STATE["delay"] = body.get("delay", STATE["delay"])
             if body.get("expire"):
                 STATE["access"] = {}
