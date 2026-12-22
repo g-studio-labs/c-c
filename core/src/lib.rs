@@ -35,6 +35,7 @@ pub mod doc_header;
 pub mod doc_links;
 pub mod doc_manage;
 pub mod doc_pages;
+pub mod doc_point_panel;
 pub mod doc_reading;
 pub mod doc_points;
 pub mod doc_responses;
