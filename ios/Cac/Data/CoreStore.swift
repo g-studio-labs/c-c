@@ -103,10 +103,11 @@ extension CoreStore {
     func showLens(_ lens: WorkLens) { ask { await $0.showLens(lens: lens) } }
     func showScope(_ scope: WorkScope?) { ask { await $0.showScope(scope: scope) } }
     func showFinished(_ on: Bool) { ask { await $0.showClosed(on: on) } }
-    func logOut() { ask { await $0.logout() } }
     /// Si falla sigue siendo la misma sesión, y la pantalla no cambia.
     func askAgainWhoIsIn() { ask { _ = try? await $0.me() } }
 
+    /// Contesta cuando ha salido, para que se vea la espera.
+    func logOut() async { await core?.logout() }
     func reloadMyWork() async { await core?.reloadMyWork() }
     func workContent(of ready: Stage.Ready, query: String, locale: Locale) async -> WorkContent? {
         await core?.workContent(of: ready, query: query, locale: locale)

@@ -15,7 +15,12 @@ struct NewPasswordScreen: View {
                 .accessibilityAddTraits(.isHeader)
             Text("newPassword.lead").font(.subheadline).foregroundStyle(Palette.mutedForeground)
             ProminentButton(Text("newPassword.check"), wide: true, action: store.askAgainWhoIsIn)
-            Button(texts["nav:account.logOut"], action: store.logOut).frame(maxWidth: .infinity, minHeight: 44)
+            LogOutButton(logOut: store.logOut) { leaving in
+                Group {
+                    if leaving { ProgressView() } else { Text(texts["nav:account.logOut"]) }
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }
         }
     }
 }
