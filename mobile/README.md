@@ -38,7 +38,9 @@ handled: an error with a `message` field (`ApiError` is `flat_error`; use
 ## From Swift
 
 Built on a Mac by the iOS work (22-12-2026): the generated Swift compiles
-unchanged in Swift 6 mode.
+in Swift 6 mode, after `scripts/patch_swift.py` (run by both build scripts)
+names Swift's `Task` with its module in the async engine code, where the core's
+`Task` hides it.
 
 `generated/swift/` has two modules, because the core's types live in their own
 crate: `cac_core.swift` (records and enums: `Session`, `MyWorkState`,
