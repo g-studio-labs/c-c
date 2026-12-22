@@ -4,7 +4,7 @@
 //! a plain return type UniFFI panics when Kotlin or Swift throws, and that
 //! panic would land in the middle of whatever the core was doing.
 
-use cac_core::{ConnectionState, MyWorkState, OrgsState, ServerEvent, Session, TreeState};
+use cac_core::{CommsState, ConnectionState, CountersState, InboxState, MyWorkState, OrgsState, RequestsState, ServerEvent, Session, TaskState, ThreadState, TreeState};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum HostError {
@@ -33,6 +33,24 @@ pub trait SecureStorage: Send + Sync {
     fn remove(&self, key: String) -> Result<(), HostError>;
 }
 
+/// A part of the state that has no notice of its own: read it again. One method
+/// for all of them, so that a new screen does not change what the apps implement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Changed {
+    /// The open task.
+    Task,
+    /// Channels and direct conversations.
+    Comms,
+    /// The conversation in front.
+    Thread,
+    /// The badges.
+    Counters,
+    /// The notices of the bell.
+    Inbox,
+    /// «Por atender».
+    Requests,
+}
+
 /// Something changed. Calls arrive on any thread and can overtake each other,
 /// so do not paint what they bring: read `CacCore.workspace()` again, on the
 /// main thread.
@@ -45,6 +63,7 @@ pub trait CoreListener: Send + Sync {
     fn tree_changed(&self, state: TreeState) -> Result<(), HostError>;
     fn my_work_changed(&self, state: MyWorkState) -> Result<(), HostError>;
     fn connection_changed(&self, state: ConnectionState) -> Result<(), HostError>;
+    fn changed(&self, what: Changed) -> Result<(), HostError>;
     /// The core already applied it to its own state; it is passed on for what
     /// belongs to the platform.
     fn server_event(&self, event: ServerEvent) -> Result<(), HostError>;
@@ -87,5 +106,23 @@ impl cac_core::Listener for Host {
     }
     fn server_event(&self, event: ServerEvent) {
         let _ = self.listener.server_event(event);
+    }
+    fn task_changed(&self, _state: TaskState) {
+        let _ = self.listener.changed(Changed::Task);
+    }
+    fn comms_changed(&self, _state: CommsState) {
+        let _ = self.listener.changed(Changed::Comms);
+    }
+    fn thread_changed(&self, _state: ThreadState) {
+        let _ = self.listener.changed(Changed::Thread);
+    }
+    fn counters_changed(&self, _state: CountersState) {
+        let _ = self.listener.changed(Changed::Counters);
+    }
+    fn inbox_changed(&self, _state: InboxState) {
+        let _ = self.listener.changed(Changed::Inbox);
+    }
+    fn requests_changed(&self, _state: RequestsState) {
+        let _ = self.listener.changed(Changed::Requests);
     }
 }

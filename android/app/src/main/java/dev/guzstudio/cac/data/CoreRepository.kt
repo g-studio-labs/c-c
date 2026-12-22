@@ -5,6 +5,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import dev.guzstudio.cac.BuildConfig
 import dev.guzstudio.cac.core.CacCore
+import dev.guzstudio.cac.core.Changed
 import dev.guzstudio.cac.core.CoreListener
 import dev.guzstudio.cac.core.MobileConfig
 import dev.guzstudio.cac.core.connectionNeedsNotice
@@ -83,6 +84,7 @@ class CoreRepository(context: Context) {
         override fun treeChanged(state: TreeState) = changed()
         override fun myWorkChanged(state: MyWorkState) = changed()
         override fun connectionChanged(state: ConnectionState) = changed()
+        override fun changed(what: Changed) = changed()
         override fun serverEvent(event: ServerEvent) = Unit
     }
 

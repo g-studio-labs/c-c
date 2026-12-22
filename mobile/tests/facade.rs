@@ -11,7 +11,7 @@ use std::task::{Context, Waker};
 use std::time::{Duration, Instant};
 
 use cac_core::{ConnectionState, Gate, Locale, MyWorkState, OrgsState, ServerEvent, Session, TaskFilter, TreeState, WorkLens};
-use cac_mobile::{CacCore, CacError, CoreListener, HostError, MobileConfig, SecureStorage};
+use cac_mobile::{CacCore, CacError, Changed, CoreListener, HostError, MobileConfig, SecureStorage};
 use pollster::block_on;
 use serde_json::{json, Value};
 use wiremock::matchers::{header, method, path, query_param};
@@ -21,6 +21,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 struct Phone {
     stored: Arc<Mutex<HashMap<String, String>>>,
     events: Arc<Mutex<Vec<String>>>,
+    changes: Arc<Mutex<Vec<Changed>>>,
     sessions: Arc<Mutex<Vec<Option<String>>>>,
     /// What a listener or a storage that throws looks like from Rust.
     listener_throws: bool,
@@ -75,6 +76,10 @@ impl CoreListener for Phone {
         self.answer()
     }
     fn connection_changed(&self, _state: ConnectionState) -> Result<(), HostError> {
+        self.answer()
+    }
+    fn changed(&self, what: Changed) -> Result<(), HostError> {
+        self.changes.lock().unwrap().push(what);
         self.answer()
     }
     fn server_event(&self, event: ServerEvent) -> Result<(), HostError> {
