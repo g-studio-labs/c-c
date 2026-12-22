@@ -17,6 +17,7 @@ struct CacRobot {
 
     /// El llavero sobrevive a reinstalar la app: puede haber alguien de otra vez.
     func launchWithNobodyIn() {
+        app.launchEnvironment["CAC_URL"] = FakeServer.address
         app.launch()
         waitUntil(within: 20) { username.exists || moreTab.exists }
         if moreTab.exists { logOut() }

@@ -37,4 +37,5 @@ xcrun swift-format lint --strict --recursive .
 ```
 
 `-only-testing:CacUITests` signs in and out for real, on an iPhone, and needs the
-fake server running. The Keychain tests use the simulator's own.
+fake server running; `TEST_RUNNER_CAC_URL=http://127.0.0.1:8790` in front of
+`xcodebuild` takes it from another address. The Keychain tests use the simulator's own.
