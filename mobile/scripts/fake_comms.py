@@ -134,6 +134,8 @@ class Comms:
             handler.ok(self.following)
         elif path == "/api/v1/dm/":
             handler.ok(self.directs(user))
+        elif path == "/api/v1/task-spaces/s1/chat/agents" and user == "ana":
+            handler.ok([{"id": "g1", "name": "release-bot", "ownerId": "u4", "ownerName": "Luis Ortega"}])
         elif path == "/api/v1/users/search":
             people = TEAM if user == "ana" else []
             handler.ok([{"id": p["id"], "username": p["username"], "name": p["name"], "lastSeenAt": ago(1 if p.get("online") else 300)} for p in people])
