@@ -30,42 +30,58 @@ export function forget(storage: Storage, keep: string[]): void {
   }
 }
 
-function storedPerson(): string | null {
+/** `null` donde el navegador no guarda nada para este sitio: sólo tocarlo lanza. */
+function box(): Storage | null {
   try {
-    return JSON.parse(localStorage.getItem(SESSION) ?? "null")?.state?.session?.id ?? null;
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function storedPerson(): string | null {
+  try {
+    return JSON.parse(box()?.getItem(SESSION) ?? "null")?.state?.session?.id ?? null;
   } catch {
     return null;
   }
 }
 
 function openPage(): string | null {
-  if (isTauri) return null;
+  const storage = box();
+  if (isTauri || !storage) return null;
   const person = storedPerson();
-  const owner = localStorage.getItem(OWNER);
+  const owner = storage.getItem(OWNER);
   if (owner === LEFT || (person && owner && person !== owner)) {
-    forget(localStorage, [...LOOK, SESSION, "access_token"]);
+    forget(storage, [...LOOK, SESSION, "access_token"]);
   }
-  if (person) localStorage.setItem(OWNER, person);
+  if (person) storage.setItem(OWNER, person);
   // Someone whose session ran out keeps what was not sent yet, for when they
   // come back. The page is still theirs: anyone else who comes in reloads it.
-  return person ?? localStorage.getItem(OWNER);
+  return person ?? storage.getItem(OWNER);
 }
 
 let owner = openPage();
 let inside = isTauri ? null : storedPerson();
 let leaving = false;
+/** Si el core llegó a decir que hay alguien. */
+let confirmed = false;
 
 /** Tells who is in. `false` if the page is of someone else and is going away. */
 export function sit(person: string | null, reload: () => void = reloadApp): boolean {
   if (isTauri || leaving) return true;
-  if (person ? owner && owner !== person : inside) {
+  confirmed ||= person !== null;
+  // Un registro a medias dice que hay alguien y el core no lo lee: cargar otra
+  // vez no cambia nada, y sería para siempre.
+  const stuck = !confirmed && storedPerson() !== null;
+  if (person ? owner && owner !== person : inside && !stuck) {
     leaving = true;
     reload();
     return false;
   }
   if (person && owner !== person) {
     owner = person;
-    localStorage.setItem(OWNER, person);
+    box()?.setItem(OWNER, person);
   }
   inside = person;
   return true;
@@ -78,9 +94,11 @@ export function startLeaving(): void {
 
 /** Leaves nothing of the person in this browser. */
 export function emptySeat(): void {
-  forget(localStorage, LOOK);
+  const storage = box();
+  if (!storage) return;
+  forget(storage, LOOK);
   // A store may still write before the page goes: the next one drops it.
-  localStorage.setItem(OWNER, LEFT);
+  storage.setItem(OWNER, LEFT);
 }
 
 /** To the entrance: the address may be of something of the one who left. */

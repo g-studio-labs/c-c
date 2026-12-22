@@ -43,6 +43,15 @@ describe("the record of the session", () => {
     expect(auth.getState().accessToken).toBe("a-4");
   });
 
+  it("who one is now is told to the core, which is who stores it", async () => {
+    localStorage.setItem("cac-auth", inside);
+    const { startCore, auth, asked } = await page();
+    await startCore();
+    const now = { ...ana, superadmin: true };
+    auth.getState().setSession(now as never);
+    await vi.waitFor(() => expect(asked).toContainEqual(["updateSession", now]));
+  });
+
   it("entering as a guest writes that and leaves the rest", async () => {
     localStorage.setItem("cac-auth", inside);
     const { auth } = await page();

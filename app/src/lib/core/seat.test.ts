@@ -97,6 +97,48 @@ describe("what is stored", () => {
   });
 });
 
+describe("a browser that does not behave", () => {
+  const half = [
+    { session: { id: "ana", username: "ana" } },
+    { session: { id: "ana", username: "ana" }, accessToken: "a" },
+    { session: { id: "ana" }, accessToken: "a", refreshToken: "r" },
+  ];
+
+  // El core no lee un registro así y dice que no hay nadie: recargar no lo cambia.
+  it.each(half)("a session half stored does not load the page for ever: %o", async (state) => {
+    localStorage.setItem("cac-auth", JSON.stringify({ state, version: 0 }));
+    const { sit, reload } = await page();
+    expect(sit(null)).toBe(true);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("whoever left in another tab while the page loaded does load it again", async () => {
+    stored("ana");
+    const { sit, reload } = await page();
+    stored(null);
+    expect(sit(null)).toBe(false);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("with the site's data blocked the page still opens", async () => {
+    const blocked = vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+      throw new DOMException("The operation is insecure.", "SecurityError");
+    });
+    try {
+      const { sit, reload } = await page();
+      expect([sit(null), sit("ana")]).toEqual([true, true]);
+      expect(reload).not.toHaveBeenCalled();
+    } finally {
+      blocked.mockRestore();
+    }
+  });
+
+  it("is looked after before any store reads what is stored", () => {
+    const main = readFileSync(join(process.cwd(), "src/main.tsx"), "utf-8");
+    expect(main.match(/^import .*$/m)?.[0]).toBe('import "./lib/core/seat";');
+  });
+});
+
 describe("every store is covered", () => {
   const files = (dir: string): string[] =>
     readdirSync(dir).flatMap((name) => {
