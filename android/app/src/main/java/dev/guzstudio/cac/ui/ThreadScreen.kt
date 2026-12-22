@@ -35,6 +35,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,10 +95,23 @@ fun ThreadScreen(repository: CoreRepository, stage: Stage.Ready, route: Route.Co
     }
     val shown = view?.takeIf { it.visit == stage.visit && it.conversation == conversation }
 
-    // In front while this screen is. Asked again until the list of channels has
-    // arrived, which after the process was killed takes a moment.
-    LaunchedEffect(conversation, changes, shown == null) {
-        if (shown == null) repository.act { core -> if (core.frontConversation(conversation)) core.followConversation() }
+    // In front while this screen is. The list of channels may not have arrived
+    // (the process was killed) or may no longer have this one: it is asked for
+    // once per try, and then the screen waits for news instead of asking again.
+    // Not through `act`, whose notice would bring this effect back for ever.
+    var attempt by remember { mutableIntStateOf(0) }
+    var listed by remember(attempt) { mutableStateOf(false) }
+    var missing by remember { mutableStateOf(false) }
+    LaunchedEffect(conversation, attempt) {
+        repository.core().reloadChannels()
+        listed = true
+    }
+    LaunchedEffect(conversation, changes, shown == null, listed) {
+        if (shown != null) return@LaunchedEffect
+        val core = repository.core()
+        val there = core.frontConversation(conversation)
+        missing = !there && listed
+        if (there) core.followConversation()
     }
     DisposableEffect(conversation) {
         onDispose {
@@ -148,6 +162,12 @@ fun ThreadScreen(repository: CoreRepository, stage: Stage.Ready, route: Route.Co
         HorizontalDivider()
         Box(Modifier.weight(1f)) {
             when {
+                shown == null && missing -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+                    message(texts["chat:couldNotLoad"], texts["chat:retry"]) {
+                        missing = false
+                        attempt++
+                    }
+                }
                 shown == null || (shown.loading && shown.rows.isEmpty()) -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) { skeleton(texts) }
                 shown.failed && shown.rows.isEmpty() -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
                     message(texts["chat:couldNotLoad"], texts["chat:retry"]) { repository.act { it.retryThread() } }
@@ -173,7 +193,7 @@ fun ThreadScreen(repository: CoreRepository, stage: Stage.Ready, route: Route.Co
             }
         }
         problem?.let { Notice(it, texts["work:board.filter.clear"]) { problem = null } }
-        if (shown != null && shown.canWrite) Composer(repository, stage, conversation, shown, ::run)
+        if (shown != null && shown.canWrite) Composer(repository, stage, conversation, shown, ::run) { problem = it }
     }
 
     acting?.let { id ->
@@ -375,4 +395,4 @@ private fun start(context: Context, intent: Intent, texts: Texts) {
     }
 }
 
-private fun notHere(context: Context, texts: Texts) = Toast.makeText(context, texts.resource(R.string.link_not_here), Toast.LENGTH_LONG).show()
+internal fun notHere(context: Context, texts: Texts) = Toast.makeText(context, texts.resource(R.string.link_not_here), Toast.LENGTH_LONG).show()

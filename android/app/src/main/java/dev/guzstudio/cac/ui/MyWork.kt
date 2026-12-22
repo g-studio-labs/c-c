@@ -4,9 +4,12 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.FilterChip
 import java.time.LocalDate
+import uniffi.cac_core.InboxTab
+import androidx.compose.runtime.produceState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.layout.offset
 import uniffi.cac_core.OrgMember
 import uniffi.cac_core.FilterOptions
-import androidx.compose.runtime.produceState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -134,6 +137,7 @@ fun MyWorkScreen(repository: CoreRepository, stage: Stage.Ready) {
 
     Column(Modifier.fillMaxSize()) {
         WorkHeader(
+            { Bell(repository, stage) },
             stage,
             onNew = { writing = true },
             count = content?.groups?.sumOf { it.rows.size }.takeUnless { state.loading },
@@ -221,7 +225,7 @@ private fun Grouping(byDate: Boolean, choose: (Boolean) -> Unit) {
 /** The web's header on a phone: what is in view, where it looks and which tasks, in two rows. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun WorkHeader(stage: Stage.Ready, count: Int?, onNew: () -> Unit, onScope: (WorkScope?) -> Unit, onLens: (WorkLens) -> Unit, onClosed: (Boolean) -> Unit) {
+private fun WorkHeader(bell: @Composable () -> Unit, stage: Stage.Ready, count: Int?, onNew: () -> Unit, onScope: (WorkScope?) -> Unit, onLens: (WorkLens) -> Unit, onClosed: (Boolean) -> Unit) {
     val texts = LocalTexts.current
     val state = stage.myWork
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
@@ -230,6 +234,7 @@ private fun WorkHeader(stage: Stage.Ready, count: Int?, onNew: () -> Unit, onSco
         Row(Modifier.heightIn(min = 48.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Text(texts["work:myWork.title"], style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
             Text(count?.let { texts.count("work:myWork.visible", it) } ?: "…", style = MaterialTheme.typography.bodyMedium, color = quiet, modifier = Modifier.weight(1f))
+            bell()
             IconToggleButton(state.includeClosed, onClosed) {
                 Icon(
                     painterResource(if (state.includeClosed) R.drawable.ic_eye else R.drawable.ic_eye_off),
@@ -376,6 +381,23 @@ internal fun LazyListScope.skeleton(texts: Texts) {
                 Box(Modifier.padding(top = 12.dp).size(120.dp, 12.dp).background(bar, CircleShape))
                 repeat(3) { Box(Modifier.fillMaxWidth().height(64.dp).background(bar, RoundedCornerShape(14.dp))) }
             }
+        }
+    }
+}
+
+/** The web keeps the bell on top of every screen; here it is on the first one, with its number. */
+@Composable
+private fun Bell(repository: CoreRepository, stage: Stage.Ready) {
+    val texts = LocalTexts.current
+    val navigator = LocalNavigator.current
+    val changes by repository.changes.collectAsStateWithLifecycle()
+    val unread by produceState(0L, changes) {
+        value = repository.core().inboxView(texts.locale, InboxTab.ALL, emptyList()).takeIf { it.visit == stage.visit }?.unread ?: 0L
+    }
+    IconButton({ navigator.open(Route.Inbox) }) {
+        Box {
+            Icon(painterResource(R.drawable.ic_bell), texts["notifications:title"], Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+            if (unread > 0) Badge(if (unread > 99) "99+" else unread.toString(), Modifier.align(Alignment.TopEnd).offset(10.dp, (-8).dp))
         }
     }
 }

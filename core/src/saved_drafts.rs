@@ -19,7 +19,7 @@ use crate::docs::{DocTarget, DocsState};
 use crate::drafts::CommentDraft;
 use crate::nav::NodeKind;
 use crate::notes::{NoteEdit, NotesState};
-use crate::Core;
+use crate::{AnswerTyped, Core};
 
 /// Un texto mayor que esto no se guarda en disco: sigue en memoria.
 const MAX_ITEM_BYTES: usize = 256 * 1024;
@@ -41,6 +41,9 @@ pub(crate) struct Record {
     comments: Vec<(String, CommentDraft)>,
     #[serde(default, deserialize_with = "each_readable")]
     messages: Vec<(Conversation, DraftData)>,
+    /// Por código de pedido.
+    #[serde(default)]
+    answers: Vec<(String, AnswerTyped)>,
 }
 
 // Un borrador que no se entiende (de otra versión, o dañado) se salta: los
@@ -253,6 +256,7 @@ impl Core {
     pub(crate) fn forget_saved_drafts(&self, owner: &str) {
         let _disk = self.inner.disk.lock().expect("disk lock");
         self.inner.drafts.lock().expect("drafts lock").retain(|(of, _), _| of != owner);
+        self.inner.answers.lock().expect("answers lock").retain(|(of, _), _| of != owner);
         self.inner.kept_writing.lock().expect("kept lock").retain(|kept| !kept.is_of(owner));
         self.inner.storage.remove(&key(owner));
     }
@@ -265,6 +269,12 @@ impl Core {
             let mut drafts = self.inner.drafts.lock().expect("drafts lock");
             for (task_id, draft) in record.comments {
                 drafts.entry((owner.to_string(), task_id)).or_insert(draft);
+            }
+        }
+        {
+            let mut answers = self.inner.answers.lock().expect("answers lock");
+            for (code, typed) in record.answers {
+                answers.entry((owner.to_string(), code)).or_insert(typed);
             }
         }
         {
@@ -343,7 +353,21 @@ impl Core {
             used += draft.bytes();
             used <= MAX_RECORD_BYTES
         });
-        Record { doc, note, comments, messages }
+        let mut answers: Vec<(String, AnswerTyped)> = self
+            .inner
+            .answers
+            .lock()
+            .expect("answers lock")
+            .iter()
+            .filter(|((of, _), typed)| of == owner && typed.bytes() <= MAX_ITEM_BYTES)
+            .map(|((_, code), typed)| (code.clone(), typed.clone()))
+            .collect();
+        answers.sort_by(|a, b| a.1.bytes().cmp(&b.1.bytes()).then_with(|| a.0.cmp(&b.0)));
+        answers.retain(|(_, typed)| {
+            used += typed.bytes();
+            used <= MAX_RECORD_BYTES
+        });
+        Record { doc, note, comments, messages, answers }
     }
 
     fn write_record(&self, owner: &str, record: &Record) {
@@ -370,7 +394,7 @@ impl Core {
 
 impl Record {
     fn items(&self) -> usize {
-        usize::from(self.doc.is_some()) + usize::from(self.note.is_some()) + self.comments.len() + self.messages.len()
+        usize::from(self.doc.is_some()) + usize::from(self.note.is_some()) + self.comments.len() + self.messages.len() + self.answers.len()
     }
 }
 
@@ -451,7 +475,7 @@ mod tests {
         sign_in("bob");
 
         let draft = CommentDraft { text: "late".into(), internal: true, sending: false, uploading: Vec::new(), failed: false, unconfirmed: false };
-        then.write_record("ana", &Record { doc: None, note: None, comments: vec![("t1".into(), draft)], messages: Vec::new() });
+        then.write_record("ana", &Record { doc: None, note: None, comments: vec![("t1".into(), draft)], messages: Vec::new(), answers: Vec::new() });
 
         assert_eq!(storage.get("drafts-ana"), None);
     }

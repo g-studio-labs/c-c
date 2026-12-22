@@ -387,5 +387,7 @@
   "org-skill-invalid": "Los datos de la skill de la organización no son válidos.",
   "org-skill-slug-taken": "Ya existe una skill con ese slug en esta organización.",
   "org-skill-invalid-version": "La versión de la skill tiene que ser un entero positivo.",
-  "bad-query": "Alguno de los parámetros de la consulta no es válido."
+  "bad-query": "Alguno de los parámetros de la consulta no es válido.",
+  "answered-differently": "El pedido ya estaba contestado de otra forma. Mira en «Resueltos» cómo quedó.",
+  "request-changed": "El pedido cambió desde que lo leíste. Vuelve a leerlo antes de contestar."
 }

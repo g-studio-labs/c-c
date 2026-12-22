@@ -359,6 +359,23 @@ through `followMessageLink`, which names the channel or direct it led to. A
 picture is `messagePicture(path)`, any other file `saveMessageFile(path, target)`.
 Delete what you save when the person leaves.
 
+## «Por atender» (what agents are waiting for)
+
+`mobile/src/requests.rs`. The lists, filters and answers are the core's.
+
+| Call | What it does |
+|---|---|
+| `requestsView(locale)` | `state` (the core's `RequestsState`), one `RequestLine` per request by code (kind, task, times in milliseconds, how a closed one ended) and the «more in another organization» phrases. Read it again on every change |
+| `showRequests()` / `leaveRequests()` | The screen is in front, or no longer |
+| `loadRequests()`, `loadMoreRequests()` | First page, next page |
+| `setRequestScope(scope)`, `setRequestsResolvedOpen(open)` | Mine or the team's; unfold the closed ones, which are only asked for then |
+| `answerRequest(code, version, answer)` | `AnswerDraft` per kind. `version` is the one the person read: if the request is another one now it fails with `request-changed` and sends nothing. Also fails without sending if what the kind asks for is missing |
+| `requestTyped(code)` / `keepRequestTyped(owner, code, typed)` | What is half written for a request. The core keeps it (and saves it to disk) and forgets it once answered |
+| `attachRequestScreenshot(taskId, fileName, bytes)` | For a test: its `url` goes in the answer |
+
+- `state.mineCount` is known from the start, without opening the screen.
+- What is half typed in an answer is the app's to keep, **with who typed it**.
+
 ## Points to answer (`doc_points.rs`)
 
 `docPoints(locale)` reads the points of the page that is open (`null` on a cover);

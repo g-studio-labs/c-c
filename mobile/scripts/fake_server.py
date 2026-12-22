@@ -36,6 +36,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fake_comms import GENERAL, Comms  # noqa: E402
 import fake_docs  # noqa: E402
 import fake_notes  # noqa: E402
+import fake_inbox
 import fake_org  # noqa: E402
 import fake_requests  # noqa: E402
 import fake_tasks  # noqa: E402
@@ -43,6 +44,7 @@ import fake_tasks  # noqa: E402
 LOCK = threading.Lock()
 COMMS = Comms()
 REQUESTS = fake_requests.Requests()
+INBOX = fake_inbox.Inbox()
 PEOPLE = {
     "ana": {"id": "u1", "username": "ana", "name": "Ana Ruiz", "email": "ana@example.test"},
     "bob": {"id": "u3", "username": "bob", "name": "Bob Lane", "email": "bob@example.test"},
@@ -105,6 +107,10 @@ def tasks(query):
 
 
 def tree(org):
+    return [space for space in all_spaces(org) if space["id"] not in STATE.get("goneSpaces", [])]
+
+
+def all_spaces(org):
     return ([GENERAL] if org == "o1" else []) + [
         {"id": s, "orgId": org, "name": name, "color": "", "folders": [], "lists": [{"id": l, "name": lname, "openCount": 3, "taskCount": 5, **({"projectId": "p1"} if l == STATE["client_list"] else {})}], "people": [], **({"projectId": "p1"} if s == STATE["client_space"] else {})}
         for s, name, l, lname in SPACES.get(org, [])
@@ -283,6 +289,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.refuse(401, "expired-token", "Token expired")
             if REQUESTS.answer(self, route, body):
                 return
+        if route.startswith("/api/v1/notifications/"):
+            with LOCK:
+                user = STATE["access"].get(self.bearer())
+            if not user:
+                return self.refuse(401, "expired-token", "Token expired")
+            if INBOX.post(self, route, body):
+                return
         if route.startswith("/api/v1/docs/"):
             with LOCK:
                 user = STATE["access"].get(self.bearer())
@@ -331,6 +344,7 @@ class Handler(BaseHTTPRequestHandler):
             STATE["client_list"] = body.get("clientList", STATE["client_list"])
             STATE["client_space"] = body.get("clientSpace", STATE["client_space"])
             STATE["delay"] = body.get("delay", STATE["delay"])
+            STATE["goneSpaces"] = body.get("goneSpaces", STATE.get("goneSpaces", []))
             if body.get("expire"):
                 STATE["access"] = {}
             if body.get("push"):
@@ -343,6 +357,7 @@ class Handler(BaseHTTPRequestHandler):
 
             fake_tasks.control(body, push_task)
         COMMS.control(body, push)
+        REQUESTS.control(body, push)
         self.ok({"mode": STATE["mode"], "streams": len(STATE["streams"])})
 
     def do_GET(self):
@@ -390,6 +405,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.ok([] if mode == "empty" else tasks(query), user)
         if mode == "empty" and url.path in ("/api/v1/dm/", "/api/v1/chat/latest"):
             return self.ok([])
+        if INBOX.get(self, url.path, query, mode):
+            return
         if url.path.startswith("/api/v1/requests"):
             if mode == "empty":
                 return self.ok({"requests": [], "next": ""} if "limit" in query else [])

@@ -387,5 +387,7 @@
   "org-skill-invalid": "The organization skill details aren't valid.",
   "org-skill-slug-taken": "A skill with that slug already exists in this organization.",
   "org-skill-invalid-version": "The skill version must be a positive integer.",
-  "bad-query": "One of the query parameters isn't valid."
+  "bad-query": "One of the query parameters isn't valid.",
+  "answered-differently": "This request was already answered differently. Check «Resolved» to see how it ended.",
+  "request-changed": "The request changed since you read it. Read it again before answering."
 }

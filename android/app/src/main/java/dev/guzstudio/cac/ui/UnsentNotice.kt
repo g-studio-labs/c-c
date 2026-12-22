@@ -27,28 +27,33 @@ import dev.guzstudio.cac.R
 import dev.guzstudio.cac.data.CoreRepository
 
 /**
- * A comment that did not arrive, said wherever the person went. Not on the task
- * itself ([reading]), which says it next to the box. Closing it hides it here;
- * the task keeps saying it.
+ * A comment or a message that did not arrive, said wherever the person went.
+ * Not where it was written ([reading]), which says it next to the box. Closing
+ * it hides it here; that place keeps saying it.
  */
 @Composable
-internal fun UnsentNotice(repository: CoreRepository, reading: String?) {
+internal fun UnsentNotice(repository: CoreRepository, reading: Route?) {
     val texts = LocalTexts.current
     val navigator = LocalNavigator.current
     val tick = repository.ticks()
-    val unsent by produceState(emptyList<String>(), tick) { value = repository.core().unsentComments() }
+    val unsent by produceState(emptyList<Triple<Route, String, String>>(), tick) {
+        val core = repository.core()
+        value = core.unsentComments().map { Triple(Route.Task(it), "work:requests.openTask", "common:last.couldNotSend") } +
+            // A message still listed may have arrived: the composer says the same.
+            core.unsentMessages().map { Triple(routeTo(it), "notifications:quick.open", "common:last.sentUnknown") }
+    }
     var closed by rememberSaveable { mutableStateOf(emptyList<String>()) }
     // Sent again, it is news again.
-    val hidden = closed.filter { it in unsent }
+    val hidden = closed.filter { key -> unsent.any { it.first.toString() == key } }
     if (hidden != closed) closed = hidden
-    val task = unsent.firstOrNull { it != reading && it !in hidden } ?: return
+    val (place, open, said) = unsent.firstOrNull { it.first != reading && it.first.toString() !in hidden } ?: return
     val error = MaterialTheme.colorScheme.error
     Row(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(start = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(texts["common:last.couldNotSend"], Modifier.weight(1f), error, style = MaterialTheme.typography.bodyMedium)
-        TextButton({ navigator.open(Route.Task(task)) }) { Text(texts["work:requests.openTask"]) }
-        IconButton({ closed = hidden + task }) { Icon(painterResource(R.drawable.ic_close), texts["work:board.filter.clear"], Modifier.size(18.dp), error) }
+        Text(texts[said], Modifier.weight(1f), error, style = MaterialTheme.typography.bodyMedium)
+        TextButton({ navigator.open(place) }) { Text(texts[open]) }
+        IconButton({ closed = hidden + place.toString() }) { Icon(painterResource(R.drawable.ic_close), texts["work:board.filter.clear"], Modifier.size(18.dp), error) }
     }
 }

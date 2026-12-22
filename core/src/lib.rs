@@ -78,8 +78,10 @@ pub mod platform;
 pub mod platform;
 pub(crate) mod person;
 mod drafts;
+mod request_drafts;
 mod saved_drafts;
 pub use drafts::CommentDraft;
+pub use request_drafts::AnswerTyped;
 mod kept_writing;
 pub mod pkce;
 pub mod prefs;
@@ -400,6 +402,8 @@ pub(crate) struct Inner {
     pub(crate) kept_writing: Mutex<Vec<kept_writing::KeptWriting>>,
     /// Lo escrito sin mandar, por persona y sitio: ver `drafts.rs`.
     pub(crate) drafts: Mutex<std::collections::HashMap<(String, String), CommentDraft>>,
+    /// Lo escrito al contestar un pedido, por persona y pedido.
+    pub(crate) answers: Mutex<std::collections::HashMap<(String, String), AnswerTyped>>,
     /// Que escribir los borradores y borrarlos al salir no se crucen.
     pub(crate) disk: Mutex<()>,
 }
@@ -422,6 +426,7 @@ impl Core {
                 person: Mutex::default(),
                 kept_writing: Mutex::default(),
                 drafts: Mutex::default(),
+                answers: Mutex::default(),
                 disk: Mutex::default(),
             }),
             tied: None,

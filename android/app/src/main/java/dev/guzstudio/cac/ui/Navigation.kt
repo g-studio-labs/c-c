@@ -60,6 +60,11 @@ sealed interface Route : Serializable {
         private fun readResolve(): Any = Notes
     }
 
+    /** The bell. */
+    data object Inbox : Route {
+        private fun readResolve(): Any = Inbox
+    }
+
     /** What agents are waiting for from a person. */
     data object Requests : Route {
         private fun readResolve(): Any = Requests
