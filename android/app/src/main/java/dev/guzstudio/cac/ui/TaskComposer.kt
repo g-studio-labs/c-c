@@ -176,7 +176,7 @@ internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: Str
                         Arrangement.spacedBy(8.dp),
                         Alignment.CenterVertically,
                     ) {
-                        Text(person.label, style = MaterialTheme.typography.bodyMedium)
+                        Text(person.name, style = MaterialTheme.typography.bodyMedium)
                         Text("@${person.username}", style = MaterialTheme.typography.bodySmall, color = quiet)
                     }
                 }
