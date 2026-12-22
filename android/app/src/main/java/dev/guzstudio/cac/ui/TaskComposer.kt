@@ -6,7 +6,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.material3.TextButton
 import android.content.Context
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -65,31 +64,9 @@ import dev.guzstudio.cac.core.maxAttachmentBytes
 import dev.guzstudio.cac.core.CacCore
 import dev.guzstudio.cac.core.ComposerChip
 import dev.guzstudio.cac.data.CoreRepository
-import java.io.ByteArrayOutputStream
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import uniffi.cac_core.MentionPerson
 import uniffi.cac_core.TaskSheet
-
-/** The bytes of what was picked, and its name. One byte over the limit is enough for the core to say no. */
-private suspend fun read(context: Context, uri: Uri, limit: Long): Pair<String, ByteArray>? = withContext(Dispatchers.IO) {
-    runCatching {
-        val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { row ->
-            if (row.moveToFirst()) row.getString(0) else null
-        } ?: uri.lastPathSegment ?: "file"
-        val bytes = ByteArrayOutputStream()
-        context.contentResolver.openInputStream(uri)!!.use { input ->
-            val buffer = ByteArray(64 * 1024)
-            while (bytes.size() <= limit) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                bytes.write(buffer, 0, count)
-            }
-        }
-        name to bytes.toByteArray()
-    }.getOrNull()
-}
 
 /**
  * The comment box, fixed under the task: on the web it is in the middle of the
@@ -143,7 +120,7 @@ internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: Str
         if (uri == null) return
         scope.launch {
             try {
-                val picked = read(context, uri, maxAttachmentBytes().toLong())
+                val picked = readPicked(context, uri, maxAttachmentBytes().toLong())
                 if (picked == null) tell(texts["work:task.errOpenFile"])
                 else repository.core().attachToComment(taskId, picked.first, picked.second, internal)
             } catch (error: CacException) {

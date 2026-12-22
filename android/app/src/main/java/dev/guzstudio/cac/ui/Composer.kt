@@ -3,8 +3,6 @@ package dev.guzstudio.cac.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -33,6 +31,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -58,17 +57,12 @@ import dev.guzstudio.cac.core.CacCore
 import dev.guzstudio.cac.core.CacException
 import dev.guzstudio.cac.core.ThreadRow
 import dev.guzstudio.cac.core.ThreadView
+import dev.guzstudio.cac.core.maxAttachmentBytes
 import dev.guzstudio.cac.core.reactionEmojis
 import dev.guzstudio.cac.data.CoreRepository
 import dev.guzstudio.cac.data.Stage
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import uniffi.cac_core.Conversation
 import uniffi.cac_core.Question
-
-private fun nameOf(context: Context, uri: Uri): String =
-    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
-        ?: uri.lastPathSegment ?: "file"
 
 @Composable
 internal fun Composer(
@@ -77,6 +71,7 @@ internal fun Composer(
     conversation: Conversation,
     view: ThreadView,
     run: (String, suspend (CacCore) -> Unit) -> Unit,
+    unreadable: (String) -> Unit,
 ) {
     val texts = LocalTexts.current
     val context = LocalContext.current
@@ -85,8 +80,13 @@ internal fun Composer(
     val changes by repository.changes.collectAsStateWithLifecycle()
     fun at(text: String) = TextFieldValue(text, TextRange(text.length))
     var field by remember(conversation) { mutableStateOf(at(core.draft(conversation).text)) }
-    var uploading by remember { mutableStateOf<String?>(null) }
     val focus = remember { FocusRequester() }
+    // The core knows of a file once it has been read, which for one that lives
+    // in the cloud takes a while.
+    var reading by remember(conversation) { mutableIntStateOf(0) }
+    // The core keeps it, so coming back to the conversation still says it.
+    val uploading = view.draft.uploading
+    val busy = reading > 0 || uploading.isNotEmpty()
 
     // The core holds what is written: it empties it on sending, fills it when
     // editing or attaching, and gives it back after the session expired.
@@ -101,16 +101,13 @@ internal fun Composer(
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         for (uri in uris) {
             run("common:editor.errAttachBody") { core ->
-                val (name, bytes) = withContext(Dispatchers.IO) {
-                    nameOf(context, uri) to context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                }
-                if (bytes != null) {
-                    uploading = name
-                    try {
-                        core.attachToDraft(conversation, name, bytes)
-                    } finally {
-                        uploading = null
-                    }
+                reading++
+                try {
+                    val picked = readPicked(context, uri, maxAttachmentBytes().toLong())
+                    if (picked == null) unreadable(texts["work:task.errOpenFile"])
+                    else core.attachToDraft(conversation, picked.first, picked.second)
+                } finally {
+                    reading--
                 }
             }
         }
@@ -120,6 +117,7 @@ internal fun Composer(
         if (view.mentionsAllowed && field.selection.collapsed) core.mentionOptions(conversation, field.text, field.selection.start.toUInt()) else emptyList()
     }
     val chips = remember(field.text) { core.composerChips(field.text) }
+
 
     var closed by remember(conversation) { mutableStateOf(false) }
     // A send in doubt has its own line, with «Retry»; only a refusal is said apart.
@@ -160,7 +158,7 @@ internal fun Composer(
         view.replying?.let { target ->
             Above(texts["chat:replyingTo"].replace("{{name}}", target.author), target.text, texts["chat:cancelReply"]) { repository.act { it.draftReply(conversation, null) } }
         }
-        uploading?.let {
+        uploading.firstOrNull()?.let {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                 Text(texts["chat:uploading"].replace("{{name}}", it), style = MaterialTheme.typography.bodySmall, color = colours.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -169,12 +167,12 @@ internal fun Composer(
         if (view.draft.unsent && !view.sending && !closed) {
             Row(Modifier.fillMaxWidth().background(colours.errorContainer).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(texts["common:last.couldNotSend"], Modifier.weight(1f), colours.error, style = MaterialTheme.typography.bodyMedium)
-                TextButton({ send() }) { Text(texts["chat:retry"]) }
+                TextButton({ send() }, enabled = !busy) { Text(texts["chat:retry"]) }
                 IconButton({ closed = true }) { Icon(painterResource(R.drawable.ic_close), texts["work:board.filter.clear"], Modifier.size(18.dp), colours.error) }
             }
         }
         Row(Modifier.padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.Bottom) {
-            IconButton({ pick.launch(arrayOf("*/*")) }, enabled = uploading == null) { Icon(painterResource(R.drawable.ic_paperclip), texts["common:editor.attachFile"], Modifier.size(22.dp)) }
+            IconButton({ pick.launch(arrayOf("*/*")) }, enabled = !busy) { Icon(painterResource(R.drawable.ic_paperclip), texts["common:editor.attachFile"], Modifier.size(22.dp)) }
             val placeholder = if (conversation is Conversation.Direct) texts["common:misc.messageTo"].replace("{{name}}", view.title?.title.orEmpty()) else texts["chat:composerPlaceholder"]
             BasicTextField(
                 value = field,
@@ -204,7 +202,7 @@ internal fun Composer(
             }
             IconButton(
                 { send() },
-                enabled = field.text.isNotBlank() && !view.sending && uploading == null,
+                enabled = field.text.isNotBlank() && !view.sending && !busy,
                 colors = IconButtonDefaults.iconButtonColors(contentColor = colours.primary),
             ) {
                 if (view.sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)

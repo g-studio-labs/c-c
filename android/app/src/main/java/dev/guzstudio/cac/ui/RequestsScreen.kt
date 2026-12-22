@@ -61,11 +61,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.guzstudio.cac.R
 import dev.guzstudio.cac.core.RequestLine
 import dev.guzstudio.cac.core.RequestsView
+import dev.guzstudio.cac.core.maxAttachmentBytes
 import dev.guzstudio.cac.data.CoreRepository
 import dev.guzstudio.cac.data.Stage
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import uniffi.cac_core.AgentRequest
 import uniffi.cac_core.AnswerDraft
 import uniffi.cac_core.RequestKind
@@ -317,8 +316,8 @@ private fun Answer(repository: CoreRepository, stage: Stage.Ready, request: Agen
         busy = true
         scope.launch {
             runCatching {
-                val bytes = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }
-                repository.core().attachRequestScreenshot(request.task.id, uri.lastPathSegment.orEmpty().substringAfterLast('/') + ".jpg", bytes)
+                val (name, bytes) = readPicked(context, uri, maxAttachmentBytes().toLong())!!
+                repository.core().attachRequestScreenshot(request.task.id, name, bytes)
             }.onSuccess {
                 shotUrl = it.url
                 shotName = it.fileName
