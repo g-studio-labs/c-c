@@ -155,6 +155,24 @@ impl Core {
         Ok(session)
     }
 
+    /// Guarda en qué idioma quiere leer quien está dentro; vacío es «el del
+    /// dispositivo». Se relee la sesión porque las pantallas salen de ella.
+    pub async fn set_language(&self, tag: &str) -> Result<(), ApiError> {
+        let me = &self.seated();
+        let body = serde_json::json!({ "locale": tag }).to_string();
+        let reply = me.request("PATCH", "/api/v1/auth/locale", Some(body), true).await?;
+        if reply.status >= 400 {
+            return Err(crate::session::server_error(&reply));
+        }
+        if me.me().await.is_err() {
+            if let Some(mut session) = me.session() {
+                session.locale = (!tag.is_empty()).then(|| tag.to_string());
+                let _ = me.update_session(session);
+            }
+        }
+        Ok(())
+    }
+
     /// Cambia la contraseña de quien está dentro y lo deja dentro.
     ///
     /// Cambiarla cierra **todas** las sesiones, también ésta: el refresh

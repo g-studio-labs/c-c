@@ -162,8 +162,10 @@ internal fun MoreSheet(
     waiting: Long,
     onRequests: () -> Unit,
     onCalls: () -> Unit,
+    onOrganization: () -> Unit,
     onDocs: () -> Unit,
     onNotes: () -> Unit,
+    onAccount: () -> Unit,
     onOrg: (String) -> Unit,
     onLogOut: () -> Unit,
     onDismiss: () -> Unit,
@@ -185,18 +187,21 @@ internal fun MoreSheet(
                 HorizontalDivider(Modifier.padding(top = 12.dp, bottom = 4.dp))
             }
             MoreEntry(R.drawable.ic_hand, texts["nav:item.requests"], onRequests, waiting)
+            MoreEntry(R.drawable.ic_users, texts["nav:rail.organization"], onOrganization)
             if (stage is Stage.Ready) MoreEntry(R.drawable.ic_phone, texts.resource(R.string.calls_title), onCalls)
             MoreEntry(R.drawable.ic_doc_docs, texts["work:docIndex.title"], onDocs)
             MoreEntry(R.drawable.ic_file, texts["work:notes.title"], onNotes)
             HorizontalDivider()
-            Row(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            // Who one is, and the way to one's account.
+            Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onAccount).padding(horizontal = 18.dp, vertical = 14.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape), Alignment.Center) {
                     Text(remember(session) { initials(session.name, session.username) }, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
                 }
-                Column {
+                Column(Modifier.weight(1f)) {
                     Text(session.name?.takeIf(String::isNotBlank) ?: session.username, style = MaterialTheme.typography.titleSmall)
                     session.email?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = quiet) }
                 }
+                Icon(painterResource(R.drawable.ic_right), texts["nav:profile.title"], Modifier.size(18.dp), quiet)
             }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(ControlShape).clickable(role = Role.Button, onClick = onLogOut).heightIn(min = 48.dp).padding(horizontal = 10.dp),

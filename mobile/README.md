@@ -357,3 +357,28 @@ Delete what you save when the person leaves.
 be done, or `null`. Nothing is kept here: read again after writing. Every text is
 plain, never Markdown: an outsider may have written it. Attachments and live
 waiting are not offered yet.
+
+## Account (`account.rs`)
+
+`checkNewPassword(current, next, confirm)` says whether the form can be sent;
+`changePassword` also clears «must change it», so the gate opens by itself.
+`updateProfile(name, email)` and `setLanguage("es" | "en" | "")` leave the new
+values in the session. `notificationPrefs(locale)` is empty if they could not be
+read; `toggleNotification(key, locale)` answers the rows as the server left them.
+
+## Organization (`org.rs`)
+
+`org_view(query, locale)` reads the current organization in one go: members
+(filtered by user or email), what it sent (only for who administers) and the
+invitations to oneself. `problem` set means a list could not be read: keep the
+previous one on screen. `add_org_member` answers `Invited` when the server asks
+for consent. `create_org_account` and `resend_org_account_link` return an
+`AccountNotice`; `ShowLink` means the mail did not leave.
+
+Without `loaded` there is nothing to offer: show the problem and a retry. A role
+is chosen and then confirmed with `role_change_label`; a failed change or
+removal is worded by `member_change_phrase`.
+
+Both screens also list, read-only, what is managed from the desktop:
+`personal_tokens(locale)` (never a token value) and `OrgView.integrations`
+(never an ingest key).
