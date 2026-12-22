@@ -1,0 +1,88 @@
+name: ios
+
+# The iPhone and iPad app over `mobile/`. Its own workflow and not a job of
+# `mobile.yml`: it needs a Mac, and a change that only touches `android/` does not.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "core/**"
+      - "mobile/**"
+      - "ios/**"
+      - "app/src/index.css"
+      - "app/src/locales/**"
+      - ".github/workflows/ios.yml"
+  pull_request:
+    paths:
+      - "core/**"
+      - "mobile/**"
+      - "ios/**"
+      - "app/src/index.css"
+      - "app/src/locales/**"
+      - ".github/workflows/ios.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its previous run; everything else gets its own group.
+concurrency:
+  group: ios-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # What mobile/scripts/box-env.sh reads.
+  CAC_RUSTUP_HOME: /Users/runner/.rustup
+
+jobs:
+  app:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Format
+        run: xcrun swift-format lint --strict --recursive ios
+
+      - name: Rust
+        run: |
+          source mobile/scripts/box-env.sh
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./mobile -> target"
+
+      - name: Build the core
+        run: ios/scripts/build-core.sh
+
+      # The first iPhone the image has: its names change with each Xcode.
+      - name: Choose a simulator
+        run: |
+          id="$(xcrun simctl list devices available --json | python3 -I -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          print(next(d["udid"] for runtime in sorted(devices, reverse=True) if "iOS" in runtime
+                     for d in devices[runtime] if d["name"].startswith("iPhone")))')"
+          echo "SIMULATOR=$id" >>"$GITHUB_ENV"
+
+      - name: Test
+        run: |
+          python3 -I ios/scripts/fake_server.py >"$RUNNER_TEMP/fake-server.log" 2>&1 &
+          xcodebuild test -project ios/Cac.xcodeproj -scheme Cac \
+            -destination "id=$SIMULATOR" -resultBundlePath "$RUNNER_TEMP/tests.xcresult"
+
+      # What a phone would get: the real address, and the device's library.
+      - name: Build release
+        run: |
+          xcodebuild build -project ios/Cac.xcodeproj -scheme Cac -configuration Release \
+            -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ios-reports
+          path: |
+            ${{ runner.temp }}/tests.xcresult
+            ${{ runner.temp }}/fake-server.log
+          retention-days: 3
