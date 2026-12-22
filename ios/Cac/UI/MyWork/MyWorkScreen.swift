@@ -3,9 +3,11 @@ import SwiftUI
 struct MyWorkScreen: View {
     let store: CoreStore
     let ready: Stage.Ready
+    @Binding var query: String
+    let chosen: Route?
+    let open: (Route) -> Void
 
     @State private var reader = WorkReader()
-    @State private var query = ""
     @Environment(\.texts) private var texts
 
     /// De qué depende lo que dice la lista: la organización decide qué es «hoy»,
@@ -42,11 +44,11 @@ struct MyWorkScreen: View {
     @ViewBuilder private func rows(of listing: WorkListing) -> some View {
         switch listing {
         case .loading: SkeletonSections()
-        case .groups(let groups): WorkSections(groups: groups)
-        case .noMatch: MessageRow(phrase: texts["work:board.filter.noMatch"])
-        case .failed(let reason): MessageRow(phrase: texts[reason], retry: store.reopen)
-        case .noOrganization: MessageRow(phrase: texts["common:misc.noOrgsYet"])
-        case .empty(let reason): MessageRow(phrase: texts[reason])
+        case .groups(let groups): WorkSections(groups: groups, chosen: chosen, open: open)
+        case .noMatch: MessageRow(texts["work:board.filter.noMatch"])
+        case .failed(let reason): MessageRow(texts[reason], retry: store.reopen)
+        case .noOrganization: MessageRow(texts["common:misc.noOrgsYet"])
+        case .empty(let reason): MessageRow(texts[reason])
         }
     }
 

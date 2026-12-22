@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -49,14 +50,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import dev.guzstudio.cac.R
 import dev.guzstudio.cac.core.CacException
-import dev.guzstudio.cac.core.commentPlaceholder
 import dev.guzstudio.cac.core.commentReachesNoOne
 import dev.guzstudio.cac.core.errorPhrase
 import dev.guzstudio.cac.core.maxAttachmentBytes
+import dev.guzstudio.cac.core.CacCore
+import dev.guzstudio.cac.core.ComposerChip
 import dev.guzstudio.cac.data.CoreRepository
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.Dispatchers
@@ -88,33 +91,46 @@ private suspend fun read(context: Context, uri: Uri, limit: Long): Pair<String, 
  * The comment box, fixed under the task: on the web it is in the middle of the
  * page, and on a phone that is several screens of scrolling away.
  *
- * What is written is kept by the core for [owner] until it is sent.
+ * The core keeps what is written for [owner], with who will read it, and sends
+ * it: nothing of it is the screen's to remember, so leaving can neither change
+ * who reads it nor send it twice.
  */
 @Composable
 internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: String, sheet: TaskSheet, tell: (String) -> Unit) {
     val texts = LocalTexts.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
-    var internal by rememberSaveable { mutableStateOf(false) }
-    var sending by remember { mutableStateOf(false) }
+    // The core is there: the task on screen came from it.
+    val core by produceState<CacCore?>(null) { value = repository.core() }
+    var field by remember(taskId) { mutableStateOf(TextFieldValue()) }
+    var internal by remember(taskId) { mutableStateOf(false) }
+    var sending by remember(taskId) { mutableStateOf(false) }
     var uploading by remember { mutableStateOf(false) }
     var attaching by rememberSaveable { mutableStateOf(false) }
     val reallyInternal = sheet.clientReads && internal
 
+    // Also when the core changed it: sent, or a file cited.
+    val tick = repository.ticks()
+    LaunchedEffect(core, taskId, tick) {
+        val kept = core?.commentDraft(taskId)
+        val text = kept?.text.orEmpty()
+        if (text != field.text) field = TextFieldValue(text, TextRange(text.length))
+        sending = kept?.sending == true
+        if (kept != null) internal = kept.internal
+        // Sent: «internal» stays on, so it has to be kept again.
+        else if (internal) core?.keepCommentDraft(owner, taskId, "", true)
+    }
+
     fun write(next: TextFieldValue) {
         val changed = next.text != field.text
         field = next
-        if (changed) scope.launch { repository.core().keepCommentDraft(owner, taskId, next.text) }
-    }
-
-    LaunchedEffect(taskId) {
-        if (field.text.isEmpty()) repository.core().commentDraft(taskId)?.let { field = TextFieldValue(it, TextRange(it.length)) }
+        if (changed) core?.keepCommentDraft(owner, taskId, next.text, internal)
     }
 
     val offered by produceState(emptyList<MentionPerson>(), field.text, field.selection, reallyInternal) {
         value = if (field.selection.collapsed) repository.core().taskMentions(field.text, field.selection.start.toUInt(), reallyInternal) else emptyList()
     }
+    val chips = remember(core, field.text) { core?.composerChips(field.text) ?: emptyList<ComposerChip>() }
 
     fun upload(uri: Uri?) {
         if (uri == null) return
@@ -122,14 +138,8 @@ internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: Str
         scope.launch {
             try {
                 val picked = read(context, uri, maxAttachmentBytes().toLong())
-                if (picked == null) {
-                    tell(texts["work:task.errOpenFile"])
-                    return@launch
-                }
-                val citation = repository.core().attachToTask(picked.first, picked.second) ?: return@launch
-                val before = field.text
-                val joined = if (before.isEmpty() || before.endsWith('\n')) before + citation else "$before\n$citation"
-                write(TextFieldValue(joined, TextRange(joined.length)))
+                if (picked == null) tell(texts["work:task.errOpenFile"])
+                else repository.core().attachToComment(taskId, picked.first, picked.second, internal)
             } catch (error: CacException) {
                 tell(errorPhrase(texts.locale, error, "errors:fallback.generic"))
             } finally {
@@ -140,19 +150,16 @@ internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: Str
 
     val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia(), ::upload)
     val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), ::upload)
+    val ready = field.text.isNotBlank() && !sending
 
     fun send() {
-        val body = field.text
-        if (body.isBlank() || sending) return
+        if (!ready) return
         sending = true
         scope.launch {
             try {
-                repository.core().addTaskComment(body, reallyInternal)
-                // What was typed while it was going stays.
-                if (field.text == body) write(TextFieldValue())
+                repository.core().sendCommentDraft(taskId)
             } catch (error: CacException) {
                 tell(errorPhrase(texts.locale, error, "work:task.errComment"))
-            } finally {
                 sending = false
             }
         }
@@ -191,31 +198,18 @@ internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: Str
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        if (sheet.clientReads) {
-            Row(
-                Modifier.fillMaxWidth().toggleable(internal, role = Role.Switch) { internal = it }.heightIn(min = 48.dp).padding(horizontal = 16.dp),
-                Arrangement.spacedBy(8.dp),
-                Alignment.CenterVertically,
-            ) {
-                Text(
-                    if (internal) texts["work:task.onlyTeamWillSee"] else texts["work:task.theClientReads"],
-                    Modifier.weight(1f),
-                    quiet,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Text(texts["work:task.internalNote"], style = MaterialTheme.typography.labelMedium)
-                Switch(internal, null)
-            }
-        }
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.Bottom) {
             IconButton({ attaching = true }, enabled = !uploading) {
                 if (uploading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 else Icon(painterResource(R.drawable.ic_paperclip), texts["common:editor.attachFile"], Modifier.size(22.dp), quiet)
             }
-            val placeholder = texts[commentPlaceholder(sheet.clientReads, internal)]
+            // Short so that it fits in a line; who reads is said by the button below.
+            val placeholder = texts["common:feedback.commentPlaceholder"]
             BasicTextField(
                 value = field,
-                onValueChange = ::write,
+                readOnly = sending || core == null,
+                onValueChange = { typed -> write(core?.afterTyping(field, typed) ?: typed) },
+                visualTransformation = Chips(chips, colours.primary),
                 modifier = Modifier.weight(1f).testTag("comment").semantics { contentDescription = placeholder },
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = colours.onSurface),
                 cursorBrush = SolidColor(colours.primary),
@@ -226,18 +220,38 @@ internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: Str
                     Modifier.heightIn(min = 48.dp).border(1.dp, colours.outline, ControlShape).padding(horizontal = 12.dp, vertical = 12.dp),
                     Alignment.CenterStart,
                 ) {
-                    if (field.text.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = quiet, maxLines = 2)
+                    if (field.text.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = quiet, maxLines = 1)
                     inner()
                 }
             }
-            val ready = field.text.isNotBlank() && !sending
-            IconButton(::send, enabled = ready, colors = IconButtonDefaults.iconButtonColors(contentColor = colours.primary)) {
-                if (sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                else Icon(
-                    painterResource(R.drawable.ic_send),
-                    if (reallyInternal) texts["work:task.commentInternally"] else texts["work:task.comment"],
-                    Modifier.size(22.dp),
-                )
+            if (!sheet.clientReads) {
+                IconButton(::send, enabled = ready, colors = IconButtonDefaults.iconButtonColors(contentColor = colours.primary)) {
+                    if (sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    else Icon(painterResource(R.drawable.ic_send), texts["work:task.comment"], Modifier.size(22.dp))
+                }
+            }
+        }
+        // Where the client reads, the button says who gets it.
+        if (sheet.clientReads) {
+            Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                Row(
+                    Modifier.weight(1f).toggleable(internal, enabled = !sending && core != null, role = Role.Switch) {
+                        internal = it
+                        core?.keepCommentDraft(owner, taskId, field.text, it)
+                    }.heightIn(min = 48.dp).padding(start = 8.dp),
+                    Arrangement.spacedBy(8.dp),
+                    Alignment.CenterVertically,
+                ) {
+                    Switch(internal, null)
+                    Text(texts["work:task.internalNote"], style = MaterialTheme.typography.labelMedium)
+                }
+                Button(::send, Modifier.weight(1.4f).heightIn(min = 48.dp), ready, ControlShape) {
+                    Text(
+                        if (internal) texts["work:task.commentInternally"] else "${texts["work:task.comment"]} · ${texts["work:task.theClientReads"]}",
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
             }
         }
     }

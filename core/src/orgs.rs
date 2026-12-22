@@ -187,10 +187,15 @@ impl Orgs {
             }
             // La lista que hubiera se queda: un fallo de red no es «no
             // perteneces a ninguna».
-            Err(error) => self.update(|state| {
-                state.error = Some(error.to_string());
-                state.loading = false;
-            }),
+            Err(error) => {
+                self.update(|state| {
+                    state.error = Some(error.to_string());
+                    state.loading = false;
+                });
+                if !self.core.is_gone() {
+                    self.core.stream().heal_orgs();
+                }
+            }
         }
     }
 

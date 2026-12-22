@@ -2,7 +2,7 @@ import Synchronization
 
 @testable import Cac
 
-/// Un core que sólo sabe decir cómo está y abrir el espacio. No tiene Rust
+/// Un core que sólo sabe decir cómo está, sin ninguna tarea abierta, y abrir el espacio. No tiene Rust
 /// detrás: llamarle a cualquier otra cosa revienta.
 final class FakeCore: CacCore, @unchecked Sendable {  // Lo único que cambia va con candado.
     private let now: Mutex<Workspace>
@@ -19,6 +19,7 @@ final class FakeCore: CacCore, @unchecked Sendable {  // Lo único que cambia va
     func becomes(_ next: Workspace) { now.withLock { $0 = next } }
 
     override func workspace() -> Workspace { now.withLock { $0 } }
+    override func taskView(locale: Cac.Locale) -> TaskView { .of(nil, visit: workspace().visit) }
     override func openWorkspace() async {}
     override func stopStream() {}
 }

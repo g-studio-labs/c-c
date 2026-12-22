@@ -20,6 +20,8 @@ struct NewPasswordScreen: View {
                     if leaving { ProgressView() } else { Text(texts["nav:account.logOut"]) }
                 }
                 .frame(maxWidth: .infinity, minHeight: 44)
+                // Con la rueda sola, VoiceOver no diría qué botón es.
+                .accessibilityLabel(texts["nav:account.logOut"])
             }
         }
     }

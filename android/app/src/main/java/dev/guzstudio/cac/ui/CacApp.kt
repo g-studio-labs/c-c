@@ -17,6 +17,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.guzstudio.cac.core.pickLocale
 import dev.guzstudio.cac.data.CoreRepository
 import dev.guzstudio.cac.data.Stage
+import dev.guzstudio.cac.data.stateKey
 
 @Composable
 fun CacApp(repository: CoreRepository) {
@@ -33,11 +34,11 @@ fun CacApp(repository: CoreRepository) {
             CompositionLocalProvider(LocalTexts provides texts) {
                 when (val now = stage) {
                     Stage.Starting -> Unit
-                    Stage.Locked -> LockedScreen(repository::retryStart)
+                    Stage.Locked -> LockedScreen(repository::retryStart, repository::signInAgain)
                     Stage.SignIn -> SignInScreen(repository)
                     Stage.NewPassword -> NewPasswordScreen(repository)
                     // What the screens remember is of this visit, saved state included.
-                    is Stage.Inside -> key(now.visit) { WorkspaceScreen(repository, now) }
+                    is Stage.Inside -> key(stateKey(now)) { WorkspaceScreen(repository, now) }
                 }
             }
         }

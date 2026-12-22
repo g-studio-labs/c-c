@@ -75,6 +75,7 @@ pub mod platform;
 pub mod platform;
 pub(crate) mod person;
 mod drafts;
+pub use drafts::CommentDraft;
 mod kept_writing;
 pub mod pkce;
 pub mod prefs;
@@ -139,7 +140,7 @@ pub use comms_wire::{
     REACTION_EMOJIS, SYSTEM_KIND,
 };
 pub use counters::{count_badge, counted_label, rings_bell, Counters, CountersState, BELL_CAP, RAIL_CAP};
-pub use dates::{date_and_time, due_day, due_state, short_date, today_in, zone_hint, DueState};
+pub use dates::{brief_moment, date_and_time, due_day, due_state, short_date, today_in, zone_hint, DueState};
 pub use doc_edit::{close_window_question, doc_editor_side_by_side, DocAsk, DocConflict, DocEdit, DocEditError, DocEditWhat, DocLeave, SIDE_BY_SIDE_FROM};
 pub use doc_header::{changes_note_is_said, DocChangesRequested, DocHeader, DocInfo};
 pub use node_channel::{channel_inherited_from, delivering_into, free_projects, ChannelRules, OpenedChannel};
@@ -389,7 +390,7 @@ pub(crate) struct Inner {
     /// get it back.
     pub(crate) kept_writing: Mutex<Vec<kept_writing::KeptWriting>>,
     /// Lo escrito sin mandar, por persona y sitio: ver `drafts.rs`.
-    pub(crate) drafts: Mutex<std::collections::HashMap<(String, String), String>>,
+    pub(crate) drafts: Mutex<std::collections::HashMap<(String, String), CommentDraft>>,
 }
 
 impl Core {

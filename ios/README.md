@@ -24,6 +24,16 @@ leave that change out of the commit.
 State reaches the screens only as a `Stage` (`Data/Stage.swift`), which is always
 of whoever is in. A new screen takes a `Stage.Ready` and goes inside `Loaded`.
 
+The core has one open task. Which screen it belongs to is `TaskTurn`, and what a
+task screen paints is a `TaskPage`, never `store.task` read by hand. A screen on
+top of a tab is a case of `Route`. `Prose` draws any markdown of cac: it only
+needs what to do with a link and with a picture.
+
+What someone is writing, who will read it and whether it is on its way live in the
+core, one per person and task. `CommentBox` is only what the screen shows of it:
+it reads it again every time the core gives notice. `Data/CommentDrafts.swift` is
+the only place that touches the core's drafts.
+
 The session lives in the Keychain, which iOS keeps when the app is deleted: if
 it is installed again on the same phone, whoever was in is still in.
 
@@ -38,4 +48,6 @@ xcrun swift-format lint --strict --recursive .
 
 `-only-testing:CacUITests` signs in and out for real, on an iPhone, and needs the
 fake server running; `TEST_RUNNER_CAC_URL=http://127.0.0.1:8790` in front of
-`xcodebuild` takes it from another address. The Keychain tests use the simulator's own.
+`xcodebuild` takes it from another address. One of them deletes two tasks, and the
+server forgets it only when it starts again: restart it before each run. The
+Keychain tests use the simulator's own.

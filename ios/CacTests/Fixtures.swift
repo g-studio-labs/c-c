@@ -42,3 +42,22 @@ extension Workspace {
             connection: connection)
     }
 }
+
+extension TaskSheet {
+    static func named(_ id: String) -> TaskSheet {
+        TaskSheet(
+            id: id, seq: 1, reference: nil, title: id, place: "", list: "", parent: nil, parentId: nil, statusName: "", statusColor: "",
+            status: nil, statusChoices: [], priority: "none", due: nil, dueDay: nil, assignees: [], tags: [], description: "", handoff: nil,
+            handoffBy: nil, handoffSignature: nil, blockers: [], updated: "", subtasks: [], talk: [], activity: [], notes: [],
+            attachments: [], clientReads: false, noReporter: false, gitLinked: false, git: nil, goalId: nil, reported: [], telemetry: nil,
+            decisions: [], orgId: "o1", docPages: [], canLinkDocPages: false, outboundMessages: [])
+    }
+}
+
+extension TaskView {
+    static func of(
+        _ id: String?, visit: UInt64 = 2, sheet: TaskSheet? = nil, waiting: String? = nil, loading: Bool = false
+    ) -> TaskView {
+        TaskView(visit: visit, taskId: id, sheet: sheet, waiting: waiting, loading: loading, assignees: [])
+    }
+}

@@ -13,11 +13,7 @@ struct PriorityLabel: View {
                 Circle().frame(width: dot, height: dot)
                 Text(texts["work:taskPriority.\(priority)"])
             }
-            .font(.caption.weight(.medium))
-            .foregroundStyle(tone)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2)
-            .background(tone.opacity(0.15), in: .capsule)
+            .pill(tone)
         }
     }
 

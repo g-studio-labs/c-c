@@ -4,7 +4,12 @@ import XCTest
 /// datos del servidor de mentira, nunca por los textos de la interfaz.
 @MainActor
 struct CacRobot {
-    let app = XCUIApplication()
+    let app: XCUIApplication
+
+    init() {
+        app = XCUIApplication()
+        app.launchEnvironment["CAC_URL"] = FakeServer.address
+    }
 
     var username: XCUIElement { app.textFields["username"] }
     /// Por su sitio: SwiftUI no siempre pasa el identificador de una pestaña a la barra.
@@ -38,6 +43,45 @@ struct CacRobot {
         tap(app.buttons["log-out"])
         XCTAssertTrue(username.waitForExistence(timeout: 10))
     }
+
+    var commentField: XCUIElement { app.textViews["comment"] }
+
+    var commentText: String? {
+        XCTAssertTrue(commentField.waitForExistence(timeout: 10))
+        return commentField.value as? String
+    }
+
+    func write(_ words: String) {
+        tap(commentField)
+        commentField.typeText(words)
+    }
+
+    func comment(_ words: String) {
+        write(words)
+        tap(app.buttons["send"])
+        // Se vacía cuando el servidor contesta que sí.
+        waitUntil { commentField.value as? String == "" }
+    }
+
+    /// Lo que está más abajo no existe hasta que se llega. Desde la parte de
+    /// arriba, que con el teclado puesto es la única que se ve.
+    func scroll(to element: XCUIElement) {
+        let list = app.collectionViews["task"]
+        let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42))
+        for _ in 0..<25 where !element.exists {
+            let to = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12))
+            from.press(forDuration: 0, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
+        }
+        XCTAssertTrue(element.exists)
+    }
+
+    /// Desde el borde: la de debajo asoma antes de ser la que se ve.
+    func swipeBack() {
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+        from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+    }
+
+    func goBack() { tap(app.navigationBars.buttons.firstMatch) }
 
     /// Después de entrar, iOS ofrece a veces guardar la contraseña y tapa la app.
     func tap(_ element: XCUIElement) {

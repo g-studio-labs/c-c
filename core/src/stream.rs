@@ -7,6 +7,7 @@
 //! que enterarse, y los eventos de tarea ponen al día «Mi trabajo» y la tarea
 //! abierta antes de salir hacia la plataforma.
 
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -261,6 +262,43 @@ impl Stream {
     pub fn stop(&self) {
         self.next_turn();
         self.set(Connection::Idle, None);
+    }
+
+    /// Con el stream en marcha nada más va a volver a pedir las organizaciones
+    /// que fallaron: se piden solas, cada vez esperando más, hasta que llegan
+    /// o se para el stream.
+    pub(crate) fn heal_orgs(&self) {
+        if self.state().status == Connection::Idle || self.core.own().healing_orgs.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let stream = self.core.stream();
+        let turn = *self.core.own().stream_turn.borrow();
+        crate::rt::spawn(async move {
+            let core = stream.core.clone();
+            let base = core.inner.config.stream_backoff;
+            let mut attempt = 0;
+            loop {
+                let slept = stream.while_current(turn, crate::rt::sleep(backoff(base, attempt))).await;
+                if slept.is_none() || core.is_gone() {
+                    break;
+                }
+                let orgs = core.orgs().state();
+                // Las está pidiendo otro: a ver cómo le va.
+                if orgs.loading {
+                    continue;
+                }
+                if orgs.error.is_none() {
+                    break;
+                }
+                core.orgs().load().await;
+                if core.orgs().state().error.is_none() {
+                    core.load_current_org().await;
+                    break;
+                }
+                attempt = attempt.saturating_add(1);
+            }
+            core.own().healing_orgs.store(false, Ordering::SeqCst);
+        });
     }
 
     async fn run(&self, turn: u64) {

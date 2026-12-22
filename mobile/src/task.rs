@@ -1,7 +1,7 @@
 //! The open task, for a phone. One is open at a time: opening another drops
 //! the previous one.
 
-use cac_core::{AppLink, Choice, Locale, MentionEdit, MentionPerson, TaskSheet};
+use cac_core::{AppLink, Choice, CommentDraft, Locale, MentionEdit, MentionPerson, TaskSheet};
 
 use crate::{CacCore, CacError};
 
@@ -39,17 +39,7 @@ fn to_utf16(text: &str, bytes: usize) -> u32 {
     text.char_indices().take_while(|(at, _)| *at < bytes).map(|(_, c)| c.len_utf16() as u32).sum()
 }
 
-fn draft_key(task_id: &str) -> String {
-    format!("task-comment:{task_id}")
-}
-
-/// Catalog key of what the comment field says, and whether to warn that a
-/// public comment will reach nobody.
-#[uniffi::export]
-pub fn comment_placeholder(client_reads: bool, internal: bool) -> String {
-    cac_core::comment_placeholder(client_reads, internal).into()
-}
-
+/// Whether to warn that a public comment will reach nobody.
 #[uniffi::export]
 pub fn comment_reaches_no_one(client_reads: bool, no_reporter: bool, internal: bool) -> bool {
     cac_core::reaches_no_one(client_reads, no_reporter, internal)
@@ -68,10 +58,14 @@ impl CacCore {
             core.at_once(|core| {
                 let tasks = core.tasks();
                 let state = tasks.state();
+                let mut sheet = tasks.sheet(locale);
+                if let (Some(sheet), Some(detail)) = (sheet.as_mut(), state.detail.as_ref()) {
+                    sheet.shorten_dates(detail, locale, chrono::Local::now().naive_local());
+                }
                 TaskView {
                     visit: 0,
                     task_id: state.task_id.clone(),
-                    sheet: tasks.sheet(locale),
+                    sheet,
                     waiting: state.waiting_reason().map(Into::into),
                     loading: state.loading,
                     assignees: tasks.assignee_choices(),
@@ -139,9 +133,10 @@ impl CacCore {
 
     // Comments
 
-    /// `internal`: the client of the list does not read it.
-    pub async fn add_task_comment(&self, body: String, internal: bool) -> Result<(), CacError> {
-        self.run(move |core| async move { Ok(core.tasks().say(&body, internal).await?) }).await
+    /// Sends what was kept for the open task, with the visibility it was kept
+    /// with, and forgets it. It goes on even if the screen is left.
+    pub async fn send_comment_draft(&self, task_id: String) -> Result<(), CacError> {
+        self.run(move |core| async move { Ok(core.send_comment_draft(&task_id).await?) }).await
     }
 
     pub async fn edit_task_comment(&self, comment_id: String, body: String) -> Result<(), CacError> {
@@ -166,14 +161,14 @@ impl CacCore {
     }
 
     /// What whoever is in left written in that task and did not send.
-    pub fn comment_draft(&self, task_id: String) -> Option<String> {
-        self.within(|core| core.draft(&draft_key(&task_id)))
+    pub fn comment_draft(&self, task_id: String) -> Option<CommentDraft> {
+        self.within(|core| core.comment_draft(&task_id))
     }
 
     /// `owner` is the `session.id` of who is writing, not of whoever is in when
-    /// the call arrives. An empty text forgets it.
-    pub fn keep_comment_draft(&self, owner: String, task_id: String, text: String) {
-        self.within(|core| core.keep_draft(&owner, &draft_key(&task_id), &text))
+    /// the call arrives.
+    pub fn keep_comment_draft(&self, owner: String, task_id: String, text: String, internal: bool) {
+        self.within(|core| core.keep_comment_draft(&owner, &task_id, &text, internal))
     }
 
     /// Where a link written in a text of the task leads: another screen, or
@@ -200,13 +195,9 @@ impl CacCore {
         self.within(|core| core.tasks().linked_attachment(&href).map(|file| file.id))
     }
 
-    /// Uploads a file to the open task and answers how to cite it in a comment.
-    pub async fn attach_to_task(&self, file_name: String, bytes: Vec<u8>) -> Result<Option<String>, CacError> {
-        self.run(move |core| async move {
-            let file = core.tasks().attach(&file_name, bytes).await?;
-            Ok(cac_core::file_citation(&file))
-        })
-        .await
+    /// Uploads a file to the open task and cites it in its comment draft.
+    pub async fn attach_to_comment(&self, task_id: String, file_name: String, bytes: Vec<u8>, internal: bool) -> Result<(), CacError> {
+        self.run(move |core| async move { Ok(core.attach_to_comment(&task_id, &file_name, bytes, internal).await?) }).await
     }
 
     pub async fn remove_task_file(&self, attachment_id: String) -> Result<(), CacError> {

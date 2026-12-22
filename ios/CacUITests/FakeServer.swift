@@ -8,7 +8,10 @@ enum FakeServer {
     private struct State: Decodable { let streams: Int }
     private struct Answer: Decodable { let data: State }
 
-    static func set(mode: String) async throws { _ = try await control(["mode": mode]) }
+    static func set(mode: String) async throws { try await tell("mode", mode) }
+
+    /// Lo que se le puede pedir lo dice la cabecera de `fake_tasks.py`.
+    static func tell(_ order: String, _ value: String) async throws { _ = try await control([order: value]) }
 
     /// Espera a que tenga abiertos justo esos streams. Nadie avisa de eso, así
     /// que hay que preguntar; del que se cierra se entera en su siguiente ping.

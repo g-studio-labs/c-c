@@ -15,6 +15,7 @@ person out and prints REUSED, which means the app lost a token.
 """
 
 import json
+import os
 import queue
 import sys
 from pathlib import Path
@@ -24,9 +25,10 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-# `-I` leaves the script's folder out of the path.
-sys.path.append(str(Path(__file__).resolve().parent))
-import fake_tasks
+# `-I` leaves this folder off the path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fake_docs  # noqa: E402
+import fake_tasks  # noqa: E402
 
 LOCK = threading.Lock()
 PEOPLE = {
@@ -230,8 +232,10 @@ class Handler(BaseHTTPRequestHandler):
             if org not in [o["id"] for o in (BOBS if user == "bob" else ORGS)]:
                 return self.refuse(403, "forbidden", "Not a member", user)
             return self.ok([] if mode == "empty" else tasks(query), user)
-        if url.path in ("/api/v1/docs/", "/api/v1/chat/unread"):
-            return self.ok({} if url.path.endswith("docs/") else [])
+        if fake_docs.get(self, url.path, query, mode):
+            return
+        if url.path == "/api/v1/chat/unread":
+            return self.ok([])
         self.ok([])
 
     def stream(self):

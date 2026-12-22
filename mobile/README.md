@@ -94,6 +94,11 @@ If `get` throws while starting, `CacCore(...)` throws `CacError.Storage`
 instead of starting signed out (a Keychain read before the first unlock, say).
 Nothing is deleted: say it and construct again when the person retries.
 
+Some failures never pass, and retrying would be a dead end: offer «Sign in
+again» (`common:misc.signInAgain`) too. It calls
+`forgetStoredSession(storage:)`, which removes the stored session, and then
+constructs again. Never call it on your own.
+
 ### Notices on the main thread
 
 `CoreListener` is called from the core's threads, and two notices can overtake
@@ -181,19 +186,49 @@ one that the next screen forgets.
   read again on `changed(.task)`: a sheet whose `visit` or `taskId` is not the
   one of the screen is not painted. `taskId == nil` after it was open: someone
   deleted it.
-- `addTaskComment(body:internal:)`, `taskMentions` and `mentionIn` (positions in
-  UTF-16 units, as a text field counts them), `commentPlaceholder` and
-  `commentReachesNoOne`.
-- `keepCommentDraft(owner:taskId:text:)` on every keystroke, with the id of the
-  session that is typing; `commentDraft(taskId:)` when the field appears. It
-  survives leaving and signing out, and only whoever wrote it gets it back.
+- `taskMentions` and `mentionIn` (positions in
+  UTF-16 units, as a text field counts them) and `commentReachesNoOne`.
+- The field holds the markdown and shows names: `composerChips(text:)` says what
+  to show as a chip and `composerChange(before:after:cursor:)` erases a chip
+  whole (`mobile/src/composer.rs`, also for messages).
+- The comment being written lives in the core: `keepCommentDraft(owner:taskId:
+  text:internal:)` on every keystroke and every flip of the switch,
+  `commentDraft(taskId:)` to paint the box (read it again on `changed(.task)`),
+  `sendCommentDraft(taskId:)` to send it. It carries whether the client reads
+  it, it is forgotten by the core once published even if the screen was left,
+  and only whoever wrote it gets it back. Do not keep the text or the switch in
+  the screen's saved state.
 - Files: `taskFile(attachmentId:)` downloads with the session, `linkedTaskFile`
-  says whether a link in a text is one of them, `attachToTask` uploads and
-  answers how to cite it, `maxAttachmentBytes()`.
+  says whether a link in a text is one of them, `attachToComment` uploads and
+  cites it in the draft, `maxAttachmentBytes()`.
 - Links: `linkTarget(href:)` for the screen to open, `webAddress(href:)` for what
   the phone has no screen for.
 - Texts with format are drawn from `markdown(text:)`, already split into blocks
   (`mobile/src/markdown.rs`).
+
+### Documentation (`src/docs.rs`)
+
+- `docTreeRows(query:locale:)` is the tree of spaces, their documents and the
+  pages known of each; `docAttention(query:locale:)`, what is stale or has no
+  owner.
+- `docView(locale:)` is everything a document screen paints, read at once. Drop
+  one whose `visit` is not the one on screen. `target == nil` means none open.
+- The text comes in `pieces`, each one markdown: put them in a lazy list, so
+  that a long document is not laid out at once. `jumpPiece` asks to scroll to
+  one; answer with `docJumpDone()`.
+- Follow links with `followDocLink(href:)`. Ask `docLinkOf(href:)` first: a
+  `web` one is the platform's to open.
+- Pictures of this server need the session: `docImage(path:)` gives the bytes.
+- Nobody announces that a document changed: call `refreshDoc()` when the app
+  comes back to the front.
+
+Writing (`src/doc_edit.rs`): `startDocEdit()` or `newDocPage(parentId:)` when
+`editable` or `canAddPages`, and `docView().edit` is the draft. Fill the fields
+when `session` changes and send every keystroke with it (`draftDocBody`,
+`draftDocTitle`). `saveDoc()`; if someone saved first, `conflict` and `theirs`
+are there and nothing is overwritten until `askDocOverwrite()` or
+`askDocLoadTheirs()` is answered. Whatever would lose text leaves a `question`
+instead: show it and call `answerDocQuestion(yes:)`.
 
 ### What the app has to do
 

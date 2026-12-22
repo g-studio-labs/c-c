@@ -28,12 +28,8 @@ struct WorkRowView: View {
                 .lineLimit(isHuge ? nil : 3)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let due = row.due {
-                // El día viene dicho por el core: `dueAt` es una fecha guardada
-                // como instante, y el calendario del teléfono la correría.
-                Text(due.text)
+                DueText(due: due, finished: row.finished)
                     .font(.footnote)
-                    .fontWeight(isPressing(due) ? .medium : nil)
-                    .foregroundStyle(tone(of: due))
                     .fixedSize(horizontal: !isHuge, vertical: false)
             }
         }
@@ -60,18 +56,5 @@ struct WorkRowView: View {
     private func line(or usual: HStackLayout, @ViewBuilder _ content: () -> some View) -> some View {
         let layout = isHuge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(usual)
         return layout { content() }
-    }
-
-    private func isPressing(_ due: DueLabel) -> Bool {
-        !row.finished && [.overdue, .yesterday, .today].contains(due.state)
-    }
-
-    private func tone(of due: DueLabel) -> Color {
-        guard !row.finished else { return Palette.mutedForeground }
-        return switch due.state {
-        case .overdue, .yesterday: Palette.destructive
-        case .today, .tomorrow: Palette.warning
-        case .later: Palette.mutedForeground
-        }
     }
 }

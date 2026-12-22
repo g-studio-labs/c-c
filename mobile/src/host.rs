@@ -6,7 +6,9 @@
 
 use std::sync::OnceLock;
 
-use cac_core::{CommsState, ConnectionState, CountersState, InboxState, RequestsState, TaskState, ThreadState, MyWorkState, OrgsState, ServerEvent, Session, TreeState, SESSION_KEY};
+use crate::error::CacError;
+
+use cac_core::{CommsState, ConnectionState, CountersState, DocsState, InboxState, MyWorkState, OrgsState, RequestsState, ServerEvent, Session, TaskState, ThreadState, TreeState, SESSION_KEY};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum HostError {
@@ -51,6 +53,8 @@ pub enum Changed {
     Inbox,
     /// «Por atender».
     Requests,
+    /// The open document and its tree.
+    Docs,
 }
 
 /// Something changed. Calls arrive on any thread and can overtake each other,
@@ -73,6 +77,13 @@ pub trait CoreListener: Send + Sync {
 
 /// What the core sees of the phone. One that fails loses that one call and
 /// nothing else.
+/// «Entrar de nuevo» cuando la sesión guardada no se va a poder leer nunca:
+/// la borra. Sólo a petición de la persona.
+#[uniffi::export]
+pub fn forget_stored_session(storage: Box<dyn SecureStorage>) -> Result<(), CacError> {
+    storage.remove(SESSION_KEY.into()).map_err(|error| CacError::Storage { reason: error.to_string() })
+}
+
 pub(crate) struct Host {
     pub storage: Box<dyn SecureStorage>,
     pub listener: Box<dyn CoreListener>,
@@ -130,6 +141,9 @@ impl cac_core::Listener for Host {
     }
     fn inbox_changed(&self, _state: InboxState) {
         let _ = self.listener.changed(Changed::Inbox);
+    }
+    fn docs_changed(&self, _state: DocsState) {
+        let _ = self.listener.changed(Changed::Docs);
     }
     fn requests_changed(&self, _state: RequestsState) {
         let _ = self.listener.changed(Changed::Requests);
