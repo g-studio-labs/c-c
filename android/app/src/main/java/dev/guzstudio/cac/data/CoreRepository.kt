@@ -8,23 +8,28 @@ import dev.guzstudio.cac.core.CacCore
 import dev.guzstudio.cac.core.Changed
 import dev.guzstudio.cac.core.CoreListener
 import dev.guzstudio.cac.core.MobileConfig
+import dev.guzstudio.cac.core.TaskView
 import dev.guzstudio.cac.core.connectionNeedsNotice
 import dev.guzstudio.cac.core.text
 import dev.guzstudio.cac.core.Workspace as CoreWorkspace
+import dev.guzstudio.cac.ui.sharedFiles
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uniffi.cac_core.ConnectionState
 import uniffi.cac_core.Gate
 import uniffi.cac_core.Locale
@@ -55,6 +60,9 @@ class CoreRepository(context: Context) {
 
     suspend fun core(): CacCore = started.await()
 
+    /** The open task, read again on every notice of the core. */
+    fun task(locale: Locale): Flow<TaskView> = notices.map { core().taskView(locale) }.flowOn(Dispatchers.Default)
+
     /** With the app in view and someone in, the workspace is open; in the background the stream stops. */
     private suspend fun followTheApp(core: CacCore) {
         val visible = ProcessLifecycleOwner.get().lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.STARTED) }
@@ -70,6 +78,11 @@ class CoreRepository(context: Context) {
                 else -> core.stopStream()
             }
         }
+    }
+
+    /** Files handed to other apps belong to who downloaded them: gone when they leave, and at the next start. */
+    private suspend fun forgetFiles() {
+        current.map { it?.visit }.distinctUntilChanged().collect { withContext(Dispatchers.IO) { sharedFiles(application).deleteRecursively() } }
     }
 
     /**
@@ -96,6 +109,7 @@ class CoreRepository(context: Context) {
             text(Locale.EN, "common:misc.signIn")
             started.complete(core)
             launch { notices.collect { current.value = core.workspace() } }
+            launch { forgetFiles() }
             followTheApp(core)
         }
     }

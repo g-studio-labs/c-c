@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -57,6 +58,11 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
     val disconnected by repository.disconnected.collectAsStateWithLifecycle()
     val reopen: () -> Unit = { scope.launch { repository.core().openWorkspace() } }
     val navigator = rememberNavigator()
+
+    // Nobody is reading a task any more: the core stops keeping it up to date.
+    LaunchedEffect(navigator.stack.none { it is Route.Task }) {
+        if (navigator.stack.none { it is Route.Task }) repository.core().closeTask()
+    }
 
     CompositionLocalProvider(LocalNavigator provides navigator) {
         NavigationHost(

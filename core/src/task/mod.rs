@@ -286,7 +286,7 @@ impl Tasks {
     /// nombra fuera (`proteus-12`), que el servidor dice cuál es. `false`
     /// si con ese nombre no hay ninguna. Lo usan los enlaces de un documento
     /// y los de un mensaje.
-    pub(crate) async fn open_written(&self, written: &str) -> bool {
+    pub async fn open_written(&self, written: &str) -> bool {
         if is_task_id(written) {
             self.open(written).await;
             return true;

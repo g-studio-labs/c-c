@@ -7,4 +7,8 @@
     <string name="new_password_lead">Someone else set this one. Sign in from the web or the desktop app, change it, and come back.</string>
     <string name="new_password_check">I changed it</string>
     <string name="back">Back</string>
+    <string name="task_gone">That task no longer exists, or you cannot see it.</string>
+    <string name="attach_photo">Photo</string>
+    <string name="attach_file">File</string>
+    <string name="image_failed">The image could not be loaded</string>
 </resources>
