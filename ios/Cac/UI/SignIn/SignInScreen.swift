@@ -74,6 +74,8 @@ struct SignInScreen: View {
             .focused($focus, equals: field)
             .onSubmit(submit)
             .opacity(field == passwordField ? 1 : 0)
+            // Oculto no basta: el tabulador se pararía en él.
+            .disabled(field != passwordField)
             .accessibilityHidden(field != passwordField)
             .accessibilityIdentifier("password")
     }
@@ -81,7 +83,8 @@ struct SignInScreen: View {
     private func togglePassword() {
         let wasTyping = focus == passwordField
         showsPassword.toggle()
-        if wasTyping { focus = passwordField }
+        // En la vuelta siguiente: el que aparece sigue apagado hasta que se repinte.
+        if wasTyping { _Concurrency.Task { focus = passwordField } }
     }
 
     /// El enlace por correo se pide en la web.
