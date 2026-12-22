@@ -1,0 +1,4 @@
+<resources>
+    <string name="doc_expand">Show what hangs from %s</string>
+    <string name="doc_collapse">Hide what hangs from %s</string>
+</resources>

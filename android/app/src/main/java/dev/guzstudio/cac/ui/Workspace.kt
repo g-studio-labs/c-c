@@ -68,6 +68,11 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
     val unread by produceState<CommsBadge?>(null, changes) { value = repository.core().commsBadge() }
     val badge = unread?.takeIf { it.visit == stage.visit }?.badge
 
+    // Nobody is reading a task any more: the core stops keeping it up to date.
+    LaunchedEffect(navigator.stack.none { it is Route.Task }) {
+        if (navigator.stack.none { it is Route.Task }) repository.core().closeTask()
+    }
+
     CompositionLocalProvider(LocalNavigator provides navigator) {
         NavigationHost(
             navigator,
@@ -88,6 +93,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                             when (route) {
                                 is Route.Conversation -> ThreadScreen(repository, ready, route)
                                 is Route.Task -> TaskScreen(repository, ready, route.id)
+                                Route.Docs -> DocsScreen(repository, ready, navigator::back)
                             }
                         }
                     }
@@ -100,6 +106,10 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
         MoreSheet(
             stage,
             onDismiss = { more = false },
+            onDocs = {
+                more = false
+                navigator.open(Route.Docs)
+            },
             onOrg = { id ->
                 more = false
                 scope.launch { repository.core().switchOrg(id) }

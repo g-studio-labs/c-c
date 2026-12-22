@@ -5,9 +5,12 @@
 //! core: a tokio runtime, and callbacks that may throw.
 
 mod comms;
+mod doc_edit;
+mod docs;
 mod error;
 mod host;
 mod markdown;
+mod task;
 mod text;
 
 use std::future::Future;
@@ -17,9 +20,12 @@ use cac_core::{Config, ConnectionState, Core, Gate, Locale, MyWorkState, OrgsSta
 use tokio::runtime::Runtime;
 
 pub use comms::*;
+pub use doc_edit::*;
+pub use docs::*;
 pub use error::CacError;
 pub use host::{Changed, CoreListener, HostError, SecureStorage};
 pub use markdown::*;
+pub use task::*;
 pub use text::*;
 
 use host::Host;

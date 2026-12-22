@@ -3,7 +3,6 @@ package dev.guzstudio.cac.ui
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -58,13 +57,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.guzstudio.cac.BuildConfig
 import dev.guzstudio.cac.R
 import dev.guzstudio.cac.core.CacException
 import dev.guzstudio.cac.core.ThreadView
 import dev.guzstudio.cac.core.errorPhrase
 import dev.guzstudio.cac.data.CoreRepository
-import dev.guzstudio.cac.data.SHARED_FILES
 import dev.guzstudio.cac.data.Stage
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -354,18 +351,20 @@ private fun Rule(text: String, tone: androidx.compose.ui.graphics.Color) {
 
 /** In the cache, under this visit, with its own name so that the other app says it. */
 private fun sharedFile(context: Context, visit: ULong, file: BodyFile): File {
-    val folder = File(context.cacheDir, "$SHARED_FILES/$visit/${file.path.hashCode().toUInt()}")
+    val folder = File(sharedFiles(context), "chat/$visit/${file.path.hashCode().toUInt()}")
     folder.mkdirs()
     return File(folder, File(file.name).name.ifBlank { "file" })
 }
 
 private fun hand(context: Context, file: File, texts: Texts) {
-    val uri = FileProvider.getUriForFile(context, "${BuildConfig.APPLICATION_ID}.files", file)
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
     val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "application/octet-stream"
     start(context, Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), texts)
 }
 
-private fun browse(context: Context, url: String, texts: Texts) = start(context, Intent(Intent.ACTION_VIEW, Uri.parse(url)), texts)
+private fun browse(context: Context, url: String, texts: Texts) {
+    if (!openInBrowser(context, url)) notHere(context, texts)
+}
 
 private fun start(context: Context, intent: Intent, texts: Texts) {
     try {

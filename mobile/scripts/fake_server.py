@@ -18,6 +18,7 @@ import json
 import os
 import queue
 import sys
+from pathlib import Path
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -27,6 +28,8 @@ from urllib.parse import parse_qs, urlparse
 # `-I` leaves this folder off the path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fake_comms import GENERAL, Comms  # noqa: E402
+import fake_docs  # noqa: E402
+import fake_tasks  # noqa: E402
 
 LOCK = threading.Lock()
 COMMS = Comms()
@@ -153,6 +156,17 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         return json.loads(raw) if raw else {}
 
+    def task_route(self, method):
+        """The open task and what hangs from it; see `fake_tasks.py`."""
+        url = urlparse(self.path)
+        with LOCK:
+            user = STATE["access"].get(self.bearer())
+        if not user:
+            self.refuse(401, "expired-token", "Token expired")
+            return True
+        rows = tasks({"status": ["all"]}) + tasks({"origin": ["clients"]}) + tasks({"orgId": ["o2"]}) if user != "bob" else tasks({"orgId": ["o3"]})
+        return fake_tasks.serve(self, method, url, user, rows)
+
     def write_comms(self, method, route):
         with LOCK:
             user = STATE["access"].get(self.bearer())
@@ -161,16 +175,25 @@ class Handler(BaseHTTPRequestHandler):
             return self.refuse(401, "expired-token", "Token expired")
         COMMS.write(self, method, route, user, {"push": push})
 
+    def change(self, method):
+        route = urlparse(self.path).path
+        if Comms.handles(route):
+            return self.write_comms(method, route)
+        if not self.task_route(method):
+            self.refuse(404, "not-found", "Not served by the fake")
+
     def do_PATCH(self):
-        self.write_comms("PATCH", urlparse(self.path).path)
+        self.change("PATCH")
 
     def do_DELETE(self):
-        self.write_comms("DELETE", urlparse(self.path).path)
+        self.change("DELETE")
 
     def do_POST(self):
         route = urlparse(self.path).path
         if Comms.handles(route):
             return self.write_comms("POST", route)
+        if route.startswith("/api/v1/tasks/") and self.task_route("POST"):
+            return
         body = self.body()
         if route == "/control":
             return self.control(body)
@@ -205,6 +228,12 @@ class Handler(BaseHTTPRequestHandler):
             if body.get("push"):
                 for stream in STATE["streams"]:
                     stream.put('event: task:update\ndata: {"taskId": "t12"}\n\n')
+
+            def push_task(event, task_id):
+                for stream in STATE["streams"]:
+                    stream.put(f'event: {event}\ndata: {{"taskId": "{task_id}"}}\n\n')
+
+            fake_tasks.control(body, push_task)
         COMMS.control(body, push)
         self.ok({"mode": STATE["mode"], "streams": len(STATE["streams"])})
 
@@ -221,6 +250,8 @@ class Handler(BaseHTTPRequestHandler):
         if mode == "slow":
             time.sleep(STATE["delay"])
         query = parse_qs(url.query)
+        if url.path != "/api/v1/tasks/" and self.task_route("GET"):
+            return
         if url.path == "/api/v1/auth/me":
             return self.ok(PEOPLE[user])
         if url.path == "/api/v1/organizations/":
@@ -238,8 +269,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.ok([])
         if COMMS.get(self, url.path, query, user):
             return
-        if url.path == "/api/v1/docs/":
-            return self.ok({})
+        if fake_docs.get(self, url.path, query, mode):
+            return
         self.ok([])
 
     def stream(self):
