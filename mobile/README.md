@@ -259,6 +259,10 @@ pending. Signing out by hand removes them; an expired session does not. Each
 text is kept up to 256 KiB and 1 MiB in all. Attachments are only their citation
 in the text: a file still uploading when the app dies is lost.
 
+`NoteEdit.unconfirmed` and `DocEdit.unconfirmed` are now lists (they were one
+optional string): every text of a save that got no answer. The apps do not need
+to read them.
+
 ### What the app has to do
 
 - `openWorkspace()` after signing in, on starting with `gate() == .open`, and on
