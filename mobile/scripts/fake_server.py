@@ -14,6 +14,7 @@ person out and prints REUSED, which means the app lost a token.
 `expire`: the current access token stops working. `push`: a `task:update`.
 """
 
+import re
 import json
 import os
 import queue
@@ -73,8 +74,8 @@ def tasks(query):
     if org == "o2":
         return [task(31, "o2", 0, "Pick the typeface for the launch page", "low", 12)]
     mine = [
-        task(12, "o1", 0, "Ship the sign-in screen to the test group", "urgent", -1),
-        task(14, "o1", 0, "Write the empty state for the task list", "high", 0),
+        task(12, "o1", 0, "Ship the sign-in screen to the test group", "urgent", -1, assignee="ana", tags=fake_tasks.TAGS[:2]),
+        task(14, "o1", 0, "Write the empty state for the task list", "high", 0, assignee="lucia", tags=fake_tasks.TAGS[:1]),
         task(17, "o1", 0, "Check the contrast of the dark theme", "medium", 1, parentSeq=14, parentTitle="Write the empty state"),
         task(21, "o1", 1, "Renew the certificate of the staging host", "high", -9),
         task(23, "o1", 1, "Agree the maintenance window with support, and write down who answers the phone that night", "low", 20),
@@ -227,6 +228,8 @@ class Handler(BaseHTTPRequestHandler):
             if mode == "orgs-failing":
                 return self.refuse(500, "internal", "The fake is failing", user)
             return self.ok(BOBS if user == "bob" else ORGS, user)
+        if re.fullmatch(r"/api/v1/organizations/[\w-]+/members", url.path):
+            return self.ok([{"userId": p["id"], "username": p["username"], "name": p.get("name"), "role": "member"} for p in fake_tasks.PEOPLE])
         if url.path == "/api/v1/task-spaces/":
             return self.ok(tree(query.get("orgId", [""])[0]))
         if url.path == "/api/v1/tasks/":

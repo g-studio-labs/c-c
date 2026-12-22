@@ -200,6 +200,8 @@ one that the next screen forgets.
   where `base` is what the text said when the editor opened. A string back means
   someone saved that meanwhile and nothing was written: show it, keep what the
   person wrote, and save over it only if they say so, by passing it as `base`.
+- Filters of My work: `workMembers()`, `myWorkFilterOptions(members:filter:)`
+  and `unassignedFilter()`; the chosen values go back in `TaskFilter`.
 - A new task: `taskDestinations()`, `peopleToAssign()`, `createTask(draft:)`,
   which answers the id and refuses a second one while the first is on its way.
 - `openTask(written:)` answers `nil` only when the server says there is no such
