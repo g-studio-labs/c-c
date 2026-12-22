@@ -92,7 +92,7 @@ internal fun FilterSheet(options: FilterOptions, picks: List<String>, shown: Int
 @Composable
 private fun Chips(any: String, choices: List<Pair<String, String>>, picked: String, choose: (String) -> Unit) {
     FlowRow(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(8.dp)) {
-        FilterChip(picked.isEmpty(), { choose("") }, { Text(any) })
-        for ((value, label) in choices) FilterChip(picked == value, { choose(if (picked == value) "" else value) }, { Text(label) })
+        FilterChip(picked.isEmpty(), { choose("") }, { Text(any, Modifier.padding(vertical = 6.dp)) })
+        for ((value, label) in choices) FilterChip(picked == value, { choose(if (picked == value) "" else value) }, { Text(label, Modifier.padding(vertical = 6.dp)) })
     }
 }

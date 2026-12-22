@@ -71,6 +71,18 @@
     "spaceKeyInvalid": "Use lowercase letters, numbers and hyphens, starting each word with a letter (up to {{max}} characters). “cac” is taken."
   },
   "myWork": {
+    "byDate": {
+      "overdue": "Overdue",
+      "today": "Today",
+      "week": "This week",
+      "later": "Later",
+      "none": "No date",
+      "finished": "Finished"
+    },
+    "grouping": {
+      "space": "By space",
+      "date": "By date"
+    },
     "title": "My work",
     "lens": {
       "assigned": "Assigned to me",

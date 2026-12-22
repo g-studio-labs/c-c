@@ -68,7 +68,7 @@ describe("el composer", () => {
     expect(await screen.findByLabelText("Visibility")).toBeTruthy();
   });
 
-  // El servidor hereda el cliente del espacio: sin preguntar, nacería visible.
+  // El canal también puede venir del espacio de la lista.
   it("y también cuando el canal es del espacio", async () => {
     render(<NewTaskRow onClose={() => {}} />);
     await pick(screen.getByLabelText("Where it goes"), "Atado / Del espacio");

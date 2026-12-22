@@ -207,6 +207,8 @@ one that the next screen forgets.
   where `base` is what the text said when the editor opened. A string back means
   someone saved that meanwhile and nothing was written: show it, keep what the
   person wrote, and save over it only if they say so, by passing it as `base`.
+- Agenda: `myWorkAgenda(filter:locale:today:)` groups by due date (`today` is
+  the phone's day); `workByDate()` / `setWorkByDate(byDate:)` remember the choice.
 - Filters of My work: `workMembers()`, `myWorkFilterOptions(members:filter:)`
   and `unassignedFilter()`; the chosen values go back in `TaskFilter`.
 - A new task: `taskDestinations()`, `peopleToAssign()`, `createTask(draft:)`,
