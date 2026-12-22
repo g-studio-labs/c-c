@@ -158,7 +158,7 @@ def said(seq, name, **more):
 
 
 POINTS = [
-    {"id": "1", "kind": "aprobar", "text": "We ship on Friday", "status": "open", "pending": True, "consensus": {"state": "disagreement", "votes": [{"name": "Pat", "verdict": "approve"}, {"name": "Bob Lane", "verdict": "reject"}]}, "messages": [said(1, "Pat", verdict="approve", body="Friday works, but **not** before noon.", author={"name": "Pat", "external": True}), said(2, "Bob Lane", verdict="reject", author={"name": "Bob Lane", "external": True, "viaAgent": True})]},
+    {"id": "1", "kind": "aprobar", "text": "We ship on Friday", "status": "open", "pending": True, "consensus": {"state": "disagreement", "votes": [{"name": "Pat", "verdict": "approve"}, {"name": "Bob Lane", "verdict": "reject"}]}, "messages": [said(1, "Pat", verdict="approve", body="Friday works, but **not** before noon.", author={"name": "Pat", "external": True}, attachments=[{"fileName": "stalls.png", "contentType": "image/png", "bytes": 4096}]), said(2, "Bob Lane", verdict="reject", author={"name": "Bob Lane", "external": True, "viaAgent": True})]},
     {"id": "2", "kind": "dato", "text": "How many stalls are booked?", "status": "applied", "appliedSha": "a1b2c3d", "consensus": {"state": "none"}, "messages": [{"id": "m3", "seq": 3, "kind": "status", "status": "applied", "author": {"name": "Ana Ruiz"}, "createdAt": WHEN}]},
 ]
 GENERAL = []
@@ -197,6 +197,15 @@ def post(handler, path, body):
 
 def get(handler, path, query, mode):
     """Answers a GET under `/api/v1/docs/`; `False` if it is not one of these."""
+    if path == "/api/v1/doc-point-messages/m1/attachments/0":
+        data = png()
+        handler.send_response(200)
+        handler.send_header("Content-Type", "image/png")
+        handler.send_header("Content-Length", str(len(data)))
+        handler.end_headers()
+        handler.wfile.write(data)
+        handler.say(200)
+        return True
     if not path.startswith("/api/v1/docs/"):
         return False
     parts = path.removeprefix("/api/v1/docs/").strip("/").split("/")

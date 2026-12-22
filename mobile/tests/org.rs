@@ -85,3 +85,14 @@ fn the_server_reason_for_keeping_someone_is_told() {
     let error = block_on(core.remove_org_member("u9".into())).unwrap_err();
     assert_eq!(cac_mobile::member_change_phrase(Locale::En, error, "org:errRemove".into()), "Cannot remove last admin");
 }
+
+/// Catches: an answered invitation still on offer while the list is re-read.
+#[test]
+fn what_was_just_done_is_not_offered_again() {
+    let (runtime, server, core) = signed_in();
+    let received = json!([{ "id": "i2", "role": "viewer", "orgName": "Harbor" }, { "id": "i3", "role": "member", "orgName": "North" }]);
+    runtime.block_on(Mock::given(method("GET")).and(path("/api/v1/invitations/")).respond_with(ok(received)).mount(&server));
+
+    let view = cac_mobile::org_view_without(block_on(core.org_view("".into(), Locale::En)), "i2".into());
+    assert_eq!(view.received.iter().map(|one| one.id.as_str()).collect::<Vec<_>>(), ["i3"]);
+}

@@ -7,7 +7,7 @@ use cac_core::doc_point_panel::{applied_change, consensus_line, discarded_change
 use cac_core::doc_responses::STATUS_OPEN;
 use cac_core::{error_phrase, local_moment, text, text_with, ApiError, Core, Locale, MemberPoint, MemberPointMessage, NodeKind, SetPoint};
 
-use crate::CacCore;
+use crate::{CacCore, CacError};
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct DocPointMessageRow {
@@ -19,6 +19,16 @@ pub struct DocPointMessageRow {
     pub notes: Vec<String>,
     /// Sólo la línea de un cambio de estado.
     pub status_line: Option<String>,
+    pub id: String,
+    /// Lo que adjuntó; el índice es el `index` de `doc_point_file`.
+    pub files: Vec<DocPointFile>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct DocPointFile {
+    pub name: String,
+    /// «Abrir foto.png».
+    pub label: String,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -70,6 +80,8 @@ fn message_row(kind: &str, message: &MemberPointMessage, locale: Locale) -> DocP
         notes: notes.iter().filter(|(shown, _)| *shown).map(|(_, key)| text(locale, key)).collect(),
         status_line,
         name,
+        id: message.id.clone(),
+        files: message.files().iter().map(|file| DocPointFile { name: file.file_name.clone(), label: text_with(locale, "work:docPoints.attachment", &[("name", &file.file_name)]) }).collect(),
     }
 }
 
@@ -127,6 +139,11 @@ impl CacCore {
             said(sent.map(|_| ()), "work:docPoints.errReply", locale)
         })
         .await
+    }
+
+    /// Los bytes de un adjunto de un mensaje.
+    pub async fn doc_point_file(&self, message_id: String, index: u32) -> Result<Vec<u8>, CacError> {
+        self.run(move |core| async move { Ok(core.doc_shares().point_message_attachment(&message_id, index as usize).await?) }).await
     }
 
     /// Devuelve por qué no se cambió.
