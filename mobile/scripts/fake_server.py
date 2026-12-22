@@ -34,10 +34,13 @@ import fake_calls  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fake_comms import GENERAL, Comms  # noqa: E402
 import fake_docs  # noqa: E402
+import fake_notes  # noqa: E402
+import fake_requests  # noqa: E402
 import fake_tasks  # noqa: E402
 
 LOCK = threading.Lock()
 COMMS = Comms()
+REQUESTS = fake_requests.Requests()
 PEOPLE = {
     "ana": {"id": "u1", "username": "ana", "name": "Ana Ruiz", "email": "ana@example.test"},
     "bob": {"id": "u3", "username": "bob", "name": "Bob Lane", "email": "bob@example.test"},
@@ -172,6 +175,20 @@ class Handler(BaseHTTPRequestHandler):
         rows = tasks({"status": ["all"]}) + tasks({"origin": ["clients"]}) + tasks({"orgId": ["o2"]}) if user != "bob" else tasks({"orgId": ["o3"]})
         return fake_tasks.serve(self, method, url, user, rows)
 
+    def note_route(self, method):
+        """`False` if the path is not one of the notes; without a session it answers 401."""
+        url = urlparse(self.path)
+        if not url.path.startswith("/api/v1/notes/"):
+            return False
+        body = self.body() if method in ("POST", "PATCH") else {}
+        with LOCK:
+            user, mode = STATE["access"].get(self.bearer()), STATE["mode"]
+        if not user:
+            self.refuse(401, "expired-token", "Token expired")
+        elif not fake_notes.handle(self, method, url.path, parse_qs(url.query), body, mode):
+            self.refuse(404, "not-found", "Not served by the fake")
+        return True
+
     def write_comms(self, method, route):
         with LOCK:
             user = STATE["access"].get(self.bearer())
@@ -188,9 +205,13 @@ class Handler(BaseHTTPRequestHandler):
             self.refuse(404, "not-found", "Not served by the fake")
 
     def do_PATCH(self):
+        if self.note_route("PATCH"):
+            return
         self.change("PATCH")
 
     def do_DELETE(self):
+        if self.note_route("DELETE"):
+            return
         self.change("DELETE")
 
     def do_PUT(self):
@@ -203,12 +224,21 @@ class Handler(BaseHTTPRequestHandler):
             self.refuse(404, "not-found", "Not served by the fake")
 
     def do_POST(self):
+        if self.note_route("POST"):
+            return
         route = urlparse(self.path).path
         if Comms.handles(route):
             return self.write_comms("POST", route)
         if route.startswith("/api/v1/tasks/") and self.task_route("POST"):
             return
         body = self.body()
+        if route.startswith("/api/v1/requests/"):
+            with LOCK:
+                user = STATE["access"].get(self.bearer())
+            if not user:
+                return self.refuse(401, "expired-token", "Token expired")
+            if REQUESTS.answer(self, route, body):
+                return
         if route.startswith("/api/v1/docs/"):
             with LOCK:
                 user = STATE["access"].get(self.bearer())
@@ -263,6 +293,8 @@ class Handler(BaseHTTPRequestHandler):
         self.ok({"mode": STATE["mode"], "streams": len(STATE["streams"])})
 
     def do_GET(self):
+        if self.note_route("GET"):
+            return
         url = urlparse(self.path)
         with LOCK:
             user, mode = STATE["access"].get(self.bearer()), STATE["mode"]
@@ -294,6 +326,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.ok([] if mode == "empty" else tasks(query), user)
         if mode == "empty" and url.path in ("/api/v1/dm/", "/api/v1/chat/latest"):
             return self.ok([])
+        if url.path.startswith("/api/v1/requests"):
+            if mode == "empty":
+                return self.ok({"requests": [], "next": ""} if "limit" in query else [])
+            if REQUESTS.get(self, url.path, query, user):
+                return
         if COMMS.get(self, url.path, query, user):
             return
         if fake_docs.get(self, url.path, query, mode):
