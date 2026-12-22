@@ -20,6 +20,8 @@ bindings() {
     "$target_dir/debug/uniffi-bindgen" generate --library "$target_dir/debug/libcac_mobile.so" \
       --language "$language" --no-format --out-dir "$out/$language"
   done
+  # El mismo parche que usa la Mac (`ios/scripts/build-core.sh`).
+  python3 -I scripts/patch_swift.py "$out/swift/cac_mobile.swift"
   # Inside `InboxTarget` the variant `Conversation` hides the type of the same
   # name, and UniFFI 0.29 does not qualify it. Fails if the shape ever changes.
   python3 -I - "$out/kotlin/uniffi/cac_core/cac_core.kt" <<'PY'

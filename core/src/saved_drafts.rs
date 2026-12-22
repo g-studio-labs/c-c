@@ -52,6 +52,8 @@ struct SavedDoc {
     base_hash: Option<String>,
     title: String,
     body: String,
+    #[serde(default)]
+    unconfirmed: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
@@ -69,6 +71,8 @@ struct SavedNote {
     base_hash: Option<String>,
     title: String,
     body: String,
+    #[serde(default)]
+    unconfirmed: Option<String>,
 }
 
 fn kind_name(kind: NodeKind) -> &'static str {
@@ -103,6 +107,7 @@ impl SavedDoc {
             base_hash: edit.base_hash.clone(),
             title: edit.title.clone(),
             body: edit.body.clone(),
+            unconfirmed: edit.unconfirmed.clone(),
         })
     }
 
@@ -115,6 +120,7 @@ impl SavedDoc {
         let mut edit = DocEdit::begin(what, &self.base_title, &self.base_body, self.base_hash);
         edit.title = self.title;
         edit.body = self.body;
+        edit.unconfirmed = self.unconfirmed;
         Some(DocsState {
             target: Some(DocTarget { kind: kind_of(&self.kind)?, id: self.node_id, name: self.node_name }),
             tab: self.tab,
@@ -139,13 +145,16 @@ impl SavedNote {
             base_hash: edit.base_hash.clone(),
             title: edit.title.clone(),
             body: edit.body.clone(),
+            unconfirmed: edit.unconfirmed.clone(),
         })
     }
 
     fn state(self) -> NotesState {
+        let mut edit = NoteEdit::restored(self.id.clone(), self.base_title, self.base_body, self.base_hash, self.title, self.body);
+        edit.unconfirmed = self.unconfirmed;
         NotesState {
-            open_id: Some(self.id.clone()),
-            edit: Some(NoteEdit::restored(self.id, self.base_title, self.base_body, self.base_hash, self.title, self.body)),
+            open_id: Some(self.id),
+            edit: Some(edit),
             ..NotesState::default()
         }
     }
@@ -289,8 +298,12 @@ impl Core {
             .lock()
             .expect("drafts lock")
             .iter()
-            .filter(|((of, _), draft)| of == owner && !draft.text.is_empty() && draft.text.len() <= MAX_ITEM_BYTES)
-            .map(|((_, task_id), draft)| (task_id.clone(), CommentDraft { sending: false, uploading: Vec::new(), ..draft.clone() }))
+            .filter(|((of, _), draft)| of == owner && (!draft.text.is_empty() || draft.internal) && draft.text.len() <= MAX_ITEM_BYTES)
+            .map(|((_, task_id), draft)| (task_id.clone(), {
+                // Si la app muere con él en camino, al volver no se sabe si llegó.
+                let cut = draft.sending;
+                CommentDraft { sending: false, uploading: Vec::new(), failed: draft.failed || cut, unconfirmed: draft.unconfirmed || cut, ..draft.clone() }
+            }))
             .collect();
         // Los cortos primero: al faltar sitio se quedan fuera los menos.
         comments.sort_by(|a, b| a.1.text.len().cmp(&b.1.text.len()).then_with(|| a.0.cmp(&b.0)));
@@ -334,5 +347,58 @@ impl Core {
 impl Record {
     fn items(&self) -> usize {
         usize::from(self.doc.is_some()) + usize::from(self.note.is_some()) + self.comments.len() + self.messages.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    use super::Record;
+    use crate::{CommentDraft, Config, Core, Listener, Session, Storage};
+
+    #[derive(Default)]
+    struct Memory(Mutex<HashMap<String, String>>);
+
+    impl Storage for Memory {
+        fn get(&self, key: &str) -> Option<String> {
+            self.0.lock().unwrap().get(key).cloned()
+        }
+        fn set(&self, key: &str, value: &str) -> Result<(), String> {
+            self.0.lock().unwrap().insert(key.into(), value.into());
+            Ok(())
+        }
+        fn remove(&self, key: &str) {
+            self.0.lock().unwrap().remove(key);
+        }
+    }
+
+    struct Quiet;
+
+    impl Listener for Quiet {
+        fn session_changed(&self, _: Option<Session>) {}
+    }
+
+    /// El temporizador ya había juntado lo suyo cuando la persona salió.
+    ///
+    /// Rotura que atrapa: que esa escritura tardía devuelva al aparato lo que
+    /// salir acaba de borrar.
+    #[test]
+    fn a_late_write_for_who_left_does_not_reach_the_disk() {
+        let storage = Arc::new(Memory::default());
+        let core = Core::new(Config::new("http://127.0.0.1:9"), storage.clone(), Arc::new(Quiet)).unwrap();
+        let sign_in = |who: &str| {
+            let person = serde_json::from_value(serde_json::json!({ "id": who, "username": who })).unwrap();
+            core.sign_in(person, "access".into(), "refresh".into()).unwrap();
+        };
+        sign_in("ana");
+        let then = core.seated();
+        sign_in("bob");
+
+        let draft = CommentDraft { text: "late".into(), internal: true, sending: false, uploading: Vec::new(), failed: false, unconfirmed: false };
+        then.write_record("ana", &Record { doc: None, note: None, comments: vec![("t1".into(), draft)], messages: Vec::new() });
+
+        assert_eq!(storage.get("drafts-ana"), None);
     }
 }

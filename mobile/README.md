@@ -38,7 +38,9 @@ handled: an error with a `message` field (`ApiError` is `flat_error`; use
 ## From Swift
 
 Built on a Mac by the iOS work (22-12-2026): the generated Swift compiles
-unchanged in Swift 6 mode.
+in Swift 6 mode, after `scripts/patch_swift.py` (run by both build scripts)
+fixes the async engine code: Swift's `Task` named with its module (the core's
+`Task` hides it) and the closures it captures marked for Swift 6.
 
 `generated/swift/` has two modules, because the core's types live in their own
 crate: `cac_core.swift` (records and enums: `Session`, `MyWorkState`,
@@ -341,3 +343,12 @@ them.
 through `followMessageLink`, which names the channel or direct it led to. A
 picture is `messagePicture(path)`, any other file `saveMessageFile(path, target)`.
 Delete what you save when the person leaves.
+
+## Points to answer (`doc_points.rs`)
+
+`docPoints(locale)` reads the points of the page that is open (`null` on a cover);
+`replyDocPoint(pointId, body, locale)` (empty id: the whole page) and
+`markDocPoint(pointId, Applied/Discarded/Reopened, locale)` return why it could not
+be done, or `null`. Nothing is kept here: read again after writing. Every text is
+plain, never Markdown: an outsider may have written it. Attachments and live
+waiting are not offered yet.

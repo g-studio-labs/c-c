@@ -3,7 +3,7 @@
 //! de `desktop/src/doc_points.rs` para que las tres apps digan lo mismo.
 
 use crate::doc_responses::{STATUS_APPLIED, STATUS_DISCARDED, STATUS_OPEN};
-use crate::{doc_link, text, DocLink, Locale, MemberPoint, SetPoint};
+use crate::{doc_link, text, text_with, DocLink, Locale, MemberPoint, MemberPointMessage, SetPoint};
 
 /// En qué orden se enseñan los puntos: primero los que esperan que alguien
 /// los aplique (hay algo de fuera después de su último estado), luego los
@@ -118,6 +118,25 @@ pub fn state_key(point: &MemberPoint) -> String {
     format!("work:docPoints.state.{}", point.shown_state())
 }
 
+/// Lo que dice un mensaje del hilo, renglón a renglón: la opción o el
+/// veredicto, el texto que propone y lo que escribió. Es texto y nada más: lo
+/// pudo escribir alguien de fuera.
+pub fn message_lines(kind: &str, message: &MemberPointMessage, here: Locale) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    if let Some(choice) = message.choice.as_deref().filter(|choice| !choice.is_empty()) {
+        lines.push(choice.to_string());
+    } else if let Some(key) = message.verdict.as_deref().and_then(|verdict| verdict_key(kind, verdict)) {
+        lines.push(text(here, key));
+    }
+    if let Some(amended) = message.amended_text.as_deref().filter(|amended| !amended.is_empty()) {
+        lines.push(text_with(here, "work:docPoints.proposes", &[("text", amended)]));
+    }
+    if let Some(body) = message.body.as_deref().filter(|body| !body.is_empty()) {
+        lines.push(body.to_string());
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,5 +223,23 @@ mod tests {
     #[test]
     fn a_point_is_named_by_the_state_it_shows() {
         assert_eq!(state_key(&point("a", "open", false, false)), "work:docPoints.state.pending");
+    }
+
+    /// En un `elegir` rechazar es no querer ninguna, y la opción elegida manda
+    /// sobre el veredicto.
+    ///
+    /// Roturas que atrapa: decir «no» en un `elegir`; repetir el veredicto
+    /// junto a la opción; perder lo que se propone o lo escrito.
+    #[test]
+    fn a_message_says_the_choice_the_proposal_and_the_text() {
+        let message = |verdict: &str, choice: &str, amended: &str, body: &str| MemberPointMessage {
+            verdict: Some(verdict.into()),
+            choice: Some(choice.into()),
+            amended_text: Some(amended.into()),
+            body: Some(body.into()),
+            ..Default::default()
+        };
+        assert_eq!(message_lines("elegir", &message("reject", "", "", ""), Locale::En), ["none"]);
+        assert_eq!(message_lines("aprobar", &message("approve", "B", "Ship Friday", "Fine."), Locale::En), ["B", "Proposes: Ship Friday", "Fine."]);
     }
 }
