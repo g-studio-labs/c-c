@@ -1373,7 +1373,7 @@ async fn typing_outside_a_runtime_is_saved_too() {
 async fn saving_again_after_a_lost_answer_is_not_a_conflict() {
     for more in ["", " Y más."] {
         let rig = rig_waiting("member", false, std::time::Duration::from_secs(2)).await;
-        rig.write("Lo nuevo.").await;
+        rig.write("Lo nuevo.");
         let docs = rig.core.docs();
         rig.lose.store(true, std::sync::atomic::Ordering::SeqCst);
         docs.save().await;

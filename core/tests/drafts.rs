@@ -176,7 +176,7 @@ async fn what_was_not_published_stays_as_it_was() {
     core.keep_comment_draft("ana", "t1", "between us", true);
 
     assert!(core.send_comment_draft("t1").await.is_err());
-    assert_eq!(core.comment_draft("t1"), Some(CommentDraft { text: "between us".into(), internal: true, sending: false, uploading: vec![], failed: true }));
+    assert_eq!(core.comment_draft("t1"), Some(CommentDraft { text: "between us".into(), internal: true, sending: false, uploading: vec![], failed: true, unconfirmed: false }));
     assert!(core.send_comment_draft("t2").await.is_err());
 
     let sending = core.clone();
@@ -185,7 +185,7 @@ async fn what_was_not_published_stays_as_it_was() {
     core.keep_comment_draft("ana", "t1", "between us, and one more", true);
     gate.open();
     send.await.unwrap().unwrap();
-    assert_eq!(core.comment_draft("t1"), Some(CommentDraft { text: "between us, and one more".into(), internal: true, sending: false, uploading: vec![], failed: false }));
+    assert_eq!(core.comment_draft("t1"), Some(CommentDraft { text: "between us, and one more".into(), internal: true, sending: false, uploading: vec![], failed: false, unconfirmed: false }));
 }
 
 /// Quien adjunta se va a otra tarea mientras sube.
