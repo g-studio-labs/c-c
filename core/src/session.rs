@@ -456,6 +456,16 @@ impl Core {
         // Someone else may come in meanwhile (in another tab, too): this was
         // never their request, nor is the answer for them.
         let me = self.seated();
+        let reply = me.request_to_the_end(method, path, body).await?;
+        me.still_here()?;
+        Ok(reply)
+    }
+
+    /// Como [`Self::request`] con sesión, pero la respuesta llega aunque quien
+    /// preguntó ya no esté. Sólo para un guardado, que así sabe si el servidor
+    /// se quedó con lo escrito (`kept_writing`): nada más de ella se usa.
+    pub(crate) async fn request_to_the_end(&self, method: &str, path: &str, body: Option<String>) -> Result<Reply, ApiError> {
+        let me = self.seated();
         me.still_here()?;
         let token = me.access_token();
         let mut reply = me.send(method, path, body.clone(), token.as_deref()).await?;
@@ -469,7 +479,6 @@ impl Core {
             };
             reply = me.send(method, path, body, Some(&fresh)).await?;
         }
-        me.still_here()?;
         Ok(reply)
     }
 
