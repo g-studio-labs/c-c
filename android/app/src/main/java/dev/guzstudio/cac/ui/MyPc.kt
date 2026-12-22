@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +33,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -243,7 +246,14 @@ private fun QrInput(onQr: (PcQr) -> Unit) {
     PrimaryButton(prompt) {
         camera.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt(prompt).setBeepEnabled(false).setOrientationLocked(false))
     }
-    Field(pasted, { pasted = it; bad = false }, Modifier.testTag("pc-paste"), placeholder = texts["common:pc.paste"])
+    Field(
+        pasted,
+        { pasted = it; bad = false },
+        Modifier.testTag("pc-paste"),
+        placeholder = texts["common:pc.paste"],
+        // Un código no se corrige ni se le ponen mayúsculas.
+        keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii),
+    )
     // Con botón y no al teclear: un código a medias no se puede reclamar.
     if (pasted.isNotBlank()) TextButton({ read(pasted.trim()) }) { Text(texts["common:pc.continue"]) }
     if (bad) Text(texts["common:pc.badQr"], color = MaterialTheme.colorScheme.error)
