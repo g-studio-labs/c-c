@@ -94,6 +94,11 @@ If `get` throws while starting, `CacCore(...)` throws `CacError.Storage`
 instead of starting signed out (a Keychain read before the first unlock, say).
 Nothing is deleted: say it and construct again when the person retries.
 
+Some failures never pass, and retrying would be a dead end: offer «Sign in
+again» (`common:misc.signInAgain`) too. It calls
+`forgetStoredSession(storage:)`, which removes the stored session, and then
+constructs again. Never call it on your own.
+
 ### Notices on the main thread
 
 `CoreListener` is called from the core's threads, and two notices can overtake
