@@ -237,6 +237,7 @@ instead: show it and call `answerDocQuestion(yes:)`.
 
 `openNotes()` on entering and read `notesView(locale:)` again on
 `changed(.notes)`; drop one of another `visit`. `openNote`, `createNote`,
+`openNoteTrash`, `restoreNote`, `askPurgeNote`, `askEmptyNoteTrash`,
 `toggleNoteFavorite`, `askDeleteNote`, `searchNotes`. Writing is `startNoteEdit()`,
 `draftNoteTitle/Body(session:)` and `saveNote(locale:)`. Whatever would lose text
 or delete leaves a `question`: answer it with `answerNoteQuestion(yes:)`. If

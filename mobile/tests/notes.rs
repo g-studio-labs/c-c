@@ -38,6 +38,11 @@ fn a_note_is_read_with_what_hangs_from_it() {
     assert_eq!((view.title.as_str(), view.body.as_deref()), ("Plans", Some("Buy paper.")));
     assert_eq!(view.children.iter().map(|one| one.id.as_str()).collect::<Vec<_>>(), ["n2"]);
     assert!(view.editable);
+
+    // Este servidor no tiene el detalle de la segunda.
+    block_on(core.open_note("n2".into()));
+    let missing = core.notes_view(Locale::En);
+    assert_eq!((missing.title.as_str(), missing.body), ("Untitled", None));
 }
 
 /// Catches: a stale box writing into the next draft, and leaving with unsaved
@@ -79,6 +84,25 @@ fn a_conflict_says_where_the_text_was_kept() {
     let view = core.notes_view(Locale::En);
     assert!(view.conflict.unwrap().contains("Plans (conflict)"));
     assert_eq!(view.conflict_id.as_deref(), Some("n9"));
+}
+
+/// Catches: a trash that opens with nothing in it, and a purge done without
+/// asking.
+#[test]
+fn what_was_deleted_is_listed_and_purged_only_after_asking() {
+    let (runtime, server, core) = signed_in();
+    notes(&runtime, &server);
+    let gone = json!([{ "id": "n7", "title": "", "deletedAt": WHEN, "subpages": 0 }]);
+    runtime.block_on(Mock::given(method("GET")).and(path("/api/v1/notes/trash")).respond_with(ok(gone)).mount(&server));
+    runtime.block_on(Mock::given(method("DELETE")).and(path("/api/v1/notes/trash/n7")).respond_with(ok(json!({}))).expect(0).mount(&server));
+    block_on(core.open_notes());
+    block_on(core.open_note_trash());
+    core.ask_purge_note("n7".into());
+
+    let view = core.notes_view(Locale::En);
+    assert!(view.trash_open && view.question.is_some());
+    assert_eq!(view.trash.iter().map(|one| one.title.as_str()).collect::<Vec<_>>(), ["Untitled"]);
+    assert!(!view.trash[0].deleted.is_empty());
 }
 
 /// Catches: the previous person's notes still readable after signing out.
