@@ -1169,15 +1169,15 @@ impl Platform {
         });
         let route = |what: &str| format!("/api/v1/servers/{}/{what}", server.id);
         let (core, path) = (self.core.clone(), route("config"));
-        let config = tokio::spawn(async move { core.get::<ServerConfigSummary>(&path).await });
+        let config = crate::rt::spawn(async move { core.get::<ServerConfigSummary>(&path).await });
         let (core, path) = (self.core.clone(), format!("/api/v1/organizations/{}/server-templates/", server.org_id));
-        let templates = tokio::spawn(async move { core.get_list::<ServerTemplate>(&path).await });
+        let templates = crate::rt::spawn(async move { core.get_list::<ServerTemplate>(&path).await });
         let platform = self.core.platform();
-        let effective = tokio::spawn(async move { platform.reload_effective().await });
+        let effective = crate::rt::spawn(async move { platform.reload_effective().await });
         let platform = self.core.platform();
-        let runs = tokio::spawn(async move { platform.reload_runs().await });
+        let runs = crate::rt::spawn(async move { platform.reload_runs().await });
         let platform = self.core.platform();
-        let requests = tokio::spawn(async move { platform.reload_requests().await });
+        let requests = crate::rt::spawn(async move { platform.reload_requests().await });
         let (config, templates) = (super::flatten(config.await), super::flatten(templates.await));
         let _ = (effective.await, runs.await, requests.await);
         let error = config.as_ref().err().or(templates.as_ref().err()).cloned();
@@ -1261,9 +1261,9 @@ impl Platform {
         });
         if updated && next_sig != prev_sig {
             let runs_platform = self.core.platform();
-            let runs = tokio::spawn(async move { runs_platform.reload_runs().await });
+            let runs = crate::rt::spawn(async move { runs_platform.reload_runs().await });
             let eff_platform = self.core.platform();
-            let effective = tokio::spawn(async move { eff_platform.reload_effective().await });
+            let effective = crate::rt::spawn(async move { eff_platform.reload_effective().await });
             let _ = (runs.await, effective.await);
         }
     }

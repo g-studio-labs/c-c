@@ -814,3 +814,23 @@ async fn scope_is_forwarded_to_server_and_included_in_ensure_loaded_key() {
         ]
     );
 }
+
+/// Breakages it catches: a row that says a done task is waiting; the state
+/// with a name that is not the stored one.
+#[test]
+fn a_row_says_its_state_and_whether_it_is_finished() {
+    for (written, status, finished) in [
+        ("pending", "pending", false),
+        ("open", "pending", false),
+        ("in_progress", "in_progress", false),
+        ("resolved", "resolved", true),
+        ("done", "resolved", true),
+        ("closed", "closed", true),
+    ] {
+        let mut row = task("t1", "l1", "s1");
+        row["status"] = serde_json::json!(written);
+        let task: OpenTask = serde_json::from_value(row).unwrap();
+        let groups = work_groups(&[task], &[], Locale::En, chrono::NaiveDate::from_ymd_opt(2026, 9, 1).unwrap());
+        assert_eq!((groups[0].rows[0].status.as_str(), groups[0].rows[0].finished), (status, finished), "{written}");
+    }
+}

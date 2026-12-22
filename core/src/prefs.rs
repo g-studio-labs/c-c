@@ -205,13 +205,14 @@ impl Core {
     /// servidor tarde o no conteste. Si no se pudo guardar se dice, pero lo
     /// elegido aquí se queda: es lo que la persona pidió.
     pub async fn set_locale(&self, preference: Option<Locale>) -> Result<(), ApiError> {
-        let Some(mut session) = self.session() else { return Err(ApiError::SessionExpired) };
+        let me = &self.seated();
+        let Some(mut session) = me.session() else { return Err(ApiError::SessionExpired) };
         session.locale = preference.map(|locale| locale.tag().to_string());
-        self.update_session(session)?;
+        me.update_session(session)?;
 
         // Vacío es un valor, no una ausencia: es como se dice «el del sistema».
         let body = serde_json::json!({ "locale": preference.map(Locale::tag).unwrap_or("") });
-        self.call_ok("PATCH", "/api/v1/auth/locale", Some(body)).await
+        me.call_ok("PATCH", "/api/v1/auth/locale", Some(body)).await
     }
 }
 

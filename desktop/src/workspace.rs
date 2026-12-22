@@ -2673,7 +2673,7 @@ impl Render for Workspace {
             }
         }
         let snapshot = Backend::snapshot(cx).read(cx);
-        let lasting = snapshot.connection.lasting || snapshot.connection.requests_failing();
+        let lasting = snapshot.connection.needs_notice();
         // Con un documento abierto se lee documentación; si no, las tareas.
         // En comunicación, la conversación —o la sala, si está abierta—;
         // volver a «Trabajo» deja lo que se estuviera mirando allí.
@@ -3804,7 +3804,7 @@ mod tests {
         wait_until(cx, "el árbol llega", |cx| on_screen(window, "tree-a", cx));
         let lasting = cx.update(|cx| {
             let connection = &Backend::snapshot(cx).read(cx).connection;
-            connection.lasting || connection.requests_failing()
+            connection.needs_notice()
         });
         assert_eq!(on_screen(window, "connection-banner", cx), lasting);
 

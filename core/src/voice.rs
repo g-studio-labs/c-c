@@ -783,13 +783,13 @@ pub struct Voice {
 
 impl Core {
     pub fn voice(&self) -> Voice {
-        Voice { core: self.clone() }
+        Voice { core: self.seated() }
     }
 
     /// Pone el motor de voz de la plataforma. Sin él, entrar dice que esta
     /// app todavía no tiene llamadas.
     pub fn set_voice_engine(&self, engine: Arc<dyn VoiceEngine>) {
-        self.inner.voice.lock().expect("voice lock").engine = Some(engine);
+        *self.inner.voice_engine.lock().expect("voice engine lock") = Some(engine);
     }
 
     /// Si un aviso puede sonar ahora: encendido en esta máquina y fuera de
@@ -804,7 +804,6 @@ impl Core {
 #[derive(Default)]
 pub(crate) struct VoiceData {
     pub(crate) state: VoiceState,
-    pub(crate) engine: Option<Arc<dyn VoiceEngine>>,
     /// De qué organización es la ocupación que se tiene.
     pub(crate) occupancy_org: Option<String>,
     /// Cuántos miran la ocupación ahora.
@@ -827,7 +826,7 @@ impl Drop for OccupancyWatch {
 
 impl Voice {
     pub(crate) fn data(&self) -> std::sync::MutexGuard<'_, VoiceData> {
-        self.core.inner.voice.lock().expect("voice lock")
+        self.core.own().voice.lock().expect("voice lock")
     }
 
     pub fn state(&self) -> VoiceState {
@@ -848,21 +847,21 @@ impl Voice {
     pub(crate) fn change(&self, edit: impl FnOnce(&mut VoiceState)) {
         let _ = self.state();
         edit(&mut self.data().state);
-        self.core.inner.listener.voice_changed(self.state());
+        self.core.tell(|to| to.voice_changed(self.state()));
     }
 
     pub(crate) fn engine(&self) -> Option<Arc<dyn VoiceEngine>> {
-        self.data().engine.clone()
+        self.core.inner.voice_engine.lock().expect("voice engine lock").clone()
     }
 
     /// Un turno nuevo: la entrada que estuviera en camino deja de ser la
     /// vigente.
     fn next_turn(&self) -> u64 {
-        self.core.inner.voice_turn.fetch_add(1, Ordering::SeqCst) + 1
+        self.core.own().voice_turn.fetch_add(1, Ordering::SeqCst) + 1
     }
 
     fn is_turn(&self, turn: u64) -> bool {
-        self.core.inner.voice_turn.load(Ordering::SeqCst) == turn
+        self.core.own().voice_turn.load(Ordering::SeqCst) == turn
     }
 
     /// Entra a la voz de un canal. `org_id` y `space_name` hacen falta cuando
@@ -1281,8 +1280,8 @@ impl Voice {
                 });
                 // La sala soltó, pero el micrófono del motor sigue abierto
                 // hasta que se le diga: fuera de una sala no se publica nada.
-                if let (Some(engine), Ok(runtime)) = (self.engine(), tokio::runtime::Handle::try_current()) {
-                    runtime.spawn(async move { engine.leave().await });
+                if let Some(engine) = self.engine().filter(|_| crate::rt::can_spawn()) {
+                    crate::rt::spawn(async move { engine.leave().await });
                 }
                 self.occupancy_soon();
             }
@@ -1305,13 +1304,13 @@ impl Voice {
             data.watchers == 1
         };
         if first {
-            let turn = self.core.inner.occupancy_turn.fetch_add(1, Ordering::SeqCst) + 1;
+            let turn = self.core.own().occupancy_turn.fetch_add(1, Ordering::SeqCst) + 1;
             let voice = self.core.voice();
             let every = self.core.inner.config.voice_presence_every;
-            tokio::spawn(async move {
-                while voice.core.inner.occupancy_turn.load(Ordering::SeqCst) == turn {
+            crate::rt::spawn(async move {
+                while voice.core.own().occupancy_turn.load(Ordering::SeqCst) == turn {
                     voice.refresh_occupancy().await;
-                    tokio::time::sleep(every).await;
+                    crate::rt::sleep(every).await;
                 }
             });
         }
@@ -1324,7 +1323,7 @@ impl Voice {
             data.watchers == 0
         };
         if last {
-            self.core.inner.occupancy_turn.fetch_add(1, Ordering::SeqCst);
+            self.core.own().occupancy_turn.fetch_add(1, Ordering::SeqCst);
         }
     }
 
@@ -1348,25 +1347,15 @@ impl Voice {
             return;
         }
         let voice = self.core.voice();
-        tokio::spawn(async move { voice.refresh_occupancy().await });
+        crate::rt::spawn(async move { voice.refresh_occupancy().await });
     }
 
-    /// Al salir de la sesión: se cuelga, y lo de una persona no es de la
-    /// siguiente.
-    pub(crate) fn clear(&self) {
+    /// Whoever was in left: it hangs up, and nobody goes on asking for them.
+    pub(crate) fn retire(&self) {
         self.next_turn();
-        self.core.inner.occupancy_turn.fetch_add(1, Ordering::SeqCst);
-        let engine = {
-            let mut data = self.data();
-            let engine = data.engine.take();
-            *data = VoiceData { engine: engine.clone(), ..VoiceData::default() };
-            engine
-        };
-        self.core.inner.listener.voice_changed(self.state());
-        if let Some(engine) = engine {
-            if tokio::runtime::Handle::try_current().is_ok() {
-                tokio::spawn(async move { engine.leave().await });
-            }
+        self.core.own().occupancy_turn.fetch_add(1, Ordering::SeqCst);
+        if let Some(engine) = self.engine().filter(|_| crate::rt::can_spawn()) {
+            crate::rt::spawn(async move { engine.leave().await });
         }
     }
 }

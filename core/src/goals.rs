@@ -473,7 +473,7 @@ pub struct Goals {
 
 impl Core {
     pub fn goals(&self) -> Goals {
-        Goals { core: self.clone() }
+        Goals { core: self.seated() }
     }
 }
 

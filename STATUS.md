@@ -21,6 +21,14 @@ al salir, lo que siga viajando para ella no llega a la siguiente. Las pruebas
 las corre `mobile.yml`. iOS no se ha compilado: `mobile/README.md` dice cómo
 empezarla.
 
+**21-dic, el core en el navegador** (command-and-control-725): `cac-core`
+compila y corre en wasm sin el módulo de servidores (feature `servers`), y
+`wasm/` (`cac-web`) lo expone con `wasm-bindgen`: sesión, organizaciones, «Mi
+trabajo», stream y un `request` genérico. La app de React todavía no lo usa: es
+la pieza siguiente. En la segunda vuelta, un solo concepto de quién está
+dentro (`core/src/person.rs`): al cambiar de persona se cambia todo su estado de
+una vez, y la web guarda la sesión donde la guardaba la app de React.
+
 **7-dic, los backlinks salen de `graph_links`** (command-and-control-685):
 «Referenciado desde» de una página ya no hace un `LIKE '%page=<id>%'` en cada
 lectura; lee las aristas de texto que se escriben al guardar. Las pestañas

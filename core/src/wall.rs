@@ -320,7 +320,7 @@ pub struct WallAttachment {
 
 impl Core {
     pub fn wall(&self) -> Wall {
-        Wall { core: self.clone() }
+        Wall { core: self.seated() }
     }
 }
 
@@ -332,7 +332,7 @@ struct PostEvent {
 
 impl Wall {
     fn data(&self) -> std::sync::MutexGuard<'_, WallData> {
-        self.core.inner.wall.lock().expect("wall lock")
+        self.core.own().wall.lock().expect("wall lock")
     }
 
     pub fn state(&self) -> WallState {
@@ -345,7 +345,7 @@ impl Wall {
             edit(&mut data.state);
             data.state.clone()
         };
-        self.core.inner.listener.wall_changed(state);
+        self.core.tell(|to| to.wall_changed(state));
     }
 
     /// Qué puede publicar quien mira, en la organización que mira.
@@ -662,7 +662,7 @@ impl Wall {
         }
         let Some(id) = serde_json::from_str::<PostEvent>(&event.data).ok().and_then(|event| event.post_id) else { return };
         let (wall, kind) = (self.core.wall(), event.event.clone());
-        tokio::spawn(async move { wall.on_event(&kind, &id).await });
+        crate::rt::spawn(async move { wall.on_event(&kind, &id).await });
     }
 
     async fn on_event(&self, kind: &str, id: &str) {
@@ -715,8 +715,8 @@ impl Wall {
             return;
         }
         let wall = self.core.wall();
-        tokio::spawn(async move {
-            tokio::time::sleep(COALESCE).await;
+        crate::rt::spawn(async move {
+            crate::rt::sleep(COALESCE).await;
             let ids = std::mem::take(&mut wall.data().pending);
             for id in ids {
                 wall.refresh_one(&id).await;
@@ -769,11 +769,6 @@ impl Wall {
         } else {
             self.load().await;
         }
-    }
-
-    /// Al salir: el muro de una persona no es de la siguiente.
-    pub(crate) fn clear(&self) {
-        *self.data() = WallData::default();
     }
 }
 

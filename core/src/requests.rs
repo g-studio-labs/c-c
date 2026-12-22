@@ -895,13 +895,13 @@ pub struct Requests {
 
 impl Core {
     pub fn requests(&self) -> Requests {
-        Requests { core: self.clone() }
+        Requests { core: self.seated() }
     }
 }
 
 impl Requests {
     fn data(&self) -> std::sync::MutexGuard<'_, RequestsData> {
-        self.core.inner.requests.lock().expect("requests lock")
+        self.core.own().requests.lock().expect("requests lock")
     }
 
     pub fn state(&self) -> RequestsState {
@@ -924,7 +924,7 @@ impl Requests {
             Self::project(&mut data, &orgs);
             (data.state.clone(), out)
         };
-        self.core.inner.listener.requests_changed(state);
+        self.core.tell(|to| to.requests_changed(state));
         out
     }
 
@@ -943,12 +943,12 @@ impl Requests {
         });
         if reload {
             let requests = self.core.requests();
-            tokio::spawn(async move { requests.closed_page(true).await });
+            crate::rt::spawn(async move { requests.closed_page(true).await });
         }
         let unknown = here.as_ref().is_some_and(|org| !self.data().policy.contains_key(org));
         if unknown {
             let requests = self.core.requests();
-            tokio::spawn(async move { requests.refresh_policy().await });
+            crate::rt::spawn(async move { requests.refresh_policy().await });
         }
     }
 
@@ -1535,7 +1535,7 @@ impl Requests {
         if !self.show(Some(code.clone())) {
             return;
         }
-        self.core.inner.listener.show_request(code.clone());
+        self.core.tell(|to| to.show_request(code.clone()));
         let path = format!("/api/v1/requests/{code}/opened");
         let _ = self.core.call_ok("POST", &path, Some(serde_json::json!({ "nonce": ask.nonce }))).await;
         self.reload_with_list().await;
@@ -1562,17 +1562,17 @@ impl Requests {
         match event.event.as_str() {
             "request:created" | "request:updated" => {
                 let requests = self.core.requests();
-                tokio::spawn(async move { requests.open_changed().await });
+                crate::rt::spawn(async move { requests.open_changed().await });
             }
             "request:answered" | "request:withdrawn" => {
                 let code = serde_json::from_str::<OpenAsk>(&event.data).map(|ask| ask.code.to_lowercase()).unwrap_or_default();
                 let requests = self.core.requests();
-                tokio::spawn(async move { requests.closed_elsewhere(code).await });
+                crate::rt::spawn(async move { requests.closed_elsewhere(code).await });
             }
             "request:open" => {
                 let Ok(ask) = serde_json::from_str::<OpenAsk>(&event.data) else { return };
                 let requests = self.core.requests();
-                tokio::spawn(async move { requests.open_asked(ask).await });
+                crate::rt::spawn(async move { requests.open_asked(ask).await });
             }
             _ => {}
         }
@@ -1585,11 +1585,6 @@ impl Requests {
         } else {
             self.refresh_marks().await;
         }
-    }
-
-    /// Al salir: los pedidos de una persona no son de la siguiente.
-    pub(crate) fn clear(&self) {
-        self.change(|data| *data = RequestsData::default());
     }
 }
 

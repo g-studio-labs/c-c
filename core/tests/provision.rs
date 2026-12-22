@@ -2,6 +2,7 @@
 //! bandeja de peticiones. Ningún playbook corre aquí: el motor de Ansible es
 //! uno de mentira que apunta lo que le piden. Cada prueba dice la rotura que
 //! atrapa, comprobada rompiendo el código (`/mutar`).
+#![cfg(feature = "servers")]
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

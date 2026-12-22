@@ -139,7 +139,7 @@ impl Voice {
     }
 
     fn next_ring_turn(&self) -> u64 {
-        self.core.inner.ring_turn.fetch_add(1, Ordering::SeqCst) + 1
+        self.core.own().ring_turn.fetch_add(1, Ordering::SeqCst) + 1
     }
 
     /// Hace sonar el escritorio de alguien de la organización para que entre
@@ -160,7 +160,7 @@ impl Voice {
         if let Err(error) = self.core.call_ok("POST", &route, Some(serde_json::json!({ "userId": user_id }))).await {
             // Una llamada que el servidor rechazó no está sonando en ninguna
             // parte, y enseñarla como si sonara es la peor mentira posible.
-            if self.core.inner.ring_turn.load(Ordering::SeqCst) == turn {
+            if self.core.own().ring_turn.load(Ordering::SeqCst) == turn {
                 self.change(|state| {
                     state.outgoing = None;
                     state.error = Some(match &error {
@@ -173,9 +173,9 @@ impl Voice {
         }
         let voice = self.core.voice();
         let ring_for = self.core.inner.config.ring_for;
-        tokio::spawn(async move {
-            tokio::time::sleep(ring_for).await;
-            if voice.core.inner.ring_turn.load(Ordering::SeqCst) == turn {
+        crate::rt::spawn(async move {
+            crate::rt::sleep(ring_for).await;
+            if voice.core.own().ring_turn.load(Ordering::SeqCst) == turn {
                 voice.change(|state| {
                     if let Some(outgoing) = state.outgoing.as_mut() {
                         outgoing.unanswered = true;
@@ -249,8 +249,8 @@ impl Voice {
         let wait = until(&ring.expires_at);
         self.change(|state| state.incoming = Some(ring));
         let voice = self.core.voice();
-        tokio::spawn(async move {
-            tokio::time::sleep(wait).await;
+        crate::rt::spawn(async move {
+            crate::rt::sleep(wait).await;
             if voice.state().incoming.is_some_and(|ring| ring.ring_id == ring_id) {
                 voice.change(|state| state.incoming = None);
             }
@@ -364,7 +364,7 @@ impl Voice {
             "voice.moved" => {
                 if let Ok(moved) = serde_json::from_str::<Moved>(&event.data) {
                     let voice = self.core.voice();
-                    tokio::spawn(async move { voice.follow_move(moved).await });
+                    crate::rt::spawn(async move { voice.follow_move(moved).await });
                 }
             }
             _ => {}

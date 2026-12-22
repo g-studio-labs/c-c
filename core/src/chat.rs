@@ -221,7 +221,7 @@ pub struct Chat {
 
 impl Core {
     pub fn chat(&self) -> Chat {
-        Chat { core: self.clone() }
+        Chat { core: self.seated() }
     }
 }
 
@@ -334,7 +334,7 @@ const REACH_PAGES: usize = 20;
 
 impl Chat {
     fn data(&self) -> std::sync::MutexGuard<'_, ChatData> {
-        self.core.inner.chat.lock().expect("chat lock")
+        self.core.own().chat.lock().expect("chat lock")
     }
 
     /// La conversación que se tiene delante **ahora**, acotada a lo que la
@@ -406,6 +406,13 @@ impl Chat {
         }
     }
 
+    /// What to paint now, noted as already told.
+    pub(crate) fn state_to_tell(&self) -> ThreadState {
+        let state = self.state();
+        self.data().published = state.clone();
+        state
+    }
+
     /// Vuelve a armar lo que se pinta y avisa si cambió. Lo llama lo de
     /// aquí y también la lista de comunicación, que es quien dice cuál está
     /// delante y hasta dónde leyó el otro.
@@ -418,14 +425,7 @@ impl Chat {
             }
             data.published = state.clone();
         }
-        self.core.inner.listener.thread_changed(state);
-    }
-
-    /// Al salir: la conversación de una persona no es de la siguiente.
-    pub(crate) fn clear(&self) {
-        self.core.inner.chat_turn.fetch_add(1, Ordering::SeqCst);
-        self.data().open = None;
-        self.publish();
+        self.core.tell(|to| to.thread_changed(state));
     }
 
     /// Si esa apertura sigue vigente **y a la vista**: se está en
@@ -486,7 +486,7 @@ impl Chat {
                 // aquí en la cabecera de un canal: una vez por organización.
                 if !self.core.comms().has_people() {
                     let comms = self.core.comms();
-                    tokio::spawn(async move { comms.load_people().await });
+                    crate::rt::spawn(async move { comms.load_people().await });
                 }
                 self.open(conversation).await;
             }
@@ -502,7 +502,7 @@ impl Chat {
     /// Abre una conversación: vacía lo que hubiera —la anterior no puede
     /// quedarse pintada bajo el nombre de ésta— y trae su primera página.
     async fn open(&self, conversation: Conversation) {
-        let turn = self.core.inner.chat_turn.fetch_add(1, Ordering::SeqCst) + 1;
+        let turn = self.core.own().chat_turn.fetch_add(1, Ordering::SeqCst) + 1;
         let unread_at_open = {
             let comms = self.core.comms().state();
             match &conversation {
@@ -604,7 +604,7 @@ impl Chat {
                 open.reread = true;
                 return;
             }
-            (open.conversation.clone(), open.turn, self.core.inner.chat_reads.fetch_add(1, Ordering::SeqCst) + 1, open.failed)
+            (open.conversation.clone(), open.turn, self.core.own().chat_reads.fetch_add(1, Ordering::SeqCst) + 1, open.failed)
         };
         if failed {
             self.retry().await;
@@ -679,11 +679,11 @@ impl Chat {
     /// Vuelve a leer tras un respiro, y sólo la última vez que se pidió
     /// (como `Counters::reload_soon`).
     fn refresh_soon(&self) {
-        let turn = self.core.inner.chat_reloads.fetch_add(1, Ordering::SeqCst) + 1;
+        let turn = self.core.own().chat_reloads.fetch_add(1, Ordering::SeqCst) + 1;
         let chat = self.core.chat();
-        tokio::spawn(async move {
-            tokio::time::sleep(COALESCE).await;
-            if chat.core.inner.chat_reloads.load(Ordering::SeqCst) != turn {
+        crate::rt::spawn(async move {
+            crate::rt::sleep(COALESCE).await;
+            if chat.core.own().chat_reloads.load(Ordering::SeqCst) != turn {
                 return;
             }
             chat.refresh().await;
@@ -755,7 +755,7 @@ impl Chat {
             // Si otra petición de antes ya iba en camino, `load_older` no
             // hizo nada: se le da un respiro en vez de dar la vuelta en vacío.
             if stalled {
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                crate::rt::sleep(Duration::from_millis(50)).await;
             }
         }
         self.data().open.as_ref().is_some_and(|open| open.messages.iter().any(|message| message.id == message_id))

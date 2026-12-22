@@ -735,7 +735,7 @@ impl Docs {
         match outcome {
             Ok(saved) => {
                 // Lo que se leyera antes de este guardado ya es viejo.
-                self.core.inner.doc_saves.fetch_add(1, Ordering::SeqCst);
+                self.core.own().doc_saves.fetch_add(1, Ordering::SeqCst);
                 let mut created = None;
                 self.update(|state| {
                     let Some(edit) = &mut state.edit else { return };

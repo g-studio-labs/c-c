@@ -9,7 +9,7 @@ use chrono::{Datelike, NaiveDate, Utc};
 
 use crate::dates::{due_day, due_state, today_in, DueState};
 use crate::mywork::{filter_options, FilterOptions, MyWork, OpenTask, TaskFilter};
-use crate::task::canonical_priority;
+use crate::task::{canonical_priority, canonical_status, is_finished};
 use crate::texts::{text, Locale};
 
 /// Un vencimiento, dicho: la frase y cómo está respecto a hoy (de ahí sale el
@@ -35,6 +35,12 @@ pub struct WorkRow {
     /// Con el nombre de la API (`normal`, no `medium`).
     pub priority: String,
     pub due: Option<DueLabel>,
+    /// The state it is in, with the name it is stored under (`pending`,
+    /// `in_progress`, `resolved`, `closed`).
+    pub status: String,
+    /// Done or closed: it is not waiting for anyone, and its due date says
+    /// nothing any more.
+    pub finished: bool,
     /// En qué lista vive, al final de la fila: dentro de un espacio es lo
     /// que distingue una tarea de otra (`t.listName` en `MyWork.tsx`).
     pub list: String,
@@ -90,6 +96,8 @@ fn row(task: &OpenTask, locale: Locale, today: NaiveDate) -> WorkRow {
         parent: parent_crumb(task),
         priority: canonical_priority(&task.priority).to_string(),
         due: due_label(locale, task.due_at.as_deref(), today),
+        status: canonical_status(&task.status).to_string(),
+        finished: is_finished(&task.status),
         list: task.list_name.clone(),
     }
 }

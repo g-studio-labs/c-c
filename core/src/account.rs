@@ -137,20 +137,21 @@ impl Core {
     /// Un fallo al releer no es un fallo al guardar: lo guardado se pone en la
     /// sesión de la mano, y la siguiente lectura de `/auth/me` la deja al día.
     pub async fn update_profile(&self, name: &str, email: &str) -> Result<Session, ApiError> {
+        let me = &self.seated();
         let (name, email) = (name.trim(), email.trim());
         let body = serde_json::json!({ "name": name, "email": email });
-        let reply = self.request("PATCH", "/api/v1/auth/me", Some(body.to_string()), true).await?;
+        let reply = me.request("PATCH", "/api/v1/auth/me", Some(body.to_string()), true).await?;
         if reply.status >= 400 {
             return Err(crate::session::server_error(&reply));
         }
-        if let Ok(session) = self.me().await {
+        if let Ok(session) = me.me().await {
             return Ok(session);
         }
-        let Some(mut session) = self.session() else { return Err(ApiError::SessionExpired) };
+        let Some(mut session) = me.session() else { return Err(ApiError::SessionExpired) };
         session.name = Some(name.to_string());
         session.email = Some(email.to_string());
         // Si tampoco se guarda en disco, en la mano sí queda.
-        let _ = self.update_session(session.clone());
+        let _ = me.update_session(session.clone());
         Ok(session)
     }
 
@@ -164,8 +165,9 @@ impl Core {
     /// `Err` sólo si la contraseña **no** se cambió. Lo que falle después ya
     /// no lo deshace, y decir «falló» haría creer que sigue la de antes.
     pub async fn change_password(&self, current: &str, next: &str) -> Result<PasswordChanged, ApiError> {
+        let me = &self.seated();
         let body = serde_json::json!({ "currentPassword": current, "newPassword": next });
-        let reply = self
+        let reply = me
             .request("POST", "/api/v1/auth/change-password", Some(body.to_string()), true)
             .await?;
         if reply.status >= 400 {
@@ -173,24 +175,24 @@ impl Core {
         }
         let pair: NewPair = crate::session::data_or_default(&reply);
         let mut outcome = PasswordChanged::Done;
-        match (pair.access_token, pair.refresh_token, self.session()) {
+        match (pair.access_token, pair.refresh_token, me.session()) {
             (Some(access), Some(refresh), Some(session)) => {
                 // El par queda en la mano aunque no se pueda guardar: esta
                 // vez se sigue dentro, y la próxima hay que volver a entrar.
-                if self.sign_in(session, access, refresh).is_err() {
+                if me.sign_in(session, access, refresh).is_err() {
                     outcome = PasswordChanged::NotStored;
                 }
             }
             _ => {
-                self.refresh_access_token().await;
+                me.refresh_access_token().await;
             }
         }
-        if self.me().await.is_err() {
+        if me.me().await.is_err() {
             // El servidor ya quitó el «tiene que cambiarla»; si no se pudo
             // releer, se quita aquí para no dejar a nadie en esa pantalla.
-            if let Some(mut session) = self.session() {
+            if let Some(mut session) = me.session() {
                 session.must_change_password = false;
-                let _ = self.update_session(session);
+                let _ = me.update_session(session);
             }
         }
         Ok(outcome)

@@ -421,12 +421,12 @@ impl Platform {
         });
         let route = |rest: &str| format!("/api/v1/servers/{}/deployables/{deployable_id}/{rest}", server.id);
         let (core, path) = (self.core.clone(), route("deployments"));
-        let history = tokio::spawn(async move { core.get_list::<Deployment>(&path).await });
+        let history = crate::rt::spawn(async move { core.get_list::<Deployment>(&path).await });
         let (core, path) = (self.core.clone(), route("builds"));
-        let builds = tokio::spawn(async move { core.get_list::<ImageBuild>(&path).await });
+        let builds = crate::rt::spawn(async move { core.get_list::<ImageBuild>(&path).await });
         let platform = self.core.platform();
         let id = deployable_id.to_string();
-        let commits = tokio::spawn(async move { platform.load_commits_of(&id).await });
+        let commits = crate::rt::spawn(async move { platform.load_commits_of(&id).await });
         let (history, builds) = (super::flatten(history.await), super::flatten(builds.await));
         let _ = commits.await;
         self.edit_deploys(&server.id, |deploys| {
