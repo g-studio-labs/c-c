@@ -1,20 +1,23 @@
 import Foundation
 import Observation
 
-/// Lo que la caja de comentar necesita del core. Todo dice de quién es y de
-/// qué tarea: lo que tarda puede llegar con otra persona dentro.
+/// Lo que la caja de comentar necesita del core. Todo dice de quién es: lo que
+/// tarda puede llegar con otra persona dentro.
 @MainActor
 protocol CommentDoor: AnyObject {
+    /// Lo que esa persona tiene a medias, vacío si no tiene nada. `nil` si ya no es quien está dentro.
     func draft(of owner: String, on taskId: String) -> CommentDraft?
-    func keep(_ draft: CommentDraft, of owner: String, on taskId: String)
-    func comment(_ body: String, isInternal: Bool, by owner: String, on taskId: String) async throws
-    /// Contesta cómo se cita el fichero en el texto.
-    func attach(_ file: PickedFile, by owner: String, on taskId: String) async throws -> String?
+    func keep(_ text: String, isInternal: Bool, of owner: String, on taskId: String)
+    /// Manda lo que hay guardado.
+    func send(by owner: String, on taskId: String) async throws
+    /// Lo sube y lo cita en lo que hay guardado.
+    func attach(_ file: PickedFile, isInternal: Bool, by owner: String, on taskId: String) async throws
     func mention(_ person: MentionPerson, in text: String, at cursor: Int) -> MentionEdit?
 }
 
-/// Lo que alguien está escribiendo en una tarea. Vive más que la pantalla: lo
-/// que se mandó termina aunque se salga de ella, y al volver es la misma caja.
+/// La caja de comentar mientras se ve. Lo escrito, quién lo lee y si va de
+/// camino son del core: aquí no se guarda nada, y salir ni lo cambia ni lo
+/// manda dos veces.
 @MainActor
 @Observable
 final class CommentBox {
@@ -22,9 +25,7 @@ final class CommentBox {
     /// Unidades UTF-16 desde el principio, que es como cuenta el core. Nada con un trozo elegido.
     private(set) var cursor: Int? = 0
     /// Una nota interna: el cliente no la lee.
-    var isInternal = false {
-        didSet { keep() }
-    }
+    private(set) var isInternal = false
     private(set) var isSending = false
     private(set) var isAttaching = false
     private(set) var problem: String?
@@ -37,12 +38,11 @@ final class CommentBox {
         self.owner = owner
         self.taskId = taskId
         self.door = door
-        if let draft = door.draft(of: owner, on: taskId) {
-            text = draft.text
-            cursor = draft.text.utf16.count
-            // Si no se sabe quién lo iba a leer, el cliente no.
-            isInternal = draft.isInternal ?? true
-        }
+        read()
+    }
+
+    /// Lo que dice el core ahora: también cambia solo, al publicarse o al citar un fichero.
+    func read() {
     }
 
     func write(_ next: String, cursor: Int?) {
@@ -50,7 +50,11 @@ final class CommentBox {
         guard next != text else { return }
         text = next
         problem = nil
-        keep()
+        door.keep(text, isInternal: isInternal, of: owner, on: taskId)
+    }
+
+    func setInternal(_ on: Bool) {
+        isInternal = on
     }
 
     func mention(_ person: MentionPerson) {
@@ -60,16 +64,10 @@ final class CommentBox {
 
     var saysSomething: Bool { !text.allSatisfy(\.isWhitespace) }
 
-    func send(clientReads: Bool, texts: Texts) async {
-        guard saysSomething, !isSending else { return }
-        isSending = true
-        defer { isSending = false }
+    func send(texts: Texts) async {
         problem = nil
-        let body = text
         do {
-            try await door.comment(body, isInternal: clientReads && isInternal, by: owner, on: taskId)
-            // Lo que se escribió mientras tanto se queda.
-            if text == body { write("", cursor: 0) }
+            try await door.send(by: owner, on: taskId)
         } catch {
             problem = texts.phrase(for: error, attempting: "work:task.errComment")
         }
@@ -85,36 +83,9 @@ final class CommentBox {
             return
         }
         do {
-            guard let citation = try await door.attach(file, by: owner, on: taskId) else { return }
-            let joined = text + (text.isEmpty || text.hasSuffix("\n") ? "" : "\n") + citation
-            write(joined, cursor: joined.utf16.count)
+            try await door.attach(file, isInternal: isInternal, by: owner, on: taskId)
         } catch {
             problem = texts.phrase(for: error, attempting: "common:editor.errAttach").replacing("{{name}}", with: file.name)
         }
-    }
-
-    private func keep() {
-        door.keep(CommentDraft(text: text, isInternal: isInternal), of: owner, on: taskId)
-    }
-}
-
-/// Una caja por persona y tarea. Son de la app y no de una visita, como lo que
-/// guarda el core: quien sale y vuelve a entrar encuentra lo suyo, y otra
-/// persona no.
-@MainActor
-final class CommentBoxes {
-    private struct Place: Hashable {
-        let owner: String
-        let taskId: String
-    }
-
-    private var boxes: [Place: CommentBox] = [:]
-
-    func box(of owner: String, on taskId: String, door: some CommentDoor) -> CommentBox {
-        let place = Place(owner: owner, taskId: taskId)
-        if let box = boxes[place] { return box }
-        let box = CommentBox(owner: owner, taskId: taskId, door: door)
-        boxes[place] = box
-        return box
     }
 }

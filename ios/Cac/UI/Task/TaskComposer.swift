@@ -4,14 +4,20 @@ import SwiftUI
 /// La caja de comentar, fija debajo de la tarea: en la web va en medio de la
 /// página, y en un teléfono eso son varias pantallas más abajo.
 struct TaskComposer: View {
-    let box: CommentBox
     let sheet: TaskSheet
     let store: CoreStore
 
+    @State private var box: CommentBox
     @State private var pickingPhoto = false
     @State private var pickingFile = false
     @State private var photo: PhotosPickerItem?
     @Environment(\.texts) private var texts
+
+    init(owner: String, sheet: TaskSheet, store: CoreStore) {
+        self.sheet = sheet
+        self.store = store
+        _box = State(initialValue: CommentBox(owner: owner, taskId: sheet.id, door: store))
+    }
 
     private var isInternal: Bool { sheet.clientReads && box.isInternal }
 
@@ -35,6 +41,7 @@ struct TaskComposer: View {
             .padding(.vertical, 6)
         }
         .background(.bar)
+        .onChange(of: store.notices) { box.read() }
         .photosPicker(
             isPresented: $pickingPhoto, selection: $photo, matching: .any(of: [.images, .videos]),
             // Lo que hace un iPhone (HEIC) no se ve en la web.
@@ -74,7 +81,7 @@ struct TaskComposer: View {
     }
 
     private var audience: some View {
-        Toggle(isOn: Binding(get: { box.isInternal }, set: { box.isInternal = $0 })) {
+        Toggle(isOn: Binding(get: { box.isInternal }, set: { box.setInternal($0) })) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(texts["work:task.internalNote"]).font(.subheadline.weight(.medium)).foregroundStyle(Palette.foreground)
                 Text(texts[box.isInternal ? "work:task.onlyTeamWillSee" : "work:task.theClientReads"])
@@ -134,7 +141,7 @@ struct TaskComposer: View {
 
     private var send: some View {
         Button {
-            _Concurrency.Task { await box.send(clientReads: sheet.clientReads, texts: texts) }
+            _Concurrency.Task { await box.send(texts: texts) }
         } label: {
             Group {
                 if box.isSending { ProgressView() } else { Image(systemName: "arrow.up.circle.fill").font(.title) }

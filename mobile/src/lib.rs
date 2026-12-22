@@ -23,7 +23,7 @@ pub use composer::*;
 pub use doc_edit::*;
 pub use docs::*;
 pub use error::CacError;
-pub use host::{Changed, CoreListener, HostError, SecureStorage};
+pub use host::{forget_stored_session, Changed, CoreListener, HostError, SecureStorage};
 pub use markdown::*;
 pub use task::*;
 pub use text::*;

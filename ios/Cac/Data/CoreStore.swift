@@ -11,6 +11,8 @@ final class CoreStore {
     private(set) var stage = Stage.starting
     /// La tarea abierta en el core. De quién es y cuál, lo mira `TaskPage`.
     private(set) var task: TaskView?
+    /// Cuántas veces ha avisado el core: para volver a leer lo que no está aquí.
+    private(set) var notices = 0
     /// El aviso de «sin conexión».
     private(set) var disconnected = false
 
@@ -18,7 +20,6 @@ final class CoreStore {
     @ObservationIgnored private(set) var core: CacCore?
     @ObservationIgnored let turn = TaskTurn()
     @ObservationIgnored let files = SharedFiles()
-    @ObservationIgnored let comments = CommentBoxes()
     @ObservationIgnored private var running: _Concurrency.Task<Void, Never>?
     @ObservationIgnored private var visible = false
     @ObservationIgnored private var visit: UInt64?
@@ -48,7 +49,7 @@ final class CoreStore {
     }
 
     private func run() async {
-        let (notices, changed) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        let (changes, changed) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         do {
             core = try await Self.makeCore(storage: storage, listener: CoreNotices(changed))
         } catch CacError.Storage {
@@ -60,7 +61,10 @@ final class CoreStore {
             fatalError("the core did not start: \(error)")
         }
         read()
-        for await _ in notices { read() }
+        for await _ in changes {
+            notices += 1
+            read()
+        }
     }
 
     /// Fuera del hilo principal: lee el llavero. De paso deja leído el catálogo,

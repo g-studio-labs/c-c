@@ -48,7 +48,7 @@ struct TaskScreen: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if case .sheet(let sheet) = page {
-                    TaskComposer(box: store.comments.box(of: inside.session.id, on: sheet.id, door: store), sheet: sheet, store: store)
+                    TaskComposer(owner: inside.session.id, sheet: sheet, store: store)
                 }
             }
             .quickLookPreview($doors.preview)

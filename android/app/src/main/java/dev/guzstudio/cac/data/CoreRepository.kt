@@ -11,6 +11,7 @@ import dev.guzstudio.cac.core.CoreListener
 import dev.guzstudio.cac.core.MobileConfig
 import dev.guzstudio.cac.core.TaskView
 import dev.guzstudio.cac.core.connectionNeedsNotice
+import dev.guzstudio.cac.core.forgetStoredSession
 import dev.guzstudio.cac.core.text
 import dev.guzstudio.cac.core.Workspace as CoreWorkspace
 import dev.guzstudio.cac.ui.sharedFiles
@@ -75,6 +76,18 @@ class CoreRepository(context: Context) {
     /** From [Stage.Locked]: try to read the saved session again. */
     fun retryStart() {
         retries.trySend(Unit)
+    }
+
+    /** From [Stage.Locked], only when the person asks: the unreadable session is deleted and they sign in. */
+    fun signInAgain() {
+        scope.launch(Dispatchers.IO) {
+            try {
+                forgetStoredSession(KeystoreStorage(application))
+            } catch (_: CacException.Storage) {
+                // Sigue sin poderse: la pantalla se queda como está.
+            }
+            retries.trySend(Unit)
+        }
     }
 
     /** A session that cannot be read is not «signed out»: it waits, untouched. */
