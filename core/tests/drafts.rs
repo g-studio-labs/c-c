@@ -491,3 +491,34 @@ async fn internal_is_said_even_without_the_detail() {
     core.tasks().say("between us", true).await.unwrap();
     assert_eq!(posted(&server).await, [json!({ "body": "between us", "visibility": "internal" })]);
 }
+
+/// Roturas que atrapa: que el guardado que esperaba su turno vuelva a escribir
+/// lo de quien ya salió a mano; que volviendo a entrar reaparezca.
+#[tokio::test]
+async fn nothing_is_written_after_signing_out() {
+    let storage = Arc::new(Counting::default());
+    let core = open_over(&storage, Duration::from_millis(20));
+    sign_in(&core, "ana");
+    let channel = cac_core::Conversation::Channel { space_id: "a".into() };
+    core.chat().write_draft(channel.clone(), "half".into());
+    core.logout().await;
+    // Más que el turno del guardado: que si va a escribir, escriba.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(storage.saved("ana"), None);
+
+    sign_in(&core, "ana");
+    assert_eq!(core.chat().draft(&channel).text, "");
+}
+
+/// La sesión caduca antes de que toque guardar.
+///
+/// Rotura que atrapa: que lo último tecleado sólo quede en memoria.
+#[tokio::test]
+async fn an_expired_session_writes_what_was_still_waiting() {
+    let storage = Arc::new(Counting::default());
+    let core = open_over(&storage, LATER);
+    sign_in(&core, "ana");
+    core.chat().write_draft(cac_core::Conversation::Channel { space_id: "a".into() }, "half".into());
+    sign_in(&core, "bob");
+    assert!(storage.saved("ana").is_some_and(|saved| saved.contains("half")));
+}
