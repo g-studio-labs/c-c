@@ -11,15 +11,24 @@ final class CoreStore {
     /// El aviso de «sin conexión».
     private(set) var disconnected = false
 
+    /// Aparte para que una prueba ponga su core.
+    typealias MakeCore = @MainActor @Sendable (any SecureStorage, any CoreListener) async throws -> CacCore
+
     @ObservationIgnored private let storage: any SecureStorage
+    @ObservationIgnored private let makeCore: MakeCore
     @ObservationIgnored private var core: CacCore?
     @ObservationIgnored private var running: _Concurrency.Task<Void, Never>?
     @ObservationIgnored private var visible = false
     @ObservationIgnored private var watch = WorkspaceWatch()
-    @ObservationIgnored private let backgroundTime = BackgroundTime()
+    @ObservationIgnored private let backgroundTime: BackgroundTime
 
-    init(storage: any SecureStorage = KeychainStorage()) {
+    init(
+        storage: any SecureStorage = KeychainStorage(), backgroundTime: BackgroundTime = BackgroundTime(),
+        makeCore: @escaping MakeCore = CoreStore.realCore
+    ) {
         self.storage = storage
+        self.backgroundTime = backgroundTime
+        self.makeCore = makeCore
     }
 
     /// Al abrir la app y, desde `Stage.locked`, al volver a la app o a pulsar el botón.
@@ -38,7 +47,7 @@ final class CoreStore {
     private func run() async {
         let (notices, changed) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         do {
-            core = try await Self.makeCore(storage: storage, listener: CoreNotices(changed))
+            core = try await makeCore(storage, CoreNotices(changed))
         } catch CacError.Storage {
             stage = .locked
             running = nil
@@ -54,7 +63,7 @@ final class CoreStore {
     /// Fuera del hilo principal: lee el llavero. De paso deja leído el catálogo,
     /// que si no se lee en el primer fotograma.
     @concurrent
-    private nonisolated static func makeCore(storage: any SecureStorage, listener: CoreNotices) async throws -> CacCore {
+    nonisolated static func realCore(storage: any SecureStorage, listener: any CoreListener) async throws -> CacCore {
         _ = text(locale: .en, key: "common:misc.signIn")
         return try CacCore(config: .ofThisBuild, storage: storage, listener: listener)
     }
