@@ -236,6 +236,11 @@ impl CacCore {
         self.within(|core| core.chat().write_draft(conversation, text))
     }
 
+    /// The conversations where something did not arrive.
+    pub fn unsent_messages(&self) -> Vec<Conversation> {
+        self.within(|core| core.chat().unsent())
+    }
+
     pub fn draft(&self, conversation: Conversation) -> ChatDraft {
         self.within(|core| core.chat().draft(&conversation))
     }

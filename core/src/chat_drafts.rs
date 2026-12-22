@@ -27,6 +27,8 @@ pub struct ChatDraft {
     pub editing: Option<String>,
     /// El último envío de este texto quedó en duda.
     pub unsent: bool,
+    /// Los ficheros que están subiendo: mientras, no se manda.
+    pub uploading: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -72,12 +74,26 @@ impl Chat {
     pub fn draft(&self, conversation: &Conversation) -> ChatDraft {
         let data = self.data();
         let sending = data.sending.contains(conversation);
-        data.drafts.get(conversation).map_or_else(ChatDraft::default, |draft| ChatDraft {
+        let uploading = data.uploading.iter().filter(|(to, _)| to == conversation).map(|(_, name)| name.clone()).collect();
+        let draft = data.drafts.get(conversation).cloned().unwrap_or_default();
+        ChatDraft {
+            uploading,
             text: draft.text.clone(),
             reply_to: draft.reply_to.clone(),
             editing: draft.edit.as_ref().map(|edit| edit.message_id.clone()),
             unsent: !sending && draft.attempt.as_ref().is_some_and(|attempt| attempt.body == draft.text.trim()),
-        })
+        }
+    }
+
+    /// Las conversaciones con un envío que no llegó, para decirlo estando en
+    /// otra pantalla.
+    pub fn unsent(&self) -> Vec<Conversation> {
+        let data = self.data();
+        data.drafts
+            .iter()
+            .filter(|(conversation, draft)| !data.sending.contains(conversation) && draft.attempt.as_ref().is_some_and(|attempt| attempt.body == draft.text.trim()))
+            .map(|(conversation, _)| conversation.clone())
+            .collect()
     }
 
     fn change_draft(&self, conversation: Conversation, change: impl FnOnce(&mut DraftData)) {
@@ -128,6 +144,9 @@ impl Chat {
             let data = self.data();
             (data.drafts.get(&conversation).cloned().unwrap_or_default(), data.sending.contains(&conversation))
         };
+        if !self.draft(&conversation).uploading.is_empty() {
+            return Err(ApiError::Server { status: 0, code: "still-uploading".into(), message: "A file is still uploading".into() });
+        }
         if let Some(edit) = draft.edit {
             self.edit(conversation.clone(), edit.message_id, draft.text).await?;
             self.cancel_edit(conversation);
@@ -187,7 +206,22 @@ impl Chat {
     /// Sube un fichero y lo cita al final de la caja de esa conversación, que
     /// es lo que lo une al mensaje.
     pub async fn attach_to_draft(&self, conversation: Conversation, file_name: String, bytes: Vec<u8>) -> Result<(), ApiError> {
-        let file = self.attach(conversation.clone(), file_name, bytes).await?;
+        self.data().uploading.push((conversation.clone(), file_name.clone()));
+        self.publish();
+        let uploaded = self.attach(conversation.clone(), file_name.clone(), bytes).await;
+        {
+            let mut data = self.data();
+            if let Some(at) = data.uploading.iter().position(|(to, name)| to == &conversation && name == &file_name) {
+                data.uploading.remove(at);
+            }
+        }
+        let file = match uploaded {
+            Ok(file) => file,
+            Err(error) => {
+                self.publish();
+                return Err(error);
+            }
+        };
         let Some(token) = file_token(&file) else {
             return Err(ApiError::Server { status: 0, code: "not-an-attachment".into(), message: "That file does not live in this server".into() });
         };
@@ -198,6 +232,7 @@ impl Chat {
             draft.text.push_str(&token.text);
             draft.text.push('\n');
         });
+        self.publish();
         Ok(())
     }
 }

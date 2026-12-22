@@ -106,7 +106,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                 Scaffold { padding ->
                     Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
                         if (disconnected) DisconnectedNotice(reopen)
-                        UnsentNotice(repository, reading = (route as? Route.Task)?.id)
+                        UnsentNotice(repository, reading = route)
                         Loaded(stage, reopen) { ready ->
                             when (route) {
                                 is Route.Conversation -> ThreadScreen(repository, ready, route)

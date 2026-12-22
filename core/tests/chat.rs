@@ -1980,3 +1980,71 @@ async fn the_agents_seated_in_a_channel_say_whose_they_are() {
     let seated = rig.core.seated_agents("a").await.unwrap();
     assert_eq!(seated, [cac_core::SeatedAgent { id: "g1".into(), name: "release-bot".into(), owner_name: "Luis".into() }]);
 }
+
+/// Mientras sube un fichero el mensaje no sale: saldría sin él, y la cita
+/// caería después en una caja ya vacía.
+///
+/// Roturas que atrapa: mandar o corregir con la subida en camino; que la caja no diga que
+/// está subiendo (la pantalla a la que se vuelve no lo sabe); que la subida se
+/// quede puesta después de acabar o de fallar; frenar otra conversación.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_sent_while_a_file_is_still_uploading() {
+    let (rig, talk) = drafting().await;
+    mount_writes(&rig.server, CHAT_A, &talk, None).await;
+    let going_up = Gate::default();
+    post(&format!("{CHAT_A}/attachments"))
+        .respond_with(going_up.hold(ok(json!({ "id": "f1", "url": "/api/v1/task-spaces/a/chat/attachments/f1/raw", "fileName": "foto.png", "contentType": "image/png" }))))
+        .up_to_n_times(1)
+        .mount(&rig.server)
+        .await;
+    post(&format!("{CHAT_A}/attachments")).respond_with(failed_post(500)).mount(&rig.server).await;
+    let chat = rig.core.chat();
+    chat.write_draft(channel("a"), "mira".into());
+    let upload = tokio::spawn({
+        let chat = rig.core.chat();
+        async move { chat.attach_to_draft(channel("a"), "foto.png".into(), vec![1, 2, 3]).await }
+    });
+    until("la subida va en camino", || going_up.held() == 1).await;
+    assert_eq!(chat.draft(&channel("a")).uploading, ["foto.png"]);
+    assert!(chat.draft(&channel("b")).uploading.is_empty());
+
+    let refused = chat.send_draft(channel("a")).await;
+    assert!(matches!(refused, Err(cac_core::ApiError::Server { ref code, .. }) if code == "still-uploading"), "{refused:?}");
+    // Ni la respuesta rápida de un aviso, ni la corrección de uno ya mandado.
+    let direct = chat.send(channel("a"), "mira".into(), None).await;
+    assert!(matches!(direct, Err(cac_core::ApiError::Server { ref code, .. }) if code == "still-uploading"), "{direct:?}");
+    chat.start_edit(channel("a"), "m2".into());
+    chat.write_draft(channel("a"), "ok, visto".into());
+    let edit = chat.send_draft(channel("a")).await;
+    assert!(matches!(edit, Err(cac_core::ApiError::Server { ref code, .. }) if code == "still-uploading"), "{edit:?}");
+    assert_eq!(hits(&rig.server, "PATCH", &format!("{CHAT_A}/m2")).await, 0);
+    chat.cancel_edit(channel("a"));
+    assert!(requests(&rig.server, "POST", CHAT_A).await.is_empty());
+
+    going_up.open();
+    upload.await.unwrap().unwrap();
+    assert!(chat.draft(&channel("a")).uploading.is_empty());
+    assert!(chat.attach_to_draft(channel("a"), "otra.png".into(), vec![4]).await.is_err());
+    assert!(chat.draft(&channel("a")).uploading.is_empty());
+    chat.send_draft(channel("a")).await.unwrap();
+    assert_eq!(requests(&rig.server, "POST", CHAT_A).await.len(), 1);
+}
+
+/// Un envío que no llegó se puede saber desde cualquier pantalla.
+///
+/// Roturas que atrapa: no listarlo; listar lo que sólo está a medio escribir o
+/// lo que ya llegó al reintentar.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_did_not_arrive_is_listed_until_it_does() {
+    let (rig, talk) = drafting().await;
+    post(CHAT_A).respond_with(failed_post(500)).up_to_n_times(1).mount(&rig.server).await;
+    mount_writes(&rig.server, CHAT_A, &talk, None).await;
+    let chat = rig.core.chat();
+    chat.write_draft(channel("b"), "a medias".into());
+    chat.write_draft(channel("a"), "perdido".into());
+    assert!(chat.unsent().is_empty());
+    assert!(chat.send_draft(channel("a")).await.is_err());
+    assert_eq!(chat.unsent(), [channel("a")]);
+    chat.send_draft(channel("a")).await.unwrap();
+    assert!(chat.unsent().is_empty());
+}
