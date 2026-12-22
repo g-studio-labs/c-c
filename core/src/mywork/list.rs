@@ -125,6 +125,45 @@ pub fn work_groups(tasks: &[OpenTask], space_order: &[String], locale: Locale, t
     groups
 }
 
+/// Las mismas filas, por cuándo vencen: atrasadas, hoy, lo que queda de la
+/// semana (que acaba en domingo), después y sin fecha. Lo terminado va aparte:
+/// su fecha ya no dice nada. Cada fila dice su espacio, que el grupo ya no dice.
+pub fn agenda_groups(tasks: &[OpenTask], locale: Locale, today: NaiveDate) -> Vec<WorkGroup> {
+    const BUCKETS: [&str; 6] = ["overdue", "today", "week", "later", "none", "finished"];
+    let sunday = today + chrono::Days::new(u64::from(6 - today.weekday().num_days_from_monday()));
+    let mut dated: Vec<(usize, Option<NaiveDate>, &OpenTask)> = tasks
+        .iter()
+        .map(|task| {
+            let due = due_day(task.due_at.as_deref());
+            let bucket = match due {
+                _ if is_finished(&task.status) => 5,
+                None => 4,
+                Some(due) if due < today => 0,
+                Some(due) if due == today => 1,
+                Some(due) if due <= sunday => 2,
+                Some(_) => 3,
+            };
+            (bucket, due, task)
+        })
+        .collect();
+    // Estable: dentro de un mismo día se conserva el orden del servidor.
+    dated.sort_by_key(|(bucket, due, _)| (*bucket, *due));
+    let mut groups: Vec<WorkGroup> = Vec::new();
+    for (bucket, _, task) in dated {
+        let mut row = row(task, locale, today);
+        row.list = format!("{} / {}", task.space_name, task.list_name);
+        match groups.last_mut().filter(|group| group.space_id == BUCKETS[bucket]) {
+            Some(group) => group.rows.push(row),
+            None => groups.push(WorkGroup {
+                space_id: BUCKETS[bucket].into(),
+                name: text(locale, &format!("work:myWork.byDate.{}", BUCKETS[bucket])),
+                rows: vec![row],
+            }),
+        }
+    }
+    groups
+}
+
 /// Por qué la lista está vacía, como clave del catálogo: no es lo mismo «no
 /// ha llegado», «se rompió», «nada coincide con lo que buscas» y «no tienes
 /// nada», y una lista en blanco no distingue ninguna.
@@ -167,6 +206,12 @@ impl MyWork {
         let today = today_in(orgs.current_zone(), Utc::now(), &chrono::Local);
         let order: Vec<String> = self.core.tree().state().spaces.into_iter().map(|space| space.id).collect();
         work_groups(&self.filtered(filter), &order, locale, today)
+    }
+
+    /// Lo que la lista pinta, por fecha. «Hoy» lo dice quien pregunta: en un
+    /// teléfono es el día de su zona.
+    pub fn agenda(&self, filter: &TaskFilter, locale: Locale, today: NaiveDate) -> Vec<WorkGroup> {
+        agenda_groups(&self.filtered(filter), locale, today)
     }
 
     /// El aviso de zona de un vencimiento, para quien no está en la hora de

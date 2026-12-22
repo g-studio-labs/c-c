@@ -237,6 +237,23 @@ impl CacCore {
         self.within(|core| core.my_work().filter_options(&members, &filter))
     }
 
+    /// The same rows by when they are due. `today` is the phone's day, as
+    /// `YYYY-MM-DD`.
+    pub fn my_work_agenda(&self, filter: TaskFilter, locale: Locale, today: String) -> Vec<WorkGroup> {
+        let Ok(today) = today.parse() else { return Vec::new() };
+        self.within(|core| core.my_work().agenda(&filter, locale, today))
+    }
+
+    /// Whether My work is grouped by date on this device.
+    pub fn work_by_date(&self) -> bool {
+        self.within(|core| core.work_by_date())
+    }
+
+    pub fn set_work_by_date(&self, by_date: bool) {
+        // Not being able to remember it only means choosing again.
+        let _ = self.within(|core| core.set_work_by_date(by_date));
+    }
+
     /// Catalog key that explains a list without rows.
     pub fn my_work_empty_reason(&self) -> String {
         self.within(|core| core.my_work().empty_reason().into())

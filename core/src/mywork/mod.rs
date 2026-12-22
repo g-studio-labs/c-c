@@ -32,7 +32,7 @@ pub use calendar::{
     ToneCount, WeekSummary, WeekView, CALENDAR_TONES,
 };
 pub use filter::{filter_options, AssigneeOption, matches_filter, FilterOptions, TaskFilter, NOBODY, PRIORITIES};
-pub use list::{day_and_month, due_label, empty_reason, work_groups, DueLabel, WorkGroup, WorkRow};
+pub use list::{agenda_groups, day_and_month, due_label, empty_reason, work_groups, DueLabel, WorkGroup, WorkRow};
 pub use today::{
     today_refusal_phrase, today_sections, today_target, Brief, BriefCounts, BriefLine, BriefSections, TodayOpened, TodaySection, TodayTarget,
     TODAY_DOC_UNSAVED, TODAY_ORG_GONE,

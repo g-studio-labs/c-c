@@ -71,6 +71,18 @@
     "spaceKeyInvalid": "Usa minúsculas, números y guiones, y empieza cada palabra con una letra (hasta {{max}} caracteres). «cac» no se puede."
   },
   "myWork": {
+    "byDate": {
+      "overdue": "Atrasadas",
+      "today": "Hoy",
+      "week": "Esta semana",
+      "later": "Después",
+      "none": "Sin fecha",
+      "finished": "Terminadas"
+    },
+    "grouping": {
+      "space": "Por espacio",
+      "date": "Por fecha"
+    },
     "title": "Mi trabajo",
     "lens": {
       "assigned": "Asignado a mí",

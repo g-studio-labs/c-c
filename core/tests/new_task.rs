@@ -143,8 +143,7 @@ fn a_folder_in_sight_offers_only_the_lists_under_it() {
 ///
 /// Roturas que atrapa: seguir con la lista de la vista anterior, que ya no se
 /// mira; no tener ninguna elegida al abrir la fila.
-// El servidor hereda el cliente del espacio (`EffectiveChannel`): una tarea en
-// cualquiera de sus listas la ve el cliente si no se dice otra cosa.
+// El canal de un espacio vale para sus listas, también las de sus carpetas.
 #[test]
 fn a_list_in_a_client_space_is_the_clients_too() {
     let tree: Vec<SpaceTree> = serde_json::from_value(json!([{

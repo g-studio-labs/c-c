@@ -46,8 +46,8 @@ impl Destinations {
     }
 }
 
-/// El cliente lee lo que nace en su lista o en cualquier lista de su espacio,
-/// como resuelve el servidor (`EffectiveChannel`); la carpeta no cuenta.
+/// El canal de una lista es el suyo o, si no tiene, el de su espacio, como
+/// resuelve el servidor (`EffectiveChannel`); la carpeta no cuenta.
 fn for_client(list: &ListSummary, space: &SpaceTree) -> bool {
     [&list.project_id, &space.project_id].into_iter().flatten().any(|id| !id.is_empty())
 }
