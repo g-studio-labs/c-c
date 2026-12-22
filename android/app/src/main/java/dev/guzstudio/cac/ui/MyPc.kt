@@ -1,6 +1,7 @@
 package dev.guzstudio.cac.ui
 
 import android.os.Build
+import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.background
@@ -22,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.HorizontalDivider
@@ -39,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
@@ -47,6 +50,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.journeyapps.barcodescanner.ScanContract
@@ -59,6 +63,7 @@ import dev.guzstudio.cac.core.parsePcQr
 import dev.guzstudio.cac.core.pcMessageNote
 import dev.guzstudio.cac.core.pcStatusLine
 import dev.guzstudio.cac.data.CoreRepository
+import java.util.Date
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uniffi.cac_core.LinkedPc
@@ -93,10 +98,15 @@ fun MyPcScreen(repository: CoreRepository, onBack: () -> Unit) {
     var pcs by remember { mutableStateOf<List<LinkedPc>?>(null) }
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
+    // Cuándo se supo por última vez: sin conexión, lo pintado es de entonces.
+    var seenAt by remember { mutableStateOf<Date?>(null) }
+    val offline by repository.disconnected.collectAsStateWithLifecycle(false)
+    val context = LocalContext.current
 
     WhileVisible(Unit) {
         try {
             pcs = repository.core().linkedPcs()
+            seenAt = Date()
             problem = null
         } catch (error: CacException) {
             problem = errorPhrase(texts.locale, error, null)
@@ -113,13 +123,17 @@ fun MyPcScreen(repository: CoreRepository, onBack: () -> Unit) {
             Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
                 Text(shown?.name ?: texts["common:pc.title"], style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 shown?.let {
-                    Text(pcStatusLine(texts.locale, it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("pc-status"))
+                    val stale = seenAt?.takeIf { offline || problem != null }
+                    val line = if (stale == null) pcStatusLine(texts.locale, it)
+                    else texts["common:pc.lastSeen"].replace("{{time}}", DateFormat.getTimeFormat(context).format(stale))
+                    Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("pc-status"))
                 }
             }
             shown?.let { PcMenu(repository, it) { open = null; pcs = null } }
         }
         HorizontalDivider()
-        problem?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
+        // Sin conexión ya lo dice el aviso de arriba: una sola vez.
+        problem?.takeUnless { offline }?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
         when {
             shown != null -> Conversation(repository, shown)
             else -> Column(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp)) {
@@ -217,20 +231,19 @@ private fun Conversation(repository: CoreRepository, pc: LinkedPc) {
                     )
                     pcMessageNote(texts.locale, message)?.let { note ->
                         Text(note.text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (note.choose) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for (session in pc.sessions) OutlinedButton({ run { repository.core().assignPcMessage(pc.id, message.id, session.sessionId) } }) { Text(session.name) }
-                        }
+                        if (note.choose) Reassign(pc, message) { session -> run { repository.core().assignPcMessage(pc.id, message.id, session) } }
                     }
                 }
             }
         }
         problem?.let { Text(it, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error) }
+        // A quién va el siguiente mensaje. Sin ninguna marcada, lo decide cac.
         if (pc.sessions.size > 1) {
-            FlowRow(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                Text(texts["common:pc.to"], style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 for (session in pc.sessions) {
-                    TextButton({ target = if (target == session.sessionId) null else session.sessionId }) {
-                        Text((if (target == session.sessionId) "✓ @" else "@") + session.name)
-                    }
+                    val chosen = target == session.sessionId
+                    FilterChip(chosen, { target = if (chosen) null else session.sessionId }, { Text(session.name) }, shape = ControlShape)
                 }
             }
         }
@@ -247,6 +260,35 @@ private fun Conversation(repository: CoreRepository, pc: LinkedPc) {
                 },
                 enabled = !sending && draft.isNotBlank(),
             ) { Icon(painterResource(R.drawable.ic_send), texts["common:pc.send"], Modifier.size(22.dp)) }
+        }
+    }
+}
+
+/**
+ * What can be done with a message nobody is working on. When cac could not tell
+ * whom it is for, the sessions are the answer and are all in sight; when it is
+ * already with one, moving it is the exception and waits behind its own name.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Reassign(pc: LinkedPc, message: PcMessage, give: (String) -> Unit) {
+    val texts = LocalTexts.current
+    if (message.state == "choose") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (session in pc.sessions) OutlinedButton({ give(session.sessionId) }, shape = ControlShape) { Text(session.name) }
+        }
+        return
+    }
+    val others = pc.sessions.filter { it.name != message.sessionName }
+    if (others.isEmpty()) return
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton({ open = true }) { Text(texts["common:pc.moveTo"]) }
+        DropdownMenu(open, { open = false }) {
+            for (session in others) DropdownMenuItem({ Text(session.name) }, {
+                open = false
+                give(session.sessionId)
+            })
         }
     }
 }
