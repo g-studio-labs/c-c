@@ -10,7 +10,7 @@ final class KeychainStorage: SecureStorage {
     private let service: String
     private let accessGroup: String?
 
-    init(service: String = "dev.guzstudio.cac.core", accessGroup: String? = nil) {
+    init(service: String = "dev.gstudio.cac.core", accessGroup: String? = nil) {
         self.service = service
         self.accessGroup = accessGroup
     }

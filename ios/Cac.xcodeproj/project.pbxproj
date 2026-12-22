@@ -351,7 +351,7 @@
 					"-framework",
 					SystemConfiguration,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.guzstudio.cac;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gstudio.cac;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 			};
@@ -380,7 +380,7 @@
 					"-framework",
 					SystemConfiguration,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.guzstudio.cac;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gstudio.cac;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 			};
@@ -392,7 +392,7 @@
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.guzstudio.cac.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gstudio.cac.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Cac.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Cac";
 			};
@@ -404,7 +404,7 @@
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.guzstudio.cac.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gstudio.cac.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Cac.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Cac";
 			};
@@ -415,7 +415,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.guzstudio.cac.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gstudio.cac.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				TEST_TARGET_NAME = Cac;
 			};
@@ -426,7 +426,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.guzstudio.cac.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gstudio.cac.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				TEST_TARGET_NAME = Cac;
 			};
