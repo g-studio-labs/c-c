@@ -61,6 +61,7 @@ pub mod org_github;
 pub mod org_integrations;
 pub mod org_skills;
 pub mod telemetry_config;
+pub mod linked_pc;
 pub mod list_board;
 pub mod org_meetings;
 pub mod orgs;
@@ -465,3 +466,5 @@ mod tests {
         assert_eq!(dependency_names(manifest), ["serde", "tauri", "gtk"]);
     }
 }
+
+pub use linked_pc::{parse_pc_qr, pc_message_note, pc_status_line, LinkedPc, PcAccess, PcClaim, PcLinkAttempt, PcLinkState, PcLinkTicket, PcMessage, PcNote, PcPhone, PcQr, PcSessionRow};

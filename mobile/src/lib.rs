@@ -6,6 +6,7 @@
 
 mod error;
 mod host;
+mod linked_pc;
 mod text;
 
 use std::future::Future;
@@ -16,6 +17,7 @@ use tokio::runtime::Runtime;
 
 pub use error::CacError;
 pub use host::{CoreListener, HostError, SecureStorage};
+pub use linked_pc::*;
 pub use text::*;
 
 use host::Host;
