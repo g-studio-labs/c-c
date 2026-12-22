@@ -943,12 +943,12 @@ impl Requests {
         });
         if reload {
             let requests = self.core.requests();
-            tokio::spawn(async move { requests.closed_page(true).await });
+            crate::rt::spawn(async move { requests.closed_page(true).await });
         }
         let unknown = here.as_ref().is_some_and(|org| !self.data().policy.contains_key(org));
         if unknown {
             let requests = self.core.requests();
-            tokio::spawn(async move { requests.refresh_policy().await });
+            crate::rt::spawn(async move { requests.refresh_policy().await });
         }
     }
 
@@ -1562,17 +1562,17 @@ impl Requests {
         match event.event.as_str() {
             "request:created" | "request:updated" => {
                 let requests = self.core.requests();
-                tokio::spawn(async move { requests.open_changed().await });
+                crate::rt::spawn(async move { requests.open_changed().await });
             }
             "request:answered" | "request:withdrawn" => {
                 let code = serde_json::from_str::<OpenAsk>(&event.data).map(|ask| ask.code.to_lowercase()).unwrap_or_default();
                 let requests = self.core.requests();
-                tokio::spawn(async move { requests.closed_elsewhere(code).await });
+                crate::rt::spawn(async move { requests.closed_elsewhere(code).await });
             }
             "request:open" => {
                 let Ok(ask) = serde_json::from_str::<OpenAsk>(&event.data) else { return };
                 let requests = self.core.requests();
-                tokio::spawn(async move { requests.open_asked(ask).await });
+                crate::rt::spawn(async move { requests.open_asked(ask).await });
             }
             _ => {}
         }

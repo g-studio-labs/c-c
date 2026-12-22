@@ -182,7 +182,7 @@ impl Overview {
         let turn = self.core.inner.overview_reads.fetch_add(1, Ordering::SeqCst) + 1;
         let platform = servers.then(|| {
             let core = self.core.clone();
-            tokio::spawn(async move { core.platform().refresh().await })
+            crate::rt::spawn(async move { core.platform().refresh().await })
         });
         let (reports_path, tasks_path) = (format!("/api/v1/reports/?limit={PAGE}&orgId={org_id}"), format!("/api/v1/tasks/?limit={PAGE}&orgId={org_id}"));
         let (pins_path, working_path) = (format!("/api/v1/pins/?orgId={org_id}"), format!("/api/v1/pins/working-now?orgId={org_id}"));
@@ -235,8 +235,8 @@ impl Overview {
         }
         let turn = self.core.inner.overview_reloads.fetch_add(1, Ordering::SeqCst) + 1;
         let overview = self.core.overview();
-        tokio::spawn(async move {
-            tokio::time::sleep(COALESCE).await;
+        crate::rt::spawn(async move {
+            crate::rt::sleep(COALESCE).await;
             if overview.core.inner.overview_reloads.load(Ordering::SeqCst) == turn && overview.data().state.on_screen {
                 overview.read(false).await;
             }

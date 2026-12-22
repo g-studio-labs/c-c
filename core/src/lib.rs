@@ -5,11 +5,15 @@
 //! aquí, y cada plataforma sólo pinta y aporta lo suyo del sistema. El diseño
 //! entero está en cac, en la página «Diseño · Core en Rust compartido».
 
+#[cfg(all(target_arch = "wasm32", feature = "servers"))]
+compile_error!("the servers module is not part of the web: build cac-core with default-features = false");
+
 #[cfg(feature = "uniffi")]
 uniffi::setup_scaffolding!();
 
 pub mod account;
 pub mod app_link;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod browser_sign_in;
 pub mod ansi;
 pub mod image_zoom;
@@ -62,12 +66,19 @@ pub mod org_meetings;
 pub mod orgs;
 pub mod live;
 pub mod overview;
+#[cfg(feature = "servers")]
 pub mod platform;
+#[cfg(not(feature = "servers"))]
+#[path = "platform_off.rs"]
+pub mod platform;
+pub mod pkce;
 pub mod prefs;
 pub mod prose;
 pub mod request_links;
 pub mod requests;
+mod rt;
 pub mod search;
+#[cfg(feature = "servers")]
 pub mod server_summary;
 pub mod session;
 pub mod storage;
@@ -135,7 +146,9 @@ pub use doc_responses::{
     ShareOptions, ShareSees,
 };
 pub use doc_share::{share_spaces, shared_doc_link, shares_in_space, DocShare, DocShares, OrgDocShare, DOC_SHARE_TTLS, WAIT_CHUNK_SECONDS};
-pub use browser_sign_in::{challenge_of, pkce_pair, random_state, BrowserDevice, BrowserSignIn, Loopback, LoopbackError};
+pub use pkce::{challenge_of, pkce_pair, random_state};
+#[cfg(not(target_arch = "wasm32"))]
+pub use browser_sign_in::{BrowserDevice, BrowserSignIn, Loopback, LoopbackError};
 pub use app_link::{app_link, app_route, launch_landing, web_url, AppLink, Landing, LinkOpened};
 pub use doc_links::{doc_link, heading_slug, DocJump, DocLink, DocLinkFailure};
 pub use doc_pages::{DocBacklink, DocBacklinkRow, DocPage, DocPageCrumb, DocPageItem, DocPageLink, DocPageRow, DocPageView};
@@ -177,6 +190,7 @@ pub use org_github::{
     bare_refs_enabled, docs_line, linkable_spaces, looks_like_repo, repo_suggestions, repo_visible, shown_repos, workflow_choices, GitHubInstallation, GitHubRepo, GitHubStatus, GitHubUnbound,
     RepoChange, RepoWorkflow,
 };
+#[cfg(feature = "servers")]
 pub use server_summary::{server_summary, ServerSummary};
 pub use org_basecamp::{assignable_members, ordered_projects, unmatched_people, BasecampAvailable, BasecampLinked, BasecampPerson, BasecampStatus};
 pub use telemetry_config::{form_errors as telemetry_form_errors, from_form as telemetry_from_form, leaf_paths as telemetry_leaf_paths, path_suggestions as telemetry_path_suggestions, to_form as telemetry_to_form, ConfigForm as TelemetryForm, FormError as TelemetryFormError, TelemetryConfig};
@@ -202,17 +216,27 @@ pub use wall::{
     audience_label, audience_text, comment_meta, comments_label, edit_payload, post_detail_meta, post_meta, post_payload, NewPost, PostAudience, PostKind, Wall, WallComment, WallPermissions,
     WallAttachment, WallPost, WallState, POST_BODY_MAX, POST_COMMENT_MAX, POST_TITLE_MAX,
 };
+#[cfg(not(feature = "servers"))]
+pub use platform::{Server, ServerHealth, ServerKind};
+pub use incidents::{IncidentServerRef, IncidentSummary};
+#[cfg(feature = "servers")]
 pub use platform::{
-    agent_base, agent_update_outcome, platform_sections, server_edit_phrase, server_permissions, server_tab_label, server_tabs, servers_of, Agent, AgentAction, AgentIdentity, AgentInstallOutcome, AgentInstallPhase, AgentJob, AgentNote, AgentWait, AGENT_VERSION_LATEST, DeployableSummary, IncidentServerRef, IncidentSummary, ProvisioningRun, ServerOverview, ServerTab, AGENT_VERSION_DEPLOYS, AgentStream, Platform, PlatformSection, PlatformState, Server, ServerEditError, ServerField, ServerForm, ServerHealth, ServerKind, ServerPermissions,
+    agent_base, agent_update_outcome, platform_sections, server_edit_phrase, server_permissions, server_tab_label, server_tabs, servers_of, Agent, AgentAction, AgentIdentity, AgentInstallOutcome, AgentInstallPhase, AgentJob, AgentNote, AgentWait, AGENT_VERSION_LATEST, DeployableSummary, ProvisioningRun, ServerOverview, ServerTab, AGENT_VERSION_DEPLOYS, AgentStream, Platform, PlatformSection, PlatformState, Server, ServerEditError, ServerField, ServerForm, ServerHealth, ServerKind, ServerPermissions,
     AGENT_TIMEOUT, PASS_MARGIN, PROBE_TIMEOUT, filter_services, LogLine, LogStatus, ServiceHealth, ServiceLogs, ServiceReplicas, SwarmService, LOG_LINES_KEPT, cpu_load, format_bytes, mem_load, stats_view, cert_warns, cluster_status, days_until, route_links, workloads_failing_first, ClusterBadge, ClusterStatus, Integration, IntegrationForm, INTEGRATION_KINDS, K8sCert, K8sDatastore, K8sGateway, K8sHealth, K8sHub, K8sNode, K8sRoute, K8sRoutes, K8sWorkload, CERT_WARN_DAYS, ContainerStats, Load, StatsColumn, StatsSort, StatsView, SwarmNode,
     append_rows, env_import_rows, env_of, envs_in, label_to_name, merge_build_args, ref_problems, valid_secret_name, valid_secret_ref, RefProblem, SecretRefRow, SecretRotation, SecretUsage, SecretsState,
     commit_pick, infer_owner_repo, repo_of_deployable, CommitPick, CommitRow, ci_notice_step, guess_environment, is_sha, repo_from_image, runs_commit, short_ref, short_service_name, uses_short_sha, CiKey, CiNotify, DeployStatus, Deployable, DeployableSettings, Deployment, DeploysState, ImageBuild, NewDeployable, RepoCommit, AGENT_VERSION_BUILDS, AGENT_VERSION_MIGRATES, LIST_PREVIEW, SECRETS_ENTRYPOINT_SNIPPET,
 };
+#[cfg(feature = "servers")]
 pub use platform::activity::*;
+#[cfg(feature = "servers")]
 pub use platform::users::*;
+#[cfg(feature = "servers")]
 pub use platform::diagnostics::*;
+#[cfg(feature = "servers")]
 pub use platform::provision::*;
+#[cfg(feature = "servers")]
 pub use platform::provision_run::*;
+#[cfg(feature = "servers")]
 pub use platform::{detect_databases, is_age_public_key, Backup, BackupEngine, BackupKind, BackupRecipient, BackupStatus, BackupTarget, BackupTargetForm, BackupsState, BackupsStatus, DetectedDatabase, DEFAULT_BACKUP_TIMEZONE};
 pub use ansi::{ansi_spans, AnsiColor, AnsiSpan};
 pub use prose::prose_for_painting;
@@ -222,13 +246,13 @@ pub use requests::{
     RequestTask, Requests, RequestsElsewhere, RequestsState, Screenshot,
 };
 pub use prefs::{first_spoken, folds_panel, is_dark, mutes_call, opens_note_search, opens_search, rail_slot, unread_step, shortcut_text, KeysHeld, ThemePreference, WorkLayout};
-pub use session::Session;
+pub use session::{Session, SESSION_KEY};
 pub use tree::{
     can_edit_tree, clean_node_name, clean_space_key, MAX_SPACE_KEY, SPACE_COLORS, delete_notice, drop_body, find_list, list_step_body, node_menu, space_choices, tree_edit_phrase, DeleteNotice, DropWhere, NodeAction, TreeEditError, MAX_NODE_NAME,
 };
 pub use tree::{doc_key, find_folder, list_pinned_line, folder_list_ids, node_name, DocMark, FolderTree, ListSummary, SpacePerson, SpaceTree, Tree, TreeState};
 pub use tree_rows::{filter_tree, tree_rows, tree_rows_matching, TreeRow};
-pub use storage::{FileStorage, Storage};
+pub use storage::{FileStorage, RefreshTurn, RefreshTurnFuture, SharedStorage, Storage};
 pub use stream::{backoff, parse_frame, Connection, ConnectionState, FrameBuffer, ServerEvent, Stream};
 pub use task::{
     can_transition, canonical_priority, canonical_status, clean_verdict_block, due_instant, flow_for, new_task_body, open_subtasks_block, patch_body,
@@ -343,6 +367,8 @@ pub(crate) struct Inner {
     pub(crate) storage: Arc<dyn Storage>,
     pub(crate) listener: Arc<dyn Listener>,
     pub(crate) held: Mutex<Option<session::Held>>,
+    /// The pair in hand could not be stored: see `Core::follow_storage`.
+    pub(crate) unsaved: std::sync::atomic::AtomicBool,
     /// El turno para renovar la sesión: ver `Core::refresh`.
     pub(crate) refreshing: tokio::sync::Mutex<()>,
     pub(crate) my_work: Mutex<MyWorkState>,
@@ -359,7 +385,7 @@ pub(crate) struct Inner {
     pub(crate) notes: Mutex<notes::NotesData>,
     /// Cuándo se leyó del servidor el documento abierto: ver
     /// `Docs::came_back`.
-    pub(crate) doc_read_at: Mutex<Option<std::time::Instant>>,
+    pub(crate) doc_read_at: Mutex<Option<crate::rt::Instant>>,
     /// Cuántos guardados de documentación han salido bien: una lectura que
     /// se pidió antes de uno y llega después trae lo de antes, y no cuenta.
     pub(crate) doc_saves: std::sync::atomic::AtomicU64,
@@ -415,12 +441,15 @@ pub(crate) struct Inner {
     /// Qué carga del chat de la llamada es la vigente: una respuesta que
     /// vuelve después de otra más nueva no pisa la lista.
     pub(crate) call_chat_turn: std::sync::atomic::AtomicU64,
+    #[cfg(feature = "servers")]
     pub(crate) platform: Mutex<platform::PlatformData>,
     /// Pone en fila los cambios de Plataforma con su aviso: ver
     /// `Platform::change`.
+    #[cfg(feature = "servers")]
     pub(crate) platform_order: Mutex<()>,
     /// Los pases para hablar con los agentes, por servidor: ver
     /// `platform::agent`.
+    #[cfg(feature = "servers")]
     pub(crate) agent_passes: Mutex<platform::agent::AgentPasses>,
 }
 
@@ -438,6 +467,7 @@ impl Core {
                 storage,
                 listener,
                 held: Mutex::new(None),
+                unsaved: std::sync::atomic::AtomicBool::new(false),
                 refreshing: tokio::sync::Mutex::new(()),
                 my_work: Mutex::new(MyWorkState::default()),
                 brief_asked_on: Mutex::new(None),
@@ -479,8 +509,11 @@ impl Core {
                 occupancy_turn: std::sync::atomic::AtomicU64::new(0),
                 ring_turn: std::sync::atomic::AtomicU64::new(0),
                 call_chat_turn: std::sync::atomic::AtomicU64::new(0),
+                #[cfg(feature = "servers")]
                 platform: Mutex::new(platform::PlatformData::default()),
+                #[cfg(feature = "servers")]
                 platform_order: Mutex::new(()),
+                #[cfg(feature = "servers")]
                 agent_passes: Mutex::new(platform::agent::AgentPasses::default()),
             }),
         };

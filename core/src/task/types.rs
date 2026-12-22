@@ -140,6 +140,7 @@ pub struct TaskStatus {
 /// Espejo de `domain.TaskTag`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct TaskTag {
     pub id: String,

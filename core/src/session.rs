@@ -15,17 +15,23 @@
 //!   pudo mirar, y echar a alguien por eso convierte un hipo de la base en un
 //!   cierre masivo;
 //! - el par nuevo se guarda **antes** de usarse.
+//!
+//! When several cores share one storage (two tabs), what is stored may be
+//! newer than what is in hand. They renew one at a time and each reads the
+//! storage again before asking (`Storage::shared`, `Core::follow_storage`).
+
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
-use std::time::Duration;
-
+use crate::storage::RefreshTurn;
 use crate::transport::{self, RawReply, RawRequest, Reply, Request};
 use crate::Core;
 
 /// La clave bajo la que se guarda la sesión en el `Storage`.
-const STORAGE_KEY: &str = "session";
+pub const SESSION_KEY: &str = "session";
 
 /// El plazo de un fichero. El de una llamada normal está pensado para JSON
 /// pequeño y cortaría treinta megas a medio subir; éste es la ventana que el
@@ -40,6 +46,7 @@ const DOWNLOAD_STALL: Duration = Duration::from_secs(60);
 /// Quién está dentro. Espejo de `domain.Session` del backend.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
     pub id: String,
@@ -63,7 +70,7 @@ pub struct Session {
 }
 
 /// Lo que el core tiene en la mano y lo que guarda: la sesión y su par.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Held {
     pub session: Session,
@@ -96,6 +103,19 @@ pub(crate) struct AuthData {
 struct RefreshData {
     access_token: String,
     refresh_token: String,
+}
+
+/// Whether an access token says it is past its time. One that cannot be read
+/// has not: the server decides, as always.
+fn has_expired(access_token: &str) -> bool {
+    #[derive(Deserialize)]
+    struct Claims {
+        exp: i64,
+    }
+    let claims = access_token.split('.').nth(1).and_then(crate::pkce::from_base64url);
+    claims
+        .and_then(|raw| serde_json::from_slice::<Claims>(&raw).ok())
+        .is_some_and(|claims| claims.exp <= chrono::Utc::now().timestamp())
 }
 
 /// La etiqueta de error que trae un cuerpo, si la trae.
@@ -158,7 +178,7 @@ pub(crate) fn data_or_default<T: for<'de> Deserialize<'de> + Default>(reply: &Re
 impl Core {
     /// Lo guardado en el arranque, si lo hay y se deja leer.
     pub(crate) fn load_held(&self) -> Option<Held> {
-        let raw = self.inner.storage.get(STORAGE_KEY)?;
+        let raw = self.inner.storage.get(SESSION_KEY)?;
         serde_json::from_str(&raw).ok()
     }
 
@@ -173,14 +193,28 @@ impl Core {
     /// arrancando con un refresh que ya no vale.
     fn keep(&self, held: Held) -> Result<(), ApiError> {
         let raw = serde_json::to_string(&held).map_err(|e| ApiError::Storage(e.to_string()))?;
-        let stored = self.inner.storage.set(STORAGE_KEY, &raw).map_err(ApiError::Storage);
+        let stored = self.inner.storage.set(SESSION_KEY, &raw).map_err(ApiError::Storage);
+        self.inner.unsaved.store(stored.is_err(), Ordering::SeqCst);
         *self.inner.held.lock().expect("held lock") = Some(held);
         stored
     }
 
     fn forget(&self) {
-        self.inner.storage.remove(STORAGE_KEY);
+        self.inner.storage.remove(SESSION_KEY);
+        self.drop_session();
+    }
+
+    /// Nobody is in any more, here. What is stored is left alone: if it was
+    /// another tab that left, someone may already be coming in there.
+    fn drop_session(&self) {
         *self.inner.held.lock().expect("held lock") = None;
+        self.inner.unsaved.store(false, Ordering::SeqCst);
+        self.clear_person();
+        self.inner.listener.session_changed(None);
+    }
+
+    /// Nothing of the person who was in stays for the next one.
+    fn clear_person(&self) {
         // Sin sesión no hay stream: el que hubiera se retira en su próximo turno.
         self.stream().stop();
         self.counters().clear();
@@ -197,7 +231,37 @@ impl Core {
         self.chat().clear();
         self.voice().clear();
         self.org_skills().clear();
-        self.inner.listener.session_changed(None);
+    }
+
+    /// Takes what another core left in the shared storage: a renewed pair,
+    /// someone who came in, or that they left. Does nothing when this process
+    /// is the only one writing.
+    ///
+    /// Also for whoever hears that the storage changed (the browser's
+    /// `storage` event): that is how a tab learns of the others.
+    pub fn follow_storage(&self) {
+        // A pair that could not be stored exists only here: what is stored is
+        // the spent one before it, and taking it would be presenting a
+        // rotated refresh.
+        if self.inner.storage.shared().is_none() || self.inner.unsaved.load(Ordering::SeqCst) {
+            return;
+        }
+        let (before, stored) = (self.held(), self.load_held());
+        let Some(stored) = stored else {
+            if before.is_some() {
+                self.drop_session();
+            }
+            return;
+        };
+        if before.as_ref() == Some(&stored) {
+            return;
+        }
+        if before.is_some_and(|before| before.session.id != stored.session.id) {
+            self.clear_person();
+        }
+        let session = stored.session.clone();
+        *self.inner.held.lock().expect("held lock") = Some(stored);
+        self.inner.listener.session_changed(Some(session));
     }
 
     /// Con qué servidor habla, sin barra final.
@@ -259,9 +323,28 @@ impl Core {
         Ok(true)
     }
 
+    /// The same, when several cores may be adopting at once: two tabs opened
+    /// right after an update read the same old pair, and the slower one would
+    /// store it over the one the first already renewed.
+    ///
+    /// `read` is only called with the turn in hand and nobody in.
+    pub async fn adopt_legacy_session_with(&self, read: impl FnOnce() -> Option<(Session, String, String)>) -> Result<bool, ApiError> {
+        let _turn = self.refresh_turn().await;
+        self.follow_storage();
+        if self.held().is_some() {
+            return Ok(false);
+        }
+        match read() {
+            Some((session, access_token, refresh_token)) => self.adopt_legacy_session(session, access_token, refresh_token),
+            None => Ok(false),
+        }
+    }
+
     /// Los datos de la persona cambiaron (vienen de `/auth/me`); el par sigue.
     pub fn update_session(&self, session: Session) -> Result<(), ApiError> {
-        let Some(held) = self.held() else { return Ok(()) };
+        // Storing it writes the pair too: not over a newer one.
+        self.follow_storage();
+        let Some(held) = self.held().filter(|held| held.session.id == session.id) else { return Ok(()) };
         let result = self.keep(Held { session: session.clone(), ..held });
         self.inner.listener.session_changed(Some(session));
         result
@@ -287,6 +370,8 @@ impl Core {
         if self.docs().held_back(crate::doc_edit::DocLeave::LogOut) || self.notes().held_back(crate::notes::NoteLeave::LogOut) {
             return;
         }
+        // The refresh to revoke is the latest one.
+        self.follow_storage();
         if let Some(held) = self.held() {
             let _ = self
                 .send("POST", "/api/v1/auth/logout", None, Some(&held.refresh_token))
@@ -317,12 +402,18 @@ impl Core {
         auth: bool,
     ) -> Result<Reply, ApiError> {
         let token = if auth { self.access_token() } else { None };
+        let who = self.session().map(|session| session.id);
         let reply = self.send(method, path, body.clone(), token.as_deref()).await?;
 
         if auth && reply.status >= 400 && error_code(&reply.body) == "expired-token" {
             let Some(fresh) = self.refresh(token).await else {
                 return Err(ApiError::SessionExpired);
             };
+            // Someone else came in meanwhile (in another tab, too): this was
+            // never their request.
+            if self.session().map(|session| session.id) != who {
+                return Err(ApiError::SessionExpired);
+            }
             return self.send(method, path, body, Some(&fresh)).await;
         }
         Ok(reply)
@@ -380,6 +471,13 @@ impl Core {
         self.refresh(self.access_token()).await
     }
 
+    /// The turn among every core on this storage; `None` when there is only
+    /// this one.
+    async fn refresh_turn(&self) -> Option<RefreshTurn> {
+        let turn = self.inner.storage.shared().map(|shared| shared.refresh_turn())?;
+        Some(turn.await)
+    }
+
     /// Renueva el par, una sola vez aunque lo pidan muchos a la vez.
     ///
     /// `stale` es el token con el que falló quien llama. Si al conseguir el
@@ -393,6 +491,24 @@ impl Core {
             return Some(held.access_token);
         }
 
+        // Lo mismo entre pestañas: con el turno de todas, se mira lo guardado
+        // antes de gastar un refresh que otra quizá ya rotó.
+        let turn = self.refresh_turn().await;
+        let held = if turn.is_some() {
+            self.follow_storage();
+            // Otra persona, o nadie: la llamada que falló no es suya, y
+            // repetirla con su token sería hacerla en su nombre.
+            let now = self.held().filter(|now| now.session.id == held.session.id)?;
+            // One that has expired meanwhile is no answer: a tab that slept
+            // for hours next to another that slept too.
+            if now.access_token != held.access_token && !has_expired(&now.access_token) {
+                return Some(now.access_token);
+            }
+            now
+        } else {
+            held
+        };
+
         let reply = self
             .send("POST", "/api/v1/auth/refresh", None, Some(&held.refresh_token))
             .await
@@ -401,6 +517,10 @@ impl Core {
         // Mientras viajaba, alguien pudo dejar un par nuevo en la mano (cambiar
         // la contraseña revoca el de antes y devuelve otro): la respuesta es
         // del par viejo, y ni un 401 ni un par rotado de él pisan el nuevo.
+        if turn.is_some() {
+            self.follow_storage();
+            self.held().filter(|now| now.session.id == held.session.id)?;
+        }
         if let Some(now) = self.held().filter(|now| now.refresh_token != held.refresh_token) {
             return Some(now.access_token);
         }
@@ -602,12 +722,16 @@ impl Core {
     /// para citarlo necesita saber con qué dirección quedó.
     pub(crate) async fn upload<T: for<'de> Deserialize<'de>>(&self, path: &str, content_type: &str, body: Vec<u8>) -> Result<T, ApiError> {
         let token = self.access_token();
+        let who = self.session().map(|session| session.id);
         let reply = self.send_file("POST", path, Some(content_type), Some(body.clone()), token.as_deref()).await?;
         let expired = reply.status >= 400 && error_code(&String::from_utf8_lossy(&reply.body)) == "expired-token";
         let reply = if expired {
             let Some(fresh) = self.refresh(token).await else {
                 return Err(ApiError::SessionExpired);
             };
+            if self.session().map(|session| session.id) != who {
+                return Err(ApiError::SessionExpired);
+            }
             self.send_file("POST", path, Some(content_type), Some(body), Some(&fresh)).await?
         } else {
             reply

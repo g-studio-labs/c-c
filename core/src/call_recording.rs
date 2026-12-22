@@ -265,9 +265,9 @@ impl Voice {
         }
         self.change(|state| state.recordings_rev += 1);
         if scope(&self.state()).is_some_and(|scope| scope.is(&status)) {
-            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            if crate::rt::can_spawn() {
                 let voice = self.core.voice();
-                runtime.spawn(async move { voice.load_recording_policy().await });
+                crate::rt::spawn(async move { voice.load_recording_policy().await });
             }
         }
     }

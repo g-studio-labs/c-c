@@ -15,11 +15,11 @@ impl Core {
         self.stream().start();
         // Los pedidos no son de una organización: una vez, aparte.
         let requests = self.requests();
-        tokio::spawn(async move { requests.refresh().await });
+        crate::rt::spawn(async move { requests.refresh().await });
         // El muro, una vez: el punto de «nuevo» de su fila no espera a que se
         // abra comunicación.
         let wall = self.wall();
-        tokio::spawn(async move { wall.refresh().await });
+        crate::rt::spawn(async move { wall.refresh().await });
         self.orgs().load().await;
         self.load_current_org().await;
     }
@@ -86,7 +86,7 @@ impl Core {
         // quien todavía no es de ninguna hay que enseñarle sus invitaciones.
         let counters = {
             let (core, org_id) = (self.clone(), org_id.clone());
-            tokio::spawn(async move { core.counters().load(org_id).await })
+            crate::rt::spawn(async move { core.counters().load(org_id).await })
         };
         let Some(org_id) = org_id else {
             let _ = counters.await;
@@ -96,12 +96,12 @@ impl Core {
         // adelantos mientras llegan.
         let comms = {
             let core = self.clone();
-            tokio::spawn(async move { core.comms().load().await })
+            crate::rt::spawn(async move { core.comms().load().await })
         };
         // «Mi trabajo» en su propia tarea, para que no espere al árbol.
         let my_work = {
             let (core, org_id) = (self.clone(), org_id.clone());
-            tokio::spawn(async move { core.my_work().load(Some(org_id)).await })
+            crate::rt::spawn(async move { core.my_work().load(Some(org_id)).await })
         };
         // Las marcas después del árbol: son de él, y `load` las vacía al
         // cambiar de organización.

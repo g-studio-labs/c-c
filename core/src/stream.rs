@@ -8,15 +8,18 @@
 //! abierta antes de salir hacia la plataforma.
 
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::Core;
+use crate::rt::Instant;
+use crate::transport::{open_events, Chunks};
 
 /// En qué está la conexión con el servidor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "lowercase")]
 pub enum Connection {
     /// Nadie pidió el stream, o se paró.
@@ -31,6 +34,7 @@ pub enum Connection {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionState {
     pub status: Connection,
@@ -63,6 +67,7 @@ impl ConnectionState {
 /// Un evento del servidor, tal como llegó.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct ServerEvent {
     /// `task:move`, `report:new`…; `message` si vino sin nombre.
@@ -218,7 +223,7 @@ impl Stream {
     pub fn start(&self) {
         let turn = self.core.inner.stream_turn.fetch_add(1, Ordering::SeqCst) + 1;
         let stream = self.core.stream();
-        tokio::spawn(async move { stream.run(turn).await });
+        crate::rt::spawn(async move { stream.run(turn).await });
     }
 
     pub fn stop(&self) {
@@ -241,15 +246,8 @@ impl Stream {
             };
             self.set_since(Connection::Connecting, None, down_since);
 
-            let answer = self
-                .core
-                .inner
-                .http
-                .get(&url)
-                .header("Authorization", format!("Bearer {token}"))
-                .header("Accept", "text/event-stream")
-                .send()
-                .await;
+            let inner = &self.core.inner;
+            let answer = open_events(&inner.http, &url, &token, inner.config.request_timeout).await;
             if !self.current(turn) {
                 return;
             }
@@ -287,23 +285,24 @@ impl Stream {
                 }
                 Err(error) => {
                     let since = *down_since.get_or_insert_with(Instant::now);
-                    self.set_since(Connection::Down, Some(error.to_string()), Some(since));
+                    self.set_since(Connection::Down, Some(error), Some(since));
                 }
             }
 
             was_down = true;
-            tokio::time::sleep(backoff(base, attempt)).await;
+            crate::rt::sleep(backoff(base, attempt)).await;
             attempt = attempt.saturating_add(1);
         }
     }
 
     /// Lee hasta que el stream acaba, se queda callado demasiado, o deja de
     /// ser el vigente (`None`).
-    async fn read(&self, mut response: reqwest::Response, turn: u64) -> Option<String> {
+    async fn read(&self, response: reqwest::Response, turn: u64) -> Option<String> {
         let silence = self.core.inner.config.stream_silence;
+        let mut chunks = Chunks::of(response);
         let mut buffer = FrameBuffer::default();
         loop {
-            let next = tokio::time::timeout(silence, response.chunk()).await;
+            let next = crate::rt::timeout(silence, chunks.next()).await;
             if !self.current(turn) {
                 return None;
             }
@@ -316,7 +315,7 @@ impl Stream {
                 Ok(Err(error)) => return Some(error.to_string()),
                 Ok(Ok(Some(chunk))) => chunk,
             };
-            for event in buffer.push(&chunk) {
+            for event in buffer.push(chunk.as_ref()) {
                 self.dispatch(event);
             }
         }
@@ -326,7 +325,7 @@ impl Stream {
     /// nuevo lo que hay en pantalla.
     fn catch_up(&self) {
         let core = self.core.clone();
-        tokio::spawn(async move {
+        crate::rt::spawn(async move {
             let work = core.my_work();
             let state = work.state();
             if state.loaded_key.is_some() {
@@ -339,44 +338,42 @@ impl Stream {
         });
         // Los contadores aparte, para que no esperen a «Mi trabajo».
         let core = self.core.clone();
-        tokio::spawn(async move { core.counters().refresh().await });
+        crate::rt::spawn(async move { core.counters().refresh().await });
         // Y las últimas líneas de los canales: lo que se dijo durante el
         // corte no llegó por evento.
         let core = self.core.clone();
-        tokio::spawn(async move { core.comms().load().await });
+        crate::rt::spawn(async move { core.comms().load().await });
         // Y la conversación que se tiene delante: el stream no repite lo que
         // se dijo mientras no estaba.
         let core = self.core.clone();
-        tokio::spawn(async move { core.chat().refresh().await });
+        crate::rt::spawn(async move { core.chat().refresh().await });
         // Y los servidores, si se están mirando: su estado no llega por
         // evento.
         let core = self.core.clone();
-        tokio::spawn(async move {
-            if core.platform().state().on_screen {
-                core.platform().refresh().await;
-            }
+        crate::rt::spawn(async move {
+            core.platform().catch_up().await;
         });
         // Y la bandeja, si se ha mirado.
         let core = self.core.clone();
-        tokio::spawn(async move { core.inbox().refresh().await });
+        crate::rt::spawn(async move { core.inbox().refresh().await });
         // Y los pedidos de los agentes: un pedido nuevo sólo llega por evento.
         let core = self.core.clone();
-        tokio::spawn(async move { core.requests().refresh().await });
+        crate::rt::spawn(async move { core.requests().refresh().await });
         // Y el muro y el resumen: lo publicado y lo cambiado durante el corte
         // no llegó por evento.
         let core = self.core.clone();
-        tokio::spawn(async move { core.wall().refresh().await });
+        crate::rt::spawn(async move { core.wall().refresh().await });
         let core = self.core.clone();
-        tokio::spawn(async move { core.overview().refresh().await });
+        crate::rt::spawn(async move { core.overview().refresh().await });
         // A brief built during the gap only came as an event.
         let core = self.core.clone();
-        tokio::spawn(async move { core.my_work().reload_brief().await });
+        crate::rt::spawn(async move { core.my_work().reload_brief().await });
         // Y quien llamó a la puerta de la reunión en la que estás.
         let core = self.core.clone();
-        tokio::spawn(async move { core.voice().load_lobby().await });
+        crate::rt::spawn(async move { core.voice().load_lobby().await });
         // Y lo que se dijo en el chat de la llamada mientras no estaba.
         let core = self.core.clone();
-        tokio::spawn(async move { core.voice().load_chat().await });
+        crate::rt::spawn(async move { core.voice().load_chat().await });
     }
 
     /// Un evento que llegó por otro camino que este stream: un push al
@@ -393,13 +390,13 @@ impl Stream {
             let today = chrono::Local::now().date_naive();
             if self.core.my_work().day_turned(today) {
                 let core = self.core.clone();
-                tokio::spawn(async move { core.my_work().new_day(today).await });
+                crate::rt::spawn(async move { core.my_work().new_day(today).await });
             }
             return;
         }
         if event.event == "brief:ready" {
             let core = self.core.clone();
-            tokio::spawn(async move { core.my_work().reload_brief().await });
+            crate::rt::spawn(async move { core.my_work().reload_brief().await });
         }
         if let Some(kind) = event.event.strip_prefix("task:") {
             let task_id = serde_json::from_str::<TaskEvent>(&event.data).ok().and_then(|e| e.task_id);
@@ -410,7 +407,7 @@ impl Stream {
                 } else {
                     self.core.my_work().task_event(&task_id, kind == "new");
                     let core = self.core.clone();
-                    tokio::spawn(async move { core.tasks().task_event(&task_id).await });
+                    crate::rt::spawn(async move { core.tasks().task_event(&task_id).await });
                 }
             }
         }

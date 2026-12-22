@@ -25,7 +25,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use chrono::{DateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
@@ -35,6 +35,7 @@ use crate::comms_wire::{ChatLatest, ChatMessageEvent, DmReadEvent, DmSummary, Pe
 use crate::counters::{count_badge, RAIL_CAP};
 use crate::error::ApiError;
 use crate::mywork::filter::fold;
+use crate::rt::Instant;
 use crate::stream::ServerEvent;
 use crate::texts::Locale;
 use crate::tree::SpaceTree;
@@ -328,7 +329,7 @@ impl Comms {
     pub async fn load(&self) {
         let following = {
             let core = self.core.clone();
-            tokio::spawn(async move { core.get_list::<String>("/api/v1/chat/following").await })
+            crate::rt::spawn(async move { core.get_list::<String>("/api/v1/chat/following").await })
         };
         self.load_latest().await;
         if let Ok(Ok(following)) = following.await {
@@ -435,8 +436,8 @@ impl Comms {
     fn reload_soon(&self) {
         let turn = self.core.inner.comms_reloads.fetch_add(1, Ordering::SeqCst) + 1;
         let comms = self.core.comms();
-        tokio::spawn(async move {
-            tokio::time::sleep(COALESCE).await;
+        crate::rt::spawn(async move {
+            crate::rt::sleep(COALESCE).await;
             if comms.core.inner.comms_reloads.load(Ordering::SeqCst) != turn {
                 return;
             }

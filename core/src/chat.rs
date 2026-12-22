@@ -486,7 +486,7 @@ impl Chat {
                 // aquí en la cabecera de un canal: una vez por organización.
                 if !self.core.comms().has_people() {
                     let comms = self.core.comms();
-                    tokio::spawn(async move { comms.load_people().await });
+                    crate::rt::spawn(async move { comms.load_people().await });
                 }
                 self.open(conversation).await;
             }
@@ -681,8 +681,8 @@ impl Chat {
     fn refresh_soon(&self) {
         let turn = self.core.inner.chat_reloads.fetch_add(1, Ordering::SeqCst) + 1;
         let chat = self.core.chat();
-        tokio::spawn(async move {
-            tokio::time::sleep(COALESCE).await;
+        crate::rt::spawn(async move {
+            crate::rt::sleep(COALESCE).await;
             if chat.core.inner.chat_reloads.load(Ordering::SeqCst) != turn {
                 return;
             }
@@ -755,7 +755,7 @@ impl Chat {
             // Si otra petición de antes ya iba en camino, `load_older` no
             // hizo nada: se le da un respiro en vez de dar la vuelta en vacío.
             if stalled {
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                crate::rt::sleep(Duration::from_millis(50)).await;
             }
         }
         self.data().open.as_ref().is_some_and(|open| open.messages.iter().any(|message| message.id == message_id))

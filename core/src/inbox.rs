@@ -696,8 +696,8 @@ impl Inbox {
     fn reload_soon(&self) {
         let turn = self.core.inner.inbox_reloads.fetch_add(1, Ordering::SeqCst) + 1;
         let inbox = self.core.inbox();
-        tokio::spawn(async move {
-            tokio::time::sleep(COALESCE).await;
+        crate::rt::spawn(async move {
+            crate::rt::sleep(COALESCE).await;
             if inbox.core.inner.inbox_reloads.load(Ordering::SeqCst) != turn {
                 return;
             }

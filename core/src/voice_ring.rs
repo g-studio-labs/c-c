@@ -173,8 +173,8 @@ impl Voice {
         }
         let voice = self.core.voice();
         let ring_for = self.core.inner.config.ring_for;
-        tokio::spawn(async move {
-            tokio::time::sleep(ring_for).await;
+        crate::rt::spawn(async move {
+            crate::rt::sleep(ring_for).await;
             if voice.core.inner.ring_turn.load(Ordering::SeqCst) == turn {
                 voice.change(|state| {
                     if let Some(outgoing) = state.outgoing.as_mut() {
@@ -249,8 +249,8 @@ impl Voice {
         let wait = until(&ring.expires_at);
         self.change(|state| state.incoming = Some(ring));
         let voice = self.core.voice();
-        tokio::spawn(async move {
-            tokio::time::sleep(wait).await;
+        crate::rt::spawn(async move {
+            crate::rt::sleep(wait).await;
             if voice.state().incoming.is_some_and(|ring| ring.ring_id == ring_id) {
                 voice.change(|state| state.incoming = None);
             }
@@ -364,7 +364,7 @@ impl Voice {
             "voice.moved" => {
                 if let Ok(moved) = serde_json::from_str::<Moved>(&event.data) {
                     let voice = self.core.voice();
-                    tokio::spawn(async move { voice.follow_move(moved).await });
+                    crate::rt::spawn(async move { voice.follow_move(moved).await });
                 }
             }
             _ => {}

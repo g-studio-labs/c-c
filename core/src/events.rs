@@ -14,6 +14,7 @@ use crate::notice::Announcement;
 use crate::org_skills::OrgSkillsState;
 use crate::overview::OverviewState;
 use crate::orgs::OrgsState;
+#[cfg(feature = "servers")]
 use crate::platform::PlatformState;
 use crate::requests::RequestsState;
 use crate::tree::TreeState;
@@ -92,6 +93,7 @@ pub trait Listener: Send + Sync {
 
     /// Plataforma cambió: llegaron los servidores, se entró en uno, o se
     /// cambió de organización.
+    #[cfg(feature = "servers")]
     fn platform_changed(&self, _state: PlatformState) {}
 
     /// La conexión con el servidor cambió: para el aviso de «sin conexión».

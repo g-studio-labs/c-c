@@ -3,6 +3,7 @@
 //! el backend (otro camino, mismo puerto): el servidor de la lista apunta a
 //! él. Cada prueba dice la rotura que atrapa, comprobada rompiendo el código
 //! (`/mutar`).
+#![cfg(feature = "servers")]
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

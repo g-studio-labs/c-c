@@ -21,11 +21,12 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::comms_wire::{ChatUnread, DmSummary};
+use crate::rt::Instant;
 use crate::stream::ServerEvent;
 use crate::Core;
 
@@ -324,7 +325,7 @@ impl Counters {
         // tarda o falla no retrasa los demás números.
         let loads = [Source::Notifications, Source::Channels, Source::Dms, Source::Servers, Source::Invitations].map(|source| {
             let counters = self.core.counters();
-            tokio::spawn(async move { counters.load_one(source).await })
+            crate::rt::spawn(async move { counters.load_one(source).await })
         });
         for load in loads {
             let _ = load.await;
@@ -383,8 +384,8 @@ impl Counters {
         let turns = &self.core.inner.counter_reloads[source as usize];
         let turn = turns.fetch_add(1, Ordering::SeqCst) + 1;
         let counters = self.core.counters();
-        tokio::spawn(async move {
-            tokio::time::sleep(COALESCE).await;
+        crate::rt::spawn(async move {
+            crate::rt::sleep(COALESCE).await;
             if counters.core.inner.counter_reloads[source as usize].load(Ordering::SeqCst) != turn {
                 return;
             }
@@ -431,6 +432,7 @@ impl Counters {
     /// Plataforma leyó los servidores (o sondeó a sus agentes): el número
     /// del riel sale de la misma lista que los puntos del panel, y no de otra
     /// pregunta que pudo contestar otra cosa.
+    #[cfg(feature = "servers")]
     pub(crate) fn servers_seen(&self, servers: &[crate::platform::Server]) {
         let rows = servers
             .iter()

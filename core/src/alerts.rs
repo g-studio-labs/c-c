@@ -239,7 +239,7 @@ impl Core {
         let Some(me) = self.session().map(|session| session.id) else { return };
         let core = self.clone();
         let event = event.clone();
-        tokio::spawn(async move {
+        crate::rt::spawn(async move {
             let prefs = core.notification_prefs().cached_or_load().await;
             if let Some(alert) = alert_for(&event, &me, prefs.as_ref()) {
                 core.inner.listener.alert(alert);

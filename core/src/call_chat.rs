@@ -208,7 +208,7 @@ impl Voice {
             return;
         }
         let core = self.core.clone();
-        tokio::spawn(async move { core.voice().load_chat().await });
+        crate::rt::spawn(async move { core.voice().load_chat().await });
     }
 }
 

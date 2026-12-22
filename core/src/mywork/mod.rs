@@ -537,8 +537,8 @@ impl MyWork {
         // cortarlo ahí dejaría la pantalla en «cargando» para siempre.
         let turn = self.core.inner.my_work_reloads.fetch_add(1, Ordering::SeqCst) + 1;
         let work = self.core.my_work();
-        tokio::spawn(async move {
-            tokio::time::sleep(COALESCE).await;
+        crate::rt::spawn(async move {
+            crate::rt::sleep(COALESCE).await;
             if work.core.inner.my_work_reloads.load(Ordering::SeqCst) != turn {
                 return;
             }

@@ -10,7 +10,6 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
-use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +19,7 @@ use crate::doc_header::DocInfo;
 use crate::doc_links::{DocJump, DocLinkFailure};
 use crate::doc_pages::{DocPageItem, DocPageView};
 use crate::repo_docs::{RepoDoc, RepoDocsGroup};
+use crate::rt::Instant;
 use crate::task::DecisionRef;
 
 use crate::mywork::day_and_month;
@@ -306,7 +306,7 @@ pub struct DocsState {
     /// Ya no está en el repo, o se apagaron sus docs.
     pub repo_failed: bool,
     /// Lo que ya mordió en este nodo, lo abierto primero (`incidents`).
-    pub incidents: Vec<crate::platform::IncidentSummary>,
+    pub incidents: Vec<crate::incidents::IncidentSummary>,
     /// Los incidentes desplegados, por id.
     pub incident_open: HashMap<String, bool>,
     /// Su cuerpo, traído al desplegarlos por primera vez.

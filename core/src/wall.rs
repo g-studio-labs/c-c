@@ -662,7 +662,7 @@ impl Wall {
         }
         let Some(id) = serde_json::from_str::<PostEvent>(&event.data).ok().and_then(|event| event.post_id) else { return };
         let (wall, kind) = (self.core.wall(), event.event.clone());
-        tokio::spawn(async move { wall.on_event(&kind, &id).await });
+        crate::rt::spawn(async move { wall.on_event(&kind, &id).await });
     }
 
     async fn on_event(&self, kind: &str, id: &str) {
@@ -715,8 +715,8 @@ impl Wall {
             return;
         }
         let wall = self.core.wall();
-        tokio::spawn(async move {
-            tokio::time::sleep(COALESCE).await;
+        crate::rt::spawn(async move {
+            crate::rt::sleep(COALESCE).await;
             let ids = std::mem::take(&mut wall.data().pending);
             for id in ids {
                 wall.refresh_one(&id).await;
