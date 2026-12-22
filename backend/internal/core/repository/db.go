@@ -3,6 +3,9 @@ package repository
 import (
 	"errors"
 	"fmt"
+	"io"
+	"log"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +15,7 @@ import (
 	lg "github.com/guz-studio/cac/backend/internal/core/logger"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 var DATABASE *gorm.DB
@@ -24,6 +28,18 @@ const (
 	// El servidor cuyo agente se autenticó. Ver middleware.AgentTokenMiddleware.
 	AgentServerContextKey contextKey = "agent-server"
 )
+
+// DBLogger is gorm's default one, except that slow and failed queries are
+// written with placeholders: their values are what people wrote (messages,
+// comments, emails) and more people read the logs than should read those.
+func DBLogger(out io.Writer) logger.Interface {
+	return logger.New(log.New(out, "\r\n", log.LstdFlags), logger.Config{
+		SlowThreshold:        200 * time.Millisecond,
+		LogLevel:             logger.Warn,
+		Colorful:             true,
+		ParameterizedQueries: true,
+	})
+}
 
 func DBConnection() {
 	dsn := GetEnv("DATABASE_URL", "")
@@ -49,7 +65,7 @@ func DBConnection() {
 
 	maxRetries := 10
 	for i := range maxRetries {
-		db, err = gorm.Open(postgres.Open(dsn), &gorm.Config{})
+		db, err = gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: DBLogger(os.Stdout)})
 		if err == nil {
 			break
 		}
