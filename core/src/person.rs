@@ -39,6 +39,8 @@ pub(crate) struct Person {
     /// El turno para cambiar etiquetas, personas o agentes de una tarea: ver
     /// `Tasks::change_list`.
     pub(crate) listing: tokio::sync::Mutex<()>,
+    /// Ver `Tasks::raise`.
+    pub(crate) raising: AtomicBool,
     pub(crate) my_work: Mutex<MyWorkState>,
     /// On which local day the brief was last asked for: see
     /// `MyWork::load_brief`.

@@ -196,6 +196,12 @@ one that the next screen forgets.
   While `uploading` names a file there is no sending, and while `sending` there
   is no attaching. `failed` means it did not arrive: say so with a retry, and
   `unsentComments()` lists those tasks to say it from any other screen.
+- `saveTaskTitle(base:title:)` and `saveTaskDescription(base:description:)`,
+  where `base` is what the text said when the editor opened. A string back means
+  someone saved that meanwhile and nothing was written: show it, keep what the
+  person wrote, and save over it only if they say so, by passing it as `base`.
+- A new task: `taskDestinations()`, `peopleToAssign()`, `createTask(draft:)`,
+  which answers the id and refuses a second one while the first is on its way.
 - `openTask(written:)` answers `nil` only when the server says there is no such
   task; it **throws** when a ref could not be asked about (offline, 5xx): show
   that with a retry, not «not found».

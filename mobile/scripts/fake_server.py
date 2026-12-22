@@ -160,7 +160,7 @@ class Handler(BaseHTTPRequestHandler):
             self.refuse(404, "not-found", "Not served by the fake")
 
     def do_POST(self):
-        if urlparse(self.path).path.startswith("/api/v1/tasks/") and self.task_route("POST"):
+        if urlparse(self.path).path.startswith(("/api/v1/tasks/", "/api/v1/task-lists/")) and self.task_route("POST"):
             return
         route, body = urlparse(self.path).path, self.body()
         if route == "/control":

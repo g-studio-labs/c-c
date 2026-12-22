@@ -99,6 +99,7 @@ fun MyWorkScreen(repository: CoreRepository, stage: Stage.Ready) {
     var refreshing by remember { mutableStateOf(false) }
     var content by remember { mutableStateOf<WorkContent?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
+    var writing by rememberSaveable { mutableStateOf(false) }
     val state = stage.myWork
 
     // The organization decides what «today» is, and the tree the order of the spaces.
@@ -115,6 +116,7 @@ fun MyWorkScreen(repository: CoreRepository, stage: Stage.Ready) {
     Column(Modifier.fillMaxSize()) {
         WorkHeader(
             stage,
+            onNew = { writing = true },
             count = content?.groups?.sumOf { it.rows.size }.takeUnless { state.loading },
             onScope = { scope.launch { repository.core().showScope(it) } },
             onLens = { scope.launch { repository.core().showLens(it) } },
@@ -161,11 +163,17 @@ fun MyWorkScreen(repository: CoreRepository, stage: Stage.Ready) {
             }
         }
     }
+    if (writing) {
+        NewTaskScreen(onClose = { writing = false }) { id ->
+            writing = false
+            navigator.open(Route.Task(id))
+        }
+    }
 }
 
 /** The web's header on a phone: what is in view, where it looks and which tasks, in two rows. */
 @Composable
-private fun WorkHeader(stage: Stage.Ready, count: Int?, onScope: (WorkScope?) -> Unit, onLens: (WorkLens) -> Unit, onClosed: (Boolean) -> Unit) {
+private fun WorkHeader(stage: Stage.Ready, count: Int?, onNew: () -> Unit, onScope: (WorkScope?) -> Unit, onLens: (WorkLens) -> Unit, onClosed: (Boolean) -> Unit) {
     val texts = LocalTexts.current
     val state = stage.myWork
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
@@ -182,6 +190,7 @@ private fun WorkHeader(stage: Stage.Ready, count: Int?, onScope: (WorkScope?) ->
                     if (state.includeClosed) MaterialTheme.colorScheme.primary else quiet,
                 )
             }
+            IconButton(onNew) { Icon(painterResource(R.drawable.ic_plus), texts["work:myWork.newTask"], Modifier.size(22.dp), MaterialTheme.colorScheme.primary) }
         }
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
             Choice(state.scope?.name ?: texts["work:myWork.everywhere"], texts["work:myWork.scopePicker"], Modifier.weight(1f, fill = false), icon = R.drawable.ic_folder) { choosingScope = true }
