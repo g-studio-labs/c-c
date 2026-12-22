@@ -6,6 +6,7 @@
 
 mod calls;
 mod comms;
+mod account;
 mod composer;
 mod doc_edit;
 mod doc_points;
@@ -27,6 +28,7 @@ use tokio::runtime::Runtime;
 pub use calls::{Call, Callee, CallEngine, CallEngineError, CallRoom};
 pub use comms::*;
 pub use composer::*;
+pub use account::*;
 pub use doc_edit::*;
 pub use doc_points::*;
 pub use docs::*;

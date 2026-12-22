@@ -338,3 +338,11 @@ Delete what you save when the person leaves.
 be done, or `null`. Nothing is kept here: read again after writing. Every text is
 plain, never Markdown: an outsider may have written it. Attachments and live
 waiting are not offered yet.
+
+## Account (`account.rs`)
+
+`checkNewPassword(current, next, confirm)` says whether the form can be sent;
+`changePassword` also clears «must change it», so the gate opens by itself.
+`updateProfile(name, email)` and `setLanguage("es" | "en" | "")` leave the new
+values in the session. `notificationPrefs(locale)` is empty if they could not be
+read; `toggleNotification(key, locale)` answers the rows as the server left them.

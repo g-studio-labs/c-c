@@ -46,6 +46,7 @@ PEOPLE = {
     "bob": {"id": "u3", "username": "bob", "name": "Bob Lane", "email": "bob@example.test"},
     "newbie": {"id": "u2", "username": "newbie", "mustChangePassword": True},
 }
+PREFS = {"dms": True, "mentions": True, "comments": True, "reports": True, "messages": True}
 STATE = {"mode": "ok", "delay": 3, "minted": 0, "access": {}, "refresh": {}, "streams": []}
 ORGS = [
     {"id": "o1", "name": "Demo Org", "slug": "demo", "role": "admin", "memberCount": 5, "createdAt": "2026-06-09T12:00:00Z", "timezone": "America/Mexico_City"},
@@ -204,10 +205,24 @@ class Handler(BaseHTTPRequestHandler):
         if not self.task_route(method):
             self.refuse(404, "not-found", "Not served by the fake")
 
+    def account(self, route, body):
+        """The profile, the language and what notifies of whoever is signed in."""
+        with LOCK:
+            user = STATE["access"].get(self.bearer())
+            if user and route.endswith("preferences"):
+                PREFS.update(body)
+            elif user:
+                PEOPLE[user].update({name: body[name] for name in ("name", "email", "locale") if name in body})
+        if not user:
+            return self.refuse(401, "expired-token", "Token expired")
+        return self.ok(PREFS if route.endswith("preferences") else PEOPLE[user])
+
     def do_PATCH(self):
         if self.note_route("PATCH"):
             return
         route = urlparse(self.path).path
+        if route in ("/api/v1/auth/me", "/api/v1/auth/locale", "/api/v1/notifications/preferences"):
+            return self.account(route, self.body())
         if route.startswith("/api/v1/docs/"):
             body = self.body()
             with LOCK:
@@ -279,6 +294,13 @@ class Handler(BaseHTTPRequestHandler):
                 pair = mint(held["user"])
             return self.ok(pair, "rotated")
         caller = STATE["access"].get(self.bearer())
+        if caller and route == "/api/v1/auth/change-password":
+            if body.get("currentPassword") != "password-1":
+                return self.refuse(400, "wrong-password", "That is not your current password")
+            with LOCK:
+                PEOPLE[caller].pop("mustChangePassword", None)
+                pair = mint(caller)
+            return self.ok(pair, "changed")
         if caller and fake_calls.post(self, route, body, PEOPLE[caller]):
             return
         self.refuse(404, "not-found", "Not served by the fake")
@@ -321,6 +343,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if url.path != "/api/v1/tasks/" and self.task_route("GET"):
             return
+        if url.path == "/api/v1/notifications/preferences":
+            return self.ok(PREFS)
         if url.path == "/api/v1/auth/me":
             return self.ok(PEOPLE[user])
         if url.path == "/api/v1/organizations/":
