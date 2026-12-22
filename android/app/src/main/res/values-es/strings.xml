@@ -17,6 +17,7 @@
     <string name="call_message_hint">Escribe a la llamada</string>
     <string name="call_rooms_voice">Salas de los canales</string>
     <string name="call_rooms_empty">Todavía no hay canales donde llamar.</string>
+    <string name="link_not_here">Ábrelo desde la web o la app de escritorio.</string>
     <string name="task_gone">Esa tarea ya no existe, o no la puedes ver.</string>
     <string name="attach_photo">Foto</string>
     <string name="attach_file">Archivo</string>

@@ -73,7 +73,7 @@ fn server(runtime: &tokio::runtime::Runtime) -> MockServer {
         "tabs": [tab("overview", "## What this is\n\nA shop."), tab("links", "")],
         "decisions": [
             decision("dec2", "One provider", json!({ "supersedesId": "dec1" })),
-            decision("dec1", "Two providers", json!({ "supersededById": "dec2" })),
+            decision("dec1", "Two providers", json!({ "supersededById": "dec2", "decidedAt": "2025-10-30T12:00:00Z" })),
         ],
     });
     let page = json!({
@@ -128,6 +128,8 @@ fn a_document_is_read_in_one_piece() {
     core.show_doc_tab("decisions".into());
     let view = core.doc_view(Locale::En);
     let note = |id: &str| view.decisions.iter().find(|card| card.id == id).unwrap().note.clone().unwrap_or_default();
+    // Una fecha de otro año se dice con números, sin hora.
+    assert_eq!(view.decisions[1].date, "10/30/25");
     assert!(note("dec2").contains("Two providers"), "{}", note("dec2"));
     assert!(note("dec1").contains("One provider"), "{}", note("dec1"));
 }

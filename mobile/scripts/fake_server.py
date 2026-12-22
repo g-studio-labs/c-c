@@ -32,10 +32,12 @@ import fake_calls  # noqa: E402
 
 # `-I` leaves this folder off the path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fake_comms import GENERAL, Comms  # noqa: E402
 import fake_docs  # noqa: E402
 import fake_tasks  # noqa: E402
 
 LOCK = threading.Lock()
+COMMS = Comms()
 PEOPLE = {
     "ana": {"id": "u1", "username": "ana", "name": "Ana Ruiz", "email": "ana@example.test"},
     "bob": {"id": "u3", "username": "bob", "name": "Bob Lane", "email": "bob@example.test"},
@@ -97,7 +99,7 @@ def tasks(query):
 
 
 def tree(org):
-    return [
+    return ([GENERAL] if org == "o1" else []) + [
         {"id": s, "orgId": org, "name": name, "color": "", "folders": [], "lists": [{"id": l, "name": lname, "openCount": 3, "taskCount": 5}], "people": []}
         for s, name, l, lname in SPACES.get(org, [])
     ]
@@ -116,6 +118,11 @@ def sign_out(user):
     STATE["refresh"] = {t: r for t, r in STATE["refresh"].items() if r["user"] != user}
 
 
+def push(frame):
+    for stream in list(STATE["streams"]):
+        stream.put(frame)
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
@@ -131,6 +138,15 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
         self.say(status, note)
+
+    def raw(self, status, mime, data, name):
+        self.send_response(status)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Disposition", f'inline; filename="{name}"')
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+        self.say(status)
 
     def ok(self, data, note=""):
         self.answer(200, {"success": True, "data": data}, note)
@@ -156,18 +172,50 @@ class Handler(BaseHTTPRequestHandler):
         rows = tasks({"status": ["all"]}) + tasks({"origin": ["clients"]}) + tasks({"orgId": ["o2"]}) if user != "bob" else tasks({"orgId": ["o3"]})
         return fake_tasks.serve(self, method, url, user, rows)
 
-    def do_PATCH(self):
-        if not self.task_route("PATCH"):
+    def write_comms(self, method, route):
+        with LOCK:
+            user = STATE["access"].get(self.bearer())
+        if not user:
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            return self.refuse(401, "expired-token", "Token expired")
+        COMMS.write(self, method, route, user, {"push": push})
+
+    def change(self, method):
+        route = urlparse(self.path).path
+        if Comms.handles(route):
+            return self.write_comms(method, route)
+        if not self.task_route(method):
             self.refuse(404, "not-found", "Not served by the fake")
 
+    def do_PATCH(self):
+        self.change("PATCH")
+
     def do_DELETE(self):
-        if not self.task_route("DELETE"):
+        self.change("DELETE")
+
+    def do_PUT(self):
+        route, body = urlparse(self.path).path, self.body()
+        with LOCK:
+            user, mode = STATE["access"].get(self.bearer()), STATE["mode"]
+        if not user:
+            return self.refuse(401, "expired-token", "Token expired")
+        if not fake_docs.put(self, route, body, mode):
             self.refuse(404, "not-found", "Not served by the fake")
 
     def do_POST(self):
-        if urlparse(self.path).path.startswith("/api/v1/tasks/") and self.task_route("POST"):
+        route = urlparse(self.path).path
+        if Comms.handles(route):
+            return self.write_comms("POST", route)
+        if route.startswith("/api/v1/tasks/") and self.task_route("POST"):
             return
-        route, body = urlparse(self.path).path, self.body()
+        body = self.body()
+        if route.startswith("/api/v1/docs/"):
+            with LOCK:
+                user = STATE["access"].get(self.bearer())
+            if not user:
+                return self.refuse(401, "expired-token", "Token expired")
+            if fake_docs.post(self, route, body):
+                return
         if route == "/control":
             return self.control(body)
         if route == "/api/v1/auth/login":
@@ -206,11 +254,12 @@ class Handler(BaseHTTPRequestHandler):
                 for stream in STATE["streams"]:
                     stream.put('event: task:update\ndata: {"taskId": "t12"}\n\n')
 
-            def push(event, task_id):
+            def push_task(event, task_id):
                 for stream in STATE["streams"]:
                     stream.put(f'event: {event}\ndata: {{"taskId": "{task_id}"}}\n\n')
 
-            fake_tasks.control(body, push)
+            fake_tasks.control(body, push_task)
+        COMMS.control(body, push)
         self.ok({"mode": STATE["mode"], "streams": len(STATE["streams"])})
 
     def do_GET(self):
@@ -243,10 +292,12 @@ class Handler(BaseHTTPRequestHandler):
             if org not in [o["id"] for o in (BOBS if user == "bob" else ORGS)]:
                 return self.refuse(403, "forbidden", "Not a member", user)
             return self.ok([] if mode == "empty" else tasks(query), user)
+        if mode == "empty" and url.path in ("/api/v1/dm/", "/api/v1/chat/latest"):
+            return self.ok([])
+        if COMMS.get(self, url.path, query, user):
+            return
         if fake_docs.get(self, url.path, query, mode):
             return
-        if url.path == "/api/v1/chat/unread":
-            return self.ok([])
         self.ok([])
 
     def stream(self):

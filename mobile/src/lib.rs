@@ -5,6 +5,7 @@
 //! core: a tokio runtime, and callbacks that may throw.
 
 mod calls;
+mod comms;
 mod composer;
 mod doc_edit;
 mod docs;
@@ -21,6 +22,7 @@ use cac_core::{Config, ConnectionState, Core, Gate, Locale, MyWorkState, OrgsSta
 use tokio::runtime::Runtime;
 
 pub use calls::{Call, Callee, CallEngine, CallEngineError, CallRoom};
+pub use comms::*;
 pub use composer::*;
 pub use doc_edit::*;
 pub use docs::*;

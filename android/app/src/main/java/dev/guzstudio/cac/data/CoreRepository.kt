@@ -20,12 +20,14 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -114,6 +116,25 @@ class CoreRepository(context: Context) {
                 locked.value = true
                 retries.receive()
             }
+        }
+    }
+
+    /** For a screen of someone already in, where the core has long started. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun coreNow(): CacCore = started.getCompleted()
+
+    /** Grows with every notice of the core: a screen that paints something of its own reads it again. */
+    val changes: StateFlow<Long> = notices.asStateFlow()
+
+    /**
+     * Runs on the process, not on a screen: what is being sent finishes and is
+     * seen although whoever tapped is gone. [work] handles its own failures.
+     */
+    fun act(work: suspend (CacCore) -> Unit): Job = scope.launch {
+        try {
+            work(core())
+        } finally {
+            notices.update { it + 1 }
         }
     }
 

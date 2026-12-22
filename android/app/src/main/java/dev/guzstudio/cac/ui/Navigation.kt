@@ -42,6 +42,8 @@ sealed interface Route : Serializable {
 
     /** The call one is in. */
     data object Call : Route
+    /** A channel (`space`) or a direct conversation (`dm`). */
+    data class Conversation(val kind: String, val id: String) : Route
 
     /** The documentation: its tree, or the document that is open in the core. */
     data object Docs : Route {

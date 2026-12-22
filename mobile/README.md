@@ -186,17 +186,21 @@ one that the next screen forgets.
   read again on `changed(.task)`: a sheet whose `visit` or `taskId` is not the
   one of the screen is not painted. `taskId == nil` after it was open: someone
   deleted it.
-- `addTaskComment(body:internal:)`, `taskMentions` and `mentionIn` (positions in
+- `taskMentions` and `mentionIn` (positions in
   UTF-16 units, as a text field counts them) and `commentReachesNoOne`.
 - The field holds the markdown and shows names: `composerChips(text:)` says what
   to show as a chip and `composerChange(before:after:cursor:)` erases a chip
   whole (`mobile/src/composer.rs`, also for messages).
-- `keepCommentDraft(owner:taskId:text:)` on every keystroke, with the id of the
-  session that is typing; `commentDraft(taskId:)` when the field appears. It
-  survives leaving and signing out, and only whoever wrote it gets it back.
+- The comment being written lives in the core: `keepCommentDraft(owner:taskId:
+  text:internal:)` on every keystroke and every flip of the switch,
+  `commentDraft(taskId:)` to paint the box (read it again on `changed(.task)`),
+  `sendCommentDraft(taskId:)` to send it. It carries whether the client reads
+  it, it is forgotten by the core once published even if the screen was left,
+  and only whoever wrote it gets it back. Do not keep the text or the switch in
+  the screen's saved state.
 - Files: `taskFile(attachmentId:)` downloads with the session, `linkedTaskFile`
-  says whether a link in a text is one of them, `attachToTask` uploads and
-  answers how to cite it, `maxAttachmentBytes()`.
+  says whether a link in a text is one of them, `attachToComment` uploads and
+  cites it in the draft, `maxAttachmentBytes()`.
 - Links: `linkTarget(href:)` for the screen to open, `webAddress(href:)` for what
   the phone has no screen for.
 - Texts with format are drawn from `markdown(text:)`, already split into blocks
@@ -262,3 +266,43 @@ The frames of a video never cross the facade: ask your SDK for the track of the
 identity the layout names.
 
 On iOS nothing of this is written or tried.
+
+## Channels and conversations
+
+`src/comms.rs`. Two things to paint, each read at once and stamped with its
+`visit`: paint one only if it is the visit of `workspace()`, and read it again on
+`Changed::Comms`, `Changed::Thread` and `Changed::Counters`, and after your own
+calls return.
+
+| To paint | Call |
+|---|---|
+| The list of channels and directs | `commsView(query:locale:)`; `reloadComms()` to pull |
+| The number on the tab | `commsBadge()` |
+| The conversation in front | `threadView(locale:)` |
+| Which named agents answer in a channel, and whose | `seatedAgents(spaceId:)` |
+
+**Showing one.** `frontConversation(c)` puts it in front and
+`followConversation()` reads it; leaving, `leaveConversation()` and
+`followConversation()` again. Only what is in front is kept up to date and marked
+as read. `frontConversation` is `false` while the channels have not arrived: ask
+again on the next notice. Tell `threadAtTail` whether the newest message is in
+view, and call `loadOlder()` near the oldest.
+
+**Writing.** The text being written lives in the core, per conversation and per
+person: `writeDraft` on every change, `draft(c)` to fill the field. It survives
+leaving the screen and an expired session, and nobody else gets it. It does not
+survive the process. `sendDraft` empties it only if the message went, and asking
+again does not publish it twice (`draft.unsent` says the last try is in doubt).
+`startEdit` puts the draft aside and `cancelEdit` or saving brings it back.
+`attachToDraft` uploads and cites the file in the text.
+
+Mentions and attached files are markdown in the draft: `composerChips` says which
+ranges to show as a name, and `composerChange(before:after:cursor:)` makes
+erasing part of one erase all of it. Positions are UTF-16 units
+(`String.utf16` in Swift). `mentionOptions` and `insertMention` offer and put
+them.
+
+**Links** of a message: `messageLink(href)` says what it is. A `.place` goes
+through `followMessageLink`, which names the channel or direct it led to. A
+picture is `messagePicture(path)`, any other file `saveMessageFile(path, target)`.
+Delete what you save when the person leaves.
