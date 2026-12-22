@@ -4,6 +4,8 @@
 enum Stage: Equatable {
     /// El core está arrancando.
     case starting
+    /// No se pudo leer la sesión guardada: no hay nadie que pintar, y no se ha borrado nada.
+    case locked
     case signIn
     case newPassword
     case inside(Inside)

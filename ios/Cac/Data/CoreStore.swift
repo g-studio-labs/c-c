@@ -11,6 +11,7 @@ final class CoreStore {
     /// El aviso de «sin conexión».
     private(set) var disconnected = false
 
+    @ObservationIgnored private let storage: any SecureStorage
     @ObservationIgnored private var core: CacCore?
     @ObservationIgnored private var running: _Concurrency.Task<Void, Never>?
     @ObservationIgnored private var visible = false
@@ -23,10 +24,17 @@ final class CoreStore {
         let visible: Bool
     }
 
+    init(storage: any SecureStorage = KeychainStorage()) {
+        self.storage = storage
+    }
+
     func start() {
         guard running == nil else { return }
         running = _Concurrency.Task { await run() }
     }
+
+    /// Desde `Stage.locked`: vuelve a intentar leer la sesión guardada.
+    func retryStart() {}
 
     func appIs(visible: Bool) {
         self.visible = visible
@@ -36,7 +44,7 @@ final class CoreStore {
     private func run() async {
         let (notices, changed) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         do {
-            core = try await Self.makeCore(listener: CoreNotices(changed))
+            core = try await Self.makeCore(storage: storage, listener: CoreNotices(changed))
         } catch {
             // Sin core no hay app, y sólo pasa con una dirección mal puesta al compilar.
             fatalError("the core did not start: \(error)")
@@ -48,9 +56,9 @@ final class CoreStore {
     /// Fuera del hilo principal: lee el llavero. De paso deja leído el catálogo,
     /// que si no se lee en el primer fotograma.
     @concurrent
-    private nonisolated static func makeCore(listener: CoreNotices) async throws -> CacCore {
+    private nonisolated static func makeCore(storage: any SecureStorage, listener: CoreNotices) async throws -> CacCore {
         _ = text(locale: .en, key: "common:misc.signIn")
-        return try CacCore(config: .ofThisBuild, storage: KeychainStorage(), listener: listener)
+        return try CacCore(config: .ofThisBuild, storage: storage, listener: listener)
     }
 
     private func read() {
