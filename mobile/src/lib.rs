@@ -12,6 +12,7 @@ mod docs;
 mod error;
 mod host;
 mod markdown;
+mod notes;
 mod task;
 mod text;
 
@@ -29,6 +30,7 @@ pub use docs::*;
 pub use error::CacError;
 pub use host::{forget_stored_session, Changed, CoreListener, HostError, SecureStorage};
 pub use markdown::*;
+pub use notes::*;
 pub use task::*;
 pub use text::*;
 

@@ -112,6 +112,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                                 is Route.Conversation -> ThreadScreen(repository, ready, route)
                                 is Route.Task -> TaskScreen(repository, ready, route.id)
                                 Route.Docs -> DocsScreen(repository, ready, navigator::back)
+                                Route.Notes -> NotesScreen(repository, ready, navigator::back)
                                 Route.Calls -> CallRoomsScreen(repository, ready)
                                 Route.Call -> CallScreen(repository)
                             }
@@ -128,6 +129,10 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
         MoreSheet(
             stage,
             onDismiss = { more = false },
+            onNotes = {
+                more = false
+                navigator.open(Route.Notes)
+            },
             onDocs = {
                 more = false
                 navigator.open(Route.Docs)
