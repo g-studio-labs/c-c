@@ -50,10 +50,12 @@ private enum class Writing { NONE, REPLY, APPLY, DISCARD }
  * The points the open page asks to be answered, below its text. A page without
  * any adds nothing. `changed` reads them again after something was sent.
  */
-internal fun LazyListScope.docPoints(repository: CoreRepository, view: DocPointsView?, texts: Texts, changed: () -> Unit) {
+internal fun LazyListScope.docPoints(repository: CoreRepository, page: String, view: DocPointsView?, texts: Texts, changed: () -> Unit) {
     if (view == null) return
     val empty = view.points.isEmpty() && view.general.isEmpty()
     if (empty && view.problem == null) return
+    // The keys carry the page: point ids repeat from one page to another, and what is
+    // half written is saved under the key. Without it, a reply shows up on another page.
     item(key = "points-title") {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 8.dp)) {
             HorizontalDivider()
@@ -63,8 +65,8 @@ internal fun LazyListScope.docPoints(repository: CoreRepository, view: DocPoints
             view.problem?.let { TextButton(changed, Modifier.heightIn(min = 48.dp)) { Text(texts["nav:updater.retry"]) } }
         }
     }
-    items(view.points.size, key = { "point-${view.points[it].id}" }) { at -> PointCard(repository, view.points[at], changed) }
-    if (!empty) item(key = "points-general") { General(repository, view.general, changed) }
+    items(view.points.size, key = { "point-$page-${view.points[it].id}" }) { at -> PointCard(repository, view.points[at], changed) }
+    if (!empty) item(key = "points-general-$page") { General(repository, view.general, changed) }
 }
 
 @Composable
