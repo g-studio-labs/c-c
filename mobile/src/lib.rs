@@ -99,7 +99,8 @@ impl Drop for CacCore {
 #[uniffi::export]
 impl CacCore {
     /// Starts with whatever session was stored. It reads `storage`, so not on
-    /// the main thread.
+    /// the main thread. `CacError::Storage`: that session could not be read;
+    /// nothing was touched, so say so and construct again.
     #[uniffi::constructor]
     pub fn new(config: MobileConfig, storage: Box<dyn SecureStorage>, listener: Box<dyn CoreListener>) -> Result<Arc<Self>, CacError> {
         if !config.base_url.starts_with("https://") && !config.allow_plain_http {
@@ -115,11 +116,14 @@ impl CacCore {
         // The backend only knows `web` and `desktop`, and `web` is the one that
         // cannot reach servers or mint tokens, which phones do not offer.
         core_config.client = Some("web".into());
-        let host = Arc::new(Host { storage, listener });
+        let host = Arc::new(Host { storage, listener, unreadable: Default::default() });
         let core = {
             let _inside = runtime.enter();
-            Core::new(core_config, host.clone(), host)?
+            Core::new(core_config, host.clone(), host.clone())?
         };
+        if let Some(reason) = host.unreadable.get() {
+            return Err(CacError::Storage { reason: reason.clone() });
+        }
         Ok(Arc::new(Self { core, runtime: Some(runtime) }))
     }
 

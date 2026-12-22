@@ -355,10 +355,17 @@ impl Stream {
     fn catch_up(&self) {
         let core = self.core.clone();
         crate::rt::spawn(async move {
-            let work = core.my_work();
-            let state = work.state();
-            if state.loaded_key.is_some() {
-                work.load(state.org_id).await;
+            // Arrancar sin red deja sin traer las organizaciones y lo suyo:
+            // no hay nada «en pantalla» que repetir, se pide todo.
+            if core.orgs().state().error.is_some() {
+                core.orgs().load().await;
+                core.load_current_org().await;
+            } else {
+                let work = core.my_work();
+                let state = work.state();
+                if state.loaded_key.is_some() || state.error.is_some() {
+                    work.load(state.org_id).await;
+                }
             }
             core.tasks().refresh().await;
             // El documento abierto también: lo que se escriba en él no se
