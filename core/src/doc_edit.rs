@@ -694,7 +694,7 @@ impl Docs {
             }
         };
 
-        let outcome = match self.core.request(method, &path, Some(body.to_string()), true).await {
+        let outcome = match self.core.request_to_the_end(method, &path, Some(body.to_string())).await {
             Err(error) => Err((error, None)),
             Ok(reply) if reply.status < 400 => {
                 let saved = match &edit.what {
@@ -729,16 +729,13 @@ impl Docs {
 
         // Lo que se mandó, para saber si se siguió escribiendo entre tanto.
         let (sent_title, sent_body, session) = (edit.title.clone(), edit.body.clone(), edit.session);
-        // Si el editor ya no es éste, la respuesta no es de nadie.
-        if self.state().edit.as_ref().map(|edit| edit.session) != Some(session) {
-            return;
-        }
+        // La respuesta es del borrador que la mandó, aunque su sesión haya
+        // terminado entre tanto; si ya no existe, no es de nadie.
         match outcome {
             Ok(saved) => {
-                // Lo que se leyera antes de este guardado ya es viejo.
-                self.core.own().doc_saves.fetch_add(1, Ordering::SeqCst);
                 let mut created = None;
-                self.update(|state| {
+                let page_saved = matches!(edit.what, DocEditWhat::Page { .. });
+                let found = self.core.settle_docs(session, |state| {
                     let Some(edit) = &mut state.edit else { return };
                     edit.saving = false;
                     let still_writing = edit.body != sent_body || (edit.has_title() && edit.title != sent_title);
@@ -783,6 +780,11 @@ impl Docs {
                         state.edit = None;
                     }
                 });
+                if !found {
+                    return;
+                }
+                // Lo que se leyera antes de este guardado ya es viejo.
+                self.core.own().doc_saves.fetch_add(1, Ordering::SeqCst);
                 // El árbol lleva títulos: tras crear o renombrar, se vuelve
                 // a pedir. Y la página nueva se abre.
                 match created {
@@ -790,18 +792,22 @@ impl Docs {
                         self.reload_pages().await;
                         self.show_page(&id).await;
                     }
-                    None if matches!(edit.what, DocEditWhat::Page { .. }) => self.reload_pages().await,
+                    None if page_saved => self.reload_pages().await,
                     None => {}
                 }
             }
-            Err((error, conflict)) => self.update(|state| {
-                let Some(edit) = &mut state.edit else { return };
-                edit.saving = false;
-                match conflict {
-                    Some(conflict) => edit.conflict = Some(conflict),
-                    None => edit.error = Some(DocEditError::from(&error)),
-                }
-            }),
+            Err((error, conflict)) => {
+                self.core.settle_docs(session, |state| {
+                    let Some(edit) = &mut state.edit else { return };
+                    edit.saving = false;
+                    match conflict {
+                        Some(conflict) => edit.conflict = Some(conflict),
+                        // Que la sesión terminara ya se ve: está en la entrada.
+                        None if error == ApiError::SessionExpired => {}
+                        None => edit.error = Some(DocEditError::from(&error)),
+                    }
+                });
+            }
         }
     }
 }
