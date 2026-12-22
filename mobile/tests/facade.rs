@@ -26,6 +26,8 @@ struct Phone {
     /// What a listener or a storage that throws looks like from Rust.
     listener_throws: bool,
     reads_throw: bool,
+    /// Sólo se lee la sesión: lo demás que guarda el core está roto.
+    other_reads_throw: bool,
     writes_throw: bool,
 }
 
@@ -43,7 +45,7 @@ impl Phone {
 
 impl SecureStorage for Phone {
     fn get(&self, key: String) -> Result<Option<String>, HostError> {
-        if self.reads_throw {
+        if self.reads_throw || (self.other_reads_throw && key != "session") {
             return Err(HostError::Failed { reason: "locked".into() });
         }
         Ok(self.stored.lock().unwrap().get(&key).cloned())
@@ -210,10 +212,27 @@ fn a_listener_that_throws_only_loses_its_notice() {
 
 /// Catches: an unreadable store closing the app at start.
 #[test]
-fn a_store_that_cannot_be_read_is_nobody_signed_in() {
-    let phone = Phone { reads_throw: true, ..Phone::default() };
+fn a_store_that_cannot_be_read_is_said_and_nothing_is_touched() {
+    let phone = Phone::default();
     signed_in(&phone);
-    assert_eq!(core_at("http://127.0.0.1:9", &phone).gate(), Gate::SignIn);
+    let kept = phone.stored_session();
+    let locked = Phone { reads_throw: true, ..phone.clone() };
+    let config = MobileConfig { base_url: "http://127.0.0.1:9".into(), allow_plain_http: true };
+
+    // Ni «no hay nadie» (se vería la pantalla de entrar sin saber por qué) ni
+    // una sesión borrada: cuando el almacén vuelve, sigue dentro.
+    let refused = CacCore::new(config, Box::new(locked.clone()), Box::new(locked));
+    assert!(matches!(refused, Err(CacError::Storage { .. })));
+    assert_eq!(phone.stored_session(), kept);
+    assert_eq!(core_at("http://127.0.0.1:9", &phone).gate(), Gate::Open);
+}
+
+/// Sólo la sesión decide si se arranca: otra cosa ilegible se da por vacía.
+#[test]
+fn something_else_unreadable_does_not_stop_the_start() {
+    let phone = Phone { other_reads_throw: true, ..Phone::default() };
+    signed_in(&phone);
+    assert_eq!(core_at("http://127.0.0.1:9", &phone).gate(), Gate::Open);
 }
 
 /// A server that answers what `answer` says to the head of each request, and

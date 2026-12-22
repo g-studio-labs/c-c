@@ -61,8 +61,12 @@ pub struct OrgsState {
 /// catálogo: «1 espacio» y «2 espacios» no se diferencian en una ese en todos
 /// los idiomas.
 pub fn org_hint(org: &Organization, spaces: usize, locale: crate::texts::Locale) -> String {
+    let key = format!("common:roles.{}", org.role);
     let mut role = org.role.clone();
-    if let Some(first) = role.get_mut(0..1) {
+    if crate::texts::has_text(&key) {
+        role = crate::texts::text(locale, &key);
+    } else if let Some(first) = role.get_mut(0..1) {
+        // Un papel que el catálogo no conoce se enseña como venga.
         first.make_ascii_uppercase();
     }
     let members = (org.member_count > 0).then(|| crate::texts::text_count(locale, "common:count.members", org.member_count));
@@ -223,8 +227,10 @@ mod hint_tests {
     #[test]
     fn an_organization_says_who_you_are_and_how_big_it_is() {
         assert_eq!(org_hint(&org("admin", 5), 12, Locale::Es), "Admin · 5 miembros · 12 espacios");
-        assert_eq!(org_hint(&org("member", 1), 1, Locale::Es), "Member · 1 miembro · 1 espacio");
-        assert_eq!(org_hint(&org("viewer", 0), 0, Locale::Es), "Viewer");
+        assert_eq!(org_hint(&org("member", 1), 1, Locale::Es), "Miembro · 1 miembro · 1 espacio");
+        assert_eq!(org_hint(&org("viewer", 1), 0, Locale::En), "Viewer · 1 member");
+        assert_eq!(org_hint(&org("owner", 0), 0, Locale::Es), "Owner", "uno que el catálogo no conoce");
+        assert_eq!(org_hint(&org("viewer", 0), 0, Locale::Es), "Lector");
         assert_eq!(org_hint(&org("", 2), 0, Locale::En), "2 members");
     }
 

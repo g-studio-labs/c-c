@@ -4,7 +4,9 @@
 //! a plain return type UniFFI panics when Kotlin or Swift throws, and that
 //! panic would land in the middle of whatever the core was doing.
 
-use cac_core::{CommsState, ConnectionState, CountersState, InboxState, MyWorkState, OrgsState, RequestsState, ServerEvent, Session, TaskState, ThreadState, TreeState};
+use std::sync::OnceLock;
+
+use cac_core::{CommsState, ConnectionState, CountersState, InboxState, MyWorkState, OrgsState, RequestsState, ServerEvent, Session, TaskState, ThreadState, TreeState, SESSION_KEY};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum HostError {
@@ -74,11 +76,18 @@ pub trait CoreListener: Send + Sync {
 pub(crate) struct Host {
     pub storage: Box<dyn SecureStorage>,
     pub listener: Box<dyn CoreListener>,
+    /// Por qué no se pudo leer la sesión: no es lo mismo que no tenerla.
+    pub unreadable: OnceLock<String>,
 }
 
 impl cac_core::Storage for Host {
     fn get(&self, key: &str) -> Option<String> {
-        self.storage.get(key.into()).ok().flatten()
+        self.storage.get(key.into()).unwrap_or_else(|error| {
+            if key == SESSION_KEY {
+                let _ = self.unreadable.set(error.to_string());
+            }
+            None
+        })
     }
     fn set(&self, key: &str, value: &str) -> Result<(), String> {
         self.storage.set(key.into(), value.into()).map_err(|error| error.to_string())
