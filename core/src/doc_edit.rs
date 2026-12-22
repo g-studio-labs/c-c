@@ -179,6 +179,9 @@ pub struct DocEdit {
     /// En una ventana estrecha: si se mira la vista previa en vez de la caja.
     pub previewing: bool,
     pub asking: Option<DocAsk>,
+    /// El texto de un guardado del que no se supo: si el choque es con él, no
+    /// es un choque.
+    pub unconfirmed: Option<String>,
 }
 
 impl DocEdit {
@@ -197,6 +200,7 @@ impl DocEdit {
             showing_theirs: false,
             previewing: false,
             asking: None,
+            unconfirmed: None,
         }
     }
 
@@ -656,9 +660,11 @@ impl Docs {
             self.update(|state| state.edit = None);
             return;
         }
+        let earlier = edit.unconfirmed.clone();
         self.change_edit(|edit| {
             edit.saving = true;
             edit.error = None;
+            edit.unconfirmed = (edit.body != edit.base_body).then(|| edit.body.clone());
         });
 
         let root = format!("/api/v1/docs/{}/{}", kind_segment(target.kind), target.id);
@@ -723,7 +729,25 @@ impl Docs {
                         DocConflict { body: page.body, hash: page.body_hash, by_name: page.updated_by_name }
                     }
                 });
-                Err((error, conflict))
+                // Chocar con lo que uno mismo mandó no es chocar.
+                match conflict {
+                    Some(theirs) if theirs.body == edit.body => {
+                        let saved = match &edit.what {
+                            DocEditWhat::Tab { .. } => data_of::<DocAnswer>(&reply.body).map(Saved::Tab),
+                            _ => data_of::<DocPage>(&reply.body).map(Saved::Page),
+                        };
+                        saved.ok_or((error, Some(theirs)))
+                    }
+                    Some(theirs) if earlier.as_ref() == Some(&theirs.body) => {
+                        self.change_edit(|edit| {
+                            edit.saving = false;
+                            edit.base_hash = theirs.hash.clone();
+                            edit.base_body = theirs.body.clone();
+                        });
+                        return Box::pin(self.save()).await;
+                    }
+                    conflict => Err((error, conflict)),
+                }
             }
         };
 
@@ -738,6 +762,7 @@ impl Docs {
                 let found = self.core.settle_docs(session, |state| {
                     let Some(edit) = &mut state.edit else { return };
                     edit.saving = false;
+                    edit.unconfirmed = None;
                     let still_writing = edit.body != sent_body || (edit.has_title() && edit.title != sent_title);
                     match saved {
                         Saved::Tab(answer) => {
@@ -810,6 +835,9 @@ impl Docs {
                 self.core.settle_docs(session, |state| {
                     let Some(edit) = &mut state.edit else { return };
                     edit.saving = false;
+                    if !error.in_doubt() {
+                        edit.unconfirmed = None;
+                    }
                     match conflict {
                         Some(conflict) => edit.conflict = Some(conflict),
                         // Que la sesión terminara ya se ve: está en la entrada.

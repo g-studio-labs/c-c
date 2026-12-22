@@ -238,6 +238,8 @@ fn answer(world: &Mutex<World>, request: &Request) -> ResponseTemplate {
 }
 
 struct Rig {
+    /// Con esto, el siguiente guardado se aplica y su respuesta no llega.
+    lose: Arc<std::sync::atomic::AtomicBool>,
     server: MockServer,
     core: Core,
     world: Arc<Mutex<World>>,
@@ -271,6 +273,10 @@ impl Rig {
 /// Ana dentro y Notas delante: `a` (con `b` dentro y `c` dentro de `b`), `d`
 /// y `e`, todas con algo escrito.
 async fn rig() -> Rig {
+    rig_waiting(Config::new("").request_timeout).await
+}
+
+async fn rig_waiting(timeout: std::time::Duration) -> Rig {
     let server = MockServer::start().await;
     let mut world = World::default();
     world.add("a", None, 1, "Alfa", "Primera.");
@@ -280,13 +286,26 @@ async fn rig() -> Rig {
     world.add("e", None, 3, "Épsilon", "Quinta.");
     let world = Arc::new(Mutex::new(world));
     let seen = world.clone();
-    Mock::given(path_regex("^/api/v1/notes(/|$)")).respond_with(move |request: &Request| answer(&seen, request)).mount(&server).await;
+    let lose = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let losing = lose.clone();
+    Mock::given(path_regex("^/api/v1/notes(/|$)"))
+        .respond_with(move |request: &Request| {
+            let reply = answer(&seen, request);
+            if request.method.as_str() != "GET" && losing.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                return reply.set_delay(std::time::Duration::from_secs(30));
+            }
+            reply
+        })
+        .mount(&server)
+        .await;
     let storage = Arc::new(MemoryStorage::default());
-    let core = Core::new(Config::new(front(&server.uri())), storage.clone(), Arc::new(NoListener)).unwrap();
+    let mut config = Config::new(front(&server.uri()));
+    config.request_timeout = timeout;
+    let core = Core::new(config, storage.clone(), Arc::new(NoListener)).unwrap();
     let ana = serde_json::from_value(json!({ "id": "u1", "username": "ana" })).unwrap();
     core.sign_in(ana, "access".into(), "refresh".into()).unwrap();
     core.notes().enter().await;
-    Rig { server, core, world, storage }
+    Rig { lose, server, core, world, storage }
 }
 
 /// Entrar en Notas trae el árbol; abrir una trae su texto, y las listas que
@@ -1009,4 +1028,29 @@ async fn a_note_half_written_survives_the_app_being_closed() {
     core.notes().save("Untitled").await;
     let again = Core::new(Config::new(front(&rig.server.uri())), rig.storage.clone(), Arc::new(NoListener)).unwrap();
     assert!(!again.unsaved_notes());
+}
+
+/// El servidor guardó y la respuesta se perdió.
+///
+/// Roturas que atrapa: repetir solo el guardado (cuelga una copia «en
+/// conflicto»); volver a guardar desde la versión vieja (igual); perder lo
+/// que se siguió escribiendo.
+#[tokio::test]
+async fn saving_again_after_a_lost_answer_does_not_conflict_with_itself() {
+    let rig = rig_waiting(std::time::Duration::from_secs(2)).await;
+    let notes = rig.core.notes();
+    rig.write("d", "Lo nuevo.").await;
+    rig.lose.store(true, std::sync::atomic::Ordering::SeqCst);
+    notes.save("Sin título").await;
+    assert!(notes.state().edit.is_some_and(|edit| edit.error.is_some()));
+    assert_eq!(rig.world.lock().unwrap().notes.len(), 5, "sin copia");
+
+    notes.draft_body("Lo nuevo. Y más.");
+    notes.save("Sin título").await;
+
+    let state = notes.state();
+    assert!(state.conflict.is_none() && state.edit.is_none(), "{:?}", state.edit);
+    let world = rig.world.lock().unwrap();
+    assert_eq!(world.notes.len(), 5);
+    assert_eq!(world.notes.iter().find(|note| note.id == "d").unwrap().body, "Lo nuevo. Y más.");
 }

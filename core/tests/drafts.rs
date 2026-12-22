@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use cac_core::{CommentDraft, Config, Core, Listener, Session, Storage, TaskState};
+use cac_core::{ApiError, CommentDraft, Config, Core, Listener, Session, Storage, TaskState};
 use serde_json::{json, Value};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -391,7 +391,8 @@ async fn what_did_not_arrive_is_said_to_whoever_wrote_it() {
 
     assert!(core.send_comment_draft("t1").await.is_err());
     assert_eq!(core.unsent_comments(), ["t1"]);
-    assert!(watcher.seen.lock().unwrap().last().unwrap().as_ref().unwrap().failed);
+    let told = watcher.seen.lock().unwrap().last().unwrap().clone().unwrap();
+    assert!(told.failed && told.unconfirmed, "un 500 no dice que no llegara");
     core.keep_comment_draft("ana", "t1", "hello again", false);
     assert!(core.comment_draft("t1").unwrap().failed);
     core.tasks().open("t2").await;
@@ -469,4 +470,23 @@ async fn internal_is_said_even_without_the_detail() {
 
     core.tasks().say("between us", true).await.unwrap();
     assert_eq!(posted(&server).await, [json!({ "body": "between us", "visibility": "internal" })]);
+}
+
+/// Roturas que atrapa: decir «no sabemos si llegó» de lo que el servidor
+/// rechazó, o «no se envió» de lo que pudo guardar.
+#[tokio::test]
+async fn only_a_send_that_may_have_arrived_is_in_doubt() {
+    let (server, core, _watcher) = open_client_task().await;
+    Mock::given(method("POST")).and(path("/api/v1/tasks/t1/comments")).respond_with(ResponseTemplate::new(403)).mount(&server).await;
+    core.keep_comment_draft("ana", "t1", "hello", false);
+
+    let refused = core.send_comment_draft("t1").await.unwrap_err();
+    let draft = core.comment_draft("t1").unwrap();
+    assert!(draft.failed && !draft.unconfirmed);
+
+    let unknown = cac_core::text(cac_core::Locale::Es, "common:last.sentUnknown");
+    assert!(unknown.starts_with("No sabemos"));
+    let lost = ApiError::Network("timeout".into());
+    assert_eq!(cac_core::send_phrase(cac_core::Locale::Es, &lost, "work:task.errComment"), unknown);
+    assert_ne!(cac_core::send_phrase(cac_core::Locale::Es, &refused, "work:task.errComment"), unknown);
 }

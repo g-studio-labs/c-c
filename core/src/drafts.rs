@@ -35,11 +35,14 @@ pub struct CommentDraft {
     /// la tarea tiene que enterarse.
     #[serde(default)]
     pub failed: bool,
+    /// Ese fallo no dice que no llegara: antes de repetir hay que mirar.
+    #[serde(default)]
+    pub unconfirmed: bool,
 }
 
 impl CommentDraft {
     fn new(internal: bool) -> Self {
-        Self { text: String::new(), internal, sending: false, uploading: Vec::new(), failed: false }
+        Self { text: String::new(), internal, sending: false, uploading: Vec::new(), failed: false, unconfirmed: false }
     }
 
     /// Sin nada que recordar. «Interno» encendido sí se recuerda.
@@ -85,6 +88,7 @@ impl Core {
         draft.text = text.to_string();
         draft.internal = internal;
         draft.failed &= !text.is_empty();
+        draft.unconfirmed &= draft.failed;
         if !draft.is_blank() {
             drafts.insert(at, draft);
         }
@@ -109,6 +113,7 @@ impl Core {
                 Some(draft) if !draft.sending => {
                     draft.sending = true;
                     draft.failed = false;
+                    draft.unconfirmed = false;
                     draft.clone()
                 }
                 _ => return Ok(()),
@@ -121,6 +126,7 @@ impl Core {
             if let Some(draft) = drafts.get_mut(&at) {
                 draft.sending = false;
                 draft.failed = result.is_err();
+                draft.unconfirmed = result.as_ref().is_err_and(ApiError::in_doubt);
                 if result.is_ok() && draft.text == sent.text && draft.internal == sent.internal {
                     drafts.remove(&at);
                 }

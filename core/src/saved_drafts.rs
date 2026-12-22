@@ -52,6 +52,8 @@ struct SavedDoc {
     base_hash: Option<String>,
     title: String,
     body: String,
+    #[serde(default)]
+    unconfirmed: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
@@ -69,6 +71,8 @@ struct SavedNote {
     base_hash: Option<String>,
     title: String,
     body: String,
+    #[serde(default)]
+    unconfirmed: Option<String>,
 }
 
 fn kind_name(kind: NodeKind) -> &'static str {
@@ -103,6 +107,7 @@ impl SavedDoc {
             base_hash: edit.base_hash.clone(),
             title: edit.title.clone(),
             body: edit.body.clone(),
+            unconfirmed: edit.unconfirmed.clone(),
         })
     }
 
@@ -115,6 +120,7 @@ impl SavedDoc {
         let mut edit = DocEdit::begin(what, &self.base_title, &self.base_body, self.base_hash);
         edit.title = self.title;
         edit.body = self.body;
+        edit.unconfirmed = self.unconfirmed;
         Some(DocsState {
             target: Some(DocTarget { kind: kind_of(&self.kind)?, id: self.node_id, name: self.node_name }),
             tab: self.tab,
@@ -139,13 +145,16 @@ impl SavedNote {
             base_hash: edit.base_hash.clone(),
             title: edit.title.clone(),
             body: edit.body.clone(),
+            unconfirmed: edit.unconfirmed.clone(),
         })
     }
 
     fn state(self) -> NotesState {
+        let mut edit = NoteEdit::restored(self.id.clone(), self.base_title, self.base_body, self.base_hash, self.title, self.body);
+        edit.unconfirmed = self.unconfirmed;
         NotesState {
-            open_id: Some(self.id.clone()),
-            edit: Some(NoteEdit::restored(self.id, self.base_title, self.base_body, self.base_hash, self.title, self.body)),
+            open_id: Some(self.id),
+            edit: Some(edit),
             ..NotesState::default()
         }
     }

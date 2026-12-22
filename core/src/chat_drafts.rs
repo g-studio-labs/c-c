@@ -65,15 +65,6 @@ impl DraftData {
     }
 }
 
-/// Si con ese fallo puede que el servidor haya guardado el mensaje.
-fn in_doubt(error: &ApiError) -> bool {
-    match error {
-        ApiError::Server { status, .. } => *status >= 500 || *status == 408,
-        ApiError::Network(_) | ApiError::SessionExpired => true,
-        ApiError::Storage(_) => false,
-    }
-}
-
 impl Chat {
     pub fn draft(&self, conversation: &Conversation) -> ChatDraft {
         let data = self.data();
@@ -161,7 +152,7 @@ impl Chat {
             self.core.flush_drafts();
         }
         let result = self.send(conversation.clone(), draft.text, draft.reply_to).await;
-        if result.as_ref().is_err_and(|error| !in_doubt(error)) {
+        if result.as_ref().is_err_and(|error| !error.in_doubt()) {
             self.change_draft(conversation, |draft| draft.attempt = None);
         }
         result
