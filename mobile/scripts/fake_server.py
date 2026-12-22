@@ -223,7 +223,13 @@ class Handler(BaseHTTPRequestHandler):
                 STATE["streams"].remove(mailbox)
 
 
+class Server(ThreadingHTTPServer):
+    # The core opens a dozen connections at once. With Python's queue of 5,
+    # lists fail at random on a Mac.
+    request_queue_size = 128
+
+
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8787
     # The emulator reaches this machine's loopback as 10.0.2.2.
-    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    Server(("127.0.0.1", port), Handler).serve_forever()

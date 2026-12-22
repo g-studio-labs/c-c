@@ -16,7 +16,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.guzstudio.cac"
+        applicationId = "dev.gstudio.cac"
         minSdk = 26
         targetSdk = 36
         versionCode = 1

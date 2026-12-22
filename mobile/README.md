@@ -37,7 +37,8 @@ handled: an error with a `message` field (`ApiError` is `flat_error`; use
 
 ## From Swift
 
-Written from what the generator emits; **nobody has built it on a Mac yet**.
+Built on a Mac by the iOS work (22-12-2026): the generated Swift compiles
+unchanged in Swift 6 mode.
 
 `generated/swift/` has two modules, because the core's types live in their own
 crate: `cac_core.swift` (records and enums: `Session`, `MyWorkState`,
@@ -89,6 +90,10 @@ final class KeychainStorage: SecureStorage, @unchecked Sendable {
 
 Throw `HostError.Failed(reason:)` with the `OSStatus`, not with the value.
 
+If `get` throws while starting, `CacCore(...)` throws `CacError.Storage`
+instead of starting signed out (a Keychain read before the first unlock, say).
+Nothing is deleted: say it and construct again when the person retries.
+
 ### Notices on the main thread
 
 `CoreListener` is called from the core's threads, and two notices can overtake
@@ -103,8 +108,9 @@ each other. So use a notice as «read again» and take everything from
     @ObservationIgnored private var core: CacCore!
 
     func start() async throws {
-        let listener = Listener { [weak self] in Task { @MainActor in self?.read() } }
-        core = try await Task.detached {
+        // `Task` is also a type of the core: Swift's one is `_Concurrency.Task`.
+        let listener = Listener { [weak self] in _Concurrency.Task { @MainActor in self?.read() } }
+        core = try await _Concurrency.Task.detached {
             try CacCore(
                 config: MobileConfig(baseUrl: "https://cac.guz-studio.dev", allowPlainHttp: false),
                 storage: KeychainStorage(), listener: listener)
@@ -116,7 +122,8 @@ each other. So use a notice as «read again» and take everything from
     /// foreground, and on «Retry».
     func open(visit: UInt64) async {
         await core.openWorkspace()
-        opened = visit
+        // The load of whoever left can end after this one.
+        opened = max(opened ?? 0, visit)
     }
 
     private func read() {
