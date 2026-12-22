@@ -27,6 +27,8 @@ impl Core {
     /// Puts aside what `left` has not saved.
     pub(crate) fn keep_writing(&self, left: &Person) {
         let Some(held) = left.held() else { return };
+        // Lo último tecleado puede no estar aún en disco.
+        Core { inner: self.inner.clone(), tied: None }.save_drafts(&held.session.id);
         let docs = left.docs.lock().expect("docs lock").unsaved();
         let notes = left.notes.lock().expect("notes lock").unsaved();
         let chat = left.chat.lock().expect("chat lock").drafts.clone();
@@ -43,7 +45,10 @@ impl Core {
             let mut all = self.inner.kept_writing.lock().expect("kept lock");
             all.iter().position(|kept| kept.person == held.session.id).map(|at| all.remove(at))
         };
-        let Some(kept) = kept else { return };
+        let Some(kept) = kept else {
+            self.restore_saved_drafts(&held.session.id);
+            return;
+        };
         person.chat.lock().expect("chat lock").drafts = kept.chat;
         if let Some(docs) = kept.docs {
             *person.docs.lock().expect("docs lock") = docs;
@@ -51,6 +56,14 @@ impl Core {
         if let Some(notes) = kept.notes {
             person.notes.lock().expect("notes lock").take_up(notes);
         }
+        // Lo que no estaba apartado (comentarios) sale del disco.
+        self.restore_saved_drafts(&held.session.id);
+    }
+
+    /// Lo apartado de `owner`, si su sesión terminó con algo a medias.
+    pub(crate) fn kept_of(&self, owner: &str) -> Option<(Option<DocsState>, Option<NotesState>, HashMap<Conversation, DraftData>)> {
+        let all = self.inner.kept_writing.lock().expect("kept lock");
+        all.iter().find(|kept| kept.person == owner).map(|kept| (kept.docs.clone(), kept.notes.clone(), kept.chat.clone()))
     }
 
     /// Lleva la respuesta de un guardado al borrador que lo mandó, esté donde
@@ -69,7 +82,11 @@ impl Core {
                         kept.docs = None;
                     }
                 }
+                let owner = kept.person.clone();
                 all.retain(|kept| kept.docs.is_some() || kept.notes.is_some() || !kept.chat.is_empty());
+                drop(all);
+                // Guardado mientras estaba fuera: el disco no lo devuelve.
+                Core { inner: self.inner.clone(), tied: None }.settled(&owner);
                 return true;
             }
         }
@@ -83,6 +100,7 @@ impl Core {
             docs.clone()
         };
         drop(change);
+        now.drafts_changed();
         now.tell(|to| to.docs_changed(state));
         true
     }
@@ -101,7 +119,10 @@ impl Core {
                         kept.notes = None;
                     }
                 }
+                let owner = kept.person.clone();
                 all.retain(|kept| kept.docs.is_some() || kept.notes.is_some() || !kept.chat.is_empty());
+                drop(all);
+                Core { inner: self.inner.clone(), tied: None }.settled(&owner);
                 return;
             }
         }
@@ -117,6 +138,7 @@ impl Core {
             notes.state.clone()
         };
         drop(change);
+        now.drafts_changed();
         now.tell(|to| to.notes_changed(state));
     }
 

@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import dev.guzstudio.cac.core.CacCore
 import dev.guzstudio.cac.core.DocEditView
 import dev.guzstudio.cac.data.CoreRepository
+import uniffi.cac_core.Question
 import kotlinx.coroutines.launch
 
 /**
@@ -142,42 +143,22 @@ internal fun DocEditor(repository: CoreRepository, edit: DocEditView, name: Stri
                     )
                 }
             }
-            val colours = MaterialTheme.colorScheme
-            val hint = texts["work:docs.placeholder"]
-            BasicTextField(
+            BodyBox(
                 body,
                 {
                     body = it
                     act { draftDocBody(edit.session, it) }
                 },
-                Modifier.weight(1f).fillMaxWidth().semantics { contentDescription = hint },
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colours.onSurface),
-                cursorBrush = SolidColor(colours.primary),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-            ) { field ->
-                Box(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
-                    if (body.isEmpty()) Text(hint, style = MaterialTheme.typography.bodyLarge, color = colours.onSurfaceVariant)
-                    field()
-                }
-            }
+                Modifier.weight(1f),
+            )
         }
     }
 
-    edit.question?.let { question ->
-        AlertDialog(
-            { act { answerDocQuestion(false) } },
-            confirmButton = { TextButton({ act { answerDocQuestion(true) } }) { Text(question.confirm, color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton({ act { answerDocQuestion(false) } }) { Text(question.cancel) } },
-            title = { Text(question.title, style = MaterialTheme.typography.titleMedium) },
-            text = { Text(question.body, style = MaterialTheme.typography.bodyMedium) },
-            shape = CardShape,
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        )
-    }
+    edit.question?.let { question -> AskDialog(question) { yes -> act { answerDocQuestion(yes) } } }
 }
 
 @Composable
-private fun Mode(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun Mode(label: String, selected: Boolean, onClick: () -> Unit) {
     val primary = MaterialTheme.colorScheme.primary
     Box(
         Modifier.selectable(selected, role = Role.Tab, onClick = onClick).heightIn(min = 48.dp)
@@ -187,4 +168,43 @@ private fun Mode(label: String, selected: Boolean, onClick: () -> Unit) {
     ) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+/** The box the markdown is written in. */
+@Composable
+internal fun BodyBox(text: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
+    val colours = MaterialTheme.colorScheme
+    val hint = LocalTexts.current["work:docs.placeholder"]
+    BasicTextField(
+        text,
+        onChange,
+        modifier.fillMaxWidth().semantics { contentDescription = hint },
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colours.onSurface),
+        cursorBrush = SolidColor(colours.primary),
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+    ) { field ->
+        Box(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            if (text.isEmpty()) Text(hint, style = MaterialTheme.typography.bodyLarge, color = colours.onSurfaceVariant)
+            field()
+        }
+    }
+}
+
+/** A question of the core before something is lost. The confirming button is the one that loses it. */
+@Composable
+internal fun AskDialog(question: Question, onAnswer: (Boolean) -> Unit) {
+    AlertDialog(
+        { onAnswer(false) },
+        confirmButton = { TextButton({ onAnswer(true) }) { Text(question.confirm, color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton({ onAnswer(false) }) { Text(question.cancel) } },
+        title = { Text(question.title, style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(question.body, style = MaterialTheme.typography.bodyMedium)
+                question.warning?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        shape = CardShape,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    )
 }

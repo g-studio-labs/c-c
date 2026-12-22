@@ -13,6 +13,8 @@ mod error;
 mod host;
 mod linked_pc;
 mod markdown;
+mod notes;
+mod requests;
 mod task;
 mod text;
 
@@ -31,6 +33,8 @@ pub use error::CacError;
 pub use host::{forget_stored_session, Changed, CoreListener, HostError, SecureStorage};
 pub use linked_pc::*;
 pub use markdown::*;
+pub use notes::*;
+pub use requests::*;
 pub use task::*;
 pub use text::*;
 

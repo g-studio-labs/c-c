@@ -178,7 +178,7 @@ fun CommsScreen(repository: CoreRepository, stage: Stage.Ready) {
 
 /** The web's two-way switch, with what is unread on each side. */
 @Composable
-private fun Segments(options: List<Pair<String, String?>>, chosen: Int, modifier: Modifier, onChoose: (Int) -> Unit) {
+internal fun Segments(options: List<Pair<String, String?>>, chosen: Int, modifier: Modifier, onChoose: (Int) -> Unit) {
     val colours = MaterialTheme.colorScheme
     Row(modifier.fillMaxWidth().background(LocalPalette.current.muted, ControlShape).padding(2.dp).selectableGroup()) {
         options.forEachIndexed { index, (name, badge) ->

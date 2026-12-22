@@ -217,6 +217,11 @@ pub struct NoteEdit {
 }
 
 impl NoteEdit {
+    /// El editor que se guardó en disco, como sesión nueva.
+    pub(crate) fn restored(id: String, base_title: String, base_body: String, base_hash: Option<String>, title: String, body: String) -> Self {
+        Self { session: next_session(), id, base_title, base_body, base_hash, title, body, saving: false, error: None, focus_title: false, previewing: false }
+    }
+
     fn begin(note: &Note, focus_title: bool) -> Self {
         Self {
             session: next_session(),
@@ -684,6 +689,7 @@ impl Notes {
             (out, data.state.clone())
         };
         self.core.tell(|to| to.notes_changed(state));
+        self.core.drafts_changed();
         out
     }
 

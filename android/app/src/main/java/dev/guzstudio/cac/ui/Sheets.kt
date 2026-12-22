@@ -142,9 +142,33 @@ internal fun ScopeSheet(stage: Stage.Ready, onDismiss: () -> Unit, onPick: (Work
     }
 }
 
+@Composable
+private fun MoreEntry(icon: Int, title: String, open: () -> Unit, waiting: Long = 0) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp).clip(ControlShape).clickable(role = Role.Button, onClick = open).heightIn(min = 48.dp).padding(horizontal = 10.dp),
+        Arrangement.spacedBy(12.dp),
+        Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(icon), null, Modifier.size(18.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        if (waiting > 0) Badge(if (waiting > 99) "99+" else waiting.toString())
+    }
+}
+
 /** «More»: the organization and the account. The rest of the web's sheet comes with each screen. */
 @Composable
-internal fun MoreSheet(stage: Stage.Inside, onDismiss: () -> Unit, onDocs: () -> Unit, onMyPc: (() -> Unit)?, onOrg: (String) -> Unit, onLogOut: () -> Unit, onCalls: () -> Unit) {
+internal fun MoreSheet(
+    stage: Stage.Inside,
+    waiting: Long,
+    onRequests: () -> Unit,
+    onCalls: () -> Unit,
+    onDocs: () -> Unit,
+    onMyPc: (() -> Unit)?,
+    onNotes: () -> Unit,
+    onOrg: (String) -> Unit,
+    onLogOut: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     val texts = LocalTexts.current
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val session = stage.session
@@ -159,35 +183,13 @@ internal fun MoreSheet(stage: Stage.Inside, onDismiss: () -> Unit, onDocs: () ->
                     val hint = remember(org, spaces, texts) { orgHint(org, spaces.toUInt(), texts.locale) }
                     Option(org.name, current, hint) { if (current) onDismiss() else onOrg(org.id) }
                 }
-                HorizontalDivider(Modifier.padding(top = 12.dp))
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).clip(ControlShape).clickable(role = Role.Button, onClick = onCalls).heightIn(min = 48.dp).padding(horizontal = 10.dp),
-                    Arrangement.spacedBy(12.dp),
-                    Alignment.CenterVertically,
-                ) {
-                    Icon(painterResource(R.drawable.ic_phone), null, Modifier.size(18.dp), quiet)
-                    Text(texts.resource(R.string.calls_title), style = MaterialTheme.typography.bodyMedium)
-                }
-                HorizontalDivider()
+                HorizontalDivider(Modifier.padding(top = 12.dp, bottom = 4.dp))
             }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).clip(ControlShape).clickable(role = Role.Button, onClick = onDocs).heightIn(min = 48.dp).padding(horizontal = 10.dp),
-                Arrangement.spacedBy(12.dp),
-                Alignment.CenterVertically,
-            ) {
-                Icon(painterResource(R.drawable.ic_doc_docs), null, Modifier.size(18.dp), quiet)
-                Text(texts["work:docIndex.title"], style = MaterialTheme.typography.bodyMedium)
-            }
-            if (onMyPc != null) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(ControlShape).clickable(role = Role.Button, onClick = onMyPc).heightIn(min = 48.dp).padding(horizontal = 10.dp),
-                    Arrangement.spacedBy(12.dp),
-                    Alignment.CenterVertically,
-                ) {
-                    Icon(painterResource(R.drawable.ic_monitor), null, Modifier.size(18.dp), quiet)
-                    Text(texts["common:pc.title"], style = MaterialTheme.typography.bodyMedium)
-                }
-            }
+            MoreEntry(R.drawable.ic_hand, texts["nav:item.requests"], onRequests, waiting)
+            if (stage is Stage.Ready) MoreEntry(R.drawable.ic_phone, texts.resource(R.string.calls_title), onCalls)
+            MoreEntry(R.drawable.ic_doc_docs, texts["work:docIndex.title"], onDocs)
+            MoreEntry(R.drawable.ic_file, texts["work:notes.title"], onNotes)
+            if (onMyPc != null) MoreEntry(R.drawable.ic_monitor, texts["common:pc.title"], onMyPc)
             HorizontalDivider()
             Row(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape), Alignment.Center) {

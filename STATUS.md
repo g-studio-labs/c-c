@@ -15,8 +15,15 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 **22-dic, «Mi PC»** (command-and-control-738): escribirle desde el teléfono a
 las sesiones de Claude de tu computadora. Backend, `cac-mcp pc`, core, pantalla
-de Android y «Conectar esta PC» en la nativa. Sin publicar; la pantalla de
-Android cuelga de «Más» hasta que exista Comunicación.
+de Android (en Comunicación → Directos y en «Más») y «Conectar esta PC» en la
+nativa. Sin publicar; las apps solo la enseñan si el servidor la tiene.
+
+**22-dic, cac en iOS** (command-and-control-727): `ios/` es la app en SwiftUI
+sobre la misma fachada, con lo mismo que Android: entrar, organizaciones, Mi
+trabajo con su búsqueda y sus ámbitos, y «Más». La sesión va en el llavero y no
+sale del teléfono. Probada en el simulador contra un servidor de mentira, no en
+un teléfono; sin firma ni publicar. `ios/scripts/build-core.sh` compila el core
+en una Mac, y las pruebas las corre `ios.yml`.
 
 **21-dic, el core en el teléfono** (command-and-control-726): `mobile/`
 (`cac-mobile`) exporta el core a Kotlin y Swift con UniFFI, y `android/` es la
@@ -25,8 +32,7 @@ contra un servidor de mentira; sin publicar. Quién está dentro lo decide el co
 (ver la nota de abajo), sin regla propia en la fachada, y va sin el módulo de
 servidores. Si la sesión caduca con un documento o una nota a medio escribir,
 el texto espera en el proceso y vuelve sólo con esa persona. Las pruebas las
-corre `mobile.yml`. iOS no se ha compilado: `mobile/README.md` dice cómo
-empezarla.
+corre `mobile.yml`.
 
 **21-dic, el core en el navegador** (command-and-control-725): `cac-core`
 compila y corre en wasm sin el módulo de servidores (feature `servers`), y
