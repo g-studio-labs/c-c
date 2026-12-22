@@ -4,7 +4,7 @@
 //! a plain return type UniFFI panics when Kotlin or Swift throws, and that
 //! panic would land in the middle of whatever the core was doing.
 
-use cac_core::{CommsState, ConnectionState, CountersState, InboxState, MyWorkState, OrgsState, RequestsState, ServerEvent, Session, TaskState, ThreadState, TreeState};
+use cac_core::{CommsState, ConnectionState, CountersState, InboxState, MyWorkState, OrgsState, RequestsState, ServerEvent, Session, TaskState, ThreadState, TreeState, VoiceState};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum HostError {
@@ -49,6 +49,8 @@ pub enum Changed {
     Inbox,
     /// «Por atender».
     Requests,
+    /// The call, who rings and who is in each voice room.
+    Call,
 }
 
 /// Something changed. Calls arrive on any thread and can overtake each other,
@@ -121,6 +123,9 @@ impl cac_core::Listener for Host {
     }
     fn inbox_changed(&self, _state: InboxState) {
         let _ = self.listener.changed(Changed::Inbox);
+    }
+    fn voice_changed(&self, _state: VoiceState) {
+        let _ = self.listener.changed(Changed::Call);
     }
     fn requests_changed(&self, _state: RequestsState) {
         let _ = self.listener.changed(Changed::Requests);

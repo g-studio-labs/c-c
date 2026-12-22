@@ -19,6 +19,8 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
+# What UniFFI asks of a trait with async methods that Kotlin implements.
+async-trait = "0.1"
 # Without `servers`: that module is not for phones.
 cac-core = { path = "../core", default-features = false, features = ["uniffi"] }
 thiserror = "2"

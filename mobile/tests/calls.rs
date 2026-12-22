@@ -1,0 +1,161 @@
+//! A call through the facade, with a pretend engine and a fake server.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use cac_core::{ConnectionState, Locale, MyWorkState, OrgsState, ServerEvent, Session, TreeState, VoiceEvent, VoicePhase};
+use cac_mobile::{CacCore, CallEngine, CallEngineError, Changed, CoreListener, HostError, MobileConfig, SecureStorage};
+use pollster::block_on;
+use serde_json::json;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+#[derive(Clone, Default)]
+struct Phone {
+    changes: Arc<Mutex<Vec<Changed>>>,
+}
+
+impl SecureStorage for Phone {
+    fn get(&self, key: String) -> Result<Option<String>, HostError> {
+        let held = json!({ "session": { "id": "u1", "username": "ana" }, "accessToken": "access-1", "refreshToken": "refresh-1" });
+        Ok((key == "session").then(|| held.to_string()))
+    }
+    fn set(&self, _key: String, _value: String) -> Result<(), HostError> {
+        Ok(())
+    }
+    fn remove(&self, _key: String) -> Result<(), HostError> {
+        Ok(())
+    }
+}
+
+impl CoreListener for Phone {
+    fn session_changed(&self, _session: Option<Session>) -> Result<(), HostError> {
+        Ok(())
+    }
+    fn orgs_changed(&self, _state: OrgsState) -> Result<(), HostError> {
+        Ok(())
+    }
+    fn tree_changed(&self, _state: TreeState) -> Result<(), HostError> {
+        Ok(())
+    }
+    fn my_work_changed(&self, _state: MyWorkState) -> Result<(), HostError> {
+        Ok(())
+    }
+    fn connection_changed(&self, _state: ConnectionState) -> Result<(), HostError> {
+        Ok(())
+    }
+    fn changed(&self, what: Changed) -> Result<(), HostError> {
+        self.changes.lock().unwrap().push(what);
+        Ok(())
+    }
+    fn server_event(&self, _event: ServerEvent) -> Result<(), HostError> {
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct Engine {
+    log: Mutex<Vec<String>>,
+    refuses: Option<&'static str>,
+}
+
+impl Engine {
+    fn note(&self, what: String) -> Result<(), HostError> {
+        self.log.lock().unwrap().push(what);
+        Ok(())
+    }
+    fn log(&self) -> Vec<String> {
+        self.log.lock().unwrap().clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl CallEngine for Engine {
+    async fn join(&self, url: String, token: String) -> Result<String, CallEngineError> {
+        let _ = self.note(format!("join {url} {token}"));
+        match self.refuses {
+            Some(code) => Err(CallEngineError::Failed { code: code.into() }),
+            None => Ok("u1".into()),
+        }
+    }
+    async fn leave(&self) -> Result<(), CallEngineError> {
+        let _ = self.note("leave".into());
+        Ok(())
+    }
+    fn set_mic(&self, on: bool) -> Result<(), HostError> {
+        self.note(format!("mic {on}"))
+    }
+    fn set_deaf(&self, on: bool) -> Result<(), HostError> {
+        self.note(format!("deaf {on}"))
+    }
+    fn set_camera(&self, on: bool) -> Result<(), HostError> {
+        self.note(format!("camera {on}"))
+    }
+}
+
+/// A core signed in as `ana`, with a server that hands out a pass for one channel.
+fn in_a_phone(engine: Arc<Engine>) -> (tokio::runtime::Runtime, MockServer, Phone, Arc<CacCore>) {
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    let server = runtime.block_on(MockServer::start());
+    let pass = json!({ "url": "wss://rtc.test", "token": "pass-1", "room": "voice:s1", "orgId": "o1", "spaceName": "Product" });
+    runtime.block_on(
+        Mock::given(method("POST"))
+            .and(path("/api/v1/task-spaces/s1/voice/token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": pass })))
+            .mount(&server),
+    );
+    let phone = Phone::default();
+    let config = MobileConfig { base_url: server.uri(), allow_plain_http: true };
+    let core = CacCore::new(config, Box::new(phone.clone()), Box::new(phone.clone())).unwrap();
+    core.set_call_engine(engine);
+    (runtime, server, phone, core)
+}
+
+fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(started.elapsed() < Duration::from_secs(20), "never happened: {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Catches: the engine not being set, a button that does not reach it, the
+/// phone not told that the call changed, and signing out leaving the
+/// microphone open.
+#[test]
+fn a_call_follows_the_room_and_ends_with_the_session() {
+    let engine = Arc::new(Engine::default());
+    let (_runtime, _server, phone, core) = in_a_phone(engine.clone());
+    block_on(core.join_channel_call("s1".into()));
+    let call = core.call(Locale::En);
+    assert_eq!(call.state.phase, VoicePhase::In);
+    assert_eq!(call.room_name, "Product");
+    assert_eq!(engine.log(), ["join wss://rtc.test pass-1"]);
+    assert!(phone.changes.lock().unwrap().contains(&Changed::Call));
+
+    core.call_engine_event(VoiceEvent::Joined { identity: "u2".into(), name: "Bob".into() });
+    core.call_room_metadata(r#"{"recording":{"id":"r1","by":"u2"}}"#.into());
+    core.toggle_call_mic();
+    core.toggle_call_camera();
+    let call = core.call(Locale::En);
+    assert_eq!(call.state.people.len(), 1);
+    assert_eq!(call.state.recording.map(|recording| recording.by), Some("u2".into()));
+    assert_eq!(engine.log()[1..], ["mic false".to_string(), "camera true".to_string()]);
+
+    block_on(core.logout());
+    until("the engine is told to leave", || engine.log().contains(&"leave".to_string()));
+    assert_eq!(core.call(Locale::En).state.phase, VoicePhase::Out);
+}
+
+/// Catches: an engine that cannot connect leaving the call open, or its reason
+/// shown as a tag.
+#[test]
+fn a_room_that_cannot_be_reached_says_why() {
+    let engine = Arc::new(Engine { refuses: Some("voice-connect"), ..Engine::default() });
+    let (_runtime, _server, _phone, core) = in_a_phone(engine.clone());
+    block_on(core.join_channel_call("s1".into()));
+    let call = core.call(Locale::En);
+    assert_eq!(call.state.phase, VoicePhase::Out);
+    assert_eq!(call.error, Some(cac_core::text(Locale::En, "errors:voice-connect")));
+    assert_eq!(engine.log().last(), Some(&"leave".to_string()));
+}

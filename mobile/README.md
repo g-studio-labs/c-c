@@ -178,3 +178,25 @@ one that the next screen forgets.
 - Texts come from `text(locale:key:)`, the catalog every app shares
   (`app/src/locales`), and failures from `errorPhrase`.
 - `../android` does all of this in `data/CoreRepository.kt` and `data/Stage.kt`.
+
+## Calls (`src/calls.rs`)
+
+The core's voice room (`core/src/voice.rs`) with an engine of the platform's.
+Implement `CallEngine` with LiveKit's SDK for your platform (`join`, `leave`,
+`setMic`, `setDeaf`, `setCamera`), give it to `setCallEngine` once, and report
+what happens in the room:
+
+- `callEngineEvent`: who joined or left, who speaks, who is muted, whose video
+  is on, a disconnection. `join` returns your identity and reports
+  `MicUnavailable` if it got in without a microphone.
+- `callRoomMetadata`: the room's metadata as it is, on joining and on every
+  change. It is what lights the recording warning.
+
+Paint `call(locale)` again on each `Changed.Call`. `callRooms()` and
+`openMeetings()` say where one can talk; `watchCallRooms(true)` while that list
+is on screen. Signing out leaves the call: the core calls `leave` itself.
+
+The frames of a video never cross the facade: ask your SDK for the track of the
+identity the layout names.
+
+On iOS nothing of this is written or tried.
