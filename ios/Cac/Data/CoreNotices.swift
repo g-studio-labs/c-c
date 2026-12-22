@@ -1,16 +1,17 @@
 /// Los avisos del core, que llegan en sus hilos y pueden adelantarse unos a
 /// otros. Lo que traen no se usa: un aviso sólo dice «vuelve a leer».
 final class CoreNotices: CoreListener {
-    private let changed: AsyncStream<Void>.Continuation
+    private let again: AsyncStream<Void>.Continuation
 
-    init(_ changed: AsyncStream<Void>.Continuation) {
-        self.changed = changed
+    init(_ again: AsyncStream<Void>.Continuation) {
+        self.again = again
     }
 
-    func sessionChanged(session: Session?) { changed.yield() }
-    func orgsChanged(state: OrgsState) { changed.yield() }
-    func treeChanged(state: TreeState) { changed.yield() }
-    func myWorkChanged(state: MyWorkState) { changed.yield() }
-    func connectionChanged(state: ConnectionState) { changed.yield() }
+    func sessionChanged(session: Session?) { again.yield() }
+    func orgsChanged(state: OrgsState) { again.yield() }
+    func treeChanged(state: TreeState) { again.yield() }
+    func myWorkChanged(state: MyWorkState) { again.yield() }
+    func connectionChanged(state: ConnectionState) { again.yield() }
+    func changed(what: Changed) { again.yield() }
     func serverEvent(event: ServerEvent) {}
 }
