@@ -1967,3 +1967,16 @@ async fn an_expired_session_keeps_the_drafts_for_whoever_wrote_them() {
     come_in("u1");
     assert_eq!(rig.core.chat().draft(&channel("a")).text, "a medias");
 }
+
+/// Roturas que atrapa: pedir los agentes de otro canal, y perder de quién es
+/// cada uno.
+#[tokio::test]
+async fn the_agents_seated_in_a_channel_say_whose_they_are() {
+    let rig = rig().await;
+    get("/api/v1/task-spaces/a/chat/agents")
+        .respond_with(ok(json!([{ "id": "g1", "name": "release-bot", "ownerId": "u2", "ownerName": "Luis" }])))
+        .mount(&rig.server)
+        .await;
+    let seated = rig.core.seated_agents("a").await.unwrap();
+    assert_eq!(seated, [cac_core::SeatedAgent { id: "g1".into(), name: "release-bot".into(), owner_name: "Luis".into() }]);
+}
