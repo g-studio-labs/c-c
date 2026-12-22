@@ -1,5 +1,8 @@
 package dev.guzstudio.cac.ui
 
+import uniffi.cac_core.OrgMember
+import uniffi.cac_core.FilterOptions
+import androidx.compose.runtime.produceState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -85,10 +88,9 @@ private val LENSES = listOf(
     WorkLens.ALL to "all",
 )
 
-private fun filterBy(query: String) = TaskFilter(query = query, assignee = "", priority = "", tag = "", category = "", area = "")
 
 /** What the list says, all of it from the core and from the same moment. */
-private class WorkContent(val groups: List<WorkGroup>, val emptyReason: String)
+private class WorkContent(val groups: List<WorkGroup>, val emptyReason: String, val total: Int, val options: FilterOptions)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -101,14 +103,22 @@ fun MyWorkScreen(repository: CoreRepository, stage: Stage.Ready) {
     var query by rememberSaveable { mutableStateOf("") }
     var writing by rememberSaveable { mutableStateOf(false) }
     val state = stage.myWork
+    // What was picked belongs to what is in view, as on the web: moving elsewhere
+    // with a filter on would leave the list empty without saying why.
+    var picks by rememberSaveable(state.scope?.id, stage.orgs.currentOrgId) { mutableStateOf(listOf("", "", "", "", "")) }
+    var filtering by rememberSaveable { mutableStateOf(false) }
+    val members by produceState(emptyList<OrgMember>(), stage.orgs.currentOrgId) { value = repository.core().workMembers() }
+    val filter = workFilter(query, picks)
 
     // The organization decides what «today» is, and the tree the order of the spaces.
-    LaunchedEffect(state, stage.orgs, stage.tree.spaces, texts, query) {
+    LaunchedEffect(state, stage.orgs, stage.tree.spaces, texts, filter, members) {
         val core = repository.core()
         content = withContext(Dispatchers.Default) {
             WorkContent(
-                groups = core.myWorkGroups(filterBy(query), texts.locale),
+                groups = core.myWorkGroups(filter, texts.locale),
                 emptyReason = core.myWorkEmptyReason(),
+                total = core.myWorkGroups(workFilter("", emptyList()), texts.locale).sumOf { it.rows.size },
+                options = core.myWorkFilterOptions(members, filter),
             )
         }
     }
@@ -122,17 +132,22 @@ fun MyWorkScreen(repository: CoreRepository, stage: Stage.Ready) {
             onLens = { scope.launch { repository.core().showLens(it) } },
             onClosed = { scope.launch { repository.core().showClosed(it) } },
         )
-        Field(
-            value = query,
-            onChange = { query = it },
-            placeholder = texts["work:board.filter.search"],
-            icon = R.drawable.ic_search,
-            keyboard = KeyboardOptions(imeAction = ImeAction.Search),
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp).testTag("work-search"),
-            trailing = if (query.isEmpty()) null else {
-                { IconButton(onClick = { query = "" }) { Icon(painterResource(R.drawable.ic_close), texts["work:board.filter.clear"], Modifier.size(18.dp)) } }
-            },
-        )
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                Field(
+                    value = query,
+                    onChange = { query = it },
+                    placeholder = texts["work:board.filter.search"],
+                    icon = R.drawable.ic_search,
+                    keyboard = KeyboardOptions(imeAction = ImeAction.Search),
+                    modifier = Modifier.testTag("work-search"),
+                    trailing = if (query.isEmpty()) null else {
+                        { IconButton(onClick = { query = "" }) { Icon(painterResource(R.drawable.ic_close), texts["work:board.filter.clear"], Modifier.size(18.dp)) } }
+                    },
+                )
+            }
+            content?.options?.takeIf { it.anything() }?.let { FilterButton(picks.count(String::isNotEmpty)) { filtering = true } }
+        }
         HorizontalDivider()
         PullToRefreshBox(
             isRefreshing = refreshing,
@@ -154,7 +169,7 @@ fun MyWorkScreen(repository: CoreRepository, stage: Stage.Ready) {
                 when {
                     shown == null -> skeleton(texts)
                     shown.groups.isNotEmpty() -> groups(shown) { navigator.open(Route.Task(it)) }
-                    query.isNotBlank() && state.tasks.isNotEmpty() -> message(texts["work:board.filter.noMatch"])
+                    filter.narrows() && state.tasks.isNotEmpty() -> message(texts["work:board.filter.noMatch"])
                     state.error != null -> message(texts[shown.emptyReason], texts["nav:updater.retry"]) { scope.launch { repository.core().openWorkspace() } }
                     stage.orgs.currentOrgId == null -> message(texts["common:misc.noOrgsYet"])
                     state.loading || state.loadedKey == null -> skeleton(texts)
@@ -162,6 +177,9 @@ fun MyWorkScreen(repository: CoreRepository, stage: Stage.Ready) {
                 }
             }
         }
+    }
+    content?.takeIf { filtering }?.let { shown ->
+        FilterSheet(shown.options, picks, shown.groups.sumOf { it.rows.size }, shown.total, onPicks = { picks = it }) { filtering = false }
     }
     if (writing) {
         NewTaskScreen(onClose = { writing = false }) { id ->

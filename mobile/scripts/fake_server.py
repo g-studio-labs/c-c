@@ -14,6 +14,7 @@ person out and prints REUSED, which means the app lost a token.
 `expire`: the current access token stops working. `push`: a `task:update`.
 """
 
+import re
 import json
 import os
 import queue
@@ -46,7 +47,7 @@ PEOPLE = {
     "bob": {"id": "u3", "username": "bob", "name": "Bob Lane", "email": "bob@example.test"},
     "newbie": {"id": "u2", "username": "newbie", "mustChangePassword": True},
 }
-STATE = {"mode": "ok", "delay": 3, "minted": 0, "access": {}, "refresh": {}, "streams": []}
+STATE = {"client_list": "", "client_space": "", "mode": "ok", "delay": 3, "minted": 0, "access": {}, "refresh": {}, "streams": []}
 ORGS = [
     {"id": "o1", "name": "Demo Org", "slug": "demo", "role": "admin", "memberCount": 5, "createdAt": "2026-06-09T12:00:00Z", "timezone": "America/Mexico_City"},
     {"id": "o2", "name": "Harbor Studio", "slug": "harbor", "role": "member", "memberCount": 1, "createdAt": "2026-06-09T12:00:00Z"},
@@ -83,8 +84,8 @@ def tasks(query):
     if org == "o2":
         return [task(31, "o2", 0, "Pick the typeface for the launch page", "low", 12)]
     mine = [
-        task(12, "o1", 0, "Ship the sign-in screen to the test group", "urgent", -1),
-        task(14, "o1", 0, "Write the empty state for the task list", "high", 0),
+        task(12, "o1", 0, "Ship the sign-in screen to the test group", "urgent", -1, assignee="ana", tags=fake_tasks.TAGS[:2]),
+        task(14, "o1", 0, "Write the empty state for the task list", "high", 0, assignee="lucia", tags=fake_tasks.TAGS[:1]),
         task(17, "o1", 0, "Check the contrast of the dark theme", "medium", 1, parentSeq=14, parentTitle="Write the empty state"),
         task(21, "o1", 1, "Renew the certificate of the staging host", "high", -9),
         task(23, "o1", 1, "Agree the maintenance window with support, and write down who answers the phone that night", "low", 20),
@@ -103,7 +104,7 @@ def tasks(query):
 
 def tree(org):
     return ([GENERAL] if org == "o1" else []) + [
-        {"id": s, "orgId": org, "name": name, "color": "", "folders": [], "lists": [{"id": l, "name": lname, "openCount": 3, "taskCount": 5}], "people": []}
+        {"id": s, "orgId": org, "name": name, "color": "", "folders": [], "lists": [{"id": l, "name": lname, "openCount": 3, "taskCount": 5, **({"projectId": "p1"} if l == STATE["client_list"] else {})}], "people": [], **({"projectId": "p1"} if s == STATE["client_space"] else {})}
         for s, name, l, lname in SPACES.get(org, [])
     ]
 
@@ -287,6 +288,8 @@ class Handler(BaseHTTPRequestHandler):
         with LOCK:
             fake_calls.control(body, STATE["streams"])
             STATE["mode"] = body.get("mode", STATE["mode"])
+            STATE["client_list"] = body.get("clientList", STATE["client_list"])
+            STATE["client_space"] = body.get("clientSpace", STATE["client_space"])
             STATE["delay"] = body.get("delay", STATE["delay"])
             if body.get("expire"):
                 STATE["access"] = {}
@@ -327,6 +330,8 @@ class Handler(BaseHTTPRequestHandler):
             if mode == "orgs-failing":
                 return self.refuse(500, "internal", "The fake is failing", user)
             return self.ok(BOBS if user == "bob" else ORGS, user)
+        if re.fullmatch(r"/api/v1/organizations/[\w-]+/members", url.path):
+            return self.ok([{"userId": p["id"], "username": p["username"], "name": p.get("name"), "role": "member"} for p in fake_tasks.PEOPLE])
         if url.path == "/api/v1/task-spaces/":
             return self.ok(tree(query.get("orgId", [""])[0]))
         if url.path == "/api/v1/tasks/":

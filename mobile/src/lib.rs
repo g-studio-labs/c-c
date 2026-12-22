@@ -21,7 +21,7 @@ mod text;
 use std::future::Future;
 use std::sync::Arc;
 
-use cac_core::{Config, ConnectionState, Core, Gate, Locale, MyWorkState, OrgsState, Reply, Session, TaskFilter, TreeState, WorkGroup, WorkLens, WorkScope};
+use cac_core::{Config, ConnectionState, Core, FilterOptions, Gate, Locale, MyWorkState, OrgMember, OrgsState, Reply, Session, TaskFilter, TreeState, WorkGroup, WorkLens, WorkScope};
 use tokio::runtime::Runtime;
 
 pub use calls::{Call, Callee, CallEngine, CallEngineError, CallRoom};
@@ -222,6 +222,21 @@ impl CacCore {
         self.within(|core| core.my_work().groups(&filter, locale))
     }
 
+    /// The team of the organization in view, for the filter by who has it.
+    pub async fn work_members(&self) -> Vec<OrgMember> {
+        self.run(|core| async move {
+            let Some(org_id) = core.orgs().state().current_org_id else { return Vec::new() };
+            core.orgs().members(&org_id).await.unwrap_or_default()
+        })
+        .await
+    }
+
+    /// What the filters offer over what is in view, before filtering. An empty
+    /// list means that filter is not worth offering.
+    pub fn my_work_filter_options(&self, members: Vec<OrgMember>, filter: TaskFilter) -> FilterOptions {
+        self.within(|core| core.my_work().filter_options(&members, &filter))
+    }
+
     /// Catalog key that explains a list without rows.
     pub fn my_work_empty_reason(&self) -> String {
         self.within(|core| core.my_work().empty_reason().into())
@@ -272,4 +287,10 @@ impl CacCore {
     pub async fn request(&self, method: String, path: String, body: Option<String>, auth: bool) -> Result<Reply, CacError> {
         self.run(move |core| async move { Ok(core.request(&method, &path, body, auth).await?) }).await
     }
+}
+
+/// The value of `TaskFilter.assignee` that asks for what nobody has.
+#[uniffi::export]
+pub fn unassigned_filter() -> String {
+    cac_core::NOBODY.into()
 }

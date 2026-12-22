@@ -1,16 +1,14 @@
 package dev.guzstudio.cac.ui
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -18,7 +16,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,13 +27,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import dev.guzstudio.cac.R
@@ -79,6 +74,11 @@ internal fun NewTaskScreen(title: String = "", description: String = "", onClose
     val tick = repository.ticks()
     val destinations by produceState<Destinations?>(null, tick) { value = repository.core().taskDestinations() }
     val people by produceState(emptyList<Choice>()) { value = repository.core().peopleToAssign() }
+    // The list shown is the list kept: a tree that arrives reordered must not
+    // move the task, and who sees it, under the person's thumb.
+    LaunchedEffect(destinations) {
+        if (list.isEmpty()) list = destinations?.options?.firstOrNull()?.listId.orEmpty()
+    }
     val destination = destinations?.let { it.options.firstOrNull { option -> option.listId == list } ?: it.options.firstOrNull() }
     val ready = named.isNotBlank() && destination != null && !creating
 
@@ -130,21 +130,15 @@ internal fun NewTaskScreen(title: String = "", description: String = "", onClose
             Property(R.drawable.ic_folder, texts["work:board.whereItGoes"], if (fixed) null else ({ asking = Asking.LIST })) {
                 Value(destination?.label ?: "…")
             }
+            // What the client will see is asked next to the list that makes it so,
+            // with both answers on screen: nothing to discover before creating.
+            if (destination?.client == true) ClientVisibility(internal) { internal = it }
             Property(R.drawable.ic_flag, texts["work:board.priority"], { asking = Asking.PRIORITY }) { Value(texts["work:taskPriority.$priority"]) }
             Property(R.drawable.ic_calendar, texts["work:board.dueDate"], { asking = Asking.DUE }) {
                 Value(due?.let { LocalDate.parse(it).format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)) } ?: "—")
             }
             Property(R.drawable.ic_users, texts["work:board.assignee"], { asking = Asking.ASSIGNEE }) {
                 Value(people.firstOrNull { it.id == assignee }?.name ?: texts["work:board.nobodyYet"])
-            }
-            if (destination?.client == true) {
-                Row(
-                    Modifier.fillMaxWidth().toggleable(internal, role = Role.Switch) { internal = it }.heightIn(min = 56.dp).padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(texts[if (internal) "work:board.internalOnly" else "work:board.clientSeesIt"], Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Switch(internal, null)
-                }
             }
             HorizontalDivider()
             OutlinedTextField(
@@ -195,3 +189,22 @@ internal fun NewTaskScreen(title: String = "", description: String = "", onClose
 
 @Composable
 private fun Value(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium)
+
+@Composable
+private fun ClientVisibility(internal: Boolean, choose: (Boolean) -> Unit) {
+    val texts = LocalTexts.current
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+            .border(1.dp, MaterialTheme.colorScheme.primary, ControlShape).padding(vertical = 8.dp),
+    ) {
+        Text(texts["work:board.clientSeesTitle"], Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.titleSmall)
+        Pick(texts["work:board.clientSeesIt"], !internal) { choose(false) }
+        Pick(texts["work:board.internalOnly"], internal) { choose(true) }
+        Text(
+            texts["work:board.clientSeesBody"],
+            Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
