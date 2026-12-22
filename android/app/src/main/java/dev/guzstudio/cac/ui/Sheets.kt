@@ -144,7 +144,7 @@ internal fun ScopeSheet(stage: Stage.Ready, onDismiss: () -> Unit, onPick: (Work
 
 /** «More»: the organization and the account. The rest of the web's sheet comes with each screen. */
 @Composable
-internal fun MoreSheet(stage: Stage.Inside, onDismiss: () -> Unit, onOrg: (String) -> Unit, onLogOut: () -> Unit, onCalls: () -> Unit) {
+internal fun MoreSheet(stage: Stage.Inside, onDismiss: () -> Unit, onDocs: () -> Unit, onOrg: (String) -> Unit, onLogOut: () -> Unit, onCalls: () -> Unit) {
     val texts = LocalTexts.current
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val session = stage.session
@@ -170,6 +170,15 @@ internal fun MoreSheet(stage: Stage.Inside, onDismiss: () -> Unit, onOrg: (Strin
                 }
                 HorizontalDivider()
             }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).clip(ControlShape).clickable(role = Role.Button, onClick = onDocs).heightIn(min = 48.dp).padding(horizontal = 10.dp),
+                Arrangement.spacedBy(12.dp),
+                Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(R.drawable.ic_doc_docs), null, Modifier.size(18.dp), quiet)
+                Text(texts["work:docIndex.title"], style = MaterialTheme.typography.bodyMedium)
+            }
+            HorizontalDivider()
             Row(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape), Alignment.Center) {
                     Text(remember(session) { initials(session.name, session.username) }, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)

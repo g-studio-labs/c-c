@@ -43,13 +43,7 @@ fn draft_key(task_id: &str) -> String {
     format!("task-comment:{task_id}")
 }
 
-/// Catalog key of what the comment field says, and whether to warn that a
-/// public comment will reach nobody.
-#[uniffi::export]
-pub fn comment_placeholder(client_reads: bool, internal: bool) -> String {
-    cac_core::comment_placeholder(client_reads, internal).into()
-}
-
+/// Whether to warn that a public comment will reach nobody.
 #[uniffi::export]
 pub fn comment_reaches_no_one(client_reads: bool, no_reporter: bool, internal: bool) -> bool {
     cac_core::reaches_no_one(client_reads, no_reporter, internal)
@@ -68,10 +62,14 @@ impl CacCore {
             core.at_once(|core| {
                 let tasks = core.tasks();
                 let state = tasks.state();
+                let mut sheet = tasks.sheet(locale);
+                if let (Some(sheet), Some(detail)) = (sheet.as_mut(), state.detail.as_ref()) {
+                    sheet.shorten_dates(detail, locale, chrono::Local::now().naive_local());
+                }
                 TaskView {
                     visit: 0,
                     task_id: state.task_id.clone(),
-                    sheet: tasks.sheet(locale),
+                    sheet,
                     waiting: state.waiting_reason().map(Into::into),
                     loading: state.loading,
                     assignees: tasks.assignee_choices(),

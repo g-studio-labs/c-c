@@ -607,3 +607,26 @@ async fn coming_back_retries_a_my_work_that_failed() {
     until("se vuelve a pedir", || rig.core.my_work().state().tasks.len() == 1).await;
     rig.core.stream().stop();
 }
+
+/// Las organizaciones que fallan cuando el stream ya volvió se vuelven a pedir
+/// solas, cada vez esperando más.
+///
+/// Roturas que atrapa: que nadie las pida hasta tocar «Reintentar»; rendirse
+/// tras el primer reintento.
+#[tokio::test]
+async fn organizations_failing_with_the_stream_up_are_asked_again() {
+    let rig = rig().await;
+    Mock::given(method("GET")).and(path("/api/v1/organizations/")).respond_with(ResponseTemplate::new(503)).up_to_n_times(3).mount(&rig.server).await;
+    Mock::given(method("GET")).and(path("/api/v1/organizations/")).respond_with(one_org()).mount(&rig.server).await;
+    mount_my_work(&rig.server, vec![my_work_row("t1")]).await;
+    let open = ResponseTemplate::new(200).set_body_raw(Vec::new(), "text/event-stream").set_delay(Duration::from_secs(30));
+    Mock::given(method("GET")).and(path("/api/v1/events")).respond_with(open).mount(&rig.server).await;
+
+    rig.core.stream().start();
+    rig.core.orgs().load().await;
+    until("llegan las organizaciones", || rig.core.orgs().state().current_org_id.as_deref() == Some("o1")).await;
+    until("y lo de la que se mira", || rig.core.my_work().state().tasks.len() == 1).await;
+    rig.core.stream().stop();
+
+    assert_eq!(hits(&rig.server, "GET", "/api/v1/organizations/").await, 4);
+}

@@ -33,7 +33,7 @@ fun CacApp(repository: CoreRepository) {
             CompositionLocalProvider(LocalTexts provides texts) {
                 when (val now = stage) {
                     Stage.Starting -> Unit
-                    Stage.Locked -> LockedScreen(repository::retryStart)
+                    Stage.Locked -> LockedScreen(repository::retryStart, repository::signInAgain)
                     Stage.SignIn -> SignInScreen(repository)
                     Stage.NewPassword -> NewPasswordScreen(repository)
                     // What the screens remember is of this visit, saved state included.

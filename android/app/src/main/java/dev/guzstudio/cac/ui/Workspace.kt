@@ -99,6 +99,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                         Loaded(stage, reopen) { ready ->
                             when (route) {
                                 is Route.Task -> TaskScreen(repository, ready, route.id)
+                                Route.Docs -> DocsScreen(repository, ready, navigator::back)
                                 Route.Calls -> CallRoomsScreen(repository, ready)
                                 Route.Call -> CallScreen(repository)
                             }
@@ -115,6 +116,10 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
         MoreSheet(
             stage,
             onDismiss = { more = false },
+            onDocs = {
+                more = false
+                navigator.open(Route.Docs)
+            },
             onOrg = { id ->
                 more = false
                 scope.launch { repository.core().switchOrg(id) }

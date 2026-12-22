@@ -87,7 +87,7 @@ import uniffi.cac_core.VoiceTile
 /** The call as it is now: read again on every notice of the core. */
 @Composable
 internal fun rememberCall(repository: CoreRepository): Call? {
-    val tick by repository.changes.collectAsStateWithLifecycle()
+    val tick by repository.ticks.collectAsStateWithLifecycle()
     val locale = LocalTexts.current.locale
     return remember(tick, locale) { repository.coreNow?.call(locale) }
 }

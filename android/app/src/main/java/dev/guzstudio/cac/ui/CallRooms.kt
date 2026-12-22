@@ -40,7 +40,7 @@ fun CallRoomsScreen(repository: CoreRepository, stage: Stage.Ready) {
     val texts = LocalTexts.current
     val navigator = LocalNavigator.current
     val join = rememberCallStarter(repository)
-    val tick by repository.changes.collectAsStateWithLifecycle()
+    val tick by repository.ticks.collectAsStateWithLifecycle()
     val rooms = remember(tick, stage.orgs.currentOrgId) { repository.coreNow?.callRooms().orEmpty() }
     var meetings by remember(stage.orgs.currentOrgId) { mutableStateOf<List<CallInvite>?>(null) }
     var failed by remember(stage.orgs.currentOrgId) { mutableStateOf(false) }
