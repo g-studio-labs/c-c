@@ -32,10 +32,11 @@ struct TaskTurnTests {
     @Test
     func aLateAnswerThatTookNothingChangesNothing() async {
         let core = SlowCore()
-        core.unknown = ["first"]
+        core.overtaken = ["first"]
         core.whileOpening["first"] = { [turn] in _ = await turn.open("second", in: core) }
         _ = await turn.open("first", in: core)
         #expect(core.asked == ["first", "second"])
+        #expect(core.refreshed == 0)
     }
 
     /// Atrapa: una tarea que se vacía al girar el teléfono. Abrirla otra vez la vacía; ponerla al día, no.
@@ -61,7 +62,8 @@ struct TaskTurnTests {
 
 private final class SlowCore: TaskOpening {
     var whileOpening: [String: @MainActor () async -> Void] = [:]
-    var unknown: Set<String> = []
+    /// Las que contestan su id cuando el sitio ya es de otra.
+    var overtaken: Set<String> = []
     var isFailing = false
     private(set) var refreshed = 0
     private(set) var asked: [String] = []
@@ -70,8 +72,7 @@ private final class SlowCore: TaskOpening {
     func openTask(written: String) async -> String? {
         asked.append(written)
         await whileOpening[written]?()
-        guard !unknown.contains(written) else { return nil }
-        openTaskId = written
+        if !overtaken.contains(written) { openTaskId = written }
         return written
     }
 
