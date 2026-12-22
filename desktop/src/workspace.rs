@@ -22,6 +22,7 @@ use crate::backend::Backend;
 use crate::chat::ChatView;
 use crate::comms::CommsView;
 use crate::connect::{ConnectClosed, ConnectView};
+use crate::linked_pc::{LinkedPcClosed, LinkedPcView};
 use crate::theme::Leading as _;
 use crate::updater::{Manual, UpdateNotice};
 use crate::docs::DocsView;
@@ -230,6 +231,8 @@ pub struct Workspace {
     /// nueva, y eso enciende el punto del menú de la cuenta.
     pub(crate) connect: Entity<ConnectView>,
     connect_open: bool,
+    linked_pc: Entity<LinkedPcView>,
+    linked_pc_open: bool,
     /// El buscador de la barra (⌘K), mientras está abierto.
     palette: Option<Entity<crate::search::SearchPalette>>,
     _on_palette: Option<Subscription>,
@@ -239,7 +242,7 @@ pub struct Workspace {
     /// El menú de la cuenta, abierto. Lo lleva esta vista y no el menú para
     /// poder cerrarlo al abrir desde él algo que va encima.
     account_menu_open: bool,
-    _on_connect: [Subscription; 3],
+    _on_connect: [Subscription; 4],
     /// «Cambiar contraseña», abierto encima de todo. Uno nuevo cada vez: lo
     /// escrito en una vez no sigue en la siguiente.
     pub(crate) password: Option<(Entity<PasswordDialog>, Subscription)>,
@@ -333,7 +336,14 @@ impl Workspace {
         crate::zip_viewer::on_open_zip(cx, move |url, file_name, window, cx| {
             let _ = this.update(cx, |this, cx| this.open_zip(url, file_name, window, cx));
         });
+        let linked_pc = cx.new(LinkedPcView::new);
         let on_connect = [
+            cx.subscribe_in(&linked_pc, window, |this, _, _: &LinkedPcClosed, window, cx| {
+                this.linked_pc_open = false;
+                this.linked_pc.update(cx, |view, _| view.closed());
+                window.focus(&this.focus_anchor, cx);
+                cx.notify();
+            }),
             // Lo que sabe cambia desde otro hilo (mirar la máquina, instalar):
             // el punto del menú se repinta con ello.
             cx.observe(&connect, |_, _, cx| cx.notify()),
@@ -397,6 +407,8 @@ impl Workspace {
             was_picking: false,
             connect,
             connect_open: false,
+            linked_pc,
+            linked_pc_open: false,
             palette: None,
             _on_palette: None,
             _on_palette_action: None,
@@ -478,6 +490,17 @@ impl Workspace {
         let focus = self.connect.update(cx, |connect, cx| {
             connect.opened(cx);
             connect.focus_handle(cx)
+        });
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    fn open_linked_pc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.account_menu_open = false;
+        self.linked_pc_open = true;
+        let focus = self.linked_pc.update(cx, |view, cx| {
+            view.opened(cx);
+            view.focus_handle(cx)
         });
         window.focus(&focus, cx);
         cx.notify();
@@ -1114,6 +1137,7 @@ impl Workspace {
         menu.content(move |_, _, cx| {
             let opener = opener.clone();
             let inbox_opener = opener.clone();
+            let pc_opener = opener.clone();
             let update_hint = tr(cx, "nav:mcp.updateAvailable");
             let here = locale(cx);
             let theme_chosen = Backend::core(cx).theme();
@@ -1203,6 +1227,15 @@ impl Workspace {
                         })
                         .test_support(),
                 )
+                .child({
+                    let opener = pc_opener.clone();
+                    Self::account_row("account-pc", Lucide::Smartphone, tr(cx, "common:pc.connect"), false, cx)
+                        .cursor_pointer()
+                        .on_click(move |_, window, cx| {
+                            opener.update(cx, |this, cx| this.open_linked_pc(window, cx)).ok();
+                        })
+                        .test_support()
+                })
                 .child({
                     let opener = inbox_opener.clone();
                     Self::account_row("account-logs", Lucide::FolderOpen, tr(cx, "nav:account.openLogs"), false, cx)
@@ -2834,6 +2867,7 @@ impl Render for Workspace {
                     .children(task.map(|task| div().id("task-over").absolute().inset_0().occlude().child(task)))
                     // «Conectar Claude Code», encima de todo lo demás.
                     .children(self.connect_open.then(|| div().id("connect-over").absolute().inset_0().child(self.connect.clone())))
+                    .children(self.linked_pc_open.then(|| div().id("linked-pc-over").absolute().inset_0().child(self.linked_pc.clone())))
                     .children(self.palette.clone().map(|palette| div().id("search-over").absolute().inset_0().child(palette)))
                     // «Hay una versión nueva», sin tapar nada: una tarjeta en la
                     // esquina, debajo de lo que se abre encima.
@@ -2881,6 +2915,12 @@ mod tests {
     mod docs_module {
         use super::*;
         include!("docs_module_tests.rs");
+    }
+
+    /// «Conectar esta PC» y el QR.
+    mod linked_pc {
+        use super::*;
+        include!("linked_pc_tests.rs");
     }
 
     /// La organización y las invitaciones recibidas.
