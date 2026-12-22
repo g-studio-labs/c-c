@@ -1,5 +1,5 @@
 import { adoptServerLocale } from "@/lib/locale-sync";
-import { api, revokeSession } from "@/lib/api";
+import { api } from "@/lib/api";
 import { isWebBuild } from "@/lib/platform";
 import { leaveWeb } from "@/lib/leave-web";
 import { useAuthStore } from "@/store/auth.store";
@@ -41,12 +41,10 @@ export function useAuth() {
   const logout = () => {
     // En la web, salir es también olvidar este navegador. Ver leaveWeb.
     if (isWebBuild) {
-      void leaveWeb(useAuthStore.getState().refreshToken);
+      void leaveWeb();
       return;
     }
-    // Se avisa al servidor sin esperar: la pantalla sale ya, y el refresh se
-    // revoca por detrás. Se lee antes de `clearAuth`, que lo borra.
-    void revokeSession(useAuthStore.getState().refreshToken);
+    // La pantalla sale ya, y el core revoca el refresh por detrás.
     clearAuth();
     useOrgsStore.getState().reset();
     useInvitationsStore.getState().reset();

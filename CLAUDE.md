@@ -250,6 +250,15 @@ proceso, fuera de `Person`, y sólo los recibe la misma persona al volver.
 `an_expired_session_keeps_the_document_for_whoever_was_writing_it` y
 `an_expired_session_keeps_the_note_for_whoever_was_writing_it`.
 
+**En la web, una página es de una persona.** Cuando sale o entra otra, también
+desde otra pestaña, la página se carga de nuevo y lo guardado bajo `cac-` se
+tira antes de que lo lea ningún store (`app/src/lib/core/seat.ts`, que
+`main.tsx` importa el primero). Un store nuevo no tiene que acordarse de nada
+salvo guardar bajo `cac-`; una sesión **caducada** no cuenta como salir y
+conserva los borradores. Y `cac-auth` lo escribe sólo el core: del lado de React
+ahí no va más que `guest`.
+→ Guardianes: `app/src/lib/core/seat.test.ts` y `core-session.web.test.ts`.
+
 **En el navegador, compilar no es funcionar.** `core/` corre también en wasm
 (`wasm/`, crate `cac-web`). `tokio::spawn`, `tokio::time` y
 `std::time::Instant::now()` compilan para wasm y revientan al llamarlas, así

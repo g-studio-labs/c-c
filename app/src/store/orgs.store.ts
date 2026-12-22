@@ -1,6 +1,7 @@
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist, type PersistStorage } from "zustand/middleware";
 import { api, refreshAccessToken } from "@/lib/api";
+import { core, type OrgsView } from "@/lib/core/bridge";
 import type { APIResponse } from "@/types/auth";
 import type {
   Organization,
@@ -61,6 +62,34 @@ interface OrgsState {
   resendAccountLink: (orgId: string, userId: string) => Promise<CreateAccountResponse>;
 }
 
+const noStorage: PersistStorage<Pick<OrgsState, "currentOrgId">> = {
+  getItem: () => null,
+  setItem: () => {},
+  removeItem: () => {},
+};
+
+/**
+ * En la web las organizaciones y cuál se mira son del core, y esto es su copia.
+ * El puente del escritorio no las tiene: allí siguen siendo de aquí.
+ */
+const orgsOfCore = core.orgs;
+
+function mirror({ orgs, currentOrgId, loading }: OrgsView) {
+  useOrgsStore.setState({ orgs, currentOrgId, loading });
+}
+
+/** Tras un cambio hecho aquí: sin esto el core contaría la lista de antes. */
+function catchUpCore() {
+  void orgsOfCore?.load();
+}
+
+/** Lo llama el arranque, con el core ya en marcha. */
+export async function connectOrgsToCore(): Promise<void> {
+  if (!orgsOfCore) return;
+  await core.on("orgs", mirror);
+  mirror(orgsOfCore.state());
+}
+
 export const useOrgsStore = create<OrgsState>()(
   persist(
     (set, get) => ({
@@ -69,6 +98,13 @@ export const useOrgsStore = create<OrgsState>()(
       loading: false,
 
       fetchOrgs: async () => {
+        if (orgsOfCore) {
+          await orgsOfCore.load();
+          const state = orgsOfCore.state();
+          mirror(state);
+          if (state.error) throw new Error(state.error);
+          return;
+        }
         set({ loading: true });
         try {
           const res = await api.get<APIResponse<Organization[]>>(
@@ -89,7 +125,10 @@ export const useOrgsStore = create<OrgsState>()(
         }
       },
 
-      setCurrentOrg: (id) => set({ currentOrgId: id }),
+      setCurrentOrg: (id) => {
+        orgsOfCore?.setCurrent(id);
+        set({ currentOrgId: id });
+      },
 
       createOrg: async (payload) => {
         const res = await api.post<APIResponse<Organization>>(
@@ -105,7 +144,10 @@ export const useOrgsStore = create<OrgsState>()(
         // se abriría vacía —y quien la crea es justo quien no puede achacarlo a
         // «aún no me han dado permisos»—.
         await refreshAccessToken();
-        set((s) => ({ orgs: [...s.orgs, org], currentOrgId: org.id }));
+        // El core sólo mira una que conoce: primero la lista, con ella dentro.
+        if (orgsOfCore) await get().fetchOrgs();
+        set((s) => ({ orgs: [...s.orgs.filter((o) => o.id !== org.id), org] }));
+        get().setCurrentOrg(org.id);
         return org;
       },
 
@@ -117,6 +159,7 @@ export const useOrgsStore = create<OrgsState>()(
         );
         if (!res.success) throw new Error(res.error ?? "Rename failed");
         set((s) => ({ orgs: s.orgs.map((o) => (o.id === id ? { ...o, name } : o)) }));
+        catchUpCore();
       },
 
       updateOrg: async (id, patch) => {
@@ -133,6 +176,7 @@ export const useOrgsStore = create<OrgsState>()(
         if (res.data) {
           set((s) => ({ orgs: s.orgs.map((o) => (o.id === id ? { ...o, ...res.data! } : o)) }));
         }
+        catchUpCore();
       },
 
       deleteOrg: async (id) => {
@@ -143,6 +187,7 @@ export const useOrgsStore = create<OrgsState>()(
           const currentOrgId = s.currentOrgId === id ? (orgs[0]?.id ?? null) : s.currentOrgId;
           return { orgs, currentOrgId };
         });
+        catchUpCore();
       },
 
       currentOrg: () => {
@@ -245,7 +290,9 @@ export const useOrgsStore = create<OrgsState>()(
     }),
     {
       name: "cac-orgs",
-      // Only the selection is persisted; the org list is refetched on load.
+      // Only the selection is persisted; the org list is refetched on load. Not
+      // where the core keeps it, in this very record: two would write it.
+      storage: orgsOfCore ? noStorage : createJSONStorage<Pick<OrgsState, "currentOrgId">>(() => localStorage),
       partialize: (state) => ({ currentOrgId: state.currentOrgId }),
     }
   )

@@ -8,6 +8,7 @@
 # Needs node, chromedriver, wasm-bindgen-test-runner and a built `pkg/`.
 set -euo pipefail
 cd "$(dirname "$0")"
+PATH="$PWD/tools:$PATH"
 export CAC_FAKE_PORT="${CAC_FAKE_PORT:-17725}"
 export CAC_FAKE_SERVER="http://127.0.0.1:$CAC_FAKE_PORT"
 driver_port="$((CAC_FAKE_PORT + 1))"

@@ -3,7 +3,7 @@ name: web
 # La versión web de cac en https://cac.guz-studio.dev/app (W1).
 #
 # El mismo React que la app de escritorio, construido con `--mode web` y
-# servido por nginx. Igual que `backend.yml`: las pruebas van delante y rojo no
+# servido por nginx, con `cac-core` dentro en WebAssembly. Igual que `backend.yml`: las pruebas van delante y rojo no
 # sale. El lado Rust (`src-tauri`) no forma parte de la web, así que tocarlo no
 # despliega nada aquí.
 on:
@@ -18,6 +18,10 @@ on:
       - "app/bun.lock"
       - "app/vite.config.ts"
       - "app/.env.web"
+      # El core va dentro de la imagen.
+      - "core/**"
+      - "wasm/**"
+      - ".dockerignore"
       - ".github/workflows/web.yml"
   workflow_dispatch:
 
@@ -50,13 +54,18 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Para guardar entre corridas la etapa que compila el core.
+      - uses: docker/setup-buildx-action@v3
+
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
-          context: ./app
+          context: .
           file: ./app/web/Dockerfile
           push: true
           tags: ghcr.io/g-studio-labs/c-c/web:latest
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
 
   deploy:
     # pixel-vps deja de recibir cac al mudarse a gstd (command-and-control-307):

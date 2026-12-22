@@ -24,6 +24,8 @@ import { nombreDe } from "@/lib/nombres";
 export interface MessageQuote {
   id: string;
   authorName: string;
+  /** El agente que escribió la línea citada: se firma como ella. */
+  agent?: { name: string };
   body: string;
   gone: boolean;
 }

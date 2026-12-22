@@ -1750,5 +1750,11 @@
     "nextPage": "Next page",
     "pageCounter": "Page {{current}} of {{total}}",
     "removeZip": "Remove ZIP"
+  },
+  "start": {
+    "loading": "Loading cac",
+    "failedTitle": "cac couldn't load",
+    "failedBody": "Part of the app didn't download. Check your connection and try again. Nothing you had is lost.",
+    "retry": "Try again"
   }
 }

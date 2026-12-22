@@ -9,7 +9,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * achacarlo a «todavía no me han dado permisos».
  */
 
-const { post, refresh } = vi.hoisted(() => ({ post: vi.fn(), refresh: vi.fn() }));
+const { post, refresh } = vi.hoisted(() => {
+  // En el escritorio, donde las organizaciones son del store. En la web son del
+  // core: `core-session.web.test.ts`.
+  (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+  return { post: vi.fn(), refresh: vi.fn() };
+});
 vi.mock("@/lib/api", () => ({
   api: { post, get: vi.fn(), patch: vi.fn(), delete: vi.fn() },
   refreshAccessToken: refresh,

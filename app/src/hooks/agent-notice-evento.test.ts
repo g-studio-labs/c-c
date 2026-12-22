@@ -6,11 +6,10 @@ import { tocaLaCampana } from "@/hooks/use-report-events";
 
 /**
  * El aviso de un agente a la persona de su token (#153), dado de alta en los
- * tres sitios que pide un evento nuevo (ver `meeting-evento.test.ts`): sin uno
+ * dos sitios que pide un evento nuevo (ver `meeting-evento.test.ts`): sin uno
  * de ellos el aviso no llega y nada se rompe de forma visible.
  * Mutantes: sacarlo de la lista de los que releen la campana; no atenderlo en
- * el repartidor; no callarlo con «trabajo»; olvidarlo en el transporte del
- * navegador.
+ * el repartidor; no callarlo con «trabajo».
  */
 const fuente = () => readFileSync(join(process.cwd(), "src/hooks/use-report-events.ts"), "utf-8");
 
@@ -24,10 +23,5 @@ describe("dar de alta el aviso de un agente", () => {
     const rama = f.slice(f.indexOf('case "agent:notice":'), f.indexOf('case "meeting:reminder":'));
     expect(rama).toContain('notify("agent:notice"');
     expect(rama).toContain("workQuiet");
-  });
-
-  it("y el transporte de navegador lo escucha", () => {
-    const lista = fuente().slice(fuente().indexOf("for (const kind of ["));
-    expect(lista.slice(0, lista.indexOf("]"))).toContain('"agent:notice"');
   });
 });

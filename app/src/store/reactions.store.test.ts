@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * a la ruta de **ese** mensaje y, si el servidor dice que no, se deshace.
  * Y el evento de otra persona relee sólo lo que está abierto.
  * Mutantes: no deshacer al fallar; otra ruta; no pintar antes de la vuelta;
- * releer un canal que no es el abierto; no escuchar el evento en la web.
+ * releer un canal que no es el abierto.
  */
 const post = vi.fn();
 const get = vi.fn(async () => ({ success: true, data: [] }));
@@ -90,12 +90,6 @@ describe("reaccionar en un directo", () => {
 
 describe("los eventos", () => {
   const fuente = () => readFileSync(join(process.cwd(), "src/hooks/use-report-events.ts"), "utf-8");
-  it("se escuchan también en la web", () => {
-    const s = fuente();
-    const lista = s.slice(s.indexOf("for (const kind of ["), s.indexOf("es.addEventListener(kind"));
-    expect(lista).toContain('"chat:reaction"');
-    expect(lista).toContain('"dm:reaction"');
-  });
   it("no dejan fila en la campana: una reacción no es un mensaje", () => {
     const s = fuente();
     const filas = s.slice(s.indexOf("const DEJAN_FILA"), s.indexOf("]);", s.indexOf("const DEJAN_FILA")));

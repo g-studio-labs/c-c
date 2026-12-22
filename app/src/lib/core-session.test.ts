@@ -76,17 +76,8 @@ describe("los tokens del escritorio", () => {
       }),
     );
     // Y la pantalla no se queda con el de refresh ni en memoria.
-    expect(useAuthStore.getState().refreshToken).toBeNull();
+    expect(JSON.stringify(useAuthStore.getState())).not.toContain('"refresh"');
     expect(useAuthStore.getState().accessToken).toBe("access");
-  });
-
-  it("en la web sigue guardándolos, que ahí no hay core", async () => {
-    const { useAuthStore } = await import("@/store/auth.store");
-
-    useAuthStore.getState().setAuth(ana, "access", "refresh");
-
-    expect(localStorage.getItem("cac-auth")).toContain("refresh");
-    expect(invoke).not.toHaveBeenCalled();
   });
 
   it("no arranca con el par que dejó una versión anterior", async () => {
@@ -97,7 +88,7 @@ describe("los tokens del escritorio", () => {
 
     // Puede ser un refresh ya rotado: quien manda es el core.
     expect(useAuthStore.getState().accessToken).toBeNull();
-    expect(useAuthStore.getState().refreshToken).toBeNull();
+    expect(JSON.stringify(useAuthStore.getState())).not.toContain("old-");
   });
 });
 
@@ -250,6 +241,22 @@ describe("las llamadas del escritorio", () => {
 
     await expect(api.get("/api/v1/tasks/")).rejects.toThrow("network-error");
     expect(markFail).toHaveBeenCalled();
+  });
+
+  it("quién está dentro se pregunta con el token que hay, sin pasar por la sesión del core", async () => {
+    desktop();
+    core({ core_session: { session: ana, accessToken: "access" }, api_request: { status: 200, body: '{"success":true,"data":{"id":"u1","username":"ana","superadmin":true}}' } });
+    const { startCoreSession } = await import("./core-session");
+    const { refreshSession } = await import("./api");
+    const { useAuthStore } = await import("@/store/auth.store");
+    await startCoreSession();
+
+    await refreshSession();
+
+    const [, { req }] = invoke.mock.calls.find(([command]) => command === "api_request")!;
+    expect(req.url).toMatch(/^https?:.*\/api\/v1\/auth\/me$/);
+    expect(req.headers).toEqual([["Authorization", "Bearer access"]]);
+    expect(useAuthStore.getState().session?.superadmin).toBe(true);
   });
 
   it("renovar a mano se le pide al core", async () => {

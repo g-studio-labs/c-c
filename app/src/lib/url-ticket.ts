@@ -6,17 +6,16 @@ import type { APIResponse } from "@/types/auth";
 /**
  * Pases de URL (barrido de seguridad, 6-oct-2026).
  *
- * Un `<img>` y un `EventSource` no mandan cabeceras, así que la web llevaba el
- * token de acceso en la URL, y una URL acaba en los logs de cualquier proxy.
- * El servidor ya no lo acepta ahí: por la URL va un pase corto (30 min) que
- * sólo sirve para leer adjuntos (`media`) o escuchar el stream (`events`).
+ * Un `<img>` no manda cabeceras, así que la web llevaba el token de acceso en
+ * la URL, y una URL acaba en los logs de cualquier proxy. El servidor ya no lo
+ * acepta ahí: por la URL va un pase corto (30 min) que sólo sirve para leer
+ * adjuntos (`media`).
  *
  * El de adjuntos se pide al entrar y se renueva antes de caducar, porque
- * `mediaSrc` es síncrono: una imagen no puede esperar a pedirlo. El del stream
- * se pide en cada conexión. El escritorio no usa nada de esto: sus adjuntos y
- * su stream van con cabecera, desde Rust.
+ * `mediaSrc` es síncrono: una imagen no puede esperar a pedirlo. El stream no
+ * lo necesita —lo abre el core, con cabecera— y el escritorio tampoco.
  */
-export type URLScope = "media" | "events";
+export type URLScope = "media";
 
 interface Ticket {
   ticket: string;
@@ -43,14 +42,11 @@ async function fetchTicket(scope: URLScope): Promise<Ticket> {
 
 /** Un pase del alcance pedido, del almacén si aún vale, o uno nuevo. */
 export async function urlTicket(scope: URLScope): Promise<string> {
-  if (scope === "media") {
-    const cached = useTickets.getState().media;
-    if (vigente(cached)) return cached.ticket;
-    const t = await fetchTicket("media");
-    useTickets.setState({ media: t });
-    return t.ticket;
-  }
-  return (await fetchTicket(scope)).ticket;
+  const cached = useTickets.getState().media;
+  if (vigente(cached)) return cached.ticket;
+  const t = await fetchTicket(scope);
+  useTickets.setState({ media: t });
+  return t.ticket;
 }
 
 /** El pase de adjuntos que haya ahora, sin esperar. */

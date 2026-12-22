@@ -324,6 +324,24 @@ async fn the_session_survives_publishing_going_back_and_publishing_again() {
     assert_eq!(server("versions", "stats").await["reused"], 0);
 }
 
+/// Breakages it catches: whoever updates, or goes back, looking at another
+/// organization than the one they chose.
+#[wasm_bindgen_test]
+async fn the_chosen_organization_survives_publishing_and_going_back() {
+    let ana = signed_in("two-orgs").await;
+    storage().set_item("cac-orgs", r#"{"state":{"currentOrgId":"o2"},"version":0}"#).unwrap();
+    drop(ana);
+
+    let new = tab("two-orgs");
+    assert!(!new.core.set_current_org("o1".into()), "nobody knows yet which ones are theirs");
+    new.core.load_orgs().await;
+    assert_eq!(plain(new.core.orgs())["currentOrgId"], "o2");
+
+    assert!(new.core.set_current_org("o1".into()));
+    let old: Value = serde_json::from_str(&storage().get_item("cac-orgs").unwrap().unwrap()).unwrap();
+    assert_eq!((&old["state"]["currentOrgId"], &old["version"]), (&json!("o1"), &json!(0)));
+}
+
 /// Breakages it catches: leaving here and still being in for the old one;
 /// forgetting what else it stores there; taking what it leaves when nobody is
 /// in for a session.

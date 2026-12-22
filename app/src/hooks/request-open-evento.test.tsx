@@ -12,8 +12,7 @@ import { join } from "node:path";
  * pasar (se navegaría y se diría «lo abrí»); no pasar el código a minúsculas
  * al buscarlo; no navegar; navegar sin el pedido; no mandar el «lo
  * abrí» o mandarlo con otro nonce (el agente diría que no hay app); abrirlo
- * dos veces; no atender el evento en el repartidor o en el transporte del
- * navegador; que la bandeja no se repinte con los `request:*`.
+ * dos veces; no atender el evento en el repartidor; que la bandeja no se repinte con los `request:*`.
  */
 
 const post = vi.fn(async () => ({}));
@@ -104,14 +103,6 @@ describe("abrir un pedido desde un agente", () => {
       const at = f.indexOf(`case "${ev}":`);
       expect(at, ev).toBeGreaterThan(0);
       expect(f.slice(at, f.indexOf("break;", at))).toContain("onChange()");
-    }
-  });
-
-  it("y el transporte del navegador los escucha", () => {
-    const lista = fuente().slice(fuente().indexOf("for (const kind of ["));
-    const nombres = lista.slice(0, lista.indexOf("]"));
-    for (const ev of ["request:created", "request:updated", "request:answered", "request:withdrawn", "request:open"]) {
-      expect(nombres, ev).toContain(`"${ev}"`);
     }
   });
 });

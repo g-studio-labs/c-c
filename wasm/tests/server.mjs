@@ -94,7 +94,8 @@ async function api(state, req, res, path) {
   }
   if (path === "/api/v1/auth/me") return ok(state.user);
   if (path === "/api/v1/organizations/") {
-    return ok([{ id: "o1", name: "Made Up", slug: "made-up", role: "admin", memberCount: 2, createdAt: "2026-01-01T00:00:00Z" }]);
+    const org = (id, name) => ({ id, name, slug: id, role: "admin", memberCount: 2, createdAt: "2026-01-01T00:00:00Z" });
+    return ok([org("o1", "Made Up"), ...(state.name === "two-orgs" ? [org("o2", "Also Made Up")] : [])]);
   }
   if (path === "/api/v1/tasks/") return ok([task(1, { dueAt: "2026-12-30T00:00:00Z" }), task(2)]);
   return ok(undefined);
