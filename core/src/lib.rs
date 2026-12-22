@@ -21,6 +21,8 @@ pub mod call_card;
 pub mod channel_tabs;
 pub mod collections;
 pub mod chat;
+pub mod chat_agents;
+pub mod chat_drafts;
 pub mod comms;
 pub mod comms_text;
 pub mod comms_wire;
@@ -75,6 +77,7 @@ pub mod platform;
 pub mod platform;
 pub(crate) mod person;
 mod drafts;
+pub use drafts::CommentDraft;
 mod kept_writing;
 pub mod pkce;
 pub mod prefs;
@@ -125,6 +128,8 @@ pub use chat::{
 };
 pub use collections::{add_node, blank_folder, blank_request, delete_node, duplicate_request, edit_request, format_size, new_node_id, pretty_json, rename_node, sends_body, status_tone, toggle_folder, tree_rows as collection_rows, CollectionDetail, CollectionMeta, KeyValue, Node as CollectionNode, RequestEdit, SaveQueue as CollectionSaveQueue, StatusTone, TreeRow as CollectionRow, METHODS as HTTP_METHODS};
 pub use call_card::{call_card, call_length, CallCard, CallFace, CallParticipant, CallSession};
+pub use chat_drafts::ChatDraft;
+pub use chat_agents::SeatedAgent;
 pub use channel_tabs::{
     call_title, channel_tabs, guest_link, local_moment, recording_duration, row_meta, recording_file_name, search_page, search_path, tab_path, CallInvite, CallOccupant, ChannelTab, ChannelTabs,
     ChatLinkItem, ChatMediaItem, PagedTab, Recording, RecordingPlace, RecordingPolicy, TabItem, TabPage, TabShows, CALL_TITLE_MAX, GUEST_TTLS, SEARCH_PAGE,
@@ -389,7 +394,7 @@ pub(crate) struct Inner {
     /// get it back.
     pub(crate) kept_writing: Mutex<Vec<kept_writing::KeptWriting>>,
     /// Lo escrito sin mandar, por persona y sitio: ver `drafts.rs`.
-    pub(crate) drafts: Mutex<std::collections::HashMap<(String, String), String>>,
+    pub(crate) drafts: Mutex<std::collections::HashMap<(String, String), CommentDraft>>,
 }
 
 impl Core {

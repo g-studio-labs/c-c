@@ -27,7 +27,7 @@
 //!   de una conversación que está en pantalla. Una carga que falla no borra
 //!   el contador de algo que nadie llegó a ver.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -38,6 +38,7 @@ use crate::comms::Conversation;
 use crate::comms_text::{instant, quote_text, was_read};
 use crate::comms_wire::{ChatFile, ChatMessage, DmMessage, MessageQuote, ReactionSummary};
 use crate::app_link::{AppLink, LinkOpened};
+use crate::chat_drafts::DraftData;
 use crate::doc_links::{doc_link, DocLink};
 use crate::error::ApiError;
 use crate::stream::ServerEvent;
@@ -209,7 +210,9 @@ struct Open {
 pub(crate) struct ChatData {
     open: Option<Open>,
     /// Las conversaciones con un mensaje de camino: una vez cada una.
-    sending: Vec<Conversation>,
+    pub(crate) sending: Vec<Conversation>,
+    /// Lo que se está escribiendo en cada una: ver `chat_drafts`.
+    pub(crate) drafts: HashMap<Conversation, DraftData>,
     /// Lo último que se avisó, para no avisar de lo mismo.
     published: ThreadState,
 }
@@ -228,7 +231,7 @@ impl Core {
 /// Compara dos instantes del servidor. Por lo que valen y no por cómo están
 /// escritos: Go no escribe los ceros de la derecha, y «…:00Z» ordenado como
 /// texto cae **después** de «…:00.5Z».
-fn compare_at(left: &str, right: &str) -> std::cmp::Ordering {
+pub(crate) fn compare_at(left: &str, right: &str) -> std::cmp::Ordering {
     match (instant(left), instant(right)) {
         (Some(left), Some(right)) => left.cmp(&right),
         _ => left.cmp(right),
@@ -333,7 +336,7 @@ struct Touched {
 const REACH_PAGES: usize = 20;
 
 impl Chat {
-    fn data(&self) -> std::sync::MutexGuard<'_, ChatData> {
+    pub(crate) fn data(&self) -> std::sync::MutexGuard<'_, ChatData> {
         self.core.own().chat.lock().expect("chat lock")
     }
 
@@ -581,7 +584,7 @@ impl Chat {
     }
 
     /// Una página de la conversación, del más viejo al más nuevo.
-    async fn page(&self, conversation: &Conversation, before: Option<&str>) -> Result<Vec<ThreadMessage>, ApiError> {
+    pub(crate) async fn page(&self, conversation: &Conversation, before: Option<&str>) -> Result<Vec<ThreadMessage>, ApiError> {
         let path = page_path(conversation, before);
         match conversation {
             Conversation::Channel { .. } => Ok(self.core.get_list::<ChatMessage>(&path).await?.into_iter().map(ThreadMessage::from).collect()),
@@ -856,11 +859,14 @@ impl Chat {
             data.sending.push(conversation.clone());
         }
         self.publish();
-        let mut payload = serde_json::json!({ "body": body });
+        let mut payload = serde_json::json!({ "body": body.clone() });
         if let Some(reply_to) = reply_to.filter(|id| !id.is_empty()) {
             payload["replyToId"] = serde_json::Value::String(reply_to);
         }
         let result = self.core.call_ok("POST", &send_path(&conversation), Some(payload)).await;
+        if result.is_ok() {
+            self.draft_sent(&conversation, &body);
+        }
         self.data().sending.retain(|sending| sending != &conversation);
         self.publish();
         if result.is_ok() {
