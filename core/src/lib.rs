@@ -290,7 +290,7 @@ pub use task::{
     remove_doc_page_link, safe_external_url, sheet_doc_pages, sheet_outbound_messages, SheetDocPage, SheetOutboundMessage,
 };
 pub use task::{reaches_no_one, decision_href, describe_agent, reported_rows, sheet_decisions, telemetry_view, ReportedRow, SheetDecision, TelemetryLine, TelemetryView, can_change_comment, is_agent_note, says_something, task_sheet, task_sheet_with_access, SheetActivity, SheetBlocker, SheetComment, SheetFile, SheetSubtask, SheetTag, StatusChoice, TaskSheet};
-pub use texts::{error_key, error_phrase, pick_locale, strip_tags, text, text_count, text_count_unit, text_with, Locale};
+pub use texts::{error_key, error_phrase, pick_locale, send_phrase, strip_tags, text, text_count, text_count_unit, text_with, Locale};
 pub use transport::Reply;
 pub use ring_tone::{render_ring, ring_cycle, RingTone};
 pub use call_chat::{chat_space, chat_tabs, has_chat, shown_tab, CallChat, CallChatTab, CallMessage};

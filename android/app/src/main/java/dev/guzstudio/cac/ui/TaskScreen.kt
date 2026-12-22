@@ -26,6 +26,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
@@ -63,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import dev.guzstudio.cac.R
+import dev.guzstudio.cac.core.errorPhrase
 import dev.guzstudio.cac.core.CacCore
 import dev.guzstudio.cac.core.CacException
 import dev.guzstudio.cac.repository
@@ -87,6 +92,9 @@ internal class TaskDoors(
     val task: (String) -> Unit,
     val edit: (Editing) -> Unit,
     val subtask: (String, Boolean) -> Unit,
+    /** Of one of the person's own comments. */
+    val rewrite: (String) -> Unit,
+    val remove: (String) -> Unit,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -101,9 +109,13 @@ fun TaskScreen(repository: CoreRepository, stage: Stage.Ready, written: String) 
     val pictures = remember { Pictures(repository) }
     var viewing by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by rememberSaveable { mutableStateOf<Editing?>(null) }
+    var rewriting by rememberSaveable { mutableStateOf<String?>(null) }
+    var removing by rememberSaveable { mutableStateOf<String?>(null) }
     // The id the core answered: a route may name the task by its ref.
     var taskId by rememberSaveable { mutableStateOf<String?>(null) }
     var unknown by remember { mutableStateOf(false) }
+    // The ref could not be asked about: not the same as «there is no such task».
+    var unasked by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
     val view by produceState<TaskView?>(null, texts.locale) { repository.task(texts.locale).collect { value = it } }
@@ -118,8 +130,13 @@ fun TaskScreen(repository: CoreRepository, stage: Stage.Ready, written: String) 
         if (known != null && now.taskId == known && now.sheet != null) {
             core.refreshTask()
         } else {
-            val opened = core.openTask(known ?: written)
-            if (opened == null) unknown = true else taskId = opened
+            unasked = null
+            try {
+                val opened = core.openTask(known ?: written)
+                if (opened == null) unknown = true else taskId = opened
+            } catch (error: CacException) {
+                unasked = errorPhrase(texts.locale, error, "common:last.requestsFailing")
+            }
         }
     }
 
@@ -169,6 +186,8 @@ fun TaskScreen(repository: CoreRepository, stage: Stage.Ready, written: String) 
         task = { navigator.open(Route.Task(it)) },
         edit = { editing = it },
         subtask = { id, done -> change(null) { setSubtaskDone(id, done) } },
+        rewrite = { rewriting = it },
+        remove = { removing = it },
     )
 
     Column(Modifier.fillMaxSize()) {
@@ -201,6 +220,7 @@ fun TaskScreen(repository: CoreRepository, stage: Stage.Ready, written: String) 
                     when {
                         shown != null -> task(shown, doors, tab, { tab = it })
                         unknown -> message(texts.resource(R.string.task_gone))
+                        unasked != null -> message(unasked!!, texts["nav:updater.retry"]) { attempt++ }
                         mine != null && !mine.loading && mine.waiting != null -> message(texts[mine.waiting!!], texts["nav:updater.retry"]) { attempt++ }
                         else -> skeleton(texts)
                     }
@@ -213,7 +233,30 @@ fun TaskScreen(repository: CoreRepository, stage: Stage.Ready, written: String) 
 
     viewing?.let { PictureViewer(pictures, it) { viewing = null } }
     val open = mine?.sheet
-    if (editing != null && open != null) TaskEditor(editing!!, open, mine.assignees, ::change) { editing = null }
+    if (open != null) when (editing) {
+        null -> {}
+        Editing.TITLE -> TextEditor(texts["work:task.title"], open.title, lines = false, save = { base, text -> repository.core().saveTaskTitle(base, text) }) { editing = null }
+        Editing.DESCRIPTION -> TextEditor(texts["work:task.description"], open.description, lines = true, save = { base, text -> repository.core().saveTaskDescription(base, text) }) { editing = null }
+        else -> TaskEditor(editing!!, open, mine.assignees, ::change) { editing = null }
+    }
+    (open?.talk.orEmpty() + open?.notes.orEmpty()).firstOrNull { it.id == rewriting }?.let { comment ->
+        // Only its author edits a comment: there is no one else's text to step on.
+        TextEditor(texts["work:task.editComment"], comment.body, lines = true, save = { _, text -> repository.core().editTaskComment(comment.id, text); null }) { rewriting = null }
+    }
+    removing?.let { id ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text(texts["work:task.deleteCommentTitle"]) },
+            text = { Text(texts["work:task.deleteCommentBody"]) },
+            confirmButton = {
+                TextButton({
+                    removing = null
+                    change(null) { deleteTaskComment(id) }
+                }) { Text(texts["work:task.delete"]) }
+            },
+            dismissButton = { TextButton({ removing = null }) { Text(texts["work:task.cancel"]) } },
+        )
+    }
 }
 
 /** The web's header: where the task lives and what it is called in a commit. */
@@ -252,7 +295,7 @@ private fun LazyListScope.task(sheet: TaskSheet, doors: TaskDoors, tab: Int, onT
     item(key = "description") {
         val texts = LocalTexts.current
         Column {
-            SectionTitle(texts["work:task.description"])
+            SectionTitle(texts["work:task.description"]) { Pencil(texts["work:task.edit"]) { doors.edit(Editing.DESCRIPTION) } }
             if (sheet.description.isEmpty()) Text(texts["work:task.noDescription"], style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             else Body(sheet.description, doors)
         }
@@ -304,8 +347,16 @@ private fun Title(sheet: TaskSheet, doors: TaskDoors) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Text(sheet.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+        Row(verticalAlignment = Alignment.Top) {
+            Text(sheet.title, Modifier.weight(1f).padding(top = 10.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            Pencil(texts["work:task.edit"]) { doors.edit(Editing.TITLE) }
+        }
     }
+}
+
+@Composable
+private fun Pencil(label: String, onClick: () -> Unit) {
+    IconButton(onClick) { Icon(painterResource(R.drawable.ic_pencil), label, Modifier.size(18.dp), MaterialTheme.colorScheme.onSurfaceVariant) }
 }
 
 /** What the web keeps in its rail, which on a phone falls to the bottom of the page: here it comes first. */
@@ -508,7 +559,22 @@ private fun LazyListScope.thread(sheet: TaskSheet, doors: TaskDoors, tab: Int, o
                     Text(LocalTexts.current["work:task.thread.agentNotesHint"], Modifier.padding(bottom = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
             }
-            items(if (shown == 1) sheet.notes else sheet.talk, key = { "comment-${it.id}" }) { CommentCard(it, doors) }
+            items(if (shown == 1) sheet.notes else sheet.talk, key = { "comment-${it.id}" }) { comment ->
+                CommentCard(comment, doors, actions = if (comment.mine) ({ CommentMenu(comment.id, doors) }) else null)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommentMenu(id: String, doors: TaskDoors) {
+    val texts = LocalTexts.current
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton({ open = true }) { Icon(painterResource(R.drawable.ic_dots), texts["chat:moreActions"], Modifier.size(18.dp), MaterialTheme.colorScheme.onSurfaceVariant) }
+        DropdownMenu(open, onDismissRequest = { open = false }, shape = CardShape) {
+            DropdownMenuItem(text = { Text(texts["work:task.editComment"]) }, onClick = { open = false; doors.rewrite(id) })
+            DropdownMenuItem(text = { Text(texts["work:task.deleteComment"]) }, onClick = { open = false; doors.remove(id) })
         }
     }
 }

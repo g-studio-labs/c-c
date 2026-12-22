@@ -283,21 +283,22 @@ pub(crate) fn is_task_id(written: &str) -> bool {
 
 impl Tasks {
     /// Abre la tarea que nombra un enlace: por su id, o por como se la
-    /// nombra fuera (`proteus-12`), que el servidor dice cuál es. `false`
-    /// si con ese nombre no hay ninguna. Lo usan los enlaces de un documento
-    /// y los de un mensaje.
-    pub async fn open_written(&self, written: &str) -> bool {
+    /// nombra fuera (`proteus-12`), que el servidor dice cuál es. `Ok(false)`
+    /// si el servidor contesta que con ese nombre no hay ninguna; un error es
+    /// que no se le pudo preguntar, y no quiere decir que no exista.
+    pub async fn open_written(&self, written: &str) -> Result<bool, ApiError> {
         if is_task_id(written) {
             self.open(written).await;
-            return true;
+            return Ok(true);
         }
         let named: String = written.bytes().map(|byte| if byte.is_ascii_alphanumeric() || byte == b'-' { (byte as char).to_string() } else { format!("%{byte:02X}") }).collect();
         match self.core.get::<TaskDetail>(&format!("/api/v1/tasks/by-ref/{named}")).await {
             Ok(detail) => {
                 self.open(&detail.task.id).await;
-                true
+                Ok(true)
             }
-            Err(_) => false,
+            Err(ApiError::Server { status: 400 | 404, .. }) => Ok(false),
+            Err(error) => Err(error),
         }
     }
 }

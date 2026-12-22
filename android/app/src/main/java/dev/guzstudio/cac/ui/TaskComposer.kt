@@ -111,6 +111,7 @@ internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: Str
     var sending by remember(taskId) { mutableStateOf(false) }
     var uploading by remember(taskId) { mutableStateOf(emptyList<String>()) }
     var failed by remember(taskId) { mutableStateOf(false) }
+    var unconfirmed by remember(taskId) { mutableStateOf(false) }
     var attaching by rememberSaveable { mutableStateOf(false) }
     val reallyInternal = sheet.clientReads && internal
 
@@ -123,6 +124,7 @@ internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: Str
         sending = kept?.sending == true
         uploading = kept?.uploading.orEmpty()
         failed = kept?.failed == true
+        unconfirmed = kept?.unconfirmed == true
         // Reading only: a notice can come when the person has already left.
         if (kept != null) internal = kept.internal
     }
@@ -167,7 +169,8 @@ internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: Str
             try {
                 repository.core().sendCommentDraft(taskId)
             } catch (error: CacException) {
-                tell(errorPhrase(texts.locale, error, "work:task.errComment"))
+                // Si pudo llegar, lo dice la caja: un segundo aviso de «no se pudo» la desmentiría.
+                if (repository.core().commentDraft(taskId)?.unconfirmed != true) tell(errorPhrase(texts.locale, error, "work:task.errComment"))
                 sending = false
             }
         }
@@ -190,7 +193,7 @@ internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: Str
         }
         if (failed && !sending) {
             Row(Modifier.fillMaxWidth().background(colours.errorContainer).padding(start = 16.dp, end = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
-                Text(texts["common:last.couldNotSend"], Modifier.weight(1f), colours.error, style = MaterialTheme.typography.bodyMedium)
+                Text(texts[if (unconfirmed) "common:last.sentUnknown" else "common:last.couldNotSend"], Modifier.weight(1f), colours.error, style = MaterialTheme.typography.bodyMedium)
                 TextButton(::send, enabled = ready) { Text(texts["chat:retry"]) }
             }
         }

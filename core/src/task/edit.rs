@@ -235,6 +235,50 @@ impl Tasks {
         self.update(TaskPatch { description: Some(description.to_string()), ..TaskPatch::default() }).await
     }
 
+    /// Cambia el título de quien lo está editando desde `base`, lo que decía al
+    /// abrirlo: ver `save_text`.
+    pub async fn save_title(&self, base: &str, title: &str) -> Result<Option<String>, ApiError> {
+        if title.trim().is_empty() {
+            return Err(super::refused("empty-title", "A task needs a title"));
+        }
+        let title = retitled(title, base).unwrap_or_else(|| base.to_string());
+        self.save_text(base, &title, |task| &task.title, |title| TaskPatch { title: Some(title), ..TaskPatch::default() }).await
+    }
+
+    /// Lo mismo con la descripción (markdown).
+    pub async fn save_description(&self, base: &str, description: &str) -> Result<Option<String>, ApiError> {
+        self.save_text(base, description.trim(), |task| &task.description, |description| TaskPatch { description: Some(description), ..TaskPatch::default() }).await
+    }
+
+    /// Guarda `mine` sólo si el texto sigue siendo `base`. `Ok(Some(..))` es
+    /// que alguien guardó otro mientras tanto: no se escribió nada y eso es lo
+    /// que hay. Guardar encima es volver a llamar con ello de `base`.
+    ///
+    /// El servidor no sabe de versiones de una tarea, así que se lee justo
+    /// antes; entre esa lectura y el guardado queda una rendija.
+    async fn save_text(
+        &self,
+        base: &str,
+        mine: &str,
+        read: impl Fn(&super::Task) -> &String,
+        patch: impl FnOnce(String) -> TaskPatch,
+    ) -> Result<Option<String>, ApiError> {
+        let mut theirs = None;
+        self.change_list(|detail| {
+            let now = read(&detail.task);
+            if now.trim() == mine.trim() {
+                None
+            } else if now.trim() != base.trim() {
+                theirs = Some(now.clone());
+                None
+            } else {
+                Some(patch(mine.to_string()))
+            }
+        })
+        .await?;
+        Ok(theirs)
+    }
+
     /// Le pone esa prioridad. Si ya la tiene, no se pide nada.
     pub async fn set_priority(&self, priority: &str) -> Result<(), ApiError> {
         let priority = super::canonical_priority(priority);

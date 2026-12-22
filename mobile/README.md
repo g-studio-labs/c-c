@@ -38,7 +38,9 @@ handled: an error with a `message` field (`ApiError` is `flat_error`; use
 ## From Swift
 
 Built on a Mac by the iOS work (22-12-2026): the generated Swift compiles
-unchanged in Swift 6 mode.
+in Swift 6 mode, after `scripts/patch_swift.py` (run by both build scripts)
+fixes the async engine code: Swift's `Task` named with its module (the core's
+`Task` hides it) and the closures it captures marked for Swift 6.
 
 `generated/swift/` has two modules, because the core's types live in their own
 crate: `cac_core.swift` (records and enums: `Session`, `MyWorkState`,
@@ -201,6 +203,16 @@ one that the next screen forgets.
   While `uploading` names a file there is no sending, and while `sending` there
   is no attaching. `failed` means it did not arrive: say so with a retry, and
   `unsentComments()` lists those tasks to say it from any other screen.
+- `saveTaskTitle(base:title:)` and `saveTaskDescription(base:description:)`,
+  where `base` is what the text said when the editor opened. A string back means
+  someone saved that meanwhile and nothing was written: show it, keep what the
+  person wrote, and save over it only if they say so, by passing it as `base`.
+- A new task: `taskDestinations()`, `peopleToAssign()`, `createTask(draft:)`,
+  which answers the id and refuses a second one while the first is on its way.
+- `openTask(written:)` answers `nil` only when the server says there is no such
+  task; it **throws** when a ref could not be asked about (offline, 5xx): show
+  that with a retry, not «not found».
+- `safeFileName(name:)` before writing a downloaded file: its uploader named it.
 - Files: `taskFile(attachmentId:)` downloads with the session, `linkedTaskFile`
   says whether a link in a text is one of them, `attachToComment` uploads and
   cites it in the draft, `maxAttachmentBytes()`.
@@ -252,6 +264,10 @@ and read back on the next start. There is nothing to call: keep calling
 pending. Signing out by hand removes them; an expired session does not. Each
 text is kept up to 256 KiB and 1 MiB in all. Attachments are only their citation
 in the text: a file still uploading when the app dies is lost.
+
+`NoteEdit.unconfirmed` and `DocEdit.unconfirmed` are now lists (they were one
+optional string): every text of a save that got no answer. The apps do not need
+to read them.
 
 ### What the app has to do
 
