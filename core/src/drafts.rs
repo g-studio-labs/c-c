@@ -1,29 +1,122 @@
-//! Lo que alguien está escribiendo y todavía no mandó, en una pantalla que se
-//! puede cerrar: un comentario, una descripción.
+//! El comentario que alguien está escribiendo en una tarea y todavía no mandó.
 //!
-//! Vive lo que viva el proceso y nunca se guarda. Cada texto es de quien lo
-//! escribió: entrando otra persona no lo ve, y volviendo la misma (la sesión
-//! caducó, o salió y entró) sigue ahí.
+//! Lleva **con quién lo va a leer**: un texto que vuelve sin eso puede salirle
+//! al cliente siendo una nota interna. Y lo manda el core, no la pantalla: si
+//! quien escribía se va antes de que el servidor conteste, lo publicado se
+//! olvida igual y no vuelve a la caja para mandarse dos veces.
+//!
+//! Vive lo que viva el proceso. Cada borrador es de quien lo escribió:
+//! entrando otra persona no lo ve, y volviendo la misma (la sesión caducó, o
+//! salió y entró) sigue ahí.
 
-use crate::Core;
+use serde::{Deserialize, Serialize};
+
+use crate::task::refused;
+use crate::{ApiError, Core};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct CommentDraft {
+    /// El markdown, con las citas de lo que se le adjuntó.
+    pub text: String,
+    /// Que el cliente no lo lea. Si no se sabe cuál era, interna: el fallo al
+    /// revés se lo enseña a quien no debía.
+    #[serde(default = "unknown_is_internal")]
+    pub internal: bool,
+    /// Que va de camino. No se guarda: quien arranca de nuevo no está
+    /// mandando nada.
+    #[serde(skip)]
+    pub sending: bool,
+}
+
+fn unknown_is_internal() -> bool {
+    true
+}
 
 impl Core {
-    /// Lo que quien está dentro dejó a medias en `key`.
-    pub fn draft(&self, key: &str) -> Option<String> {
+    /// Lo que quien está dentro dejó a medias en esa tarea.
+    pub fn comment_draft(&self, task_id: &str) -> Option<CommentDraft> {
         let owner = self.seated().session()?.id;
-        self.inner.drafts.lock().expect("drafts lock").get(&(owner, key.to_string())).cloned()
+        self.inner.drafts.lock().expect("drafts lock").get(&(owner, task_id.to_string())).cloned()
     }
 
-    /// Aparta lo escrito; vacío lo olvida. `owner` es quien lo escribía (el id
-    /// de su sesión) y no quien esté dentro al llegar: la última tecla puede
-    /// llegar con la sesión ya caducada.
-    pub fn keep_draft(&self, owner: &str, key: &str, text: &str) {
+    /// Aparta lo escrito. `owner` es quien lo escribía (el id de su sesión) y
+    /// no quien esté dentro al llegar: la última tecla puede llegar con la
+    /// sesión ya caducada.
+    ///
+    /// Sin texto se olvida, salvo que sea interno: quien encendió «interno» y
+    /// se fue a mirar otra cosa lo encuentra encendido.
+    pub fn keep_comment_draft(&self, owner: &str, task_id: &str, text: &str, internal: bool) {
         let mut drafts = self.inner.drafts.lock().expect("drafts lock");
-        let at = (owner.to_string(), key.to_string());
-        if text.is_empty() {
+        let at = (owner.to_string(), task_id.to_string());
+        let sending = drafts.get(&at).is_some_and(|draft| draft.sending);
+        if text.is_empty() && !internal && !sending {
             drafts.remove(&at);
         } else {
-            drafts.insert(at, text.to_string());
+            drafts.insert(at, CommentDraft { text: text.to_string(), internal, sending });
         }
+    }
+
+    /// Manda lo apartado de la tarea abierta, con la visibilidad con la que se
+    /// apartó, y lo olvida si no cambió mientras iba. Mandándose ya, no hace
+    /// nada: es el segundo toque de quien salió y volvió.
+    pub async fn send_comment_draft(&self, task_id: &str) -> Result<(), ApiError> {
+        let Some(owner) = self.session().map(|session| session.id) else { return Ok(()) };
+        if self.tasks().state().task_id.as_deref() != Some(task_id) {
+            return Err(refused("no-task-open", "That task is not open"));
+        }
+        let at = (owner, task_id.to_string());
+        let sent = {
+            let mut drafts = self.inner.drafts.lock().expect("drafts lock");
+            match drafts.get_mut(&at) {
+                Some(draft) if !draft.sending => {
+                    draft.sending = true;
+                    draft.clone()
+                }
+                _ => return Ok(()),
+            }
+        };
+        self.tell_drafts();
+        let result = self.tasks().say(&sent.text, sent.internal).await;
+        {
+            let mut drafts = self.inner.drafts.lock().expect("drafts lock");
+            if let Some(draft) = drafts.get_mut(&at) {
+                draft.sending = false;
+                if result.is_ok() && draft.text == sent.text && draft.internal == sent.internal {
+                    drafts.remove(&at);
+                }
+            }
+        }
+        self.tell_drafts();
+        result
+    }
+
+    /// Sube un fichero a la tarea abierta y lo cita en su borrador. La cita la
+    /// pone el core: la pantalla puede haberse ido mientras subía.
+    pub async fn attach_to_comment(&self, task_id: &str, file_name: &str, bytes: Vec<u8>, internal: bool) -> Result<(), ApiError> {
+        let Some(owner) = self.session().map(|session| session.id) else { return Ok(()) };
+        if self.tasks().state().task_id.as_deref() != Some(task_id) {
+            return Err(refused("no-task-open", "That task is not open"));
+        }
+        let file = self.tasks().attach(file_name, bytes).await?;
+        let Some(citation) = crate::task::file_citation(&file) else { return Ok(()) };
+        {
+            let mut drafts = self.inner.drafts.lock().expect("drafts lock");
+            let draft = drafts
+                .entry((owner, task_id.to_string()))
+                .or_insert_with(|| CommentDraft { text: String::new(), internal, sending: false });
+            if !draft.text.is_empty() && !draft.text.ends_with('\n') {
+                draft.text.push('\n');
+            }
+            draft.text.push_str(&citation);
+        }
+        self.tell_drafts();
+        Ok(())
+    }
+
+    /// Que la pantalla vuelva a leer: el borrador cambió sin que ella lo tocara.
+    fn tell_drafts(&self) {
+        let state = self.tasks().state();
+        self.tell(|to| to.task_changed(state));
     }
 }
