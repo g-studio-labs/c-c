@@ -36,6 +36,12 @@ import kotlinx.coroutines.delay
 sealed interface Route : Serializable {
     /** The detail of a task, by id or by the ref people write (`proteus-12`). */
     data class Task(val id: String) : Route
+
+    /** The voice rooms one can join. */
+    data object Calls : Route
+
+    /** The call one is in. */
+    data object Call : Route
 }
 
 /** The one way to move between screens. */
@@ -70,11 +76,12 @@ fun rememberNavigator(): Navigator =
  * dropped when it is left.
  */
 @Composable
-fun NavigationHost(navigator: Navigator, home: @Composable () -> Unit, screen: @Composable (Route) -> Unit) {
+fun NavigationHost(navigator: Navigator, home: @Composable () -> Unit, modifier: Modifier = Modifier, screen: @Composable (Route) -> Unit) {
     val saved = rememberSaveableStateHolder()
     BackHandler(navigator.stack.isNotEmpty(), navigator::back)
     AnimatedContent(
         targetState = navigator.stack,
+        modifier = modifier,
         contentKey = { levelKey(it) },
         transitionSpec = {
             val deeper = targetState.size > initialState.size

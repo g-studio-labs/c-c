@@ -5,4 +5,16 @@
     <string name="new_password_lead">La de ahora la puso otra persona. Entra desde la web o la app de escritorio, cámbiala y vuelve.</string>
     <string name="new_password_check">Ya la cambié</string>
     <string name="back">Volver</string>
+    <string name="calls_title">Llamadas</string>
+    <string name="call_channel">Llamada en curso</string>
+    <string name="call_output">Salida de audio</string>
+    <string name="call_route_speaker">Altavoz</string>
+    <string name="call_route_earpiece">Teléfono</string>
+    <string name="call_route_bluetooth">Bluetooth</string>
+    <string name="call_route_headset">Auriculares con cable</string>
+    <string name="call_flip_camera">Cambiar de cámara</string>
+    <string name="call_interrupted">En pausa: otra llamada o app está usando el audio.</string>
+    <string name="call_message_hint">Escribe a la llamada</string>
+    <string name="call_rooms_voice">Salas de los canales</string>
+    <string name="call_rooms_empty">Todavía no hay canales donde llamar.</string>
 </resources>

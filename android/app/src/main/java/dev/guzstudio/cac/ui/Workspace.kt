@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,6 +52,7 @@ import dev.guzstudio.cac.R
 import dev.guzstudio.cac.data.CoreRepository
 import dev.guzstudio.cac.data.Stage
 import kotlinx.coroutines.launch
+import uniffi.cac_core.VoicePhase
 
 @Composable
 fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
@@ -58,9 +62,22 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
     val reopen: () -> Unit = { scope.launch { repository.core().openWorkspace() } }
     val navigator = rememberNavigator()
 
+    val call = rememberCall(repository)
+    val inCall = call != null && call.state.phase != VoicePhase.OUT
+    // Joining, from wherever, opens the call. It stays when the call ends with something to say.
+    LaunchedEffect(inCall) {
+        if (inCall && call?.state?.stageOpen == true) navigator.open(Route.Call)
+        else if (!inCall && call?.error == null) navigator.close(Route.Call)
+    }
+    val bar = inCall && navigator.stack.lastOrNull() != Route.Call
+
     CompositionLocalProvider(LocalNavigator provides navigator) {
+        Column {
+        if (bar) CallBar(repository) { navigator.open(Route.Call) }
         NavigationHost(
             navigator,
+            // The bar already sits under the status bar.
+            modifier = if (bar) Modifier.weight(1f).consumeWindowInsets(WindowInsets.statusBars) else Modifier.weight(1f),
             home = {
                 Scaffold(bottomBar = { TabBar(more, onMore = { more = true }) }) { padding ->
                     Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
@@ -77,12 +94,16 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                         Loaded(stage, reopen) { ready ->
                             when (route) {
                                 is Route.Task -> TaskScreen(repository, ready, route.id)
+                                Route.Calls -> CallRoomsScreen(repository, ready)
+                                Route.Call -> CallScreen(repository)
                             }
                         }
                     }
                 }
             },
         )
+        }
+        IncomingCall(repository)
     }
 
     if (more) {
@@ -94,6 +115,10 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                 scope.launch { repository.core().switchOrg(id) }
             },
             onLogOut = { scope.launch { repository.core().logout() } },
+            onCalls = {
+                more = false
+                navigator.open(Route.Calls)
+            },
         )
     }
 }

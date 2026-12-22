@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import dev.guzstudio.cac.BuildConfig
+import dev.guzstudio.cac.calls.LiveKitCallEngine
 import dev.guzstudio.cac.core.CacCore
 import dev.guzstudio.cac.core.Changed
 import dev.guzstudio.cac.core.CoreListener
@@ -14,6 +15,7 @@ import dev.guzstudio.cac.core.Workspace as CoreWorkspace
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -55,6 +57,15 @@ class CoreRepository(context: Context) {
 
     suspend fun core(): CacCore = started.await()
 
+    /** The core, once it has started: screens only exist after that. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val coreNow: CacCore? get() = if (started.isCompleted) started.getCompleted() else null
+
+    /** Goes up on every notice of the core: for what is not part of the workspace, like the call. */
+    val changes: StateFlow<Long> = notices
+
+    val calls = LiveKitCallEngine(application, { coreNow?.callEngineEvent(it) }, { coreNow?.callRoomMetadata(it) })
+
     /** With the app in view and someone in, the workspace is open; in the background the stream stops. */
     private suspend fun followTheApp(core: CacCore) {
         val visible = ProcessLifecycleOwner.get().lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.STARTED) }
@@ -94,6 +105,7 @@ class CoreRepository(context: Context) {
             val core = CacCore(MobileConfig(BuildConfig.CAC_URL, BuildConfig.ALLOW_PLAIN_HTTP), KeystoreStorage(application), listener)
             // Parses the catalogs here and not in the first frame.
             text(Locale.EN, "common:misc.signIn")
+            core.setCallEngine(calls)
             started.complete(core)
             launch { notices.collect { current.value = core.workspace() } }
             followTheApp(core)
