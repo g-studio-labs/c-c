@@ -33,8 +33,9 @@ pub trait SecureStorage: Send + Sync {
     fn remove(&self, key: String) -> Result<(), HostError>;
 }
 
-/// Each call brings the whole state, not a difference: paint it as it comes.
-/// Calls arrive on any thread; hop to the main one before touching the screen.
+/// Something changed. Calls arrive on any thread and can overtake each other,
+/// so do not paint what they bring: read `CacCore.workspace()` again, on the
+/// main thread.
 #[uniffi::export(callback_interface)]
 pub trait CoreListener: Send + Sync {
     /// `None`: nobody is signed in. It also fires when a token is renewed, with
@@ -47,42 +48,4 @@ pub trait CoreListener: Send + Sync {
     /// The core already applied it to its own state; it is passed on for what
     /// belongs to the platform.
     fn server_event(&self, event: ServerEvent) -> Result<(), HostError>;
-}
-
-pub(crate) struct StorageBridge(pub Box<dyn SecureStorage>);
-
-impl cac_core::Storage for StorageBridge {
-    fn get(&self, key: &str) -> Option<String> {
-        self.0.get(key.into()).ok().flatten()
-    }
-    fn set(&self, key: &str, value: &str) -> Result<(), String> {
-        self.0.set(key.into(), value.into()).map_err(|error| error.to_string())
-    }
-    fn remove(&self, key: &str) {
-        let _ = self.0.remove(key.into());
-    }
-}
-
-/// A listener that fails loses that notice and nothing else.
-pub(crate) struct ListenerBridge(pub Box<dyn CoreListener>);
-
-impl cac_core::Listener for ListenerBridge {
-    fn session_changed(&self, session: Option<Session>) {
-        let _ = self.0.session_changed(session);
-    }
-    fn orgs_changed(&self, state: OrgsState) {
-        let _ = self.0.orgs_changed(state);
-    }
-    fn tree_changed(&self, state: TreeState) {
-        let _ = self.0.tree_changed(state);
-    }
-    fn my_work_changed(&self, state: MyWorkState) {
-        let _ = self.0.my_work_changed(state);
-    }
-    fn connection_changed(&self, state: ConnectionState) {
-        let _ = self.0.connection_changed(state);
-    }
-    fn server_event(&self, event: ServerEvent) {
-        let _ = self.0.server_event(event);
-    }
 }

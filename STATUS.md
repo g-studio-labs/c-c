@@ -16,8 +16,10 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 **21-dic, el core en el teléfono** (command-and-control-726): `mobile/`
 (`cac-mobile`) exporta el core a Kotlin y Swift con UniFFI, y `android/` es la
 app en Compose con entrar, organizaciones y Mi trabajo. Probada en un emulador
-contra un servidor de mentira; sin publicar y sin CI. iOS no se ha compilado:
-`mobile/README.md` dice cómo empezarla.
+contra un servidor de mentira; sin publicar. Cada persona tiene su propio core:
+al salir, lo que siga viajando para ella no llega a la siguiente. Las pruebas
+las corre `mobile.yml`. iOS no se ha compilado: `mobile/README.md` dice cómo
+empezarla.
 
 **7-dic, los backlinks salen de `graph_links`** (command-and-control-685):
 «Referenciado desde» de una página ya no hace un `LIKE '%page=<id>%'` en cada

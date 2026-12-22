@@ -9,17 +9,19 @@ import dev.guzstudio.cac.core.CoreListener
 import dev.guzstudio.cac.core.MobileConfig
 import dev.guzstudio.cac.core.connectionNeedsNotice
 import dev.guzstudio.cac.core.text
+import dev.guzstudio.cac.core.Workspace as CoreWorkspace
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import uniffi.cac_core.ConnectionState
@@ -31,9 +33,6 @@ import uniffi.cac_core.ServerEvent
 import uniffi.cac_core.Session
 import uniffi.cac_core.TreeState
 
-/** Who is signed in and how far they get. `null` while the core starts. */
-data class Access(val gate: Gate, val session: Session?)
-
 /**
  * The one core of the process and its state as flows. It outlives every
  * screen: a rotation finds all of this where it was.
@@ -42,38 +41,30 @@ class CoreRepository(context: Context) {
     private val application = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val started = CompletableDeferred<CacCore>()
+    private val notices = MutableStateFlow(0L)
+    private val current = MutableStateFlow<CoreWorkspace?>(null)
+    private val opened = MutableStateFlow<ULong?>(null)
 
-    private val sessionMirror = Mirror { Access(it.gate(), it.session()) }
-    private val orgsMirror = Mirror { it.orgs() }
-    private val myWorkMirror = Mirror { it.myWork() }
-    private val treeMirror = Mirror { it.tree() }
-    private val disconnectedMirror = Mirror { connectionNeedsNotice(it.connection()) }
-    private val _opened = MutableStateFlow<String?>(null)
-
-    val access: StateFlow<Access?> = sessionMirror.state
-    val orgs: StateFlow<OrgsState?> = orgsMirror.state
-    val myWork: StateFlow<MyWorkState?> = myWorkMirror.state
-    val tree: StateFlow<TreeState?> = treeMirror.state
+    val stage: StateFlow<Stage> = combine(current, opened) { now, opened -> now?.let { stageOf(it, opened) } ?: Stage.Starting }
+        .stateIn(scope, SharingStarted.Eagerly, Stage.Starting)
 
     /** The «no connection» notice. */
-    val disconnected: StateFlow<Boolean?> = disconnectedMirror.state
-
-    /** Whose workspace has been loaded once. Until it is this person's, what the flows hold may be the previous one's. */
-    val opened: StateFlow<String?> = _opened.asStateFlow()
+    val disconnected: StateFlow<Boolean> = current.map { now -> now != null && connectionNeedsNotice(now.connection) }
+        .stateIn(scope, SharingStarted.Eagerly, false)
 
     suspend fun core(): CacCore = started.await()
 
     /** With the app in view and someone in, the workspace is open; in the background the stream stops. */
     private suspend fun followTheApp(core: CacCore) {
         val visible = ProcessLifecycleOwner.get().lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.STARTED) }
-        // By id: the session also «changes» on every renewed token.
-        val person = access.map { access -> access?.takeIf { it.gate == Gate.OPEN }?.session?.id }
-        combine(visible, person) { isVisible, id -> isVisible to id }.distinctUntilChanged().collectLatest { (isVisible, id) ->
+        // By visit: the session also «changes» on every renewed token.
+        val visit = current.map { now -> now?.takeIf { it.gate == Gate.OPEN }?.visit }
+        combine(visible, visit) { isVisible, visit -> isVisible to visit }.distinctUntilChanged().collectLatest { (isVisible, visit) ->
             when {
-                id == null -> _opened.value = null
+                visit == null -> Unit
                 isVisible -> {
                     core.openWorkspace()
-                    _opened.value = id
+                    opened.value = visit
                 }
                 else -> core.stopStream()
             }
@@ -81,18 +72,17 @@ class CoreRepository(context: Context) {
     }
 
     /**
-     * The core's notices, which arrive on its threads.
-     *
-     * The state they carry is not used: two threads can deliver theirs in the
-     * wrong order, and painting the older one last leaves a list «loading» for
-     * good. A notice only says «read again», and one coroutine per flow reads.
+     * The core's notices, which arrive on its threads and can overtake each
+     * other. What they carry is not used: a notice only says «read again», and
+     * one coroutine reads everything at once.
      */
     private val listener = object : CoreListener {
-        override fun sessionChanged(session: Session?) = sessionMirror.changed()
-        override fun orgsChanged(state: OrgsState) = orgsMirror.changed()
-        override fun treeChanged(state: TreeState) = treeMirror.changed()
-        override fun myWorkChanged(state: MyWorkState) = myWorkMirror.changed()
-        override fun connectionChanged(state: ConnectionState) = disconnectedMirror.changed()
+        private fun changed() = notices.update { it + 1 }
+        override fun sessionChanged(session: Session?) = changed()
+        override fun orgsChanged(state: OrgsState) = changed()
+        override fun treeChanged(state: TreeState) = changed()
+        override fun myWorkChanged(state: MyWorkState) = changed()
+        override fun connectionChanged(state: ConnectionState) = changed()
         override fun serverEvent(event: ServerEvent) = Unit
     }
 
@@ -103,21 +93,8 @@ class CoreRepository(context: Context) {
             // Parses the catalogs here and not in the first frame.
             text(Locale.EN, "common:misc.signIn")
             started.complete(core)
-            for (mirror in listOf(orgsMirror, myWorkMirror, treeMirror, disconnectedMirror, sessionMirror)) {
-                launch { mirror.follow(core) }
-            }
+            launch { notices.collect { current.value = core.workspace() } }
             followTheApp(core)
         }
     }
-}
-
-/** One piece of the core's state as a flow; `null` until the core is up. */
-private class Mirror<T : Any>(private val read: (CacCore) -> T) {
-    private val notices = MutableStateFlow(0L)
-    private val current = MutableStateFlow<T?>(null)
-    val state: StateFlow<T?> = current.asStateFlow()
-
-    fun changed() = notices.update { it + 1 }
-
-    suspend fun follow(core: CacCore): Nothing = notices.collect { current.value = read(core) }
 }

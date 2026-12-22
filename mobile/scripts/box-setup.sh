@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Prepares the build box once: the Rust targets and a trimmed Linux NDK under
 # /work. Runs inside the box: scripts/remote.sh -- mobile/scripts/box-setup.sh
+# The CI (mobile.yml) runs it too, with its own CAC_RUSTUP_HOME and CAC_NDK_HOME.
 set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/box-env.sh"
 NDK_ZIP=android-ndk-r28c-linux.zip
-# From https://dl.google.com/android/repository/repository2-3.xml
-NDK_SHA1=a7b54a5de87fecd125a17d54f73c446199e72a64
+# Of the same file whose SHA-1 (a7b54a5d…) Google publishes in
+# https://dl.google.com/android/repository/repository2-3.xml
+NDK_SHA256=dfb20d396df28ca02a8c708314b814a4d961dc9074f9a161932746f815aa552f
 
 rustup target add aarch64-linux-android x86_64-linux-android
 
@@ -15,10 +17,10 @@ if [[ -x "$NDK_HOME/bin/clang" ]]; then
   exit 0
 fi
 
-work="$(mktemp -d /work/tmp/ndk.XXXXXX)"
+work="$(mktemp -d "$(dirname "$NDK_HOME")/ndk.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-curl -fsSL -o "$work/$NDK_ZIP" "https://dl.google.com/android/repository/$NDK_ZIP"
-echo "$NDK_SHA1  $work/$NDK_ZIP" | sha1sum -c -
+curl -fsSL --retry 3 -o "$work/$NDK_ZIP" "https://dl.google.com/android/repository/$NDK_ZIP"
+echo "$NDK_SHA256  $work/$NDK_ZIP" | sha256sum -c -
 
 # The box has no unzip, and zipfile.extractall drops symlinks and modes. Only
 # the compiler, the linker and the two 64-bit sysroots are kept.

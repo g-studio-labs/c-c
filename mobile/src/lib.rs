@@ -6,6 +6,7 @@
 
 mod error;
 mod host;
+mod person;
 mod text;
 
 use std::future::Future;
@@ -18,6 +19,8 @@ pub use error::CacError;
 pub use host::{CoreListener, HostError, SecureStorage};
 pub use text::*;
 
+use person::Phone;
+
 uniffi::setup_scaffolding!();
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -29,10 +32,26 @@ pub struct MobileConfig {
     pub allow_plain_http: bool,
 }
 
+/// What a phone paints, all of it of the same person and read at once.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Workspace {
+    /// Changes every time someone leaves. What a screen keeps on its own (a
+    /// scroll, a form, an open sheet) belongs to one visit: drop it with it.
+    pub visit: u64,
+    /// How far whoever opened the app gets: sign in, set a password, or in.
+    pub gate: Gate,
+    pub session: Option<Session>,
+    pub orgs: OrgsState,
+    /// Spaces, folders and lists: what «My work» can be scoped to.
+    pub tree: TreeState,
+    pub my_work: MyWorkState,
+    pub connection: ConnectionState,
+}
+
 /// The core of the app. One per process.
 #[derive(uniffi::Object)]
 pub struct CacCore {
-    core: Core,
+    phone: Arc<Phone>,
     /// `None` only while dropping.
     runtime: Option<Runtime>,
 }
@@ -46,7 +65,7 @@ impl CacCore {
     /// tasks (`stream().start()`), and outside a runtime that panics.
     fn within<T>(&self, work: impl FnOnce(&Core) -> T) -> T {
         let _inside = self.runtime().enter();
-        work(&self.core)
+        work(&self.phone.visit().core)
     }
 
     /// Runs on our runtime and only waits from the caller's side. If the screen
@@ -59,7 +78,7 @@ impl CacCore {
         F: FnOnce(Core) -> Fut,
         Fut: Future<Output = T> + Send + 'static,
     {
-        match self.runtime().spawn(work(self.core.clone())).await {
+        match self.runtime().spawn(work(self.phone.visit().core)).await {
             Ok(value) => value,
             // UniFFI hands it over as an exception.
             Err(error) => std::panic::resume_unwind(error.into_panic()),
@@ -97,11 +116,28 @@ impl CacCore {
         // The backend only knows `web` and `desktop`, and `web` is the one that
         // cannot reach servers or mint tokens, which phones do not offer.
         core_config.client = Some("web".into());
-        let core = {
+        let phone = {
             let _inside = runtime.enter();
-            Core::new(core_config, Arc::new(host::StorageBridge(storage)), Arc::new(host::ListenerBridge(listener)))?
+            Phone::new(core_config, storage, listener)?
         };
-        Ok(Arc::new(Self { core, runtime: Some(runtime) }))
+        Ok(Arc::new(Self { phone, runtime: Some(runtime) }))
+    }
+
+    /// Everything to paint. The single methods below are for asking one thing;
+    /// putting two of them together can mix two people.
+    pub fn workspace(&self) -> Workspace {
+        let _inside = self.runtime().enter();
+        let person::Visit { number, core } = self.phone.visit();
+        let session = core.session();
+        Workspace {
+            visit: number,
+            gate: cac_core::gate(session.as_ref()),
+            session,
+            orgs: core.orgs().state(),
+            tree: core.tree().state(),
+            my_work: core.my_work().state(),
+            connection: core.stream().state(),
+        }
     }
 
     // Session

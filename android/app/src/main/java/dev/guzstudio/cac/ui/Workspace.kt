@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -55,6 +56,7 @@ import dev.guzstudio.cac.R
 import dev.guzstudio.cac.core.initials
 import dev.guzstudio.cac.core.orgHint
 import dev.guzstudio.cac.data.CoreRepository
+import dev.guzstudio.cac.data.Stage
 import kotlinx.coroutines.launch
 import uniffi.cac_core.OrgsState
 import uniffi.cac_core.Session
@@ -66,16 +68,13 @@ private enum class Destination(val label: String, val icon: Int) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WorkspaceScreen(repository: CoreRepository, session: Session) {
+fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
     val texts = LocalTexts.current
     val scope = rememberCoroutineScope()
     var destination by rememberSaveable { mutableStateOf(Destination.WORK) }
     var choosingOrg by rememberSaveable { mutableStateOf(false) }
-    val opened by repository.opened.collectAsStateWithLifecycle()
-    val loadedOrgs by repository.orgs.collectAsStateWithLifecycle()
     val disconnected by repository.disconnected.collectAsStateWithLifecycle()
-    // Whoever was here before may have left theirs in the core.
-    val orgs = loadedOrgs?.takeIf { opened == session.id }
+    val reopen: () -> Unit = { scope.launch { repository.core().openWorkspace() } }
 
     BackHandler(destination != Destination.WORK) { destination = Destination.WORK }
 
@@ -94,35 +93,46 @@ fun WorkspaceScreen(repository: CoreRepository, session: Session) {
         Scaffold(
             topBar = {
                 CenterAlignedTopAppBar(
-                    title = { OrgButton(orgs) { choosingOrg = true } },
+                    title = { if (stage is Stage.Ready) OrgButton(stage.orgs) { choosingOrg = true } },
                     colors = TopAppBarDefaults.topAppBarColors(scrolledContainerColor = MaterialTheme.colorScheme.background),
                 )
             },
         ) { padding ->
             Column(Modifier.padding(padding)) {
-                if (disconnected == true) {
-                    DisconnectedNotice { scope.launch { repository.core().openWorkspace() } }
-                }
+                if (disconnected) DisconnectedNotice(reopen)
                 when (destination) {
-                    Destination.WORK -> MyWorkScreen(repository, session)
-                    Destination.ACCOUNT -> AccountScreen(session) { scope.launch { repository.core().logout() } }
+                    Destination.WORK -> Loaded(stage, reopen) { MyWorkScreen(repository, it) }
+                    Destination.ACCOUNT -> AccountScreen(stage.session) { scope.launch { repository.core().logout() } }
                 }
             }
         }
     }
 
-    if (choosingOrg && orgs != null) {
-        OrgSheet(repository, orgs, onDismiss = { choosingOrg = false }) { id ->
+    if (choosingOrg && stage is Stage.Ready) {
+        OrgSheet(stage, onDismiss = { choosingOrg = false }) { id ->
             choosingOrg = false
             scope.launch { repository.core().switchOrg(id) }
         }
     }
 }
 
+/** Every destination that needs the workspace goes in here: while it loads, and when it could not, there is no screen to fill. */
 @Composable
-private fun OrgButton(orgs: OrgsState?, onClick: () -> Unit) {
+private fun Loaded(stage: Stage.Inside, retry: () -> Unit, content: @Composable (Stage.Ready) -> Unit) {
     val texts = LocalTexts.current
-    val name = orgs?.orgs?.find { it.id == orgs.currentOrgId }?.name ?: return
+    when (stage) {
+        is Stage.Ready -> content(stage)
+        is Stage.Opening -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) { skeleton(texts) }
+        is Stage.Failed -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+            message(texts["common:last.requestsFailing"], texts["nav:updater.retry"], retry)
+        }
+    }
+}
+
+@Composable
+private fun OrgButton(orgs: OrgsState, onClick: () -> Unit) {
+    val texts = LocalTexts.current
+    val name = orgs.orgs.find { it.id == orgs.currentOrgId }?.name ?: return
     TextButton(onClick, enabled = orgs.orgs.size > 1) {
         Text(name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (orgs.orgs.size > 1) {
@@ -133,16 +143,16 @@ private fun OrgButton(orgs: OrgsState?, onClick: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OrgSheet(repository: CoreRepository, orgs: OrgsState, onDismiss: () -> Unit, onChoose: (String) -> Unit) {
+private fun OrgSheet(stage: Stage.Ready, onDismiss: () -> Unit, onChoose: (String) -> Unit) {
     val texts = LocalTexts.current
-    val tree by repository.tree.collectAsStateWithLifecycle()
+    val orgs = stage.orgs
     ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Text(texts["common:misc.organizations"], style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
         LazyColumn {
             items(orgs.orgs, key = { it.id }) { org ->
                 val current = org.id == orgs.currentOrgId
                 // The tree only knows the spaces of the organization in view.
-                val spaces = tree?.takeIf { it.orgId == org.id }?.spaces?.size ?: 0
+                val spaces = stage.tree.takeIf { it.orgId == org.id }?.spaces?.size ?: 0
                 val hint = remember(org, spaces, texts) { orgHint(org, spaces.toUInt(), texts.locale) }
                 ListItem(
                     headlineContent = { Text(org.name) },

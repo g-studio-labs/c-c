@@ -54,15 +54,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.guzstudio.cac.data.CoreRepository
+import dev.guzstudio.cac.data.Stage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.cac_core.DueState
 import uniffi.cac_core.MyWorkState
-import uniffi.cac_core.OrgsState
-import uniffi.cac_core.Session
 import uniffi.cac_core.TaskFilter
 import uniffi.cac_core.WorkGroup
 import uniffi.cac_core.WorkLens
@@ -83,19 +81,15 @@ private class WorkContent(val groups: List<WorkGroup>, val emptyReason: String, 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MyWorkScreen(repository: CoreRepository, session: Session) {
+fun MyWorkScreen(repository: CoreRepository, stage: Stage.Ready) {
     val texts = LocalTexts.current
     val scope = rememberCoroutineScope()
-    val opened by repository.opened.collectAsStateWithLifecycle()
-    val work by repository.myWork.collectAsStateWithLifecycle()
-    val orgs by repository.orgs.collectAsStateWithLifecycle()
-    val tree by repository.tree.collectAsStateWithLifecycle()
     var refreshing by remember { mutableStateOf(false) }
     var content by remember { mutableStateOf<WorkContent?>(null) }
-    val state = work ?: return
+    val state = stage.myWork
 
     // The organization decides what «today» is, and the tree the order of the spaces.
-    LaunchedEffect(state, orgs, tree?.spaces, texts) {
+    LaunchedEffect(state, stage.orgs, stage.tree.spaces, texts) {
         val core = repository.core()
         content = withContext(Dispatchers.Default) {
             WorkContent(
@@ -129,18 +123,13 @@ fun MyWorkScreen(repository: CoreRepository, session: Session) {
                     shown == null -> skeleton(texts)
                     shown.groups.isNotEmpty() -> groups(shown)
                     state.error != null -> message(texts[shown.emptyReason], texts["nav:updater.retry"]) { scope.launch { repository.core().openWorkspace() } }
-                    state.loading || (opened != session.id && state.loadedKey == null) -> skeleton(texts)
-                    else -> withoutRows(orgs, shown, texts) { scope.launch { repository.core().openWorkspace() } }
+                    stage.orgs.currentOrgId == null -> message(texts["common:misc.noOrgsYet"])
+                    state.loading || state.loadedKey == null -> skeleton(texts)
+                    else -> message(texts[shown.emptyReason])
                 }
             }
         }
     }
-}
-
-private fun LazyListScope.withoutRows(orgs: OrgsState?, content: WorkContent, texts: Texts, retry: () -> Unit) = when {
-    orgs?.currentOrgId != null -> message(texts[content.emptyReason])
-    orgs?.error != null -> message(texts["common:last.requestsFailing"], texts["nav:updater.retry"], retry)
-    else -> message(texts["common:misc.noOrgsYet"])
 }
 
 @Composable
@@ -226,7 +215,7 @@ private fun Priority(priority: String) {
     }
 }
 
-private fun LazyListScope.message(phrase: String, action: String? = null, onAction: () -> Unit = {}) {
+internal fun LazyListScope.message(phrase: String, action: String? = null, onAction: () -> Unit = {}) {
     item(key = "message") {
         Column(Modifier.fillMaxWidth().padding(vertical = 64.dp), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
             Text(phrase, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
@@ -236,7 +225,7 @@ private fun LazyListScope.message(phrase: String, action: String? = null, onActi
 }
 
 /** The shape of what is coming, so the screen does not jump when it does. */
-private fun LazyListScope.skeleton(texts: Texts) {
+internal fun LazyListScope.skeleton(texts: Texts) {
     item(key = "skeleton") {
         val pulse by rememberInfiniteTransition(label = "skeleton").animateFloat(0.4f, 0.9f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "pulse")
         val bar = MaterialTheme.colorScheme.outlineVariant

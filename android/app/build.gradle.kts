@@ -8,6 +8,9 @@ plugins {
 // What `mobile/scripts/build.sh` leaves: never in the repository.
 val native: File = rootDir.resolve("../mobile/generated")
 
+// `-PcacAbis=arm64-v8a` to build with only one of them.
+val abis = providers.gradleProperty("cacAbis").getOrElse("arm64-v8a,x86_64").split(",")
+
 android {
     namespace = "dev.guzstudio.cac"
     compileSdk = 36
@@ -19,7 +22,7 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        ndk { abiFilters += abis }
     }
 
     buildTypes {
@@ -68,6 +71,7 @@ dependencies {
     implementation(libs.core.ktx)
     implementation(libs.coroutines.android)
     implementation(variantOf(libs.jna) { artifactType("aar") })
+    testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.junit)
 }
@@ -115,7 +119,7 @@ val generatePalette = tasks.register<GeneratePalette>("generatePalette") {
 }
 
 val checkNative = tasks.register("checkNative") {
-    val expected = listOf("kotlin", "jniLibs/arm64-v8a/libcac_mobile.so", "jniLibs/x86_64/libcac_mobile.so").map(native::resolve)
+    val expected = (listOf("kotlin") + abis.map { "jniLibs/$it/libcac_mobile.so" }).map(native::resolve)
     doLast {
         val missing = expected.filterNot(File::exists)
         check(missing.isEmpty()) { "Missing $missing. From the repository root: scripts/remote.sh --out mobile/generated -- mobile/scripts/build.sh" }

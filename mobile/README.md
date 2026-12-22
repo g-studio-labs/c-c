@@ -10,6 +10,9 @@ What it does own:
   call here enters a runtime of its own, so any thread will do.
 - **Cancellation.** Cancelling a coroutine or a `Task` stops the waiting, not the
   work. A token renewal cut halfway would sign the person out everywhere.
+- **One core per person.** When someone leaves, their core is cut off from the
+  phone and a new one takes its place (`src/person.rs`). What was still
+  travelling for them lands nowhere, their late token renewal included.
 - **Failures on your side.** A listener or a store that throws loses that one
   call. It does not take the app down.
 
@@ -91,14 +94,15 @@ Throw `HostError.Failed(reason:)` with the `OSStatus`, not with the value.
 
 ### Notices on the main thread
 
-`CoreListener` is called from the core's threads, and two notices of the same
-kind can arrive in the wrong order. So use a notice as «read again» and take the
-state from the core, on the main actor:
+`CoreListener` is called from the core's threads, and two notices can overtake
+each other. So use a notice as «read again» and take everything from
+`workspace()`, on the main actor:
 
 ```swift
 @MainActor @Observable final class CoreStore {
-    private(set) var myWork: MyWorkState?
-    private(set) var session: Session?
+    private(set) var workspace: Workspace?
+    /// The last visit whose workspace finished loading, well or badly.
+    private(set) var opened: UInt64?
     @ObservationIgnored private var core: CacCore!
 
     func start() async throws {
@@ -109,13 +113,18 @@ state from the core, on the main actor:
                 storage: KeychainStorage(), listener: listener)
         }.value
         read()
-        if core.gate() == .open { await core.openWorkspace() }
+    }
+
+    /// On `.task(id: visit)` of the signed-in screen, on coming back to the
+    /// foreground, and on «Retry».
+    func open(visit: UInt64) async {
+        await core.openWorkspace()
+        opened = visit
     }
 
     private func read() {
         guard core != nil else { return }
-        myWork = core.myWork()
-        session = core.session()
+        workspace = core.workspace()
     }
 }
 
@@ -131,6 +140,33 @@ final class Listener: CoreListener {
 }
 ```
 
+### Two people on one phone
+
+Ana signs out and Bob signs in. The first Android version showed him Ana's
+tasks and organizations. These are the ways to get there, and out:
+
+- **A late answer.** Ana pulls to refresh on a slow network and signs out; the
+  answer arrives with Bob in. The core for Bob is another one, so nothing of it
+  shows, as long as you **do not keep a copy of the state**: replace what you
+  paint with each `workspace()`, never merge into what was there.
+- **Two reads.** `session()` and then `myWork()` can be of two people if someone
+  leaves in between. `workspace()` reads both from the same one.
+- **What the screen remembers.** Rows already computed, a scroll, an open sheet,
+  a form. Hang the signed-in screen from the visit, `.id(workspace.visit)`, and
+  all of it goes away together. The visit changes even when the same person
+  comes back; `session.id` does not.
+- **The sign-in form.** It outlives whoever used it. Empty the user and the
+  password as soon as `session()` is not `nil`, also when `login` throws: with a
+  `Storage` error the person is in, and the password would still be there when
+  they leave.
+- **A failed load is not an empty one.** With `orgs.orgs` empty, look at
+  `orgs.error` first (say so, with «Retry»), then at `orgs.loading` or
+  `opened != visit` (still loading), and only then say there are none.
+
+In Android this is one function, `stageOf` in `data/Stage.kt`, and screens only
+ever get its result. Do the same: a rule that every screen has to remember is
+one that the next screen forgets.
+
 ### What the app has to do
 
 - `openWorkspace()` after signing in, on starting with `gate() == .open`, and on
@@ -142,4 +178,4 @@ final class Listener: CoreListener {
   instant, and the phone's calendar moves it a day west of Greenwich.
 - Texts come from `text(locale:key:)`, the catalog every app shares
   (`app/src/locales`), and failures from `errorPhrase`.
-- `../android` does all of this in `data/CoreRepository.kt`.
+- `../android` does all of this in `data/CoreRepository.kt` and `data/Stage.kt`.

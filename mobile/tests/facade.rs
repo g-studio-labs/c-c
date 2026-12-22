@@ -25,6 +25,7 @@ struct Phone {
     /// What a listener or a storage that throws looks like from Rust.
     listener_throws: bool,
     reads_throw: bool,
+    writes_throw: bool,
 }
 
 impl Phone {
@@ -47,6 +48,9 @@ impl SecureStorage for Phone {
         Ok(self.stored.lock().unwrap().get(&key).cloned())
     }
     fn set(&self, key: String, value: String) -> Result<(), HostError> {
+        if self.writes_throw {
+            return Err(HostError::Failed { reason: "full".into() });
+        }
         self.stored.lock().unwrap().insert(key, value);
         Ok(())
     }
@@ -207,33 +211,53 @@ fn a_store_that_cannot_be_read_is_nobody_signed_in() {
     assert_eq!(core_at("http://127.0.0.1:9", &phone).gate(), Gate::SignIn);
 }
 
-/// Answers `expired-token` first and holds the refresh until told.
-fn server_that_holds_the_refresh() -> (String, Receiver<()>, Sender<()>) {
+/// A server that answers what `answer` says to the head of each request, and
+/// holds those that mention `held` until told. One thread per connection: the
+/// rest goes on meanwhile.
+fn server_that_holds(held: &'static str, answer: fn(&str) -> (u16, Value)) -> (String, Receiver<()>, Sender<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let uri = format!("http://{}", listener.local_addr().unwrap());
-    let (arrived, refresh_arrived) = channel();
+    let (arrived, held_arrived) = channel();
     let (release, released) = channel::<()>();
+    let released = Arc::new(Mutex::new(released));
     std::thread::spawn(move || {
         for socket in listener.incoming() {
-            let mut socket = socket.unwrap();
-            let mut head = Vec::new();
-            let mut byte = [0u8; 1];
-            while !head.ends_with(b"\r\n\r\n") && socket.read_exact(&mut byte).is_ok() {
-                head.push(byte[0]);
-            }
-            let refreshing = String::from_utf8_lossy(&head).contains("/auth/refresh");
-            let (status, body) = if refreshing {
-                arrived.send(()).unwrap();
-                let _ = released.recv();
-                ("200 OK", json!({ "success": true, "data": { "accessToken": "access-2", "refreshToken": "refresh-2" } }))
-            } else {
-                ("401 Unauthorized", json!({ "success": false, "error": "expired-token" }))
-            };
-            let body = body.to_string();
-            let _ = write!(socket, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let (mut socket, arrived, released) = (socket.unwrap(), arrived.clone(), released.clone());
+            std::thread::spawn(move || {
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && socket.read_exact(&mut byte).is_ok() {
+                    head.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&head).to_lowercase();
+                let length = head.lines().find_map(|line| line.strip_prefix("content-length: ")?.trim().parse().ok()).unwrap_or(0);
+                let _ = socket.read_exact(&mut vec![0u8; length]);
+                let (status, body) = answer(&head);
+                if head.contains(held) {
+                    let _ = arrived.send(());
+                    let _ = released.lock().unwrap().recv();
+                }
+                let body = body.to_string();
+                let _ = write!(socket, "HTTP/1.1 {status} Said\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            });
         }
     });
-    (uri, refresh_arrived, release)
+    (uri, held_arrived, release)
+}
+
+fn data(data: Value) -> (u16, Value) {
+    (200, json!({ "success": true, "data": data }))
+}
+
+/// The access token has expired, and the renewed one is good.
+fn only_the_renewed_token(head: &str) -> (u16, Value) {
+    if head.contains("/auth/refresh") {
+        return data(json!({ "accessToken": "access-2", "refreshToken": "refresh-2" }));
+    }
+    if head.contains("/auth/logout") {
+        return data(json!({}));
+    }
+    (401, json!({ "success": false, "error": "expired-token" }))
 }
 
 /// A screen that goes away cancels its call halfway through a refresh. The
@@ -242,7 +266,7 @@ fn server_that_holds_the_refresh() -> (String, Receiver<()>, Sender<()>) {
 /// Catches: running the core's work inside the caller's future.
 #[test]
 fn a_cancelled_call_still_stores_the_renewed_token() {
-    let (uri, refresh_arrived, release) = server_that_holds_the_refresh();
+    let (uri, refresh_arrived, release) = server_that_holds("/auth/refresh", only_the_renewed_token);
     let phone = Phone::default();
     signed_in(&phone);
     let core = core_at(&uri, &phone);
@@ -277,4 +301,159 @@ fn a_refusal_keeps_its_code_and_is_said_in_the_readers_language() {
     let said = cac_mobile::error_phrase(Locale::Es, error, None);
     assert_eq!(said, cac_core::text(Locale::Es, "errors:subtasks-open"));
     assert_ne!(said, "Raw");
+}
+
+fn organization(id: &str, name: &str) -> Value {
+    json!({ "id": id, "name": name, "slug": id, "role": "admin", "createdAt": "2026-06-09T12:00:00Z" })
+}
+
+/// Ana holds `access-1`, from `signed_in`. Whoever signs in is Bob, and to him
+/// the server refuses his organizations.
+fn ana_and_then_bob(head: &str) -> (u16, Value) {
+    let ana = head.contains("bearer access-1");
+    if head.contains("/auth/login") {
+        return data(json!({ "accessToken": "access-9", "refreshToken": "refresh-9", "session": { "id": "u2", "username": "bob" } }));
+    }
+    if head.contains("/organizations/") {
+        return if ana { data(json!([organization("o1", "Of Ana")])) } else { (500, json!({ "success": false, "error": "internal" })) };
+    }
+    if head.contains("/tasks/") && ana {
+        let mut task: Value = serde_json::from_str(include_str!("../../core/tests/fixtures/open_task.json")).unwrap();
+        task["title"] = json!("Of Ana");
+        return data(json!([task]));
+    }
+    data(json!([]))
+}
+
+/// Ana reloads on a slow network and leaves; the answer comes when she is
+/// gone; then Bob signs in and his organizations fail.
+fn nothing_of_ana_reaches_bob(held: &'static str, reload: fn(&CacCore)) {
+    let (uri, arrived, release) = server_that_holds(held, ana_and_then_bob);
+    let phone = Phone::default();
+    signed_in(&phone);
+    let core = core_at(&uri, &phone);
+    let hers = core.workspace();
+    assert_eq!(hers.session.unwrap().username, "ana");
+
+    std::thread::scope(|scope| {
+        let call = scope.spawn(|| reload(&core));
+        arrived.recv_timeout(Duration::from_secs(20)).expect("the slow request was asked for");
+        block_on(core.logout());
+        // From here on nothing else is held.
+        drop(release);
+        call.join().unwrap();
+    });
+    let nobody = core.workspace();
+    assert_eq!((nobody.gate, nobody.orgs.orgs.len(), nobody.my_work.tasks.len()), (Gate::SignIn, 0, 0));
+    assert_ne!(nobody.visit, hers.visit);
+
+    block_on(core.login("bob".into(), "password-1".into())).unwrap();
+    block_on(core.open_workspace());
+    let his = core.workspace();
+    assert_eq!(his.session.unwrap().username, "bob");
+    assert!(his.orgs.orgs.is_empty(), "{:?}", his.orgs);
+    assert!(his.orgs.error.is_some());
+    assert!(his.my_work.tasks.is_empty());
+    assert!(core.my_work_groups(TaskFilter::default(), Locale::En).is_empty());
+}
+
+/// Catches: the same core for the next person, with a late «My work» in it.
+#[test]
+fn late_tasks_do_not_reach_the_next_person() {
+    nothing_of_ana_reaches_bob("/tasks/", |core| block_on(core.reload_my_work()));
+}
+
+/// Catches: the same core for the next person, with the organizations of the
+/// previous one kept because the new ones failed.
+#[test]
+fn late_organizations_do_not_reach_the_next_person() {
+    nothing_of_ana_reaches_bob("/organizations/", |core| block_on(core.open_workspace()));
+}
+
+/// Catches: a renewal that comes back after signing out and signs the person
+/// in again, in memory or at the next start.
+#[test]
+fn a_late_renewal_does_not_bring_the_person_back() {
+    let (uri, arrived, release) = server_that_holds("/auth/refresh", only_the_renewed_token);
+    let phone = Phone::default();
+    signed_in(&phone);
+    let core = core_at(&uri, &phone);
+    std::thread::scope(|scope| {
+        let call = scope.spawn(|| block_on(core.me()));
+        arrived.recv_timeout(Duration::from_secs(20)).expect("the refresh was asked for");
+        block_on(core.logout());
+        drop(release);
+        let _ = call.join().unwrap();
+    });
+    assert_eq!(core.gate(), Gate::SignIn);
+    assert_eq!(phone.stored_session(), None);
+    assert_eq!(phone.sessions.lock().unwrap().last(), Some(&None));
+    assert_eq!(core_at(&uri, &phone).gate(), Gate::SignIn);
+}
+
+fn only_bob_is_let_in(head: &str) -> (u16, Value) {
+    if head.contains("/auth/login") || head.contains("/auth/logout") {
+        return ana_and_then_bob(head);
+    }
+    (401, json!({ "success": false, "error": "expired-token" }))
+}
+
+/// Ana's renewal is refused when Bob is already in.
+///
+/// Catches: a core that was cut off ending the visit of the next person.
+#[test]
+fn a_late_refusal_does_not_disturb_the_next_person() {
+    let (uri, arrived, release) = server_that_holds("/auth/refresh", only_bob_is_let_in);
+    let phone = Phone::default();
+    signed_in(&phone);
+    let core = core_at(&uri, &phone);
+    std::thread::scope(|scope| {
+        let call = scope.spawn(|| block_on(core.me()));
+        arrived.recv_timeout(Duration::from_secs(20)).expect("the refresh was asked for");
+        block_on(core.logout());
+        block_on(core.login("bob".into(), "password-1".into())).unwrap();
+        let his = core.workspace();
+        drop(release);
+        assert!(call.join().unwrap().is_err());
+        assert_eq!(core.workspace().visit, his.visit);
+        assert_eq!(core.workspace().session.unwrap().username, "bob");
+        assert_eq!(phone.stored_session().unwrap()["refreshToken"], "refresh-9");
+    });
+}
+
+/// Catches: a new core that forgets what this phone prefers, and one that is
+/// deaf: its notices have to reach the phone too.
+#[test]
+fn the_next_person_finds_a_core_that_works() {
+    let backend = Backend::start();
+    workspace(&backend);
+    let phone = Phone::default();
+    let core = core_at(&backend.server.uri(), &phone);
+    for _ in 0..2 {
+        block_on(core.login("ana".into(), "password-1".into())).unwrap();
+        block_on(core.open_workspace());
+        block_on(core.show_lens(WorkLens::Watching));
+        let mine = core.workspace();
+        assert_eq!(mine.my_work.tasks.len(), 1);
+        assert!(phone.stored_session().is_some());
+        block_on(core.logout());
+        assert_eq!(core.workspace().visit, mine.visit + 1);
+        assert_eq!(core.my_work().lens, WorkLens::Watching);
+    }
+    let ana = Some("ana".to_string());
+    assert_eq!(*phone.sessions.lock().unwrap(), [ana.clone(), None, ana, None]);
+}
+
+/// A phone that empties its form only when `login` returns would keep the
+/// password on screen here.
+///
+/// Catches: a failed store that also throws the session away.
+#[test]
+fn someone_whose_session_could_not_be_stored_is_in_all_the_same() {
+    let backend = Backend::start();
+    workspace(&backend);
+    let core = core_at(&backend.server.uri(), &Phone { writes_throw: true, ..Phone::default() });
+    let error = block_on(core.login("ana".into(), "password-1".into())).unwrap_err();
+    assert!(matches!(error, CacError::Storage { .. }), "{error:?}");
+    assert_eq!(core.gate(), Gate::Open);
 }

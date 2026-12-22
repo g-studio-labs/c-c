@@ -2,6 +2,7 @@
 <!-- Only what the core's catalog (app/src/locales) does not have. -->
 <resources>
     <string name="app_name" translatable="false">cac</string>
+    <string name="sign_in_lead">Your team\'s tasks, at hand. Sign in to continue.</string>
     <string name="new_password_title">Set your own password first</string>
     <string name="new_password_lead">Someone else set this one. Sign in from the web or the desktop app, change it, and come back.</string>
     <string name="new_password_check">I changed it</string>

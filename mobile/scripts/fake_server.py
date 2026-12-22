@@ -3,13 +3,14 @@
 
     python3 -I mobile/scripts/fake_server.py [port]     # 8787 by default
 
-Sign in as `ana` with `password-1`; `newbie` still has a password someone else
-set. Refresh tokens rotate like the real ones: reusing a spent one signs the
+Sign in as `ana` or `bob`, who share nothing, with `password-1`; `newbie` still
+has a password someone else set. Refresh tokens rotate like the real ones: reusing a spent one signs the
 person out and prints REUSED, which means the app lost a token.
 
     curl -X POST localhost:8787/control -d '{"mode": "failing"}'
 
-`mode`: `ok`, `empty`, `slow` (3 s per list) or `failing` (500).
+`mode`: `ok`, `empty`, `slow` (`delay` seconds per list, 3 by default),
+`failing` (500) or `orgs-failing` (only the organizations).
 `expire`: the current access token stops working. `push`: a `task:update`.
 """
 
@@ -25,16 +26,19 @@ from urllib.parse import parse_qs, urlparse
 LOCK = threading.Lock()
 PEOPLE = {
     "ana": {"id": "u1", "username": "ana", "name": "Ana Ruiz", "email": "ana@example.test"},
+    "bob": {"id": "u3", "username": "bob", "name": "Bob Lane", "email": "bob@example.test"},
     "newbie": {"id": "u2", "username": "newbie", "mustChangePassword": True},
 }
-STATE = {"mode": "ok", "minted": 0, "access": {}, "refresh": {}, "streams": []}
+STATE = {"mode": "ok", "delay": 3, "minted": 0, "access": {}, "refresh": {}, "streams": []}
 ORGS = [
     {"id": "o1", "name": "Demo Org", "slug": "demo", "role": "admin", "memberCount": 5, "createdAt": "2026-06-09T12:00:00Z", "timezone": "America/Mexico_City"},
     {"id": "o2", "name": "Harbor Studio", "slug": "harbor", "role": "member", "memberCount": 1, "createdAt": "2026-06-09T12:00:00Z"},
 ]
+BOBS = [{"id": "o3", "name": "Bob Workshop", "slug": "bob", "role": "admin", "memberCount": 2, "createdAt": "2026-06-09T12:00:00Z"}]
 SPACES = {
     "o1": [("s1", "Product", "l1", "Backlog"), ("s2", "Operations", "l2", "This week")],
     "o2": [("s3", "Brand", "l3", "Launch")],
+    "o3": [("s4", "Workshop", "l4", "Orders")],
 }
 
 
@@ -57,6 +61,8 @@ def task(seq, org, space, title, priority="medium", due=None, status="in_progres
 
 def tasks(query):
     org = query.get("orgId", ["o1"])[0]
+    if org == "o3":
+        return [task(51, "o3", 0, "Order oak for the shelf of Bob", "high", 3)]
     if org == "o2":
         return [task(31, "o2", 0, "Pick the typeface for the launch page", "low", 12)]
     mine = [
@@ -156,6 +162,7 @@ class Handler(BaseHTTPRequestHandler):
     def control(self, body):
         with LOCK:
             STATE["mode"] = body.get("mode", STATE["mode"])
+            STATE["delay"] = body.get("delay", STATE["delay"])
             if body.get("expire"):
                 STATE["access"] = {}
             if body.get("push"):
@@ -174,16 +181,21 @@ class Handler(BaseHTTPRequestHandler):
         if mode == "failing":
             return self.refuse(500, "internal", "The fake is failing")
         if mode == "slow":
-            time.sleep(3)
+            time.sleep(STATE["delay"])
         query = parse_qs(url.query)
         if url.path == "/api/v1/auth/me":
             return self.ok(PEOPLE[user])
         if url.path == "/api/v1/organizations/":
-            return self.ok(ORGS)
+            if mode == "orgs-failing":
+                return self.refuse(500, "internal", "The fake is failing", user)
+            return self.ok(BOBS if user == "bob" else ORGS, user)
         if url.path == "/api/v1/task-spaces/":
             return self.ok(tree(query.get("orgId", [""])[0]))
         if url.path == "/api/v1/tasks/":
-            return self.ok([] if mode == "empty" else tasks(query))
+            org = query.get("orgId", ["o1"])[0]
+            if org not in [o["id"] for o in (BOBS if user == "bob" else ORGS)]:
+                return self.refuse(403, "forbidden", "Not a member", user)
+            return self.ok([] if mode == "empty" else tasks(query), user)
         if url.path in ("/api/v1/docs/", "/api/v1/chat/unread"):
             return self.ok({} if url.path.endswith("docs/") else [])
         self.ok([])

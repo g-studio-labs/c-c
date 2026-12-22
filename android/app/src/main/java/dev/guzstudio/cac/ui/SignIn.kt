@@ -70,13 +70,21 @@ class SignInModel : ViewModel() {
         viewModelScope.launch {
             try {
                 repository.core().login(username.trim(), password)
-                password = ""
             } catch (error: CacException) {
                 problem = errorPhrase(texts.locale, error, "common:misc.authFailed")
             } finally {
+                // Not only when it went well: with a session that could not be
+                // stored the person is in too, and this form outlives them.
+                if (repository.core().session() != null) empty()
                 working = false
             }
         }
+    }
+
+    private fun empty() {
+        username = ""
+        password = ""
+        problem = null
     }
 }
 
@@ -87,7 +95,7 @@ fun SignInScreen(repository: CoreRepository, model: SignInModel = viewModel()) {
     FormColumn {
         Text("cac", style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.primary)
         Text(
-            texts["common:misc.signInLead"],
+            texts.resource(R.string.sign_in_lead),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,

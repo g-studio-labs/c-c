@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.guzstudio.cac.data.KeystoreStorage
 import java.io.File
+import java.security.UnrecoverableKeyException
 import java.util.UUID
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -52,5 +53,31 @@ class KeystoreStorageTest {
             file.writeBytes(damage(file.readBytes()))
             assertNull(storage().get("session"))
         }
+    }
+
+    /** Catches: a key that fails to load blocking every session from then on, and one dropped because the Keystore was busy once. */
+    @Test
+    fun anUnreadableKeyIsReplacedAndABusyOneIsNot() {
+        storage().set("session", "before")
+        var failures = 1
+        val shaky = KeystoreStorage(directory, "cac-test") { store, name ->
+            if (failures > 0) { failures -= 1; throw UnrecoverableKeyException("on purpose") }
+            store.getKey(name, null)
+        }
+        assertEquals("before", shaky.get("session"))
+
+        failures = 2
+        assertNull(shaky.get("session"))
+        shaky.set("session", "after")
+        assertEquals("after", storage().get("session"))
+    }
+
+    /** Catches: losing the session when Android 8 to 10 died between keeping the old copy and writing the new one. */
+    @Test
+    fun theCopyOfAnInterruptedWriteIsRead() {
+        storage().set("session", "value")
+        val file = directory.listFiles()!!.single()
+        assertTrue(file.renameTo(File(file.path + ".bak")))
+        assertEquals("value", storage().get("session"))
     }
 }
