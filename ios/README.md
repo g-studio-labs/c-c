@@ -1,0 +1,36 @@
+# ios/ · cac on iPhone and iPad
+
+SwiftUI over [`mobile/`](../mobile). Needs a Mac with Xcode 26 or later and
+rustup (from Homebrew, `/opt/homebrew/opt/rustup/bin` goes in the `PATH`).
+Nothing else: no packages, no project generator.
+
+```sh
+rustup toolchain install 1.100.0 --profile minimal   # once
+ios/scripts/build-core.sh                            # the Rust side, again after changing core/ or mobile/
+open ios/Cac.xcodeproj
+```
+
+`build-core.sh` leaves the Swift bindings, `CacMobile.xcframework` and the
+palette (read from the web app's CSS) in `mobile/generated/`, and the project
+takes them from there. `build-core.sh simulator` skips the device.
+
+A debug build talks to `http://127.0.0.1:8787`, which from the simulator is this
+machine: start `ios/scripts/fake_server.py` there. Another address goes in the
+environment variable `CAC_URL` of the scheme. A release build only talks to
+`https://cac.guz-studio.dev`. To run on a phone, choose your team in Xcode and
+leave that change out of the commit.
+
+State reaches the screens only as a `Stage` (`Data/Stage.swift`), which is always
+of whoever is in. A new screen takes a `Stage.Ready` and goes inside `Loaded`.
+
+Two names to know: the core has its own `Task` and its own `Locale`, so Swift's
+are `_Concurrency.Task` and `Foundation.Locale`.
+
+```sh
+cd ios
+xcodebuild test -project Cac.xcodeproj -scheme Cac -destination 'platform=iOS Simulator,name=iPhone 17' -only-testing:CacTests
+xcrun swift-format lint --strict --recursive .
+```
+
+`-only-testing:CacUITests` signs in and out for real, on an iPhone, and needs the
+fake server running. The Keychain tests use the simulator's own.
