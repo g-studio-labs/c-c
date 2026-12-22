@@ -54,6 +54,8 @@ internal fun CalleePicker(repository: CoreRepository, onClose: () -> Unit) {
                                 // Not this dialog's scope: it is gone by now.
                                 repository.launch { ringColleague(person.id, person.name) }
                             }.heightIn(min = 48.dp).padding(vertical = 14.dp),
+                            // The dialog's default grey reads as a disabled row.
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
                 }
