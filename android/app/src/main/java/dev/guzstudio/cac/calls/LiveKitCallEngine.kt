@@ -234,6 +234,8 @@ class LiveKitCallEngine(
                 // A track that arrives while deaf would otherwise be heard.
                 if (deaf || heard.value.interrupted) now.setSpeakerMute(true)
             }
+            // Without a track nobody hears them.
+            is RoomEvent.TrackUnpublished -> muted(now, event.participant, event.publication.source, true)
             is RoomEvent.TrackUnsubscribed -> video(event.participant, event.publications.source, false)
             is RoomEvent.RoomMetadataChanged -> metadata(event.newMetadata.orEmpty())
             is RoomEvent.Disconnected -> {

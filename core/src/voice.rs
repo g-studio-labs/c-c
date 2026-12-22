@@ -752,7 +752,9 @@ pub fn voice_tiles(state: &VoiceState, locale: Locale) -> Vec<VoiceTile> {
             initials: person_initials(&name),
             name,
             speaking: state.speaking.contains(&peer.identity),
-            muted: state.muted.get(&peer.identity).copied().unwrap_or(false),
+            // Sin pista de micrófono no se le oye: el motor sólo avisa cuando
+            // hay una, y quien entra silenciado puede no publicarla.
+            muted: state.muted.get(&peer.identity).copied().unwrap_or(true),
             me: false,
             camera: state.cameras.contains(&peer.identity),
             guest: crate::call_meeting::is_guest_identity(&peer.identity),
@@ -1460,6 +1462,16 @@ mod tests {
         assert_eq!(join_names(&names(&["Ana", "Luis", "Eva"]), Locale::Es), "Ana, Luis y Eva");
         assert_eq!(join_names(&names(&["Ana", "Luis", "Eva"]), Locale::En), "Ana, Luis, and Eva");
         assert_eq!(join_names(&names(&["Ana", "Luis"]), Locale::En), "Ana and Luis");
+    }
+
+    /// Quien entra silenciado puede no publicar pista, y entonces nadie avisa
+    /// de su micrófono. Rotura que atrapa: enseñarlo abierto.
+    #[test]
+    fn whoever_has_no_microphone_track_shows_as_muted() {
+        let mut state = VoiceState { phase: VoicePhase::In, people: vec![VoicePeer { identity: "u2".into(), name: "Luis".into() }], ..VoiceState::default() };
+        assert!(voice_tiles(&state, Locale::Es)[0].muted);
+        state.muted.insert("u2".into(), false);
+        assert!(!voice_tiles(&state, Locale::Es)[0].muted, "al publicarla se quita");
     }
 
     /// Los recuadros y la línea de la cabecera. Roturas que atrapa: no

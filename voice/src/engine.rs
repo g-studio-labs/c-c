@@ -29,7 +29,7 @@ use crate::capture::{self, CaptureCtx, InputFormat, MicState, ThreadGuard, RELEA
 use crate::devices::{self, DeviceKind, Devices};
 use crate::dsp::{to_mono, CHANNELS, SAMPLE_RATE};
 use crate::error::{redact, JoinError, VoiceError};
-use crate::events::{arrival_events, EngineEvent, EventSink, Peer};
+use crate::events::{arrival_events, mic_event, EngineEvent, EventSink, Peer};
 use crate::mixer::TrackQueue;
 use crate::output::Playback;
 use crate::publish::{self, Capture};
@@ -710,7 +710,7 @@ async fn listen(mut events: mpsc::UnboundedReceiver<RoomEvent>, room: Weak<Room>
                     .map(|(p, publications)| Peer {
                         identity: p.identity().to_string(),
                         name: p.name(),
-                        mic_muted: publications.iter().find(|p| p.kind() == TrackKind::Audio).map(|p| p.is_muted()),
+                        mic_muted: publications.iter().find(|p| p.source() == TrackSource::Microphone).map(|p| p.is_muted()),
                     })
                     .collect();
                 let metadata = room.upgrade().map(|r| r.metadata()).unwrap_or_default();
@@ -726,8 +726,8 @@ async fn listen(mut events: mpsc::UnboundedReceiver<RoomEvent>, room: Weak<Room>
             }
             RoomEvent::ActiveSpeakersChanged { speakers } => sink(EngineEvent::Speaking { identities: speakers.iter().map(|s| s.identity().to_string()).collect() }),
             RoomEvent::TrackMuted { participant, publication } | RoomEvent::TrackUnmuted { participant, publication } => {
-                if publication.kind() == TrackKind::Audio {
-                    sink(EngineEvent::Muted { identity: participant.identity().to_string(), muted: publication.is_muted() });
+                if let Some(event) = mic_event(publication.source(), participant.identity().as_str(), publication.is_muted()) {
+                    sink(event);
                 }
                 // Un vídeo silenciado está apagado: es como apaga la cámara el
                 // navegador (ver `video::video_change`).
@@ -737,8 +737,8 @@ async fn listen(mut events: mpsc::UnboundedReceiver<RoomEvent>, room: Weak<Room>
             // Publica un micrófono estando ya dentro (se reconectó, cambió de
             // dispositivo): su estado de partida otra vez.
             RoomEvent::TrackPublished { publication, participant } => {
-                if publication.kind() == TrackKind::Audio {
-                    sink(EngineEvent::Muted { identity: participant.identity().to_string(), muted: publication.is_muted() });
+                if let Some(event) = mic_event(publication.source(), participant.identity().as_str(), publication.is_muted()) {
+                    sink(event);
                 }
             }
             RoomEvent::TrackSubscribed { track: RemoteTrack::Audio(audio), publication, .. } => {
@@ -767,6 +767,9 @@ async fn listen(mut events: mpsc::UnboundedReceiver<RoomEvent>, room: Weak<Room>
             // Dejó de compartir: el SDK no siempre manda antes `TrackUnsubscribed`.
             RoomEvent::TrackUnpublished { publication, participant } => {
                 receiving.remove(&publication.sid().to_string());
+                if let Some(event) = mic_event(publication.source(), participant.identity().as_str(), true) {
+                    sink(event);
+                }
                 tell(participant.identity().to_string(), video::video_change(publication.kind(), publication.source(), TrackChange::Unpublished));
             }
             RoomEvent::Disconnected { reason } => sink(EngineEvent::Disconnected { reason: format!("{reason:?}") }),

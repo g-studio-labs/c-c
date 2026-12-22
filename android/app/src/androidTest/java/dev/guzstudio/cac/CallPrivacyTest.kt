@@ -8,6 +8,7 @@ import dev.guzstudio.cac.calls.LiveKitCallEngine
 import io.livekit.android.LiveKit
 import io.livekit.android.room.Room
 import io.livekit.android.room.participant.RemoteParticipant
+import io.livekit.android.room.track.LocalAudioTrack
 import io.livekit.android.room.track.Track
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.delay
@@ -55,6 +56,14 @@ class CallPrivacyTest {
                 engine.setMic(false)
                 outside.until(me, Track.Source.MICROPHONE, open = false)
 
+                // The others, as this phone tells them: an open microphone, and none at all.
+                val them = outside.localParticipant.identity!!.value
+                outside.localParticipant.setMicrophoneEnabled(true)
+                reported.untilMuted(them, muted = false)
+                val microphone = outside.localParticipant.getTrackPublication(Track.Source.MICROPHONE)!!.track as LocalAudioTrack
+                outside.localParticipant.unpublishTrack(microphone)
+                reported.untilMuted(them, muted = true)
+
                 engine.setCamera(true)
                 engine.setCamera(false)
                 withTimeout(30_000) { while (reported.lastOrNull { it is VoiceEvent.Video }?.let { (it as VoiceEvent.Video).enabled } != false) delay(100) }
@@ -66,6 +75,10 @@ class CallPrivacyTest {
                 outside.release()
             }
         }
+    }
+
+    private suspend fun List<VoiceEvent>.untilMuted(identity: String, muted: Boolean) = withTimeout(30_000) {
+        while ((lastOrNull { it is VoiceEvent.Muted && it.identity == identity } as? VoiceEvent.Muted)?.muted != muted) delay(100)
     }
 
     private fun Room.open(identity: String, source: Track.Source): Boolean {
