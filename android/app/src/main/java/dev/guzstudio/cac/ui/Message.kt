@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -126,7 +125,7 @@ internal fun Message(repository: CoreRepository, row: ThreadRow, pictures: Mutab
                 val hold = { actions.more(line.id) }
                 line.quote?.let { Quote(it, hold) { onQuote(it.id) } }
                 // Holding a message offers its actions, not a selection: copying is one of them.
-                if (row.body.text.isNotBlank()) DisableSelection { Prose(row.body.text, actions.link) }
+                if (row.body.text.isNotBlank()) Prose(row.body.text, actions.link, selectable = false)
                 for (picture in row.body.pictures) Thumbnail(repository, picture, pictures, hold) { actions.picture(picture.path) }
                 for (file in row.body.files) FileCard(file, hold) { actions.file(file) }
             }
