@@ -67,6 +67,7 @@ import dev.guzstudio.cac.core.RequestsView
 import dev.guzstudio.cac.core.maxAttachmentBytes
 import dev.guzstudio.cac.data.CoreRepository
 import dev.guzstudio.cac.data.Stage
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import uniffi.cac_core.AgentRequest
 import uniffi.cac_core.AnswerDraft
@@ -77,6 +78,16 @@ import uniffi.cac_core.RequestStatus
 /** «Por atender»: what agents are waiting for, each with the buttons of its kind. */
 @Composable
 internal fun RequestsScreen(repository: CoreRepository, stage: Stage.Ready) {
+    // Why an answer did not go as asked. Here, so it outlives its card.
+    var notice by rememberSaveable { mutableStateOf<String?>(null) }
+    val answering = rememberCoroutineScope()
+    notice?.let { said ->
+        AlertDialog(
+            onDismissRequest = { notice = null },
+            text = { Text(said) },
+            confirmButton = { TextButton({ notice = null }) { Text(LocalTexts.current["work:requests.closeConfirm"]) } },
+        )
+    }
     val texts = LocalTexts.current
     val navigator = LocalNavigator.current
     val changes by repository.changes.collectAsStateWithLifecycle()
@@ -136,7 +147,7 @@ internal fun RequestsScreen(repository: CoreRepository, stage: Stage.Ready) {
                 message(texts[if (state.scope == RequestScope.MINE) "work:requests.empty" else "work:requests.emptyTeam"])
             }
             items(state.open, key = { it.code }) { request ->
-                RequestCard(repository, stage, request, view?.lines?.get(request.code))
+                RequestCard(repository, stage, request, view?.lines?.get(request.code), answering) { notice = it }
             }
             if (state.openPaging.more) {
                 item(key = "more") { LaunchedEffect(state.open.size) { repository.core().loadMoreRequests() } }
@@ -155,7 +166,7 @@ internal fun RequestsScreen(repository: CoreRepository, stage: Stage.Ready) {
             }
             if (state.resolvedOpen) {
                 items(state.closed, key = { it.code }) { request ->
-                    RequestCard(repository, stage, request, view?.lines?.get(request.code))
+                    RequestCard(repository, stage, request, view?.lines?.get(request.code), answering) { notice = it }
                 }
                 if (state.closedPaging.more) {
                     item(key = "more-closed") { LaunchedEffect(state.closed.size) { repository.core().loadMoreRequests() } }
@@ -167,7 +178,7 @@ internal fun RequestsScreen(repository: CoreRepository, stage: Stage.Ready) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RequestCard(repository: CoreRepository, stage: Stage.Ready, request: AgentRequest, line: RequestLine?) {
+private fun RequestCard(repository: CoreRepository, stage: Stage.Ready, request: AgentRequest, line: RequestLine?, answering: CoroutineScope, tell: (String) -> Unit) {
     val texts = LocalTexts.current
     val navigator = LocalNavigator.current
     val context = LocalContext.current
@@ -206,7 +217,7 @@ private fun RequestCard(repository: CoreRepository, stage: Stage.Ready, request:
         WhyAsked(request, link)
         when {
             request.status != RequestStatus.OPEN -> Outcome(request, line, link)
-            request.canAnswer -> Answer(repository, stage, request)
+            request.canAnswer -> Answer(repository, stage, request, answering, tell)
             else -> Text(texts["work:requests.notYours"].replace("{{name}}", request.requestedOf.name), color = quiet, style = MaterialTheme.typography.bodySmall)
         }
     }
@@ -285,7 +296,7 @@ private enum class Step { IDLE, EDIT, REJECT, FAILS }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Answer(repository: CoreRepository, stage: Stage.Ready, request: AgentRequest) {
+private fun Answer(repository: CoreRepository, stage: Stage.Ready, request: AgentRequest, answering: CoroutineScope, tell: (String) -> Unit) {
     val texts = LocalTexts.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -303,9 +314,11 @@ private fun Answer(repository: CoreRepository, stage: Stage.Ready, request: Agen
     fun say(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
     fun send(draft: AnswerDraft, version: Long = request.version) {
         busy = true
-        scope.launch {
+        // The screen's scope: answering takes the card away before this returns.
+        answering.launch {
             runCatching { repository.core().answerRequest(request.code, version, draft) }.onFailure {
-                say(
+                // A window, not a toast: the system cuts a toast at two lines.
+                tell(
                     when ((it as? CacException.Server)?.code) {
                         "request-changed" -> texts["errors:request-changed"]
                         // Say how it really ended, not just that it ended.
