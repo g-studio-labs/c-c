@@ -178,7 +178,7 @@ async fn what_was_sent_is_forgotten_even_if_nobody_waits_for_it() {
 
     gate.open();
     send.await.unwrap().unwrap();
-    let empty = Some(CommentDraft { text: String::new(), internal: true, sending: false, uploading: vec![], failed: false });
+    let empty = Some(CommentDraft { text: String::new(), internal: true, sending: false, uploading: vec![], failed: false, unconfirmed: false });
     assert_eq!(core.comment_draft("t1"), empty);
     assert_eq!(watcher.seen.lock().unwrap().last(), Some(&empty));
     assert_eq!(posted(&server).await, [json!({ "body": "between us", "visibility": "internal" })]);
