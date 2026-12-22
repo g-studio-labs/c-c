@@ -2,10 +2,16 @@ import Foundation
 
 /// `mobile/scripts/fake_server.py`, que tiene que estar en marcha.
 enum FakeServer {
+    /// La misma dirección para la app y para la prueba; otra, con `TEST_RUNNER_CAC_URL`.
+    static let address = ProcessInfo.processInfo.environment["CAC_URL"] ?? "http://127.0.0.1:8787"
+
     private struct State: Decodable { let streams: Int }
     private struct Answer: Decodable { let data: State }
 
-    static func set(mode: String) async throws { _ = try await control(["mode": mode]) }
+    static func set(mode: String) async throws { try await tell("mode", mode) }
+
+    /// Lo que se le puede pedir lo dice la cabecera de `fake_tasks.py`.
+    static func tell(_ order: String, _ value: String) async throws { _ = try await control([order: value]) }
 
     /// Espera a que tenga abiertos justo esos streams. Nadie avisa de eso, así
     /// que hay que preguntar; del que se cierra se entera en su siguiente ping.
@@ -18,7 +24,7 @@ enum FakeServer {
     }
 
     private static func control(_ order: [String: String]) async throws -> State {
-        guard let url = URL(string: "http://127.0.0.1:8787/control") else { throw URLError(.badURL) }
+        guard let url = URL(string: address + "/control") else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpBody = try JSONEncoder().encode(order)
