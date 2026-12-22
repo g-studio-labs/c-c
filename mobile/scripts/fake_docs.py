@@ -108,6 +108,10 @@ def tab(key, body):
     return {"key": key, "body": body, "bodyHash": f"h-{key}", "updatedAt": WHEN, "updatedByName": "Ana Ruiz", "sections": sections(body, key)}
 
 
+# What has been saved, so that reading it again shows it.
+SAVED = {}
+
+
 def document(node):
     if node != "s1":
         return {"doc": None, "tabs": [], "decisions": []}
@@ -115,7 +119,8 @@ def document(node):
         "id": "d1", "updatedAt": WHEN, "maintainerId": "u1", "maintainerName": "Ana Ruiz",
         "reviewedAt": "2026-12-01T12:00:00Z", "reviewedByName": "Ana Ruiz", "pinnedLine": "Deploys: Tuesdays and Thursdays", "stale": False,
     }
-    return {"doc": info, "tabs": [tab("overview", OVERVIEW), tab("runbook", RUNBOOK), tab("links", "")], "decisions": DECISIONS}
+    tabs = [tab(key, SAVED.get(key, body)) for key, body in (("overview", OVERVIEW), ("runbook", RUNBOOK), ("links", ""))]
+    return {"doc": info, "tabs": tabs, "decisions": DECISIONS}
 
 
 def page(page_id):
@@ -130,6 +135,33 @@ def page(page_id):
         "children": [p for p in PAGES if p.get("parentId") == page_id],
         "referencedFrom": [{"kind": "tab", "title": "Product", "where": "overview", "link": "/tasks?doc=space:s1&tab=overview"}] if page_id == "p1" else [],
     }
+
+
+def put(handler, path, body, mode):
+    """Saves a tab of `s1`. In `conflict` mode someone else saved first."""
+    parts = path.removeprefix("/api/v1/docs/").strip("/").split("/")
+    if parts[:3] != ["space", "s1", "tabs"]:
+        return False
+    key = parts[-1]
+    if mode == "conflict" and body.get("baseHash") != "h-theirs":
+        answer = document("s1")
+        answer["tabs"] = [dict(tab(key, "## What this is\n\nBob rewrote this a minute ago."), bodyHash="h-theirs", updatedByName="Bob Lane")]
+        handler.answer(409, {"success": False, "error": "doc-conflict", "message": "Changed", "data": answer})
+    else:
+        SAVED[key] = body.get("body", "")
+        handler.ok(document("s1"))
+    return True
+
+
+def post(handler, path, body):
+    """Creates a page of `s1`."""
+    if path != "/api/v1/docs/space/s1/pages":
+        return False
+    page_id = f"p{len(PAGES) + 1}"
+    PAGES.append({"id": page_id, "rank": "9", "title": body.get("title") or "", "hasBody": bool(body.get("body")), "updatedAt": WHEN, **({"parentId": body["parentId"]} if body.get("parentId") else {})})
+    BODIES[page_id] = body.get("body", "")
+    handler.ok(page(page_id)["page"])
+    return True
 
 
 def get(handler, path, query, mode):

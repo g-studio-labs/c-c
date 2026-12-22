@@ -53,16 +53,18 @@ import uniffi.cac_core.MarkdownSpan
  * cac's markdown the way the web shows it, from the blocks of the core: the one
  * reader for descriptions, comments, messages and pages. [onLink] gets every
  * address as written. A picture of cac needs the session, so whoever has it
- * passes [image]; without it a picture is a link to it.
+ * passes [image]; without it a picture is a link to it. Not [selectable] where
+ * holding the text means something else, as on a message.
  */
 @Composable
-fun Prose(source: String, onLink: (String) -> Unit, modifier: Modifier = Modifier, image: (@Composable (url: String, alt: String) -> Unit)? = null) {
+fun Prose(source: String, onLink: (String) -> Unit, modifier: Modifier = Modifier, selectable: Boolean = true, image: (@Composable (url: String, alt: String) -> Unit)? = null) {
     val blocks = remember(source) { markdown(source) }
-    SelectionContainer(modifier) {
-        Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+    val body = @Composable { at: Modifier ->
+        Column(at.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
             for (block in blocks) Piece(block, onLink, image)
         }
     }
+    if (selectable) SelectionContainer(modifier) { body(Modifier) } else body(modifier)
 }
 
 @Composable

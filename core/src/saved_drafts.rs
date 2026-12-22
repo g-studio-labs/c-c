@@ -5,10 +5,13 @@
 //! (guardado, enviado, descartado). Salir a mano lo borra; que la sesión
 //! caduque, no. Nada de su contenido va a ningún registro.
 
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use serde::{Deserialize, Serialize};
 
+use crate::chat_drafts::DraftData;
+use crate::comms::Conversation;
 use crate::doc_edit::{DocEdit, DocEditWhat};
 use crate::docs::{DocTarget, DocsState};
 use crate::drafts::CommentDraft;
@@ -32,6 +35,8 @@ pub(crate) struct Record {
     /// Por tarea. `CommentDraft` ya lee interno lo que no dice nada.
     #[serde(default)]
     comments: Vec<(String, CommentDraft)>,
+    #[serde(default)]
+    messages: Vec<(Conversation, DraftData)>,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
@@ -150,6 +155,13 @@ impl SavedNote {
     }
 }
 
+/// Los mensajes a medias que caben, los cortos primero.
+fn ordered(drafts: &HashMap<Conversation, DraftData>) -> Vec<(Conversation, DraftData)> {
+    let mut all: Vec<_> = drafts.iter().filter(|(_, draft)| draft.bytes() <= MAX_ITEM_BYTES).map(|(to, draft)| (to.clone(), draft.clone())).collect();
+    all.sort_by(|a, b| a.1.bytes().cmp(&b.1.bytes()).then_with(|| a.0.id().cmp(b.0.id())));
+    all
+}
+
 impl Core {
     /// Algo escrito cambió. Si es una tecla más, se guarda dentro de un rato
     /// junto con las siguientes; si algo dejó de estar, ya.
@@ -220,6 +232,13 @@ impl Core {
                 drafts.entry((owner.to_string(), task_id)).or_insert(draft);
             }
         }
+        {
+            let person = self.person();
+            let mut chat = person.chat.lock().expect("chat lock");
+            for (conversation, draft) in record.messages {
+                chat.drafts.entry(conversation).or_insert(draft);
+            }
+        }
         let person = self.person();
         if let Some(state) = record.doc.and_then(SavedDoc::state) {
             let mut docs = person.docs.lock().expect("docs lock");
@@ -252,15 +271,15 @@ impl Core {
     fn record_of(&self, owner: &str) -> Record {
         let person = self.person();
         let inside = person.held().is_some_and(|held| held.session.id == owner);
-        let (doc, note) = if inside {
+        let (doc, note, messages) = if inside {
             let doc = SavedDoc::of(&person.docs.lock().expect("docs lock"));
             let note = SavedNote::of(&person.notes.lock().expect("notes lock").state);
-            (doc, note)
-        } else if let Some((docs, notes)) = self.kept_of(owner) {
-            (docs.as_ref().and_then(SavedDoc::of), notes.as_ref().and_then(SavedNote::of))
+            (doc, note, ordered(&person.chat.lock().expect("chat lock").drafts))
+        } else if let Some((docs, notes, chat)) = self.kept_of(owner) {
+            (docs.as_ref().and_then(SavedDoc::of), notes.as_ref().and_then(SavedNote::of), ordered(&chat))
         } else {
             let stored = self.stored_record(owner);
-            (stored.doc, stored.note)
+            (stored.doc, stored.note, stored.messages)
         };
         let mut comments: Vec<(String, CommentDraft)> = self
             .inner
@@ -280,7 +299,12 @@ impl Core {
             used += draft.text.len();
             used <= MAX_RECORD_BYTES
         });
-        Record { doc, note, comments }
+        let mut messages = messages;
+        messages.retain(|(_, draft)| {
+            used += draft.bytes();
+            used <= MAX_RECORD_BYTES
+        });
+        Record { doc, note, comments, messages }
     }
 
     fn write_record(&self, owner: &str, record: &Record) {
@@ -301,6 +325,6 @@ impl Core {
 
 impl Record {
     fn items(&self) -> usize {
-        usize::from(self.doc.is_some()) + usize::from(self.note.is_some()) + self.comments.len()
+        usize::from(self.doc.is_some()) + usize::from(self.note.is_some()) + self.comments.len() + self.messages.len()
     }
 }

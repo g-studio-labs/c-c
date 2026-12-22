@@ -67,7 +67,7 @@ internal fun Sheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() ->
 }
 
 @Composable
-private fun SheetTitle(text: String) {
+internal fun SheetTitle(text: String) {
     Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).semantics { heading() })
 }
 
