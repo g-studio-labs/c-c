@@ -2005,6 +2005,8 @@ async fn a_message_half_written_survives_the_app_being_closed() {
     chat.draft_reply(channel("a"), Some("m1".into()));
     chat.write_draft(channel("b"), "para diseño".into());
     chat.start_edit(channel("a"), "m2".into());
+    // Sin que la app avise de que se va: teclear basta para que llegue.
+    until("the drafts reach the disk", || rig.storage.get("drafts-u1").is_some_and(|saved| saved.contains("para diseño"))).await;
     rig.core.stream().stop();
 
     let core = reopened(&rig).await;
@@ -2026,8 +2028,12 @@ async fn a_message_half_written_survives_the_app_being_closed() {
 async fn a_doubtful_send_is_not_published_twice_after_reopening() {
     let (rig, talk) = drafting().await;
     let kept = talk.clone();
+    let disk = rig.storage.clone();
+    let on_arrival = Arc::new(Mutex::new(String::new()));
+    let seen = on_arrival.clone();
     post(CHAT_A)
         .respond_with(move |_: &Request| {
+            *seen.lock().unwrap() = disk.get("drafts-u1").unwrap_or_default();
             let mut written = line("w9", "u1", "una vez", 60);
             written["authorName"] = json!("Ana Ruiz");
             kept.lock().unwrap().push(written);
@@ -2036,8 +2042,9 @@ async fn a_doubtful_send_is_not_published_twice_after_reopening() {
         .mount(&rig.server)
         .await;
     rig.core.chat().write_draft(channel("a"), "una vez".into());
-    // Sin avisar de que se va: el proceso muere tras el envío.
     assert!(rig.core.chat().send_draft(channel("a")).await.is_err());
+    // El proceso puede morir con la petición en camino.
+    assert!(on_arrival.lock().unwrap().contains("attempt\":{"), "el intento estaba en disco antes de llegar al servidor");
     rig.core.stream().stop();
     let core = Core::new(Config::new(rig._proxy.uri()), rig.storage.clone(), Arc::new(Recorder::default())).unwrap();
     core.open_workspace().await;
