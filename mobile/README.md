@@ -244,3 +244,43 @@ instead: show it and call `answerDocQuestion(yes:)`.
 - Texts come from `text(locale:key:)`, the catalog every app shares
   (`app/src/locales`), and failures from `errorPhrase`.
 - `../android` does all of this in `data/CoreRepository.kt` and `data/Stage.kt`.
+
+## Channels and conversations
+
+`src/comms.rs`. Two things to paint, each read at once and stamped with its
+`visit`: paint one only if it is the visit of `workspace()`, and read it again on
+`Changed::Comms`, `Changed::Thread` and `Changed::Counters`, and after your own
+calls return.
+
+| To paint | Call |
+|---|---|
+| The list of channels and directs | `commsView(query:locale:)`; `reloadComms()` to pull |
+| The number on the tab | `commsBadge()` |
+| The conversation in front | `threadView(locale:)` |
+| Which named agents answer in a channel, and whose | `seatedAgents(spaceId:)` |
+
+**Showing one.** `frontConversation(c)` puts it in front and
+`followConversation()` reads it; leaving, `leaveConversation()` and
+`followConversation()` again. Only what is in front is kept up to date and marked
+as read. `frontConversation` is `false` while the channels have not arrived: ask
+again on the next notice. Tell `threadAtTail` whether the newest message is in
+view, and call `loadOlder()` near the oldest.
+
+**Writing.** The text being written lives in the core, per conversation and per
+person: `writeDraft` on every change, `draft(c)` to fill the field. It survives
+leaving the screen and an expired session, and nobody else gets it. It does not
+survive the process. `sendDraft` empties it only if the message went, and asking
+again does not publish it twice (`draft.unsent` says the last try is in doubt).
+`startEdit` puts the draft aside and `cancelEdit` or saving brings it back.
+`attachToDraft` uploads and cites the file in the text.
+
+Mentions and attached files are markdown in the draft: `composerChips` says which
+ranges to show as a name, and `composerChange(before:after:cursor:)` makes
+erasing part of one erase all of it. Positions are UTF-16 units
+(`String.utf16` in Swift). `mentionOptions` and `insertMention` offer and put
+them.
+
+**Links** of a message: `messageLink(href)` says what it is. A `.place` goes
+through `followMessageLink`, which names the channel or direct it led to. A
+picture is `messagePicture(path)`, any other file `saveMessageFile(path, target)`.
+Delete what you save when the person leaves.

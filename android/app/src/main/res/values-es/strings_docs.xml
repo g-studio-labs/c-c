@@ -1,4 +1,5 @@
 <resources>
     <string name="doc_expand">Desplegar %s</string>
     <string name="doc_collapse">Plegar %s</string>
+    <string name="doc_load_failed">No se pudo cargar. Revisa tu conexión</string>
 </resources>

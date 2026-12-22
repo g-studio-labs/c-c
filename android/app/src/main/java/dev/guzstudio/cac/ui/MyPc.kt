@@ -1,5 +1,7 @@
 package dev.guzstudio.cac.ui
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.clickable
 import android.os.Build
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
@@ -183,6 +185,20 @@ private fun PcMenu(repository: CoreRepository, pc: LinkedPc, done: () -> Unit) {
     )
 }
 
+/** The way in from the direct conversations. */
+@Composable
+internal fun MyPcRow(onClick: () -> Unit) {
+    val texts = LocalTexts.current
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).heightIn(min = 56.dp).padding(horizontal = 16.dp),
+        Arrangement.spacedBy(12.dp),
+        Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(R.drawable.ic_monitor), null, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(texts["common:pc.title"], style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Conversation(repository: CoreRepository, pc: LinkedPc) {
@@ -195,6 +211,7 @@ private fun Conversation(repository: CoreRepository, pc: LinkedPc) {
     var problem by remember { mutableStateOf<String?>(null) }
     var changed by remember { mutableStateOf(0) }
     val list = rememberLazyListState()
+    val offline by repository.disconnected.collectAsStateWithLifecycle(false)
 
     WhileVisible(pc.id to changed) {
         try {
@@ -238,7 +255,8 @@ private fun Conversation(repository: CoreRepository, pc: LinkedPc) {
         }
         problem?.let { Text(it, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error) }
         // A quién va el siguiente mensaje. Sin ninguna marcada, lo decide cac.
-        if (pc.sessions.size > 1) {
+        // Sin conexión no se sabe quién sigue escuchando.
+        if (pc.sessions.size > 1 && !offline) {
             FlowRow(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 Text(texts["common:pc.to"], style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 for (session in pc.sessions) {
