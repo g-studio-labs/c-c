@@ -17,7 +17,7 @@ pub struct ComposerChip {
     pub label: String,
 }
 
-fn units_in(text: &str) -> u32 {
+pub(crate) fn units_in(text: &str) -> u32 {
     text.encode_utf16().count() as u32
 }
 
