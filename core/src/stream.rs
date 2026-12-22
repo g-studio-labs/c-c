@@ -260,6 +260,8 @@ impl Stream {
     }
 
     pub fn stop(&self) {
+        // Es lo que un teléfono llama al pasar a segundo plano.
+        self.core.flush_drafts();
         self.next_turn();
         self.set(Connection::Idle, None);
     }

@@ -124,6 +124,7 @@ impl Core {
         // cambiar de organización.
         self.tree().load(&org_id).await;
         self.tree().load_doc_marks(&org_id).await;
+        self.docs().load_restored().await;
         let _ = my_work.await;
         let _ = counters.await;
         let _ = comms.await;

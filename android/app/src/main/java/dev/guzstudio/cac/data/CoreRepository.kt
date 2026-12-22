@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import dev.guzstudio.cac.BuildConfig
+import dev.guzstudio.cac.calls.LiveKitCallEngine
 import dev.guzstudio.cac.core.CacCore
 import dev.guzstudio.cac.core.CacException
 import dev.guzstudio.cac.core.Changed
@@ -70,11 +71,22 @@ class CoreRepository(context: Context) {
 
     suspend fun core(): CacCore = started.await()
 
+    /** The core, once it has started: screens only exist after that. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val coreNow: CacCore? get() = if (started.isCompleted) started.getCompleted() else null
+
+    val calls = LiveKitCallEngine(application, { coreNow?.callEngineEvent(it) }, { coreNow?.callRoomMetadata(it) })
+
     /** A number that goes up with every notice of the core: what was read is read again. */
     val ticks: StateFlow<Long> get() = notices
 
     /** The open task, read again on every notice of the core. */
     fun task(locale: Locale): Flow<TaskView> = notices.map { core().taskView(locale) }.flowOn(Dispatchers.Default)
+
+    /** For what must outlive the screen that asked for it. */
+    fun launch(action: suspend CacCore.() -> Unit) {
+        scope.launch { core().action() }
+    }
 
     /** From [Stage.Locked]: try to read the saved session again. */
     fun retryStart() {
@@ -170,6 +182,7 @@ class CoreRepository(context: Context) {
             val core = openCore()
             // Parses the catalogs here and not in the first frame.
             text(Locale.EN, "common:misc.signIn")
+            core.setCallEngine(calls)
             started.complete(core)
             launch { notices.collect { current.value = core.workspace() } }
             launch { forgetFiles() }

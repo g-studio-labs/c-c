@@ -137,15 +137,18 @@ pub fn agent_choices(detail: &TaskDetail, offered: &[TaskAgent], me: &str) -> Ve
     out
 }
 
-/// La lista con eso puesto si no estaba, o quitado si estaba.
-fn toggled(mut ids: Vec<String>, id: &str) -> Vec<String> {
-    match ids.iter().position(|have| have == id) {
-        Some(at) => {
-            ids.remove(at);
-        }
-        None => ids.push(id.to_string()),
+/// La lista con eso puesto (`wanted`) o quitado, o `None` si ya está así.
+fn changed<'a>(have: impl Iterator<Item = &'a String>, id: &str, wanted: bool) -> Option<Vec<String>> {
+    let mut ids: Vec<String> = have.cloned().collect();
+    if ids.iter().any(|have| have == id) == wanted {
+        return None;
     }
-    ids
+    if wanted {
+        ids.push(id.to_string());
+    } else {
+        ids.retain(|have| have != id);
+    }
+    Some(ids)
 }
 
 impl Tasks {
@@ -255,10 +258,19 @@ impl Tasks {
         self.update(TaskPatch { due, ..TaskPatch::default() }).await
     }
 
-    /// Le pone esa etiqueta, o se la quita si ya la tenía.
+    /// Le pone esa etiqueta, o se la quita si ya la tenía. Lo que se quiere
+    /// se decide al pedirlo, con lo que se ve (ver `change_list`).
     pub async fn toggle_tag(&self, tag_id: &str) -> Result<(), ApiError> {
-        let has = self.open_detail()?.tags.into_iter().map(|tag| tag.id).collect();
-        self.update(TaskPatch { tag_ids: Some(toggled(has, tag_id)), ..TaskPatch::default() }).await
+        let wanted = !self.open_detail()?.tags.iter().any(|tag| tag.id == tag_id);
+        self.tag(tag_id, wanted).await
+    }
+
+    async fn tag(&self, tag_id: &str, wanted: bool) -> Result<(), ApiError> {
+        self.change_list(|detail| {
+            let ids = changed(detail.tags.iter().map(|tag| &tag.id), tag_id, wanted)?;
+            Some(TaskPatch { tag_ids: Some(ids), ..TaskPatch::default() })
+        })
+        .await
     }
 
     /// Le pone a la tarea abierta la etiqueta que se llama así: la que ya
@@ -303,9 +315,7 @@ impl Tasks {
         if detail.tags.iter().any(|has| has.id == tag.id) {
             return Ok(());
         }
-        let mut ids: Vec<String> = detail.tags.into_iter().map(|has| has.id).collect();
-        ids.push(tag.id);
-        self.update(TaskPatch { tag_ids: Some(ids), ..TaskPatch::default() }).await
+        self.tag(&tag.id, true).await
     }
 
     /// Le da la tarea a esa identidad de agente, o se la quita. Sólo su dueño
@@ -314,13 +324,21 @@ impl Tasks {
         if !self.agent_choices().iter().any(|choice| choice.id == token_id && choice.mine) {
             return Err(super::refused("agent-not-yours", "Only an agent's owner can assign it"));
         }
-        let has = self.open_detail()?.agents.into_iter().map(|agent| agent.id).collect();
-        self.update(TaskPatch { agent_ids: Some(toggled(has, token_id)), ..TaskPatch::default() }).await
+        let wanted = !self.open_detail()?.agents.iter().any(|agent| agent.id == token_id);
+        self.change_list(|detail| {
+            let ids = changed(detail.agents.iter().map(|agent| &agent.id), token_id, wanted)?;
+            Some(TaskPatch { agent_ids: Some(ids), ..TaskPatch::default() })
+        })
+        .await
     }
 
     /// Le da la tarea a esa persona, o se la quita si ya la llevaba.
     pub async fn toggle_assignee(&self, user_id: &str) -> Result<(), ApiError> {
-        let has = self.open_detail()?.assignees.into_iter().map(|person| person.id).collect();
-        self.update(TaskPatch { assignee_ids: Some(toggled(has, user_id)), ..TaskPatch::default() }).await
+        let wanted = !self.open_detail()?.assignees.iter().any(|person| person.id == user_id);
+        self.change_list(|detail| {
+            let ids = changed(detail.assignees.iter().map(|person| &person.id), user_id, wanted)?;
+            Some(TaskPatch { assignee_ids: Some(ids), ..TaskPatch::default() })
+        })
+        .await
     }
 }

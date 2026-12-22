@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 use crate::error::CacError;
 
-use cac_core::{CommsState, ConnectionState, CountersState, DocsState, InboxState, MyWorkState, NotesState, OrgsState, RequestsState, ServerEvent, Session, TaskState, ThreadState, TreeState, SESSION_KEY};
+use cac_core::{CommsState, ConnectionState, CountersState, DocsState, InboxState, MyWorkState, NotesState, OrgsState, RequestsState, ServerEvent, Session, TaskState, ThreadState, TreeState, VoiceState, SESSION_KEY};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum HostError {
@@ -55,6 +55,8 @@ pub enum Changed {
     Requests,
     /// The open document and its tree.
     Docs,
+    /// The call, who rings and who is in each voice room.
+    Call,
     /// The personal notes.
     Notes,
 }
@@ -149,6 +151,10 @@ impl cac_core::Listener for Host {
     }
     fn docs_changed(&self, _state: DocsState) {
         let _ = self.listener.changed(Changed::Docs);
+    }
+
+    fn voice_changed(&self, _state: VoiceState) {
+        let _ = self.listener.changed(Changed::Call);
     }
     fn requests_changed(&self, _state: RequestsState) {
         let _ = self.listener.changed(Changed::Requests);

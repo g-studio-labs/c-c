@@ -37,12 +37,22 @@ sealed interface Route : Serializable {
     /** The detail of a task, by id or by the ref people write (`proteus-12`). */
     data class Task(val id: String) : Route
 
+    /** The voice rooms one can join. */
+    data object Calls : Route
+
+    /** The call one is in. */
+    data object Call : Route
     /** A channel (`space`) or a direct conversation (`dm`). */
     data class Conversation(val kind: String, val id: String) : Route
 
     /** The personal notes: their tree, or the one that is open in the core. */
     data object Notes : Route {
         private fun readResolve(): Any = Notes
+    }
+
+    /** What agents are waiting for from a person. */
+    data object Requests : Route {
+        private fun readResolve(): Any = Requests
     }
 
     /** The documentation: its tree, or the document that is open in the core. */
@@ -83,11 +93,12 @@ fun rememberNavigator(): Navigator =
  * dropped when it is left.
  */
 @Composable
-fun NavigationHost(navigator: Navigator, home: @Composable () -> Unit, screen: @Composable (Route) -> Unit) {
+fun NavigationHost(navigator: Navigator, home: @Composable () -> Unit, modifier: Modifier = Modifier, screen: @Composable (Route) -> Unit) {
     val saved = rememberSaveableStateHolder()
     BackHandler(navigator.stack.isNotEmpty(), navigator::back)
     AnimatedContent(
         targetState = navigator.stack,
+        modifier = modifier,
         contentKey = { levelKey(it) },
         transitionSpec = {
             val deeper = targetState.size > initialState.size

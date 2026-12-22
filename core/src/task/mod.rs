@@ -449,16 +449,36 @@ impl Tasks {
 
     /// Cambia campos de la tarea abierta.
     pub async fn update(&self, patch: TaskPatch) -> Result<(), ApiError> {
-        let task_id = self.open_id()?;
+        self.send_patch(&self.open_id()?, patch).await
+    }
+
+    async fn send_patch(&self, task_id: &str, patch: TaskPatch) -> Result<(), ApiError> {
         let body = patch_body(&patch)?;
         let detail: TaskDetail =
             self.core.call("PATCH", &format!("/api/v1/tasks/{task_id}"), Some(body)).await?;
         let list_id = detail.task.list_id.clone();
-        self.install(&task_id, detail);
+        self.install(task_id, detail);
         // Si cambió de lista, las columnas se fueron con la anterior.
-        self.ensure_columns(&task_id, &list_id).await;
-        self.tell_my_work(&task_id, false);
+        self.ensure_columns(task_id, &list_id).await;
+        self.tell_my_work(task_id, false);
         Ok(())
+    }
+
+    /// Cambia quién o qué lleva la tarea abierta. El servidor sólo recibe la
+    /// lista entera, así que los cambios van de uno en uno y sobre lo que
+    /// acaba de contestar: dos toques seguidos, o alguien asignando desde otro
+    /// sitio, no se pisan. `patch` contesta `None` si ya está como se quiere.
+    pub(super) async fn change_list(&self, patch: impl FnOnce(&TaskDetail) -> Option<TaskPatch>) -> Result<(), ApiError> {
+        let task_id = self.open_id()?;
+        let _turn = self.core.own().listing.lock().await;
+        let detail: TaskDetail = self.core.get(&format!("/api/v1/tasks/{task_id}")).await?;
+        match patch(&detail) {
+            Some(patch) => self.send_patch(&task_id, patch).await,
+            None => {
+                self.install(&task_id, detail);
+                Ok(())
+            }
+        }
     }
 
     /// Mueve la tarea abierta a otra columna.

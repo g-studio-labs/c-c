@@ -78,6 +78,7 @@ pub mod platform;
 pub mod platform;
 pub(crate) mod person;
 mod drafts;
+mod saved_drafts;
 pub use drafts::CommentDraft;
 mod kept_writing;
 pub mod pkce;
@@ -295,7 +296,7 @@ pub use ring_tone::{render_ring, ring_cycle, RingTone};
 pub use call_chat::{chat_space, chat_tabs, has_chat, shown_tab, CallChat, CallChatTab, CallMessage};
 pub use call_meeting::{is_guest_identity, MovedInvite};
 pub use call_lobby::{lobbies_for, GuestKnock, MeetingLobby, WaitingGuest};
-pub use call_recording::{already_started_phrase, can_record, consent_question, name_in_room, recording_banner_shown, recording_error_phrase, started_notice, stop_question, ConsentQuestion, RecordingNote, StopQuestion};
+pub use call_recording::{already_started_phrase, can_record, consent_question, name_in_room, recording_banner_shown, recording_error_phrase, room_metadata_event, started_notice, stop_question, ConsentQuestion, RecordingNote, StopQuestion};
 pub use voice_report::{AudioDraft, AudioSnapshot, InputFormatSnapshot};
 pub use voice_ring::{ring_clock, ring_tone_now};
 pub use voice::{
@@ -347,6 +348,8 @@ pub struct Config {
     pub browser_sign_in_for: Duration,
     /// Poll interval for provisioning requests while the Provisioning tab is open.
     pub provision_poll_every: Duration,
+    /// Cuánto se agrupan las teclas antes de guardar un borrador en disco.
+    pub draft_save_every: Duration,
 }
 
 impl Config {
@@ -365,6 +368,7 @@ impl Config {
             stats_every: Duration::from_secs(5),
             browser_sign_in_for: Duration::from_secs(10 * 60),
             provision_poll_every: Duration::from_secs(5),
+            draft_save_every: Duration::from_secs(1),
         }
     }
 }
@@ -396,6 +400,8 @@ pub(crate) struct Inner {
     pub(crate) kept_writing: Mutex<Vec<kept_writing::KeptWriting>>,
     /// Lo escrito sin mandar, por persona y sitio: ver `drafts.rs`.
     pub(crate) drafts: Mutex<std::collections::HashMap<(String, String), CommentDraft>>,
+    /// Que escribir los borradores y borrarlos al salir no se crucen.
+    pub(crate) disk: Mutex<()>,
 }
 
 impl Core {
@@ -416,6 +422,7 @@ impl Core {
                 person: Mutex::default(),
                 kept_writing: Mutex::default(),
                 drafts: Mutex::default(),
+                disk: Mutex::default(),
             }),
             tied: None,
         };

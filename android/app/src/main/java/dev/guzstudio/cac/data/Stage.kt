@@ -58,10 +58,11 @@ fun stageOf(now: CoreWorkspace, opened: ULong?): Stage {
 }
 
 /**
- * What the screens remember, saved state included, is kept under this. With the
- * person: the visit counts from 0 again in every process, and Android hands a
- * saved state back to whoever gets the same key.
+ * What the screens remember, saved state included, is kept under this: the
+ * person, so Android hands it back to them after killing the app and to nobody
+ * else. Not the visit, which counts from 0 again in every process. Leaving
+ * drops the screens anyway.
  */
-fun stateKey(stage: Stage.Inside): String = "${stage.session.id}:${stage.visit}"
+fun stateKey(stage: Stage.Inside): String = stage.session.id
 
 private fun ready(now: CoreWorkspace, session: Session) = Stage.Ready(now.visit, session, now.orgs, now.tree, now.myWork)

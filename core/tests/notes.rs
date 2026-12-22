@@ -241,6 +241,7 @@ struct Rig {
     server: MockServer,
     core: Core,
     world: Arc<Mutex<World>>,
+    storage: Arc<MemoryStorage>,
 }
 
 impl Rig {
@@ -280,11 +281,12 @@ async fn rig() -> Rig {
     let world = Arc::new(Mutex::new(world));
     let seen = world.clone();
     Mock::given(path_regex("^/api/v1/notes(/|$)")).respond_with(move |request: &Request| answer(&seen, request)).mount(&server).await;
-    let core = Core::new(Config::new(front(&server.uri())), Arc::new(MemoryStorage::default()), Arc::new(NoListener)).unwrap();
+    let storage = Arc::new(MemoryStorage::default());
+    let core = Core::new(Config::new(front(&server.uri())), storage.clone(), Arc::new(NoListener)).unwrap();
     let ana = serde_json::from_value(json!({ "id": "u1", "username": "ana" })).unwrap();
     core.sign_in(ana, "access".into(), "refresh".into()).unwrap();
     core.notes().enter().await;
-    Rig { server, core, world }
+    Rig { server, core, world, storage }
 }
 
 /// Entrar en Notas trae el árbol; abrir una trae su texto, y las listas que
@@ -988,4 +990,23 @@ async fn a_copy_made_as_the_session_ended_is_told_when_they_return() {
     let session = serde_json::from_value(json!({ "id": "u1", "username": "u1" })).unwrap();
     rig.core.sign_in(session, "u1-access".into(), "u1-refresh".into()).unwrap();
     assert!(rig.core.notes().state().conflict.is_some());
+}
+
+/// Roturas que atrapa: perder la nota a medias al cerrar la app; que al
+/// entrar en Notas se cambie por lo que hay en el servidor; que vuelva una ya
+/// guardada.
+#[tokio::test]
+async fn a_note_half_written_survives_the_app_being_closed() {
+    let rig = rig().await;
+    rig.write("d", "Half written.").await;
+    rig.core.flush_drafts();
+
+    let core = Core::new(Config::new(front(&rig.server.uri())), rig.storage.clone(), Arc::new(NoListener)).unwrap();
+    assert!(core.unsaved_notes());
+    core.notes().enter().await;
+    assert_eq!(core.notes().state().edit.unwrap().body, "Half written.");
+
+    core.notes().save("Untitled").await;
+    let again = Core::new(Config::new(front(&rig.server.uri())), rig.storage.clone(), Arc::new(NoListener)).unwrap();
+    assert!(!again.unsaved_notes());
 }

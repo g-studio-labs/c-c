@@ -46,9 +46,28 @@ def png(width, height, top, bottom):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
 
 
+def pdf(title):
+    """A one-page PDF a viewer can really open."""
+    text = f"BT /F1 24 Tf 72 720 Td ({title.replace('(', '').replace(')', '')}) Tj ET".encode()
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length %d >>\nstream\n%s\nendstream" % (len(text), text),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out, offsets = b"%PDF-1.4\n", []
+    for n, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (n, body)
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1) + b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    return out + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+
+
 FILES = {
     "a1": ("layout.png", "image/png", png(640, 360, (32, 120, 200), (230, 230, 235))),
-    "a2": ("release-notes.pdf", "application/pdf", b"%PDF-1.4\n% invented\n" + b"x" * 24000),
+    "a2": ("release-notes.pdf", "application/pdf", pdf("Release notes (invented)")),
 }
 
 
@@ -199,6 +218,9 @@ class Comms:
                 sent = message(f"n{self.minted}", ME[user], 0, body["body"])
                 if reply := next((m for m in rows if m["id"] == body.get("replyToId")), None):
                     sent["replyTo"] = {"id": reply["id"], "authorName": reply["authorName"], "body": reply["body"][:120]}
+                    # As the server does: a quote of an agent's line is signed by it.
+                    if "agent" in reply:
+                        sent["replyTo"]["agent"] = reply["agent"]
                 rows.append(sent)
                 state["push"](self.event(where, sent))
                 if self.lose_sends:

@@ -24,16 +24,23 @@ import time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
+from pathlib import Path
+
+# `-I` leaves this folder out of the path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fake_calls  # noqa: E402
 
 # `-I` leaves this folder off the path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fake_comms import GENERAL, Comms  # noqa: E402
 import fake_docs  # noqa: E402
 import fake_notes  # noqa: E402
+import fake_requests  # noqa: E402
 import fake_tasks  # noqa: E402
 
 LOCK = threading.Lock()
 COMMS = Comms()
+REQUESTS = fake_requests.Requests()
 PEOPLE = {
     "ana": {"id": "u1", "username": "ana", "name": "Ana Ruiz", "email": "ana@example.test"},
     "bob": {"id": "u3", "username": "bob", "name": "Bob Lane", "email": "bob@example.test"},
@@ -235,6 +242,13 @@ class Handler(BaseHTTPRequestHandler):
         if route.startswith("/api/v1/tasks/") and self.task_route("POST"):
             return
         body = self.body()
+        if route.startswith("/api/v1/requests/"):
+            with LOCK:
+                user = STATE["access"].get(self.bearer())
+            if not user:
+                return self.refuse(401, "expired-token", "Token expired")
+            if REQUESTS.answer(self, route, body):
+                return
         if route.startswith("/api/v1/docs/"):
             with LOCK:
                 user = STATE["access"].get(self.bearer())
@@ -264,10 +278,14 @@ class Handler(BaseHTTPRequestHandler):
                 held["spent"] = True
                 pair = mint(held["user"])
             return self.ok(pair, "rotated")
+        caller = STATE["access"].get(self.bearer())
+        if caller and fake_calls.post(self, route, body, PEOPLE[caller]):
+            return
         self.refuse(404, "not-found", "Not served by the fake")
 
     def control(self, body):
         with LOCK:
+            fake_calls.control(body, STATE["streams"])
             STATE["mode"] = body.get("mode", STATE["mode"])
             STATE["delay"] = body.get("delay", STATE["delay"])
             if body.get("expire"):
@@ -299,6 +317,8 @@ class Handler(BaseHTTPRequestHandler):
         if mode == "slow":
             time.sleep(STATE["delay"])
         query = parse_qs(url.query)
+        if fake_calls.get(self, url.path, query):
+            return
         if url.path != "/api/v1/tasks/" and self.task_route("GET"):
             return
         if url.path == "/api/v1/auth/me":
@@ -316,6 +336,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.ok([] if mode == "empty" else tasks(query), user)
         if mode == "empty" and url.path in ("/api/v1/dm/", "/api/v1/chat/latest"):
             return self.ok([])
+        if url.path.startswith("/api/v1/requests"):
+            if mode == "empty":
+                return self.ok({"requests": [], "next": ""} if "limit" in query else [])
+            if REQUESTS.get(self, url.path, query, user):
+                return
         if COMMS.get(self, url.path, query, user):
             return
         if fake_docs.get(self, url.path, query, mode):
