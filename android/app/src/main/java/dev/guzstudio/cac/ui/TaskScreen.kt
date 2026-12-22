@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -54,6 +55,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
@@ -61,6 +63,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import dev.guzstudio.cac.R
+import dev.guzstudio.cac.core.CacCore
+import dev.guzstudio.cac.core.CacException
 import dev.guzstudio.cac.repository
 import dev.guzstudio.cac.core.TaskView
 import dev.guzstudio.cac.data.CoreRepository
@@ -69,6 +73,7 @@ import kotlinx.coroutines.launch
 import uniffi.cac_core.AppLink
 import uniffi.cac_core.BoardStatus
 import uniffi.cac_core.DueState
+import uniffi.cac_core.Locale
 import uniffi.cac_core.SheetComment
 import uniffi.cac_core.SheetFile
 import uniffi.cac_core.TaskSheet
@@ -80,6 +85,8 @@ internal class TaskDoors(
     val picture: (String) -> Unit,
     val file: (SheetFile) -> Unit,
     val task: (String) -> Unit,
+    val edit: (Editing) -> Unit,
+    val subtask: (String, Boolean) -> Unit,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -93,6 +100,7 @@ fun TaskScreen(repository: CoreRepository, stage: Stage.Ready, written: String) 
     val snackbar = remember { SnackbarHostState() }
     val pictures = remember { Pictures(repository) }
     var viewing by rememberSaveable { mutableStateOf<String?>(null) }
+    var editing by rememberSaveable { mutableStateOf<Editing?>(null) }
     // The id the core answered: a route may name the task by its ref.
     var taskId by rememberSaveable { mutableStateOf<String?>(null) }
     var unknown by remember { mutableStateOf(false) }
@@ -131,6 +139,10 @@ fun TaskScreen(repository: CoreRepository, stage: Stage.Ready, written: String) 
         scope.launch { snackbar.showSnackbar(phrase) }
     }
 
+    fun change(refusal: ((Locale, CacException) -> String)?, what: suspend CacCore.() -> Unit) {
+        scope.launch { repository.core().attempt(texts.locale, refusal, what)?.let(::tell) }
+    }
+
     val doors = TaskDoors(
         pictures = pictures,
         link = { href ->
@@ -155,6 +167,8 @@ fun TaskScreen(repository: CoreRepository, stage: Stage.Ready, written: String) 
         picture = { viewing = it },
         file = { file -> scope.launch { if (!openTaskFile(context, repository, file.id, file.name)) tell(texts["work:task.errOpenFile"]) } },
         task = { navigator.open(Route.Task(it)) },
+        edit = { editing = it },
+        subtask = { id, done -> change(null) { setSubtaskDone(id, done) } },
     )
 
     Column(Modifier.fillMaxSize()) {
@@ -180,7 +194,10 @@ fun TaskScreen(repository: CoreRepository, stage: Stage.Ready, written: String) 
                 val list = rememberLazyListState()
                 var tab by rememberSaveable { mutableIntStateOf(0) }
                 val shown = sheet
-                LazyColumn(Modifier.fillMaxSize().testTag("task"), list, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
+                // A short list while it loads would clamp the saved position: the wait
+                // gets a state of its own.
+                val state = if (shown == null) rememberLazyListState() else list
+                LazyColumn(Modifier.fillMaxSize().testTag("task"), state, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
                     when {
                         shown != null -> task(shown, doors, tab, { tab = it })
                         unknown -> message(texts.resource(R.string.task_gone))
@@ -195,6 +212,8 @@ fun TaskScreen(repository: CoreRepository, stage: Stage.Ready, written: String) 
     }
 
     viewing?.let { PictureViewer(pictures, it) { viewing = null } }
+    val open = mine?.sheet
+    if (editing != null && open != null) TaskEditor(editing!!, open, mine.assignees, ::change) { editing = null }
 }
 
 /** The web's header: where the task lives and what it is called in a commit. */
@@ -296,14 +315,14 @@ private fun Properties(sheet: TaskSheet, doors: TaskDoors) {
     val texts = LocalTexts.current
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxWidth().clip(CardShape).background(LocalPalette.current.card).border(1.dp, MaterialTheme.colorScheme.outlineVariant, CardShape)) {
-        Property(R.drawable.ic_status, texts["work:task.status"]) { StatusChip(sheet.statusName, sheet.status) }
-        Property(R.drawable.ic_flag, texts["work:board.priority"]) { if (sheet.priority == "none") Unset() else PriorityPill(sheet.priority) }
-        Property(R.drawable.ic_calendar, texts["work:task.due"]) {
+        Property(R.drawable.ic_status, texts["work:task.status"], { doors.edit(Editing.STATUS) }) { StatusChip(sheet.statusName, sheet.status) }
+        Property(R.drawable.ic_flag, texts["work:board.priority"], { doors.edit(Editing.PRIORITY) }) { if (sheet.priority == "none") Unset() else PriorityPill(sheet.priority) }
+        Property(R.drawable.ic_calendar, texts["work:task.due"], { doors.edit(Editing.DUE) }) {
             val due = sheet.due
             if (due == null) Unset()
             else Text(due.text, color = if (sheet.status == BoardStatus.DONE || sheet.status == BoardStatus.CLOSED) quiet else dueColour(due.state), style = MaterialTheme.typography.bodyMedium)
         }
-        Property(R.drawable.ic_users, texts["work:task.assignees"]) {
+        Property(R.drawable.ic_users, texts["work:task.assignees"], { doors.edit(Editing.ASSIGNEES) }) {
             if (sheet.assignees.isEmpty()) Unset()
             else FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { sheet.assignees.forEach { Chip(it) } }
         }
@@ -423,16 +442,23 @@ private fun LazyListScope.subtasks(sheet: TaskSheet, doors: TaskDoors) {
     items(sheet.subtasks, key = { "subtask-${it.id}" }) { subtask ->
         val quiet = MaterialTheme.colorScheme.onSurfaceVariant
         Row(
-            Modifier.fillMaxWidth().clip(ControlShape).clickable { doors.task(subtask.id) }.heightIn(min = 48.dp).padding(vertical = 6.dp),
-            Arrangement.spacedBy(12.dp),
+            Modifier.fillMaxWidth().clip(ControlShape).clickable { doors.task(subtask.id) }.heightIn(min = 48.dp),
+            Arrangement.spacedBy(4.dp),
             Alignment.CenterVertically,
         ) {
-            Icon(
-                painterResource(if (subtask.done) R.drawable.ic_square_check else R.drawable.ic_square),
-                if (subtask.done) "✓" else "☐",
-                Modifier.size(20.dp),
-                if (subtask.done) LocalPalette.current.success else quiet,
-            )
+            // The box ticks; the rest of the line opens the subtask.
+            Box(
+                Modifier.size(48.dp).clip(CircleShape).toggleable(subtask.done, role = Role.Checkbox) { doors.subtask(subtask.id, it) }
+                    .semantics { contentDescription = subtask.title },
+                Alignment.Center,
+            ) {
+                Icon(
+                    painterResource(if (subtask.done) R.drawable.ic_square_check else R.drawable.ic_square),
+                    null,
+                    Modifier.size(20.dp),
+                    if (subtask.done) LocalPalette.current.success else quiet,
+                )
+            }
             Text(
                 subtask.title,
                 Modifier.weight(1f),
