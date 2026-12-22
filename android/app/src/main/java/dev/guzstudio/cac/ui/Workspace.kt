@@ -5,9 +5,13 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,6 +32,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,9 +53,11 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.guzstudio.cac.R
+import dev.guzstudio.cac.core.CommsBadge
 import dev.guzstudio.cac.data.CoreRepository
 import dev.guzstudio.cac.data.Stage
 import kotlinx.coroutines.launch
+import uniffi.cac_core.VoicePhase
 
 @Composable
 fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
@@ -58,20 +66,38 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
     val disconnected by repository.disconnected.collectAsStateWithLifecycle()
     val reopen: () -> Unit = { scope.launch { repository.core().openWorkspace() } }
     val navigator = rememberNavigator()
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val changes by repository.changes.collectAsStateWithLifecycle()
+    val unread by produceState<CommsBadge?>(null, changes) { value = repository.core().commsBadge() }
+    val badge = unread?.takeIf { it.visit == stage.visit }?.badge
 
     // Nobody is reading a task any more: the core stops keeping it up to date.
     LaunchedEffect(navigator.stack.none { it is Route.Task }) {
         if (navigator.stack.none { it is Route.Task }) repository.core().closeTask()
     }
 
+    val call = rememberCall(repository)
+    val inCall = call != null && call.state.phase != VoicePhase.OUT
+    // Joining, from wherever, opens the call. It stays when the call ends with something to say.
+    LaunchedEffect(inCall) {
+        if (inCall && call?.state?.stageOpen == true) navigator.open(Route.Call)
+        else if (!inCall && call?.error == null) navigator.close(Route.Call)
+    }
+    val bar = inCall && navigator.stack.lastOrNull() != Route.Call
+
     CompositionLocalProvider(LocalNavigator provides navigator) {
+        Column {
+        if (bar) CallBar(repository) { navigator.open(Route.Call) }
         NavigationHost(
             navigator,
+            // The bar already sits under the status bar.
+            modifier = if (bar) Modifier.weight(1f).consumeWindowInsets(WindowInsets.statusBars) else Modifier.weight(1f),
             home = {
-                Scaffold(bottomBar = { TabBar(more, onMore = { more = true }) }) { padding ->
+                Scaffold(bottomBar = { TabBar(tab, badge, more, onTab = { tab = it }, onMore = { more = true }) }) { padding ->
                     Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
                         if (disconnected) DisconnectedNotice(reopen)
-                        Loaded(stage, reopen) { MyWorkScreen(repository, it) }
+                        UnsentNotice(repository, reading = null)
+                        Loaded(stage, reopen) { if (tab == 0) MyWorkScreen(repository, it) else CommsScreen(repository, it) }
                     }
                 }
             },
@@ -80,22 +106,43 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                 Scaffold { padding ->
                     Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
                         if (disconnected) DisconnectedNotice(reopen)
+                        UnsentNotice(repository, reading = (route as? Route.Task)?.id)
                         Loaded(stage, reopen) { ready ->
                             when (route) {
+                                is Route.Conversation -> ThreadScreen(repository, ready, route)
                                 is Route.Task -> TaskScreen(repository, ready, route.id)
                                 Route.Docs -> DocsScreen(repository, ready, navigator::back)
+                                Route.Requests -> RequestsScreen(repository, ready)
+                                Route.Notes -> NotesScreen(repository, ready, navigator::back)
+                                Route.Calls -> CallRoomsScreen(repository, ready)
+                                Route.Call -> CallScreen(repository)
                             }
                         }
                     }
                 }
             },
         )
+        }
+        IncomingCall(repository)
     }
 
     if (more) {
+        val locale = LocalTexts.current.locale
+        val waiting by produceState(0L, changes) {
+            value = repository.core().requestsView(locale).takeIf { it.visit == stage.visit }?.state?.mineCount ?: 0L
+        }
         MoreSheet(
             stage,
+            waiting = waiting,
+            onRequests = {
+                more = false
+                navigator.open(Route.Requests)
+            },
             onDismiss = { more = false },
+            onNotes = {
+                more = false
+                navigator.open(Route.Notes)
+            },
             onDocs = {
                 more = false
                 navigator.open(Route.Docs)
@@ -105,35 +152,43 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                 scope.launch { repository.core().switchOrg(id) }
             },
             onLogOut = { scope.launch { repository.core().logout() } },
+            onCalls = {
+                more = false
+                navigator.open(Route.Calls)
+            },
         )
     }
 }
 
 /** The web's bar on a phone. It says only what this app can open, and grows with it. */
 @Composable
-private fun TabBar(more: Boolean, onMore: () -> Unit) {
+private fun TabBar(tab: Int, unread: String?, more: Boolean, onTab: (Int) -> Unit, onMore: () -> Unit) {
     val texts = LocalTexts.current
     val primary = MaterialTheme.colorScheme.primary
-    val at by animateFloatAsState(if (more) 1f else 0f, spring(stiffness = Spring.StiffnessMediumLow), label = "tab")
+    val at by animateFloatAsState(if (more) 2f else tab.toFloat(), spring(stiffness = Spring.StiffnessMediumLow), label = "tab")
     Column(Modifier.background(MaterialTheme.colorScheme.background)) {
         HorizontalDivider()
         Row(
             Modifier.fillMaxWidth().drawBehind {
-                val width = size.width / 2
-                drawRect(primary, Offset(width * if (layoutDirection == LayoutDirection.Rtl) 1 - at else at, 0f), Size(width, 2.dp.toPx()))
+                val width = size.width / 3
+                drawRect(primary, Offset(width * if (layoutDirection == LayoutDirection.Rtl) 2 - at else at, 0f), Size(width, 2.dp.toPx()))
             }.navigationBarsPadding().selectableGroup(),
         ) {
-            Tab(R.drawable.ic_inbox, texts["nav:mobile.myWork"], !more, Modifier.weight(1f)) {}
-            Tab(R.drawable.ic_more, texts["nav:mobile.more"], more, Modifier.weight(1f), onMore)
+            Tab(R.drawable.ic_inbox, texts["nav:mobile.myWork"], !more && tab == 0, Modifier.weight(1f)) { onTab(0) }
+            Tab(R.drawable.ic_messages, texts["nav:mobile.comms"], !more && tab == 1, Modifier.weight(1f), unread) { onTab(1) }
+            Tab(R.drawable.ic_more, texts["nav:mobile.more"], more, Modifier.weight(1f), onClick = onMore)
         }
     }
 }
 
 @Composable
-private fun Tab(icon: Int, name: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun Tab(icon: Int, name: String, selected: Boolean, modifier: Modifier, badge: String? = null, onClick: () -> Unit) {
     val tone = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     Column(modifier.selectable(selected, role = Role.Tab, onClick = onClick).height(56.dp), Arrangement.spacedBy(2.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
-        Icon(painterResource(icon), null, Modifier.size(20.dp), tone)
+        Box {
+            Icon(painterResource(icon), null, Modifier.size(20.dp), tone)
+            badge?.let { Badge(it, Modifier.align(Alignment.TopEnd).offset(12.dp, (-6).dp)) }
+        }
         Text(name, style = MaterialTheme.typography.labelSmall, color = tone)
     }
 }

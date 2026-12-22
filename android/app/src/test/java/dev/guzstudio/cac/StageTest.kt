@@ -3,7 +3,9 @@ package dev.guzstudio.cac
 import dev.guzstudio.cac.core.Workspace
 import dev.guzstudio.cac.data.Stage
 import dev.guzstudio.cac.data.stageOf
+import dev.guzstudio.cac.data.stateKey
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.cac_core.Connection
@@ -51,6 +53,17 @@ class StageTest {
         val loaded = OrgsState(listOf(harbor), "o2", loading = false, error = null)
         assertTrue(stageOf(workspace(loaded), opened = null) is Stage.Ready)
         assertTrue(stageOf(workspace(loaded.copy(error = "Request failed")), opened = 2u) is Stage.Ready)
+    }
+
+    /**
+     * Catches: a key made of the visit, which starts again in every process (Ana's
+     * saved screens would be handed to Bob, and she would lose her own place).
+     */
+    @Test
+    fun whatAScreenSavedIsOnlyHandedBackToTheSamePerson() {
+        val ana = bob.copy(id = "u1", username = "ana")
+        assertNotEquals(stateKey(Stage.Opening(1u, ana)), stateKey(Stage.Opening(1u, bob)))
+        assertEquals(stateKey(Stage.Opening(2u, ana)), stateKey(Stage.Failed(0u, ana)))
     }
 
     /** Catches: a workspace painted for nobody, or for who still has someone else's password. */

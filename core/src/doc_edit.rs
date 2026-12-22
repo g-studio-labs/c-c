@@ -182,7 +182,7 @@ pub struct DocEdit {
 }
 
 impl DocEdit {
-    fn begin(what: DocEditWhat, title: &str, body: &str, hash: Option<String>) -> Self {
+    pub(crate) fn begin(what: DocEditWhat, title: &str, body: &str, hash: Option<String>) -> Self {
         Self {
             session: SESSIONS.fetch_add(1, Ordering::Relaxed),
             what,

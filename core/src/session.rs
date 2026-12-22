@@ -426,6 +426,11 @@ impl Core {
         // While that travelled they may have renewed (still theirs to close),
         // or someone may have come in in another tab, which is not.
         me.leave(|now| now.same_entry(&held));
+        // Salir a mano no deja nada escrito en el aparato. Sólo si de verdad
+        // salió: en otra pestaña pudo entrar otra persona.
+        if self.seated().session().is_none_or(|session| session.id != held.session.id) {
+            me.forget_saved_drafts(&held.session.id);
+        }
     }
 
     /// Vuelve a pedir quién es, para que lleguen los campos que se añadieron

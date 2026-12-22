@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use cac_core::{Config, Core, DocAsk, DocEditWhat, DocLeave, Locale, Storage, WorkLayout};
 use serde_json::{json, Value};
@@ -214,6 +215,7 @@ struct Rig {
     server: MockServer,
     core: Core,
     world: Arc<Mutex<World>>,
+    storage: Arc<MemoryStorage>,
 }
 
 impl Rig {
@@ -281,13 +283,14 @@ async fn rig_as(role: &str, superadmin: bool) -> Rig {
     Mock::given(method("GET")).and(path_regex("^/api/v1/docs/(space/b|list/l-a)/pages$")).respond_with(ok(json!([]))).mount(&server).await;
 
     let told = Arc::new(Told::default());
-    let core = Core::new(Config::new(front(&server.uri())), Arc::new(MemoryStorage::default()), told.clone()).unwrap();
+    let storage = Arc::new(MemoryStorage::default());
+    let core = Core::new(Config::new(front(&server.uri())), storage.clone(), told.clone()).unwrap();
     let ana = serde_json::from_value(json!({ "id": "u1", "username": "ana", "superadmin": superadmin })).unwrap();
     core.sign_in(ana, "access".into(), "refresh".into()).unwrap();
     core.orgs().load().await;
     core.tree().load("o1").await;
     core.docs().open("a").await;
-    Rig { told, server, core, world }
+    Rig { told, server, core, world, storage }
 }
 
 async fn rig() -> Rig {
@@ -1237,4 +1240,108 @@ async fn a_new_page_answered_after_they_are_back_shows_in_the_tree() {
     saving.await.unwrap();
 
     assert_eq!(rig.core.docs().state().pages.len(), 3);
+}
+
+/// El sistema cierra la app y se vuelve a abrir: mismo aparato, mismo
+/// servidor, proceso nuevo.
+async fn reopened(rig: &Rig) -> Core {
+    rig.core.flush_drafts();
+    let core = Core::new(Config::new(front(&rig.server.uri())), rig.storage.clone(), Arc::new(Told::default())).unwrap();
+    core.open_workspace().await;
+    core.stream().stop();
+    core
+}
+
+/// Roturas que atrapa: perder el documento a medias al cerrar la app; volver a
+/// abrirlo sin lo escrito.
+#[tokio::test]
+async fn a_document_half_written_survives_the_app_being_closed() {
+    let rig = rig().await;
+    rig.write("Half written.");
+    let core = reopened(&rig).await;
+
+    assert!(core.unsaved_docs());
+    let state = core.docs().state();
+    assert_eq!(state.edit.unwrap().body, "Half written.");
+    assert!(state.can_edit && !state.tabs.is_empty(), "llega cargado, sin que nadie lo abra");
+}
+
+/// Roturas que atrapa: que un borrador viejo pise, sin decir nada, lo que otro
+/// guardó mientras la app estaba cerrada.
+#[tokio::test]
+async fn an_old_draft_does_not_write_over_something_newer() {
+    let rig = rig().await;
+    rig.write("Mine, from yesterday.");
+    rig.core.flush_drafts();
+    rig.world.lock().unwrap().someone_saves_tab("overview", "Theirs, newer.", "Luis Gil");
+    let core = reopened(&rig).await;
+    core.docs().save().await;
+
+    let edit = core.docs().state().edit.unwrap();
+    assert_eq!(edit.conflict.unwrap().body, "Theirs, newer.");
+    assert_eq!(edit.body, "Mine, from yesterday.");
+    assert_eq!(rig.world.lock().unwrap().tabs["overview"].body, "Theirs, newer.");
+}
+
+/// Roturas que atrapa: que vuelva lo que ya se guardó o se descartó; que
+/// salir a mano lo deje en el aparato.
+#[tokio::test]
+async fn a_saved_or_discarded_document_does_not_come_back() {
+    let rig = rig().await;
+    rig.write("Done.");
+    rig.core.flush_drafts();
+    rig.core.docs().save().await;
+    let core = Core::new(Config::new(front(&rig.server.uri())), rig.storage.clone(), Arc::new(Told::default())).unwrap();
+    assert!(!core.unsaved_docs(), "guardado: se quita sin esperar");
+
+    rig.write("Not worth it.");
+    rig.core.flush_drafts();
+    rig.core.docs().cancel_edit();
+    rig.core.docs().answer(true).await;
+    let core = Core::new(Config::new(front(&rig.server.uri())), rig.storage.clone(), Arc::new(Told::default())).unwrap();
+    assert!(!core.unsaved_docs(), "descartado");
+
+    Mock::given(method("POST")).and(path("/api/v1/auth/logout")).respond_with(ok(json!({}))).mount(&rig.server).await;
+    rig.write("Signing out.");
+    rig.core.flush_drafts();
+    rig.core.logout().await;
+    rig.core.docs().answer(true).await;
+    assert_eq!(rig.core.session(), None);
+    assert_eq!(rig.storage.get("drafts-u1"), None);
+}
+
+/// Roturas que atrapa: que la sesión caducada borre lo guardado; que se
+/// pierda lo escrito sin haber pasado a segundo plano.
+#[tokio::test]
+async fn an_expired_session_keeps_the_document_on_disk() {
+    let rig = rig().await;
+    Mock::given(method("POST")).and(path("/api/v1/auth/refresh")).respond_with(refused(401, "invalid-token", Value::Null)).mount(&rig.server).await;
+    rig.write("Half written.");
+    rig.world.lock().unwrap().failing = Some((401, "expired-token"));
+    rig.core.docs().save().await;
+    rig.world.lock().unwrap().failing = None;
+    assert_eq!(rig.core.session(), None);
+
+    let core = Core::new(Config::new(front(&rig.server.uri())), rig.storage.clone(), Arc::new(Told::default())).unwrap();
+    come_in(&core, "u2", "bob");
+    assert!(!core.unsaved_docs(), "a Bob no le llega");
+    come_in(&core, "u1", "ana");
+    assert_eq!(core.docs().state().edit.unwrap().body, "Half written.");
+}
+
+/// La nativa de escritorio teclea desde el hilo de la interfaz, sin runtime.
+///
+/// Roturas que atrapa: reventar ahí al programar el guardado; no guardar.
+#[tokio::test]
+async fn typing_outside_a_runtime_is_saved_too() {
+    let rig = rig().await;
+    let mut config = Config::new("http://127.0.0.1:9");
+    config.draft_save_every = Duration::from_millis(20);
+    let storage = Arc::new(MemoryStorage::default());
+    let core = Core::new(config, storage.clone(), Arc::new(Told::default())).unwrap();
+    come_in(&core, "u9", "eva");
+    drop(rig);
+    std::thread::spawn(move || core.keep_comment_draft("u9", "t1", "from the window", true)).join().unwrap();
+
+    until("se guarda", || storage.get("drafts-u9").is_some()).await;
 }

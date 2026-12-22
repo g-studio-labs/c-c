@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import dev.guzstudio.cac.BuildConfig
+import dev.guzstudio.cac.calls.LiveKitCallEngine
 import dev.guzstudio.cac.core.CacCore
 import dev.guzstudio.cac.core.CacException
 import dev.guzstudio.cac.core.Changed
@@ -18,12 +19,15 @@ import dev.guzstudio.cac.ui.sharedFiles
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -67,11 +71,22 @@ class CoreRepository(context: Context) {
 
     suspend fun core(): CacCore = started.await()
 
+    /** The core, once it has started: screens only exist after that. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val coreNow: CacCore? get() = if (started.isCompleted) started.getCompleted() else null
+
+    val calls = LiveKitCallEngine(application, { coreNow?.callEngineEvent(it) }, { coreNow?.callRoomMetadata(it) })
+
     /** A number that goes up with every notice of the core: what was read is read again. */
     val ticks: StateFlow<Long> get() = notices
 
     /** The open task, read again on every notice of the core. */
     fun task(locale: Locale): Flow<TaskView> = notices.map { core().taskView(locale) }.flowOn(Dispatchers.Default)
+
+    /** For what must outlive the screen that asked for it. */
+    fun launch(action: suspend CacCore.() -> Unit) {
+        scope.launch { core().action() }
+    }
 
     /** From [Stage.Locked]: try to read the saved session again. */
     fun retryStart() {
@@ -101,6 +116,25 @@ class CoreRepository(context: Context) {
                 locked.value = true
                 retries.receive()
             }
+        }
+    }
+
+    /** For a screen of someone already in, where the core has long started. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun coreNow(): CacCore = started.getCompleted()
+
+    /** Grows with every notice of the core: a screen that paints something of its own reads it again. */
+    val changes: StateFlow<Long> = notices.asStateFlow()
+
+    /**
+     * Runs on the process, not on a screen: what is being sent finishes and is
+     * seen although whoever tapped is gone. [work] handles its own failures.
+     */
+    fun act(work: suspend (CacCore) -> Unit): Job = scope.launch {
+        try {
+            work(core())
+        } finally {
+            notices.update { it + 1 }
         }
     }
 
@@ -148,6 +182,7 @@ class CoreRepository(context: Context) {
             val core = openCore()
             // Parses the catalogs here and not in the first frame.
             text(Locale.EN, "common:misc.signIn")
+            core.setCallEngine(calls)
             started.complete(core)
             launch { notices.collect { current.value = core.workspace() } }
             launch { forgetFiles() }
