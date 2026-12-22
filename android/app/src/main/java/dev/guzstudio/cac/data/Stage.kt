@@ -16,6 +16,9 @@ sealed interface Stage {
     /** The core is starting. */
     data object Starting : Stage
 
+    /** The saved session could not be read: nobody to paint, and nothing deleted. */
+    data object Locked : Stage
+
     data object SignIn : Stage
 
     data object NewPassword : Stage
