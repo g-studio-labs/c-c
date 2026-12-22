@@ -20,7 +20,7 @@ struct DisconnectedNotice: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.destructive.opacity(0.12))
+        .background(Palette.destructive.opacity(0.12), ignoresSafeAreaEdges: .horizontal)
         .background(Palette.background)
         .onAppear { AccessibilityNotification.Announcement(texts["common:last.connectionProblems"]).post() }
     }
