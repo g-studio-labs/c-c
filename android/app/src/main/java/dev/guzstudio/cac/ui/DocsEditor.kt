@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -41,6 +43,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.guzstudio.cac.core.CacCore
 import dev.guzstudio.cac.core.DocEditView
@@ -79,12 +82,22 @@ internal fun DocEditor(repository: CoreRepository, edit: DocEditView, name: Stri
             Text(it, Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 16.dp, vertical = 10.dp), MaterialTheme.colorScheme.error, style = small)
         }
         edit.conflict?.let { conflict ->
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).border(1.dp, LocalPalette.current.warning, CardShape).padding(12.dp)) {
-                Text(conflict, style = small)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton({ act { showDocTheirs(!edit.showingTheirs) } }) { Text(texts[if (edit.showingTheirs) "work:docs.seeMine" else "work:docs.seeTheirs"]) }
-                    TextButton({ act { askDocLoadTheirs() } }) { Text(texts["work:docs.discardAndReload"]) }
-                    TextButton({ act { askDocOverwrite() } }) { Text(texts["work:docs.overwrite"]) }
+            // With the keyboard up the notice would leave no room to write: one line that opens on a tap.
+            var opened by remember(edit.session, conflict) { mutableStateOf(false) }
+            val folded = WindowInsets.isImeVisible && !opened
+            val frame = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (folded) 2.dp else 8.dp).border(1.dp, LocalPalette.current.warning, CardShape)
+            if (folded) {
+                Box(frame.clickable(role = Role.Button) { opened = true }.heightIn(min = 48.dp).padding(horizontal = 12.dp), Alignment.CenterStart) {
+                    Text(conflict, style = small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            } else {
+                Column(frame.padding(12.dp)) {
+                    Text(conflict, style = small)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton({ act { showDocTheirs(!edit.showingTheirs) } }) { Text(texts[if (edit.showingTheirs) "work:docs.seeMine" else "work:docs.seeTheirs"]) }
+                        TextButton({ act { askDocLoadTheirs() } }) { Text(texts["work:docs.discardAndReload"]) }
+                        TextButton({ act { askDocOverwrite() } }) { Text(texts["work:docs.overwrite"]) }
+                    }
                 }
             }
         }

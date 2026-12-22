@@ -172,6 +172,13 @@ class Handler(BaseHTTPRequestHandler):
         if urlparse(self.path).path.startswith("/api/v1/tasks/") and self.task_route("POST"):
             return
         route, body = urlparse(self.path).path, self.body()
+        if route.startswith("/api/v1/docs/"):
+            with LOCK:
+                user = STATE["access"].get(self.bearer())
+            if not user:
+                return self.refuse(401, "expired-token", "Token expired")
+            if fake_docs.post(self, route, body):
+                return
         if route == "/control":
             return self.control(body)
         if route == "/api/v1/auth/login":

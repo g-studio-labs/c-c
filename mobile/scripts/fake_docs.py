@@ -108,6 +108,10 @@ def tab(key, body):
     return {"key": key, "body": body, "bodyHash": f"h-{key}", "updatedAt": WHEN, "updatedByName": "Ana Ruiz", "sections": sections(body, key)}
 
 
+# What has been saved, so that reading it again shows it.
+SAVED = {}
+
+
 def document(node):
     if node != "s1":
         return {"doc": None, "tabs": [], "decisions": []}
@@ -115,7 +119,8 @@ def document(node):
         "id": "d1", "updatedAt": WHEN, "maintainerId": "u1", "maintainerName": "Ana Ruiz",
         "reviewedAt": "2026-12-01T12:00:00Z", "reviewedByName": "Ana Ruiz", "pinnedLine": "Deploys: Tuesdays and Thursdays", "stale": False,
     }
-    return {"doc": info, "tabs": [tab("overview", OVERVIEW), tab("runbook", RUNBOOK), tab("links", "")], "decisions": DECISIONS}
+    tabs = [tab(key, SAVED.get(key, body)) for key, body in (("overview", OVERVIEW), ("runbook", RUNBOOK), ("links", ""))]
+    return {"doc": info, "tabs": tabs, "decisions": DECISIONS}
 
 
 def page(page_id):
@@ -143,9 +148,19 @@ def put(handler, path, body, mode):
         answer["tabs"] = [dict(tab(key, "## What this is\n\nBob rewrote this a minute ago."), bodyHash="h-theirs", updatedByName="Bob Lane")]
         handler.answer(409, {"success": False, "error": "doc-conflict", "message": "Changed", "data": answer})
     else:
-        answer = document("s1")
-        answer["tabs"] = [tab(key, body.get("body", "")) if t["key"] == key else t for t in answer["tabs"]]
-        handler.ok(answer)
+        SAVED[key] = body.get("body", "")
+        handler.ok(document("s1"))
+    return True
+
+
+def post(handler, path, body):
+    """Creates a page of `s1`."""
+    if path != "/api/v1/docs/space/s1/pages":
+        return False
+    page_id = f"p{len(PAGES) + 1}"
+    PAGES.append({"id": page_id, "rank": "9", "title": body.get("title") or "", "hasBody": bool(body.get("body")), "updatedAt": WHEN, **({"parentId": body["parentId"]} if body.get("parentId") else {})})
+    BODIES[page_id] = body.get("body", "")
+    handler.ok(page(page_id)["page"])
     return True
 
 
