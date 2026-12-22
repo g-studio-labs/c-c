@@ -286,6 +286,7 @@ Corren **por delante** de lo que publican, así que rojo no sale:
 | `desktop-platforms.yml` | `cargo test` del motor de voz (`voice/`) y la nativa enlazada con él y arrancada (`--version`), en macOS y Windows; sólo al tocar la nativa, la voz o el core | nada: es aviso (la release del escritorio no lo llama) |
 | `mcp.yml` | `cargo test` (incluye el script de instalar, corrido de verdad), el binario `cac-mcp` en release mirando con `ldd` que no enlaza interfaz, y el mismo binario estático con musl | la release del MCP: `mcp-release.yml` lo llama antes de compilar |
 | `mobile.yml` | la fachada del teléfono (`mobile/`): sus pruebas y los bindings de Kotlin y Swift; y `android/`: compila el APK de debug sobre ellos y corre sus pruebas sin emulador (las de `androidTest` se corren a mano). Sólo si cambian `core/`, `mobile/` o `android/` | nada todavía: no hay release del teléfono |
+| `ios.yml` | la app de iPhone y iPad (`ios/`), en macOS: el formato, el core compilado para el teléfono y el simulador, sus pruebas y sus recorridos contra el servidor de mentira, y la compilación de release sin firmar. Sólo si cambian `core/`, `mobile/`, `ios/` o los textos y colores de la web | nada todavía: no hay release del teléfono |
 
 Al encender cada una salió algo que llevaba tiempo escondido: una prueba del
 backend roja desde hacía meses, y en la app un error huérfano de tiptap que hacía
