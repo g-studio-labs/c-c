@@ -21,7 +21,7 @@ for place in "${places[@]}"; do
   case "$place" in
     device) triples+=(aarch64-apple-ios) ;;
     simulator) triples+=(aarch64-apple-ios-sim) ;;
-    *) echo "build-core.sh: unknown place «$place»" >&2; exit 2 ;;
+    *) echo "build-core.sh: unknown place «${place}»" >&2; exit 2 ;;
   esac
 done
 
@@ -39,6 +39,10 @@ mkdir -p "$out/headers"
 cp "$out"/swift/*.h "$out/headers/"
 cat "$out"/swift/*.modulemap >"$out/headers/module.modulemap"
 
+# Los mensajes de los fallos llevan la ruta de cada fichero, y con ella la
+# carpeta de quien compila.
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$root=cac"$'\x1f'"--remap-path-prefix=$HOME=~"
+export CFLAGS="-ffile-prefix-map=$HOME=~"
 libraries=()
 for triple in "${triples[@]}"; do
   rustup target add "$triple"

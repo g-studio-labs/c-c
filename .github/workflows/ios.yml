@@ -68,7 +68,7 @@ jobs:
 
       - name: Test
         run: |
-          python3 -I ios/scripts/fake_server.py >"$RUNNER_TEMP/fake-server.log" 2>&1 &
+          python3 -I mobile/scripts/fake_server.py >"$RUNNER_TEMP/fake-server.log" 2>&1 &
           xcodebuild test -project ios/Cac.xcodeproj -scheme Cac \
             -destination "id=$SIMULATOR" -resultBundlePath "$RUNNER_TEMP/tests.xcresult"
 

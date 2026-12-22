@@ -15,7 +15,7 @@ palette (read from the web app's CSS) in `mobile/generated/`, and the project
 takes them from there. `build-core.sh simulator` skips the device.
 
 A debug build talks to `http://127.0.0.1:8787`, which from the simulator is this
-machine: start `ios/scripts/fake_server.py` there. Another address goes in the
+machine: start `mobile/scripts/fake_server.py` there. Another address goes in the
 environment variable `CAC_URL` of the scheme. A release build only talks to
 `https://cac.guz-studio.dev`. To run on a phone, choose your team in Xcode and
 leave that change out of the commit.
