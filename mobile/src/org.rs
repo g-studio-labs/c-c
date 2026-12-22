@@ -141,6 +141,16 @@ pub fn member_change_phrase(locale: Locale, error: CacError, fallback_key: Strin
     error_phrase(locale, &error, fallback)
 }
 
+/// La vista sin lo que se acaba de aceptar, rechazar, revocar o quitar: releer
+/// tarda, y mientras la fila no puede seguir ofreciendo lo que ya se hizo.
+#[uniffi::export]
+pub fn org_view_without(mut view: OrgView, id: String) -> OrgView {
+    view.received.retain(|one| one.id != id);
+    view.sent.retain(|one| one.id != id);
+    view.members.retain(|one| one.user_id != id);
+    view
+}
+
 #[uniffi::export]
 impl CacCore {
     /// `query` filtra los miembros por usuario o correo.

@@ -50,6 +50,7 @@ import dev.guzstudio.cac.core.OrgView
 import dev.guzstudio.cac.core.errorPhrase
 import dev.guzstudio.cac.core.isValidEmail
 import dev.guzstudio.cac.core.memberChangePhrase
+import dev.guzstudio.cac.core.orgViewWithout
 import dev.guzstudio.cac.core.roleChangeLabel
 import dev.guzstudio.cac.data.CoreRepository
 import kotlinx.coroutines.launch
@@ -63,8 +64,8 @@ private data class Said(val at: String, val text: String, val failed: Boolean = 
 private class OrgActions(
     val said: Said?,
     val busy: Boolean,
-    /** `done` is what to say once it went through. */
-    val run: (at: String, fallback: String, done: suspend CacCore.() -> String) -> Unit,
+    /** `done` is what to say once it went through; `gone` is the row it took with it. */
+    val run: (at: String, fallback: String, gone: String?, done: suspend CacCore.() -> String) -> Unit,
 )
 
 /** The organization one looks at: its people, who to invite, and the invitations to oneself. */
@@ -85,12 +86,15 @@ internal fun OrgScreen(repository: CoreRepository, onBack: () -> Unit) {
         // A re-read that fails keeps what was on screen and only says why.
         view = view?.takeIf { read.problem != null && it.loaded && it.name == read.name }?.copy(problem = read.problem) ?: read
     }
-    val actions = OrgActions(said, busy) { at, fallback, done ->
+    val actions = OrgActions(said, busy) { at, fallback, gone, done ->
         busy = true
         said = null
         scope.launch {
             said = try {
-                Said(at, repository.core().done()).also { reload++ }
+                Said(at, repository.core().done()).also {
+                    gone?.let { id -> view = view?.let { orgViewWithout(it, id) } }
+                    reload++
+                }
             } catch (error: CacException) {
                 Said(at, memberChangePhrase(texts.locale, error, fallback), true)
             } finally {
@@ -200,10 +204,10 @@ private fun Received(received: List<OrgInviteRow>, actions: OrgActions) {
                 val joined = texts["common:last.joinedOrg"].replace("{{name}}", invitation.who)
                 val signOut = texts["common:misc.signOutToFinish"]
                 TextButton({
-                    actions.run("received", "common:misc.errAccept") { if (acceptInvitation(invitation.id)) joined else signOut }
+                    actions.run("received", "common:misc.errAccept", invitation.id) { if (acceptInvitation(invitation.id)) joined else signOut }
                 }, enabled = !actions.busy && !invitation.expired) { Text(texts["org:accept"]) }
                 TextButton({
-                    actions.run("received", "common:misc.errDecline") { declineInvitation(invitation.id); "" }
+                    actions.run("received", "common:misc.errDecline", invitation.id) { declineInvitation(invitation.id); "" }
                 }, enabled = !actions.busy) { Text(texts["org:decline"]) }
             }
         }
@@ -240,12 +244,12 @@ private fun Member(
         Roles(view.roles, chosen, !actions.busy) { chosen = it }
         if (chosen != member.role) {
             PrimaryButton(roleChangeLabel(member.name, chosen, texts.locale), enabled = !actions.busy) {
-                actions.run(member.userId, "org:errRole") { setOrgRole(member.userId, chosen); "" }
+                actions.run(member.userId, "org:errRole", null) { setOrgRole(member.userId, chosen); "" }
             }
         }
         if (member.setupPending) {
             TextButton({
-                actions.run(member.userId, "org:errResend") {
+                actions.run(member.userId, "org:errResend", null) {
                     when (val out = resendOrgAccountLink(member.userId, member.name, member.email, texts.locale)) {
                         is AccountNotice.Said -> out.text
                         is AccountNotice.ShowLink -> "".also { showLink(out) }
@@ -258,7 +262,7 @@ private fun Member(
         val confirm = texts["org:remove"]
         val removed = texts["org:memberRemoved"].replace("{{who}}", member.name)
         TextButton({
-            ask(title, body, confirm) { actions.run("members", "org:errRemove") { removeOrgMember(member.userId); removed } }
+            ask(title, body, confirm) { actions.run("members", "org:errRemove", member.userId) { removeOrgMember(member.userId); removed } }
         }, enabled = !actions.busy) { Text(confirm, color = MaterialTheme.colorScheme.error) }
     }
 }
@@ -313,10 +317,10 @@ private fun Invite(repository: CoreRepository, org: String, roles: List<OrgRole>
     val invited = texts["common:last.invitedTo"].replace("{{who}}", person.username)
     val instead = texts["org:inviteInstead"].replace("{{who}}", person.username)
     PrimaryButton(texts["org:sendInvitation"], enabled = !actions.busy) {
-        actions.run("invite", "org:errInvite") { inviteOrgMember(person.id, role); invited.replace("{{org}}", org) }
+        actions.run("invite", "org:errInvite", null) { inviteOrgMember(person.id, role); invited.replace("{{org}}", org) }
     }
     TextButton({
-        actions.run("invite", "org:errAddUser") {
+        actions.run("invite", "org:errAddUser", null) {
             if (addOrgMember(person.id, role) == AddOutcome.ADDED) added.replace("{{org}}", org) else instead
         }
     }, enabled = !actions.busy) { Text(texts["org:addDirectly"]) }
@@ -336,7 +340,7 @@ private fun Create(roles: List<OrgRole>, actions: OrgActions, showLink: (Account
     Roles(roles, role, !actions.busy) { role = it }
     Notice(actions, "create")
     PrimaryButton(texts["common:account.create"], enabled = !actions.busy && name.isNotBlank() && isValidEmail(email)) {
-        actions.run("create", "org:errInvite") {
+        actions.run("create", "org:errInvite", null) {
             val out = createOrgAccount(name, email, role, texts.locale)
             name = ""
             email = ""
@@ -377,12 +381,13 @@ private fun Sent(sent: List<OrgInviteRow>, actions: OrgActions, ask: (String, St
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val renewed = texts["common:last.inviteRenewed"].replace("{{who}}", invitation.who)
                 val revoke = texts["org:revoke"]
+                val title = texts["org:revokeTitle"].replace("{{who}}", invitation.who)
                 val body = texts["org:revokeBody"]
                 TextButton({
-                    actions.run("sent", "org:errResend") { resendOrgInvitation(invitation.id); renewed }
+                    actions.run("sent", "org:errResend", null) { resendOrgInvitation(invitation.id); renewed }
                 }, enabled = !actions.busy) { Text(texts["org:freshDays"]) }
                 TextButton({
-                    ask(revoke, body, revoke) { actions.run("sent", "org:errRevoke") { revokeOrgInvitation(invitation.id); "" } }
+                    ask(title, body, revoke) { actions.run("sent", "org:errRevoke", invitation.id) { revokeOrgInvitation(invitation.id); "" } }
                 }, enabled = !actions.busy) { Text(revoke, color = MaterialTheme.colorScheme.error) }
             }
         }

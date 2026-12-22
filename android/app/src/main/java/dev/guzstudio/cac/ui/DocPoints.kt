@@ -1,6 +1,7 @@
 package dev.guzstudio.cac.ui
 
 import androidx.compose.foundation.border
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
@@ -84,7 +85,7 @@ private fun PointCard(repository: CoreRepository, point: DocPointCard, changed: 
         Text(point.text, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
         if (point.consensus.isNotEmpty()) Text(point.consensus, style = small)
         for (detail in point.details) Text(detail, style = small, color = quiet)
-        for (message in point.messages) Message(message)
+        for (message in point.messages) Message(repository, message)
         Actions(repository, point.id, if (point.retired) emptyList() else if (point.open) listOf(Writing.REPLY, Writing.APPLY, Writing.DISCARD) else listOf(Writing.REPLY), !point.open && !point.retired, changed)
     }
 }
@@ -95,13 +96,13 @@ private fun General(repository: CoreRepository, messages: List<DocPointMessageRo
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
         Text(texts["work:docPoints.general"], Modifier.semantics { heading() }, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (messages.isEmpty()) Text(texts["work:docPoints.generalNone"], style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        for (message in messages) Message(message)
+        for (message in messages) Message(repository, message)
         Actions(repository, "", listOf(Writing.REPLY), false, changed)
     }
 }
 
 @Composable
-private fun Message(message: DocPointMessageRow) {
+private fun Message(repository: CoreRepository, message: DocPointMessageRow) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val small = MaterialTheme.typography.bodySmall
     val status = message.statusLine
@@ -117,7 +118,24 @@ private fun Message(message: DocPointMessageRow) {
             for (note in message.notes) Text(note, style = small, color = quiet)
         }
         for (line in message.lines) Text(line, style = MaterialTheme.typography.bodyMedium)
+        Files(repository, message)
     }
+}
+
+@Composable
+private fun Files(repository: CoreRepository, message: DocPointMessageRow) {
+    val texts = LocalTexts.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var failed by remember { mutableStateOf(false) }
+    message.files.forEachIndexed { index, file ->
+        TextButton({
+            scope.launch {
+                failed = !openDownloaded(context, "${message.id}-$index", file.name) { repository.core().docPointFile(message.id, index.toUInt()) }
+            }
+        }, Modifier.heightIn(min = 48.dp)) { Text(file.label) }
+    }
+    if (failed) Text(texts["work:docPoints.attachmentFailed"], style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
 }
 
 /** The buttons under a point, and the one box that opens from them. A refusal keeps what was written. */

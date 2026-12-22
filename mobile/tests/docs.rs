@@ -178,3 +178,21 @@ fn the_points_of_the_open_page_are_read_answered_and_marked() {
     runtime.block_on(Mock::given(method("PATCH")).and(path(format!("{base}/done"))).respond_with(ok(marked)).mount(&server));
     assert_eq!(block_on(core.mark_doc_point("done".into(), DocPointMark::Reopened, Locale::En)), None);
 }
+
+/// Catches: a file attached to an answer that the phone does not show, or that
+/// is asked for under another message.
+#[test]
+fn a_file_attached_to_a_point_can_be_fetched() {
+    let (runtime, server, core) = signed_in();
+    let file = json!({ "fileName": "plan.pdf", "contentType": "application/pdf", "bytes": 3 });
+    let message = json!({ "id": "m1", "seq": 1, "kind": "message", "author": { "name": "Pat", "external": true }, "body": "See it.", "attachments": [file], "createdAt": WHEN });
+    let read = json!({ "points": [{ "id": "p", "kind": "dato", "text": "Point", "status": "open", "consensus": { "state": "none" }, "messages": [message] }], "general": [], "cursor": 1 });
+    runtime.block_on(Mock::given(method("GET")).and(path("/api/v1/docs/space/s1/pages/p1/points")).respond_with(ok(read)).mount(&server));
+    runtime.block_on(Mock::given(method("GET")).and(path("/api/v1/doc-point-messages/m1/attachments/0")).respond_with(ResponseTemplate::new(200).set_body_bytes(b"pdf".to_vec())).mount(&server));
+    block_on(core.open_doc_page("s1".into(), "p1".into()));
+
+    let view = block_on(core.doc_points(Locale::En)).unwrap();
+    let shown = &view.points[0].messages[0];
+    assert_eq!(shown.files.iter().map(|one| one.label.as_str()).collect::<Vec<_>>(), ["Open plan.pdf"]);
+    assert_eq!(block_on(core.doc_point_file(shown.id.clone(), 0)).unwrap(), b"pdf");
+}

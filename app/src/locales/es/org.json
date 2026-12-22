@@ -245,6 +245,7 @@
   "makeAdmin": "Hacer administrador a {{who}}",
   "makeMember": "Dejar como miembro a {{who}}",
   "makeViewer": "Dejar solo lectura a {{who}}",
+  "revokeTitle": "¿Revocar la invitación de @{{who}}?",
   "removeTitle": "¿Quitar a {{who}}?",
   "removeBody": "Perderá el acceso a {{org}} y a lo que tiene dentro.",
   "you": "tú",
