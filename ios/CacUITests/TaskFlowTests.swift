@@ -47,12 +47,19 @@ final class TaskFlowTests: XCTestCase {
         robot.write(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12))
     }
 
-    /// Atrapa: quedarse leyendo una tarea que ya no existe, o que borrar la de
-    /// encima cierre también la de debajo.
+    /// Atrapa: quedarse leyendo una tarea que ya no existe, que borrar la de
+    /// encima cierre también la de debajo, o que al volver con el dedo la de
+    /// debajo no se pueda comentar porque nadie la abrió otra vez.
     func testATaskDeletedWhileReadingItGivesWayToTheOneBelow() async throws {
         robot.launchWithNobodyIn()
         robot.signIn(as: "ana")
         robot.tap(robot.anything(saying: "Check the contrast of the dark theme"))
+        robot.tap(robot.app.buttons["parent"])
+        XCTAssertTrue(robot.anything(saying: "demo-14").waitForExistence(timeout: 10))
+
+        robot.swipeBack()
+        XCTAssertTrue(robot.anything(saying: "demo-17").waitForExistence(timeout: 10))
+        XCTAssertTrue(robot.commentField.waitForExistence(timeout: 10))
         robot.tap(robot.app.buttons["parent"])
         XCTAssertTrue(robot.anything(saying: "demo-14").waitForExistence(timeout: 10))
 

@@ -75,6 +75,12 @@ struct CacRobot {
         XCTAssertTrue(element.exists)
     }
 
+    /// Desde el borde: la de debajo asoma antes de ser la que se ve.
+    func swipeBack() {
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+        from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+    }
+
     func goBack() { tap(app.navigationBars.buttons.firstMatch) }
 
     /// Después de entrar, iOS ofrece a veces guardar la contraseña y tapa la app.
