@@ -5,6 +5,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import dev.guzstudio.cac.BuildConfig
 import dev.guzstudio.cac.core.CacCore
+import dev.guzstudio.cac.core.CacException
 import dev.guzstudio.cac.core.Changed
 import dev.guzstudio.cac.core.CoreListener
 import dev.guzstudio.cac.core.MobileConfig
@@ -17,6 +18,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -50,8 +52,12 @@ class CoreRepository(context: Context) {
     private val notices = MutableStateFlow(0L)
     private val current = MutableStateFlow<CoreWorkspace?>(null)
     private val opened = MutableStateFlow<ULong?>(null)
+    private val locked = MutableStateFlow(false)
+    private val retries = Channel<Unit>(Channel.CONFLATED)
 
-    val stage: StateFlow<Stage> = combine(current, opened) { now, opened -> now?.let { stageOf(it, opened) } ?: Stage.Starting }
+    val stage: StateFlow<Stage> = combine(current, opened, locked) { now, opened, locked ->
+        if (locked) Stage.Locked else now?.let { stageOf(it, opened) } ?: Stage.Starting
+    }
         .stateIn(scope, SharingStarted.Eagerly, Stage.Starting)
 
     /** The «no connection» notice. */
@@ -62,6 +68,25 @@ class CoreRepository(context: Context) {
 
     /** The open task, read again on every notice of the core. */
     fun task(locale: Locale): Flow<TaskView> = notices.map { core().taskView(locale) }.flowOn(Dispatchers.Default)
+
+    /** From [Stage.Locked]: try to read the saved session again. */
+    fun retryStart() {
+        retries.trySend(Unit)
+    }
+
+    /** A session that cannot be read is not «signed out»: it waits, untouched. */
+    private suspend fun openCore(): CacCore {
+        while (true) {
+            try {
+                val core = CacCore(MobileConfig(BuildConfig.CAC_URL, BuildConfig.ALLOW_PLAIN_HTTP), KeystoreStorage(application), listener)
+                locked.value = false
+                return core
+            } catch (_: CacException.Storage) {
+                locked.value = true
+                retries.receive()
+            }
+        }
+    }
 
     /** With the app in view and someone in, the workspace is open; in the background the stream stops. */
     private suspend fun followTheApp(core: CacCore) {
@@ -104,7 +129,7 @@ class CoreRepository(context: Context) {
     init {
         // Off the main thread: it loads the library and reads the Keystore.
         scope.launch(Dispatchers.IO) {
-            val core = CacCore(MobileConfig(BuildConfig.CAC_URL, BuildConfig.ALLOW_PLAIN_HTTP), KeystoreStorage(application), listener)
+            val core = openCore()
             // Parses the catalogs here and not in the first frame.
             text(Locale.EN, "common:misc.signIn")
             started.complete(core)

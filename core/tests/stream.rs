@@ -560,3 +560,50 @@ async fn stopping_cuts_a_stream_with_no_traffic() {
 
     tokio::time::timeout(Duration::from_secs(30), was_cut).await.expect("still open").unwrap();
 }
+
+fn one_org() -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": [
+        { "id": "o1", "name": "Org", "slug": "o1", "role": "member", "memberCount": 2, "createdAt": "2026-06-09T12:00:00Z" }
+    ] }))
+}
+
+/// Contesta que no una vez, y desde entonces `then`.
+async fn down_once(server: &MockServer, route: &str, then: ResponseTemplate) {
+    Mock::given(method("GET")).and(path(route)).respond_with(ResponseTemplate::new(503)).up_to_n_times(1).mount(server).await;
+    Mock::given(method("GET")).and(path(route)).respond_with(then).mount(server).await;
+}
+
+/// Arrancar sin red: nada se llegó a cargar. Rotura que atrapa: que al volver
+/// la conexión sólo se quite el aviso y la pantalla siga en «las peticiones
+/// están fallando» hasta tocar «Reintentar».
+#[tokio::test]
+async fn coming_back_loads_what_never_loaded() {
+    let rig = rig().await;
+    down_once(&rig.server, "/api/v1/organizations/", one_org()).await;
+    mount_my_work(&rig.server, vec![my_work_row("t1")]).await;
+    down_once(&rig.server, "/api/v1/events", stream_of("")).await;
+    rig.core.orgs().load().await;
+    assert!(rig.core.orgs().state().error.is_some());
+
+    rig.core.stream().start();
+    until("llegan las organizaciones", || rig.core.orgs().state().current_org_id.as_deref() == Some("o1")).await;
+    until("y lo de la que se mira", || rig.core.my_work().state().tasks.len() == 1).await;
+    rig.core.stream().stop();
+
+    assert_eq!(rig.core.orgs().state().error, None);
+}
+
+/// Rotura que atrapa: repetir sólo lo que ya había cargado, y dejar «Mi
+/// trabajo» con su fallo.
+#[tokio::test]
+async fn coming_back_retries_a_my_work_that_failed() {
+    let rig = rig().await;
+    down_once(&rig.server, "/api/v1/tasks/", ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": [my_work_row("t1")] }))).await;
+    down_once(&rig.server, "/api/v1/events", stream_of("")).await;
+    rig.core.my_work().load(None).await;
+    assert!(rig.core.my_work().state().error.is_some());
+
+    rig.core.stream().start();
+    until("se vuelve a pedir", || rig.core.my_work().state().tasks.len() == 1).await;
+    rig.core.stream().stop();
+}
