@@ -38,7 +38,9 @@ handled: an error with a `message` field (`ApiError` is `flat_error`; use
 ## From Swift
 
 Built on a Mac by the iOS work (22-12-2026): the generated Swift compiles
-unchanged in Swift 6 mode.
+in Swift 6 mode, after `scripts/patch_swift.py` (run by both build scripts)
+fixes the async engine code: Swift's `Task` named with its module (the core's
+`Task` hides it) and the closures it captures marked for Swift 6.
 
 `generated/swift/` has two modules, because the core's types live in their own
 crate: `cac_core.swift` (records and enums: `Session`, `MyWorkState`,
@@ -201,6 +203,14 @@ one that the next screen forgets.
   While `uploading` names a file there is no sending, and while `sending` there
   is no attaching. `failed` means it did not arrive: say so with a retry, and
   `unsentComments()` lists those tasks to say it from any other screen.
+- `saveTaskTitle(base:title:)` and `saveTaskDescription(base:description:)`,
+  where `base` is what the text said when the editor opened. A string back means
+  someone saved that meanwhile and nothing was written: show it, keep what the
+  person wrote, and save over it only if they say so, by passing it as `base`.
+- Filters of My work: `workMembers()`, `myWorkFilterOptions(members:filter:)`
+  and `unassignedFilter()`; the chosen values go back in `TaskFilter`.
+- A new task: `taskDestinations()`, `peopleToAssign()`, `createTask(draft:)`,
+  which answers the id and refuses a second one while the first is on its way.
 - `openTask(written:)` answers `nil` only when the server says there is no such
   task; it **throws** when a ref could not be asked about (offline, 5xx): show
   that with a retry, not «not found».
@@ -257,6 +267,11 @@ pending. Signing out by hand removes them; an expired session does not. Each
 text is kept up to 256 KiB and 1 MiB in all. Attachments are only their citation
 in the text: a file still uploading when the app dies is lost.
 
+`NoteEdit.unconfirmed` and `DocEdit.unconfirmed` are now lists (they were one
+optional string): every text of a save that got no answer. The apps do not need
+to read them.
+`DocEditError` gained `inDoubt`: the save may have arrived.
+
 ### What the app has to do
 
 - `openWorkspace()` after signing in, on starting with `gate() == .open`, and on
@@ -279,11 +294,19 @@ Implement `CallEngine` with LiveKit's SDK for your platform (`join`, `leave`,
 `setMic`, `setDeaf`, `setCamera`), give it to `setCallEngine` once, and report
 what happens in the room:
 
+- `join` connects with the microphone **closed**; the core opens it with
+  `setMic` when it returns, unless the person muted meanwhile. `setMic(false)`
+  silences at once, without waiting for the network.
 - `callEngineEvent`: who joined or left, who speaks, who is muted, whose video
   is on, a disconnection. `join` returns your identity and reports
   `MicUnavailable` if it got in without a microphone.
 - `callRoomMetadata`: the room's metadata as it is, on joining and on every
   change. It is what lights the recording warning.
+
+Call `pauseCallCamera()` when the app goes out of sight (another app, a locked
+phone): the camera turns off, `state.cameraPaused` is there to be said in the
+call (`common:voice.cameraPaused`), and only the person turns it on again.
+`acceptCallRing` and `declineCallRing` take the ring that was on screen.
 
 Paint `call(locale)` again on each `Changed.Call`. `callRooms()` and
 `openMeetings()` say where one can talk; `watchCallRooms(true)` while that list
@@ -350,3 +373,37 @@ Delete what you save when the person leaves.
 
 - `state.mineCount` is known from the start, without opening the screen.
 - What is half typed in an answer is the app's to keep, **with who typed it**.
+
+## Points to answer (`doc_points.rs`)
+
+`docPoints(locale)` reads the points of the page that is open (`null` on a cover);
+`replyDocPoint(pointId, body, locale)` (empty id: the whole page) and
+`markDocPoint(pointId, Applied/Discarded/Reopened, locale)` return why it could not
+be done, or `null`. Nothing is kept here: read again after writing. Every text is
+plain, never Markdown: an outsider may have written it. Attachments and live
+waiting are not offered yet.
+
+## Account (`account.rs`)
+
+`checkNewPassword(current, next, confirm)` says whether the form can be sent;
+`changePassword` also clears «must change it», so the gate opens by itself.
+`updateProfile(name, email)` and `setLanguage("es" | "en" | "")` leave the new
+values in the session. `notificationPrefs(locale)` is empty if they could not be
+read; `toggleNotification(key, locale)` answers the rows as the server left them.
+
+## Organization (`org.rs`)
+
+`org_view(query, locale)` reads the current organization in one go: members
+(filtered by user or email), what it sent (only for who administers) and the
+invitations to oneself. `problem` set means a list could not be read: keep the
+previous one on screen. `add_org_member` answers `Invited` when the server asks
+for consent. `create_org_account` and `resend_org_account_link` return an
+`AccountNotice`; `ShowLink` means the mail did not leave.
+
+Without `loaded` there is nothing to offer: show the problem and a retry. A role
+is chosen and then confirmed with `role_change_label`; a failed change or
+removal is worded by `member_change_phrase`.
+
+Both screens also list, read-only, what is managed from the desktop:
+`personal_tokens(locale)` (never a token value) and `OrgView.integrations`
+(never an ingest key).

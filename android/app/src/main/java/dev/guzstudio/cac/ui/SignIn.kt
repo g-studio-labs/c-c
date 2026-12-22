@@ -149,23 +149,15 @@ fun SignInScreen(repository: CoreRepository, model: SignInModel = viewModel()) {
     }
 }
 
-/** The core does not let anyone in with a password someone else set. Changing it here comes with the profile. */
+/** The core does not let anyone in with a password someone else set: it is changed here. */
 @Composable
 fun NewPasswordScreen(repository: CoreRepository) {
     val texts = LocalTexts.current
     val scope = rememberCoroutineScope()
     FormCard {
-        Text(texts.resource(R.string.new_password_title), style = MaterialTheme.typography.titleLarge)
-        Text(texts.resource(R.string.new_password_lead), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        PrimaryButton(texts.resource(R.string.new_password_check)) {
-            scope.launch {
-                try {
-                    repository.core().me()
-                } catch (_: CacException) {
-                    // Still the same session: this screen stays.
-                }
-            }
-        }
+        Text(texts["common:admin.setNewPassword"], style = MaterialTheme.typography.titleLarge)
+        Text(texts["common:admin.setByAdmin"], style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        PasswordForm(repository)
         TextButton(onClick = { scope.launch { repository.core().logout() } }, modifier = Modifier.fillMaxWidth()) { Text(texts["nav:account.logOut"]) }
     }
 }

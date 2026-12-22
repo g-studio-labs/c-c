@@ -144,3 +144,19 @@ async fn a_save_that_names_its_version_is_sent_once() {
         assert_eq!(hits(&server).await, 1, "{verb}");
     }
 }
+
+/// Rotura que atrapa: repetir solo un texto de nota o documento que aún no
+/// tiene versión; o dejar de curar el socket muerto en lo que no lleva texto.
+#[tokio::test]
+async fn a_text_without_a_version_is_sent_once_and_a_title_is_not() {
+    for (verb, route) in [("PATCH", "/api/v1/notes/n1"), ("PUT", "/api/v1/docs/space/a/pages/p1")] {
+        for (body, times) in [(json!({ "body": "x" }), 1), (json!({ "title": "x" }), 2)] {
+            let server = MockServer::start().await;
+            Mock::given(method(verb)).respond_with(lost()).mount(&server).await;
+            let core = signed_in(&server).await;
+
+            assert!(send_body(&core, verb, route, body.clone()).await.is_err());
+            assert_eq!(hits(&server).await, times, "{verb} {route} {body}");
+        }
+    }
+}

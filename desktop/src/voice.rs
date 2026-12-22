@@ -1717,7 +1717,7 @@ mod tests {
         assert!(!on_screen(window, "conversation", cx), "la sala ocupa el sitio de la conversación");
         assert!(!on_screen(window, "comms-panel", cx), "el panel se pliega");
         assert_eq!(label(window, "voice-room", cx), "Producto");
-        assert_eq!(engine.calls.lock().unwrap().clone(), ["join t-a"]);
+        wait_until(cx, "el micrófono, abierto al terminar de entrar", |_| engine.calls.lock().unwrap().clone() == ["join t-a", "deaf false", "mic true"]);
 
         click(window, "voice-mic", cx);
         wait_until(cx, "tu recuadro dice que estás mudo", |cx| on_screen(window, "voice-tile-u1-muted", cx));
@@ -1858,7 +1858,7 @@ mod tests {
         wait_until(cx, "en la sala", |cx| on_screen(window, "voice-stage", cx));
         // La sala sale al empezar a entrar, antes de que el motor reciba el
         // «join»: con la caja cargada se miraba antes de que llegara.
-        wait_until(cx, "entra con el motor", |_| *engine.calls.lock().unwrap() == ["join t-a"]);
+        wait_until(cx, "entra con el motor", |_| engine.calls.lock().unwrap().first().is_some_and(|call| call == "join t-a"));
         stop(cx);
     }
 

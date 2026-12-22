@@ -146,7 +146,8 @@ internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: Str
             try {
                 repository.core().sendCommentDraft(taskId)
             } catch (error: CacException) {
-                tell(errorPhrase(texts.locale, error, "work:task.errComment"))
+                // Si pudo llegar, lo dice la caja: un segundo aviso de «no se pudo» la desmentiría.
+                if (repository.core().commentDraft(taskId)?.unconfirmed != true) tell(errorPhrase(texts.locale, error, "work:task.errComment"))
                 sending = false
             }
         }

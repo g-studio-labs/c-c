@@ -1389,3 +1389,65 @@ async fn saving_again_after_a_lost_answer_is_not_a_conflict() {
         assert_eq!(state.tabs.iter().find(|tab| tab.key == state.tab).map(|tab| tab.body.as_str()), Some(written.as_str()));
     }
 }
+
+/// El primero llega sin contestar y el segundo no llega.
+///
+/// Rotura que atrapa: olvidar el primero al apuntar el segundo, y enseñar como
+/// choque lo que uno mismo guardó.
+#[tokio::test]
+async fn two_failed_saves_in_a_row_do_not_end_in_a_conflict() {
+    let rig = rig_waiting("member", false, std::time::Duration::from_secs(2)).await;
+    rig.write("Uno.");
+    let docs = rig.core.docs();
+    rig.lose.store(true, std::sync::atomic::Ordering::SeqCst);
+    docs.save().await;
+    docs.draft_body("Uno. Dos.");
+    rig.world.lock().unwrap().failing = Some((503, "down"));
+    docs.save().await;
+    rig.world.lock().unwrap().failing = None;
+
+    docs.save().await;
+
+    assert!(docs.state().edit.is_none(), "{:?}", docs.state().edit);
+    let key = docs.state().tab;
+    assert_eq!(rig.world.lock().unwrap().tabs[&key].body, "Uno. Dos.");
+}
+
+/// Rotura que atrapa: dar por guardado todo porque el texto ya estaba, y cerrar
+/// el editor con el título sin mandar.
+#[tokio::test]
+async fn a_title_changed_after_a_lost_save_still_arrives() {
+    let rig = rig_waiting("member", false, std::time::Duration::from_secs(2)).await;
+    let docs = rig.core.docs();
+    docs.open_page("p1").await;
+    rig.write("Texto nuevo.");
+    rig.lose.store(true, std::sync::atomic::Ordering::SeqCst);
+    docs.save().await;
+    docs.draft_title("Título nuevo");
+
+    docs.save().await;
+
+    assert_eq!(rig.world.lock().unwrap().pages[0].1.title, "Título nuevo");
+    assert!(docs.state().edit.is_none(), "{:?}", docs.state().edit);
+}
+
+/// El servidor creó la página y la respuesta se perdió.
+///
+/// Roturas que atrapa: decir «sin conexión» como si no hubiera pasado nada;
+/// no enseñar en el árbol la página que ya está.
+#[tokio::test]
+async fn a_new_page_without_an_answer_says_so_and_shows_it_in_the_tree() {
+    let rig = rig_waiting("member", false, std::time::Duration::from_secs(2)).await;
+    let docs = rig.core.docs();
+    docs.new_page(None);
+    docs.draft_title("Recién hecha");
+    let before = docs.state().pages.len();
+    rig.lose.store(true, std::sync::atomic::Ordering::SeqCst);
+
+    docs.save().await;
+
+    let state = docs.state();
+    assert_eq!(state.pages.len(), before + 1, "la creada ya está en el árbol");
+    let said = state.edit.expect("sigue abierto").error_phrase(Locale::Es);
+    assert_eq!(said.as_deref(), Some("No sabemos si se creó; revisa la lista antes de guardar otra vez"));
+}

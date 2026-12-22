@@ -62,3 +62,7 @@ docker run -d --network host livekit/livekit-server:v1.13.5 --dev --node-ip <LAN
 docker run -d --network host livekit/livekit-cli room join --dev --identity speaker --publish /tone.ogg proof
 adb shell am instrument -w -e class dev.guzstudio.cac.LiveKitRoomTest -e lkUrl ws://10.0.2.2:7880 -e lkToken <token> dev.gstudio.cac.test/androidx.test.runner.AndroidJUnitRunner
 ```
+
+`CallPrivacyTest` joins with the app's engine and looks at it from another
+participant (`lkWatcher`, a second token for the same room): nothing is published
+until the core asks, and a camera turned off stays off.

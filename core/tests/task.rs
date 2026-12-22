@@ -2144,3 +2144,36 @@ async fn a_ref_that_could_not_be_asked_is_not_a_missing_task() {
     assert!(matches!(rig.core.tasks().open_written("demo-3").await, Ok(true)));
     assert_eq!(rig.core.tasks().state().task_id.as_deref(), Some("t3"));
 }
+
+/// Alguien guardó la descripción mientras la persona escribía.
+///
+/// Roturas que atrapa: escribir encima sin avisar; no dejar guardar encima
+/// cuando se decide; avisar de un choque cuando nadie tocó nada o cuando lo
+/// guardado ya es lo mismo.
+#[tokio::test]
+async fn a_text_saved_meanwhile_is_not_overwritten_without_asking() {
+    let rig = rig().await;
+    let with = |title: &str, description: &str| {
+        let mut body = detail("t1", title, "pending", "", "");
+        body["task"]["description"] = json!(description);
+        body
+    };
+    Mock::given(method("GET")).and(path("/api/v1/tasks/t1")).respond_with(ok(with("Theirs", "their words\n"))).mount(&rig.server).await;
+    Mock::given(method("PATCH")).and(path("/api/v1/tasks/t1")).respond_with(ok(with("Mine", "my words"))).mount(&rig.server).await;
+    mount_columns(&rig.server).await;
+    rig.core.tasks().open("t1").await;
+    let patched = || requests_to(&rig.server, "PATCH", "/tasks/t1");
+
+    let theirs = rig.core.tasks().save_description("old words", "my words").await.unwrap();
+    assert_eq!(theirs.as_deref(), Some("their words\n"));
+    assert_eq!(rig.core.tasks().save_title("Old", "Mine").await.unwrap().as_deref(), Some("Theirs"));
+    assert!(patched().await.is_empty());
+
+    assert_eq!(rig.core.tasks().save_description("old words", "their words").await.unwrap(), None);
+    assert!(patched().await.is_empty());
+
+    assert_eq!(rig.core.tasks().save_description("their words", " my words ").await.unwrap(), None);
+    assert_eq!(rig.core.tasks().save_title("Theirs", "Mine\nalso").await.unwrap(), None);
+    assert_eq!(patched().await, [json!({ "description": "my words" }), json!({ "title": "Mine also" })]);
+    assert!(rig.core.tasks().save_title("Theirs", "  ").await.is_err());
+}

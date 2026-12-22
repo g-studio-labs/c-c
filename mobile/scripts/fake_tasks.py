@@ -5,6 +5,10 @@ What the control endpoint adds here:
     curl -X POST localhost:8787/control -d '{"comment": "t12"}'   # someone else comments, live
     curl -X POST localhost:8787/control -d '{"delete": "t14"}'    # someone else deletes it
     curl -X POST localhost:8787/control -d '{"reset": true}'      # every task as it started
+    curl -X POST localhost:8787/control -d '{"clientList": "l1"}' # that list is a client's (before signing in)
+    curl -X POST localhost:8787/control -d '{"clientSpace": "s1"}' # the whole space is (lists inherit it)
+    curl -X POST localhost:8787/control -d '{"rewrite": "t12"}'   # someone else saves its description
+    curl -X POST localhost:8787/control -d '{"retitle": "t12"}'   # someone else renames it
 
 Ids are uuids, as the real ones; `t12` above is short for `fake_id(12)`.
     curl -X POST localhost:8787/control -d '{"tasks": "failing"}' # 500 on the detail; "ok" undoes it
@@ -180,12 +184,34 @@ def changed(detail):
     return detail
 
 
+def create(handler):
+    raw = handler.rfile.read(int(handler.headers.get("Content-Length") or 0))
+    body = json.loads(raw)
+    if STATE["writes"] == "failing":
+        return handler.refuse(500, "internal", "The fake is failing")
+    if STATE["writes"] == "slow":
+        time.sleep(3)
+    STATE["minted"] += 1
+    seq = 70 + STATE["minted"]
+    detail = base(fake_id(seq), {"seq": seq, "title": body["title"], "status": "pending", "priority": body.get("priority", "normal"), "dueAt": body.get("dueAt")})
+    detail["task"]["description"] = body.get("description", "")
+    detail["assignees"] = [p for p in PEOPLE if p["id"] in body.get("assigneeIds", [])]
+    STATE["changed"][fake_id(seq)] = detail
+    handler.ok(detail["task"], f"created {json.dumps(body, sort_keys=True)}")
+
+
 def control(body, push):
     if body.get("reset"):
         STATE.update(tasks="ok", writes="ok", minted=0)
         for kept in ("changed", "deleted", "files"):
             STATE[kept].clear()
-    body = {key: full(value) if key in ("comment", "delete") else value for key, value in body.items()}
+    body = {key: full(value) if key in ("comment", "delete", "rewrite", "retitle") else value for key, value in body.items()}
+    if body.get("retitle") in STATE["changed"]:
+        STATE["changed"][body["retitle"]]["task"]["title"] = "Retitled by someone else"
+        push("task:update", body["retitle"])
+    if body.get("rewrite") in STATE["changed"]:
+        STATE["changed"][body["rewrite"]]["task"]["description"] = "Someone else rewrote this while you were writing."
+        push("task:update", body["rewrite"])
     for key in ("tasks", "writes"):
         if key in body:
             STATE[key] = body[key]
@@ -222,6 +248,9 @@ def serve(handler, method, url, user, rows):
         return True
     if method == "GET" and re.fullmatch(r"/api/v1/task-lists/\w+/statuses", path):
         handler.ok([column(s) for s, _, _ in COLUMNS])
+        return True
+    if method == "POST" and re.fullmatch(r"/api/v1/task-lists/[\w-]+/tasks", path):
+        create(handler)
         return True
     found = re.fullmatch(r"/api/v1/tasks/(by-ref/)?([\w-]+)(/.*)?", path)
     if not found:

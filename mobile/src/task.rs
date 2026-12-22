@@ -1,7 +1,7 @@
 //! The open task, for a phone. One is open at a time: opening another drops
 //! the previous one.
 
-use cac_core::{AppLink, Choice, CommentDraft, Locale, MentionEdit, MentionPerson, TaskSheet};
+use cac_core::{AppLink, Choice, CommentDraft, Destinations, Locale, MentionEdit, MentionPerson, TaskDraft, TaskSheet};
 
 use crate::{CacCore, CacError};
 
@@ -120,16 +120,36 @@ impl CacCore {
         self.run(move |core| async move { Ok(core.tasks().toggle_assignee(&user_id).await?) }).await
     }
 
-    pub async fn set_task_title(&self, title: String) -> Result<(), CacError> {
-        self.run(move |core| async move { Ok(core.tasks().set_title(&title).await?) }).await
+    /// Saves what someone edited from `base`, what the text said when they
+    /// opened it. A value back means nothing was saved: someone else wrote that
+    /// meanwhile. Calling again with it as `base` saves over it.
+    pub async fn save_task_title(&self, base: String, title: String) -> Result<Option<String>, CacError> {
+        self.run(move |core| async move { Ok(core.tasks().save_title(&base, &title).await?) }).await
     }
 
-    pub async fn set_task_description(&self, description: String) -> Result<(), CacError> {
-        self.run(move |core| async move { Ok(core.tasks().set_description(&description).await?) }).await
+    pub async fn save_task_description(&self, base: String, description: String) -> Result<Option<String>, CacError> {
+        self.run(move |core| async move { Ok(core.tasks().save_description(&base, &description).await?) }).await
     }
 
     pub async fn set_subtask_done(&self, subtask_id: String, done: bool) -> Result<(), CacError> {
         self.run(move |core| async move { Ok(core.tasks().set_subtask_done(&subtask_id, done).await?) }).await
+    }
+
+    // A new task
+
+    /// The lists a new task can go to, as what My work is looking at narrows it.
+    pub fn task_destinations(&self) -> Destinations {
+        self.within(|core| core.tasks().destinations())
+    }
+
+    pub async fn people_to_assign(&self) -> Vec<Choice> {
+        self.run(move |core| async move { core.tasks().people_to_assign().await }).await
+    }
+
+    /// Creates it and answers its id. While one is on its way another is
+    /// refused, so a second tap does not make two.
+    pub async fn create_task(&self, draft: TaskDraft) -> Result<String, CacError> {
+        self.run(move |core| async move { Ok(core.tasks().raise(draft).await?.id) }).await
     }
 
     // Comments

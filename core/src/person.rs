@@ -39,6 +39,8 @@ pub(crate) struct Person {
     /// El turno para cambiar etiquetas, personas o agentes de una tarea: ver
     /// `Tasks::change_list`.
     pub(crate) listing: tokio::sync::Mutex<()>,
+    /// Ver `Tasks::raise`.
+    pub(crate) raising: AtomicBool,
     pub(crate) my_work: Mutex<MyWorkState>,
     /// On which local day the brief was last asked for: see
     /// `MyWork::load_brief`.
@@ -108,6 +110,8 @@ pub(crate) struct Person {
     pub(crate) voice: Mutex<voice::VoiceData>,
     /// Qué entrada a una sala es la vigente: ver `Voice::join_channel`.
     pub(crate) voice_turn: AtomicU64,
+    /// Uno a la vez diciéndole al motor de voz cómo va el audio.
+    pub(crate) voice_audio: Mutex<()>,
     /// Qué ronda de preguntas por la ocupación es la vigente.
     pub(crate) occupancy_turn: AtomicU64,
     /// Qué timbre que sale es el vigente: su reloj sólo lo rinde si lo es.

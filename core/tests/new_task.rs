@@ -12,6 +12,10 @@ use serde_json::{json, Value};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+#[path = "support/gated.rs"]
+mod gated;
+use gated::{front, until, Gate};
+
 #[derive(Default)]
 struct MemoryStorage(Mutex<HashMap<String, String>>);
 
@@ -139,6 +143,21 @@ fn a_folder_in_sight_offers_only_the_lists_under_it() {
 ///
 /// Roturas que atrapa: seguir con la lista de la vista anterior, que ya no se
 /// mira; no tener ninguna elegida al abrir la fila.
+// El servidor hereda el cliente del espacio (`EffectiveChannel`): una tarea en
+// cualquiera de sus listas la ve el cliente si no se dice otra cosa.
+#[test]
+fn a_list_in_a_client_space_is_the_clients_too() {
+    let tree: Vec<SpaceTree> = serde_json::from_value(json!([{
+        "id": "s-c", "orgId": "o-1", "name": "Client", "projectId": "p-1",
+        "lists": [{ "id": "l-loose", "name": "Loose", "openCount": 0 }],
+        "folders": [{ "id": "f-1", "name": "Folder", "lists": [{ "id": "l-deep", "name": "Deep", "openCount": 0 }] }]
+    }]))
+    .unwrap();
+    let offered = destinations(&tree, None, None);
+    let clients: Vec<bool> = offered.options.iter().map(|option| option.client).collect();
+    assert_eq!(clients, vec![true, true]);
+}
+
 #[test]
 fn the_list_is_the_wanted_one_or_the_first() {
     let offered = destinations(&spaces(), Some("o1"), None);
@@ -168,6 +187,7 @@ fn a_draft_sends_what_was_chosen() {
     let draft = TaskDraft {
         list_id: "l-b".into(),
         title: "  Subir el backend ".into(),
+        description: "  Con **cuidado**\n".into(),
         priority: "high".into(),
         due_day: Some("2026-12-01".into()),
         assignee_id: Some("u2".into()),
@@ -176,6 +196,7 @@ fn a_draft_sends_what_was_chosen() {
     };
     let task = drafted(&draft).unwrap();
     assert_eq!(task.title, "Subir el backend");
+    assert_eq!(task.description.as_deref(), Some("Con **cuidado**"));
     assert_eq!(task.priority.as_deref(), Some("high"));
     assert_eq!(task.due_day.as_deref(), Some("2026-12-01"));
     assert_eq!(task.assignee_ids, ["u2"]);
@@ -311,4 +332,31 @@ async fn where_it_can_go_follows_what_is_on_screen() {
 
     core.my_work().set_scope(Some(scope(ScopeKind::Folder, "f2")));
     assert_eq!(said(&core.tasks().destinations()), [("l-f2", "Proteus / Plataforma / Infra / ops", false)]);
+}
+
+/// Dos toques antes de que conteste el servidor.
+///
+/// Roturas que atrapa: crear dos; quedarse sin poder crear después de una que
+/// salió bien o mal.
+#[tokio::test]
+async fn a_second_tap_does_not_create_another() {
+    let server = MockServer::start().await;
+    let core = Core::new(Config::new(front(&server.uri())), Arc::new(MemoryStorage::default()), Arc::new(NoListener)).unwrap();
+    core.sign_in(serde_json::from_value(json!({ "id": "u1", "username": "ana" })).unwrap(), "access".into(), "refresh".into()).unwrap();
+    let gate = Gate::default();
+    let created = json!({ "id": "t9", "createdAt": "2026-11-15T10:00:00Z", "updatedAt": "2026-11-15T10:00:00Z", "listId": "l-b", "seq": 40, "title": "Una", "status": "pending", "priority": "medium" });
+    let held = gate.clone();
+    Mock::given(method("POST")).and(path("/api/v1/task-lists/l-b/tasks")).respond_with(move |_: &wiremock::Request| held.hold(ok(created.clone()))).mount(&server).await;
+    let draft = TaskDraft { list_id: "l-b".into(), title: "Una".into(), ..TaskDraft::default() };
+    let posted = || asked(&server, "POST", "/api/v1/task-lists/l-b/tasks");
+
+    let (first_core, first_draft) = (core.clone(), draft.clone());
+    let first = tokio::spawn(async move { first_core.tasks().raise(first_draft).await });
+    until("the first is on its way", || gate.held() == 1).await;
+    assert_eq!(code(core.tasks().raise(draft.clone()).await.unwrap_err()), "already-creating");
+    assert_eq!(posted().await.len(), 1);
+    gate.open();
+    first.await.unwrap().unwrap();
+    core.tasks().raise(draft).await.unwrap();
+    assert_eq!(posted().await.len(), 2);
 }

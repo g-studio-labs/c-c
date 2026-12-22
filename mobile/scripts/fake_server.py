@@ -14,6 +14,7 @@ person out and prints REUSED, which means the app lost a token.
 `expire`: the current access token stops working. `push`: a `task:update`.
 """
 
+import re
 import json
 import os
 import queue
@@ -36,6 +37,7 @@ from fake_comms import GENERAL, Comms  # noqa: E402
 import fake_docs  # noqa: E402
 import fake_notes  # noqa: E402
 import fake_inbox
+import fake_org  # noqa: E402
 import fake_requests  # noqa: E402
 import fake_tasks  # noqa: E402
 
@@ -48,7 +50,8 @@ PEOPLE = {
     "bob": {"id": "u3", "username": "bob", "name": "Bob Lane", "email": "bob@example.test"},
     "newbie": {"id": "u2", "username": "newbie", "mustChangePassword": True},
 }
-STATE = {"mode": "ok", "delay": 3, "minted": 0, "access": {}, "refresh": {}, "streams": []}
+PREFS = {"dms": True, "mentions": True, "comments": True, "reports": True, "messages": True}
+STATE = {"client_list": "", "client_space": "", "mode": "ok", "delay": 3, "minted": 0, "access": {}, "refresh": {}, "streams": []}
 ORGS = [
     {"id": "o1", "name": "Demo Org", "slug": "demo", "role": "admin", "memberCount": 5, "createdAt": "2026-06-09T12:00:00Z", "timezone": "America/Mexico_City"},
     {"id": "o2", "name": "Harbor Studio", "slug": "harbor", "role": "member", "memberCount": 1, "createdAt": "2026-06-09T12:00:00Z"},
@@ -85,8 +88,8 @@ def tasks(query):
     if org == "o2":
         return [task(31, "o2", 0, "Pick the typeface for the launch page", "low", 12)]
     mine = [
-        task(12, "o1", 0, "Ship the sign-in screen to the test group", "urgent", -1),
-        task(14, "o1", 0, "Write the empty state for the task list", "high", 0),
+        task(12, "o1", 0, "Ship the sign-in screen to the test group", "urgent", -1, assignee="ana", tags=fake_tasks.TAGS[:2]),
+        task(14, "o1", 0, "Write the empty state for the task list", "high", 0, assignee="lucia", tags=fake_tasks.TAGS[:1]),
         task(17, "o1", 0, "Check the contrast of the dark theme", "medium", 1, parentSeq=14, parentTitle="Write the empty state"),
         task(21, "o1", 1, "Renew the certificate of the staging host", "high", -9),
         task(23, "o1", 1, "Agree the maintenance window with support, and write down who answers the phone that night", "low", 20),
@@ -109,7 +112,7 @@ def tree(org):
 
 def all_spaces(org):
     return ([GENERAL] if org == "o1" else []) + [
-        {"id": s, "orgId": org, "name": name, "color": "", "folders": [], "lists": [{"id": l, "name": lname, "openCount": 3, "taskCount": 5}], "people": []}
+        {"id": s, "orgId": org, "name": name, "color": "", "folders": [], "lists": [{"id": l, "name": lname, "openCount": 3, "taskCount": 5, **({"projectId": "p1"} if l == STATE["client_list"] else {})}], "people": [], **({"projectId": "p1"} if s == STATE["client_space"] else {})}
         for s, name, l, lname in SPACES.get(org, [])
     ]
 
@@ -210,14 +213,53 @@ class Handler(BaseHTTPRequestHandler):
         if not self.task_route(method):
             self.refuse(404, "not-found", "Not served by the fake")
 
+    def account(self, route, body):
+        """The profile, the language and what notifies of whoever is signed in."""
+        with LOCK:
+            user = STATE["access"].get(self.bearer())
+            if user and route.endswith("preferences"):
+                PREFS.update(body)
+            elif user:
+                PEOPLE[user].update({name: body[name] for name in ("name", "email", "locale") if name in body})
+        if not user:
+            return self.refuse(401, "expired-token", "Token expired")
+        return self.ok(PREFS if route.endswith("preferences") else PEOPLE[user])
+
+    def organization(self, method, route):
+        body = self.body()
+        with LOCK:
+            user, mode = STATE["access"].get(self.bearer()), STATE["mode"]
+        if not user:
+            return self.refuse(401, "expired-token", "Token expired")
+        if mode == "failing":
+            return self.refuse(500, "internal", "The fake is failing")
+        return fake_org.change(self, method, route, body)
+
     def do_PATCH(self):
         if self.note_route("PATCH"):
             return
+        route = urlparse(self.path).path
+        if route in ("/api/v1/auth/me", "/api/v1/auth/locale", "/api/v1/notifications/preferences"):
+            return self.account(route, self.body())
+        if route.startswith("/api/v1/docs/"):
+            body = self.body()
+            with LOCK:
+                user = STATE["access"].get(self.bearer())
+            if not user:
+                return self.refuse(401, "expired-token", "Token expired")
+            if not fake_docs.patch(self, route, body):
+                self.refuse(404, "not-found", "Not served by the fake")
+            return
+        if fake_org.handles(route):
+            return self.organization("PATCH", route)
         self.change("PATCH")
 
     def do_DELETE(self):
         if self.note_route("DELETE"):
             return
+        route = urlparse(self.path).path
+        if fake_org.handles(route):
+            return self.organization("DELETE", route)
         self.change("DELETE")
 
     def do_PUT(self):
@@ -235,8 +277,10 @@ class Handler(BaseHTTPRequestHandler):
         route = urlparse(self.path).path
         if Comms.handles(route):
             return self.write_comms("POST", route)
-        if route.startswith("/api/v1/tasks/") and self.task_route("POST"):
+        if route.startswith(("/api/v1/tasks/", "/api/v1/task-lists/")) and self.task_route("POST"):
             return
+        if fake_org.handles(route):
+            return self.organization("POST", route)
         body = self.body()
         if route.startswith("/api/v1/requests/"):
             with LOCK:
@@ -282,6 +326,13 @@ class Handler(BaseHTTPRequestHandler):
                 pair = mint(held["user"])
             return self.ok(pair, "rotated")
         caller = STATE["access"].get(self.bearer())
+        if caller and route == "/api/v1/auth/change-password":
+            if body.get("currentPassword") != "password-1":
+                return self.refuse(400, "wrong-password", "That is not your current password")
+            with LOCK:
+                PEOPLE[caller].pop("mustChangePassword", None)
+                pair = mint(caller)
+            return self.ok(pair, "changed")
         if caller and fake_calls.post(self, route, body, PEOPLE[caller]):
             return
         self.refuse(404, "not-found", "Not served by the fake")
@@ -290,6 +341,8 @@ class Handler(BaseHTTPRequestHandler):
         with LOCK:
             fake_calls.control(body, STATE["streams"])
             STATE["mode"] = body.get("mode", STATE["mode"])
+            STATE["client_list"] = body.get("clientList", STATE["client_list"])
+            STATE["client_space"] = body.get("clientSpace", STATE["client_space"])
             STATE["delay"] = body.get("delay", STATE["delay"])
             STATE["goneSpaces"] = body.get("goneSpaces", STATE.get("goneSpaces", []))
             if body.get("expire"):
@@ -324,14 +377,25 @@ class Handler(BaseHTTPRequestHandler):
         query = parse_qs(url.query)
         if fake_calls.get(self, url.path, query):
             return
+        if fake_org.get(self, url.path):
+            return
         if url.path != "/api/v1/tasks/" and self.task_route("GET"):
             return
+        if url.path == "/api/v1/auth/tokens":
+            return self.ok([
+                {"id": "t1", "name": "Claude Code", "preview": "cac_ab12", "scopes": ["tasks:write", "docs:write"], "createdAt": "2026-10-02T12:00:00Z", "lastUsedAt": "2026-12-20T12:00:00Z"},
+                {"id": "t2", "name": "Reading only", "preview": "cac_cd34", "scopes": [], "createdAt": "2026-11-05T12:00:00Z"},
+            ])
+        if url.path == "/api/v1/notifications/preferences":
+            return self.ok(PREFS)
         if url.path == "/api/v1/auth/me":
             return self.ok(PEOPLE[user])
         if url.path == "/api/v1/organizations/":
             if mode == "orgs-failing":
                 return self.refuse(500, "internal", "The fake is failing", user)
             return self.ok(BOBS if user == "bob" else ORGS, user)
+        if re.fullmatch(r"/api/v1/organizations/[\w-]+/members", url.path):
+            return self.ok([{"userId": p["id"], "username": p["username"], "name": p.get("name"), "role": "member"} for p in fake_tasks.PEOPLE])
         if url.path == "/api/v1/task-spaces/":
             return self.ok(tree(query.get("orgId", [""])[0]))
         if url.path == "/api/v1/tasks/":

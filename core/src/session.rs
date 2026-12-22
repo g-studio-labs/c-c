@@ -208,13 +208,15 @@ pub(crate) fn data_or_default<T: for<'de> Deserialize<'de> + Default>(reply: &Re
 const REPEATABLE_POSTS: [&str; 7] = ["/reactions", "/read", "/seen", "/pin", "/url-ticket", "/agent-session", "/auth/login"];
 
 ///
-/// Tampoco lo que dice de qué versión salió (`baseHash`): si la primera se
-/// guardó, la segunda choca contra ella.
+/// Tampoco un texto: ni el que dice de qué versión salió (`baseHash`) ni el de
+/// una nota o un documento sin ella todavía. Si la primera se guardó, la
+/// segunda choca contra ella.
 fn safe_to_repeat(method: &str, path: &str, body: Option<&str>) -> bool {
-    if body.is_some_and(|body| body.contains("\"baseHash\"")) {
+    let route = path.split('?').next().unwrap_or(path);
+    let writing = route.starts_with("/api/v1/notes/") || route.starts_with("/api/v1/docs/");
+    if body.is_some_and(|body| body.contains("\"baseHash\"") || (writing && body.contains("\"body\":"))) {
         return false;
     }
-    let route = path.split('?').next().unwrap_or(path);
     method != "POST" || REPEATABLE_POSTS.iter().any(|end| route.ends_with(end))
 }
 

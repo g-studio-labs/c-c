@@ -49,7 +49,7 @@ impl Stored {
     }
 
     fn note(&self) -> Value {
-        json!({ "id": self.id, "parentId": self.parent, "title": self.title, "body": self.body, "favorite": self.favorite, "bodyHash": self.hash() })
+        json!({ "id": self.id, "parentId": self.parent, "title": self.title, "body": self.body, "favorite": self.favorite, "bodyHash": if self.version == 0 { Value::Null } else { json!(self.hash()) } })
     }
 }
 
@@ -170,7 +170,8 @@ fn answer(world: &Mutex<World>, request: &Request) -> ResponseTemplate {
             if world.fail_title_only && sent.get("body").is_none() && sent.get("title").is_some() {
                 return refused(500, "internal");
             }
-            let late = sent.get("body").is_some() && sent.get("baseHash").and_then(Value::as_str) != Some(world.notes[at].hash().as_str());
+            // Una nota sin texto guardado todavía (versión 0) no tiene con qué chocar.
+            let late = sent.get("body").is_some() && world.notes[at].version != 0 && sent.get("baseHash").and_then(Value::as_str) != Some(world.notes[at].hash().as_str());
             if late {
                 // Como el servidor de verdad: la nota se queda, lo escrito cuelga como hija.
                 world.next += 1;
@@ -1053,4 +1054,38 @@ async fn saving_again_after_a_lost_answer_does_not_conflict_with_itself() {
     let world = rig.world.lock().unwrap();
     assert_eq!(world.notes.len(), 5);
     assert_eq!(world.notes.iter().find(|note| note.id == "d").unwrap().body, "Lo nuevo. Y más.");
+}
+
+/// Una nota recién creada no tiene versión en el servidor.
+///
+/// Rotura que atrapa: repetir solo su primer guardado y dejar una copia «en
+/// conflicto».
+#[tokio::test]
+async fn the_first_text_of_a_new_note_is_sent_once() {
+    let rig = rig_waiting(std::time::Duration::from_secs(2)).await;
+    rig.world.lock().unwrap().notes.iter_mut().find(|note| note.id == "d").unwrap().version = 0;
+    let notes = rig.core.notes();
+    rig.write("d", "Lo primero.").await;
+    rig.lose.store(true, std::sync::atomic::Ordering::SeqCst);
+    notes.save("Sin título").await;
+
+    assert_eq!(rig.world.lock().unwrap().notes.len(), 5, "sin copia");
+    assert!(notes.state().conflict.is_none());
+}
+
+/// Rotura que atrapa: deshacer un cambio de nombre hecho desde otro aparato
+/// mientras el guardado estaba en duda.
+#[tokio::test]
+async fn a_rename_from_elsewhere_survives_saving_again() {
+    let rig = rig_waiting(std::time::Duration::from_secs(2)).await;
+    let notes = rig.core.notes();
+    rig.write("d", "Lo nuevo.").await;
+    rig.lose.store(true, std::sync::atomic::Ordering::SeqCst);
+    notes.save("Sin título").await;
+    rig.world.lock().unwrap().notes.iter_mut().find(|note| note.id == "d").unwrap().title = "Otro título".into();
+
+    notes.save("Sin título").await;
+
+    assert!(notes.state().edit.is_none());
+    assert_eq!(rig.world.lock().unwrap().notes.iter().find(|note| note.id == "d").unwrap().title, "Otro título");
 }
