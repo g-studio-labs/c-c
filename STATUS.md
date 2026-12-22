@@ -13,6 +13,12 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**21-dic, el core en el teléfono** (command-and-control-726): `mobile/`
+(`cac-mobile`) exporta el core a Kotlin y Swift con UniFFI, y `android/` es la
+app en Compose con entrar, organizaciones y Mi trabajo. Probada en un emulador
+contra un servidor de mentira; sin publicar y sin CI. iOS no se ha compilado:
+`mobile/README.md` dice cómo empezarla.
+
 **7-dic, los backlinks salen de `graph_links`** (command-and-control-685):
 «Referenciado desde» de una página ya no hace un `LIKE '%page=<id>%'` en cada
 lectura; lee las aristas de texto que se escriben al guardar. Las pestañas
