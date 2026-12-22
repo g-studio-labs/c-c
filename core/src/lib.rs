@@ -45,6 +45,8 @@ pub mod repo_docs;
 pub mod events;
 pub mod file_crash;
 pub mod goals;
+#[cfg(feature = "markdown")]
+pub mod markdown;
 pub mod message_to;
 pub mod mywork;
 pub mod nav;
@@ -73,6 +75,7 @@ pub mod platform;
 #[path = "platform_off.rs"]
 pub mod platform;
 pub(crate) mod person;
+mod drafts;
 mod kept_writing;
 pub mod pkce;
 pub mod prefs;
@@ -386,6 +389,8 @@ pub(crate) struct Inner {
     /// The one thing of a person that outlives their session, and only they
     /// get it back.
     pub(crate) kept_writing: Mutex<Vec<kept_writing::KeptWriting>>,
+    /// Lo escrito sin mandar, por persona y sitio: ver `drafts.rs`.
+    pub(crate) drafts: Mutex<std::collections::HashMap<(String, String), String>>,
 }
 
 impl Core {
@@ -405,6 +410,7 @@ impl Core {
                 seat_change: Mutex::new(()),
                 person: Mutex::default(),
                 kept_writing: Mutex::default(),
+                drafts: Mutex::default(),
             }),
             tied: None,
         };

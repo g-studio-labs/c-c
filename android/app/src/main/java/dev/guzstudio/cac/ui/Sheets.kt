@@ -55,7 +55,7 @@ import uniffi.cac_core.WorkScope
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Sheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun Sheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     ModalBottomSheet(
         onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -161,7 +161,14 @@ internal fun MoreSheet(stage: Stage.Inside, onDismiss: () -> Unit, onMyPc: () ->
                 }
                 HorizontalDivider(Modifier.padding(top = 12.dp))
             }
-            Option(texts["common:pc.title"], false, onClick = onMyPc)
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(ControlShape).clickable(role = Role.Button, onClick = onMyPc).heightIn(min = 48.dp).padding(horizontal = 10.dp),
+                Arrangement.spacedBy(12.dp),
+                Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(R.drawable.ic_monitor), null, Modifier.size(18.dp), quiet)
+                Text(texts["common:pc.title"], style = MaterialTheme.typography.bodyMedium)
+            }
             Row(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape), Alignment.Center) {
                     Text(remember(session) { initials(session.name, session.username) }, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)

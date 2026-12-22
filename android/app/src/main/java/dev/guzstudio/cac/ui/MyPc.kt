@@ -5,18 +5,25 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -33,6 +40,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -41,6 +51,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import dev.guzstudio.cac.R
 import dev.guzstudio.cac.core.CacException
 import dev.guzstudio.cac.core.PendingPcLink
 import dev.guzstudio.cac.core.errorPhrase
@@ -93,18 +104,19 @@ fun MyPcScreen(repository: CoreRepository, onBack: () -> Unit) {
     }
 
     val shown = pcs?.let { all -> all.firstOrNull { it.id == open } ?: all.singleOrNull() }
-    BackHandler { if (open != null && (pcs?.size ?: 0) > 1) open = null else onBack() }
+    val choosing = open != null && (pcs?.size ?: 0) > 1
+    BackHandler(choosing) { open = null }
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onBack) { Text(texts["common:pc.back"]) }
-            Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                Text(shown?.name ?: texts["common:pc.title"], style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ if (choosing) open = null else onBack() }) { Icon(painterResource(R.drawable.ic_back), texts.resource(R.string.back), Modifier.size(22.dp)) }
+            Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                Text(shown?.name ?: texts["common:pc.title"], style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 shown?.let {
                     Text(pcStatusLine(texts.locale, it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("pc-status"))
                 }
             }
-            shown?.let { Disconnect(repository, it) { open = null; pcs = null } }
+            shown?.let { PcMenu(repository, it) { open = null; pcs = null } }
         }
         HorizontalDivider()
         problem?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
@@ -113,19 +125,29 @@ fun MyPcScreen(repository: CoreRepository, onBack: () -> Unit) {
             else -> Column(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp)) {
                 val all = pcs ?: return@Column
                 if (all.isEmpty()) Text(texts["common:pc.none"])
-                for (pc in all) OutlinedButton({ open = pc.id }, Modifier.fillMaxWidth()) { Text(pc.name) }
+                for (pc in all) OutlinedButton({ open = pc.id }, Modifier.fillMaxWidth(), shape = ControlShape) { Text(pc.name) }
                 OwnScan(all) { open = it }
             }
         }
     }
 }
 
+/** What can be done to the computer. Disconnecting is kept out of reach of a stray tap, and asks. */
 @Composable
-private fun Disconnect(repository: CoreRepository, pc: LinkedPc, done: () -> Unit) {
+private fun PcMenu(repository: CoreRepository, pc: LinkedPc, done: () -> Unit) {
     val texts = LocalTexts.current
     val scope = rememberCoroutineScope()
+    var open by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf(false) }
-    TextButton({ asking = true }) { Text(texts["common:pc.disconnect"]) }
+    Box {
+        IconButton({ open = true }) { Icon(painterResource(R.drawable.ic_dots), texts["nav:mobile.more"], Modifier.size(20.dp)) }
+        DropdownMenu(open, { open = false }) {
+            DropdownMenuItem({ Text(texts["common:pc.disconnect"]) }, {
+                open = false
+                asking = true
+            })
+        }
+    }
     if (!asking) return
     AlertDialog(
         onDismissRequest = { asking = false },
@@ -215,7 +237,7 @@ private fun Conversation(repository: CoreRepository, pc: LinkedPc) {
         Text(texts["common:pc.limit"], Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(Modifier.padding(12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Field(draft, { draft = it }, Modifier.testTag("pc-draft"), placeholder = texts["common:pc.write"]) }
-            TextButton(
+            IconButton(
                 {
                     val body = draft
                     run {
@@ -224,15 +246,16 @@ private fun Conversation(repository: CoreRepository, pc: LinkedPc) {
                     }
                 },
                 enabled = !sending && draft.isNotBlank(),
-            ) { Text(texts["common:pc.send"]) }
+            ) { Icon(painterResource(R.drawable.ic_send), texts["common:pc.send"], Modifier.size(22.dp)) }
         }
     }
 }
 
-/** The camera, and a field for whoever cannot use it. Gives back only what is a cac QR. */
+/** The camera, and behind a link a field for whoever cannot use it. Gives back only what is a cac QR. */
 @Composable
 private fun QrInput(onQr: (PcQr) -> Unit) {
     val texts = LocalTexts.current
+    var pasting by rememberSaveable { mutableStateOf(false) }
     var pasted by remember { mutableStateOf("") }
     var bad by remember { mutableStateOf(false) }
     fun read(text: String) {
@@ -243,8 +266,14 @@ private fun QrInput(onQr: (PcQr) -> Unit) {
     val camera = rememberLauncherForActivityResult(ScanContract()) { result -> result.contents?.let(::read) }
     val prompt = texts["common:pc.scan"]
 
-    PrimaryButton(prompt) {
-        camera.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt(prompt).setBeepEnabled(false).setOrientationLocked(false))
+    OutlinedButton(
+        { camera.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt(prompt).setBeepEnabled(false).setOrientationLocked(false)) },
+        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        shape = ControlShape,
+    ) { Text(prompt) }
+    if (!pasting) {
+        TextButton({ pasting = true }, Modifier.fillMaxWidth()) { Text(texts["common:pc.pasteLink"]) }
+        return
     }
     Field(
         pasted,
@@ -272,30 +301,28 @@ private fun OwnScan(mine: List<LinkedPc>, open: (String) -> Unit) {
 }
 
 /**
- * Signing in by scanning the QR of «Conectar esta PC». The person sees which
- * account and computer it is before anything else happens.
+ * Signing in by scanning the QR of «Conectar esta PC», around the usual [form].
+ * Once a code is claimed the form goes away: what is left says which account
+ * and computer it is, and the person goes on or cancels.
  */
 @Composable
-fun PcSignIn(repository: CoreRepository) {
+fun PcSignIn(repository: CoreRepository, form: @Composable () -> Unit) {
     val texts = LocalTexts.current
     val scope = rememberCoroutineScope()
-    var open by rememberSaveable { mutableStateOf(false) }
     var pending by remember { mutableStateOf<PendingPcLink?>(null) }
     var waiting by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
 
     fun failed(error: CacException) {
-        problem = errorPhrase(texts.locale, error, "common:pc.linkFailed")
+        problem = if (error is CacException.Server && error.status == 410.toUShort()) texts["common:pc.qrExpired"]
+        else errorPhrase(texts.locale, error, "common:pc.linkFailed")
         pending = null
         waiting = false
     }
 
-    if (!open) {
-        TextButton({ open = true }, Modifier.fillMaxWidth()) { Text(texts["common:pc.scan"]) }
-        return
-    }
     val link = pending
     if (link == null) {
+        form()
         QrInput { qr ->
             problem = null
             scope.launch {
@@ -306,26 +333,28 @@ fun PcSignIn(repository: CoreRepository) {
                 }
             }
         }
-    } else {
-        val claim = link.claim()
-        Text(texts["common:pc.enterAs"].replace("{{account}}", claim.account).replace("{{pc}}", claim.pcName))
-        if (waiting) {
-            Text(texts["common:pc.check"].replace("{{check}}", claim.check), style = MaterialTheme.typography.titleMedium)
-            LaunchedEffect(link) {
-                while (true) {
-                    try {
-                        if (repository.core().finishPcLink(link) != null) break
-                    } catch (error: CacException) {
-                        failed(error)
-                        break
-                    }
-                    delay(Refresh)
-                }
-            }
-        } else {
-            PrimaryButton(texts["common:pc.continue"]) { waiting = true }
-        }
+        problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        return
     }
-    problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    TextButton({ open = false; pending = null; waiting = false }) { Text(texts["common:pc.cancel"]) }
+    val claim = link.claim()
+    Text(texts["common:pc.enterAs"].replace("{{account}}", claim.account).replace("{{pc}}", claim.pcName))
+    Text(claim.check, Modifier.fillMaxWidth().testTag("pc-check"), style = MaterialTheme.typography.displayMedium, textAlign = TextAlign.Center)
+    if (waiting) {
+        Text(texts["common:pc.check"].replace("{{check}}", claim.check), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        LaunchedEffect(link) {
+            while (true) {
+                try {
+                    if (repository.core().finishPcLink(link) != null) break
+                } catch (error: CacException) {
+                    failed(error)
+                    break
+                }
+                delay(Refresh)
+            }
+        }
+    } else {
+        // El sí de este lado: sin él, un QR ajeno metería el teléfono en otra cuenta.
+        PrimaryButton(texts["common:pc.continue"]) { waiting = true }
+    }
+    TextButton({ pending = null; waiting = false }, Modifier.fillMaxWidth()) { Text(texts["common:pc.cancel"]) }
 }

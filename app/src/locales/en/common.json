@@ -1766,6 +1766,7 @@
     "disconnectAsk": "Disconnect this computer from cac?",
     "limit": "Use it to ask for work. Anything irreversible is approved on the computer.",
     "scan": "Scan your PC's QR",
+    "pasteLink": "Paste what the QR says",
     "paste": "Or paste what the QR says",
     "enterAs": "You will sign in as {{account}} and talk to «{{pc}}».",
     "check": "Confirm on the computer that it shows the number {{check}}.",

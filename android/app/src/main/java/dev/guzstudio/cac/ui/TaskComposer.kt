@@ -1,0 +1,271 @@
+package dev.guzstudio.cac.ui
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.unit.dp
+import dev.guzstudio.cac.R
+import dev.guzstudio.cac.core.CacException
+import dev.guzstudio.cac.core.commentPlaceholder
+import dev.guzstudio.cac.core.commentReachesNoOne
+import dev.guzstudio.cac.core.errorPhrase
+import dev.guzstudio.cac.core.maxAttachmentBytes
+import dev.guzstudio.cac.data.CoreRepository
+import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.cac_core.MentionPerson
+import uniffi.cac_core.TaskSheet
+
+/** The bytes of what was picked, and its name. One byte over the limit is enough for the core to say no. */
+private suspend fun read(context: Context, uri: Uri, limit: Long): Pair<String, ByteArray>? = withContext(Dispatchers.IO) {
+    runCatching {
+        val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { row ->
+            if (row.moveToFirst()) row.getString(0) else null
+        } ?: uri.lastPathSegment ?: "file"
+        val bytes = ByteArrayOutputStream()
+        context.contentResolver.openInputStream(uri)!!.use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (bytes.size() <= limit) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                bytes.write(buffer, 0, count)
+            }
+        }
+        name to bytes.toByteArray()
+    }.getOrNull()
+}
+
+/**
+ * The comment box, fixed under the task: on the web it is in the middle of the
+ * page, and on a phone that is several screens of scrolling away.
+ *
+ * What is written is kept by the core for [owner] until it is sent.
+ */
+@Composable
+internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: String, sheet: TaskSheet, tell: (String) -> Unit) {
+    val texts = LocalTexts.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+    var internal by rememberSaveable { mutableStateOf(false) }
+    var sending by remember { mutableStateOf(false) }
+    var uploading by remember { mutableStateOf(false) }
+    var attaching by rememberSaveable { mutableStateOf(false) }
+    val reallyInternal = sheet.clientReads && internal
+
+    fun write(next: TextFieldValue) {
+        val changed = next.text != field.text
+        field = next
+        if (changed) scope.launch { repository.core().keepCommentDraft(owner, taskId, next.text) }
+    }
+
+    LaunchedEffect(taskId) {
+        if (field.text.isEmpty()) repository.core().commentDraft(taskId)?.let { field = TextFieldValue(it, TextRange(it.length)) }
+    }
+
+    val offered by produceState(emptyList<MentionPerson>(), field.text, field.selection, reallyInternal) {
+        value = if (field.selection.collapsed) repository.core().taskMentions(field.text, field.selection.start.toUInt(), reallyInternal) else emptyList()
+    }
+
+    fun upload(uri: Uri?) {
+        if (uri == null) return
+        uploading = true
+        scope.launch {
+            try {
+                val picked = read(context, uri, maxAttachmentBytes().toLong())
+                if (picked == null) {
+                    tell(texts["work:task.errOpenFile"])
+                    return@launch
+                }
+                val citation = repository.core().attachToTask(picked.first, picked.second) ?: return@launch
+                val before = field.text
+                val joined = if (before.isEmpty() || before.endsWith('\n')) before + citation else "$before\n$citation"
+                write(TextFieldValue(joined, TextRange(joined.length)))
+            } catch (error: CacException) {
+                tell(errorPhrase(texts.locale, error, "errors:fallback.generic"))
+            } finally {
+                uploading = false
+            }
+        }
+    }
+
+    val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia(), ::upload)
+    val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), ::upload)
+
+    fun send() {
+        val body = field.text
+        if (body.isBlank() || sending) return
+        sending = true
+        scope.launch {
+            try {
+                repository.core().addTaskComment(body, reallyInternal)
+                // What was typed while it was going stays.
+                if (field.text == body) write(TextFieldValue())
+            } catch (error: CacException) {
+                tell(errorPhrase(texts.locale, error, "work:task.errComment"))
+            } finally {
+                sending = false
+            }
+        }
+    }
+
+    val colours = MaterialTheme.colorScheme
+    val quiet = colours.onSurfaceVariant
+    Column(Modifier.fillMaxWidth()) {
+        HorizontalDivider()
+        if (offered.isNotEmpty()) {
+            Column(Modifier.heightIn(max = 196.dp).verticalScroll(rememberScrollState())) {
+                offered.forEach { person ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable(role = Role.Button) {
+                            scope.launch {
+                                repository.core().mentionIn(field.text, field.selection.start.toUInt(), person)?.let {
+                                    write(TextFieldValue(it.text, TextRange(it.cursor.toInt())))
+                                }
+                            }
+                        }.heightIn(min = 48.dp).padding(horizontal = 16.dp),
+                        Arrangement.spacedBy(8.dp),
+                        Alignment.CenterVertically,
+                    ) {
+                        Text(person.name, style = MaterialTheme.typography.bodyMedium)
+                        Text("@${person.username}", style = MaterialTheme.typography.bodySmall, color = quiet)
+                    }
+                }
+            }
+            HorizontalDivider()
+        }
+        if (commentReachesNoOne(sheet.clientReads, sheet.noReporter, internal) && field.text.isNotEmpty()) {
+            val warning = LocalPalette.current.warning
+            Text(
+                texts["common:crash.noReporter"],
+                Modifier.fillMaxWidth().background(warning.copy(alpha = 0.12f)).padding(horizontal = 16.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        if (sheet.clientReads) {
+            Row(
+                Modifier.fillMaxWidth().toggleable(internal, role = Role.Switch) { internal = it }.heightIn(min = 48.dp).padding(horizontal = 16.dp),
+                Arrangement.spacedBy(8.dp),
+                Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (internal) texts["work:task.onlyTeamWillSee"] else texts["work:task.theClientReads"],
+                    Modifier.weight(1f),
+                    quiet,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(texts["work:task.internalNote"], style = MaterialTheme.typography.labelMedium)
+                Switch(internal, null)
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.Bottom) {
+            IconButton({ attaching = true }, enabled = !uploading) {
+                if (uploading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                else Icon(painterResource(R.drawable.ic_paperclip), texts["common:editor.attachFile"], Modifier.size(22.dp), quiet)
+            }
+            val placeholder = texts[commentPlaceholder(sheet.clientReads, internal)]
+            BasicTextField(
+                value = field,
+                onValueChange = ::write,
+                modifier = Modifier.weight(1f).testTag("comment").semantics { contentDescription = placeholder },
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colours.onSurface),
+                cursorBrush = SolidColor(colours.primary),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                maxLines = 6,
+            ) { inner ->
+                androidx.compose.foundation.layout.Box(
+                    Modifier.heightIn(min = 48.dp).border(1.dp, colours.outline, ControlShape).padding(horizontal = 12.dp, vertical = 12.dp),
+                    Alignment.CenterStart,
+                ) {
+                    if (field.text.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = quiet, maxLines = 2)
+                    inner()
+                }
+            }
+            val ready = field.text.isNotBlank() && !sending
+            IconButton(::send, enabled = ready, colors = IconButtonDefaults.iconButtonColors(contentColor = colours.primary)) {
+                if (sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                else Icon(
+                    painterResource(R.drawable.ic_send),
+                    if (reallyInternal) texts["work:task.commentInternally"] else texts["work:task.comment"],
+                    Modifier.size(22.dp),
+                )
+            }
+        }
+    }
+
+    if (attaching) {
+        Sheet(onDismiss = { attaching = false }) {
+            ActionRow(R.drawable.ic_image, texts.resource(R.string.attach_photo)) {
+                attaching = false
+                photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+            }
+            ActionRow(R.drawable.ic_file, texts.resource(R.string.attach_file)) {
+                attaching = false
+                file.launch(arrayOf("*/*"))
+            }
+            androidx.compose.foundation.layout.Spacer(Modifier.size(24.dp))
+        }
+    }
+}
+
+/** A line of a sheet that does something. */
+@Composable
+internal fun ActionRow(icon: Int, name: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp).clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 10.dp),
+        Arrangement.spacedBy(12.dp),
+        Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(icon), null, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(name, style = MaterialTheme.typography.bodyMedium)
+    }
+}
