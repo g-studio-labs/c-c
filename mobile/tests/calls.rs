@@ -97,7 +97,7 @@ impl CallEngine for Engine {
 fn in_a_phone(engine: Arc<Engine>) -> (tokio::runtime::Runtime, MockServer, Phone, Arc<CacCore>) {
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
     let server = runtime.block_on(MockServer::start());
-    let pass = json!({ "url": "wss://rtc.test", "token": "pass-1", "room": "voice:s1", "orgId": "o1", "spaceName": "Product" });
+    let pass = json!({ "url": "wss://rtc.test", "token": "pass-1", "room": "voice:s1", "orgId": "o1", "spaceName": "Product", "sessionId": "cs1" });
     runtime.block_on(
         Mock::given(method("POST"))
             .and(path("/api/v1/task-spaces/s1/voice/token"))
@@ -193,4 +193,22 @@ fn a_colleague_is_rung_into_the_room_and_can_be_left_alone() {
     assert!(core.call(Locale::En).state.outgoing.is_none());
     let sent: Vec<String> = runtime.block_on(server.received_requests()).unwrap().iter().filter(|request| request.url.path().contains("/voice/ring")).map(|request| format!("{} {}", request.method, request.url.path())).collect();
     assert_eq!(sent, ["POST /api/v1/task-spaces/s1/voice/ring", "DELETE /api/v1/task-spaces/s1/voice/ring/u2"]);
+}
+
+/// Catches: what is typed in the call chat never leaving the phone.
+#[test]
+fn what_is_said_in_the_call_chat_reaches_the_server() {
+    let (runtime, server, _phone, core) = in_a_phone(Arc::new(Engine::default()));
+    runtime.block_on(
+        Mock::given(method("POST"))
+            .and(path("/api/v1/call-sessions/cs1/messages"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": {} })))
+            .mount(&server),
+    );
+    block_on(core.join_channel_call("s1".into()));
+
+    block_on(core.send_call_chat("  From the phone ".into())).unwrap();
+
+    let sent: Vec<serde_json::Value> = runtime.block_on(server.received_requests()).unwrap().iter().filter(|request| request.url.path().ends_with("/messages") && request.method.as_str() == "POST").map(|request| request.body_json().unwrap()).collect();
+    assert_eq!(sent, [json!({ "body": "From the phone" })]);
 }
