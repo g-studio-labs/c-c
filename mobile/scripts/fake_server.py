@@ -363,6 +363,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         if url.path != "/api/v1/tasks/" and self.task_route("GET"):
             return
+        if url.path == "/api/v1/auth/tokens":
+            return self.ok([
+                {"id": "t1", "name": "Claude Code", "preview": "cac_ab12", "scopes": ["tasks:write", "docs:write"], "createdAt": "2026-10-02T12:00:00Z", "lastUsedAt": "2026-12-20T12:00:00Z"},
+                {"id": "t2", "name": "Reading only", "preview": "cac_cd34", "scopes": [], "createdAt": "2026-11-05T12:00:00Z"},
+            ])
         if url.path == "/api/v1/notifications/preferences":
             return self.ok(PREFS)
         if url.path == "/api/v1/auth/me":

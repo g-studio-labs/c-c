@@ -28,7 +28,15 @@ fn the_people_of_the_organization_are_listed() {
         runtime.block_on(Mock::given(method("GET")).and(path(route)).respond_with(ok(body)).mount(&server));
     }
 
+    let projects = json!([
+        { "id": "r1", "name": "Shop", "orgId": "o1", "isActive": false, "rateLimitPerHour": 60, "rateLimitPerReporterPerHour": 5 },
+        { "id": "r2", "name": "Elsewhere", "orgId": "o2", "isActive": true },
+    ]);
+    runtime.block_on(Mock::given(method("GET")).and(path("/api/v1/report-projects/")).respond_with(ok(projects)).mount(&server));
+
     let view = block_on(core.org_view("".into(), Locale::En));
+    assert_eq!(view.integrations.iter().map(|one| (one.name.as_str(), one.status.as_str())).collect::<Vec<_>>(), [("Shop", "paused")]);
+    assert!(view.integrations[0].limits.starts_with("60/h"));
     assert_eq!((view.name.as_str(), view.can_manage, view.problem.as_deref()), ("Demo", true, None));
     assert_eq!(view.members.iter().map(|one| (one.name.as_str(), one.me)).collect::<Vec<_>>(), [("Ana Ruiz", true), ("new@example.test", false)]);
     assert!(!view.members[1].detail.contains("pending-"));

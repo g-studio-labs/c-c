@@ -355,3 +355,7 @@ invitations to oneself. `problem` set means a list could not be read: keep the
 previous one on screen. `add_org_member` answers `Invited` when the server asks
 for consent. `create_org_account` and `resend_org_account_link` return an
 `AccountNotice`; `ShowLink` means the mail did not leave.
+
+Both screens also list, read-only, what is managed from the desktop:
+`personal_tokens(locale)` (never a token value) and `OrgView.integrations`
+(never an ingest key).

@@ -18,9 +18,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -36,6 +38,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.guzstudio.cac.core.CacException
 import uniffi.cac_core.PrefRow
+import dev.guzstudio.cac.core.TokenRow
 import dev.guzstudio.cac.core.checkNewPassword
 import dev.guzstudio.cac.core.errorPhrase
 import dev.guzstudio.cac.data.CoreRepository
@@ -60,6 +63,39 @@ internal fun AccountScreen(repository: CoreRepository, stage: Stage.Inside, onBa
             Language(repository, stage.session.locale.orEmpty())
             HorizontalDivider()
             Notifications(repository)
+            HorizontalDivider()
+            Tokens(repository)
+        }
+    }
+}
+
+/** One's own tokens, to look at: they are made and revoked from the desktop. */
+@Composable
+private fun Tokens(repository: CoreRepository) {
+    val texts = LocalTexts.current
+    var rows by remember { mutableStateOf<List<TokenRow>?>(null) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(texts.locale, attempt) {
+        try {
+            rows = repository.core().personalTokens(texts.locale)
+            failure = null
+        } catch (error: CacException) {
+            failure = errorPhrase(texts.locale, error, "common:misc.errSave")
+        }
+    }
+    Section(texts["common:admin.connectClaude"])
+    Hint(texts["common:admin.connectLead"])
+    failure?.let {
+        Hint(it, true)
+        TextButton({ attempt++ }) { Text(texts["nav:updater.retry"]) }
+    }
+    if (rows?.isEmpty() == true) Hint(texts["common:admin.noTokens"])
+    rows?.forEach { token ->
+        Column {
+            Text("${token.name} · ${token.preview}…", style = MaterialTheme.typography.bodyMedium)
+            Hint(token.scopes)
+            Hint(token.dates)
         }
     }
 }

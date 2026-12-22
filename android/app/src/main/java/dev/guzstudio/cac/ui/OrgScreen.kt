@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import uniffi.cac_core.AccountNotice
 import dev.guzstudio.cac.core.CacCore
 import dev.guzstudio.cac.core.CacException
+import dev.guzstudio.cac.core.OrgIntegrationRow
 import dev.guzstudio.cac.core.OrgInviteRow
 import dev.guzstudio.cac.core.OrgMemberRow
 import dev.guzstudio.cac.core.OrgRole
@@ -129,7 +130,23 @@ internal fun OrgScreen(repository: CoreRepository, onBack: () -> Unit) {
                 link?.let { Link(it) }
                 HorizontalDivider()
                 Sent(now.sent, actions, ::ask)
+                HorizontalDivider()
+                Integrations(now.integrations)
             }
+        }
+    }
+}
+
+/** The report projects, to look at: they are wired and paused from the desktop. */
+@Composable
+private fun Integrations(integrations: List<OrgIntegrationRow>) {
+    val texts = LocalTexts.current
+    Heading(texts["org:reportProjects"])
+    if (integrations.isEmpty()) Note(texts["org:nothingWired"])
+    integrations.forEach { project ->
+        Column {
+            Text(project.name, style = MaterialTheme.typography.bodyMedium)
+            Note("${project.status} · ${project.limits}")
         }
     }
 }

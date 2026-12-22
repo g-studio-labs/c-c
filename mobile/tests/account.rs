@@ -6,7 +6,7 @@ use cac_core::PrefKey;
 use cac_core::{Gate, Locale};
 use pollster::block_on;
 use serde_json::json;
-use support::{ok, signed_in};
+use support::{ok, signed_in, WHEN};
 use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
@@ -55,4 +55,22 @@ fn a_notification_switch_moves_only_when_the_server_takes_it() {
     assert!(dms(&block_on(core.notification_prefs(Locale::En))));
     assert!(!dms(&block_on(core.toggle_notification(PrefKey::Dms, Locale::En)).unwrap()));
     assert!(block_on(core.toggle_notification(PrefKey::Dms, Locale::En)).is_err());
+}
+
+/// Catches: a token without permissions that reads as if it had some, a scope
+/// shown by its id, and a last use that was never one.
+#[test]
+fn the_tokens_say_what_they_can_do() {
+    let (runtime, server, core) = signed_in();
+    let tokens = json!([
+        { "id": "t1", "name": "Laptop", "preview": "cac_ab12", "scopes": ["tasks:write"], "createdAt": WHEN, "lastUsedAt": WHEN },
+        { "id": "t2", "name": "Reader", "preview": "cac_cd34", "scopes": [], "createdAt": WHEN },
+    ]);
+    runtime.block_on(Mock::given(method("GET")).and(path("/api/v1/auth/tokens")).respond_with(ok(tokens)).mount(&server));
+
+    let rows = block_on(core.personal_tokens(Locale::En)).unwrap();
+    assert!(!rows[0].scopes.contains("tasks:write") && !rows[0].scopes.is_empty());
+    assert!(rows[1].scopes.contains("only read"));
+    assert!(rows[1].dates.to_lowercase().contains("never"));
+    assert!(!rows[0].dates.to_lowercase().contains("never"));
 }

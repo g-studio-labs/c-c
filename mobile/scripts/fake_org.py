@@ -18,11 +18,19 @@ OWN = {"u6"}
 NAMES = {"u4": "lucia", "u5": "marco", "u6": "jorge"}
 
 
+PROJECTS = [
+    {"id": "r1", "orgId": "o1", "name": "Shop front", "isActive": True, "rateLimitPerHour": 60, "rateLimitPerReporterPerHour": 5},
+    {"id": "r2", "orgId": "o1", "name": "Old kiosk", "isActive": False, "rateLimitPerHour": 20, "rateLimitPerReporterPerHour": 2},
+]
+
+
 def get(handler, path):
     if path == "/api/v1/organizations/o1/members":
         handler.ok(MEMBERS)
     elif path == "/api/v1/organizations/o1/invitations":
         handler.ok(SENT)
+    elif path == "/api/v1/report-projects/":
+        handler.ok(PROJECTS)
     elif path == "/api/v1/invitations/":
         handler.ok(RECEIVED)
     else:

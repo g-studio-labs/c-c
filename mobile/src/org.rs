@@ -3,7 +3,7 @@
 //! (`org_admin`). No se guarda nada: cada lectura va al servidor.
 
 use cac_core::{
-    account_notice, can_manage_org, error_phrase, invitation_deadline, member_face, members_matching, org_summary, text, valid_email, AccountNotice, AddOutcome, ApiError, Core, Invitation, Locale, OrgMember, Organization, PersonHit,
+    account_notice, can_manage_org, error_phrase, invitation_deadline, member_face, members_matching, org_summary, text, text_with, valid_email, AccountNotice, AddOutcome, ApiError, Core, Invitation, Locale, OrgMember, Organization, PersonHit, ReportProject,
     ORG_ROLES,
 };
 
@@ -40,6 +40,16 @@ pub struct OrgInviteRow {
     pub expired: bool,
 }
 
+/// Un proyecto de reportes, sin su llave ni nada que la dé.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct OrgIntegrationRow {
+    pub id: String,
+    pub name: String,
+    pub active: bool,
+    pub status: String,
+    pub limits: String,
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct OrgView {
     pub name: String,
@@ -49,6 +59,7 @@ pub struct OrgView {
     pub members: Vec<OrgMemberRow>,
     pub sent: Vec<OrgInviteRow>,
     pub received: Vec<OrgInviteRow>,
+    pub integrations: Vec<OrgIntegrationRow>,
     /// No se pudo leer: una lista vacía no quiere decir que no haya nadie.
     pub problem: Option<String>,
 }
@@ -75,6 +86,18 @@ fn member_row(member: &OrgMember, me: &str, locale: Locale) -> OrgMemberRow {
 fn invite_row(invitation: &Invitation, who: String, locale: Locale) -> OrgInviteRow {
     let (expired, deadline) = invitation_deadline(invitation.expires_at.as_deref(), &chrono::Local::now(), locale);
     OrgInviteRow { id: invitation.id.clone(), who, invited_by: invitation.invited_by.clone(), role_label: role_label(&invitation.role, locale), deadline, expired }
+}
+
+fn integration_row(project: &ReportProject, locale: Locale) -> OrgIntegrationRow {
+    let per_hour = project.rate_limit_per_hour.to_string();
+    let per_reporter = project.rate_limit_per_reporter_per_hour.to_string();
+    OrgIntegrationRow {
+        id: project.id.clone(),
+        name: project.name.clone(),
+        active: project.is_active,
+        status: text(locale, if project.is_active { "org:active" } else { "org:paused" }),
+        limits: text_with(locale, "org:limitsLine", &[("perHour", &per_hour), ("perReporter", &per_reporter)]),
+    }
 }
 
 fn current(core: &Core) -> Option<Organization> {
@@ -114,6 +137,7 @@ impl CacCore {
                 members: Vec::new(),
                 sent: Vec::new(),
                 received: Vec::new(),
+                integrations: Vec::new(),
                 problem: None,
             };
             let failed = |error: ApiError| Some(error_phrase(locale, &error, Some("org:errLoad")));
@@ -130,6 +154,10 @@ impl CacCore {
             if can_manage {
                 match core.orgs().sent_invitations(&org.id).await {
                     Ok(sent) => view.sent = sent.iter().map(|one| invite_row(one, one.invited_user.clone().unwrap_or_default(), locale)).collect(),
+                    Err(error) => view.problem = failed(error),
+                }
+                match core.orgs().integrations(&org.id).await {
+                    Ok(projects) => view.integrations = projects.iter().map(|project| integration_row(project, locale)).collect(),
                     Err(error) => view.problem = failed(error),
                 }
             }
