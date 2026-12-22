@@ -31,6 +31,7 @@ final class CoreStore {
     func appIs(visible: Bool) {
         self.visible = visible
         if visible { backgroundTime.release() }
+        if visible, stage == .locked { start() }
         read()
     }
 
