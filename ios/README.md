@@ -29,9 +29,10 @@ task screen paints is a `TaskPage`, never `store.task` read by hand. A screen on
 top of a tab is a case of `Route`. `Prose` draws any markdown of cac: it only
 needs what to do with a link and with a picture.
 
-What someone is writing lives in a `CommentBox`, one per person and task, and
-outlives the screen. `Data/CommentDrafts.swift` is the only place that touches the
-core's drafts.
+What someone is writing, who will read it and whether it is on its way live in the
+core, one per person and task. `CommentBox` is only what the screen shows of it:
+it reads it again every time the core gives notice. `Data/CommentDrafts.swift` is
+the only place that touches the core's drafts.
 
 The session lives in the Keychain, which iOS keeps when the app is deleted: if
 it is installed again on the same phone, whoever was in is still in.
