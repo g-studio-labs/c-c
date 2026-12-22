@@ -77,6 +77,7 @@ pub mod platform;
 pub mod platform;
 pub(crate) mod person;
 mod drafts;
+mod saved_drafts;
 pub use drafts::CommentDraft;
 mod kept_writing;
 pub mod pkce;
@@ -346,6 +347,8 @@ pub struct Config {
     pub browser_sign_in_for: Duration,
     /// Poll interval for provisioning requests while the Provisioning tab is open.
     pub provision_poll_every: Duration,
+    /// Cuánto se agrupan las teclas antes de guardar un borrador en disco.
+    pub draft_save_every: Duration,
 }
 
 impl Config {
@@ -364,6 +367,7 @@ impl Config {
             stats_every: Duration::from_secs(5),
             browser_sign_in_for: Duration::from_secs(10 * 60),
             provision_poll_every: Duration::from_secs(5),
+            draft_save_every: Duration::from_secs(1),
         }
     }
 }

@@ -6,8 +6,9 @@
 //! un envío que queda en duda (sin red, un 5xx, la sesión caducada a mitad) se
 //! apunta, y antes de repetirlo se mira si ya está en la conversación.
 //!
-//! Los borradores son de la persona: viven en memoria, se apartan si su
-//! sesión termina y sólo vuelven con ella (`kept_writing`).
+//! Los borradores son de la persona: se apartan si su sesión termina, sólo
+//! vuelven con ella (`kept_writing`) y sobreviven a que se cierre la app
+//! (`saved_drafts`).
 
 use serde::{Deserialize, Serialize};
 
@@ -31,7 +32,7 @@ pub struct ChatDraft {
     pub uploading: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DraftData {
     text: String,
     reply_to: Option<String>,
@@ -39,7 +40,7 @@ pub(crate) struct DraftData {
     attempt: Option<Attempt>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Editing {
     message_id: String,
     /// Lo que se estaba escribiendo antes de ponerse a corregir.
@@ -47,7 +48,7 @@ struct Editing {
     aside_reply: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Attempt {
     body: String,
     /// El `createdAt` del mensaje más nuevo que había al mandarlo: sólo uno
@@ -56,6 +57,11 @@ struct Attempt {
 }
 
 impl DraftData {
+    /// Lo que ocupa su texto, contando lo apartado mientras se corrige.
+    pub(crate) fn bytes(&self) -> usize {
+        self.text.len() + self.edit.as_ref().map_or(0, |edit| edit.aside_text.len()) + self.attempt.as_ref().map_or(0, |attempt| attempt.body.len())
+    }
+
     fn is_empty(&self) -> bool {
         self.text.is_empty() && self.reply_to.is_none() && self.edit.is_none()
     }
@@ -103,6 +109,8 @@ impl Chat {
         if draft.is_empty() {
             data.drafts.remove(&conversation);
         }
+        drop(data);
+        self.core.drafts_changed();
     }
 
     pub fn write_draft(&self, conversation: Conversation, text: String) {
@@ -167,6 +175,9 @@ impl Chat {
         let since = self.newest_of(&conversation);
         if let Some(since) = since {
             self.change_draft(conversation.clone(), |draft| draft.attempt = Some(Attempt { body, since }));
+            // Antes de mandar: si la app muere a mitad, al volver se mira si
+            // llegó en vez de publicarlo otra vez.
+            self.core.flush_drafts();
         }
         let result = self.send(conversation.clone(), draft.text, draft.reply_to).await;
         if result.as_ref().is_err_and(|error| !in_doubt(error)) {

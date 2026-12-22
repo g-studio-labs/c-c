@@ -66,6 +66,7 @@ struct Rig {
     /// Por donde habla el core: deja pasar todo, y retiene lo que una
     /// prueba ate a una [`Gate`].
     _proxy: GatedProxy,
+    storage: Arc<MemoryStorage>,
     core: Core,
     recorder: Arc<Recorder>,
     /// Lo que el servidor cuenta sin leer en el canal `a`: tres, hasta que
@@ -112,7 +113,8 @@ async fn rig_with(role: &str) -> Rig {
     let recorder = Arc::new(Recorder::default());
     let mut config = Config::new(proxy.uri());
     config.stream_backoff = Duration::from_millis(40);
-    let core = Core::new(config, Arc::new(MemoryStorage::default()), recorder.clone()).unwrap();
+    let storage = Arc::new(MemoryStorage::default());
+    let core = Core::new(config, storage.clone(), recorder.clone()).unwrap();
     let ana = serde_json::from_value(json!({ "id": "u1", "username": "ana", "name": "Ana Ruiz" })).unwrap();
     core.sign_in(ana, "access".into(), "refresh".into()).unwrap();
 
@@ -163,7 +165,7 @@ async fn rig_with(role: &str) -> Rig {
         .mount(&server)
         .await;
     post("/api/v1/task-spaces/b/chat/read").respond_with(ok(json!(null))).mount(&server).await;
-    Rig { server, _proxy: proxy, core, recorder, unread_a, read_c1, held_counts }
+    Rig { server, _proxy: proxy, storage, core, recorder, unread_a, read_c1, held_counts }
 }
 
 fn at(second: i64) -> DateTime<FixedOffset> {
@@ -2047,4 +2049,79 @@ async fn what_did_not_arrive_is_listed_until_it_does() {
     assert_eq!(chat.unsent(), [channel("a")]);
     chat.send_draft(channel("a")).await.unwrap();
     assert!(chat.unsent().is_empty());
+}
+
+/// El sistema cierra la app y se vuelve a abrir, con la conversación delante.
+async fn reopened(rig: &Rig) -> Core {
+    rig.core.flush_drafts();
+    let core = Core::new(Config::new(rig._proxy.uri()), rig.storage.clone(), Arc::new(Recorder::default())).unwrap();
+    core.open_workspace().await;
+    core.stream().stop();
+    core.comms().enter();
+    assert!(core.comms().select(channel("a")));
+    core.chat().follow().await;
+    core
+}
+
+/// Roturas que atrapa: perder el mensaje a medias, a quién contestaba o la
+/// corrección abierta al cerrar la app; que salir a mano lo deje en el aparato.
+#[tokio::test]
+async fn a_message_half_written_survives_the_app_being_closed() {
+    let (rig, _talk) = drafting().await;
+    let chat = rig.core.chat();
+    chat.write_draft(channel("a"), "a medias".into());
+    chat.draft_reply(channel("a"), Some("m1".into()));
+    chat.write_draft(channel("b"), "para diseño".into());
+    chat.start_edit(channel("a"), "m2".into());
+    // Sin que la app avise de que se va: teclear basta para que llegue.
+    until("the drafts reach the disk", || rig.storage.get("drafts-u1").is_some_and(|saved| saved.contains("para diseño"))).await;
+    rig.core.stream().stop();
+
+    let core = reopened(&rig).await;
+    assert_eq!(core.chat().draft(&channel("a")).editing.as_deref(), Some("m2"));
+    core.chat().cancel_edit(channel("a"));
+    let draft = core.chat().draft(&channel("a"));
+    assert_eq!((draft.text.as_str(), draft.reply_to.as_deref()), ("a medias", Some("m1")));
+    assert_eq!(core.chat().draft(&channel("b")).text, "para diseño");
+
+    post("/api/v1/auth/logout").respond_with(ok(json!({}))).mount(&rig.server).await;
+    core.logout().await;
+    assert_eq!(rig.storage.get("drafts-u1"), None);
+}
+
+/// El envío quedó en duda y la app se cerró antes de saber.
+///
+/// Rotura que atrapa: publicarlo otra vez al reintentar tras reabrir.
+#[tokio::test]
+async fn a_doubtful_send_is_not_published_twice_after_reopening() {
+    let (rig, talk) = drafting().await;
+    let kept = talk.clone();
+    let disk = rig.storage.clone();
+    let on_arrival = Arc::new(Mutex::new(String::new()));
+    let seen = on_arrival.clone();
+    post(CHAT_A)
+        .respond_with(move |_: &Request| {
+            *seen.lock().unwrap() = disk.get("drafts-u1").unwrap_or_default();
+            let mut written = line("w9", "u1", "una vez", 60);
+            written["authorName"] = json!("Ana Ruiz");
+            kept.lock().unwrap().push(written);
+            failed_post(502)
+        })
+        .mount(&rig.server)
+        .await;
+    rig.core.chat().write_draft(channel("a"), "una vez".into());
+    assert!(rig.core.chat().send_draft(channel("a")).await.is_err());
+    // El proceso puede morir con la petición en camino.
+    assert!(on_arrival.lock().unwrap().contains("attempt\":{"), "el intento estaba en disco antes de llegar al servidor");
+    rig.core.stream().stop();
+    let core = Core::new(Config::new(rig._proxy.uri()), rig.storage.clone(), Arc::new(Recorder::default())).unwrap();
+    core.open_workspace().await;
+    core.stream().stop();
+    core.comms().enter();
+    assert!(core.comms().select(channel("a")));
+    core.chat().follow().await;
+
+    core.chat().send_draft(channel("a")).await.unwrap();
+    assert_eq!(hits(&rig.server, "POST", CHAT_A).await, 1);
+    assert_eq!(core.chat().draft(&channel("a")), cac_core::ChatDraft::default());
 }

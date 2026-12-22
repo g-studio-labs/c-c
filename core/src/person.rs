@@ -41,6 +41,10 @@ pub(crate) struct Person {
     /// `MyWork::load_brief`.
     pub(crate) brief_asked_on: Mutex<Option<chrono::NaiveDate>>,
     pub(crate) orgs: Mutex<OrgsState>,
+    /// Lo último que se sabe que hay en disco de sus borradores.
+    pub(crate) written: Mutex<Option<crate::saved_drafts::Record>>,
+    /// Ya hay una escritura de borradores esperando su turno.
+    pub(crate) saving_drafts: AtomicBool,
     /// Ya hay quien está volviendo a pedir las organizaciones.
     pub(crate) healing_orgs: AtomicBool,
     pub(crate) org_skills: Mutex<org_skills::OrgSkillsState>,
