@@ -15,9 +15,8 @@ struct ScopeArea: Equatable {
     let name: String
     let places: [Place]
 
-    /// Sin la sala general, que no tiene tareas.
     static func all(in tree: TreeState, wholeSpace: String) -> [ScopeArea] {
-        tree.spaces.filter { $0.kind != "general" }.map { space in
+        tree.spaces.map { space in
             let whole = Place(label: wholeSpace, scope: WorkScope(kind: .space, id: space.id, name: space.name, orgId: tree.orgId))
             let lists = places(space.lists, in: "", of: tree) + space.folders.flatMap { places($0, in: "", of: tree) }
             return ScopeArea(id: space.id, name: space.name, places: [whole] + lists)

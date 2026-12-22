@@ -10,11 +10,10 @@ struct ScopeAreasTests {
                     "s1", "Diseño",
                     folders: [.named("f1", "Clientes", folders: [.named("f2", "México", lists: ["l2"])], lists: ["l1"])]),
                 .named("s2", "Operations", lists: ["l3"]),
-                .named("s0", "General", kind: "general"),
             ], orgId: "o1", loading: false, error: nil, docMarks: [:], decided: [:]),
         wholeSpace: "Whole")
 
-    /// Atrapa: una lista dentro de una carpeta que no se puede elegir, y la sala general, que no tiene tareas.
+    /// Atrapa: una lista dentro de una carpeta que no se puede elegir.
     @Test
     func everySpaceAndEveryListIsThere() {
         #expect(areas.map(\.name) == ["Diseño", "Operations"])
@@ -44,11 +43,11 @@ struct ScopeAreasTests {
 }
 
 extension SpaceTree {
-    fileprivate static func named(_ id: String, _ name: String, kind: String? = nil, folders: [FolderTree] = [], lists: [String] = [])
+    fileprivate static func named(_ id: String, _ name: String, folders: [FolderTree] = [], lists: [String] = [])
         -> SpaceTree
     {
         SpaceTree(
-            id: id, key: nil, orgId: "o1", name: name, color: "", projectId: nil, kind: kind, folders: folders,
+            id: id, key: nil, orgId: "o1", name: name, color: "", projectId: nil, kind: nil, folders: folders,
             lists: lists.map(ListSummary.named), people: [])
     }
 }
