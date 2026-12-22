@@ -201,6 +201,10 @@ one that the next screen forgets.
   While `uploading` names a file there is no sending, and while `sending` there
   is no attaching. `failed` means it did not arrive: say so with a retry, and
   `unsentComments()` lists those tasks to say it from any other screen.
+- `openTask(written:)` answers `nil` only when the server says there is no such
+  task; it **throws** when a ref could not be asked about (offline, 5xx): show
+  that with a retry, not «not found».
+- `safeFileName(name:)` before writing a downloaded file: its uploader named it.
 - Files: `taskFile(attachmentId:)` downloads with the session, `linkedTaskFile`
   says whether a link in a text is one of them, `attachToComment` uploads and
   cites it in the draft, `maxAttachmentBytes()`.

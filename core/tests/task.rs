@@ -2124,3 +2124,23 @@ async fn a_queued_change_stays_on_its_task() {
     assert_eq!(rig.core.tasks().state().task_id.as_deref(), Some("t2"));
     assert!(requests_to(&rig.server, "PATCH", "/tasks/t2").await.is_empty());
 }
+
+/// Un nombre de fuera que no se pudo preguntar no es una tarea que no existe.
+///
+/// Roturas que atrapa: decir «no existe» sin red o con el servidor roto; dar
+/// por error lo que el servidor dice que no hay.
+#[tokio::test]
+async fn a_ref_that_could_not_be_asked_is_not_a_missing_task() {
+    let rig = rig().await;
+    for (name, status) in [("demo-1", 404), ("demo-2", 500)] {
+        Mock::given(method("GET")).and(path(format!("/api/v1/tasks/by-ref/{name}"))).respond_with(ResponseTemplate::new(status)).mount(&rig.server).await;
+    }
+    Mock::given(method("GET")).and(path("/api/v1/tasks/by-ref/demo-3")).respond_with(ok(detail("t3", "Tarea", "pending", "", ""))).mount(&rig.server).await;
+    mount_task(&rig.server, "t3", detail("t3", "Tarea", "pending", "", "")).await;
+    mount_columns(&rig.server).await;
+
+    assert!(matches!(rig.core.tasks().open_written("demo-1").await, Ok(false)));
+    assert!(rig.core.tasks().open_written("demo-2").await.is_err());
+    assert!(matches!(rig.core.tasks().open_written("demo-3").await, Ok(true)));
+    assert_eq!(rig.core.tasks().state().task_id.as_deref(), Some("t3"));
+}

@@ -76,12 +76,13 @@ impl CacCore {
     }
 
     /// Opens a task by its id or by the ref people write (`proteus-12`), and
-    /// answers its id. `None`: there is none by that name. A failure to load it
-    /// shows in `task_view`.
-    pub async fn open_task(&self, written: String) -> Option<String> {
+    /// answers its id. `None`: the server says there is none by that name. An
+    /// error: the ref could not be asked about, which is worth a retry. A
+    /// failure to load the task itself shows in `task_view`.
+    pub async fn open_task(&self, written: String) -> Result<Option<String>, CacError> {
         self.run(move |core| async move {
             let tasks = core.tasks();
-            tasks.open_written(&written).await.then(|| tasks.state().task_id).flatten()
+            Ok(tasks.open_written(&written).await?.then(|| tasks.state().task_id).flatten())
         })
         .await
     }
@@ -231,4 +232,11 @@ mod tests {
         assert_eq!(to_utf16(text, 9), 6);
         assert_eq!(to_utf16(text, text.len()), 10);
     }
+}
+
+/// A file name that cannot leave the folder it is written in. Whoever uploaded
+/// the file chose it, so write nothing under it without this.
+#[uniffi::export]
+pub fn safe_file_name(name: String) -> String {
+    cac_core::safe_file_name(&name)
 }

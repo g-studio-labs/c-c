@@ -41,7 +41,7 @@ import uniffi.cac_core.Locale
 import uniffi.cac_core.TaskSheet
 
 /** The property of the task being changed. */
-internal enum class Editing { STATUS, PRIORITY, DUE, ASSIGNEES }
+internal enum class Editing { STATUS, PRIORITY, DUE, ASSIGNEES, TITLE, DESCRIPTION }
 
 private val Priorities = listOf("urgent", "high", "normal", "low", "none")
 
@@ -106,7 +106,7 @@ internal fun TaskEditor(
                         }
                     }
                 }
-                Editing.DUE -> Unit
+                Editing.DUE, Editing.TITLE, Editing.DESCRIPTION -> Unit
             }
         }
     }
