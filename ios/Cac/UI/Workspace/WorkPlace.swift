@@ -32,6 +32,8 @@ struct WorkPlace: View {
     private var sideBySide: some View {
         NavigationSplitView(columnVisibility: $columns) {
             list(chosen: path.first) { path = [$0] }.navigationSplitViewColumnWidth(min: 320, ideal: 380)
+                // Si no, la franja de las pestañas sale con el fondo del sistema.
+                .containerBackground(Palette.background, for: .navigationSplitView)
         } detail: {
             NavigationStack(path: Binding(get: { Array(path.dropFirst()) }, set: { path = path.prefix(1) + $0 })) {
                 Group {
@@ -47,8 +49,6 @@ struct WorkPlace: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
-        // Si no, la franja de las pestañas sale con el fondo del sistema.
-        .containerBackground(Palette.background, for: .navigationSplitView)
     }
 
     private func list(chosen: Route?, open: @escaping (Route) -> Void) -> some View {
