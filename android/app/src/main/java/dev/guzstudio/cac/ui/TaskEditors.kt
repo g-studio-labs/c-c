@@ -43,7 +43,7 @@ import uniffi.cac_core.TaskSheet
 /** The property of the task being changed. */
 internal enum class Editing { STATUS, PRIORITY, DUE, ASSIGNEES, TITLE, DESCRIPTION }
 
-private val Priorities = listOf("urgent", "high", "normal", "low", "none")
+internal val Priorities = listOf("urgent", "high", "normal", "low", "none")
 
 /**
  * The picker of [editing]. [change] sends a change to the core and says why if
@@ -113,7 +113,7 @@ internal fun TaskEditor(
 }
 
 @Composable
-private fun Heading(text: String) {
+internal fun Heading(text: String) {
     Text(text, Modifier.padding(horizontal = 18.dp, vertical = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
 }
 
@@ -124,7 +124,7 @@ private fun Note(text: String) {
 
 /** One of several; one that cannot be taken says why. */
 @Composable
-private fun Pick(name: String, chosen: Boolean, enabled: Boolean = true, reason: String? = null, onClick: () -> Unit) {
+internal fun Pick(name: String, chosen: Boolean, enabled: Boolean = true, reason: String? = null, onClick: () -> Unit) {
     val colours = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().clickable(enabled, role = Role.RadioButton, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 18.dp, vertical = 8.dp),
@@ -142,7 +142,7 @@ private fun Pick(name: String, chosen: Boolean, enabled: Boolean = true, reason:
 /** The calendar works with days as midnight UTC, which is what a due date is. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DueDialog(day: String?, onDismiss: () -> Unit, onPick: (String?) -> Unit) {
+internal fun DueDialog(day: String?, onDismiss: () -> Unit, onPick: (String?) -> Unit) {
     val texts = LocalTexts.current
     val state = rememberDatePickerState(day?.let { LocalDate.parse(it).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() })
     DatePickerDialog(

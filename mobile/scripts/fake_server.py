@@ -239,7 +239,7 @@ class Handler(BaseHTTPRequestHandler):
         route = urlparse(self.path).path
         if Comms.handles(route):
             return self.write_comms("POST", route)
-        if route.startswith("/api/v1/tasks/") and self.task_route("POST"):
+        if route.startswith(("/api/v1/tasks/", "/api/v1/task-lists/")) and self.task_route("POST"):
             return
         body = self.body()
         if route.startswith("/api/v1/requests/"):
