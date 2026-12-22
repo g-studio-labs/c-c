@@ -143,7 +143,7 @@ pub struct NewTask {
     pub status_id: Option<String>,
 }
 
-fn refused(code: &str, message: &str) -> ApiError {
+pub(crate) fn refused(code: &str, message: &str) -> ApiError {
     ApiError::Server { status: 0, code: code.to_string(), message: message.to_string() }
 }
 
