@@ -208,7 +208,7 @@ internal fun DocReader(repository: CoreRepository, view: DocView, onBack: () -> 
                     }
                 }
             }
-            if (view.onPage) docPoints(repository, points, texts) { sent++ }
+            if (view.onPage) docPoints(repository, view.pageId.orEmpty(), points, texts) { sent++ }
             if (view.onPage && view.children.isNotEmpty()) {
                 item(key = "children-title") { FooterTitle(texts["work:docs.childPages"]) }
                 items(view.children, key = { "child-${it.id}" }) { child -> FooterLink(child.title) { scope.launch { repository.core().openDocPage(target.id, child.id) } } }
