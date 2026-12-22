@@ -425,7 +425,7 @@ impl RequestsView {
                         this.cards.remove(&code);
                     }
                     Err(error) => {
-                        let said = error_text(cx, &error, "work:requests.errAnswer");
+                        let said = cac_core::send_phrase(crate::lang::locale(cx), &error, "work:requests.errAnswer");
                         this.problems.insert(code, said);
                     }
                 }
