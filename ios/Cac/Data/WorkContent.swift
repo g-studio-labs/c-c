@@ -1,4 +1,5 @@
-/// Lo que dice la lista de «Mi trabajo», todo del core y del mismo momento.
+/// Lo que dice la lista de «Mi trabajo», todo del core. Las filas se leen un
+/// momento después que `ready`; si en medio cambió algo, el core avisa y se lee otra vez.
 struct WorkContent: Equatable {
     /// De qué estado se leyó: el de ahora puede ir ya por delante, y juntarlos
     /// diría de una lista recién llegada lo que se decía mientras cargaba.
