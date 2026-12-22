@@ -18,6 +18,7 @@ on:
     paths:
       - "app/**"
       - "core/**"
+      - "wasm/**"
       - ".github/workflows/app.yml"
   workflow_dispatch:
   workflow_call:
@@ -90,3 +91,54 @@ jobs:
       # antes de que alguien lo descubra montando la app de Android.
       - name: Los tipos se pueden exportar (UniFFI)
         run: cargo check --locked --features uniffi
+
+      # The phones take the core without the servers module.
+      - name: The core stands without the servers module
+        run: cargo check --locked --no-default-features --features uniffi
+
+  # The same core in a browser (`wasm/`). Compiling proves little: a clock or
+  # a `tokio::spawn` compile for wasm and panic when called. So the tests run
+  # inside a Chrome, and two real tabs share a session.
+  web-core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    defaults:
+      run:
+        working-directory: wasm
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./wasm -> target"
+
+      - name: The core compiles for the browser
+        working-directory: core
+        run: cargo check --locked --target wasm32-unknown-unknown --no-default-features
+
+      # Exactly the version of the lock: with another one the package does not
+      # bind.
+      - name: Install wasm-bindgen
+        run: |
+          version="$(grep -A1 'name = "wasm-bindgen"' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')"
+          name="wasm-bindgen-$version-x86_64-unknown-linux-musl"
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$name.tar.gz" | tar xz -C "$RUNNER_TEMP/bin" --strip-components=1
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          echo "$CHROMEWEBDRIVER" >> "$GITHUB_PATH"
+
+      - name: Build the package
+        run: ./build.sh
+
+      # A type the core gives and nobody exports is a name with nothing behind.
+      - name: The generated types are whole
+        run: npx --yes -p typescript@5 tsc --noEmit --strict --target es2022 --lib es2022,dom,esnext.disposable pkg/cac_web.d.ts
+
+      - name: Test in the browser
+        run: ./run-tests.sh

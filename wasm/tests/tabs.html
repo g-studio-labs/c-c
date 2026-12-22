@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>cac-core in a tab</title>
+<script type="module">
+  import init, { CacCore } from "/static/pkg/cac_web.js";
+  await init();
+  window.heard = [];
+  window.core = new CacCore(`${location.origin}/tabs`, (event) => window.heard.push(event));
+</script>

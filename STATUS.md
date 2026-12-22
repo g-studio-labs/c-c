@@ -13,6 +13,12 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**21-dic, el core en el navegador** (command-and-control-725): `cac-core`
+compila y corre en wasm sin el módulo de servidores (feature `servers`), y
+`wasm/` (`cac-web`) lo expone con `wasm-bindgen`: sesión, organizaciones, «Mi
+trabajo», stream y un `request` genérico. La app de React todavía no lo usa: es
+la pieza siguiente.
+
 **7-dic, los backlinks salen de `graph_links`** (command-and-control-685):
 «Referenciado desde» de una página ya no hace un `LIKE '%page=<id>%'` en cada
 lectura; lee las aristas de texto que se escriben al guardar. Las pestañas
