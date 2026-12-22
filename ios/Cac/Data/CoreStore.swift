@@ -39,7 +39,8 @@ final class CoreStore {
 
     func appIs(visible: Bool) {
         self.visible = visible
-        if visible { backgroundTime.release() }
+        // Haya quien haya: también desde una puerta puede haber un token en camino.
+        if visible { backgroundTime.release() } else { backgroundTime.hold() }
         if visible, stage == .locked { start() }
         read()
     }
@@ -88,9 +89,7 @@ final class CoreStore {
                 watch.finishedOpening(visit)
                 read()
             }
-        case .close:
-            backgroundTime.hold()
-            core.stopStream()
+        case .close: core.stopStream()
         case nil: break
         }
     }
