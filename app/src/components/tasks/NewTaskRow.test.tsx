@@ -13,11 +13,8 @@ import { pick } from "@/test-pick";
  */
 
 const createTaskIn = vi.fn();
-vi.mock("@/store/tasks.store", () => ({
-  useTasksStore: (sel: (s: unknown) => unknown) =>
-    sel({
-      createTaskIn,
-      tree: [
+const { store } = vi.hoisted(() => ({ store: { tree: [] as unknown[] } }));
+const TREE = [
         {
           id: "sp-1", name: "Interno", folders: [], color: "#888", orgId: "org-1",
           lists: [{ id: "li-libre", name: "Sin cliente", taskCount: 0 }],
@@ -37,7 +34,12 @@ vi.mock("@/store/tasks.store", () => ({
             { id: "li-otra", name: "Otra", taskCount: 0 },
           ],
         },
-      ],
+];
+vi.mock("@/store/tasks.store", () => ({
+  useTasksStore: (sel: (s: unknown) => unknown) =>
+    sel({
+      createTaskIn,
+      tree: store.tree,
     }),
 }));
 vi.mock("@/store/orgs.store", () => ({
@@ -50,7 +52,10 @@ vi.mock("@/store/people.store", () => ({
 
 const { default: NewTaskRow } = await import("@/components/tasks/NewTaskRow");
 
-beforeEach(() => createTaskIn.mockResolvedValue(undefined));
+beforeEach(() => {
+  store.tree = TREE;
+  createTaskIn.mockResolvedValue(undefined);
+});
 afterEach(() => {
   createTaskIn.mockReset();
   cleanup();
@@ -83,6 +88,15 @@ describe("el composer", () => {
     render(<NewTaskRow onClose={() => {}} />);
     await pick(screen.getByLabelText("Where it goes"), "Hondo / Uno / Dos / Nieta");
     expect(await screen.findByLabelText("Visibility")).toBeTruthy();
+  });
+
+  it("si el árbol se vacía no crea en la lista de antes", () => {
+    const { rerender } = render(<NewTaskRow onClose={() => {}} />);
+    escribirTitulo("Algo");
+    store.tree = [];
+    rerender(<NewTaskRow onClose={() => {}} />);
+    enter();
+    expect(createTaskIn).not.toHaveBeenCalled();
   });
 
   it("sin tocar visibilidad no manda ninguna, para no contradecir al servidor", async () => {

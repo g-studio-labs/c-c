@@ -286,7 +286,13 @@ function Board({
     );
   }
 
-  const channelOfList = findList(tree, activeListId)?.channel;
+  // Who sees a new card. A list that is not in the tree (still loading, or it
+  // failed) is not a list without a client: it is one nobody can vouch for, so
+  // it is asked. Read when needed, not when the column was painted.
+  const mayReachClient = () => {
+    const found = findList(useTasksStore.getState().tree, activeListId);
+    return !found || !!found.channel;
+  };
 
   const columns: KanbanColumn[] = board.statuses.map((s) => ({
     id: s.id,
@@ -300,7 +306,7 @@ function Board({
             title: t("work:board.newTaskTitle"),
             label: t("work:board.newTaskLabel"),
             confirmText: t("work:board.create"),
-            description: channelOfList
+            description: findList(tree, activeListId)?.channel
               ? t("work:board.clientListHint")
               : undefined,
           });
@@ -310,7 +316,7 @@ function Board({
           // publishes to a customer is not something to apply silently on their
           // behalf from a screen that didn't mention it.
           let visibility: ItemVisibility | undefined;
-          if (channelOfList) {
+          if (mayReachClient()) {
             const share = await confirm({
               title: t("work:board.clientSeesTitle"),
               description: t("work:board.clientSeesBody"),

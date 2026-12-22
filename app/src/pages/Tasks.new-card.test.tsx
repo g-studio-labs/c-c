@@ -72,4 +72,14 @@ describe("a new card from the foot of a column", () => {
     fireEvent.click(screen.getByRole("button", { name: "Internal" }));
     await waitFor(() => expect(createTask).toHaveBeenCalledWith("Something", "st-1", "internal"));
   });
+
+  it("asks too when the tree has not arrived", async () => {
+    useTasksStore.setState({ tree: [] } as never);
+    screenOf();
+    fireEvent.click(screen.getByRole("button", { name: /add task/i }));
+    fireEvent.change(await screen.findByRole("textbox", { name: /title|task/i }), { target: { value: "Something" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByText("Can the client see this?")).toBeTruthy();
+    expect(createTask).not.toHaveBeenCalled();
+  });
 });

@@ -115,11 +115,13 @@ export default function NewTaskRow({
 
   const crear = async () => {
     const limpio = title.trim();
-    if (!limpio || !listId || busy) return;
+    // A list that is no longer offered (the tree emptied or changed) cannot be
+    // asked about, so nothing is created in it.
+    if (!limpio || !destino || busy) return;
     setBusy(true);
     try {
       await createTaskIn({
-        listId,
+        listId: destino.id,
         title: limpio,
         priority,
         dueAt: dueAt ? new Date(dueAt).toISOString() : null,

@@ -139,6 +139,30 @@ fn a_folder_in_sight_offers_only_the_lists_under_it() {
 ///
 /// Roturas que atrapa: seguir con la lista de la vista anterior, que ya no se
 /// mira; no tener ninguna elegida al abrir la fila.
+// El canal de un espacio vale para sus listas, también las de sus carpetas.
+#[test]
+fn a_list_in_a_client_space_is_the_clients_too() {
+    let tree: Vec<SpaceTree> = serde_json::from_value(json!([{
+        "id": "s-c", "orgId": "o-1", "name": "Client", "projectId": "p-1",
+        "lists": [{ "id": "l-loose", "name": "Loose", "openCount": 0 }],
+        "folders": [{ "id": "f-1", "name": "Folder", "lists": [{ "id": "l-deep", "name": "Deep", "openCount": 0 }] }]
+    }]))
+    .unwrap();
+    let offered = destinations(&tree, None, None);
+    let clients: Vec<bool> = offered.options.iter().map(|option| option.client).collect();
+    assert_eq!(clients, vec![true, true]);
+}
+
+// Sólo una lista conocida y sin canal se libra de la pregunta.
+#[test]
+fn an_unknown_list_may_reach_a_client() {
+    let offered = destinations(&spaces(), Some("o1"), None);
+    assert!(!offered.may_reach_client("l-a"));
+    assert!(offered.may_reach_client("l-b"));
+    assert!(offered.may_reach_client("l-z"));
+    assert!(Destinations::default().may_reach_client("l-a"));
+}
+
 #[test]
 fn the_list_is_the_wanted_one_or_the_first() {
     let offered = destinations(&spaces(), Some("o1"), None);
