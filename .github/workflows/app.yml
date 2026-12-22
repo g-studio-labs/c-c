@@ -53,6 +53,10 @@ jobs:
       - name: Lint
         run: npx eslint 'src/**/*.{ts,tsx}'
 
+      # Sin `wasm/pkg`, como lo compila quien publica la release del escritorio.
+      - name: The desktop app builds without the web core
+        run: npx vite build
+
       # Las tres zonas y no una. En UTC un fallo de fecha es invisible —el
       # runner está en UTC—, y con una sola zona al oeste un fallo simétrico al
       # revés sigue escondido. Así se vio el 30 que se pintaba en el 29.

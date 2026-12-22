@@ -16,8 +16,9 @@ export default defineConfig(async ({ mode }) => ({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
-      // The core for a browser. It is compiled, not in the repo: `wasm/build.sh`.
-      "cac-web": path.resolve(__dirname, "../wasm/pkg/cac_web.js"),
+      // El core del navegador se compila (`wasm/build.sh`) y no está en el
+      // repo: sólo la web lo lleva. El escritorio tiene que compilar sin él.
+      "cac-web": path.resolve(__dirname, mode === "web" ? "../wasm/pkg/cac_web.js" : "./src/lib/core/no-web.ts"),
     },
   },
 
