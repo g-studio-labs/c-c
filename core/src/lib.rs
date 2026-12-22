@@ -45,6 +45,8 @@ pub mod repo_docs;
 pub mod events;
 pub mod file_crash;
 pub mod goals;
+#[cfg(feature = "markdown")]
+pub mod markdown;
 pub mod message_to;
 pub mod mywork;
 pub mod nav;
