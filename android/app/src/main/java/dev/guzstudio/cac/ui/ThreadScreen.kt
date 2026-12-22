@@ -199,7 +199,7 @@ private fun Header(repository: CoreRepository, view: ThreadView?, onBack: () -> 
         if (title?.direct == true) Box(Modifier.padding(end = 8.dp)) { PresenceDot(title.present, title.seenTitle) }
         Column(Modifier.weight(1f)) {
             Text(title?.title.orEmpty(), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val under = if (title?.direct == true) title.seenTitle else view?.around
+            val under = if (title?.direct == true) title.seenTitle else view?.around?.let { texts["chat:aroundTitle"].replace("{{names}}", it) }
             under?.takeIf(String::isNotBlank)?.let {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     // In a channel the names alone do not say they are around.

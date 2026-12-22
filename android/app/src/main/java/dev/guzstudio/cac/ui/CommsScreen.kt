@@ -1,5 +1,6 @@
 package dev.guzstudio.cac.ui
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -53,11 +55,19 @@ import dev.guzstudio.cac.core.CommsView
 import dev.guzstudio.cac.core.errorPhrase
 import dev.guzstudio.cac.data.CoreRepository
 import dev.guzstudio.cac.data.Stage
+import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.cac_core.CommsRow
 import uniffi.cac_core.Conversation
+
+/** An hour the way this phone writes it: 12 or 24, with its own separators. */
+@Composable
+internal fun phoneTime(millis: Long): String {
+    val context = LocalContext.current
+    return remember(millis, context) { DateFormat.getTimeFormat(context).format(Date(millis)) }
+}
 
 internal fun routeTo(conversation: Conversation): Route.Conversation = when (conversation) {
     is Conversation.Channel -> Route.Conversation("space", conversation.spaceId)
@@ -126,7 +136,11 @@ fun CommsScreen(repository: CoreRepository, stage: Stage.Ready) {
                 } else {
                     val rows = if (directs) panel.directs.rows else panel.channels.rows
                     items(rows, key = { it.conversation.toString() }) { row ->
-                        CommsRowItem(row) { navigator.open(routeTo(row.conversation)) }
+                        val id = when (val of = row.conversation) {
+                            is Conversation.Channel -> of.spaceId
+                            is Conversation.Direct -> of.conversationId
+                        }
+                        CommsRowItem(row, view?.sentAt?.get(id)) { navigator.open(routeTo(row.conversation)) }
                         if (row.setApart) HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                     }
                     when {
@@ -195,7 +209,7 @@ internal fun PresenceDot(present: Boolean, said: String) {
 
 /** The web lets a long preview push the time and the badge out of the screen; here they keep their place. */
 @Composable
-private fun CommsRowItem(row: CommsRow, onClick: () -> Unit) {
+private fun CommsRowItem(row: CommsRow, sentAt: Long?, onClick: () -> Unit) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val unread = row.badge != null
     Row(
@@ -211,7 +225,8 @@ private fun CommsRowItem(row: CommsRow, onClick: () -> Unit) {
         Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(row.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                row.time?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = if (unread) MaterialTheme.colorScheme.primary else quiet) }
+                // The core writes an hour for today's and a day for older ones.
+                row.time?.let { said -> if (sentAt != null && ':' in said) phoneTime(sentAt) else said }?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = if (unread) MaterialTheme.colorScheme.primary else quiet) }
             }
             if (row.preview != null || unread) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

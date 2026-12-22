@@ -12,6 +12,8 @@
 //! Positions in a text are UTF-16 units, which is what Kotlin counts with.
 //! Swift counts them as `String.utf16`.
 
+use std::collections::HashMap;
+
 use cac_core::{
     around_label, edit_pieces, message_body, quote_text, thread_lines, thread_pictures, ChatDraft, CommsPanel, Conversation, ConversationTitle, EditPiece, Locale, MentionEdit, MentionPerson, MessageBody, Person, Picture, SeatedAgent, ThreadLine, ThreadLink,
     ThreadMessage, ThreadPicture, REACTION_EMOJIS,
@@ -29,12 +31,17 @@ pub struct CommsView {
     pub panel: CommsPanel,
     /// Unread messages in all of them, for the tab. `None` while unknown.
     pub unread: Option<i64>,
+    /// When the last line of each conversation was written, in milliseconds,
+    /// by its space or conversation id: a phone writes hours its own way.
+    pub sent_at: HashMap<String, i64>,
 }
 
 /// One message, with what surrounds it already decided.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ThreadRow {
     pub line: ThreadLine,
+    /// When it was written, in milliseconds. `None` if it cannot be read.
+    pub sent_at: Option<i64>,
     /// The text to read, and its pictures and files apart.
     pub body: MessageBody,
     /// The markdown as it was written, for copying.
@@ -155,6 +162,10 @@ fn erase_whole(before: &str, after: String, cursor: u32, base_url: &str) -> Ment
     MentionEdit { text, cursor: from as u32 }
 }
 
+fn millis(iso: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(iso).ok().map(|at| at.timestamp_millis())
+}
+
 #[uniffi::export]
 pub fn reaction_emojis() -> Vec<String> {
     REACTION_EMOJIS.iter().map(|emoji| emoji.to_string()).collect()
@@ -168,7 +179,10 @@ impl CacCore {
         let (visit, mut view) = self.within(|core| {
             core.at_once(|core| {
                 let state = core.comms().state();
-                CommsView { visit: 0, org_id: state.org_id, panel: core.comms().panel(&query, locale, &now), unread: core.counters().state().comms }
+                let channels = state.channels.iter().filter_map(|channel| Some((channel.space_id.clone(), millis(&channel.last.as_ref()?.created_at)?)));
+                let directs = state.directs.iter().filter_map(|direct| Some((direct.conversation_id.clone(), millis(direct.last_message_at.as_deref()?)?)));
+                let sent_at = channels.chain(directs).collect();
+                CommsView { visit: 0, org_id: state.org_id, panel: core.comms().panel(&query, locale, &now), unread: core.counters().state().comms, sent_at }
             })
         });
         view.visit = visit;
@@ -197,7 +211,7 @@ impl CacCore {
                 let rows = lines
                     .into_iter()
                     .zip(&state.messages)
-                    .map(|(line, message): (ThreadLine, &ThreadMessage)| ThreadRow { line, body: message_body(&message.body, core.base_url()), source: message.body.clone() })
+                    .map(|(line, message): (ThreadLine, &ThreadMessage)| ThreadRow { line, sent_at: millis(&message.created_at), body: message_body(&message.body, core.base_url()), source: message.body.clone() })
                     .collect();
                 ThreadView {
                     visit: 0,

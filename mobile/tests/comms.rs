@@ -76,7 +76,7 @@ impl Rig {
             Mock::given(method("GET")).and(path("/api/v1/task-spaces/")).and(query_param("orgId", "o1")).respond_with(ok(json!([space]))),
             get("/api/v1/tasks/", json!([])),
             get("/api/v1/chat/unread", json!([{ "spaceId": "s1", "count": 1 }])),
-            get("/api/v1/chat/latest", json!([])),
+            get("/api/v1/chat/latest", json!([{ "spaceId": "s1", "authorUserId": "u2", "authorName": "Luis", "kind": "user", "body": "Hello there", "createdAt": "2026-06-09T12:00:00Z" }])),
             get("/api/v1/dm/", json!([])),
             get("/api/v1/task-spaces/s1/chat", json!([message])),
             Mock::given(method("POST")).and(path("/api/v1/task-spaces/s1/chat")).respond_with(ResponseTemplate::new(403).set_body_json(json!({ "success": false, "error": { "code": "forbidden", "message": "Not a member" } }))),
@@ -141,6 +141,18 @@ fn nothing_of_who_leaves_stays_in_the_views() {
     assert!(list_after.panel.channels.rows.is_empty());
     assert_eq!(list_after.visit, after.visit);
     assert_eq!(core.comms_badge().badge, None);
+}
+
+/// Breakages it catches: an hour taken from somewhere else than the message,
+/// or in other units than the phone reads.
+#[test]
+fn the_views_say_when_each_thing_was_written() {
+    let rig = Rig::start();
+    let core = rig.signed_in();
+    enter(&core);
+    let noon = 1_781_006_400_000;
+    assert_eq!(core.comms_view(String::new(), Locale::En).sent_at.get("s1"), Some(&noon));
+    assert_eq!(core.thread_view(Locale::En).rows[0].sent_at, Some(noon));
 }
 
 /// Breakages it catches: a badge read from somewhere else than the counters.

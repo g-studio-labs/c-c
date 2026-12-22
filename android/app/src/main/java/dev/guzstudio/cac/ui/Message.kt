@@ -102,7 +102,7 @@ internal fun Message(repository: CoreRepository, row: ThreadRow, pictures: Mutab
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 val time: @Composable () -> Unit = {
                     if (line.edited) Text(texts["common:feedback.edited"], style = MaterialTheme.typography.labelSmall, color = quiet)
-                    Text(line.time, style = MaterialTheme.typography.bodySmall, color = quiet)
+                    Text(row.sentAt?.let { phoneTime(it) } ?: line.time, style = MaterialTheme.typography.bodySmall, color = quiet)
                 }
                 if (line.mine) time()
                 val agent = line.agentName
@@ -122,11 +122,13 @@ internal fun Message(repository: CoreRepository, row: ThreadRow, pictures: Mutab
             if (tombstone != null) {
                 Text(tombstone, style = MaterialTheme.typography.bodyMedium, color = quiet, fontStyle = FontStyle.Italic)
             } else {
-                line.quote?.let { Quote(it) { onQuote(it.id) } }
+                // What is tappable inside a message still opens its actions when held.
+                val hold = { actions.more(line.id) }
+                line.quote?.let { Quote(it, hold) { onQuote(it.id) } }
                 // Holding a message offers its actions, not a selection: copying is one of them.
                 if (row.body.text.isNotBlank()) DisableSelection { Prose(row.body.text, actions.link) }
-                for (picture in row.body.pictures) Thumbnail(repository, picture, pictures) { actions.picture(picture.path) }
-                for (file in row.body.files) FileCard(file) { actions.file(file) }
+                for (picture in row.body.pictures) Thumbnail(repository, picture, pictures, hold) { actions.picture(picture.path) }
+                for (file in row.body.files) FileCard(file, hold) { actions.file(file) }
             }
         }
         if (line.reactions.isNotEmpty()) {
@@ -152,12 +154,13 @@ internal fun Message(repository: CoreRepository, row: ThreadRow, pictures: Mutab
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Quote(quote: ThreadQuote, onClick: () -> Unit) {
+private fun Quote(quote: ThreadQuote, onHold: () -> Unit, onClick: () -> Unit) {
     val texts = LocalTexts.current
     val colours = MaterialTheme.colorScheme
     Column(
-        Modifier.clip(ControlShape).background(colours.surfaceVariant).clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+        Modifier.clip(ControlShape).background(colours.surfaceVariant).combinedClickable(role = Role.Button, onLongClick = onHold, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 6.dp),
         Arrangement.Center,
     ) {
         Text(quote.author, style = MaterialTheme.typography.labelMedium, color = colours.primary, maxLines = 1)
@@ -172,11 +175,12 @@ private fun Quote(quote: ThreadQuote, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FileCard(file: BodyFile, onClick: () -> Unit) {
+private fun FileCard(file: BodyFile, onHold: () -> Unit, onClick: () -> Unit) {
     val colours = MaterialTheme.colorScheme
     Row(
-        Modifier.clip(CardShape).background(LocalPalette.current.card).border(1.dp, colours.outlineVariant, CardShape).clickable(role = Role.Button, onClick = onClick).heightIn(min = 56.dp).padding(horizontal = 12.dp),
+        Modifier.clip(CardShape).background(LocalPalette.current.card).border(1.dp, colours.outlineVariant, CardShape).combinedClickable(role = Role.Button, onLongClick = onHold, onClick = onClick).heightIn(min = 56.dp).padding(horizontal = 12.dp),
         Arrangement.spacedBy(10.dp),
         Alignment.CenterVertically,
     ) {
@@ -215,19 +219,20 @@ private fun picture(repository: CoreRepository, path: String, cache: MutableMap<
     return cache[path]
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Thumbnail(repository: CoreRepository, file: BodyFile, cache: MutableMap<String, ImageBitmap>, onClick: () -> Unit) {
+private fun Thumbnail(repository: CoreRepository, file: BodyFile, cache: MutableMap<String, ImageBitmap>, onHold: () -> Unit, onClick: () -> Unit) {
     var failed by remember(file.path) { mutableStateOf(false) }
     val image = picture(repository, file.path, cache) { failed = true }
     when {
-        failed -> FileCard(file, onClick)
+        failed -> FileCard(file, onHold, onClick)
         image == null -> Box(Modifier.size(200.dp, 140.dp).background(MaterialTheme.colorScheme.surfaceVariant, ControlShape), Alignment.Center) {
             CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
         }
         else -> Image(
             image,
             file.name,
-            Modifier.widthIn(max = 280.dp).heightIn(min = 48.dp, max = 240.dp).clip(ControlShape).clickable(role = Role.Image, onClick = onClick),
+            Modifier.widthIn(max = 280.dp).heightIn(min = 48.dp, max = 240.dp).clip(ControlShape).combinedClickable(role = Role.Image, onLongClick = onHold, onClick = onClick),
             contentScale = ContentScale.Fit,
         )
     }

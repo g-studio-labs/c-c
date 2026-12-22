@@ -171,8 +171,10 @@ internal fun Composer(
     }
     val chips = remember(field.text) { core.composerChips(field.text) }
 
+    var closed by remember(conversation) { mutableStateOf(false) }
     // A send in doubt has its own line, with «Retry»; only a refusal is said apart.
     fun send() = run("common:last.couldNotSend") {
+        closed = false
         try {
             it.sendDraft(conversation)
         } catch (error: CacException) {
@@ -214,10 +216,11 @@ internal fun Composer(
                 Text(texts["chat:uploading"].replace("{{name}}", it), style = MaterialTheme.typography.bodySmall, color = colours.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (view.draft.unsent && !view.sending) {
+        if (view.draft.unsent && !view.sending && !closed) {
             Row(Modifier.fillMaxWidth().background(colours.errorContainer).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(texts["common:last.couldNotSend"], Modifier.weight(1f), colours.error, style = MaterialTheme.typography.bodyMedium)
                 TextButton({ send() }) { Text(texts["chat:retry"]) }
+                IconButton({ closed = true }) { Icon(painterResource(R.drawable.ic_close), texts["work:board.filter.clear"], Modifier.size(18.dp), colours.error) }
             }
         }
         Row(Modifier.padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.Bottom) {
@@ -245,7 +248,7 @@ internal fun Composer(
                     Modifier.heightIn(min = 48.dp).border(1.dp, colours.outline, ControlShape).padding(horizontal = 12.dp, vertical = 12.dp),
                     Alignment.CenterStart,
                 ) {
-                    if (field.text.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = colours.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (field.text.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = colours.onSurfaceVariant)
                     inner()
                 }
             }
