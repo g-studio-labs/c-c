@@ -39,6 +39,9 @@ serde_json = { version = "1", features = ["preserve_order"] }
 # El manifiesto de playbooks (`cac.playbooks.yml`).
 serde_yaml = "0.9"
 tokio = { version = "1", features = ["rt", "macros", "rt-multi-thread", "time"] }
+# El llavero del sistema, para el acceso de «Mi PC» (`pc.rs`). Las mismas
+# features que `ops/`: sin ellas keyring cae en uno de mentira en memoria.
+keyring = { version = "3", features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
 # `compress_image`.
 image = "0.25"
 webp = "0.3"
