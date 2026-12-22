@@ -160,6 +160,11 @@ impl CacCore {
         Some(MentionEdit { cursor, ..edit })
     }
 
+    /// The tasks where whoever is in has a comment that did not arrive.
+    pub fn unsent_comments(&self) -> Vec<String> {
+        self.within(|core| core.unsent_comments())
+    }
+
     /// What whoever is in left written in that task and did not send.
     pub fn comment_draft(&self, task_id: String) -> Option<CommentDraft> {
         self.within(|core| core.comment_draft(&task_id))

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::ApiError;
 use crate::stream::ServerEvent;
 use crate::texts::{text, text_with, Locale};
-use crate::voice::{Voice, VoicePhase, VoiceState};
+use crate::voice::{Voice, VoiceEvent, VoicePhase, VoiceState};
 
 /// Lo que dice el servidor de grabar aquí (`domain.RecordingPolicy`).
 #[derive(Debug, Default, Deserialize)]
@@ -290,6 +290,20 @@ fn error_code(error: &ApiError) -> String {
     }
 }
 
+/// Lo que dice el metadata de la sala sobre la grabación (`markRoom` en el
+/// backend), para un motor que no lo lea él: mismo criterio que
+/// `voice/src/recording.rs`. Sin `id` y `by` no hay aviso, y algo roto o vacío
+/// es «no se graba».
+pub fn room_metadata_event(metadata: &str) -> VoiceEvent {
+    let value: serde_json::Value = serde_json::from_str(metadata).unwrap_or_default();
+    let field = |name: &str| value["recording"][name].as_str().unwrap_or_default().to_string();
+    let (id, by) = (field("id"), field("by"));
+    if id.is_empty() || by.is_empty() {
+        return VoiceEvent::Recording { active: false, id: String::new(), by: String::new(), since: String::new() };
+    }
+    VoiceEvent::Recording { active: true, id, by, since: field("since") }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -409,5 +423,16 @@ mod tests {
         assert!(channel.is(&in_channel) && meeting.is(&in_meeting));
         assert!(!channel.is(&in_meeting) && !meeting.is(&in_channel));
         assert!(!Scope::Meeting("m8".into()).is(&in_meeting));
+    }
+
+    /// Roturas que atrapa: no encender el aviso con lo que escribe el backend,
+    /// encenderlo sin dueño o dejarlo encendido al parar.
+    #[test]
+    fn the_room_metadata_lights_and_clears_the_warning() {
+        let on = room_metadata_event(r#"{"recording":{"id":"rec-1","by":"u-ana","since":"2026-11-19T18:25:09Z","room":"meet-1"}}"#);
+        assert_eq!(on, VoiceEvent::Recording { active: true, id: "rec-1".into(), by: "u-ana".into(), since: "2026-11-19T18:25:09Z".into() });
+        for raw in ["{}", "", "not json", "null", r#"{"recording":null}"#, r#"{"recording":{"id":"rec-1"}}"#, r#"{"recording":{"by":"u-ana"}}"#] {
+            assert!(matches!(room_metadata_event(raw), VoiceEvent::Recording { active: false, .. }), "with {raw:?}");
+        }
     }
 }

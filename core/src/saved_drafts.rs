@@ -288,7 +288,7 @@ impl Core {
             .expect("drafts lock")
             .iter()
             .filter(|((of, _), draft)| of == owner && draft.text.len() <= MAX_ITEM_BYTES)
-            .map(|((_, task_id), draft)| (task_id.clone(), CommentDraft { sending: false, ..draft.clone() }))
+            .map(|((_, task_id), draft)| (task_id.clone(), CommentDraft { sending: false, uploading: Vec::new(), ..draft.clone() }))
             .collect();
         // Los cortos primero: al faltar sitio se quedan fuera los menos.
         comments.sort_by(|a, b| a.1.text.len().cmp(&b.1.text.len()).then_with(|| a.0.cmp(&b.0)));

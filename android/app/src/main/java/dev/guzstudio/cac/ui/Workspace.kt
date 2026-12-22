@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -55,6 +57,7 @@ import dev.guzstudio.cac.core.CommsBadge
 import dev.guzstudio.cac.data.CoreRepository
 import dev.guzstudio.cac.data.Stage
 import kotlinx.coroutines.launch
+import uniffi.cac_core.VoicePhase
 
 @Composable
 fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
@@ -73,13 +76,27 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
         if (navigator.stack.none { it is Route.Task }) repository.core().closeTask()
     }
 
+    val call = rememberCall(repository)
+    val inCall = call != null && call.state.phase != VoicePhase.OUT
+    // Joining, from wherever, opens the call. It stays when the call ends with something to say.
+    LaunchedEffect(inCall) {
+        if (inCall && call?.state?.stageOpen == true) navigator.open(Route.Call)
+        else if (!inCall && call?.error == null) navigator.close(Route.Call)
+    }
+    val bar = inCall && navigator.stack.lastOrNull() != Route.Call
+
     CompositionLocalProvider(LocalNavigator provides navigator) {
+        Column {
+        if (bar) CallBar(repository) { navigator.open(Route.Call) }
         NavigationHost(
             navigator,
+            // The bar already sits under the status bar.
+            modifier = if (bar) Modifier.weight(1f).consumeWindowInsets(WindowInsets.statusBars) else Modifier.weight(1f),
             home = {
                 Scaffold(bottomBar = { TabBar(tab, badge, more, onTab = { tab = it }, onMore = { more = true }) }) { padding ->
                     Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
                         if (disconnected) DisconnectedNotice(reopen)
+                        UnsentNotice(repository, reading = null)
                         Loaded(stage, reopen) { if (tab == 0) MyWorkScreen(repository, it) else CommsScreen(repository, it) }
                     }
                 }
@@ -89,17 +106,22 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                 Scaffold { padding ->
                     Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
                         if (disconnected) DisconnectedNotice(reopen)
+                        UnsentNotice(repository, reading = (route as? Route.Task)?.id)
                         Loaded(stage, reopen) { ready ->
                             when (route) {
                                 is Route.Conversation -> ThreadScreen(repository, ready, route)
                                 is Route.Task -> TaskScreen(repository, ready, route.id)
                                 Route.Docs -> DocsScreen(repository, ready, navigator::back)
+                                Route.Calls -> CallRoomsScreen(repository, ready)
+                                Route.Call -> CallScreen(repository)
                             }
                         }
                     }
                 }
             },
         )
+        }
+        IncomingCall(repository)
     }
 
     if (more) {
@@ -115,6 +137,10 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                 scope.launch { repository.core().switchOrg(id) }
             },
             onLogOut = { scope.launch { repository.core().logout() } },
+            onCalls = {
+                more = false
+                navigator.open(Route.Calls)
+            },
         )
     }
 }
