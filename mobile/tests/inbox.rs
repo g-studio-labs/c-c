@@ -35,4 +35,9 @@ fn the_bell_counts_lists_and_takes_to_what_each_notice_is_about() {
     let task = block_on(core.open_notice("/tasks?task=11111111-1111-4111-8111-111111111111".into(), "o1".into()));
     assert_eq!(task, InboxDestination::Task { task_id: "11111111-1111-4111-8111-111111111111".into() });
     assert_eq!(block_on(core.open_notice("/servers/x".into(), "o1".into())), InboxDestination::Nowhere);
+
+    // A post does open in the core, but the phone has no screen for the wall yet.
+    runtime.block_on(Mock::given(method("GET")).and(path("/api/v1/posts")).respond_with(ok(json!({ "posts": [] }))).mount(&server));
+    runtime.block_on(Mock::given(method("GET")).and(path("/api/v1/posts/p1")).respond_with(ok(json!({ "id": "p1" }))).mount(&server));
+    assert_eq!(block_on(core.open_notice("/feedback?post=p1".into(), "o1".into())), InboxDestination::Nowhere);
 }
