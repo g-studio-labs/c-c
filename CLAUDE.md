@@ -254,6 +254,7 @@ Corren **por delante** de lo que publican, así que rojo no sale:
 | `swarm-manage.yml` | `go test` del agente | su imagen (`:vN` desde `swarm-manage/VERSION`) |
 | `desktop-platforms.yml` | `cargo test` del motor de voz (`voice/`) y la nativa enlazada con él y arrancada (`--version`), en macOS y Windows; sólo al tocar la nativa, la voz o el core | nada: es aviso (la release del escritorio no lo llama) |
 | `mcp.yml` | `cargo test` (incluye el script de instalar, corrido de verdad), el binario `cac-mcp` en release mirando con `ldd` que no enlaza interfaz, y el mismo binario estático con musl | la release del MCP: `mcp-release.yml` lo llama antes de compilar |
+| `mobile.yml` | la fachada del teléfono (`mobile/`): sus pruebas y los bindings de Kotlin y Swift; y `android/`: compila el APK de debug sobre ellos y corre sus pruebas sin emulador (las de `androidTest` se corren a mano). Sólo si cambian `core/`, `mobile/` o `android/` | nada todavía: no hay release del teléfono |
 
 Al encender cada una salió algo que llevaba tiempo escondido: una prueba del
 backend roja desde hacía meses, y en la app un error huérfano de tiptap que hacía
