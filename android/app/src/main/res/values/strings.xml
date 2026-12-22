@@ -7,9 +7,27 @@
     <string name="new_password_lead">Someone else set this one. Sign in from the web or the desktop app, change it, and come back.</string>
     <string name="new_password_check">I changed it</string>
     <string name="back">Back</string>
+    <string name="calls_title">Calls</string>
+    <string name="call_channel">Ongoing call</string>
+    <string name="call_output">Audio output</string>
+    <string name="call_route_speaker">Speaker</string>
+    <string name="call_route_earpiece">Phone</string>
+    <string name="call_route_bluetooth">Bluetooth</string>
+    <string name="call_route_headset">Wired headset</string>
+    <string name="call_flip_camera">Switch camera</string>
+    <string name="call_interrupted">On hold: another call or app is using the audio.</string>
+    <string name="call_message_hint">Message the call</string>
+    <string name="call_rooms_voice">Channel rooms</string>
+    <string name="call_rooms_empty">There are no channels to call in yet.</string>
     <string name="link_not_here">Open this from the web or the desktop app.</string>
     <string name="task_gone">That task no longer exists, or you cannot see it.</string>
     <string name="attach_photo">Photo</string>
     <string name="attach_file">File</string>
     <string name="image_failed">The image could not be loaded</string>
+    <string name="call_caption_mic">Mic</string>
+    <string name="call_caption_camera">Camera</string>
+    <string name="call_caption_output">Audio</string>
+    <string name="call_caption_deafen">Deafen</string>
+    <string name="call_caption_leave">Leave</string>
+    <string name="call_nobody_to_ring">There is nobody else to call.</string>
 </resources>

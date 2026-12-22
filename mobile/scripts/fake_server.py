@@ -24,6 +24,11 @@ import time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
+from pathlib import Path
+
+# `-I` leaves this folder out of the path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fake_calls  # noqa: E402
 
 # `-I` leaves this folder off the path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -242,10 +247,14 @@ class Handler(BaseHTTPRequestHandler):
                 held["spent"] = True
                 pair = mint(held["user"])
             return self.ok(pair, "rotated")
+        caller = STATE["access"].get(self.bearer())
+        if caller and fake_calls.post(self, route, body, PEOPLE[caller]):
+            return
         self.refuse(404, "not-found", "Not served by the fake")
 
     def control(self, body):
         with LOCK:
+            fake_calls.control(body, STATE["streams"])
             STATE["mode"] = body.get("mode", STATE["mode"])
             STATE["delay"] = body.get("delay", STATE["delay"])
             if body.get("expire"):
@@ -275,6 +284,8 @@ class Handler(BaseHTTPRequestHandler):
         if mode == "slow":
             time.sleep(STATE["delay"])
         query = parse_qs(url.query)
+        if fake_calls.get(self, url.path, query):
+            return
         if url.path != "/api/v1/tasks/" and self.task_route("GET"):
             return
         if url.path == "/api/v1/auth/me":
