@@ -12,7 +12,7 @@ struct Loaded<Screen: View>: View {
     var body: some View {
         switch content {
         case .opening: List { SkeletonSections() }.cacList()
-        case .failed: List { MessageRow(phrase: texts["common:last.requestsFailing"], retry: retry) }.cacList()
+        case .failed: List { MessageRow(texts["common:last.requestsFailing"], retry: retry) }.cacList()
         case .ready(let ready): screen(ready)
         }
     }

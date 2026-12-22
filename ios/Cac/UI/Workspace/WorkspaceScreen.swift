@@ -13,13 +13,12 @@ struct WorkspaceScreen: View {
             if store.disconnected { DisconnectedNotice(reconnect: store.reopen) }
             TabView {
                 Tab(texts["nav:mobile.myWork"], systemImage: "tray") {
-                    page(title: texts["work:myWork.title"]) {
-                        Loaded(content: inside.content, retry: store.reopen) { MyWorkScreen(store: store, ready: $0) }
-                    }
+                    WorkPlace(store: store, inside: inside)
                 }
                 Tab(texts["nav:mobile.more"], systemImage: "ellipsis") {
-                    page(title: texts["nav:mobile.more"]) {
+                    NavigationStack {
                         MoreScreen(inside: inside, switchOrg: store.switchOrg, logOut: store.logOut)
+                            .navigationTitle(texts["nav:mobile.more"])
                     }
                 }
             }
@@ -27,12 +26,6 @@ struct WorkspaceScreen: View {
         // Aquí y no en el aviso: así se dice también si ya estaba puesto al entrar.
         .onChange(of: store.disconnected, initial: true) { _, disconnected in
             if disconnected { AccessibilityNotification.Announcement(texts["common:last.connectionProblems"]).post() }
-        }
-    }
-
-    private func page(title: String, @ViewBuilder content: () -> some View) -> some View {
-        NavigationStack {
-            content().navigationTitle(title)
         }
     }
 }

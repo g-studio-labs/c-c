@@ -23,7 +23,7 @@ struct ScopeSheet: View {
                         Text(area.name).foregroundStyle(Palette.mutedForeground).textCase(nil)
                     }
                 }
-                if areas.isEmpty { MessageRow(phrase: texts["work:myWork.scopeNone"]) }
+                if areas.isEmpty { MessageRow(texts["work:myWork.scopeNone"]) }
             }
             .cacList()
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: texts["work:myWork.scopeSearch"])

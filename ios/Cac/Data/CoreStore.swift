@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 
 /// El único core del proceso y lo que hay que pintar de él. Vive más que
@@ -8,18 +9,28 @@ import Observation
 @Observable
 final class CoreStore {
     private(set) var stage = Stage.starting
+    /// La tarea abierta en el core. De quién es y cuál, lo mira `TaskPage`.
+    private(set) var task: TaskView?
     /// El aviso de «sin conexión».
     private(set) var disconnected = false
 
     @ObservationIgnored private let storage: any SecureStorage
-    @ObservationIgnored private var core: CacCore?
+    @ObservationIgnored private(set) var core: CacCore?
+    @ObservationIgnored let turn = TaskTurn()
+    @ObservationIgnored let files = SharedFiles()
     @ObservationIgnored private var running: _Concurrency.Task<Void, Never>?
     @ObservationIgnored private var visible = false
+    @ObservationIgnored private var visit: UInt64?
     @ObservationIgnored private var watch = WorkspaceWatch()
     @ObservationIgnored private let backgroundTime = BackgroundTime()
 
     init(storage: any SecureStorage = KeychainStorage()) {
         self.storage = storage
+    }
+
+    /// En el idioma de quien está dentro; si no hay nadie, en el del teléfono.
+    var texts: Texts {
+        Texts(locale: pickLocale(preferred: stage.session?.locale, system: Foundation.Locale.preferredLanguages.first))
     }
 
     /// Al abrir la app y, desde `Stage.locked`, al volver a la app o a pulsar el botón.
@@ -59,12 +70,18 @@ final class CoreStore {
         return try CacCore(config: .ofThisBuild, storage: storage, listener: listener)
     }
 
-    private func read() {
+    func read() {
         guard let core else { return }
         let now = core.workspace()
         follow(now, on: core)
+        if now.visit != visit {
+            visit = now.visit
+            _Concurrency.Task { await files.belong(to: now.visit) }
+        }
         let next = Stage(now, opened: watch.opened)
         if next != stage { stage = next }
+        let open = core.taskView(locale: texts.locale)
+        if open != task { task = open }
         let isDisconnected = connectionNeedsNotice(state: now.connection)
         if isDisconnected != disconnected { disconnected = isDisconnected }
     }

@@ -4,6 +4,7 @@ struct RootView: View {
     let store: CoreStore
 
     var body: some View {
+        let texts = store.texts
         ZStack {
             Palette.background.ignoresSafeArea()
             switch store.stage {
@@ -20,9 +21,5 @@ struct RootView: View {
         // Los textos propios de iOS, en el mismo idioma que los del catálogo.
         .environment(\.locale, Foundation.Locale(identifier: localeTag(locale: texts.locale)))
         .task { store.start() }
-    }
-
-    private var texts: Texts {
-        Texts(locale: pickLocale(preferred: store.stage.session?.locale, system: Foundation.Locale.preferredLanguages.first))
     }
 }
