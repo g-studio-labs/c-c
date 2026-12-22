@@ -437,6 +437,8 @@ mod tests {
         assert_eq!((said(&blocks[3]).as_str(), blocks[4].url.as_str(), blocks[4].alt.as_str(), said(&blocks[5]).as_str()), ("before ", "/api/v1/x/raw", "shot", " after"));
         assert_eq!((said(&blocks[6]).as_str(), blocks[6].quote), ("quoted", 1));
         assert_eq!(blocks[0].quote, 0);
+        // Lo de después de la cita ya no está citado.
+        assert_eq!((blocks[7].kind, blocks[7].quote), (MarkdownKind::Rule, 0));
     }
 
     /// Roturas que atrapa: el HTML que desaparece (la web lo enseña tal cual),
