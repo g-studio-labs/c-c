@@ -107,8 +107,17 @@ impl CacCore {
             let state = core.voice().state();
             let me = core.session().map(|session| session.id).unwrap_or_default();
             let phrase = |code: &str| voice_error_phrase(&cac_core::VoiceError { code: code.into(), message: String::new(), space_id: None }, locale);
+            let mut layout = voice_layout(&state, locale);
+            // The tile is named «You»; its initials come from the name of whoever is in.
+            if let Some(session) = core.session() {
+                let name = session.name.filter(|name| !name.is_empty()).unwrap_or(session.username);
+                let (VoiceLayout::Grid { tiles } | VoiceLayout::Stage { strip: tiles, .. }) = &mut layout;
+                for tile in tiles.iter_mut().filter(|tile| tile.me) {
+                    tile.initials = cac_core::person_initials(&name);
+                }
+            }
             Call {
-                layout: voice_layout(&state, locale),
+                layout,
                 room_name: voice_room_name(&state, locale),
                 status: voice_status(&state, locale),
                 error: state.error.as_ref().map(|error| voice_error_phrase(error, locale)),

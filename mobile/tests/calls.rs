@@ -139,6 +139,9 @@ fn a_call_follows_the_room_and_ends_with_the_session() {
     core.toggle_call_camera();
     let call = core.call(Locale::En);
     assert_eq!(call.state.people.len(), 1);
+    let cac_core::VoiceLayout::Grid { tiles } = call.layout else { panic!("expected the grid") };
+    // My tile says «You», and its initials are still mine.
+    assert_eq!(tiles.iter().map(|tile| tile.initials.as_str()).collect::<Vec<_>>(), ["AN", "BO"]);
     assert_eq!(call.state.recording.map(|recording| recording.by), Some("u2".into()));
     assert_eq!(engine.log()[1..], ["mic false".to_string(), "camera true".to_string()]);
 

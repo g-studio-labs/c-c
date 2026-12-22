@@ -23,4 +23,9 @@
     <string name="attach_photo">Photo</string>
     <string name="attach_file">File</string>
     <string name="image_failed">The image could not be loaded</string>
+    <string name="call_caption_mic">Mic</string>
+    <string name="call_caption_camera">Camera</string>
+    <string name="call_caption_output">Audio</string>
+    <string name="call_caption_deafen">Deafen</string>
+    <string name="call_caption_leave">Leave</string>
 </resources>

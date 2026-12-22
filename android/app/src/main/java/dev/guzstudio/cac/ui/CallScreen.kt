@@ -59,6 +59,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -342,11 +343,13 @@ private fun Video(repository: CoreRepository, identity: String, source: VideoSou
 }
 
 @Composable
-private fun Round(icon: Int, label: String, active: Boolean, modifier: Modifier = Modifier, alarm: Boolean = true, filled: Color? = null, onClick: () -> Unit) {
+private fun Round(icon: Int, label: String, caption: Int, active: Boolean, modifier: Modifier = Modifier, alarm: Boolean = true, filled: Color? = null, onClick: () -> Unit) {
     val colours = MaterialTheme.colorScheme
     val tone = if (alarm) colours.error else colours.primary
+    // A phone has no hover: each button says in a word what it is.
+    Column(modifier.width(68.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
     Box(
-        modifier.size(56.dp).clip(CircleShape)
+        Modifier.size(56.dp).clip(CircleShape)
             .background(filled ?: if (active) tone.copy(alpha = 0.14f) else colours.surfaceContainerLow)
             .border(1.dp, filled ?: if (active) tone else colours.outline, CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
@@ -354,6 +357,8 @@ private fun Round(icon: Int, label: String, active: Boolean, modifier: Modifier 
         Alignment.Center,
     ) {
         Icon(painterResource(icon), null, Modifier.size(22.dp), if (filled != null) colours.background else if (active) tone else colours.onSurface)
+    }
+    Text(LocalTexts.current.resource(caption), Modifier.clearAndSetSemantics {}, colours.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
     }
 }
 
@@ -385,7 +390,7 @@ private fun Output(repository: CoreRepository, audio: CallAudio) {
     var open by remember { mutableStateOf(false) }
     val now = audio.route ?: AudioRoute.SPEAKER
     Box {
-        Round(now.icon(), "${texts.resource(R.string.call_output)}: ${texts.resource(now.label())}", active = false) { open = true }
+        Round(now.icon(), "${texts.resource(R.string.call_output)}: ${texts.resource(now.label())}", R.string.call_caption_output, active = false) { open = true }
         DropdownMenu(open, { open = false }) {
             for (route in audio.routes) {
                 DropdownMenuItem(
@@ -419,16 +424,16 @@ private fun Controls(repository: CoreRepository, call: Call, act: (suspend CacCo
         }
         Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
             val mic = call.state.mic
-            Round(if (mic) R.drawable.ic_mic else R.drawable.ic_mic_off, texts[if (mic) "common:voice.mute" else "common:voice.unmute"], active = !mic) { act { toggleCallMic() } }
+            Round(if (mic) R.drawable.ic_mic else R.drawable.ic_mic_off, texts[if (mic) "common:voice.mute" else "common:voice.unmute"], R.string.call_caption_mic, active = !mic) { act { toggleCallMic() } }
             val cam = camera != Publishing.OFF
-            Round(if (cam) R.drawable.ic_video else R.drawable.ic_video_off, texts[if (cam) "common:voice.cameraOff" else "common:voice.cameraOn"], active = cam, alarm = false) {
+            Round(if (cam) R.drawable.ic_video else R.drawable.ic_video_off, texts[if (cam) "common:voice.cameraOff" else "common:voice.cameraOn"], R.string.call_caption_camera, active = cam, alarm = false) {
                 if (!cam && context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) askCamera.launch(Manifest.permission.CAMERA)
                 else act { toggleCallCamera() }
             }
             Output(repository, audio)
             val deaf = call.state.deaf
-            Round(if (deaf) R.drawable.ic_headphone_off else R.drawable.ic_headphones, texts[if (deaf) "common:voice.undeafen" else "common:voice.deafen"], active = deaf) { act { toggleCallDeaf() } }
-            Round(R.drawable.ic_phone_off, texts["common:voice.leave"], active = false, filled = MaterialTheme.colorScheme.error) { act { leaveCall() } }
+            Round(if (deaf) R.drawable.ic_headphone_off else R.drawable.ic_headphones, texts[if (deaf) "common:voice.undeafen" else "common:voice.deafen"], R.string.call_caption_deafen, active = deaf) { act { toggleCallDeaf() } }
+            Round(R.drawable.ic_phone_off, texts["common:voice.leave"], R.string.call_caption_leave, active = false, filled = MaterialTheme.colorScheme.error) { act { leaveCall() } }
         }
     }
 }
