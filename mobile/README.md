@@ -242,6 +242,16 @@ instead: show it and call `answerDocQuestion(yes:)`.
 or delete leaves a `question`: answer it with `answerNoteQuestion(yes:)`. If
 another device saved first, `conflict` says which page kept the text.
 
+### What is kept on disk
+
+Comments, messages, the document and the note being written are saved through
+`Storage` under `drafts-<user id>`, grouped a second after the last keystroke,
+and read back on the next start. There is nothing to call: keep calling
+`stream().stop()` when the app goes to the background, which writes what is
+pending. Signing out by hand removes them; an expired session does not. Each
+text is kept up to 256 KiB and 1 MiB in all. Attachments are only their citation
+in the text: a file still uploading when the app dies is lost.
+
 ### What the app has to do
 
 - `openWorkspace()` after signing in, on starting with `gate() == .open`, and on
@@ -302,8 +312,8 @@ view, and call `loadOlder()` near the oldest.
 
 **Writing.** The text being written lives in the core, per conversation and per
 person: `writeDraft` on every change, `draft(c)` to fill the field. It survives
-leaving the screen and an expired session, and nobody else gets it. It does not
-survive the process. `sendDraft` empties it only if the message went, and asking
+leaving the screen, an expired session and the system closing the app (see
+«What is kept on disk»), and nobody else gets it. `sendDraft` empties it only if the message went, and asking
 again does not publish it twice (`draft.unsent` says the last try is in doubt).
 `startEdit` puts the draft aside and `cancelEdit` or saving brings it back.
 `attachToDraft` uploads and cites the file in the text.
