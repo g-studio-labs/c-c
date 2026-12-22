@@ -9,10 +9,19 @@ import unittest
 PATCH = pathlib.Path(__file__).resolve().parent / "patch_swift.py"
 
 # Lo que UniFFI 0.29 escribe para un motor asíncrono puesto por la plataforma.
-GENERATED = """    let task = Task {
-    }
+GENERATED = """private func uniffiTraitInterfaceCallAsync<T>(
+    handleError: @escaping (Int8, RustBuffer) -> ()
+) -> UniffiForeignFuture {
     let task = Task {
     }
+}
+private func uniffiTraitInterfaceCallAsyncWithError<T, E>(
+    handleError: @escaping (Int8, RustBuffer) -> (),
+    lowerError: @escaping (E) -> RustBuffer
+) -> UniffiForeignFuture {
+    let task = Task {
+    }
+}
 extension Task: UniffiForeignFutureTask {}
         // cancellation flag or call `Task.checkCancellation()`.
 """
@@ -31,6 +40,8 @@ class PatchSwiftTest(unittest.TestCase):
         code, out = patch(GENERATED)
         self.assertEqual(code, 0)
         self.assertEqual(out.count("let task = _Concurrency.Task {"), 2)
+        for name, times in (("makeCall", 2), ("handleSuccess", 2), ("handleError", 2), ("lowerError", 1)):
+            self.assertEqual(out.count(f"    nonisolated(unsafe) let {name} = {name}\n"), times, name)
         self.assertIn("extension _Concurrency.Task: UniffiForeignFutureTask {}", out)
 
     def test_a_shape_uniffi_did_not_use_before_stops_the_build(self):
