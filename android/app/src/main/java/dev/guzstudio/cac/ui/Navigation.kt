@@ -37,11 +37,15 @@ sealed interface Route : Serializable {
     /** The detail of a task, by id or by the ref people write (`proteus-12`). */
     data class Task(val id: String) : Route
 
+    /** «Mi PC»: the conversation with the sessions of the person's computer. */
+    data object MyPc : Route
+
     /** The voice rooms one can join. */
     data object Calls : Route
 
     /** The call one is in. */
     data object Call : Route
+
     /** A channel (`space`) or a direct conversation (`dm`). */
     data class Conversation(val kind: String, val id: String) : Route
 

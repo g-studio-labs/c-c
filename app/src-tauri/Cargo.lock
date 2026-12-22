@@ -735,6 +735,7 @@ version = "1.50.0"
 dependencies = [
  "cac-core",
  "image",
+ "keyring",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

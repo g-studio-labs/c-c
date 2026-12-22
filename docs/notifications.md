@@ -372,6 +372,15 @@ que una configuración sin bus dejaba de avisar a todo el mundo sin dar ningún
 error. Están separados desde entonces (`publicarAlStream` / `anotarAvisos`) y
 conviene que sigan así.
 
+## 5 bis · «Mi PC» no pasa por aquí
+
+La conversación con las sesiones de la computadora de una persona
+(command-and-control-738) no anota notificaciones ni eventos en el diario de la
+escucha: el diario lo lee un token personal, y esa conversación no. Publica
+`pc:message` en el hub, sólo a su dueño, y las sesiones la reciben con
+`cac-mcp pc listen`. Código: `service/linked_pc.go`; guardián:
+`TestTheConversationStaysOutOfTheTokenJournal`.
+
 ## 6 · Ver también
 
 [`canales.md`](./canales.md) — de dónde sale un item y dónde aterriza. Este

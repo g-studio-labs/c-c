@@ -99,6 +99,7 @@ export function ChangePasswordForm({ onDone }: { onDone?: () => void }) {
           <p className="text-xs text-destructive">{t("common:admin.mustDiffer")}</p>
         )}
       </div>
+      <p className="text-xs text-muted-foreground">{t("common:admin.changeCutsPc")}</p>
       {error && <p className="text-sm text-destructive">{error}</p>}
       <Button className="w-full" onClick={submit} disabled={!valid || submitting}>
         {submitting ? t("common:admin.saving") : t("common:admin.changePassword")}

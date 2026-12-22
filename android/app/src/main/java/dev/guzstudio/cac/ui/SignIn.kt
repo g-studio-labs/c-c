@@ -102,50 +102,53 @@ fun SignInScreen(repository: CoreRepository, model: SignInModel = viewModel()) {
     val submit = { model.submit(repository, texts) }
     FormCard {
         Brand()
-        Text(texts.resource(R.string.sign_in_lead), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Field(
-            label = texts["common:misc.username"],
-            value = model.username,
-            onChange = { model.username = it },
-            enabled = !model.working,
-            keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
-            modifier = Modifier.testTag("username").semantics { contentType = ContentType.Username },
-        )
-        Column {
+        // Sin escribir la contraseña: el QR que enseña la computadora.
+        PcSignIn(repository) {
+            Text(texts.resource(R.string.sign_in_lead), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Field(
-                label = texts["common:misc.password"],
-                value = model.password,
-                onChange = { model.password = it },
+                label = texts["common:misc.username"],
+                value = model.username,
+                onChange = { model.username = it },
                 enabled = !model.working,
-                hidden = !visible,
-                keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
-                actions = KeyboardActions(onGo = { submit() }),
-                modifier = Modifier.testTag("password").semantics { contentType = ContentType.Password },
-            ) {
-                IconButton(onClick = { visible = !visible }) {
-                    Icon(
-                        painterResource(if (visible) R.drawable.ic_eye_off else R.drawable.ic_eye),
-                        texts[if (visible) "common:misc.hidePassword" else "common:misc.showPassword"],
-                        Modifier.size(20.dp),
-                        MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+                modifier = Modifier.testTag("username").semantics { contentType = ContentType.Username },
+            )
+            Column {
+                Field(
+                    label = texts["common:misc.password"],
+                    value = model.password,
+                    onChange = { model.password = it },
+                    enabled = !model.working,
+                    hidden = !visible,
+                    keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
+                    actions = KeyboardActions(onGo = { submit() }),
+                    modifier = Modifier.testTag("password").semantics { contentType = ContentType.Password },
+                ) {
+                    IconButton(onClick = { visible = !visible }) {
+                        Icon(
+                            painterResource(if (visible) R.drawable.ic_eye_off else R.drawable.ic_eye),
+                            texts[if (visible) "common:misc.hidePassword" else "common:misc.showPassword"],
+                            Modifier.size(20.dp),
+                            MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                // The link by mail is asked for on the web, whose form is one tap away.
+                TextButton(onClick = { browser.openUri("${BuildConfig.CAC_URL}/app/login") }, contentPadding = PaddingValues(0.dp)) {
+                    Text(texts["common:account.forgot"], style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            // The link by mail is asked for on the web, whose form is one tap away.
-            TextButton(onClick = { browser.openUri("${BuildConfig.CAC_URL}/app/login") }, contentPadding = PaddingValues(0.dp)) {
-                Text(texts["common:account.forgot"], style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            model.problem?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer, ControlShape)
+                        .padding(horizontal = 12.dp, vertical = 10.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                )
             }
+            PrimaryButton(texts[if (model.working) "common:misc.signingIn" else "common:misc.signIn"], enabled = !model.working, onClick = submit)
         }
-        model.problem?.let {
-            Text(
-                it,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer, ControlShape)
-                    .padding(horizontal = 12.dp, vertical = 10.dp).semantics { liveRegion = LiveRegionMode.Polite },
-            )
-        }
-        PrimaryButton(texts[if (model.working) "common:misc.signingIn" else "common:misc.signIn"], enabled = !model.working, onClick = submit)
     }
 }
 

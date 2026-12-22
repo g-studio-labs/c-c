@@ -112,6 +112,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                                 is Route.Conversation -> ThreadScreen(repository, ready, route)
                                 is Route.Task -> TaskScreen(repository, ready, route.id)
                                 Route.Docs -> DocsScreen(repository, ready, navigator::back)
+                                Route.MyPc -> MyPcScreen(repository, navigator::back)
                                 Route.Requests -> RequestsScreen(repository, ready)
                                 Route.Notes -> NotesScreen(repository, ready, navigator::back)
                                 Route.Calls -> CallRoomsScreen(repository, ready)
@@ -126,6 +127,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
         IncomingCall(repository)
     }
 
+    val hasPc = rememberHasPc(repository)
     if (more) {
         val locale = LocalTexts.current.locale
         val waiting by produceState(0L, changes) {
@@ -147,6 +149,10 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                 more = false
                 navigator.open(Route.Docs)
             },
+            onMyPc = {
+                more = false
+                navigator.open(Route.MyPc)
+            }.takeIf { hasPc },
             onOrg = { id ->
                 more = false
                 scope.launch { repository.core().switchOrg(id) }

@@ -26,6 +26,8 @@ cac-ops = { path = "../ops" }
 # Los diagramas mermaid de los docs, dibujados aquí dentro como PNG
 # (command-and-control-573).
 cac-diagram = { path = "../diagram" }
+# El QR de «Conectar esta PC» (command-and-control-738): sólo la matriz, se pinta aquí.
+qrcode = { version = "0.14", default-features = false }
 # GPUI y sus componentes. Versión **exacta**: cada release puede cambiar la API
 # de GPUI por debajo (su propio manifiesto lo avisa), así que subirla es una
 # tarea aparte, no algo que pasa con un `cargo update`.

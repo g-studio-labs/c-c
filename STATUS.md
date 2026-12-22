@@ -13,6 +13,11 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**22-dic, «Mi PC»** (command-and-control-738): escribirle desde el teléfono a
+las sesiones de Claude de tu computadora. Backend, `cac-mcp pc`, core, pantalla
+de Android (en Comunicación → Directos y en «Más») y «Conectar esta PC» en la
+nativa. Sin publicar; las apps solo la enseñan si el servidor la tiene.
+
 **22-dic, cac en iOS** (command-and-control-727): `ios/` es la app en SwiftUI
 sobre la misma fachada, con lo mismo que Android: entrar, organizaciones, Mi
 trabajo con su búsqueda y sus ámbitos, y «Más». La sesión va en el llavero y no

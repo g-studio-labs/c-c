@@ -163,6 +163,7 @@ internal fun MoreSheet(
     onRequests: () -> Unit,
     onCalls: () -> Unit,
     onDocs: () -> Unit,
+    onMyPc: (() -> Unit)?,
     onNotes: () -> Unit,
     onOrg: (String) -> Unit,
     onLogOut: () -> Unit,
@@ -188,6 +189,7 @@ internal fun MoreSheet(
             if (stage is Stage.Ready) MoreEntry(R.drawable.ic_phone, texts.resource(R.string.calls_title), onCalls)
             MoreEntry(R.drawable.ic_doc_docs, texts["work:docIndex.title"], onDocs)
             MoreEntry(R.drawable.ic_file, texts["work:notes.title"], onNotes)
+            if (onMyPc != null) MoreEntry(R.drawable.ic_monitor, texts["common:pc.title"], onMyPc)
             HorizontalDivider()
             Row(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape), Alignment.Center) {

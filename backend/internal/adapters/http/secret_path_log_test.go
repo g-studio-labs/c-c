@@ -146,6 +146,8 @@ var secretsInTheBody = map[string]struct{}{
 	"POST /api/v1/auth/desktop/inspect":  {},
 	"POST /api/v1/auth/desktop/approve":  {},
 	"POST /api/v1/auth/desktop/token":    {},
+	"POST /api/v1/auth/pc-link/claim":    {},
+	"POST /api/v1/auth/pc-link/token":    {},
 }
 
 // secretPathParams: parámetros de ruta que son una credencial.
@@ -167,6 +169,8 @@ var publicPathParams = map[string]bool{
 	"tab":            true,
 	"versionId":      true,
 	"linkId":         true,
+	"pcId":           true,
+	"sessionId":      true,
 	"attachmentId":   true,
 	"n":              true,
 	"commentId":      true,
