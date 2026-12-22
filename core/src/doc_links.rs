@@ -239,7 +239,7 @@ impl Docs {
     }
 
     async fn open_linked_task(&self, href: &str, written: &str) {
-        if !self.core.tasks().open_written(written).await {
+        if !matches!(self.core.tasks().open_written(written).await, Ok(true)) {
             self.say_link_failed(href);
         }
     }

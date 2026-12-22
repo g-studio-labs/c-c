@@ -69,7 +69,7 @@ def task(seq, org, space, title, priority="medium", due=None, status="in_progres
     space_id, space_name, list_id, list_name = SPACES[org][space]
     names = {"pending": ("Open", "open"), "in_progress": ("In progress", "active"), "resolved": ("Done", "done")}
     return {
-        "id": f"t{seq}", "seq": seq, "title": title, "priority": priority, "status": status,
+        "id": fake_tasks.fake_id(seq), "seq": seq, "title": title, "priority": priority, "status": status,
         "statusName": names[status][0], "statusKind": names[status][1], "listId": list_id, "listName": list_name,
         "spaceId": space_id, "spaceName": space_name, "updatedAt": "2026-12-20T10:00:00Z",
         **({"dueAt": day(due)} if due is not None else {}), **more,
@@ -282,7 +282,7 @@ class Handler(BaseHTTPRequestHandler):
                 STATE["access"] = {}
             if body.get("push"):
                 for stream in STATE["streams"]:
-                    stream.put('event: task:update\ndata: {"taskId": "t12"}\n\n')
+                    stream.put(f'event: task:update\ndata: {{"taskId": "{fake_tasks.fake_id(12)}"}}\n\n')
 
             def push_task(event, task_id):
                 for stream in STATE["streams"]:

@@ -218,7 +218,9 @@ impl Core {
 
     /// Salió a mano: lo suyo no se queda en este aparato.
     pub(crate) fn forget_saved_drafts(&self, owner: &str) {
+        let _disk = self.inner.disk.lock().expect("disk lock");
         self.inner.drafts.lock().expect("drafts lock").retain(|(of, _), _| of != owner);
+        self.inner.kept_writing.lock().expect("kept lock").retain(|kept| !kept.is_of(owner));
         self.inner.storage.remove(&key(owner));
     }
 
@@ -287,7 +289,7 @@ impl Core {
             .lock()
             .expect("drafts lock")
             .iter()
-            .filter(|((of, _), draft)| of == owner && draft.text.len() <= MAX_ITEM_BYTES)
+            .filter(|((of, _), draft)| of == owner && !draft.text.is_empty() && draft.text.len() <= MAX_ITEM_BYTES)
             .map(|((_, task_id), draft)| (task_id.clone(), CommentDraft { sending: false, uploading: Vec::new(), ..draft.clone() }))
             .collect();
         // Los cortos primero: al faltar sitio se quedan fuera los menos.
@@ -308,6 +310,12 @@ impl Core {
     }
 
     fn write_record(&self, owner: &str, record: &Record) {
+        let _disk = self.inner.disk.lock().expect("disk lock");
+        // Un guardado que esperaba su turno, de quien ya no está: lo suyo se
+        // apartó al irse, y si salió a mano no debe volver al aparato.
+        if self.is_gone() {
+            return;
+        }
         let written = if record.items() == 0 {
             self.inner.storage.remove(&key(owner));
             true

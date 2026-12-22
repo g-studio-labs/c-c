@@ -35,6 +35,7 @@ pub mod doc_header;
 pub mod doc_links;
 pub mod doc_manage;
 pub mod doc_pages;
+pub mod doc_point_panel;
 pub mod doc_reading;
 pub mod doc_points;
 pub mod doc_responses;
@@ -399,6 +400,8 @@ pub(crate) struct Inner {
     pub(crate) kept_writing: Mutex<Vec<kept_writing::KeptWriting>>,
     /// Lo escrito sin mandar, por persona y sitio: ver `drafts.rs`.
     pub(crate) drafts: Mutex<std::collections::HashMap<(String, String), CommentDraft>>,
+    /// Que escribir los borradores y borrarlos al salir no se crucen.
+    pub(crate) disk: Mutex<()>,
 }
 
 impl Core {
@@ -419,6 +422,7 @@ impl Core {
                 person: Mutex::default(),
                 kept_writing: Mutex::default(),
                 drafts: Mutex::default(),
+                disk: Mutex::default(),
             }),
             tied: None,
         };
