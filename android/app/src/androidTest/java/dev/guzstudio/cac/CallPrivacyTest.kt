@@ -1,6 +1,9 @@
 package dev.guzstudio.cac
 
 import android.Manifest
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.util.Log
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -69,6 +72,59 @@ class CallPrivacyTest {
                 withTimeout(30_000) { while (reported.lastOrNull { it is VoiceEvent.Video }?.let { (it as VoiceEvent.Video).enabled } != false) delay(100) }
                 delay(2_000)
                 assertEquals("left on by a quick on and off", false, outside.open(me, Track.Source.CAMERA))
+            } finally {
+                engine.leave()
+                outside.disconnect()
+                outside.release()
+            }
+        }
+    }
+
+    /**
+     * Another app takes the audio, as a phone call does. With `phoneCall` a real
+     * one does it: whoever runs the test makes and ends it when the log says so.
+     * Catches: a microphone still open during it, and one that opens again
+     * after it although the person closed it meanwhile.
+     */
+    @Test
+    fun aPhoneCallClosesTheMicrophone() = runBlocking {
+        val url = arguments.getString("lkUrl")
+        val token = arguments.getString("lkToken")
+        val watcher = arguments.getString("lkWatcher")
+        assumeTrue(url != null && token != null && watcher != null)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.RECORD_AUDIO)
+        val phone = arguments.getString("phoneCall") != null
+        val manager = context.getSystemService(AudioManager::class.java)
+        val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setOnAudioFocusChangeListener {}.build()
+        fun take() = if (phone) Log.i("CallPrivacy", "CALL NOW").let {} else manager.requestAudioFocus(focus).let {}
+        fun give() = if (phone) Log.i("CallPrivacy", "END NOW").let {} else manager.abandonAudioFocusRequest(focus).let {}
+        val engine = LiveKitCallEngine(context, {}, {})
+        val outside = LiveKit.create(context)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            try {
+                outside.connect(url!!, watcher!!)
+                val me = engine.join(url, token!!)
+                engine.setMic(true)
+                outside.until(me, Track.Source.MICROPHONE, open = true)
+
+                take()
+                outside.until(me, Track.Source.MICROPHONE, open = false)
+                repeat(50) {
+                    assertEquals("open during the phone call", false, outside.open(me, Track.Source.MICROPHONE))
+                    delay(100)
+                }
+                give()
+                outside.until(me, Track.Source.MICROPHONE, open = true)
+
+                take()
+                outside.until(me, Track.Source.MICROPHONE, open = false)
+                engine.setMic(false)
+                give()
+                withTimeout(30_000) { while (engine.audio.value.interrupted) delay(100) }
+                delay(3_000)
+                assertEquals("closed during the phone call and open after it", false, outside.open(me, Track.Source.MICROPHONE))
             } finally {
                 engine.leave()
                 outside.disconnect()

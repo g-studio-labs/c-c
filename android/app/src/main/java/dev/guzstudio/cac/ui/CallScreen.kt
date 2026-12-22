@@ -73,6 +73,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.guzstudio.cac.R
 import dev.guzstudio.cac.calls.AudioRoute
 import dev.guzstudio.cac.calls.CallAudio
+import dev.guzstudio.cac.calls.CallMic
+import dev.guzstudio.cac.calls.callMic
 import dev.guzstudio.cac.core.CacCore
 import dev.guzstudio.cac.core.Call
 import dev.guzstudio.cac.data.CoreRepository
@@ -306,6 +308,8 @@ private fun Tile(repository: CoreRepository, tile: VoiceTile, modifier: Modifier
     val texts = LocalTexts.current
     val colours = MaterialTheme.colorScheme
     val speaking = LocalPalette.current.success
+    val audio by repository.calls.audio.collectAsStateWithLifecycle()
+    val muted = tile.muted || (tile.me && audio.interrupted)
     Box(
         modifier.clip(CardShape).background(colours.surfaceContainerLow).border(2.dp, if (tile.speaking) speaking else colours.outlineVariant, CardShape)
             .clickable(enabled = tile.camera, role = Role.Button, onClickLabel = texts["calls:toStage"], onClick = onClick),
@@ -319,7 +323,7 @@ private fun Tile(repository: CoreRepository, tile: VoiceTile, modifier: Modifier
             Arrangement.spacedBy(6.dp),
             Alignment.CenterVertically,
         ) {
-            if (tile.muted) Icon(painterResource(R.drawable.ic_mic_off), texts["common:voice.mute"], Modifier.size(14.dp), colours.error)
+            if (muted) Icon(painterResource(R.drawable.ic_mic_off), texts["common:voice.mute"], Modifier.size(14.dp), colours.error)
             Text(tile.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (tile.guest) Text(texts["calls:guestBadge"], style = MaterialTheme.typography.labelSmall, color = colours.primary)
         }
@@ -429,7 +433,7 @@ private fun Controls(repository: CoreRepository, call: Call, act: (suspend CacCo
         }
         Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
             val mic = call.state.mic
-            Round(if (mic) R.drawable.ic_mic else R.drawable.ic_mic_off, texts[if (mic) "common:voice.mute" else "common:voice.unmute"], R.string.call_caption_mic, active = !mic) { act { toggleCallMic() } }
+            Round(if (callMic(call.state.mic, audio.interrupted, call.listenOnly != null) == CallMic.OPEN) R.drawable.ic_mic else R.drawable.ic_mic_off, texts[if (mic) "common:voice.mute" else "common:voice.unmute"], R.string.call_caption_mic, active = !mic) { act { toggleCallMic() } }
             val cam = camera != Publishing.OFF
             Round(if (cam) R.drawable.ic_video else R.drawable.ic_video_off, texts[if (cam) "common:voice.cameraOff" else "common:voice.cameraOn"], R.string.call_caption_camera, active = cam, alarm = false) {
                 if (!cam && context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) askCamera.launch(Manifest.permission.CAMERA)

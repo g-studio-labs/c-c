@@ -65,4 +65,6 @@ adb shell am instrument -w -e class dev.guzstudio.cac.LiveKitRoomTest -e lkUrl w
 
 `CallPrivacyTest` joins with the app's engine and looks at it from another
 participant (`lkWatcher`, a second token for the same room): nothing is published
-until the core asks, and a camera turned off stays off.
+until the core asks, a camera turned off stays off, and a phone call closes the
+microphone. With `-e phoneCall 1` the call is a real one: `adb emu gsm call`,
+`accept` and `cancel` when the log says `CALL NOW` and `END NOW`.

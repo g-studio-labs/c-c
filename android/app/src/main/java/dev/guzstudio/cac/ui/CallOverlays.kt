@@ -31,6 +31,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.guzstudio.cac.R
+import dev.guzstudio.cac.calls.CallMic
+import dev.guzstudio.cac.calls.callMic
 import dev.guzstudio.cac.data.CoreRepository
 import kotlinx.coroutines.launch
 import uniffi.cac_core.VoicePhase
@@ -61,7 +63,7 @@ fun CallBar(repository: CoreRepository, onOpen: () -> Unit) {
             Text(if (call.state.recording != null) "REC · $line" else line, style = MaterialTheme.typography.bodySmall, color = colour, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         val mic = call.state.mic
-        IconButton48(if (mic) R.drawable.ic_mic else R.drawable.ic_mic_off, texts[if (mic) "common:voice.mute" else "common:voice.unmute"], tint = if (mic) null else MaterialTheme.colorScheme.error) {
+        IconButton48(if (callMic(call.state.mic, audio.interrupted, call.listenOnly != null) == CallMic.OPEN) R.drawable.ic_mic else R.drawable.ic_mic_off, texts[if (mic) "common:voice.mute" else "common:voice.unmute"], tint = if (mic) null else MaterialTheme.colorScheme.error) {
             scope.launch { repository.core().toggleCallMic() }
         }
         IconButton48(R.drawable.ic_phone_off, texts["common:voice.leave"], tint = MaterialTheme.colorScheme.error) { scope.launch { repository.core().leaveCall() } }

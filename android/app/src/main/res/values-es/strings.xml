@@ -14,6 +14,10 @@
     <string name="call_route_headset">Auriculares con cable</string>
     <string name="call_flip_camera">Cambiar de cámara</string>
     <string name="call_interrupted">En pausa: otra llamada o app está usando el audio.</string>
+    <string name="call_mic_open">Micrófono abierto</string>
+    <string name="call_mic_closed">Micrófono cerrado</string>
+    <string name="call_mic_on_hold">En pausa: nadie te oye</string>
+    <string name="call_mic_none">Sólo escuchas</string>
     <string name="call_message_hint">Escribe a la llamada</string>
     <string name="call_rooms_voice">Salas de los canales</string>
     <string name="call_rooms_empty">Todavía no hay canales donde llamar.</string>

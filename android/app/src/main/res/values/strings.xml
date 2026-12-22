@@ -16,6 +16,10 @@
     <string name="call_route_headset">Wired headset</string>
     <string name="call_flip_camera">Switch camera</string>
     <string name="call_interrupted">On hold: another call or app is using the audio.</string>
+    <string name="call_mic_open">Microphone open</string>
+    <string name="call_mic_closed">Microphone closed</string>
+    <string name="call_mic_on_hold">On hold: nobody hears you</string>
+    <string name="call_mic_none">Only listening</string>
     <string name="call_message_hint">Message the call</string>
     <string name="call_rooms_voice">Channel rooms</string>
     <string name="call_rooms_empty">There are no channels to call in yet.</string>
