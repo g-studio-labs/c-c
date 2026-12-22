@@ -5,8 +5,11 @@ struct PickedFile: Equatable {
     let name: String
     let data: Data
 
+    /// Con un byte por encima del límite el core ya contesta que no cabe.
     init(at url: URL, limit: UInt64) throws {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
         name = url.lastPathComponent
-        data = try Data(contentsOf: url)
+        data = try file.read(upToCount: Int(limit) + 1) ?? Data()
     }
 }

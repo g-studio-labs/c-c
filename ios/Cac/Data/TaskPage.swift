@@ -29,6 +29,22 @@ enum TaskPage: Equatable {
 extension TaskPage {
     /// `kept` es la última ficha que enseñó esta misma pantalla.
     init(_ view: TaskView?, for ask: TaskAsk, visit: UInt64, kept: TaskSheet?) {
-        self = .loading
+        let waiting = kept.map(Self.stale) ?? .loading
+        if ask.answer == .unknown {
+            self = .unknown
+        } else if let view, view.visit == visit, view.taskId == ask.id ?? ask.written {
+            self = Self.of(view) ?? waiting
+        } else if let view, view.visit == visit, view.taskId == nil, ask.answer == .opened {
+            self = .deleted
+        } else {
+            self = waiting
+        }
+    }
+
+    /// La suya. Una recarga que falla no pasa por aquí: el core deja la ficha que había.
+    private static func of(_ view: TaskView) -> TaskPage? {
+        if let sheet = view.sheet { return .sheet(sheet) }
+        guard !view.loading, let reason = view.waiting else { return nil }
+        return .failed(reason: reason)
     }
 }
