@@ -26,6 +26,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,12 +57,38 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
     var more by rememberSaveable { mutableStateOf(false) }
     val disconnected by repository.disconnected.collectAsStateWithLifecycle()
     val reopen: () -> Unit = { scope.launch { repository.core().openWorkspace() } }
+    val navigator = rememberNavigator()
 
-    Scaffold(bottomBar = { TabBar(more, onMore = { more = true }) }) { padding ->
-        Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
-            if (disconnected) DisconnectedNotice(reopen)
-            Loaded(stage, reopen) { MyWorkScreen(repository, it) }
-        }
+    // Nobody is reading a task any more: the core stops keeping it up to date.
+    LaunchedEffect(navigator.stack.none { it is Route.Task }) {
+        if (navigator.stack.none { it is Route.Task }) repository.core().closeTask()
+    }
+
+    CompositionLocalProvider(LocalNavigator provides navigator) {
+        NavigationHost(
+            navigator,
+            home = {
+                Scaffold(bottomBar = { TabBar(more, onMore = { more = true }) }) { padding ->
+                    Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
+                        if (disconnected) DisconnectedNotice(reopen)
+                        Loaded(stage, reopen) { MyWorkScreen(repository, it) }
+                    }
+                }
+            },
+            // A screen on top has no tab bar, and the keyboard pushes it up.
+            screen = { route ->
+                Scaffold { padding ->
+                    Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
+                        if (disconnected) DisconnectedNotice(reopen)
+                        Loaded(stage, reopen) { ready ->
+                            when (route) {
+                                is Route.Task -> TaskScreen(repository, ready, route.id)
+                            }
+                        }
+                    }
+                }
+            },
+        )
     }
 
     if (more) {
