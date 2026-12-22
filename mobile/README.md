@@ -268,6 +268,7 @@ in the text: a file still uploading when the app dies is lost.
 `NoteEdit.unconfirmed` and `DocEdit.unconfirmed` are now lists (they were one
 optional string): every text of a save that got no answer. The apps do not need
 to read them.
+`DocEditError` gained `inDoubt`: the save may have arrived.
 
 ### What the app has to do
 

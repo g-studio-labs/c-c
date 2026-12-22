@@ -1430,3 +1430,24 @@ async fn a_title_changed_after_a_lost_save_still_arrives() {
     assert_eq!(rig.world.lock().unwrap().pages[0].1.title, "Título nuevo");
     assert!(docs.state().edit.is_none(), "{:?}", docs.state().edit);
 }
+
+/// El servidor creó la página y la respuesta se perdió.
+///
+/// Roturas que atrapa: decir «sin conexión» como si no hubiera pasado nada;
+/// no enseñar en el árbol la página que ya está.
+#[tokio::test]
+async fn a_new_page_without_an_answer_says_so_and_shows_it_in_the_tree() {
+    let rig = rig_waiting("member", false, std::time::Duration::from_secs(2)).await;
+    let docs = rig.core.docs();
+    docs.new_page(None);
+    docs.draft_title("Recién hecha");
+    let before = docs.state().pages.len();
+    rig.lose.store(true, std::sync::atomic::Ordering::SeqCst);
+
+    docs.save().await;
+
+    let state = docs.state();
+    assert_eq!(state.pages.len(), before + 1, "la creada ya está en el árbol");
+    let said = state.edit.expect("sigue abierto").error_phrase(Locale::Es);
+    assert_eq!(said.as_deref(), Some("No sabemos si se creó; revisa la lista antes de guardar otra vez"));
+}

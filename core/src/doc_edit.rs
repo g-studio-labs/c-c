@@ -142,14 +142,16 @@ pub struct DocEditError {
     pub code: String,
     /// Su frase, por si el catálogo no conoce la etiqueta.
     pub message: String,
+    /// No se sabe si lo mandado llegó.
+    pub in_doubt: bool,
 }
 
 impl DocEditError {
     pub(crate) fn from(error: &ApiError) -> Self {
         match error {
-            ApiError::Server { code, message, .. } => Self { offline: false, code: code.clone(), message: message.clone() },
-            ApiError::Network(_) => Self { offline: true, ..Self::default() },
-            other => Self { offline: false, code: String::new(), message: other.to_string() },
+            ApiError::Server { code, message, .. } => Self { offline: false, code: code.clone(), message: message.clone(), in_doubt: error.in_doubt() },
+            ApiError::Network(_) => Self { offline: true, in_doubt: true, ..Self::default() },
+            other => Self { offline: false, code: String::new(), message: other.to_string(), in_doubt: error.in_doubt() },
         }
     }
 }
@@ -257,7 +259,12 @@ impl DocEdit {
     /// Por qué no se guardó, dicho.
     pub fn error_phrase(&self, locale: Locale) -> Option<String> {
         let error = self.error.as_ref()?;
-        let fallback = if matches!(self.what, DocEditWhat::NewPage { .. }) { "work:docs.errCreatePage" } else { "work:docs.errSave" };
+        let creating = matches!(self.what, DocEditWhat::NewPage { .. });
+        // Volver a guardar haría una segunda página.
+        if creating && error.in_doubt {
+            return Some(text(locale, "work:docs.createUnknown"));
+        }
+        let fallback = if creating { "work:docs.errCreatePage" } else { "work:docs.errSave" };
         let error = if error.offline {
             ApiError::Network(String::new())
         } else {
@@ -856,6 +863,10 @@ impl Docs {
                         None => edit.error = Some(DocEditError::from(&error)),
                     }
                 });
+                // La página pudo crearse: que la lista lo enseñe.
+                if matches!(edit.what, DocEditWhat::NewPage { .. }) && error.in_doubt() && !self.core.is_gone() {
+                    self.reload_pages().await;
+                }
             }
         }
     }
@@ -954,9 +965,9 @@ mod tests {
         edit.conflict = Some(DocConflict { by_name: Some("  ".into()), ..DocConflict::default() });
         assert!(!edit.conflict_phrase(Locale::Es).unwrap().contains("  "));
 
-        edit.error = Some(DocEditError { offline: false, code: "body-too-large".into(), message: "This text is too long".into() });
+        edit.error = Some(DocEditError { offline: false, code: "body-too-large".into(), message: "This text is too long".into(), in_doubt: false });
         assert!(edit.error_phrase(Locale::Es).unwrap().contains("demasiado largo"));
-        edit.error = Some(DocEditError { offline: false, code: "nueva-etiqueta".into(), message: "x".into() });
+        edit.error = Some(DocEditError { offline: false, code: "nueva-etiqueta".into(), message: "x".into(), in_doubt: false });
         assert_eq!(edit.error_phrase(Locale::Es).unwrap(), "No se pudo guardar esta sección");
         edit.what = DocEditWhat::NewPage { parent_id: None };
         assert_eq!(edit.error_phrase(Locale::Es).unwrap(), "No se pudo crear la página");
@@ -981,7 +992,7 @@ mod tests {
         edit.error = Some(DocEditError::from(&ApiError::Network("sin red".into())));
         assert_eq!(edit.error_phrase(Locale::Es), Some(text(Locale::Es, "nav:panel.serverStatus.offline")));
         let refused = ApiError::Server { status: 413, code: "body-too-large".into(), message: "x".into() };
-        assert_eq!(DocEditError::from(&refused), DocEditError { offline: false, code: "body-too-large".into(), message: "x".into() });
+        assert_eq!(DocEditError::from(&refused), DocEditError { offline: false, code: "body-too-large".into(), message: "x".into(), in_doubt: false });
     }
 
     /// No se ofrece escribir lo que no llegó: un documento que falló al

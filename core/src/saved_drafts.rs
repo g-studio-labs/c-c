@@ -8,7 +8,9 @@
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
 use crate::chat_drafts::DraftData;
 use crate::comms::Conversation;
@@ -30,13 +32,35 @@ fn key(owner: &str) -> String {
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 pub(crate) struct Record {
+    #[serde(default, deserialize_with = "readable")]
     doc: Option<SavedDoc>,
+    #[serde(default, deserialize_with = "readable")]
     note: Option<SavedNote>,
     /// Por tarea. `CommentDraft` ya lee interno lo que no dice nada.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each_readable")]
     comments: Vec<(String, CommentDraft)>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "each_readable")]
     messages: Vec<(Conversation, DraftData)>,
+}
+
+// Un borrador que no se entiende (de otra versión, o dañado) se salta: los
+// demás no se pierden con él.
+fn readable<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> Result<Option<T>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(from)?).ok())
+}
+
+fn each_readable<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> Result<Vec<T>, D::Error> {
+    let Value::Array(all) = Value::deserialize(from)? else { return Ok(Vec::new()) };
+    Ok(all.into_iter().filter_map(|one| serde_json::from_value(one).ok()).collect())
+}
+
+/// Hasta deb274fb, `unconfirmed` era un solo texto o nada.
+fn doubtful<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<String>, D::Error> {
+    Ok(match Value::deserialize(from)? {
+        Value::String(one) => vec![one],
+        Value::Array(all) => all.into_iter().filter_map(|one| one.as_str().map(str::to_string)).collect(),
+        _ => Vec::new(),
+    })
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
@@ -52,7 +76,7 @@ struct SavedDoc {
     base_hash: Option<String>,
     title: String,
     body: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "doubtful")]
     unconfirmed: Vec<String>,
 }
 
@@ -71,7 +95,7 @@ struct SavedNote {
     base_hash: Option<String>,
     title: String,
     body: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "doubtful")]
     unconfirmed: Vec<String>,
 }
 
@@ -347,6 +371,36 @@ impl Core {
 impl Record {
     fn items(&self) -> usize {
         usize::from(self.doc.is_some()) + usize::from(self.note.is_some()) + self.comments.len() + self.messages.len()
+    }
+}
+
+#[cfg(test)]
+mod older_records {
+    use super::*;
+
+    // Escritos tal cual por la versión de deb274fb.
+    const DOC: &str = include_str!("../tests/data/drafts_deb274fb_doc.json");
+    const NOTE: &str = include_str!("../tests/data/drafts_deb274fb_note.json");
+
+    /// Rotura que atrapa: perder los borradores al actualizar.
+    #[test]
+    fn what_the_previous_version_wrote_is_read() {
+        let doc: Record = serde_json::from_str(DOC).unwrap();
+        assert_eq!(doc.doc.as_ref().unwrap().unconfirmed, ["Texto a medias."]);
+        assert_eq!(doc.comments[0].1.text, "comentario a medias");
+        let note: Record = serde_json::from_str(NOTE).unwrap();
+        let note = note.note.unwrap();
+        assert_eq!((note.body.as_str(), note.unconfirmed.as_slice()), ("Nota a medias.", &["Nota a medias.".to_string()][..]));
+    }
+
+    /// Rotura que atrapa: que un borrador ilegible se lleve a los demás.
+    #[test]
+    fn one_unreadable_draft_is_skipped_and_the_rest_stay() {
+        let damaged = DOC.replace(r#""body":"Texto a medias.","#, "").replace(r#""comments":["#, r#""comments":[["t0",7],"#);
+        let record: Record = serde_json::from_str(&damaged).unwrap();
+        assert!(record.doc.is_none());
+        assert_eq!(record.comments.len(), 1);
+        assert_eq!(record.comments[0].0, "t1");
     }
 }
 
