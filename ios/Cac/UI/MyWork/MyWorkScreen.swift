@@ -35,7 +35,7 @@ struct MyWorkScreen: View {
             ToolbarItem(placement: .topBarTrailing) { finishedToggle }
         }
         .task(id: Source(ready: ready, query: query, locale: texts.locale)) {
-            await reader.update { await store.workContent(query: query, locale: texts.locale) }
+            await reader.update { await store.workContent(of: ready, query: query, locale: texts.locale) }
         }
     }
 

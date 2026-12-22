@@ -27,6 +27,15 @@ struct WorkListingTests {
         #expect(WorkListing(.nothing(), of: .with(.none.with(loading: true, loadedKey: "k"))) == .loading)
     }
 
+    /// Atrapa: llegar la lista y, mientras se agrupa, decir «0 visibles» y la frase de cargar en vez del esqueleto.
+    @Test
+    func aListThatHasJustArrivedStillLoadsUntilItIsRead() {
+        let readBefore = WorkContent.nothing(from: .with(.none.with(loading: true)))
+        #expect(WorkListing(readBefore, of: .with(.none.with(tasks: [.any], loadedKey: "k"))) == .loading)
+        let searched = WorkContent.nothing("cert", from: .with(.none.with(loading: true)))
+        #expect(WorkListing(searched, of: .with(.none.with(tasks: [.any], loadedKey: "k"))) == .loading)
+    }
+
     /// Atrapa: a quien no es de ninguna organización, una carga que no acaba nunca.
     @Test
     func whoHasNoOrganizationIsToldSo() {
@@ -37,7 +46,7 @@ struct WorkListingTests {
     @Test
     func rowsStayWhileTheListReloads() {
         let groups = [WorkGroup(spaceId: "s1", name: "Product", rows: [])]
-        let content = WorkContent(query: "", groups: groups, emptyReason: "why")
+        let content = WorkContent(ready: .with(.none), query: "", groups: groups, emptyReason: "why")
         #expect(WorkListing(content, of: .with(.none.with(loading: true))) == .groups(groups))
     }
 }
@@ -60,7 +69,7 @@ extension MyWorkState {
 }
 
 extension WorkContent {
-    fileprivate static func nothing(_ query: String = "") -> WorkContent {
-        WorkContent(query: query, groups: [], emptyReason: "why")
+    fileprivate static func nothing(_ query: String = "", from ready: Stage.Ready = .with(.none)) -> WorkContent {
+        WorkContent(ready: ready, query: query, groups: [], emptyReason: "why")
     }
 }

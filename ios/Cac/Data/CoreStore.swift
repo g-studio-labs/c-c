@@ -108,7 +108,9 @@ extension CoreStore {
     func askAgainWhoIsIn() { ask { _ = try? await $0.me() } }
 
     func reloadMyWork() async { await core?.reloadMyWork() }
-    func workContent(query: String, locale: Locale) async -> WorkContent? { await core?.workContent(query: query, locale: locale) }
+    func workContent(of ready: Stage.Ready, query: String, locale: Locale) async -> WorkContent? {
+        await core?.workContent(of: ready, query: query, locale: locale)
+    }
 
     private func ask(_ work: @escaping @Sendable (CacCore) async -> Void) {
         guard let core else { return }
