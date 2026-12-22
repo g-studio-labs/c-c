@@ -880,3 +880,37 @@ async fn opening_a_document_leaves_notes_and_requests() {
     rig.core.docs().open("a").await;
     assert!(!rig.core.overview().state().on_screen, "el resumen siguió delante de la documentación");
 }
+
+/// Breakages it catches: losing a note half written when the session expires;
+/// giving it to whoever comes in next; bringing it back «saving» for ever, or
+/// without the version it came from (it would end up as a conflict).
+#[tokio::test]
+async fn an_expired_session_keeps_the_note_for_whoever_was_writing_it() {
+    let rig = rig().await;
+    let come_in = |id: &str| {
+        let session = serde_json::from_value(json!({ "id": id, "username": id })).unwrap();
+        rig.core.sign_in(session, format!("{id}-access"), format!("{id}-refresh")).unwrap();
+    };
+    Mock::given(path_regex("^/api/v1/auth/refresh$")).respond_with(refused(401, "invalid-token")).mount(&rig.server).await;
+    rig.write("d", "Half written.").await;
+    rig.world.lock().unwrap().failing = Some((401, "expired-token"));
+    rig.core.notes().save("Untitled").await;
+    rig.world.lock().unwrap().failing = None;
+
+    assert_eq!(rig.core.session(), None);
+    assert_eq!(rig.core.notes().state(), cac_core::NotesState::default());
+    come_in("u2");
+    assert_eq!(rig.core.notes().state(), cac_core::NotesState::default());
+    assert!(rig.core.unsaved_notes(), "closing now would lose it");
+
+    come_in("u1");
+    let state = rig.core.notes().state();
+    assert!(state.on_screen && state.open_id.as_deref() == Some("d"));
+    assert!(!rig.edit().saving);
+    rig.core.notes().save("Untitled").await;
+    let world = rig.world.lock().unwrap();
+    assert_eq!(world.notes.iter().find(|stored| stored.id == "d").unwrap().body, "Half written.");
+    assert_eq!(world.notes.len(), 5, "no conflicting copy");
+    drop(world);
+    assert!(!rig.core.unsaved_notes());
+}

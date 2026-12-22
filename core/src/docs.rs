@@ -351,6 +351,15 @@ impl Default for DocsState {
 }
 
 impl DocsState {
+    /// This same state to go on writing later, if there is anything the server
+    /// does not have. What was on its way (a read, a save) stays behind.
+    pub(crate) fn unsaved(&self) -> Option<DocsState> {
+        let mut edit = self.edit.clone().filter(DocEdit::is_dirty)?;
+        edit.saving = false;
+        edit.asking = None;
+        Some(DocsState { edit: Some(edit), loading: false, page_loading: false, ..self.clone() })
+    }
+
     /// Un estado sin documento que conserva lo que es del módulo y no de lo
     /// que se lee: dónde se está y cómo va el árbol.
     fn emptied(&mut self) -> DocsState {

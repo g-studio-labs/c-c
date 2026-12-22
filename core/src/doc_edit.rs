@@ -386,9 +386,10 @@ pub fn close_window_question(locale: Locale) -> Question {
 impl Core {
     /// Si en la documentación hay algo escrito que el servidor no tiene:
     /// cerrar la ventana ahora lo perdería. Un editor abierto y sin tocar
-    /// no cuenta.
+    /// no cuenta. What is kept for someone whose session expired does, whoever
+    /// is in: it only lives in this process.
     pub fn unsaved_docs(&self) -> bool {
-        self.docs().state().edit.is_some_and(|edit| edit.is_dirty())
+        self.keeps_docs() || self.docs().state().edit.is_some_and(|edit| edit.is_dirty())
     }
 
     /// De la documentación a las tareas del mismo nodo, en esa vista. Si

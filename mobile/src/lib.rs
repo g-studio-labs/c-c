@@ -6,7 +6,6 @@
 
 mod error;
 mod host;
-mod person;
 mod text;
 
 use std::future::Future;
@@ -19,7 +18,7 @@ pub use error::CacError;
 pub use host::{CoreListener, HostError, SecureStorage};
 pub use text::*;
 
-use person::Phone;
+use host::Host;
 
 uniffi::setup_scaffolding!();
 
@@ -51,7 +50,7 @@ pub struct Workspace {
 /// The core of the app. One per process.
 #[derive(uniffi::Object)]
 pub struct CacCore {
-    phone: Arc<Phone>,
+    core: Core,
     /// `None` only while dropping.
     runtime: Option<Runtime>,
 }
@@ -65,7 +64,7 @@ impl CacCore {
     /// tasks (`stream().start()`), and outside a runtime that panics.
     fn within<T>(&self, work: impl FnOnce(&Core) -> T) -> T {
         let _inside = self.runtime().enter();
-        work(&self.phone.visit().core)
+        work(&self.core)
     }
 
     /// Runs on our runtime and only waits from the caller's side. If the screen
@@ -78,7 +77,7 @@ impl CacCore {
         F: FnOnce(Core) -> Fut,
         Fut: Future<Output = T> + Send + 'static,
     {
-        match self.runtime().spawn(work(self.phone.visit().core)).await {
+        match self.runtime().spawn(work(self.core.clone())).await {
             Ok(value) => value,
             // UniFFI hands it over as an exception.
             Err(error) => std::panic::resume_unwind(error.into_panic()),
@@ -116,28 +115,29 @@ impl CacCore {
         // The backend only knows `web` and `desktop`, and `web` is the one that
         // cannot reach servers or mint tokens, which phones do not offer.
         core_config.client = Some("web".into());
-        let phone = {
+        let host = Arc::new(Host { storage, listener });
+        let core = {
             let _inside = runtime.enter();
-            Phone::new(core_config, storage, listener)?
+            Core::new(core_config, host.clone(), host)?
         };
-        Ok(Arc::new(Self { phone, runtime: Some(runtime) }))
+        Ok(Arc::new(Self { core, runtime: Some(runtime) }))
     }
 
     /// Everything to paint. The single methods below are for asking one thing;
     /// putting two of them together can mix two people.
     pub fn workspace(&self) -> Workspace {
-        let _inside = self.runtime().enter();
-        let person::Visit { number, core } = self.phone.visit();
-        let session = core.session();
-        Workspace {
-            visit: number,
-            gate: cac_core::gate(session.as_ref()),
-            session,
-            orgs: core.orgs().state(),
-            tree: core.tree().state(),
-            my_work: core.my_work().state(),
-            connection: core.stream().state(),
-        }
+        let (visit, now) = self.within(|core| {
+            core.at_once(|core| Workspace {
+                visit: 0,
+                gate: cac_core::gate(core.session().as_ref()),
+                session: core.session(),
+                orgs: core.orgs().state(),
+                tree: core.tree().state(),
+                my_work: core.my_work().state(),
+                connection: core.stream().state(),
+            })
+        });
+        Workspace { visit, ..now }
     }
 
     // Session
@@ -223,11 +223,7 @@ impl CacCore {
 
     /// Pull to refresh.
     pub async fn reload_my_work(&self) {
-        self.run(|core| async move {
-            let org_id = core.orgs().state().current_org_id;
-            core.my_work().load(org_id).await
-        })
-        .await
+        self.run(|core| async move { core.reload_my_work().await }).await
     }
 
     // Stream

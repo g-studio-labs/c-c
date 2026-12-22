@@ -48,8 +48,14 @@ pub fn initials(name: Option<String>, username: String) -> String {
     cac_core::initials(name.as_deref(), &username)
 }
 
+/// A task's state (`WorkRow.status`), for the reader.
+#[uniffi::export]
+pub fn status_label(locale: Locale, status: String) -> String {
+    cac_core::status_label(locale, &status)
+}
+
 /// Whether to show the «no connection» notice.
 #[uniffi::export]
 pub fn connection_needs_notice(state: ConnectionState) -> bool {
-    state.lasting || state.requests_failing()
+    state.needs_notice()
 }

@@ -49,3 +49,43 @@ pub trait CoreListener: Send + Sync {
     /// belongs to the platform.
     fn server_event(&self, event: ServerEvent) -> Result<(), HostError>;
 }
+
+/// What the core sees of the phone. One that fails loses that one call and
+/// nothing else.
+pub(crate) struct Host {
+    pub storage: Box<dyn SecureStorage>,
+    pub listener: Box<dyn CoreListener>,
+}
+
+impl cac_core::Storage for Host {
+    fn get(&self, key: &str) -> Option<String> {
+        self.storage.get(key.into()).ok().flatten()
+    }
+    fn set(&self, key: &str, value: &str) -> Result<(), String> {
+        self.storage.set(key.into(), value.into()).map_err(|error| error.to_string())
+    }
+    fn remove(&self, key: &str) {
+        let _ = self.storage.remove(key.into());
+    }
+}
+
+impl cac_core::Listener for Host {
+    fn session_changed(&self, session: Option<Session>) {
+        let _ = self.listener.session_changed(session);
+    }
+    fn orgs_changed(&self, state: OrgsState) {
+        let _ = self.listener.orgs_changed(state);
+    }
+    fn tree_changed(&self, state: TreeState) {
+        let _ = self.listener.tree_changed(state);
+    }
+    fn my_work_changed(&self, state: MyWorkState) {
+        let _ = self.listener.my_work_changed(state);
+    }
+    fn connection_changed(&self, state: ConnectionState) {
+        let _ = self.listener.connection_changed(state);
+    }
+    fn server_event(&self, event: ServerEvent) {
+        let _ = self.listener.server_event(event);
+    }
+}

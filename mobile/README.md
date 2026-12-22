@@ -10,9 +10,6 @@ What it does own:
   call here enters a runtime of its own, so any thread will do.
 - **Cancellation.** Cancelling a coroutine or a `Task` stops the waiting, not the
   work. A token renewal cut halfway would sign the person out everywhere.
-- **One core per person.** When someone leaves, their core is cut off from the
-  phone and a new one takes its place (`src/person.rs`). What was still
-  travelling for them lands nowhere, their late token renewal included.
 - **Failures on your side.** A listener or a store that throws loses that one
   call. It does not take the app down.
 
@@ -146,8 +143,8 @@ Ana signs out and Bob signs in. The first Android version showed him Ana's
 tasks and organizations. These are the ways to get there, and out:
 
 - **A late answer.** Ana pulls to refresh on a slow network and signs out; the
-  answer arrives with Bob in. The core for Bob is another one, so nothing of it
-  shows, as long as you **do not keep a copy of the state**: replace what you
+  answer arrives with Bob in. The core drops it (`core/src/person.rs`), so nothing
+  of it shows, as long as you **do not keep a copy of the state**: replace what you
   paint with each `workspace()`, never merge into what was there.
 - **Two reads.** `session()` and then `myWork()` can be of two people if someone
   leaves in between. `workspace()` reads both from the same one.
@@ -174,6 +171,8 @@ one that the next screen forgets.
   meanwhile. `stopStream()` on going to the background.
 - `sessionChanged` also fires when a token is renewed. Compare the person's `id`
   before reloading anything.
+- What counts as finished is `WorkRow.finished`, its name `statusLabel`, and
+  whether to say there is no connection `connectionNeedsNotice`.
 - Paint due dates from `WorkRow.due`, never from `dueAt`: it is a date kept as an
   instant, and the phone's calendar moves it a day west of Greenwich.
 - Texts come from `text(locale:key:)`, the catalog every app shares

@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.guzstudio.cac.core.statusLabel
 import dev.guzstudio.cac.data.CoreRepository
 import dev.guzstudio.cac.data.Stage
 import kotlinx.coroutines.Dispatchers
@@ -77,7 +78,7 @@ private val LENSES = listOf(
 private val EVERYTHING = TaskFilter(query = "", assignee = "", priority = "", tag = "", category = "", area = "")
 
 /** What the list says, all of it from the core and from the same moment. */
-private class WorkContent(val groups: List<WorkGroup>, val emptyReason: String, val finished: Map<String, String>)
+private class WorkContent(val groups: List<WorkGroup>, val emptyReason: String)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -95,7 +96,6 @@ fun MyWorkScreen(repository: CoreRepository, stage: Stage.Ready) {
             WorkContent(
                 groups = core.myWorkGroups(EVERYTHING, texts.locale),
                 emptyReason = core.myWorkEmptyReason(),
-                finished = state.tasks.filter { it.status == "resolved" || it.status == "closed" }.associate { it.id to it.statusName },
             )
         }
     }
@@ -158,13 +158,13 @@ private fun LazyListScope.groups(content: WorkContent) {
             )
         }
         itemsIndexed(group.rows, key = { _, row -> row.id }) { index, row ->
-            Row(row, content.finished[row.id], first = index == 0, last = index == group.rows.lastIndex)
+            Row(row, first = index == 0, last = index == group.rows.lastIndex)
         }
     }
 }
 
 @Composable
-private fun Row(row: WorkRow, finished: String?, first: Boolean, last: Boolean) {
+private fun Row(row: WorkRow, first: Boolean, last: Boolean) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val shape = RoundedCornerShape(
         topStart = if (first) 14.dp else 0.dp, topEnd = if (first) 14.dp else 0.dp,
@@ -174,16 +174,16 @@ private fun Row(row: WorkRow, finished: String?, first: Boolean, last: Boolean) 
         if (!first) HorizontalDivider()
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp).semantics(mergeDescendants = true) {}, Arrangement.spacedBy(6.dp)) {
             row.parent?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            Text(row.title, style = MaterialTheme.typography.bodyLarge, maxLines = 3, overflow = TextOverflow.Ellipsis, color = if (finished == null) Color.Unspecified else quiet)
+            Text(row.title, style = MaterialTheme.typography.bodyLarge, maxLines = 3, overflow = TextOverflow.Ellipsis, color = if (row.finished) quiet else Color.Unspecified)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("#${row.seq}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = quiet)
                 Priority(row.priority)
-                finished?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = LocalPalette.current.success) }
+                if (row.finished) Text(statusLabel(LocalTexts.current.locale, row.status), style = MaterialTheme.typography.bodySmall, color = LocalPalette.current.success)
                 Text(row.list, style = MaterialTheme.typography.bodySmall, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 // The day comes said from the core: `dueAt` is a date kept as an
                 // instant, and the phone's calendar would move it.
                 row.due?.let { due ->
-                    Text(due.text, style = MaterialTheme.typography.bodySmall, color = if (finished == null) dueColour(due.state) else quiet, fontWeight = if (finished == null && (due.state == DueState.TODAY || due.state.late)) FontWeight.Medium else null)
+                    Text(due.text, style = MaterialTheme.typography.bodySmall, color = if (row.finished) quiet else dueColour(due.state), fontWeight = if (!row.finished && (due.state == DueState.TODAY || due.state.late)) FontWeight.Medium else null)
                 }
             }
         }

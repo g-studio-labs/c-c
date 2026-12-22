@@ -16,9 +16,11 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 **21-dic, el core en el teléfono** (command-and-control-726): `mobile/`
 (`cac-mobile`) exporta el core a Kotlin y Swift con UniFFI, y `android/` es la
 app en Compose con entrar, organizaciones y Mi trabajo. Probada en un emulador
-contra un servidor de mentira; sin publicar. Cada persona tiene su propio core:
-al salir, lo que siga viajando para ella no llega a la siguiente. Las pruebas
-las corre `mobile.yml`. iOS no se ha compilado: `mobile/README.md` dice cómo
+contra un servidor de mentira; sin publicar. Quién está dentro lo decide el core
+(ver la nota de abajo), sin regla propia en la fachada, y va sin el módulo de
+servidores. Si la sesión caduca con un documento o una nota a medio escribir,
+el texto espera en el proceso y vuelve sólo con esa persona. Las pruebas las
+corre `mobile.yml`. iOS no se ha compilado: `mobile/README.md` dice cómo
 empezarla.
 
 **21-dic, el core en el navegador** (command-and-control-725): `cac-core`
