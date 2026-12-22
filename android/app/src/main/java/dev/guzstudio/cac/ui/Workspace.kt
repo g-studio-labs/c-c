@@ -118,6 +118,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                                 is Route.Task -> TaskScreen(repository, ready, route.id)
                                 Route.Docs -> DocsScreen(repository, ready, navigator::back)
                                 Route.Requests -> RequestsScreen(repository, ready)
+                                Route.Inbox -> InboxScreen(repository, ready)
                                 Route.Notes -> NotesScreen(repository, ready, navigator::back)
                                 Route.Calls -> CallRoomsScreen(repository, ready)
                                 Route.Call -> CallScreen(repository)

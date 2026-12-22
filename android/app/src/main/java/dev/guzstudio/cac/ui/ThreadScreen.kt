@@ -395,4 +395,4 @@ private fun start(context: Context, intent: Intent, texts: Texts) {
     }
 }
 
-private fun notHere(context: Context, texts: Texts) = Toast.makeText(context, texts.resource(R.string.link_not_here), Toast.LENGTH_LONG).show()
+internal fun notHere(context: Context, texts: Texts) = Toast.makeText(context, texts.resource(R.string.link_not_here), Toast.LENGTH_LONG).show()
