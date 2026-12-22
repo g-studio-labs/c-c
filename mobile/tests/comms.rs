@@ -175,3 +175,18 @@ fn a_message_the_server_refuses_stays_written() {
     assert!(matches!(refused, Err(CacError::Server { status: 403, .. })), "{refused:?}");
     assert_eq!((rig.sent(), core.draft(product()).text.as_str()), (1, "mine"));
 }
+
+#[test]
+fn a_channel_that_appears_later_is_found_by_asking_for_the_channels_again() {
+    let rig = Rig::start();
+    let core = rig.signed_in();
+    enter(&core);
+    let later = Conversation::Channel { space_id: "s9".into() };
+    assert!(!core.front_conversation(later.clone()));
+    let space = |id: &str| json!({ "id": id, "orgId": "o1", "name": id, "color": "#888", "folders": [], "lists": [], "people": [] });
+    rig.runtime.block_on(
+        Mock::given(method("GET")).and(path("/api/v1/task-spaces/")).respond_with(ok(json!([space("s1"), space("s9")]))).with_priority(1).mount(&rig.server),
+    );
+    block_on(core.reload_channels());
+    assert!(core.front_conversation(later));
+}

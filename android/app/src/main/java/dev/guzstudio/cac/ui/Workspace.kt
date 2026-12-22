@@ -62,6 +62,7 @@ import uniffi.cac_core.VoicePhase
 @Composable
 fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
     val scope = rememberCoroutineScope()
+    val texts = LocalTexts.current
     var more by rememberSaveable { mutableStateOf(false) }
     val disconnected by repository.disconnected.collectAsStateWithLifecycle()
     val reopen: () -> Unit = { scope.launch { repository.core().openWorkspace() } }
@@ -70,6 +71,10 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
     val changes by repository.changes.collectAsStateWithLifecycle()
     val unread by produceState<CommsBadge?>(null, changes) { value = repository.core().commsBadge() }
     val badge = unread?.takeIf { it.visit == stage.visit }?.badge
+    // What agents are waiting for, on «More»: seen without opening it.
+    val waiting by produceState(0L, changes) {
+        value = repository.core().requestsView(texts.locale).takeIf { it.visit == stage.visit }?.state?.mineCount ?: 0L
+    }
 
     // Nobody is reading a task any more: the core stops keeping it up to date.
     LaunchedEffect(navigator.stack.none { it is Route.Task }) {
@@ -93,7 +98,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
             // The bar already sits under the status bar.
             modifier = if (bar) Modifier.weight(1f).consumeWindowInsets(WindowInsets.statusBars) else Modifier.weight(1f),
             home = {
-                Scaffold(bottomBar = { TabBar(tab, badge, more, onTab = { tab = it }, onMore = { more = true }) }) { padding ->
+                Scaffold(bottomBar = { TabBar(tab, badge, waiting.takeIf { it > 0 }?.let { if (it > 99) "99+" else it.toString() }, more, onTab = { tab = it }, onMore = { more = true }) }) { padding ->
                     Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
                         if (disconnected) DisconnectedNotice(reopen)
                         UnsentNotice(repository, reading = null)
@@ -128,9 +133,6 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
 
     if (more) {
         val locale = LocalTexts.current.locale
-        val waiting by produceState(0L, changes) {
-            value = repository.core().requestsView(locale).takeIf { it.visit == stage.visit }?.state?.mineCount ?: 0L
-        }
         MoreSheet(
             stage,
             waiting = waiting,
@@ -162,7 +164,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
 
 /** The web's bar on a phone. It says only what this app can open, and grows with it. */
 @Composable
-private fun TabBar(tab: Int, unread: String?, more: Boolean, onTab: (Int) -> Unit, onMore: () -> Unit) {
+private fun TabBar(tab: Int, unread: String?, waiting: String?, more: Boolean, onTab: (Int) -> Unit, onMore: () -> Unit) {
     val texts = LocalTexts.current
     val primary = MaterialTheme.colorScheme.primary
     val at by animateFloatAsState(if (more) 2f else tab.toFloat(), spring(stiffness = Spring.StiffnessMediumLow), label = "tab")
@@ -176,7 +178,7 @@ private fun TabBar(tab: Int, unread: String?, more: Boolean, onTab: (Int) -> Uni
         ) {
             Tab(R.drawable.ic_inbox, texts["nav:mobile.myWork"], !more && tab == 0, Modifier.weight(1f)) { onTab(0) }
             Tab(R.drawable.ic_messages, texts["nav:mobile.comms"], !more && tab == 1, Modifier.weight(1f), unread) { onTab(1) }
-            Tab(R.drawable.ic_more, texts["nav:mobile.more"], more, Modifier.weight(1f), onClick = onMore)
+            Tab(R.drawable.ic_more, texts["nav:mobile.more"], more, Modifier.weight(1f), waiting, onClick = onMore)
         }
     }
 }

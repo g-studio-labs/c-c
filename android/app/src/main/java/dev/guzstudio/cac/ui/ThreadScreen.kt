@@ -103,7 +103,7 @@ fun ThreadScreen(repository: CoreRepository, stage: Stage.Ready, route: Route.Co
     var listed by remember(attempt) { mutableStateOf(false) }
     var missing by remember { mutableStateOf(false) }
     LaunchedEffect(conversation, attempt) {
-        repository.core().reloadComms()
+        repository.core().reloadChannels()
         listed = true
     }
     LaunchedEffect(conversation, changes, shown == null, listed) {

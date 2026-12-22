@@ -197,6 +197,19 @@ impl CacCore {
         .await
     }
 
+    /// Which channels there are, again: [`Self::reload_comms`] only asks for
+    /// their last lines, and a channel comes from the tree of spaces.
+    pub async fn reload_channels(&self) {
+        self.run(|core| async move {
+            if let Some(org_id) = core.orgs().state().current_org_id {
+                core.tree().load(&org_id).await;
+            }
+            core.counters().refresh().await;
+            core.comms().load().await;
+        })
+        .await
+    }
+
     /// Puts that conversation in front. `false` if it is not one of this
     /// organization. Then [`Self::follow_conversation`], which reads it.
     pub fn front_conversation(&self, conversation: Conversation) -> bool {

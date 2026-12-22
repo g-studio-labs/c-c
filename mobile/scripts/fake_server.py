@@ -102,6 +102,10 @@ def tasks(query):
 
 
 def tree(org):
+    return [space for space in all_spaces(org) if space["id"] not in STATE.get("goneSpaces", [])]
+
+
+def all_spaces(org):
     return ([GENERAL] if org == "o1" else []) + [
         {"id": s, "orgId": org, "name": name, "color": "", "folders": [], "lists": [{"id": l, "name": lname, "openCount": 3, "taskCount": 5}], "people": []}
         for s, name, l, lname in SPACES.get(org, [])
@@ -278,6 +282,7 @@ class Handler(BaseHTTPRequestHandler):
             fake_calls.control(body, STATE["streams"])
             STATE["mode"] = body.get("mode", STATE["mode"])
             STATE["delay"] = body.get("delay", STATE["delay"])
+            STATE["goneSpaces"] = body.get("goneSpaces", STATE.get("goneSpaces", []))
             if body.get("expire"):
                 STATE["access"] = {}
             if body.get("push"):
@@ -290,6 +295,7 @@ class Handler(BaseHTTPRequestHandler):
 
             fake_tasks.control(body, push_task)
         COMMS.control(body, push)
+        REQUESTS.control(body, push)
         self.ok({"mode": STATE["mode"], "streams": len(STATE["streams"])})
 
     def do_GET(self):
