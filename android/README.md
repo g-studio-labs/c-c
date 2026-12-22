@@ -28,3 +28,7 @@ After changing a version, write the new sums and read the diff:
 
 It was written on Linux: on another system `aapt2` is a different file, and the
 same command adds it.
+
+## Fonts
+
+`res/font/` holds the Inter and Iosevka Term Slab of `app/src/assets/fonts`, converted from woff2 (Android does not read it) with fonttools. Their OFL licences are next to the originals.
