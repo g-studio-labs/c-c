@@ -1,7 +1,8 @@
 # ios/ · cac on iPhone and iPad
 
-SwiftUI over [`mobile/`](../mobile). Needs a Mac with Xcode 26 or later and
-rustup (from Homebrew, `/opt/homebrew/opt/rustup/bin` goes in the `PATH`).
+SwiftUI over [`mobile/`](../mobile). Needs an Apple Silicon Mac (the simulator
+slice is arm64 only) with Xcode 26 or later and rustup (from Homebrew,
+`/opt/homebrew/opt/rustup/bin` goes in the `PATH`).
 Nothing else: no packages, no project generator.
 
 ```sh
@@ -22,6 +23,9 @@ leave that change out of the commit.
 
 State reaches the screens only as a `Stage` (`Data/Stage.swift`), which is always
 of whoever is in. A new screen takes a `Stage.Ready` and goes inside `Loaded`.
+
+The session lives in the Keychain, which iOS keeps when the app is deleted: if
+it is installed again on the same phone, whoever was in is still in.
 
 Two names to know: the core has its own `Task` and its own `Locale`, so Swift's
 are `_Concurrency.Task` and `Foundation.Locale`.
