@@ -57,7 +57,7 @@ fn ok(data: Value) -> ResponseTemplate {
 
 fn request(status: &str) -> Value {
     json!({
-        "id": "r1", "code": "req-1", "orgId": "o1", "kind": "test", "summary": "Look at the sign-in screen",
+        "id": "r1", "code": "req-1", "orgId": "o1", "kind": "test", "version": 1, "summary": "Look at the sign-in screen",
         "task": { "id": "t1", "ref": "demo-1", "title": "Sign-in" }, "body": { "steps": ["Open it"], "expected": "It opens" },
         "status": status, "canAnswer": status == "open", "createdAt": "2026-06-09T12:00:00Z",
         "requestedOf": { "id": "u1", "name": "Ana" }, "requestedBy": { "id": "u2", "name": "Luis" },
@@ -131,11 +131,11 @@ fn the_view_says_what_each_card_needs_and_forgets_who_left() {
 fn an_answer_goes_once_it_has_what_its_kind_asks() {
     let rig = Rig::start();
     let core = rig.signed_in();
-    let refused = block_on(core.answer_request("req-1".into(), AnswerDraft::Fails { note: "  ".into(), screenshot_url: String::new() }));
+    let refused = block_on(core.answer_request("req-1".into(), 1, AnswerDraft::Fails { note: "  ".into(), screenshot_url: String::new() }));
     assert!(refused.is_err());
     assert!(rig.answers().is_empty());
 
-    block_on(core.answer_request("req-1".into(), AnswerDraft::Works { note: "fine".into(), screenshot_url: String::new() })).unwrap();
+    block_on(core.answer_request("req-1".into(), 1, AnswerDraft::Works { note: "fine".into(), screenshot_url: String::new() })).unwrap();
     assert_eq!(rig.answers(), [json!({ "works": true, "note": "fine" })]);
     block_on(core.set_requests_resolved_open(true));
     let view = core.requests_view(Locale::En);

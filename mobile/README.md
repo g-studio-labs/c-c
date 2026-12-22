@@ -344,7 +344,8 @@ Delete what you save when the person leaves.
 | `showRequests()` / `leaveRequests()` | The screen is in front, or no longer |
 | `loadRequests()`, `loadMoreRequests()` | First page, next page |
 | `setRequestScope(scope)`, `setRequestsResolvedOpen(open)` | Mine or the team's; unfold the closed ones, which are only asked for then |
-| `answerRequest(code, answer)` | `AnswerDraft` per kind. Fails without sending if what the kind asks for is missing |
+| `answerRequest(code, version, answer)` | `AnswerDraft` per kind. `version` is the one the person read: if the request is another one now it fails with `request-changed` and sends nothing. Also fails without sending if what the kind asks for is missing |
+| `requestTyped(code)` / `keepRequestTyped(owner, code, typed)` | What is half written for a request. The core keeps it (and saves it to disk) and forgets it once answered |
 | `attachRequestScreenshot(taskId, fileName, bytes)` | For a test: its `url` goes in the answer |
 
 - `state.mineCount` is known from the start, without opening the screen.

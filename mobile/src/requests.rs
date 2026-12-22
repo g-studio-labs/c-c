@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use cac_core::{elsewhere_label, request_outcome, AgentRequest, AnswerDraft, Locale, RequestScope, RequestStatus, RequestsState};
+use cac_core::{elsewhere_label, request_outcome, AgentRequest, AnswerDraft, AnswerTyped, Locale, RequestScope, RequestStatus, RequestsState};
 
 use crate::{CacCore, CacError};
 
@@ -91,10 +91,22 @@ impl CacCore {
         self.run(move |core| async move { core.requests().set_resolved_open(open).await }).await
     }
 
-    /// Fails without sending anything if what that kind asks for is missing.
-    pub async fn answer_request(&self, code: String, answer: AnswerDraft) -> Result<(), CacError> {
+    /// What whoever is in left half written for that request.
+    pub fn request_typed(&self, code: String) -> AnswerTyped {
+        self.within(|core| core.request_typed(&code))
+    }
+
+    /// `owner` is the `session.id` of who is writing.
+    pub fn keep_request_typed(&self, owner: String, code: String, typed: AnswerTyped) {
+        self.within(|core| core.keep_request_typed(&owner, &code, typed))
+    }
+
+    /// `version` is the one the person read. Fails without sending anything if
+    /// the request is another one now (`request-changed`), or if what that kind
+    /// asks for is missing.
+    pub async fn answer_request(&self, code: String, version: i64, answer: AnswerDraft) -> Result<(), CacError> {
         self.run(move |core| async move {
-            core.requests().answer(&code, answer).await?;
+            core.requests().answer_read(&code, version, answer).await?;
             Ok(())
         })
         .await

@@ -700,23 +700,17 @@ pub enum AnswerDraft {
 /// Lo que se manda al contestar, o `None` si falta lo que el tipo exige:
 /// rechazar pide motivo, «no funciona» pide nota, y editar pide texto.
 ///
-/// Un texto «editado» igual al borrador no es una edición: se aprueba tal
-/// cual, y el pedido no dice «aprobado con cambios» sin haberlos.
+/// Aprobar manda siempre el texto que se leyó: si cambió por detrás, queda
+/// aprobado lo leído. Si es una edición lo calcula el servidor.
 pub fn build_answer(draft: &AnswerDraft) -> Option<RequestAnswer> {
     let trim = |text: &str| text.trim().to_string();
     let base = RequestAnswer::default();
     Some(match draft {
-        AnswerDraft::Approve { edited: None, .. } => RequestAnswer { approved: Some(true), ..base },
-        AnswerDraft::Approve { edited: Some(edited), original } => {
-            let edited = trim(edited);
-            if edited.is_empty() {
+        AnswerDraft::Approve { edited, original } => {
+            if edited.as_ref().is_some_and(|edited| edited.trim().is_empty()) {
                 return None;
             }
-            if edited == original.trim() {
-                RequestAnswer { approved: Some(true), ..base }
-            } else {
-                RequestAnswer { approved: Some(true), final_text: edited, ..base }
-            }
+            RequestAnswer { approved: Some(true), final_text: trim(edited.as_ref().unwrap_or(original)), ..base }
         }
         AnswerDraft::Reject { reason } => {
             let reason = trim(reason);
@@ -737,6 +731,18 @@ pub fn build_answer(draft: &AnswerDraft) -> Option<RequestAnswer> {
         // La salida se pega como salió: sólo sobra el final en blanco.
         AnswerDraft::Done { note, output } => RequestAnswer { output: output.trim_end().to_string(), note: trim(note), ..base },
     })
+}
+
+/// Si lo guardado dice lo mismo que lo mandado, con lo que el servidor
+/// recorta de cada campo (`RequestAnswer.Normalize`).
+fn same_answer(sent: &RequestAnswer, kept: &RequestAnswer) -> bool {
+    sent.approved == kept.approved
+        && sent.works == kept.works
+        && sent.option.eq_ignore_ascii_case(&kept.option)
+        && sent.final_text == kept.final_text.trim()
+        && sent.reason == kept.reason.trim()
+        && sent.note == kept.note.trim()
+        && sent.output.trim_end() == kept.output.trim_end()
 }
 
 /// Cómo quedó un pedido cerrado, en una línea (`Outcome` de `RequestCard.tsx`).
@@ -1385,7 +1391,28 @@ impl Requests {
     /// Contesta. Sale bien → pasa a «Resueltos» en el acto, y baja el número
     /// y la marca de su tarea; el evento que manda el servidor lo confirma.
     /// Lo que el tipo exige y falta (`build_answer`) ni se manda.
+    ///
+    /// Contestado, se olvida lo que se escribía para contestarlo.
     pub async fn answer(&self, code: &str, draft: AnswerDraft) -> Result<AgentRequest, ApiError> {
+        let owner = self.core.session().map(|session| session.id);
+        let done = self.send_answer(code, draft).await?;
+        if let Some(owner) = owner {
+            self.core.keep_request_typed(&owner, code, Default::default());
+        }
+        Ok(done)
+    }
+
+    /// Como `answer`, para quien contesta sobre una versión que leyó: si el
+    /// pedido ya es otro, no sale nada.
+    pub async fn answer_read(&self, code: &str, version: i64, draft: AnswerDraft) -> Result<AgentRequest, ApiError> {
+        let state = self.state();
+        if state.open.iter().any(|request| request.code == code && request.version != version) {
+            return Err(ApiError::Server { status: 409, code: "request-changed".into(), message: "The request changed since it was read".into() });
+        }
+        self.answer(code, draft).await
+    }
+
+    async fn send_answer(&self, code: &str, draft: AnswerDraft) -> Result<AgentRequest, ApiError> {
         let Some(answer) = build_answer(&draft) else {
             return Err(ApiError::Server { status: 400, code: "request-invalid".into(), message: "missing what this kind needs".into() });
         };
@@ -1393,29 +1420,31 @@ impl Requests {
         let path = format!("/api/v1/requests/{code}");
         let done: AgentRequest = match self.core.call("POST", &format!("{path}/answer"), Some(body)).await {
             Ok(done) => done,
-            Err(error @ ApiError::Server { status: 409, .. }) => return self.answered_already(&path, error).await,
+            Err(error @ ApiError::Server { status: 409, .. }) => return self.answered_already(&path, &answer, error).await,
+            // Sin contestación puede haberse guardado: se mira antes de decirlo.
+            Err(error) if error.in_doubt() => return self.answered_already(&path, &answer, error).await,
             Err(error) => return Err(error),
         };
         self.settle(done.clone());
         Ok(done)
     }
 
-    /// Con un 409 el pedido ya no es el que se contestó. Si la respuesta era de
-    /// quien mira (se guardó y su contestación se perdió, y el reintento chocó),
-    /// está contestado; si no, se pone como está y el fallo se dice.
-    async fn answered_already(&self, path: &str, error: ApiError) -> Result<AgentRequest, ApiError> {
+    /// Sin contestación, o con un 409, se relee el pedido y se dice cómo quedó
+    /// de verdad: sólo está contestado si lo guardado es de quien mira y es lo
+    /// que mandó. Nunca se da por hecho lo último que se tocó.
+    async fn answered_already(&self, path: &str, sent: &RequestAnswer, error: ApiError) -> Result<AgentRequest, ApiError> {
         let Ok(now) = self.core.get::<AgentRequest>(path).await else { return Err(error) };
         if now.status == RequestStatus::Open {
-            // Lo rehízo el agente: hay que leerlo otra vez.
+            // Lo rehízo el agente, o no llegó: hay que leerlo otra vez.
             self.reload_with_list().await;
             return Err(error);
         }
         let mine = self.core.session().is_some_and(|session| now.answered_by.as_ref().is_some_and(|by| by.id == session.id));
         self.settle(now.clone());
-        if mine {
+        if mine && now.answer.as_ref().is_some_and(|kept| same_answer(sent, kept)) {
             Ok(now)
         } else {
-            Err(error)
+            Err(ApiError::Server { status: 409, code: "answered-differently".into(), message: "The request was already answered otherwise".into() })
         }
     }
 
@@ -1633,8 +1662,8 @@ mod tests {
     #[test]
     fn each_button_sends_what_its_kind_needs() {
         let draft = "Hola equipo".to_string();
-        assert_eq!(build_answer(&AnswerDraft::Approve { edited: None, original: draft.clone() }), Some(RequestAnswer { approved: Some(true), ..Default::default() }));
-        assert_eq!(build_answer(&AnswerDraft::Approve { edited: Some("  Hola equipo \n".into()), original: draft.clone() }), Some(RequestAnswer { approved: Some(true), ..Default::default() }), "sin cambios no es editar");
+        assert_eq!(build_answer(&AnswerDraft::Approve { edited: None, original: draft.clone() }), Some(RequestAnswer { approved: Some(true), final_text: "Hola equipo".into(), ..Default::default() }));
+        assert_eq!(build_answer(&AnswerDraft::Approve { edited: Some("  Hola equipo \n".into()), original: draft.clone() }), Some(RequestAnswer { approved: Some(true), final_text: "Hola equipo".into(), ..Default::default() }), "sin cambios viaja el mismo texto");
         assert_eq!(build_answer(&AnswerDraft::Approve { edited: Some("Hola, equipo".into()), original: draft.clone() }).unwrap().final_text, "Hola, equipo");
         assert_eq!(build_answer(&AnswerDraft::Approve { edited: Some("  ".into()), original: draft }), None);
         assert_eq!(build_answer(&AnswerDraft::Reject { reason: " ".into() }), None);

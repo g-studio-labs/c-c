@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use cac_core::{elsewhere_label, AnswerDraft, Config, Core, Listener, Locale, RequestScope, ServerEvent, Session, Storage};
+use cac_core::{elsewhere_label, AnswerDraft, AnswerTyped, ApiError, Config, Core, Listener, Locale, RequestScope, ServerEvent, Session, Storage};
 use serde_json::{json, Value};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -42,6 +42,7 @@ impl Listener for Recorder {
 }
 
 struct Rig {
+    storage: Arc<MemoryStorage>,
     server: MockServer,
     core: Core,
     recorder: Arc<Recorder>,
@@ -76,11 +77,12 @@ async fn rig() -> Rig {
     list("team", "closed").respond_with(ok(json!([]))).mount(&server).await;
     mount_orgs(&server).await;
     let recorder = Arc::new(Recorder::default());
-    let core = Core::new(Config::new(front(&server.uri())), Arc::new(MemoryStorage::default()), recorder.clone()).unwrap();
+    let storage = Arc::new(MemoryStorage::default());
+    let core = Core::new(Config::new(front(&server.uri())), storage.clone(), recorder.clone()).unwrap();
     let ana = serde_json::from_value(json!({ "id": "u1", "username": "ana", "name": "Ana Ruiz" })).unwrap();
     core.sign_in(ana, "access".into(), "refresh".into()).unwrap();
     core.orgs().load().await;
-    Rig { server, core, recorder }
+    Rig { server, core, recorder, storage }
 }
 
 /// Dos organizaciones; se mira la primera (`o1`, «DWIT»).
@@ -674,6 +676,7 @@ async fn a_conflict_is_an_answer_only_if_it_is_already_ones_own() {
         let mut now = request(code, "t1", ("u1", "Ana Ruiz"), false);
         now["status"] = json!(status);
         now["answeredBy"] = by;
+        now["answer"] = json!({ "approved": true, "finalText": "Hola equipo" });
         now
     };
     let reply = |code: &str, data: Value| Mock::given(method("GET")).and(path(format!("/api/v1/requests/{code}"))).respond_with(ok(data));
@@ -695,4 +698,115 @@ async fn a_conflict_is_an_answer_only_if_it_is_already_ones_own() {
     let listed = team_loads(&rig.server).await;
     assert!(requests.answer("req-l1", approve()).await.is_err());
     assert!(team_loads(&rig.server).await > listed, "lo rehecho se vuelve a leer");
+}
+
+/// Lo que se aprueba es lo que se leyó: si el agente rehízo el pedido entre
+/// leerlo y confirmar, no sale nada.
+///
+/// Rotura que atrapa: aprobar el texto nuevo, que nadie vio, con el sí que se
+/// dio al anterior.
+#[tokio::test]
+async fn an_answer_to_a_version_that_changed_is_not_sent() {
+    let rig = rig().await;
+    let mut done = request("req-a1", "t1", ("u1", "Ana Ruiz"), false);
+    done["status"] = json!("answered");
+    Mock::given(method("POST")).and(path("/api/v1/requests/req-a1/answer")).respond_with(ok(done)).mount(&rig.server).await;
+    let requests = rig.core.requests();
+    requests.load().await;
+    let approve = || AnswerDraft::Approve { edited: None, original: "Hola equipo".into() };
+
+    let refused = requests.answer_read("req-a1", 0, approve()).await.unwrap_err();
+    assert!(matches!(refused, ApiError::Server { ref code, .. } if code == "request-changed"), "{refused:?}");
+    assert!(posted(&rig.server, "/api/v1/requests/req-a1/answer").await.is_empty());
+
+    requests.answer_read("req-a1", 1, approve()).await.unwrap();
+    assert_eq!(posted(&rig.server, "/api/v1/requests/req-a1/answer").await.len(), 1);
+}
+
+/// Lo que se escribía al contestar sobrevive a salir de la pantalla y a que el
+/// sistema cierre la app; es de quien lo escribió, y se olvida al contestar.
+///
+/// Roturas que atrapa: perderlo al volver, enseñárselo a otra persona, que
+/// reaparezca después de contestado o que no llegue al disco.
+#[tokio::test]
+async fn what_is_typed_in_an_answer_is_kept_until_it_is_answered() {
+    let rig = rig().await;
+    let mut done = request("req-a1", "t1", ("u1", "Ana Ruiz"), false);
+    done["status"] = json!("answered");
+    Mock::given(method("POST")).and(path("/api/v1/requests/req-a1/answer")).respond_with(ok(done)).mount(&rig.server).await;
+    let reopened = || Core::new(Config::new(front(&rig.server.uri())), rig.storage.clone(), Arc::new(Recorder::default())).unwrap();
+    let typed = AnswerTyped { note: "el tono".into(), ..AnswerTyped::default() };
+
+    rig.core.keep_request_typed("u1", "req-a1", typed.clone());
+    assert_eq!(rig.core.request_typed("req-a1"), typed);
+    assert_eq!(rig.core.request_typed("req-a2"), AnswerTyped::default());
+    rig.core.flush_drafts();
+    assert_eq!(reopened().request_typed("req-a1"), typed);
+
+    rig.core.requests().load().await;
+    rig.core.requests().answer_read("req-a1", 1, AnswerDraft::Reject { reason: "el tono".into() }).await.unwrap();
+    assert_eq!(rig.core.request_typed("req-a1"), AnswerTyped::default());
+    assert_eq!(reopened().request_typed("req-a1"), AnswerTyped::default());
+
+    rig.core.keep_request_typed("u1", "req-a2", typed.clone());
+    let luis = serde_json::from_value(json!({ "id": "u2", "username": "luis" })).unwrap();
+    rig.core.sign_in(luis, "access".into(), "refresh".into()).unwrap();
+    assert_eq!(rig.core.request_typed("req-a2"), AnswerTyped::default(), "lo de Ana no lo ve Luis");
+}
+
+/// Aprobar manda siempre el texto que se leyó: si el agente lo cambió por
+/// detrás, queda aprobado lo leído y no lo que nadie vio.
+///
+/// Rotura que atrapa: mandar sólo el «sí», que aprueba lo que tenga el
+/// servidor en ese momento.
+#[tokio::test]
+async fn an_approval_carries_the_text_that_was_read() {
+    let rig = rig().await;
+    let mut done = request("req-a1", "t1", ("u1", "Ana Ruiz"), false);
+    done["status"] = json!("answered");
+    Mock::given(method("POST")).and(path("/api/v1/requests/req-a1/answer")).respond_with(ok(done)).mount(&rig.server).await;
+    rig.core.requests().load().await;
+    rig.core.requests().answer("req-a1", AnswerDraft::Approve { edited: None, original: "Hola equipo".into() }).await.unwrap();
+    assert_eq!(posted(&rig.server, "/api/v1/requests/req-a1/answer").await, [json!({ "approved": true, "finalText": "Hola equipo" })]);
+}
+
+/// La aprobación se guardó y su contestación se perdió; al rechazar después,
+/// el mensaje sigue aprobado y hay que decirlo.
+///
+/// Roturas que atrapa: dar por hecho lo último que se tocó; dejar el pedido en
+/// abiertos.
+#[tokio::test]
+async fn a_rejection_after_a_lost_approval_says_it_is_still_approved() {
+    let rig = rig().await;
+    Mock::given(method("POST")).and(path("/api/v1/requests/req-a1/answer")).respond_with(ResponseTemplate::new(409).set_body_json(json!({ "success": false, "error": "request-not-open", "message": "x" }))).mount(&rig.server).await;
+    let mut now = request("req-a1", "t1", ("u1", "Ana Ruiz"), false);
+    now["status"] = json!("answered");
+    now["answeredBy"] = json!({ "id": "u1", "name": "Ana Ruiz" });
+    now["answer"] = json!({ "approved": true, "finalText": "Hola equipo" });
+    Mock::given(method("GET")).and(path("/api/v1/requests/req-a1")).respond_with(ok(now)).mount(&rig.server).await;
+    let requests = rig.core.requests();
+    requests.load().await;
+
+    let refused = requests.answer("req-a1", AnswerDraft::Reject { reason: "No lo mandes".into() }).await.unwrap_err();
+    assert!(matches!(refused, ApiError::Server { ref code, .. } if code == "answered-differently"), "{refused:?}");
+    assert!(!requests.state().open.iter().any(|request| request.code == "req-a1"));
+    assert_eq!(requests.state().closed.iter().find(|request| request.code == "req-a1").and_then(|request| request.answer.as_ref()).and_then(|answer| answer.approved), Some(true));
+    // Repetir lo que sí quedó no es un fallo.
+    requests.answer("req-a1", AnswerDraft::Approve { edited: None, original: "Hola equipo".into() }).await.unwrap();
+}
+
+/// Sin contestación, se relee antes de decir nada.
+///
+/// Rotura que atrapa: enseñar como fallido lo que sí quedó guardado.
+#[tokio::test]
+async fn an_answer_whose_reply_is_lost_is_read_back() {
+    let rig = rig().await;
+    Mock::given(method("POST")).and(path("/api/v1/requests/req-a1/answer")).respond_with(ResponseTemplate::new(502)).mount(&rig.server).await;
+    let mut now = request("req-a1", "t1", ("u1", "Ana Ruiz"), false);
+    now["status"] = json!("answered");
+    now["answeredBy"] = json!({ "id": "u1", "name": "Ana Ruiz" });
+    now["answer"] = json!({ "approved": false, "reason": "el tono" });
+    Mock::given(method("GET")).and(path("/api/v1/requests/req-a1")).respond_with(ok(now)).mount(&rig.server).await;
+    rig.core.requests().load().await;
+    rig.core.requests().answer("req-a1", AnswerDraft::Reject { reason: "el tono".into() }).await.unwrap();
 }

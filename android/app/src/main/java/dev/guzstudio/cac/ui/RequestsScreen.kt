@@ -1,5 +1,9 @@
 package dev.guzstudio.cac.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import uniffi.cac_core.AnswerTyped
+import dev.guzstudio.cac.core.CacException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -38,14 +42,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.Saver
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -280,15 +281,6 @@ private fun KindBody(request: AgentRequest, link: (String) -> Unit) {
     }
 }
 
-/** What is half written is kept with who wrote it: it comes back only to them. */
-@Composable
-private fun rememberTyped(owner: String, request: String, field: String): MutableState<String> =
-    rememberSaveable(
-        request,
-        field,
-        stateSaver = listSaver(save = { listOf(owner, it) }, restore = { if (it[0] == owner) it[1] else "" }) as Saver<String, Any>,
-    ) { mutableStateOf("") }
-
 private enum class Step { IDLE, EDIT, REJECT, FAILS }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -299,24 +291,37 @@ private fun Answer(repository: CoreRepository, stage: Stage.Ready, request: Agen
     val scope = rememberCoroutineScope()
     val owner = stage.session.id
     var step by rememberSaveable(request.code) { mutableStateOf(Step.IDLE) }
-    var edited by rememberTyped(owner, request.code, "edited")
-    var editedFrom by rememberTyped(owner, request.code, "edited-from")
-    var aside by rememberTyped(owner, request.code, "edited-aside")
-    var chosen by rememberSaveable(request.code) { mutableStateOf<String?>(null) }
-    var confirming by remember { mutableStateOf<AnswerDraft?>(null) }
-    var note by rememberTyped(owner, request.code, "note")
-    var output by rememberTyped(owner, request.code, "output")
-    var shotUrl by rememberTyped(owner, request.code, "shot")
-    var shotName by rememberTyped(owner, request.code, "shot-name")
+    // Kept by the core, not by the screen: leaving with «back» must not lose it.
+    var typed by remember(owner, request.code) { mutableStateOf(repository.coreNow().requestTyped(request.code)) }
+    var confirming by remember { mutableStateOf<Asked?>(null) }
+    fun keep(next: AnswerTyped) {
+        typed = next
+        repository.coreNow().keepRequestTyped(owner, request.code, next)
+    }
     var busy by remember { mutableStateOf(false) }
 
     fun say(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
-    fun send(draft: AnswerDraft) {
+    fun send(draft: AnswerDraft, version: Long = request.version) {
         busy = true
         scope.launch {
-            runCatching { repository.core().answerRequest(request.code, draft) }.onFailure { say(texts["work:requests.errAnswer"]) }
+            runCatching { repository.core().answerRequest(request.code, version, draft) }.onFailure {
+                say(
+                    when ((it as? CacException.Server)?.code) {
+                        "request-changed" -> texts["errors:request-changed"]
+                        // Say how it really ended, not just that it ended.
+                        "answered-differently" -> listOfNotNull(
+                            texts["errors:answered-differently"],
+                            repository.core().requestsView(texts.locale).lines[request.code]?.outcome,
+                        ).joinToString("\n")
+                        else -> texts[if (inDoubt(it)) "common:last.sentUnknown" else "work:requests.errAnswer"]
+                    },
+                )
+            }
             busy = false
         }
+    }
+    fun ask(draft: AnswerDraft, label: String) {
+        if (confirmsFirst(draft)) confirming = Asked(draft, request.version, label) else send(draft)
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -326,8 +331,7 @@ private fun Answer(repository: CoreRepository, stage: Stage.Ready, request: Agen
                 val (name, bytes) = readPicked(context, uri, maxAttachmentBytes().toLong())!!
                 repository.core().attachRequestScreenshot(request.task.id, name, bytes)
             }.onSuccess {
-                shotUrl = it.url
-                shotName = it.fileName
+                keep(typed.copy(screenshotUrl = it.url, screenshotName = it.fileName))
             }.onFailure { say(texts["work:requests.errScreenshot"]) }
             busy = false
         }
@@ -354,48 +358,45 @@ private fun Answer(repository: CoreRepository, stage: Stage.Ready, request: Agen
             RequestKind.APPROVE_MESSAGE -> when (step) {
                 Step.EDIT -> {
                     LaunchedEffect(request.body.draft) {
-                        val box = rebased(EditBox(edited, editedFrom, aside), request.body.draft)
-                        edited = box.text
-                        editedFrom = box.from
-                        aside = box.aside
+                        val box = rebased(EditBox(typed.edited, typed.editedFrom, typed.aside), request.body.draft)
+                        keep(typed.copy(edited = box.text, editedFrom = box.from, aside = box.aside))
                     }
-                    if (aside.isNotEmpty()) {
+                    if (typed.aside.isNotEmpty()) {
                         Text(texts["work:requests.draftChanged"], color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                        Part(texts["work:requests.yourText"]) { Boxed { Text(aside, style = MaterialTheme.typography.bodyMedium) } }
-                        TextButton({
-                            edited = aside
-                            aside = ""
-                        }) { Text(texts["work:requests.restoreMine"]) }
+                        Part(texts["work:requests.yourText"]) { Boxed { Text(typed.aside, style = MaterialTheme.typography.bodyMedium) } }
+                        TextButton({ keep(typed.copy(edited = typed.aside, aside = "")) }) { Text(texts["work:requests.restoreMine"]) }
                     }
-                    Box(edited, texts["work:requests.finalText"], 5) { edited = it }
+                    Box(typed.edited, texts["work:requests.finalText"], 5) { keep(typed.copy(edited = it)) }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Main(texts["work:requests.approveThis"], edited.isNotBlank() && editedFrom == request.body.draft) { confirming = AnswerDraft.Approve(edited, request.body.draft) }
+                        Main(texts["work:requests.approveThis"], typed.edited.isNotBlank() && typed.editedFrom == request.body.draft) {
+                            ask(AnswerDraft.Approve(typed.edited, request.body.draft), texts["work:requests.approve"])
+                        }
                         Other(texts["work:requests.cancel"]) { step = Step.IDLE }
                     }
                 }
                 Step.REJECT -> {
-                    Box(note, texts["work:requests.rejectReason"]) { note = it }
+                    Box(typed.note, texts["work:requests.rejectReason"]) { keep(typed.copy(note = it)) }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Main(texts["work:requests.sendReject"], note.isNotBlank()) { send(AnswerDraft.Reject(note)) }
+                        Main(texts["work:requests.sendReject"], typed.note.isNotBlank()) { send(AnswerDraft.Reject(typed.note)) }
                         Other(texts["work:requests.cancel"]) { step = Step.IDLE }
                     }
                 }
                 else -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Main(texts["work:requests.approve"]) { confirming = AnswerDraft.Approve(null, request.body.draft) }
+                    Main(texts["work:requests.approve"]) { ask(AnswerDraft.Approve(null, request.body.draft), texts["work:requests.approve"]) }
                     Other(texts["work:requests.editApprove"]) { step = Step.EDIT }
                     Other(texts["work:requests.reject"], danger = true) { step = Step.REJECT }
                 }
             }
             RequestKind.TEST -> {
-                Box(note, texts[if (step == Step.FAILS) "work:requests.noteRequired" else "work:requests.noteOptional"]) { note = it }
+                Box(typed.note, texts[if (step == Step.FAILS) "work:requests.noteRequired" else "work:requests.noteOptional"]) { keep(typed.copy(note = it)) }
                 TextButton({ pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, enabled = !busy) {
-                    Text(if (shotName.isEmpty()) texts["work:requests.screenshot"] else texts["work:requests.screenshotAttached"].replace("{{name}}", shotName))
+                    Text(if (typed.screenshotName.isEmpty()) texts["work:requests.screenshot"] else texts["work:requests.screenshotAttached"].replace("{{name}}", typed.screenshotName))
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Main(texts["work:requests.works"]) { send(AnswerDraft.Works(note, shotUrl)) }
+                    Main(texts["work:requests.works"]) { ask(AnswerDraft.Works(typed.note, typed.screenshotUrl), texts["work:requests.works"]) }
                     // «It does not work» asks what was seen: the first tap asks for the note.
-                    Other(texts["work:requests.fails"], danger = true, enabled = step != Step.FAILS || note.isNotBlank()) {
-                        if (note.isBlank()) step = Step.FAILS else send(AnswerDraft.Fails(note, shotUrl))
+                    Other(texts["work:requests.fails"], danger = true, enabled = step != Step.FAILS || typed.note.isNotBlank()) {
+                        if (typed.note.isBlank()) step = Step.FAILS else send(AnswerDraft.Fails(typed.note, typed.screenshotUrl))
                     }
                 }
             }
@@ -403,11 +404,11 @@ private fun Answer(repository: CoreRepository, stage: Stage.Ready, request: Agen
                 // A tap chooses and the button below sends: an answer cannot be undone.
                 for (option in request.body.options) {
                     val colours = MaterialTheme.colorScheme
-                    val on = chosen == option.label
+                    val on = typed.chosen == option.label
                     Column(
                         Modifier.fillMaxWidth().clip(ControlShape).background(if (on) LocalPalette.current.muted else colours.background)
                             .border(if (on) 2.dp else 1.dp, if (on) colours.primary else colours.outline, ControlShape)
-                            .selectable(on, enabled = !busy, role = Role.RadioButton) { chosen = option.label }.heightIn(min = 48.dp).padding(12.dp),
+                            .selectable(on, enabled = !busy, role = Role.RadioButton) { keep(typed.copy(chosen = option.label)) }.heightIn(min = 48.dp).padding(12.dp),
                         Arrangement.spacedBy(4.dp),
                     ) {
                         Text(option.label, style = MaterialTheme.typography.labelLarge)
@@ -415,38 +416,56 @@ private fun Answer(repository: CoreRepository, stage: Stage.Ready, request: Agen
                         Text(option.consequence, style = MaterialTheme.typography.bodySmall, color = colours.onSurfaceVariant)
                     }
                 }
-                Box(note, texts["work:requests.noteOptional"]) { note = it }
-                chosen?.takeIf { label -> request.body.options.any { it.label == label } }?.let { label ->
-                    Main(texts["work:requests.answerWith"].replace("{{option}}", label)) { send(AnswerDraft.Choose(label, note)) }
+                Box(typed.note, texts["work:requests.noteOptional"]) { keep(typed.copy(note = it)) }
+                typed.chosen.takeIf { label -> request.body.options.any { it.label == label } }?.let { label ->
+                    Main(texts["work:requests.answerWith"].replace("{{option}}", label)) { send(AnswerDraft.Choose(label, typed.note)) }
                 }
             }
             RequestKind.RUN -> if (request.body.steps.isNotEmpty()) {
-                Box(note, texts["work:requests.noteOptional"]) { note = it }
-                Main(texts["work:requests.done"]) { send(AnswerDraft.Done(note, "")) }
+                Box(typed.note, texts["work:requests.noteOptional"]) { keep(typed.copy(note = it)) }
+                Main(texts["work:requests.done"]) { ask(AnswerDraft.Done(typed.note, ""), texts["work:requests.done"]) }
             } else {
-                Box(output, texts["work:requests.output"], 3) { output = it }
-                Main(texts["work:requests.done"]) { send(AnswerDraft.Done("", output)) }
+                Box(typed.output, texts["work:requests.output"], 3) { keep(typed.copy(output = it)) }
+                Main(texts["work:requests.done"]) { ask(AnswerDraft.Done("", typed.output), texts["work:requests.done"]) }
             }
             RequestKind.OBTAIN -> {
-                Box(note, texts["work:requests.noteOptional"]) { note = it }
-                Main(texts["work:requests.ready"]) { send(AnswerDraft.Done(note, "")) }
+                Box(typed.note, texts["work:requests.noteOptional"]) { keep(typed.copy(note = it)) }
+                Main(texts["work:requests.ready"]) { ask(AnswerDraft.Done(typed.note, ""), texts["work:requests.ready"]) }
             }
             RequestKind.UNKNOWN -> Unit
         }
     }
 
-    confirming?.let { draft ->
+    confirming?.let { asked ->
+        // What was read is what gets answered: if it changed underneath, this
+        // closes the way and shows the new one.
+        val changed = asked.version != request.version
+        val approval = asked.draft is AnswerDraft.Approve
         AlertDialog(
             onDismissRequest = { confirming = null },
-            title = { Text(texts["work:requests.confirmApprove"]) },
-            text = { Text(texts["work:requests.confirmApproveBody"].replace("{{destination}}", request.body.destination)) },
-            confirmButton = {
-                TextButton({
-                    confirming = null
-                    send(draft)
-                }) { Text(texts["work:requests.approve"]) }
+            title = { Text(texts[if (approval) "work:requests.confirmApprove" else "work:requests.confirmAnswer"]) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                    if (changed) {
+                        Text(texts["work:requests.changedWhileConfirming"], color = MaterialTheme.colorScheme.error)
+                        Text(request.summary)
+                        if (approval) Boxed { Text(request.body.draft) }
+                    } else if (approval) {
+                        Text(texts["work:requests.confirmApproveBody"].replace("{{destination}}", request.body.destination))
+                    } else {
+                        Text(texts["work:requests.confirmAnswerBody"].replace("{{answer}}", asked.label))
+                    }
+                }
             },
-            dismissButton = { TextButton({ confirming = null }) { Text(texts["work:requests.cancel"]) } },
+            confirmButton = {
+                if (!changed) {
+                    TextButton({
+                        confirming = null
+                        send(asked.draft, asked.version)
+                    }) { Text(asked.label) }
+                }
+            },
+            dismissButton = { TextButton({ confirming = null }) { Text(texts[if (changed) "work:requests.closeConfirm" else "work:requests.cancel"]) } },
         )
     }
 }

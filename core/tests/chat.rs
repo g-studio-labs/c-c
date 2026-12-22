@@ -2009,6 +2009,8 @@ async fn nothing_is_sent_while_a_file_is_still_uploading() {
     until("la subida va en camino", || going_up.held() == 1).await;
     assert_eq!(chat.draft(&channel("a")).uploading, ["foto.png"]);
     assert!(chat.draft(&channel("b")).uploading.is_empty());
+    let told = || rig.recorder.threads.lock().unwrap().last().map(|state| state.uploading.clone()).unwrap_or_default();
+    assert_eq!(told(), ["foto.png"], "la pantalla se entera de que empezó");
 
     let refused = chat.send_draft(channel("a")).await;
     assert!(matches!(refused, Err(cac_core::ApiError::Server { ref code, .. }) if code == "still-uploading"), "{refused:?}");
@@ -2026,6 +2028,7 @@ async fn nothing_is_sent_while_a_file_is_still_uploading() {
     going_up.open();
     upload.await.unwrap().unwrap();
     assert!(chat.draft(&channel("a")).uploading.is_empty());
+    assert!(told().is_empty(), "y de que acabó");
     assert!(chat.attach_to_draft(channel("a"), "otra.png".into(), vec![4]).await.is_err());
     assert!(chat.draft(&channel("a")).uploading.is_empty());
     chat.send_draft(channel("a")).await.unwrap();
@@ -2124,4 +2127,24 @@ async fn a_doubtful_send_is_not_published_twice_after_reopening() {
     core.chat().send_draft(channel("a")).await.unwrap();
     assert_eq!(hits(&rig.server, "POST", CHAT_A).await, 1);
     assert_eq!(core.chat().draft(&channel("a")), cac_core::ChatDraft::default());
+}
+
+/// Lo que va de camino no es algo que no llegó.
+///
+/// Rotura que atrapa: listar como pendiente un envío que aún no contesta.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_on_its_way_is_not_listed_as_unsent() {
+    let (rig, talk) = drafting().await;
+    let going = Gate::default();
+    mount_writes(&rig.server, CHAT_A, &talk, Some(&going)).await;
+    let chat = rig.core.chat();
+    chat.write_draft(channel("a"), "va".into());
+    let sending = tokio::spawn({
+        let chat = rig.core.chat();
+        async move { chat.send_draft(channel("a")).await }
+    });
+    until("el envío va en camino", || going.held() == 1).await;
+    assert!(chat.unsent().is_empty());
+    going.open();
+    sending.await.unwrap().unwrap();
 }
