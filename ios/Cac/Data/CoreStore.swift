@@ -18,6 +18,7 @@ final class CoreStore {
     @ObservationIgnored private(set) var core: CacCore?
     @ObservationIgnored let turn = TaskTurn()
     @ObservationIgnored let files = SharedFiles()
+    @ObservationIgnored let comments = CommentBoxes()
     @ObservationIgnored private var running: _Concurrency.Task<Void, Never>?
     @ObservationIgnored private var visible = false
     @ObservationIgnored private var visit: UInt64?

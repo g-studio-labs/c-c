@@ -37,3 +37,32 @@ extension CoreStore {
         return try await files.keep(core.taskFile(attachmentId: id), id: id, name: name, visit: visit)
     }
 }
+
+/// Comentar y adjuntar van a la tarea abierta de quien está dentro. Leer un
+/// fichero tarda, y al terminar pueden ser otra tarea u otra persona.
+extension CoreStore {
+    func comment(_ body: String, isInternal: Bool, by owner: String, on taskId: String) async throws {
+        try await core(of: owner, on: taskId).addTaskComment(body: body, internal: isInternal)
+    }
+
+    func attach(_ file: PickedFile, by owner: String, on taskId: String) async throws -> String? {
+        try await core(of: owner, on: taskId).attachToTask(fileName: file.name, bytes: file.data)
+    }
+
+    func mentions(for text: String, at cursor: Int, isInternal: Bool) -> [MentionPerson] {
+        core?.taskMentions(text: text, cursor: UInt32(cursor), internal: isInternal) ?? []
+    }
+
+    func mention(_ person: MentionPerson, in text: String, at cursor: Int) -> MentionEdit? {
+        core?.mentionIn(text: text, cursor: UInt32(cursor), person: person)
+    }
+
+    func chips(in text: String) -> [ComposerChip] { core?.composerChips(text: text) ?? [] }
+
+    private func core(of owner: String, on taskId: String) throws -> CacCore {
+        guard let core, core.session()?.id == owner, core.openTaskId == taskId else {
+            throw CacError.Server(status: 0, code: "no-task-open", phrase: "")
+        }
+        return core
+    }
+}

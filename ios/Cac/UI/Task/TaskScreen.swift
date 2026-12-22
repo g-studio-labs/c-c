@@ -46,6 +46,11 @@ struct TaskScreen: View {
                     ToolbarItem(placement: .topBarTrailing) { ReferenceButton(reference: reference) }
                 }
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if case .sheet(let sheet) = page {
+                    TaskComposer(box: store.comments.box(of: inside.session.id, on: sheet.id, door: store), sheet: sheet, store: store)
+                }
+            }
             .quickLookPreview($doors.preview)
             .alert(problem, isPresented: hasProblem) {}
             .task(id: Turn(isOnTop: isOnTop, attempt: attempt)) { await take() }
