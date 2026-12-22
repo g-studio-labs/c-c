@@ -333,3 +333,12 @@ them.
 through `followMessageLink`, which names the channel or direct it led to. A
 picture is `messagePicture(path)`, any other file `saveMessageFile(path, target)`.
 Delete what you save when the person leaves.
+
+## Points to answer (`doc_points.rs`)
+
+`docPoints(locale)` reads the points of the page that is open (`null` on a cover);
+`replyDocPoint(pointId, body, locale)` (empty id: the whole page) and
+`markDocPoint(pointId, Applied/Discarded/Reopened, locale)` return why it could not
+be done, or `null`. Nothing is kept here: read again after writing. Every text is
+plain, never Markdown: an outsider may have written it. Attachments and live
+waiting are not offered yet.
