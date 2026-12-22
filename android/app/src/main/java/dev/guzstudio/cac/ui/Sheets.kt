@@ -144,7 +144,7 @@ internal fun ScopeSheet(stage: Stage.Ready, onDismiss: () -> Unit, onPick: (Work
 
 /** «More»: the organization and the account. The rest of the web's sheet comes with each screen. */
 @Composable
-internal fun MoreSheet(stage: Stage.Inside, onDismiss: () -> Unit, onOrg: (String) -> Unit, onLogOut: () -> Unit) {
+internal fun MoreSheet(stage: Stage.Inside, onDismiss: () -> Unit, onMyPc: () -> Unit, onOrg: (String) -> Unit, onLogOut: () -> Unit) {
     val texts = LocalTexts.current
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val session = stage.session
@@ -161,6 +161,7 @@ internal fun MoreSheet(stage: Stage.Inside, onDismiss: () -> Unit, onOrg: (Strin
                 }
                 HorizontalDivider(Modifier.padding(top = 12.dp))
             }
+            Option(texts["common:pc.title"], false, onClick = onMyPc)
             Row(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape), Alignment.Center) {
                     Text(remember(session) { initials(session.name, session.username) }, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)

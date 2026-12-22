@@ -146,6 +146,8 @@ fun SignInScreen(repository: CoreRepository, model: SignInModel = viewModel()) {
             )
         }
         PrimaryButton(texts[if (model.working) "common:misc.signingIn" else "common:misc.signIn"], enabled = !model.working, onClick = submit)
+        // Sin escribir la contraseña: el QR que enseña la computadora.
+        PcSignIn(repository)
     }
 }
 

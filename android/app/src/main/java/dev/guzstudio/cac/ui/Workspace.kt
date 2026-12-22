@@ -53,13 +53,14 @@ import kotlinx.coroutines.launch
 fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
     val scope = rememberCoroutineScope()
     var more by rememberSaveable { mutableStateOf(false) }
+    var myPc by rememberSaveable { mutableStateOf(false) }
     val disconnected by repository.disconnected.collectAsStateWithLifecycle()
     val reopen: () -> Unit = { scope.launch { repository.core().openWorkspace() } }
 
     Scaffold(bottomBar = { TabBar(more, onMore = { more = true }) }) { padding ->
         Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
             if (disconnected) DisconnectedNotice(reopen)
-            Loaded(stage, reopen) { MyWorkScreen(repository, it) }
+            if (myPc) MyPcScreen(repository) { myPc = false } else Loaded(stage, reopen) { MyWorkScreen(repository, it) }
         }
     }
 
@@ -67,6 +68,10 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
         MoreSheet(
             stage,
             onDismiss = { more = false },
+            onMyPc = {
+                more = false
+                myPc = true
+            },
             onOrg = { id ->
                 more = false
                 scope.launch { repository.core().switchOrg(id) }

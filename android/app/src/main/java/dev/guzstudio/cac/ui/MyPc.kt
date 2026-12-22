@@ -1,0 +1,321 @@
+package dev.guzstudio.cac.ui
+
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import dev.guzstudio.cac.core.CacException
+import dev.guzstudio.cac.core.PendingPcLink
+import dev.guzstudio.cac.core.errorPhrase
+import dev.guzstudio.cac.core.parsePcQr
+import dev.guzstudio.cac.core.pcMessageNote
+import dev.guzstudio.cac.core.pcStatusLine
+import dev.guzstudio.cac.data.CoreRepository
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import uniffi.cac_core.LinkedPc
+import uniffi.cac_core.PcMessage
+import uniffi.cac_core.PcQr
+
+/*
+ * «Mi PC»: talking to the Claude sessions of the person's computer. A screen of
+ * its own, to be hung from Comunicación when that one exists; the rules are in
+ * `core/src/linked_pc.rs`.
+ */
+
+private const val Refresh = 2500L
+
+/** Runs [work] again and again while the screen is in view. */
+@Composable
+private fun WhileVisible(key: Any?, work: suspend () -> Unit) {
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(owner, key) {
+        owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                work()
+                delay(Refresh)
+            }
+        }
+    }
+}
+
+@Composable
+fun MyPcScreen(repository: CoreRepository, onBack: () -> Unit) {
+    val texts = LocalTexts.current
+    var pcs by remember { mutableStateOf<List<LinkedPc>?>(null) }
+    var open by rememberSaveable { mutableStateOf<String?>(null) }
+    var problem by remember { mutableStateOf<String?>(null) }
+
+    WhileVisible(Unit) {
+        try {
+            pcs = repository.core().linkedPcs()
+            problem = null
+        } catch (error: CacException) {
+            problem = errorPhrase(texts.locale, error, null)
+        }
+    }
+
+    val shown = pcs?.let { all -> all.firstOrNull { it.id == open } ?: all.singleOrNull() }
+    BackHandler { if (open != null && (pcs?.size ?: 0) > 1) open = null else onBack() }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onBack) { Text(texts["common:pc.back"]) }
+            Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                Text(shown?.name ?: texts["common:pc.title"], style = MaterialTheme.typography.titleMedium)
+                shown?.let {
+                    Text(pcStatusLine(texts.locale, it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("pc-status"))
+                }
+            }
+            shown?.let { Disconnect(repository, it) { open = null; pcs = null } }
+        }
+        HorizontalDivider()
+        problem?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
+        when {
+            shown != null -> Conversation(repository, shown)
+            else -> Column(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp)) {
+                val all = pcs ?: return@Column
+                if (all.isEmpty()) Text(texts["common:pc.none"])
+                for (pc in all) OutlinedButton({ open = pc.id }, Modifier.fillMaxWidth()) { Text(pc.name) }
+                OwnScan(all) { open = it }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Disconnect(repository: CoreRepository, pc: LinkedPc, done: () -> Unit) {
+    val texts = LocalTexts.current
+    val scope = rememberCoroutineScope()
+    var asking by remember { mutableStateOf(false) }
+    TextButton({ asking = true }) { Text(texts["common:pc.disconnect"]) }
+    if (!asking) return
+    AlertDialog(
+        onDismissRequest = { asking = false },
+        text = { Text(texts["common:pc.disconnectAsk"]) },
+        confirmButton = {
+            TextButton({
+                asking = false
+                scope.launch {
+                    try {
+                        repository.core().disconnectPc(pc.id)
+                        done()
+                    } catch (_: CacException) {
+                        // The next refresh shows it is still there.
+                    }
+                }
+            }) { Text(texts["common:pc.disconnect"]) }
+        },
+        dismissButton = { TextButton({ asking = false }) { Text(texts["common:pc.cancel"]) } },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Conversation(repository: CoreRepository, pc: LinkedPc) {
+    val texts = LocalTexts.current
+    val scope = rememberCoroutineScope()
+    var messages by remember(pc.id) { mutableStateOf<List<PcMessage>>(emptyList()) }
+    var draft by rememberSaveable(pc.id) { mutableStateOf("") }
+    var target by rememberSaveable(pc.id) { mutableStateOf<String?>(null) }
+    var sending by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var changed by remember { mutableStateOf(0) }
+    val list = rememberLazyListState()
+
+    WhileVisible(pc.id to changed) {
+        try {
+            messages = repository.core().pcMessages(pc.id)
+        } catch (_: CacException) {
+            // The list above already says the connection is failing.
+        }
+    }
+    LaunchedEffect(messages.size) { if (messages.isNotEmpty()) list.scrollToItem(messages.lastIndex) }
+
+    fun run(work: suspend () -> Unit) {
+        scope.launch {
+            sending = true
+            problem = null
+            try {
+                work()
+                changed++
+            } catch (error: CacException) {
+                problem = errorPhrase(texts.locale, error, null)
+            } finally {
+                sending = false
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), list, verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
+            items(messages, key = { it.id }) { message ->
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = if (message.fromPc) Alignment.Start else Alignment.End) {
+                    Text(
+                        message.body,
+                        Modifier.background(if (message.fromPc) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.primaryContainer, ControlShape)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                    pcMessageNote(texts.locale, message)?.let { note ->
+                        Text(note.text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (note.choose) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for (session in pc.sessions) OutlinedButton({ run { repository.core().assignPcMessage(pc.id, message.id, session.sessionId) } }) { Text(session.name) }
+                        }
+                    }
+                }
+            }
+        }
+        problem?.let { Text(it, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error) }
+        if (pc.sessions.size > 1) {
+            FlowRow(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (session in pc.sessions) {
+                    TextButton({ target = if (target == session.sessionId) null else session.sessionId }) {
+                        Text((if (target == session.sessionId) "✓ @" else "@") + session.name)
+                    }
+                }
+            }
+        }
+        Text(texts["common:pc.limit"], Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.padding(12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { Field(draft, { draft = it }, Modifier.testTag("pc-draft"), placeholder = texts["common:pc.write"]) }
+            TextButton(
+                {
+                    val body = draft
+                    run {
+                        repository.core().sendToPc(pc.id, body, target?.takeIf { id -> pc.sessions.any { it.sessionId == id } })
+                        if (draft == body) draft = ""
+                    }
+                },
+                enabled = !sending && draft.isNotBlank(),
+            ) { Text(texts["common:pc.send"]) }
+        }
+    }
+}
+
+/** The camera, and a field for whoever cannot use it. Gives back only what is a cac QR. */
+@Composable
+private fun QrInput(onQr: (PcQr) -> Unit) {
+    val texts = LocalTexts.current
+    var pasted by remember { mutableStateOf("") }
+    var bad by remember { mutableStateOf(false) }
+    fun read(text: String) {
+        val qr = parsePcQr(text)
+        bad = qr == null
+        qr?.let(onQr)
+    }
+    val camera = rememberLauncherForActivityResult(ScanContract()) { result -> result.contents?.let(::read) }
+    val prompt = texts["common:pc.scan"]
+
+    PrimaryButton(prompt) {
+        camera.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt(prompt).setBeepEnabled(false).setOrientationLocked(false))
+    }
+    Field(pasted, { pasted = it; bad = false }, Modifier.testTag("pc-paste"), placeholder = texts["common:pc.paste"])
+    // Con botón y no al teclear: un código a medias no se puede reclamar.
+    if (pasted.isNotBlank()) TextButton({ read(pasted.trim()) }) { Text(texts["common:pc.continue"]) }
+    if (bad) Text(texts["common:pc.badQr"], color = MaterialTheme.colorScheme.error)
+}
+
+/** Scanning with someone already in: it only opens a computer that is theirs. */
+@Composable
+private fun OwnScan(mine: List<LinkedPc>, open: (String) -> Unit) {
+    val texts = LocalTexts.current
+    var foreign by remember { mutableStateOf(false) }
+    QrInput { qr ->
+        foreign = mine.none { it.id == qr.pcId }
+        if (!foreign) open(qr.pcId)
+    }
+    if (foreign) Text(texts["common:pc.notMine"], color = MaterialTheme.colorScheme.error)
+}
+
+/**
+ * Signing in by scanning the QR of «Conectar esta PC». The person sees which
+ * account and computer it is before anything else happens.
+ */
+@Composable
+fun PcSignIn(repository: CoreRepository) {
+    val texts = LocalTexts.current
+    val scope = rememberCoroutineScope()
+    var open by rememberSaveable { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<PendingPcLink?>(null) }
+    var waiting by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+
+    fun failed(error: CacException) {
+        problem = errorPhrase(texts.locale, error, "common:pc.linkFailed")
+        pending = null
+        waiting = false
+    }
+
+    if (!open) {
+        TextButton({ open = true }, Modifier.fillMaxWidth()) { Text(texts["common:pc.scan"]) }
+        return
+    }
+    val link = pending
+    if (link == null) {
+        QrInput { qr ->
+            problem = null
+            scope.launch {
+                try {
+                    pending = repository.core().claimPcLink(qr, Build.MODEL)
+                } catch (error: CacException) {
+                    failed(error)
+                }
+            }
+        }
+    } else {
+        val claim = link.claim()
+        Text(texts["common:pc.enterAs"].replace("{{account}}", claim.account).replace("{{pc}}", claim.pcName))
+        if (waiting) {
+            Text(texts["common:pc.check"].replace("{{check}}", claim.check), style = MaterialTheme.typography.titleMedium)
+            LaunchedEffect(link) {
+                while (true) {
+                    try {
+                        if (repository.core().finishPcLink(link) != null) break
+                    } catch (error: CacException) {
+                        failed(error)
+                        break
+                    }
+                    delay(Refresh)
+                }
+            }
+        } else {
+            PrimaryButton(texts["common:pc.continue"]) { waiting = true }
+        }
+    }
+    problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    TextButton({ open = false; pending = null; waiting = false }) { Text(texts["common:pc.cancel"]) }
+}
