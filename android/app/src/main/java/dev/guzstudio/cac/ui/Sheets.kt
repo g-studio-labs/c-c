@@ -55,7 +55,7 @@ import uniffi.cac_core.WorkScope
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Sheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun Sheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     ModalBottomSheet(
         onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),

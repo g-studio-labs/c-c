@@ -62,6 +62,11 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
     val reopen: () -> Unit = { scope.launch { repository.core().openWorkspace() } }
     val navigator = rememberNavigator()
 
+    // Nobody is reading a task any more: the core stops keeping it up to date.
+    LaunchedEffect(navigator.stack.none { it is Route.Task }) {
+        if (navigator.stack.none { it is Route.Task }) repository.core().closeTask()
+    }
+
     val call = rememberCall(repository)
     val inCall = call != null && call.state.phase != VoicePhase.OUT
     // Joining, from wherever, opens the call. It stays when the call ends with something to say.

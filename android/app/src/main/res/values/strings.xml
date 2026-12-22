@@ -19,4 +19,8 @@
     <string name="call_message_hint">Message the call</string>
     <string name="call_rooms_voice">Channel rooms</string>
     <string name="call_rooms_empty">There are no channels to call in yet.</string>
+    <string name="task_gone">That task no longer exists, or you cannot see it.</string>
+    <string name="attach_photo">Photo</string>
+    <string name="attach_file">File</string>
+    <string name="image_failed">The image could not be loaded</string>
 </resources>

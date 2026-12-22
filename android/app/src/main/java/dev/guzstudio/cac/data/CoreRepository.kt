@@ -10,25 +10,30 @@ import dev.guzstudio.cac.core.CacException
 import dev.guzstudio.cac.core.Changed
 import dev.guzstudio.cac.core.CoreListener
 import dev.guzstudio.cac.core.MobileConfig
+import dev.guzstudio.cac.core.TaskView
 import dev.guzstudio.cac.core.connectionNeedsNotice
 import dev.guzstudio.cac.core.text
 import dev.guzstudio.cac.core.Workspace as CoreWorkspace
+import dev.guzstudio.cac.ui.sharedFiles
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uniffi.cac_core.ConnectionState
 import uniffi.cac_core.Gate
 import uniffi.cac_core.Locale
@@ -72,6 +77,9 @@ class CoreRepository(context: Context) {
 
     val calls = LiveKitCallEngine(application, { coreNow?.callEngineEvent(it) }, { coreNow?.callRoomMetadata(it) })
 
+    /** The open task, read again on every notice of the core. */
+    fun task(locale: Locale): Flow<TaskView> = notices.map { core().taskView(locale) }.flowOn(Dispatchers.Default)
+
     /** From [Stage.Locked]: try to read the saved session again. */
     fun retryStart() {
         retries.trySend(Unit)
@@ -108,6 +116,11 @@ class CoreRepository(context: Context) {
         }
     }
 
+    /** Files handed to other apps belong to who downloaded them: gone when they leave, and at the next start. */
+    private suspend fun forgetFiles() {
+        current.map { it?.visit }.distinctUntilChanged().collect { withContext(Dispatchers.IO) { sharedFiles(application).deleteRecursively() } }
+    }
+
     /**
      * The core's notices, which arrive on its threads and can overtake each
      * other. What they carry is not used: a notice only says «read again», and
@@ -133,6 +146,7 @@ class CoreRepository(context: Context) {
             core.setCallEngine(calls)
             started.complete(core)
             launch { notices.collect { current.value = core.workspace() } }
+            launch { forgetFiles() }
             followTheApp(core)
         }
     }

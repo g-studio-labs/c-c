@@ -17,6 +17,7 @@ person out and prints REUSED, which means the app lost a token.
 import json
 import queue
 import sys
+from pathlib import Path
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -27,6 +28,10 @@ from pathlib import Path
 # `-I` leaves this folder out of the path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fake_calls  # noqa: E402
+
+# `-I` leaves the script's folder out of the path.
+sys.path.append(str(Path(__file__).resolve().parent))
+import fake_tasks
 
 LOCK = threading.Lock()
 PEOPLE = {
@@ -138,7 +143,28 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         return json.loads(raw) if raw else {}
 
+    def task_route(self, method):
+        """The open task and what hangs from it; see `fake_tasks.py`."""
+        url = urlparse(self.path)
+        with LOCK:
+            user = STATE["access"].get(self.bearer())
+        if not user:
+            self.refuse(401, "expired-token", "Token expired")
+            return True
+        rows = tasks({"status": ["all"]}) + tasks({"origin": ["clients"]}) + tasks({"orgId": ["o2"]}) if user != "bob" else tasks({"orgId": ["o3"]})
+        return fake_tasks.serve(self, method, url, user, rows)
+
+    def do_PATCH(self):
+        if not self.task_route("PATCH"):
+            self.refuse(404, "not-found", "Not served by the fake")
+
+    def do_DELETE(self):
+        if not self.task_route("DELETE"):
+            self.refuse(404, "not-found", "Not served by the fake")
+
     def do_POST(self):
+        if urlparse(self.path).path.startswith("/api/v1/tasks/") and self.task_route("POST"):
+            return
         route, body = urlparse(self.path).path, self.body()
         if route == "/control":
             return self.control(body)
@@ -177,6 +203,12 @@ class Handler(BaseHTTPRequestHandler):
             if body.get("push"):
                 for stream in STATE["streams"]:
                     stream.put('event: task:update\ndata: {"taskId": "t12"}\n\n')
+
+            def push(event, task_id):
+                for stream in STATE["streams"]:
+                    stream.put(f'event: {event}\ndata: {{"taskId": "{task_id}"}}\n\n')
+
+            fake_tasks.control(body, push)
         self.ok({"mode": STATE["mode"], "streams": len(STATE["streams"])})
 
     def do_GET(self):
@@ -193,6 +225,8 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(STATE["delay"])
         query = parse_qs(url.query)
         if fake_calls.get(self, url.path, query):
+            return
+        if url.path != "/api/v1/tasks/" and self.task_route("GET"):
             return
         if url.path == "/api/v1/auth/me":
             return self.ok(PEOPLE[user])
