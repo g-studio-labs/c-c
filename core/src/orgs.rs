@@ -94,6 +94,9 @@ impl OrgsState {
 #[serde(rename_all = "camelCase")]
 struct Remembered {
     current_org_id: Option<String>,
+    /// Whose it was. Missing in what an older version stored.
+    #[serde(default)]
+    person: Option<String>,
 }
 
 /// Las organizaciones de este core.
@@ -103,22 +106,22 @@ pub struct Orgs {
 
 impl Core {
     pub fn orgs(&self) -> Orgs {
-        Orgs { core: self.clone() }
+        Orgs { core: self.seated() }
     }
 }
 
 impl Orgs {
     pub fn state(&self) -> OrgsState {
-        self.core.inner.orgs.lock().expect("orgs lock").clone()
+        self.core.own().orgs.lock().expect("orgs lock").clone()
     }
 
     pub(crate) fn update(&self, change: impl FnOnce(&mut OrgsState)) {
         let state = {
-            let mut state = self.core.inner.orgs.lock().expect("orgs lock");
+            let mut state = self.core.own().orgs.lock().expect("orgs lock");
             change(&mut state);
             state.clone()
         };
-        self.core.inner.listener.orgs_changed(state);
+        self.core.tell(|to| to.orgs_changed(state));
     }
 
     /// Pone la organización tal como la dejó un cambio.
@@ -134,7 +137,11 @@ impl Orgs {
     pub(crate) fn restore(&self) {
         let Some(raw) = self.core.inner.storage.get(STORAGE_KEY) else { return };
         let Ok(saved) = serde_json::from_str::<Remembered>(&raw) else { return };
-        self.core.inner.orgs.lock().expect("orgs lock").current_org_id = saved.current_org_id;
+        let me = self.core.session().map(|session| session.id);
+        if saved.person.is_some() && saved.person != me {
+            return;
+        }
+        self.core.own().orgs.lock().expect("orgs lock").current_org_id = saved.current_org_id;
     }
 
     pub(crate) fn remember_current(&self) {
@@ -142,9 +149,9 @@ impl Orgs {
     }
 
     fn remember(&self) {
-        let saved = Remembered { current_org_id: self.state().current_org_id };
+        let saved = Remembered { current_org_id: self.state().current_org_id, person: self.core.session().map(|session| session.id) };
         if let Ok(raw) = serde_json::to_string(&saved) {
-            let _ = self.core.inner.storage.set(STORAGE_KEY, &raw);
+            self.core.remember(STORAGE_KEY, &raw);
         }
     }
 

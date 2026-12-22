@@ -199,13 +199,13 @@ pub struct Comms {
 
 impl Core {
     pub fn comms(&self) -> Comms {
-        Comms { core: self.clone() }
+        Comms { core: self.seated() }
     }
 }
 
 impl Comms {
     fn data(&self) -> std::sync::MutexGuard<'_, CommsData> {
-        self.core.inner.comms.lock().expect("comms lock")
+        self.core.own().comms.lock().expect("comms lock")
     }
 
     /// La lista de la organización que se mira **ahora**.
@@ -252,6 +252,13 @@ impl Comms {
         }
     }
 
+    /// What to paint now, noted as already told.
+    pub(crate) fn state_to_tell(&self) -> CommsState {
+        let state = self.state();
+        self.data().published = state.clone();
+        state
+    }
+
     /// Vuelve a armar la lista y avisa si cambió. Lo llama todo lo que pueda
     /// moverla: lo de aquí, y también `counters` (lo sin leer, los directos),
     /// el árbol (los canales) y el cambio de organización.
@@ -264,7 +271,7 @@ impl Comms {
             }
             data.published = state.clone();
         }
-        self.core.inner.listener.comms_changed(state);
+        self.core.tell(|to| to.comms_changed(state));
         // La conversación que se pinta depende de cuál marca la lista y de
         // hasta dónde leyó el otro: se mueve con ella.
         self.core.chat().publish();
@@ -278,22 +285,6 @@ impl Comms {
         let mut data = self.data();
         data.places = places;
         data.folded = folded;
-    }
-
-    /// Al salir: las líneas y la gente de una persona no son de la
-    /// siguiente. Lo recordado por organización se queda: es de la máquina,
-    /// y sólo vale para una organización a la que se pertenezca.
-    pub(crate) fn clear(&self) {
-        {
-            let mut data = self.data();
-            data.on_screen = false;
-            data.on_wall = false;
-            data.spaces.clear();
-            data.latest = None;
-            data.following = None;
-            data.people.clear();
-        }
-        self.publish();
     }
 
     /// Entrar a comunicación: el panel pasa a ser su lista. Sólo un módulo
@@ -434,11 +425,11 @@ impl Comms {
     /// Vuelve a pedir las últimas líneas tras un respiro, y sólo la última
     /// vez que se pidió (como `Counters::reload_soon`).
     fn reload_soon(&self) {
-        let turn = self.core.inner.comms_reloads.fetch_add(1, Ordering::SeqCst) + 1;
+        let turn = self.core.own().comms_reloads.fetch_add(1, Ordering::SeqCst) + 1;
         let comms = self.core.comms();
         crate::rt::spawn(async move {
             crate::rt::sleep(COALESCE).await;
-            if comms.core.inner.comms_reloads.load(Ordering::SeqCst) != turn {
+            if comms.core.own().comms_reloads.load(Ordering::SeqCst) != turn {
                 return;
             }
             comms.load_latest().await;
@@ -530,7 +521,7 @@ impl Comms {
             serde_json::to_string(&data.places).ok()
         };
         if let Some(raw) = raw {
-            let _ = self.core.inner.storage.set(PLACES_KEY, &raw);
+            self.core.remember(PLACES_KEY, &raw);
         }
         self.publish();
     }
@@ -549,7 +540,7 @@ impl Comms {
             serde_json::to_string(&data.folded).ok()
         };
         if let Some(raw) = raw {
-            let _ = self.core.inner.storage.set(FOLDED_KEY, &raw);
+            self.core.remember(FOLDED_KEY, &raw);
         }
         self.publish();
     }

@@ -625,7 +625,7 @@ pub struct Notes {
 
 impl Core {
     pub fn notes(&self) -> Notes {
-        Notes { core: self.clone() }
+        Notes { core: self.seated() }
     }
 
     /// Si en Notas hay algo escrito que el servidor no tiene: cerrar la
@@ -646,7 +646,7 @@ impl Notes {
     }
 
     fn data(&self) -> std::sync::MutexGuard<'_, NotesData> {
-        self.core.inner.notes.lock().expect("notes lock")
+        self.core.own().notes.lock().expect("notes lock")
     }
 
     pub fn state(&self) -> NotesState {
@@ -659,7 +659,7 @@ impl Notes {
             let out = edit(&mut data);
             (out, data.state.clone())
         };
-        self.core.inner.listener.notes_changed(state);
+        self.core.tell(|to| to.notes_changed(state));
         out
     }
 
@@ -704,17 +704,6 @@ impl Notes {
                 state.trash.open = false;
             });
         }
-    }
-
-    /// Al salir: las notas de una persona no son de la siguiente.
-    pub(crate) fn clear(&self) {
-        self.change(|data| {
-            data.open_turn += 1;
-            data.search_turn += 1;
-            data.tree_turn += 1;
-            data.trash_turn += 1;
-            data.state = NotesState::default();
-        });
     }
 
     /// Si esto que se iba a hacer se queda en una pregunta, porque hay texto

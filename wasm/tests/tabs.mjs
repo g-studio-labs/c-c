@@ -63,6 +63,22 @@ try {
   await until(second, `core.session().session?.username === "bob"`);
   assert.equal(await run(second, `return (await core.request("GET", "/api/v1/tasks/", undefined, true)).status`), 200);
   console.log("ok: coming in in one tab comes in in the other");
+
+  // Carl comes in over Bob, whose work the other tab was showing.
+  await run(second, `await core.loadOrgs(); await core.loadMyWork("o1")`);
+  assert.equal(await run(second, `return core.myWork().tasks.length`), 2);
+  await run(first, `await core.login("carl", "made-up-password")`);
+  await until(second, `core.session().session?.username === "carl"`);
+  assert.deepEqual(await run(second, `return [core.myWork().tasks.length, core.orgs().orgs.length]`), [0, 0]);
+  console.log("ok: someone else in one tab leaves nothing of the one before in the other");
+
+  // A tab that holds the turn and never gives it back.
+  await run(first, `navigator.locks.request("cac-core:refresh", () => new Promise(() => {})); await 0`);
+  await server("expire");
+  const waited = await run(second, `const from = Date.now(); const { status } = await core.request("GET", "/api/v1/tasks/", undefined, true); return { status, took: Date.now() - from }`);
+  assert.equal(waited.status, 200);
+  assert.ok(waited.took < 20000, `${waited.took} ms`);
+  console.log("ok: a frozen tab does not stop the other from renewing");
 } finally {
   await driver("DELETE", at);
 }

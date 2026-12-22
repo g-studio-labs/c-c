@@ -75,6 +75,10 @@ async function api(state, req, res, path) {
   }
   if (!state.access || bearer !== state.access) return refuse(401, "expired-token");
   if (path === "/api/v1/events") {
+    if (state.name === "no-headers") {
+      state.hung += 1;
+      return;
+    }
     state.opened += 1;
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     res.write(":hello\n\n");

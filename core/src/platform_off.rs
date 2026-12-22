@@ -25,7 +25,7 @@ impl Core {
 
 impl Platform {
     pub(crate) fn leave(&self) {}
-    pub(crate) fn clear(&self) {}
+    pub(crate) fn retire(&self) {}
     pub(crate) fn org_changed(&self) {}
     pub(crate) async fn refresh(&self) {}
     pub(crate) async fn catch_up(&self) {}

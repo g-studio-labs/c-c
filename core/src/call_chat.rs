@@ -131,7 +131,7 @@ impl Voice {
         // Cada `call:message` (también una reacción o una edición) lanza su
         // carga, y pueden volver en desorden: la vieja borraría lo nuevo y,
         // al volver, se contaría otra vez como no leído.
-        let turns = &self.core.inner.call_chat_turn;
+        let turns = &self.core.own().call_chat_turn;
         let turn = turns.fetch_add(1, Ordering::SeqCst) + 1;
         let Ok(messages) = self.core.get_list::<CallMessage>(&format!("/api/v1/call-sessions/{session}/messages")).await else {
             return;

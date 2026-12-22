@@ -134,6 +134,8 @@ async fn the_workspace_opens() {
     let ana = signed_in("workspace").await;
     ana.core.open_workspace().await;
     assert_eq!(plain(ana.core.my_work())["tasks"].as_array().unwrap().len(), 2);
+    let asked = server("workspace", "stats").await["urls"].to_string();
+    assert!(asked.contains("/api/v1/notifications/") && !asked.contains("/api/v1/servers"), "{asked}");
     until("the stream opens", || plain(ana.core.connection())["status"] == "open").await;
 }
 
@@ -173,10 +175,48 @@ async fn an_event_arrives_through_the_stream() {
     let stats = server("stream", "stats").await;
     assert!(!stats["urls"].to_string().contains("access-"), "{}", stats["urls"]);
 
+}
+
+/// Breakage it catches: a stopped stream that keeps its connection until the
+/// next ping. Here nothing else ever arrives.
+#[wasm_bindgen_test]
+async fn stopping_cuts_a_stream_with_no_traffic() {
+    let ana = signed_in("stop").await;
+    ana.core.start_stream();
+    until("the stream opens", || plain(ana.core.connection())["status"] == "open").await;
+    assert_eq!(server("stop", "stats").await["streams"], 1);
+
     ana.core.stop_stream();
-    server("stream", "emit?event=ping&data=1").await;
-    pause(200).await;
-    assert_eq!(server("stream", "stats").await["streams"], 0, "stopping lets the connection go");
+    for _ in 0..100 {
+        if server("stop", "stats").await["streams"] == 0 {
+            return;
+        }
+        pause(20).await;
+    }
+    panic!("the connection is still open");
+}
+
+/// Breakage it catches: a stream asked of a server that accepts and never
+/// answers, which `fetch` waits for forever.
+#[wasm_bindgen_test]
+async fn a_stream_that_is_never_answered_is_asked_again() {
+    let ana = signed_in("no-headers").await;
+    let mut config = Config::new(format!("{SERVER}/no-headers"));
+    config.request_timeout = Duration::from_millis(200);
+    config.stream_backoff = Duration::from_millis(20);
+    let core = Core::new(config, Arc::new(LocalStorage), Arc::new(NoListener)).unwrap();
+
+    core.stream().start();
+    until("it says why", || core.stream().state().detail.as_deref() == Some("timed out")).await;
+    for _ in 0..100 {
+        if server("no-headers", "stats").await["hung"].as_u64().unwrap() >= 2 {
+            core.stream().stop();
+            drop(ana);
+            return;
+        }
+        pause(20).await;
+    }
+    panic!("it was not asked again");
 }
 
 /// The page has no other way out of a server that accepts and says nothing.
@@ -217,30 +257,101 @@ async fn two_cores_renew_once_between_them() {
     assert_eq!((&stats["refreshes"], &stats["reused"]), (&json!(1), &json!(0)));
 }
 
-/// Breakages it catches: whoever updates finding the login screen; the old
-/// copy staying behind and bringing back, spent, someone who logged out.
+/// The lock of the browser held by hand: what a frozen tab does.
+///
+/// Breakage it catches: the tab being looked at waiting for it forever.
 #[wasm_bindgen_test]
-async fn the_session_of_the_old_web_is_taken_over_once() {
-    let before = signed_in("legacy").await;
-    let session = plain(before.core.session());
-    drop(before);
-    storage().clear().unwrap();
-    let saved = json!({ "state": { "session": session["session"], "accessToken": "access-1", "refreshToken": "refresh-1", "guest": true }, "version": 0 });
+async fn a_frozen_tab_does_not_freeze_this_one() {
+    let ana = signed_in("frozen").await;
+    server("frozen", "expire").await;
+    let frozen = LocalStorage.shared().unwrap().refresh_turn().await;
+    let mut config = Config::new(format!("{SERVER}/frozen"));
+    config.refresh_turn_wait = Duration::from_millis(100);
+    let core = Core::new(config, Arc::new(LocalStorage), Arc::new(NoListener)).unwrap();
+
+    assert_eq!(core.request("GET", "/api/v1/tasks/", None, true).await.unwrap().status, 200);
+    let stats = server("frozen", "stats").await;
+    assert_eq!((&stats["refreshes"], &stats["reused"]), (&json!(1), &json!(0)));
+    assert_eq!(ana.status("/api/v1/tasks/").await, 200, "it takes the pair the other renewed");
+    // Whoever gave up is still in the queue: its turn has to go back too, or
+    // this waits forever.
+    drop(frozen);
+    drop(LocalStorage.shared().unwrap().refresh_turn().await);
+}
+
+/// What the web app before the core stores (`auth.store.ts`, with zustand).
+fn stored_by_the_old_web(session: &Value, access: &str, refresh: &str) {
+    let saved = json!({ "state": { "session": session, "accessToken": access, "refreshToken": refresh, "guest": false }, "version": 0 });
     storage().set_item("cac-auth", &saved.to_string()).unwrap();
-    storage().set_item("access_token", "access-1").unwrap();
+    storage().set_item("access_token", access).unwrap();
+}
 
-    let ana = tab("legacy");
-    assert_eq!(plain(ana.core.session())["session"], Value::Null);
-    assert!(ana.core.adopt_legacy_session().await.unwrap());
-    assert_eq!(ana.status("/api/v1/tasks/").await, 200);
+fn read_by_the_old_web() -> Value {
+    serde_json::from_str(&storage().get_item("cac-auth").unwrap().unwrap()).unwrap()
+}
 
-    let left = storage().get_item("cac-auth").unwrap().unwrap();
-    assert!(!left.contains("refresh-1") && !left.contains("access-1"), "the old copy stayed");
-    assert!(left.contains("\"guest\":true"));
-    assert_eq!(storage().get_item("access_token").unwrap(), None);
+/// Published, taken back and published again, with the pair renewed in
+/// between by each.
+///
+/// Breakages it catches: whoever updates, or goes back, finding the login
+/// screen; a second copy of the pair, that sooner or later is a spent one.
+#[wasm_bindgen_test]
+async fn the_session_survives_publishing_going_back_and_publishing_again() {
+    let session = plain(signed_in("versions").await.core.session())["session"].clone();
+    storage().clear().unwrap();
+    stored_by_the_old_web(&session, "access-1", "refresh-1");
+
+    let new = tab("versions");
+    assert_eq!(new.status("/api/v1/tasks/").await, 200);
+    server("versions", "expire").await;
+    assert_eq!(new.status("/api/v1/tasks/").await, 200);
+    drop(new);
+
+    let old = read_by_the_old_web();
+    assert_eq!((&old["state"]["accessToken"], &old["state"]["refreshToken"]), (&json!("access-2"), &json!("refresh-2")));
+    assert_eq!((&old["state"]["session"]["username"], &old["version"]), (&json!("ana"), &json!(0)));
+    assert_eq!(storage().get_item("access_token").unwrap().as_deref(), Some("access-2"));
+    // The old one renews on its own, and stores it its way.
+    let renewing = Core::new(Config::new(format!("{SERVER}/versions")), Arc::new(Nowhere), Arc::new(NoListener)).unwrap();
+    renewing.sign_in(serde_json::from_value(session.clone()).unwrap(), "access-2".into(), "refresh-2".into()).unwrap();
+    assert_eq!(renewing.refresh_access_token().await.as_deref(), Some("access-3"));
+    stored_by_the_old_web(&session, "access-3", "refresh-3");
+
+    let again = tab("versions");
+    assert_eq!(again.status("/api/v1/tasks/").await, 200);
+    assert_eq!(server("versions", "stats").await["reused"], 0);
+}
+
+/// Breakages it catches: leaving here and still being in for the old one;
+/// forgetting what else it stores there; taking what it leaves when nobody is
+/// in for a session.
+#[wasm_bindgen_test]
+async fn leaving_leaves_what_else_the_old_web_stores() {
+    let ana = signed_in("leaving").await;
+    let mut saved = read_by_the_old_web();
+    saved["state"]["theirs"] = json!("kept");
+    storage().set_item("cac-auth", &saved.to_string()).unwrap();
 
     ana.core.logout().await;
+
+    let left = read_by_the_old_web();
+    assert_eq!((&left["state"]["session"], &left["state"]["refreshToken"], &left["state"]["theirs"]), (&Value::Null, &Value::Null, &json!("kept")));
+    assert_eq!(storage().get_item("access_token").unwrap(), None);
     assert_eq!(LocalStorage.get(SESSION_KEY), None);
-    assert!(!ana.core.adopt_legacy_session().await.unwrap());
-    assert_eq!(plain(ana.core.session())["session"], Value::Null);
+    assert_eq!(plain(tab("leaving").core.session())["session"], Value::Null);
+
+    // Someone browsing as a guest is not in either.
+    storage().set_item("cac-auth", r#"{"state":{"session":null,"accessToken":null,"refreshToken":null,"guest":true},"version":0}"#).unwrap();
+    assert_eq!(plain(tab("leaving").core.session())["session"], Value::Null);
+    assert_eq!(read_by_the_old_web()["state"]["guest"], true);
+}
+
+/// Breakage it catches: a token given to whoever was refused someone else's.
+#[wasm_bindgen_test]
+async fn a_refused_token_is_renewed_for_whose_it_was() {
+    let ana = signed_in("refused").await;
+    assert_eq!(ana.core.refresh("access-1".into()).await.as_deref(), Some("access-2"));
+    assert_eq!(ana.core.refresh("access-1".into()).await.as_deref(), Some("access-2"), "already renewed");
+    assert_eq!(ana.core.refresh("of-someone-else".into()).await, None);
+    assert_eq!(server("refused", "stats").await["refreshes"], 1);
 }

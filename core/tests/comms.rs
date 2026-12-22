@@ -720,6 +720,8 @@ async fn entering_folding_and_signing_out() {
     assert_eq!(rig.recorder.last().map(|state| state.on_screen), Some(false));
     comms.enter();
     rig.core.logout().await;
+    // The one from before is still of whoever left.
+    let comms = rig.core.comms();
     let state = comms.state();
     assert!(!state.on_screen && state.channels.is_empty() && state.directs.is_empty());
     assert!(comms.people("").is_empty());

@@ -7,7 +7,6 @@
 //! que enterarse, y los eventos de tarea ponen al día «Mi trabajo» y la tarea
 //! abierta antes de salir hacia la plataforma.
 
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -61,6 +60,11 @@ impl ConnectionState {
     /// Las peticiones están fallando, aunque el stream esté vivo.
     pub fn requests_failing(&self) -> bool {
         self.failures >= REQUESTS_FAILING_FROM
+    }
+
+    /// Whether to show the «no connection» notice.
+    pub fn needs_notice(&self) -> bool {
+        self.lasting || self.requests_failing()
     }
 }
 
@@ -160,7 +164,7 @@ pub struct Stream {
 
 impl Core {
     pub fn stream(&self) -> Stream {
-        Stream { core: self.clone() }
+        Stream { core: self.seated() }
     }
 }
 
@@ -168,8 +172,9 @@ impl Core {
     /// Apunta cómo salió una petición. Sólo avisa a la pantalla al cruzar el
     /// umbral, en un sentido o en otro: cada petición buena no es un cambio.
     pub(crate) fn note_request(&self, error: Option<String>) {
+        let person = self.person();
         let state = {
-            let mut held = self.inner.connection.lock().expect("connection lock");
+            let mut held = person.connection.lock().expect("connection lock");
             let before = held.requests_failing();
             match error {
                 Some(error) => {
@@ -184,14 +189,14 @@ impl Core {
             (held.requests_failing() != before).then(|| held.clone())
         };
         if let Some(state) = state {
-            self.inner.listener.connection_changed(state);
+            self.tell(|to| to.connection_changed(state));
         }
     }
 }
 
 impl Stream {
     pub fn state(&self) -> ConnectionState {
-        self.core.inner.connection.lock().expect("connection lock").clone()
+        self.core.own().connection.lock().expect("connection lock").clone()
     }
 
     fn set(&self, status: Connection, detail: Option<String>) {
@@ -203,31 +208,58 @@ impl Stream {
         let grace = self.core.inner.config.stream_grace;
         let lasting = down_since.is_some_and(|since| since.elapsed() >= grace);
         let state = {
-            let mut held = self.core.inner.connection.lock().expect("connection lock");
+            let mut held = self.core.own().connection.lock().expect("connection lock");
             let state = ConnectionState { status, detail, lasting, failures: held.failures, last_error: held.last_error.clone() };
             *held = state.clone();
             state
         };
-        self.core.inner.listener.connection_changed(state);
+        self.core.tell(|to| to.connection_changed(state));
     }
 
     /// Si `turn` sigue siendo el stream vigente. Cada `start` y cada `stop`
     /// suben el contador, y el que se quedó atrás se retira solo: así no hay
     /// que cortar a nadie a media espera.
     fn current(&self, turn: u64) -> bool {
-        self.core.inner.stream_turn.load(Ordering::SeqCst) == turn
+        *self.core.own().stream_turn.borrow() == turn
+    }
+
+    /// Waits for `work` only while `turn` is the current one: `None` as soon
+    /// as it is not, and dropping `work` lets the connection go. Without it a
+    /// stream that was stopped stayed open until its next ping. Never around a
+    /// refresh: cut halfway, the new pair would be lost.
+    async fn while_current<T>(&self, turn: u64, work: impl std::future::Future<Output = T>) -> Option<T> {
+        let mut turns = self.core.own().stream_turn.subscribe();
+        tokio::select! {
+            biased;
+            _ = turns.wait_for(|now| *now != turn) => None,
+            done = work => Some(done),
+        }
+    }
+
+    fn next_turn(&self) -> u64 {
+        let mut turn = 0;
+        self.core.own().stream_turn.send_modify(|now| {
+            *now += 1;
+            turn = *now;
+        });
+        turn
+    }
+
+    /// Whoever was in left.
+    pub(crate) fn retire(&self) {
+        self.next_turn();
     }
 
     /// Abre el stream y lo mantiene abierto hasta `stop` o hasta que no haya
     /// sesión. Llamarlo otra vez sustituye al anterior.
     pub fn start(&self) {
-        let turn = self.core.inner.stream_turn.fetch_add(1, Ordering::SeqCst) + 1;
+        let turn = self.next_turn();
         let stream = self.core.stream();
         crate::rt::spawn(async move { stream.run(turn).await });
     }
 
     pub fn stop(&self) {
-        self.core.inner.stream_turn.fetch_add(1, Ordering::SeqCst);
+        self.next_turn();
         self.set(Connection::Idle, None);
     }
 
@@ -247,10 +279,8 @@ impl Stream {
             self.set_since(Connection::Connecting, None, down_since);
 
             let inner = &self.core.inner;
-            let answer = open_events(&inner.http, &url, &token, inner.config.request_timeout).await;
-            if !self.current(turn) {
-                return;
-            }
+            let opening = open_events(&inner.http, &url, &token, inner.config.request_timeout);
+            let Some(answer) = self.while_current(turn, opening).await else { return };
 
             match answer {
                 Ok(response) if response.status().is_success() => {
@@ -290,7 +320,9 @@ impl Stream {
             }
 
             was_down = true;
-            crate::rt::sleep(backoff(base, attempt)).await;
+            if self.while_current(turn, crate::rt::sleep(backoff(base, attempt))).await.is_none() {
+                return;
+            }
             attempt = attempt.saturating_add(1);
         }
     }
@@ -302,10 +334,7 @@ impl Stream {
         let mut chunks = Chunks::of(response);
         let mut buffer = FrameBuffer::default();
         loop {
-            let next = crate::rt::timeout(silence, chunks.next()).await;
-            if !self.current(turn) {
-                return None;
-            }
+            let next = self.while_current(turn, crate::rt::timeout(silence, chunks.next())).await?;
             let chunk = match next {
                 // El servidor manda un ping cada 25 s. Tanto silencio es una
                 // conexión muerta aunque el socket parezca abierto: soltarla
@@ -428,7 +457,7 @@ impl Stream {
         self.core.platform().deploy_event(&event);
         self.core.platform().backup_event(&event);
         self.core.platform().activity_event(&event);
-        self.core.inner.listener.server_event(event);
+        self.core.tell(|to| to.server_event(event));
     }
 }
 
@@ -509,5 +538,15 @@ mod request_health_tests {
         assert!(!state.requests_failing());
         state.failures = 2;
         assert!(state.requests_failing());
+    }
+
+    /// Breakages it catches: a notice that only looks at the stream, with the
+    /// requests failing behind an open one; or that sounds at the first drop.
+    #[test]
+    fn the_notice_shows_for_a_lasting_cut_or_for_failing_requests() {
+        let state = |lasting, failures| ConnectionState { lasting, failures, ..ConnectionState::default() }.needs_notice();
+        assert!(!state(false, REQUESTS_FAILING_FROM - 1));
+        assert!(state(true, 0));
+        assert!(state(false, REQUESTS_FAILING_FROM));
     }
 }

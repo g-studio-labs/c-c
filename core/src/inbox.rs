@@ -513,7 +513,7 @@ pub struct Inbox {
 
 impl Core {
     pub fn inbox(&self) -> Inbox {
-        Inbox { core: self.clone() }
+        Inbox { core: self.seated() }
     }
 }
 
@@ -528,7 +528,7 @@ pub(crate) struct InboxData {
 
 impl Inbox {
     fn data(&self) -> std::sync::MutexGuard<'_, InboxData> {
-        self.core.inner.inbox.lock().expect("inbox lock")
+        self.core.own().inbox.lock().expect("inbox lock")
     }
 
     pub fn state(&self) -> InboxState {
@@ -551,7 +551,7 @@ impl Inbox {
         if let Some(org_id) = state.org_id.as_deref() {
             self.core.counters().set_notifications(org_id, state.feed.unread);
         }
-        self.core.inner.listener.inbox_changed(self.state());
+        self.core.tell(|to| to.inbox_changed(self.state()));
     }
 
     /// Trae la bandeja de la organización que se mira. Si falla se queda lo
@@ -694,11 +694,11 @@ impl Inbox {
 
     /// Vuelve a pedirla tras un respiro, y sólo la última vez que se pidió.
     fn reload_soon(&self) {
-        let turn = self.core.inner.inbox_reloads.fetch_add(1, Ordering::SeqCst) + 1;
+        let turn = self.core.own().inbox_reloads.fetch_add(1, Ordering::SeqCst) + 1;
         let inbox = self.core.inbox();
         crate::rt::spawn(async move {
             crate::rt::sleep(COALESCE).await;
-            if inbox.core.inner.inbox_reloads.load(Ordering::SeqCst) != turn {
+            if inbox.core.own().inbox_reloads.load(Ordering::SeqCst) != turn {
                 return;
             }
             inbox.load().await;
@@ -718,11 +718,6 @@ impl Inbox {
         if self.data().wanted {
             self.load().await;
         }
-    }
-
-    /// Al salir: la bandeja de una persona no es de la siguiente.
-    pub(crate) fn clear(&self) {
-        *self.data() = InboxData::default();
     }
 }
 

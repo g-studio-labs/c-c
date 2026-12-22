@@ -200,27 +200,27 @@ pub struct Counters {
 
 impl Core {
     pub fn counters(&self) -> Counters {
-        Counters { core: self.clone() }
+        Counters { core: self.seated() }
     }
 }
 
 impl Counters {
     pub fn state(&self) -> CountersState {
-        self.core.inner.counters.lock().expect("counters lock").state.clone()
+        self.core.own().counters.lock().expect("counters lock").state.clone()
     }
 
     /// Cambia lo que hay detrás, vuelve a contar y avisa si algún número se
     /// movió. Con el cerrojo ya suelto.
     fn update(&self, change: impl FnOnce(&mut CountersData)) {
         let changed = {
-            let mut data = self.core.inner.counters.lock().expect("counters lock");
+            let mut data = self.core.own().counters.lock().expect("counters lock");
             let before = data.state.clone();
             change(&mut data);
             data.recount();
             (data.state != before).then(|| data.state.clone())
         };
         if let Some(state) = changed {
-            self.core.inner.listener.counters_changed(state);
+            self.core.tell(|to| to.counters_changed(state));
         }
         // La lista de comunicación pinta estas mismas listas: se mueve con
         // ellas aunque el número del riel no cambie (un mensaje más de la
@@ -231,7 +231,7 @@ impl Counters {
     /// Lo sin leer de cada canal y las conversaciones privadas, tal como
     /// llegaron: de todas las organizaciones. Quien las pinta las acota.
     pub(crate) fn conversations(&self) -> (Option<Vec<ChatUnread>>, Option<Vec<DmSummary>>) {
-        let data = self.core.inner.counters.lock().expect("counters lock");
+        let data = self.core.own().counters.lock().expect("counters lock");
         (data.chat.clone(), data.dms.clone())
     }
 
@@ -370,6 +370,11 @@ impl Counters {
                 self.core.notices().directs_loaded(&rows, asked_at);
             }
             Source::Servers => {
+                // The server refuses them to the web, and the phones have no
+                // screen for them.
+                if !cfg!(feature = "servers") {
+                    return;
+                }
                 let Ok(rows) = self.core.get_list::<ServerStatus>("/api/v1/servers/").await else { return };
                 self.update(|data| data.servers = Some(rows));
             }
@@ -381,12 +386,12 @@ impl Counters {
     /// se pidió. Como en «Mi trabajo»: no se corta a la anterior, se retira
     /// sola si ya no es la última.
     fn reload_soon(&self, source: Source) {
-        let turns = &self.core.inner.counter_reloads[source as usize];
+        let turns = &self.core.own().counter_reloads[source as usize];
         let turn = turns.fetch_add(1, Ordering::SeqCst) + 1;
         let counters = self.core.counters();
         crate::rt::spawn(async move {
             crate::rt::sleep(COALESCE).await;
-            if counters.core.inner.counter_reloads[source as usize].load(Ordering::SeqCst) != turn {
+            if counters.core.own().counter_reloads[source as usize].load(Ordering::SeqCst) != turn {
                 return;
             }
             counters.load_one(source).await;
@@ -442,11 +447,6 @@ impl Counters {
             })
             .collect();
         self.update(|data| data.servers = Some(rows));
-    }
-
-    /// Al salir: los números de una persona no son los de la siguiente.
-    pub(crate) fn clear(&self) {
-        self.update(|data| *data = CountersData::default());
     }
 }
 

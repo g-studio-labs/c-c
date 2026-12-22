@@ -232,6 +232,19 @@ añades un sitio nuevo al que la app hable o del que cargue, añádelo ahí y en
 prueba, y pruébalo con la app abierta, no sólo con vitest.
 → Guardián: `app/src/lib/desktop-csp.test.ts`.
 
+**Lo de quien está dentro vive en `Person`, no en `Inner`** (`core/src/person.rs`).
+Al cambiar de persona (salir, caducar, entrar otra, también desde otra pestaña)
+se cambia la `Person` entera, y cada manejador (`my_work()`, `docs()`…) queda
+atado a la de cuando se pidió: una respuesta tardía escribe en la que ya nadie
+mira. Por eso un manejador no se guarda de una sesión a otra, y un trabajo de
+varios pasos empieza por `self.seated()`. La sesión de la web se guarda en el
+mismo sitio y con la misma forma que la app de React (`cac-auth`), para poder
+publicar y volver atrás sin dos dueños del mismo refresh.
+→ Guardianes: `person::tests` (tres), `core/tests/shared_session.rs`
+(`nothing_of_who_left_stays`, `nothing_asked_for_who_left_arrives_later`) y
+`wasm/tests/browser.rs`
+(`the_session_survives_publishing_going_back_and_publishing_again`).
+
 **En el navegador, compilar no es funcionar.** `core/` corre también en wasm
 (`wasm/`, crate `cac-web`). `tokio::spawn`, `tokio::time` y
 `std::time::Instant::now()` compilan para wasm y revientan al llamarlas, así

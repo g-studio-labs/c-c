@@ -484,8 +484,7 @@ async fn a_silent_stream_is_dropped_and_reopened() {
 
 /// Al salir de la cuenta, lo que siga llegando por el stream ya no se entrega.
 ///
-/// El socket no se corta en el acto: se suelta cuando llega el siguiente
-/// trozo. Rotura que atrapa: que entre el «salir» y ese momento los eventos de
+/// Rotura que atrapa: que entre el «salir» y ese momento los eventos de
 /// la cuenta que se fue sigan moviendo la pantalla.
 #[tokio::test]
 async fn after_signing_out_nothing_more_is_delivered() {
@@ -532,4 +531,32 @@ async fn after_signing_out_nothing_more_is_delivered() {
 
     assert!(recorder.events.lock().unwrap().is_empty(), "llegó un evento de la cuenta que ya salió");
     assert_eq!(core.stream().state().status, Connection::Idle);
+}
+
+/// Breakage it catches: a stream that is stopped staying open until its next
+/// ping, with the server still counting whoever left as connected.
+#[tokio::test]
+async fn stopping_cuts_a_stream_with_no_traffic() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (cut, was_cut) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = [0u8; 2048];
+        let _ = socket.read(&mut request).await;
+        let _ = socket.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n").await;
+        while socket.read(&mut request).await.is_ok_and(|read| read > 0) {}
+        let _ = cut.send(());
+    });
+    let recorder = Arc::new(Recorder::default());
+    let mut config = Config::new(format!("http://{address}"));
+    config.stream_silence = Duration::from_secs(600);
+    let core = Core::new(config, Arc::new(MemoryStorage::default()), recorder.clone()).unwrap();
+    core.sign_in(serde_json::from_value(json!({ "id": "u1", "username": "ana" })).unwrap(), "access".into(), "refresh".into()).unwrap();
+
+    core.stream().start();
+    until("it opens", || recorder.opened() >= 1).await;
+    core.stream().stop();
+
+    tokio::time::timeout(Duration::from_secs(30), was_cut).await.expect("still open").unwrap();
 }

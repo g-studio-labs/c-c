@@ -71,6 +71,7 @@ pub mod platform;
 #[cfg(not(feature = "servers"))]
 #[path = "platform_off.rs"]
 pub mod platform;
+pub(crate) mod person;
 pub mod pkce;
 pub mod prefs;
 pub mod prose;
@@ -255,7 +256,7 @@ pub use tree_rows::{filter_tree, tree_rows, tree_rows_matching, TreeRow};
 pub use storage::{FileStorage, RefreshTurn, RefreshTurnFuture, SharedStorage, Storage};
 pub use stream::{backoff, parse_frame, Connection, ConnectionState, FrameBuffer, ServerEvent, Stream};
 pub use task::{
-    can_transition, canonical_priority, canonical_status, clean_verdict_block, due_instant, flow_for, new_task_body, open_subtasks_block, patch_body,
+    can_transition, canonical_priority, canonical_status, is_finished, clean_verdict_block, due_instant, flow_for, new_task_body, open_subtasks_block, patch_body,
     status_refusal, status_refusal_phrase, NEEDS_CLEAN_VERDICT, SUBTASKS_OPEN,
     AgentSignature, CommentAuthor, DecisionRef, DocPageHit, DueChange, Flow, GitSummary, NewTask, OutboundMessage, ReleaseRef, StatusOption, Task,
     TaskAttachment, TaskBlocker, TaskCard, TaskComment, TaskDetail, TaskDocPage, TaskGitLink, TaskGitLinks, TaskPatch,
@@ -311,6 +312,9 @@ pub struct Config {
     /// Cuánto silencio aguanta el stream de eventos antes de darlo por
     /// muerto. El servidor manda un ping cada 25 s: dos sin llegar.
     pub stream_silence: Duration,
+    /// How long to wait for another tab to finish renewing the session before
+    /// going ahead without it: see `Core::refresh`.
+    pub refresh_turn_wait: Duration,
     /// La primera espera antes de reintentar el stream; crece hasta treinta
     /// veces esto.
     pub stream_backoff: Duration,
@@ -343,6 +347,7 @@ impl Config {
             request_timeout: Duration::from_secs(12),
             doc_fresh_for: Duration::from_secs(5),
             stream_silence: Duration::from_secs(60),
+            refresh_turn_wait: Duration::from_secs(5),
             stream_backoff: Duration::from_secs(1),
             stream_grace: Duration::from_secs(45),
             voice_presence_every: Duration::from_secs(15),
@@ -359,98 +364,23 @@ impl Config {
 #[derive(Clone)]
 pub struct Core {
     pub(crate) inner: Arc<Inner>,
+    /// Whose work this clone is for: see `Core::seated`. The one an app holds
+    /// is nobody's, and follows whoever is in.
+    pub(crate) tied: Option<Arc<person::Person>>,
 }
 
+/// What belongs to this process, whoever is in. What belongs to them goes in
+/// [`person::Person`].
 pub(crate) struct Inner {
     pub(crate) config: Config,
     pub(crate) http: reqwest::Client,
     pub(crate) storage: Arc<dyn Storage>,
     pub(crate) listener: Arc<dyn Listener>,
-    pub(crate) held: Mutex<Option<session::Held>>,
-    /// The pair in hand could not be stored: see `Core::follow_storage`.
-    pub(crate) unsaved: std::sync::atomic::AtomicBool,
-    /// El turno para renovar la sesión: ver `Core::refresh`.
-    pub(crate) refreshing: tokio::sync::Mutex<()>,
-    pub(crate) my_work: Mutex<MyWorkState>,
-    /// On which local day the brief was last asked for, and whose the brief
-    /// on hand is: see `MyWork::load_brief`.
-    pub(crate) brief_asked_on: Mutex<Option<chrono::NaiveDate>>,
-    pub(crate) brief_owner: Mutex<Option<String>>,
-    pub(crate) orgs: Mutex<OrgsState>,
-    pub(crate) org_skills: Mutex<org_skills::OrgSkillsState>,
-    pub(crate) org_skills_turn: std::sync::atomic::AtomicU64,
-    pub(crate) org_skills_detail_turn: std::sync::atomic::AtomicU64,
-    pub(crate) tree: Mutex<TreeState>,
-    pub(crate) docs: Mutex<DocsState>,
-    pub(crate) notes: Mutex<notes::NotesData>,
-    /// Cuándo se leyó del servidor el documento abierto: ver
-    /// `Docs::came_back`.
-    pub(crate) doc_read_at: Mutex<Option<crate::rt::Instant>>,
-    /// Cuántos guardados de documentación han salido bien: una lectura que
-    /// se pidió antes de uno y llega después trae lo de antes, y no cuenta.
-    pub(crate) doc_saves: std::sync::atomic::AtomicU64,
-    pub(crate) task: Mutex<TaskState>,
-    pub(crate) counters: Mutex<counters::CountersData>,
-    /// Cuántas veces se ha pedido volver a contar cada cosa: ver
-    /// `Counters::reload_soon`.
-    pub(crate) counter_reloads: [std::sync::atomic::AtomicU64; counters::SOURCES],
-    pub(crate) comms: Mutex<comms::CommsData>,
-    /// Cuántas veces se ha pedido volver a traer las últimas líneas de los
-    /// canales: ver `Comms::reload_soon`.
-    pub(crate) comms_reloads: std::sync::atomic::AtomicU64,
-    pub(crate) chat: Mutex<chat::ChatData>,
-    pub(crate) notices: Mutex<notice::NoticeData>,
-    pub(crate) prefs: Mutex<notice_prefs::PrefsData>,
-    pub(crate) inbox: Mutex<inbox::InboxData>,
-    /// Cuántas veces se ha pedido volver a traer la bandeja: ver
-    /// `Inbox::reload_soon`.
-    pub(crate) inbox_reloads: std::sync::atomic::AtomicU64,
-    pub(crate) requests: Mutex<requests::RequestsData>,
-    pub(crate) wall: Mutex<wall::WallData>,
-    pub(crate) overview: Mutex<overview::OverviewData>,
-    /// Cuántas lecturas del resumen se han pedido: la que llega después de
-    /// otra más nueva no pisa a ésta.
-    pub(crate) overview_reads: std::sync::atomic::AtomicU64,
-    /// Cuántas veces se ha pedido releer el resumen: ver
-    /// `Overview::server_event`.
-    pub(crate) overview_reloads: std::sync::atomic::AtomicU64,
-    /// Cuál de las aperturas de una conversación es la vigente: ver
-    /// `Chat::open`.
-    pub(crate) chat_turn: std::sync::atomic::AtomicU64,
-    /// Cuántas veces se ha pedido releer la conversación: ver
-    /// `Chat::refresh_soon`.
-    pub(crate) chat_reloads: std::sync::atomic::AtomicU64,
-    /// Cuántas lecturas de la conversación se han pedido: ver
-    /// `Chat::refresh`.
-    pub(crate) chat_reads: std::sync::atomic::AtomicU64,
-    pub(crate) connection: Mutex<ConnectionState>,
-    /// Qué stream de eventos es el vigente: ver `Stream::current`.
-    pub(crate) stream_turn: std::sync::atomic::AtomicU64,
-    /// Cuántas recargas de «Mi trabajo» se han pedido: la que espera su
-    /// respiro sólo carga si sigue siendo la última.
-    pub(crate) my_work_reloads: std::sync::atomic::AtomicU64,
-    pub(crate) my_work_turn: std::sync::atomic::AtomicU64,
-    pub(crate) my_work_loading_key: Mutex<Option<(u64, String)>>,
-    pub(crate) voice: Mutex<voice::VoiceData>,
-    /// Qué entrada a una sala es la vigente: ver `Voice::join_channel`.
-    pub(crate) voice_turn: std::sync::atomic::AtomicU64,
-    /// Qué ronda de preguntas por la ocupación es la vigente.
-    pub(crate) occupancy_turn: std::sync::atomic::AtomicU64,
-    /// Qué timbre que sale es el vigente: su reloj sólo lo rinde si lo es.
-    pub(crate) ring_turn: std::sync::atomic::AtomicU64,
-    /// Qué carga del chat de la llamada es la vigente: una respuesta que
-    /// vuelve después de otra más nueva no pisa la lista.
-    pub(crate) call_chat_turn: std::sync::atomic::AtomicU64,
-    #[cfg(feature = "servers")]
-    pub(crate) platform: Mutex<platform::PlatformData>,
-    /// Pone en fila los cambios de Plataforma con su aviso: ver
-    /// `Platform::change`.
-    #[cfg(feature = "servers")]
-    pub(crate) platform_order: Mutex<()>,
-    /// Los pases para hablar con los agentes, por servidor: ver
-    /// `platform::agent`.
-    #[cfg(feature = "servers")]
-    pub(crate) agent_passes: Mutex<platform::agent::AgentPasses>,
+    pub(crate) voice_engine: Mutex<Option<Arc<dyn VoiceEngine>>>,
+    /// One change of who is in at a time, with what is stored: held to read
+    /// it, decide and write it. Never while calling out.
+    pub(crate) seat_change: Mutex<()>,
+    pub(crate) person: Mutex<Arc<person::Person>>,
 }
 
 impl Core {
@@ -466,62 +396,16 @@ impl Core {
                 http: transport::new_client()?,
                 storage,
                 listener,
-                held: Mutex::new(None),
-                unsaved: std::sync::atomic::AtomicBool::new(false),
-                refreshing: tokio::sync::Mutex::new(()),
-                my_work: Mutex::new(MyWorkState::default()),
-                brief_asked_on: Mutex::new(None),
-                brief_owner: Mutex::new(None),
-                orgs: Mutex::new(OrgsState::default()),
-                org_skills: Mutex::new(org_skills::OrgSkillsState::default()),
-                org_skills_turn: std::sync::atomic::AtomicU64::new(0),
-                org_skills_detail_turn: std::sync::atomic::AtomicU64::new(0),
-                tree: Mutex::new(TreeState::default()),
-                docs: Mutex::new(DocsState::default()),
-                notes: Mutex::new(notes::NotesData::default()),
-                doc_read_at: Mutex::new(None),
-                doc_saves: std::sync::atomic::AtomicU64::new(0),
-                task: Mutex::new(TaskState::default()),
-                counters: Mutex::new(counters::CountersData::default()),
-                counter_reloads: Default::default(),
-                comms: Mutex::new(comms::CommsData::default()),
-                comms_reloads: std::sync::atomic::AtomicU64::new(0),
-                chat: Mutex::new(chat::ChatData::default()),
-                notices: Mutex::new(notice::NoticeData::default()),
-                prefs: Mutex::new(notice_prefs::PrefsData::default()),
-                inbox: Mutex::new(inbox::InboxData::default()),
-                inbox_reloads: std::sync::atomic::AtomicU64::new(0),
-                requests: Mutex::new(requests::RequestsData::default()),
-                wall: Mutex::new(wall::WallData::default()),
-                overview: Mutex::new(overview::OverviewData::default()),
-                overview_reads: std::sync::atomic::AtomicU64::new(0),
-                overview_reloads: std::sync::atomic::AtomicU64::new(0),
-                chat_turn: std::sync::atomic::AtomicU64::new(0),
-                chat_reloads: std::sync::atomic::AtomicU64::new(0),
-                chat_reads: std::sync::atomic::AtomicU64::new(0),
-                connection: Mutex::new(ConnectionState::default()),
-                stream_turn: std::sync::atomic::AtomicU64::new(0),
-                my_work_reloads: std::sync::atomic::AtomicU64::new(0),
-                my_work_turn: std::sync::atomic::AtomicU64::new(0),
-                my_work_loading_key: Mutex::new(None),
-                voice: Mutex::new(voice::VoiceData::default()),
-                voice_turn: std::sync::atomic::AtomicU64::new(0),
-                occupancy_turn: std::sync::atomic::AtomicU64::new(0),
-                ring_turn: std::sync::atomic::AtomicU64::new(0),
-                call_chat_turn: std::sync::atomic::AtomicU64::new(0),
-                #[cfg(feature = "servers")]
-                platform: Mutex::new(platform::PlatformData::default()),
-                #[cfg(feature = "servers")]
-                platform_order: Mutex::new(()),
-                #[cfg(feature = "servers")]
-                agent_passes: Mutex::new(platform::agent::AgentPasses::default()),
+                voice_engine: Mutex::new(None),
+                seat_change: Mutex::new(()),
+                person: Mutex::default(),
             }),
+            tied: None,
         };
-        let held = core.load_held();
-        *core.inner.held.lock().expect("held lock") = held;
-        core.my_work().restore_preferences();
-        core.orgs().restore();
-        core.comms().restore();
+        if let Some(held) = core.load_held() {
+            core.person().hold(held);
+        }
+        core.restore();
         Ok(core)
     }
 }

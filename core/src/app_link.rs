@@ -293,50 +293,51 @@ impl Core {
     /// Lo que esta app no tiene lo devuelve para el navegador; lo que no
     /// encuentra, como fallo (ver el comentario del módulo).
     pub async fn open_link(&self, href: &str) -> LinkOpened {
-        let opened = match self.app_link(href) {
+        let me = &self.seated();
+        let opened = match me.app_link(href) {
             AppLink::Browser { url } => return LinkOpened::Browser { url },
             AppLink::Unopenable => return LinkOpened::Failed,
             AppLink::Organization => return LinkOpened::Organization,
             AppLink::Goals { id } => return LinkOpened::Goals { id },
             AppLink::Meeting { invite_id } => {
-                self.open_meeting(&invite_id).await;
+                me.open_meeting(&invite_id).await;
                 true
             }
-            AppLink::Task { id } => self.open_linked_task(&id).await,
-            AppLink::Doc { kind, id, .. } => self.open_linked_doc(kind, &id, href).await,
+            AppLink::Task { id } => me.open_linked_task(&id).await,
+            AppLink::Doc { kind, id, .. } => me.open_linked_doc(kind, &id, href).await,
             AppLink::Channel { space_id, .. } => {
                 let conversation = Conversation::Channel { space_id };
-                self.open_conversation(NoticeTarget { conversation, org_id: None, message_id: None }).await
+                me.open_conversation(NoticeTarget { conversation, org_id: None, message_id: None }).await
             }
             AppLink::Direct { conversation_id } => {
-                let org_id = self.direct_org(&conversation_id).await;
-                org_id.is_some() && self.open_conversation(NoticeTarget { conversation: Conversation::Direct { conversation_id }, org_id, message_id: None }).await
+                let org_id = me.direct_org(&conversation_id).await;
+                org_id.is_some() && me.open_conversation(NoticeTarget { conversation: Conversation::Direct { conversation_id }, org_id, message_id: None }).await
             }
-            AppLink::DirectWith { user_id } => match self.comms().open_with(&user_id).await {
+            AppLink::DirectWith { user_id } => match me.comms().open_with(&user_id).await {
                 Ok(conversation_id) => {
-                    let org_id = self.orgs().state().current_org_id;
-                    self.open_conversation(NoticeTarget { conversation: Conversation::Direct { conversation_id }, org_id, message_id: None }).await
+                    let org_id = me.orgs().state().current_org_id;
+                    me.open_conversation(NoticeTarget { conversation: Conversation::Direct { conversation_id }, org_id, message_id: None }).await
                 }
                 Err(_) => false,
             },
             // Con texto sin guardar en un documento no se va: ya se está
             // preguntando (`doc_edit`), y eso no es un fallo del enlace.
             AppLink::Requests { code } => {
-                if self.requests().show(code) {
-                    self.requests().load().await;
+                if me.requests().show(code) {
+                    me.requests().load().await;
                 }
                 true
             }
-            AppLink::Wall { post_id: Some(post_id) } => self.wall().open_from_link(&post_id).await,
+            AppLink::Wall { post_id: Some(post_id) } => me.wall().open_from_link(&post_id).await,
             AppLink::Wall { post_id: None } => {
-                self.wall().show();
-                self.wall().opened().await;
+                me.wall().show();
+                me.wall().opened().await;
                 true
             }
             AppLink::Notes { id } => {
-                self.notes().enter().await;
-                if let Some(id) = id.filter(|_| self.notes().state().on_screen) {
-                    self.notes().open(&id).await;
+                me.notes().enter().await;
+                if let Some(id) = id.filter(|_| me.notes().state().on_screen) {
+                    me.notes().open(&id).await;
                 }
                 true
             }
@@ -356,20 +357,21 @@ impl Core {
     /// (`/`, `/overview`, `/tasks` sin tarea ni documento), «Mi trabajo»
     /// (`/my-work`) o, para el resto, sólo traer la ventana al frente, que ya hizo quien llama.
     pub async fn open_launched_link(&self, href: &str) -> LinkOpened {
-        let route = match self.app_link(href) {
-            AppLink::Browser { .. } => self.app_route(href).unwrap_or_default(),
+        let me = &self.seated();
+        let route = match me.app_link(href) {
+            AppLink::Browser { .. } => me.app_route(href).unwrap_or_default(),
             AppLink::Unopenable if bare_scheme(href) => String::new(),
-            _ => return self.open_link(href).await,
+            _ => return me.open_link(href).await,
         };
         match launch_landing(&route) {
             Landing::Home => {
-                self.overview().show();
+                me.overview().show();
             }
             // `show` deja todo lo demás y `leave` quita el resumen: lo que
             // queda es el panel por defecto.
             Landing::MyWork => {
-                if self.overview().show() {
-                    self.overview().leave();
+                if me.overview().show() {
+                    me.overview().leave();
                 }
             }
             Landing::Front => {}

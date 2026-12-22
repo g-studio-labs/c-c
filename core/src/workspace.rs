@@ -11,31 +11,33 @@ impl Core {
     /// Al entrar, o al arrancar con sesión: abre el stream de eventos, trae
     /// las organizaciones y lo de la que se mira.
     pub async fn open_workspace(&self) {
+        let me = &self.seated();
         // El stream primero: lo que cambie mientras llega lo demás ya se oye.
-        self.stream().start();
+        me.stream().start();
         // Los pedidos no son de una organización: una vez, aparte.
-        let requests = self.requests();
+        let requests = me.requests();
         crate::rt::spawn(async move { requests.refresh().await });
         // El muro, una vez: el punto de «nuevo» de su fila no espera a que se
         // abra comunicación.
-        let wall = self.wall();
+        let wall = me.wall();
         crate::rt::spawn(async move { wall.refresh().await });
-        self.orgs().load().await;
-        self.load_current_org().await;
+        me.orgs().load().await;
+        me.load_current_org().await;
     }
 
     /// Cambia de organización y trae lo suyo. Una que no es de esta persona
     /// no se acepta, y entonces no se pide nada.
     pub async fn switch_org(&self, org_id: &str) -> bool {
+        let me = &self.seated();
         // Con documentación a medio escribir no se cambia: se pregunta antes
         // (`doc_edit`), y cambiar es lo que se hace si contestan que sí.
-        if self.docs().held_back(crate::doc_edit::DocLeave::Org { id: org_id.to_string() }) {
+        if me.docs().held_back(crate::doc_edit::DocLeave::Org { id: org_id.to_string() }) {
             return false;
         }
-        if !self.orgs().set_current(org_id) {
+        if !me.orgs().set_current(org_id) {
             return false;
         }
-        self.current_org_changed().await;
+        me.current_org_changed().await;
         true
     }
 
@@ -53,22 +55,25 @@ impl Core {
     /// lo cargado no responde ya a esa pregunta: cada lente es otra pregunta
     /// al servidor, no un filtro sobre lo descargado.
     pub async fn show_lens(&self, lens: crate::mywork::WorkLens) {
-        self.my_work().set_lens(lens);
-        self.my_work().ensure_loaded(self.orgs().state().current_org_id).await;
+        let me = &self.seated();
+        me.my_work().set_lens(lens);
+        me.my_work().ensure_loaded(me.orgs().state().current_org_id).await;
     }
 
     /// Enseña también lo terminado, o sólo lo abierto. Lo terminado no se
     /// pide hasta que alguien lo quiere ver.
     pub async fn show_closed(&self, on: bool) {
-        self.my_work().set_include_closed(on);
-        self.my_work().ensure_loaded(self.orgs().state().current_org_id).await;
+        let me = &self.seated();
+        me.my_work().set_include_closed(on);
+        me.my_work().ensure_loaded(me.orgs().state().current_org_id).await;
     }
 
     /// Narrows "My work" to a space, folder, or list (or clears it with
     /// `None`) and reloads when the current rows do not already answer it.
     pub async fn show_scope(&self, scope: Option<crate::mywork::WorkScope>) {
-        self.my_work().set_scope(scope);
-        self.my_work().ensure_loaded(self.orgs().state().current_org_id).await;
+        let me = &self.seated();
+        me.my_work().set_scope(scope);
+        me.my_work().ensure_loaded(me.orgs().state().current_org_id).await;
     }
 
     /// El árbol, sus marcas de documentación, «Mi trabajo», los contadores y

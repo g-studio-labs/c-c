@@ -4,8 +4,9 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use cac_core::{RefreshTurn, RefreshTurnFuture, SharedStorage, Storage};
+use cac_core::{RefreshTurn, RefreshTurnFuture, SharedStorage, Storage, SESSION_KEY};
 use js_sys::{Function, Promise, Reflect};
+use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{spawn_local, JsFuture};
 
@@ -14,8 +15,26 @@ const PREFIX: &str = "cac-core:";
 
 const LOCK: &str = "cac-core:refresh";
 
-pub fn full_key(key: &str) -> String {
+fn full_key(key: &str) -> String {
     format!("{PREFIX}{key}")
+}
+
+/// The one thing that goes elsewhere: the session stays exactly where the web
+/// app has always kept it (`app/src/store/auth.store.ts`, persisted by
+/// zustand), and in its shape. So there is a single pair with a single place,
+/// whichever version is running: publishing this one, going back to the one
+/// before and publishing again all find whoever is in, with their latest pair.
+/// A copy of our own would be a second owner of the same refresh, and one of
+/// the two would end up presenting a spent one.
+const WEB_SESSION: &str = "cac-auth";
+/// A second copy of the access token that the web app also keeps.
+const WEB_ACCESS_TOKEN: &str = "access_token";
+const SESSION_FIELDS: [&str; 4] = ["session", "accessToken", "refreshToken", "entry"];
+
+/// Whether what changed in the storage may be who is in. `None` is the whole
+/// storage being emptied.
+pub fn is_session(changed: Option<&str>) -> bool {
+    changed.is_none_or(|key| key == WEB_SESSION)
 }
 
 /// `localStorage`: the same for every tab of this origin.
@@ -25,18 +44,60 @@ fn local() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok()?
 }
 
+fn web_session(storage: &web_sys::Storage) -> Option<Value> {
+    serde_json::from_str(&storage.get_item(WEB_SESSION).ok()??).ok()
+}
+
+fn put(storage: &web_sys::Storage, key: &str, value: &str) -> Result<(), String> {
+    storage.set_item(key, value).map_err(|_| "this browser has no room left for this page".into())
+}
+
+fn set_session(storage: &web_sys::Storage, held: &str) -> Result<(), String> {
+    let held: Value = serde_json::from_str(held).map_err(|error| error.to_string())?;
+    let mut whole = web_session(storage).filter(|whole| whole["state"].is_object()).unwrap_or_else(|| json!({ "state": {}, "version": 0 }));
+    for field in SESSION_FIELDS {
+        whole["state"][field] = held[field].clone();
+    }
+    // Whoever is in is not a guest, as in `setAuth`.
+    whole["state"]["guest"] = json!(false);
+    put(storage, WEB_SESSION, &whole.to_string())?;
+    let _ = put(storage, WEB_ACCESS_TOKEN, held["accessToken"].as_str().unwrap_or_default());
+    Ok(())
+}
+
+fn remove_session(storage: &web_sys::Storage) {
+    let _ = storage.remove_item(WEB_ACCESS_TOKEN);
+    let Some(mut whole) = web_session(storage) else { return };
+    let Some(state) = whole.get_mut("state").and_then(Value::as_object_mut) else { return };
+    for field in SESSION_FIELDS {
+        state.insert(field.into(), Value::Null);
+    }
+    let _ = put(storage, WEB_SESSION, &whole.to_string());
+}
+
 impl Storage for LocalStorage {
     fn get(&self, key: &str) -> Option<String> {
-        local()?.get_item(&full_key(key)).ok()?
+        let storage = local()?;
+        if key != SESSION_KEY {
+            return storage.get_item(&full_key(key)).ok()?;
+        }
+        let mut state = web_session(&storage)?.get_mut("state")?.take();
+        // Null once they left: nobody, and not a session that cannot be read.
+        state.as_object_mut()?.retain(|_, value| !value.is_null());
+        state.get("session")?;
+        Some(state.to_string())
     }
 
     fn set(&self, key: &str, value: &str) -> Result<(), String> {
         let storage = local().ok_or("this browser keeps nothing for this page")?;
-        storage.set_item(&full_key(key), value).map_err(|_| "this browser has no room left for this page".into())
+        if key == SESSION_KEY { set_session(&storage, value) } else { put(&storage, &full_key(key), value) }
     }
 
     fn remove(&self, key: &str) {
-        if let Some(storage) = local() {
+        let Some(storage) = local() else { return };
+        if key == SESSION_KEY {
+            remove_session(&storage);
+        } else {
             let _ = storage.remove_item(&full_key(key));
         }
     }
@@ -74,6 +135,9 @@ fn nothing_to_hold() -> RefreshTurn {
 }
 
 impl SharedStorage for LocalStorage {
+    /// It may never come: the core gives up on it after a while
+    /// (`Config::refresh_turn_wait`), and a turn granted after that goes back
+    /// by itself.
     fn refresh_turn(&self) -> RefreshTurnFuture {
         Box::pin(async {
             // Web Locks only exist in a secure page. Without them the storage

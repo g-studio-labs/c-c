@@ -6,13 +6,12 @@
 //! come out of the Rust ones (`tsify`); none is written by hand.
 
 pub mod events;
-mod legacy;
 pub mod storage;
 
 use std::rc::Rc;
 use std::sync::Arc;
 
-use cac_core::{ApiError, Config, ConnectionState, Core, MyWorkState, OrgsState, Session, WorkLens, WorkScope, SESSION_KEY};
+use cac_core::{ApiError, Config, ConnectionState, Core, MyWorkState, OrgsState, Session, WorkLens, WorkScope};
 use js_sys::{Function, Reflect};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -21,7 +20,7 @@ use wasm_bindgen::prelude::*;
 use web_sys::StorageEvent;
 
 use events::{CoreSlot, Forward, SessionView};
-use storage::{full_key, LocalStorage};
+use storage::{is_session, LocalStorage};
 
 /// What the server answered. An error status is an answer too.
 #[derive(Serialize, Tsify)]
@@ -64,8 +63,9 @@ pub struct CacCore {
 
 #[wasm_bindgen]
 impl CacCore {
-    /// Starts with the session that was stored, if any: `session()` answers
-    /// right away, before the first paint.
+    /// Starts with the session that was stored, if any, also the one of the web
+    /// app before the core: `session()` answers right away, before the first
+    /// paint.
     #[wasm_bindgen(constructor)]
     pub fn new(
         #[wasm_bindgen(js_name = baseUrl)] base_url: String,
@@ -84,22 +84,13 @@ impl CacCore {
         let on_storage = Closure::<dyn FnMut(StorageEvent)>::new({
             let core = core.clone();
             move |event: StorageEvent| {
-                if event.key().is_none_or(|key| key == full_key(SESSION_KEY)) {
+                if is_session(event.key().as_deref()) {
                     core.follow_storage();
                 }
             }
         });
         window.add_event_listener_with_callback("storage", on_storage.as_ref().unchecked_ref())?;
         Ok(Self { core, slot, on_storage })
-    }
-
-    /// Takes over, once, the session the web app kept before the core.
-    /// Answers whether someone came in that way.
-    #[wasm_bindgen(js_name = adoptLegacySession)]
-    pub async fn adopt_legacy_session(&self) -> Result<bool, JsValue> {
-        let adopted = self.core.adopt_legacy_session_with(legacy::read).await.map_err(js_error)?;
-        legacy::strip();
-        Ok(adopted)
     }
 
     #[wasm_bindgen(unchecked_return_type = "SessionView")]
@@ -135,9 +126,10 @@ impl CacCore {
     }
 
     /// A new access token, for whoever was refused one outside the core (an
-    /// upload). `undefined` if there is none to give.
-    pub async fn refresh(&self) -> Option<String> {
-        self.core.refresh_access_token().await
+    /// upload): `refused` is that one. `undefined` if there is none to give,
+    /// also when it was of someone who is not in any more.
+    pub async fn refresh(&self, refused: String) -> Option<String> {
+        self.core.refresh_refused_token(&refused).await
     }
 
     pub async fn logout(&self) {

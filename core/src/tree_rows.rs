@@ -345,7 +345,7 @@ impl Tree {
         let mut saved = self.saved();
         saved.insert(org_id, state.decided);
         if let Ok(raw) = serde_json::to_string(&saved) {
-            let _ = self.core.inner.storage.set(STORAGE_KEY, &raw);
+            self.core.remember(STORAGE_KEY, &raw);
         }
     }
 

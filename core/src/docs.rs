@@ -531,7 +531,7 @@ pub struct Docs {
 
 impl Core {
     pub fn docs(&self) -> Docs {
-        Docs { core: self.clone() }
+        Docs { core: self.seated() }
     }
 
     /// Qué se está mirando: documentación si hay un documento abierto.
@@ -638,16 +638,16 @@ pub struct DocAttachment {
 
 impl Docs {
     pub fn state(&self) -> DocsState {
-        self.core.inner.docs.lock().expect("docs lock").clone()
+        self.core.own().docs.lock().expect("docs lock").clone()
     }
 
     pub(crate) fn update(&self, change: impl FnOnce(&mut DocsState)) {
         let state = {
-            let mut state = self.core.inner.docs.lock().expect("docs lock");
+            let mut state = self.core.own().docs.lock().expect("docs lock");
             change(&mut state);
             state.clone()
         };
-        self.core.inner.listener.docs_changed(state);
+        self.core.tell(|to| to.docs_changed(state));
     }
 
     /// Abre la documentación de un nodo y la trae, con su árbol de páginas.
@@ -713,7 +713,7 @@ impl Docs {
             state.error = None;
         });
         let path = format!("/api/v1/docs/{}/{id}", kind_segment(kind));
-        let saves = self.core.inner.doc_saves.load(Ordering::SeqCst);
+        let saves = self.core.own().doc_saves.load(Ordering::SeqCst);
         let answer = self.core.get::<DocAnswer>(&path).await;
         // Si mientras tanto se abrió otro, o se cerró, esta respuesta ya no
         // es de lo que se mira.
@@ -748,11 +748,11 @@ impl Docs {
     /// `saves` es cuántos guardados iban cuando se pidió: si desde entonces
     /// salió otro, esta lectura trae lo de antes de él y no se pone.
     fn install(&self, answer: DocAnswer, saves: u64) {
-        if self.core.inner.doc_saves.load(Ordering::SeqCst) != saves {
+        if self.core.own().doc_saves.load(Ordering::SeqCst) != saves {
             self.update(|state| state.loading = false);
             return;
         }
-        *self.core.inner.doc_read_at.lock().expect("doc read lock") = Some(Instant::now());
+        *self.core.own().doc_read_at.lock().expect("doc read lock") = Some(Instant::now());
         self.update(|state| {
             if let Some(edit) = &mut state.edit {
                 if let DocEditWhat::Tab { key } = &edit.what {
@@ -782,7 +782,7 @@ impl Docs {
     pub async fn refresh(&self) {
         let Some(target) = self.state().target else { return };
         let path = format!("/api/v1/docs/{}/{}", kind_segment(target.kind), target.id);
-        let saves = self.core.inner.doc_saves.load(Ordering::SeqCst);
+        let saves = self.core.own().doc_saves.load(Ordering::SeqCst);
         let Ok(answer) = self.core.get::<DocAnswer>(&path).await else { return };
         if self.state().target.as_ref().map(|now| now.id.as_str()) != Some(target.id.as_str()) {
             return;
@@ -801,7 +801,7 @@ impl Docs {
     /// que se acabe de leer (`Config::doc_fresh_for`). Mientras se estaba en
     /// otra ventana pudo cambiarlo cualquiera, y nadie lo avisa.
     pub async fn came_back(&self) {
-        let read_at = *self.core.inner.doc_read_at.lock().expect("doc read lock");
+        let read_at = *self.core.own().doc_read_at.lock().expect("doc read lock");
         if read_at.is_some_and(|at| at.elapsed() < self.core.inner.config.doc_fresh_for) {
             return;
         }

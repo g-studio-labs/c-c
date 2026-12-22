@@ -68,7 +68,7 @@ impl AlertText {
 
 impl Core {
     pub(crate) fn tell_failure(&self, fallback_key: &str, error: &crate::error::ApiError) {
-        self.inner.listener.toast(AlertText::failure(fallback_key, error));
+        self.tell(|to| to.toast(AlertText::failure(fallback_key, error)));
     }
 }
 
@@ -230,7 +230,7 @@ impl Core {
     /// Si hay que saber qué apagó la persona y no se sabe aún, se pide antes.
     pub(crate) fn alert_event(&self, event: &ServerEvent) {
         if let Some(line) = org_line(event) {
-            self.inner.listener.toast(line);
+            self.tell(|to| to.toast(line));
             return;
         }
         if !matches!(event.event.as_str(), "report:new" | "report:comment" | "telemetry:alert" | "agent:notice" | "meeting:reminder") {
@@ -242,7 +242,7 @@ impl Core {
         crate::rt::spawn(async move {
             let prefs = core.notification_prefs().cached_or_load().await;
             if let Some(alert) = alert_for(&event, &me, prefs.as_ref()) {
-                core.inner.listener.alert(alert);
+                core.tell(|to| to.alert(alert));
             }
         });
     }

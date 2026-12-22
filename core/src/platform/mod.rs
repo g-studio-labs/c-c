@@ -162,7 +162,7 @@ pub struct Platform {
 
 impl Core {
     pub fn platform(&self) -> Platform {
-        Platform { core: self.clone() }
+        Platform { core: self.seated() }
     }
 }
 
@@ -967,15 +967,11 @@ impl Platform {
         }
     }
 
-    /// Al salir: los servidores y los pases de una persona no son de la
-    /// siguiente.
-    pub(crate) fn clear(&self) {
-        self.core.agent().clear();
-        self.change(|data| {
-            stop_logs(data);
-            stop_stats(data);
-            *data = PlatformData::default();
-        });
+    /// Whoever was in left: what was being read of a server stops.
+    pub(crate) fn retire(&self) {
+        let mut data = self.data();
+        stop_logs(&mut data);
+        stop_stats(&mut data);
     }
 
     /// Pregunta a los agentes sin identidad si contestan, y lo que cambie lo
@@ -1025,16 +1021,16 @@ impl Platform {
     }
 
     fn data(&self) -> std::sync::MutexGuard<'_, PlatformData> {
-        self.core.inner.platform.lock().expect("platform lock")
+        self.core.own().platform.lock().expect("platform lock")
     }
 
     /// Cada cambio y su aviso van juntos y en fila: si no, dos a la vez
     /// (una línea de log y el cierre del log) podían avisar en orden inverso
     /// y dejar en pantalla el estado viejo.
     fn change(&self, edit: impl FnOnce(&mut PlatformData)) {
-        let _order = self.core.inner.platform_order.lock().expect("platform order lock");
+        let _order = self.core.own().platform_order.lock().expect("platform order lock");
         edit(&mut self.data());
-        self.core.inner.listener.platform_changed(self.state());
+        self.core.tell(|to| to.platform_changed(self.state()));
     }
 }
 

@@ -36,7 +36,7 @@ pub use files::{attachment_fits, attachment_path, citation, file_citation, image
     MAX_ATTACHMENT_BYTES, THUMBNAIL_MAX_HEIGHT, THUMBNAIL_MAX_WIDTH,
 };
 pub use flow::{
-    can_transition, canonical_priority, canonical_status, clean_verdict_block, flow_for, open_subtasks_block, status_refusal, status_refusal_phrase, Flow, BAD_TRANSITION, NEEDS_CLEAN_VERDICT,
+    can_transition, canonical_priority, canonical_status, is_finished, clean_verdict_block, flow_for, open_subtasks_block, status_refusal, status_refusal_phrase, Flow, BAD_TRANSITION, NEEDS_CLEAN_VERDICT,
     SUBTASKS_OPEN,
 };
 pub use pages::{
@@ -272,7 +272,7 @@ pub struct Tasks {
 
 impl Core {
     pub fn tasks(&self) -> Tasks {
-        Tasks { core: self.clone() }
+        Tasks { core: self.seated() }
     }
 }
 
@@ -304,16 +304,16 @@ impl Tasks {
 
 impl Tasks {
     pub fn state(&self) -> TaskState {
-        self.core.inner.task.lock().expect("task lock").clone()
+        self.core.own().task.lock().expect("task lock").clone()
     }
 
     fn update_state(&self, change: impl FnOnce(&mut TaskState)) {
         let state = {
-            let mut state = self.core.inner.task.lock().expect("task lock");
+            let mut state = self.core.own().task.lock().expect("task lock");
             change(&mut state);
             state.clone()
         };
-        self.core.inner.listener.task_changed(state);
+        self.core.tell(|to| to.task_changed(state));
     }
 
     fn is_open(&self, task_id: &str) -> bool {

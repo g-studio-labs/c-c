@@ -220,7 +220,7 @@ pub struct DocShares {
 
 impl Core {
     pub fn doc_shares(&self) -> DocShares {
-        DocShares { core: self.clone() }
+        DocShares { core: self.seated() }
     }
 }
 

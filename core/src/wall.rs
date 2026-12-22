@@ -320,7 +320,7 @@ pub struct WallAttachment {
 
 impl Core {
     pub fn wall(&self) -> Wall {
-        Wall { core: self.clone() }
+        Wall { core: self.seated() }
     }
 }
 
@@ -332,7 +332,7 @@ struct PostEvent {
 
 impl Wall {
     fn data(&self) -> std::sync::MutexGuard<'_, WallData> {
-        self.core.inner.wall.lock().expect("wall lock")
+        self.core.own().wall.lock().expect("wall lock")
     }
 
     pub fn state(&self) -> WallState {
@@ -345,7 +345,7 @@ impl Wall {
             edit(&mut data.state);
             data.state.clone()
         };
-        self.core.inner.listener.wall_changed(state);
+        self.core.tell(|to| to.wall_changed(state));
     }
 
     /// Qué puede publicar quien mira, en la organización que mira.
@@ -769,11 +769,6 @@ impl Wall {
         } else {
             self.load().await;
         }
-    }
-
-    /// Al salir: el muro de una persona no es de la siguiente.
-    pub(crate) fn clear(&self) {
-        *self.data() = WallData::default();
     }
 }
 

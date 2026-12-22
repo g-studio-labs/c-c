@@ -895,13 +895,13 @@ pub struct Requests {
 
 impl Core {
     pub fn requests(&self) -> Requests {
-        Requests { core: self.clone() }
+        Requests { core: self.seated() }
     }
 }
 
 impl Requests {
     fn data(&self) -> std::sync::MutexGuard<'_, RequestsData> {
-        self.core.inner.requests.lock().expect("requests lock")
+        self.core.own().requests.lock().expect("requests lock")
     }
 
     pub fn state(&self) -> RequestsState {
@@ -924,7 +924,7 @@ impl Requests {
             Self::project(&mut data, &orgs);
             (data.state.clone(), out)
         };
-        self.core.inner.listener.requests_changed(state);
+        self.core.tell(|to| to.requests_changed(state));
         out
     }
 
@@ -1535,7 +1535,7 @@ impl Requests {
         if !self.show(Some(code.clone())) {
             return;
         }
-        self.core.inner.listener.show_request(code.clone());
+        self.core.tell(|to| to.show_request(code.clone()));
         let path = format!("/api/v1/requests/{code}/opened");
         let _ = self.core.call_ok("POST", &path, Some(serde_json::json!({ "nonce": ask.nonce }))).await;
         self.reload_with_list().await;
@@ -1585,11 +1585,6 @@ impl Requests {
         } else {
             self.refresh_marks().await;
         }
-    }
-
-    /// Al salir: los pedidos de una persona no son de la siguiente.
-    pub(crate) fn clear(&self) {
-        self.change(|data| *data = RequestsData::default());
     }
 }
 

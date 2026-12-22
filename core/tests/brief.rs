@@ -76,7 +76,7 @@ async fn seen_posts(server: &MockServer) -> Vec<String> {
 }
 
 /// Logging out leaves no brief behind, and keeps the lens, which is this
-/// machine's preference. Breakage it catches: `forget()` not clearing «Mi
+/// machine's preference. Breakage it catches: leaving not clearing «Mi
 /// trabajo», so the next person to sign in sees the previous one's brief
 /// (titles, request codes, Basecamp threads of organizations they don't
 /// have) until theirs arrives.
@@ -98,8 +98,7 @@ async fn logging_out_forgets_the_brief() {
 /// Bea comes in after Ana without Ana logging out, and her brief does not
 /// load: Ana's is not on screen, neither while Bea's is asked for nor after
 /// it fails. Breakage it catches: `sign_in` keeping «Mi trabajo» across
-/// people. The load's own guard (a failure keeps only the same person's
-/// brief) backs it up and is caught only with both removed.
+/// people.
 #[tokio::test]
 async fn a_failed_load_never_keeps_someone_elses_brief() {
     let (server, core) = signed_in_as_ana().await;

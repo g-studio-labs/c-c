@@ -17,7 +17,9 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 compila y corre en wasm sin el módulo de servidores (feature `servers`), y
 `wasm/` (`cac-web`) lo expone con `wasm-bindgen`: sesión, organizaciones, «Mi
 trabajo», stream y un `request` genérico. La app de React todavía no lo usa: es
-la pieza siguiente.
+la pieza siguiente. En la segunda vuelta, un solo concepto de quién está
+dentro (`core/src/person.rs`): al cambiar de persona se cambia todo su estado de
+una vez, y la web guarda la sesión donde la guardaba la app de React.
 
 **7-dic, los backlinks salen de `graph_links`** (command-and-control-685):
 «Referenciado desde» de una página ya no hace un `LIKE '%page=<id>%'` en cada
