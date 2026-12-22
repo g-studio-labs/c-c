@@ -162,3 +162,35 @@ fn a_room_that_cannot_be_reached_says_why() {
     assert_eq!(call.error, Some(cac_core::text(Locale::En, "errors:voice-connect")));
     assert_eq!(engine.log().last(), Some(&"leave".to_string()));
 }
+
+/// Catches: the list offering whoever is calling or already in, the ring not
+/// reaching the server, and «cancel» leaving the other phone ringing.
+#[test]
+fn a_colleague_is_rung_into_the_room_and_can_be_left_alone() {
+    let engine = Arc::new(Engine::default());
+    let (runtime, server, _phone, core) = in_a_phone(engine);
+    let ok = |data: serde_json::Value| ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }));
+    let people = json!([{ "id": "u1", "username": "ana" }, { "id": "u2", "username": "bob", "name": "Bob Lane" }, { "id": "u3", "username": "cleo" }]);
+    let org = json!({ "id": "o1", "name": "Acme", "slug": "acme", "role": "admin", "createdAt": "2026-06-09T12:00:00Z" });
+    for (verb, route, data) in [
+        ("GET", "/api/v1/organizations/", json!([org])),
+        ("GET", "/api/v1/users/search", people),
+        ("POST", "/api/v1/task-spaces/s1/voice/ring", json!({})),
+        ("DELETE", "/api/v1/task-spaces/s1/voice/ring/u2", json!({})),
+    ] {
+        runtime.block_on(Mock::given(method(verb)).and(path(route)).respond_with(ok(data)).mount(&server));
+    }
+    block_on(core.open_workspace());
+    block_on(core.join_channel_call("s1".into()));
+    core.call_engine_event(VoiceEvent::Joined { identity: "u3".into(), name: "Cleo".into() });
+
+    let callees = block_on(core.callees());
+    assert_eq!(callees.iter().map(|one| (one.id.as_str(), one.name.as_str())).collect::<Vec<_>>(), [("u2", "Bob Lane")]);
+
+    block_on(core.ring_colleague("u2".into(), "Bob Lane".into()));
+    assert_eq!(core.call(Locale::En).state.outgoing.map(|ring| ring.user_id), Some("u2".into()));
+    block_on(core.cancel_outgoing_ring());
+    assert!(core.call(Locale::En).state.outgoing.is_none());
+    let sent: Vec<String> = runtime.block_on(server.received_requests()).unwrap().iter().filter(|request| request.url.path().contains("/voice/ring")).map(|request| format!("{} {}", request.method, request.url.path())).collect();
+    assert_eq!(sent, ["POST /api/v1/task-spaces/s1/voice/ring", "DELETE /api/v1/task-spaces/s1/voice/ring/u2"]);
+}

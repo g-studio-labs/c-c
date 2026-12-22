@@ -95,6 +95,12 @@ pub struct CallRoom {
     pub inside: Vec<VoicePeer>,
 }
 
+#[derive(uniffi::Record)]
+pub struct Callee {
+    pub id: String,
+    pub name: String,
+}
+
 #[uniffi::export]
 impl CacCore {
     /// Before any call. Without it, joining says this app has no calls.
@@ -163,6 +169,24 @@ impl CacCore {
 
     pub async fn join_meeting_call(&self, invite_id: String) {
         self.run(move |core| async move { core.voice().join_meeting(&invite_id).await }).await
+    }
+
+    /// Who can be called into the room one is in: the organization, minus who is already there.
+    pub async fn callees(&self) -> Vec<Callee> {
+        self.run(|core| async move {
+            core.comms().load_people().await;
+            core.voice().invitable().into_iter().map(|person| Callee { name: person.name.filter(|name| !name.is_empty()).unwrap_or(person.username), id: person.id }).collect()
+        })
+        .await
+    }
+
+    /// Rings someone into the room; `Call.state.outgoing` says how it goes.
+    pub async fn ring_colleague(&self, user_id: String, name: String) {
+        self.run(move |core| async move { core.voice().ring(&user_id, &name).await }).await
+    }
+
+    pub async fn cancel_outgoing_ring(&self) {
+        self.run(|core| async move { core.voice().cancel_ring().await }).await
     }
 
     pub async fn leave_call(&self) {

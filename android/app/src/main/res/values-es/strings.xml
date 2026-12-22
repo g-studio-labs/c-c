@@ -26,4 +26,5 @@
     <string name="call_caption_output">Audio</string>
     <string name="call_caption_deafen">No oír</string>
     <string name="call_caption_leave">Salir</string>
+    <string name="call_nobody_to_ring">No hay nadie más a quien llamar.</string>
 </resources>

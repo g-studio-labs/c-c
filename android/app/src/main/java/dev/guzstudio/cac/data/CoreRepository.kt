@@ -80,6 +80,11 @@ class CoreRepository(context: Context) {
     /** The open task, read again on every notice of the core. */
     fun task(locale: Locale): Flow<TaskView> = notices.map { core().taskView(locale) }.flowOn(Dispatchers.Default)
 
+    /** For what must outlive the screen that asked for it. */
+    fun launch(action: suspend CacCore.() -> Unit) {
+        scope.launch { core().action() }
+    }
+
     /** From [Stage.Locked]: try to read the saved session again. */
     fun retryStart() {
         retries.trySend(Unit)

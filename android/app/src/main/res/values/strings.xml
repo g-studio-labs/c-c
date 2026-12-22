@@ -28,4 +28,5 @@
     <string name="call_caption_output">Audio</string>
     <string name="call_caption_deafen">Deafen</string>
     <string name="call_caption_leave">Leave</string>
+    <string name="call_nobody_to_ring">There is nobody else to call.</string>
 </resources>

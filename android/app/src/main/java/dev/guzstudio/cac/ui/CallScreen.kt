@@ -132,6 +132,8 @@ fun CallScreen(repository: CoreRepository) {
     fun act(action: suspend CacCore.() -> Unit) {
         scope.launch { repository.core().action() }
     }
+    var picking by rememberSaveable { mutableStateOf(false) }
+    if (picking) CalleePicker(repository) { picking = false }
     val view = LocalView.current
     DisposableEffect(Unit) {
         repository.coreNow?.showCall(true)
@@ -145,7 +147,7 @@ fun CallScreen(repository: CoreRepository) {
     LaunchedEffect(chat, inside) { repository.core().showCallChat(chat && inside) }
 
     Column(Modifier.fillMaxSize()) {
-        Header(call, chat, onChat = { chat = !chat }, onBack = { navigator.back() })
+        Header(call, chat, onInvite = { picking = true }, onChat = { chat = !chat }, onBack = { navigator.back() })
         HorizontalDivider()
         if (!inside) {
             Over(call) {
@@ -154,6 +156,7 @@ fun CallScreen(repository: CoreRepository) {
             }
         } else {
             Banners(repository, call, ::act)
+            OutgoingRingRow(repository, call)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     call.state.phase == VoicePhase.JOINING -> Joining(call)
@@ -168,7 +171,7 @@ fun CallScreen(repository: CoreRepository) {
 }
 
 @Composable
-private fun Header(call: Call, chat: Boolean, onChat: () -> Unit, onBack: () -> Unit) {
+private fun Header(call: Call, chat: Boolean, onInvite: () -> Unit, onChat: () -> Unit, onBack: () -> Unit) {
     val texts = LocalTexts.current
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton48(R.drawable.ic_minimize, texts["calls:minimize"], onClick = onBack)
@@ -181,6 +184,7 @@ private fun Header(call: Call, chat: Boolean, onChat: () -> Unit, onBack: () -> 
         if (call.state.recording != null) {
             Text("REC", Modifier.background(MaterialTheme.colorScheme.errorContainer, ControlShape).padding(horizontal = 8.dp, vertical = 4.dp), MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
         }
+        if (call.state.phase == VoicePhase.IN) IconButton48(R.drawable.ic_user_plus, texts["calls:invite"], onClick = onInvite)
         if (call.hasChat && call.state.phase == VoicePhase.IN) {
             val unread = call.state.chat.unread.toInt()
             Box {
