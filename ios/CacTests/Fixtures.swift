@@ -21,6 +21,13 @@ extension MyWorkState {
         brief: nil)
 }
 
+extension OpenTask {
+    static let any = OpenTask(
+        id: "t1", seq: 1, title: "task", priority: "none", dueAt: nil, dueDay: nil, status: "todo", flow: nil, statusName: "",
+        statusKind: "", listId: "l1", listName: "", spaceId: "s1", spaceName: "", updatedAt: "", autonomy: "", subtasksDone: 0,
+        subtasksTotal: 0, parentSeq: nil, parentTitle: nil, assignee: nil, folio: nil, tags: [], category: "", area: "")
+}
+
 extension Workspace {
     static func of(_ orgs: OrgsState, visit: UInt64 = 2, session: Session? = .bob, gate: Gate = .open) -> Workspace {
         Workspace(
