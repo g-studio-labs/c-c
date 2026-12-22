@@ -66,6 +66,9 @@ class CoreRepository(context: Context) {
 
     suspend fun core(): CacCore = started.await()
 
+    /** A number that goes up with every notice of the core: what was read is read again. */
+    val ticks: StateFlow<Long> get() = notices
+
     /** The open task, read again on every notice of the core. */
     fun task(locale: Locale): Flow<TaskView> = notices.map { core().taskView(locale) }.flowOn(Dispatchers.Default)
 
