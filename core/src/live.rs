@@ -164,7 +164,8 @@ pub fn handoff_line(handoff: &str) -> String {
     }
 }
 
-fn status_label(locale: Locale, raw: &str) -> String {
+/// A task's state, said: with the name it is stored under or the app's.
+pub fn status_label(locale: Locale, raw: &str) -> String {
     match raw {
         "pending" | "open" => text(locale, "work:status.open"),
         "in_progress" => text(locale, "work:status.in_progress"),

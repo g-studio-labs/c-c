@@ -36,7 +36,7 @@ pub use files::{attachment_fits, attachment_path, citation, file_citation, image
     MAX_ATTACHMENT_BYTES, THUMBNAIL_MAX_HEIGHT, THUMBNAIL_MAX_WIDTH,
 };
 pub use flow::{
-    can_transition, canonical_priority, canonical_status, clean_verdict_block, flow_for, open_subtasks_block, status_refusal, status_refusal_phrase, Flow, BAD_TRANSITION, NEEDS_CLEAN_VERDICT,
+    can_transition, canonical_priority, canonical_status, is_finished, clean_verdict_block, flow_for, open_subtasks_block, status_refusal, status_refusal_phrase, Flow, BAD_TRANSITION, NEEDS_CLEAN_VERDICT,
     SUBTASKS_OPEN,
 };
 pub use pages::{
@@ -143,7 +143,7 @@ pub struct NewTask {
     pub status_id: Option<String>,
 }
 
-fn refused(code: &str, message: &str) -> ApiError {
+pub(crate) fn refused(code: &str, message: &str) -> ApiError {
     ApiError::Server { status: 0, code: code.to_string(), message: message.to_string() }
 }
 
@@ -272,7 +272,7 @@ pub struct Tasks {
 
 impl Core {
     pub fn tasks(&self) -> Tasks {
-        Tasks { core: self.clone() }
+        Tasks { core: self.seated() }
     }
 }
 
@@ -283,37 +283,38 @@ pub(crate) fn is_task_id(written: &str) -> bool {
 
 impl Tasks {
     /// Abre la tarea que nombra un enlace: por su id, o por como se la
-    /// nombra fuera (`proteus-12`), que el servidor dice cuál es. `false`
-    /// si con ese nombre no hay ninguna. Lo usan los enlaces de un documento
-    /// y los de un mensaje.
-    pub(crate) async fn open_written(&self, written: &str) -> bool {
+    /// nombra fuera (`proteus-12`), que el servidor dice cuál es. `Ok(false)`
+    /// si el servidor contesta que con ese nombre no hay ninguna; un error es
+    /// que no se le pudo preguntar, y no quiere decir que no exista.
+    pub async fn open_written(&self, written: &str) -> Result<bool, ApiError> {
         if is_task_id(written) {
             self.open(written).await;
-            return true;
+            return Ok(true);
         }
         let named: String = written.bytes().map(|byte| if byte.is_ascii_alphanumeric() || byte == b'-' { (byte as char).to_string() } else { format!("%{byte:02X}") }).collect();
         match self.core.get::<TaskDetail>(&format!("/api/v1/tasks/by-ref/{named}")).await {
             Ok(detail) => {
                 self.open(&detail.task.id).await;
-                true
+                Ok(true)
             }
-            Err(_) => false,
+            Err(ApiError::Server { status: 400 | 404, .. }) => Ok(false),
+            Err(error) => Err(error),
         }
     }
 }
 
 impl Tasks {
     pub fn state(&self) -> TaskState {
-        self.core.inner.task.lock().expect("task lock").clone()
+        self.core.own().task.lock().expect("task lock").clone()
     }
 
     fn update_state(&self, change: impl FnOnce(&mut TaskState)) {
         let state = {
-            let mut state = self.core.inner.task.lock().expect("task lock");
+            let mut state = self.core.own().task.lock().expect("task lock");
             change(&mut state);
             state.clone()
         };
-        self.core.inner.listener.task_changed(state);
+        self.core.tell(|to| to.task_changed(state));
     }
 
     fn is_open(&self, task_id: &str) -> bool {
@@ -449,16 +450,36 @@ impl Tasks {
 
     /// Cambia campos de la tarea abierta.
     pub async fn update(&self, patch: TaskPatch) -> Result<(), ApiError> {
-        let task_id = self.open_id()?;
+        self.send_patch(&self.open_id()?, patch).await
+    }
+
+    async fn send_patch(&self, task_id: &str, patch: TaskPatch) -> Result<(), ApiError> {
         let body = patch_body(&patch)?;
         let detail: TaskDetail =
             self.core.call("PATCH", &format!("/api/v1/tasks/{task_id}"), Some(body)).await?;
         let list_id = detail.task.list_id.clone();
-        self.install(&task_id, detail);
+        self.install(task_id, detail);
         // Si cambió de lista, las columnas se fueron con la anterior.
-        self.ensure_columns(&task_id, &list_id).await;
-        self.tell_my_work(&task_id, false);
+        self.ensure_columns(task_id, &list_id).await;
+        self.tell_my_work(task_id, false);
         Ok(())
+    }
+
+    /// Cambia quién o qué lleva la tarea abierta. El servidor sólo recibe la
+    /// lista entera, así que los cambios van de uno en uno y sobre lo que
+    /// acaba de contestar: dos toques seguidos, o alguien asignando desde otro
+    /// sitio, no se pisan. `patch` contesta `None` si ya está como se quiere.
+    pub(super) async fn change_list(&self, patch: impl FnOnce(&TaskDetail) -> Option<TaskPatch>) -> Result<(), ApiError> {
+        let task_id = self.open_id()?;
+        let _turn = self.core.own().listing.lock().await;
+        let detail: TaskDetail = self.core.get(&format!("/api/v1/tasks/{task_id}")).await?;
+        match patch(&detail) {
+            Some(patch) => self.send_patch(&task_id, patch).await,
+            None => {
+                self.install(&task_id, detail);
+                Ok(())
+            }
+        }
     }
 
     /// Mueve la tarea abierta a otra columna.

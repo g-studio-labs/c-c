@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cac_core::{
-    day_and_month, due_label, empty_reason, in_scope, text, work_groups, Config, Core, DueState, Listener, Locale, Looking, MyWorkState, OpenTask,
+    agenda_groups, day_and_month, due_label, empty_reason, in_scope, text, work_groups, Config, Core, DueState, Listener, Locale, Looking, MyWorkState, OpenTask,
     ScopeKind, Session, SpaceTree, Storage, TaskFilter, WorkLens, WorkScope,
 };
 use wiremock::matchers::{method, path};
@@ -813,4 +813,76 @@ async fn scope_is_forwarded_to_server_and_included_in_ensure_loaded_key() {
             "orgId=org1&assignee=me&origin=any&limit=200",
         ]
     );
+}
+
+/// Breakages it catches: a row that says a done task is waiting; the state
+/// with a name that is not the stored one.
+#[test]
+fn a_row_says_its_state_and_whether_it_is_finished() {
+    for (written, status, finished) in [
+        ("pending", "pending", false),
+        ("open", "pending", false),
+        ("in_progress", "in_progress", false),
+        ("resolved", "resolved", true),
+        ("done", "resolved", true),
+        ("closed", "closed", true),
+    ] {
+        let mut row = task("t1", "l1", "s1");
+        row["status"] = serde_json::json!(written);
+        let task: OpenTask = serde_json::from_value(row).unwrap();
+        let groups = work_groups(&[task], &[], Locale::En, chrono::NaiveDate::from_ymd_opt(2026, 9, 1).unwrap());
+        assert_eq!((groups[0].rows[0].status.as_str(), groups[0].rows[0].finished), (status, finished), "{written}");
+    }
+}
+
+/// Por fecha: atrasadas, hoy, lo que queda de la semana (hasta el domingo),
+/// después, sin fecha y, aparte, lo terminado, que ya no vence.
+///
+/// Roturas que atrapa: el domingo fuera de «esta semana» o el lunes dentro;
+/// lo terminado contado como atrasado; las atrasadas sin ordenar por día; una
+/// fila que no dice de qué espacio es, ahora que el grupo ya no lo dice.
+#[test]
+fn the_agenda_groups_by_when_it_is_due() {
+    let due = |day: &'static str| move |raw: &mut serde_json::Value| raw["dueAt"] = serde_json::json!(format!("{day}T00:00:00Z"));
+    let tasks = vec![
+        open_task("later", "a", due("2026-12-28")),
+        open_task("none", "a", |raw| raw["dueAt"] = serde_json::Value::Null),
+        open_task("late", "a", due("2026-12-20")),
+        open_task("sunday", "a", due("2026-12-27")),
+        open_task("today", "a", due("2026-12-23")),
+        open_task("done", "a", |raw| {
+            raw["dueAt"] = serde_json::json!("2026-12-01T00:00:00Z");
+            raw["status"] = serde_json::json!("resolved");
+        }),
+        open_task("older", "a", due("2026-12-18")),
+    ];
+
+    // Miércoles.
+    let groups = agenda_groups(&tasks, Locale::Es, day(2026, 12, 23));
+
+    let shape: Vec<(&str, Vec<&str>)> =
+        groups.iter().map(|group| (group.name.as_str(), group.rows.iter().map(|row| row.id.as_str()).collect())).collect();
+    assert_eq!(
+        shape,
+        [
+            ("Atrasadas", vec!["older", "late"]),
+            ("Hoy", vec!["today"]),
+            ("Esta semana", vec!["sunday"]),
+            ("Después", vec!["later"]),
+            ("Sin fecha", vec!["none"]),
+            ("Terminadas", vec!["done"]),
+        ]
+    );
+    assert_eq!(groups[0].rows[0].list, "Espacio a / Lista");
+    // Sin nada que vencer hoy no hay un «Hoy» vacío.
+    assert_eq!(agenda_groups(&tasks[..2], Locale::Es, day(2026, 12, 23)).len(), 2);
+}
+
+#[tokio::test]
+async fn how_my_work_is_grouped_is_remembered() {
+    let rig = rig(Vec::new()).await;
+    assert!(!rig.core.work_by_date(), "by space until someone chooses");
+    rig.core.set_work_by_date(true).unwrap();
+    let again = Core::new(Config::new(front(&rig.server.uri())), rig.storage.clone(), Arc::new(Recorder::default())).unwrap();
+    assert!(again.work_by_date());
 }

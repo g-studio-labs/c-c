@@ -8,6 +8,10 @@
 /// Un fallo del core.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Error))]
+// Flat (only its text crosses): the Kotlin that UniFFI generates cannot have a
+// `message` field in an exception. `mobile/` exports its own error, with the
+// code and the status.
+#[cfg_attr(feature = "uniffi", uniffi(flat_error))]
 pub enum ApiError {
     /// No hubo respuesta: sin red, sin conexión, o se agotó el plazo.
     ///
@@ -34,4 +38,15 @@ pub enum ApiError {
     /// No se pudo guardar o leer lo que la plataforma guarda por nosotros.
     #[error("storage: {0}")]
     Storage(String),
+}
+
+impl ApiError {
+    /// Si con este fallo puede que el servidor haya guardado lo que se mandó.
+    pub fn in_doubt(&self) -> bool {
+        match self {
+            ApiError::Server { status, .. } => *status >= 500 || *status == 408,
+            ApiError::Network(_) | ApiError::SessionExpired => true,
+            ApiError::Storage(_) => false,
+        }
+    }
 }

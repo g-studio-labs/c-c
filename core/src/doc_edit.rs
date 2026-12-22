@@ -142,14 +142,16 @@ pub struct DocEditError {
     pub code: String,
     /// Su frase, por si el catálogo no conoce la etiqueta.
     pub message: String,
+    /// No se sabe si lo mandado llegó.
+    pub in_doubt: bool,
 }
 
 impl DocEditError {
     pub(crate) fn from(error: &ApiError) -> Self {
         match error {
-            ApiError::Server { code, message, .. } => Self { offline: false, code: code.clone(), message: message.clone() },
-            ApiError::Network(_) => Self { offline: true, ..Self::default() },
-            other => Self { offline: false, code: String::new(), message: other.to_string() },
+            ApiError::Server { code, message, .. } => Self { offline: false, code: code.clone(), message: message.clone(), in_doubt: error.in_doubt() },
+            ApiError::Network(_) => Self { offline: true, in_doubt: true, ..Self::default() },
+            other => Self { offline: false, code: String::new(), message: other.to_string(), in_doubt: error.in_doubt() },
         }
     }
 }
@@ -179,10 +181,13 @@ pub struct DocEdit {
     /// En una ventana estrecha: si se mira la vista previa en vez de la caja.
     pub previewing: bool,
     pub asking: Option<DocAsk>,
+    /// Los textos de guardados de los que no se supo: si el choque es con uno,
+    /// no es un choque.
+    pub unconfirmed: Vec<String>,
 }
 
 impl DocEdit {
-    fn begin(what: DocEditWhat, title: &str, body: &str, hash: Option<String>) -> Self {
+    pub(crate) fn begin(what: DocEditWhat, title: &str, body: &str, hash: Option<String>) -> Self {
         Self {
             session: SESSIONS.fetch_add(1, Ordering::Relaxed),
             what,
@@ -197,6 +202,7 @@ impl DocEdit {
             showing_theirs: false,
             previewing: false,
             asking: None,
+            unconfirmed: Vec::new(),
         }
     }
 
@@ -253,7 +259,12 @@ impl DocEdit {
     /// Por qué no se guardó, dicho.
     pub fn error_phrase(&self, locale: Locale) -> Option<String> {
         let error = self.error.as_ref()?;
-        let fallback = if matches!(self.what, DocEditWhat::NewPage { .. }) { "work:docs.errCreatePage" } else { "work:docs.errSave" };
+        let creating = matches!(self.what, DocEditWhat::NewPage { .. });
+        // Volver a guardar haría una segunda página.
+        if creating && error.in_doubt {
+            return Some(text(locale, "work:docs.createUnknown"));
+        }
+        let fallback = if creating { "work:docs.errCreatePage" } else { "work:docs.errSave" };
         let error = if error.offline {
             ApiError::Network(String::new())
         } else {
@@ -386,9 +397,10 @@ pub fn close_window_question(locale: Locale) -> Question {
 impl Core {
     /// Si en la documentación hay algo escrito que el servidor no tiene:
     /// cerrar la ventana ahora lo perdería. Un editor abierto y sin tocar
-    /// no cuenta.
+    /// no cuenta. What is kept for someone whose session expired does, whoever
+    /// is in: it only lives in this process.
     pub fn unsaved_docs(&self) -> bool {
-        self.docs().state().edit.is_some_and(|edit| edit.is_dirty())
+        self.keeps_docs() || self.docs().state().edit.is_some_and(|edit| edit.is_dirty())
     }
 
     /// De la documentación a las tareas del mismo nodo, en esa vista. Si
@@ -655,9 +667,13 @@ impl Docs {
             self.update(|state| state.edit = None);
             return;
         }
+        let earlier = edit.unconfirmed.clone();
         self.change_edit(|edit| {
             edit.saving = true;
             edit.error = None;
+            if edit.body != edit.base_body {
+                edit.unconfirmed.push(edit.body.clone());
+            }
         });
 
         let root = format!("/api/v1/docs/{}/{}", kind_segment(target.kind), target.id);
@@ -693,7 +709,7 @@ impl Docs {
             }
         };
 
-        let outcome = match self.core.request(method, &path, Some(body.to_string()), true).await {
+        let outcome = match self.core.request_to_the_end(method, &path, Some(body.to_string())).await {
             Err(error) => Err((error, None)),
             Ok(reply) if reply.status < 400 => {
                 let saved = match &edit.what {
@@ -722,24 +738,48 @@ impl Docs {
                         DocConflict { body: page.body, hash: page.body_hash, by_name: page.updated_by_name }
                     }
                 });
-                Err((error, conflict))
+                // Chocar con lo que uno mismo mandó no es chocar.
+                let title = data_of::<DocPage>(&reply.body).map(|page| page.title).unwrap_or_default();
+                let renaming = matches!(edit.what, DocEditWhat::Page { .. }) && edit.title != edit.base_title;
+                match conflict {
+                    // Está todo: el texto y, si se cambió, el título.
+                    Some(theirs) if theirs.body == edit.body && (!renaming || title == edit.title.trim()) => {
+                        let saved = match &edit.what {
+                            DocEditWhat::Tab { .. } => data_of::<DocAnswer>(&reply.body).map(Saved::Tab),
+                            _ => data_of::<DocPage>(&reply.body).map(Saved::Page),
+                        };
+                        saved.ok_or((error, Some(theirs)))
+                    }
+                    // Llegó algo de lo mandado y falta el resto.
+                    Some(theirs) if theirs.body == edit.body || earlier.contains(&theirs.body) => {
+                        self.change_edit(|edit| {
+                            edit.saving = false;
+                            edit.unconfirmed.clear();
+                            edit.base_hash = theirs.hash.clone();
+                            edit.base_body = theirs.body.clone();
+                            if title == edit.title.trim() {
+                                edit.base_title = edit.title.clone();
+                            }
+                        });
+                        return Box::pin(self.save()).await;
+                    }
+                    conflict => Err((error, conflict)),
+                }
             }
         };
 
         // Lo que se mandó, para saber si se siguió escribiendo entre tanto.
         let (sent_title, sent_body, session) = (edit.title.clone(), edit.body.clone(), edit.session);
-        // Si el editor ya no es éste, la respuesta no es de nadie.
-        if self.state().edit.as_ref().map(|edit| edit.session) != Some(session) {
-            return;
-        }
+        // La respuesta es del borrador que la mandó, aunque su sesión haya
+        // terminado entre tanto; si ya no existe, no es de nadie.
         match outcome {
             Ok(saved) => {
-                // Lo que se leyera antes de este guardado ya es viejo.
-                self.core.inner.doc_saves.fetch_add(1, Ordering::SeqCst);
                 let mut created = None;
-                self.update(|state| {
+                let page_saved = matches!(edit.what, DocEditWhat::Page { .. });
+                let found = self.core.settle_docs(session, |state| {
                     let Some(edit) = &mut state.edit else { return };
                     edit.saving = false;
+                    edit.unconfirmed.clear();
                     let still_writing = edit.body != sent_body || (edit.has_title() && edit.title != sent_title);
                     match saved {
                         Saved::Tab(answer) => {
@@ -782,25 +822,52 @@ impl Docs {
                         state.edit = None;
                     }
                 });
+                if !found {
+                    return;
+                }
+                // Lo que se leyera antes de este guardado ya es viejo.
+                // Quien guardó puede haber salido y vuelto a entrar mientras
+                // tanto: la recarga es para quien está mirando ahora.
+                let back = self.core.is_gone();
+                let looking = Core { inner: self.core.inner.clone(), tied: None }.docs();
+                looking.core.own().doc_saves.fetch_add(1, Ordering::SeqCst);
                 // El árbol lleva títulos: tras crear o renombrar, se vuelve
                 // a pedir. Y la página nueva se abre.
                 match created {
+                    // Su editor ya no es éste: sólo el árbol, y del mismo nodo.
+                    Some(_) if back => {
+                        if looking.state().target.as_ref() == Some(&target) {
+                            looking.reload_pages().await;
+                        }
+                    }
                     Some(id) => {
                         self.reload_pages().await;
                         self.show_page(&id).await;
                     }
-                    None if matches!(edit.what, DocEditWhat::Page { .. }) => self.reload_pages().await,
+                    None if page_saved => self.reload_pages().await,
                     None => {}
                 }
             }
-            Err((error, conflict)) => self.update(|state| {
-                let Some(edit) = &mut state.edit else { return };
-                edit.saving = false;
-                match conflict {
-                    Some(conflict) => edit.conflict = Some(conflict),
-                    None => edit.error = Some(DocEditError::from(&error)),
+            Err((error, conflict)) => {
+                self.core.settle_docs(session, |state| {
+                    let Some(edit) = &mut state.edit else { return };
+                    edit.saving = false;
+                    // De un rechazo sí se sabe: ése no llegó.
+                    if !error.in_doubt() {
+                        edit.unconfirmed.retain(|sent| *sent != edit.body);
+                    }
+                    match conflict {
+                        Some(conflict) => edit.conflict = Some(conflict),
+                        // Que la sesión terminara ya se ve: está en la entrada.
+                        None if error == ApiError::SessionExpired => {}
+                        None => edit.error = Some(DocEditError::from(&error)),
+                    }
+                });
+                // La página pudo crearse: que la lista lo enseñe.
+                if matches!(edit.what, DocEditWhat::NewPage { .. }) && error.in_doubt() && !self.core.is_gone() {
+                    self.reload_pages().await;
                 }
-            }),
+            }
         }
     }
 }
@@ -898,9 +965,9 @@ mod tests {
         edit.conflict = Some(DocConflict { by_name: Some("  ".into()), ..DocConflict::default() });
         assert!(!edit.conflict_phrase(Locale::Es).unwrap().contains("  "));
 
-        edit.error = Some(DocEditError { offline: false, code: "body-too-large".into(), message: "This text is too long".into() });
+        edit.error = Some(DocEditError { offline: false, code: "body-too-large".into(), message: "This text is too long".into(), in_doubt: false });
         assert!(edit.error_phrase(Locale::Es).unwrap().contains("demasiado largo"));
-        edit.error = Some(DocEditError { offline: false, code: "nueva-etiqueta".into(), message: "x".into() });
+        edit.error = Some(DocEditError { offline: false, code: "nueva-etiqueta".into(), message: "x".into(), in_doubt: false });
         assert_eq!(edit.error_phrase(Locale::Es).unwrap(), "No se pudo guardar esta sección");
         edit.what = DocEditWhat::NewPage { parent_id: None };
         assert_eq!(edit.error_phrase(Locale::Es).unwrap(), "No se pudo crear la página");
@@ -925,7 +992,7 @@ mod tests {
         edit.error = Some(DocEditError::from(&ApiError::Network("sin red".into())));
         assert_eq!(edit.error_phrase(Locale::Es), Some(text(Locale::Es, "nav:panel.serverStatus.offline")));
         let refused = ApiError::Server { status: 413, code: "body-too-large".into(), message: "x".into() };
-        assert_eq!(DocEditError::from(&refused), DocEditError { offline: false, code: "body-too-large".into(), message: "x".into() });
+        assert_eq!(DocEditError::from(&refused), DocEditError { offline: false, code: "body-too-large".into(), message: "x".into(), in_doubt: false });
     }
 
     /// No se ofrece escribir lo que no llegó: un documento que falló al

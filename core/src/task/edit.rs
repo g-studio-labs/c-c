@@ -137,15 +137,18 @@ pub fn agent_choices(detail: &TaskDetail, offered: &[TaskAgent], me: &str) -> Ve
     out
 }
 
-/// La lista con eso puesto si no estaba, o quitado si estaba.
-fn toggled(mut ids: Vec<String>, id: &str) -> Vec<String> {
-    match ids.iter().position(|have| have == id) {
-        Some(at) => {
-            ids.remove(at);
-        }
-        None => ids.push(id.to_string()),
+/// La lista con eso puesto (`wanted`) o quitado, o `None` si ya está así.
+fn changed<'a>(have: impl Iterator<Item = &'a String>, id: &str, wanted: bool) -> Option<Vec<String>> {
+    let mut ids: Vec<String> = have.cloned().collect();
+    if ids.iter().any(|have| have == id) == wanted {
+        return None;
     }
-    ids
+    if wanted {
+        ids.push(id.to_string());
+    } else {
+        ids.retain(|have| have != id);
+    }
+    Some(ids)
 }
 
 impl Tasks {
@@ -232,6 +235,50 @@ impl Tasks {
         self.update(TaskPatch { description: Some(description.to_string()), ..TaskPatch::default() }).await
     }
 
+    /// Cambia el título de quien lo está editando desde `base`, lo que decía al
+    /// abrirlo: ver `save_text`.
+    pub async fn save_title(&self, base: &str, title: &str) -> Result<Option<String>, ApiError> {
+        if title.trim().is_empty() {
+            return Err(super::refused("empty-title", "A task needs a title"));
+        }
+        let title = retitled(title, base).unwrap_or_else(|| base.to_string());
+        self.save_text(base, &title, |task| &task.title, |title| TaskPatch { title: Some(title), ..TaskPatch::default() }).await
+    }
+
+    /// Lo mismo con la descripción (markdown).
+    pub async fn save_description(&self, base: &str, description: &str) -> Result<Option<String>, ApiError> {
+        self.save_text(base, description.trim(), |task| &task.description, |description| TaskPatch { description: Some(description), ..TaskPatch::default() }).await
+    }
+
+    /// Guarda `mine` sólo si el texto sigue siendo `base`. `Ok(Some(..))` es
+    /// que alguien guardó otro mientras tanto: no se escribió nada y eso es lo
+    /// que hay. Guardar encima es volver a llamar con ello de `base`.
+    ///
+    /// El servidor no sabe de versiones de una tarea, así que se lee justo
+    /// antes; entre esa lectura y el guardado queda una rendija.
+    async fn save_text(
+        &self,
+        base: &str,
+        mine: &str,
+        read: impl Fn(&super::Task) -> &String,
+        patch: impl FnOnce(String) -> TaskPatch,
+    ) -> Result<Option<String>, ApiError> {
+        let mut theirs = None;
+        self.change_list(|detail| {
+            let now = read(&detail.task);
+            if now.trim() == mine.trim() {
+                None
+            } else if now.trim() != base.trim() {
+                theirs = Some(now.clone());
+                None
+            } else {
+                Some(patch(mine.to_string()))
+            }
+        })
+        .await?;
+        Ok(theirs)
+    }
+
     /// Le pone esa prioridad. Si ya la tiene, no se pide nada.
     pub async fn set_priority(&self, priority: &str) -> Result<(), ApiError> {
         let priority = super::canonical_priority(priority);
@@ -255,10 +302,19 @@ impl Tasks {
         self.update(TaskPatch { due, ..TaskPatch::default() }).await
     }
 
-    /// Le pone esa etiqueta, o se la quita si ya la tenía.
+    /// Le pone esa etiqueta, o se la quita si ya la tenía. Lo que se quiere
+    /// se decide al pedirlo, con lo que se ve (ver `change_list`).
     pub async fn toggle_tag(&self, tag_id: &str) -> Result<(), ApiError> {
-        let has = self.open_detail()?.tags.into_iter().map(|tag| tag.id).collect();
-        self.update(TaskPatch { tag_ids: Some(toggled(has, tag_id)), ..TaskPatch::default() }).await
+        let wanted = !self.open_detail()?.tags.iter().any(|tag| tag.id == tag_id);
+        self.tag(tag_id, wanted).await
+    }
+
+    async fn tag(&self, tag_id: &str, wanted: bool) -> Result<(), ApiError> {
+        self.change_list(|detail| {
+            let ids = changed(detail.tags.iter().map(|tag| &tag.id), tag_id, wanted)?;
+            Some(TaskPatch { tag_ids: Some(ids), ..TaskPatch::default() })
+        })
+        .await
     }
 
     /// Le pone a la tarea abierta la etiqueta que se llama así: la que ya
@@ -303,9 +359,7 @@ impl Tasks {
         if detail.tags.iter().any(|has| has.id == tag.id) {
             return Ok(());
         }
-        let mut ids: Vec<String> = detail.tags.into_iter().map(|has| has.id).collect();
-        ids.push(tag.id);
-        self.update(TaskPatch { tag_ids: Some(ids), ..TaskPatch::default() }).await
+        self.tag(&tag.id, true).await
     }
 
     /// Le da la tarea a esa identidad de agente, o se la quita. Sólo su dueño
@@ -314,13 +368,21 @@ impl Tasks {
         if !self.agent_choices().iter().any(|choice| choice.id == token_id && choice.mine) {
             return Err(super::refused("agent-not-yours", "Only an agent's owner can assign it"));
         }
-        let has = self.open_detail()?.agents.into_iter().map(|agent| agent.id).collect();
-        self.update(TaskPatch { agent_ids: Some(toggled(has, token_id)), ..TaskPatch::default() }).await
+        let wanted = !self.open_detail()?.agents.iter().any(|agent| agent.id == token_id);
+        self.change_list(|detail| {
+            let ids = changed(detail.agents.iter().map(|agent| &agent.id), token_id, wanted)?;
+            Some(TaskPatch { agent_ids: Some(ids), ..TaskPatch::default() })
+        })
+        .await
     }
 
     /// Le da la tarea a esa persona, o se la quita si ya la llevaba.
     pub async fn toggle_assignee(&self, user_id: &str) -> Result<(), ApiError> {
-        let has = self.open_detail()?.assignees.into_iter().map(|person| person.id).collect();
-        self.update(TaskPatch { assignee_ids: Some(toggled(has, user_id)), ..TaskPatch::default() }).await
+        let wanted = !self.open_detail()?.assignees.iter().any(|person| person.id == user_id);
+        self.change_list(|detail| {
+            let ids = changed(detail.assignees.iter().map(|person| &person.id), user_id, wanted)?;
+            Some(TaskPatch { assignee_ids: Some(ids), ..TaskPatch::default() })
+        })
+        .await
     }
 }

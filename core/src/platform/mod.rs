@@ -130,7 +130,7 @@ pub(crate) struct PlatformData {
     logs: Option<ServiceLogs>,
     /// Quien sigue el log. Se corta al cerrarlo: un servicio callado deja la
     /// lectura esperando para siempre, y no se puede esperar a que acabe.
-    logs_task: Option<tokio::task::AbortHandle>,
+    logs_task: Option<crate::rt::AbortHandle>,
     nodes: Option<Vec<SwarmNode>>,
     nodes_error: Option<String>,
     stats: Option<Vec<ContainerStats>>,
@@ -140,7 +140,7 @@ pub(crate) struct PlatformData {
     stats_fetched_at: Option<String>,
     /// El sondeo de la pestaña de recursos: vive mientras se mira, sin
     /// pausa. Cada lectura recorre todos los contenedores de la máquina.
-    stats_task: Option<tokio::task::AbortHandle>,
+    stats_task: Option<crate::rt::AbortHandle>,
     k8s: Option<K8sHub>,
     k8s_loading: bool,
     cluster_badges: Vec<ClusterBadge>,
@@ -162,7 +162,7 @@ pub struct Platform {
 
 impl Core {
     pub fn platform(&self) -> Platform {
-        Platform { core: self.clone() }
+        Platform { core: self.seated() }
     }
 }
 
@@ -316,7 +316,7 @@ impl Platform {
         let id = before.id.clone();
         let identity: AgentIdentity = self.core.call("POST", &format!("/api/v1/servers/{id}/agent-token"), Some(serde_json::json!({}))).await?;
         let target = before.clone();
-        let carried = tokio::task::spawn_blocking(move || ssh(&target, identity))
+        let carried = crate::rt::spawn_blocking(move || ssh(&target, identity))
             .await
             .map_err(|error| ServerEditError::Ssh(error.to_string()))
             .and_then(|carried| carried.map_err(ServerEditError::Ssh));
@@ -329,9 +329,9 @@ impl Platform {
                 job.phase = AgentInstallPhase::Waiting;
             }
         });
-        let deadline = tokio::time::Instant::now() + wait.total;
+        let deadline = crate::rt::TimerInstant::now() + wait.total;
         loop {
-            tokio::time::sleep(wait.every).await;
+            crate::rt::sleep(wait.every).await;
             if let Ok(now) = self.core.get::<Server>(&format!("/api/v1/servers/{id}")).await {
                 if let Some(outcome) = agent_update_outcome(&before, &now) {
                     self.edit_list(|all| {
@@ -342,7 +342,7 @@ impl Platform {
                     return Ok(outcome);
                 }
             }
-            if tokio::time::Instant::now() >= deadline {
+            if crate::rt::TimerInstant::now() >= deadline {
                 self.reload_server(&id).await;
                 return Ok(AgentInstallOutcome::Silent);
             }
@@ -400,6 +400,13 @@ impl Platform {
         }
     }
 
+    /// El stream volvió: el estado de los servidores no llega por evento.
+    pub(crate) async fn catch_up(&self) {
+        if self.data().on_screen {
+            self.refresh().await;
+        }
+    }
+
     /// Pide los servidores y, a los agentes de los de antes, si contestan.
     ///
     /// Lo que falle deja la lista que hubiera: un fallo de red no es «no
@@ -449,7 +456,7 @@ impl Platform {
         }
         if self.open().is_some_and(|server| server.kind == ServerKind::Kubernetes) {
             let platform = self.core.platform();
-            let console = tokio::spawn(async move { platform.load_k8s().await });
+            let console = crate::rt::spawn(async move { platform.load_k8s().await });
             self.load_overview().await;
             let _ = console.await;
         } else {
@@ -465,10 +472,10 @@ impl Platform {
             return;
         }
         let platform = self.core.platform();
-        let servers = tokio::spawn(async move { platform.refresh().await });
+        let servers = crate::rt::spawn(async move { platform.refresh().await });
         if self.open().is_some_and(|server| server.kind == ServerKind::Kubernetes) {
             let platform = self.core.platform();
-            let console = tokio::spawn(async move { platform.load_k8s().await });
+            let console = crate::rt::spawn(async move { platform.load_k8s().await });
             self.load_overview().await;
             let _ = console.await;
         } else {
@@ -479,9 +486,9 @@ impl Platform {
 
     async fn load_swarm_with_overview(&self) {
         let platform = self.core.platform();
-        let services = tokio::spawn(async move { platform.load_services().await });
+        let services = crate::rt::spawn(async move { platform.load_services().await });
         let platform = self.core.platform();
-        let nodes = tokio::spawn(async move { platform.load_nodes().await });
+        let nodes = crate::rt::spawn(async move { platform.load_nodes().await });
         self.load_overview().await;
         let _ = services.await;
         let _ = nodes.await;
@@ -495,11 +502,11 @@ impl Platform {
         self.change(|data| data.k8s_loading = true);
         let route = |what: &str| format!("/api/v1/servers/{server_id}/{what}");
         let (core, path) = (self.core.clone(), route("k8s/routes"));
-        let routes = tokio::spawn(async move { core.get::<K8sRoutes>(&path).await });
+        let routes = crate::rt::spawn(async move { core.get::<K8sRoutes>(&path).await });
         let (core, path) = (self.core.clone(), route("k8s/health"));
-        let health = tokio::spawn(async move { core.get::<K8sHealth>(&path).await });
+        let health = crate::rt::spawn(async move { core.get::<K8sHealth>(&path).await });
         let (core, path) = (self.core.clone(), route("integrations"));
-        let integrations = tokio::spawn(async move { core.get_list::<Integration>(&path).await });
+        let integrations = crate::rt::spawn(async move { core.get_list::<Integration>(&path).await });
         let (routes, health, integrations) = (flatten(routes.await), flatten(health.await), flatten(integrations.await));
         let error = [routes.as_ref().err(), health.as_ref().err(), integrations.as_ref().err()].into_iter().flatten().next().cloned();
         if let Ok(health) = &health {
@@ -530,7 +537,7 @@ impl Platform {
             .into_iter()
             .map(|id| {
                 let core = self.core.clone();
-                tokio::spawn(async move {
+                crate::rt::spawn(async move {
                     let status = match core.get::<K8sHealth>(&format!("/api/v1/servers/{id}/k8s/health")).await {
                         Ok(health) => cluster_status(&health),
                         Err(error) => ClusterStatus::Unknown { detail: error.to_string() },
@@ -642,7 +649,7 @@ impl Platform {
                 // La lista de la izquierda son los servicios del swarm.
                 if self.data().services.is_none() {
                     let platform = self.core.platform();
-                    let services = tokio::spawn(async move { platform.load_services().await });
+                    let services = crate::rt::spawn(async move { platform.load_services().await });
                     self.load_deployables().await;
                     let _ = services.await;
                 } else {
@@ -654,7 +661,7 @@ impl Platform {
                 // Las bases detectadas salen de los servicios del swarm.
                 if self.data().services.is_none() {
                     let platform = self.core.platform();
-                    let services = tokio::spawn(async move { platform.load_services().await });
+                    let services = crate::rt::spawn(async move { platform.load_services().await });
                     self.load_backups().await;
                     let _ = services.await;
                 } else {
@@ -706,10 +713,10 @@ impl Platform {
         let platform = self.core.platform();
         let every = self.core.inner.config.stats_every;
         self.change(stop_stats);
-        let task = tokio::spawn(async move {
+        let task = crate::rt::spawn(async move {
             loop {
                 platform.load_stats(&server).await;
-                tokio::time::sleep(every).await;
+                crate::rt::sleep(every).await;
             }
         });
         let mut data = self.data();
@@ -811,7 +818,7 @@ impl Platform {
             stop_logs(data);
             data.logs = Some(ServiceLogs::new(service));
         });
-        let task = tokio::spawn(async move { platform.run_logs(server, service_id).await });
+        let task = crate::rt::spawn(async move { platform.run_logs(server, service_id).await });
         let mut data = self.data();
         // Si mientras arrancaba se cerró o se abrió otro, éste sobra.
         if data.logs.as_ref().is_some_and(|logs| logs.service_id == service.id) && data.logs_task.is_none() {
@@ -846,18 +853,18 @@ impl Platform {
         loop {
             match self.core.agent().stream(&server, &path).await {
                 Ok(mut stream) => {
-                    let opened = tokio::time::Instant::now();
+                    let opened = crate::rt::TimerInstant::now();
                     self.edit_logs(&service_id, |logs| logs.status = LogStatus::Streaming);
                     // Las líneas se juntan en tandas de `LOG_FLUSH`: cada aviso
                     // copia el estado entero y repinta, y un servicio que
                     // escribe mucho lo hacía cientos de veces por segundo.
                     let mut pending: Vec<ServerEvent> = Vec::new();
-                    let mut flush_at = tokio::time::Instant::now();
+                    let mut flush_at = crate::rt::TimerInstant::now();
                     loop {
                         let next = if pending.is_empty() {
                             stream.next().await
                         } else {
-                            match tokio::time::timeout_at(flush_at, stream.next()).await {
+                            match crate::rt::timeout_at(flush_at, stream.next()).await {
                                 Ok(next) => next,
                                 Err(_) => {
                                     self.push_logs(&service_id, std::mem::take(&mut pending));
@@ -867,7 +874,7 @@ impl Platform {
                         };
                         let Some(event) = next else { break };
                         if pending.is_empty() {
-                            flush_at = tokio::time::Instant::now() + services::LOG_FLUSH;
+                            flush_at = crate::rt::TimerInstant::now() + services::LOG_FLUSH;
                         }
                         pending.push(event);
                     }
@@ -884,7 +891,7 @@ impl Platform {
                 return;
             }
             self.edit_logs(&service_id, |logs| logs.status = LogStatus::Reconnecting);
-            tokio::time::sleep(crate::stream::backoff(self.core.inner.config.stream_backoff, failures - 1)).await;
+            crate::rt::sleep(crate::stream::backoff(self.core.inner.config.stream_backoff, failures - 1)).await;
         }
     }
 
@@ -925,11 +932,11 @@ impl Platform {
         let route = |what: &str| format!("/api/v1/servers/{server_id}/{what}");
         // A la vez, cada una en su tarea: el core no trae las macros de tokio.
         let (core, path) = (self.core.clone(), route("incidents"));
-        let incidents = tokio::spawn(async move { core.get::<detail::IncidentPage>(&path).await });
+        let incidents = crate::rt::spawn(async move { core.get::<detail::IncidentPage>(&path).await });
         let (core, path) = (self.core.clone(), route("deployables"));
-        let deployables = tokio::spawn(async move { core.get_list::<DeployableSummary>(&path).await });
+        let deployables = crate::rt::spawn(async move { core.get_list::<DeployableSummary>(&path).await });
         let (core, path) = (self.core.clone(), route("provisioning-runs"));
-        let runs = tokio::spawn(async move { core.get_list::<ProvisioningRun>(&path).await });
+        let runs = crate::rt::spawn(async move { core.get_list::<ProvisioningRun>(&path).await });
         let overview = ServerOverview {
             server_id: server_id.clone(),
             incidents: incidents.await.ok().and_then(Result::ok).map(|page| page.incidents).unwrap_or_default(),
@@ -956,19 +963,15 @@ impl Platform {
         });
         if reload {
             let platform = self.core.platform();
-            tokio::spawn(async move { platform.load_activity().await });
+            crate::rt::spawn(async move { platform.load_activity().await });
         }
     }
 
-    /// Al salir: los servidores y los pases de una persona no son de la
-    /// siguiente.
-    pub(crate) fn clear(&self) {
-        self.core.agent().clear();
-        self.change(|data| {
-            stop_logs(data);
-            stop_stats(data);
-            *data = PlatformData::default();
-        });
+    /// Whoever was in left: what was being read of a server stops.
+    pub(crate) fn retire(&self) {
+        let mut data = self.data();
+        stop_logs(&mut data);
+        stop_stats(&mut data);
     }
 
     /// Pregunta a los agentes sin identidad si contestan, y lo que cambie lo
@@ -985,7 +988,7 @@ impl Platform {
             .into_iter()
             .map(|server| {
                 let core = self.core.clone();
-                tokio::spawn(async move {
+                crate::rt::spawn(async move {
                     let seen = if core.agent().alive(&server).await { ServerHealth::Online } else { ServerHealth::Offline };
                     (server, seen)
                 })
@@ -1018,16 +1021,16 @@ impl Platform {
     }
 
     fn data(&self) -> std::sync::MutexGuard<'_, PlatformData> {
-        self.core.inner.platform.lock().expect("platform lock")
+        self.core.own().platform.lock().expect("platform lock")
     }
 
     /// Cada cambio y su aviso van juntos y en fila: si no, dos a la vez
     /// (una línea de log y el cierre del log) podían avisar en orden inverso
     /// y dejar en pantalla el estado viejo.
     fn change(&self, edit: impl FnOnce(&mut PlatformData)) {
-        let _order = self.core.inner.platform_order.lock().expect("platform order lock");
+        let _order = self.core.own().platform_order.lock().expect("platform order lock");
         edit(&mut self.data());
-        self.core.inner.listener.platform_changed(self.state());
+        self.core.tell(|to| to.platform_changed(self.state()));
     }
 }
 
@@ -1055,7 +1058,7 @@ pub(super) fn close(data: &mut PlatformData) {
 }
 
 /// Lo que contestó una tarea de lectura, con su fallo como frase.
-fn flatten<T>(joined: Result<Result<T, crate::ApiError>, tokio::task::JoinError>) -> Result<T, String> {
+fn flatten<T>(joined: Result<Result<T, crate::ApiError>, crate::rt::JoinError>) -> Result<T, String> {
     joined.map_err(|error| error.to_string()).and_then(|answer| answer.map_err(|error| error.to_string()))
 }
 

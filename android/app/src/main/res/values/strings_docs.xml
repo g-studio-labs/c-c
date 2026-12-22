@@ -1,0 +1,5 @@
+<resources>
+    <string name="doc_expand">Show what hangs from %s</string>
+    <string name="doc_collapse">Hide what hangs from %s</string>
+    <string name="doc_load_failed">Could not load. Check your connection.</string>
+</resources>

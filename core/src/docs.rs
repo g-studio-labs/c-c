@@ -10,7 +10,6 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
-use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +19,7 @@ use crate::doc_header::DocInfo;
 use crate::doc_links::{DocJump, DocLinkFailure};
 use crate::doc_pages::{DocPageItem, DocPageView};
 use crate::repo_docs::{RepoDoc, RepoDocsGroup};
+use crate::rt::Instant;
 use crate::task::DecisionRef;
 
 use crate::mywork::day_and_month;
@@ -306,7 +306,7 @@ pub struct DocsState {
     /// Ya no está en el repo, o se apagaron sus docs.
     pub repo_failed: bool,
     /// Lo que ya mordió en este nodo, lo abierto primero (`incidents`).
-    pub incidents: Vec<crate::platform::IncidentSummary>,
+    pub incidents: Vec<crate::incidents::IncidentSummary>,
     /// Los incidentes desplegados, por id.
     pub incident_open: HashMap<String, bool>,
     /// Su cuerpo, traído al desplegarlos por primera vez.
@@ -351,6 +351,15 @@ impl Default for DocsState {
 }
 
 impl DocsState {
+    /// This same state to go on writing later, if there is anything the server
+    /// does not have. A read on its way stays behind; a save does not: its
+    /// answer still comes to this draft (`Core::settle_docs`).
+    pub(crate) fn unsaved(&self) -> Option<DocsState> {
+        let mut edit = self.edit.clone().filter(DocEdit::is_dirty)?;
+        edit.asking = None;
+        Some(DocsState { edit: Some(edit), loading: false, page_loading: false, ..self.clone() })
+    }
+
     /// Un estado sin documento que conserva lo que es del módulo y no de lo
     /// que se lee: dónde se está y cómo va el árbol.
     fn emptied(&mut self) -> DocsState {
@@ -531,7 +540,7 @@ pub struct Docs {
 
 impl Core {
     pub fn docs(&self) -> Docs {
-        Docs { core: self.clone() }
+        Docs { core: self.seated() }
     }
 
     /// Qué se está mirando: documentación si hay un documento abierto.
@@ -638,16 +647,17 @@ pub struct DocAttachment {
 
 impl Docs {
     pub fn state(&self) -> DocsState {
-        self.core.inner.docs.lock().expect("docs lock").clone()
+        self.core.own().docs.lock().expect("docs lock").clone()
     }
 
     pub(crate) fn update(&self, change: impl FnOnce(&mut DocsState)) {
         let state = {
-            let mut state = self.core.inner.docs.lock().expect("docs lock");
+            let mut state = self.core.own().docs.lock().expect("docs lock");
             change(&mut state);
             state.clone()
         };
-        self.core.inner.listener.docs_changed(state);
+        self.core.tell(|to| to.docs_changed(state));
+        self.core.drafts_changed();
     }
 
     /// Abre la documentación de un nodo y la trae, con su árbol de páginas.
@@ -713,7 +723,7 @@ impl Docs {
             state.error = None;
         });
         let path = format!("/api/v1/docs/{}/{id}", kind_segment(kind));
-        let saves = self.core.inner.doc_saves.load(Ordering::SeqCst);
+        let saves = self.core.own().doc_saves.load(Ordering::SeqCst);
         let answer = self.core.get::<DocAnswer>(&path).await;
         // Si mientras tanto se abrió otro, o se cerró, esta respuesta ya no
         // es de lo que se mira.
@@ -748,11 +758,11 @@ impl Docs {
     /// `saves` es cuántos guardados iban cuando se pidió: si desde entonces
     /// salió otro, esta lectura trae lo de antes de él y no se pone.
     fn install(&self, answer: DocAnswer, saves: u64) {
-        if self.core.inner.doc_saves.load(Ordering::SeqCst) != saves {
+        if self.core.own().doc_saves.load(Ordering::SeqCst) != saves {
             self.update(|state| state.loading = false);
             return;
         }
-        *self.core.inner.doc_read_at.lock().expect("doc read lock") = Some(Instant::now());
+        *self.core.own().doc_read_at.lock().expect("doc read lock") = Some(Instant::now());
         self.update(|state| {
             if let Some(edit) = &mut state.edit {
                 if let DocEditWhat::Tab { key } = &edit.what {
@@ -782,7 +792,7 @@ impl Docs {
     pub async fn refresh(&self) {
         let Some(target) = self.state().target else { return };
         let path = format!("/api/v1/docs/{}/{}", kind_segment(target.kind), target.id);
-        let saves = self.core.inner.doc_saves.load(Ordering::SeqCst);
+        let saves = self.core.own().doc_saves.load(Ordering::SeqCst);
         let Ok(answer) = self.core.get::<DocAnswer>(&path).await else { return };
         if self.state().target.as_ref().map(|now| now.id.as_str()) != Some(target.id.as_str()) {
             return;
@@ -797,11 +807,19 @@ impl Docs {
         self.load_incidents().await;
     }
 
+    /// Un borrador que volvió del disco llega sin su documento: se trae, o la
+    /// pantalla enseñaría un editor sobre nada.
+    pub(crate) async fn load_restored(&self) {
+        let state = self.state();
+        let Some(target) = state.target.filter(|_| state.edit.is_some() && state.tabs.is_empty() && state.info.is_none() && !state.loading) else { return };
+        self.open_at(&target.id, None, None).await;
+    }
+
     /// Se volvió a la ventana: el documento abierto se pone al día, salvo
     /// que se acabe de leer (`Config::doc_fresh_for`). Mientras se estaba en
     /// otra ventana pudo cambiarlo cualquiera, y nadie lo avisa.
     pub async fn came_back(&self) {
-        let read_at = *self.core.inner.doc_read_at.lock().expect("doc read lock");
+        let read_at = *self.core.own().doc_read_at.lock().expect("doc read lock");
         if read_at.is_some_and(|at| at.elapsed() < self.core.inner.config.doc_fresh_for) {
             return;
         }

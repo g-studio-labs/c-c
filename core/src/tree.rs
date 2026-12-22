@@ -599,13 +599,13 @@ pub struct Tree {
 
 impl Core {
     pub fn tree(&self) -> Tree {
-        Tree { core: self.clone() }
+        Tree { core: self.seated() }
     }
 }
 
 impl Tree {
     pub fn state(&self) -> TreeState {
-        self.core.inner.tree.lock().expect("tree lock").clone()
+        self.core.own().tree.lock().expect("tree lock").clone()
     }
 
     /// El espacio del que cuelga un nodo (él mismo, si es un espacio).
@@ -615,11 +615,15 @@ impl Tree {
 
     pub(crate) fn update(&self, change: impl FnOnce(&mut TreeState)) {
         let state = {
-            let mut state = self.core.inner.tree.lock().expect("tree lock");
+            let mut state = self.core.own().tree.lock().expect("tree lock");
             change(&mut state);
             state.clone()
         };
-        self.core.inner.listener.tree_changed(state);
+        self.core.tell(|to| to.tree_changed(state));
+    }
+
+    pub(crate) fn forget(&self) {
+        self.update(|state| *state = TreeState::default());
     }
 
     pub async fn load(&self, org_id: &str) {

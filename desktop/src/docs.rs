@@ -563,7 +563,7 @@ impl DocsView {
         // La tarea que cita la página, si es una sola: a su gente se le avisa.
         let backlinks = docs.page_backlinks(locale(cx));
         let (Some(target), Some(page)) = (docs.target, docs.page) else { return };
-        let task = crate::doc_points::only_task(backlinks.iter().map(|row| (row.from_task, row.link.clone()))).and_then(|id| {
+        let task = cac_core::doc_point_panel::only_task(backlinks.iter().map(|row| (row.from_task, row.link.clone()))).and_then(|id| {
             let title = backlinks.iter().find(|row| row.from_task && matches!(cac_core::doc_link(&row.link), cac_core::DocLink::Task { id: ref found } if *found == id)).map(|row| row.title.clone())?;
             Some((id, title))
         });
@@ -3574,6 +3574,12 @@ mod tests {
         cx.update(|cx| {
             let jose = serde_json::from_value(json!({ "id": "u9", "username": "jose", "superadmin": true })).unwrap();
             Backend::core(cx).sign_in(jose, "access".into(), "refresh".into()).unwrap();
+            // What Ana had open is not Jose's: they open it themselves.
+            Backend::run(cx, |core| async move {
+                core.orgs().load().await;
+                core.tree().load("o1").await;
+                core.docs().open("a").await;
+            });
         });
         wait_until(cx, "se pintan los veredictos", |cx| on_screen(window, "doc-request-changes", cx));
         assert!(on_screen(window, "doc-mark-reviewed", cx));

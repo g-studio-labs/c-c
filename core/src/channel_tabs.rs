@@ -491,7 +491,7 @@ pub struct ChannelTabs {
 
 impl Core {
     pub fn channel_tabs(&self) -> ChannelTabs {
-        ChannelTabs { core: self.clone() }
+        ChannelTabs { core: self.seated() }
     }
 }
 

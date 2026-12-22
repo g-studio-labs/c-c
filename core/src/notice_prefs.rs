@@ -176,13 +176,13 @@ pub struct PrefsHandle {
 
 impl Core {
     pub fn notification_prefs(&self) -> PrefsHandle {
-        PrefsHandle { core: self.clone() }
+        PrefsHandle { core: self.seated() }
     }
 }
 
 impl PrefsHandle {
     fn data(&self) -> std::sync::MutexGuard<'_, PrefsData> {
-        self.core.inner.prefs.lock().expect("prefs lock")
+        self.core.own().prefs.lock().expect("prefs lock")
     }
 
     /// Lo último que se supo, si se supo algo.
@@ -224,10 +224,6 @@ impl PrefsHandle {
                 Err(error)
             }
         }
-    }
-
-    pub(crate) fn clear(&self) {
-        *self.data() = PrefsData::default();
     }
 }
 

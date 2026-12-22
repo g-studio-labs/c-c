@@ -214,9 +214,17 @@ pub struct NoteEdit {
     pub focus_title: bool,
     /// En una ventana estrecha: si se mira la vista previa en vez de la caja.
     pub previewing: bool,
+    /// Los textos de guardados de los que no se supo: antes de mandar otro se
+    /// mira si alguno llegó, o chocaría contra sí mismo.
+    pub unconfirmed: Vec<String>,
 }
 
 impl NoteEdit {
+    /// El editor que se guardó en disco, como sesión nueva.
+    pub(crate) fn restored(id: String, base_title: String, base_body: String, base_hash: Option<String>, title: String, body: String) -> Self {
+        Self { session: next_session(), id, base_title, base_body, base_hash, title, body, saving: false, error: None, focus_title: false, previewing: false, unconfirmed: Vec::new() }
+    }
+
     fn begin(note: &Note, focus_title: bool) -> Self {
         Self {
             session: next_session(),
@@ -230,6 +238,7 @@ impl NoteEdit {
             error: None,
             focus_title,
             previewing: false,
+            unconfirmed: Vec::new(),
         }
     }
 
@@ -609,13 +618,36 @@ fn subtree_ids(tree: &[NoteTreeItem], id: &str) -> Vec<String> {
 
 #[derive(Default)]
 pub(crate) struct NotesData {
-    state: NotesState,
+    pub(crate) state: NotesState,
     /// Qué lectura de una nota es la vigente: una que llega tarde no se pone.
     open_turn: u64,
     search_turn: u64,
     /// Qué lectura del árbol y de la papelera es la vigente.
     tree_turn: u64,
     trash_turn: u64,
+}
+
+impl NotesData {
+    /// What it takes to go on writing later, if there is anything the server
+    /// does not have. What was on its way stays behind.
+    pub(crate) fn unsaved(&self) -> Option<NotesState> {
+        let state = &self.state;
+        let edit = state.edit.clone().filter(NoteEdit::is_dirty)?;
+        Some(NotesState {
+            on_screen: state.on_screen,
+            tree: state.tree.clone(),
+            tree_loaded: state.tree_loaded,
+            open_id: state.open_id.clone(),
+            detail: state.detail.clone(),
+            folded: state.folded.clone(),
+            edit: Some(edit),
+            ..NotesState::default()
+        })
+    }
+
+    pub(crate) fn take_up(&mut self, state: NotesState) {
+        self.state = state;
+    }
 }
 
 #[derive(Clone)]
@@ -625,13 +657,14 @@ pub struct Notes {
 
 impl Core {
     pub fn notes(&self) -> Notes {
-        Notes { core: self.clone() }
+        Notes { core: self.seated() }
     }
 
     /// Si en Notas hay algo escrito que el servidor no tiene: cerrar la
-    /// ventana ahora lo perdería.
+    /// ventana ahora lo perdería. Also what is kept for someone whose session
+    /// expired (`Core::unsaved_docs`).
     pub fn unsaved_notes(&self) -> bool {
-        self.notes().state().edit.is_some_and(|edit| edit.is_dirty())
+        self.keeps_notes() || self.notes().state().edit.is_some_and(|edit| edit.is_dirty())
     }
 }
 
@@ -646,7 +679,7 @@ impl Notes {
     }
 
     fn data(&self) -> std::sync::MutexGuard<'_, NotesData> {
-        self.core.inner.notes.lock().expect("notes lock")
+        self.core.own().notes.lock().expect("notes lock")
     }
 
     pub fn state(&self) -> NotesState {
@@ -659,7 +692,8 @@ impl Notes {
             let out = edit(&mut data);
             (out, data.state.clone())
         };
-        self.core.inner.listener.notes_changed(state);
+        self.core.tell(|to| to.notes_changed(state));
+        self.core.drafts_changed();
         out
     }
 
@@ -704,17 +738,6 @@ impl Notes {
                 state.trash.open = false;
             });
         }
-    }
-
-    /// Al salir: las notas de una persona no son de la siguiente.
-    pub(crate) fn clear(&self) {
-        self.change(|data| {
-            data.open_turn += 1;
-            data.search_turn += 1;
-            data.tree_turn += 1;
-            data.trash_turn += 1;
-            data.state = NotesState::default();
-        });
     }
 
     /// Si esto que se iba a hacer se queda en una pregunta, porque hay texto
@@ -1001,9 +1024,16 @@ impl Notes {
             self.update(|state| state.edit = None);
             return;
         }
+        if !edit.unconfirmed.is_empty() {
+            return Box::pin(self.save_after_doubt(untitled, edit)).await;
+        }
         self.change_edit(|edit| {
             edit.saving = true;
             edit.error = None;
+            // Antes de mandar: si la app muere a mitad, queda apuntado.
+            if edit.body != edit.base_body {
+                edit.unconfirmed.push(edit.body.clone());
+            }
         });
         let title = Some(edit.title.trim()).filter(|title| !title.is_empty()).unwrap_or(untitled).to_string();
         let renamed = edit.title != edit.base_title;
@@ -1020,7 +1050,7 @@ impl Notes {
         let path = format!("/api/v1/notes/{}", edit.id);
         let path = &path;
         let send = |body: serde_json::Value| async move {
-            match self.core.request("PATCH", path, Some(body.to_string()), true).await {
+            match self.core.request_to_the_end("PATCH", path, Some(body.to_string())).await {
                 Ok(reply) => unwrap_data::<SaveResult>(&reply),
                 Err(error) => Err(error),
             }
@@ -1044,7 +1074,7 @@ impl Notes {
             Ok(saved) => {
                 let (sent_title, sent_body) = (edit.title.clone(), edit.body.clone());
                 let has_conflict = saved.conflict.is_some();
-                self.update(|state| {
+                self.core.settle_notes(session, |state| {
                     if let Some(conflict) = saved.conflict {
                         state.conflict = Some(NoteConflict { id: conflict.id, title: conflict.title });
                     }
@@ -1057,6 +1087,7 @@ impl Notes {
                     }
                     let Some(edit) = state.edit.as_mut().filter(|edit| edit.session == session) else { return };
                     edit.saving = false;
+                    edit.unconfirmed.clear();
                     let still_writing = edit.body != sent_body || edit.title != sent_title;
                     if !has_conflict {
                         edit.base_hash = saved.note.body_hash.clone();
@@ -1076,11 +1107,55 @@ impl Notes {
                 // vuelve a pedir.
                 self.load_tree().await;
             }
-            Err(error) => self.update(|state| {
+            Err(error) => self.core.settle_notes(session, |state| {
                 if let Some(edit) = state.edit.as_mut().filter(|edit| edit.session == session) {
                     edit.saving = false;
-                    edit.error = Some(DocEditError::from(&error));
+                    // De un rechazo sí se sabe: ése no llegó.
+                    if !error.in_doubt() {
+                        edit.unconfirmed.retain(|sent| *sent != edit.body);
+                    }
+                    // Que la sesión terminara ya se ve: está en la entrada.
+                    edit.error = Some(DocEditError::from(&error)).filter(|_| error != ApiError::SessionExpired);
                 }
+            }),
+        }
+    }
+
+    /// Guardar tras un envío del que no se supo: se lee la nota, y si es algo
+    /// de lo que se mandó, ésa es ya la versión de partida.
+    async fn save_after_doubt(&self, untitled: &str, edit: NoteEdit) {
+        self.change_edit(|edit| {
+            edit.saving = true;
+            edit.error = None;
+        });
+        let read = self.core.get::<NoteDetail>(&format!("/api/v1/notes/{}", edit.id)).await;
+        match read {
+            Ok(detail) => {
+                let arrived = edit.unconfirmed.contains(&detail.note.body);
+                self.change_edit(|edit| {
+                    edit.saving = false;
+                    edit.unconfirmed.clear();
+                    if arrived {
+                        edit.base_hash = detail.note.body_hash.clone();
+                        edit.base_body = detail.note.body.clone();
+                        // Sin un título propio por mandar, manda el de allá:
+                        // pudo renombrarse desde otro aparato.
+                        if edit.title == edit.base_title {
+                            edit.title = detail.note.title.clone();
+                            edit.base_title = detail.note.title.clone();
+                        } else if edit.title == detail.note.title {
+                            edit.base_title = detail.note.title.clone();
+                        }
+                    }
+                });
+                Box::pin(self.save(untitled)).await;
+                if arrived {
+                    self.load_tree().await;
+                }
+            }
+            Err(error) => self.change_edit(|edit| {
+                edit.saving = false;
+                edit.error = Some(DocEditError::from(&error));
             }),
         }
     }

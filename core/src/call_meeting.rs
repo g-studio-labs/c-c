@@ -48,8 +48,8 @@ impl Voice {
         if let Ok(at) = DateTime::parse_from_rfc3339(&start.expires_at) {
             let wait = (at.with_timezone(&Utc) - Utc::now()).to_std().unwrap_or_default();
             let (core, card) = (self.core.clone(), start.clone());
-            tokio::spawn(async move {
-                tokio::time::sleep(wait).await;
+            crate::rt::spawn(async move {
+                crate::rt::sleep(wait).await;
                 let voice = core.voice();
                 if voice.state().meeting_start.as_ref() == Some(&card) {
                     voice.change(|state| state.meeting_start = None);

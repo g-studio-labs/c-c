@@ -653,7 +653,7 @@ impl Orgs {
     pub(crate) fn server_event(&self, event: &crate::stream::ServerEvent) {
         if matches!(event.event.as_str(), "org:membership" | "org:role") {
             let orgs = self.core.orgs();
-            tokio::spawn(async move { orgs.reload_membership().await });
+            crate::rt::spawn(async move { orgs.reload_membership().await });
         }
     }
 

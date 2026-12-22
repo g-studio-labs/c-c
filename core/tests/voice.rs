@@ -130,6 +130,16 @@ fn token(space: &str) -> Value {
 /// Cuánto suena un timbre en estas pruebas.
 const RING_FOR: Duration = Duration::from_millis(150);
 
+/// Lo que se le dijo al motor del audio, en orden.
+fn audio(rig: &Rig) -> Vec<String> {
+    rig.engine.calls().into_iter().filter(|call| call.starts_with("mic ") || call.starts_with("deaf ")).collect()
+}
+
+/// Las salas a las que se entró o de las que se salió, sin lo del audio.
+fn rooms(rig: &Rig) -> Vec<String> {
+    rig.engine.calls().into_iter().filter(|call| call.starts_with("join ") || call == "leave").collect()
+}
+
 async fn rig() -> Rig {
     rig_polling_every(Duration::from_millis(60)).await
 }
@@ -237,7 +247,7 @@ async fn joining_a_channel_fills_the_room() {
     let now = state(&rig);
     assert_eq!((now.phase, now.space_id.as_deref(), now.me.as_deref(), now.mic), (VoicePhase::In, Some("a"), Some("u1"), true));
     assert_eq!(now.space_name.as_deref(), Some("Canal a"), "el nombre que da el pase si la lista no lo sabe");
-    assert_eq!(rig.engine.calls(), ["join wss://sfu t-a noise=true"]);
+    assert_eq!(rig.engine.calls(), ["join wss://sfu t-a noise=true", "deaf false", "mic true"], "el micrófono se abre al terminar de entrar");
 
     let voice = rig.core.voice();
     voice.engine_event(VoiceEvent::Joined { identity: "u2".into(), name: "Luis".into() });
@@ -252,6 +262,121 @@ async fn joining_a_channel_fills_the_room() {
     voice.engine_event(VoiceEvent::Left { identity: "u2".into() });
     let now = state(&rig);
     assert!(now.people.is_empty() && now.speaking.is_empty() && now.muted.is_empty());
+}
+
+/// Lo que se elige mientras conecta vale al entrar: silenciado, o sordo.
+///
+/// Roturas que atrapa: abrir el micrófono al terminar de conectar sin mirar
+/// lo elegido; que la sala diga una cosa y el motor haga otra; perder la
+/// sordera; que tu recuadro no salga mudo.
+#[tokio::test]
+async fn what_you_choose_while_connecting_holds_once_inside() {
+    for deafen in [false, true] {
+        let rig = rig().await;
+        *rig.engine.delay.lock().unwrap() = Duration::from_millis(80);
+        let voice = rig.core.voice();
+        let joining = tokio::spawn(async move { voice.join_channel("a", None, None).await });
+        wait_until("conectando", || rig.engine.calls().len() == 1).await;
+        if deafen {
+            rig.core.voice().toggle_deaf();
+        } else {
+            rig.core.voice().toggle_mic();
+        }
+        joining.await.unwrap();
+
+        let now = state(&rig);
+        assert_eq!((now.phase, now.mic, now.deaf), (VoicePhase::In, false, deafen));
+        assert_eq!(now.muted.get("u1"), Some(&true), "tu recuadro sale mudo");
+        assert_eq!(audio(&rig), [format!("deaf {deafen}"), "mic false".to_string()], "y al motor nunca se le pide abrirlo");
+
+        rig.core.voice().toggle_mic();
+        assert_eq!(audio(&rig).last().unwrap(), "mic true", "abrirlo sigue siendo un gesto tuyo");
+    }
+}
+
+/// Quien se silenció sigue silenciado al pasar a otra sala, y al volver tras
+/// una que se cayó o no conectó. Colgar a mano sí lo olvida.
+///
+/// Roturas que atrapa: abrir el micrófono al cambiar de sala, al seguir una
+/// mudanza o al reintentar; arrastrarlo para siempre a la siguiente llamada.
+#[tokio::test]
+async fn muting_yourself_outlives_the_room() {
+    let rig = rig().await;
+    let voice = rig.core.voice();
+    voice.join_channel("a", None, None).await;
+    voice.toggle_deaf();
+    voice.join_channel("b", None, None).await;
+    assert_eq!((state(&rig).mic, state(&rig).deaf), (false, true), "al cambiar de canal");
+    voice.join_meeting("m1").await;
+    assert_eq!((state(&rig).mic, state(&rig).deaf), (false, true), "al pasar a una reunión");
+
+    voice.engine_event(VoiceEvent::Disconnected { reason: "SignalClose".into() });
+    voice.join_channel("a", None, None).await;
+    assert!(!state(&rig).mic, "al volver tras un corte");
+
+    *rig.engine.fail.lock().unwrap() = Some("voice-connect".into());
+    voice.join_channel("b", None, None).await;
+    *rig.engine.fail.lock().unwrap() = None;
+    voice.join_channel("b", None, None).await;
+    assert!(!state(&rig).mic, "al reintentar una que no conectó");
+    assert_eq!(audio(&rig).iter().filter(|call| *call == "mic true").count(), 1, "sólo la primera entrada lo abrió");
+
+    voice.leave().await;
+    voice.join_channel("a", None, None).await;
+    assert!(state(&rig).mic, "colgar acaba la llamada, y con ella lo elegido");
+}
+
+/// Dejar de ver la app apaga tu cámara, encendida o arrancando, y se dice.
+/// Vuelve sólo si la enciendes tú.
+///
+/// Roturas que atrapa: que siga encendida; no decirlo; que un «encendida»
+/// que se cruza la dé por buena sin que el motor la apague; decirlo sin que
+/// hubiera cámara; que el aviso se quede al encenderla, o que se encienda
+/// sola.
+#[tokio::test]
+async fn a_camera_nobody_is_looking_at_turns_off() {
+    let rig = rig().await;
+    let voice = rig.core.voice();
+    voice.join_channel("a", None, None).await;
+    voice.pause_camera();
+    assert!(!state(&rig).camera_paused && !rig.engine.calls().iter().any(|call| call.starts_with("camera")), "sin cámara no hay nada que apagar");
+
+    for started in [false, true] {
+        voice.toggle_camera();
+        assert!(!state(&rig).camera_paused, "encenderla quita el aviso");
+        if started {
+            voice.engine_event(own("u1", VideoSource::Camera, true));
+        }
+        voice.pause_camera();
+        let now = state(&rig);
+        assert_eq!((now.camera, now.camera_paused, now.cameras.len()), (Publishing::Off, true, 0));
+        assert_eq!(rig.engine.calls().last().unwrap(), "camera false");
+    }
+}
+
+/// Dos timbres seguidos: cada botón es del timbre que enseñaba.
+///
+/// Roturas que atrapa: entrar a la sala del que llegó después; rechazar al
+/// que no se vio; llevarse la tarjeta del otro.
+#[tokio::test]
+async fn each_ring_button_is_for_the_ring_it_showed() {
+    let rig = rig().await;
+    let ring = |space: &str, from: &str| {
+        let expires = (chrono::Utc::now() + chrono::Duration::seconds(30)).to_rfc3339();
+        event("voice.ring", json!({ "ringId": format!("r-{space}-{from}"), "spaceId": space, "orgId": "o1", "spaceName": "Canal", "from": { "id": from, "name": "Luis" }, "expiresAt": expires }))
+    };
+    rig.core.stream().deliver(ring("a", "u2"));
+    let seen = state(&rig).incoming.unwrap();
+    rig.core.stream().deliver(ring("b", "u3"));
+
+    rig.core.voice().decline_ring(seen.clone()).await;
+    assert_eq!(requests(&rig.server, "POST", "/api/v1/task-spaces/a/voice/ring/u2/decline").await.len(), 1);
+    assert_eq!(state(&rig).incoming.map(|ring| ring.space_id).as_deref(), Some("b"), "el otro sigue sonando");
+
+    rig.core.voice().accept_ring(seen).await;
+    let now = state(&rig);
+    assert_eq!((now.phase, now.space_id.as_deref()), (VoicePhase::In, Some("a")));
+    assert_eq!(now.incoming.map(|ring| ring.space_id).as_deref(), Some("b"));
 }
 
 /// Ensordecer silencia también el micrófono, y quitarlo no lo reabre.
@@ -270,7 +395,7 @@ async fn undeafening_does_not_reopen_the_mic() {
     rig.core.voice().toggle_deaf();
     let now = state(&rig);
     assert!(!now.deaf && !now.mic, "el micrófono sigue cerrado");
-    assert_eq!(rig.engine.calls()[1..], ["deaf true", "mic false", "deaf false"]);
+    assert_eq!(audio(&rig)[2..], ["deaf true", "mic false", "deaf false", "mic false"]);
 
     rig.core.voice().toggle_mic();
     assert!(state(&rig).mic);
@@ -287,9 +412,9 @@ async fn one_room_at_a_time() {
     let rig = rig().await;
     rig.core.voice().join_channel("a", None, None).await;
     rig.core.voice().join_channel("a", None, None).await;
-    assert_eq!(rig.engine.calls(), ["join wss://sfu t-a noise=true"]);
+    assert_eq!(rooms(&rig), ["join wss://sfu t-a noise=true"]);
     rig.core.voice().join_channel("b", None, None).await;
-    assert_eq!(rig.engine.calls(), ["join wss://sfu t-a noise=true", "leave", "join wss://sfu t-b noise=true"]);
+    assert_eq!(rooms(&rig), ["join wss://sfu t-a noise=true", "leave", "join wss://sfu t-b noise=true"]);
     assert_eq!(state(&rig).space_id.as_deref(), Some("b"));
 }
 
@@ -361,7 +486,7 @@ async fn a_moved_call_is_followed() {
     assert_eq!((now.meet_id.as_deref(), now.space_id.as_deref(), now.title.as_deref()), (Some("m1"), None, Some("Con el cliente")));
     assert_eq!(now.meet_space_id.as_deref(), Some("a"));
     assert_eq!(now.moved.unwrap().invite_id, "m1");
-    assert_eq!(rig.engine.calls().last().unwrap(), "join wss://sfu t-meet noise=true");
+    assert_eq!(rooms(&rig).last().unwrap(), "join wss://sfu t-meet noise=true");
 
     rig.core.voice().clear_moved();
     rig.core.voice().join_channel("a", None, None).await;
@@ -556,12 +681,12 @@ async fn being_rung() {
     assert!(state(&rig).incoming.is_none(), "colgó quien llamaba");
 
     rig.core.stream().deliver(ring("b", "u2", 5_000));
-    rig.core.voice().decline_ring().await;
+    rig.core.voice().decline_ring(state(&rig).incoming.unwrap()).await;
     assert_eq!(requests(&rig.server, "POST", "/api/v1/task-spaces/b/voice/ring/u2/decline").await.len(), 1);
     assert!(state(&rig).incoming.is_none());
 
     rig.core.stream().deliver(ring("a", "u2", 5_000));
-    rig.core.voice().accept_ring().await;
+    rig.core.voice().accept_ring(state(&rig).incoming.unwrap()).await;
     let now = state(&rig);
     assert_eq!((now.phase, now.space_id.as_deref(), now.incoming.is_none()), (VoicePhase::In, Some("a"), true));
 
@@ -572,7 +697,7 @@ async fn being_rung() {
     let expires = (chrono::Utc::now() + chrono::Duration::seconds(5)).to_rfc3339();
     rig.core.stream().deliver(event("voice.ring", json!({ "ringId": "r-meet", "spaceId": "a", "orgId": "o1", "spaceName": "Canal", "from": { "id": "u2", "name": "Luis" }, "expiresAt": expires, "inviteId": "m1", "title": "Con el cliente" })));
     assert!(state(&rig).incoming.is_some(), "estar en el canal no es estar en su reunión");
-    rig.core.voice().accept_ring().await;
+    rig.core.voice().accept_ring(state(&rig).incoming.unwrap()).await;
     let now = state(&rig);
     assert_eq!((now.meet_id.as_deref(), now.space_id.as_deref()), (Some("m1"), None));
 }
@@ -599,7 +724,7 @@ async fn noise_suppression_is_remembered() {
     let again = Core::new(Config::new(rig.server.uri()), rig.storage.clone(), Arc::new(Quiet)).unwrap();
     assert!(!again.voice().state().noise_suppression, "al volver a abrir la app");
     rig.core.voice().join_channel("a", None, None).await;
-    assert_eq!(rig.engine.calls(), ["join wss://sfu t-a noise=false"]);
+    assert_eq!(rooms(&rig), ["join wss://sfu t-a noise=false"]);
     rig.core.voice().set_noise_suppression(true);
     assert_eq!(rig.engine.calls().last().unwrap(), "noise true");
 }
@@ -817,9 +942,9 @@ async fn clicking_a_tile_takes_it_to_the_stage_and_back() {
     assert_eq!((now.focus, now.faces_out), (None, false));
 }
 
-/// Lo que se le pidió al motor después de entrar.
+/// Lo que se le pidió al motor después de entrar, sin lo del audio.
 fn after_join(rig: &Rig) -> Vec<String> {
-    rig.engine.calls().into_iter().filter(|call| !call.starts_with("join")).collect()
+    rig.engine.calls().into_iter().filter(|call| !call.starts_with("join ") && !call.starts_with("mic ") && !call.starts_with("deaf ")).collect()
 }
 
 fn own(identity: &str, source: VideoSource, enabled: bool) -> VoiceEvent {
@@ -1493,4 +1618,16 @@ async fn declining_elsewhere_silences_this_card() {
     assert!(state(&rig).incoming.is_some(), "el rechazo del canal no calla la reunión");
     rig.core.stream().deliver(event("voice.ring.declined", json!({ "spaceId": "a", "from": "u2", "inviteId": "m1" })));
     assert!(state(&rig).incoming.is_none());
+}
+
+/// Rotura que atrapa: salir de cac y seguir dentro de la llamada, con el
+/// micrófono abierto y nadie en la pantalla.
+#[tokio::test]
+async fn signing_out_hangs_up_the_call() {
+    let rig = rig().await;
+    rig.core.voice().join_channel("a", None, None).await;
+    assert_eq!(state(&rig).phase, VoicePhase::In);
+    rig.core.logout().await;
+    wait_until("el motor cuelga", || rig.engine.calls().last().map(String::as_str) == Some("leave")).await;
+    assert_eq!(state(&rig), VoiceState::default());
 }

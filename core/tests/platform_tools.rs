@@ -2,6 +2,7 @@
 //! mentira. Aparte de `platform.rs` para no pisarse con las otras fases, con
 //! su propio arnés (el mismo, en pequeño). Cada prueba dice la rotura que
 //! atrapa, comprobada rompiendo el código (`/mutar`).
+#![cfg(feature = "servers")]
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

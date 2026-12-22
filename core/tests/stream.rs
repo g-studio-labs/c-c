@@ -484,8 +484,7 @@ async fn a_silent_stream_is_dropped_and_reopened() {
 
 /// Al salir de la cuenta, lo que siga llegando por el stream ya no se entrega.
 ///
-/// El socket no se corta en el acto: se suelta cuando llega el siguiente
-/// trozo. Rotura que atrapa: que entre el «salir» y ese momento los eventos de
+/// Rotura que atrapa: que entre el «salir» y ese momento los eventos de
 /// la cuenta que se fue sigan moviendo la pantalla.
 #[tokio::test]
 async fn after_signing_out_nothing_more_is_delivered() {
@@ -532,4 +531,102 @@ async fn after_signing_out_nothing_more_is_delivered() {
 
     assert!(recorder.events.lock().unwrap().is_empty(), "llegó un evento de la cuenta que ya salió");
     assert_eq!(core.stream().state().status, Connection::Idle);
+}
+
+/// Breakage it catches: a stream that is stopped staying open until its next
+/// ping, with the server still counting whoever left as connected.
+#[tokio::test]
+async fn stopping_cuts_a_stream_with_no_traffic() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (cut, was_cut) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = [0u8; 2048];
+        let _ = socket.read(&mut request).await;
+        let _ = socket.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n").await;
+        while socket.read(&mut request).await.is_ok_and(|read| read > 0) {}
+        let _ = cut.send(());
+    });
+    let recorder = Arc::new(Recorder::default());
+    let mut config = Config::new(format!("http://{address}"));
+    config.stream_silence = Duration::from_secs(600);
+    let core = Core::new(config, Arc::new(MemoryStorage::default()), recorder.clone()).unwrap();
+    core.sign_in(serde_json::from_value(json!({ "id": "u1", "username": "ana" })).unwrap(), "access".into(), "refresh".into()).unwrap();
+
+    core.stream().start();
+    until("it opens", || recorder.opened() >= 1).await;
+    core.stream().stop();
+
+    tokio::time::timeout(Duration::from_secs(30), was_cut).await.expect("still open").unwrap();
+}
+
+fn one_org() -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": [
+        { "id": "o1", "name": "Org", "slug": "o1", "role": "member", "memberCount": 2, "createdAt": "2026-06-09T12:00:00Z" }
+    ] }))
+}
+
+/// Contesta que no una vez, y desde entonces `then`.
+async fn down_once(server: &MockServer, route: &str, then: ResponseTemplate) {
+    Mock::given(method("GET")).and(path(route)).respond_with(ResponseTemplate::new(503)).up_to_n_times(1).mount(server).await;
+    Mock::given(method("GET")).and(path(route)).respond_with(then).mount(server).await;
+}
+
+/// Arrancar sin red: nada se llegó a cargar. Rotura que atrapa: que al volver
+/// la conexión sólo se quite el aviso y la pantalla siga en «las peticiones
+/// están fallando» hasta tocar «Reintentar».
+#[tokio::test]
+async fn coming_back_loads_what_never_loaded() {
+    let rig = rig().await;
+    down_once(&rig.server, "/api/v1/organizations/", one_org()).await;
+    mount_my_work(&rig.server, vec![my_work_row("t1")]).await;
+    down_once(&rig.server, "/api/v1/events", stream_of("")).await;
+    rig.core.orgs().load().await;
+    assert!(rig.core.orgs().state().error.is_some());
+
+    rig.core.stream().start();
+    until("llegan las organizaciones", || rig.core.orgs().state().current_org_id.as_deref() == Some("o1")).await;
+    until("y lo de la que se mira", || rig.core.my_work().state().tasks.len() == 1).await;
+    rig.core.stream().stop();
+
+    assert_eq!(rig.core.orgs().state().error, None);
+}
+
+/// Rotura que atrapa: repetir sólo lo que ya había cargado, y dejar «Mi
+/// trabajo» con su fallo.
+#[tokio::test]
+async fn coming_back_retries_a_my_work_that_failed() {
+    let rig = rig().await;
+    down_once(&rig.server, "/api/v1/tasks/", ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": [my_work_row("t1")] }))).await;
+    down_once(&rig.server, "/api/v1/events", stream_of("")).await;
+    rig.core.my_work().load(None).await;
+    assert!(rig.core.my_work().state().error.is_some());
+
+    rig.core.stream().start();
+    until("se vuelve a pedir", || rig.core.my_work().state().tasks.len() == 1).await;
+    rig.core.stream().stop();
+}
+
+/// Las organizaciones que fallan cuando el stream ya volvió se vuelven a pedir
+/// solas, cada vez esperando más.
+///
+/// Roturas que atrapa: que nadie las pida hasta tocar «Reintentar»; rendirse
+/// tras el primer reintento.
+#[tokio::test]
+async fn organizations_failing_with_the_stream_up_are_asked_again() {
+    let rig = rig().await;
+    Mock::given(method("GET")).and(path("/api/v1/organizations/")).respond_with(ResponseTemplate::new(503)).up_to_n_times(3).mount(&rig.server).await;
+    Mock::given(method("GET")).and(path("/api/v1/organizations/")).respond_with(one_org()).mount(&rig.server).await;
+    mount_my_work(&rig.server, vec![my_work_row("t1")]).await;
+    let open = ResponseTemplate::new(200).set_body_raw(Vec::new(), "text/event-stream").set_delay(Duration::from_secs(30));
+    Mock::given(method("GET")).and(path("/api/v1/events")).respond_with(open).mount(&rig.server).await;
+
+    rig.core.stream().start();
+    rig.core.orgs().load().await;
+    until("llegan las organizaciones", || rig.core.orgs().state().current_org_id.as_deref() == Some("o1")).await;
+    until("y lo de la que se mira", || rig.core.my_work().state().tasks.len() == 1).await;
+    rig.core.stream().stop();
+
+    assert_eq!(hits(&rig.server, "GET", "/api/v1/organizations/").await, 4);
 }

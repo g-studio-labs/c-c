@@ -395,7 +395,7 @@ async fn a_comment_says_who_reads_it_only_when_someone_chose() {
 /// pidió; y un comentario en blanco no se manda.
 ///
 /// Roturas que atrapa: una nota para el equipo que acaba en el tablero del
-/// cliente; marcar como interno lo de una tarea que nunca sale del equipo;
+/// cliente; callar que es interno cuando así se pidió;
 /// mandar espacios como si fueran un comentario.
 #[tokio::test]
 async fn saying_something_keeps_it_internal_only_where_a_client_would_read_it() {
@@ -427,7 +427,7 @@ async fn saying_something_keeps_it_internal_only_where_a_client_would_read_it() 
         [
             json!({ "body": "para el cliente" }),
             json!({ "body": "entre nosotros", "visibility": "internal" }),
-            json!({ "body": "del equipo" }),
+            json!({ "body": "del equipo", "visibility": "internal" }),
         ]
     );
 }
@@ -2001,4 +2001,179 @@ async fn can_edit_open_does_not_inherit_current_org_role_for_foreign_task() {
     let sheet = rig.core.tasks().sheet(cac_core::Locale::En).unwrap();
     assert!(!sheet.can_link_doc_pages);
     assert!(!sheet.doc_pages[0].removable);
+}
+
+/// Guarda quién lleva la tarea y sus etiquetas, como el servidor: cada PATCH
+/// reemplaza la lista entera.
+#[derive(Clone, Default)]
+struct Lists(Arc<Mutex<(Vec<String>, Vec<String>)>>);
+
+impl Lists {
+    fn task(&self, id: &str) -> Value {
+        let (people, tags) = self.0.lock().unwrap().clone();
+        let mut body = detail(id, "Tarea", "pending", "", "");
+        body["assignees"] = people.iter().map(|id| json!({ "id": id, "username": id })).collect();
+        body["tags"] = tags.iter().map(|id| json!({ "id": id, "name": id, "color": "#000000" })).collect();
+        body
+    }
+}
+
+impl wiremock::Respond for Lists {
+    fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+        if request.method.as_str() == "PATCH" {
+            let body: Value = request.body_json().unwrap();
+            let ids = |key: &str| body[key].as_array().map(|ids| ids.iter().map(|id| id.as_str().unwrap().to_string()).collect());
+            let mut lists = self.0.lock().unwrap();
+            if let Some(people) = ids("assigneeIds") {
+                lists.0 = people;
+            }
+            if let Some(tags) = ids("tagIds") {
+                lists.1 = tags;
+            }
+        }
+        ok(self.task(request.url.path().rsplit('/').next().unwrap()))
+    }
+}
+
+async fn listed(rig: &Rig, gate: &Arc<Gate>) -> Lists {
+    let lists = Lists::default();
+    lists.0.lock().unwrap().0 = vec!["u1".into()];
+    for id in ["t1", "t2"] {
+        Mock::given(method("GET")).and(path(format!("/api/v1/tasks/{id}"))).respond_with(lists.clone()).mount(&rig.server).await;
+    }
+    let (server, gate) = (lists.clone(), gate.clone());
+    Mock::given(method("PATCH"))
+        .and(path("/api/v1/tasks/t1"))
+        .respond_with(move |request: &wiremock::Request| gate.hold(wiremock::Respond::respond(&server, request)))
+        .mount(&rig.server)
+        .await;
+    mount_columns(&rig.server).await;
+    rig.core.tasks().open("t1").await;
+    lists
+}
+
+/// Se marcan dos personas seguidas, antes de la primera respuesta.
+///
+/// Roturas que atrapa: mandar la segunda lista sin la primera persona; mandar
+/// las dos a la vez.
+#[tokio::test]
+async fn two_taps_in_a_row_keep_both() {
+    let rig = rig().await;
+    let gate = Arc::new(Gate::default());
+    let lists = listed(&rig, &gate).await;
+
+    let core = rig.core.clone();
+    let first = tokio::spawn(async move { core.tasks().toggle_assignee("u2").await });
+    until("the first is on its way", || gate.held() == 1).await;
+    let core = rig.core.clone();
+    let second = tokio::spawn(async move { core.tasks().toggle_assignee("u3").await });
+    let core = rig.core.clone();
+    let tag = tokio::spawn(async move { core.tasks().toggle_tag("tag1").await });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(gate.held(), 1, "they wait for their turn");
+    gate.open();
+    for sent in [first, second, tag] {
+        sent.await.unwrap().unwrap();
+    }
+    assert_eq!(*lists.0.lock().unwrap(), (vec!["u1".into(), "u2".into(), "u3".into()], vec!["tag1".into()]));
+}
+
+/// Otra persona asignó mientras la pantalla enseñaba lo de antes.
+///
+/// Roturas que atrapa: quitar a quien otro puso; quitar a quien se quería
+/// poner porque ya estaba.
+#[tokio::test]
+async fn a_change_keeps_what_others_did() {
+    let rig = rig().await;
+    let gate = Arc::new(Gate::default());
+    let lists = listed(&rig, &gate).await;
+    gate.open();
+
+    lists.0.lock().unwrap().0.push("u9".into());
+    rig.core.tasks().toggle_assignee("u2").await.unwrap();
+    assert_eq!(lists.0.lock().unwrap().0, ["u1", "u9", "u2"]);
+
+    lists.0.lock().unwrap().0.push("u3".into());
+    rig.core.tasks().toggle_assignee("u3").await.unwrap();
+    assert_eq!(lists.0.lock().unwrap().0, ["u1", "u9", "u2", "u3"]);
+    assert_eq!(rig.core.tasks().state().detail.unwrap().assignees.len(), 4);
+    assert_eq!(requests_to(&rig.server, "PATCH", "/tasks/t1").await.len(), 1);
+
+}
+
+/// Quien toca se va a otra tarea antes de que le llegue el turno.
+///
+/// Rotura que atrapa: cambiar la tarea que se abrió después.
+#[tokio::test]
+async fn a_queued_change_stays_on_its_task() {
+    let rig = rig().await;
+    let gate = Arc::new(Gate::default());
+    let lists = listed(&rig, &gate).await;
+
+    let core = rig.core.clone();
+    let first = tokio::spawn(async move { core.tasks().toggle_assignee("u1").await });
+    until("the first is on its way", || gate.held() == 1).await;
+    let core = rig.core.clone();
+    let second = tokio::spawn(async move { core.tasks().toggle_assignee("u2").await });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    rig.core.tasks().open("t2").await;
+    gate.open();
+    first.await.unwrap().unwrap();
+    second.await.unwrap().unwrap();
+    assert_eq!(lists.0.lock().unwrap().0, ["u2"]);
+    assert_eq!(rig.core.tasks().state().task_id.as_deref(), Some("t2"));
+    assert!(requests_to(&rig.server, "PATCH", "/tasks/t2").await.is_empty());
+}
+
+/// Un nombre de fuera que no se pudo preguntar no es una tarea que no existe.
+///
+/// Roturas que atrapa: decir «no existe» sin red o con el servidor roto; dar
+/// por error lo que el servidor dice que no hay.
+#[tokio::test]
+async fn a_ref_that_could_not_be_asked_is_not_a_missing_task() {
+    let rig = rig().await;
+    for (name, status) in [("demo-1", 404), ("demo-2", 500)] {
+        Mock::given(method("GET")).and(path(format!("/api/v1/tasks/by-ref/{name}"))).respond_with(ResponseTemplate::new(status)).mount(&rig.server).await;
+    }
+    Mock::given(method("GET")).and(path("/api/v1/tasks/by-ref/demo-3")).respond_with(ok(detail("t3", "Tarea", "pending", "", ""))).mount(&rig.server).await;
+    mount_task(&rig.server, "t3", detail("t3", "Tarea", "pending", "", "")).await;
+    mount_columns(&rig.server).await;
+
+    assert!(matches!(rig.core.tasks().open_written("demo-1").await, Ok(false)));
+    assert!(rig.core.tasks().open_written("demo-2").await.is_err());
+    assert!(matches!(rig.core.tasks().open_written("demo-3").await, Ok(true)));
+    assert_eq!(rig.core.tasks().state().task_id.as_deref(), Some("t3"));
+}
+
+/// Alguien guardó la descripción mientras la persona escribía.
+///
+/// Roturas que atrapa: escribir encima sin avisar; no dejar guardar encima
+/// cuando se decide; avisar de un choque cuando nadie tocó nada o cuando lo
+/// guardado ya es lo mismo.
+#[tokio::test]
+async fn a_text_saved_meanwhile_is_not_overwritten_without_asking() {
+    let rig = rig().await;
+    let with = |title: &str, description: &str| {
+        let mut body = detail("t1", title, "pending", "", "");
+        body["task"]["description"] = json!(description);
+        body
+    };
+    Mock::given(method("GET")).and(path("/api/v1/tasks/t1")).respond_with(ok(with("Theirs", "their words\n"))).mount(&rig.server).await;
+    Mock::given(method("PATCH")).and(path("/api/v1/tasks/t1")).respond_with(ok(with("Mine", "my words"))).mount(&rig.server).await;
+    mount_columns(&rig.server).await;
+    rig.core.tasks().open("t1").await;
+    let patched = || requests_to(&rig.server, "PATCH", "/tasks/t1");
+
+    let theirs = rig.core.tasks().save_description("old words", "my words").await.unwrap();
+    assert_eq!(theirs.as_deref(), Some("their words\n"));
+    assert_eq!(rig.core.tasks().save_title("Old", "Mine").await.unwrap().as_deref(), Some("Theirs"));
+    assert!(patched().await.is_empty());
+
+    assert_eq!(rig.core.tasks().save_description("old words", "their words").await.unwrap(), None);
+    assert!(patched().await.is_empty());
+
+    assert_eq!(rig.core.tasks().save_description("their words", " my words ").await.unwrap(), None);
+    assert_eq!(rig.core.tasks().save_title("Theirs", "Mine\nalso").await.unwrap(), None);
+    assert_eq!(patched().await, [json!({ "description": "my words" }), json!({ "title": "Mine also" })]);
+    assert!(rig.core.tasks().save_title("Theirs", "  ").await.is_err());
 }

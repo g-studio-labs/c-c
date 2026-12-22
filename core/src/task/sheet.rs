@@ -13,6 +13,30 @@ use crate::mywork::{due_label, BoardStatus, DueLabel};
 use crate::session::Session;
 use crate::texts::{text, text_with, Locale};
 
+impl TaskSheet {
+    /// Las mismas fechas, dichas cortas (`brief_moment`): para un teléfono.
+    /// `detail` es el que la ficha cuenta y `now` la hora de quien mira.
+    pub fn shorten_dates(&mut self, detail: &TaskDetail, locale: Locale, now: chrono::NaiveDateTime) {
+        let brief = |instant: &str| {
+            chrono::DateTime::parse_from_rfc3339(instant)
+                .map(|at| crate::dates::brief_moment(locale, at.with_timezone(&chrono::Local).naive_local(), now))
+                .unwrap_or_default()
+        };
+        let said: std::collections::HashMap<&str, String> = detail.comments.iter().map(|c| (c.id.as_str(), brief(&c.created_at))).collect();
+        let when = |id: &str, long: &mut String| {
+            if let Some(short) = said.get(id) {
+                long.clone_from(short);
+            }
+        };
+        self.talk.iter_mut().chain(self.notes.iter_mut()).for_each(|c| when(&c.id, &mut c.when));
+        self.activity.iter_mut().for_each(|a| when(&a.id, &mut a.when));
+        if let (Some(signature), Some(who), Some(at)) = (self.handoff_signature.as_mut(), detail.handoff_by.as_deref(), detail.task.handoff_at.as_deref()) {
+            *signature = text_with(locale, "work:task.handoffBy", &[("who", who), ("when", &brief(at))]);
+        }
+        self.updated = text_with(locale, "work:task.updated", &[("when", &brief(&detail.task.updated_at))]);
+    }
+}
+
 /// Una nota de agente: lo que un agente anotó con el token de alguien. Va
 /// aparte de la conversación (command-and-control-359). Una que se publicó
 /// para el cliente ya es conversación, y una línea de sistema nunca lo fue.
@@ -433,8 +457,8 @@ impl super::TaskState {
 
 impl Tasks {
     /// Comenta en la tarea abierta. `internal` es «que el cliente no lo lea»,
-    /// y sólo viaja donde un cliente podría leerlo: en una tarea del equipo
-    /// todo es interno ya, y lo decide el servidor.
+    /// y viaja siempre que se pide, aunque el detalle no haya llegado: sin
+    /// visibilidad el servidor lo publica.
     ///
     /// Un comentario en blanco no se manda.
     pub async fn say(&self, body: &str, internal: bool) -> Result<(), crate::ApiError> {
@@ -442,8 +466,7 @@ impl Tasks {
         if !says_something(body) {
             return Err(super::refused("empty-comment", "A comment needs some text"));
         }
-        let to_the_client = self.state().detail.as_ref().is_some_and(client_reads);
-        self.add_comment(body, (to_the_client && internal).then_some("internal")).await
+        self.add_comment(body, internal.then_some("internal")).await
     }
 
     /// Comenta y registra una decisión en un gesto («Registrar una decisión»
@@ -454,8 +477,7 @@ impl Tasks {
             return Err(super::refused("empty-comment", "A comment needs some text"));
         }
         let decision = draft.payload()?;
-        let to_the_client = self.state().detail.as_ref().is_some_and(client_reads);
-        self.add_comment_with(body, (to_the_client && internal).then_some("internal"), Some(decision)).await
+        self.add_comment_with(body, internal.then_some("internal"), Some(decision)).await
     }
 
     /// El detalle de la tarea abierta, dicho; `None` mientras no ha llegado.
@@ -582,6 +604,37 @@ mod tests {
         detail["parent"] = Value::Null;
         let sheet = sheet_of(detail, json!([]));
         assert_eq!((sheet.status, sheet.parent_id), (None, None));
+    }
+
+    /// Roturas que atrapa: dejar una de las fechas larga (comentario, nota,
+    /// actividad, firma o pie) al acortarlas.
+    #[test]
+    fn the_dates_of_a_sheet_can_be_shortened_all_at_once() {
+        let mut detail = contract();
+        let at = |c: &mut Value| c["createdAt"] = json!("2026-03-05T12:00:00Z");
+        detail["comments"] = json!([
+            comment("said", at),
+            comment("note", |c| {
+                at(c);
+                c["via"] = json!("mcp");
+            }),
+            comment("line", |c| {
+                at(c);
+                c["kind"] = json!("system");
+            }),
+        ]);
+        detail["task"]["updatedAt"] = json!("2026-03-06T12:00:00Z");
+        detail["task"]["handoffAt"] = json!("2026-03-07T12:00:00Z");
+        let mut sheet = sheet_of(detail.clone(), json!([]));
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 9, 1).unwrap().and_hms_opt(0, 0, 0).unwrap();
+
+        sheet.shorten_dates(&serde_json::from_value(detail).unwrap(), Locale::Es, now);
+
+        let said: Vec<&str> = sheet.talk.iter().chain(&sheet.notes).map(|c| c.when.as_str()).chain(sheet.activity.iter().map(|a| a.when.as_str())).collect();
+        assert!(!sheet.talk.is_empty() && !sheet.notes.is_empty() && !sheet.activity.is_empty());
+        assert!(said.iter().all(|when| *when == "5 mar"), "{said:?}");
+        assert_eq!(sheet.updated, "Actualizada el 6 mar");
+        assert_eq!(sheet.handoff_signature.as_deref(), Some("Ana Pérez, 7 mar"));
     }
 
     /// De qué depende sale por su referencia, o por su título si no tiene, y

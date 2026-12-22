@@ -16,7 +16,9 @@ use crate::error::ApiError;
 /// Por debajo de los 60 s a los que un servidor o un proxy suele cerrar un
 /// socket ocioso: lo retiramos nosotros antes de que lo retiren a nuestra
 /// espalda.
+#[cfg(not(target_arch = "wasm32"))]
 const POOL_IDLE: Duration = Duration::from_secs(30);
+#[cfg(not(target_arch = "wasm32"))]
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Una petición ya resuelta: URL entera y cabeceras puestas.
@@ -42,6 +44,7 @@ pub struct Reply {
 
 /// El cliente con su pool. Uno por proceso: construir uno por llamada tira el
 /// keep-alive entero.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn new_client() -> Result<reqwest::Client, ApiError> {
     reqwest::Client::builder()
         .pool_idle_timeout(POOL_IDLE)
@@ -51,6 +54,84 @@ pub fn new_client() -> Result<reqwest::Client, ApiError> {
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| ApiError::Network(e.to_string()))
+}
+
+/// In a browser the pool, the connection and redirects belong to `fetch`,
+/// and none of them can be set. The deadline of each request still is ours.
+#[cfg(target_arch = "wasm32")]
+pub fn new_client() -> Result<reqwest::Client, ApiError> {
+    reqwest::Client::builder().build().map_err(|e| ApiError::Network(e.to_string()))
+}
+
+/// Why a request never got an answer.
+fn unreachable(error: reqwest::Error) -> ApiError {
+    // `fetch` does not say which part failed: no answer is all it tells.
+    #[cfg(target_arch = "wasm32")]
+    let no_connection = error.is_request();
+    #[cfg(not(target_arch = "wasm32"))]
+    let no_connection = error.is_connect();
+    ApiError::Network(if error.is_timeout() {
+        "timed out".to_string()
+    } else if no_connection {
+        "could not connect".to_string()
+    } else {
+        error.to_string()
+    })
+}
+
+/// A body as it arrives, piece by piece. Dropping it cuts the connection.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct Chunks(reqwest::Response);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Chunks {
+    pub(crate) fn of(response: reqwest::Response) -> Self {
+        Self(response)
+    }
+
+    /// `None` when the body ended.
+    pub(crate) async fn next(&mut self) -> reqwest::Result<Option<impl AsRef<[u8]>>> {
+        self.0.chunk().await
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) struct Chunks(std::pin::Pin<Box<dyn futures_core::Stream<Item = reqwest::Result<bytes::Bytes>>>>);
+
+#[cfg(target_arch = "wasm32")]
+impl Chunks {
+    pub(crate) fn of(response: reqwest::Response) -> Self {
+        Self(Box::pin(response.bytes_stream()))
+    }
+
+    pub(crate) async fn next(&mut self) -> reqwest::Result<Option<impl AsRef<[u8]>>> {
+        std::future::poll_fn(|cx| self.0.as_mut().poll_next(cx)).await.transpose()
+    }
+}
+
+/// Opens the event stream. It has no deadline as a whole: it lives as long as
+/// it lives, and whoever reads it watches the silence.
+pub(crate) async fn open_events(client: &reqwest::Client, url: &str, token: &str, headers_within: Duration) -> Result<reqwest::Response, String> {
+    let opening = client
+        .get(url)
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Accept", "text/event-stream");
+    // Firefox pone en fila una segunda petición igual hasta que acaba la
+    // primera cuando la respuesta se puede guardar (`no-cache`), y un stream no
+    // acaba: sólo la primera pestaña recibía eventos.
+    #[cfg(target_arch = "wasm32")]
+    let opening = opening.fetch_cache_no_store();
+    let opening = opening.send();
+    // Natively a dead host is cut by `CONNECT_TIMEOUT`. `fetch` has no such
+    // thing and would wait forever.
+    #[cfg(target_arch = "wasm32")]
+    let opening = async { crate::rt::timeout(headers_within, opening).await.map_err(|_| "timed out".to_string())?.map_err(|e| e.to_string()) };
+    #[cfg(not(target_arch = "wasm32"))]
+    let opening = async {
+        let _ = headers_within;
+        opening.await.map_err(|e| e.to_string())
+    };
+    opening.await
 }
 
 pub async fn send(client: &reqwest::Client, request: Request) -> Result<Reply, ApiError> {
@@ -69,15 +150,7 @@ pub async fn send(client: &reqwest::Client, request: Request) -> Result<Reply, A
         builder = builder.body(body);
     }
 
-    let response = builder.send().await.map_err(|e| {
-        ApiError::Network(if e.is_timeout() {
-            "timed out".to_string()
-        } else if e.is_connect() {
-            "could not connect".to_string()
-        } else {
-            e.to_string()
-        })
-    })?;
+    let response = builder.send().await.map_err(unreachable)?;
 
     let status = response.status().as_u16();
     let body = response
@@ -116,9 +189,7 @@ pub async fn send_raw(client: &reqwest::Client, request: RawRequest) -> Result<R
     if let Some(body) = request.body {
         builder = builder.body(body);
     }
-    let response = builder.send().await.map_err(|e| {
-        ApiError::Network(if e.is_timeout() { "timed out".to_string() } else if e.is_connect() { "could not connect".to_string() } else { e.to_string() })
-    })?;
+    let response = builder.send().await.map_err(unreachable)?;
     let status = response.status().as_u16();
     let body = response.bytes().await.map_err(|e| ApiError::Network(format!("response body: {e}")))?;
     Ok(RawReply { status, body: body.to_vec() })
@@ -132,6 +203,7 @@ pub async fn send_raw(client: &reqwest::Client, request: RawRequest) -> Result<R
 /// no es el plazo de toda la descarga sino el de cada espera (la cabecera y
 /// cada trozo): un plazo total cortaría una grabación grande en una red
 /// lenta que sigue llegando.
+#[cfg(not(target_arch = "wasm32"))]
 pub async fn receive_to_file(client: &reqwest::Client, request: RawRequest, file: &std::path::Path) -> Result<RawReply, ApiError> {
     use std::io::Write as _;
 
@@ -140,24 +212,28 @@ pub async fn receive_to_file(client: &reqwest::Client, request: RawRequest, file
         builder = builder.header(name, value);
     }
     let stalled = || ApiError::Network("timed out".to_string());
-    let response = tokio::time::timeout(request.timeout, builder.send()).await.map_err(|_| stalled())?.map_err(|e| {
-        ApiError::Network(if e.is_timeout() { "timed out".to_string() } else if e.is_connect() { "could not connect".to_string() } else { e.to_string() })
-    })?;
+    let response = crate::rt::timeout(request.timeout, builder.send()).await.map_err(|_| stalled())?.map_err(unreachable)?;
     let status = response.status().as_u16();
     if status >= 400 {
-        let body = tokio::time::timeout(request.timeout, response.bytes()).await.map_err(|_| stalled())?.map_err(|e| ApiError::Network(format!("response body: {e}")))?;
+        let body = crate::rt::timeout(request.timeout, response.bytes()).await.map_err(|_| stalled())?.map_err(|e| ApiError::Network(format!("response body: {e}")))?;
         return Ok(RawReply { status, body: body.to_vec() });
     }
     let local = |e: std::io::Error| ApiError::Storage(e.to_string());
     let mut out = std::fs::File::create(file).map_err(local)?;
-    let mut response = response;
-    while let Some(chunk) = tokio::time::timeout(request.timeout, response.chunk()).await.map_err(|_| stalled())?.map_err(|e| ApiError::Network(format!("response body: {e}")))? {
-        out.write_all(&chunk).map_err(local)?;
+    let mut chunks = Chunks::of(response);
+    while let Some(chunk) = crate::rt::timeout(request.timeout, chunks.next()).await.map_err(|_| stalled())?.map_err(|e| ApiError::Network(format!("response body: {e}")))? {
+        out.write_all(chunk.as_ref()).map_err(local)?;
     }
     // A disco antes de que quien llama le ponga el nombre final: un apagón
     // justo después no deja un fichero con su nombre y sin sus bytes.
     out.sync_all().map_err(local)?;
     Ok(RawReply { status, body: Vec::new() })
+}
+
+/// A browser has no files: refused before asking for a single byte.
+#[cfg(target_arch = "wasm32")]
+pub async fn receive_to_file(_: &reqwest::Client, _: RawRequest, _: &std::path::Path) -> Result<RawReply, ApiError> {
+    Err(ApiError::Storage("there are no files in a browser".into()))
 }
 
 /// Streams a GET response via chunks and stops as soon as `max_bytes` have
@@ -172,18 +248,10 @@ pub async fn receive_bounded(
         builder = builder.header(name, value);
     }
     let stalled = || ApiError::Network("timed out".to_string());
-    let response = tokio::time::timeout(request.timeout, builder.send())
+    let response = crate::rt::timeout(request.timeout, builder.send())
         .await
         .map_err(|_| stalled())?
-        .map_err(|e| {
-            ApiError::Network(if e.is_timeout() {
-                "timed out".to_string()
-            } else if e.is_connect() {
-                "could not connect".to_string()
-            } else {
-                e.to_string()
-            })
-        })?;
+        .map_err(unreachable)?;
 
     let status = response.status().as_u16();
     let cap = if status >= 400 {
@@ -192,15 +260,16 @@ pub async fn receive_bounded(
         max_bytes
     };
     let mut body = Vec::with_capacity(cap.min(64 * 1024));
-    let mut response = response;
+    let mut chunks = Chunks::of(response);
     while body.len() < cap {
-        let Some(chunk) = tokio::time::timeout(request.timeout, response.chunk())
+        let Some(chunk) = crate::rt::timeout(request.timeout, chunks.next())
             .await
             .map_err(|_| stalled())?
             .map_err(|e| ApiError::Network(format!("response body: {e}")))?
         else {
             break;
         };
+        let chunk = chunk.as_ref();
         let remaining = cap - body.len();
         let take = chunk.len().min(remaining);
         body.extend_from_slice(&chunk[..take]);

@@ -43,13 +43,14 @@
 //! lo cuenta igual.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::comms::Conversation;
 use crate::comms_wire::{ChatLatest, ChatMessageEvent, DmMessageEvent, DmSummary};
+use crate::rt::Instant;
 use crate::stream::ServerEvent;
 use crate::texts::{text, text_with, Locale};
 use crate::Core;
@@ -275,13 +276,13 @@ pub struct Notices {
 
 impl Core {
     pub fn notices(&self) -> Notices {
-        Notices { core: self.clone() }
+        Notices { core: self.seated() }
     }
 }
 
 impl Notices {
     fn data(&self) -> std::sync::MutexGuard<'_, NoticeData> {
-        self.core.inner.notices.lock().expect("notices lock")
+        self.core.own().notices.lock().expect("notices lock")
     }
 
     /// Si ya sabe qué es avanzar en los canales y en los directos, y no le
@@ -423,7 +424,7 @@ impl Notices {
             fresh
         };
         for announcement in fresh {
-            self.core.inner.listener.announce(announcement);
+            self.core.tell(|to| to.announce(announcement));
             self.data().announcing -= 1;
         }
     }
@@ -454,7 +455,7 @@ impl Notices {
         // Quien pinta puede no haber dicho aún que se salió de comunicación.
         self.core.chat().follow().await;
         let settled = self.core.chat().is_settled(&target.conversation);
-        let after = self.core.inner.chat_reads.load(std::sync::atomic::Ordering::SeqCst);
+        let after = self.core.own().chat_reads.load(std::sync::atomic::Ordering::SeqCst);
         let focus = target.message_id.map(|id| Focus { conversation: target.conversation.clone(), id, after, ready: settled });
         self.data().focus = focus;
         let chosen = comms.select(target.conversation);
@@ -500,11 +501,6 @@ impl Notices {
     pub fn clear_focus(&self) {
         self.data().focus = None;
         self.core.chat().publish();
-    }
-
-    /// Al salir: lo visto y lo que esperaba es de esa persona.
-    pub(crate) fn clear(&self) {
-        *self.data() = NoticeData::default();
     }
 }
 

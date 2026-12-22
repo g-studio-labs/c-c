@@ -71,6 +71,18 @@
     "spaceKeyInvalid": "Usa minúsculas, números y guiones, y empieza cada palabra con una letra (hasta {{max}} caracteres). «cac» no se puede."
   },
   "myWork": {
+    "byDate": {
+      "overdue": "Atrasadas",
+      "today": "Hoy",
+      "week": "Esta semana",
+      "later": "Después",
+      "none": "Sin fecha",
+      "finished": "Terminadas"
+    },
+    "grouping": {
+      "space": "Por espacio",
+      "date": "Por fecha"
+    },
     "title": "Mi trabajo",
     "lens": {
       "assigned": "Asignado a mí",
@@ -542,6 +554,7 @@
     "loadTheirsTitle": "¿Descartar tu texto y cargar el que hay guardado?",
     "overwriteTitle": "¿Guardar tu texto encima del que hay?",
     "overwriteWhy": "Lo que hay guardado ahora se sustituye por lo tuyo. La versión anterior queda en el historial.",
+    "createUnknown": "No sabemos si se creó; revisa la lista antes de guardar otra vez",
     "errCreatePage": "No se pudo crear la página",
     "pages": "Páginas",
     "home": "Portada",

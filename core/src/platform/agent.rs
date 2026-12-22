@@ -93,7 +93,7 @@ pub struct Agent {
 
 impl Core {
     pub fn agent(&self) -> Agent {
-        Agent { core: self.clone() }
+        Agent { core: self.seated() }
     }
 }
 
@@ -146,11 +146,6 @@ impl Agent {
             return Err(crate::session::server_error(&Reply { status, body }));
         }
         Ok(AgentStream { response, buffer: FrameBuffer::default(), ready: VecDeque::new() })
-    }
-
-    /// Tira los pases: son de quien sale.
-    pub(crate) fn clear(&self) {
-        self.passes().0.clear();
     }
 
     async fn open_stream(&self, server: &Server, path: &str) -> Result<reqwest::Response, ApiError> {
@@ -211,7 +206,7 @@ impl Agent {
     }
 
     fn passes(&self) -> std::sync::MutexGuard<'_, AgentPasses> {
-        self.core.inner.agent_passes.lock().expect("agent passes lock")
+        self.core.own().agent_passes.lock().expect("agent passes lock")
     }
 }
 

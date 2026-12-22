@@ -8,8 +8,44 @@
 use serde::{Deserialize, Serialize};
 
 use crate::docs::Docs;
-use crate::platform::IncidentSummary;
 use crate::texts::{text_with, Locale};
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct IncidentServerRef {
+    pub id: String,
+    pub name: String,
+}
+
+/// Lo que ya mordió en un servidor, sin cuerpo.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct IncidentSummary {
+    pub id: String,
+    pub title: String,
+    /// `open` o `fixed`.
+    pub status: String,
+    #[serde(default)]
+    pub servers: Vec<IncidentServerRef>,
+    #[serde(default)]
+    pub areas: Vec<String>,
+    pub recorded_at: String,
+    #[serde(default)]
+    pub fixed_at: Option<String>,
+}
+
+impl IncidentSummary {
+    pub fn is_open(&self) -> bool {
+        self.status == "open"
+    }
+
+    /// El día que cuenta: el del arreglo si lo hay.
+    pub fn when(&self) -> &str {
+        self.fixed_at.as_deref().unwrap_or(&self.recorded_at)
+    }
+}
 
 /// Un commit que arregla (o causó) un incidente.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

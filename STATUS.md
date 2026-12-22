@@ -13,6 +13,30 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**22-dic, cac en iOS** (command-and-control-727): `ios/` es la app en SwiftUI
+sobre la misma fachada, con lo mismo que Android: entrar, organizaciones, Mi
+trabajo con su búsqueda y sus ámbitos, y «Más». La sesión va en el llavero y no
+sale del teléfono. Probada en el simulador contra un servidor de mentira, no en
+un teléfono; sin firma ni publicar. `ios/scripts/build-core.sh` compila el core
+en una Mac, y las pruebas las corre `ios.yml`.
+
+**21-dic, el core en el teléfono** (command-and-control-726): `mobile/`
+(`cac-mobile`) exporta el core a Kotlin y Swift con UniFFI, y `android/` es la
+app en Compose con entrar, organizaciones y Mi trabajo. Probada en un emulador
+contra un servidor de mentira; sin publicar. Quién está dentro lo decide el core
+(ver la nota de abajo), sin regla propia en la fachada, y va sin el módulo de
+servidores. Si la sesión caduca con un documento o una nota a medio escribir,
+el texto espera en el proceso y vuelve sólo con esa persona. Las pruebas las
+corre `mobile.yml`.
+
+**21-dic, el core en el navegador** (command-and-control-725): `cac-core`
+compila y corre en wasm sin el módulo de servidores (feature `servers`), y
+`wasm/` (`cac-web`) lo expone con `wasm-bindgen`: sesión, organizaciones, «Mi
+trabajo», stream y un `request` genérico. La app de React todavía no lo usa: es
+la pieza siguiente. En la segunda vuelta, un solo concepto de quién está
+dentro (`core/src/person.rs`): al cambiar de persona se cambia todo su estado de
+una vez, y la web guarda la sesión donde la guardaba la app de React.
+
 **7-dic, los backlinks salen de `graph_links`** (command-and-control-685):
 «Referenciado desde» de una página ya no hace un `LIKE '%page=<id>%'` en cada
 lectura; lee las aristas de texto que se escriben al guardar. Las pestañas

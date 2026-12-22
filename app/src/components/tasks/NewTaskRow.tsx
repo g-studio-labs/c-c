@@ -80,12 +80,12 @@ export default function NewTaskRow({
       if (orgId && sp.orgId && sp.orgId !== orgId) continue;
       if (scope?.kind === "space" && sp.id !== scope.id) continue;
       for (const l of sp.lists) {
-        out.push({ id: l.id, label: `${sp.name} / ${l.name}`, channel: l.projectId });
+        out.push({ id: l.id, label: `${sp.name} / ${l.name}`, channel: l.projectId || sp.projectId });
       }
       const bajar = (fs: typeof sp.folders, prefijo: string) => {
         for (const f of fs) {
           for (const l of f.lists) {
-            out.push({ id: l.id, label: `${prefijo} / ${f.name} / ${l.name}`, channel: l.projectId });
+            out.push({ id: l.id, label: `${prefijo} / ${f.name} / ${l.name}`, channel: l.projectId || sp.projectId });
           }
           bajar(f.folders ?? [], `${prefijo} / ${f.name}`);
         }

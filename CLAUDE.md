@@ -232,6 +232,37 @@ añades un sitio nuevo al que la app hable o del que cargue, añádelo ahí y en
 prueba, y pruébalo con la app abierta, no sólo con vitest.
 → Guardián: `app/src/lib/desktop-csp.test.ts`.
 
+**Lo de quien está dentro vive en `Person`, no en `Inner`** (`core/src/person.rs`).
+Al cambiar de persona (salir, caducar, entrar otra, también desde otra pestaña)
+se cambia la `Person` entera, y cada manejador (`my_work()`, `docs()`…) queda
+atado a la de cuando se pidió: una respuesta tardía escribe en la que ya nadie
+mira. Por eso un manejador no se guarda de una sesión a otra, y un trabajo de
+varios pasos empieza por `self.seated()`. La sesión de la web se guarda en el
+mismo sitio y con la misma forma que la app de React (`cac-auth`), para poder
+publicar y volver atrás sin dos dueños del mismo refresh.
+La excepción es lo que se escribía cuando la sesión caducó
+(`core/src/kept_writing.rs`): un documento o una nota sin guardar esperan en el
+proceso, fuera de `Person`, y sólo los recibe la misma persona al volver.
+→ Guardianes: `person::tests` (tres), `core/tests/shared_session.rs`
+(`nothing_of_who_left_stays`, `nothing_asked_for_who_left_arrives_later`) y
+`wasm/tests/browser.rs`
+(`the_session_survives_publishing_going_back_and_publishing_again`); y para lo escrito,
+`an_expired_session_keeps_the_document_for_whoever_was_writing_it` y
+`an_expired_session_keeps_the_note_for_whoever_was_writing_it`.
+
+**En el navegador, compilar no es funcionar.** `core/` corre también en wasm
+(`wasm/`, crate `cac-web`). `tokio::spawn`, `tokio::time` y
+`std::time::Instant::now()` compilan para wasm y revientan al llamarlas, así
+que el core sólo llega a ellos por `core/src/rt.rs`. Y dos pestañas son dos
+cores sobre el mismo `localStorage`: renuevan de una en una (Web Locks) y releen
+lo guardado antes de gastar un refresh (`Storage::shared`,
+`Core::follow_storage`). El módulo de servidores no va en la web: es la feature
+`servers` del core, encendida por defecto.
+→ Guardianes: `rt::tests::the_core_only_reaches_the_runtime_through_here`,
+`core/tests/shared_session.rs`, `wasm/tests/browser.rs` y `wasm/tests/tabs.mjs`
+(dos pestañas de verdad). Se corren con `wasm/run-tests.sh`; con el `.wasm`
+compilado en la caja, `wasm/build.sh --bind` y `run-tests.sh <browser.wasm>`.
+
 **Un contenedor que se llena a mano no puede tener hijos de React.** El visor
 de PDF dibujaba las páginas en el mismo `<div>` donde React ponía «Cargando…»;
 al vaciarlo se llevaba ese `<p>` y React fallaba después con
@@ -248,12 +279,13 @@ Corren **por delante** de lo que publican, así que rojo no sale:
 | Workflow | Qué corre | Qué frena |
 |---|---|---|
 | `backend.yml` | `go test` con Postgres 18 de verdad, con pgvector (sin la extensión, las pruebas de vectores fallan) | el despliegue a producción (#38) |
-| `app.yml` | tipos, eslint, la suite **bajo las tres zonas**, y `cargo test` del core (`core/`) | la release: `app-release.yml` lo llama antes de compilar (#69) |
+| `app.yml` | tipos, eslint, la suite **bajo las tres zonas**, `cargo test` del core (`core/`), y el core en un Chrome sin ventana (`wasm/`) | la release: `app-release.yml` lo llama antes de compilar (#69) |
 | `transcriber.yml` | `pytest` | la imagen del worker |
 | `embedder.yml` | `pytest` con el modelo fijado (bajado y comprobado por sha, `EMBED_REQUIRE_MODEL=1`: sin él falla, no salta) | la imagen del servicio de embeddings y su despliegue en gstd |
 | `swarm-manage.yml` | `go test` del agente | su imagen (`:vN` desde `swarm-manage/VERSION`) |
 | `desktop-platforms.yml` | `cargo test` del motor de voz (`voice/`) y la nativa enlazada con él y arrancada (`--version`), en macOS y Windows; sólo al tocar la nativa, la voz o el core | nada: es aviso (la release del escritorio no lo llama) |
 | `mcp.yml` | `cargo test` (incluye el script de instalar, corrido de verdad), el binario `cac-mcp` en release mirando con `ldd` que no enlaza interfaz, y el mismo binario estático con musl | la release del MCP: `mcp-release.yml` lo llama antes de compilar |
+| `mobile.yml` | la fachada del teléfono (`mobile/`): sus pruebas y los bindings de Kotlin y Swift; y `android/`: compila el APK de debug sobre ellos y corre sus pruebas sin emulador (las de `androidTest` se corren a mano). Sólo si cambian `core/`, `mobile/` o `android/` | nada todavía: no hay release del teléfono |
 
 Al encender cada una salió algo que llevaba tiempo escondido: una prueba del
 backend roja desde hacía meses, y en la app un error huérfano de tiptap que hacía

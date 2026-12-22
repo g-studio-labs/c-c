@@ -21,12 +21,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::time::Instant;
 
 use crate::error::ApiError;
+use crate::pkce::{pkce_pair, random_state};
+use crate::rt::{self, TimerInstant as Instant};
 use crate::session::{unwrap_data, AuthData, Session};
 use crate::texts::{text, Locale};
 use crate::Core;
@@ -46,44 +46,6 @@ const CONNECTION_TIMEOUT: Duration = Duration::from_secs(5);
 /// aceptar hasta que alguna acabe: nadie puede llenar la memoria abriendo
 /// sockets.
 const MAX_OPEN_VISITS: usize = 16;
-
-const BASE64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-
-/// Base64url sin relleno (RFC 4648 §5), como `base64.RawURLEncoding` de Go.
-fn base64url(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let n = chunk.iter().enumerate().fold(0u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
-        let chars = chunk.len() + 1;
-        for i in 0..chars {
-            out.push(BASE64URL[((n >> (18 - 6 * i)) & 63) as usize] as char);
-        }
-    }
-    out
-}
-
-fn random_token() -> String {
-    let mut bytes = [0u8; 32];
-    getrandom::getrandom(&mut bytes).expect("el sistema no da aleatorios");
-    base64url(&bytes)
-}
-
-/// `BASE64URL(SHA256(verifier))`, el método S256 (RFC 7636 §4.2).
-pub fn challenge_of(verifier: &str) -> String {
-    base64url(&Sha256::digest(verifier.as_bytes()))
-}
-
-/// Un verifier (32 bytes aleatorios: 43 caracteres) y su challenge.
-pub fn pkce_pair() -> (String, String) {
-    let verifier = random_token();
-    let challenge = challenge_of(&verifier);
-    (verifier, challenge)
-}
-
-/// El `state`: lo genera la app, el servidor lo devuelve y la app lo compara.
-pub fn random_state() -> String {
-    random_token()
-}
 
 /// Igualdad sin cortar en el primer byte distinto.
 fn same(a: &str, b: &str) -> bool {
@@ -149,7 +111,7 @@ impl Loopback {
         let Loopback { listener, done_page, .. } = self;
         let page: Arc<str> = done_page.into();
         let state: Arc<str> = state.into();
-        let mut visits = tokio::task::JoinSet::new();
+        let mut visits = rt::JoinSet::new();
         loop {
             tokio::select! {
                 Some(done) = visits.join_next(), if !visits.is_empty() => {
@@ -160,9 +122,9 @@ impl Loopback {
                 accepted = listener.accept(), if visits.len() < MAX_OPEN_VISITS => {
                     let (stream, _) = accepted.map_err(|error| LoopbackError::Io(error.to_string()))?;
                     let (page, state) = (page.clone(), state.clone());
-                    visits.spawn(async move { tokio::time::timeout(CONNECTION_TIMEOUT, visit(stream, &state, &page)).await });
+                    visits.spawn(async move { rt::timeout(CONNECTION_TIMEOUT, visit(stream, &state, &page)).await });
                 }
-                _ = tokio::time::sleep_until(deadline) => return Err(LoopbackError::Expired),
+                _ = rt::sleep_until(deadline) => return Err(LoopbackError::Expired),
             }
         }
     }
@@ -412,40 +374,6 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// El vector de RFC 7636 (apéndice B). **El mismo que
-    /// `RFC7636Verifier` / `RFC7636Challenge` del backend**
-    /// (`domain/desktop_sign_in_test.go`): si cambia uno, cambia el otro.
-    ///
-    /// Rotura que atrapa: base64 con relleno o con `+/`, o un SHA mal hecho:
-    /// el servidor rechazaría cada canje.
-    #[test]
-    fn pkce_matches_the_rfc_vector() {
-        assert_eq!(challenge_of("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
-    }
-
-    #[test]
-    fn base64url_has_no_padding() {
-        assert_eq!(base64url(b""), "");
-        assert_eq!(base64url(b"f"), "Zg");
-        assert_eq!(base64url(b"fo"), "Zm8");
-        assert_eq!(base64url(b"foo"), "Zm9v");
-        assert_eq!(base64url(&[0xfb, 0xff]), "-_8");
-    }
-
-    /// Rotura que atrapa: un verifier que el servidor no acepta (largo o
-    /// alfabeto de RFC 7636 §4.1) o uno fijo.
-    #[test]
-    fn a_verifier_is_43_url_safe_chars_and_never_repeats() {
-        let (first, challenge) = pkce_pair();
-        let (second, _) = pkce_pair();
-        assert_eq!(first.len(), 43);
-        assert!(first.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'), "{first}");
-        assert_ne!(first, second);
-        assert_eq!(challenge, challenge_of(&first));
-        assert_eq!(random_state().len(), 43);
-        assert_ne!(random_state(), random_state());
-    }
 
     async fn get(port: u16, target: &str) -> std::io::Result<String> {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).await?;

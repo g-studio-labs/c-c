@@ -5,11 +5,15 @@
 //! aquí, y cada plataforma sólo pinta y aporta lo suyo del sistema. El diseño
 //! entero está en cac, en la página «Diseño · Core en Rust compartido».
 
+#[cfg(all(target_arch = "wasm32", feature = "servers"))]
+compile_error!("the servers module is not part of the web: build cac-core with default-features = false");
+
 #[cfg(feature = "uniffi")]
 uniffi::setup_scaffolding!();
 
 pub mod account;
 pub mod app_link;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod browser_sign_in;
 pub mod ansi;
 pub mod image_zoom;
@@ -17,6 +21,8 @@ pub mod call_card;
 pub mod channel_tabs;
 pub mod collections;
 pub mod chat;
+pub mod chat_agents;
+pub mod chat_drafts;
 pub mod comms;
 pub mod comms_text;
 pub mod comms_wire;
@@ -29,6 +35,7 @@ pub mod doc_header;
 pub mod doc_links;
 pub mod doc_manage;
 pub mod doc_pages;
+pub mod doc_point_panel;
 pub mod doc_reading;
 pub mod doc_points;
 pub mod doc_responses;
@@ -41,6 +48,8 @@ pub mod repo_docs;
 pub mod events;
 pub mod file_crash;
 pub mod goals;
+#[cfg(feature = "markdown")]
+pub mod markdown;
 pub mod message_to;
 pub mod mywork;
 pub mod nav;
@@ -62,12 +71,24 @@ pub mod org_meetings;
 pub mod orgs;
 pub mod live;
 pub mod overview;
+#[cfg(feature = "servers")]
 pub mod platform;
+#[cfg(not(feature = "servers"))]
+#[path = "platform_off.rs"]
+pub mod platform;
+pub(crate) mod person;
+mod drafts;
+mod saved_drafts;
+pub use drafts::CommentDraft;
+mod kept_writing;
+pub mod pkce;
 pub mod prefs;
 pub mod prose;
 pub mod request_links;
 pub mod requests;
+mod rt;
 pub mod search;
+#[cfg(feature = "servers")]
 pub mod server_summary;
 pub mod session;
 pub mod storage;
@@ -109,6 +130,8 @@ pub use chat::{
 };
 pub use collections::{add_node, blank_folder, blank_request, delete_node, duplicate_request, edit_request, format_size, new_node_id, pretty_json, rename_node, sends_body, status_tone, toggle_folder, tree_rows as collection_rows, CollectionDetail, CollectionMeta, KeyValue, Node as CollectionNode, RequestEdit, SaveQueue as CollectionSaveQueue, StatusTone, TreeRow as CollectionRow, METHODS as HTTP_METHODS};
 pub use call_card::{call_card, call_length, CallCard, CallFace, CallParticipant, CallSession};
+pub use chat_drafts::ChatDraft;
+pub use chat_agents::SeatedAgent;
 pub use channel_tabs::{
     call_title, channel_tabs, guest_link, local_moment, recording_duration, row_meta, recording_file_name, search_page, search_path, tab_path, CallInvite, CallOccupant, ChannelTab, ChannelTabs,
     ChatLinkItem, ChatMediaItem, PagedTab, Recording, RecordingPlace, RecordingPolicy, TabItem, TabPage, TabShows, CALL_TITLE_MAX, GUEST_TTLS, SEARCH_PAGE,
@@ -123,7 +146,7 @@ pub use comms_wire::{
     REACTION_EMOJIS, SYSTEM_KIND,
 };
 pub use counters::{count_badge, counted_label, rings_bell, Counters, CountersState, BELL_CAP, RAIL_CAP};
-pub use dates::{date_and_time, due_day, due_state, short_date, today_in, zone_hint, DueState};
+pub use dates::{brief_moment, date_and_time, due_day, due_state, short_date, today_in, zone_hint, DueState};
 pub use doc_edit::{close_window_question, doc_editor_side_by_side, DocAsk, DocConflict, DocEdit, DocEditError, DocEditWhat, DocLeave, SIDE_BY_SIDE_FROM};
 pub use doc_header::{changes_note_is_said, DocChangesRequested, DocHeader, DocInfo};
 pub use node_channel::{channel_inherited_from, delivering_into, free_projects, ChannelRules, OpenedChannel};
@@ -135,7 +158,9 @@ pub use doc_responses::{
     ShareOptions, ShareSees,
 };
 pub use doc_share::{share_spaces, shared_doc_link, shares_in_space, DocShare, DocShares, OrgDocShare, DOC_SHARE_TTLS, WAIT_CHUNK_SECONDS};
-pub use browser_sign_in::{challenge_of, pkce_pair, random_state, BrowserDevice, BrowserSignIn, Loopback, LoopbackError};
+pub use pkce::{challenge_of, pkce_pair, random_state};
+#[cfg(not(target_arch = "wasm32"))]
+pub use browser_sign_in::{BrowserDevice, BrowserSignIn, Loopback, LoopbackError};
 pub use app_link::{app_link, app_route, launch_landing, web_url, AppLink, Landing, LinkOpened};
 pub use doc_links::{doc_link, heading_slug, DocJump, DocLink, DocLinkFailure};
 pub use doc_pages::{DocBacklink, DocBacklinkRow, DocPage, DocPageCrumb, DocPageItem, DocPageLink, DocPageRow, DocPageView};
@@ -151,7 +176,7 @@ pub use error::ApiError;
 pub use events::{Listener, NoListener};
 pub use mywork::{
     can_drop, work_board, BoardAssignee, BoardCard, BoardColumn, BoardPr, BoardTag, BoardStatus, DropVerdict, BAD_TRANSITION, COLUMN_MISSING,
-    day_and_month, due_label, empty_reason, filter_options, in_scope, AssigneeOption, work_groups, DueLabel, FilterOptions, MyWork, MyWorkState, OpenTask,
+    agenda_groups, day_and_month, due_label, empty_reason, filter_options, in_scope, AssigneeOption, work_groups, DueLabel, FilterOptions, MyWork, MyWorkState, OpenTask,
     ScopeKind, TaskFilter, WorkGroup, WorkLens, WorkRow, WorkScope, NOBODY, PRIORITIES,
     today_refusal_phrase, today_sections, today_target, Brief, BriefCounts, BriefLine, BriefSections, TodayOpened, TodaySection, TodayTarget,
     TODAY_DOC_UNSAVED, TODAY_ORG_GONE,
@@ -177,6 +202,7 @@ pub use org_github::{
     bare_refs_enabled, docs_line, linkable_spaces, looks_like_repo, repo_suggestions, repo_visible, shown_repos, workflow_choices, GitHubInstallation, GitHubRepo, GitHubStatus, GitHubUnbound,
     RepoChange, RepoWorkflow,
 };
+#[cfg(feature = "servers")]
 pub use server_summary::{server_summary, ServerSummary};
 pub use org_basecamp::{assignable_members, ordered_projects, unmatched_people, BasecampAvailable, BasecampLinked, BasecampPerson, BasecampStatus};
 pub use telemetry_config::{form_errors as telemetry_form_errors, from_form as telemetry_from_form, leaf_paths as telemetry_leaf_paths, path_suggestions as telemetry_path_suggestions, to_form as telemetry_to_form, ConfigForm as TelemetryForm, FormError as TelemetryFormError, TelemetryConfig};
@@ -194,7 +220,7 @@ pub use org_meetings::{
     all_zones, zone_city, zone_groups, zone_label, zone_offset, ZoneGroups, ZoneOption, Freq, Meeting, MeetingDraft, MeetingForm, MeetingRoom, MeetingWhen, ALL_DAYS, WEEK_ORDER, WORKWEEK,
 };
 pub use orgs::{initials, org_hint, Organization, Orgs, OrgsState};
-pub use live::{handoff_line, live_card, pin_id_for, pin_link, LiveCard, LiveRow, PinCounts, PinKind, Pinned, WorkingClaim};
+pub use live::{handoff_line, live_card, pin_id_for, pin_link, LiveCard, LiveRow, PinCounts, PinKind, Pinned, WorkingClaim, status_label};
 pub use overview::{
     is_open_report, long_date, overview_view, Figure, InfraCard, Overview, OverviewList, OverviewReport, OverviewRow, OverviewState, OverviewView, UnreadCard, UnreadRow,
 };
@@ -202,17 +228,27 @@ pub use wall::{
     audience_label, audience_text, comment_meta, comments_label, edit_payload, post_detail_meta, post_meta, post_payload, NewPost, PostAudience, PostKind, Wall, WallComment, WallPermissions,
     WallAttachment, WallPost, WallState, POST_BODY_MAX, POST_COMMENT_MAX, POST_TITLE_MAX,
 };
+#[cfg(not(feature = "servers"))]
+pub use platform::{Server, ServerHealth, ServerKind};
+pub use incidents::{IncidentServerRef, IncidentSummary};
+#[cfg(feature = "servers")]
 pub use platform::{
-    agent_base, agent_update_outcome, platform_sections, server_edit_phrase, server_permissions, server_tab_label, server_tabs, servers_of, Agent, AgentAction, AgentIdentity, AgentInstallOutcome, AgentInstallPhase, AgentJob, AgentNote, AgentWait, AGENT_VERSION_LATEST, DeployableSummary, IncidentServerRef, IncidentSummary, ProvisioningRun, ServerOverview, ServerTab, AGENT_VERSION_DEPLOYS, AgentStream, Platform, PlatformSection, PlatformState, Server, ServerEditError, ServerField, ServerForm, ServerHealth, ServerKind, ServerPermissions,
+    agent_base, agent_update_outcome, platform_sections, server_edit_phrase, server_permissions, server_tab_label, server_tabs, servers_of, Agent, AgentAction, AgentIdentity, AgentInstallOutcome, AgentInstallPhase, AgentJob, AgentNote, AgentWait, AGENT_VERSION_LATEST, DeployableSummary, ProvisioningRun, ServerOverview, ServerTab, AGENT_VERSION_DEPLOYS, AgentStream, Platform, PlatformSection, PlatformState, Server, ServerEditError, ServerField, ServerForm, ServerHealth, ServerKind, ServerPermissions,
     AGENT_TIMEOUT, PASS_MARGIN, PROBE_TIMEOUT, filter_services, LogLine, LogStatus, ServiceHealth, ServiceLogs, ServiceReplicas, SwarmService, LOG_LINES_KEPT, cpu_load, format_bytes, mem_load, stats_view, cert_warns, cluster_status, days_until, route_links, workloads_failing_first, ClusterBadge, ClusterStatus, Integration, IntegrationForm, INTEGRATION_KINDS, K8sCert, K8sDatastore, K8sGateway, K8sHealth, K8sHub, K8sNode, K8sRoute, K8sRoutes, K8sWorkload, CERT_WARN_DAYS, ContainerStats, Load, StatsColumn, StatsSort, StatsView, SwarmNode,
     append_rows, env_import_rows, env_of, envs_in, label_to_name, merge_build_args, ref_problems, valid_secret_name, valid_secret_ref, RefProblem, SecretRefRow, SecretRotation, SecretUsage, SecretsState,
     commit_pick, infer_owner_repo, repo_of_deployable, CommitPick, CommitRow, ci_notice_step, guess_environment, is_sha, repo_from_image, runs_commit, short_ref, short_service_name, uses_short_sha, CiKey, CiNotify, DeployStatus, Deployable, DeployableSettings, Deployment, DeploysState, ImageBuild, NewDeployable, RepoCommit, AGENT_VERSION_BUILDS, AGENT_VERSION_MIGRATES, LIST_PREVIEW, SECRETS_ENTRYPOINT_SNIPPET,
 };
+#[cfg(feature = "servers")]
 pub use platform::activity::*;
+#[cfg(feature = "servers")]
 pub use platform::users::*;
+#[cfg(feature = "servers")]
 pub use platform::diagnostics::*;
+#[cfg(feature = "servers")]
 pub use platform::provision::*;
+#[cfg(feature = "servers")]
 pub use platform::provision_run::*;
+#[cfg(feature = "servers")]
 pub use platform::{detect_databases, is_age_public_key, Backup, BackupEngine, BackupKind, BackupRecipient, BackupStatus, BackupTarget, BackupTargetForm, BackupsState, BackupsStatus, DetectedDatabase, DEFAULT_BACKUP_TIMEZONE};
 pub use ansi::{ansi_spans, AnsiColor, AnsiSpan};
 pub use prose::prose_for_painting;
@@ -222,16 +258,16 @@ pub use requests::{
     RequestTask, Requests, RequestsElsewhere, RequestsState, Screenshot,
 };
 pub use prefs::{first_spoken, folds_panel, is_dark, mutes_call, opens_note_search, opens_search, rail_slot, unread_step, shortcut_text, KeysHeld, ThemePreference, WorkLayout};
-pub use session::Session;
+pub use session::{Session, SESSION_KEY};
 pub use tree::{
     can_edit_tree, clean_node_name, clean_space_key, MAX_SPACE_KEY, SPACE_COLORS, delete_notice, drop_body, find_list, list_step_body, node_menu, space_choices, tree_edit_phrase, DeleteNotice, DropWhere, NodeAction, TreeEditError, MAX_NODE_NAME,
 };
 pub use tree::{doc_key, find_folder, list_pinned_line, folder_list_ids, node_name, DocMark, FolderTree, ListSummary, SpacePerson, SpaceTree, Tree, TreeState};
 pub use tree_rows::{filter_tree, tree_rows, tree_rows_matching, TreeRow};
-pub use storage::{FileStorage, Storage};
+pub use storage::{FileStorage, RefreshTurn, RefreshTurnFuture, SharedStorage, Storage};
 pub use stream::{backoff, parse_frame, Connection, ConnectionState, FrameBuffer, ServerEvent, Stream};
 pub use task::{
-    can_transition, canonical_priority, canonical_status, clean_verdict_block, due_instant, flow_for, new_task_body, open_subtasks_block, patch_body,
+    can_transition, canonical_priority, canonical_status, is_finished, clean_verdict_block, due_instant, flow_for, new_task_body, open_subtasks_block, patch_body,
     status_refusal, status_refusal_phrase, NEEDS_CLEAN_VERDICT, SUBTASKS_OPEN,
     AgentSignature, CommentAuthor, DecisionRef, DocPageHit, DueChange, Flow, GitSummary, NewTask, OutboundMessage, ReleaseRef, StatusOption, Task,
     TaskAttachment, TaskBlocker, TaskCard, TaskComment, TaskDetail, TaskDocPage, TaskGitLink, TaskGitLinks, TaskPatch,
@@ -254,13 +290,13 @@ pub use task::{
     remove_doc_page_link, safe_external_url, sheet_doc_pages, sheet_outbound_messages, SheetDocPage, SheetOutboundMessage,
 };
 pub use task::{reaches_no_one, decision_href, describe_agent, reported_rows, sheet_decisions, telemetry_view, ReportedRow, SheetDecision, TelemetryLine, TelemetryView, can_change_comment, is_agent_note, says_something, task_sheet, task_sheet_with_access, SheetActivity, SheetBlocker, SheetComment, SheetFile, SheetSubtask, SheetTag, StatusChoice, TaskSheet};
-pub use texts::{error_key, error_phrase, pick_locale, strip_tags, text, text_count, text_count_unit, text_with, Locale};
+pub use texts::{error_key, error_phrase, pick_locale, send_phrase, strip_tags, text, text_count, text_count_unit, text_with, Locale};
 pub use transport::Reply;
 pub use ring_tone::{render_ring, ring_cycle, RingTone};
 pub use call_chat::{chat_space, chat_tabs, has_chat, shown_tab, CallChat, CallChatTab, CallMessage};
 pub use call_meeting::{is_guest_identity, MovedInvite};
 pub use call_lobby::{lobbies_for, GuestKnock, MeetingLobby, WaitingGuest};
-pub use call_recording::{already_started_phrase, can_record, consent_question, name_in_room, recording_banner_shown, recording_error_phrase, started_notice, stop_question, ConsentQuestion, RecordingNote, StopQuestion};
+pub use call_recording::{already_started_phrase, can_record, consent_question, name_in_room, recording_banner_shown, recording_error_phrase, room_metadata_event, started_notice, stop_question, ConsentQuestion, RecordingNote, StopQuestion};
 pub use voice_report::{AudioDraft, AudioSnapshot, InputFormatSnapshot};
 pub use voice_ring::{ring_clock, ring_tone_now};
 pub use voice::{
@@ -287,6 +323,9 @@ pub struct Config {
     /// Cuánto silencio aguanta el stream de eventos antes de darlo por
     /// muerto. El servidor manda un ping cada 25 s: dos sin llegar.
     pub stream_silence: Duration,
+    /// How long to wait for another tab to finish renewing the session before
+    /// going ahead without it: see `Core::refresh`.
+    pub refresh_turn_wait: Duration,
     /// La primera espera antes de reintentar el stream; crece hasta treinta
     /// veces esto.
     pub stream_backoff: Duration,
@@ -309,6 +348,8 @@ pub struct Config {
     pub browser_sign_in_for: Duration,
     /// Poll interval for provisioning requests while the Provisioning tab is open.
     pub provision_poll_every: Duration,
+    /// Cuánto se agrupan las teclas antes de guardar un borrador en disco.
+    pub draft_save_every: Duration,
 }
 
 impl Config {
@@ -319,6 +360,7 @@ impl Config {
             request_timeout: Duration::from_secs(12),
             doc_fresh_for: Duration::from_secs(5),
             stream_silence: Duration::from_secs(60),
+            refresh_turn_wait: Duration::from_secs(5),
             stream_backoff: Duration::from_secs(1),
             stream_grace: Duration::from_secs(45),
             voice_presence_every: Duration::from_secs(15),
@@ -326,6 +368,7 @@ impl Config {
             stats_every: Duration::from_secs(5),
             browser_sign_in_for: Duration::from_secs(10 * 60),
             provision_poll_every: Duration::from_secs(5),
+            draft_save_every: Duration::from_secs(1),
         }
     }
 }
@@ -335,93 +378,30 @@ impl Config {
 #[derive(Clone)]
 pub struct Core {
     pub(crate) inner: Arc<Inner>,
+    /// Whose work this clone is for: see `Core::seated`. The one an app holds
+    /// is nobody's, and follows whoever is in.
+    pub(crate) tied: Option<Arc<person::Person>>,
 }
 
+/// What belongs to this process, whoever is in. What belongs to them goes in
+/// [`person::Person`].
 pub(crate) struct Inner {
     pub(crate) config: Config,
     pub(crate) http: reqwest::Client,
     pub(crate) storage: Arc<dyn Storage>,
     pub(crate) listener: Arc<dyn Listener>,
-    pub(crate) held: Mutex<Option<session::Held>>,
-    /// El turno para renovar la sesión: ver `Core::refresh`.
-    pub(crate) refreshing: tokio::sync::Mutex<()>,
-    pub(crate) my_work: Mutex<MyWorkState>,
-    /// On which local day the brief was last asked for, and whose the brief
-    /// on hand is: see `MyWork::load_brief`.
-    pub(crate) brief_asked_on: Mutex<Option<chrono::NaiveDate>>,
-    pub(crate) brief_owner: Mutex<Option<String>>,
-    pub(crate) orgs: Mutex<OrgsState>,
-    pub(crate) org_skills: Mutex<org_skills::OrgSkillsState>,
-    pub(crate) org_skills_turn: std::sync::atomic::AtomicU64,
-    pub(crate) org_skills_detail_turn: std::sync::atomic::AtomicU64,
-    pub(crate) tree: Mutex<TreeState>,
-    pub(crate) docs: Mutex<DocsState>,
-    pub(crate) notes: Mutex<notes::NotesData>,
-    /// Cuándo se leyó del servidor el documento abierto: ver
-    /// `Docs::came_back`.
-    pub(crate) doc_read_at: Mutex<Option<std::time::Instant>>,
-    /// Cuántos guardados de documentación han salido bien: una lectura que
-    /// se pidió antes de uno y llega después trae lo de antes, y no cuenta.
-    pub(crate) doc_saves: std::sync::atomic::AtomicU64,
-    pub(crate) task: Mutex<TaskState>,
-    pub(crate) counters: Mutex<counters::CountersData>,
-    /// Cuántas veces se ha pedido volver a contar cada cosa: ver
-    /// `Counters::reload_soon`.
-    pub(crate) counter_reloads: [std::sync::atomic::AtomicU64; counters::SOURCES],
-    pub(crate) comms: Mutex<comms::CommsData>,
-    /// Cuántas veces se ha pedido volver a traer las últimas líneas de los
-    /// canales: ver `Comms::reload_soon`.
-    pub(crate) comms_reloads: std::sync::atomic::AtomicU64,
-    pub(crate) chat: Mutex<chat::ChatData>,
-    pub(crate) notices: Mutex<notice::NoticeData>,
-    pub(crate) prefs: Mutex<notice_prefs::PrefsData>,
-    pub(crate) inbox: Mutex<inbox::InboxData>,
-    /// Cuántas veces se ha pedido volver a traer la bandeja: ver
-    /// `Inbox::reload_soon`.
-    pub(crate) inbox_reloads: std::sync::atomic::AtomicU64,
-    pub(crate) requests: Mutex<requests::RequestsData>,
-    pub(crate) wall: Mutex<wall::WallData>,
-    pub(crate) overview: Mutex<overview::OverviewData>,
-    /// Cuántas lecturas del resumen se han pedido: la que llega después de
-    /// otra más nueva no pisa a ésta.
-    pub(crate) overview_reads: std::sync::atomic::AtomicU64,
-    /// Cuántas veces se ha pedido releer el resumen: ver
-    /// `Overview::server_event`.
-    pub(crate) overview_reloads: std::sync::atomic::AtomicU64,
-    /// Cuál de las aperturas de una conversación es la vigente: ver
-    /// `Chat::open`.
-    pub(crate) chat_turn: std::sync::atomic::AtomicU64,
-    /// Cuántas veces se ha pedido releer la conversación: ver
-    /// `Chat::refresh_soon`.
-    pub(crate) chat_reloads: std::sync::atomic::AtomicU64,
-    /// Cuántas lecturas de la conversación se han pedido: ver
-    /// `Chat::refresh`.
-    pub(crate) chat_reads: std::sync::atomic::AtomicU64,
-    pub(crate) connection: Mutex<ConnectionState>,
-    /// Qué stream de eventos es el vigente: ver `Stream::current`.
-    pub(crate) stream_turn: std::sync::atomic::AtomicU64,
-    /// Cuántas recargas de «Mi trabajo» se han pedido: la que espera su
-    /// respiro sólo carga si sigue siendo la última.
-    pub(crate) my_work_reloads: std::sync::atomic::AtomicU64,
-    pub(crate) my_work_turn: std::sync::atomic::AtomicU64,
-    pub(crate) my_work_loading_key: Mutex<Option<(u64, String)>>,
-    pub(crate) voice: Mutex<voice::VoiceData>,
-    /// Qué entrada a una sala es la vigente: ver `Voice::join_channel`.
-    pub(crate) voice_turn: std::sync::atomic::AtomicU64,
-    /// Qué ronda de preguntas por la ocupación es la vigente.
-    pub(crate) occupancy_turn: std::sync::atomic::AtomicU64,
-    /// Qué timbre que sale es el vigente: su reloj sólo lo rinde si lo es.
-    pub(crate) ring_turn: std::sync::atomic::AtomicU64,
-    /// Qué carga del chat de la llamada es la vigente: una respuesta que
-    /// vuelve después de otra más nueva no pisa la lista.
-    pub(crate) call_chat_turn: std::sync::atomic::AtomicU64,
-    pub(crate) platform: Mutex<platform::PlatformData>,
-    /// Pone en fila los cambios de Plataforma con su aviso: ver
-    /// `Platform::change`.
-    pub(crate) platform_order: Mutex<()>,
-    /// Los pases para hablar con los agentes, por servidor: ver
-    /// `platform::agent`.
-    pub(crate) agent_passes: Mutex<platform::agent::AgentPasses>,
+    pub(crate) voice_engine: Mutex<Option<Arc<dyn VoiceEngine>>>,
+    /// One change of who is in at a time, with what is stored: held to read
+    /// it, decide and write it. Never while calling out.
+    pub(crate) seat_change: Mutex<()>,
+    pub(crate) person: Mutex<Arc<person::Person>>,
+    /// The one thing of a person that outlives their session, and only they
+    /// get it back.
+    pub(crate) kept_writing: Mutex<Vec<kept_writing::KeptWriting>>,
+    /// Lo escrito sin mandar, por persona y sitio: ver `drafts.rs`.
+    pub(crate) drafts: Mutex<std::collections::HashMap<(String, String), CommentDraft>>,
+    /// Que escribir los borradores y borrarlos al salir no se crucen.
+    pub(crate) disk: Mutex<()>,
 }
 
 impl Core {
@@ -437,58 +417,19 @@ impl Core {
                 http: transport::new_client()?,
                 storage,
                 listener,
-                held: Mutex::new(None),
-                refreshing: tokio::sync::Mutex::new(()),
-                my_work: Mutex::new(MyWorkState::default()),
-                brief_asked_on: Mutex::new(None),
-                brief_owner: Mutex::new(None),
-                orgs: Mutex::new(OrgsState::default()),
-                org_skills: Mutex::new(org_skills::OrgSkillsState::default()),
-                org_skills_turn: std::sync::atomic::AtomicU64::new(0),
-                org_skills_detail_turn: std::sync::atomic::AtomicU64::new(0),
-                tree: Mutex::new(TreeState::default()),
-                docs: Mutex::new(DocsState::default()),
-                notes: Mutex::new(notes::NotesData::default()),
-                doc_read_at: Mutex::new(None),
-                doc_saves: std::sync::atomic::AtomicU64::new(0),
-                task: Mutex::new(TaskState::default()),
-                counters: Mutex::new(counters::CountersData::default()),
-                counter_reloads: Default::default(),
-                comms: Mutex::new(comms::CommsData::default()),
-                comms_reloads: std::sync::atomic::AtomicU64::new(0),
-                chat: Mutex::new(chat::ChatData::default()),
-                notices: Mutex::new(notice::NoticeData::default()),
-                prefs: Mutex::new(notice_prefs::PrefsData::default()),
-                inbox: Mutex::new(inbox::InboxData::default()),
-                inbox_reloads: std::sync::atomic::AtomicU64::new(0),
-                requests: Mutex::new(requests::RequestsData::default()),
-                wall: Mutex::new(wall::WallData::default()),
-                overview: Mutex::new(overview::OverviewData::default()),
-                overview_reads: std::sync::atomic::AtomicU64::new(0),
-                overview_reloads: std::sync::atomic::AtomicU64::new(0),
-                chat_turn: std::sync::atomic::AtomicU64::new(0),
-                chat_reloads: std::sync::atomic::AtomicU64::new(0),
-                chat_reads: std::sync::atomic::AtomicU64::new(0),
-                connection: Mutex::new(ConnectionState::default()),
-                stream_turn: std::sync::atomic::AtomicU64::new(0),
-                my_work_reloads: std::sync::atomic::AtomicU64::new(0),
-                my_work_turn: std::sync::atomic::AtomicU64::new(0),
-                my_work_loading_key: Mutex::new(None),
-                voice: Mutex::new(voice::VoiceData::default()),
-                voice_turn: std::sync::atomic::AtomicU64::new(0),
-                occupancy_turn: std::sync::atomic::AtomicU64::new(0),
-                ring_turn: std::sync::atomic::AtomicU64::new(0),
-                call_chat_turn: std::sync::atomic::AtomicU64::new(0),
-                platform: Mutex::new(platform::PlatformData::default()),
-                platform_order: Mutex::new(()),
-                agent_passes: Mutex::new(platform::agent::AgentPasses::default()),
+                voice_engine: Mutex::new(None),
+                seat_change: Mutex::new(()),
+                person: Mutex::default(),
+                kept_writing: Mutex::default(),
+                drafts: Mutex::default(),
+                disk: Mutex::default(),
             }),
+            tied: None,
         };
-        let held = core.load_held();
-        *core.inner.held.lock().expect("held lock") = held;
-        core.my_work().restore_preferences();
-        core.orgs().restore();
-        core.comms().restore();
+        if let Some(held) = core.load_held() {
+            core.person().hold(held);
+        }
+        core.restore();
         Ok(core)
     }
 }
