@@ -173,4 +173,8 @@ fn the_points_of_the_open_page_are_read_answered_and_marked() {
     assert!(view.points[1].messages[0].status_line.is_some() && view.points[1].messages[0].lines.is_empty());
     assert!(block_on(core.mark_doc_point("new".into(), DocPointMark::Applied { sha: " f00 ".into() }, Locale::En)).is_some());
     assert!(block_on(core.reply_doc_point("new".into(), "  ".into(), Locale::En)).is_some());
+
+    let marked = point("done", "open", false, json!([]));
+    runtime.block_on(Mock::given(method("PATCH")).and(path(format!("{base}/done"))).respond_with(ok(marked)).mount(&server));
+    assert_eq!(block_on(core.mark_doc_point("done".into(), DocPointMark::Reopened, Locale::En)), None);
 }

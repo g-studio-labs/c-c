@@ -108,8 +108,11 @@ internal fun DocReader(repository: CoreRepository, view: DocView, onBack: () -> 
     var sent by remember { mutableStateOf(0) }
     val tick = repository.ticks()
     // Read again when the page changes, when something was sent from it and on any notice.
-    val points by produceState<DocPointsView?>(null, view.pageId, view.visit, sent, tick, texts.locale) {
-        value = if (view.onPage) repository.core().docPoints(texts.locale) else null
+    var points by remember(view.pageId, view.visit) { mutableStateOf<DocPointsView?>(null) }
+    LaunchedEffect(view.pageId, view.visit, sent, tick, texts.locale) {
+        val read = if (view.onPage) repository.core().docPoints(texts.locale) else null
+        // A read that fails keeps what was on screen, with the reason: replacing it took away the reply being written.
+        points = if (read?.problem != null) points?.copy(problem = read.problem) ?: read else read
     }
 
     // Before the pieces go the header (only on the cover) and the tabs.

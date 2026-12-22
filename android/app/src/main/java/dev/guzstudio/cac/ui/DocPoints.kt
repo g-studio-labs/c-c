@@ -1,6 +1,12 @@
 package dev.guzstudio.cac.ui
 
 import androidx.compose.foundation.border
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -57,7 +63,7 @@ internal fun LazyListScope.docPoints(repository: CoreRepository, view: DocPoints
         }
     }
     items(view.points.size, key = { "point-${view.points[it].id}" }) { at -> PointCard(repository, view.points[at], changed) }
-    if (view.problem == null) item(key = "points-general") { General(repository, view.general, changed) }
+    if (!empty) item(key = "points-general") { General(repository, view.general, changed) }
 }
 
 @Composable
@@ -156,15 +162,24 @@ private fun Actions(repository: CoreRepository, pointId: String, offered: List<W
         }
         return
     }
-    Field(
+    // The box opens ready to type: tapping "Reply" already said what comes next.
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(writing) { focus.requestFocus() }
+    val hint = texts[when (writing) {
+        Writing.APPLY -> "work:docPoints.shaPlaceholder"
+        Writing.DISCARD -> "work:docPoints.notePlaceholder"
+        else -> "work:docPoints.replyPlaceholder"
+    }]
+    // Not the shared one-line field: a reply is a few lines and its hint does not fit in one.
+    OutlinedTextField(
         written,
         { written = it },
-        placeholder = texts[when (writing) {
-            Writing.APPLY -> "work:docPoints.shaPlaceholder"
-            Writing.DISCARD -> "work:docPoints.notePlaceholder"
-            else -> "work:docPoints.replyPlaceholder"
-        }],
-        keyboard = KeyboardOptions(capitalization = if (writing == Writing.APPLY) KeyboardCapitalization.None else KeyboardCapitalization.Sentences),
+        Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = hint },
+        placeholder = { Text(hint) },
+        singleLine = writing == Writing.APPLY,
+        minLines = if (writing == Writing.APPLY) 1 else 2,
+        shape = ControlShape,
+        keyboardOptions = KeyboardOptions(capitalization = if (writing == Writing.APPLY) KeyboardCapitalization.None else KeyboardCapitalization.Sentences),
     )
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         val ready = !busy && (writing != Writing.REPLY || written.isNotBlank())

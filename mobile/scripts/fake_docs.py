@@ -169,9 +169,10 @@ def patch(handler, path, body):
     point = next((p for p in POINTS if path == f"/api/v1/docs/space/s1/pages/p1/points/{p['id']}"), None)
     if not point:
         return False
-    point["status"] = body.get("status", point["status"])
+    # The app sends the fields it does not set as null; the server answers them as empty text.
+    point["status"] = body.get("status") or point["status"]
     point["pending"] = False
-    point["appliedSha"], point["statusNote"] = body.get("sha", ""), body.get("note", "")
+    point["appliedSha"], point["statusNote"] = body.get("sha") or "", body.get("note") or ""
     handler.ok(point)
     return True
 
