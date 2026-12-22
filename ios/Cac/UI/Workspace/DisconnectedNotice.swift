@@ -20,8 +20,7 @@ struct DisconnectedNotice: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.destructive.opacity(0.12), ignoresSafeAreaEdges: .horizontal)
-        .background(Palette.background)
+        .background(Palette.destructive.opacity(0.12), ignoresSafeAreaEdges: [.top, .horizontal])
     }
 
     private var label: some View {
