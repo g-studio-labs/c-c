@@ -183,7 +183,7 @@ internal fun PasswordForm(repository: CoreRepository) {
                     next = ""
                     confirm = ""
                 } catch (error: CacException) {
-                    said = errorPhrase(texts.locale, error, "common:account.changeFailed")
+                    said = errorPhrase(texts.locale, error, "common:admin.changeFailed")
                     failed = true
                 } finally {
                     busy = false
