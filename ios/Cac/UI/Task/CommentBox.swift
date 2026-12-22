@@ -43,6 +43,18 @@ final class CommentBox {
 
     /// Lo que dice el core ahora: también cambia solo, al publicarse o al citar un fichero.
     func read() {
+        guard let draft = door.draft(of: owner, on: taskId) else { return }
+        isSending = draft.sending
+        if draft.text != text {
+            text = draft.text
+            cursor = text.utf16.count
+        }
+        // Publicada una nota interna, la siguiente también lo es.
+        if isInternal, draft == CommentDraft(text: "", internal: false, sending: false) {
+            door.keep("", isInternal: true, of: owner, on: taskId)
+        } else {
+            isInternal = draft.internal
+        }
     }
 
     func write(_ next: String, cursor: Int?) {
@@ -55,6 +67,7 @@ final class CommentBox {
 
     func setInternal(_ on: Bool) {
         isInternal = on
+        door.keep(text, isInternal: on, of: owner, on: taskId)
     }
 
     func mention(_ person: MentionPerson) {
