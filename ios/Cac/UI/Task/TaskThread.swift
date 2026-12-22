@@ -11,7 +11,6 @@ struct TaskThread: View {
 
     @State private var chosen = Part.talk
     @Environment(\.texts) private var texts
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let parts = parts
@@ -26,7 +25,7 @@ struct TaskThread: View {
             }
         } header: {
             if parts.count > 1 {
-                picker(of: parts, shown: shown).textCase(nil).listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 8, trailing: 0))
+                tabs(parts, shown: shown).textCase(nil).listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
             } else {
                 SectionTitle(title: name(of: .talk))
             }
@@ -39,16 +38,32 @@ struct TaskThread: View {
         [.talk] + (sheet.notes.isEmpty ? [] : [.notes]) + (sheet.activity.isEmpty ? [] : [.activity])
     }
 
-    @ViewBuilder private func picker(of parts: [Part], shown: Part) -> some View {
-        let picker = Picker(selection: Binding(get: { shown }, set: { chosen = $0 })) {
-            ForEach(parts, id: \.self) { Text(name(of: $0)) }
-        } label: {
-            Text(name(of: shown))
+    /// En una fila que se desliza: tres nombres no caben en español ni con la letra grande.
+    private func tabs(_ parts: [Part], shown: Part) -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 20) {
+                ForEach(parts, id: \.self) { part in
+                    Button {
+                        chosen = part
+                    } label: {
+                        Text(name(of: part))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(part == shown ? Palette.foreground : Palette.mutedForeground)
+                            .frame(minHeight: 44)
+                            .overlay(alignment: .bottom) {
+                                if part == shown { Capsule().fill(Palette.primary).frame(height: 2) }
+                            }
+                            .contentShape(.rect)
+                    }
+                    .accessibilityAddTraits(part == shown ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 20)
         }
-        .labelsHidden()
+        .buttonStyle(.plain)
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .accessibilityIdentifier("thread")
-        // Tres nombres en fila no caben con la letra grande.
-        if typeSize >= .xxLarge { picker.pickerStyle(.menu) } else { picker.pickerStyle(.segmented) }
     }
 
     private func name(of part: Part) -> String {

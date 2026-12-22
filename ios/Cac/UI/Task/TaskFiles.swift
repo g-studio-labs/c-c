@@ -38,6 +38,8 @@ struct FileCard: View {
     var isOpening = false
     let open: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
         Button(action: open) {
             HStack(spacing: 12) {
@@ -47,7 +49,8 @@ struct FileCard: View {
                     Text(name).foregroundStyle(Palette.foreground).truncationMode(.middle)
                     if let detail { Text(detail).font(.footnote).foregroundStyle(Palette.mutedForeground) }
                 }
-                .lineLimit(1)
+                .multilineTextAlignment(.leading)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if isOpening { ProgressView() }
             }

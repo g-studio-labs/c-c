@@ -13,6 +13,8 @@ struct ProseTable: View {
                     GridRow { cells(of: row, isHead: index == 0) }
                 }
             }
+            // Sus celdas llenan la fila, y sin esto la fila llena lo que haya.
+            .fixedSize(horizontal: false, vertical: true)
             .overlay { Rectangle().stroke(Palette.border) }
         }
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)

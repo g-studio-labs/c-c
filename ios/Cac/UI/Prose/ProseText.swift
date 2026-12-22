@@ -6,6 +6,8 @@ struct ProseText: View {
 
     var body: some View {
         Text(spans.reduce(into: AttributedString()) { $0 += Self.styled($1) }).textSelection(.enabled)
+            // Dentro de una lista, un párrafo largo con la letra grande se cortaría.
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private static func styled(_ span: MarkdownSpan) -> AttributedString {

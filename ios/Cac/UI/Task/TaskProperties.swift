@@ -90,6 +90,7 @@ private struct PropertyRow<Value: View>: View {
     let value: Value
 
     @ScaledMetric(relativeTo: .subheadline) private var nameWidth = 124
+    @ScaledMetric(relativeTo: .subheadline) private var iconWidth = 20
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -98,7 +99,7 @@ private struct PropertyRow<Value: View>: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
         layout {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: icon).imageScale(.small).frame(width: 20).accessibilityHidden(true)
+                Image(systemName: icon).imageScale(.small).frame(width: iconWidth).accessibilityHidden(true)
                 Text(name)
             }
             .foregroundStyle(Palette.mutedForeground)

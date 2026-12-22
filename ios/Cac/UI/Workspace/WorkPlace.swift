@@ -47,6 +47,8 @@ struct WorkPlace: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        // Si no, la franja de las pestañas sale con el fondo del sistema.
+        .containerBackground(Palette.background, for: .navigationSplitView)
     }
 
     private func list(chosen: Route?, open: @escaping (Route) -> Void) -> some View {

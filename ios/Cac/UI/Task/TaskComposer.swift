@@ -107,6 +107,7 @@ struct TaskComposer: View {
             .frame(width: 44, height: 44)
             .contentShape(.rect)
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .disabled(box.isAttaching)
         .accessibilityLabel(texts["common:editor.attachFile"])
         .accessibilityIdentifier("attach")
@@ -120,6 +121,7 @@ struct TaskComposer: View {
                     Text(hint)
                         .foregroundStyle(Palette.mutedForeground)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.5)
                         .padding(.vertical, 10)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -140,6 +142,7 @@ struct TaskComposer: View {
             .frame(width: 44, height: 44)
             .contentShape(.rect)
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .disabled(!box.saysSomething || box.isSending)
         .accessibilityLabel(texts[isInternal ? "work:task.commentInternally" : "work:task.comment"])
         .accessibilityIdentifier("send")
