@@ -94,6 +94,7 @@ private class WorkContent(val groups: List<WorkGroup>, val emptyReason: String)
 @Composable
 fun MyWorkScreen(repository: CoreRepository, stage: Stage.Ready) {
     val texts = LocalTexts.current
+    val navigator = LocalNavigator.current
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
     var content by remember { mutableStateOf<WorkContent?>(null) }
@@ -150,7 +151,7 @@ fun MyWorkScreen(repository: CoreRepository, stage: Stage.Ready) {
             LazyColumn(Modifier.fillMaxSize().testTag("work-list"), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
                 when {
                     shown == null -> skeleton(texts)
-                    shown.groups.isNotEmpty() -> groups(shown)
+                    shown.groups.isNotEmpty() -> groups(shown) { navigator.open(Route.Task(it)) }
                     query.isNotBlank() && state.tasks.isNotEmpty() -> message(texts["work:board.filter.noMatch"])
                     state.error != null -> message(texts[shown.emptyReason], texts["nav:updater.retry"]) { scope.launch { repository.core().openWorkspace() } }
                     stage.orgs.currentOrgId == null -> message(texts["common:misc.noOrgsYet"])
@@ -227,7 +228,7 @@ private fun Choice(value: String, hint: String, modifier: Modifier = Modifier, i
     }
 }
 
-private fun LazyListScope.groups(content: WorkContent) {
+private fun LazyListScope.groups(content: WorkContent, onOpen: (String) -> Unit) {
     for (group in content.groups) {
         item(key = "space-${group.spaceId}") {
             Text(
@@ -238,14 +239,14 @@ private fun LazyListScope.groups(content: WorkContent) {
             )
         }
         itemsIndexed(group.rows, key = { _, row -> row.id }) { index, row ->
-            Row(row, first = index == 0, last = index == group.rows.lastIndex)
+            Row(row, first = index == 0, last = index == group.rows.lastIndex) { onOpen(row.id) }
         }
     }
 }
 
 /** The web cuts the title to fit one line; here it is whole, with the rest below. */
 @Composable
-private fun Row(row: WorkRow, first: Boolean, last: Boolean) {
+private fun Row(row: WorkRow, first: Boolean, last: Boolean, onOpen: () -> Unit) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val line = MaterialTheme.colorScheme.outlineVariant
     val small = MaterialTheme.typography.bodySmall
@@ -253,7 +254,7 @@ private fun Row(row: WorkRow, first: Boolean, last: Boolean) {
     val bottom = if (last) 14.dp else 0.dp
     val shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
     Column(Modifier.fillMaxWidth().clip(shape).background(line).padding(start = 1.dp, end = 1.dp, top = 1.dp, bottom = if (last) 1.dp else 0.dp).clip(shape).background(LocalPalette.current.card)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp).semantics(mergeDescendants = true) {}, Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen).padding(horizontal = 12.dp, vertical = 11.dp), Arrangement.spacedBy(8.dp)) {
             row.parent?.let { Text(it, style = small, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(row.title, Modifier.weight(1f), if (row.finished) quiet else Color.Unspecified, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -265,7 +266,7 @@ private fun Row(row: WorkRow, first: Boolean, last: Boolean) {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("#${row.seq}", style = small, fontFamily = Mono, color = quiet)
-                Priority(row.priority)
+                PriorityPill(row.priority)
                 if (row.finished) Text(statusLabel(LocalTexts.current.locale, row.status), style = small, color = LocalPalette.current.success)
                 Text(row.list, Modifier.weight(1f), quiet, style = small, textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -276,14 +277,14 @@ private fun Row(row: WorkRow, first: Boolean, last: Boolean) {
 private val DueState.late get() = this == DueState.OVERDUE || this == DueState.YESTERDAY
 
 @Composable
-private fun dueColour(state: DueState): Color = when (state) {
+internal fun dueColour(state: DueState): Color = when (state) {
     DueState.OVERDUE, DueState.YESTERDAY -> LocalPalette.current.destructive
     DueState.TODAY, DueState.TOMORROW -> LocalPalette.current.warning
     DueState.LATER -> MaterialTheme.colorScheme.onSurfaceVariant
 }
 
 @Composable
-private fun Priority(priority: String) {
+internal fun PriorityPill(priority: String) {
     val palette = LocalPalette.current
     val tone = when (priority) {
         "urgent" -> palette.destructive

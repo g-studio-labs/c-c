@@ -6,6 +6,8 @@
 
 mod error;
 mod host;
+mod markdown;
+mod task;
 mod text;
 
 use std::future::Future;
@@ -15,7 +17,9 @@ use cac_core::{Config, ConnectionState, Core, Gate, Locale, MyWorkState, OrgsSta
 use tokio::runtime::Runtime;
 
 pub use error::CacError;
-pub use host::{CoreListener, HostError, SecureStorage};
+pub use host::{Changed, CoreListener, HostError, SecureStorage};
+pub use markdown::*;
+pub use task::*;
 pub use text::*;
 
 use host::Host;
