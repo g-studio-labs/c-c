@@ -185,6 +185,8 @@ async fn stopping_cuts_a_stream_with_no_traffic() {
     ana.core.start_stream();
     until("the stream opens", || plain(ana.core.connection())["status"] == "open").await;
     assert_eq!(server("stop", "stats").await["streams"], 1);
+    // Sin esto, en Firefox sólo la primera pestaña recibe eventos.
+    assert_eq!(server("stop", "stats").await["streamCache"], "no-cache", "the stream must not wait behind another tab's");
 
     ana.core.stop_stream();
     for _ in 0..100 {

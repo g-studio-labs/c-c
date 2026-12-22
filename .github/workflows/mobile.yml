@@ -51,6 +51,9 @@ jobs:
         with:
           workspaces: "./mobile -> target"
 
+      - name: The build script
+        run: python3 -I mobile/scripts/build_test.py
+
       - name: Test
         working-directory: mobile
         run: |

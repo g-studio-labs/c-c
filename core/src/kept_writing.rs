@@ -4,6 +4,8 @@
 //! put aside here, and comes back when that same person does. Nobody else
 //! gets it, and it lives as long as the process: it is never stored.
 
+use std::sync::Arc;
+
 use crate::docs::DocsState;
 use crate::notes::NotesState;
 use crate::person::Person;
@@ -44,12 +46,79 @@ impl Core {
         }
     }
 
+    /// Lleva la respuesta de un guardado al borrador que lo mandó, esté donde
+    /// esté: en manos de quien escribe o apartado porque su sesión terminó con
+    /// el guardado en camino. Con `seat_change`, para que no esté entre los dos
+    /// sitios. Dice si ese borrador seguía existiendo.
+    pub(crate) fn settle_docs(&self, session: u64, settle: impl FnOnce(&mut DocsState)) -> bool {
+        let change = self.inner.seat_change.lock().expect("seat lock");
+        {
+            let mut all = self.inner.kept_writing.lock().expect("kept lock");
+            let ours = |docs: &DocsState| docs.edit.as_ref().is_some_and(|edit| edit.session == session);
+            if let Some(kept) = all.iter_mut().find(|kept| kept.docs.as_ref().is_some_and(ours)) {
+                if let Some(docs) = kept.docs.as_mut() {
+                    settle(docs);
+                    if docs.edit.is_none() {
+                        kept.docs = None;
+                    }
+                }
+                all.retain(|kept| kept.docs.is_some() || kept.notes.is_some());
+                return true;
+            }
+        }
+        let now = Core { inner: self.inner.clone(), tied: None }.seated();
+        let state = {
+            let mut docs = now.own().docs.lock().expect("docs lock");
+            if docs.edit.as_ref().map(|edit| edit.session) != Some(session) {
+                return false;
+            }
+            settle(&mut docs);
+            docs.clone()
+        };
+        drop(change);
+        now.tell(|to| to.docs_changed(state));
+        true
+    }
+
+    /// Lo mismo para una nota.
+    pub(crate) fn settle_notes(&self, session: u64, settle: impl FnOnce(&mut NotesState)) {
+        let change = self.inner.seat_change.lock().expect("seat lock");
+        {
+            let mut all = self.inner.kept_writing.lock().expect("kept lock");
+            let ours = |notes: &NotesState| notes.edit.as_ref().is_some_and(|edit| edit.session == session);
+            if let Some(kept) = all.iter_mut().find(|kept| kept.notes.as_ref().is_some_and(ours)) {
+                if let Some(notes) = kept.notes.as_mut() {
+                    settle(notes);
+                    // El aviso de la copia por conflicto se enseña al volver.
+                    if notes.edit.is_none() && notes.conflict.is_none() {
+                        kept.notes = None;
+                    }
+                }
+                all.retain(|kept| kept.docs.is_some() || kept.notes.is_some());
+                return;
+            }
+        }
+        let now = Core { inner: self.inner.clone(), tied: None }.seated();
+        let state = {
+            let mut notes = now.own().notes.lock().expect("notes lock");
+            // A otra persona no le llega nada: sólo a quien lo mandó, o al
+            // borrador devuelto.
+            if !Arc::ptr_eq(&now.person(), &self.person()) && !notes.state.edit.as_ref().is_some_and(|edit| edit.session == session) {
+                return;
+            }
+            settle(&mut notes.state);
+            notes.state.clone()
+        };
+        drop(change);
+        now.tell(|to| to.notes_changed(state));
+    }
+
     /// Whether closing the app would lose documentation of someone who is out.
     pub(crate) fn keeps_docs(&self) -> bool {
         self.inner.kept_writing.lock().expect("kept lock").iter().any(|kept| kept.docs.is_some())
     }
 
     pub(crate) fn keeps_notes(&self) -> bool {
-        self.inner.kept_writing.lock().expect("kept lock").iter().any(|kept| kept.notes.is_some())
+        self.inner.kept_writing.lock().expect("kept lock").iter().any(|kept| kept.notes.as_ref().is_some_and(|notes| notes.edit.is_some()))
     }
 }

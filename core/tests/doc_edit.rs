@@ -1097,3 +1097,122 @@ async fn what_was_discarded_to_sign_out_does_not_come_back() {
     come_in(&rig.core, "u1", "ana");
     assert_eq!(rig.core.docs().state().edit, None);
 }
+
+/// Ana pulsa guardar, la respuesta se queda retenida y, mientras tanto, otra
+/// petición descubre que su sesión caducó.
+async fn session_ends_while_saving(rig: &Rig) -> (Gate, tokio::task::JoinHandle<()>) {
+    Mock::given(method("POST")).and(path("/api/v1/auth/refresh")).respond_with(refused(401, "invalid-token", Value::Null)).mount(&rig.server).await;
+    Mock::given(method("GET")).and(path("/api/v1/auth/me")).respond_with(refused(401, "expired-token", Value::Null)).mount(&rig.server).await;
+    let gate = Gate::default();
+    rig.world.lock().unwrap().gate = Some(gate.clone());
+    let docs = rig.core.docs();
+    let saving = tokio::spawn(async move { docs.save().await });
+    until("el guardado va en camino", || gate.held() == 1).await;
+    assert!(rig.core.me().await.is_err());
+    assert_eq!(rig.core.session(), None);
+    rig.world.lock().unwrap().gate = None;
+    (gate, saving)
+}
+
+fn write_new_page(rig: &Rig, body: &str) {
+    rig.core.docs().new_page(None);
+    rig.core.docs().draft_title("Nueva");
+    rig.core.docs().draft_body(body);
+}
+
+/// Roturas que atrapa: dejar como pendiente una página que el servidor sí
+/// creó (guardar otra vez la duplica).
+#[tokio::test]
+async fn a_new_page_that_arrived_is_not_kept_as_unsaved() {
+    let rig = rig().await;
+    write_new_page(&rig, "Texto.");
+    let (gate, saving) = session_ends_while_saving(&rig).await;
+    gate.open();
+    saving.await.unwrap();
+
+    assert!(!rig.core.unsaved_docs(), "el servidor ya la tiene");
+    come_in(&rig.core, "u1", "ana");
+    assert_eq!(rig.core.docs().state().edit, None);
+    assert_eq!(rig.world.lock().unwrap().pages.len(), 3);
+}
+
+/// Roturas que atrapa: una pestaña guardada que vuelve como pendiente y choca
+/// con su propio texto.
+#[tokio::test]
+async fn a_tab_that_arrived_is_not_kept_as_unsaved() {
+    let rig = rig().await;
+    rig.write("Ya llegó.");
+    let (gate, saving) = session_ends_while_saving(&rig).await;
+    gate.open();
+    saving.await.unwrap();
+
+    assert!(!rig.core.unsaved_docs());
+    come_in(&rig.core, "u1", "ana");
+    assert_eq!(rig.core.docs().state().edit, None);
+}
+
+/// Roturas que atrapa: volver a entrar antes de que conteste y poder mandar
+/// otra vez lo mismo; que la respuesta no alcance al borrador ya devuelto.
+#[tokio::test]
+async fn a_save_answered_after_they_are_back_settles_the_draft_in_hand() {
+    let rig = rig().await;
+    write_new_page(&rig, "Texto.");
+    let (gate, saving) = session_ends_while_saving(&rig).await;
+    come_in(&rig.core, "u1", "ana");
+    assert!(rig.edit().saving, "el primer guardado sigue en camino");
+    rig.core.docs().save().await;
+    rig.told.0.lock().unwrap().clear();
+    gate.open();
+    saving.await.unwrap();
+
+    assert_eq!(rig.core.docs().state().edit, None);
+    assert!(rig.told.0.lock().unwrap().contains(&"draft None".to_string()), "la pantalla no se enteró");
+    assert_eq!(rig.world.lock().unwrap().pages.len(), 3);
+}
+
+/// Roturas que atrapa: tirar lo que se escribió después de pulsar guardar, o
+/// dejarlo como «página nueva» y crearla dos veces.
+#[tokio::test]
+async fn what_was_typed_after_saving_waits_and_edits_the_saved_page() {
+    let rig = rig().await;
+    write_new_page(&rig, "Uno.");
+    let gate = Gate::default();
+    Mock::given(method("POST")).and(path("/api/v1/auth/refresh")).respond_with(refused(401, "invalid-token", Value::Null)).mount(&rig.server).await;
+    Mock::given(method("GET")).and(path("/api/v1/auth/me")).respond_with(refused(401, "expired-token", Value::Null)).mount(&rig.server).await;
+    rig.world.lock().unwrap().gate = Some(gate.clone());
+    let docs = rig.core.docs();
+    let saving = tokio::spawn(async move { docs.save().await });
+    until("el guardado va en camino", || gate.held() == 1).await;
+    rig.core.docs().draft_body("Uno y dos.");
+    assert!(rig.core.me().await.is_err());
+    rig.world.lock().unwrap().gate = None;
+    gate.open();
+    saving.await.unwrap();
+
+    assert!(rig.core.unsaved_docs());
+    come_in(&rig.core, "u1", "ana");
+    assert_eq!(rig.edit().body, "Uno y dos.");
+    assert!(!rig.edit().saving);
+    rig.core.docs().save().await;
+    let world = rig.world.lock().unwrap();
+    assert_eq!(world.pages.len(), 3);
+    assert_eq!(world.pages[2].1.body, "Uno y dos.");
+}
+
+/// Roturas que atrapa: dar por guardado lo que el servidor rechazó, o que
+/// vuelva «guardando» para siempre.
+#[tokio::test]
+async fn a_save_refused_after_the_session_ended_keeps_the_text() {
+    let rig = rig().await;
+    rig.write("No llegó.");
+    rig.world.lock().unwrap().failing = Some((500, "boom"));
+    let (gate, saving) = session_ends_while_saving(&rig).await;
+    rig.world.lock().unwrap().failing = None;
+    gate.open();
+    saving.await.unwrap();
+
+    assert!(rig.core.unsaved_docs());
+    come_in(&rig.core, "u1", "ana");
+    assert_eq!(rig.edit().body, "No llegó.");
+    assert!(!rig.edit().saving && rig.edit().is_dirty());
+}

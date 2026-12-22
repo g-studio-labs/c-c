@@ -80,7 +80,9 @@ async function api(state, req, res, path) {
       return;
     }
     state.opened += 1;
-    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    state.streamCache = req.headers["cache-control"] ?? null;
+    // Como el de verdad (`events.go`).
+    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
     res.write(":hello\n\n");
     state.streams.add(res);
     res.on("close", () => state.streams.delete(res));
@@ -110,9 +112,9 @@ function control(state, res, path, query) {
       setTimeout(() => stream.write(bytes.subarray(half)), 30);
     }
   }
-  const { refreshes, reused, opened, urls, hung, turn } = state;
+  const { refreshes, reused, opened, urls, hung, turn, streamCache } = state;
   res.writeHead(200, { "Content-Type": "application/json" });
-  res.end(JSON.stringify({ refreshes, reused, opened, urls, hung, turn, streams: state.streams.size, inside: state.user !== null }));
+  res.end(JSON.stringify({ refreshes, reused, opened, urls, hung, turn, streamCache, streams: state.streams.size, inside: state.user !== null }));
 }
 
 async function file(res, path) {
