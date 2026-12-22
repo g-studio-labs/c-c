@@ -395,7 +395,7 @@ async fn a_comment_says_who_reads_it_only_when_someone_chose() {
 /// pidió; y un comentario en blanco no se manda.
 ///
 /// Roturas que atrapa: una nota para el equipo que acaba en el tablero del
-/// cliente; marcar como interno lo de una tarea que nunca sale del equipo;
+/// cliente; callar que es interno cuando así se pidió;
 /// mandar espacios como si fueran un comentario.
 #[tokio::test]
 async fn saying_something_keeps_it_internal_only_where_a_client_would_read_it() {
@@ -427,7 +427,7 @@ async fn saying_something_keeps_it_internal_only_where_a_client_would_read_it() 
         [
             json!({ "body": "para el cliente" }),
             json!({ "body": "entre nosotros", "visibility": "internal" }),
-            json!({ "body": "del equipo" }),
+            json!({ "body": "del equipo", "visibility": "internal" }),
         ]
     );
 }

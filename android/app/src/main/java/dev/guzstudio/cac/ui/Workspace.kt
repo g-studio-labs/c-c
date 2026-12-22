@@ -96,6 +96,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                 Scaffold(bottomBar = { TabBar(tab, badge, more, onTab = { tab = it }, onMore = { more = true }) }) { padding ->
                     Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
                         if (disconnected) DisconnectedNotice(reopen)
+                        UnsentNotice(repository, reading = null)
                         Loaded(stage, reopen) { if (tab == 0) MyWorkScreen(repository, it) else CommsScreen(repository, it) }
                     }
                 }
@@ -105,6 +106,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                 Scaffold { padding ->
                     Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
                         if (disconnected) DisconnectedNotice(reopen)
+                        UnsentNotice(repository, reading = (route as? Route.Task)?.id)
                         Loaded(stage, reopen) { ready ->
                             when (route) {
                                 is Route.Conversation -> ThreadScreen(repository, ready, route)

@@ -175,7 +175,7 @@ async fn what_was_not_published_stays_as_it_was() {
     core.keep_comment_draft("ana", "t1", "between us", true);
 
     assert!(core.send_comment_draft("t1").await.is_err());
-    assert_eq!(core.comment_draft("t1"), Some(CommentDraft { text: "between us".into(), internal: true, sending: false }));
+    assert_eq!(core.comment_draft("t1"), Some(CommentDraft { text: "between us".into(), internal: true, sending: false, uploading: vec![], failed: true }));
     assert!(core.send_comment_draft("t2").await.is_err());
 
     let sending = core.clone();
@@ -184,7 +184,7 @@ async fn what_was_not_published_stays_as_it_was() {
     core.keep_comment_draft("ana", "t1", "between us, and one more", true);
     gate.open();
     send.await.unwrap().unwrap();
-    assert_eq!(core.comment_draft("t1"), Some(CommentDraft { text: "between us, and one more".into(), internal: true, sending: false }));
+    assert_eq!(core.comment_draft("t1"), Some(CommentDraft { text: "between us, and one more".into(), internal: true, sending: false, uploading: vec![], failed: false }));
 }
 
 /// Quien adjunta se va a otra tarea mientras sube.
@@ -210,4 +210,99 @@ async fn a_file_is_cited_in_the_draft_it_was_attached_to() {
     assert!(draft.text.starts_with("see this\n[plan.pdf]("), "{}", draft.text);
     assert!(draft.internal);
     assert_eq!(core.comment_draft("t2"), None);
+}
+
+/// Quien envía se va y el servidor dice que no.
+///
+/// Roturas que atrapa: no apuntar el fallo; perderlo al seguir escribiendo;
+/// no listarlo fuera de la tarea; listarlo a otra persona; dejarlo marcado
+/// mientras se reintenta o después de vaciar la caja; no avisar.
+#[tokio::test]
+async fn what_did_not_arrive_is_said_to_whoever_wrote_it() {
+    let (server, core, watcher) = open_client_task().await;
+    let gate = Gate::default();
+    Mock::given(method("POST")).and(path("/api/v1/tasks/t1/comments")).respond_with(ResponseTemplate::new(500)).up_to_n_times(1).mount(&server).await;
+    Mock::given(method("POST")).and(path("/api/v1/tasks/t1/comments")).respond_with(gate.hold(ok(client_task("t1")))).mount(&server).await;
+    core.keep_comment_draft("ana", "t1", "hello", false);
+
+    assert!(core.send_comment_draft("t1").await.is_err());
+    assert_eq!(core.unsent_comments(), ["t1"]);
+    assert!(watcher.seen.lock().unwrap().last().unwrap().as_ref().unwrap().failed);
+    core.keep_comment_draft("ana", "t1", "hello again", false);
+    assert!(core.comment_draft("t1").unwrap().failed);
+    core.tasks().open("t2").await;
+    assert_eq!(core.unsent_comments(), ["t1"]);
+    sign_in(&core, "bob");
+    assert!(core.unsent_comments().is_empty());
+
+    sign_in(&core, "ana");
+    core.keep_comment_draft("ana", "t1", "", false);
+    assert!(core.unsent_comments().is_empty());
+    core.keep_comment_draft("ana", "t1", "", true);
+    assert!(!core.comment_draft("t1").unwrap().failed);
+
+    core.keep_comment_draft("ana", "t1", "hello", false);
+    core.tasks().open("t1").await;
+    let sending = core.clone();
+    let send = tokio::spawn(async move { sending.send_comment_draft("t1").await });
+    until("the server has it", || gate.held() == 1).await;
+    assert!(core.unsent_comments().is_empty());
+    gate.open();
+    send.await.unwrap().unwrap();
+    assert!(core.unsent_comments().is_empty());
+}
+
+/// Roturas que atrapa: mandar con un fichero a medio subir; adjuntar a un
+/// comentario que ya va de camino; olvidar la caja mientras sube; quedarse
+/// «subiendo» si la subida falla.
+#[tokio::test]
+async fn a_comment_and_its_file_do_not_cross() {
+    let (server, core, _watcher) = open_client_task().await;
+    let upload_gate = Gate::default();
+    let file = json!({ "id": "a1", "fileName": "plan.pdf", "url": "/api/v1/tasks/t1/attachments/a1/raw", "size": 3, "createdAt": "2026-11-14T20:00:00Z" });
+    Mock::given(method("POST")).and(path("/api/v1/tasks/t1/attachments")).respond_with(upload_gate.hold(ok(file))).up_to_n_times(1).mount(&server).await;
+    Mock::given(method("POST")).and(path("/api/v1/tasks/t1/attachments")).respond_with(ResponseTemplate::new(500)).mount(&server).await;
+    let gate = Gate::default();
+    Mock::given(method("POST")).and(path("/api/v1/tasks/t1/comments")).respond_with(gate.hold(ok(client_task("t1")))).mount(&server).await;
+    core.keep_comment_draft("ana", "t1", "hello client", false);
+
+    let other = core.clone();
+    let upload = tokio::spawn(async move { other.attach_to_comment("t1", "plan.pdf", vec![1, 2, 3], false).await });
+    until("the upload is held", || upload_gate.held() == 1).await;
+    assert_eq!(core.comment_draft("t1").unwrap().uploading, ["plan.pdf"]);
+    core.keep_comment_draft("ana", "t1", "", false);
+    assert_eq!(core.comment_draft("t1").unwrap().uploading, ["plan.pdf"]);
+    core.keep_comment_draft("ana", "t1", "hello client", false);
+    assert!(core.send_comment_draft("t1").await.is_err());
+    assert!(posted(&server).await.is_empty());
+    assert!(!core.comment_draft("t1").unwrap().failed);
+    upload_gate.open();
+    upload.await.unwrap().unwrap();
+
+    let sending = core.clone();
+    let send = tokio::spawn(async move { sending.send_comment_draft("t1").await });
+    until("the server has it", || gate.held() == 1).await;
+    assert!(core.attach_to_comment("t1", "late.pdf", vec![1], false).await.is_err());
+    gate.open();
+    send.await.unwrap().unwrap();
+    assert_eq!(core.comment_draft("t1"), None);
+
+    assert!(core.attach_to_comment("t1", "broken.pdf", vec![1], false).await.is_err());
+    assert_eq!(core.comment_draft("t1"), None);
+}
+
+/// Lo pidió interno y el detalle no está: sin decirlo, el servidor lo publica.
+///
+/// Rotura que atrapa: mandar «internal» sólo cuando se sabe que el cliente lee.
+#[tokio::test]
+async fn internal_is_said_even_without_the_detail() {
+    let server = MockServer::start().await;
+    let core = Core::new(Config::new(front(&server.uri())), Arc::new(MemoryStorage::default()), Arc::new(Quiet)).unwrap();
+    sign_in(&core, "ana");
+    Mock::given(method("POST")).and(path("/api/v1/tasks/t1/comments")).respond_with(ok(client_task("t1"))).mount(&server).await;
+    core.tasks().open("t1").await;
+    assert!(core.tasks().state().detail.is_none());
+
+    core.tasks().say("between us", true).await.unwrap();
+    assert_eq!(posted(&server).await, [json!({ "body": "between us", "visibility": "internal" })]);
 }
