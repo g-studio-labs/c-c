@@ -50,6 +50,11 @@ sealed interface Route : Serializable {
         private fun readResolve(): Any = Account
     }
 
+    /** The organization one looks at: people and invitations. */
+    data object Org : Route {
+        private fun readResolve(): Any = Org
+    }
+
     /** The personal notes: their tree, or the one that is open in the core. */
     data object Notes : Route {
         private fun readResolve(): Any = Notes

@@ -162,6 +162,7 @@ internal fun MoreSheet(
     waiting: Long,
     onRequests: () -> Unit,
     onCalls: () -> Unit,
+    onOrganization: () -> Unit,
     onDocs: () -> Unit,
     onNotes: () -> Unit,
     onAccount: () -> Unit,
@@ -186,6 +187,7 @@ internal fun MoreSheet(
                 HorizontalDivider(Modifier.padding(top = 12.dp, bottom = 4.dp))
             }
             MoreEntry(R.drawable.ic_hand, texts["nav:item.requests"], onRequests, waiting)
+            MoreEntry(R.drawable.ic_users, texts["nav:rail.organization"], onOrganization)
             if (stage is Stage.Ready) MoreEntry(R.drawable.ic_phone, texts.resource(R.string.calls_title), onCalls)
             MoreEntry(R.drawable.ic_doc_docs, texts["work:docIndex.title"], onDocs)
             MoreEntry(R.drawable.ic_file, texts["work:notes.title"], onNotes)

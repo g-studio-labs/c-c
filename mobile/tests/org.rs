@@ -1,0 +1,52 @@
+//! La organización como la usa un teléfono, contra un servidor de mentira.
+
+mod support;
+
+use cac_core::Locale;
+use pollster::block_on;
+use serde_json::json;
+use support::{ok, signed_in, WHEN};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, ResponseTemplate};
+
+fn refused(code: &str) -> ResponseTemplate {
+    ResponseTemplate::new(403).set_body_json(json!({ "success": false, "error": code, "message": "Not allowed" }))
+}
+
+/// Catches: a placeholder username shown, a filter that does nothing, oneself
+/// removable, and a received invitation left out.
+#[test]
+fn the_people_of_the_organization_are_listed() {
+    let (runtime, server, core) = signed_in();
+    let members = json!([
+        { "userId": "u1", "username": "ana", "name": "Ana Ruiz", "email": "ana@example.test", "role": "admin" },
+        { "userId": "u9", "username": "pending-x1", "email": "new@example.test", "role": "member", "setupPending": true },
+    ]);
+    let sent = json!([{ "id": "i1", "role": "member", "invitedUser": "pat", "expiresAt": "2020-01-01T00:00:00Z" }]);
+    let received = json!([{ "id": "i2", "role": "viewer", "orgName": "Harbor", "invitedBy": "bob", "createdAt": WHEN }]);
+    for (route, body) in [("/api/v1/organizations/o1/members", members), ("/api/v1/organizations/o1/invitations", sent), ("/api/v1/invitations/", received)] {
+        runtime.block_on(Mock::given(method("GET")).and(path(route)).respond_with(ok(body)).mount(&server));
+    }
+
+    let view = block_on(core.org_view("".into(), Locale::En));
+    assert_eq!((view.name.as_str(), view.can_manage, view.problem.as_deref()), ("Demo", true, None));
+    assert_eq!(view.members.iter().map(|one| (one.name.as_str(), one.me)).collect::<Vec<_>>(), [("Ana Ruiz", true), ("new@example.test", false)]);
+    assert!(!view.members[1].detail.contains("pending-"));
+    assert_eq!((view.sent[0].who.as_str(), view.sent[0].expired), ("pat", true));
+    assert_eq!((view.received[0].who.as_str(), view.received[0].role_label.as_str()), ("Harbor", "Viewer"));
+
+    assert_eq!(block_on(core.org_view("new@".into(), Locale::En)).members.len(), 1);
+}
+
+/// Catches: someone who is not of one's people added without being asked, and
+/// a refusal that passes for done.
+#[test]
+fn adding_invites_when_the_server_asks_for_it() {
+    let (runtime, server, core) = signed_in();
+    runtime.block_on(Mock::given(method("POST")).and(path("/api/v1/organizations/o1/members")).respond_with(refused("invite-required")).mount(&server));
+    runtime.block_on(Mock::given(method("POST")).and(path("/api/v1/organizations/o1/invitations")).respond_with(ok(json!({}))).up_to_n_times(1).mount(&server));
+    runtime.block_on(Mock::given(method("POST")).and(path("/api/v1/organizations/o1/invitations")).respond_with(refused("forbidden")).mount(&server));
+
+    assert_eq!(block_on(core.add_org_member("u5".into(), "member".into())), Ok(cac_core::AddOutcome::Invited));
+    assert!(block_on(core.add_org_member("u5".into(), "member".into())).is_err());
+}

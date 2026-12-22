@@ -114,6 +114,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                                 Route.Docs -> DocsScreen(repository, ready, navigator::back)
                                 Route.Requests -> RequestsScreen(repository, ready)
                                 Route.Account -> AccountScreen(repository, stage, navigator::back)
+        Route.Org -> OrgScreen(repository, navigator::back)
                                 Route.Notes -> NotesScreen(repository, ready, navigator::back)
                                 Route.Calls -> CallRoomsScreen(repository, ready)
                                 Route.Call -> CallScreen(repository)
@@ -147,6 +148,10 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
             onNotes = {
                 more = false
                 navigator.open(Route.Notes)
+            },
+            onOrganization = {
+                more = false
+                navigator.open(Route.Org)
             },
             onDocs = {
                 more = false

@@ -346,3 +346,12 @@ waiting are not offered yet.
 `updateProfile(name, email)` and `setLanguage("es" | "en" | "")` leave the new
 values in the session. `notificationPrefs(locale)` is empty if they could not be
 read; `toggleNotification(key, locale)` answers the rows as the server left them.
+
+## Organization (`org.rs`)
+
+`org_view(query, locale)` reads the current organization in one go: members
+(filtered by user or email), what it sent (only for who administers) and the
+invitations to oneself. `problem` set means a list could not be read: keep the
+previous one on screen. `add_org_member` answers `Invited` when the server asks
+for consent. `create_org_account` and `resend_org_account_link` return an
+`AccountNotice`; `ShowLink` means the mail did not leave.

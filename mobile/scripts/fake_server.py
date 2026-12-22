@@ -35,6 +35,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fake_comms import GENERAL, Comms  # noqa: E402
 import fake_docs  # noqa: E402
 import fake_notes  # noqa: E402
+import fake_org  # noqa: E402
 import fake_requests  # noqa: E402
 import fake_tasks  # noqa: E402
 
@@ -217,6 +218,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.refuse(401, "expired-token", "Token expired")
         return self.ok(PREFS if route.endswith("preferences") else PEOPLE[user])
 
+    def organization(self, method, route):
+        body = self.body()
+        with LOCK:
+            user, mode = STATE["access"].get(self.bearer()), STATE["mode"]
+        if not user:
+            return self.refuse(401, "expired-token", "Token expired")
+        if mode == "failing":
+            return self.refuse(500, "internal", "The fake is failing")
+        return fake_org.change(self, method, route, body)
+
     def do_PATCH(self):
         if self.note_route("PATCH"):
             return
@@ -232,11 +243,16 @@ class Handler(BaseHTTPRequestHandler):
             if not fake_docs.patch(self, route, body):
                 self.refuse(404, "not-found", "Not served by the fake")
             return
+        if fake_org.handles(route):
+            return self.organization("PATCH", route)
         self.change("PATCH")
 
     def do_DELETE(self):
         if self.note_route("DELETE"):
             return
+        route = urlparse(self.path).path
+        if fake_org.handles(route):
+            return self.organization("DELETE", route)
         self.change("DELETE")
 
     def do_PUT(self):
@@ -256,6 +272,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.write_comms("POST", route)
         if route.startswith("/api/v1/tasks/") and self.task_route("POST"):
             return
+        if fake_org.handles(route):
+            return self.organization("POST", route)
         body = self.body()
         if route.startswith("/api/v1/requests/"):
             with LOCK:
@@ -340,6 +358,8 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(STATE["delay"])
         query = parse_qs(url.query)
         if fake_calls.get(self, url.path, query):
+            return
+        if fake_org.get(self, url.path):
             return
         if url.path != "/api/v1/tasks/" and self.task_route("GET"):
             return
