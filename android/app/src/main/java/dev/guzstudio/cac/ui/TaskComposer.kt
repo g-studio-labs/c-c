@@ -125,9 +125,8 @@ internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: Str
         uploading = kept?.uploading.orEmpty()
         failed = kept?.failed == true
         unconfirmed = kept?.unconfirmed == true
+        // Reading only: a notice can come when the person has already left.
         if (kept != null) internal = kept.internal
-        // Sent: «internal» stays on, so it has to be kept again.
-        else if (internal) core?.keepCommentDraft(owner, taskId, "", true)
     }
 
     fun write(next: TextFieldValue) {
@@ -144,12 +143,17 @@ internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: Str
     fun upload(uri: Uri?) {
         if (uri == null) return
         scope.launch {
+            var name = ""
             try {
                 val picked = read(context, uri, maxAttachmentBytes().toLong())
-                if (picked == null) tell(texts["work:task.errOpenFile"])
-                else repository.core().attachToComment(taskId, picked.first, picked.second, internal)
+                if (picked == null) {
+                    tell(texts["work:task.errOpenFile"])
+                    return@launch
+                }
+                name = picked.first
+                repository.core().attachToComment(taskId, picked.first, picked.second, internal)
             } catch (error: CacException) {
-                tell(errorPhrase(texts.locale, error, "errors:fallback.generic"))
+                tell(errorPhrase(texts.locale, error, "common:editor.errAttach").replace("{{name}}", name))
             }
         }
     }

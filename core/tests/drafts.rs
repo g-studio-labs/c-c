@@ -67,6 +67,25 @@ async fn a_draft_belongs_to_who_wrote_it() {
     assert_eq!(text("t2").as_deref(), Some("another"));
 }
 
+/// Llega un aviso cuando la persona ya salió, y la pantalla, que ya no puede
+/// leer el borrador, escribe uno vacío a su nombre.
+///
+/// Rotura que atrapa: que ese vacío tape lo que no mandó.
+#[tokio::test]
+async fn an_empty_write_from_someone_gone_erases_nothing() {
+    let core = Core::new(Config::new("http://127.0.0.1:9"), Arc::new(MemoryStorage::default()), Arc::new(Quiet)).unwrap();
+    sign_in(&core, "ana");
+    core.keep_comment_draft("ana", "t1", "between us", true);
+
+    sign_in(&core, "bob");
+    core.keep_comment_draft("ana", "t1", "", true);
+    sign_in(&core, "ana");
+    assert_eq!(core.comment_draft("t1").unwrap().text, "between us");
+    // Estando dentro, vaciar la caja sí es vaciarla.
+    core.keep_comment_draft("ana", "t1", "", true);
+    assert_eq!(core.comment_draft("t1").unwrap().text, "");
+}
+
 /// Roturas que atrapa: un borrador interno que vuelve público; «interno»
 /// olvidado por no haber texto todavía; uno sin visibilidad conocida leído
 /// como público.
@@ -159,8 +178,9 @@ async fn what_was_sent_is_forgotten_even_if_nobody_waits_for_it() {
 
     gate.open();
     send.await.unwrap().unwrap();
-    assert_eq!(core.comment_draft("t1"), None);
-    assert_eq!(watcher.seen.lock().unwrap().last(), Some(&None));
+    let empty = Some(CommentDraft { text: String::new(), internal: true, sending: false, uploading: vec![], failed: false });
+    assert_eq!(core.comment_draft("t1"), empty);
+    assert_eq!(watcher.seen.lock().unwrap().last(), Some(&empty));
     assert_eq!(posted(&server).await, [json!({ "body": "between us", "visibility": "internal" })]);
 }
 
@@ -182,6 +202,7 @@ async fn what_was_not_published_stays_as_it_was() {
     let sending = core.clone();
     let send = tokio::spawn(async move { sending.send_comment_draft("t1").await });
     until("the server has it", || gate.held() == 1).await;
+    assert!(core.unsent_comments().is_empty(), "retrying, it has not failed yet");
     core.keep_comment_draft("ana", "t1", "between us, and one more", true);
     gate.open();
     send.await.unwrap().unwrap();
@@ -373,7 +394,7 @@ async fn what_was_sent_leaves_the_disk_and_what_was_attached_reaches_it() {
     assert!(storage.saved("ana").unwrap().contains("plan.pdf"));
 
     core.send_comment_draft("t1").await.unwrap();
-    assert_eq!(storage.saved("ana"), None, "publicado: se quita sin esperar");
+    assert!(!storage.saved("ana").unwrap_or_default().contains("plan.pdf"), "publicado: se quita sin esperar");
 }
 
 /// Quien envía se va y el servidor dice que no.
@@ -401,10 +422,10 @@ async fn what_did_not_arrive_is_said_to_whoever_wrote_it() {
     assert!(core.unsent_comments().is_empty());
 
     sign_in(&core, "ana");
-    core.keep_comment_draft("ana", "t1", "", false);
-    assert!(core.unsent_comments().is_empty());
+    // Vaciada, la caja que se queda (por interna) ya no dice que falló.
     core.keep_comment_draft("ana", "t1", "", true);
     assert!(!core.comment_draft("t1").unwrap().failed);
+    assert!(core.unsent_comments().is_empty());
 
     core.keep_comment_draft("ana", "t1", "hello", false);
     core.tasks().open("t1").await;
@@ -425,8 +446,7 @@ async fn a_comment_and_its_file_do_not_cross() {
     let (server, core, _watcher) = open_client_task().await;
     let upload_gate = Gate::default();
     let file = json!({ "id": "a1", "fileName": "plan.pdf", "url": "/api/v1/tasks/t1/attachments/a1/raw", "size": 3, "createdAt": "2026-11-14T20:00:00Z" });
-    Mock::given(method("POST")).and(path("/api/v1/tasks/t1/attachments")).respond_with(upload_gate.hold(ok(file))).up_to_n_times(1).mount(&server).await;
-    Mock::given(method("POST")).and(path("/api/v1/tasks/t1/attachments")).respond_with(ResponseTemplate::new(500)).mount(&server).await;
+    Mock::given(method("POST")).and(path("/api/v1/tasks/t1/attachments")).respond_with(upload_gate.hold(ok(file))).mount(&server).await;
     let gate = Gate::default();
     Mock::given(method("POST")).and(path("/api/v1/tasks/t1/comments")).respond_with(gate.hold(ok(client_task("t1")))).mount(&server).await;
     core.keep_comment_draft("ana", "t1", "hello client", false);
@@ -452,6 +472,7 @@ async fn a_comment_and_its_file_do_not_cross() {
     send.await.unwrap().unwrap();
     assert_eq!(core.comment_draft("t1"), None);
 
+    Mock::given(method("POST")).and(path("/api/v1/tasks/t1/attachments")).respond_with(ResponseTemplate::new(500)).with_priority(1).mount(&server).await;
     assert!(core.attach_to_comment("t1", "broken.pdf", vec![1], false).await.is_err());
     assert_eq!(core.comment_draft("t1"), None);
 }
@@ -489,4 +510,77 @@ async fn only_a_send_that_may_have_arrived_is_in_doubt() {
     let lost = ApiError::Network("timeout".into());
     assert_eq!(cac_core::send_phrase(cac_core::Locale::Es, &lost, "work:task.errComment"), unknown);
     assert_ne!(cac_core::send_phrase(cac_core::Locale::Es, &refused, "work:task.errComment"), unknown);
+}
+
+/// Roturas que atrapa: que el guardado que esperaba su turno vuelva a escribir
+/// lo de quien ya salió a mano; que volviendo a entrar reaparezca.
+#[tokio::test]
+async fn nothing_is_written_after_signing_out() {
+    let storage = Arc::new(Counting::default());
+    let core = open_over(&storage, Duration::from_millis(20));
+    sign_in(&core, "ana");
+    let channel = cac_core::Conversation::Channel { space_id: "a".into() };
+    core.chat().write_draft(channel.clone(), "half".into());
+    core.logout().await;
+    // Más que el turno del guardado: que si va a escribir, escriba.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(storage.saved("ana"), None);
+
+    sign_in(&core, "ana");
+    assert_eq!(core.chat().draft(&channel).text, "");
+}
+
+/// La sesión caduca antes de que toque guardar.
+///
+/// Rotura que atrapa: que lo último tecleado sólo quede en memoria.
+#[tokio::test]
+async fn an_expired_session_writes_what_was_still_waiting() {
+    let storage = Arc::new(Counting::default());
+    let core = open_over(&storage, LATER);
+    sign_in(&core, "ana");
+    core.chat().write_draft(cac_core::Conversation::Channel { space_id: "a".into() }, "half".into());
+    sign_in(&core, "bob");
+    assert!(storage.saved("ana").is_some_and(|saved| saved.contains("half")));
+}
+
+/// Roturas que atrapa: volver con «interno» apagado a una caja que lo tenía
+/// encendido, y escribirle al cliente sin querer.
+#[tokio::test]
+async fn internal_stays_on_in_an_empty_box_after_reopening() {
+    let storage = Arc::new(Counting::default());
+    let core = open_over(&storage, LATER);
+    sign_in(&core, "ana");
+    core.keep_comment_draft("ana", "t1", "", true);
+    core.flush_drafts();
+
+    let draft = open_over(&storage, LATER).comment_draft("t1").unwrap();
+    assert!(draft.internal && draft.text.is_empty());
+}
+
+/// Roturas que atrapa: que el comentario que iba en camino al morir la app
+/// vuelva como si no hubiera pasado nada, o como «no se envió».
+#[tokio::test]
+async fn a_comment_on_its_way_comes_back_in_doubt() {
+    let storage = Arc::new(Counting::default());
+    let server = MockServer::start().await;
+    let gate = Gate::default();
+    Mock::given(method("POST")).and(path("/api/v1/tasks/t1/comments")).respond_with(gate.hold(ok(client_task("t1")))).mount(&server).await;
+    Mock::given(method("GET")).and(path("/api/v1/tasks/t1")).respond_with(ok(client_task("t1"))).mount(&server).await;
+    let mut config = Config::new(front(&server.uri()));
+    config.draft_save_every = LATER;
+    let core = Core::new(config, storage.clone(), Arc::new(Quiet)).unwrap();
+    sign_in(&core, "ana");
+    core.tasks().open("t1").await;
+    core.keep_comment_draft("ana", "t1", "hello", false);
+    let sending = core.clone();
+    let send = tokio::spawn(async move { sending.send_comment_draft("t1").await });
+    until("the server has it", || gate.held() == 1).await;
+
+    assert!(!core.comment_draft("t1").unwrap().failed, "aquí sigue en camino");
+    // Otro proceso sobre el mismo aparato: éste murió con la petición fuera.
+    let draft = open_over(&storage, LATER).comment_draft("t1").unwrap();
+    assert!(draft.failed && draft.unconfirmed && !draft.sending, "{draft:?}");
+
+    gate.open();
+    send.await.unwrap().unwrap();
 }

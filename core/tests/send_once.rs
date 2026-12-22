@@ -70,6 +70,8 @@ async fn what_creates_something_is_sent_once() {
         "/api/v1/dm/c1/messages?x=/read",
         "/api/v1/organizations/o1/invitations/i1/resend",
         "/api/v1/task-folders/f1/move?dir=up",
+        "/api/v1/notes/",
+        "/api/v1/requests/REQ-1/answer",
     ] {
         let server = MockServer::start().await;
         Mock::given(method("POST")).respond_with(lost()).mount(&server).await;

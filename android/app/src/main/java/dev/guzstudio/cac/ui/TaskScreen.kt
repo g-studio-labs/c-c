@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import dev.guzstudio.cac.R
+import dev.guzstudio.cac.core.errorPhrase
 import dev.guzstudio.cac.core.CacCore
 import dev.guzstudio.cac.core.CacException
 import dev.guzstudio.cac.repository
@@ -104,6 +105,8 @@ fun TaskScreen(repository: CoreRepository, stage: Stage.Ready, written: String) 
     // The id the core answered: a route may name the task by its ref.
     var taskId by rememberSaveable { mutableStateOf<String?>(null) }
     var unknown by remember { mutableStateOf(false) }
+    // The ref could not be asked about: not the same as «there is no such task».
+    var unasked by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
     val view by produceState<TaskView?>(null, texts.locale) { repository.task(texts.locale).collect { value = it } }
@@ -118,8 +121,13 @@ fun TaskScreen(repository: CoreRepository, stage: Stage.Ready, written: String) 
         if (known != null && now.taskId == known && now.sheet != null) {
             core.refreshTask()
         } else {
-            val opened = core.openTask(known ?: written)
-            if (opened == null) unknown = true else taskId = opened
+            unasked = null
+            try {
+                val opened = core.openTask(known ?: written)
+                if (opened == null) unknown = true else taskId = opened
+            } catch (error: CacException) {
+                unasked = errorPhrase(texts.locale, error, "common:last.requestsFailing")
+            }
         }
     }
 
@@ -201,6 +209,7 @@ fun TaskScreen(repository: CoreRepository, stage: Stage.Ready, written: String) 
                     when {
                         shown != null -> task(shown, doors, tab, { tab = it })
                         unknown -> message(texts.resource(R.string.task_gone))
+                        unasked != null -> message(unasked!!, texts["nav:updater.retry"]) { attempt++ }
                         mine != null && !mine.loading && mine.waiting != null -> message(texts[mine.waiting!!], texts["nav:updater.retry"]) { attempt++ }
                         else -> skeleton(texts)
                     }
@@ -213,7 +222,12 @@ fun TaskScreen(repository: CoreRepository, stage: Stage.Ready, written: String) 
 
     viewing?.let { PictureViewer(pictures, it) { viewing = null } }
     val open = mine?.sheet
-    if (editing != null && open != null) TaskEditor(editing!!, open, mine.assignees, ::change) { editing = null }
+    if (open != null) when (editing) {
+        null -> {}
+        Editing.TITLE -> TextEditor(texts["work:task.title"], open.title, lines = false, save = { repository.core().setTaskTitle(it) }) { editing = null }
+        Editing.DESCRIPTION -> TextEditor(texts["work:task.description"], open.description, lines = true, save = { repository.core().setTaskDescription(it) }) { editing = null }
+        else -> TaskEditor(editing!!, open, mine.assignees, ::change) { editing = null }
+    }
 }
 
 /** The web's header: where the task lives and what it is called in a commit. */
@@ -252,7 +266,7 @@ private fun LazyListScope.task(sheet: TaskSheet, doors: TaskDoors, tab: Int, onT
     item(key = "description") {
         val texts = LocalTexts.current
         Column {
-            SectionTitle(texts["work:task.description"])
+            SectionTitle(texts["work:task.description"]) { Pencil(texts["work:task.edit"]) { doors.edit(Editing.DESCRIPTION) } }
             if (sheet.description.isEmpty()) Text(texts["work:task.noDescription"], style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             else Body(sheet.description, doors)
         }
@@ -304,8 +318,16 @@ private fun Title(sheet: TaskSheet, doors: TaskDoors) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Text(sheet.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+        Row(verticalAlignment = Alignment.Top) {
+            Text(sheet.title, Modifier.weight(1f).padding(top = 10.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            Pencil(texts["work:task.edit"]) { doors.edit(Editing.TITLE) }
+        }
     }
+}
+
+@Composable
+private fun Pencil(label: String, onClick: () -> Unit) {
+    IconButton(onClick) { Icon(painterResource(R.drawable.ic_pencil), label, Modifier.size(18.dp), MaterialTheme.colorScheme.onSurfaceVariant) }
 }
 
 /** What the web keeps in its rail, which on a phone falls to the bottom of the page: here it comes first. */
