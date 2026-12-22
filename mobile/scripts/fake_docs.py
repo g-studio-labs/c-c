@@ -132,6 +132,23 @@ def page(page_id):
     }
 
 
+def put(handler, path, body, mode):
+    """Saves a tab of `s1`. In `conflict` mode someone else saved first."""
+    parts = path.removeprefix("/api/v1/docs/").strip("/").split("/")
+    if parts[:3] != ["space", "s1", "tabs"]:
+        return False
+    key = parts[-1]
+    if mode == "conflict" and body.get("baseHash") != "h-theirs":
+        answer = document("s1")
+        answer["tabs"] = [dict(tab(key, "## What this is\n\nBob rewrote this a minute ago."), bodyHash="h-theirs", updatedByName="Bob Lane")]
+        handler.answer(409, {"success": False, "error": "doc-conflict", "message": "Changed", "data": answer})
+    else:
+        answer = document("s1")
+        answer["tabs"] = [tab(key, body.get("body", "")) if t["key"] == key else t for t in answer["tabs"]]
+        handler.ok(answer)
+    return True
+
+
 def get(handler, path, query, mode):
     """Answers a GET under `/api/v1/docs/`; `False` if it is not one of these."""
     if not path.startswith("/api/v1/docs/"):

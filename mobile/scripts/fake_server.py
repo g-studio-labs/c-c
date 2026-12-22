@@ -159,6 +159,15 @@ class Handler(BaseHTTPRequestHandler):
         if not self.task_route("DELETE"):
             self.refuse(404, "not-found", "Not served by the fake")
 
+    def do_PUT(self):
+        route, body = urlparse(self.path).path, self.body()
+        with LOCK:
+            user, mode = STATE["access"].get(self.bearer()), STATE["mode"]
+        if not user:
+            return self.refuse(401, "expired-token", "Token expired")
+        if not fake_docs.put(self, route, body, mode):
+            self.refuse(404, "not-found", "Not served by the fake")
+
     def do_POST(self):
         if urlparse(self.path).path.startswith("/api/v1/tasks/") and self.task_route("POST"):
             return

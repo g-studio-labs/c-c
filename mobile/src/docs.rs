@@ -51,6 +51,7 @@ pub struct DocView {
     pub header: Option<DocHeader>,
     pub tabs: Vec<DocTabChip>,
     pub on_page: bool,
+    pub page_id: Option<String>,
     /// El de la página abierta.
     pub page_title: Option<String>,
     pub trail: Vec<DocPageLink>,
@@ -149,6 +150,7 @@ impl CacCore {
                     header: state.header(locale, superadmin),
                     tabs,
                     on_page,
+                    page_id: state.page_id.clone(),
                     page_title: state.page_title(locale),
                     trail: state.page_trail(locale),
                     children: state.page_children(locale),
