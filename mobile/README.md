@@ -171,6 +171,22 @@ In Android this is one function, `stageOf` in `data/Stage.kt`, and screens only
 ever get its result. Do the same: a rule that every screen has to remember is
 one that the next screen forgets.
 
+### Documentation (`src/docs.rs`)
+
+- `docTreeRows(query:locale:)` is the tree of spaces, their documents and the
+  pages known of each; `docAttention(query:locale:)`, what is stale or has no
+  owner.
+- `docView(locale:)` is everything a document screen paints, read at once. Drop
+  one whose `visit` is not the one on screen. `target == nil` means none open.
+- The text comes in `pieces`, each one markdown: put them in a lazy list, so
+  that a long document is not laid out at once. `jumpPiece` asks to scroll to
+  one; answer with `docJumpDone()`.
+- Follow links with `followDocLink(href:)`. Ask `docLinkOf(href:)` first: a
+  `web` one is the platform's to open.
+- Pictures of this server need the session: `docImage(path:)` gives the bytes.
+- Nobody announces that a document changed: call `refreshDoc()` when the app
+  comes back to the front.
+
 ### What the app has to do
 
 - `openWorkspace()` after signing in, on starting with `gate() == .open`, and on
