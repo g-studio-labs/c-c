@@ -1,3 +1,4 @@
+import { findList } from "@/lib/tree-path";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { api, apiUrl } from "@/lib/api";
@@ -391,14 +392,8 @@ export const useTasksStore = create<TasksState>()(
           set({ tree });
 
           // Keep the persisted selection only while it still exists.
-          const ids = new Set(
-            tree.flatMap((s) => [
-              ...s.lists.map((l) => l.id),
-              ...s.folders.flatMap((f) => f.lists.map((l) => l.id)),
-            ]),
-          );
           const current = get().activeListId;
-          if (current && !ids.has(current)) {
+          if (current && !findList(tree, current)) {
             // The persisted selection belongs to another org (or was deleted):
             // drop the board. El cajón de tarea ya no se cierra aquí: lo hacía
             // de rebote y sólo si la lista estaba abierta, y cerraba también el

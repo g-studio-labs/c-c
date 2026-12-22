@@ -1,3 +1,4 @@
+import { findList } from "@/lib/tree-path";
 import { showListInMyWork } from "@/lib/list-in-my-work";
 import { BoardSkeleton } from "@/components/ui/skeletons";
 import TagChip from "@/components/tasks/TagChip";
@@ -285,17 +286,13 @@ function Board({
     );
   }
 
-  // Does the list this board belongs to reach a client? The tree carries the
-  // answer, including a binding inherited from the space above.
-  const channelOfList = (() => {
-    for (const sp of tree) {
-      for (const l of sp.lists) if (l.id === activeListId) return l.projectId ?? sp.projectId;
-      for (const f of sp.folders) {
-        for (const l of f.lists) if (l.id === activeListId) return l.projectId ?? sp.projectId;
-      }
-    }
-    return undefined;
-  })();
+  // Who sees a new card. A list that is not in the tree (still loading, or it
+  // failed) is not a list without a client: it is one nobody can vouch for, so
+  // it is asked. Read when needed, not when the column was painted.
+  const mayReachClient = () => {
+    const found = findList(useTasksStore.getState().tree, activeListId);
+    return !found || !!found.channel;
+  };
 
   const columns: KanbanColumn[] = board.statuses.map((s) => ({
     id: s.id,
@@ -309,7 +306,7 @@ function Board({
             title: t("work:board.newTaskTitle"),
             label: t("work:board.newTaskLabel"),
             confirmText: t("work:board.create"),
-            description: channelOfList
+            description: findList(tree, activeListId)?.channel
               ? t("work:board.clientListHint")
               : undefined,
           });
@@ -319,7 +316,7 @@ function Board({
           // publishes to a customer is not something to apply silently on their
           // behalf from a screen that didn't mention it.
           let visibility: ItemVisibility | undefined;
-          if (channelOfList) {
+          if (mayReachClient()) {
             const share = await confirm({
               title: t("work:board.clientSeesTitle"),
               description: t("work:board.clientSeesBody"),

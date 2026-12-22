@@ -1,3 +1,4 @@
+import { findList } from "@/lib/tree-path";
 import { usePresence } from "@/lib/use-presence";
 import TabIndicator from "@/components/ui/tab-indicator";
 import { useSlidingIndicator } from "@/lib/use-sliding-indicator";
@@ -763,22 +764,9 @@ function MessageToTask({
   // The list has to belong to this space: a card made from #portento's channel
   // landing on a list of another client's board is a mistake with a blast
   // radius, so it is refused rather than warned about.
-  const space = tree.find((s) => s.id === spaceId);
-  const inThisSpace = Boolean(
-    space &&
-      activeListId &&
-      (space.lists.some((l) => l.id === activeListId) ||
-        space.folders.some((f) => f.lists.some((l) => l.id === activeListId))),
-  );
-
-  const channelOfList = (() => {
-    if (!space || !activeListId) return undefined;
-    for (const l of space.lists) if (l.id === activeListId) return l.projectId ?? space.projectId;
-    for (const f of space.folders) {
-      for (const l of f.lists) if (l.id === activeListId) return l.projectId ?? space.projectId;
-    }
-    return undefined;
-  })();
+  const found = findList(tree, activeListId);
+  const inThisSpace = found?.space.id === spaceId;
+  const channelOfList = inThisSpace ? found.channel : undefined;
 
   const title = firstLine(body);
 

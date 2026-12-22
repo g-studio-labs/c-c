@@ -13,14 +13,19 @@ import { pick } from "@/test-pick";
  */
 
 const createTaskIn = vi.fn();
-vi.mock("@/store/tasks.store", () => ({
-  useTasksStore: (sel: (s: unknown) => unknown) =>
-    sel({
-      createTaskIn,
-      tree: [
+const { store } = vi.hoisted(() => ({ store: { tree: [] as unknown[] } }));
+const TREE = [
         {
           id: "sp-1", name: "Interno", folders: [], color: "#888", orgId: "org-1",
           lists: [{ id: "li-libre", name: "Sin cliente", taskCount: 0 }],
+        },
+        {
+          id: "sp-4", name: "Hondo", lists: [], color: "#888", orgId: "org-1", projectId: "proj-3",
+          folders: [{ id: "f-1", name: "Uno", lists: [], folders: [{ id: "f-2", name: "Dos", folders: [], lists: [{ id: "li-nested", name: "Nieta", taskCount: 0 }] }] }],
+        },
+        {
+          id: "sp-3", name: "Atado", folders: [], color: "#888", orgId: "org-1", projectId: "proj-2",
+          lists: [{ id: "li-hereda", name: "Del espacio", taskCount: 0 }],
         },
         {
           id: "sp-2", name: "Cliente", folders: [], color: "#888", orgId: "org-1",
@@ -29,7 +34,12 @@ vi.mock("@/store/tasks.store", () => ({
             { id: "li-otra", name: "Otra", taskCount: 0 },
           ],
         },
-      ],
+];
+vi.mock("@/store/tasks.store", () => ({
+  useTasksStore: (sel: (s: unknown) => unknown) =>
+    sel({
+      createTaskIn,
+      tree: store.tree,
     }),
 }));
 vi.mock("@/store/orgs.store", () => ({
@@ -42,7 +52,10 @@ vi.mock("@/store/people.store", () => ({
 
 const { default: NewTaskRow } = await import("@/components/tasks/NewTaskRow");
 
-beforeEach(() => createTaskIn.mockResolvedValue(undefined));
+beforeEach(() => {
+  store.tree = TREE;
+  createTaskIn.mockResolvedValue(undefined);
+});
 afterEach(() => {
   createTaskIn.mockReset();
   cleanup();
@@ -62,6 +75,28 @@ describe("el composer", () => {
     render(<NewTaskRow onClose={() => {}} />);
     await pick(screen.getByLabelText("Where it goes"), "Cliente / Con canal");
     expect(await screen.findByLabelText("Visibility")).toBeTruthy();
+  });
+
+  // El canal también puede venir del espacio de la lista.
+  it("y también cuando el canal es del espacio", async () => {
+    render(<NewTaskRow onClose={() => {}} />);
+    await pick(screen.getByLabelText("Where it goes"), "Atado / Del espacio");
+    expect(await screen.findByLabelText("Visibility")).toBeTruthy();
+  });
+
+  it("también en una lista dos carpetas adentro", async () => {
+    render(<NewTaskRow onClose={() => {}} />);
+    await pick(screen.getByLabelText("Where it goes"), "Hondo / Uno / Dos / Nieta");
+    expect(await screen.findByLabelText("Visibility")).toBeTruthy();
+  });
+
+  it("si el árbol se vacía no crea en la lista de antes", () => {
+    const { rerender } = render(<NewTaskRow onClose={() => {}} />);
+    escribirTitulo("Algo");
+    store.tree = [];
+    rerender(<NewTaskRow onClose={() => {}} />);
+    enter();
+    expect(createTaskIn).not.toHaveBeenCalled();
   });
 
   it("sin tocar visibilidad no manda ninguna, para no contradecir al servidor", async () => {

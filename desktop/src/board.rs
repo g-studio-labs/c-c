@@ -215,7 +215,7 @@ impl MyWorkView {
 
     fn scoped_list_is_client(&self, cx: &App) -> bool {
         let Some(list) = Self::scoped_list(cx) else { return false };
-        Backend::core(cx).tasks().destinations().chosen(&list).is_some_and(|destination| destination.client && destination.list_id == list)
+        Backend::core(cx).tasks().destinations().may_reach_client(&list)
     }
 
     fn create_in_column(&mut self, title: String, internal: bool, window: &mut Window, cx: &mut Context<Self>) {
