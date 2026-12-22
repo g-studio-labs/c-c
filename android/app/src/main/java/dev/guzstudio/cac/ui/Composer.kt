@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.guzstudio.cac.R
 import dev.guzstudio.cac.core.CacCore
+import dev.guzstudio.cac.core.CacException
 import dev.guzstudio.cac.core.ComposerChip
 import dev.guzstudio.cac.core.ThreadRow
 import dev.guzstudio.cac.core.ThreadView
@@ -170,6 +171,15 @@ internal fun Composer(
     }
     val chips = remember(field.text) { core.composerChips(field.text) }
 
+    // A send in doubt has its own line, with «Retry»; only a refusal is said apart.
+    fun send() = run("common:last.couldNotSend") {
+        try {
+            it.sendDraft(conversation)
+        } catch (error: CacException) {
+            if (!it.draft(conversation).unsent) throw error
+        }
+    }
+
     Column(Modifier.fillMaxWidth().background(colours.background)) {
         HorizontalDivider()
         if (offered.isNotEmpty()) {
@@ -207,7 +217,7 @@ internal fun Composer(
         if (view.draft.unsent && !view.sending) {
             Row(Modifier.fillMaxWidth().background(colours.errorContainer).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(texts["common:last.couldNotSend"], Modifier.weight(1f), colours.error, style = MaterialTheme.typography.bodyMedium)
-                TextButton({ run("common:last.couldNotSend") { it.sendDraft(conversation) } }) { Text(texts["chat:retry"]) }
+                TextButton({ send() }) { Text(texts["chat:retry"]) }
             }
         }
         Row(Modifier.padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.Bottom) {
@@ -240,7 +250,7 @@ internal fun Composer(
                 }
             }
             IconButton(
-                { run("common:last.couldNotSend") { it.sendDraft(conversation) } },
+                { send() },
                 enabled = field.text.isNotBlank() && !view.sending && uploading == null,
                 colors = IconButtonDefaults.iconButtonColors(contentColor = colours.primary),
             ) {

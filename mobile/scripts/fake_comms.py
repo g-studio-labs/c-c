@@ -19,10 +19,12 @@ from datetime import datetime, timedelta, timezone
 
 PAGE = 50
 ME = {"ana": "u1", "bob": "u3"}
-NAMES = {"u1": "Ana Ruiz", "u4": "Luis Ortega", "u5": "Bea Santos", "u6": "Marco Díaz"}
+# The core only reads a mention of a real id: 36 characters.
+LUIS = "7d1f4c2a-1111-4222-8333-000000000004"
+NAMES = {"u1": "Ana Ruiz", LUIS: "Luis Ortega", "u5": "Bea Santos", "u6": "Marco Díaz"}
 TEAM = [
     {"id": "u1", "username": "ana", "name": "Ana Ruiz"},
-    {"id": "u4", "username": "luis", "name": "Luis Ortega", "online": True},
+    {"id": LUIS, "username": "luis", "name": "Luis Ortega", "online": True},
     {"id": "u5", "username": "bea", "name": "Bea Santos"},
     {"id": "u6", "username": "marco", "name": "Marco Díaz"},
 ]
@@ -62,32 +64,32 @@ def message(mid, author, minutes, body, **more):
 
 def history():
     product = [
-        message(f"p{n}", ("u4", "u5", "u1")[n % 3], 4000 - n * 20, f"Older note {n} about the launch plan.")
+        message(f"p{n}", (LUIS, "u5", "u1")[n % 3], 4000 - n * 20, f"Older note {n} about the launch plan.")
         for n in range(1, 71)
     ]
     product += [
-        message("m1", "u4", 1700, "Morning. The new sign-in screen is up for review."),
-        message("m2", "u4", 1699, "Two things still open:\n\n- the **empty state**\n- contrast on the dark theme\n\nSee [the task](/tasks?task=t14) before lunch."),
+        message("m1", LUIS, 1700, "Morning. The new sign-in screen is up for review."),
+        message("m2", LUIS, 1699, "Two things still open:\n\n- the **empty state**\n- contrast on the dark theme\n\nSee [the task](/tasks?task=t14) before lunch."),
         message("m3", "u1", 1680, "I take the contrast. Luis, is the `outline` token final?", updatedAt=ago(1675)),
         message("m4", "u5", 200, f"This is how it looks on the small phone\n\n![layout.png]({raw_path('s1', 'a1')})",
                 reactions=[{"emoji": "👍", "count": 2, "mine": False, "names": ["Luis Ortega", "Marco Díaz"]}, {"emoji": "🎉", "count": 1, "mine": True, "names": ["Ana Ruiz"]}]),
         message("m5", "u5", 198, f"[release-notes.pdf]({raw_path('s1', 'a2')})"),
         message("m6", "u1", 190, "Looks right. The button could use more air.", replyTo={"id": "m4", "authorName": "Bea Santos", "body": "This is how it looks on the small phone"}),
         message("m7", "u1", 180, "Recording of yesterday's call is ready.", kind="system"),
-        message("m8", "u4", 120, "Build 14 is on the testers' phones.", via="mcp", agent={"name": "release-bot"}),
+        message("m8", LUIS, 120, "Build 14 is on the testers' phones.", via="mcp", agent={"name": "release-bot"}),
         message("m9", "u6", 90, "", withdrawnAt=ago(80)),
-        message("m10", "u4", 30, "[@Ana Ruiz](cac:user/u1) can you check this before the demo?"),
+        message("m10", LUIS, 30, "[@Ana Ruiz](cac:user/u1) can you check this before the demo?"),
         message("m11", "u5", 12, "```sh\n./gradlew :app:assembleDebug --no-daemon --stacktrace --info\n```"),
         message("m12", "u5", 4, "A very long address, to see it wrap: https://example.test/builds/2026/12/22/android/app-debug-universal-signed.apk"),
     ]
     return {
         "s0": [message("g1", "u6", 2900, "Welcome to the general room. Announcements go here.")],
         "s1": product,
-        "s2": [message("o1m", "u4", 60 * 26, "The certificate renews tonight."), message("o2m", "u1", 60 * 25, "Thanks, I will watch it.")],
+        "s2": [message("o1m", LUIS, 60 * 26, "The certificate renews tonight."), message("o2m", "u1", 60 * 25, "Thanks, I will watch it.")],
         "c1": [
-            message("d1", "u4", 300, "Got a minute to look at the invite flow?"),
+            message("d1", LUIS, 300, "Got a minute to look at the invite flow?"),
             message("d2", "u1", 290, "Yes, after the stand-up."),
-            message("d3", "u4", 9, "Sending you the screen in a moment."),
+            message("d3", LUIS, 9, "Sending you the screen in a moment."),
         ],
         "c2": [message("d4", "u1", 60 * 50, "Can you share the icon file?"), message("d5", "u5", 60 * 49, "Done, it is in the channel.")],
     }
@@ -108,7 +110,7 @@ class Comms:
 
     def directs(self, user):
         rows = []
-        for conversation, other in (("c1", "u4"), ("c2", "u5")):
+        for conversation, other in (("c1", LUIS), ("c2", "u5")):
             last = self.messages[conversation][-1]
             person = next(p for p in TEAM if p["id"] == other)
             rows.append({
@@ -135,7 +137,7 @@ class Comms:
         elif path == "/api/v1/dm/":
             handler.ok(self.directs(user))
         elif path == "/api/v1/task-spaces/s1/chat/agents" and user == "ana":
-            handler.ok([{"id": "g1", "name": "release-bot", "ownerId": "u4", "ownerName": "Luis Ortega"}])
+            handler.ok([{"id": "g1", "name": "release-bot", "ownerId": LUIS, "ownerName": "Luis Ortega"}])
         elif path == "/api/v1/users/search":
             people = TEAM if user == "ana" else []
             handler.ok([{"id": p["id"], "username": p["username"], "name": p["name"], "lastSeenAt": ago(1 if p.get("online") else 300)} for p in people])
@@ -170,7 +172,7 @@ class Comms:
         attachments = re.fullmatch(r"/api/v1/(?:task-spaces/(\w+)/chat|dm/(\w+))/attachments", path)
         body = {} if attachments or not raw else json.loads(raw)
         if method == "POST" and path == "/api/v1/dm/open":
-            conversation = {"u4": "c1", "u5": "c2"}.get(body.get("userId"))
+            conversation = {LUIS: "c1", "u5": "c2"}.get(body.get("userId"))
             if not conversation:
                 conversation = f"c{body.get('userId')}"
                 self.messages.setdefault(conversation, [])
@@ -256,7 +258,7 @@ class Comms:
         if say := body.get("say"):
             where = say.get("space") or say["dm"]
             self.minted += 1
-            author = say.get("author") or ("u4" if where != "c2" else "u5")
+            author = say.get("author") or (LUIS if where != "c2" else "u5")
             sent = message(f"x{self.minted}", author, 0, say.get("body", "Something new just arrived."))
             self.messages.setdefault(where, []).append(sent)
             self.unread[where] = self.unread.get(where, 0) + 1

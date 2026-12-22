@@ -200,7 +200,13 @@ private fun Header(repository: CoreRepository, view: ThreadView?, onBack: () -> 
         Column(Modifier.weight(1f)) {
             Text(title?.title.orEmpty(), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val under = if (title?.direct == true) title.seenTitle else view?.around
-            under?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            under?.takeIf(String::isNotBlank)?.let {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // In a channel the names alone do not say they are around.
+                    if (title?.direct != true) Box(Modifier.size(6.dp).background(LocalPalette.current.success, CircleShape))
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
         }
         val followed = view?.followed
         val channel = view?.conversation as? Conversation.Channel

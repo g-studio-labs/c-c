@@ -191,6 +191,7 @@ calls return.
 | The list of channels and directs | `commsView(query:locale:)`; `reloadComms()` to pull |
 | The number on the tab | `commsBadge()` |
 | The conversation in front | `threadView(locale:)` |
+| Which named agents answer in a channel, and whose | `seatedAgents(spaceId:)` |
 
 **Showing one.** `frontConversation(c)` puts it in front and
 `followConversation()` reads it; leaving, `leaveConversation()` and

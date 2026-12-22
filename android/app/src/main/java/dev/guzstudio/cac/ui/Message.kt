@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -122,7 +123,8 @@ internal fun Message(repository: CoreRepository, row: ThreadRow, pictures: Mutab
                 Text(tombstone, style = MaterialTheme.typography.bodyMedium, color = quiet, fontStyle = FontStyle.Italic)
             } else {
                 line.quote?.let { Quote(it) { onQuote(it.id) } }
-                if (row.body.text.isNotBlank()) Prose(row.body.text, actions.link)
+                // Holding a message offers its actions, not a selection: copying is one of them.
+                if (row.body.text.isNotBlank()) DisableSelection { Prose(row.body.text, actions.link) }
                 for (picture in row.body.pictures) Thumbnail(repository, picture, pictures) { actions.picture(picture.path) }
                 for (file in row.body.files) FileCard(file) { actions.file(file) }
             }
