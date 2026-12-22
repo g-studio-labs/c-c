@@ -4,6 +4,9 @@
 //! every app gets it. What this crate owns is what a phone cannot give the
 //! core: a tokio runtime, and callbacks that may throw.
 
+mod composer;
+mod doc_edit;
+mod docs;
 mod error;
 mod host;
 mod markdown;
@@ -16,6 +19,9 @@ use std::sync::Arc;
 use cac_core::{Config, ConnectionState, Core, Gate, Locale, MyWorkState, OrgsState, Reply, Session, TaskFilter, TreeState, WorkGroup, WorkLens, WorkScope};
 use tokio::runtime::Runtime;
 
+pub use composer::*;
+pub use doc_edit::*;
+pub use docs::*;
 pub use error::CacError;
 pub use host::{Changed, CoreListener, HostError, SecureStorage};
 pub use markdown::*;

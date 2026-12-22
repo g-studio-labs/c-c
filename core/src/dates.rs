@@ -83,6 +83,26 @@ pub fn date_and_time(locale: crate::texts::Locale, at: chrono::NaiveDateTime) ->
     }
 }
 
+/// Un momento como se dice en un teléfono, donde no cabe la fecha con
+/// segundos: hoy «18:56», ayer «ayer 18:56», este año «21 dic» y antes
+/// «21/12/25». `at` y `now` en la hora de quien mira.
+pub fn brief_moment(locale: crate::texts::Locale, at: chrono::NaiveDateTime, now: chrono::NaiveDateTime) -> String {
+    use chrono::{Datelike, Timelike};
+    let clock = match locale {
+        crate::texts::Locale::Es => format!("{}:{:02}", at.hour(), at.minute()),
+        crate::texts::Locale::En => {
+            let (afternoon, hour) = at.hour12();
+            format!("{hour}:{:02} {}", at.minute(), if afternoon { "PM" } else { "AM" })
+        }
+    };
+    match (now.date() - at.date()).num_days() {
+        0 => clock,
+        1 => format!("{} {clock}", crate::texts::text(locale, "work:due.yesterday")),
+        _ if at.year() == now.year() => crate::mywork::day_and_month(locale, at.date()),
+        _ => short_date(locale, at.date()),
+    }
+}
+
 /// Cómo está un vencimiento respecto a hoy.
 ///
 /// Vino de `cuando()` en `app/src/components/tasks/TaskCardMini.tsx`. El color
@@ -153,6 +173,21 @@ mod tests {
         assert_eq!(date_and_time(Locale::En, at(21, 7, 6)), "11/5/26, 9:07:06 PM");
         assert_eq!(date_and_time(Locale::En, at(0, 30, 0)), "11/5/26, 12:30:00 AM");
         assert_eq!(date_and_time(Locale::En, at(12, 0, 1)), "11/5/26, 12:00:01 PM");
+    }
+
+    /// Roturas que atrapa: la hora de hoy con su fecha de sobra; «ayer» contado
+    /// por horas y no por días; el año perdido en lo de otro año.
+    #[test]
+    fn a_moment_is_said_as_short_as_its_distance_allows() {
+        use crate::texts::Locale;
+        let now = day(2026, 12, 22).and_hms_opt(0, 30, 0).unwrap();
+        let at = |y, m, d, h, min| day(y, m, d).and_hms_opt(h, min, 9).unwrap();
+        assert_eq!(brief_moment(Locale::Es, at(2026, 12, 22, 0, 5), now), "0:05");
+        assert_eq!(brief_moment(Locale::Es, at(2026, 12, 21, 23, 59), now), "ayer 23:59");
+        assert_eq!(brief_moment(Locale::En, at(2026, 12, 21, 18, 56), now), "yesterday 6:56 PM");
+        assert_eq!(brief_moment(Locale::Es, at(2026, 12, 20, 8, 0), now), "20 dic");
+        assert_eq!(brief_moment(Locale::En, at(2026, 1, 2, 8, 0), now), "Jan 2");
+        assert_eq!(brief_moment(Locale::Es, at(2025, 12, 21, 8, 0), now), "21/12/25");
     }
 
     /// Los casos de `app/src/lib/month.test.ts`, «el día de vencimiento».
