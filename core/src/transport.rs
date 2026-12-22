@@ -115,8 +115,13 @@ pub(crate) async fn open_events(client: &reqwest::Client, url: &str, token: &str
     let opening = client
         .get(url)
         .header("Authorization", format!("Bearer {token}"))
-        .header("Accept", "text/event-stream")
-        .send();
+        .header("Accept", "text/event-stream");
+    // Firefox pone en fila una segunda petición igual hasta que acaba la
+    // primera cuando la respuesta se puede guardar (`no-cache`), y un stream no
+    // acaba: sólo la primera pestaña recibía eventos.
+    #[cfg(target_arch = "wasm32")]
+    let opening = opening.fetch_cache_no_store();
+    let opening = opening.send();
     // Natively a dead host is cut by `CONNECT_TIMEOUT`. `fetch` has no such
     // thing and would wait forever.
     #[cfg(target_arch = "wasm32")]

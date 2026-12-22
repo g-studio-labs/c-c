@@ -166,7 +166,7 @@ impl Orgs {
             state.loading = true;
             state.error = None;
         });
-        match self.core.get::<Vec<Organization>>("/api/v1/organizations/").await {
+        match self.core.get_list::<Organization>("/api/v1/organizations/").await {
             Ok(orgs) => {
                 self.update(|state| {
                     let still_mine = state
