@@ -16,7 +16,7 @@ struct LockedStartTests {
         #expect(store.stage == .locked)
 
         storage.unlock()
-        store.retryStart()
+        store.start()
         await leaving(.locked, in: store)
         #expect(store.stage == .signIn)
     }

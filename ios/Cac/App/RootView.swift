@@ -8,7 +8,7 @@ struct RootView: View {
             Palette.background.ignoresSafeArea()
             switch store.stage {
             case .starting: ProgressView()
-            case .locked: EmptyView()
+            case .locked: LockedScreen(retry: store.start)
             case .signIn: SignInScreen(store: store)
             case .newPassword: NewPasswordScreen(store: store)
             // Lo que las pantallas recuerdan es de esta visita.

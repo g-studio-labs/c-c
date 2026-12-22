@@ -28,13 +28,11 @@ final class CoreStore {
         self.storage = storage
     }
 
+    /// Al abrir la app y, desde `Stage.locked`, al volver a intentar leer la sesión.
     func start() {
         guard running == nil else { return }
         running = _Concurrency.Task { await run() }
     }
-
-    /// Desde `Stage.locked`: vuelve a intentar leer la sesión guardada.
-    func retryStart() {}
 
     func appIs(visible: Bool) {
         self.visible = visible
@@ -45,6 +43,10 @@ final class CoreStore {
         let (notices, changed) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         do {
             core = try await Self.makeCore(storage: storage, listener: CoreNotices(changed))
+        } catch CacError.Storage {
+            stage = .locked
+            running = nil
+            return
         } catch {
             // Sin core no hay app, y sólo pasa con una dirección mal puesta al compilar.
             fatalError("the core did not start: \(error)")
