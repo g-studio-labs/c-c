@@ -188,6 +188,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         self.change("DELETE")
 
+    def do_PUT(self):
+        route, body = urlparse(self.path).path, self.body()
+        with LOCK:
+            user, mode = STATE["access"].get(self.bearer()), STATE["mode"]
+        if not user:
+            return self.refuse(401, "expired-token", "Token expired")
+        if not fake_docs.put(self, route, body, mode):
+            self.refuse(404, "not-found", "Not served by the fake")
+
     def do_POST(self):
         route = urlparse(self.path).path
         if Comms.handles(route):
@@ -195,6 +204,13 @@ class Handler(BaseHTTPRequestHandler):
         if route.startswith("/api/v1/tasks/") and self.task_route("POST"):
             return
         body = self.body()
+        if route.startswith("/api/v1/docs/"):
+            with LOCK:
+                user = STATE["access"].get(self.bearer())
+            if not user:
+                return self.refuse(401, "expired-token", "Token expired")
+            if fake_docs.post(self, route, body):
+                return
         if route == "/control":
             return self.control(body)
         if route == "/api/v1/auth/login":
