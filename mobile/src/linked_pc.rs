@@ -38,6 +38,10 @@ pub fn pc_status_line(locale: Locale, pc: LinkedPc) -> String {
 
 #[uniffi::export]
 impl CacCore {
+    pub async fn has_linked_pc(&self) -> Result<bool, CacError> {
+        self.run(|core| async move { Ok(core.has_linked_pc().await?) }).await
+    }
+
     pub async fn linked_pcs(&self) -> Result<Vec<LinkedPc>, CacError> {
         self.run(|core| async move { Ok(core.linked_pcs().await?) }).await
     }

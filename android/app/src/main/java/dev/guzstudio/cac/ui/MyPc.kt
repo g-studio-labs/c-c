@@ -185,6 +185,21 @@ private fun PcMenu(repository: CoreRepository, pc: LinkedPc, done: () -> Unit) {
     )
 }
 
+/** Whether to show any way into «Mi PC»: not until the server says it has it. */
+@Composable
+internal fun rememberHasPc(repository: CoreRepository): Boolean {
+    var has by rememberSaveable { mutableStateOf(false) }
+    val offline by repository.disconnected.collectAsStateWithLifecycle(false)
+    LaunchedEffect(offline) {
+        try {
+            has = repository.core().hasLinkedPc()
+        } catch (_: CacException) {
+            // No answer: keep what was known.
+        }
+    }
+    return has
+}
+
 /** The way in from the direct conversations. */
 @Composable
 internal fun MyPcRow(onClick: () -> Unit) {
@@ -381,9 +396,10 @@ fun PcSignIn(repository: CoreRepository, form: @Composable () -> Unit) {
     }
 
     val link = pending
+    val offered = rememberHasPc(repository)
     if (link == null) {
         form()
-        QrInput { qr ->
+        if (offered) QrInput { qr ->
             problem = null
             scope.launch {
                 try {

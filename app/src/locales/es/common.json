@@ -445,6 +445,7 @@
     "variables": "Variables"
   },
   "admin": {
+    "changeCutsPc": "Si tienes una computadora conectada, también se desconecta, junto con sus teléfonos.",
     "users": "Usuarios",
     "user": "Usuario",
     "usersLead": "Usuarios de la plataforma. Los nuevos empiezan sin ninguna organización — sólo ven aquello a lo que se les invita.",

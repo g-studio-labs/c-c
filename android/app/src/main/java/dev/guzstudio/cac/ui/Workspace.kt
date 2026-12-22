@@ -125,6 +125,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
         IncomingCall(repository)
     }
 
+    val hasPc = rememberHasPc(repository)
     if (more) {
         MoreSheet(
             stage,
@@ -136,7 +137,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
             onMyPc = {
                 more = false
                 navigator.open(Route.MyPc)
-            },
+            }.takeIf { hasPc },
             onOrg = { id ->
                 more = false
                 scope.launch { repository.core().switchOrg(id) }

@@ -82,3 +82,18 @@ async fn a_rejected_phone_stays_out() {
     assert!(core.finish_pc_link(&attempt).await.is_err());
     assert!(core.session().is_none());
 }
+
+/// Las apps salen antes que el servidor: sin la ruta no enseñan «Mi PC».
+#[tokio::test]
+async fn my_pc_is_offered_only_when_the_server_has_it() {
+    // Se pregunta sin sesión: 401 ya dice que la ruta está.
+    for (status, offered) in [(404, Some(false)), (401, Some(true)), (200, Some(true)), (502, None)] {
+        let server = MockServer::start().await;
+        answer(&server, "GET", "/api/v1/linked-pc", status, json!({"success": false})).await;
+        assert_eq!(phone(&server).has_linked_pc().await.ok(), offered, "{status}");
+        let sent = server.received_requests().await.unwrap();
+        assert!(sent.iter().all(|r| !r.headers.contains_key("authorization")));
+    }
+    let nobody = Core::new(Config::new("http://127.0.0.1:1"), Arc::new(Memory::default()), Arc::new(Silent)).expect("core");
+    assert!(nobody.has_linked_pc().await.is_err(), "no network is not a «no»");
+}

@@ -172,6 +172,17 @@ fn segment(id: &str) -> Result<&str, ApiError> {
 }
 
 impl Core {
+    /// Si el servidor tiene «Mi PC»: las apps pueden salir antes que él. Va sin
+    /// sesión, así que un 401 ya dice que la ruta está. Sin respuesta clara es
+    /// un error, no un «no»: quien pregunta se queda con lo que sabía.
+    pub async fn has_linked_pc(&self) -> Result<bool, ApiError> {
+        match self.request("GET", "/api/v1/linked-pc", None, false).await?.status {
+            404 => Ok(false),
+            200 | 401 | 403 => Ok(true),
+            status => Err(refused(status, "unknown")),
+        }
+    }
+
     pub async fn linked_pcs(&self) -> Result<Vec<LinkedPc>, ApiError> {
         self.get_list("/api/v1/linked-pc").await
     }

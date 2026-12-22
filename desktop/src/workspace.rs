@@ -233,6 +233,8 @@ pub struct Workspace {
     connect_open: bool,
     linked_pc: Entity<LinkedPcView>,
     linked_pc_open: bool,
+    /// El servidor tiene «Mi PC» (la app puede salir antes que él).
+    pc_offered: bool,
     /// El buscador de la barra (⌘K), mientras está abierto.
     palette: Option<Entity<crate::search::SearchPalette>>,
     _on_palette: Option<Subscription>,
@@ -409,6 +411,7 @@ impl Workspace {
             connect_open: false,
             linked_pc,
             linked_pc_open: false,
+            pc_offered: false,
             palette: None,
             _on_palette: None,
             _on_palette_action: None,
@@ -493,6 +496,20 @@ impl Workspace {
         });
         window.focus(&focus, cx);
         cx.notify();
+    }
+
+    /// Pregunta si el servidor tiene «Mi PC». Sin respuesta, lo que se sabía.
+    fn check_linked_pc(&mut self, cx: &mut Context<Self>) {
+        let answer = Backend::ask(cx, |core| async move { core.has_linked_pc().await });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(offered)) = answer.await else { return };
+            this.update(cx, |this, cx| {
+                this.pc_offered = offered;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn open_linked_pc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1128,12 +1145,16 @@ impl Workspace {
             .on_open_change(move |open, _, cx| {
                 this.update(cx, |this, cx| {
                     this.account_menu_open = *open;
+                    if *open {
+                        this.check_linked_pc(cx);
+                    }
                     cx.notify();
                 })
                 .ok();
             })
             .trigger(trigger);
         let check_updater = self.updater.clone();
+        let pc_offered = self.pc_offered;
         menu.content(move |_, _, cx| {
             let opener = opener.clone();
             let inbox_opener = opener.clone();
@@ -1227,7 +1248,7 @@ impl Workspace {
                         })
                         .test_support(),
                 )
-                .child({
+                .children(pc_offered.then(|| {
                     let opener = pc_opener.clone();
                     Self::account_row("account-pc", Lucide::Smartphone, tr(cx, "common:pc.connect"), false, cx)
                         .cursor_pointer()
@@ -1235,7 +1256,7 @@ impl Workspace {
                             opener.update(cx, |this, cx| this.open_linked_pc(window, cx)).ok();
                         })
                         .test_support()
-                })
+                }))
                 .child({
                     let opener = inbox_opener.clone();
                     Self::account_row("account-logs", Lucide::FolderOpen, tr(cx, "nav:account.openLogs"), false, cx)

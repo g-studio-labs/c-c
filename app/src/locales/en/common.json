@@ -445,6 +445,7 @@
     "variables": "Variables"
   },
   "admin": {
+    "changeCutsPc": "If you have a connected computer, it is disconnected too, along with its phones.",
     "users": "Users",
     "user": "User",
     "usersLead": "Platform users. New users start with no organizations — they only see what they are invited to.",

@@ -55,3 +55,18 @@ fn connecting_this_computer_keeps_the_access_and_asks_before_a_phone_enters(cx: 
     std::env::remove_var("CAC_PC_CREDENTIAL_FILE");
     let _ = std::fs::remove_dir_all(&scratch);
 }
+
+/// La app puede salir antes que el servidor: sin la ruta, el menú no la ofrece.
+///
+/// Rotura que atrapa: la fila pintada sin preguntar.
+#[gpui_kit::test]
+fn a_server_without_my_pc_gets_no_menu_row(cx: &mut TestAppContext) {
+    let server = server();
+    server.install(cx);
+    let (window, _workspace) = open_with_view(1100., cx);
+    wait_until(cx, "el árbol llega", |cx| on_screen(window, "tree-a", cx));
+    click(window, "account-menu", cx);
+    wait_until(cx, "pregunta por «Mi PC»", |_| server.hits("/api/v1/linked-pc") > 0);
+    wait_until(cx, "el menú se abre", |cx| on_screen(window, "account-connect", cx));
+    assert!(!on_screen(window, "account-pc", cx));
+}

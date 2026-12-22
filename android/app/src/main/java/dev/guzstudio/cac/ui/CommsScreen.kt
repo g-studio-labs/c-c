@@ -90,6 +90,7 @@ fun CommsScreen(repository: CoreRepository, stage: Stage.Ready) {
     var query by rememberSaveable { mutableStateOf("") }
     var writingTo by rememberSaveable { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
+    val hasPc = rememberHasPc(repository)
 
     LaunchedEffect(changes, query, texts) {
         view = withContext(Dispatchers.Default) { repository.core().commsView(query, texts.locale) }
@@ -136,7 +137,7 @@ fun CommsScreen(repository: CoreRepository, stage: Stage.Ready) {
                 } else {
                     val rows = if (directs) panel.directs.rows else panel.channels.rows
                     // «Mi PC» se habla como un directo; la pantalla vive en MyPc.kt.
-                    if (directs && query.isBlank()) item(key = "my-pc") { MyPcRow { navigator.open(Route.MyPc) } }
+                    if (directs && hasPc && query.isBlank()) item(key = "my-pc") { MyPcRow { navigator.open(Route.MyPc) } }
                     items(rows, key = { it.conversation.toString() }) { row ->
                         val id = when (val of = row.conversation) {
                             is Conversation.Channel -> of.spaceId
