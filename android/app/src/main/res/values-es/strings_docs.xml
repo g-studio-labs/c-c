@@ -1,0 +1,4 @@
+<resources>
+    <string name="doc_expand">Desplegar %s</string>
+    <string name="doc_collapse">Plegar %s</string>
+</resources>

@@ -3,6 +3,7 @@ package dev.guzstudio.cac
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.guzstudio.cac.core.CacCore
 import dev.guzstudio.cac.core.CacException
+import dev.guzstudio.cac.core.Changed
 import dev.guzstudio.cac.core.CoreListener
 import dev.guzstudio.cac.core.MobileConfig
 import dev.guzstudio.cac.core.SecureStorage
@@ -39,6 +40,7 @@ class ThrowingListenerTest {
         override fun treeChanged(state: TreeState) = fail()
         override fun myWorkChanged(state: MyWorkState) = fail()
         override fun connectionChanged(state: ConnectionState) = fail()
+        override fun changed(what: Changed) = fail()
         override fun serverEvent(event: ServerEvent) = fail()
     }
 
