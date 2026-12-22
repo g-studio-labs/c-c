@@ -175,8 +175,15 @@ impl CacCore {
         self.core.orgs().load().await;
     }
 
-    /// `false` if it is not one of theirs, or something half written is
-    /// holding it back.
+    /// Only which one is being looked at: whoever calls it brings what they
+    /// show of it. `false` if it is not one of theirs, as far as is known.
+    #[wasm_bindgen(js_name = setCurrentOrg)]
+    pub fn set_current_org(&self, #[wasm_bindgen(js_name = orgId)] org_id: String) -> bool {
+        self.core.orgs().set_current(&org_id)
+    }
+
+    /// The same, and brings everything the core keeps of it. `false` if it is
+    /// not one of theirs, or something half written is holding it back.
     #[wasm_bindgen(js_name = switchOrg)]
     pub async fn switch_org(&self, #[wasm_bindgen(js_name = orgId)] org_id: String) -> bool {
         self.core.switch_org(&org_id).await

@@ -245,6 +245,15 @@ publicar y volver atrás sin dos dueños del mismo refresh.
 `wasm/tests/browser.rs`
 (`the_session_survives_publishing_going_back_and_publishing_again`).
 
+**En la web, una página es de una persona.** Cuando sale o entra otra, también
+desde otra pestaña, la página se carga de nuevo y lo guardado bajo `cac-` se
+tira antes de que lo lea ningún store (`app/src/lib/core/seat.ts`, que
+`main.tsx` importa el primero). Un store nuevo no tiene que acordarse de nada
+salvo guardar bajo `cac-`; una sesión **caducada** no cuenta como salir y
+conserva los borradores. Y `cac-auth` lo escribe sólo el core: del lado de React
+ahí no va más que `guest`.
+→ Guardianes: `app/src/lib/core/seat.test.ts` y `core-session.web.test.ts`.
+
 **En el navegador, compilar no es funcionar.** `core/` corre también en wasm
 (`wasm/`, crate `cac-web`). `tokio::spawn`, `tokio::time` y
 `std::time::Instant::now()` compilan para wasm y revientan al llamarlas, así

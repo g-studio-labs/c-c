@@ -1,18 +1,13 @@
-import { isTauri } from "@/lib/platform";
+import { core, isSessionExpired, type Reply } from "@/lib/core/bridge";
 import { phraseFor } from "@/lib/server-errors";
 import { convertHeicInForm } from "@/lib/heic";
 
-import type { APIResponse, AuthRefreshResponse } from "@/types/auth";
 import { useAuthStore } from "@/store/auth.store";
 import { useConnectionStore } from "@/store/connection.store";
 
 const BASE_URL = import.meta.env.VITE_API_URL ?? "https://cac.guz-studio.dev";
 
-const REQUEST_TIMEOUT_MS = 12_000;
-
-type RequestOptions = RequestInit & { auth?: boolean };
-
-let refreshPromise: Promise<string | null> | null = null;
+type RequestOptions = { method?: string; body?: string; auth?: boolean };
 
 /**
  * El error del servidor, con su código puesto además de su frase.
@@ -39,54 +34,6 @@ export function codigoDe(e: unknown): string {
   return (e as ErrorDeApi | null)?.code ?? "";
 }
 
-/** What every transport returns: status plus the raw body, nothing else. */
-interface Reply {
-  status: number;
-  body: string;
-}
-
-/**
- * Requests go through the Rust core, not the webview.
- *
- * The webview's connection pool is the reason the app could look frozen: a call
- * over a socket the server had already closed never settled, and nothing in JS
- * can inspect or evict that pool. Rust owns this one — idle sockets are retired
- * on our schedule and every request has a hard deadline.
- *
- * The `fetch` path below is the fallback for running the UI outside Tauri (a
- * plain browser during development), where `invoke` doesn't exist.
- */
-const inTauri = isTauri;
-
-async function send(
-  url: string,
-  method: string,
-  headers: Record<string, string>,
-  body?: string,
-): Promise<Reply> {
-  if (inTauri) {
-    const { invoke } = await import("@tauri-apps/api/core");
-    return invoke<Reply>("api_request", {
-      req: {
-        method,
-        url,
-        headers: Object.entries(headers),
-        body: body ?? null,
-        timeoutMs: REQUEST_TIMEOUT_MS,
-      },
-    });
-  }
-
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
-  try {
-    const res = await fetch(url, { method, headers, body, signal: ctrl.signal });
-    return { status: res.status, body: await res.text() };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /** Body parsing is the caller's job everywhere; empty bodies are normal. */
 function parse(reply: Reply): any {
   if (!reply.body) return {};
@@ -97,155 +44,56 @@ function parse(reply: Reply): any {
   }
 }
 
-async function tryRefresh(): Promise<string | null> {
-  // En el escritorio renueva el core, que es quien tiene el refresh: una sola
-  // vez por proceso, y guardando el par nuevo antes de usarlo. El token llega
-  // al store por el evento `core://session`.
-  if (inTauri) {
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      return await invoke<string | null>("core_refresh");
-    } catch {
-      return null;
-    }
+/**
+ * Renueva el core, que es quien tiene el refresh: una sola vez aunque lo pidan
+ * muchos, y guardando el par nuevo antes de usarlo. Se le dice con qué token
+ * falló: si ya hay otro, es ése, y no gasta uno más.
+ */
+async function tryRefresh(refused = useAuthStore.getState().accessToken): Promise<string | null> {
+  try {
+    return await core.refresh(refused);
+  } catch {
+    return null;
   }
-  if (refreshPromise) return refreshPromise;
-
-  refreshPromise = (async () => {
-    const { refreshToken, session, setAuth, clearAuth } = useAuthStore.getState();
-    if (!refreshToken) { clearAuth(); return null; }
-
-    try {
-      const reply = await send(`${BASE_URL}/api/v1/auth/refresh`, "POST", {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${refreshToken}`,
-      });
-      const json = parse(reply) as APIResponse<AuthRefreshResponse>;
-      // Sólo un refresh que no vale cierra la sesión: 401 (caducado, revocado,
-      // o reutilizado y dado por robado). Desde que el refresh pasa por la base
-      // un 500 es el servidor que no pudo mirar, y echar a alguien por eso es
-      // convertir un hipo de Postgres en un logout masivo: se queda la sesión y
-      // la siguiente acción vuelve a intentarlo.
-      if (reply.status === 401) { clearAuth(); return null; }
-      if (reply.status >= 400 || !json.success || !json.data) return null;
-
-      setAuth(session!, json.data.accessToken, json.data.refreshToken);
-      return json.data.accessToken;
-    } catch {
-      // Network/timeout (e.g. stale socket after idle) is transient — keep the
-      // session so a later action can retry instead of logging the user out.
-      return null;
-    } finally {
-      refreshPromise = null;
-    }
-  })();
-
-  return refreshPromise;
 }
-
 
 /**
- * Una llamada con sesión, por el core.
+ * Toda llamada va por el core, en el escritorio y en la web.
  *
  * El core pone el token, renueva si caducó y repite la llamada, y reintenta
- * una vez si el socket estaba muerto: lo que en la web hace `request` más
- * abajo, aquí ya viene hecho. Vuelve la respuesta tal cual, con su estado.
+ * una vez si el socket estaba muerto. Vuelve la respuesta tal cual, con su
+ * estado.
  */
-async function sendThroughCore(
-  path: string,
-  method: string,
-  body: string | undefined,
-  auth: boolean,
-): Promise<Reply> {
-  const { invoke } = await import("@tauri-apps/api/core");
-  try {
-    return await invoke<Reply>("core_request", { method, path, body: body ?? null, auth });
-  } catch (e) {
-    // El core contesta `session-expired` cuando no pudo renovar; lo demás es
-    // que no hubo respuesta.
-    if (String(e) === "session-expired") throw new Error("session-expired");
-    useConnectionStore.getState().markFail("Can't reach the server");
-    throw new Error("network-error");
-  }
-}
-
 async function dispatchRequest<T>(
   path: string,
-  options: RequestOptions,
-  retry: boolean,
+  { method = "GET", body, auth = false }: RequestOptions,
   parseBody: (reply: Reply) => T,
 ): Promise<T> {
-  const { auth = false, ...init } = options;
-
-  if (inTauri) {
-    const reply = await sendThroughCore(
-      path,
-      (init.method as string) ?? "GET",
-      typeof init.body === "string" ? init.body : undefined,
-      auth,
-    );
-    return settleWith<T>(reply, parseBody, () => {
-      // Sigue caducado después de que el core renovara y repitiera: no hay
-      // más que hacer aquí. Sin sesión de por medio es un error como otro.
-      if (auth) throw new Error("session-expired");
-      return undefined;
-    });
-  }
-
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...(init.headers as Record<string, string>),
-  };
-
-  if (auth) {
-    const token = useAuthStore.getState().accessToken;
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-  }
-
   let reply: Reply;
   try {
-    reply = await send(
-      `${BASE_URL}${path}`,
-      (init.method as string) ?? "GET",
-      headers,
-      typeof init.body === "string" ? init.body : undefined,
-    );
-  } catch {
-    // Transport failure. Retry once on a fresh connection before surfacing it,
-    // so a single dead socket heals itself instead of reaching the user.
-    if (retry) return dispatchRequest<T>(path, options, false, parseBody);
+    reply = await core.request(method, path, body, auth);
+  } catch (e) {
+    // El core no pudo renovar; lo demás es que no hubo respuesta.
+    if (isSessionExpired(e)) throw new Error("session-expired");
     useConnectionStore.getState().markFail("Can't reach the server");
     throw new Error("network-error");
   }
-  return settleWith<T>(reply, parseBody, async () => {
-    if (!auth || !retry) return undefined;
-    const newToken = await tryRefresh();
-    if (newToken) return dispatchRequest<T>(path, options, false, parseBody);
-    throw new Error("session-expired");
-  });
+  return settle<T>(reply, parseBody, auth);
 }
 
-async function request<T>(path: string, options: RequestOptions = {}, retry = true): Promise<T> {
-  return dispatchRequest<T>(path, options, retry, (reply) => parse(reply) as T);
+async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  return dispatchRequest<T>(path, options, (reply) => parse(reply) as T);
 }
 
 async function requestText(path: string, auth = true): Promise<string> {
-  return dispatchRequest<string>(path, { method: "GET", auth }, true, (reply) => reply.body);
+  return dispatchRequest<string>(path, { auth }, (reply) => reply.body);
 }
 
 /**
  * Qué hacer con una respuesta: marcar la conexión, y devolver el cuerpo o
  * lanzar el error del servidor.
- *
- * `onExpired` decide qué pasa con un `expired-token`: la web renueva y repite;
- * el escritorio ya lo intentó en el core. Si devuelve `undefined`, el error
- * sale como cualquier otro.
  */
-async function settleWith<T>(
-  reply: Reply,
-  parseBody: (reply: Reply) => T,
-  onExpired: () => Promise<T | undefined> | T | undefined,
-): Promise<T> {
+function settle<T>(reply: Reply, parseBody: (reply: Reply) => T, auth: boolean): T {
   // A 5xx is a degraded backend, not a successful round trip — a reachable
   // gateway in front of a dead API would otherwise read as healthy.
   if (reply.status >= 500) useConnectionStore.getState().markFail(`Server error (${reply.status})`);
@@ -269,10 +117,9 @@ async function settleWith<T>(
     const detalle: string = json?.error ?? "";
     const errorMsg: string = json?.message ?? json?.error ?? "Request failed";
 
-    if (detalle === "expired-token") {
-      const again = await onExpired();
-      if (again !== undefined) return again;
-    }
+    // Sigue caducado después de que el core renovara y repitiera: no hay más
+    // que hacer aquí. Sin sesión de por medio es un error como otro.
+    if (detalle === "expired-token" && auth) throw new Error("session-expired");
 
     throw errorDeApi(detalle, errorMsg);
   }
@@ -342,7 +189,7 @@ async function sendForm<T>(
     const detalle: string = json?.error ?? "";
     const errorMsg: string = json?.message ?? json?.error ?? "Request failed";
     if (detalle === "expired-token" && retry) {
-      const newToken = await tryRefresh();
+      const newToken = await tryRefresh(token);
       if (newToken) return sendForm<T>(method, path, form, false);
       throw new Error("session-expired");
     }
@@ -390,16 +237,13 @@ export async function refreshSession(): Promise<void> {
   const token = useAuthStore.getState().accessToken;
   if (!token) return;
   try {
-    const reply = await send(`${BASE_URL}/api/v1/auth/me`, "GET", {
-      Authorization: `Bearer ${token}`,
-    });
-    const json = parse(reply);
-    if (reply.status < 400 && json?.success && json?.data) {
-      useAuthStore.getState().setSession(json.data);
+    const session = await core.me(token);
+    if (session) {
+      useAuthStore.getState().setSession(session);
       // El idioma que trae la sesión manda sobre el guardado aquí: ver
       // `locale-sync.ts`. Importado en caliente porque este módulo es el que
       // aquél importa, y al revés sería un ciclo.
-      void import("@/lib/locale-sync").then((m) => m.adoptServerLocale(json.data));
+      void import("@/lib/locale-sync").then((m) => m.adoptServerLocale(session));
     }
   } catch {
     // best-effort
@@ -427,23 +271,3 @@ export const api = {
   delete: <T>(path: string, auth = true) =>
     request<T>(path, { method: "DELETE", auth }),
 };
-
-/**
- * Cerrar la sesión **también en el servidor**: revoca el refresh y todos los
- * que salieron de él. Antes salir sólo borraba el `localStorage`, y un refresh
- * copiado seguía valiendo siete días.
- *
- * Mejor esfuerzo: sin red, o con el servidor caído, se sale igual en local.
- */
-export async function revokeSession(refreshToken: string | null | undefined): Promise<void> {
-  if (!refreshToken) return;
-  try {
-    await send(`${BASE_URL}/api/v1/auth/logout`, "POST", {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${refreshToken}`,
-    });
-  } catch {
-    // Salir no puede fallar por esto.
-  }
-}
-

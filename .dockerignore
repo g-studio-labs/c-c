@@ -1,0 +1,14 @@
+# The only image built from the root is the web app (`app/web/Dockerfile`): only
+# what it needs goes in, and nothing that is compiled or stored here.
+*
+!app
+!core
+!wasm
+**/node_modules
+**/target
+**/.env.local
+app/dist
+app/dist-web
+app/src-tauri
+wasm/pkg
+wasm/tools

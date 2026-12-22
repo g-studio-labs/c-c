@@ -1,6 +1,8 @@
+// First: it drops what a different person left stored, before any store reads it.
+import "./lib/core/seat";
 import { registerServiceWorker } from "./lib/push";
 import { isTauri, isWebBuild } from "./lib/platform";
-import { startCoreSession } from "./lib/core-session";
+import { startCore } from "./lib/core-session";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
@@ -45,10 +47,11 @@ installPauseWhenHidden();
 // la app cerrada (W2). En el escritorio no hay.
 if (isWebBuild) void registerServiceWorker();
 
-// En el escritorio la sesión la tiene el core en Rust, y hay que preguntársela
-// antes de pintar: si no, el primer render no sabe si hay alguien dentro y
-// enseña el login un instante. Es una llamada local, sin red.
-const ready = isTauri ? startCoreSession().catch(() => {}) : Promise.resolve();
+// La sesión la tiene el core, y hay que preguntársela antes de pintar: si no,
+// el primer render no sabe si hay alguien dentro y enseña el login un instante.
+// En el escritorio es una llamada local, sin red. En la web hay que bajarlo, y
+// quien espera es `CoreGate`: las páginas públicas se pintan sin él.
+const ready = isTauri ? startCore().catch(() => {}) : Promise.resolve();
 
 void ready.then(() => {
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(

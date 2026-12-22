@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
+import { asked } from "@/test-core";
+
 /**
  * Cambiar la contraseña cierra todas las sesiones en el servidor, también ésta:
  * el refresh guardado queda revocado. La pantalla guarda la sesión nueva que
@@ -15,6 +17,8 @@ const { post, refreshAccessToken, refreshSession } = vi.hoisted(() => ({
 vi.mock("@/lib/api", () => ({ api: { post }, refreshAccessToken, refreshSession }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn() } }));
 
+const { core } = await import("@/lib/core/bridge");
+await core.init("");
 const { ChangePasswordForm } = await import("./ChangePassword");
 const { useAuthStore } = await import("@/store/auth.store");
 const { useOrgsStore } = await import("@/store/orgs.store");
@@ -22,7 +26,7 @@ const { useOrgsStore } = await import("@/store/orgs.store");
 beforeEach(() => {
   post.mockReset();
   refreshAccessToken.mockClear();
-  useAuthStore.setState({ session: { id: "u-1", username: "ana" }, accessToken: "a-viejo", refreshToken: "r-viejo" } as never);
+  useAuthStore.setState({ session: { id: "u-1", username: "ana" }, accessToken: "a-viejo" } as never);
   useOrgsStore.setState({ fetchOrgs: vi.fn(async () => {}) } as never);
 });
 afterEach(cleanup);
@@ -43,7 +47,8 @@ describe("cambiar la contraseña", () => {
     render(<ChangePasswordForm onDone={onDone} />);
     cambiar();
     await waitFor(() => expect(onDone).toHaveBeenCalled());
-    expect(useAuthStore.getState().refreshToken).toBe("r-nuevo");
+    // El refresh no se queda en la página: se le da al core.
+    expect(asked).toContainEqual(["signIn", expect.anything(), "a-nuevo", "r-nuevo"]);
     expect(useAuthStore.getState().accessToken).toBe("a-nuevo");
     expect(refreshAccessToken).not.toHaveBeenCalled();
     expect(refreshSession).toHaveBeenCalled();

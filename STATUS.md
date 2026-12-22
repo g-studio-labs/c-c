@@ -13,11 +13,16 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**21-dic, la web usa el core** (command-and-control-728): la app de React en el
+navegador arranca `cac-core` y sus stores de sesión, conexión, organizaciones y
+«Mi trabajo» son espejo suyo, por el mismo puente que el escritorio
+(`app/src/lib/core/`). Toda petición con sesión pasa por él y hay un solo stream
+por pestaña. **Sin fusionar: `web.yml` despliega al entrar en `main`.**
+
 **21-dic, el core en el navegador** (command-and-control-725): `cac-core`
 compila y corre en wasm sin el módulo de servidores (feature `servers`), y
 `wasm/` (`cac-web`) lo expone con `wasm-bindgen`: sesión, organizaciones, «Mi
-trabajo», stream y un `request` genérico. La app de React todavía no lo usa: es
-la pieza siguiente. En la segunda vuelta, un solo concepto de quién está
+trabajo», stream y un `request` genérico. En la segunda vuelta, un solo concepto de quién está
 dentro (`core/src/person.rs`): al cambiar de persona se cambia todo su estado de
 una vez, y la web guarda la sesión donde la guardaba la app de React.
 

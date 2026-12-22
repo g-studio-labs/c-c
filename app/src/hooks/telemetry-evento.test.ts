@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tocaLaCampana } from "@/hooks/use-report-events";
 
 /**
- * El aviso del vigilante de la telemetría, dado de alta en los tres sitios que
+ * El aviso del vigilante de la telemetría, dado de alta en los dos sitios que
  * pide un evento nuevo (ver `meeting-evento.test.ts`): sin uno de ellos el
  * aviso no llega y nada se rompe de forma visible.
  */
@@ -21,11 +21,6 @@ describe("dar de alta el aviso del vigilante", () => {
     const rama = f.slice(f.indexOf('case "telemetry:alert":'), f.indexOf('case "meeting:reminder":'));
     expect(rama).toContain("notify(");
     expect(rama).toContain("telemetryQuiet");
-  });
-
-  it("y el transporte de navegador lo escucha", () => {
-    const lista = fuente().slice(fuente().indexOf("for (const kind of ["));
-    expect(lista.slice(0, lista.indexOf("]"))).toContain('"telemetry:alert"');
   });
 
   it("cada clave que manda el servidor tiene su frase", () => {

@@ -122,24 +122,19 @@ jobs:
         working-directory: core
         run: cargo check --locked --target wasm32-unknown-unknown --no-default-features
 
-      # Exactly the version of the lock: with another one the package does not
-      # bind. When it goes up, so does the sum: it is in the release, next to
-      # the file (`.tar.gz.sha256sum`).
-      - name: Install wasm-bindgen
-        env:
-          SHA256: 9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f
+      - name: Install wasm-bindgen and wasm-opt
         run: |
-          version="$(grep -A1 'name = "wasm-bindgen"' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')"
-          name="wasm-bindgen-$version-x86_64-unknown-linux-musl"
-          mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSL -o "$RUNNER_TEMP/$name.tar.gz" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$name.tar.gz"
-          echo "$SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum --check
-          tar xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1
+          ./install-tools.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           echo "$CHROMEWEBDRIVER" >> "$GITHUB_PATH"
 
       - name: Build the package
         run: ./build.sh
+
+      # The app checks against a copy of the types that is in the repo. Old, it
+      # would pass and the page would call something that is not there.
+      - name: The types the app has are these
+        run: git diff --exit-code -- ../app/src/lib/core/cac_web.d.ts
 
       # A type the core gives and nobody exports is a name with nothing behind.
       - name: The generated types are whole

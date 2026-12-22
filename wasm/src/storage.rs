@@ -29,6 +29,11 @@ fn full_key(key: &str) -> String {
 const WEB_SESSION: &str = "cac-auth";
 /// A second copy of the access token that the web app also keeps.
 const WEB_ACCESS_TOKEN: &str = "access_token";
+/// Which organization is being looked at: kept where the web app has always
+/// kept it too, and for the same reason as the session. The key is the one of
+/// `cac-core` (`orgs.rs`).
+const ORGS_KEY: &str = "orgs";
+const WEB_ORGS: &str = "cac-orgs";
 const SESSION_FIELDS: [&str; 4] = ["session", "accessToken", "refreshToken", "entry"];
 
 /// Whether what changed in the storage may be who is in. `None` is the whole
@@ -44,8 +49,17 @@ fn local() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok()?
 }
 
+fn record(storage: &web_sys::Storage, key: &str) -> Option<Value> {
+    serde_json::from_str(&storage.get_item(key).ok()??).ok()
+}
+
 fn web_session(storage: &web_sys::Storage) -> Option<Value> {
-    serde_json::from_str(&storage.get_item(WEB_SESSION).ok()??).ok()
+    record(storage, WEB_SESSION)
+}
+
+fn set_orgs(storage: &web_sys::Storage, value: &str) -> Result<(), String> {
+    let state: Value = serde_json::from_str(value).map_err(|error| error.to_string())?;
+    put(storage, WEB_ORGS, &json!({ "state": state, "version": 0 }).to_string())
 }
 
 fn put(storage: &web_sys::Storage, key: &str, value: &str) -> Result<(), String> {
@@ -78,6 +92,9 @@ fn remove_session(storage: &web_sys::Storage) {
 impl Storage for LocalStorage {
     fn get(&self, key: &str) -> Option<String> {
         let storage = local()?;
+        if key == ORGS_KEY {
+            return Some(record(&storage, WEB_ORGS)?.get("state")?.to_string());
+        }
         if key != SESSION_KEY {
             return storage.get_item(&full_key(key)).ok()?;
         }
@@ -90,15 +107,19 @@ impl Storage for LocalStorage {
 
     fn set(&self, key: &str, value: &str) -> Result<(), String> {
         let storage = local().ok_or("this browser keeps nothing for this page")?;
-        if key == SESSION_KEY { set_session(&storage, value) } else { put(&storage, &full_key(key), value) }
+        match key {
+            SESSION_KEY => set_session(&storage, value),
+            ORGS_KEY => set_orgs(&storage, value),
+            _ => put(&storage, &full_key(key), value),
+        }
     }
 
     fn remove(&self, key: &str) {
         let Some(storage) = local() else { return };
-        if key == SESSION_KEY {
-            remove_session(&storage);
-        } else {
-            let _ = storage.remove_item(&full_key(key));
+        match key {
+            SESSION_KEY => remove_session(&storage),
+            ORGS_KEY => drop(storage.remove_item(WEB_ORGS)),
+            _ => drop(storage.remove_item(&full_key(key))),
         }
     }
 

@@ -6,7 +6,7 @@ import { renderHook } from "@testing-library/react";
  * servidores y los tokens personales. Mutante: mandar `client: "web"` siempre.
  */
 const { post } = vi.hoisted(() => ({ post: vi.fn() }));
-vi.mock("@/lib/api", () => ({ api: { post }, revokeSession: vi.fn() }));
+vi.mock("@/lib/api", () => ({ api: { post } }));
 vi.mock("@/lib/locale-sync", () => ({ adoptServerLocale: vi.fn() }));
 
 const { useAuth } = await import("./use-auth");

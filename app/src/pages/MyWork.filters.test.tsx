@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { asked } from "@/test-core";
 import type { OpenTask } from "@/types/task";
 
 /**
@@ -64,9 +65,12 @@ describe("entrar en Mi trabajo", () => {
     expect(vi.mocked(api.get).mock.calls.map((c) => String(c[0])).filter((p) => p.startsWith("/api/v1/tasks/?"))).toEqual([]);
   });
 
-  it("reloads from the server when scope changes or clears", async () => {
-    const { api } = await import("@/lib/api");
-    vi.mocked(api.get).mockClear();
+  // Whether that needs a trip to the server is the core's to say.
+  it("tells the core the scope was cleared, and asks for that", async () => {
+    const { core } = await import("@/lib/core/bridge");
+    await core.init("");
+    await new Promise((r) => setTimeout(r));
+    asked.length = 0;
     useMyWorkStore.setState({
       lens: "all",
       includeClosed: false,
@@ -74,12 +78,13 @@ describe("entrar en Mi trabajo", () => {
       loadedKey: "org-1|all|false|space:sp-1",
     } as never);
     mount();
-    expect(vi.mocked(api.get).mock.calls.map((c) => String(c[0])).filter((p) => p.startsWith("/api/v1/tasks/?"))).toEqual([]);
-
     fireEvent.click(screen.getByTitle("Show everything again"));
-    const urls = vi.mocked(api.get).mock.calls.map((c) => String(c[0])).filter((p) => p.startsWith("/api/v1/tasks/?"));
-    expect(urls).toHaveLength(1);
-    expect(urls[0]).not.toContain("spaceId=");
+    await vi.waitFor(() => {
+      const steps = asked.map((step) => JSON.stringify(step));
+      const cleared = steps.indexOf('["setMyWorkScope",null]');
+      expect(cleared).toBeGreaterThan(-1);
+      expect(steps.slice(cleared)).toContain('["ensureMyWork","org-1"]');
+    });
   });
 });
 

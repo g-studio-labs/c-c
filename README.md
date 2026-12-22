@@ -68,6 +68,11 @@ cd swarm-manage && air
 
 # Desktop app
 cd app && bun install && bun run tauri dev
+
+# Web app: the shared core goes inside it as WebAssembly, and is built first
+wasm/install-tools.sh wasm/tools   # once: wasm-bindgen and wasm-opt, checked by sum
+wasm/build.sh                      # after changing core/ or wasm/ (--box: on the build box)
+cd app && bun install && bun run dev --mode web
 ```
 
 ## License

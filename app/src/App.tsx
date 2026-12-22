@@ -14,6 +14,7 @@ import Activity from "@/pages/Activity";
 import Tasks from "@/pages/Tasks";
 import DocIndexPage from "@/pages/DocIndexPage";
 import Notes from "@/pages/Notes";
+import CoreGate from "@/components/CoreGate";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import MyWork from "@/pages/MyWork";
 import AgentRequests from "@/pages/AgentRequests";
@@ -97,7 +98,7 @@ export default function App() {
       <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, "")}>
         <Suspense fallback={null}>
         <Routes>
-        <Route path="/login" element={<Login />} />
+        <Route path="/login" element={<CoreGate><Login /></CoreGate>} />
         {/* Fuera de `ProtectedRoute`: quien entra por aquí no tiene cuenta. */}
         {isWebBuild && <Route path="/join" element={<JoinCall />} />}
         {isWebBuild && <Route path="/shared" element={<SharedDoc />} />}
@@ -107,9 +108,11 @@ export default function App() {
         {isWebBuild && <Route path="/download" element={<Download />} />}
         <Route
           element={
-            <ProtectedRoute>
-              <AppLayout />
-            </ProtectedRoute>
+            <CoreGate>
+              <ProtectedRoute>
+                <AppLayout />
+              </ProtectedRoute>
+            </CoreGate>
           }
         >
           <Route path="/overview" element={<Overview />} />
@@ -156,9 +159,11 @@ export default function App() {
         {!isWebBuild && (
         <Route
           element={
-            <ProtectedRoute allowGuest>
-              <AppLayout />
-            </ProtectedRoute>
+            <CoreGate>
+              <ProtectedRoute allowGuest>
+                <AppLayout />
+              </ProtectedRoute>
+            </CoreGate>
           }
         >
           <Route path="/devtools" element={<DevTools />}>
@@ -181,7 +186,7 @@ export default function App() {
           <Route path="/crypto" element={<Navigate to="/devtools/tokens" replace />} />
         </Route>
         )}
-        <Route path="*" element={<RootRedirect />} />
+        <Route path="*" element={<CoreGate><RootRedirect /></CoreGate>} />
         </Routes>
         </Suspense>
       </BrowserRouter>

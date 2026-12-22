@@ -1743,5 +1743,11 @@
     "nextPage": "Página siguiente",
     "pageCounter": "Página {{current}} de {{total}}",
     "removeZip": "Quitar ZIP"
+  },
+  "start": {
+    "loading": "Cargando cac",
+    "failedTitle": "cac no pudo cargar",
+    "failedBody": "Una parte de la aplicación no se descargó. Revisa tu conexión y vuelve a intentarlo. No se pierde nada de lo que tenías.",
+    "retry": "Reintentar"
   }
 }

@@ -14,7 +14,7 @@ import i18next from "i18next";
 import type { MessageKey } from "@/lib/i18n";
 
 import { STATUS_LABEL_KEYS, normalizeStatus } from "@/types/report";
-import { urlTicket } from "@/lib/url-ticket";
+import { core } from "@/lib/core/bridge";
 import { nombreDe } from "@/lib/nombres";
 import { useAuthStore } from "@/store/auth.store";
 import { useCalls, type CallKnock } from "@/store/calls.store";
@@ -114,8 +114,6 @@ const inTauri = isTauri;
  */
 
 // Fallback (browser, no Tauri) only — in the app the stream lives in Rust.
-const MAX_BACKOFF_MS = 30_000;
-const PING_TIMEOUT_MS = 60_000;
 
 /**
  * ¿Acaba de volver el stream de una caída?
@@ -130,7 +128,7 @@ const PING_TIMEOUT_MS = 60_000;
  * pedir sus datos. Distinguirlo es toda la razón de que esto tenga estado.
  *
  * Se exporta para poder probarlo de verdad, y lo usan los dos transportes —el
- * de Rust y el de `EventSource`—, que tenían el mismo agujero por separado.
+ * del escritorio y el del core en la web—, que tenían el mismo agujero.
  */
 /**
  * ¿Este evento deja fila en la campana?
@@ -224,7 +222,6 @@ export function vigilanteDeReconexion() {
     return false;
   };
 }
-const WATCHDOG_TICK_MS = 15_000;
 
 /**
  * Subscribes to the backend's org-scoped event stream and keeps the boards live.
@@ -235,7 +232,7 @@ const WATCHDOG_TICK_MS = 15_000;
  * watchdog sitting on a connection the webview owned. Rust holds the socket now
  * and forwards each frame; this hook only decides what a frame means.
  *
- * The `EventSource` path below is kept for running the UI in a plain browser.
+ * In a browser it is `cac-core`'s, that holds it the same way.
  */
 export function useReportEvents() {
   // The token itself, not a boolean: access tokens live 60 minutes, and Rust is
@@ -243,9 +240,12 @@ export function useReportEvents() {
   // refresh swapped the token without anything reconnecting — the stream 401'd
   // and stayed down until the app was restarted, roughly once an hour.
   const token = useAuthStore((s) => s.accessToken);
+  // The core's stream takes the new token by itself: there, only whether there
+  // is someone matters, and a renewal must not cut it.
+  const streamOf = core.stream ? !!token : token;
 
   useEffect(() => {
-    const authed = !!token;
+    const authed = !!streamOf;
     // Guests never subscribe, so the stream is idle rather than broken — without
     // this the connection banner would nag them about live updates being down.
     if (!authed) {
@@ -899,7 +899,7 @@ export function useReportEvents() {
         );
 
         // The token goes to Rust, which sends it as an Authorization header.
-        await invoke("sse_connect", { url: apiUrl("/api/v1/events"), token });
+        await invoke("sse_connect", { url: apiUrl("/api/v1/events"), token: streamOf });
       })();
 
       // Coming back after the app sat idle is when the user expects fresh data;
@@ -920,148 +920,29 @@ export function useReportEvents() {
       };
     }
 
-    // ── Browser fallback ─────────────────────────────────────────────────────
-    let es: EventSource | null = null;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let watchdog: ReturnType<typeof setInterval> | null = null;
-    let lastSeenAt = Date.now();
-    let attempts = 0;
+    // ── The core's stream ────────────────────────────────────────────────────
+    // The core opens it, renews what it needs and comes back from a cut on its
+    // own; here only what it hears is handed out. There is no other.
     const volvio = vigilanteDeReconexion();
-
-    const connect = async () => {
-      if (stopped) return;
-      if (!useAuthStore.getState().accessToken) return;
-      // Un pase del stream, nuevo en cada conexión: el token de acceso ya no
-      // viaja en la URL (ver lib/url-ticket.ts). Si no se puede pedir, se
-      // reintenta como cualquier otro corte.
-      let ticket: string;
-      try {
-        ticket = await urlTicket("events");
-      } catch {
-        if (!stopped) scheduleRetry();
-        return;
-      }
-      if (stopped) return;
-
-      es = new EventSource(apiUrl(`/api/v1/events?token=${encodeURIComponent(ticket)}`));
-      lastSeenAt = Date.now();
-      es.onopen = () => {
-        attempts = 0;
-        lastSeenAt = Date.now();
-        useConnectionStore.getState().setStream("open");
-        if (volvio("open")) refresh();
-      };
-
-      const seen = () => {
-        lastSeenAt = Date.now();
-      };
-      es.onmessage = seen;
-      for (const kind of [
-        "ping",
-        "report:new",
-        "report:status",
-        "report:comment",
-        "report:attachment",
-        "task:new",
-        "task:update",
-        "task:move",
-        "task:delete",
-        "task:comment",
-        "task:git",
-        "repo-docs:changed",
-        "meeting:reminder",
-        // Faltaban (docs/notifications.md §4.2): en el escritorio da igual,
-        // porque Rust reenvía cada trama, pero en un navegador se perdían.
-        "chat:message",
-        "dm:message",
-        "dm:read",
-        "call:message",
-        "chat:reaction",
-        "dm:reaction",
-        "org:membership",
-        "org:role",
-        "call:status",
-        // Faltaban también: en la web no sonaba ningún timbre. Daba igual
-        // mientras la web no tenía voz (W3).
-        "voice.ring",
-        "voice.ring.cancel",
-        "voice.ring.answered",
-        "voice.ring.declined",
-        "voice.moved",
-        "call:knock",
-        "deploy:status",
-        "deploy:log",
-        "deploy:build",
-        "post:new",
-        "post:updated",
-        "post:comment",
-        "post:reaction",
-        "post:deleted",
-        "ci:run",
-        "telemetry:alert",
-        "agent:notice",
-        "backup:status",
-        "backup:log",
-        "request:created",
-        "request:updated",
-        "request:answered",
-        "request:withdrawn",
-        "request:open",
-      ]) {
-        es.addEventListener(kind, (e) => {
-          seen();
-          handle(kind, (e as MessageEvent).data ?? "");
-        });
-      }
-
-      es.onerror = () => {
-        useConnectionStore.getState().setStream("down");
-        volvio("down");
-        es?.close();
-        es = null;
-        if (stopped) return;
-        scheduleRetry();
-      };
-    };
-
-    function scheduleRetry() {
-      const delay = Math.min(MAX_BACKOFF_MS, 1000 * 2 ** attempts);
-      attempts += 1;
-      timer = setTimeout(() => void connect(), delay);
-    }
-
-    const reconnect = () => {
-      useConnectionStore.getState().setStream("connecting");
-      es?.close();
-      es = null;
-      if (stopped) return;
-      attempts = 0;
-      void connect();
-    };
-
-    void connect();
-
-    watchdog = setInterval(() => {
-      if (stopped || !es) return;
-      if (Date.now() - lastSeenAt > PING_TIMEOUT_MS) reconnect();
-    }, WATCHDOG_TICK_MS);
+    void core.on("server", ({ event, data }) => handle(event, data));
+    const offStatus = useConnectionStore.subscribe((s, prev) => {
+      if (s.stream !== prev.stream && s.stream !== "idle" && volvio(s.stream)) refresh();
+    });
+    core.stream?.start();
 
     const onVisible = () => {
-      if (document.hidden || stopped) return;
-      if (Date.now() - lastSeenAt > PING_TIMEOUT_MS) reconnect();
-      refresh();
+      if (!document.hidden) refresh();
     };
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
 
     return () => {
-      stopped = true;
-      useConnectionStore.getState().setStream("idle");
-      if (timer) clearTimeout(timer);
-      if (watchdog) clearInterval(watchdog);
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
-      es?.close();
+      offStatus();
+      void core.on("server", () => {});
+      core.stream?.stop();
+      useConnectionStore.getState().setStream("idle");
     };
-  }, [token]);
+  }, [streamOf]);
 }

@@ -16,6 +16,8 @@ export default defineConfig(async ({ mode }) => ({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
+      // The core for a browser. It is compiled, not in the repo: `wasm/build.sh`.
+      "cac-web": path.resolve(__dirname, "../wasm/pkg/cac_web.js"),
     },
   },
 
@@ -37,6 +39,7 @@ export default defineConfig(async ({ mode }) => ({
   clearScreen: false,
   // 2. tauri expects a fixed port, fail if that port is not available
   server: {
+    fs: { allow: [__dirname, path.resolve(__dirname, "../wasm/pkg")] },
     port: 1420,
     strictPort: true,
     host: host || false,
