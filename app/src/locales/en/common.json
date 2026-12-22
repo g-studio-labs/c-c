@@ -594,6 +594,11 @@
       }
     }
   },
+  "roles": {
+    "admin": "Admin",
+    "member": "Member",
+    "viewer": "Viewer"
+  },
   "misc": {
     "sessionUnreadable": "Couldn't read your saved session. Nothing was deleted.",
     "usernameRequired": "Username is required",
