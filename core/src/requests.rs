@@ -1390,9 +1390,33 @@ impl Requests {
             return Err(ApiError::Server { status: 400, code: "request-invalid".into(), message: "missing what this kind needs".into() });
         };
         let body = serde_json::to_value(&answer).unwrap_or_default();
-        let done: AgentRequest = self.core.call("POST", &format!("/api/v1/requests/{code}/answer"), Some(body)).await?;
+        let path = format!("/api/v1/requests/{code}");
+        let done: AgentRequest = match self.core.call("POST", &format!("{path}/answer"), Some(body)).await {
+            Ok(done) => done,
+            Err(error @ ApiError::Server { status: 409, .. }) => return self.answered_already(&path, error).await,
+            Err(error) => return Err(error),
+        };
         self.settle(done.clone());
         Ok(done)
+    }
+
+    /// Con un 409 el pedido ya no es el que se contestó. Si la respuesta era de
+    /// quien mira (se guardó y su contestación se perdió, y el reintento chocó),
+    /// está contestado; si no, se pone como está y el fallo se dice.
+    async fn answered_already(&self, path: &str, error: ApiError) -> Result<AgentRequest, ApiError> {
+        let Ok(now) = self.core.get::<AgentRequest>(path).await else { return Err(error) };
+        if now.status == RequestStatus::Open {
+            // Lo rehízo el agente: hay que leerlo otra vez.
+            self.reload_with_list().await;
+            return Err(error);
+        }
+        let mine = self.core.session().is_some_and(|session| now.answered_by.as_ref().is_some_and(|by| by.id == session.id));
+        self.settle(now.clone());
+        if mine {
+            Ok(now)
+        } else {
+            Err(error)
+        }
     }
 
     /// Sube la captura de un pedido de prueba a la tarea del pedido

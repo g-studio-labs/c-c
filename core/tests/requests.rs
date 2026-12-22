@@ -656,3 +656,43 @@ async fn a_link_shows_its_request_under_any_filter_until_the_filter_changes() {
     rig.core.requests().set_filter(cac_core::RequestFilter::default()).await;
     assert!(!rig.core.requests().state().closed.iter().any(|r| r.code == "req-old"), "cambiar de filtro lo suelta");
 }
+
+/// La respuesta se guardó, su contestación se perdió y el reintento recibe 409:
+/// está contestado. Si el 409 es por otra cosa, el fallo se dice.
+///
+/// Roturas que atrapa: enseñar como fallido lo que sí se contestó; dar por
+/// contestado lo que contestó otra persona, lo que retiró el agente o lo que
+/// sigue abierto porque se rehízo; dejar en abiertos lo que ya se cerró.
+#[tokio::test]
+async fn a_conflict_is_an_answer_only_if_it_is_already_ones_own() {
+    let rig = rig().await;
+    let gone = |code: &str| ResponseTemplate::new(409).set_body_json(json!({ "success": false, "error": "request-not-open", "message": code }));
+    for code in ["req-a1", "req-a2", "req-l1"] {
+        Mock::given(method("POST")).and(path(format!("/api/v1/requests/{code}/answer"))).respond_with(gone(code)).mount(&rig.server).await;
+    }
+    let settled = |code: &str, status: &str, by: Value| {
+        let mut now = request(code, "t1", ("u1", "Ana Ruiz"), false);
+        now["status"] = json!(status);
+        now["answeredBy"] = by;
+        now
+    };
+    let reply = |code: &str, data: Value| Mock::given(method("GET")).and(path(format!("/api/v1/requests/{code}"))).respond_with(ok(data));
+    reply("req-a1", settled("req-a1", "answered", json!({ "id": "u1", "name": "Ana Ruiz" }))).mount(&rig.server).await;
+    reply("req-a2", settled("req-a2", "answered", json!({ "id": "u2", "name": "Luis" }))).mount(&rig.server).await;
+    reply("req-l1", settled("req-l1", "open", Value::Null)).mount(&rig.server).await;
+    let requests = rig.core.requests();
+    requests.refresh_marks().await;
+    requests.load().await;
+    let approve = || AnswerDraft::Approve { edited: None, original: "Hola equipo".into() };
+
+    let mine = requests.answer("req-a1", approve()).await.unwrap();
+    assert_eq!(mine.code, "req-a1");
+    assert_eq!(requests.state().open.iter().map(|r| r.code.as_str()).collect::<Vec<_>>(), ["req-a2"]);
+
+    assert!(requests.answer("req-a2", approve()).await.is_err());
+    assert!(requests.state().open.is_empty(), "lo que contestó otra persona sale de los abiertos");
+
+    let listed = team_loads(&rig.server).await;
+    assert!(requests.answer("req-l1", approve()).await.is_err());
+    assert!(team_loads(&rig.server).await > listed, "lo rehecho se vuelve a leer");
+}
