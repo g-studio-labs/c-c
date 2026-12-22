@@ -182,8 +182,10 @@ one that the next screen forgets.
   one of the screen is not painted. `taskId == nil` after it was open: someone
   deleted it.
 - `addTaskComment(body:internal:)`, `taskMentions` and `mentionIn` (positions in
-  UTF-16 units, as a text field counts them), `commentPlaceholder` and
-  `commentReachesNoOne`.
+  UTF-16 units, as a text field counts them) and `commentReachesNoOne`.
+- The field holds the markdown and shows names: `composerChips(text:)` says what
+  to show as a chip and `composerChange(before:after:cursor:)` erases a chip
+  whole (`mobile/src/composer.rs`, also for messages).
 - `keepCommentDraft(owner:taskId:text:)` on every keystroke, with the id of the
   session that is typing; `commentDraft(taskId:)` when the field appears. It
   survives leaving and signing out, and only whoever wrote it gets it back.
