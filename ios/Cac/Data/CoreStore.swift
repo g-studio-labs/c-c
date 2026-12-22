@@ -15,14 +15,8 @@ final class CoreStore {
     @ObservationIgnored private var core: CacCore?
     @ObservationIgnored private var running: _Concurrency.Task<Void, Never>?
     @ObservationIgnored private var visible = false
-    @ObservationIgnored private var followed: Presence?
-    /// La última visita cuyo espacio terminó de cargar, bien o mal.
-    @ObservationIgnored private var opened: UInt64?
-
-    private struct Presence: Equatable {
-        let visit: UInt64
-        let visible: Bool
-    }
+    @ObservationIgnored private var watch = WorkspaceWatch()
+    @ObservationIgnored private let backgroundTime = BackgroundTime()
 
     init(storage: any SecureStorage = KeychainStorage()) {
         self.storage = storage
@@ -36,6 +30,7 @@ final class CoreStore {
 
     func appIs(visible: Bool) {
         self.visible = visible
+        if visible { backgroundTime.release() }
         read()
     }
 
@@ -67,35 +62,27 @@ final class CoreStore {
         guard let core else { return }
         let now = core.workspace()
         follow(now, on: core)
-        let next = Stage(now, opened: opened)
+        let next = Stage(now, opened: watch.opened)
         if next != stage { stage = next }
         let isDisconnected = connectionNeedsNotice(state: now.connection)
         if isDisconnected != disconnected { disconnected = isDisconnected }
     }
 
     /// Con la app a la vista y alguien dentro, el espacio está abierto; en
-    /// segundo plano se corta el stream. Por visita: la sesión «cambia» también
-    /// con cada token renovado.
+    /// segundo plano se corta el stream.
     private func follow(_ now: Workspace, on core: CacCore) {
-        let presence = now.gate == .open ? Presence(visit: now.visit, visible: visible) : nil
-        guard presence != followed else { return }
-        followed = presence
-        guard let presence else { return }
-        if presence.visible {
+        switch watch.step(for: now, visible: visible) {
+        case .open(let visit):
             _Concurrency.Task {
                 await core.openWorkspace()
-                finishedOpening(presence.visit)
+                watch.finishedOpening(visit)
+                read()
             }
-        } else {
+        case .close:
+            backgroundTime.hold()
             core.stopStream()
+        case nil: break
         }
-    }
-
-    /// La carga de quien ya salió puede acabar después que la de quien entró, y
-    /// no puede borrar que la suya terminó.
-    private func finishedOpening(_ visit: UInt64) {
-        opened = max(opened ?? visit, visit)
-        read()
     }
 }
 

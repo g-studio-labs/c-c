@@ -8,8 +8,20 @@ struct WorkspaceWatch {
     /// La última visita cuyo espacio terminó de cargar, bien o mal.
     private(set) var opened: UInt64?
 
-    /// Lo que toca hacer ahora, si algo ha cambiado.
-    mutating func step(for now: Workspace, visible: Bool) -> Step? { nil }
+    private var last: Step?
 
-    mutating func finishedOpening(_ visit: UInt64) {}
+    /// Lo que toca hacer ahora, si algo ha cambiado. Por visita: la sesión
+    /// «cambia» también con cada token renovado.
+    mutating func step(for now: Workspace, visible: Bool) -> Step? {
+        let step: Step? = now.gate == .open ? (visible ? .open(visit: now.visit) : .close) : nil
+        guard step != last else { return nil }
+        last = step
+        return step
+    }
+
+    /// La carga de quien ya salió puede acabar después que la de quien entró, y
+    /// no puede borrar que la suya terminó.
+    mutating func finishedOpening(_ visit: UInt64) {
+        opened = max(opened ?? visit, visit)
+    }
 }
