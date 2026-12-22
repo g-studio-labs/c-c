@@ -600,6 +600,7 @@
     "viewer": "Lector"
   },
   "misc": {
+    "signInAgain": "Entrar de nuevo",
     "sessionUnreadable": "No se pudo leer tu sesión guardada. No se borró nada.",
     "usernameRequired": "El usuario es obligatorio",
     "authFailed": "Falló la autenticación",
@@ -719,6 +720,7 @@
     "eventsReadDetail": "Que un agente escuche en directo lo que cac le diría a tu campana y la actividad de Basecamp de tus organizaciones, y lo recupere si se perdió. Sólo lee lo tuyo: no escribe nada ni abre ningún otro permiso."
   },
   "last": {
+    "sentUnknown": "No sabemos si se envió; revisa antes de repetir",
     "webviewRecovered": "La página se cerró inesperadamente y se volvió a cargar. Ya quedó reportado.",
     "hideChat": "Ocultar el chat",
     "chat": "Chat",

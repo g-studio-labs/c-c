@@ -3,7 +3,7 @@
 //! aquí sólo se junta en una lectura, de una misma persona.
 
 use cac_core::{
-    doc_index, doc_link, DocIndexRow, DocBacklinkRow, DocHeader, DocHeading, DocLink, DocPageLink, DocPageRow, DocPiece, DocTarget, DocTreeRow, Locale, NodeKind, DOC_TABS,
+    brief_moment, doc_index, doc_link, DocIndexRow, DocBacklinkRow, DocHeader, DocHeading, DocLink, DocPageLink, DocPageRow, DocPiece, DocTarget, DocTreeRow, Locale, NodeKind, DOC_TABS,
 };
 
 use crate::doc_edit::doc_edit_view;
@@ -51,6 +51,7 @@ pub struct DocView {
     pub header: Option<DocHeader>,
     pub tabs: Vec<DocTabChip>,
     pub on_page: bool,
+    pub page_id: Option<String>,
     /// El de la página abierta.
     pub page_title: Option<String>,
     pub trail: Vec<DocPageLink>,
@@ -78,6 +79,12 @@ pub struct DocView {
     pub can_add_pages: bool,
     /// Lo que se está escribiendo; tapa a lo que se lee.
     pub edit: Option<DocEditView>,
+}
+
+/// La fecha de una decisión como el teléfono dice los momentos.
+fn brief_day(instant: &str, locale: Locale) -> String {
+    let here = |at: chrono::DateTime<chrono::FixedOffset>| at.with_timezone(&chrono::Local).naive_local();
+    chrono::DateTime::parse_from_rfc3339(instant).map(|at| brief_moment(locale, here(at), chrono::Local::now().naive_local())).unwrap_or_default()
 }
 
 /// Lo que es un enlace de un texto de cac.
@@ -133,7 +140,7 @@ impl CacCore {
                             body: decision.body.clone(),
                             tag: decision.tag.clone().filter(|tag| !tag.is_empty()),
                             author: decision.author_name.clone(),
-                            date: decision.decided_on(locale),
+                            date: brief_day(&decision.decided_at, locale),
                             via_agent: decision.via_agent(),
                             superseded: decision.is_superseded(),
                             note: state.decision_note(decision, locale),
@@ -149,6 +156,7 @@ impl CacCore {
                     header: state.header(locale, superadmin),
                     tabs,
                     on_page,
+                    page_id: state.page_id.clone(),
                     page_title: state.page_title(locale),
                     trail: state.page_trail(locale),
                     children: state.page_children(locale),

@@ -600,6 +600,7 @@
     "viewer": "Viewer"
   },
   "misc": {
+    "signInAgain": "Sign in again",
     "sessionUnreadable": "Couldn't read your saved session. Nothing was deleted.",
     "usernameRequired": "Username is required",
     "authFailed": "Authentication failed",
@@ -719,6 +720,7 @@
     "eventsReadDetail": "Lets an agent listen live to what cac would tell your bell and to the Basecamp activity of your organizations, and catch up on anything it missed. It only reads what is yours: it writes nothing and opens no other permission."
   },
   "last": {
+    "sentUnknown": "We don't know whether it was sent; check before sending again",
     "webviewRecovered": "The page closed unexpectedly and was reloaded. It has been reported.",
     "hideChat": "Hide chat",
     "chat": "Chat",

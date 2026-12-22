@@ -202,6 +202,24 @@ pub(crate) fn data_or_default<T: for<'de> Deserialize<'de> + Default>(reply: &Re
     serde_json::from_str::<Envelope<T>>(&reply.body).ok().and_then(|envelope| envelope.data).unwrap_or_default()
 }
 
+/// Los POST que dejan lo mismo se manden una o dos veces: fijan un estado
+/// (reacción, fijado), marcan leído, o piden un pase que caduca solo. Un POST
+/// que no esté aquí crea, mueve o manda algo, y no se repite.
+const REPEATABLE_POSTS: [&str; 7] = ["/reactions", "/read", "/seen", "/pin", "/url-ticket", "/agent-session", "/auth/login"];
+
+///
+/// Tampoco un texto: ni el que dice de qué versión salió (`baseHash`) ni el de
+/// una nota o un documento sin ella todavía. Si la primera se guardó, la
+/// segunda choca contra ella.
+fn safe_to_repeat(method: &str, path: &str, body: Option<&str>) -> bool {
+    let route = path.split('?').next().unwrap_or(path);
+    let writing = route.starts_with("/api/v1/notes/") || route.starts_with("/api/v1/docs/");
+    if body.is_some_and(|body| body.contains("\"baseHash\"") || (writing && body.contains("\"body\":"))) {
+        return false;
+    }
+    method != "POST" || REPEATABLE_POSTS.iter().any(|end| route.ends_with(end))
+}
+
 impl Core {
     /// Lo guardado en el arranque, si lo hay y se deja leer.
     pub(crate) fn load_held(&self) -> Option<Held> {
@@ -426,6 +444,11 @@ impl Core {
         // While that travelled they may have renewed (still theirs to close),
         // or someone may have come in in another tab, which is not.
         me.leave(|now| now.same_entry(&held));
+        // Salir a mano no deja nada escrito en el aparato. Sólo si de verdad
+        // salió: en otra pestaña pudo entrar otra persona.
+        if self.seated().session().is_none_or(|session| session.id != held.session.id) {
+            me.forget_saved_drafts(&held.session.id);
+        }
     }
 
     /// Vuelve a pedir quién es, para que lleguen los campos que se añadieron
@@ -631,10 +654,9 @@ impl Core {
         Some(access_token)
     }
 
-    /// El viaje, con un reintento si no llegó.
-    ///
-    /// Un socket muerto se cura solo con una conexión nueva; sin esto, el
-    /// primer clic tras un rato sin usar la app era un error.
+    /// El viaje. Lo que se puede repetir sin efecto se reintenta una vez si no
+    /// hubo respuesta: un socket muerto se cura con una conexión nueva. Lo que
+    /// crea o mueve algo no: «no hubo respuesta» no es «no llegó».
     async fn send(
         &self,
         method: &str,
@@ -656,7 +678,7 @@ impl Core {
     ) -> Result<Reply, ApiError> {
         let request = self.json_request(method, path, body, bearer, extra);
         let result = match transport::send(&self.inner.http, request.clone()).await {
-            Err(ApiError::Network(_)) => transport::send(&self.inner.http, request).await,
+            Err(ApiError::Network(_)) if safe_to_repeat(method, path, request.body.as_deref()) => transport::send(&self.inner.http, request).await,
             other => other,
         };
         self.note_request(result.as_ref().err().map(|error| error.to_string()));

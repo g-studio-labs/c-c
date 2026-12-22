@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use cac_core::{Config, Core, DocAsk, DocEditWhat, DocLeave, Locale, Storage, WorkLayout};
 use serde_json::{json, Value};
@@ -210,10 +211,13 @@ impl cac_core::Listener for Told {
 }
 
 struct Rig {
+    /// Con esto, el siguiente guardado se aplica y su respuesta no llega.
+    lose: Arc<std::sync::atomic::AtomicBool>,
     told: Arc<Told>,
     server: MockServer,
     core: Core,
     world: Arc<Mutex<World>>,
+    storage: Arc<MemoryStorage>,
 }
 
 impl Rig {
@@ -258,6 +262,10 @@ fn space(id: &str) -> Value {
 /// Ana dentro, con ese papel, y la documentación del espacio `a` abierta:
 /// un resumen ya escrito (versión `h1`) y dos páginas, `p1` y dentro `p2`.
 async fn rig_as(role: &str, superadmin: bool) -> Rig {
+    rig_waiting(role, superadmin, Config::new("").request_timeout).await
+}
+
+async fn rig_waiting(role: &str, superadmin: bool, timeout: std::time::Duration) -> Rig {
     let server = MockServer::start().await;
     let org = |id: &str| json!({ "id": id, "name": format!("Org {id}"), "slug": id, "role": role, "memberCount": 2, "createdAt": "2026-06-09T12:00:00Z", "timezone": "" });
     Mock::given(method("GET")).and(path("/api/v1/organizations/")).respond_with(ok(json!([org("o1"), org("o2")]))).mount(&server).await;
@@ -271,7 +279,18 @@ async fn rig_as(role: &str, superadmin: bool) -> Rig {
     world.pages = vec![("p1".into(), page("Arquitectura", None, "## Capas\n\nTres.")), ("p2".into(), page("", Some("p1"), ""))];
     let world = Arc::new(Mutex::new(world));
     let seen = world.clone();
-    Mock::given(path_regex("^/api/v1/docs/space/a(/|$)")).respond_with(move |request: &Request| answer(&seen, request)).mount(&server).await;
+    let lose = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let losing = lose.clone();
+    Mock::given(path_regex("^/api/v1/docs/space/a(/|$)"))
+        .respond_with(move |request: &Request| {
+            let reply = answer(&seen, request);
+            if request.method.as_str() != "GET" && losing.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                return reply.set_delay(std::time::Duration::from_secs(30));
+            }
+            reply
+        })
+        .mount(&server)
+        .await;
     // El otro espacio no tiene nada escrito.
     Mock::given(method("GET"))
         .and(path_regex("^/api/v1/docs/(space/b|list/l-a)$"))
@@ -281,13 +300,16 @@ async fn rig_as(role: &str, superadmin: bool) -> Rig {
     Mock::given(method("GET")).and(path_regex("^/api/v1/docs/(space/b|list/l-a)/pages$")).respond_with(ok(json!([]))).mount(&server).await;
 
     let told = Arc::new(Told::default());
-    let core = Core::new(Config::new(front(&server.uri())), Arc::new(MemoryStorage::default()), told.clone()).unwrap();
+    let storage = Arc::new(MemoryStorage::default());
+    let mut config = Config::new(front(&server.uri()));
+    config.request_timeout = timeout;
+    let core = Core::new(config, storage.clone(), told.clone()).unwrap();
     let ana = serde_json::from_value(json!({ "id": "u1", "username": "ana", "superadmin": superadmin })).unwrap();
     core.sign_in(ana, "access".into(), "refresh".into()).unwrap();
     core.orgs().load().await;
     core.tree().load("o1").await;
     core.docs().open("a").await;
-    Rig { told, server, core, world }
+    Rig { lose, told, server, core, world, storage }
 }
 
 async fn rig() -> Rig {
@@ -1215,4 +1237,217 @@ async fn a_save_refused_after_the_session_ended_keeps_the_text() {
     come_in(&rig.core, "u1", "ana");
     assert_eq!(rig.edit().body, "No llegó.");
     assert!(!rig.edit().saving && rig.edit().is_dirty());
+}
+
+/// Roturas que atrapa: la página creada no sale en el árbol de quien volvió a
+/// entrar, y parece que el texto se perdió.
+#[tokio::test]
+async fn a_new_page_answered_after_they_are_back_shows_in_the_tree() {
+    let rig = rig().await;
+    write_new_page(&rig, "Texto.");
+    let (gate, saving) = session_ends_while_saving(&rig).await;
+    come_in(&rig.core, "u1", "ana");
+    rig.core.orgs().load().await;
+    rig.core.tree().load("o1").await;
+    rig.core.docs().open("a").await;
+    // Como si el servidor aún no la tuviera cuando se volvió a abrir.
+    let kept = rig.world.lock().unwrap().pages.pop().unwrap();
+    rig.core.docs().reload_pages().await;
+    assert_eq!(rig.core.docs().state().pages.len(), 2);
+    rig.world.lock().unwrap().pages.push(kept);
+    gate.open();
+    saving.await.unwrap();
+
+    assert_eq!(rig.core.docs().state().pages.len(), 3);
+}
+
+/// El sistema cierra la app y se vuelve a abrir: mismo aparato, mismo
+/// servidor, proceso nuevo.
+async fn reopened(rig: &Rig) -> Core {
+    rig.core.flush_drafts();
+    let core = Core::new(Config::new(front(&rig.server.uri())), rig.storage.clone(), Arc::new(Told::default())).unwrap();
+    core.open_workspace().await;
+    core.stream().stop();
+    core
+}
+
+/// Roturas que atrapa: perder el documento a medias al cerrar la app; volver a
+/// abrirlo sin lo escrito.
+#[tokio::test]
+async fn a_document_half_written_survives_the_app_being_closed() {
+    let rig = rig().await;
+    rig.write("Half written.");
+    let core = reopened(&rig).await;
+
+    assert!(core.unsaved_docs());
+    let state = core.docs().state();
+    assert_eq!(state.edit.unwrap().body, "Half written.");
+    assert!(state.can_edit && !state.tabs.is_empty(), "llega cargado, sin que nadie lo abra");
+}
+
+/// Roturas que atrapa: que un borrador viejo pise, sin decir nada, lo que otro
+/// guardó mientras la app estaba cerrada.
+#[tokio::test]
+async fn an_old_draft_does_not_write_over_something_newer() {
+    let rig = rig().await;
+    rig.write("Mine, from yesterday.");
+    rig.core.flush_drafts();
+    rig.world.lock().unwrap().someone_saves_tab("overview", "Theirs, newer.", "Luis Gil");
+    let core = reopened(&rig).await;
+    core.docs().save().await;
+
+    let edit = core.docs().state().edit.unwrap();
+    assert_eq!(edit.conflict.unwrap().body, "Theirs, newer.");
+    assert_eq!(edit.body, "Mine, from yesterday.");
+    assert_eq!(rig.world.lock().unwrap().tabs["overview"].body, "Theirs, newer.");
+}
+
+/// Roturas que atrapa: que vuelva lo que ya se guardó o se descartó; que
+/// salir a mano lo deje en el aparato.
+#[tokio::test]
+async fn a_saved_or_discarded_document_does_not_come_back() {
+    let rig = rig().await;
+    rig.write("Done.");
+    rig.core.flush_drafts();
+    rig.core.docs().save().await;
+    let core = Core::new(Config::new(front(&rig.server.uri())), rig.storage.clone(), Arc::new(Told::default())).unwrap();
+    assert!(!core.unsaved_docs(), "guardado: se quita sin esperar");
+
+    rig.write("Not worth it.");
+    rig.core.flush_drafts();
+    rig.core.docs().cancel_edit();
+    rig.core.docs().answer(true).await;
+    let core = Core::new(Config::new(front(&rig.server.uri())), rig.storage.clone(), Arc::new(Told::default())).unwrap();
+    assert!(!core.unsaved_docs(), "descartado");
+
+    Mock::given(method("POST")).and(path("/api/v1/auth/logout")).respond_with(ok(json!({}))).mount(&rig.server).await;
+    rig.write("Signing out.");
+    rig.core.flush_drafts();
+    rig.core.logout().await;
+    rig.core.docs().answer(true).await;
+    assert_eq!(rig.core.session(), None);
+    assert_eq!(rig.storage.get("drafts-u1"), None);
+}
+
+/// Roturas que atrapa: que la sesión caducada borre lo guardado; que se
+/// pierda lo escrito sin haber pasado a segundo plano.
+#[tokio::test]
+async fn an_expired_session_keeps_the_document_on_disk() {
+    let rig = rig().await;
+    Mock::given(method("POST")).and(path("/api/v1/auth/refresh")).respond_with(refused(401, "invalid-token", Value::Null)).mount(&rig.server).await;
+    rig.write("Half written.");
+    rig.world.lock().unwrap().failing = Some((401, "expired-token"));
+    rig.core.docs().save().await;
+    rig.world.lock().unwrap().failing = None;
+    assert_eq!(rig.core.session(), None);
+
+    let core = Core::new(Config::new(front(&rig.server.uri())), rig.storage.clone(), Arc::new(Told::default())).unwrap();
+    come_in(&core, "u2", "bob");
+    assert!(!core.unsaved_docs(), "a Bob no le llega");
+    come_in(&core, "u1", "ana");
+    assert_eq!(core.docs().state().edit.unwrap().body, "Half written.");
+}
+
+/// La nativa de escritorio teclea desde el hilo de la interfaz, sin runtime.
+///
+/// Roturas que atrapa: reventar ahí al programar el guardado; no guardar.
+#[tokio::test]
+async fn typing_outside_a_runtime_is_saved_too() {
+    let rig = rig().await;
+    let mut config = Config::new("http://127.0.0.1:9");
+    config.draft_save_every = Duration::from_millis(20);
+    let storage = Arc::new(MemoryStorage::default());
+    let core = Core::new(config, storage.clone(), Arc::new(Told::default())).unwrap();
+    come_in(&core, "u9", "eva");
+    drop(rig);
+    std::thread::spawn(move || core.keep_comment_draft("u9", "t1", "from the window", true)).join().unwrap();
+
+    until("se guarda", || storage.get("drafts-u9").is_some()).await;
+}
+
+/// El servidor guardó la pestaña y la respuesta se perdió.
+///
+/// Roturas que atrapa: repetir solo un guardado con versión; enseñar como
+/// choque lo que uno mismo mandó, se haya seguido escribiendo o no.
+#[tokio::test]
+async fn saving_again_after_a_lost_answer_is_not_a_conflict() {
+    for more in ["", " Y más."] {
+        let rig = rig_waiting("member", false, std::time::Duration::from_secs(2)).await;
+        rig.write("Lo nuevo.");
+        let docs = rig.core.docs();
+        rig.lose.store(true, std::sync::atomic::Ordering::SeqCst);
+        docs.save().await;
+        let edit = docs.state().edit.expect("sigue abierto");
+        assert!(edit.error.is_some() && edit.conflict.is_none(), "{:?}", edit);
+
+        let written = format!("Lo nuevo.{more}");
+        docs.draft_body(&written);
+        docs.save().await;
+
+        let state = docs.state();
+        assert!(state.edit.is_none(), "{:?}", state.edit);
+        assert_eq!(state.tabs.iter().find(|tab| tab.key == state.tab).map(|tab| tab.body.as_str()), Some(written.as_str()));
+    }
+}
+
+/// El primero llega sin contestar y el segundo no llega.
+///
+/// Rotura que atrapa: olvidar el primero al apuntar el segundo, y enseñar como
+/// choque lo que uno mismo guardó.
+#[tokio::test]
+async fn two_failed_saves_in_a_row_do_not_end_in_a_conflict() {
+    let rig = rig_waiting("member", false, std::time::Duration::from_secs(2)).await;
+    rig.write("Uno.");
+    let docs = rig.core.docs();
+    rig.lose.store(true, std::sync::atomic::Ordering::SeqCst);
+    docs.save().await;
+    docs.draft_body("Uno. Dos.");
+    rig.world.lock().unwrap().failing = Some((503, "down"));
+    docs.save().await;
+    rig.world.lock().unwrap().failing = None;
+
+    docs.save().await;
+
+    assert!(docs.state().edit.is_none(), "{:?}", docs.state().edit);
+    let key = docs.state().tab;
+    assert_eq!(rig.world.lock().unwrap().tabs[&key].body, "Uno. Dos.");
+}
+
+/// Rotura que atrapa: dar por guardado todo porque el texto ya estaba, y cerrar
+/// el editor con el título sin mandar.
+#[tokio::test]
+async fn a_title_changed_after_a_lost_save_still_arrives() {
+    let rig = rig_waiting("member", false, std::time::Duration::from_secs(2)).await;
+    let docs = rig.core.docs();
+    docs.open_page("p1").await;
+    rig.write("Texto nuevo.");
+    rig.lose.store(true, std::sync::atomic::Ordering::SeqCst);
+    docs.save().await;
+    docs.draft_title("Título nuevo");
+
+    docs.save().await;
+
+    assert_eq!(rig.world.lock().unwrap().pages[0].1.title, "Título nuevo");
+    assert!(docs.state().edit.is_none(), "{:?}", docs.state().edit);
+}
+
+/// El servidor creó la página y la respuesta se perdió.
+///
+/// Roturas que atrapa: decir «sin conexión» como si no hubiera pasado nada;
+/// no enseñar en el árbol la página que ya está.
+#[tokio::test]
+async fn a_new_page_without_an_answer_says_so_and_shows_it_in_the_tree() {
+    let rig = rig_waiting("member", false, std::time::Duration::from_secs(2)).await;
+    let docs = rig.core.docs();
+    docs.new_page(None);
+    docs.draft_title("Recién hecha");
+    let before = docs.state().pages.len();
+    rig.lose.store(true, std::sync::atomic::Ordering::SeqCst);
+
+    docs.save().await;
+
+    let state = docs.state();
+    assert_eq!(state.pages.len(), before + 1, "la creada ya está en el árbol");
+    let said = state.edit.expect("sigue abierto").error_phrase(Locale::Es);
+    assert_eq!(said.as_deref(), Some("No sabemos si se creó; revisa la lista antes de guardar otra vez"));
 }

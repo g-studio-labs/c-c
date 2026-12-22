@@ -100,6 +100,12 @@ impl Core {
             crate::rt::spawn(async move { core.counters().load(org_id).await })
         };
         let Some(org_id) = org_id else {
+            // Sacado de la única que tenía: lo suyo no se queda en memoria. Con
+            // un fallo al pedirlas no se sabe, y no se toca nada.
+            if self.orgs().state().error.is_none() {
+                self.my_work().forget_org();
+                self.tree().forget();
+            }
             let _ = counters.await;
             return;
         };
@@ -118,6 +124,7 @@ impl Core {
         // cambiar de organización.
         self.tree().load(&org_id).await;
         self.tree().load_doc_marks(&org_id).await;
+        self.docs().load_restored().await;
         let _ = my_work.await;
         let _ = counters.await;
         let _ = comms.await;

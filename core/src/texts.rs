@@ -222,6 +222,15 @@ pub fn error_phrase(locale: Locale, error: &ApiError, fallback_key: Option<&str>
     }
 }
 
+/// Lo mismo para un envío: si pudo llegar, no se dice que no se envió, porque
+/// repetirlo lo dejaría doble.
+pub fn send_phrase(locale: Locale, error: &ApiError, fallback_key: &str) -> String {
+    if error.in_doubt() {
+        return text(locale, "common:last.sentUnknown");
+    }
+    error_phrase(locale, error, Some(fallback_key))
+}
+
 /// El texto del catálogo sin las marcas de énfasis de `Trans` (`<1>…</1>`),
 /// para quien pinta texto llano. Sólo las numeradas: un `<` de verdad se
 /// queda.

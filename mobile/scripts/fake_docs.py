@@ -108,6 +108,10 @@ def tab(key, body):
     return {"key": key, "body": body, "bodyHash": f"h-{key}", "updatedAt": WHEN, "updatedByName": "Ana Ruiz", "sections": sections(body, key)}
 
 
+# What has been saved, so that reading it again shows it.
+SAVED = {}
+
+
 def document(node):
     if node != "s1":
         return {"doc": None, "tabs": [], "decisions": []}
@@ -115,7 +119,8 @@ def document(node):
         "id": "d1", "updatedAt": WHEN, "maintainerId": "u1", "maintainerName": "Ana Ruiz",
         "reviewedAt": "2026-12-01T12:00:00Z", "reviewedByName": "Ana Ruiz", "pinnedLine": "Deploys: Tuesdays and Thursdays", "stale": False,
     }
-    return {"doc": info, "tabs": [tab("overview", OVERVIEW), tab("runbook", RUNBOOK), tab("links", "")], "decisions": DECISIONS}
+    tabs = [tab(key, SAVED.get(key, body)) for key, body in (("overview", OVERVIEW), ("runbook", RUNBOOK), ("links", ""))]
+    return {"doc": info, "tabs": tabs, "decisions": DECISIONS}
 
 
 def page(page_id):
@@ -130,6 +135,64 @@ def page(page_id):
         "children": [p for p in PAGES if p.get("parentId") == page_id],
         "referencedFrom": [{"kind": "tab", "title": "Product", "where": "overview", "link": "/tasks?doc=space:s1&tab=overview"}] if page_id == "p1" else [],
     }
+
+
+def put(handler, path, body, mode):
+    """Saves a tab of `s1`. In `conflict` mode someone else saved first."""
+    parts = path.removeprefix("/api/v1/docs/").strip("/").split("/")
+    if parts[:3] != ["space", "s1", "tabs"]:
+        return False
+    key = parts[-1]
+    if mode == "conflict" and body.get("baseHash") != "h-theirs":
+        answer = document("s1")
+        answer["tabs"] = [dict(tab(key, "## What this is\n\nBob rewrote this a minute ago."), bodyHash="h-theirs", updatedByName="Bob Lane")]
+        handler.answer(409, {"success": False, "error": "doc-conflict", "message": "Changed", "data": answer})
+    else:
+        SAVED[key] = body.get("body", "")
+        handler.ok(document("s1"))
+    return True
+
+
+def said(seq, name, **more):
+    return {"id": f"m{seq}", "seq": seq, "kind": "message", "author": {"name": name, "external": False}, "createdAt": WHEN, **more}
+
+
+POINTS = [
+    {"id": "1", "kind": "aprobar", "text": "We ship on Friday", "status": "open", "pending": True, "consensus": {"state": "disagreement", "votes": [{"name": "Pat", "verdict": "approve"}, {"name": "Bob Lane", "verdict": "reject"}]}, "messages": [said(1, "Pat", verdict="approve", body="Friday works, but **not** before noon.", author={"name": "Pat", "external": True}), said(2, "Bob Lane", verdict="reject", author={"name": "Bob Lane", "external": True, "viaAgent": True})]},
+    {"id": "2", "kind": "dato", "text": "How many stalls are booked?", "status": "applied", "appliedSha": "a1b2c3d", "consensus": {"state": "none"}, "messages": [{"id": "m3", "seq": 3, "kind": "status", "status": "applied", "author": {"name": "Ana Ruiz"}, "createdAt": WHEN}]},
+]
+GENERAL = []
+
+
+def patch(handler, path, body):
+    """Marks a point of `p1`."""
+    point = next((p for p in POINTS if path == f"/api/v1/docs/space/s1/pages/p1/points/{p['id']}"), None)
+    if not point:
+        return False
+    # The app sends the fields it does not set as null; the server answers them as empty text.
+    point["status"] = body.get("status") or point["status"]
+    point["pending"] = False
+    point["appliedSha"], point["statusNote"] = body.get("sha") or "", body.get("note") or ""
+    handler.ok(point)
+    return True
+
+
+def post(handler, path, body):
+    """Creates a page of `s1`, or a reply under `p1`."""
+    base = "/api/v1/docs/space/s1/pages/p1/points/"
+    if path.startswith(base) and path.endswith("/messages"):
+        key = path.removeprefix(base).removesuffix("/messages")
+        message = said(10 + len(GENERAL) + sum(len(p["messages"]) for p in POINTS), "Ana Ruiz", body=body.get("body", ""))
+        next((p["messages"] for p in POINTS if p["id"] == key), GENERAL).append(message)
+        handler.ok(message)
+        return True
+    if path != "/api/v1/docs/space/s1/pages":
+        return False
+    page_id = f"p{len(PAGES) + 1}"
+    PAGES.append({"id": page_id, "rank": "9", "title": body.get("title") or "", "hasBody": bool(body.get("body")), "updatedAt": WHEN, **({"parentId": body["parentId"]} if body.get("parentId") else {})})
+    BODIES[page_id] = body.get("body", "")
+    handler.ok(page(page_id)["page"])
+    return True
 
 
 def get(handler, path, query, mode):
@@ -149,6 +212,10 @@ def get(handler, path, query, mode):
         handler.say(200)
     elif len(parts) == 2:
         handler.ok({"doc": None, "tabs": [], "decisions": []} if mode == "empty" else document(parts[1]))
+    elif parts[2:] == ["pages", "p1", "points"]:
+        handler.ok({"points": POINTS, "general": GENERAL, "cursor": 9})
+    elif len(parts) == 5 and parts[4] == "points":
+        handler.ok({"points": [], "general": [], "cursor": 0})
     elif parts[2:] == ["pages"]:
         handler.ok(PAGES if parts[1] == "s1" and mode != "empty" else [])
     elif len(parts) == 4 and parts[2] == "pages" and page(parts[3]):

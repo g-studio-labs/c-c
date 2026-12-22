@@ -46,6 +46,12 @@ pub(crate) struct Person {
     /// `MyWork::load_brief`.
     pub(crate) brief_asked_on: Mutex<Option<chrono::NaiveDate>>,
     pub(crate) orgs: Mutex<OrgsState>,
+    /// Lo último que se sabe que hay en disco de sus borradores.
+    pub(crate) written: Mutex<Option<crate::saved_drafts::Record>>,
+    /// Ya hay una escritura de borradores esperando su turno.
+    pub(crate) saving_drafts: AtomicBool,
+    /// Ya hay quien está volviendo a pedir las organizaciones.
+    pub(crate) healing_orgs: AtomicBool,
     pub(crate) org_skills: Mutex<org_skills::OrgSkillsState>,
     pub(crate) org_skills_turn: AtomicU64,
     pub(crate) org_skills_detail_turn: AtomicU64,
@@ -320,7 +326,7 @@ mod tests {
             .collect();
         assert_eq!(
             fields,
-            ["config", "http", "storage", "listener", "voice_engine", "seat_change", "person", "kept_writing", "drafts"],
+            ["config", "http", "storage", "listener", "voice_engine", "seat_change", "person", "kept_writing", "drafts", "disk"],
             "is it of whoever is in? Then it goes in `Person`"
         );
     }

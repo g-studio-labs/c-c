@@ -415,7 +415,7 @@ impl ChatView {
                     Ok(()) => this.composer.drafts.retain(|draft| draft.conversation != conversation || draft.content.text().as_ref() != written),
                     // Otro Enter con el mensaje de camino: no es un fallo.
                     Err(ApiError::Server { ref code, .. }) if code == "already-sending" => {}
-                    Err(error) if here => this.composer.error = Some(error_text(cx, &error, "common:last.couldNotSend")),
+                    Err(error) if here => this.composer.error = Some(cac_core::send_phrase(locale(cx), &error, "common:last.couldNotSend")),
                     Err(_) => {}
                 }
                 cx.notify();

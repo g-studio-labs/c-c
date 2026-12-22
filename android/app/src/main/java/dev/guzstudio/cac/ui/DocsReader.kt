@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.guzstudio.cac.R
+import dev.guzstudio.cac.core.DocPointsView
 import dev.guzstudio.cac.core.DocView
 import dev.guzstudio.cac.core.docLinkOf
 import dev.guzstudio.cac.data.CoreRepository
@@ -86,6 +87,10 @@ internal fun DocReader(repository: CoreRepository, view: DocView, onBack: () -> 
     val scope = rememberCoroutineScope()
     val navigator = LocalNavigator.current
     val target = view.target ?: return
+    view.edit?.let {
+        DocEditor(repository, it, view.pageTitle ?: target.name)
+        return
+    }
     var sheet by remember { mutableStateOf(DocSheet.NONE) }
     // Another page or tab starts at its top.
     val list = remember(target.id, view.onPage, view.pageTitle, view.tabs.firstOrNull { it.selected }?.key) { androidx.compose.foundation.lazy.LazyListState() }
@@ -100,6 +105,16 @@ internal fun DocReader(repository: CoreRepository, view: DocView, onBack: () -> 
     }
     val image: @Composable (String, String) -> Unit = { url, alt -> DocImage(repository, url, alt) }
 
+    var sent by remember { mutableStateOf(0) }
+    val tick = repository.ticks()
+    // Read again when the page changes, when something was sent from it and on any notice.
+    var points by remember(view.pageId, view.visit) { mutableStateOf<DocPointsView?>(null) }
+    LaunchedEffect(view.pageId, view.visit, sent, tick, texts.locale) {
+        val read = if (view.onPage) repository.core().docPoints(texts.locale) else null
+        // A read that fails keeps what was on screen, with the reason: replacing it took away the reply being written.
+        points = if (read?.problem != null) points?.copy(problem = read.problem) ?: read else read
+    }
+
     // Before the pieces go the header (only on the cover) and the tabs.
     val lead = if (view.onPage) 1 else 2
     LaunchedEffect(view.jumpPiece) {
@@ -111,7 +126,8 @@ internal fun DocReader(repository: CoreRepository, view: DocView, onBack: () -> 
 
     Column(Modifier.fillMaxSize()) {
         DocBar(if (view.onPage) view.pageTitle.orEmpty() else target.name, onBack) {
-            if (view.hasPages) IconButton({ sheet = DocSheet.PAGES }) { Icon(painterResource(R.drawable.ic_doc_pages), texts["work:docs.pages"], Modifier.size(20.dp)) }
+            if (view.editable) IconButton({ scope.launch { repository.core().startDocEdit() } }) { Icon(painterResource(R.drawable.ic_pencil), texts["work:docs.edit"], Modifier.size(20.dp)) }
+            if (view.hasPages || view.canAddPages) IconButton({ sheet = DocSheet.PAGES }) { Icon(painterResource(R.drawable.ic_doc_pages), texts["work:docs.pages"], Modifier.size(20.dp)) }
             if (view.contents.isNotEmpty()) IconButton({ sheet = DocSheet.CONTENTS }) { Icon(painterResource(R.drawable.ic_doc_contents), texts["work:docs.onThisPage"], Modifier.size(20.dp)) }
         }
         view.linkFailed?.let {
@@ -141,7 +157,12 @@ internal fun DocReader(repository: CoreRepository, view: DocView, onBack: () -> 
                 if (view.loading && !view.failed) {
                     skeleton(texts)
                 } else {
-                    message(texts[reason], if (view.failed) texts["nav:updater.retry"] else null) { scope.launch { repository.core().refreshDoc() } }
+                    val offer = when {
+                        view.failed -> texts["nav:updater.retry"]
+                        view.editable -> texts["work:docs.writeIt"]
+                        else -> null
+                    }
+                    message(if (view.failed) texts.resource(R.string.doc_load_failed) else texts[reason], offer) { scope.launch { if (view.failed) repository.core().refreshDoc() else repository.core().startDocEdit() } }
                 }
             }
             items(view.pieces.size, key = { "piece-$it" }) { at ->
@@ -153,7 +174,8 @@ internal fun DocReader(repository: CoreRepository, view: DocView, onBack: () -> 
             items(view.decisions, key = { "decision-${it.id}" }) { decision ->
                 val quiet = MaterialTheme.colorScheme.onSurfaceVariant
                 Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant, CardShape).padding(14.dp)
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant, CardShape)
+                        .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = if (decision.originLink == null) 14.dp else 0.dp)
                         .alpha(if (decision.superseded) 0.6f else 1f),
                     Arrangement.spacedBy(6.dp),
                 ) {
@@ -174,13 +196,19 @@ internal fun DocReader(repository: CoreRepository, view: DocView, onBack: () -> 
                     decision.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = quiet) }
                     if (decision.body.isNotBlank()) Prose(decision.body, follow, image = image)
                     if (decision.appliesTo.isNotEmpty()) Text("${texts["work:decisions.appliesTo"]}: ${decision.appliesTo.joinToString(" · ")}", style = MaterialTheme.typography.bodySmall, color = quiet)
-                    HorizontalDivider()
                     val link = decision.originLink
-                    Box(if (link == null) Modifier else Modifier.clickable(role = Role.Button) { follow(link) }.heightIn(min = 48.dp), Alignment.CenterStart) {
-                        Text(decision.origin, style = MaterialTheme.typography.bodySmall, color = if (link == null) quiet else MaterialTheme.colorScheme.primary)
+                    Column {
+                        HorizontalDivider()
+                        Box(
+                            if (link == null) Modifier.padding(top = 10.dp) else Modifier.fillMaxWidth().clickable(role = Role.Button) { follow(link) }.heightIn(min = 48.dp),
+                            Alignment.CenterStart,
+                        ) {
+                            Text(decision.origin, style = MaterialTheme.typography.bodySmall, color = if (link == null) quiet else MaterialTheme.colorScheme.primary)
+                        }
                     }
                 }
             }
+            if (view.onPage) docPoints(repository, points, texts) { sent++ }
             if (view.onPage && view.children.isNotEmpty()) {
                 item(key = "children-title") { FooterTitle(texts["work:docs.childPages"]) }
                 items(view.children, key = { "child-${it.id}" }) { child -> FooterLink(child.title) { scope.launch { repository.core().openDocPage(target.id, child.id) } } }
@@ -213,6 +241,23 @@ internal fun DocReader(repository: CoreRepository, view: DocView, onBack: () -> 
                         SheetRow(row.title, row.depth.toInt() + 1, row.active, if (row.hasChildren) row.open else null, { scope.launch { repository.core().toggleDocPage(row.id) } }) {
                             sheet = DocSheet.NONE
                             scope.launch { repository.core().openDocPage(target.id, row.id) }
+                        }
+                    }
+                    if (view.canAddPages) {
+                        val open = view.pageId
+                        item(key = "new") {
+                            SheetRow(texts["work:docs.newPage"], 0, false) {
+                                sheet = DocSheet.NONE
+                                scope.launch { repository.core().newDocPage(null) }
+                            }
+                        }
+                        if (open != null) {
+                            item(key = "new-inside") {
+                                SheetRow(texts["work:docs.newSubpage"], 0, false) {
+                                    sheet = DocSheet.NONE
+                                    scope.launch { repository.core().newDocPage(open) }
+                                }
+                            }
                         }
                     }
                 } else {
@@ -326,7 +371,7 @@ private const val IMAGE_SIDE = 2048
 
 /** A picture of this server, asked for with the session; anything else stays as a link. */
 @Composable
-private fun DocImage(repository: CoreRepository, url: String, alt: String) {
+internal fun DocImage(repository: CoreRepository, url: String, alt: String) {
     val texts = LocalTexts.current
     val bitmap by produceState<Result<android.graphics.Bitmap>?>(null, url) {
         value = runCatching {

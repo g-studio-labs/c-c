@@ -542,6 +542,7 @@
     "loadTheirsTitle": "Discard your text and load what is saved?",
     "overwriteTitle": "Save your text over what is there?",
     "overwriteWhy": "What is saved now is replaced by yours. The earlier version stays in the history.",
+    "createUnknown": "We don’t know whether it was created; check the list before saving again",
     "errCreatePage": "Could not create the page",
     "pages": "Pages",
     "home": "Home",
