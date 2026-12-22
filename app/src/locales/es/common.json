@@ -595,6 +595,7 @@
     }
   },
   "misc": {
+    "sessionUnreadable": "No se pudo leer tu sesión guardada. No se borró nada.",
     "usernameRequired": "El usuario es obligatorio",
     "authFailed": "Falló la autenticación",
     "signInLead": "Las tareas, la documentación y los servidores de tu equipo — Entra para continuar",
