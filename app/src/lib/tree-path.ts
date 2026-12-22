@@ -91,3 +91,18 @@ export function filterTree(tree: SpaceTree[], query: string): Set<string> | null
   }
   return visible;
 }
+
+/**
+ * Una lista, a la profundidad que esté, con su espacio y su canal de cliente:
+ * el de la lista o, si no tiene, el del espacio, como resuelve el servidor.
+ * Todo lo que crea una tarea pregunta aquí quién la va a ver.
+ */
+export function findList(tree: SpaceTree[], listId: string | null): { space: SpaceTree; channel?: string } | null {
+  for (const space of tree) {
+    const lists = (folders: FolderTree[]): SpaceTree["lists"] =>
+      folders.flatMap((f) => [...f.lists, ...lists(f.folders ?? [])]);
+    const list = [...space.lists, ...lists(space.folders)].find((l) => l.id === listId);
+    if (list) return { space, channel: list.projectId || space.projectId || undefined };
+  }
+  return null;
+}

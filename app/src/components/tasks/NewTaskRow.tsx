@@ -1,3 +1,4 @@
+import { findList } from "@/lib/tree-path";
 import { nombreDe } from "@/lib/nombres";
 import { useT } from "@/lib/i18n";
 import DatePicker from "@/components/DatePicker";
@@ -80,12 +81,12 @@ export default function NewTaskRow({
       if (orgId && sp.orgId && sp.orgId !== orgId) continue;
       if (scope?.kind === "space" && sp.id !== scope.id) continue;
       for (const l of sp.lists) {
-        out.push({ id: l.id, label: `${sp.name} / ${l.name}`, channel: l.projectId || sp.projectId });
+        out.push({ id: l.id, label: `${sp.name} / ${l.name}`, channel: findList(tree, l.id)?.channel });
       }
       const bajar = (fs: typeof sp.folders, prefijo: string) => {
         for (const f of fs) {
           for (const l of f.lists) {
-            out.push({ id: l.id, label: `${prefijo} / ${f.name} / ${l.name}`, channel: l.projectId || sp.projectId });
+            out.push({ id: l.id, label: `${prefijo} / ${f.name} / ${l.name}`, channel: findList(tree, l.id)?.channel });
           }
           bajar(f.folders ?? [], `${prefijo} / ${f.name}`);
         }

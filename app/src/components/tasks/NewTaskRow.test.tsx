@@ -23,6 +23,10 @@ vi.mock("@/store/tasks.store", () => ({
           lists: [{ id: "li-libre", name: "Sin cliente", taskCount: 0 }],
         },
         {
+          id: "sp-4", name: "Hondo", lists: [], color: "#888", orgId: "org-1", projectId: "proj-3",
+          folders: [{ id: "f-1", name: "Uno", lists: [], folders: [{ id: "f-2", name: "Dos", folders: [], lists: [{ id: "li-nested", name: "Nieta", taskCount: 0 }] }] }],
+        },
+        {
           id: "sp-3", name: "Atado", folders: [], color: "#888", orgId: "org-1", projectId: "proj-2",
           lists: [{ id: "li-hereda", name: "Del espacio", taskCount: 0 }],
         },
@@ -72,6 +76,12 @@ describe("el composer", () => {
   it("y también cuando el canal es del espacio", async () => {
     render(<NewTaskRow onClose={() => {}} />);
     await pick(screen.getByLabelText("Where it goes"), "Atado / Del espacio");
+    expect(await screen.findByLabelText("Visibility")).toBeTruthy();
+  });
+
+  it("también en una lista dos carpetas adentro", async () => {
+    render(<NewTaskRow onClose={() => {}} />);
+    await pick(screen.getByLabelText("Where it goes"), "Hondo / Uno / Dos / Nieta");
     expect(await screen.findByLabelText("Visibility")).toBeTruthy();
   });
 

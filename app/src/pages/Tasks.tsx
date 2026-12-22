@@ -1,3 +1,4 @@
+import { findList } from "@/lib/tree-path";
 import { showListInMyWork } from "@/lib/list-in-my-work";
 import { BoardSkeleton } from "@/components/ui/skeletons";
 import TagChip from "@/components/tasks/TagChip";
@@ -285,17 +286,7 @@ function Board({
     );
   }
 
-  // Does the list this board belongs to reach a client? The tree carries the
-  // answer, including a binding inherited from the space above.
-  const channelOfList = (() => {
-    for (const sp of tree) {
-      for (const l of sp.lists) if (l.id === activeListId) return l.projectId ?? sp.projectId;
-      for (const f of sp.folders) {
-        for (const l of f.lists) if (l.id === activeListId) return l.projectId ?? sp.projectId;
-      }
-    }
-    return undefined;
-  })();
+  const channelOfList = findList(tree, activeListId)?.channel;
 
   const columns: KanbanColumn[] = board.statuses.map((s) => ({
     id: s.id,
