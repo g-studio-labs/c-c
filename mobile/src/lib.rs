@@ -15,7 +15,7 @@ use cac_core::{Config, ConnectionState, Core, Gate, Locale, MyWorkState, OrgsSta
 use tokio::runtime::Runtime;
 
 pub use error::CacError;
-pub use host::{CoreListener, HostError, SecureStorage};
+pub use host::{forget_stored_session, CoreListener, HostError, SecureStorage};
 pub use text::*;
 
 use host::Host;
