@@ -200,6 +200,16 @@ class Handler(BaseHTTPRequestHandler):
     def do_PATCH(self):
         if self.note_route("PATCH"):
             return
+        route = urlparse(self.path).path
+        if route.startswith("/api/v1/docs/"):
+            body = self.body()
+            with LOCK:
+                user = STATE["access"].get(self.bearer())
+            if not user:
+                return self.refuse(401, "expired-token", "Token expired")
+            if not fake_docs.patch(self, route, body):
+                self.refuse(404, "not-found", "Not served by the fake")
+            return
         self.change("PATCH")
 
     def do_DELETE(self):

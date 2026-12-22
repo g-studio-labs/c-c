@@ -7,6 +7,7 @@
 mod comms;
 mod composer;
 mod doc_edit;
+mod doc_points;
 mod docs;
 mod error;
 mod host;
@@ -24,6 +25,7 @@ use tokio::runtime::Runtime;
 pub use comms::*;
 pub use composer::*;
 pub use doc_edit::*;
+pub use doc_points::*;
 pub use docs::*;
 pub use error::CacError;
 pub use host::{forget_stored_session, Changed, CoreListener, HostError, SecureStorage};

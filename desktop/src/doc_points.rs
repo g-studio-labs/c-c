@@ -10,7 +10,7 @@
 
 use std::time::{Duration, Instant};
 
-use cac_core::doc_point_panel::{applied_change, consensus_line, discarded_change, order, reopened_change, state_key, target_change, verdict_key};
+use cac_core::doc_point_panel::{applied_change, consensus_line, discarded_change, order, reopened_change, message_lines, state_key, target_change};
 use cac_core::doc_responses::STATUS_OPEN;
 use cac_core::{MemberPoint, MemberPointMessage, MemberPoints, NodeKind, SetPoint};
 use gpui_kit::assets::IconName as Lucide;
@@ -301,20 +301,7 @@ impl PointsPanel {
             return div().id(id).leading_xs().text_color(muted).aria_label(said.clone()).child(said).test_support().into_any_element();
         }
         let outside = message.is_outside_answer();
-        let mut lines: Vec<String> = Vec::new();
-        if let Some(choice) = message.choice.as_deref().filter(|choice| !choice.is_empty()) {
-            lines.push(choice.to_string());
-        } else if let Some(verdict) = message.verdict.as_deref() {
-            if let Some(key) = verdict_key(kind, verdict) {
-                lines.push(tr(cx, key));
-            }
-        }
-        if let Some(text) = message.amended_text.as_deref().filter(|text| !text.is_empty()) {
-            lines.push(cac_core::text_with(here, "work:docPoints.proposes", &[("text", text)]));
-        }
-        if let Some(body) = message.body.as_deref().filter(|body| !body.is_empty()) {
-            lines.push(body.to_string());
-        }
+        let lines = message_lines(kind, message, here);
         let said = lines.join(" · ");
         let seq = message.seq;
         let attach: Vec<_> = message

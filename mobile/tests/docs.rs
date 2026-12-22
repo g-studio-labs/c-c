@@ -3,9 +3,10 @@
 mod support;
 
 use cac_core::{Gate, Locale};
+use cac_mobile::DocPointMark;
 use pollster::block_on;
 use serde_json::json;
-use support::{signed_in, WHEN};
+use support::{ok, signed_in, WHEN};
 use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -137,4 +138,39 @@ fn leaving_with_unsaved_text_asks_first() {
     assert!(view.edit.unwrap().question.is_some());
     block_on(core.answer_doc_question(false));
     assert_eq!(core.doc_view(Locale::En).edit.unwrap().body, "Mine.");
+}
+
+/// Catches: the cover answering with points, points out of order, a status line
+/// shown as something said, an outside answer not marked, and a refused mark
+/// that says nothing.
+#[test]
+fn the_points_of_the_open_page_are_read_answered_and_marked() {
+    let (runtime, server, core) = signed_in();
+    let message = |seq: i64, kind: &str, external: bool, body: &str| {
+        json!({ "id": format!("m{seq}"), "seq": seq, "kind": kind, "author": { "name": "Pat", "external": external }, "body": body, "status": "applied", "createdAt": WHEN })
+    };
+    let point = |id: &str, status: &str, pending: bool, messages: serde_json::Value| {
+        json!({ "id": id, "kind": "aprobar", "text": format!("Point {id}"), "status": status, "pending": pending, "appliedSha": if status == "applied" { "abc" } else { "" }, "consensus": { "state": "none" }, "messages": messages })
+    };
+    let read = json!({
+        "points": [point("done", "applied", false, json!([message(1, "status", false, "Kept in the line of the mark.")])), point("new", "open", true, json!([message(2, "message", true, "Yes, Friday.")]))],
+        "general": [], "cursor": 2,
+    });
+    let base = "/api/v1/docs/space/s1/pages/p1/points";
+    runtime.block_on(Mock::given(method("GET")).and(path(base)).respond_with(ok(read)).mount(&server));
+    runtime.block_on(Mock::given(method("PATCH")).and(path(format!("{base}/new"))).and(body_partial_json(json!({ "status": "applied", "sha": "f00" }))).respond_with(ResponseTemplate::new(403).set_body_json(json!({ "success": false, "error": "forbidden", "message": "no" }))).mount(&server));
+
+    block_on(core.open_doc("s1".into()));
+    assert!(block_on(core.doc_points(Locale::En)).is_none());
+    block_on(core.open_doc_page("s1".into(), "p1".into()));
+
+    let view = block_on(core.doc_points(Locale::En)).unwrap();
+    assert_eq!(view.points.iter().map(|one| (one.id.as_str(), one.state.as_str(), one.open)).collect::<Vec<_>>(), [("new", "answered", true), ("done", "applied", false)]);
+    assert_eq!(view.unapplied.as_deref(), Some("1 not applied"));
+    assert_eq!(view.points[0].messages[0].lines, ["Yes, Friday."]);
+    assert_eq!(view.points[0].messages[0].notes, ["unverified"]);
+    assert_eq!(view.points[1].details, ["Commit: abc"]);
+    assert!(view.points[1].messages[0].status_line.is_some() && view.points[1].messages[0].lines.is_empty());
+    assert!(block_on(core.mark_doc_point("new".into(), DocPointMark::Applied { sha: " f00 ".into() }, Locale::En)).is_some());
+    assert!(block_on(core.reply_doc_point("new".into(), "  ".into(), Locale::En)).is_some());
 }

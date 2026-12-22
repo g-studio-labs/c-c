@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.guzstudio.cac.R
+import dev.guzstudio.cac.core.DocPointsView
 import dev.guzstudio.cac.core.DocView
 import dev.guzstudio.cac.core.docLinkOf
 import dev.guzstudio.cac.data.CoreRepository
@@ -103,6 +104,13 @@ internal fun DocReader(repository: CoreRepository, view: DocView, onBack: () -> 
         }
     }
     val image: @Composable (String, String) -> Unit = { url, alt -> DocImage(repository, url, alt) }
+
+    var sent by remember { mutableStateOf(0) }
+    val tick = repository.ticks()
+    // Read again when the page changes, when something was sent from it and on any notice.
+    val points by produceState<DocPointsView?>(null, view.pageId, view.visit, sent, tick, texts.locale) {
+        value = if (view.onPage) repository.core().docPoints(texts.locale) else null
+    }
 
     // Before the pieces go the header (only on the cover) and the tabs.
     val lead = if (view.onPage) 1 else 2
@@ -197,6 +205,7 @@ internal fun DocReader(repository: CoreRepository, view: DocView, onBack: () -> 
                     }
                 }
             }
+            if (view.onPage) docPoints(repository, points, texts) { sent++ }
             if (view.onPage && view.children.isNotEmpty()) {
                 item(key = "children-title") { FooterTitle(texts["work:docs.childPages"]) }
                 items(view.children, key = { "child-${it.id}" }) { child -> FooterLink(child.title) { scope.launch { repository.core().openDocPage(target.id, child.id) } } }
