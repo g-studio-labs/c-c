@@ -4,6 +4,9 @@ What the control endpoint adds here:
 
     curl -X POST localhost:8787/control -d '{"comment": "t12"}'   # someone else comments, live
     curl -X POST localhost:8787/control -d '{"delete": "t14"}'    # someone else deletes it
+    curl -X POST localhost:8787/control -d '{"reset": true}'      # every task as it started
+
+Ids are uuids, as the real ones; `t12` above is short for `fake_id(12)`.
     curl -X POST localhost:8787/control -d '{"tasks": "failing"}' # 500 on the detail; "ok" undoes it
     curl -X POST localhost:8787/control -d '{"writes": "failing"}' # 500 on every change
 """
@@ -16,6 +19,15 @@ import zlib
 from datetime import datetime, timedelta, timezone
 
 STATE = {"tasks": "ok", "writes": "ok", "changed": {}, "deleted": set(), "files": {}, "minted": 0}
+
+def fake_id(seq):
+    return f"00000000-0000-4000-8000-{int(seq):012d}"
+
+
+def full(written):
+    """`t12` is how the control commands and these scripts name a task."""
+    return fake_id(written[1:]) if re.fullmatch(r"t\d+", written or "") else written
+
 
 PEOPLE = [
     {"id": "u1", "username": "ana", "name": "Ana Ruiz"},
@@ -54,7 +66,7 @@ Modifier.imePadding()
 | Small | 360 dp | no |
 | Large | 412 dp | yes |
 
-![How it looks today](/api/v1/tasks/t12/attachments/a1/raw)
+![How it looks today](/api/v1/tasks/00000000-0000-4000-8000-000000000012/attachments/a1/raw)
 
 A very long address that has to wrap: https://example.test/a/very/long/path/that/does/not/fit/in/one/line/of/a/phone
 """
@@ -97,7 +109,7 @@ def comment(cid, user, body, hours, **more):
 
 
 def card(seq, title, status, priority="medium"):
-    return {"id": f"t{seq}", "seq": seq, "title": title, "priority": priority, "statusId": f"s-{status}", "updatedAt": stamp(1), "createdAt": stamp(50)}
+    return {"id": fake_id(seq), "seq": seq, "title": title, "priority": priority, "statusId": f"s-{status}", "updatedAt": stamp(1), "createdAt": stamp(50)}
 
 
 def rich(task_id):
@@ -109,8 +121,8 @@ def rich(task_id):
         "assignees": [PEOPLE[0], PEOPLE[1]],
         "subtasks": [card(61, "Measure the keyboard on three phones", "resolved"), card(62, "Move the button above it", "pending"), card(63, "Write what the error says in each case, also when there is no network at all", "pending")],
         "blockedBy": [
-            {"id": "t14", "ref": "demo-14", "title": "Write the empty state for the task list", "status": "in_progress", "open": True},
-            {"id": "t9", "ref": "demo-9", "title": "Choose the icon", "status": "resolved", "open": False},
+            {"id": fake_id(14), "ref": "demo-14", "title": "Write the empty state for the task list", "status": "in_progress", "open": True},
+            {"id": fake_id(9), "ref": "demo-9", "title": "Choose the icon", "status": "resolved", "open": False},
         ],
         "comments": [
             comment("c0", "u1", "status: pending → in_progress", 70, kind="system"),
@@ -124,9 +136,9 @@ def rich(task_id):
 
 
 def base(task_id, row):
-    client = task_id == "t40"
+    client = row["seq"] == 40
     task = {
-        "id": task_id, "orgId": "o3" if task_id == "t51" else "o1", "listId": "l1", "spaceId": row.get("spaceId", "s1"), "projectId": "p1" if client else "",
+        "id": task_id, "orgId": "o3" if row["seq"] == 51 else "o1", "listId": "l1", "spaceId": row.get("spaceId", "s1"), "projectId": "p1" if client else "",
         "seq": row["seq"], "title": row["title"], "status": row["status"], "priority": row["priority"], "visibility": "public" if client else "internal",
         "createdAt": stamp(90), "updatedAt": stamp(1), "description": "", **({"dueAt": row["dueAt"]} if row.get("dueAt") else {}),
     }
@@ -134,7 +146,7 @@ def base(task_id, row):
         "task": task, "ref": row.get("folio") or f"demo-{row['seq']}", "listName": row.get("listName", "Backlog"), "spaceName": row.get("spaceName", "Product"),
         "tags": [], "assignees": [PEOPLE[0]], "comments": [], "attachments": [], "subtasks": [], "blockedBy": [], "decisions": [],
     }
-    if task_id in ("t12", "t40"):
+    if row["seq"] in (12, 40):
         extra = rich(task_id)
         task["description"] = extra.pop("description")
         task["handoff"] = extra.pop("handoff")
@@ -151,8 +163,9 @@ def find(task_id, rows):
         return None
     if task_id not in STATE["changed"]:
         row = next((r for r in rows if r["id"] == task_id), None)
-        if row is None and task_id in ("t61", "t62", "t63"):
-            sub = card(int(task_id[1:]), "A subtask of the sign-in screen", "pending")
+        subtask = next((seq for seq in (61, 62, 63) if fake_id(seq) == task_id), None)
+        if row is None and subtask:
+            sub = card(subtask, "A subtask of the sign-in screen", "pending")
             row = {**sub, "status": "pending", "parentSeq": 12, "parentTitle": "Ship the sign-in screen to the test group"}
         if row is None:
             return None
@@ -168,6 +181,11 @@ def changed(detail):
 
 
 def control(body, push):
+    if body.get("reset"):
+        STATE.update(tasks="ok", writes="ok", minted=0)
+        for kept in ("changed", "deleted", "files"):
+            STATE[kept].clear()
+    body = {key: full(value) if key in ("comment", "delete") else value for key, value in body.items()}
     for key in ("tasks", "writes"):
         if key in body:
             STATE[key] = body[key]
@@ -210,7 +228,7 @@ def serve(handler, method, url, user, rows):
         return False
     by_ref, task_id, rest = found.groups()
     if by_ref and "-" in task_id:
-        task_id = f"t{task_id.rsplit('-', 1)[-1]}"
+        task_id = fake_id(task_id.rsplit("-", 1)[-1])
     detail = find(task_id, rows)
     if detail is None:
         handler.refuse(404, "not-found", "No such task")

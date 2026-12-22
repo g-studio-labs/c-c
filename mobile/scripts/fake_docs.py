@@ -67,7 +67,7 @@ BODIES = {
 }
 
 DECISIONS = [
-    {"id": "dec2", "title": "Payments go through one provider", "body": "Two providers doubled the support work.", "tag": "payments", "authorName": "Ana Ruiz", "decidedAt": "2026-12-10T15:00:00Z", "origin": "task", "originTaskId": "t12", "originTitle": "Ship the sign-in screen", "supersedesId": "dec1", "links": []},
+    {"id": "dec2", "title": "Payments go through one provider", "body": "Two providers doubled the support work.", "tag": "payments", "authorName": "Ana Ruiz", "decidedAt": "2026-12-10T15:00:00Z", "origin": "task", "originTaskId": "00000000-0000-4000-8000-000000000012", "originTitle": "Ship the sign-in screen", "supersedesId": "dec1", "links": []},
     {"id": "dec1", "title": "Offer two payment providers", "body": "So that one outage does not stop sales.", "authorName": "Bob Lane", "decidedAt": "2026-10-02T15:00:00Z", "origin": "message", "originTitle": "product", "via": "mcp", "supersededById": "dec2", "links": []},
 ]
 
