@@ -4,7 +4,7 @@ import SwiftUI
 struct PriorityLabel: View {
     let priority: String
 
-    @ScaledMetric(relativeTo: .footnote) private var dot = 6
+    @ScaledMetric(relativeTo: .caption) private var dot = 6
     @Environment(\.texts) private var texts
 
     var body: some View {
@@ -13,7 +13,11 @@ struct PriorityLabel: View {
                 Circle().frame(width: dot, height: dot)
                 Text(texts["work:taskPriority.\(priority)"])
             }
+            .font(.caption.weight(.medium))
             .foregroundStyle(tone)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .background(tone.opacity(0.15), in: .capsule)
         }
     }
 

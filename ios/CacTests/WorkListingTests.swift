@@ -3,43 +3,42 @@ import Testing
 @testable import Cac
 
 struct WorkListingTests {
-    private let nothing = WorkContent(groups: [], emptyReason: "why")
 
     /// Atrapa: una búsqueda sin resultados contada como «no tienes trabajo».
     @Test
     func aSearchWithoutResultsIsNotAnEmptyList() {
         let work = MyWorkState.none.with(tasks: [.any], loadedKey: "k")
-        #expect(WorkListing(nothing, of: .with(work), query: "zzz") == .noMatch)
-        #expect(WorkListing(nothing, of: .with(work), query: "  ") == .empty(reason: "why"))
+        #expect(WorkListing(.nothing("zzz"), of: .with(work)) == .noMatch)
+        #expect(WorkListing(.nothing("  "), of: .with(work)) == .empty(reason: "why"))
     }
 
     /// Atrapa: buscar en una lista vacía o que falló, y que eche la culpa a la búsqueda.
     @Test
     func aSearchDoesNotHideWhyThereIsNothing() {
-        #expect(WorkListing(nothing, of: .with(.none.with(loadedKey: "k")), query: "zzz") == .empty(reason: "why"))
-        #expect(WorkListing(nothing, of: .with(.none.with(error: "500", loadedKey: "k")), query: "zzz") == .failed(reason: "why"))
+        #expect(WorkListing(.nothing("zzz"), of: .with(.none.with(loadedKey: "k"))) == .empty(reason: "why"))
+        #expect(WorkListing(.nothing("zzz"), of: .with(.none.with(error: "500", loadedKey: "k"))) == .failed(reason: "why"))
     }
 
     /// Atrapa: «no hay nada» un momento antes de que llegue la lista.
     @Test
     func nothingIsSaidOfAListThatIsStillLoading() {
-        #expect(WorkListing(nil, of: .with(.none.with(loadedKey: "k")), query: "") == .loading)
-        #expect(WorkListing(nothing, of: .with(.none), query: "") == .loading)
-        #expect(WorkListing(nothing, of: .with(.none.with(loading: true, loadedKey: "k")), query: "") == .loading)
+        #expect(WorkListing(nil, of: .with(.none.with(loadedKey: "k"))) == .loading)
+        #expect(WorkListing(.nothing(), of: .with(.none)) == .loading)
+        #expect(WorkListing(.nothing(), of: .with(.none.with(loading: true, loadedKey: "k"))) == .loading)
     }
 
     /// Atrapa: a quien no es de ninguna organización, una carga que no acaba nunca.
     @Test
     func whoHasNoOrganizationIsToldSo() {
-        #expect(WorkListing(nothing, of: .with(.none, orgId: nil), query: "") == .noOrganization)
+        #expect(WorkListing(.nothing(), of: .with(.none, orgId: nil)) == .noOrganization)
     }
 
     /// Atrapa: una recarga que vacía lo que ya se estaba leyendo.
     @Test
     func rowsStayWhileTheListReloads() {
         let groups = [WorkGroup(spaceId: "s1", name: "Product", rows: [])]
-        let content = WorkContent(groups: groups, emptyReason: "why")
-        #expect(WorkListing(content, of: .with(.none.with(loading: true)), query: "") == .groups(groups))
+        let content = WorkContent(query: "", groups: groups, emptyReason: "why")
+        #expect(WorkListing(content, of: .with(.none.with(loading: true))) == .groups(groups))
     }
 }
 
@@ -57,5 +56,11 @@ extension MyWorkState {
         state.error = error
         state.loadedKey = loadedKey
         return state
+    }
+}
+
+extension WorkContent {
+    fileprivate static func nothing(_ query: String = "") -> WorkContent {
+        WorkContent(query: query, groups: [], emptyReason: "why")
     }
 }

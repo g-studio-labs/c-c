@@ -9,4 +9,7 @@ extension MobileConfig {
             MobileConfig(baseUrl: "https://cac.guz-studio.dev", allowPlainHttp: false)
         #endif
     }
+
+    /// Donde se pide por correo el enlace de una contraseña olvidada.
+    var webSignIn: URL? { URL(string: baseUrl + "/app/login") }
 }

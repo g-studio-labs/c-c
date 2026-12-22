@@ -8,7 +8,7 @@ enum WorkListing: Equatable {
     case noOrganization
     case empty(reason: String)
 
-    init(_ content: WorkContent?, of ready: Stage.Ready, query: String) {
+    init(_ content: WorkContent?, of ready: Stage.Ready) {
         let work = ready.myWork
         guard let content else {
             self = .loading
@@ -16,7 +16,7 @@ enum WorkListing: Equatable {
         }
         if !content.groups.isEmpty {
             self = .groups(content.groups)
-        } else if !query.allSatisfy(\.isWhitespace), !work.tasks.isEmpty {
+        } else if !content.query.allSatisfy(\.isWhitespace), !work.tasks.isEmpty {
             self = .noMatch
         } else if work.error != nil {
             self = .failed(reason: content.emptyReason)

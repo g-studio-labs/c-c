@@ -12,35 +12,54 @@ struct WorkRowView: View {
                 Text(parent)
                     .font(.footnote)
                     .foregroundStyle(Palette.mutedForeground)
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    .lineLimit(isHuge ? nil : 1)
             }
-            Text(row.title)
-                .foregroundStyle(row.finished ? Palette.mutedForeground : Palette.foreground)
-                .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+            heading
             details.font(.footnote)
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
     }
 
-    private var details: some View {
-        let layout =
-            typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 10))
-        return layout {
-            Text(verbatim: "#\(row.seq)").monospaced().foregroundStyle(Palette.mutedForeground)
-            PriorityLabel(priority: row.priority)
-            if row.finished {
-                Text(statusLabel(locale: texts.locale, status: row.status)).foregroundStyle(Palette.success)
-            }
-            Text(row.list).foregroundStyle(Palette.mutedForeground).frame(maxWidth: .infinity, alignment: .leading)
+    private var heading: some View {
+        line(or: HStackLayout(alignment: .firstTextBaseline, spacing: 10)) {
+            Text(row.title)
+                .foregroundStyle(row.finished ? Palette.mutedForeground : Palette.foreground)
+                .lineLimit(isHuge ? nil : 3)
+                .frame(maxWidth: .infinity, alignment: .leading)
             if let due = row.due {
                 // El día viene dicho por el core: `dueAt` es una fecha guardada
                 // como instante, y el calendario del teléfono la correría.
-                Text(due.text).fontWeight(isPressing(due) ? .medium : nil).foregroundStyle(tone(of: due))
+                Text(due.text)
+                    .font(.footnote)
+                    .fontWeight(isPressing(due) ? .medium : nil)
+                    .foregroundStyle(tone(of: due))
+                    .fixedSize(horizontal: !isHuge, vertical: false)
             }
         }
-        .lineLimit(1)
+    }
+
+    private var details: some View {
+        line(or: HStackLayout(spacing: 8)) {
+            Group {
+                Text(verbatim: "#\(row.seq)").monospaced().foregroundStyle(Palette.mutedForeground)
+                PriorityLabel(priority: row.priority)
+            }
+            .fixedSize(horizontal: !isHuge, vertical: false)
+            if row.finished {
+                Text(statusLabel(locale: texts.locale, status: row.status)).foregroundStyle(Palette.success)
+            }
+            Text(row.list).foregroundStyle(Palette.mutedForeground).frame(maxWidth: .infinity, alignment: isHuge ? .leading : .trailing)
+        }
+        .lineLimit(isHuge ? nil : 1)
+    }
+
+    /// Con la letra de accesibilidad no cabe nada al lado de nada, y nada se corta.
+    private var isHuge: Bool { typeSize.isAccessibilitySize }
+
+    private func line(or usual: HStackLayout, @ViewBuilder _ content: () -> some View) -> some View {
+        let layout = isHuge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(usual)
+        return layout { content() }
     }
 
     private func isPressing(_ due: DueLabel) -> Bool {

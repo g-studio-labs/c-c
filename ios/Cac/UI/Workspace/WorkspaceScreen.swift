@@ -8,16 +8,20 @@ struct WorkspaceScreen: View {
 
     var body: some View {
         TabView {
-            Tab(texts["nav:mobile.myWork"], systemImage: "checklist") {
+            Tab(texts["nav:mobile.myWork"], systemImage: "tray") {
                 page(title: texts["work:myWork.title"]) {
                     Loaded(content: inside.content, retry: store.reopen) { MyWorkScreen(store: store, ready: $0) }
                 }
             }
-            Tab(texts["nav:rail.account"], systemImage: "person.crop.circle") {
-                page(title: texts["nav:rail.account"]) {
-                    AccountScreen(session: inside.session, logOut: store.logOut)
+            Tab(texts["nav:mobile.more"], systemImage: "ellipsis") {
+                page(title: texts["nav:mobile.more"]) {
+                    MoreScreen(inside: inside, switchOrg: store.switchOrg, logOut: store.logOut)
                 }
             }
+        }
+        // Aquí y no en el aviso, que está en las dos pestañas: se dice una vez.
+        .onChange(of: store.disconnected, initial: true) { _, disconnected in
+            if disconnected { AccessibilityNotification.Announcement(texts["common:last.connectionProblems"]).post() }
         }
     }
 
@@ -25,14 +29,8 @@ struct WorkspaceScreen: View {
         NavigationStack {
             content()
                 .navigationTitle(title)
-                .navigationBarTitleDisplayMode(.inline)
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if store.disconnected { DisconnectedNotice(reconnect: store.reopen) }
-                }
-                .toolbar {
-                    if case .ready(let ready) = inside.content {
-                        ToolbarItem(placement: .principal) { OrgButton(ready: ready, choose: store.switchOrg) }
-                    }
                 }
         }
     }

@@ -4,47 +4,68 @@ struct MyWorkScreen: View {
     let store: CoreStore
     let ready: Stage.Ready
 
-    @State private var content: WorkContent?
+    @State private var reader = WorkReader()
+    @State private var query = ""
     @Environment(\.texts) private var texts
 
     /// De qué depende lo que dice la lista: la organización decide qué es «hoy»,
     /// y el árbol el orden de los espacios.
     private struct Source: Equatable {
         let ready: Stage.Ready
+        let query: String
         let locale: Locale
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            LensBar(lens: ready.myWork.lens, showsFinished: ready.myWork.includeClosed, show: store.show, showFinished: store.showFinished)
-                // Pegado a la barra de navegación, un `ScrollView` se mete debajo de ella.
-                .padding(.top, 4)
-            List { rows }
-                .cacList()
-                .contentMargins(.top, 8, for: .scrollContent)
-                .refreshable { await store.reloadMyWork() }
-                .accessibilityIdentifier("work-list")
+        let listing = WorkListing(reader.content, of: ready)
+        List {
+            WorkControls(ready: ready, count: count(in: listing), showScope: store.showScope, showLens: store.showLens)
+            rows(of: listing)
         }
-        .background(Palette.background)
-        .task(id: Source(ready: ready, locale: texts.locale)) {
-            let next = await store.workContent(locale: texts.locale)
-            // Otra más nueva ya está en camino: ésta la pisaría si llega después.
-            if !_Concurrency.Task.isCancelled { content = next }
+        .cacList()
+        .listSectionSpacing(.compact)
+        .contentMargins(.top, 8, for: .scrollContent)
+        .refreshable { await store.reloadMyWork() }
+        .accessibilityIdentifier("work-list")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: texts["work:board.filter.search"])
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) { OrgMenu(orgs: ready.orgs, choose: store.switchOrg) }
+            ToolbarItem(placement: .topBarTrailing) { finishedToggle }
+        }
+        .task(id: Source(ready: ready, query: query, locale: texts.locale)) {
+            await reader.update { await store.workContent(query: query, locale: texts.locale) }
         }
     }
 
-    @ViewBuilder private var rows: some View {
-        let work = ready.myWork
-        if let content, !content.groups.isEmpty {
-            WorkSections(groups: content.groups)
-        } else if let content, work.error != nil {
-            MessageRow(phrase: texts[content.emptyReason], retry: store.reopen)
-        } else if content != nil, ready.orgs.currentOrgId == nil {
-            MessageRow(phrase: texts["common:misc.noOrgsYet"])
-        } else if let content, !work.loading, work.loadedKey != nil {
-            MessageRow(phrase: texts[content.emptyReason])
-        } else {
-            SkeletonSections()
+    @ViewBuilder private func rows(of listing: WorkListing) -> some View {
+        switch listing {
+        case .loading: SkeletonSections()
+        case .groups(let groups): WorkSections(groups: groups)
+        case .noMatch: MessageRow(phrase: texts["work:board.filter.noMatch"])
+        case .failed(let reason): MessageRow(phrase: texts[reason], retry: store.reopen)
+        case .noOrganization: MessageRow(phrase: texts["common:misc.noOrgsYet"])
+        case .empty(let reason): MessageRow(phrase: texts[reason])
         }
+    }
+
+    /// De lo que falló no se dice nada: un cero sería mentira.
+    private func count(in listing: WorkListing) -> String {
+        switch listing {
+        case .failed, .noOrganization: return ""
+        case .groups(let groups) where !ready.myWork.loading:
+            return texts.count("work:myWork.visible", groups.reduce(0) { $0 + $1.rows.count })
+        case .noMatch, .empty: return texts.count("work:myWork.visible", 0)
+        case .loading, .groups: return "…"
+        }
+    }
+
+    private var finishedToggle: some View {
+        let isOn = ready.myWork.includeClosed
+        return Toggle(isOn: Binding(get: { isOn }, set: store.showFinished)) {
+            Label(texts["work:myWork.showFinished"], systemImage: isOn ? "eye" : "eye.slash")
+        }
+        .accessibilityIdentifier("show-finished")
     }
 }

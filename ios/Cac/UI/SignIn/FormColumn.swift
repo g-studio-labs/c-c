@@ -8,8 +8,8 @@ struct FormColumn<Content: View>: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 16) { content }
-                .frame(maxWidth: 420)
-                .padding(24)
+                .frame(maxWidth: 400)
+                .padding(16)
                 .frame(maxWidth: .infinity)
         }
         .defaultScrollAnchor(.center, for: .alignment)

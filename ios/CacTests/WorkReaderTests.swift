@@ -8,8 +8,8 @@ struct WorkReaderTests {
     @Test
     func anAnswerThatArrivesLateDoesNotReplaceTheNewerOne() async {
         let reader = WorkReader()
-        let older = WorkContent(groups: [], emptyReason: "older")
-        let newer = WorkContent(groups: [], emptyReason: "newer")
+        let older = WorkContent(query: "", groups: [], emptyReason: "older")
+        let newer = WorkContent(query: "", groups: [], emptyReason: "newer")
         await reader.update {
             await reader.update { newer }
             return older

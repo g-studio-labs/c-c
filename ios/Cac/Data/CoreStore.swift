@@ -22,7 +22,7 @@ final class CoreStore {
         self.storage = storage
     }
 
-    /// Al abrir la app y, desde `Stage.locked`, al volver a intentar leer la sesión.
+    /// Al abrir la app y, desde `Stage.locked`, al volver a la app o a pulsar el botón.
     func start() {
         guard running == nil else { return }
         running = _Concurrency.Task { await run() }
@@ -91,14 +91,15 @@ final class CoreStore {
 extension CoreStore {
     func reopen() { ask { await $0.openWorkspace() } }
     func switchOrg(to id: String) { ask { _ = await $0.switchOrg(orgId: id) } }
-    func show(_ lens: WorkLens) { ask { await $0.showLens(lens: lens) } }
+    func showLens(_ lens: WorkLens) { ask { await $0.showLens(lens: lens) } }
+    func showScope(_ scope: WorkScope?) { ask { await $0.showScope(scope: scope) } }
     func showFinished(_ on: Bool) { ask { await $0.showClosed(on: on) } }
     func logOut() { ask { await $0.logout() } }
     /// Si falla sigue siendo la misma sesión, y la pantalla no cambia.
     func askAgainWhoIsIn() { ask { _ = try? await $0.me() } }
 
     func reloadMyWork() async { await core?.reloadMyWork() }
-    func workContent(locale: Locale) async -> WorkContent? { await core?.workContent(locale: locale) }
+    func workContent(query: String, locale: Locale) async -> WorkContent? { await core?.workContent(query: query, locale: locale) }
 
     private func ask(_ work: @escaping @Sendable (CacCore) async -> Void) {
         guard let core else { return }

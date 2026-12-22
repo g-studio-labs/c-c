@@ -8,17 +8,14 @@ struct NewPasswordScreen: View {
     @Environment(\.texts) private var texts
 
     var body: some View {
-        FormColumn {
+        FormCard {
             Text("newPassword.title")
                 .font(.title2.bold())
                 .foregroundStyle(Palette.foreground)
-                .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
-            Text("newPassword.lead")
-                .foregroundStyle(Palette.mutedForeground)
-                .multilineTextAlignment(.center)
+            Text("newPassword.lead").font(.subheadline).foregroundStyle(Palette.mutedForeground)
             ProminentButton(Text("newPassword.check"), wide: true, action: store.askAgainWhoIsIn)
-            Button(texts["nav:account.logOut"], action: store.logOut).frame(minHeight: 44)
+            Button(texts["nav:account.logOut"], action: store.logOut).frame(maxWidth: .infinity, minHeight: 44)
         }
     }
 }

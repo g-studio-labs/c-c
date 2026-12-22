@@ -22,7 +22,6 @@ struct DisconnectedNotice: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Palette.destructive.opacity(0.12), ignoresSafeAreaEdges: .horizontal)
         .background(Palette.background)
-        .onAppear { AccessibilityNotification.Announcement(texts["common:last.connectionProblems"]).post() }
     }
 
     private var label: some View {
