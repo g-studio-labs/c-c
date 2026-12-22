@@ -213,8 +213,8 @@ fun MyWorkScreen(repository: CoreRepository, stage: Stage.Ready) {
 private fun Grouping(byDate: Boolean, choose: (Boolean) -> Unit) {
     val texts = LocalTexts.current
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(!byDate, { choose(false) }, { Text(texts["work:myWork.grouping.space"]) })
-        FilterChip(byDate, { choose(true) }, { Text(texts["work:myWork.grouping.date"]) })
+        FilterChip(!byDate, { choose(false) }, { Text(texts["work:myWork.grouping.space"], Modifier.padding(vertical = 6.dp)) })
+        FilterChip(byDate, { choose(true) }, { Text(texts["work:myWork.grouping.date"], Modifier.padding(vertical = 6.dp)) })
     }
 }
 
