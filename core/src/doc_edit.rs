@@ -179,9 +179,9 @@ pub struct DocEdit {
     /// En una ventana estrecha: si se mira la vista previa en vez de la caja.
     pub previewing: bool,
     pub asking: Option<DocAsk>,
-    /// El texto de un guardado del que no se supo: si el choque es con él, no
-    /// es un choque.
-    pub unconfirmed: Option<String>,
+    /// Los textos de guardados de los que no se supo: si el choque es con uno,
+    /// no es un choque.
+    pub unconfirmed: Vec<String>,
 }
 
 impl DocEdit {
@@ -200,7 +200,7 @@ impl DocEdit {
             showing_theirs: false,
             previewing: false,
             asking: None,
-            unconfirmed: None,
+            unconfirmed: Vec::new(),
         }
     }
 
@@ -664,7 +664,9 @@ impl Docs {
         self.change_edit(|edit| {
             edit.saving = true;
             edit.error = None;
-            edit.unconfirmed = (edit.body != edit.base_body).then(|| edit.body.clone());
+            if edit.body != edit.base_body {
+                edit.unconfirmed.push(edit.body.clone());
+            }
         });
 
         let root = format!("/api/v1/docs/{}/{}", kind_segment(target.kind), target.id);
@@ -730,19 +732,27 @@ impl Docs {
                     }
                 });
                 // Chocar con lo que uno mismo mandó no es chocar.
+                let title = data_of::<DocPage>(&reply.body).map(|page| page.title).unwrap_or_default();
+                let renaming = matches!(edit.what, DocEditWhat::Page { .. }) && edit.title != edit.base_title;
                 match conflict {
-                    Some(theirs) if theirs.body == edit.body => {
+                    // Está todo: el texto y, si se cambió, el título.
+                    Some(theirs) if theirs.body == edit.body && (!renaming || title == edit.title.trim()) => {
                         let saved = match &edit.what {
                             DocEditWhat::Tab { .. } => data_of::<DocAnswer>(&reply.body).map(Saved::Tab),
                             _ => data_of::<DocPage>(&reply.body).map(Saved::Page),
                         };
                         saved.ok_or((error, Some(theirs)))
                     }
-                    Some(theirs) if earlier.as_ref() == Some(&theirs.body) => {
+                    // Llegó algo de lo mandado y falta el resto.
+                    Some(theirs) if theirs.body == edit.body || earlier.contains(&theirs.body) => {
                         self.change_edit(|edit| {
                             edit.saving = false;
+                            edit.unconfirmed.clear();
                             edit.base_hash = theirs.hash.clone();
                             edit.base_body = theirs.body.clone();
+                            if title == edit.title.trim() {
+                                edit.base_title = edit.title.clone();
+                            }
                         });
                         return Box::pin(self.save()).await;
                     }
@@ -762,7 +772,7 @@ impl Docs {
                 let found = self.core.settle_docs(session, |state| {
                     let Some(edit) = &mut state.edit else { return };
                     edit.saving = false;
-                    edit.unconfirmed = None;
+                    edit.unconfirmed.clear();
                     let still_writing = edit.body != sent_body || (edit.has_title() && edit.title != sent_title);
                     match saved {
                         Saved::Tab(answer) => {
@@ -835,8 +845,9 @@ impl Docs {
                 self.core.settle_docs(session, |state| {
                     let Some(edit) = &mut state.edit else { return };
                     edit.saving = false;
+                    // De un rechazo sí se sabe: ése no llegó.
                     if !error.in_doubt() {
-                        edit.unconfirmed = None;
+                        edit.unconfirmed.retain(|sent| *sent != edit.body);
                     }
                     match conflict {
                         Some(conflict) => edit.conflict = Some(conflict),

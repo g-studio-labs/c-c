@@ -53,7 +53,7 @@ struct SavedDoc {
     title: String,
     body: String,
     #[serde(default)]
-    unconfirmed: Option<String>,
+    unconfirmed: Vec<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
@@ -72,7 +72,7 @@ struct SavedNote {
     title: String,
     body: String,
     #[serde(default)]
-    unconfirmed: Option<String>,
+    unconfirmed: Vec<String>,
 }
 
 fn kind_name(kind: NodeKind) -> &'static str {
