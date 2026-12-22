@@ -1,0 +1,292 @@
+package dev.guzstudio.cac.ui
+
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import dev.guzstudio.cac.R
+import dev.guzstudio.cac.core.CacException
+import dev.guzstudio.cac.core.ThreadRow
+import dev.guzstudio.cac.data.CoreRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import uniffi.cac_core.BodyFile
+import uniffi.cac_core.ThreadPicture
+import uniffi.cac_core.ThreadQuote
+
+/** What can be done on a message. */
+internal class MessageActions(
+    val link: (String) -> Unit,
+    val file: (BodyFile) -> Unit,
+    val picture: (String) -> Unit,
+    val react: (String, String, Boolean) -> Unit,
+    val more: (String) -> Unit,
+)
+
+/** One message, as the web draws it: one's own on the right in a bubble, the rest plain. Held, it offers what can be done. */
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun Message(repository: CoreRepository, row: ThreadRow, pictures: MutableMap<String, ImageBitmap>, actions: MessageActions, onQuote: (String) -> Unit) {
+    val texts = LocalTexts.current
+    val colours = MaterialTheme.colorScheme
+    val quiet = colours.onSurfaceVariant
+    val line = row.line
+    val side = if (line.mine) Alignment.End else Alignment.Start
+    val tombstone = line.tombstone
+    val held = if (tombstone != null || line.system) Modifier else Modifier.combinedClickable(
+        onClick = {},
+        onLongClickLabel = texts["chat:messageActions"],
+        onLongClick = { actions.more(line.id) },
+    )
+    Column(
+        Modifier.fillMaxWidth().then(held).padding(start = if (line.mine) 48.dp else 16.dp, end = 16.dp, top = if (line.grouped) 2.dp else 10.dp, bottom = 2.dp),
+        Arrangement.spacedBy(4.dp),
+        side,
+    ) {
+        if (!line.grouped) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                val time: @Composable () -> Unit = {
+                    if (line.edited) Text(texts["common:feedback.edited"], style = MaterialTheme.typography.labelSmall, color = quiet)
+                    Text(line.time, style = MaterialTheme.typography.bodySmall, color = quiet)
+                }
+                if (line.mine) time()
+                val agent = line.agentName
+                Text(agent ?: line.author, style = MaterialTheme.typography.titleSmall, color = if (line.mine) colours.primary else colours.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (agent != null || line.viaAgent) Icon(painterResource(R.drawable.ic_bot), texts["common:feedback.viaAgent"], Modifier.size(14.dp), quiet)
+                // The web says whose agent it is on hover, which a phone has not.
+                if (agent != null) Text(texts["work:task.agentOf"].replace("{{name}}", line.agentOwner), style = MaterialTheme.typography.bodySmall, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (!line.mine) time()
+            }
+        }
+        val bubble = if (line.mine && tombstone == null) {
+            Modifier.clip(CardShape).background(colours.primaryContainer).border(1.dp, colours.primary.copy(alpha = 0.3f), CardShape).padding(horizontal = 12.dp, vertical = 8.dp)
+        } else {
+            Modifier
+        }
+        Column(bubble, Arrangement.spacedBy(8.dp)) {
+            if (tombstone != null) {
+                Text(tombstone, style = MaterialTheme.typography.bodyMedium, color = quiet, fontStyle = FontStyle.Italic)
+            } else {
+                line.quote?.let { Quote(it) { onQuote(it.id) } }
+                if (row.body.text.isNotBlank()) Prose(row.body.text, actions.link)
+                for (picture in row.body.pictures) Thumbnail(repository, picture, pictures) { actions.picture(picture.path) }
+                for (file in row.body.files) FileCard(file) { actions.file(file) }
+            }
+        }
+        if (line.reactions.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp, side)) {
+                for (reaction in line.reactions) {
+                    // The pill is small like the web's; what is tapped is not.
+                    Box(
+                        Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = reaction.names.joinToString()) { actions.react(line.id, reaction.emoji, !reaction.mine) }.semantics { selected = reaction.mine },
+                        Alignment.Center,
+                    ) {
+                        Text(
+                            "${reaction.emoji} ${reaction.count}",
+                            Modifier.background(if (reaction.mine) colours.primaryContainer else colours.surfaceVariant, CircleShape)
+                                .border(1.dp, if (reaction.mine) colours.primary else colours.outlineVariant, CircleShape)
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            }
+        }
+        line.ticks?.let { Ticks(it) }
+    }
+}
+
+@Composable
+private fun Quote(quote: ThreadQuote, onClick: () -> Unit) {
+    val texts = LocalTexts.current
+    val colours = MaterialTheme.colorScheme
+    Column(
+        Modifier.clip(ControlShape).background(colours.surfaceVariant).clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+        Arrangement.Center,
+    ) {
+        Text(quote.author, style = MaterialTheme.typography.labelMedium, color = colours.primary, maxLines = 1)
+        Text(
+            if (quote.gone) texts["chat:quoteGone"] else quote.text,
+            style = MaterialTheme.typography.bodySmall,
+            color = colours.onSurfaceVariant,
+            fontStyle = if (quote.gone) FontStyle.Italic else null,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun FileCard(file: BodyFile, onClick: () -> Unit) {
+    val colours = MaterialTheme.colorScheme
+    Row(
+        Modifier.clip(CardShape).background(LocalPalette.current.card).border(1.dp, colours.outlineVariant, CardShape).clickable(role = Role.Button, onClick = onClick).heightIn(min = 56.dp).padding(horizontal = 12.dp),
+        Arrangement.spacedBy(10.dp),
+        Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(R.drawable.ic_file), null, Modifier.size(22.dp), colours.primary)
+        Column {
+            Text(file.name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            val kind = file.name.substringAfterLast('.', "").uppercase()
+            if (kind.isNotEmpty()) Text(kind, style = MaterialTheme.typography.bodySmall, color = colours.onSurfaceVariant)
+        }
+    }
+}
+
+/** Down to a size a phone can hold: a photo of 50 MP does not fit in a bitmap. */
+private fun decode(bytes: ByteArray): ImageBitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 2048) sample *= 2
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+}
+
+/** The picture at [path], fetched once for this conversation. `null` while it comes; [failed] if it will not. */
+@Composable
+private fun picture(repository: CoreRepository, path: String, cache: MutableMap<String, ImageBitmap>, failed: () -> Unit): ImageBitmap? {
+    LaunchedEffect(path) {
+        if (path !in cache) {
+            val got = try {
+                val bytes = repository.core().messagePicture(path).bytes
+                withContext(Dispatchers.Default) { decode(bytes) }
+            } catch (_: CacException) {
+                null
+            }
+            if (got == null) failed() else cache[path] = got
+        }
+    }
+    return cache[path]
+}
+
+@Composable
+private fun Thumbnail(repository: CoreRepository, file: BodyFile, cache: MutableMap<String, ImageBitmap>, onClick: () -> Unit) {
+    var failed by remember(file.path) { mutableStateOf(false) }
+    val image = picture(repository, file.path, cache) { failed = true }
+    when {
+        failed -> FileCard(file, onClick)
+        image == null -> Box(Modifier.size(200.dp, 140.dp).background(MaterialTheme.colorScheme.surfaceVariant, ControlShape), Alignment.Center) {
+            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+        }
+        else -> Image(
+            image,
+            file.name,
+            Modifier.widthIn(max = 280.dp).heightIn(min = 48.dp, max = 240.dp).clip(ControlShape).clickable(role = Role.Image, onClick = onClick),
+            contentScale = ContentScale.Fit,
+        )
+    }
+}
+
+/** The pictures of the conversation, full screen: swipe between them, pinch or double tap to look closer. */
+@Composable
+internal fun PictureViewer(repository: CoreRepository, all: List<ThreadPicture>, start: String, cache: MutableMap<String, ImageBitmap>, onDismiss: () -> Unit) {
+    val texts = LocalTexts.current
+    val first = all.indexOfFirst { it.path == start }
+    if (first < 0) {
+        LaunchedEffect(Unit) { onDismiss() }
+        return
+    }
+    val pager = rememberPagerState(first) { all.size }
+    var zoomed by remember { mutableStateOf(false) }
+    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Column(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding()) {
+            val now = all[pager.currentPage]
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onDismiss) { Icon(painterResource(R.drawable.ic_close), texts["work:board.filter.clear"], Modifier.size(22.dp), Color.White) }
+                Column(Modifier.weight(1f)) {
+                    Text(now.name, color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                    Text(now.author, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                }
+                Text(
+                    texts["chat:pictureOf"].replace("{{n}}", "${pager.currentPage + 1}").replace("{{total}}", "${all.size}"),
+                    Modifier.padding(end = 12.dp),
+                    Color.White,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f), userScrollEnabled = !zoomed, key = { all[it].path }) { page ->
+                Zoomable(repository, all[page], cache) { zoomed = it }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Zoomable(repository: CoreRepository, picture: ThreadPicture, cache: MutableMap<String, ImageBitmap>, onZoom: (Boolean) -> Unit) {
+    var scale by remember { mutableFloatStateOf(1f) }
+    var moved by remember { mutableStateOf(Offset.Zero) }
+    var failed by remember { mutableStateOf(false) }
+    val image = picture(repository, picture.path, cache) { failed = true }
+    fun zoom(to: Float, by: Offset) {
+        scale = to.coerceIn(1f, 6f)
+        moved = if (scale == 1f) Offset.Zero else moved + by
+        onZoom(scale > 1f)
+    }
+    Box(
+        Modifier.fillMaxSize()
+            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { zoom(if (scale > 1f) 1f else 2.5f, Offset.Zero) }) }
+            // Only once zoomed in: before that a drag belongs to the pager.
+            .then(if (scale > 1f) Modifier.pointerInput(Unit) { detectTransformGestures { _, pan, by, _ -> zoom(scale * by, pan) } } else Modifier),
+        Alignment.Center,
+    ) {
+        when {
+            failed -> Icon(painterResource(R.drawable.ic_image), picture.name, Modifier.size(48.dp), Color.White.copy(alpha = 0.6f))
+            image == null -> CircularProgressIndicator(color = Color.White)
+            else -> Image(image, picture.name, Modifier.fillMaxSize().graphicsLayer(scaleX = scale, scaleY = scale, translationX = moved.x, translationY = moved.y), contentScale = ContentScale.Fit)
+        }
+    }
+}

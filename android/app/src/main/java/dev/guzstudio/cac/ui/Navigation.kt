@@ -36,6 +36,9 @@ import kotlinx.coroutines.delay
 sealed interface Route : Serializable {
     /** The detail of a task, by id or by the ref people write (`proteus-12`). */
     data class Task(val id: String) : Route
+
+    /** A channel (`space`) or a direct conversation (`dm`). */
+    data class Conversation(val kind: String, val id: String) : Route
 }
 
 /** The one way to move between screens. */

@@ -7,4 +7,5 @@
     <string name="new_password_lead">Someone else set this one. Sign in from the web or the desktop app, change it, and come back.</string>
     <string name="new_password_check">I changed it</string>
     <string name="back">Back</string>
+    <string name="link_not_here">Open this from the web or the desktop app.</string>
 </resources>

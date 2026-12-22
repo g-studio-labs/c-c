@@ -14,10 +14,13 @@ import dev.guzstudio.cac.core.Workspace as CoreWorkspace
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -25,6 +28,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 import uniffi.cac_core.ConnectionState
 import uniffi.cac_core.Gate
 import uniffi.cac_core.Locale
@@ -33,6 +37,9 @@ import uniffi.cac_core.OrgsState
 import uniffi.cac_core.ServerEvent
 import uniffi.cac_core.Session
 import uniffi.cac_core.TreeState
+
+/** Where a file of a message is put to hand it to another app. */
+const val SHARED_FILES = "shared"
 
 /**
  * The one core of the process and its state as flows. It outlives every
@@ -54,6 +61,25 @@ class CoreRepository(context: Context) {
         .stateIn(scope, SharingStarted.Eagerly, false)
 
     suspend fun core(): CacCore = started.await()
+
+    /** For a screen of someone already in, where the core has long started. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun coreNow(): CacCore = started.getCompleted()
+
+    /** Grows with every notice of the core: a screen that paints something of its own reads it again. */
+    val changes: StateFlow<Long> = notices.asStateFlow()
+
+    /**
+     * Runs on the process, not on a screen: what is being sent finishes and is
+     * seen although whoever tapped is gone. [work] handles its own failures.
+     */
+    fun act(work: suspend (CacCore) -> Unit): Job = scope.launch {
+        try {
+            work(core())
+        } finally {
+            notices.update { it + 1 }
+        }
+    }
 
     /** With the app in view and someone in, the workspace is open; in the background the stream stops. */
     private suspend fun followTheApp(core: CacCore) {
@@ -96,6 +122,8 @@ class CoreRepository(context: Context) {
             text(Locale.EN, "common:misc.signIn")
             started.complete(core)
             launch { notices.collect { current.value = core.workspace() } }
+            // Files opened from a message are of whoever was in.
+            launch { current.map { it?.visit }.distinctUntilChanged().collect { File(application.cacheDir, SHARED_FILES).deleteRecursively() } }
             followTheApp(core)
         }
     }

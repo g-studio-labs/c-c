@@ -5,4 +5,5 @@
     <string name="new_password_lead">La de ahora la puso otra persona. Entra desde la web o la app de escritorio, cámbiala y vuelve.</string>
     <string name="new_password_check">Ya la cambié</string>
     <string name="back">Volver</string>
+    <string name="link_not_here">Ábrelo desde la web o la app de escritorio.</string>
 </resources>
