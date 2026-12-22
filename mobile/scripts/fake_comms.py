@@ -199,6 +199,9 @@ class Comms:
                 sent = message(f"n{self.minted}", ME[user], 0, body["body"])
                 if reply := next((m for m in rows if m["id"] == body.get("replyToId")), None):
                     sent["replyTo"] = {"id": reply["id"], "authorName": reply["authorName"], "body": reply["body"][:120]}
+                    # As the server does: a quote of an agent's line is signed by it.
+                    if "agent" in reply:
+                        sent["replyTo"]["agent"] = reply["agent"]
                 rows.append(sent)
                 state["push"](self.event(where, sent))
                 if self.lose_sends:

@@ -295,7 +295,7 @@ pub use ring_tone::{render_ring, ring_cycle, RingTone};
 pub use call_chat::{chat_space, chat_tabs, has_chat, shown_tab, CallChat, CallChatTab, CallMessage};
 pub use call_meeting::{is_guest_identity, MovedInvite};
 pub use call_lobby::{lobbies_for, GuestKnock, MeetingLobby, WaitingGuest};
-pub use call_recording::{already_started_phrase, can_record, consent_question, name_in_room, recording_banner_shown, recording_error_phrase, started_notice, stop_question, ConsentQuestion, RecordingNote, StopQuestion};
+pub use call_recording::{already_started_phrase, can_record, consent_question, name_in_room, recording_banner_shown, recording_error_phrase, room_metadata_event, started_notice, stop_question, ConsentQuestion, RecordingNote, StopQuestion};
 pub use voice_report::{AudioDraft, AudioSnapshot, InputFormatSnapshot};
 pub use voice_ring::{ring_clock, ring_tone_now};
 pub use voice::{

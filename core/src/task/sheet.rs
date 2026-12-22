@@ -457,8 +457,8 @@ impl super::TaskState {
 
 impl Tasks {
     /// Comenta en la tarea abierta. `internal` es «que el cliente no lo lea»,
-    /// y sólo viaja donde un cliente podría leerlo: en una tarea del equipo
-    /// todo es interno ya, y lo decide el servidor.
+    /// y viaja siempre que se pide, aunque el detalle no haya llegado: sin
+    /// visibilidad el servidor lo publica.
     ///
     /// Un comentario en blanco no se manda.
     pub async fn say(&self, body: &str, internal: bool) -> Result<(), crate::ApiError> {
@@ -466,8 +466,7 @@ impl Tasks {
         if !says_something(body) {
             return Err(super::refused("empty-comment", "A comment needs some text"));
         }
-        let to_the_client = self.state().detail.as_ref().is_some_and(client_reads);
-        self.add_comment(body, (to_the_client && internal).then_some("internal")).await
+        self.add_comment(body, internal.then_some("internal")).await
     }
 
     /// Comenta y registra una decisión en un gesto («Registrar una decisión»
@@ -478,8 +477,7 @@ impl Tasks {
             return Err(super::refused("empty-comment", "A comment needs some text"));
         }
         let decision = draft.payload()?;
-        let to_the_client = self.state().detail.as_ref().is_some_and(client_reads);
-        self.add_comment_with(body, (to_the_client && internal).then_some("internal"), Some(decision)).await
+        self.add_comment_with(body, internal.then_some("internal"), Some(decision)).await
     }
 
     /// El detalle de la tarea abierta, dicho; `None` mientras no ha llegado.

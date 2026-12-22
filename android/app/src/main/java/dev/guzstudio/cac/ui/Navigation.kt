@@ -40,6 +40,12 @@ sealed interface Route : Serializable {
     /** «Mi PC»: the conversation with the sessions of the person's computer. */
     data object MyPc : Route
 
+    /** The voice rooms one can join. */
+    data object Calls : Route
+
+    /** The call one is in. */
+    data object Call : Route
+
     /** A channel (`space`) or a direct conversation (`dm`). */
     data class Conversation(val kind: String, val id: String) : Route
 
@@ -81,11 +87,12 @@ fun rememberNavigator(): Navigator =
  * dropped when it is left.
  */
 @Composable
-fun NavigationHost(navigator: Navigator, home: @Composable () -> Unit, screen: @Composable (Route) -> Unit) {
+fun NavigationHost(navigator: Navigator, home: @Composable () -> Unit, modifier: Modifier = Modifier, screen: @Composable (Route) -> Unit) {
     val saved = rememberSaveableStateHolder()
     BackHandler(navigator.stack.isNotEmpty(), navigator::back)
     AnimatedContent(
         targetState = navigator.stack,
+        modifier = modifier,
         contentKey = { levelKey(it) },
         transitionSpec = {
             val deeper = targetState.size > initialState.size

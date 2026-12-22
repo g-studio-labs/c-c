@@ -71,6 +71,7 @@ dependencies {
     implementation(libs.core.ktx)
     // The camera for the QR of «Mi PC». No Google services.
     implementation(libs.zxing.android)
+    implementation(libs.livekit)
     implementation(libs.coroutines.android)
     implementation(variantOf(libs.jna) { artifactType("aar") })
     testImplementation(libs.junit)

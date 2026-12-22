@@ -1,5 +1,9 @@
 package dev.guzstudio.cac.ui
 
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.material3.TextButton
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -105,7 +109,8 @@ internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: Str
     var field by remember(taskId) { mutableStateOf(TextFieldValue()) }
     var internal by remember(taskId) { mutableStateOf(false) }
     var sending by remember(taskId) { mutableStateOf(false) }
-    var uploading by remember { mutableStateOf(false) }
+    var uploading by remember(taskId) { mutableStateOf(emptyList<String>()) }
+    var failed by remember(taskId) { mutableStateOf(false) }
     var attaching by rememberSaveable { mutableStateOf(false) }
     val reallyInternal = sheet.clientReads && internal
 
@@ -116,6 +121,8 @@ internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: Str
         val text = kept?.text.orEmpty()
         if (text != field.text) field = TextFieldValue(text, TextRange(text.length))
         sending = kept?.sending == true
+        uploading = kept?.uploading.orEmpty()
+        failed = kept?.failed == true
         if (kept != null) internal = kept.internal
         // Sent: «internal» stays on, so it has to be kept again.
         else if (internal) core?.keepCommentDraft(owner, taskId, "", true)
@@ -134,7 +141,6 @@ internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: Str
 
     fun upload(uri: Uri?) {
         if (uri == null) return
-        uploading = true
         scope.launch {
             try {
                 val picked = read(context, uri, maxAttachmentBytes().toLong())
@@ -142,15 +148,13 @@ internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: Str
                 else repository.core().attachToComment(taskId, picked.first, picked.second, internal)
             } catch (error: CacException) {
                 tell(errorPhrase(texts.locale, error, "errors:fallback.generic"))
-            } finally {
-                uploading = false
             }
         }
     }
 
     val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia(), ::upload)
     val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), ::upload)
-    val ready = field.text.isNotBlank() && !sending
+    val ready = field.text.isNotBlank() && !sending && uploading.isEmpty()
 
     fun send() {
         if (!ready) return
@@ -169,6 +173,23 @@ internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: Str
     val quiet = colours.onSurfaceVariant
     Column(Modifier.fillMaxWidth()) {
         HorizontalDivider()
+        // Why it cannot be sent yet, and what became of what was sent.
+        uploading.firstOrNull()?.let {
+            Text(
+                texts["chat:uploading"].replace("{{name}}", it),
+                Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                quiet,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (failed && !sending) {
+            Row(Modifier.fillMaxWidth().background(colours.errorContainer).padding(start = 16.dp, end = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
+                Text(texts["common:last.couldNotSend"], Modifier.weight(1f), colours.error, style = MaterialTheme.typography.bodyMedium)
+                TextButton(::send, enabled = ready) { Text(texts["chat:retry"]) }
+            }
+        }
         if (offered.isNotEmpty()) {
             Column(Modifier.heightIn(max = 196.dp).verticalScroll(rememberScrollState())) {
                 offered.forEach { person ->
@@ -199,8 +220,8 @@ internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: Str
             )
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.Bottom) {
-            IconButton({ attaching = true }, enabled = !uploading) {
-                if (uploading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            IconButton({ attaching = true }, enabled = uploading.isEmpty() && !sending) {
+                if (uploading.isNotEmpty()) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 else Icon(painterResource(R.drawable.ic_paperclip), texts["common:editor.attachFile"], Modifier.size(22.dp), quiet)
             }
             // Short so that it fits in a line; who reads is said by the button below.

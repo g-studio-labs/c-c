@@ -207,6 +207,7 @@ private fun Header(repository: CoreRepository, view: ThreadView?, onBack: () -> 
         }
         val followed = view?.followed
         val channel = view?.conversation as? Conversation.Channel
+        if (channel != null) ChannelCallButton(repository, channel.spaceId)
         if (followed != null && channel != null) {
             IconButton({ repository.act { core -> runCatching { core.setFollowing(channel.spaceId, !followed) } } }) {
                 Icon(

@@ -198,6 +198,9 @@ one that the next screen forgets.
   it, it is forgotten by the core once published even if the screen was left,
   and only whoever wrote it gets it back. Do not keep the text or the switch in
   the screen's saved state.
+  While `uploading` names a file there is no sending, and while `sending` there
+  is no attaching. `failed` means it did not arrive: say so with a retry, and
+  `unsentComments()` lists those tasks to say it from any other screen.
 - Files: `taskFile(attachmentId:)` downloads with the session, `linkedTaskFile`
   says whether a link in a text is one of them, `attachToComment` uploads and
   cites it in the draft, `maxAttachmentBytes()`.
@@ -244,6 +247,28 @@ instead: show it and call `answerDocQuestion(yes:)`.
 - Texts come from `text(locale:key:)`, the catalog every app shares
   (`app/src/locales`), and failures from `errorPhrase`.
 - `../android` does all of this in `data/CoreRepository.kt` and `data/Stage.kt`.
+
+## Calls (`src/calls.rs`)
+
+The core's voice room (`core/src/voice.rs`) with an engine of the platform's.
+Implement `CallEngine` with LiveKit's SDK for your platform (`join`, `leave`,
+`setMic`, `setDeaf`, `setCamera`), give it to `setCallEngine` once, and report
+what happens in the room:
+
+- `callEngineEvent`: who joined or left, who speaks, who is muted, whose video
+  is on, a disconnection. `join` returns your identity and reports
+  `MicUnavailable` if it got in without a microphone.
+- `callRoomMetadata`: the room's metadata as it is, on joining and on every
+  change. It is what lights the recording warning.
+
+Paint `call(locale)` again on each `Changed.Call`. `callRooms()` and
+`openMeetings()` say where one can talk; `watchCallRooms(true)` while that list
+is on screen. Signing out leaves the call: the core calls `leave` itself.
+
+The frames of a video never cross the facade: ask your SDK for the track of the
+identity the layout names.
+
+On iOS nothing of this is written or tried.
 
 ## Channels and conversations
 
