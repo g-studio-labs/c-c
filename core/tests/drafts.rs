@@ -1,6 +1,7 @@
 //! Lo escrito sin mandar (`drafts.rs`): es de quien lo escribió.
 
 use std::collections::HashMap;
+use std::time::Duration;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use cac_core::{CommentDraft, Config, Core, Listener, Session, Storage, TaskState};
@@ -210,4 +211,167 @@ async fn a_file_is_cited_in_the_draft_it_was_attached_to() {
     assert!(draft.text.starts_with("see this\n[plan.pdf]("), "{}", draft.text);
     assert!(draft.internal);
     assert_eq!(core.comment_draft("t2"), None);
+}
+
+/// Un almacén que cuenta lo que se le escribe.
+#[derive(Default)]
+struct Counting(MemoryStorage, Mutex<u32>);
+
+impl Storage for Counting {
+    fn get(&self, key: &str) -> Option<String> {
+        self.0.get(key)
+    }
+    fn set(&self, key: &str, value: &str) -> Result<(), String> {
+        if key.starts_with("drafts-") {
+            *self.1.lock().unwrap() += 1;
+        }
+        self.0.set(key, value)
+    }
+    fn remove(&self, key: &str) {
+        self.0.remove(key)
+    }
+}
+
+impl Counting {
+    fn writes(&self) -> u32 {
+        *self.1.lock().unwrap()
+    }
+    fn saved(&self, owner: &str) -> Option<String> {
+        self.0.get(&format!("drafts-{owner}"))
+    }
+}
+
+/// Un core sobre ese almacén, como la app recién abierta. Las teclas se
+/// agrupan durante una hora: en estas pruebas sólo escribe quien no espera.
+fn open_over(storage: &Arc<Counting>, every: Duration) -> Core {
+    let mut config = Config::new("http://127.0.0.1:9");
+    config.draft_save_every = every;
+    Core::new(config, storage.clone(), Arc::new(Quiet)).unwrap()
+}
+
+const LATER: Duration = Duration::from_secs(3600);
+
+/// Roturas que atrapa: perder lo escrito al cerrar la app; volver una nota
+/// interna como comentario que lee el cliente; no guardar al pasar a segundo
+/// plano; escribir en disco en cada tecla.
+#[tokio::test]
+async fn a_comment_survives_the_app_being_closed() {
+    let storage = Arc::new(Counting::default());
+    let core = open_over(&storage, LATER);
+    sign_in(&core, "ana");
+    for text in ["h", "ha", "hal", "half"] {
+        core.keep_comment_draft("ana", "t1", text, true);
+    }
+    core.keep_comment_draft("ana", "t2", "for the client", false);
+    assert_eq!(storage.writes(), 0, "cada tecla no va al disco");
+
+    core.stream().stop();
+    assert_eq!(storage.writes(), 1);
+
+    let again = open_over(&storage, LATER);
+    let draft = again.comment_draft("t1").unwrap();
+    assert_eq!((draft.text.as_str(), draft.internal), ("half", true));
+    assert!(!again.comment_draft("t2").unwrap().internal);
+}
+
+/// Roturas que atrapa: que nada lo escriba si la app no avisa de que se va.
+#[tokio::test]
+async fn keys_are_saved_together_a_moment_later() {
+    let storage = Arc::new(Counting::default());
+    let core = open_over(&storage, Duration::from_millis(20));
+    sign_in(&core, "ana");
+    core.keep_comment_draft("ana", "t1", "a", true);
+    core.keep_comment_draft("ana", "t1", "ab", true);
+    for _ in 0..200 {
+        if storage.writes() > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(storage.writes(), 1);
+    assert!(storage.saved("ana").unwrap().contains("\"ab\""));
+}
+
+/// Roturas que atrapa: un registro sin visibilidad que sale público.
+#[tokio::test]
+async fn a_saved_comment_without_visibility_comes_back_internal() {
+    let storage = Arc::new(Counting::default());
+    sign_in(&open_over(&storage, LATER), "ana");
+    storage.set("drafts-ana", r#"{"doc":null,"note":null,"comments":[["t1",{"text":"old"}]]}"#).unwrap();
+
+    assert!(open_over(&storage, LATER).comment_draft("t1").unwrap().internal);
+}
+
+/// Roturas que atrapa: que otra persona en el mismo teléfono lo lea; perderlo
+/// porque entró otra; que salir a mano lo deje en el aparato; que caducar la
+/// sesión lo borre.
+#[tokio::test]
+async fn a_saved_comment_is_of_its_owner_and_goes_when_they_sign_out() {
+    let storage = Arc::new(Counting::default());
+    let core = open_over(&storage, LATER);
+    sign_in(&core, "ana");
+    core.keep_comment_draft("ana", "t1", "mine", true);
+    sign_in(&core, "bob");
+    assert!(storage.saved("ana").is_some(), "se guardó al irse");
+    assert!(core.comment_draft("t1").is_none());
+    let again = open_over(&storage, LATER);
+    assert!(again.comment_draft("t1").is_none(), "Bob sigue sin verlo tras reabrir");
+
+    sign_in(&again, "ana");
+    assert_eq!(again.comment_draft("t1").unwrap().text, "mine");
+    again.logout().await;
+    assert_eq!(storage.saved("ana"), None);
+    sign_in(&again, "ana");
+    assert!(again.comment_draft("t1").is_none());
+}
+
+/// Roturas que atrapa: dejar en disco lo que ya se vació; guardar un texto
+/// enorme; crecer sin fin, o dejar fuera los cortos por culpa de los largos.
+#[tokio::test]
+async fn what_is_saved_has_a_size_and_empties() {
+    let storage = Arc::new(Counting::default());
+    let core = open_over(&storage, LATER);
+    sign_in(&core, "ana");
+    core.keep_comment_draft("ana", "t1", "short", true);
+    core.flush_drafts();
+    core.keep_comment_draft("ana", "t1", "", false);
+    assert_eq!(storage.saved("ana"), None, "lo que se quita no espera");
+
+    core.keep_comment_draft("ana", "big", &"x".repeat(300 * 1024), true);
+    core.flush_drafts();
+    assert_eq!(storage.saved("ana"), None);
+
+    core.keep_comment_draft("ana", "short", "still here", true);
+    for task in ["a", "b", "c", "d", "e", "f"] {
+        core.keep_comment_draft("ana", task, &task.repeat(200 * 1024), true);
+    }
+    core.flush_drafts();
+    assert!(storage.saved("ana").unwrap().len() < 1100 * 1024);
+    let again = open_over(&storage, LATER);
+    assert!(again.comment_draft("short").is_some(), "el corto cabe siempre");
+    assert!(again.comment_draft("f").is_none());
+}
+
+/// Roturas que atrapa: que vuelva al reabrir lo que ya se publicó; que una
+/// cita puesta por el core no llegue al disco; que reabra «mandando».
+#[tokio::test]
+async fn what_was_sent_leaves_the_disk_and_what_was_attached_reaches_it() {
+    let storage = Arc::new(Counting::default());
+    let server = MockServer::start().await;
+    let mut config = Config::new(server.uri());
+    config.draft_save_every = LATER;
+    let core = Core::new(config, storage.clone(), Arc::new(Quiet)).unwrap();
+    sign_in(&core, "ana");
+    Mock::given(method("GET")).and(path("/api/v1/tasks/t1")).respond_with(ok(client_task("t1"))).mount(&server).await;
+    let file = json!({ "id": "a1", "fileName": "plan.pdf", "url": "/api/v1/tasks/t1/attachments/a1/raw", "size": 3, "createdAt": "2026-11-14T20:00:00Z" });
+    Mock::given(method("POST")).and(path("/api/v1/tasks/t1/attachments")).respond_with(ok(file)).mount(&server).await;
+    Mock::given(method("POST")).and(path("/api/v1/tasks/t1/comments")).respond_with(ok(client_task("t1"))).mount(&server).await;
+    core.tasks().open("t1").await;
+
+    core.attach_to_comment("t1", "plan.pdf", vec![1, 2, 3], true).await.unwrap();
+    core.flush_drafts();
+    assert!(storage.saved("ana").unwrap().contains("plan.pdf"));
+
+    core.send_comment_draft("t1").await.unwrap();
+    assert_eq!(storage.saved("ana"), None, "publicado: se quita sin esperar");
 }

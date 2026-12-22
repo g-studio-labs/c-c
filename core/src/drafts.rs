@@ -5,9 +5,9 @@
 //! quien escribía se va antes de que el servidor conteste, lo publicado se
 //! olvida igual y no vuelve a la caja para mandarse dos veces.
 //!
-//! Vive lo que viva el proceso. Cada borrador es de quien lo escribió:
-//! entrando otra persona no lo ve, y volviendo la misma (la sesión caducó, o
-//! salió y entró) sigue ahí.
+//! Cada borrador es de quien lo escribió: entrando otra persona no lo ve, y
+//! volviendo la misma (la sesión caducó) sigue ahí. Se guarda en disco
+//! (`saved_drafts.rs`) y salir a mano lo borra.
 
 use serde::{Deserialize, Serialize};
 
@@ -55,6 +55,8 @@ impl Core {
         } else {
             drafts.insert(at, CommentDraft { text: text.to_string(), internal, sending });
         }
+        drop(drafts);
+        self.comment_drafts_changed(owner);
     }
 
     /// Manda lo apartado de la tarea abierta, con la visibilidad con la que se
@@ -65,7 +67,7 @@ impl Core {
         if self.tasks().state().task_id.as_deref() != Some(task_id) {
             return Err(refused("no-task-open", "That task is not open"));
         }
-        let at = (owner, task_id.to_string());
+        let at = (owner.clone(), task_id.to_string());
         let sent = {
             let mut drafts = self.inner.drafts.lock().expect("drafts lock");
             match drafts.get_mut(&at) {
@@ -87,6 +89,7 @@ impl Core {
                 }
             }
         }
+        self.comment_drafts_changed(&owner);
         self.tell_drafts();
         result
     }
@@ -103,15 +106,24 @@ impl Core {
         {
             let mut drafts = self.inner.drafts.lock().expect("drafts lock");
             let draft = drafts
-                .entry((owner, task_id.to_string()))
+                .entry((owner.clone(), task_id.to_string()))
                 .or_insert_with(|| CommentDraft { text: String::new(), internal, sending: false });
             if !draft.text.is_empty() && !draft.text.ends_with('\n') {
                 draft.text.push('\n');
             }
             draft.text.push_str(&citation);
         }
+        self.comment_drafts_changed(&owner);
         self.tell_drafts();
         Ok(())
+    }
+
+    /// Al disco: agrupado si es de quien está dentro, y ya si no.
+    fn comment_drafts_changed(&self, owner: &str) {
+        match self.session() {
+            Some(session) if session.id == owner => self.drafts_changed(),
+            _ => self.save_drafts(owner),
+        }
     }
 
     /// Que la pantalla vuelva a leer: el borrador cambió sin que ella lo tocara.

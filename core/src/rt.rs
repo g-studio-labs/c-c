@@ -32,6 +32,22 @@ mod native {
     pub(crate) fn can_spawn() -> bool {
         tokio::runtime::Handle::try_current().is_ok()
     }
+
+    /// Runs `work` after `wait`, from wherever it is asked: without a runtime,
+    /// on a thread of its own.
+    pub(crate) fn later(wait: std::time::Duration, work: impl FnOnce() + Send + 'static) {
+        if can_spawn() {
+            spawn(async move {
+                sleep(wait).await;
+                work();
+            });
+        } else {
+            std::thread::spawn(move || {
+                std::thread::sleep(wait);
+                work();
+            });
+        }
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -44,6 +60,14 @@ mod web {
     use std::time::Duration;
 
     use wasm_bindgen::prelude::*;
+
+    /// Runs `work` after `wait`.
+    pub(crate) fn later(wait: Duration, work: impl FnOnce() + 'static) {
+        spawn(async move {
+            sleep(wait).await;
+            work();
+        });
+    }
 
     pub(crate) use web_time::Instant;
 

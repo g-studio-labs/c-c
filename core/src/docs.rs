@@ -657,6 +657,7 @@ impl Docs {
             state.clone()
         };
         self.core.tell(|to| to.docs_changed(state));
+        self.core.drafts_changed();
     }
 
     /// Abre la documentación de un nodo y la trae, con su árbol de páginas.
@@ -804,6 +805,14 @@ impl Docs {
             }
         }
         self.load_incidents().await;
+    }
+
+    /// Un borrador que volvió del disco llega sin su documento: se trae, o la
+    /// pantalla enseñaría un editor sobre nada.
+    pub(crate) async fn load_restored(&self) {
+        let state = self.state();
+        let Some(target) = state.target.filter(|_| state.edit.is_some() && state.tabs.is_empty() && state.info.is_none() && !state.loading) else { return };
+        self.open_at(&target.id, None, None).await;
     }
 
     /// Se volvió a la ventana: el documento abierto se pone al día, salvo
