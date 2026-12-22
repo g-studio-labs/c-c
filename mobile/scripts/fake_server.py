@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, urlparse
 # `-I` leaves this folder off the path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fake_docs  # noqa: E402
+import fake_notes  # noqa: E402
 import fake_tasks  # noqa: E402
 
 LOCK = threading.Lock()
@@ -151,11 +152,29 @@ class Handler(BaseHTTPRequestHandler):
         rows = tasks({"status": ["all"]}) + tasks({"origin": ["clients"]}) + tasks({"orgId": ["o2"]}) if user != "bob" else tasks({"orgId": ["o3"]})
         return fake_tasks.serve(self, method, url, user, rows)
 
+    def note_route(self, method):
+        """`False` if the path is not one of the notes; without a session it answers 401."""
+        url = urlparse(self.path)
+        if not url.path.startswith("/api/v1/notes/"):
+            return False
+        body = self.body() if method in ("POST", "PATCH") else {}
+        with LOCK:
+            user, mode = STATE["access"].get(self.bearer()), STATE["mode"]
+        if not user:
+            self.refuse(401, "expired-token", "Token expired")
+        elif not fake_notes.handle(self, method, url.path, parse_qs(url.query), body, mode):
+            self.refuse(404, "not-found", "Not served by the fake")
+        return True
+
     def do_PATCH(self):
+        if self.note_route("PATCH"):
+            return
         if not self.task_route("PATCH"):
             self.refuse(404, "not-found", "Not served by the fake")
 
     def do_DELETE(self):
+        if self.note_route("DELETE"):
+            return
         if not self.task_route("DELETE"):
             self.refuse(404, "not-found", "Not served by the fake")
 
@@ -169,6 +188,8 @@ class Handler(BaseHTTPRequestHandler):
             self.refuse(404, "not-found", "Not served by the fake")
 
     def do_POST(self):
+        if self.note_route("POST"):
+            return
         if urlparse(self.path).path.startswith("/api/v1/tasks/") and self.task_route("POST"):
             return
         route, body = urlparse(self.path).path, self.body()
@@ -221,6 +242,8 @@ class Handler(BaseHTTPRequestHandler):
         self.ok({"mode": STATE["mode"], "streams": len(STATE["streams"])})
 
     def do_GET(self):
+        if self.note_route("GET"):
+            return
         url = urlparse(self.path)
         with LOCK:
             user, mode = STATE["access"].get(self.bearer()), STATE["mode"]

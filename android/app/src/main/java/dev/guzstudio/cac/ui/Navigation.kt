@@ -37,6 +37,11 @@ sealed interface Route : Serializable {
     /** The detail of a task, by id or by the ref people write (`proteus-12`). */
     data class Task(val id: String) : Route
 
+    /** The personal notes: their tree, or the one that is open in the core. */
+    data object Notes : Route {
+        private fun readResolve(): Any = Notes
+    }
+
     /** The documentation: its tree, or the document that is open in the core. */
     data object Docs : Route {
         private fun readResolve(): Any = Docs
