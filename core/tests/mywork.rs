@@ -834,3 +834,54 @@ fn a_row_says_its_state_and_whether_it_is_finished() {
         assert_eq!((groups[0].rows[0].status.as_str(), groups[0].rows[0].finished), (status, finished), "{written}");
     }
 }
+
+/// Rotura que atrapa: dejar las tareas de antes tras una carga que falla, como
+/// si fueran la respuesta a lo que se preguntó.
+#[tokio::test]
+async fn a_failed_load_leaves_no_old_rows() {
+    let rig = rig(vec![task("a", "l1", "s1")]).await;
+    let work = rig.core.my_work();
+    work.load(Some("org1".into())).await;
+    assert_eq!(work.state().tasks.len(), 1);
+
+    rig.server.reset().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/tasks/"))
+        .respond_with(ResponseTemplate::new(500).set_body_string(r#"{"success":false,"error":"internal","message":"Something broke"}"#))
+        .mount(&rig.server)
+        .await;
+    work.load(Some("org1".into())).await;
+
+    assert!(work.state().tasks.is_empty());
+    assert!(work.state().error.is_some());
+}
+
+/// Sin organización elegida es un estado real, y pasar de él a una concreta
+/// también es un cambio.
+///
+/// Rotura que atrapa: conservar el ámbito que se eligió sin organización.
+#[tokio::test]
+async fn a_scope_chosen_with_no_organization_is_dropped_too() {
+    let rig = rig(vec![]).await;
+    let work = rig.core.my_work();
+    work.set_scope(Some(WorkScope { kind: ScopeKind::List, id: "l1".into(), name: "Nombre".into(), org_id: None }));
+    assert!(work.state().scope.is_some());
+
+    work.load(Some("org1".into())).await;
+
+    assert_eq!(work.state().scope, None);
+}
+
+/// Rotura que atrapa: que la recarga por un evento pida otra organización que
+/// la de las tareas que se enseñan (o ninguna).
+#[tokio::test]
+async fn a_reload_after_an_event_asks_for_the_organization_of_the_rows() {
+    let rig = rig(vec![task("a", "l1", "s1")]).await;
+    let work = rig.core.my_work();
+    work.load(Some("org1".into())).await;
+
+    work.task_event("a", false);
+    until_queries(&rig.server, 2).await;
+
+    assert!(queries(&rig.server).await[1].starts_with("orgId=org1&"));
+}
