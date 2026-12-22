@@ -48,5 +48,5 @@ fun CacTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> U
         outline = solid(palette.borderStrong),
         outlineVariant = solid(palette.border),
     )
-    CompositionLocalProvider(LocalPalette provides palette) { MaterialTheme(colorScheme = scheme, content = content) }
+    CompositionLocalProvider(LocalPalette provides palette) { MaterialTheme(colorScheme = scheme, typography = CacTypography, content = content) }
 }

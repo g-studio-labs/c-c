@@ -914,3 +914,78 @@ async fn an_expired_session_keeps_the_note_for_whoever_was_writing_it() {
     drop(world);
     assert!(!rig.core.unsaved_notes());
 }
+
+/// Roturas que atrapa: una nota que el servidor sí guardó vuelve como
+/// pendiente, y guardarla otra vez crea una copia por conflicto.
+#[tokio::test]
+async fn a_note_that_arrived_is_not_kept_as_unsaved() {
+    let rig = rig().await;
+    Mock::given(path_regex("^/api/v1/auth/refresh$")).respond_with(refused(401, "invalid-token")).mount(&rig.server).await;
+    Mock::given(path_regex("^/api/v1/auth/me$")).respond_with(refused(401, "expired-token")).mount(&rig.server).await;
+    rig.write("d", "Ya llegó.").await;
+    let gate = Gate::default();
+    rig.world.lock().unwrap().gate_write = Some(gate.clone());
+    let notes = rig.core.notes();
+    let saving = tokio::spawn(async move { notes.save("Untitled").await });
+    until("el guardado va en camino", || gate.held() == 1).await;
+    assert!(rig.core.me().await.is_err());
+    gate.open();
+    saving.await.unwrap();
+
+    assert!(!rig.core.unsaved_notes(), "el servidor ya la tiene");
+    let session = serde_json::from_value(json!({ "id": "u1", "username": "u1" })).unwrap();
+    rig.core.sign_in(session, "u1-access".into(), "u1-refresh".into()).unwrap();
+    assert_eq!(rig.core.notes().state(), cac_core::NotesState::default(), "no quedaba nada apartado");
+    let world = rig.world.lock().unwrap();
+    assert_eq!(world.notes.len(), 5);
+    assert_eq!(world.notes.iter().find(|stored| stored.id == "d").unwrap().body, "Ya llegó.");
+}
+
+/// Rotura que atrapa: la respuesta de un guardado de quien ya salió le pone a
+/// la siguiente persona el aviso de una copia por conflicto, con su título.
+#[tokio::test]
+async fn a_late_save_of_someone_who_left_shows_nothing_to_the_next_one() {
+    let rig = rig().await;
+    Mock::given(path_regex("^/api/v1/auth/logout$")).respond_with(ResponseTemplate::new(200)).mount(&rig.server).await;
+    rig.write("d", "De Ana.").await;
+    rig.world.lock().unwrap().someone_saves("d", "De otro.");
+    let gate = Gate::default();
+    rig.world.lock().unwrap().gate_write = Some(gate.clone());
+    let notes = rig.core.notes();
+    let saving = tokio::spawn(async move { notes.save("Untitled").await });
+    until("el guardado va en camino", || gate.held() == 1).await;
+    rig.core.logout().await;
+    rig.core.notes().answer(true).await;
+    assert_eq!(rig.core.session(), None);
+    let session = serde_json::from_value(json!({ "id": "u2", "username": "u2" })).unwrap();
+    rig.core.sign_in(session, "u2-access".into(), "u2-refresh".into()).unwrap();
+    gate.open();
+    saving.await.unwrap();
+
+    assert_eq!(rig.core.notes().state(), cac_core::NotesState::default());
+    assert!(!rig.core.unsaved_notes());
+}
+
+/// Rotura que atrapa: tirar el aviso de que lo guardado quedó en una copia,
+/// porque la sesión terminó antes de que llegara.
+#[tokio::test]
+async fn a_copy_made_as_the_session_ended_is_told_when_they_return() {
+    let rig = rig().await;
+    Mock::given(path_regex("^/api/v1/auth/refresh$")).respond_with(refused(401, "invalid-token")).mount(&rig.server).await;
+    Mock::given(path_regex("^/api/v1/auth/me$")).respond_with(refused(401, "expired-token")).mount(&rig.server).await;
+    rig.write("d", "De Ana.").await;
+    rig.world.lock().unwrap().someone_saves("d", "De otro.");
+    let gate = Gate::default();
+    rig.world.lock().unwrap().gate_write = Some(gate.clone());
+    let notes = rig.core.notes();
+    let saving = tokio::spawn(async move { notes.save("Untitled").await });
+    until("el guardado va en camino", || gate.held() == 1).await;
+    assert!(rig.core.me().await.is_err());
+    gate.open();
+    saving.await.unwrap();
+
+    assert!(!rig.core.unsaved_notes(), "el texto está en la copia");
+    let session = serde_json::from_value(json!({ "id": "u1", "username": "u1" })).unwrap();
+    rig.core.sign_in(session, "u1-access".into(), "u1-refresh".into()).unwrap();
+    assert!(rig.core.notes().state().conflict.is_some());
+}

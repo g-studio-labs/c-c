@@ -1494,3 +1494,15 @@ async fn declining_elsewhere_silences_this_card() {
     rig.core.stream().deliver(event("voice.ring.declined", json!({ "spaceId": "a", "from": "u2", "inviteId": "m1" })));
     assert!(state(&rig).incoming.is_none());
 }
+
+/// Rotura que atrapa: salir de cac y seguir dentro de la llamada, con el
+/// micrófono abierto y nadie en la pantalla.
+#[tokio::test]
+async fn signing_out_hangs_up_the_call() {
+    let rig = rig().await;
+    rig.core.voice().join_channel("a", None, None).await;
+    assert_eq!(state(&rig).phase, VoicePhase::In);
+    rig.core.logout().await;
+    wait_until("el motor cuelga", || rig.engine.calls().last().map(String::as_str) == Some("leave")).await;
+    assert_eq!(state(&rig), VoiceState::default());
+}

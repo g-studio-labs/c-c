@@ -7,7 +7,8 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 source scripts/box-env.sh
 out="${CAC_OUT:?run it through scripts/remote.sh --out}"
-target_dir="${CARGO_TARGET_DIR:-target}"
+# Absoluta: cc-rs corre el compilador desde la carpeta de cada dependencia.
+target_dir="${CARGO_TARGET_DIR:-$PWD/target}"
 parts=("$@")
 [[ ${#parts[@]} -gt 0 ]] || parts=(bindings arm64-v8a x86_64)
 

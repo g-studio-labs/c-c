@@ -609,7 +609,7 @@ fn subtree_ids(tree: &[NoteTreeItem], id: &str) -> Vec<String> {
 
 #[derive(Default)]
 pub(crate) struct NotesData {
-    state: NotesState,
+    pub(crate) state: NotesState,
     /// Qué lectura de una nota es la vigente: una que llega tarde no se pone.
     open_turn: u64,
     search_turn: u64,
@@ -623,8 +623,7 @@ impl NotesData {
     /// does not have. What was on its way stays behind.
     pub(crate) fn unsaved(&self) -> Option<NotesState> {
         let state = &self.state;
-        let mut edit = state.edit.clone().filter(NoteEdit::is_dirty)?;
-        edit.saving = false;
+        let edit = state.edit.clone().filter(NoteEdit::is_dirty)?;
         Some(NotesState {
             on_screen: state.on_screen,
             tree: state.tree.clone(),
@@ -1034,7 +1033,7 @@ impl Notes {
         let path = format!("/api/v1/notes/{}", edit.id);
         let path = &path;
         let send = |body: serde_json::Value| async move {
-            match self.core.request("PATCH", path, Some(body.to_string()), true).await {
+            match self.core.request_to_the_end("PATCH", path, Some(body.to_string())).await {
                 Ok(reply) => unwrap_data::<SaveResult>(&reply),
                 Err(error) => Err(error),
             }
@@ -1058,7 +1057,7 @@ impl Notes {
             Ok(saved) => {
                 let (sent_title, sent_body) = (edit.title.clone(), edit.body.clone());
                 let has_conflict = saved.conflict.is_some();
-                self.update(|state| {
+                self.core.settle_notes(session, |state| {
                     if let Some(conflict) = saved.conflict {
                         state.conflict = Some(NoteConflict { id: conflict.id, title: conflict.title });
                     }
@@ -1090,10 +1089,11 @@ impl Notes {
                 // vuelve a pedir.
                 self.load_tree().await;
             }
-            Err(error) => self.update(|state| {
+            Err(error) => self.core.settle_notes(session, |state| {
                 if let Some(edit) = state.edit.as_mut().filter(|edit| edit.session == session) {
                     edit.saving = false;
-                    edit.error = Some(DocEditError::from(&error));
+                    // Que la sesión terminara ya se ve: está en la entrada.
+                    edit.error = Some(DocEditError::from(&error)).filter(|_| error != ApiError::SessionExpired);
                 }
             }),
         }

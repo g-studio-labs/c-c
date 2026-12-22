@@ -352,10 +352,10 @@ impl Default for DocsState {
 
 impl DocsState {
     /// This same state to go on writing later, if there is anything the server
-    /// does not have. What was on its way (a read, a save) stays behind.
+    /// does not have. A read on its way stays behind; a save does not: its
+    /// answer still comes to this draft (`Core::settle_docs`).
     pub(crate) fn unsaved(&self) -> Option<DocsState> {
         let mut edit = self.edit.clone().filter(DocEdit::is_dirty)?;
-        edit.saving = false;
         edit.asking = None;
         Some(DocsState { edit: Some(edit), loading: false, page_loading: false, ..self.clone() })
     }
