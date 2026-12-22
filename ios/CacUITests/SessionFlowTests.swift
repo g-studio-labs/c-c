@@ -15,7 +15,9 @@ final class SessionFlowTests: XCTestCase {
     ///
     /// Sin el `.id(inside.visit)` de `RootView` sigue pasando: entre dos visitas
     /// siempre se pinta la puerta, y con eso ya se va lo que recordaban las
-    /// pantallas. Está para el día en que no se pinte.
+    /// pantallas. Está para el día en que no se pinte. Tampoco se nota aquí que
+    /// las pantallas compartan un `WorkReader`: lo de Ana dura lo que tarda la
+    /// primera lectura, menos de lo que XCUITest alcanza a mirar.
     func testASessionOutlivesTheAppAndNothingOfItReachesTheNextPerson() async throws {
         let ofAna = robot.anything(saying: "Ship the sign-in screen")
         robot.launchWithNobodyIn()

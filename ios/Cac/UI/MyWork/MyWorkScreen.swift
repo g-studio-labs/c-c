@@ -63,7 +63,7 @@ struct MyWorkScreen: View {
 
     private var finishedToggle: some View {
         let isOn = ready.myWork.includeClosed
-        return Toggle(isOn: Binding(get: { isOn }, set: store.showFinished)) {
+        return Toggle(isOn: Binding(get: { isOn }, set: { store.showFinished($0) })) {
             Label(texts["work:myWork.showFinished"], systemImage: isOn ? "eye" : "eye.slash")
         }
         .accessibilityIdentifier("show-finished")
