@@ -17,7 +17,7 @@ struct MyWorkScreen: View {
     }
 
     var body: some View {
-        let listing = WorkListing(reader.content, of: ready)
+        let listing = WorkListing(reader.content)
         List {
             WorkControls(ready: ready, count: count(in: listing), showScope: store.showScope, showLens: store.showLens)
             rows(of: listing)
@@ -54,7 +54,7 @@ struct MyWorkScreen: View {
     private func count(in listing: WorkListing) -> String {
         switch listing {
         case .failed, .noOrganization: return ""
-        case .groups(let groups) where !ready.myWork.loading:
+        case .groups(let groups) where reader.content?.ready.myWork.loading == false:
             return texts.count("work:myWork.visible", groups.reduce(0) { $0 + $1.rows.count })
         case .noMatch, .empty: return texts.count("work:myWork.visible", 0)
         case .loading, .groups: return "…"
