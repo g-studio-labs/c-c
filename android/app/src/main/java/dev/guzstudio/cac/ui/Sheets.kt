@@ -144,7 +144,7 @@ internal fun ScopeSheet(stage: Stage.Ready, onDismiss: () -> Unit, onPick: (Work
 
 /** «More»: the organization and the account. The rest of the web's sheet comes with each screen. */
 @Composable
-internal fun MoreSheet(stage: Stage.Inside, onDismiss: () -> Unit, onDocs: () -> Unit, onOrg: (String) -> Unit, onLogOut: () -> Unit) {
+internal fun MoreSheet(stage: Stage.Inside, waiting: Long, onRequests: () -> Unit, onDismiss: () -> Unit, onDocs: () -> Unit, onOrg: (String) -> Unit, onLogOut: () -> Unit) {
     val texts = LocalTexts.current
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val session = stage.session
@@ -160,6 +160,15 @@ internal fun MoreSheet(stage: Stage.Inside, onDismiss: () -> Unit, onDocs: () ->
                     Option(org.name, current, hint) { if (current) onDismiss() else onOrg(org.id) }
                 }
                 HorizontalDivider(Modifier.padding(top = 12.dp))
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).clip(ControlShape).clickable(role = Role.Button, onClick = onRequests).heightIn(min = 48.dp).padding(horizontal = 10.dp),
+                Arrangement.spacedBy(12.dp),
+                Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(R.drawable.ic_hand), null, Modifier.size(18.dp), quiet)
+                Text(texts["nav:item.requests"], Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                if (waiting > 0) Badge(if (waiting > 99) "99+" else waiting.toString())
             }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).clip(ControlShape).clickable(role = Role.Button, onClick = onDocs).heightIn(min = 48.dp).padding(horizontal = 10.dp),
