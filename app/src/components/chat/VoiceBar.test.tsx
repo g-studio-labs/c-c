@@ -25,6 +25,7 @@ const base = {
   spaceId: null as string | null,
   estado: "fuera",
   mic: true,
+  micLive: true,
   error: null,
   ocupacion: {} as Record<string, { identity: string; name: string }[]>,
   entrar: vi.fn(),
@@ -78,5 +79,11 @@ describe("la puerta de la voz del canal", () => {
     // Al revés se lee como «estás silenciado» y la gente pulsa lo contrario de
     // lo que quiere.
     expect(screen.getByTitle("Mute your microphone")).toBeTruthy();
+  });
+
+  it("con el permiso del micrófono sin contestar no dice que está abierto", () => {
+    estado.current = { ...estado.current, spaceId: "esp-1", estado: "dentro", micLive: false };
+    render(<BarraDePrueba spaceId="esp-1" />);
+    expect(screen.getByTitle("Waiting for microphone permission")).toBeTruthy();
   });
 });

@@ -213,6 +213,13 @@ impl Drop for StreamGuard {
 
 static SESSION: LazyLock<Mutex<Option<VoiceSession>>> = LazyLock::new(|| Mutex::new(None));
 
+/// Cómo está el micrófono de alguien, si la pista **es** su micrófono: el audio
+/// de una pantalla compartida también es audio, y contarlo pintaba abierto a
+/// quien estaba silenciado.
+fn mic_event(source: TrackSource, identity: &str, muted: bool) -> Option<VoiceEvent> {
+    (source == TrackSource::Microphone).then(|| VoiceEvent::Muted { identity: identity.into(), muted })
+}
+
 /// La pista del micrófono, silenciada desde antes de publicarse: quien entra
 /// puede haberse silenciado mientras conectaba, y eso lo sabe el store. La abre
 /// él con `voice_set_mic`.
@@ -1463,8 +1470,8 @@ pub struct RemotePeer {
     pub identity: String,
     pub name: String,
     pub speaking_flag: bool,
-    /// `None` si todavía no ha publicado micrófono: no se sabe si está abierto,
-    /// y la pantalla no debe afirmar ni una cosa ni la otra.
+    /// `None` si no ha publicado micrófono: no se le oye, y la pantalla lo
+    /// enseña silenciado.
     pub silent: Option<bool>,
     /// Los vídeos suyos **a los que estamos suscritos**. Sólo esos: de uno sin
     /// suscribir no llega ninguna trama, y anunciarlo pondría un lienzo negro
@@ -1552,7 +1559,7 @@ pub async fn voice_attach(
                     speaking_flag: p.is_speaking(),
                     silent: pubs
                         .values()
-                        .find(|x| x.kind() == TrackKind::Audio)
+                        .find(|x| x.source() == TrackSource::Microphone)
                         .map(|x| x.is_muted()),
                     videos: pubs
                         .values()
@@ -2080,11 +2087,8 @@ fn listen_to_events(mut events: mpsc::UnboundedReceiver<RoomEvent>, room_ref: st
                         // sólo se reportara al cambiar, quien entró mudo se
                         // vería abierto hasta que se le ocurriera hablar.
                         for track_rtc in tracks {
-                            if track_rtc.kind() == TrackKind::Audio {
-                                emit(VoiceEvent::Muted {
-                                    identity: identity.clone(),
-                                    muted: track_rtc.is_muted(),
-                                });
+                            if let Some(event) = mic_event(track_rtc.source(), &identity, track_rtc.is_muted()) {
+                                emit(event);
                             }
                         }
                     }
@@ -2131,11 +2135,8 @@ fn listen_to_events(mut events: mpsc::UnboundedReceiver<RoomEvent>, room_ref: st
                     // El propio también llega por aquí, y se deja pasar: la
                     // pantalla ya lo pintó de forma optimista al pulsar, y esto
                     // es la confirmación de que el servidor se enteró.
-                    if publication.kind() == TrackKind::Audio {
-                        emit(VoiceEvent::Muted {
-                            identity: participant.identity().to_string(),
-                            muted: publication.is_muted(),
-                        })
+                    if let Some(event) = mic_event(publication.source(), participant.identity().as_str(), publication.is_muted()) {
+                        emit(event)
                     }
                 }
                 // Alguien publica un micrófono estando ya dentro —se reconectó,
@@ -2144,11 +2145,16 @@ fn listen_to_events(mut events: mpsc::UnboundedReceiver<RoomEvent>, room_ref: st
                     publication,
                     participant,
                 } => {
-                    if publication.kind() == TrackKind::Audio {
-                        emit(VoiceEvent::Muted {
-                            identity: participant.identity().to_string(),
-                            muted: publication.is_muted(),
-                        })
+                    if let Some(event) = mic_event(publication.source(), participant.identity().as_str(), publication.is_muted()) {
+                        emit(event)
+                    }
+                }
+                RoomEvent::TrackUnpublished {
+                    publication,
+                    participant,
+                } => {
+                    if let Some(event) = mic_event(publication.source(), participant.identity().as_str(), true) {
+                        emit(event)
                     }
                 }
                 RoomEvent::TrackSubscribed {
@@ -3856,6 +3862,13 @@ mod recording_tests {
 #[cfg(test)]
 mod microphone_tests {
     use super::*;
+
+    /// Rotura que atrapa: contar como micrófono el audio de una pantalla.
+    #[test]
+    fn only_the_microphone_says_whether_someone_is_muted() {
+        assert!(matches!(mic_event(TrackSource::Microphone, "u-ana", true), Some(VoiceEvent::Muted { identity, muted: true }) if identity == "u-ana"));
+        assert!(mic_event(TrackSource::ScreenshareAudio, "u-ana", false).is_none());
+    }
 
     /// Se entra con el micrófono cerrado: la pista se publica silenciada y lo
     /// capturado son ceros hasta que el store lo abra.

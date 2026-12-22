@@ -239,6 +239,11 @@ interface VoiceState {
    * abrirlo o colgar.
    */
   selfMuted: boolean;
+  /**
+   * Tu micrófono está abierto **de verdad**: el motor lo confirmó. `mic` es lo
+   * que pediste; entre los dos puede haber un permiso sin contestar.
+   */
+  micLive: boolean;
   /** Sordera: ni oyes ni te oyen. */
   sordo: boolean;
   /** Tu cámara. */
@@ -357,6 +362,7 @@ const VACIO = {
   llamando: null,
   yo: null,
   mic: true,
+  micLive: false,
   sordo: false,
   cam: false,
   // Salir de la sala apaga el chip. Está en `VACIO` a propósito: si se quedara
@@ -428,7 +434,21 @@ export const useVoice = create<VoiceState>((set, get) => {
 
   /** Cierra el micrófono en pantalla; el motor, quien llama. */
   const closeMic = () =>
-    set((s) => ({ mic: false, selfMuted: true, mudos: s.yo ? { ...s.mudos, [s.yo]: true } : s.mudos }));
+    set((s) => ({ mic: false, micLive: false, selfMuted: true, mudos: s.yo ? { ...s.mudos, [s.yo]: true } : s.mudos }));
+
+  /** Pide abrirlo, y sólo lo da por abierto cuando el motor contesta. */
+  const openMic = async () => {
+    const turn = intento;
+    try {
+      await engine.setMic(true);
+      if (turn === intento) set((s) => ({ micLive: s.mic, error: null, errorSpaceId: null }));
+    } catch (e) {
+      // Sin permiso se sigue dentro, oyendo, con el micrófono cerrado y dicho.
+      if (turn !== intento || !get().mic) return;
+      closeMic();
+      set({ error: deRust(e), errorSpaceId: get().spaceId });
+    }
+  };
 
   /** Dejar la sala para ir a otra, sin olvidar cómo estaba el micrófono. */
   const hangUp = async () => {
@@ -464,7 +484,7 @@ export const useVoice = create<VoiceState>((set, get) => {
       // pantalla.
       set((s) => ({ estado: "dentro", yo, mudos: s.mic ? s.mudos : { ...s.mudos, [yo]: true } }));
       if (get().sordo) await engine.setDeaf(true);
-      if (get().mic) await engine.setMic(true);
+      if (get().mic) await openMic();
     } catch (e) {
       if (mio !== intento) return;
       set({ ...blank(), error: deRust(e), errorSpaceId });
@@ -628,6 +648,7 @@ export const useVoice = create<VoiceState>((set, get) => {
       escenario: false,
       yo: r.yo,
       mic: !r.silenciado,
+      micLive: !r.silenciado,
       selfMuted: r.silenciado,
       sordo: r.sordo,
       cam: r.camara,
@@ -676,22 +697,18 @@ export const useVoice = create<VoiceState>((set, get) => {
     const yo = get().yo;
     set((s) => ({
       mic: siguiente,
+      micLive: false,
       selfMuted: !siguiente,
       mudos: yo ? { ...s.mudos, [yo]: !siguiente } : s.mudos,
     }));
     // Conectando no hay pista que abrir ni cerrar: `conectar` lo aplica al
     // entrar.
     if (get().estado !== "dentro") return;
-    try {
-      await engine.setMic(siguiente);
-      set({ error: null, errorSpaceId: null });
-    } catch (e) {
-      // Abrirlo sí puede fallar (el permiso se pide ahora si se entró
-      // silenciado): decir «se te oye» sin micrófono sería mentir.
-      if (!siguiente || !get().mic) return;
-      closeMic();
-      set({ error: deRust(e), errorSpaceId: get().spaceId });
-    }
+    if (siguiente) return openMic();
+    await engine
+      .setMic(false)
+      .then(() => set({ error: null, errorSpaceId: null }))
+      .catch(() => {});
   },
 
   /**
@@ -933,6 +950,9 @@ export const useVoice = create<VoiceState>((set, get) => {
           gente: s.gente.some((p) => p.identity === ev.identity)
             ? s.gente
             : [...s.gente, { identity: ev.identity, name: ev.name }],
+          // Sin pista de micrófono no se le oye: silenciado, hasta que el motor
+          // diga que publicó una.
+          mudos: { ...s.mudos, [ev.identity]: s.mudos[ev.identity] ?? true },
         }));
         break;
       case "left":
@@ -958,6 +978,9 @@ export const useVoice = create<VoiceState>((set, get) => {
         break;
       case "muted":
         set((s) => ({ mudos: { ...s.mudos, [ev.identity]: ev.muted } }));
+        break;
+      case "micLive":
+        set((s) => ({ micLive: ev.live && s.mic }));
         break;
       case "recording":
         set({

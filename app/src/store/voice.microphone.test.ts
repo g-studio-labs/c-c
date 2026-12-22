@@ -10,6 +10,9 @@ const { post, sfu } = vi.hoisted(() => ({
     /** Lo que tarda el permiso en contestar. */
     permission: null as Promise<void> | null,
     denied: false,
+    /** El micrófono de quien ya estaba, si publicó uno. */
+    theirs: undefined as { isMuted: boolean } | undefined,
+    fire: (() => {}) as (event: string, ...args: unknown[]) => void,
     /** A qué volumen se oye a quien ya estaba. */
     volume: 1,
     disconnect: null as ((reason: number) => void) | null,
@@ -22,8 +25,9 @@ vi.mock("livekit-client", () => {
   class Room {
     name = "";
     metadata = "";
-    remoteParticipants = new Map([["u-bea", { identity: "u-bea", name: "Bea", getTrackPublication: () => undefined, setVolume: (volume: number) => (sfu.volume = volume) }]]);
+    remoteParticipants = new Map([["u-bea", { identity: "u-bea", name: "Bea", getTrackPublication: (): unknown => sfu.theirs, setVolume: (volume: number) => (sfu.volume = volume) }]]);
     published = false;
+    listeners: Record<string, (...args: unknown[]) => void> = {};
     localParticipant = {
       identity: "u-ana",
       getTrackPublication: () => undefined,
@@ -37,6 +41,8 @@ vi.mock("livekit-client", () => {
     };
     on(event: string, listener: (reason: number) => void) {
       if (event === "Disconnected") sfu.disconnect = listener;
+      this.listeners[event] = listener as never;
+      sfu.fire = (name, ...args) => this.listeners[name]?.(...args);
       return this;
     }
     connect = async (_url: string, token: string) => {
@@ -73,6 +79,7 @@ beforeEach(async () => {
   sfu.permission = null;
   sfu.denied = false;
   sfu.volume = 1;
+  sfu.theirs = undefined;
   await voice().salir();
   sfu.seen = [];
 });
@@ -144,11 +151,43 @@ describe("el micrófono, visto desde otro participante", () => {
     const joining = voice().entrar("a");
     await vi.waitFor(() => expect(voice().yo).toBe("u-ana"));
     await vi.waitFor(() => expect(voice().estado).toBe("dentro"));
+    expect(voice().micLive).toBe(false);
     await voice().alternarMic();
     allow();
     await joining;
     expect(sfu.seen[sfu.seen.length - 1]).toBe("a closed");
-    expect(voice().mic).toBe(false);
+    expect([voice().mic, voice().micLive]).toEqual([false, false]);
+  });
+
+  // La rotura que atrapa: decir que se te oye con el permiso en el aire.
+  it("no se da por abierto hasta que el navegador contesta", async () => {
+    let allow = () => {};
+    sfu.permission = new Promise((resolve) => (allow = resolve));
+    const joining = voice().entrar("a");
+    await vi.waitFor(() => expect(voice().estado).toBe("dentro"));
+    expect([voice().mic, voice().micLive]).toEqual([true, false]);
+    allow();
+    await joining;
+    expect(voice().micLive).toBe(true);
+    await voice().alternarMic();
+    expect(voice().micLive).toBe(false);
+  });
+
+  // La rotura que atrapa: echarlo de la llamada, o dejarlo con el botón abierto.
+  it("si se niega al entrar, sigue dentro, cerrado y con el motivo", async () => {
+    sfu.denied = true;
+    await voice().entrar("a");
+    expect([voice().estado, voice().mic, voice().micLive]).toEqual(["dentro", false, false]);
+    expect(voice().error).toBeTruthy();
+  });
+
+  // El navegador pierde la pista (se desenchufa) y la vuelve a publicar.
+  it("si la pista propia se va, deja de decir que se te oye", async () => {
+    await voice().entrar("a");
+    sfu.fire("LocalTrackUnpublished", { source: "Microphone" });
+    expect(voice().micLive).toBe(false);
+    sfu.fire("LocalTrackPublished", { source: "Microphone", isMuted: false });
+    expect(voice().micLive).toBe(true);
   });
 
   // La rotura que atrapa: decir «se te oye» sin micrófono.
@@ -158,5 +197,50 @@ describe("el micrófono, visto desde otro participante", () => {
     await voice().alternarMic();
     expect([voice().estado, voice().mic]).toEqual(["dentro", false]);
     expect(voice().error).toBeTruthy();
+  });
+});
+
+// Lo que se dice del micrófono de otro es lo que de verdad pasa.
+describe("el micrófono de los demás", () => {
+  const bea = () => voice().mudos["u-bea"];
+  const someone = { identity: "u-bea", name: "Bea", getTrackPublication: () => sfu.theirs, setVolume: () => {} };
+
+  // Quien entra silenciado no publica pista. La rotura que atrapa: darlo por abierto.
+  it("sin pista sale silenciado, y se le quita al publicarla", async () => {
+    await voice().entrar("a");
+    expect(bea()).toBe(true);
+    sfu.theirs = { isMuted: false };
+    sfu.fire("TrackPublished", { source: "Microphone" }, someone);
+    expect(bea()).toBe(false);
+    sfu.theirs = undefined;
+    sfu.fire("TrackUnpublished", { source: "Microphone" }, someone);
+    expect(bea()).toBe(true);
+  });
+
+  it("vale lo mismo para quien llega después", async () => {
+    await voice().entrar("a");
+    sfu.fire("ParticipantDisconnected", someone);
+    sfu.fire("ParticipantConnected", someone);
+    expect(bea()).toBe(true);
+    sfu.fire("ParticipantDisconnected", someone);
+    sfu.theirs = { isMuted: false };
+    sfu.fire("ParticipantConnected", someone);
+    expect(bea()).toBe(false);
+  });
+
+  // El audio de una pantalla compartida no es su micrófono.
+  it("compartir pantalla con sonido no lo da por abierto", async () => {
+    await voice().entrar("a");
+    sfu.fire("TrackPublished", { source: "ScreenShareAudio", isMuted: false }, someone);
+    expect(bea()).toBe(true);
+  });
+
+  // El motor de Rust avisa de quién entra, y del micrófono sólo si lo hay.
+  it("quien entra sin decir nada de su micrófono está silenciado", () => {
+    voice().alRecibir({ kind: "joined", identity: "u-caro", name: "Caro" });
+    expect(voice().mudos["u-caro"]).toBe(true);
+    voice().alRecibir({ kind: "muted", identity: "u-caro", muted: false });
+    voice().alRecibir({ kind: "joined", identity: "u-caro", name: "Caro" });
+    expect(voice().mudos["u-caro"]).toBe(false);
   });
 });

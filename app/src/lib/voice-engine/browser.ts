@@ -106,12 +106,22 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
     p.setVolume(v, lk.Track.Source.ScreenShareAudio);
   };
 
+  /** Cómo está el micrófono de alguien. Sin pista no se le oye: silenciado. */
+  const tellMic = (p: LK.Participant) => {
+    const mic = p.getTrackPublication(lk!.Track.Source.Microphone);
+    emit({ kind: "muted", identity: p.identity, muted: mic?.isMuted ?? true });
+  };
+
   const conectar = (r: LK.Room, L: LKModule) => {
     const E = L.RoomEvent;
     r.on(E.ParticipantConnected, (p) => {
       emit({ kind: "joined", identity: p.identity, name: p.name || p.identity });
+      tellMic(p);
       volumen(p);
     })
+      // Quien entró silenciado publica su micrófono después, al abrirlo.
+      .on(E.TrackPublished, (_pub, p) => tellMic(p))
+      .on(E.TrackUnpublished, (_pub, p) => tellMic(p))
       .on(E.ParticipantDisconnected, (p) => {
         emit({ kind: "left", identity: p.identity });
         avisar();
@@ -165,12 +175,16 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
           avisar();
         }
       })
-      .on(E.LocalTrackPublished, () => avisar())
+      .on(E.LocalTrackPublished, (pub) => {
+        if (fuenteDe(pub.source) === "mic") emit({ kind: "micLive", live: !pub.isMuted });
+        avisar();
+      })
       .on(E.LocalTrackUnpublished, (pub) => {
         // La pantalla se deja de compartir también desde **el navegador** —su
         // botón de «dejar de compartir»—, y el store tiene que enterarse o el
         // botón de la app se queda encendido.
         const f = fuenteDe(pub.source);
+        if (f === "mic") emit({ kind: "micLive", live: false });
         if (f === "screen" || f === "camera")
           emit({ kind: "video", identity: r.localParticipant.identity, source: f, enabled: false });
         avisar();
@@ -217,8 +231,7 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
       emit({ kind: "connected", identity: yo });
       for (const p of r.remoteParticipants.values()) {
         emit({ kind: "joined", identity: p.identity, name: p.name || p.identity });
-        const mic = p.getTrackPublication(L.Track.Source.Microphone);
-        if (mic) emit({ kind: "muted", identity: p.identity, muted: mic.isMuted });
+        tellMic(p);
       }
       // Quien entra con la grabación en marcha lo sabe por aquí, no por un
       // cambio: el metadata ya estaba puesto antes de que llegara.

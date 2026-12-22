@@ -8,6 +8,7 @@ import { iniciales } from "@/lib/desde";
 import CallChatPanel from "@/components/voice/CallChatPanel";
 import DeviceSettings from "@/components/voice/DeviceSettings";
 import InvitePicker, { InviteButton } from "@/components/voice/InvitePicker";
+import MicWaiting from "@/components/voice/MicWaiting";
 import RingRow from "@/components/voice/RingRow";
 import { toast } from "sonner";
 import { copyText } from "@/lib/clipboard";
@@ -60,6 +61,7 @@ export default function VoiceStage({ spaceName = "" }: { spaceName?: string }) {
   const hablandoYo = useVoice((s) => s.hablandoYo);
   const yo = useVoice((s) => s.yo);
   const mic = useVoice((s) => s.mic);
+  const micLive = useVoice((s) => s.micLive);
   const mudos = useVoice((s) => s.mudos);
   const video = useVoice((s) => s.video);
   const pantallaAjena = useVoice((s) => s.pantalla);
@@ -394,11 +396,9 @@ export default function VoiceStage({ spaceName = "" }: { spaceName?: string }) {
                   compacto={!!pantalla}
                   // El tuyo sale de tu micrófono; el de los demás, del servidor.
                   hablando={p.identity === yo ? hablandoYo : hablando.includes(p.identity)}
-                  // El propio sale de `mic` y no del mapa: es optimista, y
-                  // esperar la confirmación del servidor para tachar tu propio
-                  // micrófono son doscientos milisegundos en los que parece que
-                  // el botón no hizo nada.
-                  silenciado={p.identity === yo ? !mic : (mudos[p.identity] ?? false)}
+                  // El propio se tacha al pulsar, sin esperar al servidor, y
+                  // sólo se destacha cuando de verdad se te oye.
+                  silenciado={p.identity === yo ? !micLive : (mudos[p.identity] ?? false)}
                   // El tuyo también, y en espejo. El motor no se suscribe a
                   // sus propias pistas —el SFU no te devuelve lo que mandas—
                   // así que tu cara la guarda la captura por su cuenta. Sin
@@ -513,9 +513,11 @@ export default function VoiceStage({ spaceName = "" }: { spaceName?: string }) {
       <RecordingBanner />
 
       <RingRow />
+      <MicWaiting />
 
       <VoiceControls
         mic={mic}
+        micLive={micLive}
         deafened={sordo}
         cam={cam}
         sharing={compartiendo}

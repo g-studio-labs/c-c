@@ -52,6 +52,7 @@ beforeEach(() => {
     spaceId: "esp-1",
     estado: "dentro",
     mic: true,
+    micLive: true,
     abrirEscenario: vi.fn(),
     alternarMic: vi.fn(),
     salir: vi.fn(),
@@ -93,6 +94,12 @@ describe("la barra de «sigues en la llamada»", () => {
     pintar();
     fireEvent.click(screen.getByText("Mute"));
     expect(estado.current.alternarMic).toHaveBeenCalled();
+  });
+
+  it("con el permiso del micrófono sin contestar no dice que está abierto", () => {
+    estado.current = { ...estado.current, micLive: false };
+    pintar();
+    expect(screen.getByText("Waiting for microphone permission")).toBeTruthy();
   });
 
   it("el nombre lo trae la llamada, aunque el árbol no lo tenga", () => {

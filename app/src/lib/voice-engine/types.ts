@@ -15,6 +15,8 @@ export type VoiceEvent =
   | { kind: "left"; identity: string }
   | { kind: "speaking"; identities: string[] }
   | { kind: "muted"; identity: string; muted: boolean }
+  /** Tu propia pista de micrófono apareció o se fue sin que lo pidieras. */
+  | { kind: "micLive"; live: boolean }
   | { kind: "latency"; ms: number }
   | { kind: "video"; identity: string; source: "camera" | "screen"; enabled: boolean }
   | { kind: "selfSpeaking"; speaking: boolean }

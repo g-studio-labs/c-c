@@ -26,6 +26,7 @@ export default function VoiceMini({ compacto }: { compacto?: boolean }) {
   const spaceId = useVoice((s) => s.spaceId);
   const estado = useVoice((s) => s.estado);
   const mic = useVoice((s) => s.mic);
+  const micLive = useVoice((s) => s.micLive);
   const recording = useVoice((s) => s.recording);
   // `?? []` y no `gente.find` a secas: quien graba puede no estar en la lista
   // —se fue de la llamada y la grabación sigue— y el chip tiene que aguantarlo
@@ -118,8 +119,8 @@ export default function VoiceMini({ compacto }: { compacto?: boolean }) {
             !mic && "border-destructive/40 text-destructive",
           )}
         >
-          {mic ? <Mic className="size-3.5" /> : <MicOff className="size-3.5" />}
-          {mic ? t("common:servers.mute") : t("common:servers.unmute")}
+          {micLive ? <Mic className="size-3.5" /> : <MicOff className="size-3.5" />}
+          {micLive ? t("common:servers.mute") : mic ? t("common:servers.micWaiting") : t("common:servers.unmute")}
         </button>
         <button
           onClick={() => void salir()}
