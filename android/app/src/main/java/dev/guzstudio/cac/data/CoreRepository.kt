@@ -11,6 +11,7 @@ import dev.guzstudio.cac.core.CoreListener
 import dev.guzstudio.cac.core.MobileConfig
 import dev.guzstudio.cac.core.TaskView
 import dev.guzstudio.cac.core.connectionNeedsNotice
+import dev.guzstudio.cac.core.forgetStoredSession
 import dev.guzstudio.cac.core.text
 import dev.guzstudio.cac.core.Workspace as CoreWorkspace
 import dev.guzstudio.cac.ui.sharedFiles
@@ -66,12 +67,27 @@ class CoreRepository(context: Context) {
 
     suspend fun core(): CacCore = started.await()
 
+    /** A number that goes up with every notice of the core: what was read is read again. */
+    val ticks: StateFlow<Long> get() = notices
+
     /** The open task, read again on every notice of the core. */
     fun task(locale: Locale): Flow<TaskView> = notices.map { core().taskView(locale) }.flowOn(Dispatchers.Default)
 
     /** From [Stage.Locked]: try to read the saved session again. */
     fun retryStart() {
         retries.trySend(Unit)
+    }
+
+    /** From [Stage.Locked], only when the person asks: the unreadable session is deleted and they sign in. */
+    fun signInAgain() {
+        scope.launch(Dispatchers.IO) {
+            try {
+                forgetStoredSession(KeystoreStorage(application))
+            } catch (_: CacException.Storage) {
+                // Sigue sin poderse: la pantalla se queda como está.
+            }
+            retries.trySend(Unit)
+        }
     }
 
     /** A session that cannot be read is not «signed out»: it waits, untouched. */

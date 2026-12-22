@@ -784,10 +784,20 @@ impl Docs {
                     return;
                 }
                 // Lo que se leyera antes de este guardado ya es viejo.
-                self.core.own().doc_saves.fetch_add(1, Ordering::SeqCst);
+                // Quien guardó puede haber salido y vuelto a entrar mientras
+                // tanto: la recarga es para quien está mirando ahora.
+                let back = self.core.is_gone();
+                let looking = Core { inner: self.core.inner.clone(), tied: None }.docs();
+                looking.core.own().doc_saves.fetch_add(1, Ordering::SeqCst);
                 // El árbol lleva títulos: tras crear o renombrar, se vuelve
                 // a pedir. Y la página nueva se abre.
                 match created {
+                    // Su editor ya no es éste: sólo el árbol, y del mismo nodo.
+                    Some(_) if back => {
+                        if looking.state().target.as_ref() == Some(&target) {
+                            looking.reload_pages().await;
+                        }
+                    }
                     Some(id) => {
                         self.reload_pages().await;
                         self.show_page(&id).await;

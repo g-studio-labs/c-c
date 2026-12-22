@@ -622,6 +622,10 @@ impl Tree {
         self.core.tell(|to| to.tree_changed(state));
     }
 
+    pub(crate) fn forget(&self) {
+        self.update(|state| *state = TreeState::default());
+    }
+
     pub async fn load(&self, org_id: &str) {
         let decided = self.decided_for(org_id);
         self.update(|state| {

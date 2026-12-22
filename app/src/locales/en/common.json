@@ -600,6 +600,7 @@
     "viewer": "Viewer"
   },
   "misc": {
+    "signInAgain": "Sign in again",
     "sessionUnreadable": "Couldn't read your saved session. Nothing was deleted.",
     "usernameRequired": "Username is required",
     "authFailed": "Authentication failed",

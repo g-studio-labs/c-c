@@ -53,10 +53,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import dev.guzstudio.cac.R
 import dev.guzstudio.cac.core.CacException
-import dev.guzstudio.cac.core.commentPlaceholder
 import dev.guzstudio.cac.core.commentReachesNoOne
 import dev.guzstudio.cac.core.errorPhrase
 import dev.guzstudio.cac.core.maxAttachmentBytes
+import dev.guzstudio.cac.core.CacCore
+import dev.guzstudio.cac.core.ComposerChip
 import dev.guzstudio.cac.data.CoreRepository
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.Dispatchers
@@ -115,6 +116,10 @@ internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: Str
     val offered by produceState(emptyList<MentionPerson>(), field.text, field.selection, reallyInternal) {
         value = if (field.selection.collapsed) repository.core().taskMentions(field.text, field.selection.start.toUInt(), reallyInternal) else emptyList()
     }
+
+    // The core is there: the task on screen came from it.
+    val core by produceState<CacCore?>(null) { value = repository.core() }
+    val chips = remember(core, field.text) { core?.composerChips(field.text) ?: emptyList<ComposerChip>() }
 
     fun upload(uri: Uri?) {
         if (uri == null) return
@@ -212,10 +217,12 @@ internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: Str
                 if (uploading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 else Icon(painterResource(R.drawable.ic_paperclip), texts["common:editor.attachFile"], Modifier.size(22.dp), quiet)
             }
-            val placeholder = texts[commentPlaceholder(sheet.clientReads, internal)]
+            // Short so that it fits in a line; who reads is said by the switch above.
+            val placeholder = texts["common:posts.commentPlaceholder"]
             BasicTextField(
                 value = field,
-                onValueChange = ::write,
+                onValueChange = { typed -> write(core?.afterTyping(field, typed) ?: typed) },
+                visualTransformation = Chips(chips, colours.primary),
                 modifier = Modifier.weight(1f).testTag("comment").semantics { contentDescription = placeholder },
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = colours.onSurface),
                 cursorBrush = SolidColor(colours.primary),
@@ -226,7 +233,7 @@ internal fun TaskComposer(repository: CoreRepository, owner: String, taskId: Str
                     Modifier.heightIn(min = 48.dp).border(1.dp, colours.outline, ControlShape).padding(horizontal = 12.dp, vertical = 12.dp),
                     Alignment.CenterStart,
                 ) {
-                    if (field.text.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = quiet, maxLines = 2)
+                    if (field.text.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = quiet, maxLines = 1)
                     inner()
                 }
             }

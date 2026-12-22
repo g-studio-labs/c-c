@@ -39,6 +39,11 @@ sealed interface Route : Serializable {
 
     /** «Mi PC»: the conversation with the sessions of the person's computer. */
     data object MyPc : Route
+
+    /** The documentation: its tree, or the document that is open in the core. */
+    data object Docs : Route {
+        private fun readResolve(): Any = Docs
+    }
 }
 
 /** The one way to move between screens. */
