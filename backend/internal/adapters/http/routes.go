@@ -51,6 +51,7 @@ func InitRoutes(db *gorm.DB) *chi.Mux {
 	// Después del hub: cambiar la contraseña cierra los streams abiertos.
 	InitAuthRoutes(db, r, hub)
 	InitCollectionRoutes(db, r)
+	InitLinkedPCRoutes(db, r, hub)
 	// Después del hub, y no antes: añadir a alguien a una organización tiene que
 	// poder avisarle **a él**, y para eso el servicio necesita voz.
 	accounts := NewAccountHandlerFor(db, hub, MailerFromEnv())

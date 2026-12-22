@@ -63,7 +63,7 @@ func accountHTTPSetup(t *testing.T) *accountHTTP {
 		}
 	})
 	if err := db.AutoMigrate(&domain.User{}, &domain.Organization{}, &domain.OrgMembership{},
-		&domain.OrgInvitation{}, &domain.AccountLink{}, &domain.RefreshSession{}); err != nil {
+		&domain.OrgInvitation{}, &domain.AccountLink{}, &domain.RefreshSession{}, &domain.LinkedPC{}, &domain.PCSession{}, &domain.PCLink{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := repository.EnsureUserIndexes(db); err != nil {
