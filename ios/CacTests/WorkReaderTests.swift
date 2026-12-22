@@ -4,7 +4,8 @@ import Testing
 
 @MainActor
 struct WorkReaderTests {
-    /// Atrapa: la lista de lo que se había escrito antes encima de la de ahora.
+    /// Atrapa: la lista de lo que se había escrito antes encima de la de ahora, y
+    /// una que se queda para siempre con lo primero que leyó.
     @Test
     func anAnswerThatArrivesLateDoesNotReplaceTheNewerOne() async {
         let reader = WorkReader()
@@ -15,5 +16,8 @@ struct WorkReaderTests {
             return older
         }
         #expect(reader.content == newer)
+
+        await reader.update { older }
+        #expect(reader.content == older)
     }
 }
