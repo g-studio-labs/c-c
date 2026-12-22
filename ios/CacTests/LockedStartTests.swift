@@ -21,8 +21,23 @@ struct LockedStartTests {
         #expect(store.stage == .signIn)
     }
 
+    /// Atrapa: abrir la app con el teléfono recién desbloqueado y encontrarla todavía en el aviso.
+    @Test(.timeLimit(.minutes(1)))
+    func comingBackToTheAppTriesAgain() async {
+        let storage = ShyStorage()
+        let store = CoreStore(storage: storage)
+        store.start()
+        await leaving(.starting, in: store)
+
+        storage.unlock()
+        store.appIs(visible: false)
+        store.appIs(visible: true)
+        await leaving(.locked, in: store)
+        #expect(store.stage == .signIn)
+    }
+
     private func leaving(_ stage: Stage, in store: CoreStore) async {
-        while store.stage == stage { await _Concurrency.Task.yield() }
+        while store.stage == stage, !_Concurrency.Task.isCancelled { await _Concurrency.Task.yield() }
     }
 }
 
