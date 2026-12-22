@@ -1,0 +1,100 @@
+package dev.guzstudio.cac.data
+
+import android.content.Context
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
+import dev.guzstudio.cac.BuildConfig
+import dev.guzstudio.cac.core.CacCore
+import dev.guzstudio.cac.core.CoreListener
+import dev.guzstudio.cac.core.MobileConfig
+import dev.guzstudio.cac.core.connectionNeedsNotice
+import dev.guzstudio.cac.core.text
+import dev.guzstudio.cac.core.Workspace as CoreWorkspace
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import uniffi.cac_core.ConnectionState
+import uniffi.cac_core.Gate
+import uniffi.cac_core.Locale
+import uniffi.cac_core.MyWorkState
+import uniffi.cac_core.OrgsState
+import uniffi.cac_core.ServerEvent
+import uniffi.cac_core.Session
+import uniffi.cac_core.TreeState
+
+/**
+ * The one core of the process and its state as flows. It outlives every
+ * screen: a rotation finds all of this where it was.
+ */
+class CoreRepository(context: Context) {
+    private val application = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val started = CompletableDeferred<CacCore>()
+    private val notices = MutableStateFlow(0L)
+    private val current = MutableStateFlow<CoreWorkspace?>(null)
+    private val opened = MutableStateFlow<ULong?>(null)
+
+    val stage: StateFlow<Stage> = combine(current, opened) { now, opened -> now?.let { stageOf(it, opened) } ?: Stage.Starting }
+        .stateIn(scope, SharingStarted.Eagerly, Stage.Starting)
+
+    /** The «no connection» notice. */
+    val disconnected: StateFlow<Boolean> = current.map { now -> now != null && connectionNeedsNotice(now.connection) }
+        .stateIn(scope, SharingStarted.Eagerly, false)
+
+    suspend fun core(): CacCore = started.await()
+
+    /** With the app in view and someone in, the workspace is open; in the background the stream stops. */
+    private suspend fun followTheApp(core: CacCore) {
+        val visible = ProcessLifecycleOwner.get().lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.STARTED) }
+        // By visit: the session also «changes» on every renewed token.
+        val visit = current.map { now -> now?.takeIf { it.gate == Gate.OPEN }?.visit }
+        combine(visible, visit) { isVisible, visit -> isVisible to visit }.distinctUntilChanged().collectLatest { (isVisible, visit) ->
+            when {
+                visit == null -> Unit
+                isVisible -> {
+                    core.openWorkspace()
+                    opened.value = visit
+                }
+                else -> core.stopStream()
+            }
+        }
+    }
+
+    /**
+     * The core's notices, which arrive on its threads and can overtake each
+     * other. What they carry is not used: a notice only says «read again», and
+     * one coroutine reads everything at once.
+     */
+    private val listener = object : CoreListener {
+        private fun changed() = notices.update { it + 1 }
+        override fun sessionChanged(session: Session?) = changed()
+        override fun orgsChanged(state: OrgsState) = changed()
+        override fun treeChanged(state: TreeState) = changed()
+        override fun myWorkChanged(state: MyWorkState) = changed()
+        override fun connectionChanged(state: ConnectionState) = changed()
+        override fun serverEvent(event: ServerEvent) = Unit
+    }
+
+    init {
+        // Off the main thread: it loads the library and reads the Keystore.
+        scope.launch(Dispatchers.IO) {
+            val core = CacCore(MobileConfig(BuildConfig.CAC_URL, BuildConfig.ALLOW_PLAIN_HTTP), KeystoreStorage(application), listener)
+            // Parses the catalogs here and not in the first frame.
+            text(Locale.EN, "common:misc.signIn")
+            started.complete(core)
+            launch { notices.collect { current.value = core.workspace() } }
+            followTheApp(core)
+        }
+    }
+}

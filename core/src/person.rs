@@ -24,6 +24,8 @@ use crate::platform;
 /// whoever comes in first keeps it.
 #[derive(Default)]
 pub(crate) struct Person {
+    /// How many were in before: see [`Core::at_once`].
+    visit: u64,
     pub(crate) held: Mutex<Option<Held>>,
     /// Someone else is in now, or nobody: see [`Core::is_gone`].
     gone: AtomicBool,
@@ -156,6 +158,20 @@ impl Core {
         Core { inner: self.inner.clone(), tied: Some(self.person()) }
     }
 
+    /// Reads several pieces of state, all of the same person, and says which
+    /// visit they are of: a number that changes every time someone leaves.
+    /// Asking for them one by one can mix two people.
+    pub fn at_once<T>(&self, read: impl Fn(&Core) -> T) -> (u64, T) {
+        loop {
+            let core = Core { inner: self.inner.clone(), tied: None }.seated();
+            let all = read(&core);
+            // Left halfway through: part of it may be from after.
+            if !core.is_gone() {
+                return (core.own().visit, all);
+            }
+        }
+    }
+
     /// The person of a tied core. Only the handles reach the state, and they
     /// are always tied.
     pub(crate) fn own(&self) -> &Person {
@@ -190,7 +206,9 @@ impl Core {
     /// holds `seat_change`, and then hands the result to [`Core::changed_seat`].
     #[must_use]
     pub(crate) fn replace_person(&self, held: Option<Held>) -> Option<Arc<Person>> {
-        let next = Arc::new(Person::default());
+        let leaving = self.inner.person.lock().expect("person lock").clone();
+        self.keep_writing(&leaving);
+        let next = Arc::new(Person { visit: leaving.visit + 1, ..Person::default() });
         if let Some(held) = held {
             next.hold(held);
         }
@@ -214,6 +232,7 @@ impl Core {
         self.my_work().restore_preferences();
         self.orgs().restore();
         self.comms().restore();
+        self.give_back_writing();
     }
 
     /// Winds up what the one who left had running, and tells who is in now.
@@ -228,7 +247,17 @@ impl Core {
                 left.voice().retire();
                 now.tell_everything();
             }
-            None => now.tell(|to| to.session_changed(now.session())),
+            None => {
+                // They came in with something half written (`kept_writing`).
+                let (docs, notes) = (now.docs().state(), now.notes().state());
+                if docs.edit.is_some() {
+                    now.tell(|to| to.docs_changed(docs));
+                }
+                if notes.edit.is_some() {
+                    now.tell(|to| to.notes_changed(notes));
+                }
+                now.tell(|to| to.session_changed(now.session()))
+            }
         }
     }
 
@@ -286,7 +315,7 @@ mod tests {
             .collect();
         assert_eq!(
             fields,
-            ["config", "http", "storage", "listener", "voice_engine", "seat_change", "person"],
+            ["config", "http", "storage", "listener", "voice_engine", "seat_change", "person", "kept_writing"],
             "is it of whoever is in? Then it goes in `Person`"
         );
     }

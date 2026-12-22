@@ -463,6 +463,47 @@ mod tests {
         cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
     }
 
+    /// The session expires with a document half written, and the same person
+    /// signs in again.
+    ///
+    /// Breakages it catches: an editor that does not come back, or comes back
+    /// with an empty box; closing the window at the sign-in screen without
+    /// asking while the text waits.
+    #[gpui_kit::test]
+    fn an_expired_session_brings_the_document_back_after_signing_in(cx: &mut TestAppContext) {
+        let (server, window) = open_with_a_document(cx, |_| {});
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/auth/refresh")).respond_with(ResponseTemplate::new(401).set_body_json(json!({ "success": false, "error": "invalid-token" }))));
+        cx.update(|cx| assert!(Backend::core(cx).docs().start_edit()));
+        wait_until(cx, "the editor opens", |cx| on_screen(window, "doc-edit-input", cx));
+        cx.update_window(window, |_, window, cx| {
+            window.click("doc-edit-input", cx);
+            window.input("X", cx);
+        })
+        .unwrap();
+        let draft = |cx: &mut TestAppContext| cx.update(|cx| Backend::snapshot(cx).read(cx).docs.edit.as_ref().map(|edit| edit.body.clone()));
+        wait_until(cx, "the draft has it", |cx| draft(cx).is_some_and(|body| body.contains('X')));
+        let typed = draft(cx);
+
+        cx.update(|cx| Backend::run(cx, |core| async move { drop(core.refresh_access_token().await) }));
+        wait_until(cx, "back to sign in", |cx| on_screen(window, "sign-in-submit", cx));
+        assert!(!gpui_kit::VisualTestContext::from_window(window.into(), cx).simulate_close(), "closed and lost the text");
+        wait_until(cx, "it asks", |cx| on_screen(window, "close-ask", cx));
+        cx.update_window(window, |_, window, cx| window.click("close-ask-no", cx)).unwrap();
+        wait_until(cx, "the question goes", |cx| !on_screen(window, "close-ask", cx));
+
+        type_and_send(window, cx);
+        wait_until(cx, "the editor is back", |cx| on_screen(window, "doc-edit-input", cx));
+        assert_eq!(draft(cx), typed);
+        // The box has it too: what is typed next goes with it.
+        cx.update_window(window, |_, window, cx| {
+            window.click("doc-edit-input", cx);
+            window.input("Z", cx);
+        })
+        .unwrap();
+        wait_until(cx, "the box had the text", |cx| draft(cx).is_some_and(|body| body.contains('Z') && body.contains('X') && body.contains("Lo de siempre")));
+        cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+    }
+
     /// Una nota a medias también hace preguntar al cerrar la ventana.
     ///
     /// Rotura que atrapa: que la ventana sólo mire la documentación y la

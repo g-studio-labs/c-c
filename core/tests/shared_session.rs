@@ -691,3 +691,25 @@ async fn without_the_servers_nobody_asks_for_them() {
     assert!(asked.iter().any(|request| request.url.path() == "/api/v1/notifications/"));
     assert!(!asked.iter().any(|request| request.url.path().starts_with("/api/v1/servers")));
 }
+
+/// Breakage it catches: a screen painted with the session of one and the
+/// organizations of the next, because someone came in between two reads.
+#[tokio::test]
+async fn what_is_read_at_once_is_of_one_person() {
+    let (_server, _disk, tab, _other) = two_tabs().await;
+    let core = tab.core;
+    let (before, _) = core.at_once(|core| core.session());
+    let reads = std::cell::Cell::new(0);
+    let (visit, (first, last)) = core.at_once(|now| {
+        let first = now.session();
+        reads.set(reads.get() + 1);
+        if reads.get() == 1 {
+            core.sign_in(person("bob"), "bob-access".into(), "bob-refresh".into()).unwrap();
+        }
+        (first, now.session())
+    });
+    assert_eq!((first, last), (Some(person("bob")), Some(person("bob"))));
+    assert_ne!(visit, before);
+    core.sign_in(person("bob"), "newer-access".into(), "newer-refresh".into()).unwrap();
+    assert_eq!(core.at_once(|_| ()).0, visit, "nobody left");
+}

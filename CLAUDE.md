@@ -240,10 +240,15 @@ mira. Por eso un manejador no se guarda de una sesión a otra, y un trabajo de
 varios pasos empieza por `self.seated()`. La sesión de la web se guarda en el
 mismo sitio y con la misma forma que la app de React (`cac-auth`), para poder
 publicar y volver atrás sin dos dueños del mismo refresh.
+La excepción es lo que se escribía cuando la sesión caducó
+(`core/src/kept_writing.rs`): un documento o una nota sin guardar esperan en el
+proceso, fuera de `Person`, y sólo los recibe la misma persona al volver.
 → Guardianes: `person::tests` (tres), `core/tests/shared_session.rs`
 (`nothing_of_who_left_stays`, `nothing_asked_for_who_left_arrives_later`) y
 `wasm/tests/browser.rs`
-(`the_session_survives_publishing_going_back_and_publishing_again`).
+(`the_session_survives_publishing_going_back_and_publishing_again`); y para lo escrito,
+`an_expired_session_keeps_the_document_for_whoever_was_writing_it` y
+`an_expired_session_keeps_the_note_for_whoever_was_writing_it`.
 
 **En la web, una página es de una persona.** Cuando sale o entra otra, también
 desde otra pestaña, la página se carga de nuevo y lo guardado bajo `cac-` se
@@ -289,6 +294,7 @@ Corren **por delante** de lo que publican, así que rojo no sale:
 | `swarm-manage.yml` | `go test` del agente | su imagen (`:vN` desde `swarm-manage/VERSION`) |
 | `desktop-platforms.yml` | `cargo test` del motor de voz (`voice/`) y la nativa enlazada con él y arrancada (`--version`), en macOS y Windows; sólo al tocar la nativa, la voz o el core | nada: es aviso (la release del escritorio no lo llama) |
 | `mcp.yml` | `cargo test` (incluye el script de instalar, corrido de verdad), el binario `cac-mcp` en release mirando con `ldd` que no enlaza interfaz, y el mismo binario estático con musl | la release del MCP: `mcp-release.yml` lo llama antes de compilar |
+| `mobile.yml` | la fachada del teléfono (`mobile/`): sus pruebas y los bindings de Kotlin y Swift; y `android/`: compila el APK de debug sobre ellos y corre sus pruebas sin emulador (las de `androidTest` se corren a mano). Sólo si cambian `core/`, `mobile/` o `android/` | nada todavía: no hay release del teléfono |
 
 Al encender cada una salió algo que llevaba tiempo escondido: una prueba del
 backend roja desde hacía meses, y en la app un error huérfano de tiptap que hacía

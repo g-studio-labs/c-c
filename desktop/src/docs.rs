@@ -3574,6 +3574,12 @@ mod tests {
         cx.update(|cx| {
             let jose = serde_json::from_value(json!({ "id": "u9", "username": "jose", "superadmin": true })).unwrap();
             Backend::core(cx).sign_in(jose, "access".into(), "refresh".into()).unwrap();
+            // What Ana had open is not Jose's: they open it themselves.
+            Backend::run(cx, |core| async move {
+                core.orgs().load().await;
+                core.tree().load("o1").await;
+                core.docs().open("a").await;
+            });
         });
         wait_until(cx, "se pintan los veredictos", |cx| on_screen(window, "doc-request-changes", cx));
         assert!(on_screen(window, "doc-mark-reviewed", cx));

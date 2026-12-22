@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sign_in_lead">Las tareas de tu equipo, a la mano. Entra para continuar.</string>
+    <string name="new_password_title">Primero pon tu propia contraseña</string>
+    <string name="new_password_lead">La de ahora la puso otra persona. Entra desde la web o la app de escritorio, cámbiala y vuelve.</string>
+    <string name="new_password_check">Ya la cambié</string>
+</resources>

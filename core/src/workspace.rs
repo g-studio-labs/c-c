@@ -68,6 +68,12 @@ impl Core {
         me.my_work().ensure_loaded(me.orgs().state().current_org_id).await;
     }
 
+    /// Asks again for what "My work" shows.
+    pub async fn reload_my_work(&self) {
+        let me = &self.seated();
+        me.my_work().load(me.orgs().state().current_org_id).await;
+    }
+
     /// Narrows "My work" to a space, folder, or list (or clears it with
     /// `None`) and reloads when the current rows do not already answer it.
     pub async fn show_scope(&self, scope: Option<crate::mywork::WorkScope>) {

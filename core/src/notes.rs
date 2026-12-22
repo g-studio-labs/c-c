@@ -618,6 +618,30 @@ pub(crate) struct NotesData {
     trash_turn: u64,
 }
 
+impl NotesData {
+    /// What it takes to go on writing later, if there is anything the server
+    /// does not have. What was on its way stays behind.
+    pub(crate) fn unsaved(&self) -> Option<NotesState> {
+        let state = &self.state;
+        let mut edit = state.edit.clone().filter(NoteEdit::is_dirty)?;
+        edit.saving = false;
+        Some(NotesState {
+            on_screen: state.on_screen,
+            tree: state.tree.clone(),
+            tree_loaded: state.tree_loaded,
+            open_id: state.open_id.clone(),
+            detail: state.detail.clone(),
+            folded: state.folded.clone(),
+            edit: Some(edit),
+            ..NotesState::default()
+        })
+    }
+
+    pub(crate) fn take_up(&mut self, state: NotesState) {
+        self.state = state;
+    }
+}
+
 #[derive(Clone)]
 pub struct Notes {
     pub(crate) core: Core,
@@ -629,9 +653,10 @@ impl Core {
     }
 
     /// Si en Notas hay algo escrito que el servidor no tiene: cerrar la
-    /// ventana ahora lo perdería.
+    /// ventana ahora lo perdería. Also what is kept for someone whose session
+    /// expired (`Core::unsaved_docs`).
     pub fn unsaved_notes(&self) -> bool {
-        self.notes().state().edit.is_some_and(|edit| edit.is_dirty())
+        self.keeps_notes() || self.notes().state().edit.is_some_and(|edit| edit.is_dirty())
     }
 }
 

@@ -1,0 +1,41 @@
+[package]
+name = "cac-mobile"
+version = "0.1.0"
+license = "AGPL-3.0-or-later"
+description = "cac-core for Kotlin and Swift, through UniFFI"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "staticlib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+# Only the machine that generates the bindings needs the generator.
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+# Without `servers`: that module is not for phones.
+cac-core = { path = "../core", default-features = false, features = ["uniffi"] }
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+# Has to be the version `core/` derives its types with.
+uniffi = "0.29.5"
+
+[dev-dependencies]
+pollster = "0.4"
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "io-util"] }
+wiremock = "0.6"
+
+# Unwinding stays on: UniFFI turns a Rust panic into an exception, and with
+# `panic = "abort"` it would close the app instead.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = "symbols"

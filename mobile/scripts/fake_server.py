@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""A pretend cac backend for trying the phone apps by hand. Invented data only.
+
+    python3 -I mobile/scripts/fake_server.py [port]     # 8787 by default
+
+Sign in as `ana` or `bob`, who share nothing, with `password-1`; `newbie` still
+has a password someone else set. Refresh tokens rotate like the real ones: reusing a spent one signs the
+person out and prints REUSED, which means the app lost a token.
+
+    curl -X POST localhost:8787/control -d '{"mode": "failing"}'
+
+`mode`: `ok`, `empty`, `slow` (`delay` seconds per list, 3 by default),
+`failing` (500) or `orgs-failing` (only the organizations).
+`expire`: the current access token stops working. `push`: a `task:update`.
+"""
+
+import json
+import queue
+import sys
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+LOCK = threading.Lock()
+PEOPLE = {
+    "ana": {"id": "u1", "username": "ana", "name": "Ana Ruiz", "email": "ana@example.test"},
+    "bob": {"id": "u3", "username": "bob", "name": "Bob Lane", "email": "bob@example.test"},
+    "newbie": {"id": "u2", "username": "newbie", "mustChangePassword": True},
+}
+STATE = {"mode": "ok", "delay": 3, "minted": 0, "access": {}, "refresh": {}, "streams": []}
+ORGS = [
+    {"id": "o1", "name": "Demo Org", "slug": "demo", "role": "admin", "memberCount": 5, "createdAt": "2026-06-09T12:00:00Z", "timezone": "America/Mexico_City"},
+    {"id": "o2", "name": "Harbor Studio", "slug": "harbor", "role": "member", "memberCount": 1, "createdAt": "2026-06-09T12:00:00Z"},
+]
+BOBS = [{"id": "o3", "name": "Bob Workshop", "slug": "bob", "role": "admin", "memberCount": 2, "createdAt": "2026-06-09T12:00:00Z"}]
+SPACES = {
+    "o1": [("s1", "Product", "l1", "Backlog"), ("s2", "Operations", "l2", "This week")],
+    "o2": [("s3", "Brand", "l3", "Launch")],
+    "o3": [("s4", "Workshop", "l4", "Orders")],
+}
+
+
+def day(offset):
+    """A due date the way the backend keeps it: that day at midnight UTC."""
+    today = datetime.now(timezone(timedelta(hours=-6))).date()
+    return f"{today + timedelta(days=offset)}T00:00:00Z"
+
+
+def task(seq, org, space, title, priority="medium", due=None, status="in_progress", **more):
+    space_id, space_name, list_id, list_name = SPACES[org][space]
+    names = {"pending": ("Open", "open"), "in_progress": ("In progress", "active"), "resolved": ("Done", "done")}
+    return {
+        "id": f"t{seq}", "seq": seq, "title": title, "priority": priority, "status": status,
+        "statusName": names[status][0], "statusKind": names[status][1], "listId": list_id, "listName": list_name,
+        "spaceId": space_id, "spaceName": space_name, "updatedAt": "2026-12-20T10:00:00Z",
+        **({"dueAt": day(due)} if due is not None else {}), **more,
+    }
+
+
+def tasks(query):
+    org = query.get("orgId", ["o1"])[0]
+    if org == "o3":
+        return [task(51, "o3", 0, "Order oak for the shelf of Bob", "high", 3)]
+    if org == "o2":
+        return [task(31, "o2", 0, "Pick the typeface for the launch page", "low", 12)]
+    mine = [
+        task(12, "o1", 0, "Ship the sign-in screen to the test group", "urgent", -1),
+        task(14, "o1", 0, "Write the empty state for the task list", "high", 0),
+        task(17, "o1", 0, "Check the contrast of the dark theme", "medium", 1, parentSeq=14, parentTitle="Write the empty state"),
+        task(21, "o1", 1, "Renew the certificate of the staging host", "high", -9),
+        task(23, "o1", 1, "Agree the maintenance window with support, and write down who answers the phone that night", "low", 20),
+        task(24, "o1", 1, "Tidy up the old runbooks", "none"),
+    ]
+    if "watcher" in query:
+        return []
+    if "creator" in query:
+        mine = mine[:2]
+    elif query.get("origin") == ["clients"]:
+        mine = [task(40, "o1", 0, "The export button does nothing on a tablet", "high", 2, folio="DEMO-7")]
+    if query.get("status") == ["all"]:
+        mine.append(task(9, "o1", 0, "Choose the icon", "low", -14, status="resolved"))
+    return mine
+
+
+def tree(org):
+    return [
+        {"id": s, "orgId": org, "name": name, "color": "", "folders": [], "lists": [{"id": l, "name": lname, "openCount": 3, "taskCount": 5}], "people": []}
+        for s, name, l, lname in SPACES.get(org, [])
+    ]
+
+
+def mint(user):
+    STATE["minted"] += 1
+    n = STATE["minted"]
+    STATE["access"] = {t: u for t, u in STATE["access"].items() if u != user} | {f"access-{n}": user}
+    STATE["refresh"][f"refresh-{n}"] = {"user": user, "spent": False}
+    return {"accessToken": f"access-{n}", "refreshToken": f"refresh-{n}", "expiresIn": 900}
+
+
+def sign_out(user):
+    STATE["access"] = {t: u for t, u in STATE["access"].items() if u != user}
+    STATE["refresh"] = {t: r for t, r in STATE["refresh"].items() if r["user"] != user}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def say(self, status, note=""):
+        print(f"{time.strftime('%H:%M:%S')} {self.command} {self.path} {status} {note}".rstrip(), flush=True)
+
+    def answer(self, status, body, note=""):
+        raw = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+        self.say(status, note)
+
+    def ok(self, data, note=""):
+        self.answer(200, {"success": True, "data": data}, note)
+
+    def refuse(self, status, code, message, note=""):
+        self.answer(status, {"success": False, "error": code, "message": message}, note)
+
+    def bearer(self):
+        return (self.headers.get("Authorization") or "").removeprefix("Bearer ")
+
+    def body(self):
+        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        return json.loads(raw) if raw else {}
+
+    def do_POST(self):
+        route, body = urlparse(self.path).path, self.body()
+        if route == "/control":
+            return self.control(body)
+        if route == "/api/v1/auth/login":
+            person = PEOPLE.get(body.get("username"))
+            if not person or body.get("password") != "password-1":
+                return self.refuse(401, "invalid-credentials", "Wrong username or password")
+            with LOCK:
+                pair = mint(person["username"])
+            return self.ok({**pair, "session": person}, f"client={body.get('client')}")
+        if route in ("/api/v1/auth/refresh", "/api/v1/auth/logout"):
+            with LOCK:
+                held = STATE["refresh"].get(self.bearer())
+                if held and route.endswith("logout"):
+                    sign_out(held["user"])
+                    return self.ok({}, "signed out")
+                if not held or held["spent"]:
+                    if held:
+                        sign_out(held["user"])
+                    return self.refuse(401, "unauthorized", "Session revoked", "REUSED" if held else "")
+                held["spent"] = True
+                pair = mint(held["user"])
+            return self.ok(pair, "rotated")
+        self.refuse(404, "not-found", "Not served by the fake")
+
+    def control(self, body):
+        with LOCK:
+            STATE["mode"] = body.get("mode", STATE["mode"])
+            STATE["delay"] = body.get("delay", STATE["delay"])
+            if body.get("expire"):
+                STATE["access"] = {}
+            if body.get("push"):
+                for stream in STATE["streams"]:
+                    stream.put('event: task:update\ndata: {"taskId": "t12"}\n\n')
+        self.ok({"mode": STATE["mode"], "streams": len(STATE["streams"])})
+
+    def do_GET(self):
+        url = urlparse(self.path)
+        with LOCK:
+            user, mode = STATE["access"].get(self.bearer()), STATE["mode"]
+        if not user:
+            return self.refuse(401, "expired-token", "Token expired")
+        if url.path == "/api/v1/events":
+            return self.stream()
+        if mode == "failing":
+            return self.refuse(500, "internal", "The fake is failing")
+        if mode == "slow":
+            time.sleep(STATE["delay"])
+        query = parse_qs(url.query)
+        if url.path == "/api/v1/auth/me":
+            return self.ok(PEOPLE[user])
+        if url.path == "/api/v1/organizations/":
+            if mode == "orgs-failing":
+                return self.refuse(500, "internal", "The fake is failing", user)
+            return self.ok(BOBS if user == "bob" else ORGS, user)
+        if url.path == "/api/v1/task-spaces/":
+            return self.ok(tree(query.get("orgId", [""])[0]))
+        if url.path == "/api/v1/tasks/":
+            org = query.get("orgId", ["o1"])[0]
+            if org not in [o["id"] for o in (BOBS if user == "bob" else ORGS)]:
+                return self.refuse(403, "forbidden", "Not a member", user)
+            return self.ok([] if mode == "empty" else tasks(query), user)
+        if url.path in ("/api/v1/docs/", "/api/v1/chat/unread"):
+            return self.ok({} if url.path.endswith("docs/") else [])
+        self.ok([])
+
+    def stream(self):
+        mailbox = queue.Queue()
+        with LOCK:
+            STATE["streams"].append(mailbox)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        self.say(200, "stream open")
+        try:
+            while True:
+                try:
+                    frame = mailbox.get(timeout=5)
+                except queue.Empty:
+                    frame = "event: ping\ndata: {}\n\n"
+                self.wfile.write(frame.encode())
+                self.wfile.flush()
+        except OSError:
+            self.say(200, "stream closed")
+        finally:
+            with LOCK:
+                STATE["streams"].remove(mailbox)
+
+
+if __name__ == "__main__":
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8787
+    # The emulator reaches this machine's loopback as 10.0.2.2.
+    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()

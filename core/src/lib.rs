@@ -72,6 +72,7 @@ pub mod platform;
 #[path = "platform_off.rs"]
 pub mod platform;
 pub(crate) mod person;
+mod kept_writing;
 pub mod pkce;
 pub mod prefs;
 pub mod prose;
@@ -209,7 +210,7 @@ pub use org_meetings::{
     all_zones, zone_city, zone_groups, zone_label, zone_offset, ZoneGroups, ZoneOption, Freq, Meeting, MeetingDraft, MeetingForm, MeetingRoom, MeetingWhen, ALL_DAYS, WEEK_ORDER, WORKWEEK,
 };
 pub use orgs::{initials, org_hint, Organization, Orgs, OrgsState};
-pub use live::{handoff_line, live_card, pin_id_for, pin_link, LiveCard, LiveRow, PinCounts, PinKind, Pinned, WorkingClaim};
+pub use live::{handoff_line, live_card, pin_id_for, pin_link, LiveCard, LiveRow, PinCounts, PinKind, Pinned, WorkingClaim, status_label};
 pub use overview::{
     is_open_report, long_date, overview_view, Figure, InfraCard, Overview, OverviewList, OverviewReport, OverviewRow, OverviewState, OverviewView, UnreadCard, UnreadRow,
 };
@@ -381,6 +382,9 @@ pub(crate) struct Inner {
     /// it, decide and write it. Never while calling out.
     pub(crate) seat_change: Mutex<()>,
     pub(crate) person: Mutex<Arc<person::Person>>,
+    /// The one thing of a person that outlives their session, and only they
+    /// get it back.
+    pub(crate) kept_writing: Mutex<Vec<kept_writing::KeptWriting>>,
 }
 
 impl Core {
@@ -399,6 +403,7 @@ impl Core {
                 voice_engine: Mutex::new(None),
                 seat_change: Mutex::new(()),
                 person: Mutex::default(),
+                kept_writing: Mutex::default(),
             }),
             tied: None,
         };

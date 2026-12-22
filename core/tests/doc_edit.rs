@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use cac_core::{Config, Core, DocAsk, DocEditWhat, DocLeave, Locale, NoListener, Storage, WorkLayout};
+use cac_core::{Config, Core, DocAsk, DocEditWhat, DocLeave, Locale, Storage, WorkLayout};
 use serde_json::{json, Value};
 use wiremock::matchers::{method, path, path_regex};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -196,7 +196,21 @@ fn answer(world: &Mutex<World>, request: &Request) -> ResponseTemplate {
     }
 }
 
+/// The document's draft and the session, in the order they were told.
+#[derive(Default)]
+struct Told(Mutex<Vec<String>>);
+
+impl cac_core::Listener for Told {
+    fn session_changed(&self, session: Option<cac_core::Session>) {
+        self.0.lock().unwrap().push(format!("session {:?}", session.map(|session| session.username)));
+    }
+    fn docs_changed(&self, state: cac_core::DocsState) {
+        self.0.lock().unwrap().push(format!("draft {:?}", state.edit.map(|edit| edit.body)));
+    }
+}
+
 struct Rig {
+    told: Arc<Told>,
     server: MockServer,
     core: Core,
     world: Arc<Mutex<World>>,
@@ -266,13 +280,14 @@ async fn rig_as(role: &str, superadmin: bool) -> Rig {
         .await;
     Mock::given(method("GET")).and(path_regex("^/api/v1/docs/(space/b|list/l-a)/pages$")).respond_with(ok(json!([]))).mount(&server).await;
 
-    let core = Core::new(Config::new(front(&server.uri())), Arc::new(MemoryStorage::default()), Arc::new(NoListener)).unwrap();
+    let told = Arc::new(Told::default());
+    let core = Core::new(Config::new(front(&server.uri())), Arc::new(MemoryStorage::default()), told.clone()).unwrap();
     let ana = serde_json::from_value(json!({ "id": "u1", "username": "ana", "superadmin": superadmin })).unwrap();
     core.sign_in(ana, "access".into(), "refresh".into()).unwrap();
     core.orgs().load().await;
     core.tree().load("o1").await;
     core.docs().open("a").await;
-    Rig { server, core, world }
+    Rig { told, server, core, world }
 }
 
 async fn rig() -> Rig {
@@ -1023,4 +1038,62 @@ async fn a_viewer_reads_and_the_decision_log_is_not_text() {
     docs.show_tab("links");
     assert!(docs.start_edit());
     assert!(!docs.state().editable());
+}
+
+fn come_in(core: &Core, id: &str, username: &str) {
+    let session = serde_json::from_value(json!({ "id": id, "username": username })).unwrap();
+    core.sign_in(session, format!("{username}-access"), format!("{username}-refresh")).unwrap();
+}
+
+/// Ana saves and her session turns out to have expired. Bob comes in and goes,
+/// and then she does.
+///
+/// Breakages it catches: losing the text; giving it to Bob, or to nobody;
+/// dropping it when he goes; an editor that comes back «saving» for ever; not
+/// telling the screen before it hears who is in; closing the app without
+/// asking while the text waits.
+#[tokio::test]
+async fn an_expired_session_keeps_the_document_for_whoever_was_writing_it() {
+    let rig = rig().await;
+    Mock::given(method("POST")).and(path("/api/v1/auth/refresh")).respond_with(refused(401, "invalid-token", Value::Null)).mount(&rig.server).await;
+    Mock::given(method("POST")).and(path("/api/v1/auth/logout")).respond_with(ok(json!({}))).mount(&rig.server).await;
+    rig.write("Half written.");
+    rig.world.lock().unwrap().failing = Some((401, "expired-token"));
+    rig.core.docs().save().await;
+    rig.world.lock().unwrap().failing = None;
+
+    assert_eq!(rig.core.session(), None);
+    assert_eq!(rig.core.docs().state(), cac_core::DocsState::default());
+    assert!(rig.core.unsaved_docs(), "closing now would lose it");
+
+    come_in(&rig.core, "u2", "bob");
+    assert_eq!(rig.core.docs().state(), cac_core::DocsState::default());
+    assert!(rig.core.unsaved_docs());
+    rig.core.logout().await;
+    assert_eq!(rig.core.session(), None, "he has nothing to be asked about");
+
+    rig.told.0.lock().unwrap().clear();
+    come_in(&rig.core, "u1", "ana");
+    assert_eq!(*rig.told.0.lock().unwrap(), ["draft Some(\"Half written.\")", "session Some(\"ana\")"]);
+    assert!(!rig.edit().saving && rig.edit().is_dirty());
+    rig.core.docs().save().await;
+    assert_eq!(rig.world.lock().unwrap().tabs["overview"].body, "Half written.");
+    assert!(!rig.core.unsaved_docs());
+}
+
+/// Breakage it catches: signing out by hand and answering «discard», and
+/// finding the text there again.
+#[tokio::test]
+async fn what_was_discarded_to_sign_out_does_not_come_back() {
+    let rig = rig().await;
+    Mock::given(method("POST")).and(path("/api/v1/auth/logout")).respond_with(ok(json!({}))).mount(&rig.server).await;
+    rig.write("Not worth it.");
+    rig.core.logout().await;
+    assert_eq!(rig.asking(), Some(DocAsk::Leave { to: DocLeave::LogOut }));
+    rig.core.docs().answer(true).await;
+    assert_eq!(rig.core.session(), None);
+    assert!(!rig.core.unsaved_docs());
+
+    come_in(&rig.core, "u1", "ana");
+    assert_eq!(rig.core.docs().state().edit, None);
 }

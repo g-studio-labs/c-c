@@ -1,0 +1,131 @@
+name: mobile
+
+# The phone side of the core: `mobile/` (UniFFI) and `android/` on top of it.
+#
+# A type that UniFFI turns into Kotlin that does not compile only shows when
+# `android/` is built, so a change in `core/` runs both. Tests that need an
+# emulator (`androidTest`) are not here: see android/README.md.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "core/**"
+      - "mobile/**"
+      - "android/**"
+      - ".github/workflows/mobile.yml"
+  pull_request:
+    paths:
+      - "core/**"
+      - "mobile/**"
+      - "android/**"
+      - ".github/workflows/mobile.yml"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its previous run; everything else gets its own group.
+concurrency:
+  group: mobile-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # What box-env.sh reads: the runner's own rustup, and the NDK in a folder box-setup.sh fills.
+  CAC_RUSTUP_HOME: /home/runner/.rustup
+  CAC_NDK_HOME: /home/runner/android-ndk-r28c
+
+jobs:
+  facade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: |
+          source mobile/scripts/box-env.sh
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./mobile -> target"
+
+      - name: Test
+        working-directory: mobile
+        run: |
+          source scripts/box-env.sh
+          cargo test --locked --lib --test facade
+
+      - name: Kotlin and Swift bindings
+        run: |
+          CAC_OUT="$PWD/mobile/generated" mobile/scripts/build.sh bindings
+          test -s mobile/generated/kotlin/dev/guzstudio/cac/core/cac_mobile.kt
+          test -s mobile/generated/swift/cac_core.swift
+          test -s mobile/generated/swift/cac_mobile.swift
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bindings
+          path: mobile/generated
+          if-no-files-found: error
+          retention-days: 3
+
+  # One ABI, the one real phones have: enough to see that it links with the NDK.
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust, and the NDK checked against its sum
+        run: |
+          source mobile/scripts/box-env.sh
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          mobile/scripts/box-setup.sh
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./mobile -> target"
+          key: arm64-v8a
+
+      - name: Build the library
+        run: CAC_OUT="$PWD/mobile/generated" mobile/scripts/build.sh arm64-v8a
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native
+          path: mobile/generated
+          if-no-files-found: error
+          retention-days: 3
+
+  android:
+    needs: [facade, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: mobile/generated
+          merge-multiple: true
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      # Gradle itself is checked against gradle-wrapper.properties, and what it
+      # downloads against gradle/verification-metadata.xml.
+      - name: Build debug and test
+        working-directory: android
+        run: ./gradlew --no-daemon -PcacAbis=arm64-v8a :app:assembleDebug :app:testDebugUnitTest
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: android-reports
+          path: android/app/build/reports
+          retention-days: 3
