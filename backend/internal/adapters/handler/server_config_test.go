@@ -344,3 +344,35 @@ func TestARunSaysWhetherItCameFromATerminal(t *testing.T) {
 		t.Errorf("un token sin petición abrió una ejecución → %d: %s", rec.Code, rec.Body.String())
 	}
 }
+
+// Lo que se rechaza por variable contesta 400 con su código y dice cuál es,
+// tanto en una config como en una plantilla.
+func TestARefusedServerVarAnswersWithItsNameAndStoresNothing(t *testing.T) {
+	db, cleanup := provisioningDB(t)
+	defer cleanup()
+	h, _ := configHandler(db)
+	admin := claims("u-ana", "org-1", domain.OrgRoleAdmin)
+	for _, c := range []struct{ body, code, name string }{
+		{`{"vars":{"ansible_connection":"local"}}`, "ansible-var-not-allowed", "ansible_connection"},
+		{`{"vars":{"ansible_port":"x"}}`, "bad-ansible-value", "ansible_port"},
+		{`{"vars":{"base_domain":["{{ x }}"]}}`, "template-in-vars", "base_domain"},
+	} {
+		saved := saveConfig(h, "srv-1", c.body, admin)
+		tpl := httptest.NewRecorder()
+		h.CreateTemplate(tpl, serverReq(http.MethodPost, "org-1", "",
+			`{"name":"t","playbooks":["baseline"],`+c.body[1:], admin))
+		for _, rec := range []*httptest.ResponseRecorder{saved, tpl} {
+			var res struct{ Error, Message string }
+			_ = json.Unmarshal(rec.Body.Bytes(), &res)
+			if rec.Code != http.StatusBadRequest || res.Error != c.code || !strings.Contains(res.Message, c.name) {
+				t.Errorf("%s → %d %q %q", c.body, rec.Code, res.Error, res.Message)
+			}
+		}
+	}
+	var configs, templates int64
+	db.Model(&domain.ServerConfigVersion{}).Count(&configs)
+	db.Model(&domain.ServerTemplateVersion{}).Count(&templates)
+	if configs != 0 || templates != 0 {
+		t.Errorf("stored %d configs and %d templates", configs, templates)
+	}
+}

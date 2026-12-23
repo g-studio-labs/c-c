@@ -21,6 +21,7 @@
 #![recursion_limit = "512"]
 
 pub mod ansible;
+mod ansible_vars;
 pub mod claude_code;
 pub mod desktop_update;
 pub mod dropped;

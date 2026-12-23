@@ -3,7 +3,9 @@ package domain
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -237,7 +239,9 @@ func ValidateConfigVars(vars map[string]any, requires []string) error {
 	for _, r := range requires {
 		req[strings.ToLower(r)] = true
 	}
-	for k, v := range vars {
+	// En orden: con varias malas, se nombra siempre la misma.
+	for _, k := range slices.Sorted(maps.Keys(vars)) {
+		v := vars[k]
 		if !VarNamePattern.MatchString(k) {
 			return ErrBadVarName
 		}
@@ -252,6 +256,9 @@ func ValidateConfigVars(vars map[string]any, requires []string) error {
 		}
 		if carriesRef(v) {
 			return ErrSecretInVars
+		}
+		if err := checkAnsibleVar(k, v); err != nil {
+			return err
 		}
 	}
 	if b, _ := json.Marshal(vars); len(b) > MaxConfigBytes {

@@ -507,7 +507,7 @@ fn validate_host(h: &HostSpec) -> Result<(), String> {
             return Err(format!("`{k}` is a secret and can't travel as a host variable"));
         }
     }
-    Ok(())
+    crate::ansible_vars::check(&h.vars)
 }
 
 /// La variable de la config con las llaves públicas que entran al servidor.
@@ -538,7 +538,7 @@ pub fn authorized_keys(h: &HostSpec) -> Vec<String> {
 /// authentication failures»): lo tapaba el alias de `~/.ssh/config` con
 /// `IdentitiesOnly`. Aquí se ofrecen sólo las llaves que el servidor autoriza
 /// (`identity_files`: sus públicas, en ficheros; el agente firma con la
-/// privada), salvo que la config ya diga sus propios argumentos de ssh. Sus variables van como variables del **host**, con la
+/// privada). Sus variables van como variables del **host**, con la
 /// misma precedencia que tenían en `host_vars/` y `group_vars/`: un `set_fact`
 /// o el `vars:` de un play las pisan, como antes. Con `-e` no se podría (lo
 /// pisaría todo, también la vuelta a root@22 de la etapa 1).

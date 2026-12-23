@@ -57,6 +57,19 @@ Es el principio, y está construido para que no se pueda romper sin que se note:
   nombre —uno de los `requires` de la plantilla, o uno que termina en
   `_password`, `_token`, `_secret`…— o por la forma, un valor que es una
   referencia.
+
+**Las variables se validan** al guardar, y otra vez antes de correr:
+
+- De las `ansible_*` sólo valen
+  [las de conexión](https://docs.ansible.com/ansible/latest/inventory_guide/intro_inventory.html#connecting-to-hosts-behavioral-inventory-parameters)
+  `ansible_host`, `ansible_port`, `ansible_user`, `ansible_become`,
+  `ansible_become_user`, `ansible_become_method` (`sudo` o `su`) y
+  `ansible_python_interpreter`
+  ([ruta a un Python o `auto*`](https://docs.ansible.com/ansible/latest/reference_appendices/interpreter_discovery.html)).
+  Otra da `ansible-var-not-allowed`; un valor sin la forma esperada,
+  `bad-ansible-value`.
+- Ningún texto ni clave, a ninguna profundidad, puede ser una plantilla
+  (`template-in-vars`).
 - Las peticiones son estrictas: un campo que no existe (un `secrets`, un
   `values`) da 400 en vez de descartarse.
 
