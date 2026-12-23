@@ -134,3 +134,18 @@ describe("el enlace de restablecer", () => {
     expect(await screen.findByText("dentro")).toBeTruthy();
   });
 });
+
+describe("passkeys on the email link", () => {
+  it("a password reset says that passkeys keep working", async () => {
+    post.mockResolvedValue(info("reset"));
+    montar("reset");
+    expect(await screen.findByText(/passkeys keep working|passkeys siguen/i)).toBeTruthy();
+  });
+
+  it("a new account has none to speak of", async () => {
+    post.mockResolvedValue(info("welcome"));
+    montar("welcome");
+    await screen.findByText("Hi, Caro García");
+    expect(screen.queryByText(/passkey/i)).toBeNull();
+  });
+});

@@ -1805,6 +1805,7 @@
     "howTo": "In each Claude session that should get your messages: «listen to my PC»."
   },
   "passkey": {
+    "keptOnPasswordChange": "Your passkeys keep working. If someone else may have used your account, review them in your web profile.",
     "signIn": "Sign in with a passkey",
     "authorize": "Authorize with a passkey",
     "cancelled": "The passkey request was closed before finishing.",

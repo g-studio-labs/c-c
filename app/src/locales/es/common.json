@@ -1805,6 +1805,7 @@
     "howTo": "En cada sesión de Claude que quiera recibir tus mensajes: «escucha mi PC»."
   },
   "passkey": {
+    "keptOnPasswordChange": "Tus passkeys siguen sirviendo para entrar. Si alguien más pudo usar tu cuenta, revísalas en tu perfil de la web.",
     "signIn": "Entrar con passkey",
     "authorize": "Autorizar con passkey",
     "cancelled": "Se cerró el pedido de la passkey antes de terminar.",

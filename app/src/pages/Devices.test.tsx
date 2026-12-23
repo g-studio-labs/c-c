@@ -125,4 +125,14 @@ describe("devices", () => {
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
     expect(renewPush).not.toHaveBeenCalled();
   });
+
+  // A passkey on the lost device would sign in again: closing does not remove it.
+  it.each([
+    ["one", () => rows().then(([, other]) => within(other!).getByRole("button"))],
+    ["the others", () => screen.findByRole("button", { name: /all other devices|las demás sesiones/i })],
+  ])("says that passkeys stay when closing %s", async (_, button) => {
+    show();
+    fireEvent.click(await button());
+    expect((await screen.findByRole("dialog")).textContent).toMatch(/passkeys/i);
+  });
 });
