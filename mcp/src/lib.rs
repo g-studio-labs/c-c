@@ -38,5 +38,6 @@ mod server;
 pub mod ssh_agent;
 pub mod text_file;
 pub mod update;
+pub mod pc;
 
 pub use server::{serve, tool_catalog, Host};

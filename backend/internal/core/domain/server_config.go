@@ -71,6 +71,10 @@ type ServerConfigVersion struct {
 	// que un servidor ya tenía hasta que se guarda una config nueva.
 	TemplateID  string `gorm:"type:varchar(36)" json:"templateId"`
 	TemplateSeq int    `json:"templateSeq"`
+	// The playbook package, pinned to a version. Empty = the local folder.
+	PackageID   string `gorm:"type:varchar(36);not null;default:''" json:"packageId,omitempty"`
+	PackageSeq  int    `gorm:"not null;default:0" json:"packageSeq,omitempty"`
+	PackageHash string `gorm:"type:varchar(64);not null;default:''" json:"packageHash,omitempty"`
 	// Lo propio del servidor (dominio, puerto SSH, llaves autorizadas) y lo que
 	// pisa de la plantilla.
 	Vars map[string]any `gorm:"type:jsonb;serializer:json" json:"vars"`
@@ -120,6 +124,10 @@ type PutServerConfigRequest struct {
 	OpRefs          map[string]string `json:"opRefs"`
 	Note            string            `json:"note"            validate:"max=500"`
 	BasedOnServerID string            `json:"basedOnServerId" validate:"omitempty,max=36"`
+	// Absent: keep what the previous version had, so a client that does not
+	// know about packages does not drop it. Empty string: no package.
+	PackageID  *string `json:"packageId"  validate:"omitempty,max=36"`
+	PackageSeq int     `json:"packageSeq" validate:"min=0"`
 }
 
 // CreateServerTemplateRequest crea una plantilla con su primera versión.
@@ -178,6 +186,7 @@ type EffectiveConfig struct {
 	PerServer    []string          `json:"perServer"`
 	// Los que la plantilla pide y el servidor aún no tiene.
 	Missing    []string         `json:"missing"`
+	Package    *ConfigPackage   `json:"package,omitempty"`
 	Connection ServerConnection `json:"connection"`
 }
 

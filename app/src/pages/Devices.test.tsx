@@ -8,9 +8,13 @@ const remove = vi.fn<(p: string) => Promise<unknown>>(async () => ({ success: tr
 vi.mock("@/lib/api", () => ({
   api: { get: (p: string) => get(p), delete: (p: string) => remove(p) },
 }));
+const renewPush = vi.fn<(userId: string) => Promise<void>>(async () => {});
+vi.mock("@/lib/push", () => ({ renewPush: (userId: string) => renewPush(userId) }));
+vi.mock("@/lib/platform", async (original) => ({ ...(await original<object>()), isWebBuild: true }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const { default: Devices } = await import("@/pages/Devices");
+const { useAuthStore } = await import("@/store/auth.store");
 
 const device = (id: string, over: Record<string, unknown> = {}) => ({
   id,
@@ -38,6 +42,8 @@ describe("devices", () => {
       data: [device("here", { current: true }), device("there", { deviceName: "Chrome" })],
     });
     remove.mockClear();
+    renewPush.mockClear();
+    useAuthStore.setState({ session: { id: "u-ana", username: "ana" } } as never);
   });
   afterEach(cleanup);
 
@@ -92,5 +98,41 @@ describe("devices", () => {
     fireEvent.click(within(alert).getByRole("button"));
     expect(await rows()).toHaveLength(2);
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  // The server drops subscriptions it cannot tie to a session, the closer's own
+  // among them; sending it again is what keeps its notifications.
+  it.each([
+    ["one", /^(sign out|cerrar sesión)$/i, () => rows().then(([, other]) => within(other!).getByRole("button"))],
+    ["the others", /all other devices|las demás sesiones/i, () => screen.findByRole("button", { name: /all other devices|las demás sesiones/i })],
+  ])("sends its push subscription again after closing %s", async (_, confirmName, button) => {
+    show();
+    fireEvent.click(await button());
+    expect(renewPush).not.toHaveBeenCalled();
+    await answer(confirmName);
+    await waitFor(() => expect(renewPush).toHaveBeenCalledWith("u-ana"));
+    expect(remove.mock.invocationCallOrder[0]).toBeLessThan(renewPush.mock.invocationCallOrder[0]!);
+  });
+
+  it("does not send it again when nothing was closed", async () => {
+    remove.mockImplementationOnce(async () => {
+      throw new Error("nope");
+    });
+    show();
+    const [, other] = await rows();
+    fireEvent.click(within(other!).getByRole("button"));
+    await answer(/^(sign out|cerrar sesión)$/i);
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    expect(renewPush).not.toHaveBeenCalled();
+  });
+
+  // A passkey on the lost device would sign in again: closing does not remove it.
+  it.each([
+    ["one", () => rows().then(([, other]) => within(other!).getByRole("button"))],
+    ["the others", () => screen.findByRole("button", { name: /all other devices|las demás sesiones/i })],
+  ])("says that passkeys stay when closing %s", async (_, button) => {
+    show();
+    fireEvent.click(await button());
+    expect((await screen.findByRole("dialog")).textContent).toMatch(/passkeys/i);
   });
 });

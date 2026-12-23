@@ -83,6 +83,7 @@ export function PasskeysSection() {
               <Button
                 variant="ghost"
                 size="icon-sm"
+                className="size-11 sm:size-7"
                 aria-label={t("common:passkey.renameNamed", { name: p.name })}
                 title={t("common:passkey.rename")}
                 onClick={() => setAsking({ kind: "rename", passkey: p })}
@@ -92,6 +93,7 @@ export function PasskeysSection() {
               <Button
                 variant="ghost"
                 size="icon-sm"
+                className="size-11 sm:size-7"
                 aria-label={t("common:passkey.removeNamed", { name: p.name })}
                 title={t("common:passkey.remove")}
                 onClick={() => setAsking({ kind: "remove", passkey: p })}

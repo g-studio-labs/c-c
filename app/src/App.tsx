@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { isWebBuild } from "@/lib/platform";
+import { usePushRenewal } from "@/hooks/use-push-renewal";
 import Login from "@/pages/Login";
 import ReportsRedirect from "@/components/ReportsRedirect";
 import ErrorBoundary from "@/components/ErrorBoundary";
@@ -87,6 +88,7 @@ function RootRedirect() {
 }
 
 export default function App() {
+  usePushRenewal();
   return (
     // Outermost on purpose: a crash anywhere below leaves the window showing
     // the app's own background and nothing else, which is impossible to

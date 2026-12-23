@@ -160,7 +160,14 @@ func (r *AuthRepository) CloseSession(userID, familyID string, now time.Time) er
 		}
 		for _, id := range ids {
 			if id == familyID {
-				return closeFamilies(tx, userID, []string{id}, now)
+				if err := closeFamilies(tx, userID, []string{id}, now); err != nil {
+					return err
+				}
+				// A push subscription without a session, or of one already
+				// closed, may belong to the device being closed.
+				return tx.Where(`user_id = ? AND (session_id = '' OR session_id IN
+					(SELECT family_id FROM session_families WHERE revoked_at IS NOT NULL))`, userID).
+					Delete(&domain.PushSubscription{}).Error
 			}
 		}
 		return ErrSessionNotFound
@@ -179,10 +186,12 @@ func (r *AuthRepository) CloseOtherSessions(userID, keep string, now time.Time) 
 				others = append(others, id)
 			}
 		}
-		if len(others) == 0 {
-			return nil
+		if len(others) > 0 {
+			if err := closeFamilies(tx, userID, others, now); err != nil {
+				return err
+			}
 		}
-		return closeFamilies(tx, userID, others, now)
+		return tx.Where("user_id = ? AND session_id <> ?", userID, keep).Delete(&domain.PushSubscription{}).Error
 	})
 }
 

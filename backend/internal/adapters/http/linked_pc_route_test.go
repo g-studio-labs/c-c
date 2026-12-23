@@ -39,6 +39,7 @@ type pcFixture struct {
 	ana    string // sesión de escritorio
 	anaWeb string // sesión de teléfono o navegador
 	bea    string
+	hub    *events.Hub
 }
 
 func (f *pcFixture) clock() time.Time { f.mu.Lock(); defer f.mu.Unlock(); return f.now }
@@ -90,6 +91,7 @@ func pcSetup(t *testing.T) *pcFixture {
 
 	f := &pcFixture{db: db, now: time.Now().UTC().Truncate(time.Millisecond), r: chi.NewRouter()}
 	hub := events.NewHub()
+	f.hub = hub
 	InitAuthRoutes(db, f.r, hub)
 	initLinkedPCRoutes(db, f.r, hub, f.clock)
 

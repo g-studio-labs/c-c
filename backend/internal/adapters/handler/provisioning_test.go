@@ -216,7 +216,8 @@ func provisioningDB(t *testing.T) (*gorm.DB, func()) {
 	}
 	if err := db.AutoMigrate(&domain.Organization{}, &domain.User{}, &domain.Server{}, &domain.ProvisioningRun{}, &domain.ProvisioningRequest{},
 		&domain.Deployable{}, &domain.Deployment{}, &domain.ImageBuild{},
-		&domain.ServerTemplate{}, &domain.ServerTemplateVersion{}, &domain.ServerConfigVersion{}); err != nil {
+		&domain.ServerTemplate{}, &domain.ServerTemplateVersion{}, &domain.ServerConfigVersion{},
+		&domain.ProvisioningPackage{}, &domain.ProvisioningPackageVersion{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := repository.EnsureDeployIndexes(db); err != nil {

@@ -1773,6 +1773,13 @@
     "removeZip": "Quitar ZIP"
   },
   "pc": {
+    "why": "Sirve para escribirle desde tu teléfono a las sesiones de Claude de esta computadora.",
+    "loading": "Comprobando si esta computadora ya está conectada…",
+    "checkFailed": "No se pudo comprobar si esta computadora ya está conectada.",
+    "retry": "Reintentar",
+    "working": "Un momento: esperando respuesta de cac.",
+    "waitingPhone": "Aceptado. Esperando a que el teléfono entre…",
+    "offline": "No hay respuesta de cac. Se vuelve a intentar.",
     "title": "Mi PC",
     "none": "Ninguna computadora conectada. Conéctala desde cac en tu computadora.",
     "listening": "Escuchando: {{sessions}}",
@@ -1819,6 +1826,7 @@
     "howTo": "En cada sesión de Claude que quiera recibir tus mensajes: «escucha mi PC»."
   },
   "passkey": {
+    "keptOnPasswordChange": "Tus passkeys siguen sirviendo para entrar. Si alguien más pudo usar tu cuenta, revísalas en tu perfil de la web.",
     "signIn": "Entrar con passkey",
     "authorize": "Autorizar con passkey",
     "cancelled": "Se cerró el pedido de la passkey antes de terminar.",

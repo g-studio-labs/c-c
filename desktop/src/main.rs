@@ -29,6 +29,7 @@ mod comms;
 mod crash_log;
 mod crash_report;
 mod connect;
+mod linked_pc;
 mod decision_form;
 mod devices;
 mod decision_links;

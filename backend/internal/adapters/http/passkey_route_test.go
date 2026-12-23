@@ -527,3 +527,62 @@ func TestDeletingSomeoneDeletesTheirPasskeys(t *testing.T) {
 		t.Errorf("left: %+v", rows)
 	}
 }
+
+func TestAPersonalTokenDoesNotManagePasskeys(t *testing.T) {
+	f := desktopSetup(t)
+	// Only the desktop makes personal tokens.
+	desktop := sessionOf(t, f.post(t, "login", `{"username":"ana","password":"`+anaPassword+`"}`, "", "")).AccessToken
+	rec := f.post(t, "tokens", `{"name":"agent","scopes":[]}`, "", desktop)
+	var out domain.APIResponse[map[string]any]
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	pat, _ := out.Data["value"].(string)
+	if pat == "" {
+		t.Fatalf("no token: %d %s", rec.Code, rec.Body.String())
+	}
+	for _, route := range []struct{ method, path string }{
+		{http.MethodGet, "passkeys"}, {http.MethodPost, "passkeys"}, {http.MethodPost, "passkeys/options"},
+		{http.MethodPost, "passkeys/proof-options"}, {http.MethodPatch, "passkeys/x"}, {http.MethodPost, "passkeys/x/remove"},
+	} {
+		// The token scopes already stop the writes; the handler stops the read.
+		if rec := f.send(t, route.method, route.path, "{}", pat); rec.Code != http.StatusForbidden {
+			t.Errorf("%s %s with a personal token → %d %s", route.method, route.path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// A passkey sign-in is one more device: listed with its browser, and closing it
+// shuts it out while the passkey stays.
+func TestADeviceThatEnteredWithAPasskeyIsListedAndCanBeClosed(t *testing.T) {
+	f := desktopSetup(t)
+	ana := f.accessOf(t, "ana", anaPassword)
+	a := newAuthenticator(t, "u-ana")
+	f.addPasskey(t, ana, anaPassword, a, "laptop")
+	c := f.ceremony(t, "passkey/options", "{}", "")
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/passkey/login", strings.NewReader(answer(c, a.get(t, c.challenge))))
+	req.Header.Set("User-Agent", firefoxLinux)
+	login := httptest.NewRecorder()
+	f.r.ServeHTTP(login, req)
+	entered := sessionOf(t, login)
+
+	rec := f.send(t, http.MethodGet, "sessions", "", entered.AccessToken)
+	var out domain.APIResponse[[]domain.DeviceSession]
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	var id string
+	for _, s := range out.Data {
+		if s.Current && s.Kind == domain.SessionKindWeb && s.DeviceName == "Firefox" {
+			id = s.ID
+		}
+	}
+	if id == "" {
+		t.Fatalf("the passkey session is not listed as web: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := f.send(t, http.MethodDelete, "sessions/"+id, "", ana); rec.Code != http.StatusOK {
+		t.Fatalf("close → %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := f.send(t, http.MethodGet, "passkeys", "", entered.AccessToken); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("the closed device still sees the passkeys: %d", rec.Code)
+	}
+	if got := len(f.passkeys(t, ana)); got != 1 {
+		t.Fatalf("closing a device removed passkeys: %d", got)
+	}
+}

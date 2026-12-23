@@ -45,7 +45,7 @@ func conPush(t *testing.T, db *gorm.DB, user string) *pushFalso {
 	t.Cleanup(func() { service.SetPush(nil) })
 	req := domain.PushSubscribeRequest{Endpoint: "https://fcm.googleapis.com/fcm/send/" + user}
 	req.Keys.P256dh, req.Keys.Auth = "p", "a"
-	if err := p.Subscribe(user, "", req); err != nil {
+	if err := p.Subscribe(user, "", "", req); err != nil {
 		t.Fatal(err)
 	}
 	return fake

@@ -609,6 +609,10 @@ var patWritable = []struct {
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/servers/[^/]+/provisioning-requests/[^/]+/reverify$`), domain.ScopeServersManage},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/organizations/[^/]+/server-templates/?$`), domain.ScopeServersManage},
 	{http.MethodPut, regexp.MustCompile(`^/api/v1/organizations/[^/]+/server-templates/[^/]+$`), domain.ScopeServersManage},
+	// Playbook packages: publishing a version proposes content, it runs
+	// nothing; running it keeps asking for a rehearsal and a person.
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/organizations/[^/]+/provisioning-packages/?$`), domain.ScopeServersManage},
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/organizations/[^/]+/provisioning-packages/[^/]+/versions$`), domain.ScopeServersManage},
 	// Compartir una página fuera de la organización, y cerrar el enlace. Con su
 	// propio permiso: ver ScopeDocsShare. Listar —los de una página o los de
 	// toda la organización (`GET /organizations/{id}/doc-shares`,

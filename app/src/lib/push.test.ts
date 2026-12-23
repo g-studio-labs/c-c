@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const { get, post, del } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), del: vi.fn() }));
 vi.mock("@/lib/api", () => ({ api: { get, post, delete: del } }));
 
-const { enablePush, disablePush, keyToBytes, pushActiveHere } = await import("./push");
+const { enablePush, disablePush, renewPush, keyToBytes, pushActiveHere } = await import("./push");
 
 const sub = {
   endpoint: "https://push.example/abc?x=1",
@@ -95,5 +95,60 @@ describe("la campana en este dispositivo", () => {
     );
     expect(sub.unsubscribe).toHaveBeenCalled();
     expect(pushActiveHere()).toBe(false);
+  });
+});
+
+// The server records which session subscribed, so closing that device stops its
+// pushes; a subscription from before has to be sent again to say so.
+describe("renewing the subscription", () => {
+  const sent = () => expect(post).toHaveBeenCalledWith("/api/v1/notifications/push/subscriptions", sub.toJSON(), true);
+
+  beforeEach(() => post.mockResolvedValue({ success: true }));
+
+  it("sends the browser subscription again when notifications are on here", async () => {
+    localStorage.setItem("cac-push-active", "1");
+    await renewPush("u-ana");
+    sent();
+    expect(pushManager.subscribe).not.toHaveBeenCalled();
+  });
+
+  it("does nothing when they were never turned on here", async () => {
+    await renewPush("u-ana");
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("never hands the subscription of one person to the next one", async () => {
+    localStorage.setItem("cac-push-active", "1");
+    await renewPush("u-ana");
+    post.mockClear();
+    await renewPush("u-bea");
+    expect(post).not.toHaveBeenCalled();
+    await renewPush("u-ana");
+    sent();
+  });
+
+  it("turning them on again forgets who had them before", async () => {
+    localStorage.setItem("cac-push-active", "1");
+    await renewPush("u-ana");
+    get.mockResolvedValue({ success: true, data: { key: "AQID" } });
+    await enablePush();
+    post.mockClear();
+    await renewPush("u-bea");
+    sent();
+  });
+
+  it("a refusal does not make the browser the person's", async () => {
+    localStorage.setItem("cac-push-active", "1");
+    post.mockResolvedValueOnce({ success: false, error: "push-not-yours" });
+    await renewPush("u-bea");
+    post.mockClear();
+    await renewPush("u-ana");
+    sent();
+  });
+
+  it("never fails the app that calls it", async () => {
+    localStorage.setItem("cac-push-active", "1");
+    (navigator.serviceWorker as { getRegistration: unknown }).getRegistration = () => Promise.reject(new Error("offline"));
+    await expect(renewPush("u-ana")).resolves.toBeUndefined();
   });
 });
