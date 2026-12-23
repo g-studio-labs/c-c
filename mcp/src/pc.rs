@@ -11,7 +11,7 @@
 use std::collections::HashSet;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -91,12 +91,16 @@ fn marker_file() -> Option<PathBuf> {
 pub fn store(credential: &PcCredential) -> Result<Stored, String> {
     let text = serde_json::to_string(credential).map_err(|e| e.to_string())?;
     let file = fallback_file().ok_or("no home folder to keep the computer's access in")?;
-    if let Some(entry) = entry() {
-        if entry.set_password(&text).is_ok() {
+    store_in(&text, entry(), &file, marker_file())
+}
+
+fn store_in(text: &str, keychain: Option<keyring::Entry>, file: &Path, marker: Option<PathBuf>) -> Result<Stored, String> {
+    if let Some(entry) = keychain {
+        if entry.set_password(text).is_ok() {
             // A file that stays would win over this newer access: then write it there too.
-            if std::fs::remove_file(&file).map_or_else(|e| e.kind() == io::ErrorKind::NotFound, |()| true) {
-                if let Some(marker) = marker_file() {
-                    let _ = write_private(&marker, "");
+            if std::fs::remove_file(file).map_or_else(|e| e.kind() == io::ErrorKind::NotFound, |()| true) {
+                if let Some(marker) = &marker {
+                    let _ = write_private(marker, "");
                 }
                 return Ok(Stored::Keychain);
             }
@@ -104,19 +108,39 @@ pub fn store(credential: &PcCredential) -> Result<Stored, String> {
             let _ = entry.delete_credential();
         }
     }
-    write_private(&file, &text).map_err(|e| format!("could not save the computer's access: {e}"))?;
-    if let Some(marker) = marker_file() {
+    write_private(file, text).map_err(|e| format!("could not save the computer's access: {e}"))?;
+    if let Some(marker) = marker {
         let _ = std::fs::remove_file(marker);
     }
     Ok(Stored::File)
 }
 
+/// Why it cannot be known whether this computer is linked. The desktop app
+/// words each case in the reader's language; `Display` is what `cac-mcp` says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoadError {
+    File(String),
+    Keychain(String),
+    /// What was read is not an access; the path is where the file would be.
+    Damaged(PathBuf),
+}
+
+impl std::fmt::Display for LoadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LoadError::File(e) => write!(f, "could not read the computer's access file: {e}"),
+            LoadError::Keychain(e) => write!(f, "could not read the system keychain: {e}"),
+            LoadError::Damaged(file) => write!(f, "the computer's access is damaged; use «Conectar esta PC» in the cac desktop app to remove it, or delete {}", file.display()),
+        }
+    }
+}
+
 /// The file wins: one is only there when the keychain would not take the newest
 /// access, so whatever the keychain still holds is older.
-fn kept(file: io::Result<String>, keychain: impl FnOnce() -> keyring::Result<String>, in_keychain: bool) -> Result<Option<String>, String> {
+fn kept(file: io::Result<String>, keychain: impl FnOnce() -> keyring::Result<String>, in_keychain: bool) -> Result<Option<String>, LoadError> {
     match file {
         Ok(text) => return Ok(Some(text)),
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(format!("could not read the computer's access file: {e}")),
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(LoadError::File(e.to_string())),
         Err(_) => {}
     }
     match keychain() {
@@ -124,7 +148,7 @@ fn kept(file: io::Result<String>, keychain: impl FnOnce() -> keyring::Result<Str
         Err(keyring::Error::NoEntry) => Ok(None),
         // A machine with no keychain at all fails here too: that is only a
         // problem if the access was put in one.
-        Err(e) if in_keychain => Err(format!("could not read the system keychain: {e}")),
+        Err(e) if in_keychain => Err(LoadError::Keychain(e.to_string())),
         Err(_) => Ok(None),
     }
 }
@@ -132,15 +156,15 @@ fn kept(file: io::Result<String>, keychain: impl FnOnce() -> keyring::Result<Str
 /// The kept access. `Ok(None)` is «not linked»; `Err`, that it cannot be known,
 /// and then nobody should connect again: that would cut every listener. Blocks,
 /// like `store`.
-pub fn load() -> Result<Option<PcCredential>, String> {
-    let file = fallback_file().ok_or("no home folder to read the computer's access from")?;
+pub fn load() -> Result<Option<PcCredential>, LoadError> {
+    let file = fallback_file().ok_or_else(|| LoadError::File("no home folder".into()))?;
     let keychain = || match override_file() {
         Some(_) => Err(keyring::Error::NoEntry),
         None => keyring::Entry::new(SERVICE, ACCOUNT).and_then(|entry| entry.get_password()),
     };
     let in_keychain = override_file().is_none() && marker_file().is_some_and(|marker| marker.exists());
     let Some(text) = kept(std::fs::read_to_string(&file), keychain, in_keychain)? else { return Ok(None) };
-    serde_json::from_str(&text).map(Some).map_err(|_| format!("the computer's access is damaged; delete {} to connect again", file.display()))
+    serde_json::from_str(&text).map(Some).map_err(|_| LoadError::Damaged(file))
 }
 
 pub fn forget() {
@@ -305,13 +329,24 @@ async fn back_off(failures: &mut u32, error: &str) {
     tokio::time::sleep(Duration::from_secs(u64::from((*failures).min(6)) * 5)).await;
 }
 
+/// An answer lost on the way leaves the session id held by a key we never got,
+/// until the server stops counting it as alive (45 s).
+const LOST_REGISTRATION_HOLDS: Duration = Duration::from_secs(75);
+
 async fn register_until_reached(api: &Api, o: &Options, out: &mut dyn Write) -> Result<String, String> {
     let mut failures = 0;
+    let mut lost: Option<Instant> = None;
     loop {
         match register(api, o).await {
             Ok(Ok(key)) => return Ok(key),
+            Ok(Err(refused)) if refused.code == "session-in-use" && lost.is_some_and(|at| at.elapsed() < LOST_REGISTRATION_HOLDS) => {
+                back_off(&mut failures, "the session id is still held by the attempt that got no answer").await;
+            }
             Ok(Err(refused)) => return Err(give_up(&refused, out)),
-            Err(Failed::Unreachable(e)) if !o.once => back_off(&mut failures, &e).await,
+            Err(Failed::Unreachable(e)) if !o.once => {
+                lost = Some(Instant::now());
+                back_off(&mut failures, &e).await;
+            }
             Err(Failed::Unreachable(e) | Failed::Local(e)) => return Err(e),
         }
     }
@@ -494,5 +529,18 @@ mod tests {
         assert_eq!(kept(absent(), locked, false), Ok(None), "a machine with no keychain could never connect");
         assert_eq!(kept(absent(), || Err(keyring::Error::NoEntry), true), Ok(None));
         assert!(kept(Err(io::ErrorKind::PermissionDenied.into()), || Ok("older".into()), false).is_err());
+    }
+
+    #[test]
+    fn an_access_saved_in_the_keychain_leaves_no_older_file_behind() {
+        let dir = std::env::temp_dir().join(format!("cac-pc-store-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, marker) = (dir.join("linked-pc.json"), dir.join("linked-pc.keychain"));
+        std::fs::write(&file, "older").unwrap();
+        let mock = keyring::Entry::new_with_credential(Box::new(keyring::mock::MockCredential::default()));
+        assert_eq!(store_in("newer", Some(mock), &file, Some(marker.clone())), Ok(Stored::Keychain));
+        assert!(!file.exists(), "the older file would win over the keychain");
+        assert!(marker.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -1759,6 +1759,11 @@
     "removeZip": "Quitar ZIP"
   },
   "pc": {
+    "linkedAt": "Vinculado el {{date}}",
+    "keychainUnreadable": "No se pudo leer el llavero del sistema. Desbloquéalo y reintenta.",
+    "fileUnreadable": "No se pudo leer el archivo donde está el acceso de esta computadora.",
+    "damaged": "El acceso guardado está dañado. Bórralo para volver a conectar esta computadora.",
+    "forget": "Borrar el acceso dañado",
     "why": "Sirve para escribirle desde tu teléfono a las sesiones de Claude de esta computadora.",
     "loading": "Comprobando si esta computadora ya está conectada…",
     "checkFailed": "No se pudo comprobar si esta computadora ya está conectada.",

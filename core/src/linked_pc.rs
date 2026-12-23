@@ -38,6 +38,9 @@ pub struct PcLinkState {
 pub struct PcPhone {
     pub id: String,
     pub device_name: String,
+    /// RFC 3339; what tells apart two phones with the same name.
+    #[serde(default)]
+    pub linked_at: String,
 }
 
 /// The access of a machine that just connected: it goes to its keychain.

@@ -1759,6 +1759,11 @@
     "removeZip": "Remove ZIP"
   },
   "pc": {
+    "linkedAt": "Linked {{date}}",
+    "keychainUnreadable": "Could not read the system keychain. Unlock it and try again.",
+    "fileUnreadable": "Could not read the file that keeps this computer's access.",
+    "damaged": "The saved access is damaged. Delete it to connect this computer again.",
+    "forget": "Delete the damaged access",
     "why": "Write from your phone to the Claude sessions on this computer.",
     "loading": "Checking whether this computer is already connected…",
     "checkFailed": "Could not check whether this computer is already connected.",
