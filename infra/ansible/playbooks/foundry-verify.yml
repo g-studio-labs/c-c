@@ -219,7 +219,8 @@
         stdin: |
           set -euo pipefail
           name=verify-pg-$$
-          docker run -d --rm --name "$name" -e POSTGRES_PASSWORD=verify-only {{ foundry_verify_image }} >/dev/null
+          pgpass=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+          docker run -d --rm --name "$name" -e POSTGRES_PASSWORD="$pgpass" {{ foundry_verify_image }} >/dev/null
           trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
           for _ in $(seq 60); do docker exec "$name" pg_isready -U postgres -q && break; sleep 1; done
           echo "select=$(docker exec "$name" psql -U postgres -tAc 'select 1')"

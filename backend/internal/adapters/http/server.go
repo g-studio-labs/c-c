@@ -59,7 +59,10 @@ func InitServerRoutesWith(db *gorm.DB, r *chi.Mux, bus *events.Hub, gh *service.
 
 	// La config de cada servidor y las plantillas de la org viven en cac; el
 	// repo de Ansible sólo tiene los playbooks. Ver domain/server_config.go.
-	configSvc := service.NewServerConfigService(repository.NewServerConfigRepository(db), repository.NewServerRepository(db))
+	packageRepo := repository.NewProvisioningPackageRepository(db)
+	packageH := handler.NewProvisioningPackageHandler(service.NewProvisioningPackageService(packageRepo))
+	configSvc := service.NewServerConfigService(repository.NewServerConfigRepository(db), repository.NewServerRepository(db)).
+		WithPackages(packageRepo)
 	configH := handler.NewServerConfigHandler(svc, configSvc)
 	provH := handler.NewProvisioningHandler(svc, service.NewProvisioningService(provRepo).WithConfigs(configSvc))
 
@@ -150,6 +153,17 @@ func InitServerRoutesWith(db *gorm.DB, r *chi.Mux, bus *events.Hub, gh *service.
 		r.Post("/", configH.CreateTemplate)
 		r.Get("/{tplId}", configH.Template)
 		r.Put("/{tplId}", configH.SaveTemplate)
+	})
+
+	// The organization's playbook packages (docs/integrations/provisioning.md).
+	r.Route("/api/v1/organizations/{id}/provisioning-packages", func(r chi.Router) {
+		r.Use(middleware.AuthMiddleware)
+		r.Get("/", packageH.List)
+		r.Post("/", packageH.Create)
+		r.Get("/{pkgId}", packageH.Get)
+		r.Post("/{pkgId}/versions", packageH.Publish)
+		r.Get("/{pkgId}/versions/{seq}", packageH.Version)
+		r.Get("/{pkgId}/versions/{seq}/archive", packageH.Download)
 	})
 
 	// El aviso del CI de un servicio: su propia llave, fuera del JWT. Ver
