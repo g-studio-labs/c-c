@@ -208,10 +208,11 @@ pub fn error_key(error: &ApiError, fallback_key: &str) -> String {
 /// Los rechazos de una variable traen cuál en la frase del servidor. Sólo se
 /// copia algo con la forma de un nombre.
 fn refused_variable<'a>(code: &str, message: &'a str) -> Option<&'a str> {
-    if !matches!(code, "ansible-var-not-allowed" | "bad-ansible-value" | "template-in-vars") {
+    if !matches!(code, "ansible-var-not-allowed" | "bad-ansible-value" | "template-in-vars" | "secret-in-vars") {
         return None;
     }
     let name = message.strip_prefix("Invalid configuration: variable ")?;
+    let name = name.strip_suffix(" must be an op:// reference, not a value").unwrap_or(name);
     let plain = (1..=64).contains(&name.len()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     plain.then_some(name)
 }

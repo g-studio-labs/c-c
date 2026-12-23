@@ -670,6 +670,14 @@ impl Render for ConfigPanel {
         let draft = config_body(&self.template_id, &self.vars.read(cx).value(), &self.rows(cx), "");
         let current = provision.config.as_ref().and_then(|c| c.current.as_ref());
         let dirty = draft.as_ref().is_ok_and(|body| config_changed(body, current));
+        let exposed = match (provision.pinned(), manifest.as_ref()) {
+            (Some(_), Some(manifest)) => cac_core::exposed_secrets(manifest, &self.vars.read(cx).value()),
+            _ => Vec::new(),
+        };
+        let secret_in_vars = (!exposed.is_empty()).then(|| {
+            let text = cac_core::text_with(locale(cx), "common:serverConfig.secretVar", &[("names", &exposed.join(", "))]);
+            div().id("provision-config-secret").aria_label(text.clone()).text_xs().text_color(danger).child(text).test_support()
+        });
         let problem = draft.as_ref().err().map(|problem| div().id("provision-config-problem").text_xs().text_color(danger).child(tr(cx, problem.key())).test_support());
         let others: Vec<Server> = state.servers.iter().filter(|s| s.id != server.id && s.org_id == server.org_id).cloned().collect();
         let copy = (editable && !others.is_empty()).then(|| {
@@ -731,6 +739,7 @@ impl Render for ConfigPanel {
                     .child(div().leading_xs().child(tr(cx, "common:serverConfig.vars")))
                     .child(Textarea::new(&self.vars).disabled(!editable))
                     .child(div().text_xs().text_color(muted).child(tr(cx, "common:serverConfig.noSecretsInVars")))
+                    .children(secret_in_vars)
                     .test_support(),
             )
             .child(secrets)
@@ -753,7 +762,7 @@ impl Render for ConfigPanel {
                         .primary()
                         .small()
                         .label(tr(cx, "common:serverConfig.saveVersion"))
-                        .disabled(self.busy || !dirty)
+                        .disabled(self.busy || !dirty || !exposed.is_empty())
                         .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                 )
             })

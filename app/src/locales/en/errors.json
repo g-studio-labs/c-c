@@ -128,7 +128,7 @@
   "room-empty": "There's nobody in this call yet.",
   "rotation-needs-deploy": "Secrets are only rotated on a service that cac deploys.",
   "same-password": "The new password has to differ from the current one.",
-  "secret-in-vars": "That looks like a secret: secrets go as a 1Password reference, never as a variable.",
+  "secret-in-vars": "That looks like a secret: it goes as a 1Password reference (op://…), never as a variable.",
   "self-delete": "You can't delete yourself.",
   "server-template-name-taken": "There's already a template with that name.",
   "server-template-not-found": "That template doesn't exist in this organization.",

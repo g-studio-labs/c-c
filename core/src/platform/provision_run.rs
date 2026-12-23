@@ -137,6 +137,8 @@ pub struct ProvisionOutput {
     pub running: bool,
     /// El motor ya lanzó: se puede parar.
     pub cancellable: bool,
+    /// Se está bajando el paquete e instalando lo suyo.
+    pub preparing: bool,
     pub lines: Vec<LogLine>,
     pub ended: Option<RunEnd>,
     pub exit_code: Option<i32>,
@@ -275,12 +277,14 @@ impl Source {
 impl Platform {
     /// Baja la versión fijada y la deja lista para correr.
     async fn package_source(&self, engine: &Arc<dyn AnsibleEngine>, server: &Server, pinned: &PinnedPackage) -> Result<Source, ProvisionError> {
+        self.edit_output(|out| out.output.preparing = true);
         let download = self.core.download_package(&server.org_id, &pinned.id, pinned.seq).await?;
         let (preparing, files, hash) = (engine.clone(), download.files.to_string(), pinned.hash.clone());
         let dir = tokio::task::spawn_blocking(move || preparing.prepare_package(&files, &hash, &download.archive))
             .await
             .map_err(|error| ProvisionError::Engine(error.to_string()))?
             .map_err(ProvisionError::Engine)?;
+        self.edit_output(|out| out.output.preparing = false);
         let mut source = Source { dir, project: pinned.name.clone(), manifest: AnsibleManifest::default(), package_hash: Some(pinned.hash.clone()), copy: Some(engine.clone()) };
         source.manifest = engine.manifest(&source.dir).map_err(ProvisionError::Engine)?;
         Ok(source)
@@ -730,6 +734,12 @@ impl Platform {
     pub async fn run_grant(&self, engine: Arc<dyn AnsibleEngine>, request_id: &str) -> Result<(), ProvisionError> {
         let (server, provision) = self.runnable()?;
         let request = provision.request(request_id).cloned().ok_or(ProvisionError::RequestGone)?;
+        // Antes de bajar nada: lo que falta ya se sabe.
+        if request.status != "verifying" {
+            if let Some(gaps) = provision.missing_for(&request) {
+                return Err(ProvisionError::MissingVars([gaps.vars, gaps.secrets].concat().join(", ")));
+            }
+        }
         let _busy = self.begin_run(&server, &request.playbook, RunKind::Grant)?;
         // La config con la que se aprobó dice de dónde se corre.
         let raw: Value = self.core.get(&format!("/api/v1/servers/{}/config/effective?seq={}", server.id, request.config_seq)).await?;

@@ -461,17 +461,12 @@ impl ProvisionView {
                         names.push(name.clone());
                     }
                 }
-                names.join(", ")
+                names
             };
             if declared.is_some_and(|d| d.failed) {
                 return Some(cac_core::text(language, "common:provisionSource.manifestFailed"));
             }
-            let missing = [("common:provision.missingVars", gaps(|g| &g.vars)), ("common:provision.missingSecrets", gaps(|g| &g.secrets))]
-                .into_iter()
-                .filter(|(_, names)| !names.is_empty())
-                .map(|(key, names)| cac_core::text_with(language, key, &[("names", &names)]))
-                .collect::<Vec<_>>()
-                .join(" ");
+            let missing = cac_core::missing_phrase(language, &gaps(|g| &g.vars), &gaps(|g| &g.secrets));
             if !missing.is_empty() {
                 Some(missing)
             } else if !provision.effective.as_ref().is_some_and(|e| e.config_seq > 0) {
@@ -498,7 +493,8 @@ impl ProvisionView {
         let id = chosen.map(|playbook| playbook.id.clone());
         let (run_server, run_provision) = (server.clone(), provision.clone());
         let rehearsing = state.provision_output.as_ref().is_some_and(|out| out.running && out.kind == cac_core::RunKind::Rehearse);
-        let label = tr(cx, if rehearsing { "common:provision.rehearsing" } else if busy { "common:provision.running" } else { "common:provision.rehearse" });
+        let preparing = state.provision_output.as_ref().is_some_and(|out| out.running && out.preparing);
+        let label = tr(cx, if preparing { "common:provisionSource.preparing" } else if rehearsing { "common:provision.rehearsing" } else if busy { "common:provision.running" } else { "common:provision.rehearse" });
         let whole = (template.len() > 1).then(|| {
             let (server, provision, ids) = (server.clone(), provision.clone(), template.clone());
             Button::new("provision-rehearse-template").outline().small().label(tr(cx, "common:provision.rehearseTemplate")).disabled(template_why.is_some()).on_click(cx.listener(move |this, _, window, cx| {
@@ -796,6 +792,9 @@ impl ProvisionView {
             .gap_1()
             .child(div().flex().items_center().gap_2().child(div().font_weight(FontWeight::MEDIUM).leading_sm().child(tr(cx, "common:provision.output"))).children(ended))
             .children(error)
+            .when(output.is_some_and(|out| out.running && out.preparing), |column| {
+                column.children(["common:provisionSource.preparingOutput", "common:provisionSource.serverUntouched"].map(|key| div().leading_xs().child(tr(cx, key))))
+            })
             .child(self.logs.render("provision-output", &lines, tr(cx, "common:provision.noOutput"), mono))
             .into_any_element()
     }

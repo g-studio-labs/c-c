@@ -428,6 +428,11 @@ fn a_secret_var_without_from_is_read_from_its_reference() {
     let effective = |refs: serde_json::Value| serde_json::json!({ "opRefs": refs, "connection": { "name": "s", "host": "127.0.0.1", "sshPort": 22, "sshUser": "ops" } });
     let missing = crate::ansible::manifest_gaps(&manifest, "site", &effective(serde_json::json!({}))).unwrap();
     assert_eq!((missing.vars.len(), missing.secrets.as_slice()), (0, ["ADMIN_PASSWORD".to_string()].as_slice()));
+    let mut plain = effective(serde_json::json!({}));
+    plain["vars"] = serde_json::json!({ "admin_password": "made-up" });
+    let (spec, gaps) = crate::ansible::plan_run("", &manifest, "site", &plain).unwrap();
+    assert_eq!(gaps.secrets, ["ADMIN_PASSWORD".to_string()]);
+    assert!(spec.vars.iter().all(|v| v.value.as_deref() != Some("made-up")) && !format!("{spec:?}").contains("made-up"), "a plain secret reached the run");
     let (spec, gaps) = crate::ansible::plan_run("", &manifest, "site", &effective(serde_json::json!({ "ADMIN_PASSWORD": "op://v/i/f" }))).unwrap();
     assert!(gaps.secrets.is_empty());
     assert_eq!(spec.vars.iter().map(|v| (v.name.as_str(), v.from.as_deref(), v.secret)).collect::<Vec<_>>(), [("admin_password", Some("op://v/i/f"), true)]);

@@ -149,10 +149,13 @@ impl RequestsPanel {
         });
     }
 
-    fn reject(&mut self, request: &ProvisioningRequest, cx: &mut Context<Self>) {
+    fn reject(&mut self, request: &ProvisioningRequest, server: &Server, window: &mut Window, cx: &mut Context<Self>) {
         let note = self.decisions.get(&request.id).map(|d| d.note.read(cx).value().to_string()).unwrap_or_default();
         let id = request.id.clone();
-        self.work(cx, move |core| Box::pin(async move { core.platform().decide_request(&id, false, &note, "", false).await }), Some("common:provisionRequests.rejected"));
+        let title = cac_core::text_with(locale(cx), "common:provisionRequests.rejectTitle", &[("playbook", &request.playbook), ("server", &server.name)]);
+        self.ask(PromptLevel::Warning, title, tr(cx, "common:provisionRequests.rejectBody"), tr(cx, "common:provisionRequests.reject"), window, cx, move |this, cx| {
+            this.work(cx, move |core| Box::pin(async move { core.platform().decide_request(&id, false, &note, "", false).await }), Some("common:provisionRequests.rejected"));
+        });
     }
 
     fn discard(&mut self, request: &ProvisioningRequest, window: &mut Window, cx: &mut Context<Self>) {
@@ -357,6 +360,11 @@ impl RequestsPanel {
             let (copied_id, shown_id) = (request.id.clone(), cac_core::text_with(locale(cx), "common:provisionRequests.requestId", &[("id", &request.id)]));
             let until = request.grant_expires_at.as_deref().and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok()).map(|at| at.with_timezone(&chrono::Local).format("%H:%M").to_string());
             let (copied, target, run_provision, run_server) = (command.clone(), request.clone(), provision.clone(), server.clone());
+            let missing = provision.missing_for(request).map(|gaps| cac_core::missing_phrase(locale(cx), &gaps.vars, &gaps.secrets));
+            let stop = blocker.is_some() || self.busy || missing.is_some();
+            if let Some(why) = missing {
+                column = column.child(div().id(SharedString::from(format!("request-missing-{}", request.id))).aria_label(why.clone()).text_xs().text_color(warning).child(why).test_support());
+            }
             column = column.child(
                 div()
                     .flex()
@@ -384,7 +392,7 @@ impl RequestsPanel {
                             .items_center()
                             .gap_1()
                             .child(div().id(SharedString::from(format!("request-command-{id}"))).aria_label(command.clone()).flex_1().min_w_0().px_1p5().py_1().rounded(px(4.)).bg(theme.muted).font_family(mono.clone()).text_xs().child(command).test_support())
-                            .child(Button::new(SharedString::from(format!("request-run-{id}"))).primary().xsmall().label(tr(cx, "common:provisionRequests.runNow")).disabled(blocker.is_some() || self.busy).on_click(cx.listener(move |this, _, window, cx| this.run(&target, &run_provision, &run_server, window, cx))))
+                            .child(Button::new(SharedString::from(format!("request-run-{id}"))).primary().xsmall().label(tr(cx, "common:provisionRequests.runNow")).disabled(stop).on_click(cx.listener(move |this, _, window, cx| this.run(&target, &run_provision, &run_server, window, cx))))
                             .child(Button::new(SharedString::from(format!("request-copy-{id}"))).ghost().xsmall().icon(Icon::new(Lucide::Copy)).tooltip(tr(cx, "common:provisionRequests.copy")).on_click(cx.listener(move |this, _, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
                                 this.line = Some((tr(cx, "common:provisionRequests.copied"), false));
@@ -444,7 +452,7 @@ impl RequestsPanel {
         let id = request.id.clone();
         let typed = decision.typed.read(cx).value().to_string();
         let ready = !self.busy && can_approve(request, &server.name, &typed, decision.acknowledged);
-        let (approving, rejecting, server_copy) = (request.clone(), request.clone(), server.clone());
+        let (approving, rejecting, server_copy, rejecting_server) = (request.clone(), request.clone(), server.clone(), server.clone());
         let acknowledging = id.clone();
         div()
             .flex()
@@ -472,7 +480,7 @@ impl RequestsPanel {
                     .flex()
                     .gap_2()
                     .child(Button::new(SharedString::from(format!("request-approve-{id}"))).primary().xsmall().label(tr(cx, "common:provisionRequests.approve")).disabled(!ready).on_click(cx.listener(move |this, _, window, cx| this.approve(&approving, &server_copy, window, cx))))
-                    .child(Button::new(SharedString::from(format!("request-reject-{id}"))).outline().xsmall().label(tr(cx, "common:provisionRequests.reject")).disabled(self.busy).on_click(cx.listener(move |this, _, _, cx| this.reject(&rejecting, cx)))),
+                    .child(Button::new(SharedString::from(format!("request-reject-{id}"))).outline().xsmall().label(tr(cx, "common:provisionRequests.reject")).disabled(self.busy).on_click(cx.listener(move |this, _, window, cx| this.reject(&rejecting, &rejecting_server, window, cx)))),
             )
             .when(!can_approve(request, &server.name, &typed, decision.acknowledged), |column| {
                 column.child(div().id(SharedString::from(format!("request-why-{id}"))).text_xs().text_color(cx.theme().muted_foreground).child(tr(cx, "common:provisionRequests.approveBlocked")).test_support())

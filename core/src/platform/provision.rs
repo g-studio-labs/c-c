@@ -888,6 +888,14 @@ pub fn config_changed(body: &Value, current: Option<&ServerConfigVersion>) -> bo
     drafted != now
 }
 
+/// Las variables que el paquete declara secretas y que el texto trae con su
+/// valor: el servidor las rechaza, y se dice antes de guardar.
+pub fn exposed_secrets(manifest: &AnsibleManifest, vars_text: &str) -> Vec<String> {
+    let Ok(Value::Object(vars)) = serde_json::from_str::<Value>(vars_text) else { return Vec::new() };
+    let secret = |name: &str| manifest.playbooks.iter().flat_map(|p| &p.vars).any(|v| v.name == name && (v.secret || v.from.is_some()));
+    vars.iter().filter(|(name, value)| !value.is_null() && value.as_str() != Some("") && secret(name)).map(|(name, _)| name.clone()).collect()
+}
+
 /// Las filas, más una vacía por cada secreto que pide la plantilla y no está.
 pub fn with_required(rows: &[SecretRef], requires: &[String]) -> Vec<SecretRef> {
     let mut out = rows.to_vec();
@@ -1030,6 +1038,17 @@ impl ProvisionState {
 
     pub fn pinned(&self) -> Option<&PinnedPackage> {
         self.effective.as_ref()?.package.as_ref()
+    }
+
+    /// Lo que le falta a la config con la que se aprobó un pedido, cuando es la
+    /// de ahora y sale de un paquete.
+    pub fn missing_for(&self, request: &ProvisioningRequest) -> Option<PlanGaps> {
+        let current = self.pinned().zip(self.effective.as_ref()).zip(self.declared.as_ref());
+        let ((pinned, effective), declared) = current?;
+        if declared.hash != pinned.hash || effective.config_seq != request.config_seq {
+            return None;
+        }
+        declared.gaps.get(&request.playbook).filter(|gaps| !gaps.vars.is_empty() || !gaps.secrets.is_empty()).cloned()
     }
 
     /// Los playbooks de la versión **fijada**, no de la más nueva.
@@ -1189,6 +1208,16 @@ fn engine_phrase(locale: Locale, message: &str) -> String {
         Some(path) => text_with(locale, "common:provision.notAFolder", &[("path", path)]),
         None => message.to_string(),
     }
+}
+
+/// Lo que le falta a una config para correr, con sus nombres.
+pub fn missing_phrase(locale: Locale, vars: &[String], secrets: &[String]) -> String {
+    [("common:provision.missingVars", vars), ("common:provision.missingSecrets", secrets)]
+        .into_iter()
+        .filter(|(_, names)| !names.is_empty())
+        .map(|(key, names)| text_with(locale, key, &[("names", &names.join(", "))]))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Un fallo de Provisioning, dicho para quien lo lee.

@@ -29,7 +29,7 @@ fn manifest() -> AnsibleManifest {
         "version": 2,
         "playbooks": [
             { "id": "swarm", "file": "swarm.yml", "name": "Swarm", "risk": "change", "verify": "swarm-check", "become": true, "becomePasswordFrom": "OPS_PASSWORD",
-              "vars": [ { "name": "domain", "required": true }, { "name": "traefik_version", "default": "3.1" } ] },
+              "vars": [ { "name": "domain", "required": true }, { "name": "traefik_version", "default": "3.1" }, { "name": "api_token", "from": "API_TOKEN" }, { "name": "admin_password", "secret": true } ] },
             { "id": "swarm-check", "file": "swarm-check.yml", "name": "Comprobar swarm", "risk": "read" },
         ]
     }))
@@ -346,7 +346,7 @@ fn a_new_template_comes_from_the_chosen_stages(cx: &mut TestAppContext) {
     click(window, "template-save", cx);
     wait_until(cx, "crea", |_| writes(&server).iter().any(|(_, route, _)| route.contains("server-templates")));
     let body = writes(&server).into_iter().find(|(_, route, _)| route.contains("server-templates")).and_then(|(_, _, body)| body).unwrap();
-    assert_eq!((body["name"].clone(), body["playbooks"].clone(), body["vars"].clone(), body["requires"].clone(), body["perServer"].clone()), (json!("Nueva"), json!(["swarm"]), json!({ "traefik_version": "3.1" }), json!(["OPS_PASSWORD"]), json!(["OPS_PASSWORD"])));
+    assert_eq!((body["name"].clone(), body["playbooks"].clone(), body["vars"].clone(), body["requires"].clone(), body["perServer"].clone()), (json!("Nueva"), json!(["swarm"]), json!({ "traefik_version": "3.1" }), json!(["API_TOKEN", "OPS_PASSWORD"]), json!(["OPS_PASSWORD"])));
     wait_until(cx, "se cierra", |cx| !on_screen(window, "template-dialog", cx));
     cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
 }
@@ -634,7 +634,7 @@ fn approved_for(package_hash: &str) -> serde_json::Value {
 #[gpui_kit::test]
 fn an_approved_request_runs_only_on_the_package_it_was_approved_for(cx: &mut TestAppContext) {
     for (hash, runs) in [("h2", true), ("other", false)] {
-        let (server, window, engine) = open_provision("member", json!([approved_for(hash)]), true, pinned_package, cx);
+        let (server, window, engine) = open_provision("member", json!([approved_for(hash)]), true, pinned_package_with_its_vars, cx);
         server.mount(Mock::given(method("GET")).and(path("/api/v1/servers/s1/config/effective")).and(wiremock::matchers::query_param("seq", "4")).respond_with(ok(json!({
             "serverId": "s1", "configSeq": 4, "connection": { "name": "pixel-vps", "host": "h", "sshPort": 22, "sshUser": "deploy" },
             "package": { "id": "p1", "name": "infra", "seq": 2, "hash": "h2" }
@@ -764,4 +764,59 @@ fn a_version_is_pinned_only_after_confirming_and_the_examples_ask_for_nothing(cx
     cx.simulate_prompt_answer("Cancelar");
     cx.run_until_parked();
     assert!(writes(&server).is_empty(), "{:?}", writes(&server));
+}
+
+/// Roturas que atrapa: guardar en claro lo que el paquete declara secreto,
+/// venga el nombre con `secret` o con `from`.
+#[gpui_kit::test]
+fn a_value_for_a_secret_variable_of_the_package_cannot_be_saved(cx: &mut TestAppContext) {
+    for name in ["api_token", "admin_password"] {
+        let (server, window, _) = open_provision("admin", json!([]), true, |server| {
+            let version = json!({ "id": "v4", "seq": 4, "vars": { name: "made-up" }, "opRefs": {}, "source": "app", "createdByName": "Ana", "createdAt": "2026-11-20T10:00:00Z" });
+            server.mount(Mock::given(method("GET")).and(path("/api/v1/servers/s1/config")).respond_with(ok(json!({ "current": version, "versions": [version] }))).with_priority(1));
+            pinned_package(server);
+        }, cx);
+        wait_until(cx, "dice que es secreta", |cx| on_screen(window, "provision-config-secret", cx));
+        assert!(label(window, "provision-config-secret", cx).contains(name));
+        reveal(window, "server-body", "provision-secret-ref-0", cx);
+        click(window, "provision-secret-ref-0", cx);
+        type_text(window, "op://v/i/f", cx);
+        cx.run_until_parked();
+        reveal(window, "server-body", "provision-config-save", cx);
+        click(window, "provision-config-save", cx);
+        cx.run_until_parked();
+        assert!(!writes(&server).iter().any(|(verb, _, _)| verb == "PUT"), "guardó el valor de una secreta");
+        cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+    }
+}
+
+/// Roturas que atrapa: ofrecer «Correr ahora» sin lo obligatorio, o bajar el
+/// paquete antes de mirarlo.
+#[gpui_kit::test]
+fn run_now_checks_the_variables_before_downloading_the_package(cx: &mut TestAppContext) {
+    let (server, window, engine) = open_provision("member", json!([approved_for("h2")]), true, pinned_package, cx);
+    wait_until(cx, "dice qué falta", |cx| on_screen(window, "request-missing-r1", cx));
+    reveal(window, "server-body", "request-run-r1", cx);
+    click(window, "request-run-r1", cx);
+    cx.run_until_parked();
+    assert!(cx.pending_prompt().is_none());
+    assert!(engine.prepared.lock().unwrap().is_empty() && writes(&server).is_empty());
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
+/// Rotura que atrapa: rechazar un pedido sin preguntar.
+#[gpui_kit::test]
+fn rejecting_a_request_asks_first(cx: &mut TestAppContext) {
+    let (server, window, _) = open_provision("admin", json!([request_row("r1", "change", "awaiting_approval", json!([]))]), true, |_| {}, cx);
+    server.mount(Mock::given(method("POST")).and(path("/api/v1/servers/s1/provisioning-requests/r1/decision")).respond_with(ok(request_row("r1", "change", "rejected", json!([])))));
+    wait_until(cx, "llega la bandeja", |cx| on_screen(window, "request-reject-r1", cx));
+    reveal(window, "server-body", "request-reject-r1", cx);
+    click(window, "request-reject-r1", cx);
+    cx.simulate_prompt_answer("Cancelar");
+    cx.run_until_parked();
+    assert!(writes(&server).is_empty(), "{:?}", writes(&server));
+    click(window, "request-reject-r1", cx);
+    cx.simulate_prompt_answer("Rechazar");
+    wait_until(cx, "rechaza", |_| server.hits("/api/v1/servers/s1/provisioning-requests/r1/decision") == 1);
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
 }
