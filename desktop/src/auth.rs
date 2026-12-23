@@ -141,6 +141,7 @@ pub struct SignIn {
     op: OpStep,
     /// Why 1Password filled nothing.
     op_problem: Option<String>,
+    /// The password field holds what 1Password put there, untouched.
     op_filled: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -156,7 +157,7 @@ impl SignIn {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 match this.forgot {
                     None => this.submit(window, cx),
-                    Some(Forgot::Asking) => this.ask_for_link(cx),
+                    Some(Forgot::Asking) => this.ask_for_link(window, cx),
                     Some(Forgot::Sent) => {}
                 }
             }
@@ -164,6 +165,14 @@ impl SignIn {
         let subscriptions = vec![
             cx.subscribe_in(&username, window, on_enter),
             cx.subscribe_in(&password, window, on_enter),
+            // Only the person's typing gets here (`set_value` says nothing):
+            // from then on the password is theirs, not 1Password's.
+            cx.subscribe_in(&password, window, |this: &mut Self, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) && this.op_filled {
+                    this.op_filled = false;
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&forgot_login, window, on_enter),
         ];
         username.update(cx, |state, cx| state.focus(window, cx));
@@ -177,7 +186,7 @@ impl SignIn {
         (self.username.read(cx).value().to_string(), self.password.read(cx).value().to_string())
     }
 
-    fn submit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
@@ -198,7 +207,7 @@ impl SignIn {
         cx.notify();
 
         let answer = Backend::ask(cx, move |core| async move { core.login(&username, &password).await.map(|_| ()) });
-        self.when_answered(answer, "common:misc.authFailed", |_| {}, cx);
+        self.when_answered(answer, "common:misc.authFailed", |_| {}, window, cx);
     }
 
     /// Abre la entrada de la web, donde el gestor de contraseñas rellena, y
@@ -309,6 +318,14 @@ impl SignIn {
             )
     }
 
+    /// Takes back the password 1Password put, so it does not sit in the field
+    /// after it failed or was given up on. One typed by hand stays.
+    fn forget_filled(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.op_filled) {
+            self.password.update(cx, |state, cx| state.set_value("", window, cx));
+        }
+    }
+
     fn leave_one_password(&mut self) {
         self.op = OpStep::Idle;
         self.op_problem = None;
@@ -341,6 +358,8 @@ impl SignIn {
                         let key = match error {
                             OpError::Refused => "common:account.onePasswordRefused",
                             OpError::Unavailable => "common:account.onePasswordOff",
+                            OpError::Locked => "common:account.onePasswordLocked",
+                            OpError::Offline => "common:account.onePasswordOffline",
                             OpError::TimedOut => "common:account.onePasswordTimeout",
                             OpError::Failed => "common:account.onePasswordFailed",
                         };
@@ -360,7 +379,8 @@ impl SignIn {
         if self.busy || matches!(self.op, OpStep::Waiting { .. }) {
             return;
         }
-        self.op_filled = false;
+        // A second go starts clean: cancelling or refusing it leaves nothing.
+        self.forget_filled(window, cx);
         self.ask_one_password(window, cx, |op, cancelled| op.accounts(cancelled), |this, mut accounts, window, cx| {
             if accounts.len() == 1 {
                 this.search_account(accounts.remove(0), window, cx);
@@ -374,7 +394,7 @@ impl SignIn {
         let asked = account.clone();
         self.ask_one_password(window, cx, move |op, cancelled| op.logins(&asked, cancelled), |this, mut logins, window, cx| match logins.len() {
             0 => {
-                let host = cx.global::<OnePassword>().host().to_string();
+                let host = cx.global::<OnePassword>().server().to_string();
                 this.op_problem = Some(cac_core::text_with(locale(cx), "common:account.onePasswordNone", &[("host", &host)]));
             }
             1 => this.take_login(account, logins.remove(0), window, cx),
@@ -470,7 +490,7 @@ impl SignIn {
         cx.notify();
     }
 
-    fn ask_for_link(&mut self, cx: &mut Context<Self>) {
+    fn ask_for_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let login = self.forgot_login.read(cx).value().to_string();
         if self.busy || login.trim().is_empty() {
             return;
@@ -481,7 +501,7 @@ impl SignIn {
 
         let language = locale(cx);
         let answer = Backend::ask(cx, move |core| async move { core.forgot_password(&login, language).await });
-        self.when_answered(answer, "errors:account-failed", |this| this.forgot = Some(Forgot::Sent), cx);
+        self.when_answered(answer, "errors:account-failed", |this| this.forgot = Some(Forgot::Sent), window, cx);
     }
 
     /// Espera lo que diga el core y lo deja en pantalla.
@@ -490,15 +510,19 @@ impl SignIn {
         answer: tokio::sync::oneshot::Receiver<Result<(), ApiError>>,
         fallback_key: &'static str,
         on_ok: impl FnOnce(&mut Self) + 'static,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let Ok(result) = answer.await else { return };
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match result {
                     Ok(()) => on_ok(this),
-                    Err(error) => this.error = Some(error_text(cx, &error, fallback_key)),
+                    Err(error) => {
+                        this.forget_filled(window, cx);
+                        this.error = Some(error_text(cx, &error, fallback_key));
+                    }
                 }
                 cx.notify();
             })
@@ -612,7 +636,7 @@ impl SignIn {
                     .loading(self.busy)
                     .disabled(self.busy || empty)
                     .label(tr(cx, "common:account.forgotSend"))
-                    .on_click(cx.listener(|this, _, _, cx| this.ask_for_link(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_for_link(window, cx))),
             );
         }
         form.child(
@@ -1233,14 +1257,20 @@ mod tests {
 
     #[cfg(unix)]
     mod one_password {
-        use super::{click, fill, open, press, shown, wait_until, FakeServer, SignIn};
+        use super::{click, fill, open, press, refusal, shown, wait_until, FakeServer, SignIn};
+        use wiremock::matchers::{method, path};
+        use wiremock::Mock;
         use crate::onepassword::fake::FakeOp;
         use crate::onepassword::OnePassword;
         use crate::system::Os;
-        use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+        use gpui_kit::test::TestWindowExt;
+        use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext};
         use std::time::Duration;
 
-        const SAVED: &str = "http://127.0.0.1/app/login";
+        /// The address a login for that fake server is saved with.
+        fn saved(server: &FakeServer) -> String {
+            format!("http://127.0.0.1:{}/app/login", server.port())
+        }
 
         /// The screen with that `op` installed, against the fake server (whose
         /// host is 127.0.0.1).
@@ -1290,8 +1320,9 @@ mod tests {
         #[gpui_kit::test]
         fn one_login_fills_both_fields_and_does_not_sign_in(cx: &mut TestAppContext) {
             let fake = FakeOp::new();
-            fake.accounts(&["ana@example.com"]).items(&[("i1", "ana", SAVED)]).secret("i1", "ana", "s3cret-of-ana");
+            fake.accounts(&["ana@example.com"]).secret("i1", "ana", "s3cret-of-ana");
             let (server, window, view) = screen(cx, &fake, None);
+            fake.items(&[("i1", "ana", &saved(&server))]);
 
             click(window, cx, "sign-in-op");
             filled(cx, &view);
@@ -1310,10 +1341,9 @@ mod tests {
         #[gpui_kit::test]
         fn several_logins_wait_for_a_choice(cx: &mut TestAppContext) {
             let fake = FakeOp::new();
-            fake.accounts(&["ana@example.com"])
-                .items(&[("i1", "ana", SAVED), ("i2", "admin", SAVED)])
-                .secret("i2", "admin", "s3cret-of-admin");
-            let (_server, window, view) = screen(cx, &fake, None);
+            fake.accounts(&["ana@example.com"]).secret("i2", "admin", "s3cret-of-admin");
+            let (server, window, view) = screen(cx, &fake, None);
+            fake.items(&[("i1", "ana", &saved(&server)), ("i2", "admin", &saved(&server))]);
 
             click(window, cx, "sign-in-op");
             wait_until(cx, "the logins are listed", |cx| shown(window, cx, "sign-in-op-login-1"));
@@ -1330,8 +1360,9 @@ mod tests {
         #[gpui_kit::test]
         fn several_accounts_wait_for_a_choice(cx: &mut TestAppContext) {
             let fake = FakeOp::new();
-            fake.accounts(&["ana@example.com", "ana@work.example.com"]).items(&[("i1", "ana", SAVED)]).secret("i1", "ana", "s3cret-of-ana");
-            let (_server, window, view) = screen(cx, &fake, None);
+            fake.accounts(&["ana@example.com", "ana@work.example.com"]).secret("i1", "ana", "s3cret-of-ana");
+            let (server, window, view) = screen(cx, &fake, None);
+            fake.items(&[("i1", "ana", &saved(&server))]);
 
             click(window, cx, "sign-in-op");
             wait_until(cx, "the accounts are listed", |cx| shown(window, cx, "sign-in-op-account-1"));
@@ -1349,11 +1380,12 @@ mod tests {
         fn no_login_for_this_host_says_what_to_do(cx: &mut TestAppContext) {
             let fake = FakeOp::new();
             fake.accounts(&["ana@example.com"]).items(&[("i1", "ana", "https://127.0.0.1.evil.com/login")]);
-            let (_server, window, view) = screen(cx, &fake, None);
+            let (server, window, view) = screen(cx, &fake, None);
 
             click(window, cx, "sign-in-op");
             let said = problem(cx, &view);
-            assert_eq!(said, cac_core::text_with(cac_core::Locale::Es, "common:account.onePasswordNone", &[("host", "127.0.0.1")]));
+            let host = format!("127.0.0.1:{}", server.port());
+            assert_eq!(said, cac_core::text_with(cac_core::Locale::Es, "common:account.onePasswordNone", &[("host", &host)]));
             assert!(shown(window, cx, "sign-in-op-error"));
             assert_eq!(typed(cx, &view), (String::new(), String::new()));
             assert!(!fake.calls().iter().any(|call| call.starts_with("item get")));
@@ -1383,8 +1415,9 @@ mod tests {
         #[gpui_kit::test]
         fn an_item_without_a_password_fills_nothing(cx: &mut TestAppContext) {
             let fake = FakeOp::new();
-            fake.accounts(&["ana@example.com"]).items(&[("i1", "ana", SAVED)]).secret("i1", "ana", "");
-            let (_server, window, view) = screen(cx, &fake, None);
+            fake.accounts(&["ana@example.com"]).secret("i1", "ana", "");
+            let (server, window, view) = screen(cx, &fake, None);
+            fake.items(&[("i1", "ana", &saved(&server))]);
 
             click(window, cx, "sign-in-op");
             assert_eq!(problem(cx, &view), text("common:account.onePasswordEmpty"));
@@ -1412,14 +1445,14 @@ mod tests {
             fake.accounts(&["ana@example.com"]).file("accounts.sleep", "600");
             let (_server, window, view) = screen(cx, &fake, None);
 
-            fill(window, cx, &[("sign-in-username", "by-hand")]);
+            fill(window, cx, &[("sign-in-username", "by-hand"), ("sign-in-password", "typed-by-hand")]);
             click(window, cx, "sign-in-op");
             click(window, cx, "sign-in-op-cancel");
             cx.run_until_parked();
 
             assert!(!shown(window, cx, "sign-in-op-cancel"));
             assert!(shown(window, cx, "sign-in-op-hint"));
-            assert_eq!(typed(cx, &view), ("by-hand".into(), String::new()));
+            assert_eq!(typed(cx, &view), ("by-hand".into(), "typed-by-hand".into()));
             assert_eq!(cx.update(|cx| view.read(cx).op_problem.clone()), None);
         }
 
@@ -1430,8 +1463,9 @@ mod tests {
         #[gpui_kit::test]
         fn an_answer_that_arrives_after_cancelling_does_nothing(cx: &mut TestAppContext) {
             let fake = FakeOp::new();
-            fake.accounts(&["ana@example.com"]).items(&[("i1", "ana", SAVED)]).secret("i1", "ana", "s3cret-of-ana");
-            let (_server, window, view) = screen(cx, &fake, None);
+            fake.accounts(&["ana@example.com"]).secret("i1", "ana", "s3cret-of-ana");
+            let (server, window, view) = screen(cx, &fake, None);
+            fake.items(&[("i1", "ana", &saved(&server))]);
             cx.executor().allow_parking();
 
             // Nothing runs the interface's tasks until `run_until_parked`, so
@@ -1450,6 +1484,121 @@ mod tests {
             assert!(shown(window, cx, "sign-in-op-hint"));
             assert_eq!(typed(cx, &view), (String::new(), String::new()));
             assert_eq!(cx.update(|cx| view.read(cx).op_problem.clone()), None);
+        }
+
+        /// The screen with both fields filled by 1Password.
+        fn filled_screen(cx: &mut TestAppContext, fake: &FakeOp) -> (FakeServer, AnyWindowHandle, Entity<SignIn>) {
+            fake.accounts(&["ana@example.com"]).secret("i1", "ana", "s3cret-of-ana");
+            let (server, window, view) = screen(cx, fake, None);
+            fake.items(&[("i1", "ana", &saved(&server))]);
+            click(window, cx, "sign-in-op");
+            filled(cx, &view);
+            (server, window, view)
+        }
+
+        /// The password is gone, the user stays and nothing says it is ready.
+        fn assert_taken_back(window: AnyWindowHandle, cx: &mut TestAppContext, view: &Entity<SignIn>) {
+            assert_eq!(typed(cx, view), ("ana".into(), String::new()), "the password stayed in the field");
+            assert!(!shown(window, cx, "sign-in-op-filled"), "it still says it is ready");
+        }
+
+        /// Catches: leaving a password the server refused behind the eye button.
+        #[gpui_kit::test]
+        fn a_refused_sign_in_takes_the_filled_password_back(cx: &mut TestAppContext) {
+            let fake = FakeOp::new();
+            let (server, window, view) = filled_screen(cx, &fake);
+            server.mount(Mock::given(method("POST")).and(path("/api/v1/auth/login")).respond_with(refusal(401, "invalid-credentials")));
+
+            press(window, cx, "enter");
+            wait_until(cx, "the refusal shows", |cx| cx.update(|cx| view.read(cx).error.is_some()));
+
+            assert_taken_back(window, cx, &view);
+        }
+
+        /// Catches: the password of the first go surviving a second one that
+        /// the person cancels.
+        #[gpui_kit::test]
+        fn cancelling_a_second_go_takes_the_filled_password_back(cx: &mut TestAppContext) {
+            let fake = FakeOp::new();
+            let (_server, window, view) = filled_screen(cx, &fake);
+            fake.file("accounts.sleep", "600");
+
+            click(window, cx, "sign-in-op");
+            click(window, cx, "sign-in-op-cancel");
+            cx.run_until_parked();
+
+            assert_taken_back(window, cx, &view);
+        }
+
+        /// Catches: the same, when the second go is not approved.
+        #[gpui_kit::test]
+        fn a_refused_second_go_takes_the_filled_password_back(cx: &mut TestAppContext) {
+            let fake = FakeOp::new();
+            let (_server, window, view) = filled_screen(cx, &fake);
+            fake.file("list.err", "[ERROR] authorization prompt dismissed, please try again");
+
+            click(window, cx, "sign-in-op");
+            assert_eq!(problem(cx, &view), text("common:account.onePasswordRefused"));
+
+            assert_taken_back(window, cx, &view);
+        }
+
+        /// Catches: wiping a password the person corrected by hand.
+        #[gpui_kit::test]
+        fn a_password_edited_by_hand_is_not_taken_back(cx: &mut TestAppContext) {
+            let fake = FakeOp::new();
+            let (_server, window, view) = filled_screen(cx, &fake);
+            // The focus is on the password.
+            cx.update_window(window, |_, window, cx| window.input("!", cx)).unwrap();
+            cx.run_until_parked();
+            let edited = typed(cx, &view).1;
+            assert!(!shown(window, cx, "sign-in-op-filled"));
+            fake.file("accounts.sleep", "600");
+
+            click(window, cx, "sign-in-op");
+            click(window, cx, "sign-in-op-cancel");
+            cx.run_until_parked();
+
+            assert_eq!(typed(cx, &view).1, edited);
+            assert!(edited.contains('!'));
+        }
+
+        /// Waits for 1Password to be asked, does `leave`, and waits for `op`
+        /// to be gone.
+        #[cfg(target_os = "linux")]
+        fn assert_leaving_ends_op(cx: &mut TestAppContext, leave: &'static str) {
+            let fake = FakeOp::new();
+            fake.accounts(&["ana@example.com"]).file("accounts.sleep", "600");
+            let (_server, window, _view) = screen(cx, &fake, None);
+            fill(window, cx, &[("sign-in-username", "ana"), ("sign-in-password", "typed-by-hand")]);
+            click(window, cx, "sign-in-op");
+            wait_until(cx, "op is running", |_| fake.sleeping().is_some());
+            let process = std::path::PathBuf::from(format!("/proc/{}", fake.sleeping().unwrap()));
+            assert!(process.exists());
+
+            click(window, cx, leave);
+            wait_until(cx, "op is ended", |_| !process.exists());
+        }
+
+        /// Catches: «Cancel» that only hides the wait.
+        #[cfg(target_os = "linux")]
+        #[gpui_kit::test]
+        fn cancel_ends_op(cx: &mut TestAppContext) {
+            assert_leaving_ends_op(cx, "sign-in-op-cancel");
+        }
+
+        /// Catches: signing in by hand with 1Password still asking behind.
+        #[cfg(target_os = "linux")]
+        #[gpui_kit::test]
+        fn signing_in_by_hand_ends_op(cx: &mut TestAppContext) {
+            assert_leaving_ends_op(cx, "sign-in-submit");
+        }
+
+        /// Catches: going to the browser with 1Password still asking behind.
+        #[cfg(target_os = "linux")]
+        #[gpui_kit::test]
+        fn going_to_the_browser_ends_op(cx: &mut TestAppContext) {
+            assert_leaving_ends_op(cx, "sign-in-browser");
         }
     }
 }

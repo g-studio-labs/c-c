@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::Global;
 use serde_json::Value;
-use url::Url;
+use url::{Position, Url};
 
 use crate::system::Os;
 
@@ -30,6 +30,8 @@ pub enum OpError {
     Refused,
     /// The integration with the 1Password app is off, or the app does not answer.
     Unavailable,
+    Locked,
+    Offline,
     TimedOut,
     Failed,
 }
@@ -57,11 +59,13 @@ pub struct Credentials {
     pub password: String,
 }
 
-/// The `op` of this machine, and the only host it is asked about.
+/// The `op` of this machine, and the only server it is asked about.
 #[derive(Clone)]
 pub struct OnePassword {
     program: PathBuf,
-    host: String,
+    site: Site,
+    /// The server as it is said on screen: `host`, or `host:port` if unusual.
+    label: String,
     timeout: Duration,
 }
 
@@ -71,9 +75,11 @@ impl OnePassword {
     /// `None` when `op` is not installed, or the server address has no host to
     /// look for: then the screen offers nothing.
     pub fn find(os: Os, path: Option<OsString>, server_url: &str) -> Option<Self> {
-        let host = host_of(server_url)?;
+        let url = web_address(server_url)?;
+        let site = site_of(&url)?;
+        let label = url[Position::BeforeHost..Position::AfterPort].to_string();
         let program = find_program(os, path)?;
-        Some(Self { program, host, timeout: TIMEOUT })
+        Some(Self { program, site, label, timeout: TIMEOUT })
     }
 
     #[cfg(test)]
@@ -82,8 +88,8 @@ impl OnePassword {
         self
     }
 
-    pub fn host(&self) -> &str {
-        &self.host
+    pub fn server(&self) -> &str {
+        &self.label
     }
 
     pub fn accounts(&self, cancelled: &AtomicBool) -> Result<Vec<Account>, OpError> {
@@ -97,10 +103,10 @@ impl OnePassword {
         Ok(accounts)
     }
 
-    /// The logins of that account saved for exactly this server's host.
+    /// The logins of that account saved for exactly this server's host and port.
     pub fn logins(&self, account: &Account, cancelled: &AtomicBool) -> Result<Vec<LoginItem>, OpError> {
         let listed = self.run(&["item", "list", "--categories", "Login", "--format", "json", "--account", &account.id], cancelled)?;
-        Ok(listed.as_array().ok_or(OpError::Failed)?.iter().filter(|item| saved_for(item, &self.host)).filter_map(login_item).collect())
+        Ok(listed.as_array().ok_or(OpError::Failed)?.iter().filter(|item| saved_for(item, &self.site)).filter_map(login_item).collect())
     }
 
     /// Only the username and password fields of the chosen item.
@@ -195,12 +201,20 @@ fn command(program: &PathBuf, environment: impl Iterator<Item = OsString>) -> Co
 fn failure(stderr: &[u8]) -> OpError {
     let said = String::from_utf8_lossy(stderr).to_lowercase();
     let says = |marks: &[&str]| marks.iter().any(|mark| said.contains(mark));
-    if says(&["authorization timeout", "timed out"]) {
-        OpError::TimedOut
-    } else if says(&["dismissed", "authorization denied", "authorization prompt denied", "rejected"]) {
+    // The order matters: `op` wraps the cause in «connecting to desktop app»,
+    // and says «timed out» for an integration that is off.
+    if says(&["dismissed", "authorization denied", "authorization prompt denied", "rejected"]) {
         OpError::Refused
-    } else if says(&["no accounts configured", "not currently signed in", "not signed in", "connect to 1password", "connecting to desktop app", "desktop app integration"]) {
+    } else if says(&["authorization timeout"]) {
+        OpError::TimedOut
+    } else if says(&["app is locked"]) {
+        OpError::Locked
+    } else if says(&["connecting to desktop app", "connect to 1password app", "cli integration", "desktop app integration", "no accounts configured", "not signed in", "not currently signed in"]) {
         OpError::Unavailable
+    } else if says(&["no such host", "dial tcp", "network is unreachable"]) {
+        OpError::Offline
+    } else if says(&["timed out"]) {
+        OpError::TimedOut
     } else {
         OpError::Failed
     }
@@ -229,19 +243,25 @@ fn is_program(file: &std::path::Path) -> bool {
     found.is_file()
 }
 
-/// The host of a web address, as the URL parser reads it. Addresses saved
-/// without a scheme are `https`; other schemes have no host that counts.
-fn host_of(address: &str) -> Option<String> {
+/// A web address as the URL parser reads it. Addresses saved without a scheme
+/// are `https`; other schemes do not count.
+fn web_address(address: &str) -> Option<Url> {
     let address = address.trim();
     let url = if address.contains("://") { Url::parse(address) } else { Url::parse(&format!("https://{address}")) }.ok()?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return None;
-    }
-    url.host_str().map(str::to_string)
+    matches!(url.scheme(), "http" | "https").then_some(url)
 }
 
-fn saved_for(item: &Value, host: &str) -> bool {
-    item["urls"].as_array().is_some_and(|urls| urls.iter().filter_map(|url| url["href"].as_str()).any(|href| host_of(href).as_deref() == Some(host)))
+/// Host and port, the latter filled in from the scheme.
+type Site = (String, u16);
+
+fn site_of(url: &Url) -> Option<Site> {
+    Some((url.host_str()?.to_string(), url.port_or_known_default()?))
+}
+
+fn saved_for(item: &Value, site: &Site) -> bool {
+    item["urls"].as_array().is_some_and(|urls| {
+        urls.iter().filter_map(|url| url["href"].as_str()).any(|href| web_address(href).as_ref().and_then(site_of).as_ref() == Some(site))
+    })
 }
 
 fn account(listed: &Value) -> Option<Account> {
@@ -326,6 +346,11 @@ pub(crate) mod fake {
             )
         }
 
+        /// The process of the call that was told to sleep, once it is running.
+        pub(crate) fn sleeping(&self) -> Option<u32> {
+            std::fs::read_to_string(self.folder.join("pid")).ok()?.trim().parse().ok()
+        }
+
         /// The arguments of every call, one line each.
         pub(crate) fn calls(&self) -> Vec<String> {
             std::fs::read_to_string(self.folder.join("calls")).unwrap_or_default().lines().map(str::to_string).collect()
@@ -342,11 +367,12 @@ pub(crate) mod fake {
 #[cfg(all(test, unix))]
 mod tests {
     use std::ffi::{OsStr, OsString};
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
     use std::time::Duration;
 
     use super::fake::FakeOp;
-    use super::{command, failure, find_program, host_of, OnePassword, OpError};
+    use super::{command, failure, find_program, web_address, OnePassword, OpError};
     use crate::system::{Os, DEFAULT_SERVER};
 
     fn client(fake: &FakeOp) -> OnePassword {
@@ -366,7 +392,7 @@ mod tests {
     /// Catches: offering the password of cac to a look-alike site's item, or
     /// filling cac with the password saved for another site.
     #[test]
-    fn only_the_exact_host_matches() {
+    fn only_the_exact_host_and_port_match() {
         assert_eq!(
             matched(&[
                 "https://cac.guz-studio.dev.evil.com/login",
@@ -376,6 +402,8 @@ mod tests {
                 "https://evil.com/?next=https://cac.guz-studio.dev",
                 "https://cac.guz-studio.dev@evil.com",
                 "android://cac.guz-studio.dev",
+                "https://cac.guz-studio.dev:8443",
+                "http://cac.guz-studio.dev",
                 "",
             ]),
             Vec::<String>::new()
@@ -395,14 +423,16 @@ mod tests {
         std::fs::create_dir_all(&empty).unwrap();
         assert!(OnePassword::find(Os::Linux, Some(empty.into_os_string()), DEFAULT_SERVER).is_none());
         assert!(OnePassword::find(Os::Linux, None, DEFAULT_SERVER).is_none());
-        assert_eq!(find_program(Os::Linux, Some(OsString::from("."))), None);
+        // The fake `op` is right there, seen from the crate's folder.
+        assert!(std::path::Path::new("tests/fixtures/fake-op/op").is_file());
+        assert_eq!(find_program(Os::Linux, Some(OsString::from("tests/fixtures/fake-op"))), None);
         std::os::unix::fs::symlink("op", fake.folder.join("op.exe")).unwrap();
         // A file that cannot be run is not `op`.
         std::fs::write(fake.folder.join("empty").join("op"), "").unwrap();
         assert_eq!(find_program(Os::Linux, Some(fake.folder.join("empty").into_os_string())), None);
         assert_eq!(find_program(Os::Windows, Some(fake.folder.clone().into_os_string())), Some(fake.folder.join("op.exe")));
         assert_eq!(find_program(Os::Linux, Some(fake.folder.clone().into_os_string())), Some(fake.folder.join("op")));
-        assert_eq!(host_of("not a url at all"), None);
+        assert_eq!(web_address("not a url at all"), None);
     }
 
     /// Catches: `op` answering as a service account, a Connect server or a
@@ -452,6 +482,14 @@ mod tests {
             ("[ERROR] authorization prompt dismissed, please try again", OpError::Refused),
             ("[ERROR] authorization denied", OpError::Refused),
             ("[ERROR] authorization timeout", OpError::TimedOut),
+            ("[ERROR] connecting to desktop app: authorization timeout", OpError::TimedOut),
+            // As the installed `op` (2.41) words them.
+            ("[ERROR] connecting to desktop app timed out, make sure it is installed, running and CLI integration is enabled", OpError::Unavailable),
+            ("[ERROR] 1Password app is locked. Please open 1Password, unlock it with your password, and then try again", OpError::Locked),
+            ("[ERROR] no accounts configured in 1Password app", OpError::Unavailable),
+            ("[ERROR] account is not signed in", OpError::Unavailable),
+            ("[ERROR] Get \"https://team.example.com\": dial tcp: lookup team.example.com: no such host", OpError::Offline),
+            ("[ERROR] dial tcp 192.0.2.1:443: connect: network is unreachable", OpError::Offline),
             ("[ERROR] No accounts configured for use with 1Password CLI.", OpError::Unavailable),
             ("[ERROR] connecting to desktop app: cannot connect to 1Password app", OpError::Unavailable),
             ("[ERROR] account is not currently signed in", OpError::Unavailable),
@@ -462,18 +500,37 @@ mod tests {
         }
     }
 
-    /// Catches: waiting for ever on a prompt nobody answers, or leaving `op`
-    /// alive behind a screen that stopped waiting.
+    /// Catches: waiting for ever on a prompt nobody answers.
     #[test]
-    fn a_silent_op_is_cut_off_and_so_is_a_cancelled_one() {
+    fn a_silent_op_is_cut_off() {
         let fake = FakeOp::new();
         fake.accounts(&["ana@example.com"]).file("accounts.sleep", "600");
         let never = AtomicBool::new(false);
         assert_eq!(client(&fake).with_timeout(Duration::from_millis(300)).accounts(&never), Err(OpError::TimedOut));
+    }
 
-        let cancelled = AtomicBool::new(true);
-        // With the default timeout, only the cancellation can end this one.
-        assert_eq!(client(&fake).accounts(&cancelled), Err(OpError::TimedOut));
+    /// Catches: cancelling without looking, or without ending `op`, which
+    /// would leave 1Password's prompt open behind a screen that moved on.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn cancelling_ends_op_itself() {
+        let fake = FakeOp::new();
+        fake.accounts(&["ana@example.com"]).file("accounts.sleep", "600");
+        let client = client(&fake).with_timeout(Duration::from_secs(600));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let (send, done) = std::sync::mpsc::channel();
+        let flag = cancelled.clone();
+        std::thread::spawn(move || send.send(client.accounts(&flag)));
+        while fake.sleeping().is_none() {
+            std::thread::yield_now();
+        }
+        let process = std::path::PathBuf::from(format!("/proc/{}", fake.sleeping().unwrap()));
+        assert!(process.exists());
+
+        cancelled.store(true, Ordering::Relaxed);
+        // Only reached by a broken cancel: `op` would answer in ten minutes.
+        done.recv_timeout(Duration::from_secs(20)).expect("cancelling did not end the wait").unwrap_err();
+        assert!(!process.exists(), "op is still running");
     }
 
     /// Catches: treating the integration being off as «there is no login».

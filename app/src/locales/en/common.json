@@ -1478,6 +1478,8 @@
     "onePasswordEmpty": "That item has no username and password. Fill it in 1Password and try again.",
     "onePasswordRefused": "Not approved in 1Password. Try again and use your fingerprint.",
     "onePasswordOff": "1Password is not answering. Open it and turn on Settings › Developer › “Integrate with 1Password CLI” (on Linux, also Security › “Unlock using system authentication”).",
+    "onePasswordLocked": "1Password is locked. Unlock it and try again.",
+    "onePasswordOffline": "1Password could not connect. Check your internet connection and try again.",
     "onePasswordTimeout": "1Password did not answer in time. Try again.",
     "onePasswordFailed": "Could not read from 1Password. Try again.",
     "browserSignIn": "Sign in with a passkey (opens your browser)",

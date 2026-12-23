@@ -1478,6 +1478,8 @@
     "onePasswordEmpty": "Ese elemento no tiene usuario y contraseña. Complétalo en 1Password y vuelve a intentar.",
     "onePasswordRefused": "No se aprobó en 1Password. Vuelve a intentar y pon tu huella.",
     "onePasswordOff": "1Password no contesta. Ábrelo y enciende Ajustes › Desarrollador › «Integrar con 1Password CLI» (en Linux, también Seguridad › «Desbloquear con la autenticación del sistema»).",
+    "onePasswordLocked": "1Password está bloqueado. Desbloquéalo y vuelve a intentar.",
+    "onePasswordOffline": "1Password no pudo conectarse. Revisa tu conexión a internet y vuelve a intentar.",
     "onePasswordTimeout": "1Password no contestó a tiempo. Vuelve a intentar.",
     "onePasswordFailed": "No se pudo leer de 1Password. Vuelve a intentar.",
     "browserSignIn": "Entrar con passkey (se abre el navegador)",
