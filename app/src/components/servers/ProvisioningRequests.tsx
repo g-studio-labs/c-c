@@ -193,7 +193,7 @@ export default function ProvisioningRequests({
   );
 }
 
-function RequestRow({
+export function RequestRow({
   req,
   server,
   canDecide,

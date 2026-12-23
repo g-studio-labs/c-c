@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import AnsiToHtml from "ansi-to-html";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { homeDir } from "@tauri-apps/api/path";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -7,11 +6,9 @@ import { toast } from "sonner";
 import { FolderOpen, ListOrdered, Loader2, Play, Square } from "lucide-react";
 import { useT } from "@/lib/i18n";
 import { api } from "@/lib/api";
-import { desde } from "@/lib/desde";
 import { finalStatus, logTail, playRecap } from "@/lib/ansible";
 import { prefsOf, useProvisionStore } from "@/store/provision.store";
 import { useConfirm } from "@/components/ConfirmDialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -21,12 +18,13 @@ import type { APIResponse } from "@/types/auth";
 import type { AnsibleEvent, AnsibleManifest, AnsibleTools, InventoryHost, ProvisioningRun } from "@/types/ansible";
 import type { EffectiveConfig, PlanGaps, ProvisioningRequest, StartedRun } from "@/types/server-config";
 import { useServerContext } from "./ServerLayout";
-import ServerConfigPanel, { stableJson } from "./ServerConfigPanel";
+import ServerConfigPanel from "./ServerConfigPanel";
 import ProvisioningRequests from "@/components/servers/ProvisioningRequests";
 import { useOrgsStore } from "@/store/orgs.store";
 import PageGuide from "@/components/guide/PageGuide";
 import PackageSource, { usePackageVersions } from "@/components/servers/PackageSource";
 import { provisionGuide } from "@/components/servers/provision-guide";
+import { HistoryRow, PlaybookPicker, RunOutput } from "@/components/servers/provision-pieces";
 import type { PackageVersion, PinnedPackage } from "@/types/provisioning-package";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useAuthStore } from "@/store/auth.store";
@@ -49,13 +47,6 @@ type Ended = { status: "succeeded" | "failed" | "cancelled"; code: number | null
 
 const projectName = (dir: string) => dir.split("/").filter(Boolean).pop() ?? "";
 
-const VARIANTE: Record<ProvisioningRun["status"], "default" | "secondary" | "destructive" | "outline"> = {
-  running: "secondary",
-  succeeded: "default",
-  failed: "destructive",
-  cancelled: "outline",
-  interrupted: "outline",
-};
 
 /** Las variables extra escritas a mano, una `nombre=valor` por línea. */
 export function parseExtraVars(text: string): { vars: { name: string; value: string }[]; bad: string[] } {
@@ -111,7 +102,6 @@ export default function ServerProvision() {
   // Si quien mira está al final de la salida, la salida le sigue; si subió a
   // leer algo, se queda donde está.
   const following = useRef(true);
-  const converter = useMemo(() => new AnsiToHtml({ escapeXML: true }), []);
   const phone = useIsMobile();
   // Lo escrito en el campo de la carpeta, hasta que se da por bueno.
   const [dirDraft, setDirDraft] = useState<string | null>(null);
@@ -690,15 +680,7 @@ export default function ServerProvision() {
             <CardContent className="space-y-3 text-sm">
               {packagePlaybook ? (
                 <>
-                  <Picker
-                    aria-label={t("common:provision.playbook")}
-                    value={packagePlaybook.id}
-                    onChange={(v) => setPrefs(server.id, { playbookId: v })}
-                    options={packagePlaybooks.map((p) => ({ value: p.id, label: p.name }))}
-                    className="w-full"
-                  />
-                  {packagePlaybook.description && <p className="text-xs text-muted-foreground">{packagePlaybook.description}</p>}
-                  <p className="text-xs text-muted-foreground">{t(`common:provision.riskHelp.${packagePlaybook.risk}`)}</p>
+                  <PlaybookPicker playbooks={packagePlaybooks} chosen={packagePlaybook} onChange={(v) => setPrefs(server.id, { playbookId: v })} />
                 </>
               ) : (
                 <p className="text-xs text-muted-foreground">{t("common:provisionSource.noPlaybooks")}</p>
@@ -730,20 +712,14 @@ export default function ServerProvision() {
               <CardTitle className="text-sm font-medium">{t("common:provision.playbook")}</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3 text-sm">
-              <Picker
-                aria-label={t("common:provision.playbook")}
-                value={playbook.id}
+              <PlaybookPicker
+                playbooks={manifest.playbooks}
+                chosen={playbook}
                 onChange={(v) => {
                   setPrefs(server.id, { playbookId: v });
                   setValues({});
                 }}
-                options={manifest.playbooks.map((p) => ({ value: p.id, label: p.name }))}
-                className="w-full"
               />
-              {playbook.description && <p className="text-xs text-muted-foreground">{playbook.description}</p>}
-              {(playbook.risk === "read" || playbook.risk === "change" || playbook.risk === "destructive") && (
-                <p className="text-xs text-muted-foreground">{t(`common:provision.riskHelp.${playbook.risk}`)}</p>
-              )}
 
               {v2 ? (
                 <div className="space-y-2">
@@ -858,22 +834,16 @@ export default function ServerProvision() {
       <div className="min-w-0 space-y-4">
         {/* La salida se queda a la vista mientras se baja por la bandeja y el
             historial. */}
-        <pre
-          data-guide="output"
+        <RunOutput
           ref={log}
-          aria-label={t("common:provision.output")}
+          lines={lines}
+          data-guide="output"
           onScroll={(e) => {
             const el = e.currentTarget;
             following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
           }}
-          className="z-10 max-h-[28rem] min-h-40 overflow-auto rounded-md bg-zinc-900 p-3 font-mono text-xs whitespace-pre text-zinc-100 lg:sticky lg:top-0"
-        >
-          {lines.length === 0 ? (
-            <span className="text-zinc-400">{t("common:provision.noOutput")}</span>
-          ) : (
-            lines.map((l, i) => <div key={i} dangerouslySetInnerHTML={{ __html: converter.toHtml(l) }} />)
-          )}
-        </pre>
+          className="z-10 lg:sticky lg:top-0"
+        />
 
         <div data-guide="requests" className="space-y-1">
         <ProvisioningRequests
@@ -897,30 +867,7 @@ export default function ServerProvision() {
           ) : (
             <ul className="divide-y rounded-md border">
               {history.map((r) => (
-                <li key={r.id} className="space-y-1 px-3 py-2 text-sm">
-                  <div className="flex items-center gap-2">
-                    <Badge variant={VARIANTE[r.status] ?? "outline"}>{t(`common:provision.status.${r.status}`)}</Badge>
-                    <span className="font-mono text-xs">{r.playbook}</span>
-                    {r.target && <span className="text-xs text-muted-foreground">→ {r.target}</span>}
-                    {!!r.configSeq && (
-                      <button type="button" className="text-xs text-muted-foreground hover:underline" onClick={() => setOpenRun(openRun === r.id ? null : r.id)}>
-                        {t("common:provision.configVersion", { seq: r.configSeq })}
-                      </button>
-                    )}
-                    {r.source === "cli" && <Badge variant="outline">{t("common:provision.fromTerminal")}</Badge>}
-                    <span className="flex-1" />
-                    <span className="text-xs text-muted-foreground">
-                      {[r.startedByName, desde(r.startedAt)].filter(Boolean).join(" · ")}
-                    </span>
-                  </div>
-                  {r.status === "cancelled" && <p className="text-xs text-muted-foreground">{t("common:provision.cancelledHelp")}</p>}
-                  {r.summary && <pre className="overflow-x-auto font-mono text-[11px] text-muted-foreground">{r.summary}</pre>}
-                  {openRun === r.id && r.applied && (
-                    <pre className="max-h-64 overflow-auto rounded bg-muted p-2 font-mono text-[11px]" aria-label={t("common:provision.applied")}>
-                      {stableJson(r.applied)}
-                    </pre>
-                  )}
-                </li>
+                <HistoryRow key={r.id} run={r} open={openRun === r.id} onToggle={() => setOpenRun(openRun === r.id ? null : r.id)} />
               ))}
             </ul>
           )}

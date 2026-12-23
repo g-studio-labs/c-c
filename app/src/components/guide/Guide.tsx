@@ -1,14 +1,17 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useT } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 
 export interface GuideScreen {
   id: string;
   icon: LucideIcon;
   title: string;
   body: string;
+  /** El componente de verdad con datos de ejemplo, al lado del texto. */
+  example?: ReactNode;
 }
 
 /**
@@ -37,12 +40,23 @@ export default function Guide({ screens, onClose, onTour }: { screens: GuideScre
         </div>
         <div className="flex min-h-0 flex-1 flex-col overflow-auto px-6 py-4">
           {/* `key`: cada pantalla entra de nuevo; con movimiento reducido no se mueve nada. */}
-          <div key={screen.id} className="motion-page m-auto flex max-w-lg flex-col items-center gap-4 text-center">
-            <span className="rounded-full bg-muted p-4">
-              <Icon className="size-8" aria-hidden />
-            </span>
-            <DialogTitle className="text-2xl leading-tight font-semibold text-balance">{screen.title}</DialogTitle>
-            <DialogDescription className="text-base whitespace-pre-line text-pretty">{screen.body}</DialogDescription>
+          <div key={screen.id} className={cn("motion-page m-auto grid w-full items-center gap-8", screen.example ? "max-w-5xl md:grid-cols-2" : "max-w-lg")}>
+            <div className={cn("flex flex-col items-center gap-4 text-center", screen.example && "md:items-start md:text-left")}>
+              <span className="rounded-full bg-muted p-4">
+                <Icon className="size-8" aria-hidden />
+              </span>
+              <DialogTitle className="text-2xl leading-tight font-semibold text-balance">{screen.title}</DialogTitle>
+              <DialogDescription className="text-base whitespace-pre-line text-pretty">{screen.body}</DialogDescription>
+            </div>
+            {screen.example && (
+              <figure className="min-w-0 space-y-2 rounded-xl border border-dashed p-3">
+                <figcaption className="text-xs font-medium text-muted-foreground">{t("common:guide.example")}</figcaption>
+                {/* `inert`: se mira, no se pulsa ni se alcanza con el teclado. */}
+                <div inert className="pointer-events-none space-y-3 text-sm select-none">
+                  {screen.example}
+                </div>
+              </figure>
+            )}
           </div>
         </div>
         <div className="flex items-center justify-between gap-2 border-t bg-muted/50 p-4">

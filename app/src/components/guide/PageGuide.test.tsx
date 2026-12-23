@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import PageGuide from "./PageGuide";
 import { cardPosition } from "./Tour";
@@ -9,6 +9,9 @@ import { ListChecks } from "lucide-react";
 import i18next from "i18next";
 import "@/lib/i18n";
 import enCommon from "@/locales/en/common.json";
+
+// La tarjeta de pedido de los ejemplos pide confirmar, como en la pantalla.
+vi.mock("@/components/ConfirmDialog", () => ({ useConfirm: () => vi.fn() }));
 
 const screens = [
   { id: "a", icon: ListChecks, title: "First idea", body: "one" },
@@ -97,6 +100,23 @@ describe("provisioning guide content", () => {
     expect(phone.screens.map((s) => s.id)).toEqual(["what", "phone", "phoneApprove"]);
     expect(phone.steps.map((s) => s.target)).toEqual(["requests", "history"]);
     expect(phone.steps[0].body).toBe(enCommon.provisionGuide.tour.requests.phoneBody);
+  });
+
+  // Roturas que atrapa: un paso sin su componente, o un ejemplo que se deja
+  // pulsar (aprobaría o fijaría de mentira y hablaría con cac).
+  it("shows the real component of each step, labelled and inert", () => {
+    const { screens: list } = provisionGuide(t, false);
+    expect(list.every((s) => !!s.example)).toBe(true);
+    render(<PageGuide id="test" screens={list} steps={[]} blocked={false} />);
+    for (const id of ["choose", "rehearse", "approve"]) {
+      fireEvent.click(screen.getByRole("button", { name: g.next }));
+      const example = screen.getByText(g.example).nextElementSibling!;
+      expect(example.hasAttribute("inert")).toBe(true);
+      const shows = { choose: enCommon.provisionSource.pinned.replace("{{name}}", "infra").replace("{{seq}}", "2"), rehearse: "TASK [firewall]", approve: enCommon.provisionRequests.approve };
+      expect(example.textContent).toContain(shows[id as keyof typeof shows]);
+    }
+    fireEvent.click(screen.getByRole("button", { name: g.next }));
+    expect(screen.getByText(g.example).nextElementSibling!.textContent).toContain(g.sampleFailure);
   });
 
   it("has a written title and body for every screen and step, in both languages", async () => {

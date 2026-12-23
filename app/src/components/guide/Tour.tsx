@@ -82,18 +82,16 @@ export default function Tour({ steps, onClose }: { steps: TourStep[]; onClose: (
           </p>
           <DialogTitle>{step.title}</DialogTitle>
           <DialogDescription>{step.body}</DialogDescription>
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <Button variant="ghost" size="sm" onClick={onClose}>
               {t("common:guide.close")}
             </Button>
-            <div className="flex gap-2">
-              <Button variant="outline" size="sm" disabled={index === 0} onClick={() => setIndex(index - 1)}>
-                {t("common:guide.back")}
-              </Button>
-              <Button size="sm" autoFocus onClick={() => (last ? onClose() : setIndex(index + 1))}>
-                {t(last ? "common:guide.done" : "common:guide.next")}
-              </Button>
-            </div>
+            <Button variant="outline" size="sm" disabled={index === 0} onClick={() => setIndex(index - 1)}>
+              {t("common:guide.back")}
+            </Button>
+            <Button size="sm" autoFocus onClick={() => (last ? onClose() : setIndex(index + 1))}>
+              {t(last ? "common:guide.done" : "common:guide.next")}
+            </Button>
           </div>
         </DialogPrimitive.Popup>
       </DialogPortal>

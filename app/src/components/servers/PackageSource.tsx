@@ -40,16 +40,19 @@ export default function PackageSource({
   canEdit,
   busy,
   onChanged,
+  example,
 }: {
   server: { id: string; orgId: string; name: string };
   pinned: PinnedPackage | null;
   canEdit: boolean;
   busy: boolean;
   onChanged: () => void;
+  /** Para la guía: datos fijos en vez de leer los de la organización. */
+  example?: { packages: ProvisioningPackage[]; versions: PackageVersion[] };
 }) {
   const { t } = useT();
   const confirm = useConfirm();
-  const [packages, setPackages] = useState<ProvisioningPackage[] | null>(null);
+  const [packages, setPackages] = useState<ProvisioningPackage[] | null>(example?.packages ?? null);
   const [failed, setFailed] = useState(false);
   const [chosen, setChosen] = useState("");
   const [chosenSeq, setChosenSeq] = useState(0);
@@ -65,12 +68,15 @@ export default function PackageSource({
     }
   }, [server.orgId]);
 
+  const isExample = !!example;
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (!isExample) void load();
+  }, [load, isExample]);
 
   const packageId = chosen || pinned?.id || "";
-  const { versions, failed: versionsFailed } = usePackageVersions(server.orgId, packageId);
+  const read = usePackageVersions(server.orgId, example ? "" : packageId);
+  const versions = example?.versions ?? read.versions;
+  const versionsFailed = read.failed;
   const latest = versions?.[0]?.seq ?? packages?.find((p) => p.id === packageId)?.current?.seq ?? 0;
   const seq = chosenSeq || (packageId === pinned?.id ? pinned.seq : latest);
   const pinnedLatest = packages?.find((p) => p.id === pinned?.id)?.current?.seq ?? 0;

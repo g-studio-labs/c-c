@@ -1894,7 +1894,9 @@
     "close": "Cerrar",
     "show": "Enséñame en la pantalla",
     "step": "Paso {{current}} de {{total}}",
-    "blocked": "La guía espera a que termine la corrida."
+    "blocked": "La guía espera a que termine la corrida.",
+    "example": "Ejemplo",
+    "sampleFailure": "El puerto 80 ya está en uso."
   },
   "provisionGuide": {
     "what": {

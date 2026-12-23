@@ -1894,7 +1894,9 @@
     "close": "Close",
     "show": "Show me on the screen",
     "step": "Step {{current}} of {{total}}",
-    "blocked": "The guide waits until the run ends."
+    "blocked": "The guide waits until the run ends.",
+    "example": "Example",
+    "sampleFailure": "Port 80 is already in use."
   },
   "provisionGuide": {
     "what": {

@@ -1,6 +1,7 @@
 import { BadgeCheck, FlaskConical, ListChecks, ServerCog, Smartphone, Wrench } from "lucide-react";
 import type { GuideScreen } from "@/components/guide/Guide";
 import type { TourStep } from "@/components/guide/Tour";
+import { provisionExample } from "@/components/servers/provision-examples";
 import type { useT } from "@/lib/i18n";
 
 /** Las pantallas de Aprovisionar. En el teléfono no corre Ansible: sólo se enseña lo que ahí se puede. */
@@ -10,6 +11,7 @@ export function provisionGuide(t: ReturnType<typeof useT>["t"], phone: boolean):
     icon,
     title: t(`common:provisionGuide.${id}.title` as "common:provisionGuide.what.title"),
     body: t(`common:provisionGuide.${id}.body` as "common:provisionGuide.what.body"),
+    example: provisionExample(id),
   });
   const step = (target: string): TourStep => ({
     target,
