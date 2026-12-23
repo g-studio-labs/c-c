@@ -14,7 +14,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::provision::{json_object, AnsibleManifest, AnsibleTools, EffectiveConfig, InventoryHost, PlanGaps, ProjectInfo, ProvisionError, ProvisioningRequest, Risk};
+use super::provision::{json_object, AnsibleManifest, AnsibleTools, EffectiveConfig, InventoryHost, PinnedPackage, PlanGaps, ProjectInfo, ProvisionError, ProvisioningRequest, Risk};
 use super::{LogLine, Platform, Server};
 use crate::ansi::ansi_spans;
 
@@ -66,6 +66,12 @@ pub trait AnsibleEngine: Send + Sync {
     fn run_with_config(&self, project_dir: &str, playbook_id: &str, effective: &str, check: bool, sink: EngineSink) -> Result<String, String>;
     fn run_manual(&self, spec: ManualRun, sink: EngineSink) -> Result<String, String>;
     fn cancel(&self, run_id: &str) -> Result<(), String>;
+    /// Deja la copia comprobada de una versión de un paquete, con sus
+    /// dependencias, y contesta su carpeta. `files` es la lista del backend.
+    fn prepare_package(&self, _files: &str, _hash: &str, _archive: &[u8]) -> Result<String, String> {
+        Err("this engine cannot run from a package".into())
+    }
+    fn release_package(&self, _dir: &str) {}
     /// La salida de un ensayo como la evalúa cac (`domain.ProvisioningCheck`).
     fn check_report(&self, lines: &[String], exit_code: i32) -> Value;
 }
@@ -227,7 +233,52 @@ struct InFlight {
     backend_run_id: String,
 }
 
+/// De dónde se corre: la carpeta de esta máquina o la copia de un paquete,
+/// que se borra al soltarla.
+struct Source {
+    dir: String,
+    project: String,
+    manifest: AnsibleManifest,
+    package_hash: Option<String>,
+    copy: Option<Arc<dyn AnsibleEngine>>,
+}
+
+impl Drop for Source {
+    fn drop(&mut self) {
+        if let Some(engine) = &self.copy {
+            engine.release_package(&self.dir);
+        }
+    }
+}
+
+impl Source {
+    fn folder(dir: &str, manifest: AnsibleManifest) -> Source {
+        Source { dir: dir.to_string(), project: project_name(dir), manifest, package_hash: None, copy: None }
+    }
+
+    /// El informe de un ensayo dice qué paquete se ensayó.
+    fn stamped(&self, mut report: Value) -> Value {
+        if let Some(hash) = &self.package_hash {
+            report["packageHash"] = json!(hash);
+        }
+        report
+    }
+}
+
 impl Platform {
+    /// Baja la versión fijada y la deja lista para correr.
+    async fn package_source(&self, engine: &Arc<dyn AnsibleEngine>, server: &Server, pinned: &PinnedPackage) -> Result<Source, ProvisionError> {
+        let download = self.core.download_package(&server.org_id, &pinned.id, pinned.seq).await?;
+        let (preparing, files, hash) = (engine.clone(), download.files.to_string(), pinned.hash.clone());
+        let dir = tokio::task::spawn_blocking(move || preparing.prepare_package(&files, &hash, &download.archive))
+            .await
+            .map_err(|error| ProvisionError::Engine(error.to_string()))?
+            .map_err(ProvisionError::Engine)?;
+        let mut source = Source { dir, project: pinned.name.clone(), manifest: AnsibleManifest::default(), package_hash: Some(pinned.hash.clone()), copy: Some(engine.clone()) };
+        source.manifest = engine.manifest(&source.dir).map_err(ProvisionError::Engine)?;
+        Ok(source)
+    }
+
     fn provision_state(&self) -> Option<super::ProvisionState> {
         self.state().provision
     }
@@ -502,13 +553,19 @@ impl Platform {
         self.core.inner.storage.remove(IN_FLIGHT_KEY);
     }
 
-    fn v2_project(&self) -> Result<(Server, super::ProvisionState, AnsibleManifest), ProvisionError> {
+    /// Quien mira puede correr y hay un servidor abierto.
+    fn runnable(&self) -> Result<(Server, super::ProvisionState), ProvisionError> {
         if !self.provision_permissions().run {
             return Err(ProvisionError::ReadOnly);
         }
         let server = self.open().ok_or(ProvisionError::ServerGone)?;
         let provision = self.provision_state().filter(|p| p.server_id == server.id).ok_or(ProvisionError::ServerGone)?;
-        let manifest = provision.project.as_ref().and_then(|p| p.manifest.clone()).ok_or(ProvisionError::NoProject)?;
+        Ok((server, provision))
+    }
+
+    fn v2_project(&self) -> Result<(Server, super::ProvisionState, AnsibleManifest), ProvisionError> {
+        let (server, provision) = self.runnable()?;
+        let manifest = loaded_manifest(&provision)?;
         Ok((server, provision, manifest))
     }
 
@@ -521,15 +578,27 @@ impl Platform {
     /// Esta función no tiene camino para correr de verdad: el motor siempre
     /// recibe `check`.
     pub async fn rehearse(&self, engine: Arc<dyn AnsibleEngine>, playbook_ids: &[String]) -> Result<(), ProvisionError> {
-        let (server, provision, manifest) = self.v2_project()?;
+        let (server, provision) = self.runnable()?;
         let effective = provision.effective.clone().filter(|e| e.config_seq >= 1).ok_or(ProvisionError::NoConfig)?;
         let _busy = self.begin_run(&server, playbook_ids.first().map(String::as_str).unwrap_or_default(), RunKind::Rehearse)?;
-        let (dir, effective_json) = (provision.project_dir.clone(), effective.to_json());
+        let source = match &effective.package {
+            Some(pinned) => self.package_source(&engine, &server, pinned).await?,
+            None => Source::folder(&provision.project_dir, loaded_manifest(&provision)?),
+        };
+        let (dir, manifest, effective_json) = (source.dir.clone(), &source.manifest, effective.to_json());
         for id in playbook_ids {
             let playbook = manifest.playbook(id).ok_or(ProvisionError::NoProject)?;
             let risk = playbook.risk.as_deref().and_then(Risk::parse).ok_or_else(|| ProvisionError::NoRisk(id.clone()))?;
+            // Con paquete los huecos sólo se saben con la copia delante, y se
+            // miran antes de abrir la petición.
+            if source.package_hash.is_some() {
+                let gaps = engine.plan_gaps(&dir, id, &effective_json).map_err(ProvisionError::Engine)?;
+                if !gaps.is_empty() {
+                    return Err(ProvisionError::MissingVars(gaps.vars.into_iter().chain(gaps.secrets).collect::<Vec<_>>().join(", ")));
+                }
+            }
             let body = json!({
-                "playbook": id, "project": project_name(&dir), "risk": risk.as_str(),
+                "playbook": id, "project": source.project, "risk": risk.as_str(),
                 "verify": playbook.verify.clone().unwrap_or_default(), "rollback": playbook.rollback.clone().unwrap_or_default(),
                 "configSeq": effective.config_seq, "reason": "",
             });
@@ -544,7 +613,7 @@ impl Platform {
                     // El ensayo no arrancó: sin su informe, la petición se
                     // quedaba «ensayando» hasta caducar. Se cierra como ensayo
                     // fallido, con el porqué.
-                    let report = engine.check_report(std::slice::from_ref(&error), -1);
+                    let report = source.stamped(engine.check_report(std::slice::from_ref(&error), -1));
                     let _ = self.core.call_ok("PUT", &check, Some(report)).await;
                     self.reload_requests().await;
                     return Err(ProvisionError::Engine(error));
@@ -554,7 +623,7 @@ impl Platform {
             if end == RunEnd::Cancelled {
                 return Err(ProvisionError::Cancelled);
             }
-            let report = engine.check_report(&lines, code.unwrap_or(-1));
+            let report = source.stamped(engine.check_report(&lines, code.unwrap_or(-1)));
             self.core.call_ok("PUT", &check, Some(report)).await?;
             self.reload_requests().await;
             if code != Some(0) {
@@ -612,14 +681,23 @@ impl Platform {
     /// corre ésta. El riesgo aprobado tiene que seguir siendo el del
     /// manifiesto; si cambió, se pide otra vez. **Quien llama ya preguntó.**
     pub async fn run_grant(&self, engine: Arc<dyn AnsibleEngine>, request_id: &str) -> Result<(), ProvisionError> {
-        let (server, provision, manifest) = self.v2_project()?;
+        let (server, provision) = self.runnable()?;
         let request = provision.request(request_id).cloned().ok_or(ProvisionError::RequestGone)?;
-        let manifest = self.refresh_manifest_for_grant(&engine, &server.id, &provision.project_dir, manifest).await;
-        validate_grant_manifest(&manifest, &request, &provision.project_dir)?;
         let _busy = self.begin_run(&server, &request.playbook, RunKind::Grant)?;
+        // La config con la que se aprobó dice de dónde se corre.
         let raw: Value = self.core.get(&format!("/api/v1/servers/{}/config/effective?seq={}", server.id, request.config_seq)).await?;
         let effective: EffectiveConfig = serde_json::from_value(raw.clone()).map_err(|error| ProvisionError::Engine(error.to_string()))?;
-        let step = Grant { server: &server, manifest: &manifest, dir: &provision.project_dir, effective: &effective, effective_json: raw.to_string(), request: &request };
+        let source = match &effective.package {
+            Some(pinned) if pinned.hash != request.package_hash => return Err(ProvisionError::ApprovedOther),
+            Some(pinned) => self.package_source(&engine, &server, pinned).await?,
+            None => {
+                let manifest = self.refresh_manifest_for_grant(&engine, &server.id, &provision.project_dir, loaded_manifest(&provision)?).await;
+                Source::folder(&provision.project_dir, manifest)
+            }
+        };
+        // Antes de gastar la autorización: el riesgo del que se va a correr.
+        validate_grant_manifest(&source.manifest, &request, &source.dir)?;
+        let step = Grant { server: &server, source: &source, effective: &effective, effective_json: raw.to_string(), request: &request };
         let outcome = async {
             if request.status == "verifying" {
                 if !request.verify.is_empty() {
@@ -639,17 +717,20 @@ impl Platform {
     }
 
     async fn grant_step(&self, engine: &Arc<dyn AnsibleEngine>, grant: &Grant<'_>, playbook_id: &str) -> Result<RunEnd, ProvisionError> {
-        let mut var_names: Vec<String> = grant.manifest.playbook(playbook_id).map(|p| p.vars.iter().map(|v| v.name.clone()).collect()).unwrap_or_default();
+        let mut var_names: Vec<String> = grant.source.manifest.playbook(playbook_id).map(|p| p.vars.iter().map(|v| v.name.clone()).collect()).unwrap_or_default();
         var_names.extend(json_object(&grant.effective.vars).keys().cloned());
         var_names.sort();
         var_names.dedup();
-        let body = json!({
-            "kind": "playbook", "project": project_name(grant.dir),
+        let mut body = json!({
+            "kind": "playbook", "project": grant.source.project,
             // Con autorización, el backend la casa por el id del playbook.
             "playbook": playbook_id, "target": grant.effective.connection.name, "varNames": var_names,
             "configSeq": grant.request.config_seq, "requestId": grant.request.id,
         });
-        let (dir, id, effective) = (grant.dir.to_string(), playbook_id.to_string(), grant.effective_json.clone());
+        if let Some(hash) = &grant.source.package_hash {
+            body["packageHash"] = json!(hash);
+        }
+        let (dir, id, effective) = (grant.source.dir.clone(), playbook_id.to_string(), grant.effective_json.clone());
         let (end, _, _) = self.execute(engine, grant.server, Some(body), playbook_id, Vec::new(), move |engine, sink| engine.run_with_config(&dir, &id, &effective, false, sink)).await?;
         Ok(end)
     }
@@ -703,11 +784,14 @@ impl Platform {
 
 struct Grant<'a> {
     server: &'a Server,
-    manifest: &'a AnsibleManifest,
-    dir: &'a str,
+    source: &'a Source,
     effective: &'a EffectiveConfig,
     effective_json: String,
     request: &'a ProvisioningRequest,
+}
+
+fn loaded_manifest(provision: &super::ProvisionState) -> Result<AnsibleManifest, ProvisionError> {
+    provision.project.as_ref().and_then(|p| p.manifest.clone()).ok_or(ProvisionError::NoProject)
 }
 
 fn manifest_path(project_dir: &str) -> String {

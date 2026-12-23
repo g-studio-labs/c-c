@@ -39,6 +39,15 @@ impl AnsibleEngine for SystemEngine {
         Ok(PlanGaps { vars: gaps.vars, secrets: gaps.secrets })
     }
 
+    fn prepare_package(&self, files: &str, hash: &str, archive: &[u8]) -> Result<String, String> {
+        let files: Vec<cac_mcp::package::Entry> = serde_json::from_str(files).map_err(|error| format!("the package's file list: {error}"))?;
+        cac_mcp::package::prepare(&files, hash, archive)
+    }
+
+    fn release_package(&self, dir: &str) {
+        cac_mcp::package::release(dir)
+    }
+
     fn run_with_config(&self, project_dir: &str, playbook_id: &str, effective: &str, check: bool, sink: EngineSink) -> Result<String, String> {
         let effective = serde_json::from_str(effective).map_err(|error| error.to_string())?;
         engine::ansible_run_with_config(project_dir.to_string(), playbook_id.to_string(), effective, Some(check), to_engine(sink)).map(|started| started.run_id)

@@ -8,7 +8,7 @@
 //! El orden de las llamadas y lo que se apunta en cac son del core; aquí, las
 //! preguntas antes de tocar nada, los campos y la pintura.
 
-use cac_core::{provision_phrase, time_ago, ManualInputs, PlatformState, PlaybookInfo, ProvisionError, ProvisionRun, ProvisionState, ProvisioningPackage, RunEnd, Server};
+use cac_core::{provision_phrase, time_ago, ManualInputs, PackagePlaybook, PlatformState, PlaybookInfo, ProvisionError, ProvisionRun, ProvisionState, ProvisioningPackage, RunEnd, Server};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -48,6 +48,8 @@ pub struct ProvisionView {
     /// La ejecución del historial cuya config aplicada se mira.
     open_run: Option<String>,
     logs: LogBox,
+    /// La salida de ejemplo de la guía no comparte desplazamiento con la de verdad.
+    example_logs: LogBox,
     /// La config del servidor y la bandeja de peticiones, del servidor de
     /// esta vista (`servers.rs` la rehace al cambiar de servidor).
     config: Option<Entity<ConfigPanel>>,
@@ -96,7 +98,8 @@ impl ProvisionView {
             logs: LogBox::new(),
             config: None,
             requests: None,
-            guide: cx.new(|cx| PageGuide::new("provision", super::provision_guide::SCREENS, super::provision_guide::STEPS, cx)),
+            guide: guide_with_examples(cx),
+            example_logs: LogBox::new(),
             folder_open: None,
             chosen_package: None,
             chosen_seq: None,
@@ -211,11 +214,19 @@ impl ProvisionView {
     /// nada; lo aprueba un admin en la bandeja.
     fn rehearse(&mut self, server: &Server, provision: &ProvisionState, ids: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
         let manifest = provision.project.as_ref().and_then(|p| p.manifest.as_ref());
-        let names: Vec<String> = ids.iter().map(|id| manifest.and_then(|m| m.playbook(id)).map(|p| p.name.clone()).unwrap_or_else(|| id.clone())).collect();
+        let pinned = provision.pinned();
+        let name_of = |id: &String| match pinned {
+            Some(_) => provision.package_playbooks().iter().find(|p| &p.id == id).map(|p| p.name.clone()),
+            None => manifest.and_then(|m| m.playbook(id)).map(|p| p.name.clone()),
+        };
+        let names: Vec<String> = ids.iter().map(|id| name_of(id).unwrap_or_else(|| id.clone())).collect();
         let seq = provision.effective.as_ref().map(|e| e.config_seq).unwrap_or_default();
         let language = locale(cx);
         let title = cac_core::text_with(language, "common:provision.rehearseTitle", &[("playbook", &names.join(" → ")), ("server", &server.name)]);
-        let body = cac_core::text_with(language, "common:provision.rehearseBody", &[("seq", &seq.to_string()), ("files", &ids.join(" → "))]);
+        let mut body = cac_core::text_with(language, "common:provision.rehearseBody", &[("seq", &seq.to_string()), ("files", &ids.join(" → "))]);
+        if let Some(pinned) = pinned {
+            body = [body, package_notice(provision, &pinned.hash, cx)].join(" ");
+        }
         let engine = engine(cx);
         self.ask(title, body, tr(cx, "common:provision.rehearse"), window, cx, move |this, _, cx| {
             this.launch(cx, move |core| Box::pin(async move { core.platform().rehearse(engine, &ids).await }), "common:provision.rehearsed");
@@ -415,31 +426,12 @@ impl ProvisionView {
         .into_any_element()
     }
 
-    /// Los playbooks de la versión fijada. Ensayar desde un paquete aún no se
-    /// puede: el botón lo dice.
-    fn package_card(&self, provision: &ProvisionState, targets: &Targets, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let (muted, border, accent) = (theme.muted_foreground, theme.border, theme.accent);
+    /// Los playbooks de la versión fijada.
+    fn package_card(&self, server: &Server, state: &PlatformState, provision: &ProvisionState, targets: &Targets, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
         let playbooks = provision.package_playbooks();
         let chosen = playbooks.iter().find(|p| p.id == provision.playbook_id).or_else(|| playbooks.first());
-        let mut body = div().flex().flex_col().gap_2();
-        let choices = playbooks.iter().map(|playbook| {
-            let id = playbook.id.clone();
-            div()
-                .id(SharedString::from(format!("provision-playbook-{id}")))
-                .aria_label(playbook.name.clone())
-                .px_2()
-                .py_1()
-                .rounded(px(6.))
-                .border_1()
-                .border_color(border)
-                .cursor_pointer()
-                .when(chosen.is_some_and(|c| c.id == playbook.id), |row| row.bg(accent))
-                .child(playbook.name.clone())
-                .on_click(move |_, _, cx| Backend::core(cx).platform().choose_playbook(&id))
-                .test_support()
-        });
-        body = body.child(div().flex().flex_wrap().gap_1().leading_sm().children(choices.collect::<Vec<_>>()));
+        let mut body = div().flex().flex_col().gap_2().child(playbook_chips(playbooks, chosen, cx));
         match chosen {
             Some(playbook) => {
                 if !playbook.description.is_empty() {
@@ -449,7 +441,29 @@ impl ProvisionView {
             }
             None => body = body.child(div().leading_xs().text_color(muted).child(tr(cx, "common:provisionSource.noPlaybooks"))),
         }
-        let why = tr(cx, "common:provisionSource.cannotRehearse");
+        let output = state.provision_output.as_ref().filter(|out| out.server_id == server.id);
+        let busy = state.provision_output.as_ref().is_some_and(|out| out.running);
+        let why = if !provision.permissions.run {
+            Some("common:provisionSource.adminOnly")
+        } else if chosen.is_none() {
+            Some("common:provisionSource.noPlaybooks")
+        } else if busy {
+            Some("common:provision.why.busy")
+        } else if !provision.effective.as_ref().is_some_and(|e| e.config_seq > 0) {
+            Some("common:provision.why.noConfig")
+        } else {
+            None
+        };
+        let text = tr(cx, why.unwrap_or("common:provisionSource.prepares"));
+        let id = chosen.map(|playbook| playbook.id.clone());
+        let (run_server, run_provision) = (server.clone(), provision.clone());
+        let label = tr(cx, if busy { "common:provision.running" } else { "common:provision.rehearse" });
+        let cancel = output.is_some_and(|out| out.cancellable).then(|| {
+            Button::new("provision-cancel").danger().small().label(tr(cx, "common:provision.cancel")).on_click(cx.listener(|_, _, _, cx| {
+                let engine = engine(cx);
+                Backend::run(cx, |core| async move { core.platform().cancel_run(engine).await });
+            }))
+        });
         body = body.child(target(
             targets,
             "rehearse",
@@ -457,8 +471,13 @@ impl ProvisionView {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(Button::new("provision-run").primary().small().icon(Icon::new(Lucide::Play)).label(tr(cx, "common:provision.rehearse")).disabled(true))
-                .child(div().id("provision-why").aria_label(why.clone()).leading_xs().text_color(muted).child(why).test_support()),
+                .child(rehearse_button(label).disabled(why.is_some()).on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(id) = &id {
+                        this.rehearse(&run_server, &run_provision, vec![id.clone()], window, cx);
+                    }
+                })))
+                .children(cancel)
+                .child(div().id("provision-why").aria_label(text.clone()).leading_xs().text_color(muted).child(text).test_support()),
         ));
         card("provision-playbook-card", tr(cx, "common:provision.playbook"), body.into_any_element(), cx)
     }
@@ -699,7 +718,7 @@ impl ProvisionView {
             .into_any_element()
     }
 
-    fn output(&self, server: &Server, state: &PlatformState, cx: &mut Context<Self>) -> AnyElement {
+    fn output(&self, server: &Server, state: &PlatformState, logs: &LogBox, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (danger, mono) = (theme.danger, theme.mono_font_family.clone());
         let output = state.provision_output.as_ref().filter(|out| out.server_id == server.id);
@@ -720,7 +739,7 @@ impl ProvisionView {
             .gap_1()
             .child(div().flex().items_center().gap_2().child(div().font_weight(FontWeight::MEDIUM).leading_sm().child(tr(cx, "common:provision.output"))).children(ended))
             .children(error)
-            .child(self.logs.render("provision-output", &lines, tr(cx, "common:provision.noOutput"), mono))
+            .child(logs.render("provision-output", &lines, tr(cx, "common:provision.noOutput"), mono))
             .into_any_element()
     }
 
@@ -808,6 +827,40 @@ impl ProvisionView {
     }
 }
 
+fn playbook_chips(playbooks: &[PackagePlaybook], chosen: Option<&PackagePlaybook>, cx: &App) -> Div {
+    let (border, accent) = (cx.theme().border, cx.theme().accent);
+    let choices = playbooks.iter().map(|playbook| {
+        let id = playbook.id.clone();
+        div()
+            .id(SharedString::from(format!("provision-playbook-{id}")))
+            .aria_label(playbook.name.clone())
+            .px_2()
+            .py_1()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(border)
+            .cursor_pointer()
+            .when(chosen.is_some_and(|c| c.id == playbook.id), |row| row.bg(accent))
+            .child(playbook.name.clone())
+            .on_click(move |_, _, cx| Backend::core(cx).platform().choose_playbook(&id))
+            .test_support()
+    });
+    div().flex().flex_wrap().gap_1().leading_sm().children(choices.collect::<Vec<_>>())
+}
+
+fn rehearse_button(label: String) -> Button {
+    Button::new("provision-run").primary().small().icon(Icon::new(Lucide::Play)).label(label)
+}
+
+/// Lo que se avisa antes de correr desde un paquete.
+pub(crate) fn package_notice(provision: &ProvisionState, hash: &str, cx: &App) -> String {
+    let mut notice = tr(cx, "common:provisionSource.prepares");
+    if provision.package_version(hash).is_some_and(|version| version.source == "mcp") {
+        notice = [notice, tr(cx, "common:provisionSource.byToken")].join(" ");
+    }
+    notice
+}
+
 /// Qué hace un playbook según su riesgo, en una frase.
 fn risk_help(risk: &str, cx: &App) -> Option<AnyElement> {
     let key = match risk {
@@ -876,7 +929,7 @@ impl Render for ProvisionView {
         let targets = self.guide.read(cx).targets.clone();
         let source = self.source_card(&server, &provision, busy, cx);
         let playbook = if provision.pinned().is_some() {
-            Some(self.package_card(&provision, &targets, cx))
+            Some(self.package_card(&server, &state, &provision, &targets, cx))
         } else {
             self.playbook_card(&server, &state, &provision, &targets, window, cx)
         };
@@ -897,9 +950,13 @@ impl Render for ProvisionView {
             .child(target(&targets, "playbook", playbook))
             .children(line)
             .child(target(&targets, "config", config));
-        let output = self.output(&server, &state, cx);
+        let output = self.output(&server, &state, &self.logs, cx);
         let history = self.history(&provision, cx);
         let right = div().flex_1().min_w_0().flex().flex_col().gap_4().child(target(&targets, "output", output)).child(target(&targets, "requests", requests)).child(target(&targets, "history", history));
         div().id("server-provision").flex().flex_col().gap_3().child(self.guide.clone()).children(error).child(div().flex().items_start().gap_4().child(left).child(right)).test_support().into_any_element()
     }
 }
+
+#[path = "provision_examples.rs"]
+mod examples;
+use examples::guide_with_examples;

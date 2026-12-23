@@ -24,6 +24,7 @@ pub mod counters;
 pub mod dates;
 pub mod device_sessions;
 pub mod error;
+pub mod package_download;
 pub mod doc_edit;
 pub mod editor_menu;
 pub mod doc_header;

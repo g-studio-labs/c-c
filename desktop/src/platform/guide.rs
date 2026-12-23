@@ -81,6 +81,12 @@ enum Mode {
     Tour(usize),
 }
 
+/// El componente de verdad que acompaña a la pantalla `n`, con datos de ejemplo.
+pub(crate) type Example = Rc<dyn Fn(usize, &mut Window, &mut App) -> Option<AnyElement>>;
+
+/// Ancho desde el que el texto y el ejemplo van lado a lado.
+const SIDE_BY_SIDE: f32 = 800.;
+
 pub(crate) struct PageGuide {
     id: &'static str,
     screens: &'static [GuideScreen],
@@ -95,11 +101,17 @@ pub(crate) struct PageGuide {
     blocked: bool,
     offered: bool,
     focus: FocusHandle,
+    example: Option<Example>,
 }
 
 impl PageGuide {
     pub fn new(id: &'static str, screens: &'static [GuideScreen], steps: &'static [TourStep], cx: &mut Context<Self>) -> Self {
-        PageGuide { id, screens, steps, mode: Mode::Closed, present: Vec::new(), targets: Targets::default(), scroll: ScrollHandle::new(), scroll_due: false, blocked: false, offered: false, focus: cx.focus_handle() }
+        PageGuide { id, screens, steps, mode: Mode::Closed, present: Vec::new(), targets: Targets::default(), scroll: ScrollHandle::new(), scroll_due: false, blocked: false, offered: false, focus: cx.focus_handle(), example: None }
+    }
+
+    pub fn with_example(mut self, example: Example) -> Self {
+        self.example = Some(example);
+        self
     }
 
     /// Lo dice la pantalla en cada pintado: si ya se puede ofrecer y si hay algo corriendo.
@@ -174,11 +186,12 @@ impl PageGuide {
         div().id("guide-step").aria_label(text.clone()).text_xs().text_color(cx.theme().muted_foreground).child(text).test_support()
     }
 
-    fn footer(&self, first: bool, next: &'static str, cx: &mut Context<Self>) -> Div {
+    fn footer(&self, first: bool, next: &'static str, close: Option<Button>, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
             .gap_2()
-            .justify_between()
+            .map(|row| if close.is_some() { row.justify_end() } else { row.justify_between() })
+            .children(close)
             .child(Button::new("guide-back").outline().small().label(tr(cx, "common:guide.back")).disabled(first).on_click(cx.listener(|this, _, window, cx| this.back(window, cx))))
             .child(Button::new("guide-next").primary().small().label(tr(cx, next)).on_click(cx.listener(|this, _, window, cx| this.next(window, cx))))
     }
@@ -190,6 +203,38 @@ impl PageGuide {
         let title = tr(cx, screen.title);
         let next = if n + 1 < self.screens.len() { "common:guide.next" } else { "common:guide.show" };
         let body = tr(cx, screen.body);
+        let icon = screen.icon;
+        let example = self.example.clone().and_then(|build| build(n, window, cx));
+        let wide = example.is_some() && f32::from(size.width) >= SIDE_BY_SIDE;
+        let text = div()
+            .max_w(px(520.))
+            .flex()
+            .flex_col()
+            .gap_4()
+            .map(|column| if wide { column.flex_1().min_w_0().items_start() } else { column.items_center().text_center() })
+            .child(div().p_4().rounded_full().bg(theme.muted).child(Icon::new(icon).size_8()))
+            .child(div().text_size(rems(1.5)).line_height(rems(1.9)).font_weight(FontWeight::SEMIBOLD).child(title.clone()))
+            .child(div().text_color(theme.muted_foreground).flex().flex_col().gap_1().children(body.split('\n').map(|line| div().child(line.to_string())).collect::<Vec<_>>()));
+        let example = example.map(|example| {
+            let label = tr(cx, "common:guide.example");
+            div()
+                .id("guide-example")
+                .aria_label(label.clone())
+                .w_full()
+                .max_w(px(520.))
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .rounded(px(12.))
+                .border_1()
+                .border_dashed()
+                .border_color(theme.border)
+                .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(theme.muted_foreground).child(label))
+                // El paño de encima se queda con el ratón: el ejemplo se mira, no se pulsa.
+                .child(div().relative().flex().flex_col().gap_3().child(example).child(div().absolute().top_0().left_0().size_full().occlude()))
+                .test_support()
+        });
         div()
             .id("guide-slides")
             .aria_label(title.clone())
@@ -212,20 +257,30 @@ impl PageGuide {
                     .child(Button::new("guide-skip").ghost().small().label(tr(cx, "common:guide.skip")).on_click(cx.listener(|this, _, window, cx| this.go(Mode::Closed, window, cx)))),
             )
             .child(
-                div().id("guide-body").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().items_center().justify_center().p_6().child(
-                    div()
-                        .max_w(px(520.))
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap_4()
-                        .text_center()
-                        .child(div().p_4().rounded_full().bg(theme.muted).child(Icon::new(screen.icon).size_8()))
-                        .child(div().text_size(rems(1.5)).line_height(rems(1.9)).font_weight(FontWeight::SEMIBOLD).child(title))
-                        .child(div().text_color(theme.muted_foreground).flex().flex_col().gap_1().children(body.split('\n').map(|line| div().child(line.to_string())).collect::<Vec<_>>())),
-                ),
+                div()
+                    .id("guide-body")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .p_6()
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(px(1040.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .gap_8()
+                            .when(!wide, |pair| pair.flex_col())
+                            .child(text)
+                            .children(example.map(|example| div().flex().justify_center().when(wide, |side| side.flex_1().min_w_0()).when(!wide, |side| side.w_full()).child(example))),
+                    ),
             )
-            .child(self.footer(n == 0, next, cx).p_4().border_t_1().border_color(theme.border).bg(theme.muted.opacity(0.5)))
+            .child(self.footer(n == 0, next, None, cx).p_4().border_t_1().border_color(theme.border).bg(theme.muted.opacity(0.5)))
             .test_support()
             .into_any_element()
     }
@@ -272,8 +327,10 @@ impl PageGuide {
             .child(self.counter(n + 1, self.present.len(), cx))
             .child(div().font_weight(FontWeight::MEDIUM).child(title))
             .child(div().leading_sm().text_color(theme.muted_foreground).child(tr(cx, step.body)))
-            .child(Button::new("guide-skip").ghost().small().label(tr(cx, "common:guide.close")).on_click(cx.listener(|this, _, window, cx| this.go(Mode::Closed, window, cx))))
-            .child(self.footer(n == 0, next, cx))
+            .child({
+                let close = Button::new("guide-skip").ghost().small().label(tr(cx, "common:guide.close")).on_click(cx.listener(|this, _, window, cx| this.go(Mode::Closed, window, cx)));
+                self.footer(n == 0, next, Some(close), cx)
+            })
             .test_support();
         // Todo el velo tapa los clics: desde el recorrido no se corre ni se confirma nada.
         div()

@@ -18,6 +18,10 @@ struct FakeEngine {
     /// sin cerrar (soltarla la daría por terminada).
     hold: Mutex<bool>,
     held: Mutex<Vec<EngineSink>>,
+    /// Las copias de paquete preparadas (lista, hash, bytes) y las soltadas.
+    prepared: Mutex<Vec<(String, String, Vec<u8>)>>,
+    released: Mutex<Vec<String>>,
+    dirs: Mutex<Vec<String>>,
 }
 
 fn manifest() -> AnsibleManifest {
@@ -33,6 +37,13 @@ fn manifest() -> AnsibleManifest {
 }
 
 impl AnsibleEngine for FakeEngine {
+    fn prepare_package(&self, files: &str, hash: &str, archive: &[u8]) -> Result<String, String> {
+        self.prepared.lock().unwrap().push((files.to_string(), hash.to_string(), archive.to_vec()));
+        Ok("/copy".into())
+    }
+    fn release_package(&self, dir: &str) {
+        self.released.lock().unwrap().push(dir.to_string());
+    }
     fn manifest(&self, _project_dir: &str) -> Result<AnsibleManifest, String> {
         *self.manifest_reads.lock().unwrap() += 1;
         Ok(self.manifest.lock().unwrap().clone().unwrap_or_else(manifest))
@@ -46,7 +57,8 @@ impl AnsibleEngine for FakeEngine {
     fn plan_gaps(&self, _project_dir: &str, _playbook_id: &str, _effective: &str) -> Result<PlanGaps, String> {
         Ok(PlanGaps::default())
     }
-    fn run_with_config(&self, _project_dir: &str, playbook_id: &str, _effective: &str, check: bool, sink: EngineSink) -> Result<String, String> {
+    fn run_with_config(&self, project_dir: &str, playbook_id: &str, _effective: &str, check: bool, sink: EngineSink) -> Result<String, String> {
+        self.dirs.lock().unwrap().push(project_dir.to_string());
         self.runs.lock().unwrap().push((playbook_id.to_string(), check));
         let id = playbook_id.to_string();
         if *self.hold.lock().unwrap() {
@@ -496,6 +508,27 @@ fn the_guide_shows_once_and_its_tour_only_points_at_what_is_there(cx: &mut TestA
     cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
 }
 
+/// Roturas que atrapa: una pantalla sin su componente, o un ejemplo que se deja
+/// pulsar y aprueba de mentira contra el servidor.
+#[gpui_kit::test]
+fn the_guide_shows_each_step_with_an_inert_example(cx: &mut TestAppContext) {
+    let (server, window, _) = open_provision("admin", json!([]), false, |_| {}, cx);
+    wait_until(cx, "sale con ejemplo", |cx| on_screen(window, "guide-example", cx));
+    assert!(on_screen(window, "provision-run-example", cx));
+    for shown in ["provision-pinned", "provision-run", "request-example"] {
+        click(window, "guide-next", cx);
+        wait_until(cx, shown, |cx| on_screen(window, shown, cx));
+    }
+    let before = writes(&server).len();
+    click(window, "request-approve-example", cx);
+    cx.run_until_parked();
+    assert!(cx.pending_prompt().is_none());
+    assert_eq!(writes(&server).len(), before);
+    click(window, "guide-next", cx);
+    wait_until(cx, "la que falló", |cx| on_screen(window, "request-example", cx) && !on_screen(window, "request-approve-example", cx));
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
 /// Rotura que atrapa: ofrecer o dejar la guía encima de una corrida.
 #[gpui_kit::test]
 fn the_guide_stays_out_of_the_way_of_a_run(cx: &mut TestAppContext) {
@@ -515,14 +548,16 @@ fn the_guide_stays_out_of_the_way_of_a_run(cx: &mut TestAppContext) {
 /// El servidor con `infra` v2 fijado y una v3 publicada después.
 fn pinned_package(server: &FakeServer) {
     let first = |route: &str, answer: wiremock::ResponseTemplate| Mock::given(method("GET")).and(path(route.to_string())).respond_with(answer).with_priority(1);
-    let playbook = |id: &str| json!({ "id": id, "name": id, "risk": "read" });
+    let playbook = |id: &str| json!({ "id": id, "name": id, "risk": "change" });
     server.mount(first("/api/v1/servers/s1/config/effective", ok(json!({
         "serverId": "s1", "configSeq": 4, "connection": { "name": "pixel-vps", "host": "h", "sshPort": 22, "sshUser": "deploy" },
         "package": { "id": "p1", "name": "infra", "seq": 2, "hash": "h2" }
     }))));
     server.mount(first("/api/v1/organizations/o1/provisioning-packages", ok(json!([{ "id": "p1", "name": "infra", "current": { "seq": 3 } }]))));
+    server.mount(first("/api/v1/organizations/o1/provisioning-packages/p1/versions/2", ok(json!({ "files": [{ "path": "swarm.yml" }] }))));
+    server.mount(first("/api/v1/organizations/o1/provisioning-packages/p1/versions/2/archive", wiremock::ResponseTemplate::new(200).set_body_bytes(b"tgz".to_vec())));
     server.mount(first("/api/v1/organizations/o1/provisioning-packages/p1", ok(json!({ "id": "p1", "name": "infra", "versions": [
-        { "seq": 3, "playbooks": [playbook("newer")] }, { "seq": 2, "playbooks": [playbook("base")] }
+        { "seq": 3, "hash": "h3", "playbooks": [playbook("newer")] }, { "seq": 2, "hash": "h2", "source": "mcp", "playbooks": [playbook("swarm")] }
     ] }))));
 }
 
@@ -531,15 +566,13 @@ fn pinned_package(server: &FakeServer) {
 /// preguntar o mandando algo más que el paquete vacío.
 #[gpui_kit::test]
 fn a_pinned_package_offers_its_version_and_leaves_only_on_confirmation(cx: &mut TestAppContext) {
-    let (server, window, engine) = open_provision("admin", json!([]), true, pinned_package, cx);
+    let (server, window, _engine) = open_provision("admin", json!([]), true, pinned_package, cx);
     server.mount(Mock::given(method("PUT")).and(path("/api/v1/servers/s1/config")).respond_with(ok(json!({}))));
-    wait_until(cx, "lee el paquete", |cx| on_screen(window, "provision-playbook-base", cx));
+    wait_until(cx, "lee el paquete", |cx| on_screen(window, "provision-playbook-swarm", cx));
     assert!(!on_screen(window, "provision-playbook-newer", cx));
     assert!(!on_screen(window, "provision-project", cx), "con paquete no hay carpeta");
     assert!(on_screen(window, "provision-newer", cx));
-    assert!(on_screen(window, "provision-why", cx), "apagado sin decir por qué");
-    click(window, "provision-run", cx);
-    assert!(cx.pending_prompt().is_none() && engine.runs.lock().unwrap().is_empty());
+    assert!(on_screen(window, "provision-why", cx), "no dice qué va a pasar");
 
     click(window, "provision-unpin", cx);
     cx.simulate_prompt_answer("Cancelar");
@@ -550,4 +583,63 @@ fn a_pinned_package_offers_its_version_and_leaves_only_on_confirmation(cx: &mut 
     wait_until(cx, "guarda", |_| !writes(&server).is_empty());
     assert_eq!(writes(&server)[0].2, Some(json!({ "packageId": "", "note": "Sin paquete" })));
     cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
+/// Roturas que atrapa: ensayar sobre la carpeta, preparar otra cosa que la
+/// versión fijada, no decir qué versión se ensayó o dejar la copia en disco.
+#[gpui_kit::test]
+fn a_rehearsal_from_a_package_runs_on_a_copy_that_is_then_deleted(cx: &mut TestAppContext) {
+    let (server, window, engine) = open_provision("member", json!([]), true, pinned_package, cx);
+    server.mount(Mock::given(method("POST")).and(path("/api/v1/servers/s1/provisioning-requests")).respond_with(ok(request_row("r9", "change", "checking", json!([])))));
+    server.mount(Mock::given(method("PUT")).and(path("/api/v1/servers/s1/provisioning-requests/r9/check")).respond_with(ok(request_row("r9", "change", "awaiting_approval", json!([])))));
+    wait_until(cx, "lee el paquete", |cx| on_screen(window, "provision-playbook-swarm", cx));
+    click(window, "provision-run", cx);
+    cx.simulate_prompt_answer("Ensayar");
+    wait_until(cx, "manda el informe y suelta la copia", |_| !engine.released.lock().unwrap().is_empty() && server.hits("/api/v1/servers/s1/provisioning-requests/r9/check") == 1);
+    assert_eq!(*engine.prepared.lock().unwrap(), [(r#"[{"path":"swarm.yml"}]"#.to_string(), "h2".to_string(), b"tgz".to_vec())]);
+    assert_eq!(*engine.dirs.lock().unwrap(), ["/copy"]);
+    assert_eq!(*engine.released.lock().unwrap(), ["/copy"]);
+    let sent = writes(&server);
+    assert_eq!(sent[0].2.as_ref().unwrap()["project"], "infra");
+    assert_eq!(sent[1].2.as_ref().unwrap()["packageHash"], "h2");
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
+/// Una autorizada sobre el paquete `package_hash`.
+fn approved_for(package_hash: &str) -> serde_json::Value {
+    let mut row = request_row("r1", "change", "approved", json!([]));
+    row["packageHash"] = json!(package_hash);
+    row["verify"] = json!("");
+    row["grantExpiresAt"] = json!((chrono::Utc::now() + chrono::Duration::minutes(10)).to_rfc3339());
+    row
+}
+
+/// Roturas que atrapa: gastar la autorización sin el hash, o correr lo que se
+/// aprobó para otra versión.
+#[gpui_kit::test]
+fn an_approved_request_runs_only_on_the_package_it_was_approved_for(cx: &mut TestAppContext) {
+    for (hash, runs) in [("h2", true), ("other", false)] {
+        let (server, window, engine) = open_provision("member", json!([approved_for(hash)]), true, pinned_package, cx);
+        server.mount(Mock::given(method("GET")).and(path("/api/v1/servers/s1/config/effective")).and(wiremock::matchers::query_param("seq", "4")).respond_with(ok(json!({
+            "serverId": "s1", "configSeq": 4, "connection": { "name": "pixel-vps", "host": "h", "sshPort": 22, "sshUser": "deploy" },
+            "package": { "id": "p1", "name": "infra", "seq": 2, "hash": "h2" }
+        }))).with_priority(1));
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/servers/s1/provisioning-runs")).respond_with(ok(json!({ "id": "run1" }))));
+        server.mount(Mock::given(method("PATCH")).and(path("/api/v1/servers/s1/provisioning-runs/run1")).respond_with(ok(json!({}))));
+        wait_until(cx, "llega la bandeja", |cx| on_screen(window, "request-run-r1", cx));
+        reveal(window, "server-body", "request-run-r1", cx);
+        click(window, "request-run-r1", cx);
+        cx.simulate_prompt_answer("Aplicar");
+        if runs {
+            wait_until(cx, "corre y suelta la copia", |_| !engine.released.lock().unwrap().is_empty());
+            let sent = writes(&server);
+            let body = sent[0].2.as_ref().unwrap();
+            assert_eq!((&body["packageHash"], &body["project"]), (&json!("h2"), &json!("infra")));
+            assert_eq!(*engine.dirs.lock().unwrap(), ["/copy"]);
+        } else {
+            wait_until(cx, "lo dice", |cx| on_screen(window, "requests-line", cx));
+            assert!(engine.prepared.lock().unwrap().is_empty() && writes(&server).is_empty());
+        }
+        cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+    }
 }

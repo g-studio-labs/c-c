@@ -216,6 +216,9 @@ pub struct PackagePlaybook {
 #[serde(default)]
 pub struct PackageVersion {
     pub seq: i64,
+    pub hash: String,
+    /// `mcp`: la publicó un agente o una terminal, no una persona.
+    pub source: String,
     pub note: String,
     #[serde(deserialize_with = "null_vec")]
     pub playbooks: Vec<PackagePlaybook>,
@@ -407,6 +410,8 @@ pub struct ProvisioningRequest {
     pub risk: Risk,
     pub verify: String,
     pub rollback: String,
+    /// El paquete que se ensayó; vacío si fue desde una carpeta.
+    pub package_hash: String,
     pub config_seq: i64,
     pub reason: String,
     pub requested_by: String,
@@ -1024,6 +1029,11 @@ impl ProvisionState {
             .unwrap_or_default()
     }
 
+    /// La versión con ese hash, entre las que se han leído.
+    pub fn package_version(&self, hash: &str) -> Option<&PackageVersion> {
+        self.package.as_ref()?.versions.iter().find(|version| version.hash == hash)
+    }
+
     /// El playbook elegido, o el primero.
     pub fn playbook(&self) -> Option<&PlaybookInfo> {
         let manifest = self.project.as_ref()?.manifest.as_ref()?;
@@ -1125,6 +1135,9 @@ pub enum ProvisionError {
     /// Sin carpeta o sin manifiesto que leer.
     #[error("no-project")]
     NoProject,
+    /// Lo aprobado no es el paquete de la config con la que se aprobó.
+    #[error("approved-other-package")]
+    ApprovedOther,
     /// El servidor no tiene config en cac.
     #[error("no-config")]
     NoConfig,
@@ -1173,6 +1186,7 @@ pub fn provision_phrase(locale: Locale, error: &ProvisionError, fallback_key: &s
                 format!("{base} ({manifest_path})")
             }
         }
+        ProvisionError::ApprovedOther => text(locale, "common:provisionSource.approvedOther"),
         ProvisionError::RiskChanged(id) => text_with(locale, "common:provision.riskChanged", &[("playbook", id)]),
         ProvisionError::Cancelled => text(locale, "common:provision.rehearseCancelled"),
         ProvisionError::BadVars(lines) => text_with(locale, "common:provision.badVars", &[("lines", lines)]),

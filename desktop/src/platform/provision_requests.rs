@@ -19,6 +19,7 @@ use crate::backend::Backend;
 use crate::lang::{locale, tr};
 
 use super::provision::card;
+use super::provision::package_notice;
 use super::provision_engine::engine;
 use super::services::pill;
 
@@ -172,17 +173,23 @@ impl RequestsPanel {
 
     /// Correr una autorizada, o la verificación que se quedó sin correr.
     fn run(&mut self, request: &ProvisioningRequest, provision: &ProvisionState, server: &Server, window: &mut Window, cx: &mut Context<Self>) {
+        // Aprobada sobre un paquete: sus nombres salen de esa versión, y el
+        // core comprueba hash y riesgo con la copia antes de gastarla.
+        if !request.package_hash.is_empty() {
+            self.prompt_run(request, provision, None, server, window, cx);
+            return;
+        }
         let manifest = provision.project.as_ref().and_then(|p| p.manifest.as_ref());
         let matches_loaded = manifest
             .and_then(|m| m.playbook(&request.playbook))
             .is_some_and(|p| p.risk.as_deref().and_then(cac_core::Risk::parse) == Some(request.risk));
         if matches_loaded {
-            self.prompt_run(request, manifest, server, window, cx);
+            self.prompt_run(request, provision, manifest, server, window, cx);
             return;
         }
         // Re-read cac.playbooks.yml from disk before refusing: a git pull may have added
         // the playbook after the tab opened, or a missing playbook must not blame risk.
-        let (id, engine, server_copy) = (request.id.clone(), engine(cx), server.clone());
+        let (id, engine, server_copy, provision) = (request.id.clone(), engine(cx), server.clone(), provision.clone());
         self.busy = true;
         self.line = None;
         cx.notify();
@@ -193,7 +200,7 @@ impl RequestsPanel {
                 this.busy = false;
                 match result {
                     Ok((fresh_request, fresh_manifest)) => {
-                        this.prompt_run(&fresh_request, Some(&fresh_manifest), &server_copy, window, cx);
+                        this.prompt_run(&fresh_request, &provision, Some(&fresh_manifest), &server_copy, window, cx);
                     }
                     Err(error) => {
                         this.line = Some((provision_phrase(locale(cx), &error, "common:misc.errSave"), true));
@@ -206,8 +213,12 @@ impl RequestsPanel {
         .detach();
     }
 
-    fn prompt_run(&mut self, request: &ProvisioningRequest, manifest: Option<&AnsibleManifest>, server: &Server, window: &mut Window, cx: &mut Context<Self>) {
-        let name_of = |id: &str| manifest.and_then(|m| m.playbook(id)).map(|p| p.name.clone()).unwrap_or_else(|| id.to_string());
+    fn prompt_run(&mut self, request: &ProvisioningRequest, provision: &ProvisionState, manifest: Option<&AnsibleManifest>, server: &Server, window: &mut Window, cx: &mut Context<Self>) {
+        let version = provision.package_version(&request.package_hash);
+        let name_of = |id: &str| {
+            let fixed = version.and_then(|v| v.playbooks.iter().find(|p| p.id == id)).map(|p| p.name.clone());
+            fixed.or_else(|| manifest.and_then(|m| m.playbook(id)).map(|p| p.name.clone())).unwrap_or_else(|| id.to_string())
+        };
         let language = locale(cx);
         let verifying = request.status == "verifying";
         let shown = if verifying { name_of(&request.verify) } else { name_of(&request.playbook) };
@@ -218,6 +229,7 @@ impl RequestsPanel {
             let verify = if request.verify.is_empty() { "—".to_string() } else { request.verify.clone() };
             cac_core::text_with(language, "common:provision.confirmGrant", &[("seq", &request.config_seq.to_string()), ("verify", &verify)])
         };
+        let body = if request.package_hash.is_empty() { body } else { [body, package_notice(provision, &request.package_hash, cx)].join(" ") };
         let level = if request.risk == Risk::Destructive { PromptLevel::Critical } else { PromptLevel::Warning };
         let (id, engine) = (request.id.clone(), engine(cx));
         self.ask(level, title, body, tr(cx, "common:provision.run"), window, cx, move |this, cx| {
@@ -225,7 +237,7 @@ impl RequestsPanel {
         });
     }
 
-    fn row(&mut self, request: &ProvisioningRequest, provision: &ProvisionState, server: &Server, blocker: Option<&'static str>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn row(&mut self, request: &ProvisioningRequest, provision: &ProvisionState, server: &Server, blocker: Option<&'static str>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let awaiting = request.status == "awaiting_approval";
         if awaiting && provision.permissions.decide {
             self.decision(&request.id, &server.name, window, cx);
@@ -481,8 +493,9 @@ impl Render for RequestsPanel {
         let v2 = project.and_then(|p| p.manifest.as_ref()).is_some_and(|m| m.is_v2());
         let has_ansible = project.and_then(|p| p.tools.as_ref()).is_some_and(|t| t.ansible_playbook.is_some());
         let busy = state.provision_output.as_ref().is_some_and(|out| out.running);
-        // Desde un paquete todavía no se corre aquí.
-        let blocker = if provision.pinned().is_some() { Some("common:provisionSource.cannotRun") } else { run_blocker(provision.permissions.run, v2, has_ansible, busy) };
+        // Un paquete trae su manifiesto y su Ansible.
+        let fixed = provision.pinned().is_some();
+        let blocker = run_blocker(provision.permissions.run, v2 || fixed, has_ansible || fixed, busy);
         let (shown, hidden) = visible_requests(&provision.requests, self.show_all);
         let rows: Vec<AnyElement> = shown.iter().map(|request| self.row(request, &provision, &server, blocker, window, cx)).collect();
         let theme = cx.theme();

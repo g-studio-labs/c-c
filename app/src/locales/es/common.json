@@ -1894,7 +1894,9 @@
     "close": "Cerrar",
     "show": "Enséñame en la pantalla",
     "step": "Paso {{current}} de {{total}}",
-    "blocked": "La guía espera a que termine la corrida."
+    "blocked": "La guía espera a que termine la corrida.",
+    "example": "Ejemplo",
+    "sampleFailure": "El puerto 80 ya está en uso."
   },
   "provisionGuide": {
     "what": {
@@ -1984,13 +1986,14 @@
     "loadFailed": "No se pudieron leer los paquetes.",
     "retry": "Reintentar",
     "emptyTitle": "Tu organización no tiene paquetes todavía",
-    "emptyBody": "Alguien tiene que publicar la carpeta de playbooks en cac, y esta versión aún no trae cómo hacerlo. Mientras, usa una carpeta de esta computadora, aquí abajo.",
+    "emptyBody": "Alguien publica la carpeta de playbooks desde una terminal (cac-mcp provision publish) o se lo pide a un agente. Mientras, usa una carpeta de esta computadora, aquí abajo.",
     "folderAdvanced": "Usar una carpeta de esta computadora (avanzado)",
     "folderLead": "Escribe la ruta y pulsa Enter, o búscala.",
     "noPlaybooks": "No se pudieron leer los playbooks de esta versión.",
     "choosePlaybooks": "Elige un paquete o una carpeta para ver sus playbooks.",
-    "cannotRehearse": "Esta versión de cac todavía no ensaya desde un paquete. Para ensayar hoy, quita el paquete y usa una carpeta.",
-    "cannotRun": "Desde aquí todavía no se corre un paquete.",
-    "useFolder": "Usar una carpeta de esta computadora (avanzado)"
+    "useFolder": "Usar una carpeta de esta computadora (avanzado)",
+    "prepares": "Antes de correr, esta computadora baja la versión fijada e instala sus dependencias (hace falta Python 3). Puede tardar unos minutos.",
+    "byToken": "Esta versión la publicó un agente o una terminal, no una persona desde la app.",
+    "approvedOther": "Lo aprobado no es el paquete de esa configuración: pide de nuevo."
   }
 }
