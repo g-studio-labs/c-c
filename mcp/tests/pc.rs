@@ -47,6 +47,10 @@ fn fake(answer: impl Fn(&Seen) -> (u16, String) + Send + 'static) -> (String, Ar
             let request = Seen { line: line.trim().into(), authorization, key, body: String::from_utf8(body).unwrap() };
             let (status, text) = answer(&request);
             log.lock().unwrap().push(request);
+            // 0: the network is gone, nothing comes back.
+            if status == 0 {
+                continue;
+            }
             let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len());
         }
     });
@@ -103,6 +107,7 @@ fn a_session_registers_and_gets_each_message_with_its_limits() {
             (200, inbox())
         }
     });
+    let seen2 = seen.clone();
     let machine = Machine::new("listen", &url);
     let out = machine.run(&["pc", "listen", "--name", "Backend", "--topic", "migraciones", "--session", "s-1", "--once"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
@@ -126,8 +131,12 @@ fn a_session_registers_and_gets_each_message_with_its_limits() {
     // It re-arms with the key it kept, and replies with it.
     let again = machine.run(&["pc", "listen", "--name", "Backend", "--session", "s-1", "--once"]);
     assert!(again.status.success());
+    let registered: Vec<Seen> = self::registrations(&seen2);
+    assert_eq!(registered[1].key, "llave-1", "re-arming without the kept key is refused as «in use»");
     let reply = machine.run(&["pc", "reply", "--to", "m-1", "--session", "s-1", "ya", "quedó"]);
     assert!(reply.status.success(), "{}", text(&reply.stderr));
+    let sent: serde_json::Value = serde_json::from_str(&seen2.lock().unwrap().last().unwrap().body).unwrap();
+    assert_eq!(sent, serde_json::json!({ "body": "ya quedó", "replyTo": "m-1" }));
 }
 
 #[test]
@@ -195,6 +204,88 @@ fn a_listener_waiting_when_the_computer_is_disconnected_still_says_so() {
         let line: serde_json::Value = serde_json::from_str(text(&out.stdout).trim()).unwrap_or_else(|_| panic!("{code}: {}", text(&out.stderr)));
         assert_eq!(line["type"], "pc:disconnected", "{code}");
     }
+}
+
+fn registrations(seen: &Arc<Mutex<Vec<Seen>>>) -> Vec<Seen> {
+    seen.lock().unwrap().iter().filter(|r| r.line.starts_with("POST /api/v1/linked-pc-agent/sessions ")).cloned().collect()
+}
+
+const KEY: &str = r#"{"success":true,"data":{"key":"llave-1"}}"#;
+
+/// A fake that answers the n-th request with the n-th step, and once they run
+/// out says the computer is disconnected, which ends the listener.
+fn script(steps: Vec<(u16, String)>) -> (String, Arc<Mutex<Vec<Seen>>>) {
+    let steps = Mutex::new(steps.into_iter());
+    fake(move |_| steps.lock().unwrap().next().unwrap_or_else(|| (401, r#"{"success":false,"error":"invalid-token"}"#.into())))
+}
+
+/// Runs a listener to its end and returns the types of the lines it printed.
+fn listened(name: &str, steps: Vec<(u16, String)>) -> (Vec<String>, usize) {
+    let (url, seen) = script(steps);
+    let out = Machine::new(name, &url).run(&["pc", "listen", "--name", "a", "--session", "s-1"]);
+    let types = text(&out.stdout)
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["type"].as_str().unwrap().to_string())
+        .collect();
+    let asked = seen.lock().unwrap().len();
+    (types, asked)
+}
+
+#[test]
+fn a_listener_that_loses_the_network_keeps_trying() {
+    let (types, asked) = listened("offline", vec![(200, KEY.into()), (0, String::new())]);
+    assert_eq!(types, ["pc:disconnected"], "it ended at the first failure");
+    assert_eq!(asked, 3);
+}
+
+#[test]
+fn a_listener_that_cannot_register_yet_keeps_trying() {
+    let (types, asked) = listened("late", vec![(0, String::new()), (200, KEY.into())]);
+    assert_eq!((types, asked), (vec!["pc:disconnected".to_string()], 3), "at start");
+    let gone = (410, r#"{"success":false,"error":"session-gone"}"#.to_string());
+    let (types, asked) = listened("again", vec![(200, KEY.into()), gone, (0, String::new()), (200, KEY.into())]);
+    assert_eq!((types, asked), (vec!["pc:disconnected".to_string()], 5), "registering again");
+}
+
+#[test]
+fn a_message_nobody_took_yet_is_printed_once() {
+    let (types, _) = listened("once", vec![(200, KEY.into()), (200, inbox()), (200, inbox())]);
+    assert_eq!(types, ["pc:message", "pc:disconnected"]);
+}
+
+#[test]
+fn a_reply_lost_on_the_way_is_not_to_be_repeated_blindly() {
+    let (url, _) = script(vec![(200, KEY.into()), (200, r#"{"success":true,"data":{"owner":"Ana"}}"#.into()), (0, String::new())]);
+    let machine = Machine::new("lost", &url);
+    assert!(machine.run(&["pc", "listen", "--name", "a", "--session", "s-1", "--once"]).status.success());
+    let out = machine.run(&["pc", "reply", "--to", "m-1", "--session", "s-1", "done"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("may or may not have arrived"), "{}", text(&out.stderr));
+}
+
+#[test]
+fn status_asks_cac_whether_the_computer_is_still_linked() {
+    let cases = [
+        (200, r#"{"success":true,"data":{"pcId":"pc-1","name":"portatil","owner":"Ana"}}"#, 0, "is linked to cac as «portatil»."),
+        (401, r#"{"success":false,"error":"invalid-token"}"#, 1, "was disconnected"),
+        (0, "", 0, "could not be confirmed"),
+    ];
+    for (status, body, code, says) in cases {
+        let (url, seen) = fake(move |_| (status, body.to_string()));
+        let out = Machine::new(&format!("status-{status}"), &url).run(&["pc", "status"]);
+        assert_eq!(out.status.code(), Some(code), "{status}");
+        assert!(text(&out.stdout).contains(says), "{status}: {}", text(&out.stdout));
+        assert!(seen.lock().unwrap()[0].line.starts_with("GET /api/v1/linked-pc-agent/me "), "{status}");
+    }
+}
+
+#[test]
+fn a_damaged_access_is_said_and_not_read_as_unlinked() {
+    let machine = Machine::new("damaged", "http://127.0.0.1:1");
+    std::fs::write(machine.dir.join("credential.json"), "half a f").unwrap();
+    let out = machine.run(&["pc", "status"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("damaged"), "{}", text(&out.stderr));
 }
 
 #[cfg(unix)]

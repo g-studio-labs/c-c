@@ -1,6 +1,6 @@
 ---
 name: cac-listen
-description: Escucha a cac desde la sesión sin perder nada aunque el Monitor venza o la sesión se cierre — avisos de la campana, mensajes, pedidos contestados y la actividad de Basecamp (qué hilos esperan respuesta del equipo) — y propone qué hacer con cada evento. Úsala cuando digan «escucha a cac», «avísame cuando…», «qué ha pasado mientras no estaba», «quién espera respuesta en Basecamp», o al empezar una sesión larga en un proyecto que recibe avisos.
+description: Escucha a cac desde la sesión sin perder nada aunque el Monitor venza o la sesión se cierre — avisos de la campana, mensajes, pedidos contestados y la actividad de Basecamp (qué hilos esperan respuesta del equipo) — y propone qué hacer con cada evento. Úsala cuando digan «escucha a cac», «avísame cuando…», «qué ha pasado mientras no estaba», «quién espera respuesta en Basecamp», o al empezar una sesión larga en un proyecto que recibe avisos. Úsala también para «Mi PC»: cuando digan «escucha mi PC», o que esta sesión reciba lo que escriben desde su teléfono (sección 7).
 ---
 
 # Escuchar a cac
@@ -224,4 +224,6 @@ cac-mcp pc listen --name <nombre corto> --topic "<proyecto, espacio y tareas que
   irreversible, que salga hacia fuera ni que cambie producción**; eso se
   aprueba en la terminal o en «Por atender».
 - `pc:disconnected`: quitaron el acceso de esta máquina. No se reintenta.
+- Si `reply` dice que no se sabe si llegó, no la repitas sin preguntar: saldría
+  dos veces en el teléfono.
 - Cuando el Monitor venza, vuélvelo a armar con la misma orden.

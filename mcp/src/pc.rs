@@ -81,35 +81,73 @@ fn write_private(path: &Path, text: &str) -> io::Result<()> {
     std::fs::rename(&temporary, path)
 }
 
+/// Says that the access went to the keychain, without holding it: it tells a
+/// keychain that cannot be read from a computer that was never linked.
+fn marker_file() -> Option<PathBuf> {
+    Some(crate::update::state_dir()?.join("linked-pc.keychain"))
+}
+
 /// Keeps this machine's access. Blocks: never call it from a tokio thread.
 pub fn store(credential: &PcCredential) -> Result<Stored, String> {
     let text = serde_json::to_string(credential).map_err(|e| e.to_string())?;
     let file = fallback_file().ok_or("no home folder to keep the computer's access in")?;
     if let Some(entry) = entry() {
         if entry.set_password(&text).is_ok() {
-            let _ = std::fs::remove_file(&file);
-            return Ok(Stored::Keychain);
+            // A file that stays would win over this newer access: then write it there too.
+            if std::fs::remove_file(&file).map_or_else(|e| e.kind() == io::ErrorKind::NotFound, |()| true) {
+                if let Some(marker) = marker_file() {
+                    let _ = write_private(&marker, "");
+                }
+                return Ok(Stored::Keychain);
+            }
+        } else {
+            let _ = entry.delete_credential();
         }
-        // `load` reads the keychain first: an older access left there would win.
-        let _ = entry.delete_credential();
     }
     write_private(&file, &text).map_err(|e| format!("could not save the computer's access: {e}"))?;
+    if let Some(marker) = marker_file() {
+        let _ = std::fs::remove_file(marker);
+    }
     Ok(Stored::File)
 }
 
-/// The kept access, if any. Blocks, like `store`.
-pub fn load() -> Option<PcCredential> {
-    let text = entry()
-        .and_then(|entry| entry.get_password().ok())
-        .or_else(|| std::fs::read_to_string(fallback_file()?).ok())?;
-    serde_json::from_str(&text).ok()
+/// The file wins: one is only there when the keychain would not take the newest
+/// access, so whatever the keychain still holds is older.
+fn kept(file: io::Result<String>, keychain: impl FnOnce() -> keyring::Result<String>, in_keychain: bool) -> Result<Option<String>, String> {
+    match file {
+        Ok(text) => return Ok(Some(text)),
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(format!("could not read the computer's access file: {e}")),
+        Err(_) => {}
+    }
+    match keychain() {
+        Ok(text) => Ok(Some(text)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        // A machine with no keychain at all fails here too: that is only a
+        // problem if the access was put in one.
+        Err(e) if in_keychain => Err(format!("could not read the system keychain: {e}")),
+        Err(_) => Ok(None),
+    }
+}
+
+/// The kept access. `Ok(None)` is «not linked»; `Err`, that it cannot be known,
+/// and then nobody should connect again: that would cut every listener. Blocks,
+/// like `store`.
+pub fn load() -> Result<Option<PcCredential>, String> {
+    let file = fallback_file().ok_or("no home folder to read the computer's access from")?;
+    let keychain = || match override_file() {
+        Some(_) => Err(keyring::Error::NoEntry),
+        None => keyring::Entry::new(SERVICE, ACCOUNT).and_then(|entry| entry.get_password()),
+    };
+    let in_keychain = override_file().is_none() && marker_file().is_some_and(|marker| marker.exists());
+    let Some(text) = kept(std::fs::read_to_string(&file), keychain, in_keychain)? else { return Ok(None) };
+    serde_json::from_str(&text).map(Some).map_err(|_| format!("the computer's access is damaged; delete {} to connect again", file.display()))
 }
 
 pub fn forget() {
     if let Some(entry) = entry() {
         let _ = entry.delete_credential();
     }
-    if let Some(file) = fallback_file() {
+    for file in [fallback_file(), marker_file().filter(|_| override_file().is_none())].into_iter().flatten() {
         let _ = std::fs::remove_file(file);
     }
 }
@@ -238,18 +276,45 @@ fn computer_gone(refused: &Refused) -> bool {
     refused.status == 401 || refused.code == "pc-not-found"
 }
 
+enum Failed {
+    /// cac was not reached: worth trying again.
+    Unreachable(String),
+    Local(String),
+}
+
 /// Registers the session and returns its key.
-async fn register(api: &Api, o: &Options) -> Result<Result<String, Refused>, String> {
-    let file = key_file(&o.session).ok_or("no home folder to keep the session key in")?;
+async fn register(api: &Api, o: &Options) -> Result<Result<String, Refused>, Failed> {
+    let file = key_file(&o.session).ok_or_else(|| Failed::Local("no home folder to keep the session key in".into()))?;
     let previous = std::fs::read_to_string(&file).ok();
     let body = json!({ "sessionId": o.session, "name": o.name, "topic": o.topic, "primary": o.primary });
-    let data = match api.send(reqwest::Method::POST, "/sessions", previous.as_deref(), Some(body)).await? {
+    let data = match api.send(reqwest::Method::POST, "/sessions", previous.as_deref(), Some(body)).await.map_err(Failed::Unreachable)? {
         Ok(data) => data,
         Err(refused) => return Ok(Err(refused)),
     };
-    let key = data["key"].as_str().filter(|k| !k.is_empty()).ok_or("cac did not give a session key")?.to_string();
-    write_private(&file, &key).map_err(|e| format!("could not save the session key: {e}"))?;
+    let key = data["key"].as_str().filter(|k| !k.is_empty()).ok_or_else(|| Failed::Local("cac did not give a session key".into()))?.to_string();
+    write_private(&file, &key).map_err(|e| Failed::Local(format!("could not save the session key: {e}")))?;
     Ok(Ok(key))
+}
+
+/// Waits longer after each failure in a row, up to half a minute.
+async fn back_off(failures: &mut u32, error: &str) {
+    *failures += 1;
+    if *failures == 1 {
+        eprintln!("cac-mcp pc: {error}; retrying");
+    }
+    tokio::time::sleep(Duration::from_secs(u64::from((*failures).min(6)) * 5)).await;
+}
+
+async fn register_until_reached(api: &Api, o: &Options, out: &mut dyn Write) -> Result<String, String> {
+    let mut failures = 0;
+    loop {
+        match register(api, o).await {
+            Ok(Ok(key)) => return Ok(key),
+            Ok(Err(refused)) => return Err(give_up(&refused, out)),
+            Err(Failed::Unreachable(e)) if !o.once => back_off(&mut failures, &e).await,
+            Err(Failed::Unreachable(e) | Failed::Local(e)) => return Err(e),
+        }
+    }
 }
 
 /// Ends the listener on a «no» from the server; a disconnected computer is also
@@ -266,7 +331,7 @@ fn give_up(refused: &Refused, out: &mut dyn Write) -> String {
 }
 
 async fn listen(api: Api, o: Options, out: &mut dyn Write) -> Result<(), String> {
-    let mut key = register(&api, &o).await?.map_err(|refused| give_up(&refused, out))?;
+    let mut key = register_until_reached(&api, &o, out).await?;
     let path = format!("/sessions/{}/next?wait={}", o.session, if o.once { 0 } else { 10 });
     // Already printed: until taken, the server keeps handing it out.
     let mut printed: HashSet<String> = HashSet::new();
@@ -292,18 +357,14 @@ async fn listen(api: Api, o: Options, out: &mut dyn Write) -> Result<(), String>
                 tokio::time::sleep(Duration::from_secs(if messages.is_empty() { 1 } else { 5 })).await;
             }
             Ok(Err(refused)) if refused.code == "session-gone" => {
-                key = register(&api, &o).await?.map_err(|refused| give_up(&refused, out))?;
+                key = register_until_reached(&api, &o, out).await?;
             }
             Ok(Err(refused)) => return Err(give_up(&refused, out)),
             Err(e) => {
                 if o.once {
                     return Err(e);
                 }
-                failures += 1;
-                if failures == 1 {
-                    eprintln!("cac-mcp pc: {e}; retrying");
-                }
-                tokio::time::sleep(Duration::from_secs(u64::from(failures.min(6)) * 5)).await;
+                back_off(&mut failures, &e).await;
             }
         }
     }
@@ -322,10 +383,37 @@ async fn take_or_reply(api: Api, command: &str, o: Options) -> Result<String, St
         }
         (format!("/sessions/{}/messages", o.session), Some(json!({ "body": text.trim(), "replyTo": o.to })), "sent")
     };
-    match api.send(reqwest::Method::POST, &path, Some(&key), body).await? {
+    let answer = api.send(reqwest::Method::POST, &path, Some(&key), body).await.map_err(|e| {
+        // The server takes no id to recognise a repeat: a second try shows twice.
+        if command == "reply" { format!("{e}: the reply may or may not have arrived; do not send it again without asking") } else { e }
+    })?;
+    match answer {
         Ok(_) => Ok(done.into()),
         Err(refused) => Err(refusal(&refused)),
     }
+}
+
+/// What is kept here says nothing about a disconnect made elsewhere: ask cac.
+fn status(credential: Option<PcCredential>) -> i32 {
+    let Some(credential) = credential else {
+        println!("This computer is not linked. Use «Conectar esta PC» in the cac desktop app.");
+        return 0;
+    };
+    let name = credential.name.clone();
+    let asked = Api::new(credential).and_then(|api| {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+        runtime.block_on(api.send(reqwest::Method::GET, "/me", None, None))
+    });
+    match asked {
+        Ok(Ok(_)) => println!("This computer is linked to cac as «{name}»."),
+        Ok(Err(refused)) if computer_gone(&refused) => {
+            println!("This computer was disconnected from cac. Use «Conectar esta PC» in the cac desktop app.");
+            return 1;
+        }
+        Ok(Err(refused)) => println!("This computer is linked as «{name}», but {}.", refusal(&refused)),
+        Err(e) => println!("This computer is linked as «{name}», but it could not be confirmed: {e}."),
+    }
+    0
 }
 
 pub fn main(args: &[&str]) -> i32 {
@@ -333,13 +421,15 @@ pub fn main(args: &[&str]) -> i32 {
         eprintln!("cac-mcp pc: {USAGE}");
         return 2;
     };
-    let credential = load();
-    if command == "status" {
-        match credential {
-            Some(c) => println!("This computer is linked to cac as «{}».", c.name),
-            None => println!("This computer is not linked. Use «Conectar esta PC» in the cac desktop app."),
+    let credential = match load() {
+        Ok(credential) => credential,
+        Err(e) => {
+            eprintln!("cac-mcp pc: {e}");
+            return 1;
         }
-        return 0;
+    };
+    if command == "status" {
+        return status(credential);
     }
     if !matches!(command, "listen" | "take" | "reply") {
         eprintln!("cac-mcp pc: unknown command `{command}`. {USAGE}");
@@ -380,5 +470,29 @@ pub fn main(args: &[&str]) -> i32 {
             eprintln!("cac-mcp pc: {e}");
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn absent() -> io::Result<String> {
+        Err(io::ErrorKind::NotFound.into())
+    }
+
+    #[test]
+    fn the_file_wins_over_an_older_access_left_in_the_keychain() {
+        assert_eq!(kept(Ok("newer".into()), || Ok("older".into()), true), Ok(Some("newer".into())));
+        assert_eq!(kept(absent(), || Ok("in the keychain".into()), false), Ok(Some("in the keychain".into())));
+    }
+
+    #[test]
+    fn an_access_that_cannot_be_read_is_not_the_same_as_none() {
+        let locked = || Err(keyring::Error::NoStorageAccess("locked".into()));
+        assert!(kept(absent(), locked, true).is_err(), "a locked keychain read as «not linked»");
+        assert_eq!(kept(absent(), locked, false), Ok(None), "a machine with no keychain could never connect");
+        assert_eq!(kept(absent(), || Err(keyring::Error::NoEntry), true), Ok(None));
+        assert!(kept(Err(io::ErrorKind::PermissionDenied.into()), || Ok("older".into()), false).is_err());
     }
 }
