@@ -18,7 +18,11 @@ func NewProvisioningPackageService(repo *repository.ProvisioningPackageRepositor
 }
 
 func (s *ProvisioningPackageService) Create(orgID string, user *domain.ClaimsJWT, req domain.CreateProvisioningPackageRequest) (*domain.ProvisioningPackage, error) {
-	p := &domain.ProvisioningPackage{OrgID: orgID, Name: strings.TrimSpace(req.Name), Description: req.Description, CreatedBy: user.UserID}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		return nil, domain.ErrBadPackageName
+	}
+	p := &domain.ProvisioningPackage{OrgID: orgID, Name: name, Description: req.Description, CreatedBy: user.UserID}
 	if err := s.repo.Create(p); err != nil {
 		return nil, err
 	}
@@ -54,7 +58,7 @@ func (s *ProvisioningPackageService) Publish(orgID, id string, user *domain.Clai
 	}
 	v := &domain.ProvisioningPackageVersion{
 		PackageID: id, Hash: bundle.Hash, Size: bundle.Size, FileCount: len(bundle.Files),
-		Files: bundle.Files, Archive: bundle.Archive, Repo: req.Repo, Commit: req.Commit,
+		Files: bundle.Files, Playbooks: bundle.Playbooks, Archive: bundle.Archive, Repo: req.Repo, Commit: req.Commit,
 		CreatedBy: user.UserID, Source: source(user), Note: strings.TrimSpace(req.Note),
 	}
 	created, err := s.repo.Publish(v)

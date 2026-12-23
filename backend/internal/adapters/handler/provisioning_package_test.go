@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -14,6 +15,7 @@ import (
 	"testing"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	"github.com/guz-studio/cac/backend/internal/core/repository"
@@ -22,6 +24,14 @@ import (
 
 func playbooksTarGz(t *testing.T, files map[string]string) []byte {
 	t.Helper()
+	all := map[string]string{
+		domain.PackageManifestFile: "version: 2\nplaybooks:\n  - { id: site, name: Site, file: site.yml, risk: read }\n",
+		domain.PackagePythonDeps:   "ansible-core==2.20.10\n",
+	}
+	for n, body := range files {
+		all[n] = body
+	}
+	files = all
 	names := make([]string, 0, len(files))
 	for n := range files {
 		names = append(names, n)
@@ -128,8 +138,9 @@ func TestPublishedVersionsAreImmutableAndDownloadable(t *testing.T) {
 		t.Fatalf("publish → %d %s", rec.Code, rec.Body)
 	}
 	first := decode[domain.PublishedVersion](t, rec)
-	if first.Seq != 1 || len(first.Hash) != 64 || first.FileCount != 2 || first.Repo != "git@github.com:org/infra.git" ||
-		first.Commit != "0a1b2c3d" || first.Source != "app" || first.CreatedByName != "Ana López" || len(first.Changes) != 2 {
+	if first.Seq != 1 || len(first.Hash) != 64 || first.FileCount != 4 || first.Repo != "git@github.com:org/infra.git" ||
+		first.Commit != "0a1b2c3d" || first.Source != "app" || first.CreatedByName != "Ana López" || len(first.Changes) != 4 ||
+		len(first.Playbooks) != 1 || first.Playbooks[0].ID != "site" || first.Playbooks[0].Risk != "read" {
 		t.Fatalf("version 1: %+v", first)
 	}
 
@@ -169,11 +180,11 @@ func TestPublishedVersionsAreImmutableAndDownloadable(t *testing.T) {
 	}
 	rec = p.call(p.pkgs.List, "org-1", "", "", "", person())
 	list := decode[[]domain.PackageResponse](t, rec)
-	if len(list) != 1 || list[0].Current == nil || list[0].Current.Seq != 2 {
+	if len(list) != 1 || list[0].Current == nil || list[0].Current.Seq != 2 || len(list[0].Current.Playbooks) != 1 {
 		t.Errorf("list: %s", rec.Body)
 	}
 	rec = p.call(p.pkgs.Version, "org-1", id, "2", "", person())
-	if v := decode[domain.PackageVersionResponse](t, rec); len(v.Files) != 2 || strings.Contains(rec.Body.String(), "archive") {
+	if v := decode[domain.PackageVersionResponse](t, rec); len(v.Files) != 4 || strings.Contains(rec.Body.String(), "archive") {
 		t.Errorf("version: %s", rec.Body)
 	}
 	if rec := p.call(p.pkgs.Version, "org-1", id, "9", "", person()); rec.Code != http.StatusNotFound {
@@ -426,8 +437,10 @@ func TestAPersonRunsOnlyThePinnedPackage(t *testing.T) {
 	if rec := run(1, first.Hash); rec.Code != http.StatusCreated {
 		t.Errorf("the pinned one → %d %s", rec.Code, rec.Body)
 	}
+	expect(t, run(0, ""), http.StatusConflict, "package-mismatch", "no config at all on a server with a package")
+	p.save(`{"packageId":""}`)
 	if rec := run(0, ""); rec.Code != http.StatusCreated {
-		t.Errorf("an own inventory keeps working → %d %s", rec.Code, rec.Body)
+		t.Errorf("without a package, an own inventory keeps working → %d %s", rec.Code, rec.Body)
 	}
 }
 
@@ -458,5 +471,72 @@ func TestAnAgentsPackageAlwaysWaitsForAPerson(t *testing.T) {
 	got := p.runs.get(rq.ID)
 	if got.Status != domain.ProvisioningRequestAwaiting || len(got.Flags) != 1 || got.Flags[0].Code != domain.FlagAgentPackage {
 		t.Errorf("an agent's package → %s %+v", got.Status, got.Flags)
+	}
+}
+
+// Linking a server that already had a config must not empty it.
+func TestAPutWithOnlyThePackageKeepsTheRest(t *testing.T) {
+	p, cleanup := newPackages(t)
+	defer cleanup()
+	tpl := createTemplate(t, p.config, swarmTemplate)
+	id := p.create("infra")
+	p.publish(id, v1Files, person())
+	p.save(`{"templateId":"` + tpl.ID + `","vars":{"base_domain":"example.invalid"},"opRefs":{"OPS_PASSWORD":"op://v/i/f"}}`)
+	rec := httptest.NewRecorder()
+	r := serverReq(http.MethodPut, "org-1", "", `{"playbooks":["baseline"]}`, person())
+	chiContext(r).URLParams.Add("tplId", tpl.ID)
+	p.config.SaveTemplate(rec, r)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("template v2 → %d %s", rec.Code, rec.Body)
+	}
+
+	v := p.save(`{"packageId":"` + id + `","note":"link"}`)
+	if v.TemplateID != tpl.ID || v.TemplateSeq != 1 || v.Vars["base_domain"] != "example.invalid" ||
+		v.OpRefs["OPS_PASSWORD"] != "op://v/i/f" || v.PackageSeq != 1 || v.Note != "link" {
+		t.Errorf("linking lost something: %+v", v)
+	}
+	// Anything else in the body and it is the whole config, as before.
+	v = p.save(`{"packageId":"` + id + `","vars":{}}`)
+	if v.TemplateID != "" || len(v.OpRefs) != 0 || len(v.Vars) != 0 {
+		t.Errorf("a whole config: %+v", v)
+	}
+}
+
+func TestPackageNamesAreUniqueAndNotEmpty(t *testing.T) {
+	p, cleanup := newPackages(t)
+	defer cleanup()
+	expect(t, p.call(p.pkgs.Create, "org-1", "", "", `{"name":"   "}`, person()), http.StatusBadRequest, "bad-package-name", "spaces")
+	const n = 8
+	codes := make([]int, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() { codes[i] = p.call(p.pkgs.Create, "org-1", "", "", `{"name":" infra "}`, person()).Code })
+	}
+	wg.Wait()
+	sort.Ints(codes)
+	if codes[0] != http.StatusCreated || codes[1] != http.StatusConflict || codes[n-1] != http.StatusConflict {
+		t.Errorf("same name at once: %v", codes)
+	}
+}
+
+// The statement that stores a version carries the whole archive: it is not
+// logged, even when it fails.
+func TestPublishNeverLogsTheArchive(t *testing.T) {
+	p, cleanup := newPackages(t)
+	defer cleanup()
+	id := p.create("infra")
+	var logs bytes.Buffer
+	noisy := p.db.Session(&gorm.Session{Logger: logger.New(log.New(&logs, "", 0), logger.Config{LogLevel: logger.Info})})
+	svc := NewProvisioningPackageHandler(service.NewProvisioningPackageService(repository.NewProvisioningPackageRepository(noisy)))
+	if err := p.db.Exec("ALTER TABLE provisioning_package_versions ADD CONSTRAINT refuse CHECK (seq < 0)").Error; err != nil {
+		t.Fatal(err)
+	}
+	rec := p.call(svc.Publish, "org-1", id, "", publishBody(t, v1Files, nil), person())
+	expect(t, rec, http.StatusInternalServerError, "package-failed", "the insert fails")
+	if !strings.Contains(logs.String(), "SELECT") {
+		t.Fatalf("the logger saw nothing, so this proves nothing")
+	}
+	if strings.Contains(logs.String(), "INSERT INTO") {
+		t.Errorf("the insert reached the log")
 	}
 }

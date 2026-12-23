@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"path"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -21,6 +20,20 @@ var (
 
 	// `name: value` or `name=value` where the name says it is a secret.
 	secretAssignment = regexp.MustCompile(`(?i)([A-Za-z0-9_.-]*(?:password|passwd|passphrase|secret|token|secret_?key|api_?key|access_key|private_key|_pass|_pwd))(["']?)[ \t]*(:|=)[ \t]*`)
+
+	// `--password literal`; with `=` it is already an assignment.
+	secretFlag = regexp.MustCompile(`(?i)(?:^|[\s'"\[,])--[A-Za-z0-9-]*(?:password|passwd|passphrase|secret|token|api-?key)[ \t]+`)
+
+	authorizationHeader = regexp.MustCompile(`(?i)authorization["']?\s*[:=,]\s*["']?\s*(?:bearer|token|basic)\s+([A-Za-z0-9._~+/=-]{8,})`)
+
+	// A fallback written into a template is the value when the variable is not
+	// there.
+	templateDefault = regexp.MustCompile(`\b(?:default|d)\(\s*(?:'([^']*)'|\\?"([^"\\]*))`)
+
+	// The rest of `'name=value' in output`: a comparison, not an assignment.
+	membershipTest = regexp.MustCompile(`^\s*((not\s+)?in\s|==|!=)`)
+
+	kubernetesName = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$`)
 
 	codeExpression = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]*[\(\[]`)
 	filePath       = regexp.MustCompile(`^(/|\./|~/)[A-Za-z0-9._-]+(/[A-Za-z0-9._-]*)*$`)
@@ -63,8 +76,10 @@ type textKind int
 const (
 	// YAML, ini, env and the rest: an unquoted value is a literal.
 	textData textKind = iota
-	// Prose and shell: a literal is a single word.
+	// Shell: a literal is a single word.
 	textWords
+	// Markdown: the same, and a flag followed by more words is a sentence.
+	textProse
 	// A programming language: an unquoted value is an expression.
 	textSource
 )
@@ -79,7 +94,9 @@ func textKindOf(name string, content []byte) textKind {
 	case ext == ".py" || ext == ".js" || ext == ".ts" || ext == ".go" || ext == ".rb" ||
 		strings.Contains(shebang, "python") || strings.Contains(shebang, "node") || strings.Contains(shebang, "ruby"):
 		return textSource
-	case ext == ".md" || ext == ".sh" || shebang != "":
+	case ext == ".md":
+		return textProse
+	case ext == ".sh" || shebang != "":
 		return textWords
 	}
 	return textData
@@ -89,8 +106,24 @@ func lineAt(content []byte, offset int) int {
 	return bytes.Count(content[:offset], []byte("\n")) + 1
 }
 
-// Keys that carry the *name* of a Kubernetes Secret, not its content.
-var secretNameKeys = []string{"configsecret", "existingsecret", "tlssecret"}
+// namesAResource: the key carries the *name* of a Kubernetes Secret, not its
+// content. A bare `secret:` counts only when the value looks like such a name
+// with a separator (`my-secret`), so `secret: hunter22` is still refused.
+func namesAResource(key, value string) bool {
+	if !kubernetesName.MatchString(value) {
+		return false
+	}
+	k := strings.NewReplacer("_", "", "-", "").Replace(key)
+	for _, suffix := range []string{"configsecret", "existingsecret", "tlssecret", "pullsecret", "pullsecrets"} {
+		if strings.HasSuffix(k, suffix) {
+			return true
+		}
+	}
+	return key == "secret" && strings.ContainsAny(value, "-.")
+}
+
+// longEnough: under four characters it is a setting or a test fixture.
+func longEnough(v string) bool { return len(v) >= 4 && !isPlaceholder(v) }
 
 func lineHasSecret(line string, kind textKind) bool {
 	for _, m := range urlCredential.FindAllStringSubmatch(line, -1) {
@@ -98,15 +131,40 @@ func lineHasSecret(line string, kind textKind) bool {
 			return true
 		}
 	}
+	for _, m := range authorizationHeader.FindAllStringSubmatch(line, -1) {
+		if longEnough(m[1]) {
+			return true
+		}
+	}
 	trimmed := strings.TrimSpace(line)
 	// In a comment or in prose only a single word counts: «password: see the
 	// vault» is a sentence, «password: hunter2» is a password.
-	oneWordOnly := kind == textWords || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") || strings.HasPrefix(trimmed, "//")
-	for _, m := range secretAssignment.FindAllStringSubmatchIndex(line, -1) {
-		key := strings.ToLower(line[m[2]:m[3]])
-		if slices.ContainsFunc(secretNameKeys, func(s string) bool { return strings.HasSuffix(key, s) }) {
+	comment := strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") || strings.HasPrefix(trimmed, "//")
+	oneWordOnly := kind == textWords || kind == textProse || comment
+	prose := comment || kind == textProse
+	for _, m := range secretFlag.FindAllStringIndex(line, -1) {
+		rest := line[m[1]:min(len(line), m[1]+secretWindow)]
+		value, ok := literalValue(rest, true, true)
+		if !ok || strings.HasPrefix(value, "-") {
 			continue
 		}
+		// In prose, «pass --token when asked» goes on with more words.
+		if words := strings.Fields(rest); prose && len(words) > 1 && !strings.HasPrefix(words[1], "-") && words[1] != `\` {
+			continue
+		}
+		return true
+	}
+	matches := secretAssignment.FindAllStringSubmatchIndex(line, -1)
+	// Once per line, not once per match.
+	if len(matches) > 0 {
+		for _, d := range templateDefault.FindAllStringSubmatch(line[matches[0][1]:], -1) {
+			if longEnough(d[1] + d[2]) {
+				return true
+			}
+		}
+	}
+	for _, m := range matches {
+		key := strings.ToLower(line[m[2]:m[3]])
 		sep := line[m[6]:m[7]]
 		// With `:` the name must start a key (line, list item or inline map);
 		// «name: set the password: …» is a sentence.
@@ -115,6 +173,9 @@ func lineHasSecret(line string, kind textKind) bool {
 			continue
 		}
 		rest := line[m[1]:min(len(line), m[1]+secretWindow)]
+		if sep == "=" && comparesText(before, rest) {
+			continue
+		}
 		quoted := strings.HasPrefix(rest, `"`) || strings.HasPrefix(rest, "'")
 		if kind == textSource && !quoted {
 			continue
@@ -125,11 +186,25 @@ func lineHasSecret(line string, kind textKind) bool {
 				rest = rest[:i]
 			}
 		}
-		if isLiteralSecret(rest, oneWordOnly, sep == "=") {
+		if value, ok := literalValue(rest, oneWordOnly, sep == "="); ok && !namesAResource(key, value) {
 			return true
 		}
 	}
 	return false
+}
+
+// comparesText: the match sits inside a quoted string that is then looked for
+// or compared (`'token=present' not in output`).
+func comparesText(before, rest string) bool {
+	if before == "" {
+		return false
+	}
+	q := before[len(before)-1]
+	if q != '\'' && q != '"' {
+		return false
+	}
+	end := strings.IndexByte(rest, q)
+	return end >= 0 && membershipTest.MatchString(rest[end+1:])
 }
 
 func startsKey(before string) bool {
@@ -146,16 +221,18 @@ func inInlineMap(before string) bool {
 	return strings.HasSuffix(b, ",") || (strings.HasSuffix(b, "{") && !strings.HasSuffix(b, "${"))
 }
 
-func isLiteralSecret(rest string, oneWordOnly, assigns bool) bool {
+// literalValue reads what follows the name, and reports whether it is the
+// secret itself.
+func literalValue(rest string, oneWordOnly, assigns bool) (string, bool) {
 	rest = strings.TrimSpace(rest)
 	if rest == "" {
-		return false
+		return "", false
 	}
 	var value string
 	if q := rest[0]; q == '"' || q == '\'' {
 		end := strings.IndexByte(rest[1:], q)
 		if end < 0 {
-			return false
+			return "", false
 		}
 		value = rest[1 : 1+end]
 	} else {
@@ -168,17 +245,16 @@ func isLiteralSecret(rest string, oneWordOnly, assigns bool) bool {
 			if assigns {
 				value = words[0]
 			} else if oneWordOnly {
-				return false
+				return "", false
 			}
 		}
 		value = strings.TrimRight(value, `,;}"'`)
 		if codeExpression.MatchString(value) {
-			return false
+			return "", false
 		}
 	}
 	value = strings.TrimSpace(value)
-	// Under four characters it is a setting or a test fixture.
-	return len(value) >= 4 && !isPlaceholder(value)
+	return value, longEnough(value)
 }
 
 // isPlaceholder: a reference, a template, a setting or a path — anything but

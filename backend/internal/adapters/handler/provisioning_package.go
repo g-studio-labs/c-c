@@ -33,7 +33,7 @@ func packageError(w http.ResponseWriter, err error) {
 		SendResult(w, http.StatusBadRequest, domain.APIResponse[*domain.PackageRejection]{
 			Message: "Package rejected", Error: domain.ErrPackageRejected.Error(), Data: rejection,
 		})
-	case errors.Is(err, domain.ErrBadPackageOrigin):
+	case errors.Is(err, domain.ErrBadPackageOrigin), errors.Is(err, domain.ErrBadPackageName):
 		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
 	case errors.Is(err, repository.ErrPackageNotFound), errors.Is(err, repository.ErrPackageVersionNotFound):
 		SendErrorResponse(w, http.StatusNotFound, "Not found", err.Error())

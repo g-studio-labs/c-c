@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -17,15 +19,47 @@ type tarFile struct {
 	name, body, link string
 	mode             int64
 	typ              byte
+	format           tar.Format
+}
+
+const (
+	testManifest     = "version: 2\nvenv: .venv\nplaybooks:\n  - { id: site, name: Site, file: site.yml, risk: read }\n"
+	testRequirements = "ansible-core==2.20.10\n"
+)
+
+// complete adds the files every package must carry, unless the case brings its
+// own. An empty upload stays empty.
+func complete(files []tarFile) []tarFile {
+	if len(files) == 0 {
+		return nil
+	}
+	for _, base := range []tarFile{
+		{name: "site.yml", body: "- hosts: all\n"},
+		{name: PackageManifestFile, body: testManifest},
+		{name: PackagePythonDeps, body: testRequirements},
+	} {
+		if !slices.ContainsFunc(files, func(f tarFile) bool { return strings.TrimPrefix(f.name, "./") == base.name }) {
+			files = append(files, base)
+		}
+	}
+	return files
 }
 
 func tarGz(t *testing.T, files ...tarFile) []byte {
+	t.Helper()
+	return rawTarGz(t, complete(files)...)
+}
+
+func rawTarGz(t *testing.T, files ...tarFile) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
 	for _, f := range files {
 		h := &tar.Header{Name: f.name, Mode: f.mode, Typeflag: f.typ, Linkname: f.link, Format: tar.FormatPAX}
+		if f.format != 0 {
+			h.Format = f.format
+		}
 		if h.Typeflag == 0 {
 			h.Typeflag = tar.TypeReg
 			if f.link != "" {
@@ -57,7 +91,7 @@ func violations(t *testing.T, archive []byte) []PackageViolation {
 	t.Helper()
 	b, err := InspectPackage(archive)
 	if err == nil {
-		t.Fatalf("accepted: %+v", b.Files)
+		t.Fatalf("accepted with %d files", len(b.Files))
 	}
 	var r *PackageRejection
 	if !errors.As(err, &r) || !errors.Is(err, ErrPackageRejected) {
@@ -70,23 +104,37 @@ func rejectedAs(t *testing.T, label, file, code string, files ...tarFile) {
 	t.Helper()
 	got := violations(t, tarGz(t, files...))
 	if !slices.ContainsFunc(got, func(v PackageViolation) bool { return v.Path == file && v.Code == code }) {
-		t.Errorf("%s: want %s on %q, got %+v", label, code, file, got)
+		// JSON, so a path that is not UTF-8 does not reach the output raw.
+		out, _ := json.Marshal(got)
+		t.Errorf("%s: want %s on %q, got %s", label, code, file, out)
 	}
 }
 
 // The vector cac-mcp checks its own hash against (docs/integrations/provisioning.md).
 func TestPackageHashVector(t *testing.T) {
+	sum := func(s string) string {
+		h := sha256.Sum256([]byte(s))
+		return hex.EncodeToString(h[:])
+	}
+	files := []PackageFile{
+		{Path: "site.yml", Mode: PackageModeFile, Sha256: sum("- hosts: all\n")},
+		{Path: "bin/run", Mode: PackageModeExecutable, Sha256: sum("#!/bin/sh\n")},
+		{Path: "latest.yml", Mode: PackageModeLink, Sha256: sum("site.yml")},
+	}
+	const want = "b4f61434bf0aad9dc374a8937258e6a344470505e446e3d541ac1a5170fef2d8"
+	if got := PackageHash(files); got != want {
+		t.Errorf("hash = %s", got)
+	}
+	// And it is what a published package carries.
 	b, err := InspectPackage(tarGz(t,
-		tarFile{name: "site.yml", body: "- hosts: all\n"},
 		tarFile{name: "bin/run", body: "#!/bin/sh\n", mode: 0o700},
 		tarFile{name: "latest.yml", link: "site.yml"},
 	))
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "b4f61434bf0aad9dc374a8937258e6a344470505e446e3d541ac1a5170fef2d8"
-	if b.Hash != want {
-		t.Errorf("hash = %s", b.Hash)
+	if b.Hash != PackageHash(b.Files) || len(b.Files) != 5 || b.Files[0].Mode != PackageModeExecutable {
+		t.Errorf("bundle: %s %+v", b.Hash, b.Files)
 	}
 }
 
@@ -112,7 +160,7 @@ func TestPackageIsRebuiltCanonically(t *testing.T) {
 	if a.Hash != b.Hash || !bytes.Equal(a.Archive, b.Archive) {
 		t.Errorf("same folder, different result: %s / %s", a.Hash, b.Hash)
 	}
-	if a.Size != len("- ping:\n")+len("- hosts: all\n") {
+	if a.Size != len("- ping:\n")+len("- hosts: all\n")+len(testManifest)+len(testRequirements) {
 		t.Errorf("size = %d", a.Size)
 	}
 	again, err := InspectPackage(a.Archive)
@@ -287,6 +335,17 @@ func TestPackagePlaintextSecrets(t *testing.T) {
 		{"x.py", "h = '" + gh + "'"},
 		{"notes.md", "password: hunter22"},
 		{"x.yml", "cmd: run -e POSTGRES_PASSWORD=hunter22 image"},
+		{"v.yml", `db_password: "{{ x | default('hunter22') }}"`},
+		{"v.yml", `token: "{{ lookup('env', 'T') | d(\"hunter22\") }}"`},
+		{"v.yml", "cmd: login --user app --password hunter22"},
+		{"v.yml", "argv: [run, '--token hunter22']"},
+		{"run.sh", "kubeadm join --discovery-token abcdef.0123456789abcdef --x"},
+		{"notes.md", "login --password hunter22"},
+		{"v.yml", "header: 'Authorization: Bearer abcdef0123456789'"},
+		{"x.py", `headers = {"Authorization": "Bearer abcdef0123456789"}`},
+		{"v.yml", "secret: hunter22"},
+		{"v.yml", "client_secret: abc-def-123"},
+		{"v.yml", "existing_secret: Hunter22!"},
 	} {
 		code, line := scanForSecrets(c.name, []byte("---\n"+c.line+"\n"))
 		if code != ViolationPlaintextSecret || line != 2 {
@@ -316,6 +375,21 @@ func TestPackagePlaintextSecrets(t *testing.T) {
 		{"x.py", `if password == "hunter22":`},
 		{"run.sh", `: "${DB_PASSWORD:?required}"`},
 		{"v.yml", "password: lookup('env', 'DB_PASSWORD')"},
+		{"v.yml", "secret: mi-secret"},
+		{"v.yml", "existing_secret: grafana-admin"},
+		{"v.yml", "existingSecret: grafana"},
+		{"v.yml", "imagePullSecret: ghcr-login"},
+		{"v.yml", "pull_secret: regcred"},
+		{"v.yml", `  - "'token=present' not in item.stdout_lines or ok"`},
+		{"v.yml", `when: "'password=unset' in out.stdout"`},
+		{"v.yml", `password: "{{ x | default(omit) }}"`},
+		{"v.yml", `password: "{{ x | default('') }}"`},
+		{"v.yml", "cmd: login --password \"$PW\" --token {{ t }}"},
+		{"v.yml", "cmd: login --password-stdin --token --verbose"},
+		{"notes.md", "Pass --token when the runner asks for it."},
+		{"v.yml", "# The --password flag is read from stdin."},
+		{"v.yml", "header: 'Authorization: Bearer {{ token }}'"},
+		{"run.sh", `curl -H "Authorization: Bearer $TOKEN"`},
 		{"v.yml", `password: "app-{{ env }}"`},
 		{"x", "#!/usr/bin/env python3\ntoken = make_token()"},
 		{"notes.md", "password: the one in the vault"},
@@ -362,7 +436,7 @@ func TestPackageOriginCarriesNoCredentials(t *testing.T) {
 		}
 	}
 	for _, c := range [][2]string{
-		{"https://user:pw@host/x", ""}, {"https://tokentoken@host/x", ""}, {"ssh://git:pw@host/x", ""},
+		{"https://user:pw@host/x", ""}, {"user:pw@host/x", ""}, {"https://tokentoken@host/x", ""}, {"ssh://git:pw@host/x", ""},
 		{"host/" + "ghp_" + strings.Repeat("A1", 20), ""}, {"", "main"}, {"", "0a1b"},
 	} {
 		if err := ValidatePackageOrigin(c[0], c[1]); err == nil {
@@ -376,5 +450,152 @@ func TestPackageScanIsBoundedOnAHugeLine(t *testing.T) {
 	line := strings.Repeat("password=a ", MaxPackageFileBytes/11)
 	if _, err := InspectPackage(tarGz(t, tarFile{name: "a.ini", body: line})); err != nil {
 		t.Errorf("short values are not secrets: %v", err)
+	}
+}
+
+func TestPackageManifestIsRequiredAndValidated(t *testing.T) {
+	got := violations(t, rawTarGz(t, tarFile{name: "README.md", body: "hi\n"}))
+	if !slices.ContainsFunc(got, func(v PackageViolation) bool {
+		return v.Path == PackageManifestFile && v.Code == ViolationManifestMissing
+	}) {
+		t.Errorf("without a manifest: %+v", got)
+	}
+	rejectedAs(t, "nested", PackageManifestFile, ViolationManifestMissing,
+		tarFile{name: PackageManifestFile, link: "site.yml"})
+
+	ok := "version: 2\nvenv: .venv\nplaybooks:\n" +
+		"  - id: base\n    name: Base\n    file: ./site.yml\n    risk: change\n    verify: check\n    rollback: manual\n    become_password_from: OPS_PASSWORD\n" +
+		"    vars:\n      - { name: port, required: true }\n      - { name: tok, from: MY_TOKEN, secret: true }\n      - { name: keys, type: list, default: [a] }\n" +
+		"  - { id: check, name: Check, file: site.yml, risk: read, hosts: all, description: d }\n"
+	b, err := InspectPackage(tarGz(t, tarFile{name: PackageManifestFile, body: ok}))
+	if err != nil {
+		t.Fatalf("a good manifest: %v %+v", err, violations(t, tarGz(t, tarFile{name: PackageManifestFile, body: ok})))
+	}
+	want := []PackagePlaybook{
+		{ID: "base", Name: "Base", File: "site.yml", Risk: "change", Verify: "check", Rollback: "manual"},
+		{ID: "check", Name: "Check", File: "site.yml", Risk: "read", Hosts: "all", Description: "d"},
+	}
+	if !slices.Equal(b.Playbooks, want) {
+		t.Errorf("playbooks: %+v", b.Playbooks)
+	}
+
+	for label, edit := range map[string][2]string{
+		"version 1":              {"version: 2", "version: 1"},
+		"another venv":           {"venv: .venv", "venv: bin"},
+		"no playbooks":           {ok, "version: 2\nplaybooks: []\n"},
+		"not yaml":               {ok, "version: [\n"},
+		"two documents":          {ok, ok + "---\na: 1\n"},
+		"bad id":                 {"id: base", "id: Base!"},
+		"repeated id":            {ok, ok + "  - { id: check, name: Again, file: site.yml, risk: read }\n"},
+		"no name":                {"name: Base", "name: ''"},
+		"file not there":         {"file: ./site.yml", "file: other.yml"},
+		"file outside":           {"file: ./site.yml", "file: ../site.yml"},
+		"unknown risk":           {ok, ok + "  - { id: other, name: Other, file: site.yml, risk: maybe }\n"},
+		"reference":              {"become_password_from: OPS_PASSWORD", "become_password_ref: op://v/i/f"},
+		"become not a name":      {"become_password_from: OPS_PASSWORD", "becomePasswordFrom: ops"},
+		"bad var":                {"name: port", "name: 'a b'"},
+		"from not a name":        {"from: MY_TOKEN", "from: op://v/i/f"},
+		"secret with default":    {"secret: true }", "secret: true, default: x }"},
+		"unknown type":           {"type: list", "type: map"},
+		"list with a text":       {"default: [a]", "default: a"},
+		"verify changes":         {"verify: check", "verify: base"},
+		"no rollback":            {"    rollback: manual\n", ""},
+		"unknown rollback":       {"rollback: manual", "rollback: nothing"},
+		"bad exclude":            {"venv: .venv\n", "venv: .venv\nexclude: ['../x']\n"},
+		"bracket in exclude":     {"venv: .venv\n", "venv: .venv\nexclude: ['a[0]']\n"},
+		"double star in exclude": {"venv: .venv\n", "venv: .venv\nexclude: ['a/**']\n"},
+		"too many exclude":       {"venv: .venv\n", "venv: .venv\nexclude: [" + strings.Repeat("a,", maxExcludePatterns+1) + "]\n"},
+	} {
+		body := strings.Replace(ok, edit[0], edit[1], 1)
+		if body == ok {
+			t.Fatalf("%s: the edit changed nothing", label)
+		}
+		got := violations(t, tarGz(t, tarFile{name: PackageManifestFile, body: body}))
+		if got[0].Code != ViolationBadManifest || got[0].Path != PackageManifestFile || got[0].Detail == "" {
+			t.Errorf("%s: %+v", label, got)
+		}
+	}
+}
+
+func TestPackageDependenciesArePinned(t *testing.T) {
+	good := []tarFile{
+		{name: PackagePythonDeps, body: "# tools\n\nansible_core==2.20.10\npasslib==1.7.4  # hashes\npkg[extra]==1.0rc1\n"},
+		{name: PackageCollectionDeps, body: "collections:\n  - name: community.general\n    version: \"13.5.0\"\nroles:\n  - { name: x, version: v1.2.3 }\n"},
+	}
+	if _, err := InspectPackage(tarGz(t, good...)); err != nil {
+		t.Errorf("pinned: %+v", violations(t, tarGz(t, good...)))
+	}
+	for label, c := range map[string]struct{ file, body, code string }{
+		"range":          {PackagePythonDeps, "ansible-core>=2.20\n", ViolationRequirementUnpinned},
+		"bare":           {PackagePythonDeps, "ansible-core==2.20.10\npasslib\n", ViolationRequirementUnpinned},
+		"index":          {PackagePythonDeps, "--index-url https://elsewhere.invalid\nansible-core==2.20.10\n", ViolationRequirementUnpinned},
+		"url":            {PackagePythonDeps, "ansible-core==2.20.10\nx @ https://elsewhere.invalid/x.tgz\n", ViolationRequirementUnpinned},
+		"wildcard":       {PackagePythonDeps, "ansible-core==2.*\n", ViolationRequirementUnpinned},
+		"no core":        {PackagePythonDeps, "passlib==1.7.4\n", ViolationRequirementsMissing},
+		"col no version": {PackageCollectionDeps, "collections:\n  - name: community.general\n", ViolationRequirementUnpinned},
+		"col range":      {PackageCollectionDeps, "collections:\n  - { name: a.b, version: \">=1.0.0\" }\n", ViolationRequirementUnpinned},
+		"col string":     {PackageCollectionDeps, "collections:\n  - community.general\n", ViolationRequirementUnpinned},
+		"role list":      {PackageCollectionDeps, "- src: https://elsewhere.invalid/r.git\n", ViolationRequirementUnpinned},
+		"other key":      {PackageCollectionDeps, "include: other.yml\n", ViolationRequirementUnpinned},
+	} {
+		rejectedAs(t, label, c.file, c.code, tarFile{name: c.file, body: c.body})
+	}
+	got := violations(t, rawTarGz(t, tarFile{name: "site.yml", body: "x\n"}, tarFile{name: PackageManifestFile, body: testManifest}))
+	if len(got) != 1 || got[0].Path != PackagePythonDeps || got[0].Code != ViolationRequirementsMissing {
+		t.Errorf("without requirements.txt: %+v", got)
+	}
+}
+
+// The patterns the packer applies (docs/integrations/provisioning.md), and the
+// server refusing what should have been left out.
+func TestPackageExclude(t *testing.T) {
+	for _, c := range []struct {
+		pattern, path string
+		want          bool
+	}{
+		{"*_test.py", "a/b/x_test.py", true},
+		{"*_test.py", "x_test.py", true},
+		{"a/*_test.py", "a/x_test.py", true},
+		{"a/*_test.py", "a/b/x_test.py", false},
+		{"a/x.py", "b/a/x.py", false},
+		{"collections/", "collections/ansible_collections/a.yml", true},
+		{"collections/", "roles/collections/a.yml", true},
+		{"collections/", "collections", false},
+		{"tests", "roles/a/tests/x.yml", true},
+		{"roles/a", "roles/a/x.yml", true},
+		{"roles/a", "roles/ab/x.yml", false},
+		{"x?.yml", "x1.yml", true},
+		{"x?.yml", "x12.yml", false},
+		{"X.yml", "x.yml", false},
+	} {
+		if got := ExcludedFromPackage(c.path, []string{c.pattern}); got != c.want {
+			t.Errorf("%q on %q = %v", c.pattern, c.path, got)
+		}
+	}
+	manifest := "exclude: [\"*_test.py\"]\n" + testManifest
+	got := violations(t, tarGz(t, tarFile{name: PackageManifestFile, body: manifest},
+		tarFile{name: "files/a_test.py", body: "token = \"hunter22\"\n"}))
+	if len(got) != 1 || got[0].Path != "files/a_test.py" || got[0].Code != ViolationExcludedFile {
+		t.Errorf("an excluded file that arrives: %+v", got)
+	}
+}
+
+func TestPackagePathAndReportLimits(t *testing.T) {
+	seg := strings.Repeat("a", 199)
+	fits, long := seg+"/"+strings.Repeat("b", 200), seg+"/"+strings.Repeat("b", 201)
+	if _, err := InspectPackage(tarGz(t, tarFile{name: fits, body: "x\n"})); err != nil {
+		t.Errorf("400 bytes: %v", err)
+	}
+	rejectedAs(t, "401 bytes", long, ViolationUnsafePath, tarFile{name: long, body: "x\n"})
+	segment := strings.Repeat("c", 256)
+	rejectedAs(t, "a 256 byte name", segment, ViolationUnsafePath, tarFile{name: segment, body: "x\n"})
+	rejectedAs(t, "not UTF-8", "bad\xff.yml", ViolationUnsafePath, tarFile{name: "bad\xff.yml", body: "x\n", format: tar.FormatGNU})
+
+	var many []tarFile
+	for i := range maxViolations + 10 {
+		many = append(many, tarFile{name: strconv.Itoa(i) + ".env", body: "x\n"})
+	}
+	if got := violations(t, tarGz(t, many...)); len(got) != maxViolations {
+		t.Errorf("%d violations reported", len(got))
 	}
 }

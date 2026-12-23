@@ -23,14 +23,12 @@ func NewProvisioningPackageRepository(db *gorm.DB) *ProvisioningPackageRepositor
 }
 
 func (r *ProvisioningPackageRepository) Create(p *domain.ProvisioningPackage) error {
-	var n int64
-	if err := r.db.Model(&domain.ProvisioningPackage{}).Where("org_id = ? AND name = ?", p.OrgID, p.Name).Count(&n).Error; err != nil {
-		return err
-	}
-	if n > 0 {
+	// The unique index decides, so two at once get one package and one 409.
+	res := r.db.Clauses(clause.OnConflict{DoNothing: true}).Create(p)
+	if res.Error == nil && res.RowsAffected == 0 {
 		return ErrPackageNameTaken
 	}
-	return r.db.Create(p).Error
+	return res.Error
 }
 
 // Package: only if it belongs to that organization.

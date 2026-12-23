@@ -34,6 +34,8 @@ type ProvisioningPackageVersion struct {
 	// Against the version that was the latest when this one was published.
 	Changes []PackageChange `gorm:"type:jsonb;serializer:json" json:"changes,omitempty"`
 	Files   []PackageFile   `gorm:"type:jsonb;serializer:json" json:"files,omitempty"`
+	// From the manifest: what there is to choose from.
+	Playbooks []PackagePlaybook `gorm:"type:jsonb;serializer:json" json:"playbooks"`
 	// The canonical tar.gz; it only leaves through the download route.
 	Archive   []byte `gorm:"type:bytea;not null" json:"-"`
 	CreatedBy string `gorm:"type:varchar(36);not null" json:"createdBy"`
@@ -89,6 +91,7 @@ type ConfigPackage struct {
 
 var (
 	ErrBadPackageOrigin  = errors.New("bad-package-origin")
+	ErrBadPackageName    = errors.New("bad-package-name")
 	ErrPackageIDRequired = errors.New("package-id-required")
 	// What a run or a rehearsal says it used is not what was asked for.
 	ErrPackageMismatch = errors.New("package-mismatch")
@@ -100,6 +103,10 @@ var commitPattern = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
 // credentials (`https://user:token@host/…` is how one usually leaks).
 func ValidatePackageOrigin(repo, commit string) error {
 	if commit != "" && !commitPattern.MatchString(commit) {
+		return ErrBadPackageOrigin
+	}
+	// `user:password@host/path`, without a scheme.
+	if at := strings.LastIndex(repo, "@"); at >= 0 && !strings.Contains(repo, "://") && strings.Contains(repo[:at], ":") {
 		return ErrBadPackageOrigin
 	}
 	if strings.Contains(repo, "://") {

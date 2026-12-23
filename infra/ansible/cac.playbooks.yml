@@ -32,6 +32,15 @@
 # plantilla es una secuencia de estos ids: [baseline, swarm].
 version: 2
 venv: .venv
+# Lo que no se publica al subir la carpeta como paquete (docs/integrations/
+# provisioning.md §7). Las tres pruebas llevan credenciales inventadas que el
+# servidor rechazaría, y ningún playbook las usa.
+exclude:
+  - .venv/
+  - collections/
+  - tcg/roles/foundry_harness/files/apply_queue_test.py
+  - tcg/roles/foundry_harness/files/prod_apply_test.py
+  - tcg/roles/foundry_harness/files/render_test.py
 playbooks:
   - id: test
     file: playbooks/test.yml

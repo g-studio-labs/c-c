@@ -70,6 +70,21 @@ func (s *ServerConfigService) pinPackage(server *domain.ServerResponse, req doma
 	return nil
 }
 
+// keepRest: a PUT that carries only the package keeps everything else the
+// server had, the template version included.
+func (s *ServerConfigService) keepRest(server *domain.ServerResponse, req domain.PutServerConfigRequest, v *domain.ServerConfigVersion) error {
+	if req.PackageID == nil || req.Vars != nil || req.OpRefs != nil ||
+		req.TemplateID != "" || req.TemplateSeq != 0 || req.BasedOnServerID != "" {
+		return nil
+	}
+	prev, err := s.repo.Config(server.ID, 0)
+	if err != nil || prev == nil {
+		return err
+	}
+	v.TemplateID, v.TemplateSeq, v.Vars, v.OpRefs = prev.TemplateID, prev.TemplateSeq, prev.Vars, prev.OpRefs
+	return nil
+}
+
 // source: quién guardó, contado por cómo entró. Un token es un agente.
 func source(user *domain.ClaimsJWT) string {
 	if user != nil && user.ViaToken {
@@ -113,6 +128,9 @@ func (s *ServerConfigService) Save(server *domain.ServerResponse, user *domain.C
 		if err := s.copyFrom(server, req, v); err != nil {
 			return nil, err
 		}
+	}
+	if err := s.keepRest(server, req, v); err != nil {
+		return nil, err
 	}
 	if err := s.pinPackage(server, req, v); err != nil {
 		return nil, err

@@ -55,6 +55,8 @@ type PackageViolation struct {
 	Path string `json:"path,omitempty"`
 	Code string `json:"code"`
 	Line int    `json:"line,omitempty"`
+	// Which rule of the manifest or the requirements; a fixed phrase.
+	Detail string `json:"detail,omitempty"`
 }
 
 type PackageRejection struct {
@@ -86,10 +88,11 @@ type PackageFile struct {
 // nothing of the original container survives (order, dates, owners, extra
 // records), so what is stored is exactly what was checked.
 type PackageBundle struct {
-	Hash    string
-	Size    int
-	Files   []PackageFile
-	Archive []byte
+	Hash      string
+	Size      int
+	Files     []PackageFile
+	Playbooks []PackagePlaybook
+	Archive   []byte
 }
 
 type packageEntry struct {
@@ -104,6 +107,12 @@ type inspector struct {
 func (in *inspector) add(p, code string, line int) {
 	if len(in.violations) < maxViolations {
 		in.violations = append(in.violations, PackageViolation{Path: p, Code: code, Line: line})
+	}
+}
+
+func (in *inspector) addDetail(p, code, detail string) {
+	if len(in.violations) < maxViolations {
+		in.violations = append(in.violations, PackageViolation{Path: p, Code: code, Detail: detail})
 	}
 }
 
@@ -219,8 +228,21 @@ func InspectPackage(archive []byte) (*PackageBundle, error) {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	var manifest *packageManifest
+	var excluded []string
+	if len(entries) > 0 {
+		if manifest = readManifest(entries, in); manifest != nil {
+			excluded = manifest.Exclude
+		}
+		checkRequirements(entries, in)
+	}
 	for _, name := range names {
 		e := entries[name]
+		// Never published, so there is nothing to look at.
+		if ExcludedFromPackage(name, excluded) {
+			in.add(name, ViolationExcludedFile, 0)
+			continue
+		}
 		// A file that is also a directory, or anything under a link: what
 		// lands on disk would depend on the order of extraction.
 		if dirs[name] {
@@ -246,7 +268,11 @@ func InspectPackage(archive []byte) (*PackageBundle, error) {
 	if len(in.violations) > 0 {
 		return nil, &PackageRejection{Violations: in.violations}
 	}
-	return buildBundle(names, entries)
+	bundle, err := buildBundle(names, entries)
+	if err == nil {
+		bundle.Playbooks = manifest.list()
+	}
+	return bundle, err
 }
 
 // An absolute path has an empty first segment.

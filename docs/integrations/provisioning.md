@@ -181,8 +181,10 @@ mismo que guardar la config de un servidor: admin, o un token con
 | `GET /{pkgId}/versions/{seq}/archive` | viewer | El `tar.gz` (`application/gzip`, cabecera `X-Package-Hash`), sin sobre |
 
 Una **versión**: `{id, packageId, seq, hash, size, fileCount, repo, commit,
-note, source, createdBy, createdByName, createdAt, files, changes}`.
-`files` es `[{path, mode, size, sha256, target?}]`; `changes` es
+note, source, createdBy, createdByName, createdAt, playbooks, files, changes}`.
+`playbooks` es la lista para elegir, sacada del manifiesto:
+`[{id, name, file, description?, hosts?, risk, verify?, rollback?}]` (también
+en `current` y en `versions`). `files` es `[{path, mode, size, sha256, target?}]`; `changes` es
 `[{path, change}]` con `added`, `modified` o `removed`, contra la que era la
 última al publicar. `source` es `app` (una persona) o `mcp` (un token).
 
@@ -190,8 +192,54 @@ note, source, createdBy, createdByName, createdAt, files, changes}`.
 
 `archive` es un **tar.gz** de la carpeta, en base64 (el `[]byte` de JSON). Los
 nombres son relativos a la raíz de la carpeta (`./` delante se admite). El
-cliente **deja fuera** `.git`, `.venv` y sus `.env`: el servidor no los filtra,
-rechaza la subida.
+cliente **deja fuera** `.git`, `.venv`, sus `.env` y lo que diga `exclude`: el
+servidor no filtra nada, rechaza la subida.
+
+**Manifiesto, obligatorio.** `cac.playbooks.yml` en la raíz, un fichero (no un
+enlace), de un solo documento YAML, hasta 256 KiB. Se valida como lo lee
+`cac-mcp` (`parse_manifest`), y además:
+
+- `version: 2`; `venv`, si está, es `.venv`;
+- de 1 a 200 playbooks, con `id` único (`[a-z0-9][a-z0-9_-]{0,63}`), `name`,
+  `file` que esté en el paquete y `risk`;
+- un `change` o `destructive` nombra un `verify` que es un playbook `read` y un
+  `rollback` que es un playbook o `manual`;
+- `become_password_from` y `from` son nombres de secreto; una variable secreta
+  no tiene `default`; `type` sólo es `list` y su `default` una lista.
+
+**Dependencias.** Quien corre las instala en **su copia**; no se publican.
+
+| Fichero en la raíz | Qué | Reglas |
+|---|---|---|
+| `requirements.txt`, obligatorio | Lo de Python, en `.venv` | Sólo `nombre==versión` (con extras), comentarios y líneas vacías; incluye `ansible-core`. Ni opciones, ni URLs, ni índices propios |
+| `requirements.yml`, si hace falta | Las collections y roles de Galaxy, en `collections/` | Claves `collections` y `roles` (o una lista de roles); cada entrada con `version` exacta (`X.Y.Z` o un sha de 40) |
+
+Antes del primer ensayo de una versión, el cliente:
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/ansible-galaxy collection install -r requirements.yml -p ./collections
+```
+
+(y `ansible-galaxy role install -r requirements.yml -p ./roles` si declara
+`roles`; el último paso sólo si existe `requirements.yml`). Hace falta un
+`python3` con `venv` que admita ese `ansible-core` (2.20 pide 3.12). Si algo
+falta o falla, **no se ensaya ni se corre**, y nunca se usa el Ansible del
+sistema en su lugar. Si el `ansible.cfg` del paquete no fija
+`collections_path`, el cliente pone `ANSIBLE_COLLECTIONS_PATH=./collections`.
+
+**`exclude`.** Una lista (hasta 100) de patrones en el manifiesto, para lo que
+no se publica: pruebas, `collections/`, `.venv/`. Quien empaqueta los aplica
+antes de subir; si uno llega, 400 `excluded-file`. Lo que se queda fuera no se
+puede filtrar, y tampoco está al correr.
+
+- Con una `/` en medio, el patrón se compara desde la raíz; sin ella, contra
+  cada nombre, a cualquier profundidad.
+- `*` y `?` no cruzan una `/`. No hay `**` ni `[…]`.
+- Si casa una carpeta, se va todo lo de dentro. Con `/` al final sólo casa
+  carpetas.
+- Distingue mayúsculas.
 
 `repo` (300) es de dónde salió y no puede llevar credenciales; `commit` es
 hexadecimal en minúsculas, de 7 a 64. Si el contenido ya estaba publicado se
@@ -224,18 +272,31 @@ destino. La ruta va sin `./`. Ejemplo (el vector de
 ejecutable con `#!/bin/sh\n` y `latest.yml` enlazando a `site.yml` dan
 `b4f61434bf0aad9dc374a8937258e6a344470505e446e3d541ac1a5170fef2d8`.
 
-Al descargar, el cliente recalcula el hash de lo que extrajo y lo compara antes
-de correr nada.
+Al descargar, el cliente extrae así, y si algo no se cumple borra la copia y no
+corre nada:
+
+1. en una carpeta nueva y vacía, de la que no salga nada;
+2. sólo ficheros y enlaces (ni carpetas como entrada, ni otros tipos), sin
+   nombres repetidos ni rutas absolutas, con `..`, `.`, `\` o segmentos vacíos;
+3. con los topes de §7.2, contados sobre lo descomprimido mientras se lee;
+4. enlaces sólo relativos, que resuelvan dentro de la carpeta sin pasar por otro
+   enlace; se crean después de los ficheros y nada se escribe a través de ellos;
+5. permisos `0755` o `0644` (o sin grupo ni otros), sin setuid ni dueños del tar;
+6. recalcula el hash de lo extraído y lo compara con el fijado, **antes** de
+   instalar dependencias o correr.
 
 ### 7.4 Lo que se rechaza
 
 400 con `error: "package-rejected"` y
-`data.violations: [{path, code, line?}]` (hasta 50). Nunca viaja el contenido de
+`data.violations: [{path, code, line?, detail?}]` (hasta 50). Nunca viaja el contenido de
 un fichero: ni en la respuesta ni en los logs. Los de tope, archivo ilegible y
 demasiadas entradas cortan en el primero.
 
 | `code` | Qué |
 |---|---|
+| `manifest-missing`, `bad-manifest` | El manifiesto de §7.2; `detail` dice qué regla y dónde |
+| `requirements-missing`, `requirement-not-pinned` | Las dependencias de §7.2; `line` dice dónde |
+| `excluded-file` | Llegó algo que `exclude` deja fuera |
 | `bad-archive` | No es un tar.gz legible |
 | `empty-package` | No trae ningún fichero |
 | `package-too-large`, `file-too-large`, `too-many-files` | Los topes de §7.2 |
@@ -246,24 +307,39 @@ demasiadas entradas cortan en el primero.
 | `env-file` | `.env`, `.env.*`, `*.env` (salvo `.env.example`, `.env.sample`, `.env.template`) |
 | `private-key` | Un `id_rsa`, `id_ed25519`…, un `.p12`/`.pfx`/`.jks`/`.keystore`/`.ppk`, o un fichero con una llave dentro |
 | `credentials-file` | `.netrc`, `.pgpass`, ficheros de contraseña de vault |
-| `plaintext-secret` | Un valor literal bajo un nombre de secreto (`*password`, `*token`, `*secret`, `*_pass`, `api_key`…), una URL con contraseña, o un token reconocible; `line` dice dónde |
+| `plaintext-secret` | Un valor literal bajo un nombre de secreto (`*password`, `*token`, `*secret`, `*_pass`, `api_key`…), tras `--password`/`--token`…, en un `default('…')` de ese nombre, en `Authorization: Bearer …`, en una URL con contraseña, o un token reconocible; `line` dice dónde |
 | `symlink-escapes` | Enlace absoluto o que sale de la carpeta |
 | `symlink-target` | Enlace que no apunta a algo del paquete, pasa por otro enlace o apunta a una carpeta que lo contiene |
 
 Un secreto se escribe como `{{ variable }}`, `lookup(…)`, `op://…` o dentro de
 un fichero de Ansible Vault. Valores de menos de cuatro caracteres, booleanos y
-rutas no cuentan. **Es una red, no una garantía**: un secreto bajo un nombre
-inocente, o dentro de un archivo comprimido anidado, pasa. Un fixture de prueba
-con un token inventado literal también se rechaza.
+rutas no cuentan. Tampoco cuenta el **nombre** de un Secret de Kubernetes
+(`existingSecret`, `imagePullSecret`…, o `secret: mi-secret` con guion o punto),
+ni una comparación (`'token=present' not in salida`). No se puede marcar una
+línea como revisada: se cambia, o el archivo se deja fuera con `exclude`.
+**Es una red, no una garantía**: pasan, entre otros, un secreto bajo un nombre
+inocente, en la línea siguiente a su nombre, en una lista de argumentos
+separados o dentro de un archivo comprimido anidado.
 
 Otros errores: `invalid-body` (400), `bad-package-origin` (400),
-`package-too-large` (413, el cuerpo entero), `provisioning-package-not-found` y
+`bad-package-name` (400, vacío o sólo espacios), `package-too-large` (413, el
+cuerpo entero), `provisioning-package-not-found` y
 `provisioning-package-version-not-found` (404, también para el de otra
 organización), `provisioning-package-name-taken` (409).
 
 ### 7.5 La config de un servidor
 
 `PUT /api/v1/servers/{id}/config` admite `packageId` y `packageSeq`:
+
+**Enlazar un servidor que ya existe:** mandar sólo `{"packageId": "…"}` (con
+`packageSeq` y `note` si se quiere), **omitiendo** `vars`, `opRefs`,
+`templateId`, `templateSeq` y `basedOnServerId`. El servidor conserva todo eso,
+la versión de la plantilla incluida. Si va cualquiera de ellos, aunque sea
+`"vars": {}`, el cuerpo es la config entera, como siempre, y hay que reenviar
+los cuatro primeros.
+
+**Contenido viejo:** publicarlo otra vez devuelve su `seq` de entonces, no el
+más alto. Para fijarlo hay que mandar ese `seq`; con 0 se fija el último.
 
 - `packageId` **ausente**: la versión nueva conserva el paquete de la anterior
   (o, con `basedOnServerId`, copia el del origen). Un cliente que no sabe de
@@ -288,6 +364,13 @@ cliente.
 | Ensayo (`…/check`) | `packageHash` | 409 `package-mismatch` |
 | Abrir la ejecución (`…/provisioning-runs`), también en persona y sin petición | `packageHash` | 409 `package-mismatch` |
 | Gastar la autorización | — | 409 `grant-mismatch` si la config **actual** del servidor ya apunta a otro hash (otro paquete, otra versión, o ninguno) |
+
+En un servidor cuya config actual apunta a un paquete, abrir una ejecución
+**sin `configSeq`** es 409 `package-mismatch`, también en persona. Sin paquete
+nada cambia.
+
+Una autorización vuelve a valer si la config regresa, dentro de sus 15 minutos,
+al mismo hash: corre lo que se aprobó, con la versión de config aprobada.
 
 Sin paquete, `packageHash` va vacío u omitido. La verificación de algo ya
 aplicado usa el hash aprobado aunque la config haya avanzado.

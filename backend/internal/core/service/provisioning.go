@@ -54,6 +54,17 @@ func (s *ProvisioningService) Start(server *domain.ServerResponse, userID string
 		return nil, domain.ErrGrantMismatch
 	}
 	run.RequestID = req.RequestID
+	// Without a config version there is no telling what runs: not allowed on a
+	// server that points to a package.
+	if req.ConfigSeq == 0 && s.configs != nil {
+		eff, err := s.configs.Effective(server, 0)
+		if err != nil {
+			return nil, err
+		}
+		if eff.Package != nil {
+			return nil, domain.ErrPackageMismatch
+		}
+	}
 	// La foto se saca aquí, del backend, y no de lo que diga la app: lo que
 	// queda es la versión guardada tal como estaba, no una copia que el
 	// cliente pudo haber retocado.
