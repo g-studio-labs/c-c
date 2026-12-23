@@ -1056,8 +1056,17 @@ mod tests {
         fx: &fixtures::Fixture,
         approved_hash: &str,
     ) -> (Cfg, std::sync::Arc<std::sync::Mutex<Vec<(String, String, Value)>>>) {
+        let hash = package::package_hash(&fx.packed().entries());
+        packaged_pinning(fx, hash, approved_hash)
+    }
+
+    /// Sirve lo de `fx` con la config fijando `hash`.
+    fn packaged_pinning(
+        fx: &fixtures::Fixture,
+        hash: String,
+        approved_hash: &str,
+    ) -> (Cfg, std::sync::Arc<std::sync::Mutex<Vec<(String, String, Value)>>>) {
         let packed = fx.packed();
-        let hash = package::package_hash(&packed.entries());
         let files: Vec<Value> = packed
             .entries()
             .iter()
@@ -1134,7 +1143,14 @@ mod tests {
         let e = request_with(tampered, "box", "site", "why", "", false).unwrap_err();
         assert!(e.contains("nothing runs") || e.contains("not what the package says"), "{e}");
         assert!(posted(&seen.lock().unwrap(), "POST", "/provisioning-requests").is_empty());
-        assert!(!fx.log().contains("venv"), "installed something");
+
+        // Lista y archivo de otro contenido, de acuerdo entre sí, pero no con
+        // el hash fijado.
+        let (c, seen) = packaged_pinning(&other, package::package_hash(&fx.packed().entries()), "");
+        let e = request_with(c, "box", "site", "why", "", false).unwrap_err();
+        assert!(e.contains("does not match the hash"), "{e}");
+        assert!(posted(&seen.lock().unwrap(), "POST", "/provisioning-requests").is_empty());
+        assert!(!fx.log().contains("venv") && !other.log().contains("venv"), "installed something");
     }
 
     // Correr: se gasta la autorización diciendo qué se corre, con su verify, y

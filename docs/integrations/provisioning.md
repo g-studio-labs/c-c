@@ -290,13 +290,36 @@ corre nada:
 6. recalcula el hash de lo extraído y lo compara con el fijado, **antes** de
    instalar dependencias o correr.
 
-La copia se extrae **una vez** por versión y, **justo antes de cada ensayo o
+Cada proceso (pedir, o correr con su autorización) extrae **su** copia, en una
+carpeta privada (`~/.cache/cac/packages/`) que borra al terminar; si se corta,
+el siguiente limpia los restos. **Justo antes de cada ensayo o
 ejecución**, se comprueba cada entrada de `files` (`sha256`, modo y destino del
 enlace); si una no coincide, no se corre. Los `roles/` del propio paquete **son**
 entradas de `files` y se comprueban; lo que instala quien corre (`.venv`, y lo
 que Galaxy pone en `collections/` y `roles/`) no lo es.
 
 Al pedir y al correr, `project` es el **nombre del paquete**.
+
+### 7.7 Desde una terminal (`cac-mcp` o `cac`)
+
+```sh
+cac-mcp provision publish --org <org> --package infra [--folder …] [--note "…"] [--yes]
+cac-mcp provision link    --server <servidor> --package infra [--seq 3] [--yes]
+cac-mcp provision request --server <servidor> --playbook test   # sin --folder
+cac-mcp provision run     --server <servidor> --grant <petición>
+```
+
+Sin `--yes`, `publish` y `link` sólo enseñan lo que harían. Con un servidor cuya
+config apunta a un paquete, `--folder` es un error. El MCP publica con
+`publish_provisioning_package` (vista previa sin `publish: true`) y pide con
+`request_provisioning`; correr sigue siendo en la terminal de una persona.
+Lo que publicó un token levanta `agent-package`: lo aprueba una persona, también
+una lectura limpia.
+
+En la máquina que corre hacen falta `git` para publicar y `python3` con `venv`
+para correr. Las apps todavía no corren desde un paquete
+(command-and-control-752): en un servidor con paquete, correr desde su carpeta
+da 409 `package-mismatch`.
 
 ### 7.4 Lo que se rechaza
 

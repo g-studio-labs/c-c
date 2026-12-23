@@ -163,6 +163,8 @@ fn a_hostile_archive_is_not_extracted() {
         ("link absolute", vec![("l", L, "/etc/passwd")]),
         ("link through link", vec![("d/f", F, "a"), ("a", L, "d"), ("b", L, "a/f")]),
         ("link to nothing", vec![("l", L, "nope")]),
+        // Sale de la carpeta y «vuelve» a un nombre que existe dentro.
+        ("link out and back", vec![("f", F, "a"), ("l", L, "../f")]),
         ("under a link", vec![("d/f", F, "a"), ("l", L, "d"), ("l/g", F, "a")]),
     ];
     for (label, entries) in cases {
