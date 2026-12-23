@@ -64,6 +64,12 @@ func (s *ProvisioningService) Start(server *domain.ServerResponse, userID string
 		}
 		run.ConfigSeq, run.TemplateID, run.TemplateSeq = eff.ConfigSeq, eff.TemplateID, eff.TemplateSeq
 		run.Applied = &domain.AppliedConfig{Vars: eff.Vars, OpRefs: eff.OpRefs}
+		if p := eff.Package; p != nil {
+			run.PackageID, run.PackageSeq, run.PackageHash = p.ID, p.Seq, p.Hash
+		}
+	}
+	if req.PackageHash != run.PackageHash {
+		return nil, domain.ErrPackageMismatch
 	}
 	if run.RequestID != "" {
 		if err := s.repo.StartWithGrant(run, time.Now().UTC()); err != nil {
@@ -150,10 +156,13 @@ func (s *ProvisioningService) Request(server *domain.ServerResponse, user *domai
 	if err := domain.ValidateProvisioningRequest(req); err != nil {
 		return nil, err
 	}
+	var pkg *domain.ConfigPackage
 	if s.configs != nil {
-		if _, err := s.configs.Effective(server, req.ConfigSeq); err != nil {
+		eff, err := s.configs.Effective(server, req.ConfigSeq)
+		if err != nil {
 			return nil, err
 		}
+		pkg = eff.Package
 	}
 	src := "app"
 	if user.ViaToken {
@@ -167,6 +176,10 @@ func (s *ProvisioningService) Request(server *domain.ServerResponse, user *domai
 		Status: domain.ProvisioningRequestChecking, Flags: []domain.RiskFlag{},
 	}
 	p.ID = uuid.NewString()
+	if pkg != nil {
+		p.PackageID, p.PackageSeq, p.PackageHash = pkg.ID, pkg.Seq, pkg.Hash
+		p.PackageFromAgent = pkg.Source == domain.ConfigSourceMCP
+	}
 	if err := s.repo.CreateRequest(p); err != nil {
 		return nil, err
 	}
@@ -184,8 +197,15 @@ func (s *ProvisioningService) SubmitCheck(server *domain.ServerResponse, id stri
 	if p.Expired(now) {
 		return nil, domain.ErrRequestExpired
 	}
+	if check.PackageHash != p.PackageHash {
+		return nil, domain.ErrPackageMismatch
+	}
 	check = domain.BoundCheck(check)
 	flags, auto := domain.EvaluateCheck(p.Risk, p.Playbook, check)
+	if p.PackageFromAgent {
+		flags = append(flags, domain.RiskFlag{Code: domain.FlagAgentPackage, Level: domain.FlagAmber})
+		auto = false
+	}
 	// La config de la versión pedida, no la de ahora: es la que se ensayó. Un
 	// aviso, no una puerta: si no se puede leer, el ensayo entra igual (una
 	// petición que se queda «ensayando» es justo lo que mordió en la 283).

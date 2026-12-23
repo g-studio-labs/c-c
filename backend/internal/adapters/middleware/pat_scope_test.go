@@ -377,6 +377,9 @@ func TestATokenConfiguresButNeverDeploys(t *testing.T) {
 		// Ni se borra una plantilla, ni se cambia cómo se entra a un servidor
 		// por la ruta de su config (31-oct-2026).
 		{http.MethodDelete, "/api/v1/organizations/o1/server-templates/t1"},
+		// A published version is never edited nor deleted.
+		{http.MethodDelete, "/api/v1/organizations/o1/provisioning-packages/p1"},
+		{http.MethodPut, "/api/v1/organizations/o1/provisioning-packages/p1/versions/1"},
 		{http.MethodPost, "/api/v1/servers/s1/config"},
 		// Un token pide; **nunca** decide. Aprobar su propia petición sería
 		// saltarse el protocolo entero (31-oct-2026, decisión 4d28f4ab).
@@ -431,5 +434,18 @@ func TestOrgSkillsAreVersionedWithTasksWriteAndDeleteStaysRefused(t *testing.T) 
 	}
 	if _, ok := patScopeFor(req(http.MethodDelete, "/api/v1/orgs/org-1/skills/ux-review")); ok {
 		t.Error("DELETE org skill must stay out of reach for personal access tokens")
+	}
+}
+
+// Publishing is what saving a server's config is: `servers:manage`.
+func TestPublishingAPackageAsksForServersManage(t *testing.T) {
+	for _, path := range []string{
+		"/api/v1/organizations/o1/provisioning-packages",
+		"/api/v1/organizations/o1/provisioning-packages/",
+		"/api/v1/organizations/o1/provisioning-packages/p1/versions",
+	} {
+		if got, ok := patScopeFor(req(http.MethodPost, path)); !ok || got != domain.ScopeServersManage {
+			t.Errorf("POST %s → %q %v, want servers:manage", path, got, ok)
+		}
 	}
 }

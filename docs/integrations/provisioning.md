@@ -78,6 +78,8 @@ Es el principio, y está construido para que no se pueda romper sin que se note:
 | `PUT /api/v1/servers/{id}/provisioning-requests/{rqid}/check` | member | El ensayo, una vez; cac lo evalúa |
 | `POST /api/v1/servers/{id}/provisioning-requests/{rqid}/decision` | admin, **en persona** | Aprobar o rechazar. Ningún token llega |
 
+Las de los paquetes están en §7.
+
 ## 5. Con un agente (MCP)
 
 Un token con el permiso **`servers:manage`** («Configurar servidores» en
@@ -151,3 +153,151 @@ command-and-control-388), `provision_cli::tests::a_request_only_ever_dry_runs`,
 `ansible::tests::the_window_command_hands_the_check_parameter_to_the_engine` (el
 comando de la ventana le pasa `check` al motor) y `ServerConfig.test.tsx`
 («aplicar es ensayar y pedir»).
+
+## 7. Paquetes: los playbooks guardados en cac
+
+Un **paquete** es de una organización: la carpeta de playbooks, subida a cac,
+para aprovisionar desde una computadora que no la tiene. Sus **versiones** son
+inmutables y se identifican por el hash de su contenido. Una config de servidor
+puede apuntar a un paquete y una versión; sin paquete, la carpeta local
+funciona como siempre.
+
+Publicar no corre nada. Correr sigue siendo §6.
+
+### 7.1 Rutas
+
+Todas bajo `/api/v1/organizations/{id}/provisioning-packages`. Publicar pide lo
+mismo que guardar la config de un servidor: admin, o un token con
+`servers:manage`. Las respuestas van en el sobre de siempre
+(`{success, message, data, error}`).
+
+| Método y ruta | Quién | Cuerpo → `data` |
+|---|---|---|
+| `GET /` | viewer | → `[{id, orgId, name, description, createdBy, current}]`; `current` es la última versión sin `files` ni `changes`, o `null` |
+| `POST /` | admin | `{name, description?}` → el paquete (201) |
+| `GET /{pkgId}` | viewer | → el paquete con `versions` (la más nueva primero, sin `files` ni `changes`) |
+| `POST /{pkgId}/versions` | admin | `{archive, repo?, commit?, note?}` → la versión y `created` (201 nueva, 200 si ese contenido ya estaba) |
+| `GET /{pkgId}/versions/{seq}` | viewer | → la versión con `files` y `changes` |
+| `GET /{pkgId}/versions/{seq}/archive` | viewer | El `tar.gz` (`application/gzip`, cabecera `X-Package-Hash`), sin sobre |
+
+Una **versión**: `{id, packageId, seq, hash, size, fileCount, repo, commit,
+note, source, createdBy, createdByName, createdAt, files, changes}`.
+`files` es `[{path, mode, size, sha256, target?}]`; `changes` es
+`[{path, change}]` con `added`, `modified` o `removed`, contra la que era la
+última al publicar. `source` es `app` (una persona) o `mcp` (un token).
+
+### 7.2 Qué se sube
+
+`archive` es un **tar.gz** de la carpeta, en base64 (el `[]byte` de JSON). Los
+nombres son relativos a la raíz de la carpeta (`./` delante se admite). El
+cliente **deja fuera** `.git`, `.venv` y sus `.env`: el servidor no los filtra,
+rechaza la subida.
+
+`repo` (300) es de dónde salió y no puede llevar credenciales; `commit` es
+hexadecimal en minúsculas, de 7 a 64. Si el contenido ya estaba publicado se
+devuelve aquella versión, con su `repo`, `commit` y `note` originales.
+
+| Tope | Valor |
+|---|---|
+| El `tar.gz` | 3 MiB |
+| Todo descomprimido | 10 MiB |
+| Un fichero | 2 MiB |
+| Entradas del tar, carpetas incluidas | 2000 |
+| Una ruta / un segmento | 400 / 255 bytes |
+
+cac no guarda lo que llegó: reconstruye el `tar.gz` sólo con ficheros y enlaces,
+ordenados, con modo `644`, `755` (si traía algún bit de ejecución) o enlace, y
+sin fechas ni dueños. Las carpetas vacías desaparecen.
+
+### 7.3 El hash
+
+SHA-256, en hexadecimal, de una línea por entrada, **ordenadas por los bytes de
+la ruta**:
+
+```
+<modo> <sha256 del contenido> <ruta>\n
+```
+
+`modo` es `644`, `755` o `link`; en un enlace el contenido es el texto de su
+destino. La ruta va sin `./`. Ejemplo (el vector de
+`domain.TestPackageHashVector`): `site.yml` con `- hosts: all\n`, `bin/run`
+ejecutable con `#!/bin/sh\n` y `latest.yml` enlazando a `site.yml` dan
+`b4f61434bf0aad9dc374a8937258e6a344470505e446e3d541ac1a5170fef2d8`.
+
+Al descargar, el cliente recalcula el hash de lo que extrajo y lo compara antes
+de correr nada.
+
+### 7.4 Lo que se rechaza
+
+400 con `error: "package-rejected"` y
+`data.violations: [{path, code, line?}]` (hasta 50). Nunca viaja el contenido de
+un fichero: ni en la respuesta ni en los logs. Los de tope, archivo ilegible y
+demasiadas entradas cortan en el primero.
+
+| `code` | Qué |
+|---|---|
+| `bad-archive` | No es un tar.gz legible |
+| `empty-package` | No trae ningún fichero |
+| `package-too-large`, `file-too-large`, `too-many-files` | Los topes de §7.2 |
+| `unsafe-path` | Absoluta, con `..`, `.` o segmentos vacíos, `\`, caracteres de control o demasiado larga |
+| `duplicate-path` | Dos veces el mismo nombre (sin distinguir mayúsculas), o algo que es a la vez fichero o enlace y carpeta |
+| `unsupported-entry` | Enlace duro, dispositivo, fifo… |
+| `forbidden-directory` | `.git` o `.venv` |
+| `env-file` | `.env`, `.env.*`, `*.env` (salvo `.env.example`, `.env.sample`, `.env.template`) |
+| `private-key` | Un `id_rsa`, `id_ed25519`…, un `.p12`/`.pfx`/`.jks`/`.keystore`/`.ppk`, o un fichero con una llave dentro |
+| `credentials-file` | `.netrc`, `.pgpass`, ficheros de contraseña de vault |
+| `plaintext-secret` | Un valor literal bajo un nombre de secreto (`*password`, `*token`, `*secret`, `*_pass`, `api_key`…), una URL con contraseña, o un token reconocible; `line` dice dónde |
+| `symlink-escapes` | Enlace absoluto o que sale de la carpeta |
+| `symlink-target` | Enlace que no apunta a algo del paquete, pasa por otro enlace o apunta a una carpeta que lo contiene |
+
+Un secreto se escribe como `{{ variable }}`, `lookup(…)`, `op://…` o dentro de
+un fichero de Ansible Vault. Valores de menos de cuatro caracteres, booleanos y
+rutas no cuentan. **Es una red, no una garantía**: un secreto bajo un nombre
+inocente, o dentro de un archivo comprimido anidado, pasa. Un fixture de prueba
+con un token inventado literal también se rechaza.
+
+Otros errores: `invalid-body` (400), `bad-package-origin` (400),
+`package-too-large` (413, el cuerpo entero), `provisioning-package-not-found` y
+`provisioning-package-version-not-found` (404, también para el de otra
+organización), `provisioning-package-name-taken` (409).
+
+### 7.5 La config de un servidor
+
+`PUT /api/v1/servers/{id}/config` admite `packageId` y `packageSeq`:
+
+- `packageId` **ausente**: la versión nueva conserva el paquete de la anterior
+  (o, con `basedOnServerId`, copia el del origen). Un cliente que no sabe de
+  paquetes no lo quita.
+- `packageId: ""`: sin paquete, la carpeta local.
+- `packageId` con `packageSeq` 0 u omitido: la última de ahora, que queda
+  fijada. Publicar después no mueve a nadie.
+- `packageSeq` sin `packageId`: 400 `package-id-required`.
+
+La versión de la config trae `packageId`, `packageSeq`, `packageHash`; la
+efectiva, `package: {id, name, seq, hash, source}` (ausente sin paquete).
+
+### 7.6 Correr con un paquete
+
+Quien corre **declara el hash** de lo que ejecuta, y cac lo compara con el que
+fija la config. cac no ve la máquina: la comprobación de §7.3 la hace el
+cliente.
+
+| Paso | Campo | Si no casa |
+|---|---|---|
+| Pedir | ninguno: la petición copia `packageId`, `packageSeq`, `packageHash` de `configSeq` | |
+| Ensayo (`…/check`) | `packageHash` | 409 `package-mismatch` |
+| Abrir la ejecución (`…/provisioning-runs`), también en persona y sin petición | `packageHash` | 409 `package-mismatch` |
+| Gastar la autorización | — | 409 `grant-mismatch` si la config **actual** del servidor ya apunta a otro hash (otro paquete, otra versión, o ninguno) |
+
+Sin paquete, `packageHash` va vacío u omitido. La verificación de algo ya
+aplicado usa el hash aprobado aunque la config haya avanzado.
+
+La ejecución guarda `packageId`, `packageSeq` y `packageHash`. Una versión
+publicada con un token levanta la bandera `agent-package` (ámbar) y **nunca va
+pre-autorizada**, ni siendo una lectura limpia. Ojo: el ensayo
+(`--check`) ejecuta código en la máquina de quien ensaya, así que ensayar un
+paquete es fiarse de él.
+
+Una app o un `cac-mcp` anteriores a esto no mandan `packageHash`: con un
+servidor que apunta a un paquete no pueden ensayar ni correr (409), en vez de
+correr la carpeta local con otra cosa dentro.

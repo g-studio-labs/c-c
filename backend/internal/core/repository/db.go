@@ -111,6 +111,8 @@ func DBConnection() {
 		&domain.ServerTemplate{},
 		&domain.ServerTemplateVersion{},
 		&domain.ServerConfigVersion{},
+		&domain.ProvisioningPackage{},
+		&domain.ProvisioningPackageVersion{},
 		&domain.Deployable{},
 		&domain.Deployment{},
 		&domain.ImageBuild{},

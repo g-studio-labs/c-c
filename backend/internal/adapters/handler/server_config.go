@@ -32,9 +32,10 @@ func configError(w http.ResponseWriter, err error) {
 		errors.Is(err, domain.ErrBadPlaybookID), errors.Is(err, domain.ErrConfigTooLarge),
 		errors.Is(err, domain.ErrPerServerNotReq), errors.Is(err, domain.ErrBadConfigRef),
 		errors.Is(err, domain.ErrBadConfigSecret), errors.Is(err, service.ErrNothingToCopy),
-		errors.Is(err, service.ErrTooManyRefs):
+		errors.Is(err, service.ErrTooManyRefs), errors.Is(err, domain.ErrPackageIDRequired):
 		SendErrorResponse(w, http.StatusBadRequest, "Invalid configuration", err.Error())
-	case errors.Is(err, repository.ErrServerTemplateNotFound), errors.Is(err, repository.ErrConfigVersionNotFound):
+	case errors.Is(err, repository.ErrServerTemplateNotFound), errors.Is(err, repository.ErrConfigVersionNotFound),
+		errors.Is(err, repository.ErrPackageNotFound), errors.Is(err, repository.ErrPackageVersionNotFound):
 		SendErrorResponse(w, http.StatusNotFound, "Not found", err.Error())
 	case errors.Is(err, repository.ErrTemplateNameTaken):
 		SendErrorResponse(w, http.StatusConflict, "Name taken", err.Error())
