@@ -21,7 +21,7 @@ func TestServerVarsAcceptedAndRefused(t *testing.T) {
 	if err := json.Unmarshal(raw, &cases); err != nil {
 		t.Fatal(err)
 	}
-	if len(cases) < 80 {
+	if len(cases) < 130 {
 		t.Fatalf("only %d cases were read", len(cases))
 	}
 	for _, c := range cases {

@@ -257,7 +257,7 @@ func ValidateConfigVars(vars map[string]any, requires []string) error {
 		if carriesRef(v) {
 			return ErrSecretInVars
 		}
-		if err := checkAnsibleVar(k, v); err != nil {
+		if err := checkVar(k, v); err != nil {
 			return err
 		}
 	}

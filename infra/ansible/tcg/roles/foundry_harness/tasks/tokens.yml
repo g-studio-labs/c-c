@@ -14,7 +14,7 @@
       {% if item.value.title | default('') | length > 0 %}
       printf '%s' "$meta" | python3 -I -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("title") == sys.argv[1] else 5)' {{ item.value.title | quote }} || exit 5
       {% endif %}
-      op read --account {{ foundry_harness_op_account | quote }} "op://{{ item.value.vault }}/{{ item.value.item }}/credential" 2>/dev/null |
+      op read --account {{ foundry_harness_op_account | quote }} {{ ('op://' ~ item.value.vault ~ '/' ~ item.value.item ~ '/credential') | quote }} 2>/dev/null |
         python3 -I -c 'import sys; sys.stdout.write("".join(sys.stdin.read().split()))'
     executable: /bin/bash
   delegate_to: localhost

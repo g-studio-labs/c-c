@@ -1491,6 +1491,52 @@ playbooks:
         out
     }
 
+    // Lo que un playbook corre en el equipo de quien lo lanza cita cada valor
+    // que interpola: un comando lo parte o lo interpreta si no.
+    #[test]
+    fn playbook_commands_quote_values() {
+        // Argumentos de ssh que arma cac, varios a propósito.
+        const SPLIT_ON_PURPOSE: [&str; 1] = ["ansible_ssh_extra_args | default('')"];
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../infra/ansible");
+        let mut pending = vec![root];
+        let mut seen = 0;
+        let mut bare = Vec::new();
+        while let Some(dir) = pending.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path);
+                    continue;
+                }
+                let folder = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if !matches!(folder, "playbooks" | "tasks" | "handlers") || path.extension().is_none_or(|e| e != "yml") {
+                    continue;
+                }
+                for task in ansible_tasks(&std::fs::read_to_string(&path).unwrap()) {
+                    let local = task.get("delegate_to").and_then(|v| v.as_str()) == Some("localhost")
+                        || task.get("connection").and_then(|v| v.as_str()) == Some("local")
+                        || task.get("local_action").is_some();
+                    if !local {
+                        continue;
+                    }
+                    for module in ["command", "shell", "ansible.builtin.command", "ansible.builtin.shell", "local_action"] {
+                        let Some(body) = task.get(module) else { continue };
+                        let text = serde_yaml::to_string(body).unwrap();
+                        for piece in text.split("{{").skip(1) {
+                            let expr = piece.split("}}").next().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
+                            seen += 1;
+                            if !expr.ends_with("| quote") && !SPLIT_ON_PURPOSE.contains(&expr.as_str()) {
+                                bare.push(format!("{}: {expr}", path.display()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen >= 15, "only {seen} values were read");
+        assert!(bare.is_empty(), "{}", bare.join("\n"));
+    }
+
     fn runs_in_rehearsal(t: &serde_yaml::Value) -> bool {
         t.get("check_mode").and_then(|v| v.as_bool()) == Some(false)
     }

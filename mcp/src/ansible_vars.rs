@@ -8,9 +8,13 @@
 
 use serde_json::{Map, Value};
 
-/// Las `ansible_*` que pasan, cada una con la forma de su valor.
-fn allowed(name: &str) -> Option<fn(&Value) -> bool> {
+/// Las variables con forma obligada. Una `ansible_*` que no esté aquí no pasa.
+fn shape(name: &str) -> Option<fn(&Value) -> bool> {
     Some(match name {
+        "public_ip" => is_host,
+        "base_domain" => is_domain,
+        "ops_user" => is_user,
+        "ssh_port" => is_port,
         "ansible_host" => is_host,
         "ansible_port" => is_port,
         "ansible_user" | "ansible_become_user" => is_user,
@@ -30,6 +34,11 @@ fn word(s: &str, max: usize, extra: &str) -> bool {
 
 fn is_host(v: &Value) -> bool {
     v.as_str().is_some_and(|s| word(s, 255, "._:-"))
+}
+
+/// Un nombre de dominio, sin puerto ni ruta.
+fn is_domain(v: &Value) -> bool {
+    v.as_str().is_some_and(|s| word(s, 253, "_.-") && !s.starts_with('.'))
 }
 
 fn is_user(v: &Value) -> bool {
@@ -84,13 +93,11 @@ pub(crate) fn check(vars: &Map<String, Value>) -> Result<(), String> {
     for (name, value) in vars {
         let why = if has_template(value) {
             "it contains a template; write the final value"
-        } else if !name.to_ascii_lowercase().starts_with("ansible_") {
-            continue;
         } else {
-            match allowed(name) {
-                None => "that Ansible variable isn't allowed",
+            match shape(name) {
+                None if name.to_ascii_lowercase().starts_with("ansible_") => "that Ansible variable isn't allowed",
                 Some(valid) if !valid(value) => "its value isn't valid",
-                Some(_) => continue,
+                _ => continue,
             }
         };
         return Err(format!(
@@ -110,7 +117,7 @@ mod tests {
             "../../backend/internal/core/domain/testdata/server_vars.json"
         ))
         .unwrap();
-        assert!(cases.len() >= 80, "only {} cases were read", cases.len());
+        assert!(cases.len() >= 130, "only {} cases were read", cases.len());
         let mut wrong = Vec::new();
         for case in &cases {
             let got = check(case["vars"].as_object().unwrap());

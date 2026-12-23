@@ -68,6 +68,8 @@ Es el principio, y está construido para que no se pueda romper sin que se note:
   ([ruta a un Python o `auto*`](https://docs.ansible.com/ansible/latest/reference_appendices/interpreter_discovery.html)).
   Otra da `ansible-var-not-allowed`; un valor sin la forma esperada,
   `bad-ansible-value`.
+- `public_ip` es una IP o un nombre de host; `base_domain`, un dominio;
+  `ops_user`, un usuario, y `ssh_port`, un puerto (`bad-ansible-value`).
 - Ningún texto ni clave, a ninguna profundidad, puede ser una plantilla
   (`template-in-vars`).
 - Las peticiones son estrictas: un campo que no existe (un `secrets`, un

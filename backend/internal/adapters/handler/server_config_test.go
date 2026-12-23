@@ -355,6 +355,7 @@ func TestARefusedServerVarAnswersWithItsNameAndStoresNothing(t *testing.T) {
 	for _, c := range []struct{ body, code, name string }{
 		{`{"vars":{"ansible_connection":"local"}}`, "ansible-var-not-allowed", "ansible_connection"},
 		{`{"vars":{"ansible_port":"x"}}`, "bad-ansible-value", "ansible_port"},
+		{`{"vars":{"ops_user":"a b"}}`, "bad-ansible-value", "ops_user"},
 		{`{"vars":{"base_domain":["{{ x }}"]}}`, "template-in-vars", "base_domain"},
 	} {
 		saved := saveConfig(h, "srv-1", c.body, admin)
@@ -364,7 +365,7 @@ func TestARefusedServerVarAnswersWithItsNameAndStoresNothing(t *testing.T) {
 		for _, rec := range []*httptest.ResponseRecorder{saved, tpl} {
 			var res struct{ Error, Message string }
 			_ = json.Unmarshal(rec.Body.Bytes(), &res)
-			if rec.Code != http.StatusBadRequest || res.Error != c.code || !strings.Contains(res.Message, c.name) {
+			if rec.Code != http.StatusBadRequest || res.Error != c.code || res.Message != "Invalid configuration: variable "+c.name {
 				t.Errorf("%s → %d %q %q", c.body, rec.Code, res.Error, res.Message)
 			}
 		}

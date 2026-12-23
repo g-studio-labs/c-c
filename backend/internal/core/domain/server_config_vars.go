@@ -10,8 +10,9 @@ import (
 )
 
 // Las variables de una config llegan al inventario de Ansible de quien la
-// corre. De las `ansible_*` sólo pasan las que cac necesita, cada una con la
-// forma de su valor, y ningún texto puede ser una plantilla. La app de
+// corre. De las `ansible_*` sólo pasan las que cac necesita; ésas y las que
+// los playbooks ponen en un comando tienen la forma de su valor, y ningún
+// texto puede ser una plantilla. La app de
 // escritorio y el MCP repiten lo mismo antes de correr
 // (`mcp/src/ansible_vars.rs`): si cambia uno, cambia el otro.
 // https://docs.ansible.com/ansible/latest/inventory_guide/intro_inventory.html#connecting-to-hosts-behavioral-inventory-parameters
@@ -40,7 +41,16 @@ var (
 	interpreterValue = regexp.MustCompile(`^(auto|auto_silent|auto_legacy|auto_legacy_silent|(/[A-Za-z0-9_.+-]+)*/python[0-9.]*)$`)
 )
 
-var allowedAnsibleVars = map[string]func(any) bool{
+// Un nombre de dominio, sin puerto ni ruta.
+var domainValue = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
+
+// Las variables con forma obligada. Una `ansible_*` que no esté aquí no pasa.
+var varShapes = map[string]func(any) bool{
+	"public_ip":   matches(hostValue),
+	"base_domain": func(v any) bool { s, ok := v.(string); return ok && len(s) <= 253 && domainValue.MatchString(s) },
+	"ops_user":    matches(userValue),
+	"ssh_port":    isPort,
+
 	"ansible_host":               matches(hostValue),
 	"ansible_port":               isPort,
 	"ansible_user":               matches(userValue),
@@ -60,6 +70,8 @@ func matches(re *regexp.Regexp) func(any) bool {
 func isPort(v any) bool {
 	var n float64
 	switch x := v.(type) {
+	case int:
+		n = float64(x)
 	case float64:
 		n = x
 	case string:
@@ -105,16 +117,16 @@ func hasTemplate(v any) bool {
 	return false
 }
 
-func checkAnsibleVar(name string, value any) error {
+func checkVar(name string, value any) error {
 	if hasTemplate(value) {
 		return &VarError{ErrTemplateInVars, name}
 	}
-	if !strings.HasPrefix(strings.ToLower(name), "ansible_") {
-		return nil
-	}
-	valid, ok := allowedAnsibleVars[name]
+	valid, ok := varShapes[name]
 	if !ok {
-		return &VarError{ErrAnsibleVarNotAllowed, name}
+		if strings.HasPrefix(strings.ToLower(name), "ansible_") {
+			return &VarError{ErrAnsibleVarNotAllowed, name}
+		}
+		return nil
 	}
 	if !valid(value) {
 		return &VarError{ErrBadAnsibleValue, name}
