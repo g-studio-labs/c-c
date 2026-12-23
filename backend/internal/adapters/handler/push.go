@@ -39,8 +39,10 @@ func (h *PushHandler) Subscribe(w http.ResponseWriter, r *http.Request) {
 		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
 		return
 	}
-	if err := h.svc.Subscribe(user.UserID, r.UserAgent(), req); err != nil {
+	if err := h.svc.Subscribe(user.UserID, user.SessionID, r.UserAgent(), req); err != nil {
 		switch {
+		case errors.Is(err, repository.ErrRefreshRevoked):
+			SendErrorResponse(w, http.StatusUnauthorized, "Unauthorized", "expired-token")
 		case errors.Is(err, service.ErrBadPushEndpoint):
 			SendErrorResponse(w, http.StatusBadRequest, "Not a push service", "bad-push-endpoint")
 		case errors.Is(err, service.ErrTooManyPushDevices):

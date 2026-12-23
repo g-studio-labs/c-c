@@ -13,6 +13,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { api, refreshAccessToken, refreshSession } from "@/lib/api";
+import { isWebBuild } from "@/lib/platform";
+import { renewPush } from "@/lib/push";
 import { useAuthStore } from "@/store/auth.store";
 import { useOrgsStore } from "@/store/orgs.store";
 import type { APIResponse, AuthRefreshResponse } from "@/types/auth";
@@ -55,6 +57,8 @@ export function ChangePasswordForm({ onDone }: { onDone?: () => void }) {
       } else {
         await refreshAccessToken();
       }
+      // This session is a new one; the push subscription has to follow it.
+      if (isWebBuild && session) void renewPush(session.id);
       await refreshSession();
       await useOrgsStore.getState().fetchOrgs();
       toast.success(t("common:admin.passwordChanged"));
