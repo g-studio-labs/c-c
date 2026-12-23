@@ -589,6 +589,11 @@ pub fn build_args(spec: &RunSpec, vars_file: &Path, inventory_file: Option<&Path
     args
 }
 
+/// Un programa como lo encontraría una ejecución.
+pub(crate) fn find_program(name: &str) -> Option<String> {
+    find_in(&base_search_path(), name)
+}
+
 fn base_search_path() -> Vec<PathBuf> {
     #[cfg(test)]
     if let Some(dirs) = TEST_SEARCH_PATH.with(|p| p.borrow().clone()) {
@@ -636,6 +641,7 @@ pub fn build_env(
     if let Some(s) = agent_socket {
         env.push(("SSH_AUTH_SOCK".into(), s.to_string()));
     }
+    env.extend(crate::package::ansible_env(project));
     env
 }
 

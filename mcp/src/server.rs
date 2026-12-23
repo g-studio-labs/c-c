@@ -22,6 +22,16 @@ pub(crate) struct Cfg {
     token: String,
 }
 
+#[cfg(test)]
+impl Cfg {
+    pub(crate) fn for_test(base: String) -> Self {
+        Cfg { base, token: "test".into() }
+    }
+    pub(crate) fn base_url(&self) -> String {
+        self.base.clone()
+    }
+}
+
 /// Marca de origen: dice que esto lo escribió el agente y no la persona.
 ///
 /// Va en cada llamada a cac —también en las lecturas, para que el servidor vea
@@ -297,7 +307,7 @@ fn filename_from_disposition(d: &str) -> Option<String> {
 }
 
 /// GET de un fichero: los bytes, su tipo y su `Content-Disposition`.
-fn api_download(cfg: &Cfg, path: &str) -> Result<(Vec<u8>, String, Option<String>), String> {
+pub(crate) fn api_download(cfg: &Cfg, path: &str) -> Result<(Vec<u8>, String, Option<String>), String> {
     let url = format!("{}{}", cfg.base, path);
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -652,6 +662,10 @@ fn api_write(cfg: &Cfg, method: &str, path: &str, body: Value) -> Result<Value, 
                     "organizations": body.get("data").cloned().unwrap_or(Value::Null),
                 }));
             }
+            // Un paquete rechazado dice qué fichero y por qué.
+            if body.get("error").and_then(|v| v.as_str()) == Some("package-rejected") {
+                return Err(explain_rejected_package(&body));
+            }
             return Err(explain_write_failure(status, &body));
         }
         Ok(body.get("data").cloned().unwrap_or(Value::Null))
@@ -661,6 +675,19 @@ fn api_write(cfg: &Cfg, method: &str, path: &str, body: Value) -> Result<Value, 
 /// Turns a refused write into something the caller can act on. Shared by all
 /// three transports so a multipart write doesn't explain itself worse than a
 /// JSON one.
+fn explain_rejected_package(body: &Value) -> String {
+    let violations = body["data"]["violations"].as_array().cloned().unwrap_or_default();
+    let lines: Vec<String> = violations
+        .iter()
+        .map(|v| {
+            let line = v["line"].as_i64().filter(|l| *l > 0).map(|l| format!(":{l}")).unwrap_or_default();
+            let detail = v["detail"].as_str().map(|d| format!(" ({d})")).unwrap_or_default();
+            format!("  {}{line} · {}{detail}", v["path"].as_str().unwrap_or(""), v["code"].as_str().unwrap_or("?"))
+        })
+        .collect();
+    format!("cac rejected the package (nothing was published):\n{}", lines.join("\n"))
+}
+
 fn explain_write_failure(status: reqwest::StatusCode, body: &Value) -> String {
     let msg = body
         .get("error")
@@ -3030,10 +3057,25 @@ fn tool_defs() -> Value {
                     "serverId": { "type": "string", "description": "The server's id or exact name." },
                     "playbook": { "type": "string", "description": "The playbook id in cac.playbooks.yml (`swarm`, `swarm-verify`…)." },
                     "reason": { "type": "string", "description": "Why you ask, in a sentence: the approver reads it." },
-                    "folder": { "type": "string", "description": "The Ansible project with cac.playbooks.yml (in cac's repo, `infra/ansible`). Default: the current folder." },
+                    "folder": { "type": "string", "description": "The Ansible project with cac.playbooks.yml (in cac's repo, `infra/ansible`). Default: the current folder. Omit it for a server whose config points to a package: it runs from the package." },
                     "dryRun": { "type": "boolean", "description": "Only check the token and the server's config, without opening a request or touching the server." }
                 },
                 "required": ["serverId", "playbook", "reason"]
+            }
+        },
+        {
+            "name": "publish_provisioning_package",
+            "description": "Publish the playbooks of a folder as a new version of one of the organization's provisioning packages, so a server can be provisioned from cac without that folder. It packs what git has in the current commit (refusing when there are uncommitted changes) and leaves out .git, .venv, .env files and what the manifest's `exclude` lists. Without publish: true it only shows what would be uploaded and to which organization; show that to the person before publishing. Publishing runs nothing and points no server at it: rehearsal and a person's approval are still required to run. Needs the `servers:manage` scope.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "orgId": { "type": "string", "description": "The organization's id or exact name." },
+                    "package": { "type": "string", "description": "The package's name; created if it does not exist." },
+                    "folder": { "type": "string", "description": "The Ansible project with cac.playbooks.yml, inside a git repository." },
+                    "note": { "type": "string", "description": "What changed, in a sentence." },
+                    "publish": { "type": "boolean", "description": "true uploads it. Default false: only the preview." }
+                },
+                "required": ["orgId", "package", "folder"]
             }
         },
         {
@@ -6229,17 +6271,9 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             let server = arg_str(args, "serverId").ok_or("serverId is required")?;
             let playbook = arg_str(args, "playbook").ok_or("playbook is required")?;
             let reason = arg_str(args, "reason").ok_or("reason is required: the approver reads it")?;
-            let folder = arg_str(args, "folder").unwrap_or_else(|| ".".into());
+            let folder = arg_str(args, "folder").unwrap_or_default();
             if arg_bool(args, "dryRun") {
-                let path = std::fs::canonicalize(&folder).map_err(|e| format!("{folder}: {e}"))?;
-                let folder_str = path.to_string_lossy().into_owned();
-                let manifest = crate::ansible::require_manifest(&folder_str)?;
-                let found = crate::provision_cli::pick_server(&api_get(cfg, "/api/v1/servers")?, &server)?;
-                let id = found["id"].as_str().unwrap_or_default().to_string();
-                let eff = api_get(cfg, &format!("/api/v1/servers/{}/config/effective", urlencode(&id)))?;
-                let (spec, gaps) = crate::ansible::plan_run(&folder_str, &manifest, &playbook, &eff)?;
-                gaps.check()?;
-                crate::ansible::check_preflight(&spec)?;
+                let eff = crate::provision_cli::check_ready(cfg.clone(), &server, &playbook, &folder)?;
                 return dry_run(cfg, "servers:manage", Ok(eff));
             }
             // Only rehearses: `request_with` has no path to run a playbook for real
@@ -6247,10 +6281,10 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             let req = crate::provision_cli::request_with(cfg.clone(), &server, &playbook, &reason, &folder, false)?;
             let next = match req["status"].as_str() {
                 Some("approved") => format!(
-                    "Pre-authorized (a clean read). Run it in the person's terminal: cac provision run --server {} --grant {} --folder {}",
+                    "Pre-authorized (a clean read). Run it in the person's terminal: cac provision run --server {} --grant {}{}",
                     server,
                     req["id"].as_str().unwrap_or(""),
-                    folder
+                    if folder.is_empty() { String::new() } else { format!(" --folder {folder}") }
                 ),
                 Some("awaiting_approval") => "Waiting for a person to approve it in the app (Servers → Provisioning → Requests). Tell them; check it with get_provisioning_request.".into(),
                 _ => "The request did not pass: read its flags.".into(),
@@ -6263,6 +6297,14 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 }
             }
             Ok(out)
+        }
+
+        "publish_provisioning_package" => {
+            let org = arg_str(args, "orgId").ok_or("orgId is required")?;
+            let name = arg_str(args, "package").ok_or("package is required")?;
+            let folder = arg_str(args, "folder").ok_or("folder is required")?;
+            let note = arg_str(args, "note").unwrap_or_default();
+            crate::provision_cli::publish_with(cfg.clone(), &org, &name, &folder, &note, arg_bool(args, "publish"))
         }
 
         "get_provisioning_request" => {
@@ -14045,7 +14087,7 @@ mod tests {
         // nombre tiene que pasar por aquí y decir qué hace.
         assert_eq!(
             provisioning,
-            vec!["list_provisioning_runs", "request_provisioning", "get_provisioning_request"],
+            vec!["list_provisioning_runs", "request_provisioning", "publish_provisioning_package", "get_provisioning_request"],
             "una herramienta que aplica algo"
         );
         // And the MCP only reaches Ansible through `provision_cli::request_with` (plus preflight checks for dryRun),

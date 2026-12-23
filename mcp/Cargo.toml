@@ -43,4 +43,8 @@ tokio = { version = "1", features = ["rt", "macros", "rt-multi-thread", "time"] 
 image = "0.25"
 webp = "0.3"
 sha2 = "0.10"
+# Los paquetes de aprovisionamiento (`package.rs`).
+base64 = "0.22"
+flate2 = "1"
+tar = "0.4"
 uuid = { version = "1", features = ["v4", "v7"] }
