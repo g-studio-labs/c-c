@@ -399,5 +399,9 @@
   "link-expired": "The linking code has expired. Create a new one on your PC.",
   "link-used": "That code was already used. Create a new one on your PC.",
   "link-pending": "The link still needs your approval on your PC.",
-  "link-rejected": "The link was rejected on your PC."
+  "link-rejected": "The link was rejected on your PC.",
+  "session-not-found": "That device is no longer signed in.",
+  "expired-token": "Your session expired. Sign in again.",
+  "sessions-failed": "Couldn't reach your list of devices.",
+  "session-check-failed": "Couldn't check your session. Try again."
 }

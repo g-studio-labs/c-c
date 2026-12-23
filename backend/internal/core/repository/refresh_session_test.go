@@ -46,7 +46,7 @@ func refreshDB(t *testing.T) *AuthRepository {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&domain.RefreshSession{}, &domain.LinkedPC{}, &domain.PCSession{}, &domain.PCLink{}); err != nil {
+	if err := db.AutoMigrate(&domain.RefreshSession{}, &domain.SessionFamily{}, &domain.LinkedPC{}, &domain.PCSession{}, &domain.PCLink{}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {

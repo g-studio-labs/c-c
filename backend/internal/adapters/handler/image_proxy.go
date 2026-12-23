@@ -101,7 +101,7 @@ func (h *imageProxyHandler) authorized(r *http.Request, reportID, imageID string
 // en media hora como un pase. `ValidateAccessToken` ya no lo entiende.
 func proxyClaims(r *http.Request) (*domain.ClaimsJWT, error) {
 	if q := r.URL.Query().Get("token"); q != "" {
-		return repository.ValidateAccessToken(q)
+		return validAccess(q)
 	}
 	return claimsFromHeaderOrTicket(r, repository.URLScopeMedia)
 }

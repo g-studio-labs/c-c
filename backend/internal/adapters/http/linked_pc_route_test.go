@@ -69,10 +69,15 @@ func pcSetup(t *testing.T) *pcFixture {
 	repository.DBConnection()
 	first := repository.DATABASE
 	repository.DBConnection()
-	// A session of its own: DBConnection leaves goroutines reading the shared logger.
-	db := repository.DATABASE.Session(&gorm.Session{Logger: logger.Discard})
+	// A connection of its own: DBConnection leaves goroutines querying the shared
+	// one, and `interleave` registers callbacks, which -race catches.
+	migrated := repository.DATABASE
+	db, err := gorm.Open(postgres.Open(dsn(name)), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
-		for _, g := range []*gorm.DB{first, db} {
+		for _, g := range []*gorm.DB{first, migrated, db} {
 			if inner, _ := g.DB(); inner != nil {
 				inner.Close()
 			}

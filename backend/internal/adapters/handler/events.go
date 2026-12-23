@@ -139,6 +139,11 @@ func (h *eventsHandler) Stream(w http.ResponseWriter, r *http.Request) {
 			if h.seen != nil {
 				h.seen(claims.UserID)
 			}
+			// The notice that sessions closed can be dropped by a full buffer
+			// or a bus hiccup; the heartbeat looks for itself.
+			if errors.Is(SessionAlive(claims), ErrSessionClosed) {
+				return
+			}
 			// A real named event, not an SSE comment: comment lines (": ping")
 			// keep the socket warm but fire NOTHING in the browser, so a client
 			// can't tell a live stream from a half-open one. With this, the app

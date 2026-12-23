@@ -68,6 +68,9 @@ func (s *AuthService) Login(req domain.LoginRequest) (*domain.AuthResponse, erro
 	if err != nil {
 		return nil, err
 	}
+	if req.Device != nil {
+		return s.SessionFor(user, req.Client == "web", *req.Device)
+	}
 	return s.SessionFor(user, req.Client == "web")
 }
 
@@ -95,8 +98,8 @@ func (s *AuthService) Authenticate(username, password string) (*domain.User, err
 
 // SessionFor abre una sesión para alguien que ya demostró quién es: con su
 // contraseña (Login) o con un enlace del correo (bienvenida, restablecer).
-func (s *AuthService) SessionFor(user *domain.User, web bool) (*domain.AuthResponse, error) {
-	out, tokens, err := s.prepareSession(user, web)
+func (s *AuthService) SessionFor(user *domain.User, web bool, device ...domain.DeviceInfo) (*domain.AuthResponse, error) {
+	out, tokens, err := s.prepareSession(user, web, device...)
 	if err != nil {
 		return nil, err
 	}
@@ -112,15 +115,16 @@ func (s *AuthService) SessionFor(user *domain.User, web bool) (*domain.AuthRespo
 // canje de la nativa la prepara antes de quemar el código y apunta el refresh
 // dentro de esa misma transacción, sin pedir otra conexión al pool con la fila
 // bloqueada (command-and-control-632).
-func (s *AuthService) prepareSession(user *domain.User, web bool) (*domain.AuthResponse, *domain.TokenPair, error) {
+func (s *AuthService) prepareSession(user *domain.User, web bool, device ...domain.DeviceInfo) (*domain.AuthResponse, *domain.TokenPair, error) {
 	orgs, err := s.repo.OrgClaimsForUser(user.ID)
 	if err != nil {
 		return nil, nil, err
 	}
-	tokens, err := repository.GenerateTokensFor(user.ID, user.Username, user.IsSuperadmin, orgs, web)
+	tokens, err := repository.GenerateSessionTokens("", user.ID, user.Username, user.IsSuperadmin, orgs, web)
 	if err != nil {
 		return nil, nil, err
 	}
+	s.describe(tokens, web, device)
 	return &domain.AuthResponse{
 		AccessToken:  tokens.AccessToken,
 		RefreshToken: tokens.RefreshToken,
@@ -226,7 +230,7 @@ func (s *AuthService) UpdateProfile(userID string, req domain.UpdateProfileReque
 // cambias porque alguien la sabía, ese alguien no puede seguir dentro con su
 // refresh. Devuelve una sesión nueva para quien la cambió, que así sigue dentro
 // en este dispositivo sin volver a entrar.
-func (s *AuthService) ChangePassword(userID, current, next string, web bool) (*domain.AuthRefreshResponse, error) {
+func (s *AuthService) ChangePassword(userID, current, next string, web bool, device ...domain.DeviceInfo) (*domain.AuthRefreshResponse, error) {
 	user, err := s.repo.FindByID(userID)
 	if err != nil {
 		return nil, err
@@ -249,18 +253,20 @@ func (s *AuthService) ChangePassword(userID, current, next string, web bool) (*d
 		return nil, err
 	}
 	// Y los streams que estaban abiertos, también: un stream no vuelve a mirar
-	// su credencial, así que sin esto quien tenía la sesión seguiría oyendo.
+	// su credencial, así que sin esto quien tenía la sesión seguiría oyendo. Al
+	// final: quien la cambió reconecta, y conviene que ya tenga su par nuevo.
 	if s.hub != nil {
-		s.hub.Publish(events.Event{Type: SessionRevokedEvent, UserID: userID})
+		defer s.hub.Publish(events.Event{Type: SessionRevokedEvent, UserID: userID})
 	}
 	orgs, err := s.repo.OrgClaimsForUser(user.ID)
 	if err != nil {
 		return nil, err
 	}
-	tokens, err := repository.GenerateTokensFor(user.ID, user.Username, user.IsSuperadmin, orgs, web)
+	tokens, err := repository.GenerateSessionTokens("", user.ID, user.Username, user.IsSuperadmin, orgs, web)
 	if err != nil {
 		return nil, err
 	}
+	s.describe(tokens, web, device)
 	if err := s.repo.SaveRefresh(user.ID, "", tokens); err != nil {
 		return nil, err
 	}
@@ -425,7 +431,7 @@ func (s *AuthService) SearchUsersInOrg(query, orgID, excludeUserID string, limit
 	return out, nil
 }
 
-func (s *AuthService) RefreshToken(refreshToken string) (*domain.AuthRefreshResponse, error) {
+func (s *AuthService) RefreshToken(refreshToken string, device ...domain.DeviceInfo) (*domain.AuthRefreshResponse, error) {
 	claims, err := repository.ValidateRefreshToken(refreshToken)
 	if err != nil {
 		return nil, err
@@ -448,10 +454,11 @@ func (s *AuthService) RefreshToken(refreshToken string) (*domain.AuthRefreshResp
 	}
 
 	// Una sesión web sigue siendo web al renovarse: lo dice el refresh firmado.
-	tokens, err := repository.GenerateTokensFor(user.ID, user.Username, user.IsSuperadmin, orgs, claims.Web)
+	tokens, err := repository.GenerateSessionTokens(family, user.ID, user.Username, user.IsSuperadmin, orgs, claims.Web)
 	if err != nil {
 		return nil, err
 	}
+	s.describe(tokens, claims.Web, device)
 	if err := s.repo.SaveRefresh(user.ID, family, tokens); err != nil {
 		return nil, err
 	}
@@ -460,4 +467,15 @@ func (s *AuthService) RefreshToken(refreshToken string) (*domain.AuthRefreshResp
 		AccessToken:  tokens.AccessToken,
 		RefreshToken: tokens.RefreshToken,
 	}, nil
+}
+
+// describe stamps a new pair with what its family must record.
+func (s *AuthService) describe(tokens *domain.TokenPair, web bool, device []domain.DeviceInfo) {
+	tokens.IssuedAt = s.now()
+	if len(device) > 0 {
+		tokens.Device = device[0]
+	}
+	if web {
+		tokens.Device.Kind = domain.SessionKindWeb
+	}
 }
