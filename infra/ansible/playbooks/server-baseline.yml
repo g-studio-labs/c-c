@@ -90,7 +90,7 @@
           ansible.builtin.command: >-
             ssh -o BatchMode=yes -o ControlPath=none -o ConnectTimeout=10
             {{ ansible_ssh_extra_args | default('') }}
-            -p {{ ssh_port }} -l {{ ops_user }} {{ ansible_host }} true
+            -p {{ ssh_port | quote }} -l {{ ops_user | quote }} {{ ansible_host | quote }} true
           delegate_to: localhost
           become: false
           changed_when: false
@@ -99,7 +99,7 @@
           ansible.builtin.command: >-
             ssh -o BatchMode=yes -o ControlPath=none -o ConnectTimeout=10
             {{ ansible_ssh_extra_args | default('') }}
-            -p {{ ssh_port }} -l root {{ ansible_host }} true
+            -p {{ ssh_port | quote }} -l root {{ ansible_host | quote }} true
           delegate_to: localhost
           become: false
           register: root_login
@@ -110,7 +110,7 @@
           ansible.builtin.command: >-
             ssh -o BatchMode=yes -o ControlPath=none -o ConnectTimeout=10
             -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive
-            -p {{ ssh_port }} -l {{ ops_user }} {{ ansible_host }} true
+            -p {{ ssh_port | quote }} -l {{ ops_user | quote }} {{ ansible_host | quote }} true
           delegate_to: localhost
           become: false
           register: password_login

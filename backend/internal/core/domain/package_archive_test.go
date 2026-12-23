@@ -453,6 +453,9 @@ func TestPackageOriginCarriesNoCredentials(t *testing.T) {
 // Crafted files must not keep the server busy nor eat its memory: up to 8 MiB
 // of them end fast and allocate little, and say why. The small size goes first
 // so a detector without its limit fails before it gets large.
+// Under the race detector sync.Pool drops items at random, so regexp allocates its buffers again and TotalAlloc measures
+// nothing: CI runs this test a second time without it. It also makes the scan several times slower, so the clock there only
+// catches a scan that never ends; the 10 s are held by the run without it.
 func TestPackageScanIsBoundedOnAHugeUpload(t *testing.T) {
 	units := map[string]string{
 		"assignments":       "password=a ",
@@ -463,6 +466,10 @@ func TestPackageScanIsBoundedOnAHugeUpload(t *testing.T) {
 		"template literals": "password={{ '' }} ",
 		"flags":             "--token $x ",
 		"urls":              "a://u:$p@h ",
+	}
+	limit := 10 * time.Second
+	if raceDetector {
+		limit = 90 * time.Second
 	}
 	for _, size := range []int{400 << 10, MaxPackageFileBytes - 1} {
 		for label, unit := range units {
@@ -478,7 +485,7 @@ func TestPackageScanIsBoundedOnAHugeUpload(t *testing.T) {
 			_, err := InspectPackage(upload)
 			took := time.Since(start)
 			runtime.ReadMemStats(&after)
-			if mb := (after.TotalAlloc - before.TotalAlloc) >> 20; took > 10*time.Second || mb > 600 {
+			if mb := (after.TotalAlloc - before.TotalAlloc) >> 20; took > limit || !raceDetector && mb > 200 {
 				t.Fatalf("%s, %d bytes: %v and %d MiB allocated", label, size, took, mb)
 			}
 			// Flags and URLs that carry references are not names to count.

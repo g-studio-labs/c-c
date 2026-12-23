@@ -15,6 +15,14 @@ import errorsEn from "@/locales/en/errors.json";
 /** Los códigos que esta versión sabe traducir. Es el catálogo, no una copia. */
 const ERROR_CODES = errorsEn;
 
+// Los rechazos de una variable traen cuál en la frase del servidor.
+const NAMES_A_VARIABLE = new Set(["ansible-var-not-allowed", "bad-ansible-value", "template-in-vars"]);
+
+function refusedVariable(code: string, message: string): string | undefined {
+  if (!NAMES_A_VARIABLE.has(code)) return undefined;
+  return /^Invalid configuration: variable ([A-Za-z_][A-Za-z0-9_]{0,63})$/.exec(message)?.[1];
+}
+
 /**
  * El error del servidor, dicho en el idioma de quien lo lee.
  *
@@ -46,5 +54,7 @@ const ERROR_CODES = errorsEn;
  */
 export function phraseFor(codigo: string, delServidor: string): string {
   if (!(codigo in ERROR_CODES)) return delServidor;
-  return i18next.t(`errors:${codigo as keyof typeof ERROR_CODES}`);
+  const phrase = i18next.t(`errors:${codigo as keyof typeof ERROR_CODES}`);
+  const variable = refusedVariable(codigo, delServidor);
+  return variable ? i18next.t("errors:variable-named", { variable, reason: phrase }) : phrase;
 }

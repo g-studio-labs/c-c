@@ -92,6 +92,10 @@ jobs:
         # (command-and-control-697) no frenaba nada.
         run: go test -race ./internal/... ./k8s/...
 
+      # Its memory limit only holds without the race detector.
+      - name: Package scan memory
+        run: go test -run '^TestPackageScanIsBoundedOnAHugeUpload$' ./internal/core/domain
+
   build-push:
     runs-on: ubuntu-latest
     # La puerta. Un `workflow_dispatch` de emergencia también la pasa: si hay
