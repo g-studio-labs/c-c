@@ -5,7 +5,7 @@
 # project lacks, and a new function without an explicit verify_jwt. After deploying it checks the version went up, that
 # the live source is byte-identical to what was deployed and that the function answers without a 5xx; if any check
 # fails it restores the previous version by itself. Deploying the same source again changes nothing. The key is never
-# printed. Every run goes to runs.jsonl.
+# printed. A restore first keeps the live version in backups/ too (it refuses if it cannot), so it can be undone. Every run goes to runs.jsonl.
 #
 #   prod-deploy-fn.sh <project-ref> <function> <source-dir> <cac-task-ref>             back up, deploy, verify
 #   prod-deploy-fn.sh <project-ref> <function> <source-dir> <cac-task-ref> dry-run     back up and show the diff only
@@ -120,10 +120,26 @@ record() {  # status, before, after, backup, smoke, note
   echo "status: $1 · $fn v$2 → v$3 · backup: $4 · smoke: $5${6:+ · $6}"
 }
 
+take_backup() {  # $1 = verify_jwt to record when the function does not exist; sets $bdir, $absent
+  bdir=$here/backups/$ref/$fn/$(date -u +%Y%m%dT%H%M%SZ)-v${v_before:-none}
+  # Explicit modes: under the shared tree's default ACL the umask does not apply.
+  for d in "$here/backups" "$here/backups/$ref" "$here/backups/$ref/$fn"; do [ -d "$d" ] || mkdir -m 750 "$d"; done
+  # Never into a directory that exists: it could be the very backup being restored.
+  mkdir -m 750 "$bdir" || { echo "backup directory $bdir already exists; nothing changed" >&2; return 1; }
+  if [ "$before" = "{}" ]; then absent=True; else absent=False; download "$bdir" || { echo "could not download the live version; nothing changed" >&2; return 1; }; fi
+  python3 -I -c 'import json,sys; m=json.loads(sys.argv[1]); json.dump({"absent": sys.argv[2]=="True", "verify_jwt": m.get("verify_jwt", sys.argv[3]=="true"), "version": m.get("version"), "taken_at": sys.argv[4]}, open(sys.argv[5],"w"), indent=1)' \
+    "$before" "$absent" "$1" "$stamp" "$bdir/meta.json"
+}
+
 before=$(live_meta); v_before=$(field "$before" version)
 
 if [ "$mode" = restore ]; then
   [ -s "$src/meta.json" ] || { echo "REFUSED: $src is not a backup (no meta.json)" >&2; exit 2; }
+  # Whatever is live now is about to be replaced or deleted: keep it first, so the restore can itself be undone. If it
+  # cannot be kept, nothing is touched.
+  take_backup "$(field "$before" verify_jwt | tr 'A-Z' 'a-z')" || exit 1
+  chmod -R g-w,o-w "$bdir"
+  echo "pre-restore backup: $bdir"
   if [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["absent"])' "$src/meta.json")" = True ]; then
     (cd "$src" && supa functions delete "$fn" --project-ref "$ref" --yes 2>&1) || true
     after=$(live_meta)
@@ -160,12 +176,7 @@ else
   jwt=$(field "$before" verify_jwt | tr 'A-Z' 'a-z')
 fi
 
-bdir=$here/backups/$ref/$fn/$(date -u +%Y%m%dT%H%M%SZ)-v${v_before:-none}
-# Explicit modes: under the shared tree's default ACL the umask does not apply.
-for d in "$here/backups" "$here/backups/$ref" "$here/backups/$ref/$fn" "$bdir"; do [ -d "$d" ] || mkdir -m 750 "$d"; done
-if [ "$before" = "{}" ]; then absent=True; else absent=False; download "$bdir" || { echo "could not download the live version; nothing deployed" >&2; exit 1; }; fi
-python3 -I -c 'import json,sys; m=json.loads(sys.argv[1]); json.dump({"absent": sys.argv[2]=="True", "verify_jwt": m.get("verify_jwt", sys.argv[3]=="true"), "version": m.get("version"), "taken_at": sys.argv[4]}, open(sys.argv[5],"w"), indent=1)' \
-  "$before" "$absent" "$jwt" "$stamp" "$bdir/meta.json"
+take_backup "$jwt" || exit 1
 (cd "$bdir" && find . -type f ! -name SHA256SUMS -exec sha256sum {} + > SHA256SUMS)
 : > "$bdir/changes.diff"
 chmod -R g-w,o-w "$bdir"
