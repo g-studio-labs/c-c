@@ -15,7 +15,8 @@ An sql apply package carries dry-run.sql (or ensayo.sql), apply.sql, restore.sql
 transaction control (the runner wraps the file in one), saves into dwit_backup.* the rows it can lose and the
 previous definition of every function, view, policy and trigger it replaces or drops, and never drops, truncates or
 empties a live table: sqlcheck.py decides that on the parse tree. When the package brings the repo's migrations
-(supabase/migrations, or job["migrations"]), ensayo.py also rehearses dry-run.sql, apply.sql twice and verify.sql on a
+(supabase/migrations, or job["migrations"]; its .sql files must equal, byte for byte, the runner's own copy of the repo's folder
+for the project ref, SESSION_REPO_MIGRATIONS/<ref>/, or the package is refused), ensayo.py also rehearses dry-run.sql, apply.sql twice and verify.sql on a
 disposable Postgres, in the ensayo service when SESSION_ENSAYO_SOCKET names it; without them the log line says
 ensayo=static-only.
 
@@ -46,6 +47,8 @@ QUEUE = os.environ.get("SESSION_APPLY_QUEUE", "")
 SCRIPTS = os.environ.get("SESSION_APPLY_SCRIPTS", "")
 STAGE = os.environ.get("SESSION_APPLY_STAGE", "")
 AUTO_HOME = os.environ.get("PROD_APPLY_HOME", "")
+# The real repo's supabase/migrations, one folder per project ref (<root>/<ref>/), kept by the apply user: a session cannot write it.
+REPO_MIGRATIONS = os.environ.get("SESSION_REPO_MIGRATIONS", "")
 # On a host the ensayo is its own service (no credentials, no network); without it, it runs in this process.
 ENSAYO_SOCKET = os.environ.get("SESSION_ENSAYO_SOCKET", "")
 RUNNER_FILES = ("auto-backup.sql", "auto-size.sql", "restore-auto.sql")
@@ -84,6 +87,48 @@ def migrations_of(job_dir, job):
     return default if os.path.isdir(default) else None
 
 
+def sql_files(folder):
+    out = {}
+    for name in sorted(os.listdir(folder)):
+        path = os.path.join(folder, name)
+        if name.endswith(".sql") and os.path.isfile(path) and not os.path.islink(path):
+            with open(path, "rb") as f:
+                out[name] = f.read()
+    return out
+
+
+def repo_mismatch(migrations, ref):
+    """Why the package's migrations are not the repo's: the folder must hold exactly the .sql files of the real repo's
+    supabase/migrations (the runner's own copy for this project ref), byte for byte. A hand-made folder with only the
+    tables apply.sql touches is therefore refused, whatever it creates."""
+    if not REPO_MIGRATIONS or not re.fullmatch(r"[a-z0-9]{20}", str(ref)):
+        return "the runner has no copy of the repo's migrations to compare with"
+    real = os.path.join(REPO_MIGRATIONS, str(ref))
+    if os.path.islink(real) or not os.path.isdir(real):
+        return "the runner has no copy of the repo's migrations for this project"
+    expected = sql_files(real)
+    if not expected:
+        return "the runner's copy of the repo's migrations is empty"
+    got = sql_files(migrations)
+    missing = sorted(set(expected) - set(got))
+    extra = sorted(set(got) - set(expected))
+    changed = sorted(n for n in expected if n in got and expected[n] != got[n])
+    parts = ["%s: %s" % (label, ", ".join(names[:5])) for label, names in (("missing", missing), ("not in the repo", extra), ("differs from the repo", changed)) if names]
+    return "; ".join(parts)
+
+
+def schema_gaps(migrations, text):
+    """Tables apply.sql writes or alters (outside dwit_backup) that neither it nor the migrations create: the folder does not bring
+    the schema apply.sql runs on, so the ensayo would not be the rehearsal of the real database."""
+    created = set()
+    for name in sorted(os.listdir(migrations)):
+        if name.endswith(".sql"):
+            with open(os.path.join(migrations, name), encoding="utf-8") as f:
+                created.update(autobackup.relations(f.read())[2])
+    written, _, own = autobackup.relations(text)
+    return ["%s.%s" % rel for rel in written if rel not in created and rel not in own]
+
+
 def check_sql_package(job_dir, job, mode, plans=None):
     """Refuses a package that breaks the protocol. Returns how it was rehearsed: static-only or dynamic. A restore is a
     change like any other (rev-cc7b): restore.sql goes through the same check, backup and ensayo as apply.sql."""
@@ -106,14 +151,31 @@ def check_sql_package(job_dir, job, mode, plans=None):
         raise Refused("check-error: the static check could not run (%s: %s)" % (type(err).__name__, str(err)[:120]))
     if reasons:
         raise Refused("; ".join(reasons if change == "apply.sql" else ["%s: %s" % (change, r) for r in reasons]))
+    migrations = migrations_of(job_dir, job)
+    if migrations:
+        try:
+            mismatch = repo_mismatch(migrations, job.get("ref"))
+        except Exception as err:
+            raise Refused("check-error: the repo's migrations could not be read (%s: %s)" % (type(err).__name__, str(err)[:120]))
+        if mismatch:
+            raise Refused("migrations-not-the-repo's: %s" % mismatch)
+        try:
+            gaps = schema_gaps(migrations, text)
+        except UnicodeDecodeError:
+            raise Refused("parse-error: a migration is not UTF-8")
+        except Exception as err:
+            raise Refused("check-error: the migrations could not be read (%s: %s)" % (type(err).__name__, str(err)[:120]))
+        if gaps:
+            raise Refused("migrations-incomplete: %s changes %s, which supabase/migrations does not create: the folder is not the repo's schema"
+                          % (change, ", ".join(gaps)))
     try:
         plan = autobackup.plan(text, time.strftime("%Y%m%d%H%M%S", time.gmtime()))
         if plans is not None:
             plans["auto"] = plan
         if ENSAYO_SOCKET:
-            result = ensayo.rehearse_via(ENSAYO_SOCKET, job_dir, migrations_of(job_dir, job), plan=plan, change=change)
+            result = ensayo.rehearse_via(ENSAYO_SOCKET, job_dir, migrations, plan=plan, change=change)
         else:
-            result = ensayo.rehearse(job_dir, migrations_of(job_dir, job), base=STAGE or None, plan=plan, change=change)
+            result = ensayo.rehearse(job_dir, migrations, base=STAGE or None, plan=plan, change=change)
     except ensayo.EnsayoError as err:
         raise Refused("ensayo-error: %s" % err)
     if result["reasons"]:

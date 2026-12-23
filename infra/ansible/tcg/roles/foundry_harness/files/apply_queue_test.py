@@ -67,6 +67,12 @@ class Base(unittest.TestCase):
         q.STAGE = self.tmp.name + "/stage"
         q.SCRIPTS = self.tmp.name + "/scripts"
         q.AUTO_HOME = self.tmp.name + "/apply-home"
+        # The runner's own copy of the repo's migrations; sql_job mirrors the package's folder into it unless a test says otherwise.
+        self.repo_dir = self.tmp.name + "/repo-migrations"
+        os.makedirs(self.repo_dir)
+        patcher = mock.patch.object(q, "REPO_MIGRATIONS", self.repo_dir)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.results_dir = q.AUTO_HOME + "/results"
         os.makedirs(q.SCRIPTS)
         for name in ("prod-apply.sh", "prod-deploy-fn.sh"):
@@ -87,7 +93,7 @@ class Base(unittest.TestCase):
             open(d + "/READY", "w").close()
         return d
 
-    def sql_job(self, name="a", apply=APPLY, drop=(), mode="apply", extra=None, files=None, migrations=True):
+    def sql_job(self, name="a", apply=APPLY, drop=(), mode="apply", extra=None, files=None, migrations=True, repo="mirror"):
         pkg = {"dry-run.sql": "select 1;", "apply.sql": apply, "restore.sql": "select 2;", "verify.sql": "select 3;"}
         if migrations and not any(k.startswith("supabase/migrations/") for k in (files or {})):
             pkg["supabase/migrations/001_base.sql"] = MIGRATION
@@ -101,6 +107,14 @@ class Base(unittest.TestCase):
             os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
             with open(os.path.join(d, rel), "w") as f:
                 f.write(text)
+        if repo == "mirror":
+            repo = {k.rsplit("/", 1)[1]: v for k, v in pkg.items() if k.startswith("supabase/migrations/")}
+        shutil.rmtree(os.path.join(self.repo_dir, REF), ignore_errors=True)
+        if repo is not None:
+            os.makedirs(os.path.join(self.repo_dir, REF))
+            for name, text in repo.items():
+                with open(os.path.join(self.repo_dir, REF, name), "w") as f:
+                    f.write(text)
         return d
 
     def result(self, folder="failed"):
@@ -156,6 +170,42 @@ class Queue(Base):
     def test_without_migrations_a_package_that_changes_the_schema_is_refused(self):
         for apply in (APPLY, BACKUP + "alter table public.items add column extra int;\n", BACKUP + "create index items_label on public.items (label);\n"):
             self.refused("needs-migrations", apply=apply, migrations=False)
+
+    REAL_SCHEMA = {"001_base.sql": MIGRATION, "002_other.sql": "create table public.other (id int);\n"}
+
+    def test_a_hand_made_migrations_folder_is_not_the_repo_even_if_it_creates_the_touched_table(self):
+        # The cc7c finding: one file with only the table apply.sql touches made the ensayo run without the real schema.
+        self.refused("migrations-not-the-repo's: missing: 002_other.sql", repo=self.REAL_SCHEMA,
+                     files={"supabase/migrations/001_base.sql": MIGRATION})
+        self.refused("migrations-not-the-repo's: missing: 001_base.sql, 002_other.sql; not in the repo: 999_mine.sql", repo=self.REAL_SCHEMA,
+                     files={"supabase/migrations/999_mine.sql": "create table items (id int primary key);\n"})
+
+    def test_a_migration_that_differs_from_the_repo_by_one_byte_is_refused(self):
+        self.refused("differs from the repo: 002_other.sql", repo=self.REAL_SCHEMA,
+                     files={"supabase/migrations/001_base.sql": MIGRATION, "supabase/migrations/002_other.sql": "create table public.other (id bigint);\n"})
+
+    def test_the_repo_folder_is_accepted_whole_and_extra_files_are_not(self):
+        self.accepted(repo=self.REAL_SCHEMA, files={"supabase/migrations/" + k: v for k, v in self.REAL_SCHEMA.items()})
+        self.refused("not in the repo: 003_extra.sql", repo=self.REAL_SCHEMA,
+                     files={"supabase/migrations/" + k: v for k, v in dict(self.REAL_SCHEMA, **{"003_extra.sql": "select 1;\n"}).items()})
+
+    def test_migrations_with_no_copy_of_the_repo_to_compare_with_are_refused(self):
+        self.refused("migrations-not-the-repo's: the runner has no copy of the repo's migrations for this project", repo=None)
+        self.refused("the runner's copy of the repo's migrations is empty", repo={})
+        with mock.patch.object(q, "REPO_MIGRATIONS", ""):
+            self.refused("the runner has no copy of the repo's migrations to compare with")
+
+    def test_the_repo_s_schema_must_create_what_apply_writes(self):
+        # Even the real folder does not excuse an apply.sql that changes a table the schema never creates.
+        other = {"001_other.sql": "create table public.other (id int);\n"}
+        self.refused("migrations-incomplete: apply.sql changes public.items", repo=other, files={"supabase/migrations/001_other.sql": other["001_other.sql"]})
+
+    def test_the_repo_s_tables_may_be_created_in_any_file_or_altered_later(self):
+        schema = {"001_a.sql": "create table public.other (id int);\n", "002_b.sql": "create table items (id int primary key);\n"}
+        self.accepted(repo=schema, files={"supabase/migrations/" + k: v for k, v in schema.items()})
+
+    def test_a_table_created_by_apply_itself_needs_no_migration(self):
+        self.accepted(apply=BACKUP + "create table public.fresh (id int);\ninsert into public.fresh values (1);\n")
 
     def test_a_restore_that_changes_the_schema_needs_migrations_too(self):
         self.refused("needs-migrations: restore.sql", mode="restore", migrations=False, files={"restore.sql": BACKUP + "alter table public.items drop column if exists extra;\n"})
@@ -1384,6 +1434,8 @@ class RealPostgres(Base):
         d = self.package(BACKUP)
         with open(d + "/supabase/migrations/002_bad.sql", "w") as f:
             f.write("create table public.items (id int);")
+        # The runner's copy of the repo has the same bad file, so it is the ensayo (not the byte-for-byte check) that refuses it.
+        shutil.copy(d + "/supabase/migrations/002_bad.sql", os.path.join(self.repo_dir, REF, "002_bad.sql"))
         q.main()
         self.assertIn("ensayo-error: migration 002_bad.sql failed", self.result("failed"))
 

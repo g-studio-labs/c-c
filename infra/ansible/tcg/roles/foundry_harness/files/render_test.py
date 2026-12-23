@@ -169,7 +169,7 @@ class Rendered(unittest.TestCase):
 
     def test_the_apply_service_runs_as_its_own_user_and_reads_the_credentials_file(self):
         s = read(self.out + "/units/apply.service")
-        for line in ("User=acme-apply", "EnvironmentFile=-/etc/acme/apply.env", "NoNewPrivileges=true", "ProtectSystem=strict", "ExecStart=/opt/acme-apply/venv/bin/python -I /opt/acme-apply/apply_queue.py", "Environment=SESSION_ENSAYO_SOCKET=/run/acme-ensayo.sock\n"):
+        for line in ("User=acme-apply", "EnvironmentFile=-/etc/acme/apply.env", "NoNewPrivileges=true", "ProtectSystem=strict", "ExecStart=/opt/acme-apply/venv/bin/python -I /opt/acme-apply/apply_queue.py", "Environment=SESSION_ENSAYO_SOCKET=/run/acme-ensayo.sock\n", "Environment=SESSION_REPO_MIGRATIONS=/opt/acme-apply/repo-migrations\n"):
             self.assertIn(line, s)
         self.assertIn("PathExistsGlob=/srv/acme/shared/apply-queue/pending/*/READY", read(self.out + "/units/apply.path"))
 
