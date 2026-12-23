@@ -6,6 +6,7 @@ import ReportsRedirect from "@/components/ReportsRedirect";
 import ErrorBoundary from "@/components/ErrorBoundary";
 import Overview from "@/pages/Overview";
 import Profile from "@/pages/Profile";
+import Devices from "@/pages/Devices";
 import Users from "@/pages/Users";
 import OrganizationSettings from "@/pages/OrganizationSettings";
 import Invitations from "@/pages/Invitations";
@@ -147,6 +148,7 @@ export default function App() {
           <Route path="/activity" element={<Activity />} />
           <Route path="/diagnostics" element={<Diagnostics />} />
           <Route path="/profile" element={<Profile />} />
+          <Route path="/devices" element={<Devices />} />
           <Route path="/users" element={<Users />} />
         </Route>
         {/* On-device tools — reachable as a guest (no backend/sign-in).

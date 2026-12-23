@@ -69,6 +69,31 @@
     "openLogs": "Open the logs folder",
     "logsUnavailable": "This machine doesn't say where to keep the logs."
   },
+  "devices": {
+    "title": "Devices",
+    "lead": "Where your account is signed in. Close any you don't recognise.",
+    "unknown": "Unknown device",
+    "kind": {
+      "web": "Web",
+      "desktop": "Desktop app",
+      "android": "Android",
+      "ios": "iPhone and iPad"
+    },
+    "current": "This device",
+    "signedIn": "Signed in {{date}}",
+    "lastUsed": "Last used {{date}}",
+    "close": "Sign out",
+    "closeTitle": "Sign out this device?",
+    "closeBody": "{{name}} will have to sign in again.",
+    "closeOthers": "Sign out all other devices",
+    "closeOthersTitle": "Sign out all other devices?",
+    "closeOthersBody": "Every device but this one will have to sign in again.",
+    "empty": "No devices to show.",
+    "errList": "Couldn't load your devices",
+    "errClose": "Couldn't sign the device out",
+    "retry": "Try again",
+    "loading": "Loading…"
+  },
   "profile": {
     "title": "Profile",
     "lead": "How you appear to the rest of the team.",

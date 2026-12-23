@@ -13,6 +13,13 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**22-dic, «Dispositivos»** (command-and-control-743/744, en PR, sin fusionar):
+ver dónde está abierta la cuenta y cerrar una sesión o las demás, en la web y en
+la nativa. Cerrar tiene efecto en la siguiente petición. Migración: tabla
+`session_families` y `linked_pcs.connected_by`; se deshace con
+`backend/rollback/device_sessions.sql`. Android manda su nombre cuando su
+fachada ponga `Config.device`.
+
 **7-dic, los backlinks salen de `graph_links`** (command-and-control-685):
 «Referenciado desde» de una página ya no hace un `LIKE '%page=<id>%'` en cada
 lectura; lee las aristas de texto que se escriben al guardar. Las pestañas
