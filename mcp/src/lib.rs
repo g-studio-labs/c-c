@@ -32,6 +32,8 @@ pub mod listen;
 pub mod listen_launchd;
 pub mod listen_service;
 pub mod op;
+pub mod interrupt;
+pub mod package;
 pub mod pdf;
 pub mod provision_cli;
 mod server;

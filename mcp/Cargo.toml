@@ -38,7 +38,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 # El manifiesto de playbooks (`cac.playbooks.yml`).
 serde_yaml = "0.9"
-tokio = { version = "1", features = ["rt", "macros", "rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["rt", "macros", "rt-multi-thread", "time", "signal"] }
 # The system keychain, for the access of «Mi PC» (`pc.rs`). Same features as
 # `ops/`: without them keyring falls back to an in-memory fake.
 keyring = { version = "3", features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
@@ -46,4 +46,8 @@ keyring = { version = "3", features = ["apple-native", "windows-native", "async-
 image = "0.25"
 webp = "0.3"
 sha2 = "0.10"
+# Los paquetes de aprovisionamiento (`package.rs`).
+base64 = "0.22"
+flate2 = "1"
+tar = "0.4"
 uuid = { version = "1", features = ["v4", "v7"] }

@@ -3,9 +3,11 @@ package domain
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -107,6 +109,27 @@ func clientBool(n yaml.Node) (value, ok bool) {
 	return strings.EqualFold(n.Value, "true"), n.ShortTag() == "!!bool"
 }
 
+// secretVarName: the same names the secret scan looks at.
+var secretVarName = regexp.MustCompile(`(?i)(password|passwd|passphrase|secret|token|secret_?key|api_?key|access_key|private_key|_pass|_pwd)$`)
+
+// hasLiteral: a default that is a value and not a reference or a setting.
+func hasLiteral(v any) bool {
+	switch d := v.(type) {
+	case nil:
+		return false
+	case []any:
+		return slices.ContainsFunc(d, hasLiteral)
+	case map[string]any:
+		for _, x := range d {
+			if hasLiteral(x) {
+				return true
+			}
+		}
+		return false
+	}
+	return longEnough(fmt.Sprint(v))
+}
+
 // hasMergeKey: the client does not apply `<<`, so it would read something else.
 func hasMergeKey(n *yaml.Node) bool {
 	if n.ShortTag() == "!!merge" {
@@ -206,6 +229,8 @@ func readManifest(entries map[string]*packageEntry, in *inspector) *packageManif
 				bad(where + "from is not the name of a secret")
 			case (secret || v.From != nil) && v.Default != nil:
 				bad(where + "is secret and cannot have a default")
+			case secretVarName.MatchString(v.Name) && hasLiteral(v.Default):
+				bad(where + "is named like a secret and cannot have a literal default")
 			case v.Type != nil && *v.Type != "list":
 				bad(where + "type can only be list")
 			case v.Type != nil && v.Default != nil:
