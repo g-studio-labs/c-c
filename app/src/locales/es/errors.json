@@ -108,6 +108,7 @@
   "payload-too-large": "Lo que se mandó es demasiado grande.",
   "per-server-not-required": "Un secreto propio de cada servidor tiene que ser uno que la plantilla pida.",
   "profile-not-saved": "No se pudo guardar tu perfil.",
+  "package-failed": "No se pudo completar con este paquete. Prueba otra vez en un momento.",
   "provisioning-not-running": "Esa ejecución ya estaba cerrada.",
   "push-off": "Este servidor no manda avisos a dispositivos.",
   "push-subscribe-failed": "No se pudieron encender los avisos en este dispositivo.",

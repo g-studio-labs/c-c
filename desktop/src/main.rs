@@ -51,6 +51,7 @@ mod heic_macos;
 mod identity;
 mod inbox;
 mod notice_prefs;
+mod onepassword;
 mod channel_dialog;
 mod lang;
 mod links;
@@ -245,6 +246,10 @@ fn main() {
             std::process::exit(1);
         }
         sound::install(Arc::new(sound::Speaker::new()), cx);
+        // Without `op` there is no global, and the sign-in screen offers nothing.
+        if let Some(found) = onepassword::OnePassword::find(system::Os::current(), std::env::var_os("PATH"), &server_url) {
+            cx.set_global(found);
+        }
         if let Some(dir) = logs_folder.clone() {
             cx.set_global(file_log::LogsFolder(dir));
         }
