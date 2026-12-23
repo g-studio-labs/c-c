@@ -13,6 +13,11 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**22-dic, «Mi PC» desde la computadora** (command-and-control-738): el
+escritorio tiene «Conectar esta PC» (QR, confirmar el teléfono, quitarlo,
+desconectar) y `cac-mcp pc listen|take|reply|status` recibe y contesta. Sale con
+el escritorio 0.1.23 y el MCP 1.51.0, sin publicar.
+
 **7-dic, los backlinks salen de `graph_links`** (command-and-control-685):
 «Referenciado desde» de una página ya no hace un `LIKE '%page=<id>%'` en cada
 lectura; lee las aristas de texto que se escriben al guardar. Las pestañas
