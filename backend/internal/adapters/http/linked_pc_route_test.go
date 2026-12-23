@@ -69,8 +69,8 @@ func pcSetup(t *testing.T) *pcFixture {
 	repository.DBConnection()
 	first := repository.DATABASE
 	repository.DBConnection()
-	db := repository.DATABASE
-	db.Logger = logger.Discard
+	// A session of its own: DBConnection leaves goroutines reading the shared logger.
+	db := repository.DATABASE.Session(&gorm.Session{Logger: logger.Discard})
 	t.Cleanup(func() {
 		for _, g := range []*gorm.DB{first, db} {
 			if inner, _ := g.DB(); inner != nil {

@@ -387,5 +387,17 @@
   "org-skill-invalid": "The organization skill details aren't valid.",
   "org-skill-slug-taken": "A skill with that slug already exists in this organization.",
   "org-skill-invalid-version": "The skill version must be a positive integer.",
-  "bad-query": "One of the query parameters isn't valid."
+  "bad-query": "One of the query parameters isn't valid.",
+  "needs-a-person": "Only you can do this, in the app. A token can't.",
+  "linked-pc-failed": "That didn't work with your PC. Try again.",
+  "session-key": "That session has no valid key.",
+  "session-in-use": "Another PC is already using that session.",
+  "too-many-sessions": "This PC has too many open sessions. Close one and try again.",
+  "assigned-elsewhere": "That session is assigned to another PC.",
+  "session-gone": "That session is already closed.",
+  "empty-message": "Write something before sending.",
+  "link-expired": "The linking code has expired. Create a new one on your PC.",
+  "link-used": "That code was already used. Create a new one on your PC.",
+  "link-pending": "The link still needs your approval on your PC.",
+  "link-rejected": "The link was rejected on your PC."
 }
