@@ -339,10 +339,22 @@ def writes_existing_backup(stmt):
     if isinstance(stmt, ast.RenameStmt):
         if stmt.renameType == ObjectType.OBJECT_SCHEMA:
             return BACKUP_SCHEMA in (stmt.subname, stmt.newname)
-        return in_backup(stmt.relation)
+        return in_backup(stmt.relation) or object_in_backup(stmt.object)
     if isinstance(stmt, ast.AlterObjectSchemaStmt):
-        return in_backup(stmt.relation)
+        return in_backup(stmt.relation) or object_in_backup(stmt.object)
+    if isinstance(stmt, ast.AlterOwnerStmt):
+        return object_in_backup(stmt.object, stmt.objectType)
     return False
+
+
+def object_in_backup(obj, object_type=None):
+    """An object named by a name list rather than a relation (function, type, domain...) that lives in dwit_backup."""
+    if obj is None:
+        return False
+    if isinstance(obj, ast.String):
+        return object_type == ObjectType.OBJECT_SCHEMA and obj.sval == BACKUP_SCHEMA
+    parts = names(obj.objname if isinstance(obj, ast.ObjectWithArgs) else obj if isinstance(obj, (list, tuple)) else [obj])
+    return len(parts) > 1 and parts[-2] == BACKUP_SCHEMA  # [db.]schema.name: the schema is the part before the name
 
 
 def sets_search_path(stmt):
