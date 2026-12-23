@@ -111,8 +111,9 @@ struct BrowserWait {
 /// Where «Use 1Password» is.
 enum OpStep {
     Idle,
-    /// Dropping it kills the `op` being waited for.
-    Waiting(CancelOnDrop),
+    /// Dropping it kills the `op` being waited for, and the task waiting for
+    /// its answer with it: a late one has nobody to wake.
+    Waiting { _kill: CancelOnDrop, _answer: Task<()> },
     Accounts(Vec<Account>),
     Logins(Account, Vec<LoginItem>),
 }
@@ -325,20 +326,14 @@ impl SignIn {
         let Some(one_password) = cx.try_global::<OnePassword>().cloned() else { return };
         let cancelled = Arc::new(AtomicBool::new(false));
         let (send, answer) = tokio::sync::oneshot::channel();
-        self.op = OpStep::Waiting(CancelOnDrop(cancelled.clone()));
-        self.op_problem = None;
-        cx.notify();
+        let kill = CancelOnDrop(cancelled.clone());
         // A thread of its own: quitting the app must not wait for a prompt.
-        let flag = cancelled.clone();
         std::thread::spawn(move || {
-            let _ = send.send(question(&one_password, &flag));
+            let _ = send.send(question(&one_password, &cancelled));
         });
-        cx.spawn_in(window, async move |this, cx| {
+        let task = cx.spawn_in(window, async move |this, cx| {
             let Ok(result) = answer.await else { return };
             this.update_in(cx, |this, window, cx| {
-                if cancelled.load(Ordering::Relaxed) {
-                    return;
-                }
                 this.op = OpStep::Idle;
                 match result {
                     Ok(value) => then(this, value, window, cx),
@@ -355,12 +350,14 @@ impl SignIn {
                 cx.notify();
             })
             .ok();
-        })
-        .detach();
+        });
+        self.op = OpStep::Waiting { _kill: kill, _answer: task };
+        self.op_problem = None;
+        cx.notify();
     }
 
     fn use_one_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy || matches!(self.op, OpStep::Waiting(_)) {
+        if self.busy || matches!(self.op, OpStep::Waiting { .. }) {
             return;
         }
         self.op_filled = false;
@@ -405,7 +402,7 @@ impl SignIn {
     /// The button and, under it, whatever its current step needs.
     fn render_one_password(&self, cx: &mut Context<Self>) -> Div {
         let muted = cx.theme().muted_foreground;
-        let waiting = matches!(self.op, OpStep::Waiting(_));
+        let waiting = matches!(self.op, OpStep::Waiting { .. });
         let button = Button::new("sign-in-op")
             .w_full()
             .rounded(px(10.))
@@ -422,7 +419,7 @@ impl SignIn {
         let block = match &self.op {
             OpStep::Idle if self.op_filled => block.child(note("sign-in-op-filled", "common:account.onePasswordFilled", cx)),
             OpStep::Idle => block.child(note("sign-in-op-hint", "common:account.onePasswordHint", cx)),
-            OpStep::Waiting(_) => block.child(
+            OpStep::Waiting { .. } => block.child(
                 Button::new("sign-in-op-cancel")
                     .ghost()
                     .w_full()
@@ -1423,6 +1420,35 @@ mod tests {
             assert!(!shown(window, cx, "sign-in-op-cancel"));
             assert!(shown(window, cx, "sign-in-op-hint"));
             assert_eq!(typed(cx, &view), ("by-hand".into(), String::new()));
+            assert_eq!(cx.update(|cx| view.read(cx).op_problem.clone()), None);
+        }
+
+        /// The answer is already on its way when the person gives up.
+        ///
+        /// Catches: a late answer of `op` searching, filling the fields or
+        /// writing on the screen after «Cancel».
+        #[gpui_kit::test]
+        fn an_answer_that_arrives_after_cancelling_does_nothing(cx: &mut TestAppContext) {
+            let fake = FakeOp::new();
+            fake.accounts(&["ana@example.com"]).items(&[("i1", "ana", SAVED)]).secret("i1", "ana", "s3cret-of-ana");
+            let (_server, window, view) = screen(cx, &fake, None);
+            cx.executor().allow_parking();
+
+            // Nothing runs the interface's tasks until `run_until_parked`, so
+            // the answer waits there while the person cancels.
+            click(window, cx, "sign-in-op");
+            while !fake.folder.join("answered").exists() {
+                std::thread::yield_now();
+            }
+            // Only for the thread to hand it over: too short a pause can hide
+            // the breakage, never make this fail.
+            std::thread::sleep(Duration::from_millis(300));
+            click(window, cx, "sign-in-op-cancel");
+            cx.run_until_parked();
+
+            assert_eq!(fake.calls().len(), 1, "it went on searching");
+            assert!(shown(window, cx, "sign-in-op-hint"));
+            assert_eq!(typed(cx, &view), (String::new(), String::new()));
             assert_eq!(cx.update(|cx| view.read(cx).op_problem.clone()), None);
         }
     }

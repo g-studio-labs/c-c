@@ -15,3 +15,4 @@ if [ -f "$dir/$answer.err" ]; then
   exit 1
 fi
 cat "$dir/$answer.json"
+echo "$answer" >>"$dir/answered"
