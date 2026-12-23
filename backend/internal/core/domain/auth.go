@@ -67,6 +67,10 @@ type ClaimsJWT struct {
 	// personales— contesta 403: un token robado de un navegador no abre la
 	// infraestructura (barrido de seguridad, 6-oct-2026). Ver DesktopOnlyPath.
 	Web bool `json:"web,omitempty"`
+	// SessionID is the refresh family the access token came out of, so closing
+	// that session kills the token too. Empty in personal tokens and in access
+	// tokens issued before device sessions.
+	SessionID string `json:"sid,omitempty"`
 	// Scopes is set only for personal access tokens; a signed-in user's JWT
 	// carries none and is limited by their org role instead.
 	Scopes []string `json:"scopes,omitempty"`
@@ -172,6 +176,9 @@ type TokenPair struct {
 	// emitido para poder rotarlo y revocarlo. Ver RefreshSession.
 	RefreshID        string
 	RefreshExpiresAt time.Time
+	// Device and IssuedAt: what to record on the session family with it.
+	Device   DeviceInfo
+	IssuedAt time.Time
 }
 
 // RefreshSession es un refresh token emitido, **con estado**.
@@ -216,6 +223,9 @@ type LoginRequest struct {
 	// Client: `web` desde la versión web. Vacío o `desktop` es la app de
 	// escritorio (y lo que no lo diga, como las apps anteriores).
 	Client string `json:"client" validate:"omitempty,oneof=web desktop"`
+	// Device: what the client says it is. The handler completes it from the
+	// User-Agent.
+	Device *DeviceInfo `json:"device,omitempty"`
 }
 
 // desktopOnlyPrefixes: lo que una sesión web no puede tocar. Los servidores —su
@@ -278,6 +288,13 @@ type SetLocaleRequest struct {
 type ChangePasswordRequest struct {
 	CurrentPassword string `json:"currentPassword" validate:"required"`
 	NewPassword     string `json:"newPassword"     validate:"required,min=8"`
+	// Device: see LoginRequest. Changing the password opens a new session.
+	Device *DeviceInfo `json:"device,omitempty"`
+}
+
+// DeviceBody is the optional body of a refresh.
+type DeviceBody struct {
+	Device *DeviceInfo `json:"device,omitempty"`
 }
 
 // URLTicketResponse: un pase de URL (ver repository/url_ticket.go).

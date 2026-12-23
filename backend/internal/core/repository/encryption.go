@@ -419,7 +419,20 @@ func GenerateTokens(userID, username string, superadmin bool, orgs []domain.OrgM
 // GenerateTokensFor: GenerateTokens diciendo si la sesión es de la versión web
 // (ver domain.ClaimsJWT.Web). Va en los dos tokens.
 func GenerateTokensFor(userID, username string, superadmin bool, orgs []domain.OrgMembershipClaim, web bool) (*domain.TokenPair, error) {
+	return generatePair(uuid.NewString(), "", userID, username, superadmin, orgs, web)
+}
+
+// GenerateSessionTokens: tokens of a session that can be closed. An empty
+// `familyID` is a sign-in: the family takes the id of its first refresh.
+func GenerateSessionTokens(familyID, userID, username string, superadmin bool, orgs []domain.OrgMembershipClaim, web bool) (*domain.TokenPair, error) {
 	tokenID := uuid.NewString()
+	if familyID == "" {
+		familyID = tokenID
+	}
+	return generatePair(tokenID, familyID, userID, username, superadmin, orgs, web)
+}
+
+func generatePair(tokenID, familyID, userID, username string, superadmin bool, orgs []domain.OrgMembershipClaim, web bool) (*domain.TokenPair, error) {
 
 	accessClaims := &domain.ClaimsJWT{
 		UserID:     userID,
@@ -427,6 +440,7 @@ func GenerateTokensFor(userID, username string, superadmin bool, orgs []domain.O
 		Superadmin: superadmin,
 		Orgs:       orgs,
 		Web:        web,
+		SessionID:  familyID,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(accessExpiry)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),

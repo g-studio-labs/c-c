@@ -108,6 +108,9 @@ spec:
             value: /dashboard
         - path:
             type: PathPrefix
+            value: /devices
+        - path:
+            type: PathPrefix
             value: /devtools
         - path:
             type: PathPrefix

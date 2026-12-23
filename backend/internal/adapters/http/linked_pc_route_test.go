@@ -39,6 +39,7 @@ type pcFixture struct {
 	ana    string // sesión de escritorio
 	anaWeb string // sesión de teléfono o navegador
 	bea    string
+	hub    *events.Hub
 }
 
 func (f *pcFixture) clock() time.Time { f.mu.Lock(); defer f.mu.Unlock(); return f.now }
@@ -69,10 +70,15 @@ func pcSetup(t *testing.T) *pcFixture {
 	repository.DBConnection()
 	first := repository.DATABASE
 	repository.DBConnection()
-	// A session of its own: DBConnection leaves goroutines reading the shared logger.
-	db := repository.DATABASE.Session(&gorm.Session{Logger: logger.Discard})
+	// A connection of its own: DBConnection leaves goroutines querying the shared
+	// one, and `interleave` registers callbacks, which -race catches.
+	migrated := repository.DATABASE
+	db, err := gorm.Open(postgres.Open(dsn(name)), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
-		for _, g := range []*gorm.DB{first, db} {
+		for _, g := range []*gorm.DB{first, migrated, db} {
 			if inner, _ := g.DB(); inner != nil {
 				inner.Close()
 			}
@@ -85,6 +91,7 @@ func pcSetup(t *testing.T) *pcFixture {
 
 	f := &pcFixture{db: db, now: time.Now().UTC().Truncate(time.Millisecond), r: chi.NewRouter()}
 	hub := events.NewHub()
+	f.hub = hub
 	InitAuthRoutes(db, f.r, hub)
 	initLinkedPCRoutes(db, f.r, hub, f.clock)
 

@@ -165,7 +165,10 @@ func (s *DesktopSignInService) Exchange(req domain.ExchangeDesktopCodeRequest) (
 	// nada: Redeem lo verá y dirá qué familia revocar.
 	if row.ExchangedAt == nil && s.verifierAndTimeHold(row, req.CodeVerifier, now) {
 		if user, uerr := s.auth.repo.FindByID(row.ApprovedUserID); uerr == nil {
-			if out, tokens, err = s.auth.prepareSession(user, false); err != nil {
+			device := domain.DeviceInfo{
+				Kind: domain.SessionKindDesktop, Name: row.DeviceName, OS: row.DeviceOS, Version: row.AppVersion,
+			}
+			if out, tokens, err = s.auth.prepareSession(user, false, device); err != nil {
 				return nil, err
 			}
 		}

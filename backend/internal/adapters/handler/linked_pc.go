@@ -134,7 +134,8 @@ func userID(r *http.Request) string {
 
 func (h *LinkedPCHandler) Connect(w http.ResponseWriter, r *http.Request) {
 	if req, ok := pcBody[domain.ConnectPCRequest](w, r); ok {
-		out, err := h.svc.Connect(userID(r), req)
+		c, _ := currentUser(r)
+		out, err := h.svc.Connect(c.UserID, c.SessionID, req)
 		pcReply(w, out, err)
 	}
 }

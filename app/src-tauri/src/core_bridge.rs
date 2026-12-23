@@ -87,6 +87,12 @@ pub fn core_init(app: AppHandle, slot: State<'_, CoreSlot>, base_url: String) ->
         let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
         let mut config = Config::new(base_url);
         config.client = Some("desktop".to_string());
+        config.device = Some(cac_core::Device {
+            kind: "desktop".into(),
+            name: String::new(),
+            os: std::env::consts::OS.into(),
+            version: app.package_info().version.to_string(),
+        });
         let core = Core::new(
             config,
             Arc::new(FileStorage::new(dir)),

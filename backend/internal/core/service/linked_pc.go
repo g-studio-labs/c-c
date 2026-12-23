@@ -64,7 +64,7 @@ func (s *LinkedPCService) announce(userID, pcID string) {
 
 // Connect crea el acceso de una máquina, o lo renueva si ya estaba: el de antes
 // deja de valer en el acto.
-func (s *LinkedPCService) Connect(userID string, req domain.ConnectPCRequest) (*domain.ConnectPCResponse, error) {
+func (s *LinkedPCService) Connect(userID, sessionID string, req domain.ConnectPCRequest) (*domain.ConnectPCResponse, error) {
 	name := domain.CleanDeviceText(req.Name, 60)
 	if name == "" {
 		return nil, ErrPCEmpty
@@ -83,6 +83,7 @@ func (s *LinkedPCService) Connect(userID string, req domain.ConnectPCRequest) (*
 		return nil, err
 	}
 	pc.OS, pc.TokenHash, pc.RevokedAt = req.OS, repository.HashPCSecret("token", token), nil
+	pc.ConnectedBy = sessionID
 	if err := s.repo.Save(pc); err != nil {
 		return nil, err
 	}
@@ -731,7 +732,8 @@ func (s *LinkedPCService) Exchange(req domain.ExchangeDesktopCodeRequest) (*doma
 		if err != nil {
 			return err
 		}
-		session, tokens, err := s.auth.prepareSession(user, true)
+		session, tokens, err := s.auth.prepareSession(user, true,
+			domain.DeviceInfo{Name: l.DeviceName, OS: l.DeviceOS})
 		if err != nil {
 			return err
 		}

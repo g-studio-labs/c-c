@@ -89,6 +89,7 @@ func (h *AccountHandler) Welcome(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	req.Device = domain.DescribeDevice(nil, r.UserAgent(), req.Client == "web")
 	out, err := h.svc.CompleteWelcome(req)
 	if err != nil {
 		h.linkFailed(w, ipKey, err)
@@ -126,6 +127,7 @@ func (h *AccountHandler) Reset(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	req.Device = domain.DescribeDevice(nil, r.UserAgent(), req.Client == "web")
 	out, err := h.svc.ResetPassword(req)
 	if err != nil {
 		h.linkFailed(w, ipKey, err)

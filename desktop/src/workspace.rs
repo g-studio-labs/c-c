@@ -17,6 +17,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::create_org::{CreateOrgClosed, CreateOrgDialog};
+use crate::devices::DevicesView;
 use crate::account::{AccountNotice, PasswordClosed, PasswordDialog, ProfileView};
 use crate::backend::Backend;
 use crate::chat::ChatView;
@@ -84,6 +85,8 @@ enum Aside {
     Goals,
     /// El perfil, uno nuevo cada vez: lo escrito sin guardar no vuelve.
     Profile(Entity<ProfileView>),
+    /// Signed-in devices, read again each time it is opened.
+    Devices(Entity<DevicesView>),
 }
 
 impl Aside {
@@ -503,6 +506,12 @@ impl Workspace {
         self.account_menu_open = false;
         let view = cx.new(|cx| ProfileView::new(window, cx));
         self.open_aside(Aside::Profile(view), cx);
+    }
+
+    fn open_devices(&mut self, cx: &mut Context<Self>) {
+        self.account_menu_open = false;
+        let view = cx.new(DevicesView::new);
+        self.open_aside(Aside::Devices(view), cx);
     }
 
     /// Si el riel enciende el botón de la organización.
@@ -1174,6 +1183,15 @@ impl Workspace {
                 })
                 .child({
                     let opener = opener.clone();
+                    Self::account_row("account-devices", Lucide::Monitor, tr(cx, "nav:devices.title"), false, cx)
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| {
+                            opener.update(cx, |this, cx| this.open_devices(cx)).ok();
+                        })
+                        .test_support()
+                })
+                .child({
+                    let opener = opener.clone();
                     Self::account_row("account-password", Lucide::KeyRound, tr(cx, "nav:account.changePassword"), false, cx)
                         .cursor_pointer()
                         .on_click(move |_, window, cx| {
@@ -1472,7 +1490,7 @@ impl Workspace {
         match &aside {
             Aside::Organization => self.organization.update(cx, |view, cx| view.reopened(cx)),
             Aside::Invitations => self.received.update(cx, |view, cx| view.load(cx)),
-            Aside::Goals | Aside::Profile(_) => {}
+            Aside::Goals | Aside::Profile(_) | Aside::Devices(_) => {}
         }
         self.aside = Some(aside);
         self.aside_seen = Self::opened(cx);
@@ -2685,6 +2703,7 @@ impl Render for Workspace {
                 Aside::Invitations => self.received.clone().into_any_element(),
                 Aside::Goals => self.goals.clone().into_any_element(),
                 Aside::Profile(view) => view.clone().into_any_element(),
+                Aside::Devices(view) => view.clone().into_any_element(),
             }
         } else if snapshot.comms.on_screen && snapshot.comms.on_wall {
             self.wall.clone().into_any_element()
@@ -4716,7 +4735,7 @@ mod tests {
         click(window, "account-menu", cx);
         assert!(on_screen(window, "account-live", cx), "el avatar no lleva el punto del flujo en vivo");
         wait_until(cx, "el menú se abre", |cx| on_screen(window, "account-theme-1", cx));
-        for row in ["account-profile", "account-password", "account-connect", "account-logs", "account-notifications", "account-check"] {
+        for row in ["account-profile", "account-devices", "account-password", "account-connect", "account-logs", "account-notifications", "account-check"] {
             assert!(on_screen(window, row, cx), "falta {row} en el menú de la cuenta");
         }
         // Sin actualizador (como con `CAC_DESKTOP_NO_UPDATE_CHECK`), «Comprobar»

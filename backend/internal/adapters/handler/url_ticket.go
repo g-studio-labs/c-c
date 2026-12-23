@@ -20,9 +20,13 @@ func claimsFromHeaderOrTicket(r *http.Request, scope string) (*domain.ClaimsJWT,
 		if strings.HasPrefix(tok, repository.PATPrefix) {
 			return claimsFromPAT(tok, scope)
 		}
-		return repository.ValidateAccessToken(tok)
+		return validAccess(tok)
 	}
-	return repository.ValidateURLTicket(r.URL.Query().Get("token"), scope)
+	claims, err := repository.ValidateURLTicket(r.URL.Query().Get("token"), scope)
+	if err != nil {
+		return nil, err
+	}
+	return claims, SessionAlive(claims)
 }
 
 // URLTicket emite un pase de URL para quien ya tiene sesión. Un token personal

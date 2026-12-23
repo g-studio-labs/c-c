@@ -33,6 +33,7 @@ func initAuthRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, now func() time.Ti
 	// this is one conditional UPDATE every few minutes per person and not one
 	// per request.
 	middleware.UseSeenRecorder(repo.TouchLastSeen)
+	handler.UseSessionCheck(svc.SessionClosed)
 
 	r.Route("/api/v1/auth", func(r chi.Router) {
 		r.Post("/login", h.Login)
@@ -46,6 +47,10 @@ func initAuthRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, now func() time.Ti
 		r.With(middleware.AuthMiddleware).Post("/change-password", h.ChangePassword)
 		r.With(middleware.AuthMiddleware).Patch("/locale", h.SetLocale)
 		r.With(middleware.AuthMiddleware).Patch("/me", h.UpdateMe)
+		// Signed-in devices. The handlers refuse personal tokens.
+		r.With(middleware.AuthMiddleware).Get("/sessions", h.ListSessions)
+		r.With(middleware.AuthMiddleware).Delete("/sessions", h.CloseOtherSessions)
+		r.With(middleware.AuthMiddleware).Delete("/sessions/{sessionId}", h.CloseSession)
 		// Token management is JWT-only in practice: minting/revoking are non-GET,
 		// which the middleware refuses for PATs.
 		r.With(middleware.AuthMiddleware).Get("/tokens", tokens.List)
