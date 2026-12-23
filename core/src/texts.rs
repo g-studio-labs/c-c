@@ -205,13 +205,28 @@ pub fn error_key(error: &ApiError, fallback_key: &str) -> String {
     }
 }
 
+/// Los rechazos de una variable traen cuál en la frase del servidor. Sólo se
+/// copia algo con la forma de un nombre.
+fn refused_variable<'a>(code: &str, message: &'a str) -> Option<&'a str> {
+    if !matches!(code, "ansible-var-not-allowed" | "bad-ansible-value" | "template-in-vars") {
+        return None;
+    }
+    let name = message.strip_prefix("Invalid configuration: variable ")?;
+    let plain = (1..=64).contains(&name.len()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    plain.then_some(name)
+}
+
 pub fn error_phrase(locale: Locale, error: &ApiError, fallback_key: Option<&str>) -> String {
     match error {
         ApiError::Network(_) => text(locale, OFFLINE_KEY),
         ApiError::Server { code, message, .. } => {
             let known = format!("errors:{code}");
             if !code.is_empty() && embedded().lookup(Locale::En, &known).is_some() {
-                text(locale, &known)
+                let phrase = text(locale, &known);
+                match refused_variable(code, message) {
+                    Some(variable) => text_with(locale, "errors:variable-named", &[("variable", variable), ("reason", &phrase)]),
+                    None => phrase,
+                }
             } else if let Some(key) = fallback_key {
                 text(locale, key)
             } else {
@@ -297,5 +312,25 @@ mod tests {
         assert_eq!(catalogs.text(Locale::Es, "other:a.both"), "other:a.both");
         // Un nodo que no es una frase tampoco es un texto.
         assert_eq!(catalogs.text(Locale::Es, "common:a"), "common:a");
+    }
+
+    #[test]
+    fn a_refused_variable_is_named_in_both_languages() {
+        use super::{error_phrase, text};
+        use crate::error::ApiError;
+
+        let said = |locale, code: &str, message: &str| {
+            let error = ApiError::Server { status: 400, code: code.into(), message: message.into() };
+            error_phrase(locale, &error, Some("errors:not-found"))
+        };
+        for code in ["ansible-var-not-allowed", "bad-ansible-value", "template-in-vars"] {
+            for locale in [Locale::En, Locale::Es] {
+                let phrase = said(locale, code, "Invalid configuration: variable ops_user");
+                assert!(phrase.contains("ops_user") && phrase.contains(&text(locale, &format!("errors:{code}"))), "{phrase}");
+                assert!(!phrase.contains("{{variable}}") && !phrase.contains("{{reason}}"), "{phrase}");
+                assert_eq!(said(locale, code, "Invalid configuration: variable <b>"), text(locale, &format!("errors:{code}")));
+            }
+        }
+        assert_eq!(said(Locale::En, "not-found", "Invalid configuration: variable ops_user"), text(Locale::En, "errors:not-found"));
     }
 }
