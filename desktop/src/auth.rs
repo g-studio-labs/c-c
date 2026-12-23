@@ -5,6 +5,9 @@
 //! pide al servidor y cómo se dice un fallo son del core. La pantalla recoge
 //! lo escrito, pregunta, y pinta la respuesta.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
 use cac_core::{check_new_password, check_sign_in, ApiError, BrowserDevice, FormCheck};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -15,6 +18,7 @@ use gpui_kit::*;
 use crate::backend::Backend;
 use crate::theme::Leading as _;
 use crate::lang::{error_text, locale, tr};
+use crate::onepassword::{Account, LoginItem, OnePassword, OpError};
 use crate::system::{device_name, Os};
 
 /// El ancho de la tarjeta, el de la app de siempre (`max-w-sm`).
@@ -73,6 +77,18 @@ fn failure(id: &'static str, message: String, cx: &App) -> impl IntoElement {
         .child(message)
 }
 
+/// One account or login to pick: its name, and who it is under it.
+fn op_choice(id: String, title: String, detail: String, muted: Hsla) -> Button {
+    let line = |text: String| div().w_full().overflow_hidden().whitespace_nowrap().text_ellipsis().child(text);
+    Button::new(SharedString::from(id)).outline().w_full().h_auto().py_2().rounded(px(10.)).child(
+        div().w_full().min_w_0().flex().flex_col().items_start().child(line(title).font_weight(FontWeight::MEDIUM)).child(line(detail).leading_xs().text_color(muted)),
+    )
+}
+
+fn op_choices(choices: Vec<Button>) -> Stateful<Div> {
+    div().id("sign-in-op-choices").max_h(px(192.)).overflow_y_scroll().flex().flex_col().gap_2().children(choices)
+}
+
 /// Por dónde va quien pidió el enlace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Forgot {
@@ -92,6 +108,23 @@ struct BrowserWait {
     _cancel: tokio::sync::oneshot::Sender<()>,
 }
 
+/// Where «Use 1Password» is.
+enum OpStep {
+    Idle,
+    /// Dropping it kills the `op` being waited for.
+    Waiting(CancelOnDrop),
+    Accounts(Vec<Account>),
+    Logins(Account, Vec<LoginItem>),
+}
+
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Entrar, y «olvidé mi contraseña» en la misma tarjeta.
 pub struct SignIn {
     username: Entity<InputState>,
@@ -104,6 +137,10 @@ pub struct SignIn {
     /// `Some` mientras se entra con el navegador: el formulario se aparta.
     browser: Option<BrowserWait>,
     browser_turn: u64,
+    op: OpStep,
+    /// Why 1Password filled nothing.
+    op_problem: Option<String>,
+    op_filled: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -130,7 +167,7 @@ impl SignIn {
         ];
         username.update(cx, |state, cx| state.focus(window, cx));
 
-        Self { username, password, forgot_login, forgot: None, busy: false, error: None, browser: None, browser_turn: 0, _subscriptions: subscriptions }
+        Self { username, password, forgot_login, forgot: None, busy: false, error: None, browser: None, browser_turn: 0, op: OpStep::Idle, op_problem: None, op_filled: false, _subscriptions: subscriptions }
     }
 
     /// Lo escrito para entrar: usuario y contraseña.
@@ -156,6 +193,7 @@ impl SignIn {
         }
         self.busy = true;
         self.error = None;
+        self.leave_one_password();
         cx.notify();
 
         let answer = Backend::ask(cx, move |core| async move { core.login(&username, &password).await.map(|_| ()) });
@@ -175,6 +213,7 @@ impl SignIn {
         let (opened, url) = tokio::sync::oneshot::channel::<String>();
         self.browser = Some(BrowserWait { turn, url: None, _cancel: cancel });
         self.error = None;
+        self.leave_one_password();
         cx.notify();
 
         let device = BrowserDevice {
@@ -269,6 +308,151 @@ impl SignIn {
             )
     }
 
+    fn leave_one_password(&mut self) {
+        self.op = OpStep::Idle;
+        self.op_problem = None;
+    }
+
+    /// Runs one `op` question off the interface thread and hands the answer to
+    /// `then`, unless the screen stopped waiting for it.
+    fn ask_one_password<T: Send + 'static>(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        question: impl FnOnce(&OnePassword, &AtomicBool) -> Result<T, OpError> + Send + 'static,
+        then: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let Some(one_password) = cx.try_global::<OnePassword>().cloned() else { return };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let (send, answer) = tokio::sync::oneshot::channel();
+        self.op = OpStep::Waiting(CancelOnDrop(cancelled.clone()));
+        self.op_problem = None;
+        cx.notify();
+        // A thread of its own: quitting the app must not wait for a prompt.
+        let flag = cancelled.clone();
+        std::thread::spawn(move || {
+            let _ = send.send(question(&one_password, &flag));
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(result) = answer.await else { return };
+            this.update_in(cx, |this, window, cx| {
+                if cancelled.load(Ordering::Relaxed) {
+                    return;
+                }
+                this.op = OpStep::Idle;
+                match result {
+                    Ok(value) => then(this, value, window, cx),
+                    Err(error) => {
+                        let key = match error {
+                            OpError::Refused => "common:account.onePasswordRefused",
+                            OpError::Unavailable => "common:account.onePasswordOff",
+                            OpError::TimedOut => "common:account.onePasswordTimeout",
+                            OpError::Failed => "common:account.onePasswordFailed",
+                        };
+                        this.op_problem = Some(tr(cx, key));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn use_one_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy || matches!(self.op, OpStep::Waiting(_)) {
+            return;
+        }
+        self.op_filled = false;
+        self.ask_one_password(window, cx, |op, cancelled| op.accounts(cancelled), |this, mut accounts, window, cx| {
+            if accounts.len() == 1 {
+                this.search_account(accounts.remove(0), window, cx);
+            } else {
+                this.op = OpStep::Accounts(accounts);
+            }
+        });
+    }
+
+    fn search_account(&mut self, account: Account, window: &mut Window, cx: &mut Context<Self>) {
+        let asked = account.clone();
+        self.ask_one_password(window, cx, move |op, cancelled| op.logins(&asked, cancelled), |this, mut logins, window, cx| match logins.len() {
+            0 => {
+                let host = cx.global::<OnePassword>().host().to_string();
+                this.op_problem = Some(cac_core::text_with(locale(cx), "common:account.onePasswordNone", &[("host", &host)]));
+            }
+            1 => this.take_login(account, logins.remove(0), window, cx),
+            _ => this.op = OpStep::Logins(account, logins),
+        });
+    }
+
+    /// Puts the two values in their fields. Signing in stays with the person.
+    fn take_login(&mut self, account: Account, item: LoginItem, window: &mut Window, cx: &mut Context<Self>) {
+        self.ask_one_password(window, cx, move |op, cancelled| op.credentials(&account, &item, cancelled), |this, got, window, cx| {
+            if got.username.is_empty() || got.password.is_empty() {
+                this.op_problem = Some(tr(cx, "common:account.onePasswordEmpty"));
+                return;
+            }
+            this.username.update(cx, |state, cx| state.set_value(got.username, window, cx));
+            this.password.update(cx, |state, cx| {
+                state.set_value(got.password, window, cx);
+                state.focus(window, cx);
+            });
+            this.error = None;
+            this.op_filled = true;
+        });
+    }
+
+    /// The button and, under it, whatever its current step needs.
+    fn render_one_password(&self, cx: &mut Context<Self>) -> Div {
+        let muted = cx.theme().muted_foreground;
+        let waiting = matches!(self.op, OpStep::Waiting(_));
+        let button = Button::new("sign-in-op")
+            .w_full()
+            .rounded(px(10.))
+            .font_weight(FontWeight::MEDIUM)
+            .icon(Icon::new(Lucide::KeyRound))
+            .loading(waiting)
+            .disabled(waiting || self.busy)
+            .label(tr(cx, if waiting { "common:account.onePasswordWaiting" } else { "common:account.onePasswordUse" }))
+            .on_click(cx.listener(|this, _, window, cx| this.use_one_password(window, cx)));
+        // Once filled, the next thing to press is «Sign in».
+        let button = if self.op_filled { button.outline() } else { button.primary() };
+        let note = |id: &'static str, key: &str, cx: &App| div().id(id).test_support().leading_xs().text_color(muted).child(tr(cx, key));
+        let block = div().flex().flex_col().gap_2().child(button);
+        let block = match &self.op {
+            OpStep::Idle if self.op_filled => block.child(note("sign-in-op-filled", "common:account.onePasswordFilled", cx)),
+            OpStep::Idle => block.child(note("sign-in-op-hint", "common:account.onePasswordHint", cx)),
+            OpStep::Waiting(_) => block.child(
+                Button::new("sign-in-op-cancel")
+                    .ghost()
+                    .w_full()
+                    .rounded(px(10.))
+                    .label(tr(cx, "common:misc.cancel"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.leave_one_password();
+                        cx.notify();
+                    })),
+            ),
+            OpStep::Accounts(accounts) => {
+                let choices = accounts.iter().enumerate().map(|(n, account)| {
+                    let chosen = account.clone();
+                    op_choice(format!("sign-in-op-account-{n}"), account.email.clone(), account.address.clone(), muted)
+                        .on_click(cx.listener(move |this, _, window, cx| this.search_account(chosen.clone(), window, cx)))
+                });
+                block.child(note("sign-in-op-accounts", "common:account.onePasswordAccounts", cx)).child(op_choices(choices.collect()))
+            }
+            OpStep::Logins(account, logins) => {
+                let choices = logins.iter().enumerate().map(|(n, item)| {
+                    let (account, chosen) = (account.clone(), item.clone());
+                    op_choice(format!("sign-in-op-login-{n}"), item.title.clone(), item.username.clone(), muted)
+                        .on_click(cx.listener(move |this, _, window, cx| this.take_login(account.clone(), chosen.clone(), window, cx)))
+                });
+                block.child(note("sign-in-op-logins", "common:account.onePasswordLogins", cx)).child(op_choices(choices.collect()))
+            }
+        };
+        block.children(self.op_problem.clone().map(|message| failure("sign-in-op-error", message, cx)))
+    }
+
     fn open_forgot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Lo que ya escribió para entrar es, casi siempre, por quien pregunta.
         let typed = self.username.read(cx).value();
@@ -278,6 +462,7 @@ impl SignIn {
         });
         self.forgot = Some(Forgot::Asking);
         self.error = None;
+        self.leave_one_password();
         cx.notify();
     }
 
@@ -325,74 +510,70 @@ impl SignIn {
         .detach();
     }
 
-    /// Signing in through the browser first: there the password manager fills
-    /// in or signs with a passkey. Username and password stay below. The sizes
-    /// are those of `Login.tsx` (`space-y-4`).
+    /// With `op` installed, 1Password goes first: it stays in the app and fills
+    /// the fields right under it; the passkey, which leaves for the browser,
+    /// goes last. Without it, the browser stays first (there the password
+    /// manager fills in). The sizes are those of `Login.tsx` (`space-y-4`).
     fn render_sign_in(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
         let (muted, foreground, border) = (theme.muted_foreground, theme.foreground, theme.border);
         let rule = move || div().h(px(1.)).flex_1().bg(border);
-        div()
+        let one_password = cx.has_global::<OnePassword>().then(|| self.render_one_password(cx));
+        let browser = Button::new("sign-in-browser")
+            .w_full()
+            .rounded(px(10.))
+            .font_weight(FontWeight::MEDIUM)
+            .disabled(self.busy)
+            .label(tr(cx, "common:account.browserSignIn"))
+            .on_click(cx.listener(|this, _, _, cx| this.sign_in_with_browser(cx)));
+        let separator = div()
+            .my_4()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(rule())
+            .child(div().leading_xs().text_color(muted).child(tr(cx, "common:misc.orElse")))
+            .child(rule());
+        let submit = Button::new("sign-in-submit")
+            .w_full()
+            .rounded(px(10.))
+            .font_weight(FontWeight::MEDIUM)
+            .loading(self.busy)
+            .disabled(self.busy)
+            .label(tr(cx, if self.busy { "common:misc.signingIn" } else { "common:misc.signIn" }))
+            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)));
+        let submit = if self.op_filled { submit.primary() } else { submit.outline() };
+        let form = div()
             .flex()
             .flex_col()
+            .gap_4()
+            .child(field(tr(cx, "common:misc.username"), Input::new(&self.username).id("sign-in-username")))
             .child(
-                Button::new("sign-in-browser")
-                    .primary()
-                    .w_full()
-                    .rounded(px(10.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .disabled(self.busy)
-                    .label(tr(cx, "common:account.browserSignIn"))
-                    .on_click(cx.listener(|this, _, _, cx| this.sign_in_with_browser(cx))),
-            )
-            .child(
-                div()
-                    .my_4()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(rule())
-                    .child(div().leading_xs().text_color(muted).child(tr(cx, "common:misc.orElse")))
-                    .child(rule()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(field(tr(cx, "common:misc.username"), Input::new(&self.username).id("sign-in-username")))
-                    .child(
-                        field(
-                            tr(cx, "common:misc.password"),
-                            Input::new(&self.password).id("sign-in-password").mask_toggle(),
-                        )
-                        .child(
-                            div().flex().child(
-                                div()
-                                    .id("sign-in-forgot")
-                                    .test_support()
-                                    .leading_xs()
-                                    .text_color(muted)
-                                    .cursor_pointer()
-                                    .hover(move |style| style.underline().text_color(foreground))
-                                    .on_click(cx.listener(|this, _, window, cx| this.open_forgot(window, cx)))
-                                    .child(tr(cx, "common:account.forgot")),
-                            ),
-                        ),
-                    )
-                    .children(self.error.clone().map(|message| failure("sign-in-error", message, cx)))
-                    .child(
-                        Button::new("sign-in-submit")
-                            .outline()
-                            .w_full()
-                            .rounded(px(10.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .loading(self.busy)
-                            .disabled(self.busy)
-                            .label(tr(cx, if self.busy { "common:misc.signingIn" } else { "common:misc.signIn" }))
-                            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
+                field(
+                    tr(cx, "common:misc.password"),
+                    Input::new(&self.password).id("sign-in-password").mask_toggle(),
+                )
+                .child(
+                    div().flex().child(
+                        div()
+                            .id("sign-in-forgot")
+                            .test_support()
+                            .leading_xs()
+                            .text_color(muted)
+                            .cursor_pointer()
+                            .hover(move |style| style.underline().text_color(foreground))
+                            .on_click(cx.listener(|this, _, window, cx| this.open_forgot(window, cx)))
+                            .child(tr(cx, "common:account.forgot")),
                     ),
+                ),
             )
+            .children(self.error.clone().map(|message| failure("sign-in-error", message, cx)))
+            .child(submit);
+        let column = div().flex().flex_col();
+        match one_password {
+            Some(block) => column.child(block.mb_4()).child(form).child(separator).child(browser.outline()),
+            None => column.child(browser.primary()).child(separator).child(form),
+        }
     }
 
     fn render_forgot(&self, step: Forgot, cx: &mut Context<Self>) -> Div {
@@ -1051,5 +1232,198 @@ mod tests {
         assert!(cx.update(|cx| view.read(cx).browser.is_none()));
         assert!(shown(window, cx, "sign-in-error"));
         assert!(shown(window, cx, "sign-in-username"));
+    }
+
+    #[cfg(unix)]
+    mod one_password {
+        use super::{click, fill, open, press, shown, wait_until, FakeServer, SignIn};
+        use crate::onepassword::fake::FakeOp;
+        use crate::onepassword::OnePassword;
+        use crate::system::Os;
+        use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+        use std::time::Duration;
+
+        const SAVED: &str = "http://127.0.0.1/app/login";
+
+        /// The screen with that `op` installed, against the fake server (whose
+        /// host is 127.0.0.1).
+        fn screen(cx: &mut TestAppContext, fake: &FakeOp, timeout: Option<Duration>) -> (FakeServer, AnyWindowHandle, Entity<SignIn>) {
+            let server = FakeServer::start();
+            server.install(cx);
+            let found = OnePassword::find(Os::Linux, Some(fake.folder.clone().into_os_string()), &format!("http://127.0.0.1:{}", server.port()))
+                .expect("the fake op is found");
+            let found = match timeout {
+                Some(timeout) => found.with_timeout(timeout),
+                None => found,
+            };
+            cx.update(|cx| cx.set_global(found));
+            let (window, view) = open(cx, SignIn::new);
+            (server, window, view)
+        }
+
+        fn typed(cx: &mut TestAppContext, view: &Entity<SignIn>) -> (String, String) {
+            cx.update(|cx| view.read(cx).typed(cx))
+        }
+
+        fn filled(cx: &mut TestAppContext, view: &Entity<SignIn>) {
+            wait_until(cx, "the fields are filled", |cx| !typed(cx, view).1.is_empty());
+        }
+
+        fn problem(cx: &mut TestAppContext, view: &Entity<SignIn>) -> String {
+            wait_until(cx, "the screen says why", |cx| cx.update(|cx| view.read(cx).op_problem.is_some()));
+            cx.update(|cx| view.read(cx).op_problem.clone().unwrap())
+        }
+
+        fn text(key: &str) -> String {
+            cac_core::text(cac_core::Locale::Es, key)
+        }
+
+        /// Catches: offering a button that cannot work.
+        #[gpui_kit::test]
+        fn without_op_there_is_no_button(cx: &mut TestAppContext) {
+            let server = FakeServer::start();
+            server.install(cx);
+            let (window, _) = open(cx, SignIn::new);
+            assert!(!shown(window, cx, "sign-in-op"));
+            assert!(shown(window, cx, "sign-in-browser"));
+        }
+
+        /// Catches: not filling, filling and signing in on its own, or leaving
+        /// the form unable to be sent afterwards.
+        #[gpui_kit::test]
+        fn one_login_fills_both_fields_and_does_not_sign_in(cx: &mut TestAppContext) {
+            let fake = FakeOp::new();
+            fake.accounts(&["ana@example.com"]).items(&[("i1", "ana", SAVED)]).secret("i1", "ana", "s3cret-of-ana");
+            let (server, window, view) = screen(cx, &fake, None);
+
+            click(window, cx, "sign-in-op");
+            filled(cx, &view);
+            cx.run_until_parked();
+
+            assert_eq!(typed(cx, &view), ("ana".into(), "s3cret-of-ana".into()));
+            assert!(shown(window, cx, "sign-in-op-filled"));
+            assert_eq!(server.requests().len(), 0, "it signed in on its own");
+            assert!(cx.update(|cx| view.read(cx).password.read(cx).presentation().is_masked()));
+            // The password has the focus: Enter sends it.
+            press(window, cx, "enter");
+            wait_until(cx, "the person's Enter sends it", |_| server.hits("/api/v1/auth/login") == 1);
+        }
+
+        /// Catches: filling the first of several without asking.
+        #[gpui_kit::test]
+        fn several_logins_wait_for_a_choice(cx: &mut TestAppContext) {
+            let fake = FakeOp::new();
+            fake.accounts(&["ana@example.com"])
+                .items(&[("i1", "ana", SAVED), ("i2", "admin", SAVED)])
+                .secret("i2", "admin", "s3cret-of-admin");
+            let (_server, window, view) = screen(cx, &fake, None);
+
+            click(window, cx, "sign-in-op");
+            wait_until(cx, "the logins are listed", |cx| shown(window, cx, "sign-in-op-login-1"));
+            assert!(shown(window, cx, "sign-in-op-login-0"));
+            assert_eq!(typed(cx, &view), (String::new(), String::new()));
+
+            click(window, cx, "sign-in-op-login-1");
+            filled(cx, &view);
+            assert_eq!(typed(cx, &view), ("admin".into(), "s3cret-of-admin".into()));
+            assert!(!fake.calls().iter().any(|call| call.starts_with("item get i1")), "it read one nobody chose");
+        }
+
+        /// Catches: searching the default account when there are several.
+        #[gpui_kit::test]
+        fn several_accounts_wait_for_a_choice(cx: &mut TestAppContext) {
+            let fake = FakeOp::new();
+            fake.accounts(&["ana@example.com", "ana@work.example.com"]).items(&[("i1", "ana", SAVED)]).secret("i1", "ana", "s3cret-of-ana");
+            let (_server, window, view) = screen(cx, &fake, None);
+
+            click(window, cx, "sign-in-op");
+            wait_until(cx, "the accounts are listed", |cx| shown(window, cx, "sign-in-op-account-1"));
+            assert_eq!(fake.calls().len(), 1, "it searched before being told where");
+
+            click(window, cx, "sign-in-op-account-1");
+            filled(cx, &view);
+            let calls = fake.calls();
+            assert!(calls[1..].iter().all(|call| call.ends_with("--account U-ana@work.example.com")), "{calls:?}");
+        }
+
+        /// Catches: saying nothing when there is no login for this server, or
+        /// filling a look-alike's.
+        #[gpui_kit::test]
+        fn no_login_for_this_host_says_what_to_do(cx: &mut TestAppContext) {
+            let fake = FakeOp::new();
+            fake.accounts(&["ana@example.com"]).items(&[("i1", "ana", "https://127.0.0.1.evil.com/login")]);
+            let (_server, window, view) = screen(cx, &fake, None);
+
+            click(window, cx, "sign-in-op");
+            let said = problem(cx, &view);
+            assert_eq!(said, cac_core::text_with(cac_core::Locale::Es, "common:account.onePasswordNone", &[("host", "127.0.0.1")]));
+            assert!(shown(window, cx, "sign-in-op-error"));
+            assert_eq!(typed(cx, &view), (String::new(), String::new()));
+            assert!(!fake.calls().iter().any(|call| call.starts_with("item get")));
+        }
+
+        /// Catches: one vague message for three different things, or showing
+        /// what `op` wrote.
+        #[gpui_kit::test]
+        fn a_failed_approval_and_a_closed_integration_say_so(cx: &mut TestAppContext) {
+            let fake = FakeOp::new();
+            fake.accounts(&["ana@example.com"]).file("list.err", "[ERROR] authorization prompt dismissed, please try again");
+            let (_server, window, view) = screen(cx, &fake, None);
+
+            click(window, cx, "sign-in-op");
+            assert_eq!(problem(cx, &view), text("common:account.onePasswordRefused"));
+
+            fake.accounts(&[]);
+            click(window, cx, "sign-in-op");
+            wait_until(cx, "the second answer", |cx| cx.update(|cx| view.read(cx).op_problem.as_deref() == Some(&text("common:account.onePasswordOff"))));
+
+            fake.accounts(&["ana@example.com"]).file("list.err", "[ERROR] something with s3cret in it");
+            click(window, cx, "sign-in-op");
+            wait_until(cx, "the third answer", |cx| cx.update(|cx| view.read(cx).op_problem.as_deref() == Some(&text("common:account.onePasswordFailed"))));
+        }
+
+        /// Catches: an item with no password filling half the form.
+        #[gpui_kit::test]
+        fn an_item_without_a_password_fills_nothing(cx: &mut TestAppContext) {
+            let fake = FakeOp::new();
+            fake.accounts(&["ana@example.com"]).items(&[("i1", "ana", SAVED)]).secret("i1", "ana", "");
+            let (_server, window, view) = screen(cx, &fake, None);
+
+            click(window, cx, "sign-in-op");
+            assert_eq!(problem(cx, &view), text("common:account.onePasswordEmpty"));
+            assert_eq!(typed(cx, &view), (String::new(), String::new()));
+        }
+
+        /// Catches: a button that spins for ever.
+        #[gpui_kit::test]
+        fn a_silent_op_ends_in_a_message(cx: &mut TestAppContext) {
+            let fake = FakeOp::new();
+            fake.accounts(&["ana@example.com"]).file("accounts.sleep", "600");
+            let (_server, window, view) = screen(cx, &fake, Some(Duration::from_millis(300)));
+
+            click(window, cx, "sign-in-op");
+            assert!(shown(window, cx, "sign-in-op-cancel"));
+            assert_eq!(problem(cx, &view), text("common:account.onePasswordTimeout"));
+            assert!(!shown(window, cx, "sign-in-op-cancel"));
+        }
+
+        /// Catches: an answer that arrives after giving up and overwrites what
+        /// the person typed by hand.
+        #[gpui_kit::test]
+        fn cancelling_leaves_what_was_typed(cx: &mut TestAppContext) {
+            let fake = FakeOp::new();
+            fake.accounts(&["ana@example.com"]).file("accounts.sleep", "600");
+            let (_server, window, view) = screen(cx, &fake, None);
+
+            fill(window, cx, &[("sign-in-username", "by-hand")]);
+            click(window, cx, "sign-in-op");
+            click(window, cx, "sign-in-op-cancel");
+            cx.run_until_parked();
+
+            assert!(!shown(window, cx, "sign-in-op-cancel"));
+            assert!(shown(window, cx, "sign-in-op-hint"));
+            assert_eq!(typed(cx, &view), ("by-hand".into(), String::new()));
+            assert_eq!(cx.update(|cx| view.read(cx).op_problem.clone()), None);
+        }
     }
 }
