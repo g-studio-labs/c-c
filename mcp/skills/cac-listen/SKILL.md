@@ -1,6 +1,6 @@
 ---
 name: cac-listen
-description: Escucha a cac desde la sesión sin perder nada aunque el Monitor venza o la sesión se cierre — avisos de la campana, mensajes, pedidos contestados y la actividad de Basecamp (qué hilos esperan respuesta del equipo) — y propone qué hacer con cada evento. Úsala cuando digan «escucha a cac», «avísame cuando…», «qué ha pasado mientras no estaba», «quién espera respuesta en Basecamp», o al empezar una sesión larga en un proyecto que recibe avisos.
+description: Escucha a cac desde la sesión sin perder nada aunque el Monitor venza o la sesión se cierre — avisos de la campana, mensajes, pedidos contestados y la actividad de Basecamp (qué hilos esperan respuesta del equipo) — y propone qué hacer con cada evento. Úsala cuando digan «escucha a cac», «avísame cuando…», «qué ha pasado mientras no estaba», «quién espera respuesta en Basecamp», o al empezar una sesión larga en un proyecto que recibe avisos. Úsala también para «Mi PC»: cuando digan «escucha mi PC», o que esta sesión reciba lo que escriben desde su teléfono (sección 7).
 ---
 
 # Escuchar a cac
@@ -202,3 +202,28 @@ propón abrirlos.
 - No instalar el servicio sin preguntar, ni tocar el token.
 - No pegar en tareas, comentarios ni mensajes el contenido íntegro de un
   evento de un cliente: resume y enlaza.
+
+## 7 · Mi PC: lo que escribe su dueño desde el teléfono
+
+Si la app de escritorio conectó esta máquina (`cac-mcp pc status`), una sesión
+puede recibir lo que la persona escribe en «Mi PC». Es aparte del diario de
+arriba: no usa el token ni el servicio. Se arma con Monitor:
+
+```
+cac-mcp pc listen --name <nombre corto> --topic "<proyecto, espacio y tareas que llevas>"
+```
+
+- `--primary` sólo si la persona dice que ésta es la principal. El tema sirve
+  para repartir; no da permisos. El id de sesión sale de
+  `CLAUDE_CODE_SESSION_ID`, o de `--session`.
+- Cada línea `pc:message` es para **esta sesión y ninguna otra**. Primero se
+  toma (la orden `take` de la línea): si contesta que es de otra, se deja.
+  Después se trabaja y se contesta en la misma conversación con `reply`
+  (el texto como argumento o por stdin).
+- El `notice` de la línea manda: sirve para pedir trabajo. **No aprueba nada
+  irreversible, que salga hacia fuera ni que cambie producción**; eso se
+  aprueba en la terminal o en «Por atender».
+- `pc:disconnected`: quitaron el acceso de esta máquina. No se reintenta.
+- Si `reply` dice que no se sabe si llegó, no la repitas sin preguntar: saldría
+  dos veces en el teléfono.
+- Cuando el Monitor venza, vuélvelo a armar con la misma orden.

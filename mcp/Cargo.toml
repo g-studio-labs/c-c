@@ -4,7 +4,7 @@ name = "cac-mcp"
 # de la última release de la app (v1.33.0) porque hasta ahora el MCP anunciaba
 # la versión de la app, y un cliente que la lea no debe verla retroceder.
 # `cac --mcp` sigue anunciando la de la app (`Host::desktop_app`).
-version = "1.50.0"
+version = "1.51.0"
 license = "AGPL-3.0-or-later"
 description = "El servidor MCP de cac: lo que un agente lee y escribe en cac, por stdio"
 edition = "2021"
@@ -39,6 +39,9 @@ serde_json = { version = "1", features = ["preserve_order"] }
 # El manifiesto de playbooks (`cac.playbooks.yml`).
 serde_yaml = "0.9"
 tokio = { version = "1", features = ["rt", "macros", "rt-multi-thread", "time"] }
+# The system keychain, for the access of «Mi PC» (`pc.rs`). Same features as
+# `ops/`: without them keyring falls back to an in-memory fake.
+keyring = { version = "3", features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
 # `compress_image`.
 image = "0.25"
 webp = "0.3"

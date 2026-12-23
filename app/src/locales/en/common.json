@@ -1759,6 +1759,13 @@
     "removeZip": "Remove ZIP"
   },
   "pc": {
+    "why": "Write from your phone to the Claude sessions on this computer.",
+    "loading": "Checking whether this computer is already connected…",
+    "checkFailed": "Could not check whether this computer is already connected.",
+    "retry": "Try again",
+    "working": "One moment: waiting for cac.",
+    "waitingPhone": "Accepted. Waiting for the phone to sign in…",
+    "offline": "cac is not answering. Trying again.",
     "title": "My PC",
     "none": "No computer connected. Connect one from cac on your computer.",
     "listening": "Listening: {{sessions}}",

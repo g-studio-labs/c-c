@@ -725,12 +725,13 @@ dependencies = [
 
 [[package]]
 name = "cac-mcp"
-version = "1.50.0"
+version = "1.51.0"
 dependencies = [
  "base64 0.22.1",
  "cac-core",
  "flate2",
  "image",
+ "keyring",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
