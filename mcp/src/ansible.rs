@@ -740,6 +740,10 @@ pub fn plan_run(
             vars.insert(k.clone(), v.clone());
         }
     }
+    // El valor en claro de una secreta no se usa: sólo cuenta su referencia.
+    for v in pb.vars.iter().filter(|v| v.secret || v.from.is_some()) {
+        vars.remove(&v.name);
+    }
     // Una lista que llegó como texto (una sola llave pegada en el JSON, o por
     // MCP) se vuelve lista: una por línea.
     for v in pb.vars.iter().filter(|v| v.kind.as_deref() == Some(VAR_KIND_LIST)) {
@@ -755,7 +759,7 @@ pub fn plan_run(
     for v in &pb.vars {
         // Una secreta sin `from` no se escribe en la config: se lee de la
         // referencia guardada con su nombre en mayúsculas.
-        if v.secret && v.from.is_none() && !vars.contains_key(&v.name) {
+        if v.secret && v.from.is_none() {
             let name = v.name.to_uppercase();
             match ref_of(&name) {
                 Some(r) => run_vars.push(RunVar { name: v.name.clone(), value: None, from: Some(r), secret: true }),

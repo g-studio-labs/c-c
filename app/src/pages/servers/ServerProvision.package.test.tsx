@@ -301,4 +301,70 @@ describe("provisioning from a package", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(useProvisionStore.getState().prefs["srv-1"].projectDir).toBe("/home/ana/infra"));
   });
+
+  // Rotura que atrapa: guardar en claro lo que el paquete declara secreto.
+  it("does not save a value for a variable the package declares secret, and says where it goes", async () => {
+    serve();
+    invoke.mockReset().mockImplementation(async (cmd: string) => {
+      if (cmd === "package_manifest") return declared;
+      if (cmd === "package_plan_gaps") return { vars: [], secrets: [] };
+      return null;
+    });
+    render(<ServerProvision />);
+    await screen.findByText("Where certificate notices go");
+    const json = screen.getByLabelText(en.serverConfig.vars) as HTMLTextAreaElement;
+    for (const name of ["api_token", "admin_password"]) {
+      fireEvent.change(json, { target: { value: JSON.stringify({ [name]: "made-up" }) } });
+      expect(screen.getByText(en.serverConfig.secretVar.replace("{{names}}", name))).toBeTruthy();
+      expect(button(en.serverConfig.saveVersion).disabled).toBe(true);
+    }
+    fireEvent.change(json, { target: { value: JSON.stringify({ region: "made-up" }) } });
+    expect(screen.queryByText(en.serverConfig.secretVar.replace("{{names}}", "admin_password"))).toBeNull();
+    expect(button(en.serverConfig.saveVersion).disabled).toBe(false);
+  });
+
+  // Roturas que atrapa: ofrecer «Correr ahora» sin lo obligatorio.
+  it("keeps an approved request off while a required value is missing", async () => {
+    serveGrant("h2");
+    invoke.mockReset().mockImplementation(async (cmd: string) => {
+      if (cmd === "package_manifest") return declared;
+      if (cmd === "package_plan_gaps") return { vars: ["acme_email"], secrets: [] };
+      return null;
+    });
+    render(<ServerProvision />);
+    const run = (await screen.findByRole("button", { name: en.provisionRequests.runNow })) as HTMLButtonElement;
+    await waitFor(() => expect(run.disabled).toBe(true));
+    expect(called("package_prepare")).toEqual([]);
+  });
+
+  // Rotura que atrapa: fiarse de lo publicado y correr una copia cuyo playbook
+  // tiene otro riesgo que el aprobado.
+  it("does not run when the copy's playbook has another risk than the approved one", async () => {
+    serveGrant("h2");
+    engine({ risk: "destructive" });
+    api.post.mockReset().mockResolvedValue({ success: true, data: { id: "run-1" } });
+    render(<ServerProvision />);
+    fireEvent.click(await screen.findByRole("button", { name: en.provisionRequests.runNow }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(en.provision.riskChanged.replace("{{playbook}}", "base")));
+    await waitFor(() => expect(called("package_release")).toHaveLength(1));
+    expect(called("ansible_run_with_config")).toEqual([]);
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  // Rotura que atrapa: cerrar un ensayo que no arrancó sin decir de qué paquete era.
+  it("reports the package hash of a rehearsal that could not start", async () => {
+    serve();
+    engine();
+    const base = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd: string, args: never) => {
+      if (cmd === "ansible_run_with_config") throw new Error("no ansible");
+      return base(cmd, args);
+    });
+    api.post.mockReset().mockResolvedValue({ success: true, data: { id: "req-1" } });
+    render(<ServerProvision />);
+    await screen.findByText("Baseline");
+    await waitFor(() => expect(button(en.provision.rehearse).disabled).toBe(false));
+    fireEvent.click(button(en.provision.rehearse));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/api/v1/servers/srv-1/provisioning-requests/req-1/check", { exitCode: 0, packageHash: "h2" }, true));
+  });
 });

@@ -131,6 +131,12 @@ describe("las etiquetas de error", () => {
   });
 
   // Sin código —hay respuestas que no lo traen— tampoco puede quedarse en blanco.
+  it("names the secret variable the server refused", () => {
+    const phrase = phraseFor("secret-in-vars", "Invalid configuration: variable db_url must be an op:// reference, not a value");
+    expect(phrase).toContain("db_url");
+    expect(phrase).toContain("op://");
+  });
+
   it.each(["ansible-var-not-allowed", "bad-ansible-value", "template-in-vars"])(
     "%s dice qué variable, en los dos idiomas",
     async (code) => {

@@ -930,7 +930,7 @@ export default function ServerProvision() {
             historial. */}
         <RunOutput
           ref={log}
-          lines={preparing ? [t("common:provisionSource.preparingOutput")] : lines}
+          lines={preparing ? [t("common:provisionSource.preparingOutput"), t("common:provisionSource.serverUntouched")] : lines}
           data-guide="output"
           onScroll={(e) => {
             const el = e.currentTarget;

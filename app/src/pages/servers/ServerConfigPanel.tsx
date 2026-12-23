@@ -157,6 +157,12 @@ export default function ServerConfigPanel({
 
   const draft = configBody(templateId, varsText, rows, note);
   const current = summary?.current ?? null;
+  // Lo que el paquete declara secreto no se guarda con su valor: el servidor
+  // lo rechaza, y aquí se dice antes.
+  const secretNames = new Set(
+    (playbooks ? (manifest?.playbooks ?? []) : []).flatMap((p) => p.vars.filter((v) => v.secret || v.from).map((v) => v.name)),
+  );
+  const exposed = "body" in draft ? Object.entries(draft.body.vars ?? {}).filter(([k, v]) => secretNames.has(k) && v !== null && v !== "").map(([k]) => k) : [];
   const empty = { templateId: "", vars: {}, opRefs: {} };
   const dirty = "body" in draft && asText(draft.body) !== asText(current ?? empty);
   const template = templates.find((x) => x.id === templateId) ?? null;
@@ -361,6 +367,7 @@ export default function ServerConfigPanel({
             <p className="text-xs text-muted-foreground">{t("common:serverConfig.noSecretsInVars")}</p>
           </div>
         </details>
+        {exposed.length > 0 && <p className="text-xs text-destructive">{t("common:serverConfig.secretVar", { names: exposed.join(", ") })}</p>}
 
         <div className="space-y-1">
           <p className="text-xs font-medium">{t("common:serverConfig.secrets")}</p>
@@ -433,7 +440,7 @@ export default function ServerConfigPanel({
         {canEdit && (
           <div className="space-y-2">
             <Input aria-label={t("common:serverConfig.note")} placeholder={t("common:serverConfig.note")} value={note} onChange={(e) => setNote(e.target.value)} />
-            <Button className="w-full" disabled={saving || "error" in draft || !dirty} onClick={save}>
+            <Button className="w-full" disabled={saving || "error" in draft || exposed.length > 0 || !dirty} onClick={save}>
               {t("common:serverConfig.saveVersion")}
             </Button>
             {!saving && !("error" in draft) && !dirty && <p className="text-xs text-muted-foreground">{t("common:serverConfig.nothingToSave")}</p>}

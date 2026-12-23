@@ -123,12 +123,16 @@ describe("aprobar sigue el protocolo", () => {
     expect(api.post.mock.calls[0][1]).toMatchObject({ approve: true, confirmServer: "gstd", acknowledgeFlags: false });
   });
 
-  it("rechazar no pide confirmación", async () => {
+  it("asks before rejecting", async () => {
     serve(request());
+    confirmar.mockResolvedValueOnce(false);
     render(<ProvisioningRequests server={server} canDecide />);
     fireEvent.click(await screen.findByRole("button", { name: en.reject }));
+    await waitFor(() => expect(confirmar).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(api.post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: en.reject }));
     await waitFor(() => expect(api.post).toHaveBeenCalled());
-    expect(confirmar).not.toHaveBeenCalled();
     expect(api.post.mock.calls[0][1]).toMatchObject({ approve: false });
   });
 });

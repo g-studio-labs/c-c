@@ -1038,8 +1038,8 @@
     },
     "withConfig": "With config v{{seq}} from cac, against {{host}}.",
     "noConfig": "This server has no config in cac yet: save it under “Server configuration”.",
-    "missingVars": "The config is missing variables: {{names}}",
-    "missingSecrets": "The config is missing 1Password references: {{names}}",
+    "missingVars": "The config is missing variables: {{names}}.",
+    "missingSecrets": "The config is missing 1Password references: {{names}}.",
     "configVersion": "config v{{seq}}",
     "fromTerminal": "terminal",
     "applied": "What was applied",
@@ -1145,7 +1145,9 @@
     "decisionNote": "{{name}}: {{note}}",
     "changedHelp": "Changes the rehearsal found: {{count}}. Nothing has changed yet.",
     "approveBlocked": "To approve, confirm you saw the red warnings or type the server's name.",
-    "expiredHelp": "The authorization expired. Rehearse again to ask for a new one."
+    "expiredHelp": "The authorization expired. Rehearse again to ask for a new one.",
+    "rejectTitle": "Reject {{playbook}} on {{server}}?",
+    "rejectBody": "The request is closed without running. To run it you will have to rehearse again."
   },
   "serverConfig": {
     "templateLead": "A template is the recipe several servers share: which stages are set up, in what order, and with which values. What belongs to each server (its domain, its IP, its keys) doesn't go here: it goes in each server's config.",
@@ -1219,7 +1221,8 @@
     "nothingToSave": "There are no changes to save.",
     "required": "Required",
     "optional": "Optional",
-    "byDefault": "default: {{value}}"
+    "byDefault": "default: {{value}}",
+    "secretVar": "{{names}}: the package declares it secret. Its value is not saved: put its op:// reference under Secrets."
   },
   "secrets": {
     "title": "Secrets on the server (1Password)",
@@ -1999,12 +2002,13 @@
     "prepares": "Before running, this computer downloads the pinned version and installs its dependencies (it needs Python 3). It can take a few minutes.",
     "byToken": "This version was published by an agent or a terminal, not by a person in the app.",
     "approvedOther": "What was approved is not the package of that configuration: request it again.",
-    "preparing": "Preparing the package…",
-    "preparingOutput": "Downloading the package and installing its dependencies. The server isn't touched yet.",
+    "preparing": "Preparing…",
+    "preparingOutput": "Downloading the package and dependencies.",
     "prepareCancelled": "Cancelled: nothing was run.",
     "loadingVersions": "Reading the version…",
     "manifestFailed": "This version's variables could not be read.",
     "copyChanged": "The copy of the package is not what was published: nothing ran.",
-    "useFolder": "Use a folder on this computer (advanced)"
+    "useFolder": "Use a folder on this computer (advanced)",
+    "serverUntouched": "The server isn't touched yet."
   }
 }

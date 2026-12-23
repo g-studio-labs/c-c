@@ -128,7 +128,7 @@
   "room-empty": "Todavía no hay nadie en esta llamada.",
   "rotation-needs-deploy": "Sólo se rotan secrets en un servicio que despliega cac.",
   "same-password": "La contraseña nueva tiene que ser distinta de la actual.",
-  "secret-in-vars": "Eso parece un secreto: los secretos van como referencia de 1Password, nunca como variable.",
+  "secret-in-vars": "Eso parece un secreto: va como referencia de 1Password (op://…), nunca como variable.",
   "self-delete": "No puedes borrarte a ti mismo.",
   "server-template-name-taken": "Ya hay una plantilla con ese nombre.",
   "server-template-not-found": "Esa plantilla no existe en esta organización.",

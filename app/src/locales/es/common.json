@@ -1038,8 +1038,8 @@
     },
     "withConfig": "Con la config v{{seq}} de cac, contra {{host}}.",
     "noConfig": "Este servidor no tiene config en cac todavía: guárdala en «Configuración del servidor».",
-    "missingVars": "Faltan variables en la config: {{names}}",
-    "missingSecrets": "Faltan referencias de 1Password en la config: {{names}}",
+    "missingVars": "Faltan variables en la config: {{names}}.",
+    "missingSecrets": "Faltan referencias de 1Password en la config: {{names}}.",
     "configVersion": "config v{{seq}}",
     "fromTerminal": "terminal",
     "applied": "Lo aplicado",
@@ -1145,7 +1145,9 @@
     "decisionNote": "{{name}}: {{note}}",
     "changedHelp": "El ensayo encontró cambios: {{count}}. Todavía no cambió nada.",
     "approveBlocked": "Para aprobar, marca que viste los avisos rojos o escribe el nombre del servidor.",
-    "expiredHelp": "La autorización venció. Ensaya otra vez para pedir una nueva."
+    "expiredHelp": "La autorización venció. Ensaya otra vez para pedir una nueva.",
+    "rejectTitle": "¿Rechazar {{playbook}} en {{server}}?",
+    "rejectBody": "El pedido se cierra sin correr. Para correrlo habrá que ensayar de nuevo."
   },
   "serverConfig": {
     "templateLead": "Una plantilla es la receta que comparten varios servidores: qué etapas se montan, en qué orden, y con qué valores. Lo propio de cada servidor (su dominio, su IP, sus llaves) no va aquí: va en la config de cada uno.",
@@ -1219,7 +1221,8 @@
     "nothingToSave": "No hay cambios que guardar.",
     "required": "Obligatoria",
     "optional": "Opcional",
-    "byDefault": "por omisión: {{value}}"
+    "byDefault": "por omisión: {{value}}",
+    "secretVar": "{{names}}: el paquete lo declara secreto. No se guarda su valor: pon su referencia op:// en Secretos."
   },
   "secrets": {
     "title": "Secrets en el servidor (1Password)",
@@ -1999,12 +2002,13 @@
     "prepares": "Antes de correr, esta computadora baja la versión fijada e instala sus dependencias (hace falta Python 3). Puede tardar unos minutos.",
     "byToken": "Esta versión la publicó un agente o una terminal, no una persona desde la app.",
     "approvedOther": "Lo aprobado no es el paquete de esa configuración: pide de nuevo.",
-    "preparing": "Preparando el paquete…",
-    "preparingOutput": "Bajando el paquete e instalando sus dependencias. El servidor todavía no se toca.",
+    "preparing": "Preparando…",
+    "preparingOutput": "Bajando el paquete y sus dependencias.",
     "prepareCancelled": "Cancelado: no se corrió nada.",
     "loadingVersions": "Leyendo la versión…",
     "manifestFailed": "No se pudieron leer las variables de esta versión.",
     "copyChanged": "La copia del paquete no es lo publicado: no corrió nada.",
-    "useFolder": "Usar una carpeta de esta computadora (avanzado)"
+    "useFolder": "Usar una carpeta de esta computadora (avanzado)",
+    "serverUntouched": "El servidor todavía no se toca."
   }
 }

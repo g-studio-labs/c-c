@@ -347,6 +347,10 @@ versión fijada: arman el formulario de variables con su manifiesto, y sólo al
 ensayar o correr preparan la copia. En un servidor con paquete, correr desde una
 carpeta da 409 `package-mismatch`.
 
+Con un paquete fijado, lo que su manifiesto declara secreto (`secret` o `from`)
+no se guarda como variable: `PUT /servers/{id}/config` contesta 400
+`secret-in-vars` nombrando la variable. Va como referencia `op://` en `opRefs`.
+
 ### 7.4 Lo que se rechaza
 
 400 con `error: "package-rejected"` y

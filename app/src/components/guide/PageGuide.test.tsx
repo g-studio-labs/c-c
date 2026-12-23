@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import PageGuide from "./PageGuide";
 import { cardPosition } from "./Tour";
 import { provisionGuide } from "@/components/servers/provision-guide";
@@ -94,6 +94,15 @@ describe("page guide", () => {
     view.unmount();
     render(page());
     expect(screen.getByText("First idea")).toBeTruthy();
+  });
+
+  it("closes the tour with Escape", async () => {
+    render(page());
+    fireEvent.click(screen.getByRole("button", { name: g.next }));
+    fireEvent.click(screen.getByRole("button", { name: g.show }));
+    expect(screen.getByTestId("tour-spotlight")).toBeTruthy();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("tour-spotlight")).toBeNull());
   });
 
   it("does not point at a control that is there but empty", () => {

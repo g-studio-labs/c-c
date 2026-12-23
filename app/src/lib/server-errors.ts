@@ -16,11 +16,11 @@ import errorsEn from "@/locales/en/errors.json";
 const ERROR_CODES = errorsEn;
 
 // Los rechazos de una variable traen cuál en la frase del servidor.
-const NAMES_A_VARIABLE = new Set(["ansible-var-not-allowed", "bad-ansible-value", "template-in-vars"]);
+const NAMES_A_VARIABLE = new Set(["ansible-var-not-allowed", "bad-ansible-value", "template-in-vars", "secret-in-vars"]);
 
 function refusedVariable(code: string, message: string): string | undefined {
   if (!NAMES_A_VARIABLE.has(code)) return undefined;
-  return /^Invalid configuration: variable ([A-Za-z_][A-Za-z0-9_]{0,63})$/.exec(message)?.[1];
+  return /^Invalid configuration: variable ([A-Za-z_][A-Za-z0-9_]{0,63})(?: must be an op:\/\/ reference, not a value)?$/.exec(message)?.[1];
 }
 
 /**

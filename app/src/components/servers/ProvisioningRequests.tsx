@@ -278,6 +278,14 @@ export function RequestRow({
         destructive: req.risk === "destructive",
       });
       if (!ok) return;
+    } else {
+      const ok = await confirm({
+        title: t("common:provisionRequests.rejectTitle", { playbook: req.playbook, server: server.name }),
+        description: t("common:provisionRequests.rejectBody"),
+        confirmText: t("common:provisionRequests.reject"),
+        destructive: true,
+      });
+      if (!ok) return;
     }
     setBusy(true);
     try {
