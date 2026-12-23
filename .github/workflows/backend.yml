@@ -94,6 +94,7 @@ jobs:
 
       # Its memory limit only holds without the race detector.
       - name: Package scan memory
+        working-directory: backend
         run: go test -run '^TestPackageScanIsBoundedOnAHugeUpload$' ./internal/core/domain
 
   build-push:
