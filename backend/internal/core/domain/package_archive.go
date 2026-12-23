@@ -32,21 +32,22 @@ const (
 )
 
 const (
-	ViolationBadArchive       = "bad-archive"
-	ViolationUnsupportedEntry = "unsupported-entry"
-	ViolationUnsafePath       = "unsafe-path"
-	ViolationDuplicatePath    = "duplicate-path"
-	ViolationForbiddenDir     = "forbidden-directory"
-	ViolationEnvFile          = "env-file"
-	ViolationCredentialsFile  = "credentials-file"
-	ViolationPrivateKey       = "private-key"
-	ViolationPlaintextSecret  = "plaintext-secret"
-	ViolationSymlinkEscapes   = "symlink-escapes"
-	ViolationSymlinkTarget    = "symlink-target"
-	ViolationFileTooLarge     = "file-too-large"
-	ViolationTooLarge         = "package-too-large"
-	ViolationTooManyFiles     = "too-many-files"
-	ViolationEmpty            = "empty-package"
+	ViolationBadArchive         = "bad-archive"
+	ViolationUnsupportedEntry   = "unsupported-entry"
+	ViolationUnsafePath         = "unsafe-path"
+	ViolationDuplicatePath      = "duplicate-path"
+	ViolationForbiddenDir       = "forbidden-directory"
+	ViolationEnvFile            = "env-file"
+	ViolationTooManySecretNames = "too-many-secret-names"
+	ViolationCredentialsFile    = "credentials-file"
+	ViolationPrivateKey         = "private-key"
+	ViolationPlaintextSecret    = "plaintext-secret"
+	ViolationSymlinkEscapes     = "symlink-escapes"
+	ViolationSymlinkTarget      = "symlink-target"
+	ViolationFileTooLarge       = "file-too-large"
+	ViolationTooLarge           = "package-too-large"
+	ViolationTooManyFiles       = "too-many-files"
+	ViolationEmpty              = "empty-package"
 )
 
 // PackageViolation says which file and why. It never carries file content:
@@ -236,6 +237,7 @@ func InspectPackage(archive []byte) (*PackageBundle, error) {
 		}
 		checkRequirements(entries, in)
 	}
+	budget := maxSecretNames
 	for _, name := range names {
 		e := entries[name]
 		// Never published, so there is nothing to look at.
@@ -258,8 +260,12 @@ func InspectPackage(archive []byte) (*PackageBundle, error) {
 			in.add(name, code, 0)
 			continue
 		}
-		if code, line := scanForSecrets(name, e.content); code != "" {
+		code, line := scanForSecrets(name, e.content, &budget)
+		if code != "" {
 			in.add(name, code, line)
+		}
+		if code == ViolationTooManySecretNames {
+			break
 		}
 	}
 	if len(entries) == 0 && len(in.violations) == 0 {

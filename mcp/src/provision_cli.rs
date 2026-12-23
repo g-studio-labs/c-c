@@ -13,7 +13,13 @@
 //! cac provision plan    --server gstd --playbook swarm [--folder infra/ansible]
 //! cac provision request --server gstd --playbook swarm [--reason "…"] [--folder …]
 //! cac provision run     --server gstd --grant <petición> [--folder …]
+//! cac provision publish --org <org> --package infra [--folder …] [--note "…"] [--yes]
+//! cac provision link    --server gstd --package infra [--seq 3] [--yes]
 //! ```
+//!
+//! Con un servidor cuya config apunta a un **paquete** no hay carpeta: se baja
+//! la versión fijada, se comprueba, se instalan sus dependencias en la copia y
+//! se corre desde ahí (`package.rs`).
 //!
 //! `request` abre la petición y corre el **ensayo** (`--check --diff`, no
 //! cambia nada); cac lo evalúa. Sólo una lectura limpia queda autorizada en el
@@ -21,7 +27,9 @@
 //! autorización vigente, y después corre su `verify`.
 
 use crate::ansible::{self, AnsibleEvent, Manifest, PlaybookDef, RunSpec};
-use crate::server::{api_get, api_patch, api_post, api_put, cfg, urlencode, Cfg};
+use crate::package;
+use crate::server::{api_download, api_get, api_patch, api_post, api_put, cfg, urlencode, Cfg};
+use base64::Engine as _;
 use serde_json::{json, Value};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -35,21 +43,34 @@ pub struct CliArgs {
     pub folder: String,
     pub grant: String,
     pub reason: String,
+    pub org: String,
+    pub package: String,
+    pub note: String,
+    pub seq: i64,
+    /// Sin esto, `publish` y `link` sólo dicen lo que harían.
+    pub yes: bool,
 }
 
 const USAGE: &str = "usage:
   cac provision plan    --server <name or id> --playbook <id> [--folder <ansible project>]
   cac provision request --server <name or id> --playbook <id> [--reason <why>] [--folder …]
-  cac provision run     --server <name or id> --grant <request id> [--folder …]";
+  cac provision run     --server <name or id> --grant <request id> [--folder …]
+  cac provision publish --org <name or id> --package <name> [--folder …] [--note <text>] [--yes]
+  cac provision link    --server <name or id> --package <name> [--seq <n>] [--yes]
+A server whose config points to a package runs from it: no --folder.";
 
 pub fn parse_args(args: &[String]) -> Result<CliArgs, String> {
     let mut it = args.iter().skip_while(|a| a.as_str() != "provision").skip(1);
     let action = it.next().cloned().ok_or(USAGE)?;
-    if !["run", "plan", "request"].contains(&action.as_str()) {
+    if !["run", "plan", "request", "publish", "link"].contains(&action.as_str()) {
         return Err(USAGE.into());
     }
-    let mut a = CliArgs { action, folder: ".".into(), ..Default::default() };
+    let mut a = CliArgs { action, ..Default::default() };
     while let Some(flag) = it.next() {
+        if flag == "--yes" {
+            a.yes = true;
+            continue;
+        }
         let val = it.next().cloned().ok_or_else(|| format!("{flag} needs a value"))?;
         match flag.as_str() {
             "--server" => a.server = val,
@@ -57,10 +78,20 @@ pub fn parse_args(args: &[String]) -> Result<CliArgs, String> {
             "--folder" => a.folder = val,
             "--grant" => a.grant = val,
             "--reason" => a.reason = val,
+            "--org" => a.org = val,
+            "--package" => a.package = val,
+            "--note" => a.note = val,
+            "--seq" => a.seq = val.parse().map_err(|_| "--seq needs a number".to_string())?,
             _ => return Err(format!("unknown option {flag}\n{USAGE}")),
         }
     }
-    if a.server.is_empty() {
+    if a.action == "publish" {
+        if a.org.is_empty() || a.package.is_empty() {
+            return Err(USAGE.into());
+        }
+        return Ok(a);
+    }
+    if a.server.is_empty() || (a.action == "link" && a.package.is_empty()) {
         return Err(USAGE.into());
     }
     match a.action.as_str() {
@@ -92,7 +123,13 @@ pub fn pick_server(servers: &Value, wanted: &str) -> Result<Value, String> {
 }
 
 pub fn main(args: Vec<String>) -> i32 {
-    match run(args) {
+    crate::interrupt::watch();
+    let result = run(args);
+    // Cortado: se sale cuando no quede nada vivo, con el código de la señal.
+    if crate::interrupt::signal() != 0 {
+        crate::interrupt::wait_for_exit();
+    }
+    match result {
         Ok(code) => code,
         Err(e) => {
             eprintln!("cac provision: {e}");
@@ -101,7 +138,8 @@ pub fn main(args: Vec<String>) -> i32 {
     }
 }
 
-/// Lo común: la carpeta del manifiesto, el servidor y su config efectiva.
+/// Lo común: el servidor, su config efectiva y de dónde salen los playbooks
+/// (la carpeta local, o la copia del paquete al que apunta la config).
 struct Context {
     c: Cfg,
     folder: String,
@@ -109,33 +147,276 @@ struct Context {
     manifest: Manifest,
     server: Value,
     server_id: String,
+    effective: Value,
+    package: Option<PackageCopy>,
 }
 
-fn context(server: &str, folder: &str) -> Result<Context, String> {
-    context_with(cfg()?, server, folder)
+/// La copia de usar y tirar de una versión. Se borra al soltarla.
+struct PackageCopy {
+    workspace: package::Workspace,
+    files: Vec<package::Entry>,
+    hash: String,
+    /// La publicó un token y no una persona desde la app.
+    by_token: bool,
 }
 
-fn context_with(c: Cfg, server: &str, folder: &str) -> Result<Context, String> {
+fn locate(c: &Cfg, server: &str) -> Result<(Value, String), String> {
+    let server = pick_server(&api_get(c, "/api/v1/servers")?, server)?;
+    let id = server["id"].as_str().unwrap_or_default().to_string();
+    Ok((server, id))
+}
+
+fn effective_of(c: &Cfg, server_id: &str, seq: i64) -> Result<Value, String> {
+    let q = if seq > 0 { format!("?seq={seq}") } else { String::new() };
+    api_get(c, &format!("/api/v1/servers/{}/config/effective{q}", urlencode(server_id)))
+}
+
+fn local_folder(folder: &str) -> Result<(std::path::PathBuf, Manifest), String> {
     let path = std::fs::canonicalize(folder).map_err(|e| format!("{folder}: {e}"))?;
-    let folder = path.to_string_lossy().into_owned();
-    let manifest = ansible::require_manifest(&folder)?;
-    let server = pick_server(&api_get(&c, "/api/v1/servers")?, server)?;
-    let server_id = server["id"].as_str().unwrap_or_default().to_string();
-    let project = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    Ok(Context { c, folder, project, manifest, server, server_id })
+    let manifest = ansible::require_manifest(&path.to_string_lossy())?;
+    Ok((path, manifest))
+}
+
+const TOKEN_NOTICE: &str = "this package version was published with a token (an agent or a terminal), not by a person in the app";
+
+/// Ansible no corre en Windows: que se diga antes de bajar e instalar nada.
+fn ensure_platform(windows: bool) -> Result<(), String> {
+    if windows {
+        return Err("Ansible doesn't run on Windows".into());
+    }
+    Ok(())
+}
+
+/// `seq` es la versión de la config (0 = la actual). `install` deja la copia de
+/// un paquete lista para correr; sin él sólo se baja y se comprueba.
+fn context_with(c: Cfg, server: &str, folder: &str, seq: i64, install: bool) -> Result<Context, String> {
+    // Una carpeta que se nombra se mira antes de hablar con cac.
+    if !folder.is_empty() {
+        local_folder(folder)?;
+    }
+    let (server, server_id) = locate(&c, server)?;
+    let effective = effective_of(&c, &server_id, seq)?;
+    let pinned = effective.get("package").filter(|p| p.is_object()).cloned();
+    let Some(pinned) = pinned else {
+        let (path, manifest) = local_folder(if folder.is_empty() { "." } else { folder })?;
+        let folder = path.to_string_lossy().into_owned();
+        let project = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        return Ok(Context { c, folder, project, manifest, server, server_id, effective, package: None });
+    };
+    let name = pinned["name"].as_str().unwrap_or_default().to_string();
+    if !folder.is_empty() {
+        return Err(format!("this server runs from the package `{name}`, not from a folder: drop --folder"));
+    }
+    if install {
+        ensure_platform(cfg!(windows))?;
+    }
+    let copy = fetch_package(&c, server["orgId"].as_str().unwrap_or_default(), &pinned)?;
+    let dir = copy.workspace.project();
+    if install {
+        // Antes de instalar nada suyo. A stderr: en el MCP stdout es el protocolo.
+        if copy.by_token {
+            eprintln!("cac provision: {TOKEN_NOTICE}");
+        }
+        package::install_dependencies(&dir)?;
+    }
+    let folder = dir.to_string_lossy().into_owned();
+    let mut manifest = ansible::require_manifest(&folder)?;
+    // Ausente equivale a `.venv`: nunca el Ansible del sistema.
+    manifest.venv = Some(package::VENV.into());
+    Ok(Context { c, folder, project: name, manifest, server, server_id, effective, package: Some(copy) })
+}
+
+/// Baja la versión fijada en la config y comprueba que es ésa: la lista de
+/// ficheros tiene que dar el hash fijado, y lo extraído ser la lista.
+fn fetch_package(c: &Cfg, org: &str, pinned: &Value) -> Result<PackageCopy, String> {
+    let (id, seq) = (pinned["id"].as_str().unwrap_or_default(), pinned["seq"].as_i64().unwrap_or(0));
+    let hash = pinned["hash"].as_str().unwrap_or_default().to_string();
+    let base = format!(
+        "/api/v1/organizations/{}/provisioning-packages/{}/versions/{seq}",
+        urlencode(org),
+        urlencode(id)
+    );
+    let version = api_get(c, &base)?;
+    let files: Vec<package::Entry> =
+        serde_json::from_value(version["files"].clone()).map_err(|e| format!("the package's file list: {e}"))?;
+    if hash.is_empty() || package::package_hash(&files) != hash {
+        return Err("the package's file list does not match the hash the config pins: nothing runs".into());
+    }
+    let (bytes, _, _) = api_download(c, &format!("{base}/archive"))?;
+    let workspace = package::Workspace::create()?;
+    let dir = workspace.project();
+    package::extract(&bytes, &dir)?;
+    // El hash de lo extraído: la lista entera y nada más.
+    package::verify(&dir, &files)?;
+    if count_entries(&dir)? != files.len() {
+        return Err("the package carries files its list does not name: nothing runs".into());
+    }
+    let by_token = version["source"].as_str() == Some("mcp");
+    Ok(PackageCopy { workspace, files, hash, by_token })
+}
+
+fn count_entries(dir: &std::path::Path) -> Result<usize, String> {
+    let mut n = 0;
+    for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if entry.file_type().map_err(|e| e.to_string())?.is_dir() {
+            n += count_entries(&entry.path())?;
+        } else {
+            n += 1;
+        }
+    }
+    Ok(n)
 }
 
 impl Context {
-    fn effective(&self, seq: i64) -> Result<Value, String> {
-        let q = if seq > 0 { format!("?seq={seq}") } else { String::new() };
-        api_get(&self.c, &format!("/api/v1/servers/{}/config/effective{q}", urlencode(&self.server_id)))
+    /// Justo antes de cada ensayo y ejecución: la copia sigue siendo la versión.
+    fn verify_copy(&self) -> Result<(), String> {
+        match &self.package {
+            Some(p) => package::verify(&p.workspace.project(), &p.files),
+            None => Ok(()),
+        }
+    }
+    fn package_hash(&self) -> &str {
+        self.package.as_ref().map(|p| p.hash.as_str()).unwrap_or("")
     }
     fn requests_path(&self) -> String {
-        format!("/api/v1/servers/{}/provisioning-requests", urlencode(&self.server_id))
+        requests_path(&self.server_id)
     }
     fn name(&self) -> &str {
         self.server["name"].as_str().unwrap_or(&self.server_id)
     }
+}
+
+fn requests_path(server_id: &str) -> String {
+    format!("/api/v1/servers/{}/provisioning-requests", urlencode(server_id))
+}
+
+/// Lo que se comprueba sin abrir nada en cac ni tocar el servidor. Devuelve la
+/// config efectiva.
+pub(crate) fn check_ready(c: Cfg, server: &str, playbook_id: &str, folder: &str) -> Result<Value, String> {
+    let ctx = context_with(c, server, folder, 0, false)?;
+    let (spec, gaps) = ansible::plan_run(&ctx.folder, &ctx.manifest, playbook_id, &ctx.effective)?;
+    gaps.check()?;
+    // La copia de un paquete se instala al pedir: aquí no hay venv que mirar.
+    if ctx.package.is_none() {
+        ansible::check_preflight(&spec)?;
+    }
+    Ok(ctx.effective.clone())
+}
+
+/// Publica (o enseña lo que publicaría) la carpeta como versión de un paquete.
+pub(crate) fn publish_with(c: Cfg, org: &str, name: &str, folder: &str, note: &str, publish: bool) -> Result<Value, String> {
+    let path = std::fs::canonicalize(folder).map_err(|e| format!("{folder}: {e}"))?;
+    let packed = package::collect(&path)?;
+    let orgs = api_get(&c, "/api/v1/organizations")?;
+    let orgs = orgs.as_array().cloned().unwrap_or_default();
+    let named: Vec<&Value> =
+        orgs.iter().filter(|o| o["id"].as_str() == Some(org) || o["name"].as_str() == Some(org)).collect();
+    let [org] = named.as_slice() else {
+        return Err(format!("no single organization called `{org}`: pass its id"));
+    };
+    let base = format!(
+        "/api/v1/organizations/{}/provisioning-packages",
+        urlencode(org["id"].as_str().unwrap_or_default())
+    );
+    let existing = find_package(&api_get(&c, &base)?, name);
+    let hash = package::package_hash(&packed.entries());
+    let mut out = json!({
+        "published": false,
+        "organization": org["name"],
+        "package": name,
+        "newPackage": existing.is_none(),
+        "commit": packed.commit,
+        "repo": packed.repo,
+        "files": packed.files.iter().map(|(e, _)| e.path.clone()).collect::<Vec<_>>(),
+        "leftOut": packed.left_out,
+        "bytes": packed.size(),
+        "hash": hash,
+    });
+    if !publish {
+        return Ok(out);
+    }
+    let archive = package::archive(&packed)?;
+    let id = match existing {
+        Some(p) => p["id"].clone(),
+        None => api_post(&c, &base, json!({ "name": name }))?["id"].clone(),
+    };
+    let version = api_post(
+        &c,
+        &format!("{base}/{}/versions", urlencode(id.as_str().unwrap_or_default())),
+        json!({
+            "archive": base64::engine::general_purpose::STANDARD.encode(archive),
+            "repo": packed.repo,
+            "commit": packed.commit,
+            "note": note,
+        }),
+    )?;
+    if version["hash"].as_str() != Some(hash.as_str()) {
+        return Err(format!("cac stored a different content than what was packed (hash {})", version["hash"]));
+    }
+    out["published"] = json!(true);
+    out["seq"] = version["seq"].clone();
+    out["created"] = version["created"].clone();
+    Ok(out)
+}
+
+fn find_package(list: &Value, name: &str) -> Option<Value> {
+    list.as_array()?.iter().find(|p| p["name"].as_str() == Some(name.trim())).cloned()
+}
+
+fn publish_command(a: &CliArgs) -> Result<i32, String> {
+    let folder = if a.folder.is_empty() { "." } else { &a.folder };
+    let out = publish_with(cfg()?, &a.org, &a.package, folder, &a.note, a.yes)?;
+    let text = |k: &str| out[k].as_str().unwrap_or("").to_string();
+    let list = |k: &str| out[k].as_array().cloned().unwrap_or_default();
+    for f in list("files") {
+        println!("  {}", f.as_str().unwrap_or(""));
+    }
+    for f in list("leftOut") {
+        println!("  (no se sube) {}", f.as_str().unwrap_or(""));
+    }
+    println!(
+        "cac provision: {} ficheros, {} bytes, commit {} → paquete «{}»{} de la organización «{}»",
+        list("files").len(),
+        out["bytes"],
+        text("commit").chars().take(12).collect::<String>(),
+        a.package,
+        if out["newPackage"] == true { " (nuevo)" } else { "" },
+        text("organization"),
+    );
+    match (out["published"] == true, out["created"] == true) {
+        (false, _) => println!("cac provision: no se subió nada; con --yes se publica"),
+        (true, true) => println!("cac provision: publicada la versión {}", out["seq"]),
+        (true, false) => println!("cac provision: ese contenido ya era la versión {}", out["seq"]),
+    }
+    Ok(0)
+}
+
+/// Apunta la config del servidor a un paquete. Sólo manda el paquete: cac
+/// conserva la plantilla, las variables y las referencias.
+fn link_command(a: &CliArgs) -> Result<i32, String> {
+    link_with(cfg()?, a)
+}
+
+fn link_with(c: Cfg, a: &CliArgs) -> Result<i32, String> {
+    let (server, server_id) = locate(&c, &a.server)?;
+    let org = server["orgId"].as_str().unwrap_or_default();
+    let base = format!("/api/v1/organizations/{}/provisioning-packages", urlencode(org));
+    let found = find_package(&api_get(&c, &base)?, &a.package)
+        .ok_or_else(|| format!("the server's organization has no package `{}`", a.package))?;
+    let version = if a.seq > 0 { a.seq.to_string() } else { "la última".to_string() };
+    let name = server["name"].as_str().unwrap_or(&server_id);
+    if !a.yes {
+        println!("cac provision: {name} correría desde «{}» (versión {version}); con --yes se guarda", a.package);
+        return Ok(0);
+    }
+    let saved = api_put(
+        &c,
+        &format!("/api/v1/servers/{}/config", urlencode(&server_id)),
+        json!({ "packageId": found["id"], "packageSeq": a.seq }),
+    )?;
+    println!("cac provision: {name} corre desde «{}» v{} (config v{})", a.package, saved["packageSeq"], saved["seq"]);
+    Ok(0)
 }
 
 fn playbook<'a>(m: &'a Manifest, id: &str) -> Result<&'a PlaybookDef, String> {
@@ -147,21 +428,24 @@ fn playbook<'a>(m: &'a Manifest, id: &str) -> Result<&'a PlaybookDef, String> {
 
 fn run(args: Vec<String>) -> Result<i32, String> {
     let a = parse_args(&args)?;
+    package::sweep();
     match a.action.as_str() {
         "plan" => plan(&a),
+        "publish" => publish_command(&a),
+        "link" => link_command(&a),
         "request" => {
             let out = request(&a.server, &a.playbook, &a.reason, &a.folder, true)?;
             print_request(&out);
             Ok(if out["status"] == "approved" || out["status"] == "awaiting_approval" { 0 } else { 1 })
         }
-        _ => run_grant(&a),
+        _ => run_grant(cfg()?, &a),
     }
 }
 
 fn plan(a: &CliArgs) -> Result<i32, String> {
-    let ctx = context(&a.server, &a.folder)?;
-    let effective = ctx.effective(0)?;
-    let (spec, gaps) = ansible::plan_run(&ctx.folder, &ctx.manifest, &a.playbook, &effective)?;
+    let ctx = context_with(cfg()?, &a.server, &a.folder, 0, false)?;
+    let effective = &ctx.effective;
+    let (spec, gaps) = ansible::plan_run(&ctx.folder, &ctx.manifest, &a.playbook, effective)?;
     let pb = playbook(&ctx.manifest, &a.playbook)?;
     println!(
         "cac provision: {} → {} (config v{}{}), risk {}",
@@ -198,19 +482,20 @@ pub fn request(server: &str, playbook_id: &str, reason: &str, folder: &str, echo
 }
 
 pub(crate) fn request_with(c: Cfg, server: &str, playbook_id: &str, reason: &str, folder: &str, echo: bool) -> Result<Value, String> {
-    let ctx = context_with(c, server, folder)?;
+    let ctx = context_with(c, server, folder, 0, true)?;
     let pb = playbook(&ctx.manifest, playbook_id)?;
     let risk = pb.risk.clone().ok_or_else(|| {
         format!("`{playbook_id}` declares no risk: {} needs version 2 with `risk`", ansible::MANIFEST_FILE)
     })?;
-    let effective = ctx.effective(0)?;
+    let effective = &ctx.effective;
     let config_seq = effective["configSeq"].as_i64().unwrap_or(0);
     if config_seq < 1 {
         return Err(format!("{} has no config in cac yet (set_server_config)", ctx.name()));
     }
-    let (spec, gaps) = ansible::plan_run(&ctx.folder, &ctx.manifest, playbook_id, &effective)?;
+    let (spec, gaps) = ansible::plan_run(&ctx.folder, &ctx.manifest, playbook_id, effective)?;
     gaps.check()?;
     ansible::check_preflight(&spec)?;
+    ctx.verify_copy()?;
 
     let req = api_post(
         &ctx.c,
@@ -225,6 +510,7 @@ pub(crate) fn request_with(c: Cfg, server: &str, playbook_id: &str, reason: &str
             "reason": reason,
         }),
     )?;
+    let _open = crate::interrupt::busy();
     let id = req["id"].as_str().unwrap_or_default().to_string();
     if echo {
         println!("cac provision: petición {id} · {playbook_id} ({risk}) → {} (config v{config_seq}) · ensayo…", ctx.name());
@@ -238,8 +524,13 @@ pub(crate) fn request_with(c: Cfg, server: &str, playbook_id: &str, reason: &str
             return Err(e);
         }
     };
-    let report = check_report(&lines, code.unwrap_or(-1));
-    api_put(&ctx.c, &format!("{}/{}/check", ctx.requests_path(), urlencode(&id)), report)
+    let mut report = check_report(&lines, code.unwrap_or(-1));
+    report["packageHash"] = json!(ctx.package_hash());
+    let mut out = api_put(&ctx.c, &format!("{}/{}/check", ctx.requests_path(), urlencode(&id)), report)?;
+    if ctx.package.as_ref().is_some_and(|p| p.by_token) && out.is_object() {
+        out["packagePublishedByToken"] = json!(true);
+    }
+    Ok(out)
 }
 
 /// El ensayo: el mismo `RunSpec`, en `--check --diff`. No abre ninguna
@@ -263,11 +554,12 @@ fn play(spec: RunSpec, echo: bool) -> Result<(Option<i32>, bool, Vec<String>), S
         AnsibleEvent::Line { stream, text } => {
             // Sin eco en el MCP: su stdout es el protocolo.
             if echo {
-                if stream == "stderr" {
-                    eprintln!("{text}");
+                use std::io::Write;
+                let _ = if stream == "stderr" {
+                    writeln!(std::io::stderr(), "{text}")
                 } else {
-                    println!("{text}");
-                }
+                    writeln!(std::io::stdout(), "{text}")
+                };
             }
             let mut l = sink_lines.lock().unwrap();
             l.push(text);
@@ -287,9 +579,9 @@ fn play(spec: RunSpec, echo: bool) -> Result<(Option<i32>, bool, Vec<String>), S
 }
 
 /// Pasos 4 y 5: corre con la autorización y, si sale bien, su verificación.
-fn run_grant(a: &CliArgs) -> Result<i32, String> {
-    let ctx = context(&a.server, &a.folder)?;
-    let req = api_get(&ctx.c, &format!("{}/{}", ctx.requests_path(), urlencode(&a.grant)))?;
+fn run_grant(c: Cfg, a: &CliArgs) -> Result<i32, String> {
+    let (_, server_id) = locate(&c, &a.server)?;
+    let req = api_get(&c, &format!("{}/{}", requests_path(&server_id), urlencode(&a.grant)))?;
     if req["status"] != "approved" {
         return Err(format!(
             "request {} is `{}`, not approved{}",
@@ -299,6 +591,12 @@ fn run_grant(a: &CliArgs) -> Result<i32, String> {
         ));
     }
     let playbook_id = req["playbook"].as_str().unwrap_or_default().to_string();
+    // La config aprobada dice de dónde se corre: su versión del paquete.
+    let seq = req["configSeq"].as_i64().unwrap_or(0);
+    let ctx = context_with(c, &a.server, &a.folder, seq, true)?;
+    if req["packageHash"].as_str().unwrap_or("") != ctx.package_hash() {
+        return Err("what was approved is not the package this config points to: ask again".into());
+    }
     let pb = playbook(&ctx.manifest, &playbook_id)?;
     // El riesgo aprobado es el del manifiesto de ahora. Si alguien lo cambió
     // desde que se pidió, lo aprobado ya no es esto: se pide otra vez.
@@ -310,8 +608,7 @@ fn run_grant(a: &CliArgs) -> Result<i32, String> {
             req["risk"].as_str().unwrap_or("?")
         ));
     }
-    let seq = req["configSeq"].as_i64().unwrap_or(0);
-    let effective = ctx.effective(seq)?;
+    let effective = ctx.effective.clone();
     println!(
         "cac provision: {playbook_id} → {} (config v{seq}) con la autorización {}",
         ctx.name(),
@@ -354,6 +651,8 @@ fn run_grant(a: &CliArgs) -> Result<i32, String> {
 fn execute(ctx: &Context, effective: &Value, playbook_id: &str, grant: &str, seq: i64) -> Result<String, String> {
     let (spec, gaps) = ansible::plan_run(&ctx.folder, &ctx.manifest, playbook_id, effective)?;
     gaps.check()?;
+    // Antes de gastar la autorización.
+    ctx.verify_copy()?;
     let target = spec.host.as_ref().map(|h| h.name.clone()).unwrap_or_default();
     // El backend compara el playbook con el de la autorización por su id.
     let started = api_post(
@@ -367,8 +666,10 @@ fn execute(ctx: &Context, effective: &Value, playbook_id: &str, grant: &str, seq
             "varNames": spec.var_names(),
             "configSeq": seq,
             "requestId": grant,
+            "packageHash": ctx.package_hash(),
         }),
     )?;
+    let _open = crate::interrupt::busy();
     let backend_run = started["id"].as_str().unwrap_or_default().to_string();
     let finish = |body: Value| {
         let _ = api_patch(
@@ -632,9 +933,10 @@ mod tests {
                 folder: "infra/ansible".into(),
                 reason: "Traefik".into(),
                 grant: String::new(),
+                ..Default::default()
             }
         );
-        assert_eq!(parse_args(&s(&["cac", "provision", "plan", "--server", "x", "--playbook", "y"])).unwrap().folder, ".");
+        assert_eq!(parse_args(&s(&["cac", "provision", "plan", "--server", "x", "--playbook", "y"])).unwrap().folder, "");
         assert_eq!(parse_args(&s(&["cac", "provision", "run", "--server", "x", "--grant", "g1"])).unwrap().grant, "g1");
         assert!(parse_args(&s(&["cac", "provision", "apply", "--server", "x", "--playbook", "y"])).is_err());
         assert!(parse_args(&s(&["cac", "provision", "request", "--server", "x"])).is_err());
@@ -779,5 +1081,248 @@ mod tests {
         assert!(!body.contains("play(") && !body.contains("run_playbook") && !body.contains("execute("), "request_with runs something for real");
         let dry = src.split("fn dry_run(").nth(1).and_then(|r| r.split("\n}\n").next()).unwrap();
         assert!(dry.contains("spec.check = true;"), "dry_run does not enable --check");
+    }
+
+    // ─── Con paquete ──────────────────────────────────────────────────────────
+
+    use crate::ansible::TEST_SEARCH_PATH;
+    use crate::package::fixtures::{self, Route};
+
+    /// Un cac con un servidor `s1` cuya config fija la versión 2 de `infra`.
+    fn packaged(
+        fx: &fixtures::Fixture,
+        approved_hash: &str,
+    ) -> (Cfg, std::sync::Arc<std::sync::Mutex<Vec<(String, String, Value)>>>) {
+        let hash = package::package_hash(&fx.packed().entries());
+        packaged_pinning(fx, hash, approved_hash)
+    }
+
+    // Quien pide ve si la versión la publicó un token. Rotura que atrapa: no
+    // mirar `source`.
+    #[test]
+    fn whoever_asks_is_told_a_token_published_the_version() {
+        let fx = fixtures::Fixture::new("by-token");
+        fx.published_by("mcp");
+        let (c, _) = packaged(&fx, "");
+        let out = request_with(c, "box", "site", "why", "", false).unwrap();
+        assert_eq!(out["packagePublishedByToken"], true);
+    }
+
+    /// Sirve lo de `fx` con la config fijando `hash`.
+    fn packaged_pinning(
+        fx: &fixtures::Fixture,
+        hash: String,
+        approved_hash: &str,
+    ) -> (Cfg, std::sync::Arc<std::sync::Mutex<Vec<(String, String, Value)>>>) {
+        let packed = fx.packed();
+        let files: Vec<Value> = packed
+            .entries()
+            .iter()
+            .map(|e| json!({ "path": e.path, "mode": e.mode, "sha256": e.sha256, "target": e.target }))
+            .collect();
+        let bytes = package::archive(&packed).unwrap();
+        let source = fx.source();
+        let approved = if approved_hash.is_empty() { hash.clone() } else { approved_hash.to_string() };
+        let base = "/api/v1/organizations/o1/provisioning-packages/p1/versions/2";
+        fixtures::fake_cac(move |method, path| {
+            let data = |v: Value| Route::json(v);
+            match (method, path) {
+                ("GET", "/api/v1/servers") => data(json!([{ "id": "s1", "name": "box", "orgId": "o1" }])),
+                ("GET", p) if p.starts_with("/api/v1/servers/s1/config/effective") => data(json!({
+                    "configSeq": 7,
+                    "package": { "id": "p1", "name": "infra", "seq": 2, "hash": hash },
+                    "connection": { "name": "box", "host": "192.0.2.1", "sshPort": 22, "sshUser": "root" },
+                    "vars": {}, "opRefs": {},
+                })),
+                ("GET", p) if p == base => data(json!({ "files": files, "source": source })),
+                ("GET", p) if p == format!("{base}/archive") => Route::bytes(bytes.clone()),
+                ("POST", "/api/v1/servers/s1/provisioning-requests") => data(json!({ "id": "req-1" })),
+                ("PUT", "/api/v1/servers/s1/provisioning-requests/req-1/check") => data(json!({ "id": "req-1", "status": "approved" })),
+                ("GET", "/api/v1/servers/s1/provisioning-requests/req-1") => data(json!({
+                    "id": "req-1", "status": "approved", "playbook": "site", "risk": "change",
+                    "verify": "check", "configSeq": 7, "packageHash": approved,
+                })),
+                ("POST", "/api/v1/servers/s1/provisioning-runs") => data(json!({ "id": "run-1" })),
+                _ => data(Value::Null),
+            }
+        })
+    }
+
+    // Una aprobación corre con la config que se aprobó, no con la de ahora.
+    #[test]
+    fn a_grant_runs_with_the_config_that_was_approved() {
+        let fx = fixtures::Fixture::new("approved-config");
+        let (c, seen) = packaged(&fx, "");
+        let a = CliArgs { server: "box".into(), grant: "req-1".into(), ..Default::default() };
+        let _ = run_grant(c, &a);
+        let seen = seen.lock().unwrap();
+        let asked: Vec<&str> = seen.iter().map(|(_, p, _)| p.as_str()).filter(|p| p.contains("/config/effective")).collect();
+        assert_eq!(asked, ["/api/v1/servers/s1/config/effective?seq=7"]);
+        assert_eq!(posted(&seen, "POST", "/provisioning-runs")[0]["configSeq"], 7);
+    }
+
+    // `link` sin `--yes` no guarda, y al guardar sólo manda el paquete: lo
+    // demás de la config lo conserva cac.
+    #[test]
+    fn link_saves_only_with_yes_and_only_the_package() {
+        let routes = || {
+            fixtures::fake_cac(|method, path| match (method, path) {
+                ("GET", "/api/v1/servers") => Route::json(json!([{ "id": "s1", "name": "box", "orgId": "o1" }])),
+                ("GET", "/api/v1/organizations/o1/provisioning-packages") => Route::json(json!([{ "id": "p1", "name": "infra" }])),
+                _ => Route::json(json!({ "packageSeq": 3, "seq": 8 })),
+            })
+        };
+        let mut a = CliArgs { server: "box".into(), package: "infra".into(), seq: 3, ..Default::default() };
+        let (c, seen) = routes();
+        assert_eq!(link_with(c, &a), Ok(0));
+        assert!(seen.lock().unwrap().iter().all(|(m, _, _)| m == "GET"), "saved without --yes");
+
+        a.yes = true;
+        let (c, seen) = routes();
+        assert_eq!(link_with(c, &a), Ok(0));
+        let seen = seen.lock().unwrap();
+        assert_eq!(posted(&seen, "PUT", "/api/v1/servers/s1/config"), [&json!({ "packageId": "p1", "packageSeq": 3 })]);
+    }
+
+    #[test]
+    fn windows_is_told_before_anything_is_installed() {
+        assert!(ensure_platform(true).unwrap_err().contains("Windows"));
+        assert!(ensure_platform(false).is_ok());
+        let source = include_str!("provision_cli.rs");
+        let body = source.split("fn context_with(").nth(1).unwrap();
+        assert!(body.find("ensure_platform(cfg!(windows))").unwrap() < body.find("fetch_package(&c").unwrap());
+    }
+
+    fn posted<'a>(seen: &'a [(String, String, Value)], method: &str, ends: &str) -> Vec<&'a Value> {
+        seen.iter().filter(|(m, p, _)| m == method && p.ends_with(ends)).map(|(_, _, b)| b).collect()
+    }
+
+    // El ensayo de un servidor con paquete: sin carpeta, desde una copia que se
+    // comprueba, con sus dependencias, y que se borra. Roturas que atrapa: usar
+    // la carpeta, no instalar, no mandar el hash o el nombre, dejar la copia.
+    #[test]
+    fn a_packaged_server_is_rehearsed_from_a_copy_that_goes_away() {
+        let fx = fixtures::Fixture::new("rehearse");
+        let (c, seen) = packaged(&fx, "");
+        let hash = package::package_hash(&fx.packed().entries());
+        let out = request_with(c, "box", "site", "why", "", false).unwrap();
+        assert_eq!(out["status"], "approved");
+        assert_eq!(out.get("packagePublishedByToken"), None);
+        let seen = seen.lock().unwrap();
+        assert_eq!(posted(&seen, "POST", "/provisioning-requests")[0]["project"], "infra");
+        assert_eq!(posted(&seen, "PUT", "/check")[0]["packageHash"], json!(hash));
+        let log = fx.log();
+        assert!(log.contains("-m venv .venv"), "{log}");
+        assert!(log.contains("pip install --disable-pip-version-check --only-binary=:all: -r requirements.txt"), "{log}");
+        assert!(log.contains("galaxy collection install -r requirements.yml -p ./collections"), "{log}");
+        let ran = log.lines().find(|l| l.starts_with("playbook site.yml")).expect("ran");
+        assert!(ran.contains("--check") && ran.contains(&format!("cwd={}", fx.cache.display())), "{ran}");
+        assert_eq!(std::fs::read_dir(&fx.cache).unwrap().count(), 0, "the copy stayed");
+    }
+
+    // Una carpeta no manda sobre un paquete, y si lo que se baja no es lo
+    // fijado no se abre nada ni se instala.
+    #[test]
+    fn a_packaged_server_takes_no_folder_and_nothing_unpinned() {
+        let fx = fixtures::Fixture::new("refuse");
+        let (c, seen) = packaged(&fx, "");
+        let e = request_with(c, "box", "site", "why", &fx.repo.to_string_lossy(), false).unwrap_err();
+        assert!(e.contains("--folder"), "{e}");
+        assert!(posted(&seen.lock().unwrap(), "POST", "/provisioning-requests").is_empty());
+
+        let (c, seen) = packaged(&fx, "");
+        let other = fixtures::Fixture::new("refuse-other");
+        other.commit("extra.yml", "- hosts: all\n");
+        let bytes = package::archive(&other.packed()).unwrap();
+        let (tampered, _) = fixtures::tamper_archive(c, bytes);
+        let e = request_with(tampered, "box", "site", "why", "", false).unwrap_err();
+        assert!(e.contains("nothing runs") || e.contains("not what the package says"), "{e}");
+        assert!(posted(&seen.lock().unwrap(), "POST", "/provisioning-requests").is_empty());
+
+        // Lista y archivo de otro contenido, de acuerdo entre sí, pero no con
+        // el hash fijado.
+        let (c, seen) = packaged_pinning(&other, package::package_hash(&fx.packed().entries()), "");
+        let e = request_with(c, "box", "site", "why", "", false).unwrap_err();
+        assert!(e.contains("does not match the hash"), "{e}");
+        assert!(posted(&seen.lock().unwrap(), "POST", "/provisioning-requests").is_empty());
+        assert!(!fx.log().contains("venv") && !other.log().contains("venv"), "installed something");
+    }
+
+    // Correr: se gasta la autorización diciendo qué se corre, con su verify, y
+    // si la copia cambia entre las dos el verify no corre.
+    #[test]
+    fn a_granted_run_says_which_package_and_checks_the_copy_each_time() {
+        let fx = fixtures::Fixture::new("run");
+        let (c, seen) = packaged(&fx, "");
+        let hash = package::package_hash(&fx.packed().entries());
+        let args = CliArgs { action: "run".into(), server: "box".into(), grant: "req-1".into(), ..Default::default() };
+        run_grant(c, &args).unwrap();
+        {
+            let seen = seen.lock().unwrap();
+            let runs = posted(&seen, "POST", "/provisioning-runs");
+            assert_eq!(runs.len(), 2, "the playbook and its verify");
+            assert_eq!(runs[0]["packageHash"], json!(hash));
+            assert_eq!(runs[0]["project"], "infra");
+        }
+        let log = fx.log();
+        let plays: Vec<&str> = log.lines().filter(|l| l.starts_with("playbook ")).collect();
+        assert!(plays[0].starts_with("playbook site.yml") && !plays[0].contains("--check"), "{plays:?}");
+        assert!(plays[1].starts_with("playbook check.yml"), "{plays:?}");
+
+        fx.make_playbook_edit_the_copy();
+        let (c, seen) = packaged(&fx, "");
+        let e = run_grant(c, &args).unwrap_err();
+        assert!(e.contains("not what the package says"), "{e}");
+        assert_eq!(posted(&seen.lock().unwrap(), "POST", "/provisioning-runs").len(), 1, "verify ran on a changed copy");
+    }
+
+    // Lo aprobado es esa versión: otra no corre ni gasta nada.
+    #[test]
+    fn another_version_than_the_approved_one_does_not_run() {
+        let fx = fixtures::Fixture::new("approved");
+        let (c, seen) = packaged(&fx, "0000");
+        let args = CliArgs { action: "run".into(), server: "box".into(), grant: "req-1".into(), ..Default::default() };
+        let e = run_grant(c, &args).unwrap_err();
+        assert!(e.contains("ask again"), "{e}");
+        assert!(posted(&seen.lock().unwrap(), "POST", "/provisioning-runs").is_empty());
+        TEST_SEARCH_PATH.with(|p| *p.borrow_mut() = None);
+    }
+
+    // Publicar enseña primero; sólo con `publish` sube. Un rechazo dice qué
+    // fichero y por qué.
+    #[test]
+    fn publishing_shows_first_and_says_why_it_was_refused() {
+        let fx = fixtures::Fixture::new("publish");
+        let hash = package::package_hash(&fx.packed().entries());
+        let folder = fx.repo.to_string_lossy().into_owned();
+        let answer = hash.clone();
+        let reject = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let rejecting = reject.clone();
+        let (c, seen) = fixtures::fake_cac(move |method, path| match (method, path) {
+            ("GET", "/api/v1/organizations") => Route::json(json!([{ "id": "o1", "name": "Uno" }])),
+            ("GET", _) => Route::json(json!([])),
+            ("POST", p) if p.ends_with("/versions") => {
+                if rejecting.load(std::sync::atomic::Ordering::SeqCst) {
+                    Route::error(400, json!({ "error": "package-rejected", "data": { "violations": [{ "path": "a.yml", "code": "plaintext-secret", "line": 3 }] } }))
+                } else {
+                    Route::json(json!({ "seq": 1, "hash": answer, "created": true }))
+                }
+            }
+            _ => Route::json(json!({ "id": "p1" })),
+        });
+        let out = publish_with(Cfg::for_test(c.base_url()), "Uno", "infra", &folder, "", false).unwrap();
+        assert_eq!((out["published"].clone(), out["organization"].clone(), out["newPackage"].clone()), (json!(false), json!("Uno"), json!(true)));
+        assert_eq!(out["hash"], json!(hash));
+        assert!(seen.lock().unwrap().iter().all(|(m, _, _)| m == "GET"), "the preview wrote something");
+
+        let out = publish_with(Cfg::for_test(c.base_url()), "o1", "infra", &folder, "n", true).unwrap();
+        assert_eq!((out["published"].clone(), out["seq"].clone()), (json!(true), json!(1)));
+        let sent = posted(&seen.lock().unwrap(), "POST", "/versions")[0].clone();
+        assert_eq!(sent["commit"], json!(fx.packed().commit));
+        assert!(!sent["archive"].as_str().unwrap().is_empty());
+
+        reject.store(true, std::sync::atomic::Ordering::SeqCst);
+        let e = publish_with(c, "Uno", "infra", &folder, "", true).unwrap_err();
+        assert!(e.contains("a.yml:3 · plaintext-secret"), "{e}");
     }
 }
