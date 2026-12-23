@@ -325,9 +325,9 @@ impl SignIn {
         .detach();
     }
 
-    /// El formulario de entrar, con las medidas de `Login.tsx`
-    /// (`space-y-4`), y debajo lo de entrar como invitado, que esta app
-    /// todavía no tiene: se pinta en su sitio y lo dice al pasar el ratón.
+    /// Signing in through the browser first: there the password manager fills
+    /// in or signs with a passkey. Username and password stay below. The sizes
+    /// are those of `Login.tsx` (`space-y-4`).
     fn render_sign_in(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
         let (muted, foreground, border) = (theme.muted_foreground, theme.foreground, theme.border);
@@ -335,6 +335,26 @@ impl SignIn {
         div()
             .flex()
             .flex_col()
+            .child(
+                Button::new("sign-in-browser")
+                    .primary()
+                    .w_full()
+                    .rounded(px(10.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .disabled(self.busy)
+                    .label(tr(cx, "common:account.browserSignIn"))
+                    .on_click(cx.listener(|this, _, _, cx| this.sign_in_with_browser(cx))),
+            )
+            .child(
+                div()
+                    .my_4()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(rule())
+                    .child(div().leading_xs().text_color(muted).child(tr(cx, "common:misc.orElse")))
+                    .child(rule()),
+            )
             .child(
                 div()
                     .flex()
@@ -363,7 +383,7 @@ impl SignIn {
                     .children(self.error.clone().map(|message| failure("sign-in-error", message, cx)))
                     .child(
                         Button::new("sign-in-submit")
-                            .primary()
+                            .outline()
                             .w_full()
                             .rounded(px(10.))
                             .font_weight(FontWeight::MEDIUM)
@@ -372,27 +392,6 @@ impl SignIn {
                             .label(tr(cx, if self.busy { "common:misc.signingIn" } else { "common:misc.signIn" }))
                             .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
                     ),
-            )
-            .child(
-                div()
-                    .mt_4()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(rule())
-                    .child(div().leading_xs().text_color(muted).child(tr(cx, "common:misc.orElse")))
-                    .child(rule()),
-            )
-            .child(
-                Button::new("sign-in-browser")
-                    .outline()
-                    .mt_4()
-                    .w_full()
-                    .rounded(px(10.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .disabled(self.busy)
-                    .label(tr(cx, "common:account.browserSignIn"))
-                    .on_click(cx.listener(|this, _, _, cx| this.sign_in_with_browser(cx))),
             )
     }
 
