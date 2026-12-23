@@ -108,7 +108,15 @@ func (s *DesktopSignInService) Inspect(requestID string) (*domain.DesktopSignInI
 //
 // La redirección se arma con el puerto y el `state` guardados al empezar.
 func (s *DesktopSignInService) Approve(req domain.ApproveDesktopSignInRequest) (string, error) {
-	row, err := s.repo.FindByRequestID(req.RequestID)
+	return s.approveAs(req.RequestID, func() (*domain.User, error) {
+		return s.auth.Authenticate(req.Username, req.Password)
+	})
+}
+
+// approveAs approves a request for whoever `who` proves to be, by password or
+// by passkey.
+func (s *DesktopSignInService) approveAs(requestID string, who func() (*domain.User, error)) (string, error) {
+	row, err := s.repo.FindByRequestID(requestID)
 	if err != nil {
 		return "", err
 	}
@@ -121,7 +129,7 @@ func (s *DesktopSignInService) Approve(req domain.ApproveDesktopSignInRequest) (
 	if now.After(row.ExpiresAt) {
 		return "", repository.ErrDesktopRequestExpired
 	}
-	user, err := s.auth.Authenticate(req.Username, req.Password)
+	user, err := who()
 	if err != nil {
 		return "", err
 	}
