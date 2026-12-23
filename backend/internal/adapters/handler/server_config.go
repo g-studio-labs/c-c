@@ -30,7 +30,11 @@ func configError(w http.ResponseWriter, err error) {
 	var named *domain.VarError
 	switch {
 	case errors.As(err, &named):
-		SendErrorResponse(w, http.StatusBadRequest, "Invalid configuration: variable "+named.Var, err.Error())
+		message := "Invalid configuration: variable " + named.Var
+		if errors.Is(err, domain.ErrSecretInVars) {
+			message += " must be an op:// reference, not a value"
+		}
+		SendErrorResponse(w, http.StatusBadRequest, message, err.Error())
 	case errors.Is(err, domain.ErrBadVarName), errors.Is(err, domain.ErrSecretInVars),
 		errors.Is(err, domain.ErrBadPlaybookID), errors.Is(err, domain.ErrConfigTooLarge),
 		errors.Is(err, domain.ErrPerServerNotReq), errors.Is(err, domain.ErrBadConfigRef),

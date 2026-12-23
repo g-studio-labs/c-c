@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -130,6 +131,17 @@ func checkVar(name string, value any) error {
 	}
 	if !valid(value) {
 		return &VarError{ErrBadAnsibleValue, name}
+	}
+	return nil
+}
+
+// CheckSecretVars: una variable secreta del paquete fijado no se guarda con su
+// valor; va como referencia `op://`.
+func CheckSecretVars(vars map[string]any, secret map[string]bool) error {
+	for _, name := range slices.Sorted(maps.Keys(vars)) {
+		if secret[name] && vars[name] != nil && vars[name] != "" {
+			return &VarError{ErrSecretInVars, name}
+		}
 	}
 	return nil
 }
