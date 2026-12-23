@@ -77,7 +77,7 @@ internal class MessageActions(
     val more: (String) -> Unit,
 )
 
-/** One message, as the web draws it: one's own on the right in a bubble, the rest plain. Held, it offers what can be done. */
+/** One message in its bubble: one's own on the right, everybody else's on the left. cac's notices and what was withdrawn go plain. Held, it offers what can be done. */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun Message(repository: CoreRepository, row: ThreadRow, pictures: MutableMap<String, ImageBitmap>, actions: MessageActions, onQuote: (String) -> Unit) {
@@ -93,7 +93,7 @@ internal fun Message(repository: CoreRepository, row: ThreadRow, pictures: Mutab
         onLongClick = { actions.more(line.id) },
     )
     Column(
-        Modifier.fillMaxWidth().then(held).padding(start = if (line.mine) 48.dp else 16.dp, end = 16.dp, top = if (line.grouped) 2.dp else 10.dp, bottom = 2.dp),
+        Modifier.fillMaxWidth().then(held).padding(start = if (line.mine) 48.dp else 16.dp, end = if (line.mine || line.system) 16.dp else 48.dp, top = if (line.grouped) 2.dp else 10.dp, bottom = 2.dp),
         Arrangement.spacedBy(4.dp),
         side,
     ) {
@@ -112,10 +112,11 @@ internal fun Message(repository: CoreRepository, row: ThreadRow, pictures: Mutab
                 if (!line.mine) time()
             }
         }
-        val bubble = if (line.mine && tombstone == null) {
-            Modifier.clip(CardShape).background(colours.primaryContainer).border(1.dp, colours.primary.copy(alpha = 0.3f), CardShape).padding(horizontal = 12.dp, vertical = 8.dp)
-        } else {
+        val bubble = if (tombstone != null || line.system) {
             Modifier
+        } else {
+            val (fill, edge) = if (line.mine) colours.primaryContainer to colours.primary.copy(alpha = 0.3f) else colours.surfaceContainerLow to colours.outlineVariant
+            Modifier.clip(CardShape).background(fill).border(1.dp, edge, CardShape).padding(horizontal = 12.dp, vertical = 8.dp)
         }
         Column(bubble, Arrangement.spacedBy(8.dp)) {
             if (tombstone != null) {

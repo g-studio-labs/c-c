@@ -29,6 +29,17 @@ After changing a version, write the new sums and read the diff:
 It was written on Linux: on another system `aapt2` is a different file, and the
 same command adds it.
 
+## Release
+
+Raise `versionCode` and `versionName` in `app/build.gradle.kts`, then:
+
+```sh
+CAC_ANDROID_KEYSTORE=/path/cac.jks CAC_ANDROID_KEYSTORE_PASSWORD=… ./gradlew --no-daemon -PcacAbis=arm64-v8a :app:assembleRelease
+```
+
+The key is the app's identity: a phone only updates to an APK signed with the same one, so it cannot be lost or replaced.
+The GitHub release is `android-vX.Y.Z` and **never «latest»**: the Tauri app updates itself from `releases/latest`.
+
 ## Fonts
 
 `res/font/` holds the Inter and Iosevka Term Slab of `app/src/assets/fonts`, converted from woff2 (Android does not read it) with fonttools. Their OFL licences are next to the originals.

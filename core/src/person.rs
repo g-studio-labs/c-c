@@ -328,7 +328,7 @@ mod tests {
             .collect();
         assert_eq!(
             fields,
-            ["config", "http", "storage", "listener", "voice_engine", "seat_change", "person", "kept_writing", "drafts", "disk"],
+            ["config", "http", "storage", "listener", "voice_engine", "seat_change", "person", "kept_writing", "drafts", "answers", "disk"],
             "is it of whoever is in? Then it goes in `Person`"
         );
     }

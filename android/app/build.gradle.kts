@@ -11,6 +11,9 @@ val native: File = rootDir.resolve("../mobile/generated")
 // `-PcacAbis=arm64-v8a` to build with only one of them.
 val abis = providers.gradleProperty("cacAbis").getOrElse("arm64-v8a,x86_64").split(",")
 
+// The release key lives outside the repository. Without these variables the release APK comes out unsigned.
+val releaseKey: String? = System.getenv("CAC_ANDROID_KEYSTORE")
+
 android {
     namespace = "dev.guzstudio.cac"
     compileSdk = 36
@@ -25,6 +28,15 @@ android {
         ndk { abiFilters += abis }
     }
 
+    signingConfigs {
+        if (releaseKey != null) create("release") {
+            storeFile = File(releaseKey)
+            storePassword = System.getenv("CAC_ANDROID_KEYSTORE_PASSWORD")
+            keyAlias = "cac"
+            keyPassword = storePassword
+        }
+    }
+
     buildTypes {
         debug {
             // 10.0.2.2 is this machine, seen from the emulator.
@@ -33,6 +45,7 @@ android {
             buildConfigField("boolean", "ALLOW_PLAIN_HTTP", "true")
         }
         release {
+            signingConfig = signingConfigs.findByName("release")
             buildConfigField("String", "CAC_URL", "\"https://cac.guz-studio.dev\"")
             buildConfigField("boolean", "ALLOW_PLAIN_HTTP", "false")
             isMinifyEnabled = true
