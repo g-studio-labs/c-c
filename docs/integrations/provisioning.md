@@ -191,15 +191,19 @@ en `current` y en `versions`). `files` es `[{path, mode, size, sha256, target?}]
 ### 7.2 Qué se sube
 
 `archive` es un **tar.gz** de la carpeta, en base64 (el `[]byte` de JSON). Los
-nombres son relativos a la raíz de la carpeta (`./` delante se admite). El
+nombres son relativos a la raíz de la carpeta (`./` delante se admite). Se
+empaqueta **lo que git tiene en ese `commit`** para la carpeta, no lo que haya
+en el disco; con cambios sin guardar (modificados, borrados o nuevos sin
+ignorar) el cliente rechaza publicar y dice cuáles. El
 cliente **deja fuera** `.git`, `.venv`, sus `.env` y lo que diga `exclude`: el
 servidor no filtra nada, rechaza la subida.
 
 **Manifiesto, obligatorio.** `cac.playbooks.yml` en la raíz, un fichero (no un
 enlace), de un solo documento YAML, hasta 256 KiB. Se valida como lo lee
-`cac-mcp` (`parse_manifest`), y además:
+`cac-mcp` (`parse_manifest`): los booleanos (`become`, `secret`, `required`)
+son `true` o `false` (ni `yes` ni `"true"`) y no hay claves `<<`. Y además:
 
-- `version: 2`; `venv`, si está, es `.venv`;
+- `version: 2`; `venv` es `.venv`, y ausente equivale a `.venv`;
 - de 1 a 200 playbooks, con `id` único (`[a-z0-9][a-z0-9_-]{0,63}`), `name`,
   `file` que esté en el paquete y `risk`;
 - un `change` o `destructive` nombra un `verify` que es un playbook `read` y un
@@ -285,6 +289,13 @@ corre nada:
 6. recalcula el hash de lo extraído y lo compara con el fijado, **antes** de
    instalar dependencias o correr.
 
+La copia se extrae **una vez** por versión y, **justo antes de cada ensayo o
+ejecución**, se comprueba cada entrada de `files` (`sha256`, modo y destino del
+enlace); si una no coincide, no se corre. `.venv`, `collections/` y `roles/` no
+son entradas de `files`.
+
+Al pedir y al correr, `project` es el **nombre del paquete**.
+
 ### 7.4 Lo que se rechaza
 
 400 con `error: "package-rejected"` y
@@ -315,7 +326,11 @@ Un secreto se escribe como `{{ variable }}`, `lookup(…)`, `op://…` o dentro 
 un fichero de Ansible Vault. Valores de menos de cuatro caracteres, booleanos y
 rutas no cuentan. Tampoco cuenta el **nombre** de un Secret de Kubernetes
 (`existingSecret`, `imagePullSecret`…, o `secret: mi-secret` con guion o punto),
-ni una comparación (`'token=present' not in salida`). No se puede marcar una
+**sólo en YAML o JSON y con `:`**; un UUID no es un nombre. Ahí
+`secret: correct-horse-battery-9` no se distingue de un nombre y **se acepta**.
+Tampoco cuenta la comparación con un estado (`'token=present' not in salida`:
+`present`, `absent`, `missing`, `set`, `unset`, `empty`, `defined`). Sí cuentan
+`{{ 'literal' }}` y `{{ x or 'literal' }}` tras un nombre de secreto. No se puede marcar una
 línea como revisada: se cambia, o el archivo se deja fuera con `exclude`.
 **Es una red, no una garantía**: pasan, entre otros, un secreto bajo un nombre
 inocente, en la línea siguiente a su nombre, en una lista de argumentos

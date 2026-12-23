@@ -32,6 +32,13 @@ var (
 
 	// The rest of `'name=value' in output`: a comparison, not an assignment.
 	membershipTest = regexp.MustCompile(`^\s*((not\s+)?in\s|==|!=)`)
+	// What such a comparison may look for after the `=`: a state, not a value.
+	stateWord = regexp.MustCompile(`(?i)^(present|absent|missing|set|unset|empty|defined|undefined)$`)
+
+	// `{{ 'literal' }}` and `{{ x or 'literal' }}`.
+	templateLiteral = regexp.MustCompile(`\{\{-?(?:[^{}]*?\bor)?\s*(?:'([^']*)'|\\?"([^"\\]*))`)
+
+	uuidShape = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 	kubernetesName = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$`)
 
@@ -62,8 +69,9 @@ func scanForSecrets(name string, content []byte) (code string, line int) {
 		return "", 0
 	}
 	kind := textKindOf(name, content)
+	structured := isStructured(name)
 	for i, l := range strings.Split(string(content), "\n") {
-		if lineHasSecret(l, kind) {
+		if lineHasSecret(l, kind, structured) {
 			return ViolationPlaintextSecret, i + 1
 		}
 	}
@@ -102,6 +110,16 @@ func textKindOf(name string, content []byte) textKind {
 	return textData
 }
 
+// isStructured: YAML or JSON, templated or not. Only there can a value be the
+// name of a Kubernetes Secret.
+func isStructured(name string) bool {
+	switch strings.ToLower(path.Ext(strings.TrimSuffix(name, ".j2"))) {
+	case ".yml", ".yaml", ".json":
+		return true
+	}
+	return false
+}
+
 func lineAt(content []byte, offset int) int {
 	return bytes.Count(content[:offset], []byte("\n")) + 1
 }
@@ -110,7 +128,7 @@ func lineAt(content []byte, offset int) int {
 // content. A bare `secret:` counts only when the value looks like such a name
 // with a separator (`my-secret`), so `secret: hunter22` is still refused.
 func namesAResource(key, value string) bool {
-	if !kubernetesName.MatchString(value) {
+	if !kubernetesName.MatchString(value) || uuidShape.MatchString(value) {
 		return false
 	}
 	k := strings.NewReplacer("_", "", "-", "").Replace(key)
@@ -125,7 +143,23 @@ func namesAResource(key, value string) bool {
 // longEnough: under four characters it is a setting or a test fixture.
 func longEnough(v string) bool { return len(v) >= 4 && !isPlaceholder(v) }
 
-func lineHasSecret(line string, kind textKind) bool {
+// hasTemplateLiteral looks for a value written into the template that follows
+// a secret name.
+func hasTemplateLiteral(segment string, isName func(string) bool) bool {
+	if !strings.Contains(segment, "(") && !strings.Contains(segment, "{{") {
+		return false
+	}
+	for _, re := range []*regexp.Regexp{templateDefault, templateLiteral} {
+		for _, m := range re.FindAllStringSubmatch(segment, -1) {
+			if v := m[1] + m[2]; longEnough(v) && !isName(v) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func lineHasSecret(line string, kind textKind, structured bool) bool {
 	for _, m := range urlCredential.FindAllStringSubmatch(line, -1) {
 		if !isPlaceholder(m[1]) {
 			return true
@@ -155,20 +189,23 @@ func lineHasSecret(line string, kind textKind) bool {
 		return true
 	}
 	matches := secretAssignment.FindAllStringSubmatchIndex(line, -1)
-	// Once per line, not once per match.
-	if len(matches) > 0 {
-		for _, d := range templateDefault.FindAllStringSubmatch(line[matches[0][1]:], -1) {
-			if longEnough(d[1] + d[2]) {
-				return true
-			}
-		}
-	}
-	for _, m := range matches {
+	for n, m := range matches {
 		key := strings.ToLower(line[m[2]:m[3]])
 		sep := line[m[6]:m[7]]
 		// With `:` the name must start a key (line, list item or inline map);
 		// «name: set the password: …» is a sentence.
 		before := line[max(0, m[2]-secretWindow):m[2]]
+		isName := func(v string) bool { return structured && sep == ":" && namesAResource(key, v) }
+		// The template of this name ends where the next key starts.
+		end := min(len(line), m[1]+secretWindow)
+		if n+1 < len(matches) {
+			if next := matches[n+1][2]; next < end && followsComma(line[max(0, next-secretWindow):next]) {
+				end = next
+			}
+		}
+		if hasTemplateLiteral(line[m[1]:end], isName) {
+			return true
+		}
 		if sep == ":" && !startsKey(before) {
 			continue
 		}
@@ -186,7 +223,7 @@ func lineHasSecret(line string, kind textKind) bool {
 				rest = rest[:i]
 			}
 		}
-		if value, ok := literalValue(rest, oneWordOnly, sep == "="); ok && !namesAResource(key, value) {
+		if value, ok := literalValue(rest, oneWordOnly, sep == "="); ok && !isName(value) {
 			return true
 		}
 	}
@@ -204,7 +241,7 @@ func comparesText(before, rest string) bool {
 		return false
 	}
 	end := strings.IndexByte(rest, q)
-	return end >= 0 && membershipTest.MatchString(rest[end+1:])
+	return end >= 0 && stateWord.MatchString(rest[:end]) && membershipTest.MatchString(rest[end+1:])
 }
 
 func startsKey(before string) bool {
@@ -212,6 +249,12 @@ func startsKey(before string) bool {
 	b = strings.TrimSpace(strings.TrimLeft(b, "#;/ "))
 	return b == "" || b == "-" || b == "export" || b == "- export" ||
 		inInlineMap(before)
+}
+
+// followsComma: the next key of an inline map. Not `{`, which also opens a
+// template.
+func followsComma(before string) bool {
+	return strings.HasSuffix(strings.TrimSpace(strings.TrimRight(before, `"'`)), ",")
 }
 
 // inInlineMap: the key follows the `{` or `,` of a YAML or JSON map. The `{`

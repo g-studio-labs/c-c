@@ -599,3 +599,87 @@ func TestPackagePathAndReportLimits(t *testing.T) {
 		t.Errorf("%d violations reported", len(got))
 	}
 }
+
+// Only YAML or JSON with `:` can carry the name of a Kubernetes Secret.
+func TestPackageKubernetesNamesAreNotAWayIn(t *testing.T) {
+	const uuid = "3f2a9c1e-7b44-4c1d-9e0f-5a6b7c8d9e0f"
+	for _, c := range []struct{ file, line string }{
+		{"a.sh", "SECRET=prod-9x8k2m-zz"},
+		{"a.sh", "export SECRET='9x8k2m-zz-41'"},
+		{"a.conf", "SECRET=9x8k2m-zz-41"},
+		{"a.conf", "secret: 9x8k2m-zz-41"},
+		{"a.py", `secret = "9x8k2m-zz-41"`},
+		{"a.py", `secret: "9x8k2m-zz-41"`},
+		{"hosts", "web secret=9x8k2m-zz-41"},
+		{"a.yml", "secret: " + uuid},
+		{"a.json", `{"secret": "` + uuid + `"}`},
+		{"a.yml", "existing_secret: " + uuid},
+		{"a.yml", `secret: "{{ n | default('` + uuid + `') }}"`},
+		{"a.sh", "PULL_SECRET=hunter22abc"},
+		{"a.yml", "cmd: SECRET=prod-9x8k2m-zz run"},
+		{"a.yml", `db_password: "{{ 'hunter22' }}"`},
+		{"a.yml", `db_password: "{{ x or 'hunter22' }}"`},
+		{"a.yml", `db_password: "{{ \"hunter22\" }}"`},
+		{"a.yml", `token: "{{- x | trim or 'hunter22' }}"`},
+		{"a.yml", `password: "{{ a.token == 'b' or 'hunter22' }}"`},
+		{"a.sh", `secret="{{ n | default('my-secret') }}"`},
+		{"a.yml", `{secret: "{{ a | default('my-secret') }}", password: "{{ b | default('my-pass') }}"}`},
+		{"a.yml", `  - "'PASSWORD=hunter22' in out.stdout"`},
+		{"a.yml", `  - "'password=missing' && run"`},
+	} {
+		files := []tarFile{{name: c.file, body: c.line + "\n"}}
+		got, err := InspectPackage(tarGz(t, files...))
+		if err == nil {
+			t.Errorf("accepted %s %q (%s)", c.file, c.line, got.Hash)
+		}
+	}
+	for _, c := range []struct{ file, line string }{
+		{"a.yml", "secret: mi-secret"},
+		{"a.yaml", "existing_secret: grafana-admin"},
+		{"a.yml.j2", "imagePullSecret: ghcr-login"},
+		{"a.json", `{"secret": "mi-secret"}`},
+		{"a.yml", `secret: "{{ n | default('my-secret') }}"`},
+		{"a.yml", `existing_secret: "{{ n | default('grafana-admin') }}"`},
+		{"a.yml", `existing_secret: "{{ n or 'grafana-admin' }}"`},
+		{"a.yml", `{password: "{{ p }}", existing_secret: "{{ n | default('grafana-admin') }}"}`},
+		{"a.yml", `password: "{{ x or y }}"`},
+		{"a.yml", `password: "{{ lookup('env', 'DB_PASSWORD') }}"`},
+		{"a.yml", "# password: ask ops or \"the owner\""},
+		{"a.yml", "name: web or 'primary'"},
+		{"a.yml", `  - "'token=present' not in item.stdout_lines"`},
+	} {
+		if _, err := InspectPackage(tarGz(t, tarFile{name: c.file, body: c.line + "\n"})); err != nil {
+			t.Errorf("refused %s %q", c.file, c.line)
+		}
+	}
+}
+
+// The client reads YAML 1.2: what it cannot load is refused here.
+func TestPackageManifestBooleansAreTheClients(t *testing.T) {
+	ok := "version: 2\ninventory: ''\nplaybooks:\n  - id: site\n    name: Site\n    file: site.yml\n    risk: read\n" +
+		"    become: true\n    vars:\n      - { name: a, secret: False, required: TRUE }\n"
+	publish := func(body string) error {
+		_, err := InspectPackage(tarGz(t, tarFile{name: PackageManifestFile, body: body}))
+		return err
+	}
+	if err := publish(ok); err != nil {
+		t.Fatalf("booleans the client reads: %v", err)
+	}
+	for label, edit := range map[string][2]string{
+		"yes":                  {"become: true", "become: yes"},
+		"quoted":               {"become: true", "become: 'true'"},
+		"empty":                {"become: true", "become:"},
+		"a number":             {"become: true", "become: 1"},
+		"required yes":         {"required: TRUE", "required: yes"},
+		"secret on":            {"secret: False", "secret: on"},
+		"merge key":            {"    become: true\n", "    <<: { become: true }\n"},
+		"sudo secret twice":    {"    become: true\n", "    become_password_from: A\n    becomePasswordFrom: B\n"},
+		"inventory as a map":   {"inventory: ''", "inventory: { a: b }"},
+		"secret and a default": {"secret: False, required: TRUE", "secret: true, default: x"},
+	} {
+		body := strings.Replace(ok, edit[0], edit[1], 1)
+		if body == ok || publish(body) == nil {
+			t.Errorf("%s: accepted", label)
+		}
+	}
+}

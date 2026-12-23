@@ -48,11 +48,12 @@ type PackagePlaybook struct {
 }
 
 type manifestVar struct {
-	Name    string  `yaml:"name"`
-	From    *string `yaml:"from"`
-	Secret  bool    `yaml:"secret"`
-	Default any     `yaml:"default"`
-	Type    *string `yaml:"type"`
+	Name     string    `yaml:"name"`
+	From     *string   `yaml:"from"`
+	Secret   yaml.Node `yaml:"secret"`
+	Required yaml.Node `yaml:"required"`
+	Default  any       `yaml:"default"`
+	Type     *string   `yaml:"type"`
 }
 
 type manifestPlaybook struct {
@@ -64,6 +65,7 @@ type manifestPlaybook struct {
 	Risk         string        `yaml:"risk"`
 	Verify       string        `yaml:"verify"`
 	Rollback     string        `yaml:"rollback"`
+	Become       yaml.Node     `yaml:"become"`
 	BecomeRef    *string       `yaml:"become_password_ref"`
 	BecomeRefAlt *string       `yaml:"becomePasswordRef"`
 	BecomeFrom   *string       `yaml:"become_password_from"`
@@ -74,6 +76,7 @@ type manifestPlaybook struct {
 type packageManifest struct {
 	Version   int                `yaml:"version"`
 	Venv      string             `yaml:"venv"`
+	Inventory string             `yaml:"inventory"`
 	Exclude   []string           `yaml:"exclude"`
 	Playbooks []manifestPlaybook `yaml:"playbooks"`
 }
@@ -91,6 +94,32 @@ func decodeOneDocument(content []byte, out any) error {
 	return nil
 }
 
+// clientBool: the client reads YAML 1.2, where only true and false are
+// booleans; `yes`, a quoted "true" or an empty value stop it from loading the
+// manifest. An absent key is false.
+func clientBool(n yaml.Node) (value, ok bool) {
+	if n.Kind == yaml.AliasNode {
+		n = *n.Alias
+	}
+	if n.IsZero() {
+		return false, true
+	}
+	return strings.EqualFold(n.Value, "true"), n.ShortTag() == "!!bool"
+}
+
+// hasMergeKey: the client does not apply `<<`, so it would read something else.
+func hasMergeKey(n *yaml.Node) bool {
+	if n.ShortTag() == "!!merge" {
+		return true
+	}
+	for _, c := range n.Content {
+		if hasMergeKey(c) {
+			return true
+		}
+	}
+	return false
+}
+
 // readManifest returns the manifest, or nil after saying why. The details are
 // fixed phrases and positions, never a quote from the file.
 func readManifest(entries map[string]*packageEntry, in *inspector) *packageManifest {
@@ -106,6 +135,10 @@ func readManifest(entries map[string]*packageEntry, in *inspector) *packageManif
 	if len(e.content) > maxManifestBytes || decodeOneDocument(e.content, &m) != nil {
 		bad("not a readable manifest")
 		return nil
+	}
+	var tree yaml.Node
+	if decodeOneDocument(e.content, &tree) == nil && hasMergeKey(&tree) {
+		bad("merge keys (<<) are not supported")
 	}
 	if m.Version != 2 {
 		bad("version must be 2")
@@ -149,6 +182,12 @@ func readManifest(entries map[string]*packageEntry, in *inspector) *packageManif
 		if p.BecomeRef != nil || p.BecomeRefAlt != nil {
 			bad(at + "use become_password_from, not a reference")
 		}
+		if _, ok := clientBool(p.Become); !ok {
+			bad(at + "become must be true or false")
+		}
+		if p.BecomeFrom != nil && p.BecomeAlt != nil {
+			bad(at + "become_password_from is written twice")
+		}
 		for _, from := range []*string{p.BecomeFrom, p.BecomeAlt} {
 			if from != nil && !SecretNamePattern.MatchString(*from) {
 				bad(at + "become_password_from is not the name of a secret")
@@ -156,12 +195,16 @@ func readManifest(entries map[string]*packageEntry, in *inspector) *packageManif
 		}
 		for j, v := range p.Vars {
 			where := at + "vars[" + strconv.Itoa(j) + "] "
+			secret, secretOK := clientBool(v.Secret)
+			if _, requiredOK := clientBool(v.Required); !secretOK || !requiredOK {
+				bad(where + "secret and required must be true or false")
+			}
 			switch {
 			case !VarNamePattern.MatchString(v.Name):
 				bad(where + "has no valid name")
 			case v.From != nil && !SecretNamePattern.MatchString(*v.From):
 				bad(where + "from is not the name of a secret")
-			case (v.Secret || v.From != nil) && v.Default != nil:
+			case (secret || v.From != nil) && v.Default != nil:
 				bad(where + "is secret and cannot have a default")
 			case v.Type != nil && *v.Type != "list":
 				bad(where + "type can only be list")
