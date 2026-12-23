@@ -73,7 +73,7 @@ async fn the_computer_connects_shows_a_qr_decides_and_takes_it_back() {
     answer(&server, "GET", "/api/v1/linked-pc/pc-1/links/k-1", json!({ "linkId": "k-1", "status": "claimed", "deviceName": "Pixel", "check": "0412" })).await;
     answer(&server, "POST", "/api/v1/linked-pc/pc-1/links/k-1/confirm", json!(true)).await;
     answer(&server, "POST", "/api/v1/linked-pc/pc-1/links/k-1/reject", json!(true)).await;
-    answer(&server, "GET", "/api/v1/linked-pc/pc-1/phones", json!([{ "id": "k-1", "deviceName": "Pixel", "deviceOs": "android" }])).await;
+    answer(&server, "GET", "/api/v1/linked-pc/pc-1/phones", json!([{ "id": "k-1", "deviceName": "Pixel", "deviceOs": "android", "linkedAt": "2026-01-02T03:04:05Z" }])).await;
     answer(&server, "DELETE", "/api/v1/linked-pc/pc-1/phones/k-1", json!(true)).await;
     answer(&server, "DELETE", "/api/v1/linked-pc/pc-1", json!(true)).await;
 
@@ -87,7 +87,8 @@ async fn the_computer_connects_shows_a_qr_decides_and_takes_it_back() {
     assert_eq!((state.status.as_str(), state.device_name.as_str(), state.check.as_str()), ("claimed", "Pixel", "0412"));
     core.decide_pc_link("pc-1", "k-1", true).await.unwrap();
     core.decide_pc_link("pc-1", "k-1", false).await.unwrap();
-    assert_eq!(core.pc_phones("pc-1").await.unwrap()[0].device_name, "Pixel");
+    let phone = core.pc_phones("pc-1").await.unwrap().remove(0);
+    assert_eq!((phone.device_name.as_str(), phone.linked_at.as_str()), ("Pixel", "2026-01-02T03:04:05Z"));
     core.revoke_pc_phone("pc-1", "k-1").await.unwrap();
     core.disconnect_pc("pc-1").await.unwrap();
 

@@ -248,6 +248,16 @@ fn a_listener_that_cannot_register_yet_keeps_trying() {
 }
 
 #[test]
+fn a_registration_whose_answer_was_lost_is_not_taken_for_another_listener() {
+    let held = (409, r#"{"success":false,"error":"session-in-use"}"#.to_string());
+    let (types, asked) = listened("held", vec![(0, String::new()), held.clone(), (200, KEY.into())]);
+    assert_eq!((types, asked), (vec!["pc:disconnected".to_string()], 4));
+    // With nothing lost, «in use» is somebody else and ends at once.
+    let (types, asked) = listened("taken", vec![held]);
+    assert_eq!((types, asked), (Vec::new(), 1));
+}
+
+#[test]
 fn a_message_nobody_took_yet_is_printed_once() {
     let (types, _) = listened("once", vec![(200, KEY.into()), (200, inbox()), (200, inbox())]);
     assert_eq!(types, ["pc:message", "pc:disconnected"]);

@@ -141,7 +141,11 @@ func (s *LinkedPCService) Disconnect(pcID, userID string) error {
 	if _, err := s.repo.Owned(pcID, userID); err != nil {
 		return err
 	}
-	return s.repo.Disconnect(pcID, s.now())
+	if err := s.repo.Disconnect(pcID, s.now()); err != nil {
+		return err
+	}
+	s.auth.cutStreams(userID)
+	return nil
 }
 
 // Messages reparte lo que haya que repartir y devuelve la conversación.
@@ -636,7 +640,8 @@ func (s *LinkedPCService) DecideLink(pcID, userID, linkID string, ok bool) error
 	if _, err := s.repo.Owned(pcID, userID); err != nil {
 		return err
 	}
-	return s.repo.LinkLocked(pcID, linkID, func(tx *repository.LinkedPCRepository, l *domain.PCLink) error {
+	entered := false
+	err := s.repo.LinkLocked(pcID, linkID, func(tx *repository.LinkedPCRepository, l *domain.PCLink) error {
 		now := s.now()
 		if l.ClaimedAt == nil {
 			return ErrPCLinkUsed
@@ -644,6 +649,7 @@ func (s *LinkedPCService) DecideLink(pcID, userID, linkID string, ok bool) error
 		if !ok {
 			l.RejectedAt = &now
 			if l.ExchangedAt != nil {
+				entered = true
 				l.RevokedAt = &now
 				if err := tx.RevokeFamily(l.RefreshID, now); err != nil {
 					return err
@@ -660,6 +666,10 @@ func (s *LinkedPCService) DecideLink(pcID, userID, linkID string, ok bool) error
 		l.ConfirmedAt = &now
 		return tx.Save(l)
 	})
+	if err == nil && entered {
+		s.auth.cutStreams(userID)
+	}
+	return err
 }
 
 func pcCheckCode() (string, error) {
@@ -764,13 +774,13 @@ func (s *LinkedPCService) Phones(pcID, userID string) ([]domain.PCPhoneView, err
 	return out, err
 }
 
-// RevokePhone: teléfono perdido. Su refresh deja de valer; el access que tenga
-// caduca solo en menos de una hora.
+// RevokePhone: a lost phone. Its session closes and, as in «Dispositivos», open
+// streams are cut so nothing else reaches it.
 func (s *LinkedPCService) RevokePhone(pcID, userID, linkID string) error {
 	if _, err := s.repo.Owned(pcID, userID); err != nil {
 		return err
 	}
-	return s.repo.LinkLocked(pcID, linkID, func(tx *repository.LinkedPCRepository, l *domain.PCLink) error {
+	err := s.repo.LinkLocked(pcID, linkID, func(tx *repository.LinkedPCRepository, l *domain.PCLink) error {
 		now := s.now()
 		l.RevokedAt = &now
 		if err := tx.RevokeFamily(l.RefreshID, now); err != nil {
@@ -778,4 +788,8 @@ func (s *LinkedPCService) RevokePhone(pcID, userID, linkID string) error {
 		}
 		return tx.Save(l)
 	})
+	if err == nil {
+		s.auth.cutStreams(userID)
+	}
+	return err
 }

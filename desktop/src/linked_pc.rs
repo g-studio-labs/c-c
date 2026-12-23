@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use cac_core::task::Question;
 use cac_core::{LinkedPc, PcLinkState, PcLinkTicket, PcPhone};
-use cac_mcp::pc::{PcCredential, Stored};
+use cac_mcp::pc::{LoadError, PcCredential, Stored};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable};
 use gpui_kit::*;
@@ -23,6 +23,47 @@ const QR_LIFE: Duration = Duration::from_secs(120);
 
 pub struct LinkedPcClosed;
 
+/// What the dialog is asking before doing it.
+#[derive(Clone, Copy)]
+enum Asked {
+    Disconnect,
+    Forget,
+}
+
+/// Says what stays in cac: deleting the access here unlinks nothing.
+fn forget_question(locale: cac_core::Locale) -> Question {
+    let text = |key| cac_core::text_with(locale, key, &[]);
+    let devices = text("nav:devices.title");
+    Question {
+        title: text("common:pc.forget"),
+        body: cac_core::text_with(locale, "common:pc.forgetAsk", &[("devices", &devices)]),
+        warning: None,
+        confirm: text("common:pc.forgetConfirm"),
+        cancel: text("common:action.cancel"),
+    }
+}
+
+/// Why it could not be known whether this computer is connected.
+enum Unchecked {
+    /// Already worded for the reader.
+    Server(String),
+    Local(LoadError),
+}
+
+fn load_reason_key(error: &LoadError) -> &'static str {
+    match error {
+        LoadError::File(_) => "common:pc.fileUnreadable",
+        LoadError::Keychain(_) => "common:pc.keychainUnreadable",
+        LoadError::Damaged(_) => "common:pc.damaged",
+    }
+}
+
+/// When a phone was linked, in the reader's time.
+fn linked_when(locale: cac_core::Locale, iso: &str) -> Option<String> {
+    let at = chrono::DateTime::parse_from_rfc3339(iso).ok()?;
+    Some(cac_core::date_and_time(locale, at.with_timezone(&chrono::Local).naive_local()))
+}
+
 pub struct LinkedPcView {
     /// This machine's computer, once connected.
     pc: Option<LinkedPc>,
@@ -34,13 +75,13 @@ pub struct LinkedPcView {
     busy: bool,
     problem: Option<String>,
     /// It could not be known whether this computer is connected, and why.
-    unchecked: Option<String>,
+    unchecked: Option<Unchecked>,
     /// The last question about the QR got no answer.
     offline: bool,
     focus: FocusHandle,
     question_focus: FocusHandle,
     /// Disconnecting is being asked about.
-    asking: bool,
+    asking: Option<Asked>,
     /// An answer that arrives after closing must not start a new QR.
     open: bool,
     /// Asks about the QR while the dialog is open; dropping it stops it.
@@ -66,19 +107,19 @@ async fn off_runtime<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'stati
 
 impl LinkedPcView {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        Self { pc: None, loaded: false, stored: None, ticket: None, link: None, phones: Vec::new(), busy: false, problem: None, unchecked: None, offline: false, focus: cx.focus_handle(), question_focus: cx.focus_handle(), asking: false, open: false, poll: None }
+        Self { pc: None, loaded: false, stored: None, ticket: None, link: None, phones: Vec::new(), busy: false, problem: None, unchecked: None, offline: false, focus: cx.focus_handle(), question_focus: cx.focus_handle(), asking: None, open: false, poll: None }
     }
 
     pub fn opened(&mut self, cx: &mut Context<Self>) {
         (self.pc, self.stored, self.ticket, self.link) = (None, None, None, None);
         (self.loaded, self.busy, self.problem) = (false, false, None);
-        (self.open, self.asking) = (true, false);
+        (self.open, self.asking) = (true, None);
         (self.unchecked, self.offline, self.poll) = (None, false, None);
         self.phones.clear();
         let answer = Backend::ask(cx, |core| async move {
             // «Not known» must not read as «not connected»: connecting again cuts
             // every session that is listening.
-            let here = off_runtime(cac_mcp::pc::load).await.unwrap_or(Err(String::new())).map_err(Err)?;
+            let here = off_runtime(cac_mcp::pc::load).await.unwrap_or_else(|| Err(LoadError::File(String::new()))).map_err(Err)?;
             let here = here.map(|credential| credential.pc_id);
             let pcs = core.linked_pcs().await.map_err(Ok)?;
             let pc = pcs.into_iter().find(|pc| Some(&pc.id) == here.as_ref());
@@ -86,7 +127,7 @@ impl LinkedPcView {
                 Some(pc) => core.pc_phones(&pc.id).await.map_err(Ok)?,
                 None => Vec::new(),
             };
-            Ok::<_, Result<cac_core::ApiError, String>>((pc, phones))
+            Ok::<_, Result<cac_core::ApiError, LoadError>>((pc, phones))
         });
         cx.spawn(async move |this, cx| {
             let Ok(result) = answer.await else { return };
@@ -94,12 +135,29 @@ impl LinkedPcView {
                 this.loaded = true;
                 match result {
                     Ok((pc, phones)) => (this.pc, this.phones) = (pc, phones),
-                    Err(Ok(error)) => this.unchecked = Some(error_text(cx, &error, "common:pc.linkFailed")),
-                    Err(Err(reason)) => this.unchecked = Some(reason),
+                    Err(Ok(error)) => this.unchecked = Some(Unchecked::Server(error_text(cx, &error, "common:pc.linkFailed"))),
+                    Err(Err(error)) => this.unchecked = Some(Unchecked::Local(error)),
                 }
                 if this.pc.is_some() {
                     this.new_qr(cx);
                 }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// A damaged access never reads again: without this the only way out is
+    /// finding the file by hand.
+    fn forget_damaged(&mut self, cx: &mut Context<Self>) {
+        let answer = Backend::ask(cx, |_| async { off_runtime(cac_mcp::pc::forget).await });
+        cx.spawn(async move |this, cx| {
+            if answer.await.is_err() {
+                return;
+            }
+            this.update(cx, |this, cx| {
+                this.opened(cx);
                 cx.notify();
             })
             .ok();
@@ -261,11 +319,19 @@ impl LinkedPcView {
         });
     }
 
-    fn answer_disconnect(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.asking = false;
+    fn ask(&mut self, what: Asked, window: &mut Window, cx: &mut Context<Self>) {
+        self.asking = Some(what);
+        window.focus(&self.question_focus, cx);
+        cx.notify();
+    }
+
+    fn answer(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let asked = self.asking.take();
         window.focus(&self.focus, cx);
-        if yes {
-            self.disconnect(cx);
+        match asked.filter(|_| yes) {
+            Some(Asked::Disconnect) => self.disconnect(cx),
+            Some(Asked::Forget) => self.forget_damaged(cx),
+            None => {}
         }
         cx.notify();
     }
@@ -385,21 +451,24 @@ fn qr_code(text: &str) -> AnyElement {
 
 impl Render for LinkedPcView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let asking = self.asking.then(|| {
+        let asking = self.asking.map(|asked| {
             let view = cx.entity().downgrade();
-            let question = Question {
-                title: tr(cx, "common:pc.disconnect"),
-                body: tr(cx, "common:pc.disconnectAsk"),
-                warning: None,
-                confirm: tr(cx, "common:pc.disconnect"),
-                cancel: tr(cx, "common:action.cancel"),
+            let question = match asked {
+                Asked::Forget => forget_question(locale(cx)),
+                Asked::Disconnect => Question {
+                    title: tr(cx, "common:pc.disconnect"),
+                    body: tr(cx, "common:pc.disconnectAsk"),
+                    warning: None,
+                    confirm: tr(cx, "common:pc.disconnect"),
+                    cancel: tr(cx, "common:action.cancel"),
+                },
             };
             crate::ask::question_dialog(
                 "pc-ask",
                 question,
                 &self.question_focus,
                 move |yes, window, cx| {
-                    let _ = view.update(cx, |this, cx| this.answer_disconnect(yes, window, cx));
+                    let _ = view.update(cx, |this, cx| this.answer(yes, window, cx));
                 },
                 window,
                 cx,
@@ -415,11 +484,18 @@ impl Render for LinkedPcView {
             _ if !self.loaded => body.child(small("pc-loading", tr(cx, "common:pc.loading"))),
             _ if self.unchecked.is_some() => body
                 .child(div().id("pc-unchecked").test_support().w_full().leading_sm().child(tr(cx, "common:pc.checkFailed")))
-                .children(self.unchecked.clone().filter(|reason| !reason.is_empty()).map(|reason| small("pc-reason", reason)))
-                .child(div().flex().child(Button::new("pc-retry").primary().small().label(tr(cx, "common:pc.retry")).on_click(cx.listener(|this, _, _, cx| {
-                    this.opened(cx);
-                    cx.notify();
-                })))),
+                .children(self.unchecked.as_ref().map(|unchecked| match unchecked {
+                    Unchecked::Server(reason) => small("pc-reason", reason.clone()),
+                    Unchecked::Local(error) => small("pc-reason", tr(cx, load_reason_key(error))),
+                }))
+                .child(div().flex().child(if matches!(self.unchecked, Some(Unchecked::Local(LoadError::Damaged(_)))) {
+                    Button::new("pc-forget").primary().small().label(tr(cx, "common:pc.forget")).on_click(cx.listener(|this, _, window, cx| this.ask(Asked::Forget, window, cx)))
+                } else {
+                    Button::new("pc-retry").primary().small().label(tr(cx, "common:pc.retry")).on_click(cx.listener(|this, _, _, cx| {
+                        this.opened(cx);
+                        cx.notify();
+                    }))
+                })),
             None => body.child(small("pc-why", tr(cx, "common:pc.why"))).child(
                 Button::new("pc-connect")
                     .primary()
@@ -440,7 +516,12 @@ impl Render for LinkedPcView {
                     .children((!self.phones.is_empty()).then(|| div().w_full().leading_sm().font_weight(FontWeight::MEDIUM).child(tr(cx, "common:pc.phones"))))
                     .children(self.phones.iter().enumerate().map(|(index, phone)| {
                         let id = phone.id.clone();
-                        div().w_full().flex().items_center().gap_2().child(div().flex_1().leading_sm().truncate().child(phone.device_name.clone())).child(
+                        let when = linked_when(locale(cx), &phone.linked_at).map(|date| {
+                            let text = cac_core::text_with(locale(cx), "common:pc.linkedAt", &[("date", &date)]);
+                            div().id(SharedString::from(format!("pc-phone-when-{index}"))).test_support().leading_xs().text_color(cx.theme().muted_foreground).child(text)
+                        });
+                        let who = div().flex_1().flex().flex_col().child(div().leading_sm().truncate().child(phone.device_name.clone())).children(when);
+                        div().w_full().flex().items_center().gap_2().child(who).child(
                             Button::new(SharedString::from(format!("pc-remove-phone-{index}")))
                                 .ghost()
                                 .small()
@@ -455,11 +536,7 @@ impl Render for LinkedPcView {
                             .small()
                             .label(tr(cx, "common:pc.disconnect"))
                             .disabled(self.busy)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.asking = true;
-                                window.focus(&this.question_focus, cx);
-                                cx.notify();
-                            })),
+                            .on_click(cx.listener(|this, _, window, cx| this.ask(Asked::Disconnect, window, cx))),
                     ))
             }
         };
@@ -509,6 +586,36 @@ impl Render for LinkedPcView {
 #[cfg(test)]
 mod tests {
     use super::qr_runs;
+
+    #[test]
+    fn two_phones_with_the_same_name_are_told_apart_by_when_they_were_linked() {
+        let first = super::linked_when(cac_core::Locale::Es, "2026-01-02T03:04:05Z").expect("a date");
+        let second = super::linked_when(cac_core::Locale::Es, "2026-01-02T03:05:05Z").expect("a date");
+        assert_ne!(first, second);
+        assert_eq!(super::linked_when(cac_core::Locale::Es, ""), None, "an older server sends none");
+    }
+
+    #[test]
+    fn a_reason_it_cannot_check_is_said_in_the_readers_language() {
+        use cac_mcp::pc::LoadError;
+        for error in [LoadError::File("os error".into()), LoadError::Keychain("locked".into()), LoadError::Damaged("x".into())] {
+            for locale in [cac_core::Locale::Es, cac_core::Locale::En] {
+                let key = super::load_reason_key(&error);
+                let text = cac_core::text_with(locale, key, &[]);
+                assert!(text != key && text != error.to_string(), "{key}: {text}");
+            }
+        }
+    }
+
+    /// Deleting the access must not read as unlinking: the computer and its
+    /// phones stay, and the reader is told where to remove them.
+    #[test]
+    fn deleting_the_damaged_access_says_what_stays_in_cac() {
+        for (locale, stays, devices) in [(cac_core::Locale::Es, "siguen vinculados", "«Dispositivos»"), (cac_core::Locale::En, "stay linked", "“Devices”")] {
+            let body = super::forget_question(locale).body;
+            assert!(body.contains(stays) && body.contains(devices), "{body}");
+        }
+    }
 
     /// A run shifted by one gives a QR no camera reads.
     #[test]

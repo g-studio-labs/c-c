@@ -13,6 +13,12 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**23-dic, «Mi PC», lo que dejó la revisión** (command-and-control-757): quitar
+un teléfono o desconectar corta su stream al momento; la escucha aguanta un
+registro cuya respuesta se perdió; el diálogo dice en el idioma de quien lee por
+qué no puede comprobar, deja borrar un acceso dañado y enseña cuándo se vinculó
+cada teléfono. En PR, sin publicar.
+
 **22-dic, «Mi PC» desde la computadora** (command-and-control-738): el
 escritorio tiene «Conectar esta PC» (QR, confirmar el teléfono, quitarlo,
 desconectar) y `cac-mcp pc listen|take|reply|status` recibe y contesta. Sale con

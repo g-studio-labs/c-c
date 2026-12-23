@@ -139,7 +139,7 @@ fn connected_computer(server: &FakeServer) {
     let pc = json!({ "id": "pc1", "name": "portatil" });
     server.mount(Mock::given(method("GET")).and(path("/api/v1/linked-pc")).respond_with(ok(json!([pc]))));
     server.mount(Mock::given(method("POST")).and(path("/api/v1/linked-pc/pc1/links")).respond_with(ok(json!({ "linkId": "k1", "qr": "cac-link:pc1:abc" }))));
-    server.mount(Mock::given(method("GET")).and(path("/api/v1/linked-pc/pc1/phones")).respond_with(ok(json!([{ "id": "k0", "deviceName": "Old phone" }]))));
+    server.mount(Mock::given(method("GET")).and(path("/api/v1/linked-pc/pc1/phones")).respond_with(ok(json!([{ "id": "k0", "deviceName": "Old phone", "linkedAt": "2026-01-02T03:04:05Z" }]))));
 }
 
 /// Catches: «connect» offered when it could not be asked, or when the access
@@ -154,13 +154,21 @@ fn a_computer_that_cannot_be_checked_is_never_offered_to_connect(cx: &mut TestAp
     server.mount(Mock::given(method("GET")).and(path("/api/v1/linked-pc")).respond_with(failing(500)).up_to_n_times(1));
     server.mount(Mock::given(method("GET")).and(path("/api/v1/linked-pc")).respond_with(ok(json!([]))));
     let window = open_my_pc(&server, &kept, cx);
-    wait_until(cx, "it says the access cannot be read", |cx| on_screen(window, "pc-retry", cx));
+    wait_until(cx, "it offers to delete the damaged access", |cx| on_screen(window, "pc-forget", cx));
     assert!(!on_screen(window, "pc-connect", cx), "an unreadable access read as «not connected»");
 
-    // Readable now, but the server fails.
-    std::fs::remove_file(&kept).unwrap();
+    click(window, "pc-forget", cx);
+    wait_until(cx, "it asks first", |cx| on_screen(window, "pc-ask-yes", cx));
+    assert!(kept.exists(), "deleted without asking");
+    click(window, "pc-ask-no", cx);
+    wait_until(cx, "the question goes away", |cx| !on_screen(window, "pc-ask-yes", cx));
+    assert!(kept.exists(), "deleted after saying no");
+
+    // Deleting it looks again, and now the server fails.
     let asked = server.hits("/api/v1/linked-pc");
-    click(window, "pc-retry", cx);
+    click(window, "pc-forget", cx);
+    wait_until(cx, "it asks again first", |cx| on_screen(window, "pc-ask-yes", cx));
+    click(window, "pc-ask-yes", cx);
     wait_until(cx, "it asks again", |_| server.hits("/api/v1/linked-pc") > asked);
     wait_until(cx, "it says it could not check", |cx| on_screen(window, "pc-retry", cx));
     assert!(!on_screen(window, "pc-connect", cx), "no network read as «not connected»");
@@ -168,6 +176,7 @@ fn a_computer_that_cannot_be_checked_is_never_offered_to_connect(cx: &mut TestAp
     click(window, "pc-retry", cx);
     wait_until(cx, "it offers to connect", |cx| on_screen(window, "pc-connect", cx));
     assert!(on_screen(window, "pc-why", cx), "nothing says what connecting is for");
+    assert!(!kept.exists(), "the damaged access stays");
     std::env::remove_var("CAC_PC_CREDENTIAL_FILE");
 }
 
@@ -187,6 +196,7 @@ fn a_qr_leaves_on_time_and_a_disconnect_made_elsewhere_is_noticed(cx: &mut TestA
     server.mount(Mock::given(method("DELETE")).and(path("/api/v1/linked-pc/pc1/phones/k0")).respond_with(ok(json!(true))));
     let window = open_my_pc(&server, &kept, cx);
     wait_until(cx, "the QR shows", |cx| on_screen(window, "pc-qr", cx));
+    assert!(on_screen(window, "pc-phone-when-0", cx), "nothing tells two phones of the same name apart");
 
     click(window, "pc-remove-phone-0", cx);
     wait_until(cx, "the failure is said", |cx| on_screen(window, "pc-problem", cx));

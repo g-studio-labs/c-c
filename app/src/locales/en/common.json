@@ -1773,6 +1773,13 @@
     "removeZip": "Remove ZIP"
   },
   "pc": {
+    "forgetAsk": "Only the access saved on this computer is deleted. In cac, the computer and its phones stay linked: once you connect this PC again you will see them here and can remove them. A phone can also be closed in “{{devices}}”, in this app or on the web. The computer is disconnected if you close there, from another session, the session you connected it with.",
+    "forgetConfirm": "Delete",
+    "linkedAt": "Linked {{date}}",
+    "keychainUnreadable": "Could not read the system keychain. Unlock it and try again.",
+    "fileUnreadable": "Could not read the file that keeps this computer's access.",
+    "damaged": "The saved access is damaged. Delete it to connect this computer again.",
+    "forget": "Delete the damaged access",
     "why": "Write from your phone to the Claude sessions on this computer.",
     "loading": "Checking whether this computer is already connected…",
     "checkFailed": "Could not check whether this computer is already connected.",
