@@ -11,7 +11,8 @@
 #   prod-apply.sh <project-ref> <package-dir> <cac-task-ref> restore         restore.sql the same way as apply.sql
 #   prod-apply.sh <project-ref> <package-dir> <cac-task-ref> restore-auto
 # apply_queue.py writes auto-backup.sql, auto-size.sql and restore-auto.sql into the staged package (autobackup.py):
-# the first apply runs auto-backup.sql and apply.sql in one transaction, after auto-size.sql shows the copies fit
+# the first apply runs auto-backup.sql and apply.sql in one transaction, the re-apply auto-backup2.sql (its own copies,
+# under the _r2 names) and apply.sql in another, after auto-size.sql shows the copies fit
 # PROD_APPLY_BACKUP_MAX_BYTES (default 256 MB); restore-auto puts those rows back.
 set -euo pipefail
 # On the host, the install writes the one user allowed to run this (root-owned file beside the script): any other uid is
@@ -27,8 +28,8 @@ log=${PROD_APPLY_LOG:-${PROD_APPLY_HOME:?PROD_APPLY_HOME is not set}/runs.jsonl}
 # A restore is a change like any other: apply_queue.py checked restore.sql as it checks apply.sql, and it runs the same
 # way (backup in its transaction, twice, verify unchanged).
 case $mode in
-  apply) change=apply.sql; needed="apply.sql restore.sql verify.sql auto-backup.sql auto-size.sql" ;;
-  restore) change=restore.sql; needed="restore.sql verify.sql auto-backup.sql auto-size.sql" ;;
+  apply) change=apply.sql; needed="apply.sql restore.sql verify.sql auto-backup.sql auto-backup2.sql auto-size.sql" ;;
+  restore) change=restore.sql; needed="restore.sql verify.sql auto-backup.sql auto-backup2.sql auto-size.sql" ;;
   restore-auto) needed="restore-auto.sql" ;;
   *) echo "REFUSED: unknown mode $mode" >&2; exit 2 ;;
 esac
@@ -92,7 +93,7 @@ else
   fi
   if [ $status = ok ]; then a1=$(run "$dir/auto-backup.sql" "$dir/$change") || status=apply-failed; fi
   if [ $status = ok ]; then v1=$(run "$dir/verify.sql") || status=verify-failed; fi
-  if [ $status = ok ]; then a2=$(run "$dir/$change") || status=reapply-failed; fi
+  if [ $status = ok ]; then a2=$(run "$dir/auto-backup2.sql" "$dir/$change") || status=reapply-failed; fi
   if [ $status = ok ]; then v=$(run "$dir/verify.sql") || status=verify-failed; fi
   [ $status != ok ] || [ "$v1" = "$v" ] || status=reapply-changed-state
 fi

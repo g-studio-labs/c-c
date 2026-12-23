@@ -72,7 +72,7 @@ class Base(unittest.TestCase):
         for name in ("prod-apply.sh", "prod-deploy-fn.sh"):
             p = os.path.join(q.SCRIPTS, name)
             with open(p, "w") as f:
-                f.write('#!/bin/sh\necho "$@" > "$(dirname "$0")/last-%s"\necho "$PROD_APPLY_ENSAYO" > "$(dirname "$0")/ensayo-%s"\necho "$PROD_APPLY_AUTO_STAMP" > "$(dirname "$0")/stamp-%s"\nfor f in auto-backup.sql restore-auto.sql auto-size.sql; do [ -f "$2/$f" ] && cp "$2/$f" "$(dirname "$0")/last-$f"; done\n[ -z "$FAIL" ]\n' % (name, name, name))
+                f.write('#!/bin/sh\necho "$@" > "$(dirname "$0")/last-%s"\necho "$PROD_APPLY_ENSAYO" > "$(dirname "$0")/ensayo-%s"\necho "$PROD_APPLY_AUTO_STAMP" > "$(dirname "$0")/stamp-%s"\necho "$PROD_APPLY_AUTO_STAMP2" > "$(dirname "$0")/stamp2-%s"\nfor f in auto-backup.sql auto-backup2.sql restore-auto.sql auto-size.sql; do [ -f "$2/$f" ] && cp "$2/$f" "$(dirname "$0")/last-$f"; done\n[ -z "$FAIL" ]\n' % (name, name, name, name))
             os.chmod(p, os.stat(p).st_mode | stat.S_IXUSR)
 
     def job(self, name, job, ready=True, files=()):
@@ -244,14 +244,37 @@ class Queue(Base):
         stamp = slurp(os.path.join(q.SCRIPTS, "stamp-prod-apply.sh")).strip()
         self.assertRegex(stamp, r"^\d{14}$")
         self.assertIn(autobackup.backup_name(stamp, "public", "items"), backup)
+        second = slurp(os.path.join(q.SCRIPTS, "last-auto-backup2.sql"))
+        self.assertIn(autobackup.backup_name(stamp + autobackup.REAPPLY_SUFFIX, "public", "items"), second)
+        self.assertNotIn(autobackup.backup_name(stamp, "public", "items"), second)
         self.assertIn("pg_total_relation_size", slurp(os.path.join(q.SCRIPTS, "last-auto-size.sql")))
         with open(os.path.join(q.AUTO_HOME, "auto", stamp + ".json")) as f:
             self.assertEqual(json.load(f)["tables"], [["public", "items"]])
 
-    def test_backup_files_a_session_leaves_in_the_package_are_replaced(self):
-        self.sql_job(files={"auto-backup.sql": "select 'mine';", "restore-auto.sql": "select 'mine';", "auto-size.sql": "select 'mine';"})
+    def test_the_second_stamp_in_the_manifest_and_the_environment_is_the_one_the_second_tables_carry(self):
+        self.sql_job(apply=BACKUP + "update public.items set label = 'x' where id = 1;\n")
         q.main()
-        for name in ("auto-backup.sql", "restore-auto.sql", "auto-size.sql"):
+        stamp = slurp(os.path.join(q.SCRIPTS, "stamp-prod-apply.sh")).strip()
+        stamp2 = slurp(os.path.join(q.SCRIPTS, "stamp2-prod-apply.sh")).strip()
+        with open(os.path.join(q.AUTO_HOME, "auto", stamp + ".json")) as f:
+            self.assertEqual(json.load(f)["stamp2"], stamp2)
+        self.assertIn(autobackup.backup_name(stamp2, "public", "items"), slurp(os.path.join(q.SCRIPTS, "last-auto-backup2.sql")))
+
+    def test_an_apply_plan_without_its_second_backup_fails_the_job_instead_of_writing_an_empty_file(self):
+        real = autobackup.plan
+        def without_backup2(*args, **kwargs):
+            plan = real(*args, **kwargs)
+            del plan["backup2"]
+            return plan
+        self.sql_job(apply=BACKUP + "update public.items set label = 'x' where id = 1;\n")
+        with mock.patch.object(autobackup, "plan", side_effect=without_backup2):
+            q.main()
+        self.assertFalse(os.path.exists(os.path.join(q.SCRIPTS, "last-prod-apply.sh")))
+
+    def test_backup_files_a_session_leaves_in_the_package_are_replaced(self):
+        self.sql_job(files={"auto-backup.sql": "select 'mine';", "restore-auto.sql": "select 'mine';", "auto-size.sql": "select 'mine';", "auto-backup2.sql": "select 'mine';"})
+        q.main()
+        for name in ("auto-backup.sql", "auto-backup2.sql", "restore-auto.sql", "auto-size.sql"):
             self.assertNotIn("mine", slurp(os.path.join(q.SCRIPTS, "last-" + name)))
 
     def test_a_restore_auto_job_builds_its_restore_from_the_saved_list(self):
