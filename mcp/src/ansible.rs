@@ -753,6 +753,17 @@ pub fn plan_run(
     let mut gaps = PlanGaps::default();
     let mut run_vars = Vec::new();
     for v in &pb.vars {
+        // Una secreta sin `from` no se escribe en la config: se lee de la
+        // referencia guardada con su nombre en mayúsculas.
+        if v.secret && v.from.is_none() && !vars.contains_key(&v.name) {
+            let name = v.name.to_uppercase();
+            match ref_of(&name) {
+                Some(r) => run_vars.push(RunVar { name: v.name.clone(), value: None, from: Some(r), secret: true }),
+                None if v.required => gaps.secrets.push(name),
+                None => {}
+            }
+            continue;
+        }
         match &v.from {
             Some(name) => match ref_of(name) {
                 Some(r) => run_vars.push(RunVar { name: v.name.clone(), value: None, from: Some(r), secret: true }),
@@ -803,6 +814,12 @@ pub fn plan_run(
 pub fn ansible_plan_gaps(project_dir: String, playbook_id: String, effective: serde_json::Value) -> Result<PlanGaps, String> {
     let manifest = ansible_manifest(project_dir.clone())?;
     Ok(plan_run(&project_dir, &manifest, &playbook_id, &effective)?.1)
+}
+
+/// Lo mismo, con el manifiesto ya leído: el de la versión fijada de un
+/// paquete, que todavía no tiene copia en disco.
+pub fn manifest_gaps(manifest: &Manifest, playbook_id: &str, effective: &serde_json::Value) -> Result<PlanGaps, String> {
+    Ok(plan_run("", manifest, playbook_id, effective)?.1)
 }
 
 /// Corre un playbook con la config de cac de un servidor. Devuelve el id con

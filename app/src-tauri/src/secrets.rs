@@ -55,7 +55,7 @@ mod tests {
     #[test]
     fn what_waits_for_1password_or_a_server_does_not_freeze_the_window() {
         let src = [include_str!("secrets.rs"), include_str!("lib.rs"), include_str!("ansible.rs")].concat();
-        for name in ["op_list_vaults", "op_item_create", "rotate_service_secrets", "check_op_refs", "op_item_fields", "capture_service_env", "ansible_run", "ansible_run_with_config", "package_prepare"] {
+        for name in ["op_list_vaults", "op_item_create", "rotate_service_secrets", "check_op_refs", "op_item_fields", "capture_service_env", "ansible_run", "ansible_run_with_config", "package_prepare", "package_manifest", "package_release"] {
             assert!(
                 src.contains(&format!("async fn {name}(")),
                 "{name} es síncrono: Tauri lo corre en el hilo de la ventana y la traba mientras espera"

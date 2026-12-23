@@ -103,11 +103,14 @@ export default function ServerConfigPanel({
   manifest,
   effective,
   onChanged,
+  playbooks,
 }: {
   server: Pick<Server, "id" | "orgId" | "name"> & Partial<Pick<Server, "host" | "sshPort">>;
   manifest: AnsibleManifest | null;
   effective: EffectiveConfig | null;
   onChanged: () => void;
+  /** Con paquete: de qué playbooks se piden las variables, con o sin plantilla. */
+  playbooks?: string[];
 }) {
   const { t } = useT();
   const confirm = useConfirm();
@@ -159,10 +162,15 @@ export default function ServerConfigPanel({
   const template = templates.find((x) => x.id === templateId) ?? null;
   // Con la plantilla y el manifiesto, las variables salen como formulario:
   // lo de este servidor, y lo heredado que se puede cambiar sólo aquí.
+  const wanted = (playbooks ?? template?.current?.playbooks ?? []).join("\n");
   const fields = useMemo(
-    () => (manifest?.version === 2 && template?.current ? varFields(manifest, template.current.playbooks) : null),
-    [manifest, template],
+    () => (manifest?.version === 2 && wanted ? varFields(manifest, wanted.split("\n")) : null),
+    [manifest, wanted],
   );
+  const described = !!playbooks;
+  // Sin plantilla no hay nada «heredado»: todo lo pone este servidor.
+  const flat = described && !template;
+  const own = fields ? (flat ? [...fields.perServer, ...fields.shared] : fields.perServer) : [];
   let vars: Record<string, unknown> | null = null;
   try {
     const v = JSON.parse(varsText || "{}");
@@ -180,7 +188,16 @@ export default function ServerConfigPanel({
   // Lo que se sabe ya del servidor registrado: se ofrece, no se impone.
   const suggestions: Record<string, unknown> = { public_ip: server.host, ssh_port: server.sshPort };
   const secretInfo = new Map((fields?.secrets ?? []).map((x) => [x.name, x]));
-  const required = new Set(template?.current?.requires ?? []);
+  // Una secreta sin `from` tampoco se escribe: su referencia va con el nombre
+  // en mayúsculas, que es como la busca el motor.
+  const unnamed = (described ? (playbooks ?? []) : [])
+    .flatMap((id) => manifest?.playbooks.find((p) => p.id === id)?.vars ?? [])
+    .filter((v) => v.secret && !v.from)
+    .map((v) => ({ name: v.name.toUpperCase(), description: v.description ?? "" }));
+  for (const x of unnamed) if (!secretInfo.has(x.name)) secretInfo.set(x.name, { ...x, sudo: false });
+  const asked = described ? [...new Set([...(fields?.secrets ?? []), ...unnamed].map((x) => x.name))] : [];
+  const shownRows = withRequired(rows, asked);
+  const required = new Set([...(template?.current?.requires ?? []), ...asked]);
   const pickTemplate = (id: string) => {
     setTemplateId(id);
     const tpl = templates.find((x) => x.id === id);
@@ -290,17 +307,17 @@ export default function ServerConfigPanel({
           )}
         </div>
 
-        {fields && vars && fields.perServer.length > 0 && (
+        {fields && vars && own.length > 0 && (
           <section className="space-y-2">
             <div>
               <p className="text-xs font-medium">{t("common:serverConfig.thisServer")}</p>
               <p className="text-[11px] text-muted-foreground">{t("common:serverConfig.thisServerLead")}</p>
             </div>
-            {fields.perServer.map((f) => {
+            {own.map((f) => {
               const hint = suggestions[f.name];
               return (
                 <div key={f.name} className="space-y-0.5">
-                  <VarInput idPrefix="cfg" field={f} value={vars?.[f.name]} onChange={(v) => setVar(f.name, v)} readOnly={!canEdit} />
+                  <VarInput idPrefix="cfg" field={f} described={described} value={vars?.[f.name]} onChange={(v) => setVar(f.name, v)} readOnly={!canEdit} />
                   {canEdit && hint !== undefined && hint !== "" && vars?.[f.name] === undefined && (
                     <Button type="button" variant="link" size="sm" className="h-auto p-0 text-[11px]" onClick={() => setVar(f.name, hint)}>
                       {t("common:serverConfig.useFromServer", { value: toInput(hint) })}
@@ -312,7 +329,7 @@ export default function ServerConfigPanel({
           </section>
         )}
 
-        {fields && vars && fields.shared.length > 0 && (
+        {fields && vars && !flat && fields.shared.length > 0 && (
           <details className="space-y-2 rounded-md border p-2">
             <summary className="cursor-pointer text-xs font-medium">
               {t("common:serverConfig.inherited", { count: fields.shared.length })}
@@ -324,6 +341,7 @@ export default function ServerConfigPanel({
                   key={f.name}
                   idPrefix="cfg"
                   field={f}
+                  described={described}
                   value={vars?.[f.name]}
                   placeholder={(f.list ? listPreview : toInput)(template?.current?.vars?.[f.name] ?? f.default)}
                   onChange={(v) => setVar(f.name, v)}
@@ -347,7 +365,7 @@ export default function ServerConfigPanel({
         <div className="space-y-1">
           <p className="text-xs font-medium">{t("common:serverConfig.secrets")}</p>
           <p className="text-[11px] text-muted-foreground">{t("common:serverConfig.secretsPanelLead")}</p>
-          {rows.map((r, i) => (
+          {shownRows.map((r, i) => (
             <div key={i} className="space-y-0.5">
             <div className="flex gap-1">
               {required.has(r.name) ? (
@@ -361,7 +379,7 @@ export default function ServerConfigPanel({
                 value={r.name}
                 placeholder="OPS_PASSWORD"
                 readOnly={!canEdit}
-                onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))}
+                onChange={(e) => setRows(shownRows.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))}
               />
               )}
               <Input
@@ -370,7 +388,7 @@ export default function ServerConfigPanel({
                 value={r.ref}
                 placeholder="op://vault/item/field"
                 readOnly={!canEdit}
-                onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, ref: e.target.value } : x)))}
+                onChange={(e) => setRows(shownRows.map((x, j) => (j === i ? { ...x, ref: e.target.value } : x)))}
               />
               {checks[r.ref.trim()] !== undefined && (
                 <Badge variant={checks[r.ref.trim()] === true ? "default" : "destructive"} title={checks[r.ref.trim()] === true ? "" : String(checks[r.ref.trim()])}>
@@ -378,7 +396,7 @@ export default function ServerConfigPanel({
                 </Badge>
               )}
               {canEdit && (
-                <Button variant="ghost" size="sm" onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label={t("common:serverConfig.remove")}>
+                <Button variant="ghost" size="sm" onClick={() => setRows(shownRows.filter((_, j) => j !== i))} aria-label={t("common:serverConfig.remove")}>
                   <Trash2 className="size-4" />
                 </Button>
               )}
@@ -397,12 +415,12 @@ export default function ServerConfigPanel({
           )}
           <div className="flex gap-2">
             {canEdit && (
-              <Button variant="outline" size="sm" onClick={() => setRows([...rows, { name: "", ref: "" }])}>
+              <Button variant="outline" size="sm" onClick={() => setRows([...shownRows, { name: "", ref: "" }])}>
                 <Plus className="mr-1 size-4" />
                 {t("common:serverConfig.addSecret")}
               </Button>
             )}
-            {rows.length > 0 && (
+            {shownRows.length > 0 && (
               <Button variant="outline" size="sm" onClick={() => void check()}>
                 {t("common:serverConfig.check")}
               </Button>

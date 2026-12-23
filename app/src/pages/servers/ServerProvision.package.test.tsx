@@ -6,6 +6,7 @@ vi.mock("@/lib/api", () => ({ api }));
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke, Channel: class {} }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
+vi.mock("@tauri-apps/api/path", () => ({ homeDir: async () => "/home/ana" }));
 const { confirmMock, toast } = vi.hoisted(() => ({ confirmMock: vi.fn(), toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }));
 vi.mock("@/components/ConfirmDialog", () => ({ useConfirm: () => confirmMock }));
 vi.mock("sonner", () => ({ toast }));
@@ -20,6 +21,7 @@ const { useGuideStore } = await import("@/store/guide.store");
 const i18next = (await import("i18next")).default;
 await import("@/lib/i18n");
 const en = (await import("@/locales/en/common.json")).default;
+const { forgetPackageManifests } = await import("@/components/servers/package-manifest");
 
 const playbook = (id: string, name: string, risk = "change") => ({ id, name, file: `${id}.yml`, risk });
 const versions = [
@@ -45,13 +47,18 @@ function serve({ pinned = true, packages = [pkg] as unknown[] } = {}) {
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 
 beforeEach(async () => {
+  forgetPackageManifests();
   await i18next.changeLanguage("en");
   useProvisionStore.setState({ prefs: { "srv-1": { projectDir: "/folder", limit: "", playbookId: "" } }, inFlight: null, lines: [], history: {} });
   useAuthStore.setState({ session: { id: "u1", superadmin: true } } as never);
   useGuideStore.setState({ seen: { "u1:provision": true } });
   api.get.mockReset();
   api.put.mockReset().mockResolvedValue({ success: true, data: {} });
-  invoke.mockReset().mockRejectedValue(new Error("no tauri"));
+  invoke.mockReset().mockImplementation(async (cmd: string) => {
+    if (cmd === "package_manifest") return { version: 2, inventory: "", discovered: false, playbooks: [] };
+    if (cmd === "package_plan_gaps") return { vars: [], secrets: [] };
+    throw new Error("no tauri");
+  });
   confirmMock.mockReset().mockResolvedValue(true);
 });
 afterEach(cleanup);
@@ -83,6 +90,8 @@ describe("provisioning from a package", () => {
     const manifest = { version: 2, inventory: "", discovered: false, playbooks: [{ id: "base", file: "base.yml", name: "Baseline", risk, vars: [] }] };
     invoke.mockReset().mockImplementation(async (cmd: string, args: { onEvent?: { onmessage: (e: unknown) => void } }) => {
       if (cmd === "package_prepare") return "/copy";
+      if (cmd === "package_manifest") return manifest;
+      if (cmd === "package_plan_gaps") return { vars: [], secrets: [] };
       if (cmd === "ansible_manifest") return manifest;
       if (cmd === "ansible_tools") return { platformSupported: true, reason: "", ansiblePlaybook: null, op: null };
       if (cmd === "ansible_plan_gaps") return { vars: [], secrets: [] };
@@ -205,5 +214,91 @@ describe("provisioning from a package", () => {
     await screen.findByText("Baseline");
     expect(screen.queryByRole("button", { name: en.provisionSource.unpin })).toBeNull();
     expect(screen.getAllByText(en.provisionSource.adminOnly).length).toBeGreaterThan(0);
+  });
+
+  const declared = {
+    version: 2, inventory: "", discovered: false,
+    playbooks: [{
+      id: "base", file: "base.yml", name: "Baseline", risk: "change",
+      vars: [
+        { name: "acme_email", description: "Where certificate notices go", required: true, secret: false },
+        { name: "region", description: "", required: false, secret: false, default: "eu" },
+        { name: "api_token", description: "Token of the provider", required: true, secret: false, from: "API_TOKEN" },
+        { name: "admin_password", description: "", required: true, secret: true },
+      ],
+    }],
+  };
+
+  // Roturas que atrapa: llenar las variables a ciegas, dejar ensayar sin una
+  // obligatoria, o pedir escribir un secreto en vez de su referencia.
+  it("builds the form from the pinned manifest and blocks until the required ones are there", async () => {
+    serve();
+    invoke.mockReset().mockImplementation(async (cmd: string) => {
+      if (cmd === "package_manifest") return declared;
+      if (cmd === "package_plan_gaps") return { vars: ["acme_email"], secrets: ["API_TOKEN"] };
+      if (cmd === "ansible_tools") return { platformSupported: true, reason: "", ansiblePlaybook: null, op: null };
+      return null;
+    });
+    render(<ServerProvision />);
+    expect(await screen.findByText("Where certificate notices go")).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith("package_manifest", { orgId: "org-1", packageId: "p1", seq: 2, hash: "h2" });
+    expect(screen.getByText(`${en.serverConfig.optional} · ${en.serverConfig.byDefault.replace("{{value}}", "eu")}`)).toBeTruthy();
+    for (const secret of ["API_TOKEN", "ADMIN_PASSWORD"]) expect(screen.getByTitle(secret)).toBeTruthy();
+    expect(screen.queryByLabelText("api_token")).toBeNull();
+    expect(screen.queryByLabelText("admin_password")).toBeNull();
+    await waitFor(() => expect(screen.getByText(en.provision.missingVars.replace("{{names}}", "acme_email"), { exact: false })).toBeTruthy());
+    expect(button(en.provision.rehearse).disabled).toBe(true);
+  });
+
+  // Roturas que atrapa: «Aplicando…» mientras sólo se baja el paquete, sin
+  // poder dejarlo, o dejar en disco la copia de algo cancelado.
+  it("says it is preparing the package and can be left, deleting the copy when it arrives", async () => {
+    serve();
+    let arrive: (dir: string) => void = () => {};
+    invoke.mockReset().mockImplementation(async (cmd: string) => {
+      if (cmd === "package_prepare") return new Promise<string>((r) => (arrive = r));
+      if (cmd === "package_manifest") return { version: 2, inventory: "", discovered: false, playbooks: [] };
+      if (cmd === "package_plan_gaps") return { vars: [], secrets: [] };
+      if (cmd === "ansible_tools") return { platformSupported: true, reason: "", ansiblePlaybook: null, op: null };
+      return null;
+    });
+    render(<ServerProvision />);
+    await screen.findByText("Baseline");
+    await waitFor(() => expect(button(en.provision.rehearse).disabled).toBe(false));
+    fireEvent.click(button(en.provision.rehearse));
+    expect(await screen.findByRole("button", { name: en.provisionSource.preparing })).toBeTruthy();
+    expect(screen.queryByText(en.provision.running)).toBeNull();
+    fireEvent.click(button(en.provision.cancel));
+    await waitFor(() => expect(button(en.provision.rehearse).disabled).toBe(false));
+    arrive("/copy");
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("package_release", { dir: "/copy" }));
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it("waits for the versions without saying they failed, and reads them again on demand", async () => {
+    serve();
+    const base = api.get.getMockImplementation()!;
+    let fail: (e: Error) => void = () => {};
+    let first = true;
+    api.get.mockImplementation((url: string) => {
+      if (url.endsWith("/provisioning-packages/p1") && first) return new Promise((_, reject) => (fail = reject));
+      return base(url);
+    });
+    render(<ServerProvision />);
+    expect((await screen.findAllByText(en.provisionSource.loadingVersions)).length).toBeGreaterThan(0);
+    expect(screen.queryByText(en.provisionSource.noPlaybooks)).toBeNull();
+    first = false;
+    fail(new Error("down"));
+    fireEvent.click(await screen.findByRole("button", { name: en.provisionSource.retry }));
+    expect(await screen.findByText("Baseline")).toBeTruthy();
+  });
+
+  it("reads a typed ~/ folder from the home folder", async () => {
+    serve({ pinned: false, packages: [] });
+    render(<ServerProvision />);
+    const input = await screen.findByLabelText(en.provision.project);
+    fireEvent.change(input, { target: { value: "~/infra" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(useProvisionStore.getState().prefs["srv-1"].projectDir).toBe("/home/ana/infra"));
   });
 });

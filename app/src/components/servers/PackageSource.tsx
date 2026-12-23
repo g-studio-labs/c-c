@@ -12,11 +12,12 @@ import type { PackageVersion, PinnedPackage, ProvisioningPackage } from "@/types
 const base = (orgId: string) => `/api/v1/organizations/${orgId}/provisioning-packages`;
 
 /** Las versiones de un paquete, la más nueva primero. `null` mientras cargan o si no se pudieron leer. */
-export function usePackageVersions(orgId: string, packageId: string) {
+export function usePackageVersions(orgId: string, packageId: string, attempt = 0) {
   const [state, setState] = useState<{ id: string; versions: PackageVersion[] | null; failed: boolean }>({ id: "", versions: null, failed: false });
   useEffect(() => {
     if (!packageId) return;
     let alive = true;
+    setState((s) => (s.failed ? { id: "", versions: null, failed: false } : s));
     api
       .get<APIResponse<{ versions?: PackageVersion[] }>>(`${base(orgId)}/${packageId}`, true)
       .then((res) => alive && setState({ id: packageId, versions: res?.data?.versions ?? [], failed: false }))
@@ -24,7 +25,7 @@ export function usePackageVersions(orgId: string, packageId: string) {
     return () => {
       alive = false;
     };
-  }, [orgId, packageId]);
+  }, [orgId, packageId, attempt]);
   const current = state.id === packageId;
   return { versions: current ? state.versions : null, failed: current && state.failed };
 }
@@ -41,6 +42,7 @@ export default function PackageSource({
   busy,
   onChanged,
   example,
+  attempt,
 }: {
   server: { id: string; orgId: string; name: string };
   pinned: PinnedPackage | null;
@@ -49,6 +51,8 @@ export default function PackageSource({
   onChanged: () => void;
   /** Para la guía: datos fijos en vez de leer los de la organización. */
   example?: { packages: ProvisioningPackage[]; versions: PackageVersion[] };
+  /** Sube cuando hay que volver a leer las versiones. */
+  attempt?: number;
 }) {
   const { t } = useT();
   const confirm = useConfirm();
@@ -74,7 +78,7 @@ export default function PackageSource({
   }, [load, isExample]);
 
   const packageId = chosen || pinned?.id || "";
-  const read = usePackageVersions(server.orgId, example ? "" : packageId);
+  const read = usePackageVersions(server.orgId, example ? "" : packageId, attempt);
   const versions = example?.versions ?? read.versions;
   const versionsFailed = read.failed;
   const latest = versions?.[0]?.seq ?? packages?.find((p) => p.id === packageId)?.current?.seq ?? 0;

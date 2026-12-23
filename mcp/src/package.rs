@@ -737,6 +737,13 @@ fn prepared() -> std::sync::MutexGuard<'static, BTreeMap<PathBuf, (Workspace, Ve
     PREPARED.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// El manifiesto de una versión, para saber qué variables pide: comprueba lo
+/// bajado, no instala nada y no deja copia.
+pub fn read_manifest(files: &[Entry], hash: &str, archive: &[u8]) -> Result<crate::ansible::Manifest, String> {
+    let workspace = open(files, hash, archive)?;
+    crate::ansible::require_manifest(&workspace.project().to_string_lossy())
+}
+
 /// Deja una versión lista para correr y contesta su carpeta.
 pub fn prepare(files: &[Entry], hash: &str, archive: &[u8]) -> Result<String, String> {
     if cfg!(windows) {

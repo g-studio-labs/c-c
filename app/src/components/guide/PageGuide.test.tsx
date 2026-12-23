@@ -13,6 +13,11 @@ import enCommon from "@/locales/en/common.json";
 // La tarjeta de pedido de los ejemplos pide confirmar, como en la pantalla.
 vi.mock("@/components/ConfirmDialog", () => ({ useConfirm: () => vi.fn() }));
 
+// Lo que un ejemplo intente pedir al servidor o al motor queda apuntado.
+const { api, invoke } = vi.hoisted(() => ({ api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn() }, invoke: vi.fn() }));
+vi.mock("@/lib/api", () => ({ api }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke, Channel: class {} }));
+
 const screens = [
   { id: "a", icon: ListChecks, title: "First idea", body: "one" },
   { id: "b", icon: ListChecks, title: "Second idea", body: "two" },
@@ -78,6 +83,33 @@ describe("page guide", () => {
     expect(screen.queryByText("First idea")).toBeNull();
   });
 
+  it("does not open by itself over a confirmation that is already there", () => {
+    const view = render(
+      <div>
+        <div role="alertdialog">confirm</div>
+        <PageGuide id="test" screens={screens} steps={steps} blocked={false} />
+      </div>,
+    );
+    expect(screen.queryByText("First idea")).toBeNull();
+    view.unmount();
+    render(page());
+    expect(screen.getByText("First idea")).toBeTruthy();
+  });
+
+  it("does not point at a control that is there but empty", () => {
+    render(
+      <div>
+        <div data-guide="here">here</div>
+        <div data-guide="there" />
+        <PageGuide id="test" screens={screens} steps={steps} blocked={false} />
+      </div>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: g.next }));
+    fireEvent.click(screen.getByRole("button", { name: g.show }));
+    expect(screen.getByText("Here it is")).toBeTruthy();
+    expect(screen.getByRole("button", { name: g.done })).toBeTruthy();
+  });
+
   it("goes from the slides to a tour of only the controls on screen", () => {
     render(page());
     fireEvent.click(screen.getByRole("button", { name: g.next }));
@@ -117,6 +149,13 @@ describe("provisioning guide content", () => {
     }
     fireEvent.click(screen.getByRole("button", { name: g.next }));
     expect(screen.getByText(g.example).nextElementSibling!.textContent).toContain(g.sampleFailure);
+  });
+
+  it("shows every example without asking the server or the engine for anything", () => {
+    const { screens: list } = provisionGuide(t, false);
+    render(<PageGuide id="test" screens={list} steps={[]} blocked={false} />);
+    for (let n = 1; n < list.length; n++) fireEvent.click(screen.getByRole("button", { name: g.next }));
+    for (const call of [api.get, api.post, api.patch, api.put, invoke]) expect(call).not.toHaveBeenCalled();
   });
 
   it("has a written title and body for every screen and step, in both languages", async () => {

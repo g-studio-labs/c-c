@@ -996,13 +996,13 @@
     "rehearse": "Rehearse",
     "rehearseTemplate": "Rehearse the template",
     "rehearseTitle": "Rehearse “{{playbook}}” on {{server}}?",
-    "rehearseBody": "Runs {{files}} with --check --diff and version {{seq}} of the config: nothing changes on the server. It leaves one request per playbook with what would change and its flags; an admin approves it below, and then it runs from here or from the terminal.",
+    "rehearseBody": "Tries {{files}} with version {{seq}} of the configuration without changing anything on the server. It leaves one request per playbook with what would change and its warnings; an admin approves it below, and then it runs from here or from the terminal.",
     "rehearsed": "Rehearsal sent to cac: review the request below",
     "rehearseCancelled": "The rehearsal was cancelled",
     "noRisk": "“{{id}}” declares no risk in cac.playbooks.yml",
     "playbookNotInManifest": "“{{playbook}}” is not in your folder's manifest (missing a git pull?).",
     "riskChanged": "“{{playbook}}” no longer has the risk it was approved with in the manifest: ask again.",
-    "confirmGrant": "Runs with the approved authorization and version {{seq}} of the config, then its verification ({{verify}}). Secrets are read from 1Password here; cac keeps what was applied, never a value.",
+    "confirmGrant": "Runs with the approval already given and version {{seq}} of the configuration, then its verification ({{verify}}). Secrets are read from 1Password on this computer; cac keeps what was applied, never a value.",
     "confirmVerifyOnly": "“{{playbook}}” was already applied; this runs only its verification. It is read-only: nothing changes on the server.",
     "project": "Ansible project",
     "pick": "Pick folder",
@@ -1059,7 +1059,9 @@
       "vars": "Still to fill in: {{names}}",
       "extra": "Check the extra variables.",
       "sudo": "The sudo password is missing."
-    }
+    },
+    "rehearsing": "Rehearsing…",
+    "notAFolder": "{{path}} is not a folder."
   },
   "provisionRequests": {
     "title": "Execution requests",
@@ -1114,13 +1116,13 @@
     "failures": "What failed",
     "showLog": "Show the end of the output",
     "hideLog": "Hide the output",
-    "acknowledge": "I saw the red flags and approve anyway",
+    "acknowledge": "I saw the red warnings and approve anyway",
     "typeServer": "Type “{{name}}” to confirm",
     "note": "Note (optional)",
     "approve": "Approve",
     "reject": "Reject",
     "approveTitle": "Approve {{playbook}} on {{server}}?",
-    "approveBody": "This authorizes a single run with config v{{seq}}, for {{minutes}} minutes, followed by its verification.",
+    "approveBody": "This authorizes a single run with version {{seq}} of the configuration, for {{minutes}} minutes, followed by its verification.",
     "approved": "Approved",
     "rejected": "Rejected",
     "adminDecides": "An admin of the organization approves or rejects it.",
@@ -1141,7 +1143,7 @@
     "runVerify": "Run the verification",
     "rollbackHint": "Proposed rollback: {{rollback}}. It is another request; it never runs by itself.",
     "decisionNote": "{{name}}: {{note}}",
-    "changedHelp": "The rehearsal says {{count}} things would change. Nothing changed yet.",
+    "changedHelp": "Changes the rehearsal found: {{count}}. Nothing has changed yet.",
     "approveBlocked": "To approve, confirm you saw the red warnings or type the server's name.",
     "expiredHelp": "The authorization expired. Rehearse again to ask for a new one."
   },
@@ -1214,7 +1216,10 @@
     "restoreBody": "What version {{seq}} said is saved as a new version. Nothing is deleted.",
     "restoredNote": "Restored v{{seq}}",
     "cancel": "Cancel",
-    "nothingToSave": "There are no changes to save."
+    "nothingToSave": "There are no changes to save.",
+    "required": "Required",
+    "optional": "Optional",
+    "byDefault": "default: {{value}}"
   },
   "secrets": {
     "title": "Secrets on the server (1Password)",
@@ -1920,8 +1925,8 @@
       "body": "The request says which task failed and why. Fix the cause and rehearse again.\nUndoing is another request someone approves: it never runs by itself."
     },
     "phone": {
-      "title": "On a phone you review, you don't run",
-      "body": "Here you can read requests, what a rehearsal would change and the history.\nRehearsing and running happen on a computer."
+      "title": "On a narrow screen, you review",
+      "body": "Here the guide shows how to review: requests, what a rehearsal would change and the history.\nRehearsing and running are explained in a wide window on a computer."
     },
     "phoneApprove": {
       "title": "Approving from here",
@@ -1993,6 +1998,13 @@
     "choosePlaybooks": "Pick a package or a folder to see its playbooks.",
     "prepares": "Before running, this computer downloads the pinned version and installs its dependencies (it needs Python 3). It can take a few minutes.",
     "byToken": "This version was published by an agent or a terminal, not by a person in the app.",
-    "approvedOther": "What was approved is not the package of that configuration: request it again."
+    "approvedOther": "What was approved is not the package of that configuration: request it again.",
+    "preparing": "Preparing the package…",
+    "preparingOutput": "Downloading the package and installing its dependencies. The server isn't touched yet.",
+    "prepareCancelled": "Cancelled: nothing was run.",
+    "loadingVersions": "Reading the version…",
+    "manifestFailed": "This version's variables could not be read.",
+    "copyChanged": "The copy of the package is not what was published: nothing ran.",
+    "useFolder": "Use a folder on this computer (advanced)"
   }
 }

@@ -23,6 +23,8 @@ import ProvisioningRequests from "@/components/servers/ProvisioningRequests";
 import { useOrgsStore } from "@/store/orgs.store";
 import PageGuide from "@/components/guide/PageGuide";
 import PackageSource, { usePackageVersions } from "@/components/servers/PackageSource";
+import { usePackageManifest } from "@/components/servers/package-manifest";
+import { enginePhrase } from "@/lib/engine-errors";
 import { provisionGuide } from "@/components/servers/provision-guide";
 import { HistoryRow, PlaybookPicker, RunOutput } from "@/components/servers/provision-pieces";
 import type { PackageVersion, PinnedPackage } from "@/types/provisioning-package";
@@ -146,7 +148,7 @@ export default function ServerProvision() {
         );
       }
     } catch (e) {
-      setManifestError(e instanceof Error ? e.message : String(e));
+      setManifestError(enginePhrase(e));
     }
   }, []);
 
@@ -164,9 +166,29 @@ export default function ServerProvision() {
       .then(setTools)
       .catch(() => {});
   }, [fromPackage]);
-  const { versions } = usePackageVersions(server.orgId, pinned?.id ?? "");
+  const [versionsAttempt, setVersionsAttempt] = useState(0);
+  const { versions, failed: versionsFailed } = usePackageVersions(server.orgId, pinned?.id ?? "", versionsAttempt);
   const packagePlaybooks = versions?.find((v) => v.seq === pinned?.seq)?.playbooks ?? [];
   const packagePlaybook = packagePlaybooks.find((p) => p.id === prefs.playbookId) ?? packagePlaybooks[0];
+  const declared = usePackageManifest(server.orgId, pinned);
+  const [packageGaps, setPackageGaps] = useState<Record<string, PlanGaps> | null>(null);
+  useEffect(() => {
+    setPackageGaps(null);
+    const manifest = declared.manifest;
+    if (!manifest || !effective) return;
+    let alive = true;
+    void Promise.all(
+      manifest.playbooks.map(async (p) => [p.id, await invoke<PlanGaps>("package_plan_gaps", { manifest, playbookId: p.id, effective })] as const),
+    )
+      .then((all) => alive && setPackageGaps(Object.fromEntries(all)))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [declared.manifest, effective]);
+  // Bajar el paquete e instalar lo suyo tarda: se dice y se puede dejar.
+  const [preparing, setPreparing] = useState(false);
+  const leave = useRef<(() => void) | null>(null);
 
   // Sólo se desplaza el cuadro de la salida. Con `scrollIntoView` se
   // desplazaba también la página para enseñarlo, y durante una ejecución cada
@@ -226,17 +248,45 @@ export default function ServerProvision() {
   const canRun = !runBlock;
   // Un paquete trae su Ansible: sólo pide una plataforma que lo corra.
   const packageHostBlock = busy ? t("common:provision.why.busy") : tools && !tools.platformSupported ? tools.reason : "";
-  const packageBlock = !packagePlaybook
-    ? t("common:provisionSource.noPlaybooks")
-    : packageHostBlock || (!effective || effective.configSeq < 1 ? t("common:provision.why.noConfig") : "");
+  const loadingVersions = !!pinned && !versions && !versionsFailed;
+  /** Qué obligatorias faltan para esos playbooks, dichas por nombre. */
+  const missingFor = (ids: string[]) => {
+    const names = (key: "vars" | "secrets") => [...new Set(ids.flatMap((id) => packageGaps?.[id]?.[key] ?? []))].join(", ");
+    return [
+      names("vars") && t("common:provision.missingVars", { names: names("vars") }),
+      names("secrets") && t("common:provision.missingSecrets", { names: names("secrets") }),
+    ]
+      .filter(Boolean)
+      .join(" ");
+  };
+  const packageReady = (ids: string[]) =>
+    packageHostBlock ||
+    (declared.failed
+      ? t("common:provisionSource.manifestFailed")
+      : missingFor(ids) ||
+        (!effective || effective.configSeq < 1 ? t("common:provision.why.noConfig") : !packageGaps ? t("common:provision.why.checking") : ""));
+  const packageBlock = loadingVersions
+    ? t("common:provisionSource.loadingVersions")
+    : !packagePlaybook
+      ? t("common:provisionSource.noPlaybooks")
+      : packageReady([packagePlaybook.id]);
+  const template = effective?.playbooks ?? [];
   const templateBlock = effective && effective.missing.length > 0 ? t("common:provision.why.missing") : hostBlock;
   const canEdit = superadmin || isAdmin;
+  // Un ensayo no abre ejecución en cac: no está «aplicando» nada.
+  const runningLabel = inFlight && !inFlight.backendRunId ? "common:provision.rehearsing" : "common:provision.running";
   const guide = provisionGuide(t, phone);
 
   const commitFolder = () => {
     if (dirDraft === null) return;
-    if (dirDraft.trim() !== prefs.projectDir) setPrefs(server.id, { projectDir: dirDraft.trim(), playbookId: "" });
-    setDirDraft(null);
+    const save = (dir: string) => {
+      if (dir !== prefs.projectDir) setPrefs(server.id, { projectDir: dir, playbookId: "" });
+      setDirDraft(null);
+    };
+    const typed = dirDraft.trim();
+    if (!typed.startsWith("~/")) return save(typed);
+    // Rust no expande `~`, y es lo que propone el propio campo.
+    void homeDir().then((home) => save(`${home.replace(/\/$/, "")}/${typed.slice(2)}`), () => save(typed));
   };
 
   const pickFolder = async () => {
@@ -381,7 +431,7 @@ export default function ServerProvision() {
       // La contraseña de sudo no se queda en pantalla más de lo necesario.
       setBecomePw("");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(enginePhrase(e));
     } finally {
       setStarting(false);
     }
@@ -462,7 +512,7 @@ export default function ServerProvision() {
       }
       toast.success(t("common:provision.rehearsed"));
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(enginePhrase(e));
     } finally {
       await source?.release();
       setStarting(false);
@@ -484,7 +534,21 @@ export default function ServerProvision() {
       if (!folderManifest) throw new Error(t("common:provision.why.noPlaybook"));
       return { dir: prefs.projectDir, project: projectName(prefs.projectDir), manifest: folderManifest, release: async () => {} };
     }
-    const dir = await invoke<string>("package_prepare", { orgId: server.orgId, packageId: from.id, seq: from.seq, hash: from.hash });
+    setPreparing(true);
+    const prepared = invoke<string>("package_prepare", { orgId: server.orgId, packageId: from.id, seq: from.seq, hash: from.hash });
+    const left = new Promise<never>((_, reject) => {
+      leave.current = () => reject(new Error(t("common:provisionSource.prepareCancelled")));
+    });
+    const dir = await Promise.race([prepared, left])
+      .catch((e) => {
+        // Si se dejó a medias, la copia se borra cuando llegue.
+        void prepared.then((late) => invoke("package_release", { dir: late }), () => {});
+        throw e;
+      })
+      .finally(() => {
+        leave.current = null;
+        setPreparing(false);
+      });
     const release = async () => {
       await invoke("package_release", { dir }).catch(() => {});
     };
@@ -612,7 +676,7 @@ export default function ServerProvision() {
       const status = await one(req.playbook);
       if (status === "succeeded" && req.risk !== "read" && req.verify) await one(req.verify);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(enginePhrase(e));
     } finally {
       await source?.release();
       setStarting(false);
@@ -643,7 +707,7 @@ export default function ServerProvision() {
             <CardTitle className="text-sm font-medium">{t("common:provisionSource.title")}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
-            <PackageSource server={server} pinned={pinned} canEdit={canEdit} busy={busy} onChanged={() => void loadEffective()} />
+            <PackageSource server={server} pinned={pinned} canEdit={canEdit} busy={busy} attempt={versionsAttempt} onChanged={() => void loadEffective()} />
             {!pinned && (
               <details open={!!prefs.projectDir}>
                 <summary className="cursor-pointer text-xs font-medium">{t("common:provisionSource.folderAdvanced")}</summary>
@@ -683,15 +747,38 @@ export default function ServerProvision() {
                   <PlaybookPicker playbooks={packagePlaybooks} chosen={packagePlaybook} onChange={(v) => setPrefs(server.id, { playbookId: v })} />
                 </>
               ) : (
-                <p className="text-xs text-muted-foreground">{t("common:provisionSource.noPlaybooks")}</p>
+                <p className="text-xs text-muted-foreground">{t(loadingVersions ? "common:provisionSource.loadingVersions" : "common:provisionSource.noPlaybooks")}</p>
+              )}
+              {(versionsFailed || declared.failed) && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setVersionsAttempt((n) => n + 1);
+                    declared.retry();
+                  }}
+                >
+                  {t("common:provisionSource.retry")}
+                </Button>
               )}
               <div data-guide="rehearse" className="flex flex-wrap gap-2">
                 <Button className="min-w-32 flex-1" disabled={!!packageBlock} onClick={() => void rehearse([packagePlaybook!.id])}>
                   {busy ? <Loader2 className="mr-1 size-4 animate-spin" /> : <Play className="mr-1 size-4" />}
-                  {busy ? t("common:provision.running") : t("common:provision.rehearse")}
+                  {preparing ? t("common:provisionSource.preparing") : busy ? t(runningLabel) : t("common:provision.rehearse")}
                 </Button>
-                {inFlight?.serverId === server.id && (
-                  <Button variant="destructive" onClick={cancel}>
+                {template.length > 1 && (
+                  <Button
+                    variant="outline"
+                    disabled={!!(loadingVersions || packageReady(template))}
+                    onClick={() => void rehearse(template)}
+                    title={template.join(" → ")}
+                  >
+                    <ListOrdered className="mr-1 size-4" />
+                    {t("common:provision.rehearseTemplate")}
+                  </Button>
+                )}
+                {(preparing || inFlight?.serverId === server.id) && (
+                  <Button variant="destructive" onClick={() => (preparing ? leave.current?.() : cancel())}>
                     <Square className="mr-1 size-4" />
                     {t("common:provision.cancel")}
                   </Button>
@@ -801,7 +888,7 @@ export default function ServerProvision() {
               <div data-guide="rehearse" className="flex flex-wrap gap-2">
                 <Button className="min-w-32 flex-1" disabled={!canRun} onClick={() => void run()}>
                   {busy ? <Loader2 className="mr-1 size-4 animate-spin" /> : <Play className="mr-1 size-4" />}
-                  {busy ? t("common:provision.running") : t(v2 ? "common:provision.rehearse" : "common:provision.run")}
+                  {busy ? t(runningLabel) : t(v2 ? "common:provision.rehearse" : "common:provision.run")}
                 </Button>
                 {v2 && effective && effective.playbooks.length > 1 && (
                   <Button
@@ -827,7 +914,14 @@ export default function ServerProvision() {
           </Card>
         )}
         <div data-guide="config">
-          <ServerConfigPanel key={pinned ? `${pinned.id}:${pinned.seq}` : "folder"} server={server} manifest={manifest} effective={effective} onChanged={() => void loadEffective()} />
+          <ServerConfigPanel
+            key={pinned ? `${pinned.id}:${pinned.seq}` : "folder"}
+            server={server}
+            manifest={pinned ? declared.manifest : manifest}
+            playbooks={pinned && packagePlaybook ? [...new Set([packagePlaybook.id, ...template])] : undefined}
+            effective={effective}
+            onChanged={() => void loadEffective()}
+          />
         </div>
       </div>
 
@@ -836,7 +930,7 @@ export default function ServerProvision() {
             historial. */}
         <RunOutput
           ref={log}
-          lines={lines}
+          lines={preparing ? [t("common:provisionSource.preparingOutput")] : lines}
           data-guide="output"
           onScroll={(e) => {
             const el = e.currentTarget;
@@ -856,6 +950,7 @@ export default function ServerProvision() {
           }}
           onRun={(pinned ? !packageHostBlock : v2 && tools?.ansiblePlaybook && !busy) ? (r) => void runGrant(r) : undefined}
           runBlocked={pinned ? packageHostBlock : hostBlock || t("common:provision.why.noPlaybook")}
+          blockedFor={(r) => (pinned && r.configSeq === effective?.configSeq ? missingFor([r.playbook]) : "")}
         />
         </div>
 

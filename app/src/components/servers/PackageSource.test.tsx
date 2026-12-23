@@ -55,6 +55,17 @@ describe("package source", () => {
     );
   });
 
+  it("pins nothing until the change is confirmed", async () => {
+    confirmMock.mockResolvedValue(false);
+    render(source());
+    fireEvent.change(await screen.findByLabelText(en.package), { target: { value: "p1" } });
+    await screen.findByRole("option", { name: /v2/ });
+    fireEvent.click(screen.getByRole("button", { name: en.pin.replace("{{seq}}", "3") }));
+    await waitFor(() => expect(confirmMock).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(api.put).not.toHaveBeenCalled();
+  });
+
   it("cannot be changed while something runs, and says so", async () => {
     render(source(true));
     expect(await screen.findByText(en.busy)).toBeTruthy();

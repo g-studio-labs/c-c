@@ -32,7 +32,8 @@ export function cardPosition(rect: { top: number; bottom: number; left: number; 
 export default function Tour({ steps, onClose }: { steps: TourStep[]; onClose: () => void }) {
   const { t } = useT();
   // Sólo los que están en pantalla al empezar: señalar lo que no existe confunde.
-  const [present] = useState(() => steps.filter((s) => find(s.target)));
+  // Uno vacío (la bandeja sin pedidos) tampoco: sería señalar una franja en blanco.
+  const [present] = useState(() => steps.filter((s) => find(s.target)?.hasChildNodes()));
   const [index, setIndex] = useState(0);
   const [rect, setRect] = useState<DOMRect | null>(null);
   const step = present[index];

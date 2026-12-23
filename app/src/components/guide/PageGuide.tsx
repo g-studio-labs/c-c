@@ -31,7 +31,8 @@ export default function PageGuide({
   const close = useCallback(() => setOpen(null), []);
 
   useEffect(() => {
-    if (!key || seen || blocked) return;
+    // Tampoco encima de una confirmación que esperaba a quien la mira.
+    if (!key || seen || blocked || document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
     // Se apunta al salir, no al cerrarla: cambiar de pestaña a media guía no la hace volver.
     useGuideStore.getState().markSeen(key);
     setOpen("guide");

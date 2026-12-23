@@ -98,6 +98,7 @@ export default function ProvisioningRequests({
   canDecide,
   onRun,
   runBlocked,
+  blockedFor,
   onUpdated,
   refreshKey = 0,
 }: {
@@ -107,6 +108,8 @@ export default function ProvisioningRequests({
   onRun?: (req: ProvisioningRequest) => void;
   /** Why it cannot be run from here, when there is no `onRun`. */
   runBlocked?: string;
+  /** Why this particular request cannot run yet, or empty. */
+  blockedFor?: (req: ProvisioningRequest) => string;
   /** Fired when polled requests appear or change state after the initial load. */
   onUpdated?: () => void;
   /** Bumped when the tab rehearsed or ran something so requests reload immediately. */
@@ -181,7 +184,7 @@ export default function ProvisioningRequests({
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
         {shown.map((r) => (
-          <RequestRow key={r.id} req={r} server={server} canDecide={canDecide} onRun={onRun} runBlocked={runBlocked} onChanged={() => void load()} />
+          <RequestRow key={r.id} req={r} server={server} canDecide={canDecide} onRun={onRun} runBlocked={runBlocked} blocked={blockedFor?.(r)} onChanged={() => void load()} />
         ))}
         {(hidden > 0 || showAll) && (
           <Button variant="ghost" size="sm" className="h-7 w-full text-xs" onClick={() => setShowAll((v) => !v)}>
@@ -199,6 +202,7 @@ export function RequestRow({
   canDecide,
   onRun,
   runBlocked,
+  blocked,
   onChanged,
 }: {
   req: ProvisioningRequest;
@@ -206,6 +210,7 @@ export function RequestRow({
   canDecide: boolean;
   onRun?: (req: ProvisioningRequest) => void;
   runBlocked?: string;
+  blocked?: string;
   onChanged: () => void;
 }) {
   const { t } = useT();
@@ -419,7 +424,7 @@ export function RequestRow({
           <div className="flex items-center gap-1">
             <code className="min-w-0 flex-1 truncate rounded bg-muted px-1.5 py-1 font-mono text-[11px]">{grantCommand(server.name, req.id)}</code>
             {onRun && (
-              <Button size="sm" onClick={() => onRun(req)}>
+              <Button size="sm" disabled={!!blocked} onClick={() => onRun(req)}>
                 {t("common:provisionRequests.runNow")}
               </Button>
             )}
@@ -433,6 +438,7 @@ export function RequestRow({
             </Button>
           </div>
           {!onRun && runBlocked && <p className="text-muted-foreground">{runBlocked}</p>}
+          {onRun && blocked && <p className="text-destructive">{blocked}</p>}
         </div>
       )}
       {req.status === "expired" && <p className="text-xs text-muted-foreground">{t("common:provisionRequests.expiredHelp")}</p>}
