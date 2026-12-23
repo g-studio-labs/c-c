@@ -236,7 +236,9 @@ fn only_a_package_copy_gets_its_own_ansible_settings() {
     let ws = Workspace::create().unwrap();
     let dir = ws.project();
     let env = ansible_env(&dir);
-    assert_eq!(env[0], ("ANSIBLE_CONFIG".to_string(), dir.join("ansible.cfg").to_string_lossy().into_owned()));
+    // Sin `ansible.cfg` propio, una vacía: nunca la de la persona.
+    let empty = dir.parent().unwrap().join(EMPTY_CONFIG);
+    assert_eq!(env[0], ("ANSIBLE_CONFIG".to_string(), empty.to_string_lossy().into_owned()));
     assert_eq!(env[1].0, "ANSIBLE_COLLECTIONS_PATH");
     std::fs::write(dir.join("ansible.cfg"), "[defaults]\ncollections_path = ./collections\n").unwrap();
     assert_eq!(ansible_env(&dir).len(), 1);
@@ -267,4 +269,99 @@ fn nothing_runs_without_the_packages_own_ansible() {
     std::fs::remove_file(dir.join(".venv/bin/ansible-playbook")).unwrap();
     std::fs::remove_file(dir.join("requirements.yml")).unwrap();
     assert!(install_dependencies(&dir).unwrap_err().contains("no ansible-playbook"));
+}
+
+// Lo que un Ansible vivo está usando no se borra aunque su cac haya muerto.
+// Rotura que atrapa: mirar sólo el pid de cac.
+#[test]
+fn leftovers_with_a_live_group_are_kept() {
+    use std::os::unix::process::CommandExt;
+    let root = std::env::temp_dir().join(format!("cac-package-groups-{}", uuid::Uuid::new_v4()));
+    let mut dead = std::process::Command::new("true").spawn().unwrap();
+    let gone = dead.id();
+    dead.wait().unwrap();
+    let mut live = std::process::Command::new("sleep").arg("60").process_group(0).spawn().unwrap();
+    let busy = root.join(format!("run-{gone}-a"));
+    let idle = root.join(format!("run-{gone}-b"));
+    for dir in [&busy, &idle] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(busy.join(format!("group-{}", live.id())), "").unwrap();
+    std::fs::write(idle.join(format!("group-{gone}")), "").unwrap();
+
+    remove_leftovers(&root);
+    assert!(busy.exists(), "removed the folder of a live group");
+    assert!(!idle.exists(), "kept the folder of a dead run");
+
+    live.kill().unwrap();
+    live.wait().unwrap();
+    remove_leftovers(&root);
+    assert!(!busy.exists());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+// La copia de un paquete queda marcada con el grupo que la usa.
+#[test]
+fn a_run_marks_the_copy_it_uses() {
+    let fx = Fixture::new("marks");
+    let ws = Workspace::create().unwrap();
+    let project = ws.project();
+    std::fs::write(project.join(REQUIREMENTS), "ansible-core==2.20.10\n").unwrap();
+    // El pip de mentira deja apuntado lo que hay junto a la copia.
+    let seen = fx.cache.join("seen");
+    script(
+        &fx.bin().join("python3"),
+        &format!(
+            "mkdir -p .venv/bin\nprintf '#!/bin/sh\\nls .. > {}\\ntouch .venv/bin/ansible-playbook\\n' > .venv/bin/pip\nchmod +x .venv/bin/pip\n",
+            seen.display()
+        ),
+    );
+    install_dependencies(&project).unwrap();
+    let seen = std::fs::read_to_string(seen).unwrap();
+    assert!(seen.contains("group-"), "{seen}");
+}
+
+// Sin `ansible.cfg` en el paquete no se usa el de la persona, nada se compila
+// al instalar y el venv no importa lo que traiga el paquete. Roturas que
+// atrapa: apuntar a un fichero que no existe, quitar `-I` o `--only-binary`.
+#[test]
+fn installing_runs_nothing_of_the_package_or_of_the_person() {
+    let fx = Fixture::new("isolated");
+    let ws = Workspace::create().unwrap();
+    let project = ws.project();
+    let env = ansible_env(&project);
+    let config = &env.iter().find(|(k, _)| k == "ANSIBLE_CONFIG").unwrap().1;
+    assert!(std::path::Path::new(config).is_file() && !config.starts_with(&project.display().to_string()), "{config}");
+
+    std::fs::write(project.join(REQUIREMENTS), "ansible-core==2.20.10\n").unwrap();
+    install_dependencies(&project).unwrap();
+    let log = fx.log();
+    assert!(log.contains("python3 -I -m venv .venv"), "{log}");
+    assert!(log.contains("--only-binary=:all:"), "{log}");
+
+    std::fs::write(project.join("ansible.cfg"), "[defaults]\n").unwrap();
+    let env = ansible_env(&project);
+    assert_eq!(env[0].1, project.join("ansible.cfg").display().to_string());
+}
+
+// Un proceso que nombra la carpeta basta para no tocarla, esté o no apuntado.
+// Rotura que atrapa: fiarse sólo del grupo del líder.
+#[test]
+fn leftovers_named_by_a_live_process_are_kept() {
+    let root = std::env::temp_dir().join(format!("cac-package-args-{}", uuid::Uuid::new_v4()));
+    let mut dead = std::process::Command::new("true").spawn().unwrap();
+    let gone = dead.id();
+    dead.wait().unwrap();
+    let dir = root.join(format!("run-{gone}-a"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut live = std::process::Command::new("sh").args(["-c", "sleep 60; true"]).arg(dir.join("x")).spawn().unwrap();
+
+    remove_leftovers(&root);
+    assert!(dir.exists(), "removed a folder a live process names");
+
+    live.kill().unwrap();
+    live.wait().unwrap();
+    remove_leftovers(&root);
+    assert!(!dir.exists());
+    let _ = std::fs::remove_dir_all(root);
 }

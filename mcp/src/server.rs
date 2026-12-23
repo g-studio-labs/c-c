@@ -11947,6 +11947,8 @@ pub fn tool_catalog() -> Value {
 /// Runs the stdio loop until EOF. Never writes anything but JSON-RPC to stdout.
 pub fn serve(host: Host) {
     let _ = HOST.set(host);
+    // Un ensayo pedido por el MCP también se corta limpio.
+    crate::interrupt::watch();
     remember_start();
     watch_for_updates(host, crate::update::checks_disabled(), crate::update::Source::from_env(), crate::update::state_dir());
     let cfg = cfg();

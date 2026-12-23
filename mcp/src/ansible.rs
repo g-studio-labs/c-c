@@ -1051,20 +1051,22 @@ fn runs<R>(f: impl FnOnce(&mut HashMap<String, Running>) -> R) -> R {
     f(g.get_or_insert_with(HashMap::new))
 }
 
-/// El fichero de variables (y el inventario generado): `0600`, y se borra al
-/// soltarlo pase lo que pase. `.json` en el nombre: el plugin `yaml` de
-/// inventario sólo lee esas extensiones.
-struct VarsFile(PathBuf);
+/// Lo que una ejecución escribe (variables, llaves públicas, inventario): en
+/// su propia carpeta `0700`, con ficheros `0600`, y se borra al soltarla. La
+/// carpeta dice de qué proceso es y qué grupo la está usando, para que si cac
+/// muere de golpe la limpieza siguiente sepa cuándo puede borrarla.
+struct RunDir(PathBuf);
 
-impl VarsFile {
-    fn write(json: &str) -> Result<Self, String> {
-        Self::write_named(json, "json")
+impl RunDir {
+    fn create() -> Result<Self, String> {
+        Ok(RunDir(crate::package::new_run_dir()?))
     }
 
-    fn write_named(text: &str, ext: &str) -> Result<Self, String> {
+    /// `.json` en el nombre: el plugin `yaml` de inventario sólo lee esas
+    /// extensiones.
+    fn write(&self, text: &str, ext: &str) -> Result<PathBuf, String> {
         use std::io::Write;
-        let json = text;
-        let path = std::env::temp_dir().join(format!("cac-ansible-{}.{ext}", uuid::Uuid::new_v4()));
+        let path = self.0.join(format!("cac-ansible-{}.{ext}", uuid::Uuid::new_v4()));
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create_new(true);
         #[cfg(unix)]
@@ -1073,14 +1075,14 @@ impl VarsFile {
             opts.mode(0o600);
         }
         let mut f = opts.open(&path).map_err(|e| e.to_string())?;
-        f.write_all(json.as_bytes()).map_err(|e| e.to_string())?;
-        Ok(VarsFile(path))
+        f.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+        Ok(path)
     }
 }
 
-impl Drop for VarsFile {
+impl Drop for RunDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -1128,27 +1130,26 @@ pub fn run_playbook(spec: RunSpec, on_event: Sink) -> Result<String, String> {
         secrets.push(p.clone());
     }
 
-    let vars_file = VarsFile::write(&vars_json(&resolved, become_pw.as_deref()))?;
+    crate::package::sweep();
+    let run_dir = RunDir::create()?;
+    let vars_file = run_dir.write(&vars_json(&resolved, become_pw.as_deref()), "json")?;
     // Las llaves públicas que se ofrecen, en ficheros que viven lo que la
     // ejecución (no son secretas, pero no tienen por qué quedarse).
-    let identity_files: Vec<VarsFile> = match &spec.host {
+    let identity_files: Vec<PathBuf> = match &spec.host {
         Some(h) => authorized_keys(h)
             .iter()
-            .map(|k| VarsFile::write_named(&format!("{k}\n"), "pub"))
+            .map(|k| run_dir.write(&format!("{k}\n"), "pub"))
             .collect::<Result<_, _>>()?,
         None => vec![],
     };
     let inventory_file = match &spec.host {
-        Some(h) => {
-            let paths: Vec<PathBuf> = identity_files.iter().map(|f| f.0.clone()).collect();
-            Some(VarsFile::write(&inventory_json(h, &paths))?)
-        }
+        Some(h) => Some(run_dir.write(&inventory_json(h, &identity_files), "json")?),
         None => None,
     };
 
     let mut cmd = Command::new(bin);
     without_appimage(&mut cmd);
-    cmd.args(build_args(&spec, &vars_file.0, inventory_file.as_ref().map(|f| f.0.as_path())))
+    cmd.args(build_args(&spec, &vars_file, inventory_file.as_deref()))
         .current_dir(&project)
         .envs(build_env(
             &project,
@@ -1158,24 +1159,9 @@ pub fn run_playbook(spec: RunSpec, on_event: Sink) -> Result<String, String> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // Su propio grupo de procesos: cancelar mata también los `ssh` y `sudo`
-    // que lanza, que si no seguirían vivos.
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
-    let id = uuid::Uuid::new_v4().to_string();
-    runs(|m| {
-        m.insert(
-            id.clone(),
-            Running {
-                pid: child.id(),
-                cancelled: false,
-            },
-        )
-    });
+    let mut marks = vec![run_dir.0.clone()];
+    marks.extend(crate::package::workspace_of(&project));
+    let (id, mut child) = spawn_tracked(&mut cmd, &marks)?;
 
     let pumps: Vec<_> = [
         (
@@ -1215,13 +1201,9 @@ pub fn run_playbook(spec: RunSpec, on_event: Sink) -> Result<String, String> {
         for p in pumps {
             let _ = p.join();
         }
-        // El fichero con las variables se borra en cuanto ansible termina.
-        drop(vars_file);
-        drop(inventory_file);
-        drop(identity_files);
-        let cancelled = runs(|m| m.remove(&run_id))
-            .map(|r| r.cancelled)
-            .unwrap_or(false);
+        let cancelled = finish_tracked(&run_id);
+        // Las variables se borran en cuanto no queda nadie que las lea.
+        drop(run_dir);
         let code = status.ok().and_then(|s| s.code());
         on_event(AnsibleEvent::Exit { code, cancelled });
     });
@@ -1237,28 +1219,135 @@ pub fn ansible_cancel(run_id: String) -> Result<(), String> {
         })
     })
     .ok_or("that run is not running")?;
-    kill_group(pid);
+    signal_group("-TERM", pid);
     Ok(())
 }
 
-fn kill_group(pid: u32) {
+/// Lo que se le da a un grupo para cerrar antes de matarlo.
+const GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// `kill` al grupo entero. `false` si no queda nadie en él; si no se puede ni
+/// preguntar, `true`.
+fn signal_group(signal: &str, pid: u32) -> bool {
+    if cfg!(not(unix)) {
+        return false;
+    }
+    crate::host::command("kill")
+        .args([signal, "--", &format!("-{pid}")])
+        .output()
+        .map(|out| out.status.success())
+        .unwrap_or(true)
+}
+
+pub(crate) fn group_alive(pid: u32) -> bool {
+    signal_group("-0", pid)
+}
+
+/// El grupo del líder y los de todo lo que cuelga de él: Ansible saca a sus
+/// trabajadores a sesiones propias (`setsid`), y matar sólo al líder los
+/// dejaría corriendo.
+fn tree_groups(leader: u32) -> Vec<u32> {
+    let table: Vec<(u32, u32, u32)> = crate::host::command("ps")
+        .args(["-A", "-o", "pid=,ppid=,pgid="])
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let mut n = line.split_whitespace().filter_map(|w| w.parse().ok());
+            Some((n.next()?, n.next()?, n.next()?))
+        })
+        .collect();
+    let mut members = vec![leader];
+    let mut groups = vec![leader];
+    let mut i = 0;
+    while i < members.len() {
+        for &(pid, parent, group) in &table {
+            if parent == members[i] && !members.contains(&pid) {
+                members.push(pid);
+                if group > 1 && !groups.contains(&group) {
+                    groups.push(group);
+                }
+            }
+        }
+        i += 1;
+    }
+    groups
+}
+
+/// TERM al líder, una espera corta y KILL a lo que siga de su árbol. Los grupos
+/// se apuntan antes: muerto el líder, sus hijos ya no se le pueden seguir.
+fn end_group(pid: u32) {
+    let groups = tree_groups(pid);
+    let start = std::time::Instant::now();
+    signal_group("-TERM", pid);
+    while groups.iter().any(|g| group_alive(*g)) && start.elapsed() < GRACE {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    for group in groups {
+        if group_alive(group) {
+            signal_group("-KILL", group);
+        }
+    }
+}
+
+/// Arranca en su propio grupo de procesos (cancelar alcanza también a los `ssh`
+/// y `sudo` que lance) y lo apunta en cada carpeta que ese grupo usa.
+pub(crate) fn spawn_tracked(cmd: &mut Command, marks: &[PathBuf]) -> Result<(String, std::process::Child), String> {
     #[cfg(unix)]
     {
-        let _ = crate::host::command("kill")
-            .args(["-TERM", &format!("-{pid}")])
-            .status();
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
     }
-    #[cfg(not(unix))]
-    {
-        let _ = pid;
+    let id = uuid::Uuid::new_v4().to_string();
+    // Con el registro cogido: una señal no puede colarse entre arrancar y
+    // apuntar.
+    let child = runs(|m| {
+        if crate::interrupt::signal() != 0 {
+            return Err("interrupted".to_string());
+        }
+        let child = cmd.spawn().map_err(|e| e.to_string())?;
+        for dir in marks {
+            let _ = std::fs::write(dir.join(format!("group-{}", child.id())), "");
+        }
+        m.insert(id.clone(), Running { pid: child.id(), cancelled: false });
+        Ok(child)
+    })?;
+    Ok((id, child))
+}
+
+/// Saca la ejecución del registro. Si se canceló, no vuelve hasta que su grupo
+/// ha muerto.
+pub(crate) fn finish_tracked(id: &str) -> bool {
+    let Some(run) = runs(|m| m.get(id).map(|r| (r.pid, r.cancelled))) else { return false };
+    if run.1 {
+        end_group(run.0);
     }
+    runs(|m| m.remove(id));
+    run.1
+}
+
+/// El corte por una señal: cancela todo y espera a que muera. Cuántas había.
+pub(crate) fn terminate_all() -> usize {
+    let pids: Vec<u32> = runs(|m| {
+        m.values_mut()
+            .map(|r| {
+                r.cancelled = true;
+                r.pid
+            })
+            .collect()
+    });
+    for pid in &pids {
+        end_group(*pid);
+    }
+    pids.len()
 }
 
 /// Al cerrar la ventana: nada sigue tocando un servidor sin nadie mirando.
 pub fn close_all() {
     let pids: Vec<u32> = runs(|m| m.values().map(|r| r.pid).collect());
     for pid in pids {
-        kill_group(pid);
+        signal_group("-TERM", pid);
     }
 }
 
@@ -2683,17 +2772,18 @@ playbooks:
     #[test]
     fn a_generated_inventory_is_private_and_does_not_outlive_the_run() {
         use std::os::unix::fs::PermissionsExt;
-        let inv = VarsFile::write(&inventory_json(&host(), &[])).unwrap();
-        let vars = VarsFile::write(&vars_json(&[], None)).unwrap();
-        let path = inv.0.clone();
+        let dir = RunDir::create().unwrap();
+        let inv = dir.write(&inventory_json(&host(), &[]), "json").unwrap();
+        let vars = dir.write(&vars_json(&[], None), "json").unwrap();
+        let path = inv.clone();
         let mut s = spec();
         s.inventory = String::new();
         s.host = Some(host());
-        let args = build_args(&s, &vars.0, Some(&inv.0));
+        let args = build_args(&s, &vars, Some(&inv));
         assert_eq!(args[1], "-i");
         assert_eq!(args[2], path.display().to_string());
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
-        drop(inv);
+        drop(dir);
         assert!(!path.exists(), "el inventario generado sobrevivió");
     }
 
@@ -2763,10 +2853,11 @@ playbooks:
         let mut s = spec();
         s.project_dir = dir.to_string_lossy().into_owned();
         s.become_password = Some("sudo-secreto".into());
-        let vars = VarsFile::write(&vars_json(&[], s.become_password.as_deref())).unwrap();
-        let path = vars.0.clone();
+        let run_dir = RunDir::create().unwrap();
+        let vars = run_dir.write(&vars_json(&[], s.become_password.as_deref()), "json").unwrap();
+        let path = vars.clone();
         let out = Command::new(&fake)
-            .args(build_args(&s, &vars.0, None))
+            .args(build_args(&s, &vars, None))
             .output()
             .unwrap();
         let text = String::from_utf8_lossy(&out.stdout);
@@ -2779,7 +2870,7 @@ playbooks:
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
         );
-        drop(vars);
+        drop(run_dir);
         assert!(!path.exists(), "el fichero de variables sobrevivió");
         let _ = std::fs::remove_dir_all(dir);
     }

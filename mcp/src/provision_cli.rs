@@ -123,7 +123,15 @@ pub fn pick_server(servers: &Value, wanted: &str) -> Result<Value, String> {
 }
 
 pub fn main(args: Vec<String>) -> i32 {
-    match run(args) {
+    crate::interrupt::watch();
+    let result = run(args);
+    // Cortado: el código es el de la señal, pase lo que pase con lo demás.
+    let signal = crate::interrupt::signal();
+    if signal != 0 {
+        package::remove_own();
+        return 128 + signal;
+    }
+    match result {
         Ok(code) => code,
         Err(e) => {
             eprintln!("cac provision: {e}");
@@ -150,6 +158,8 @@ struct PackageCopy {
     workspace: package::Workspace,
     files: Vec<package::Entry>,
     hash: String,
+    /// La publicó un token y no una persona desde la app.
+    by_token: bool,
 }
 
 fn locate(c: &Cfg, server: &str) -> Result<(Value, String), String> {
@@ -167,6 +177,16 @@ fn local_folder(folder: &str) -> Result<(std::path::PathBuf, Manifest), String> 
     let path = std::fs::canonicalize(folder).map_err(|e| format!("{folder}: {e}"))?;
     let manifest = ansible::require_manifest(&path.to_string_lossy())?;
     Ok((path, manifest))
+}
+
+const TOKEN_NOTICE: &str = "this package version was published with a token (an agent or a terminal), not by a person in the app";
+
+/// Ansible no corre en Windows: que se diga antes de bajar e instalar nada.
+fn ensure_platform(windows: bool) -> Result<(), String> {
+    if windows {
+        return Err("Ansible doesn't run on Windows".into());
+    }
+    Ok(())
 }
 
 /// `seq` es la versión de la config (0 = la actual). `install` deja la copia de
@@ -189,9 +209,16 @@ fn context_with(c: Cfg, server: &str, folder: &str, seq: i64, install: bool) -> 
     if !folder.is_empty() {
         return Err(format!("this server runs from the package `{name}`, not from a folder: drop --folder"));
     }
+    if install {
+        ensure_platform(cfg!(windows))?;
+    }
     let copy = fetch_package(&c, server["orgId"].as_str().unwrap_or_default(), &pinned)?;
     let dir = copy.workspace.project();
     if install {
+        // Antes de instalar nada suyo. A stderr: en el MCP stdout es el protocolo.
+        if copy.by_token {
+            eprintln!("cac provision: {TOKEN_NOTICE}");
+        }
         package::install_dependencies(&dir)?;
     }
     let folder = dir.to_string_lossy().into_owned();
@@ -226,7 +253,8 @@ fn fetch_package(c: &Cfg, org: &str, pinned: &Value) -> Result<PackageCopy, Stri
     if count_entries(&dir)? != files.len() {
         return Err("the package carries files its list does not name: nothing runs".into());
     }
-    Ok(PackageCopy { workspace, files, hash })
+    let by_token = version["source"].as_str() == Some("mcp");
+    Ok(PackageCopy { workspace, files, hash, by_token })
 }
 
 fn count_entries(dir: &std::path::Path) -> Result<usize, String> {
@@ -369,7 +397,10 @@ fn publish_command(a: &CliArgs) -> Result<i32, String> {
 /// Apunta la config del servidor a un paquete. Sólo manda el paquete: cac
 /// conserva la plantilla, las variables y las referencias.
 fn link_command(a: &CliArgs) -> Result<i32, String> {
-    let c = cfg()?;
+    link_with(cfg()?, a)
+}
+
+fn link_with(c: Cfg, a: &CliArgs) -> Result<i32, String> {
     let (server, server_id) = locate(&c, &a.server)?;
     let org = server["orgId"].as_str().unwrap_or_default();
     let base = format!("/api/v1/organizations/{}/provisioning-packages", urlencode(org));
@@ -399,6 +430,7 @@ fn playbook<'a>(m: &'a Manifest, id: &str) -> Result<&'a PlaybookDef, String> {
 
 fn run(args: Vec<String>) -> Result<i32, String> {
     let a = parse_args(&args)?;
+    package::sweep();
     match a.action.as_str() {
         "plan" => plan(&a),
         "publish" => publish_command(&a),
@@ -480,6 +512,7 @@ pub(crate) fn request_with(c: Cfg, server: &str, playbook_id: &str, reason: &str
             "reason": reason,
         }),
     )?;
+    let _open = crate::interrupt::busy();
     let id = req["id"].as_str().unwrap_or_default().to_string();
     if echo {
         println!("cac provision: petición {id} · {playbook_id} ({risk}) → {} (config v{config_seq}) · ensayo…", ctx.name());
@@ -495,7 +528,11 @@ pub(crate) fn request_with(c: Cfg, server: &str, playbook_id: &str, reason: &str
     };
     let mut report = check_report(&lines, code.unwrap_or(-1));
     report["packageHash"] = json!(ctx.package_hash());
-    api_put(&ctx.c, &format!("{}/{}/check", ctx.requests_path(), urlencode(&id)), report)
+    let mut out = api_put(&ctx.c, &format!("{}/{}/check", ctx.requests_path(), urlencode(&id)), report)?;
+    if ctx.package.as_ref().is_some_and(|p| p.by_token) && out.is_object() {
+        out["packagePublishedByToken"] = json!(true);
+    }
+    Ok(out)
 }
 
 /// El ensayo: el mismo `RunSpec`, en `--check --diff`. No abre ninguna
@@ -519,11 +556,12 @@ fn play(spec: RunSpec, echo: bool) -> Result<(Option<i32>, bool, Vec<String>), S
         AnsibleEvent::Line { stream, text } => {
             // Sin eco en el MCP: su stdout es el protocolo.
             if echo {
-                if stream == "stderr" {
-                    eprintln!("{text}");
+                use std::io::Write;
+                let _ = if stream == "stderr" {
+                    writeln!(std::io::stderr(), "{text}")
                 } else {
-                    println!("{text}");
-                }
+                    writeln!(std::io::stdout(), "{text}")
+                };
             }
             let mut l = sink_lines.lock().unwrap();
             l.push(text);
@@ -633,6 +671,7 @@ fn execute(ctx: &Context, effective: &Value, playbook_id: &str, grant: &str, seq
             "packageHash": ctx.package_hash(),
         }),
     )?;
+    let _open = crate::interrupt::busy();
     let backend_run = started["id"].as_str().unwrap_or_default().to_string();
     let finish = |body: Value| {
         let _ = api_patch(
@@ -1060,6 +1099,17 @@ mod tests {
         packaged_pinning(fx, hash, approved_hash)
     }
 
+    // Quien pide ve si la versión la publicó un token. Rotura que atrapa: no
+    // mirar `source`.
+    #[test]
+    fn whoever_asks_is_told_a_token_published_the_version() {
+        let fx = fixtures::Fixture::new("by-token");
+        fx.published_by("mcp");
+        let (c, _) = packaged(&fx, "");
+        let out = request_with(c, "box", "site", "why", "", false).unwrap();
+        assert_eq!(out["packagePublishedByToken"], true);
+    }
+
     /// Sirve lo de `fx` con la config fijando `hash`.
     fn packaged_pinning(
         fx: &fixtures::Fixture,
@@ -1073,6 +1123,7 @@ mod tests {
             .map(|e| json!({ "path": e.path, "mode": e.mode, "sha256": e.sha256, "target": e.target }))
             .collect();
         let bytes = package::archive(&packed).unwrap();
+        let source = fx.source();
         let approved = if approved_hash.is_empty() { hash.clone() } else { approved_hash.to_string() };
         let base = "/api/v1/organizations/o1/provisioning-packages/p1/versions/2";
         fixtures::fake_cac(move |method, path| {
@@ -1085,7 +1136,7 @@ mod tests {
                     "connection": { "name": "box", "host": "192.0.2.1", "sshPort": 22, "sshUser": "root" },
                     "vars": {}, "opRefs": {},
                 })),
-                ("GET", p) if p == base => data(json!({ "files": files })),
+                ("GET", p) if p == base => data(json!({ "files": files, "source": source })),
                 ("GET", p) if p == format!("{base}/archive") => Route::bytes(bytes.clone()),
                 ("POST", "/api/v1/servers/s1/provisioning-requests") => data(json!({ "id": "req-1" })),
                 ("PUT", "/api/v1/servers/s1/provisioning-requests/req-1/check") => data(json!({ "id": "req-1", "status": "approved" })),
@@ -1097,6 +1148,51 @@ mod tests {
                 _ => data(Value::Null),
             }
         })
+    }
+
+    // Una aprobación corre con la config que se aprobó, no con la de ahora.
+    #[test]
+    fn a_grant_runs_with_the_config_that_was_approved() {
+        let fx = fixtures::Fixture::new("approved-config");
+        let (c, seen) = packaged(&fx, "");
+        let a = CliArgs { server: "box".into(), grant: "req-1".into(), ..Default::default() };
+        let _ = run_grant(c, &a);
+        let seen = seen.lock().unwrap();
+        let asked: Vec<&str> = seen.iter().map(|(_, p, _)| p.as_str()).filter(|p| p.contains("/config/effective")).collect();
+        assert_eq!(asked, ["/api/v1/servers/s1/config/effective?seq=7"]);
+        assert_eq!(posted(&seen, "POST", "/provisioning-runs")[0]["configSeq"], 7);
+    }
+
+    // `link` sin `--yes` no guarda, y al guardar sólo manda el paquete: lo
+    // demás de la config lo conserva cac.
+    #[test]
+    fn link_saves_only_with_yes_and_only_the_package() {
+        let routes = || {
+            fixtures::fake_cac(|method, path| match (method, path) {
+                ("GET", "/api/v1/servers") => Route::json(json!([{ "id": "s1", "name": "box", "orgId": "o1" }])),
+                ("GET", "/api/v1/organizations/o1/provisioning-packages") => Route::json(json!([{ "id": "p1", "name": "infra" }])),
+                _ => Route::json(json!({ "packageSeq": 3, "seq": 8 })),
+            })
+        };
+        let mut a = CliArgs { server: "box".into(), package: "infra".into(), seq: 3, ..Default::default() };
+        let (c, seen) = routes();
+        assert_eq!(link_with(c, &a), Ok(0));
+        assert!(seen.lock().unwrap().iter().all(|(m, _, _)| m == "GET"), "saved without --yes");
+
+        a.yes = true;
+        let (c, seen) = routes();
+        assert_eq!(link_with(c, &a), Ok(0));
+        let seen = seen.lock().unwrap();
+        assert_eq!(posted(&seen, "PUT", "/api/v1/servers/s1/config"), [&json!({ "packageId": "p1", "packageSeq": 3 })]);
+    }
+
+    #[test]
+    fn windows_is_told_before_anything_is_installed() {
+        assert!(ensure_platform(true).unwrap_err().contains("Windows"));
+        assert!(ensure_platform(false).is_ok());
+        let source = include_str!("provision_cli.rs");
+        let body = source.split("fn context_with(").nth(1).unwrap();
+        assert!(body.find("ensure_platform(cfg!(windows))").unwrap() < body.find("fetch_package(&c").unwrap());
     }
 
     fn posted<'a>(seen: &'a [(String, String, Value)], method: &str, ends: &str) -> Vec<&'a Value> {
@@ -1113,12 +1209,13 @@ mod tests {
         let hash = package::package_hash(&fx.packed().entries());
         let out = request_with(c, "box", "site", "why", "", false).unwrap();
         assert_eq!(out["status"], "approved");
+        assert_eq!(out.get("packagePublishedByToken"), None);
         let seen = seen.lock().unwrap();
         assert_eq!(posted(&seen, "POST", "/provisioning-requests")[0]["project"], "infra");
         assert_eq!(posted(&seen, "PUT", "/check")[0]["packageHash"], json!(hash));
         let log = fx.log();
         assert!(log.contains("-m venv .venv"), "{log}");
-        assert!(log.contains("pip install --disable-pip-version-check -r requirements.txt"), "{log}");
+        assert!(log.contains("pip install --disable-pip-version-check --only-binary=:all: -r requirements.txt"), "{log}");
         assert!(log.contains("galaxy collection install -r requirements.yml -p ./collections"), "{log}");
         let ran = log.lines().find(|l| l.starts_with("playbook site.yml")).expect("ran");
         assert!(ran.contains("--check") && ran.contains(&format!("cwd={}", fx.cache.display())), "{ran}");

@@ -497,20 +497,99 @@ fn alive(pid: u32) -> bool {
         .unwrap_or(true)
 }
 
-/// Borra lo que dejaron corridas que se cortaron: su proceso ya no vive.
+/// Si algún grupo apuntado en la carpeta (`group-<pid>`) sigue vivo, o algún
+/// proceso la nombra: un trabajador de Ansible puede sobrevivir a su grupo.
+fn in_use(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    let marked = entries.flatten().any(|e| {
+        e.file_name()
+            .to_str()
+            .and_then(|n| n.strip_prefix("group-"))
+            .and_then(|p| p.parse().ok())
+            .is_some_and(ansible::group_alive)
+    });
+    marked || named_by_a_process(dir)
+}
+
+fn named_by_a_process(dir: &Path) -> bool {
+    let needle = dir.to_string_lossy().into_owned();
+    host::command("ps")
+        .args(["-A", "-ww", "-o", "args="])
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).contains(&needle))
+        .unwrap_or(true)
+}
+
+/// Las carpetas `run-<pid>-<uuid>` de una raíz, con su pid. Lo demás no es
+/// nuestro.
+fn run_dirs(root: &Path) -> Vec<(u32, PathBuf)> {
+    let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
+    entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let pid = name.strip_prefix("run-")?.split('-').next()?.parse().ok()?;
+            Some((pid, e.path()))
+        })
+        .collect()
+}
+
+/// Borra lo que dejaron corridas que se cortaron: ni su proceso ni el Ansible
+/// que lanzaron siguen vivos.
 pub fn remove_leftovers(root: &Path) {
-    let Ok(entries) = std::fs::read_dir(root) else { return };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        // `run-<pid>-<uuid>`: lo demás no es nuestro.
-        let Some(pid) = name.strip_prefix("run-").and_then(|n| n.split('-').next()).and_then(|p| p.parse().ok()) else {
-            continue;
-        };
-        if pid != std::process::id() && !alive(pid) {
-            let _ = std::fs::remove_dir_all(entry.path());
+    for (pid, dir) in run_dirs(root) {
+        if pid != std::process::id() && !alive(pid) && !in_use(&dir) {
+            let _ = std::fs::remove_dir_all(dir);
         }
     }
 }
+
+/// Las raíces con carpetas de corridas: las copias de paquetes y lo que escribe
+/// cada ejecución de Ansible.
+fn run_roots() -> Vec<PathBuf> {
+    match root() {
+        Ok(packages) => vec![packages.with_file_name("ansible-runs"), packages],
+        Err(_) => vec![std::env::temp_dir().join("cac-ansible-runs")],
+    }
+}
+
+pub(crate) fn sweep() {
+    for root in run_roots() {
+        remove_leftovers(&root);
+    }
+}
+
+/// Lo de este proceso, justo antes de salir sin soltar nada.
+pub(crate) fn remove_own() {
+    for root in run_roots() {
+        for (pid, dir) in run_dirs(&root) {
+            if pid == std::process::id() && !in_use(&dir) {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        }
+    }
+}
+
+fn run_dir_in(root: &Path) -> Result<PathBuf, String> {
+    private_dir(root)?;
+    let dir = root.join(format!("run-{}-{}", std::process::id(), uuid::Uuid::new_v4()));
+    private_dir(&dir)?;
+    Ok(dir)
+}
+
+/// La carpeta de lo que escribe una ejecución de Ansible.
+pub(crate) fn new_run_dir() -> Result<PathBuf, String> {
+    run_dir_in(&run_roots()[0])
+}
+
+/// La carpeta de la corrida, si `project` es la copia de un paquete.
+pub(crate) fn workspace_of(project: &Path) -> Option<PathBuf> {
+    project.parent().filter(|p| p.join(OWNER_FILE).is_file()).map(Path::to_path_buf)
+}
+
+/// Una configuración vacía para el paquete que no trae la suya: sin ella
+/// Ansible buscaría la de la persona.
+const EMPTY_CONFIG: &str = "empty.cfg";
 
 /// La carpeta privada de una corrida. Se borra al soltarla.
 #[derive(Debug)]
@@ -520,14 +599,11 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn create() -> Result<Self, String> {
-        let root = root()?;
-        private_dir(&root)?;
-        remove_leftovers(&root);
-        let base = root.join(format!("run-{}-{}", std::process::id(), uuid::Uuid::new_v4()));
-        private_dir(&base)?;
-        let ws = Workspace { base };
+        sweep();
+        let ws = Workspace { base: run_dir_in(&root()?)? };
         private_dir(&ws.project())?;
         std::fs::write(ws.base.join(OWNER_FILE), std::process::id().to_string()).map_err(|e| e.to_string())?;
+        std::fs::write(ws.base.join(EMPTY_CONFIG), "").map_err(|e| e.to_string())?;
         Ok(ws)
     }
 
@@ -547,12 +623,13 @@ impl Drop for Workspace {
 /// `ansible.cfg` y no el que traiga el entorno de la persona, y las collections
 /// instaladas en ella.
 pub fn ansible_env(project: &Path) -> Vec<(String, String)> {
-    if !project.parent().is_some_and(|p| p.join(OWNER_FILE).is_file()) {
+    let Some(workspace) = workspace_of(project) else {
         return Vec::new();
-    }
+    };
     let cfg = project.join("ansible.cfg");
     let text = std::fs::read_to_string(&cfg).unwrap_or_default();
-    let mut env = vec![("ANSIBLE_CONFIG".to_string(), cfg.to_string_lossy().into_owned())];
+    let used = if cfg.is_file() { cfg } else { workspace.join(EMPTY_CONFIG) };
+    let mut env = vec![("ANSIBLE_CONFIG".to_string(), used.to_string_lossy().into_owned())];
     let sets_collections = text.lines().any(|l| {
         let l = l.trim_start();
         l.starts_with("collections_path")
@@ -568,12 +645,21 @@ pub fn ansible_env(project: &Path) -> Vec<(String, String)> {
 pub fn install_dependencies(project: &Path) -> Result<(), String> {
     let python = ansible::find_program("python3").ok_or("python3 is needed to run a package")?;
     let step = |program: &Path, args: &[&str]| -> Result<(), String> {
-        let out = host::command(program)
-            .args(args)
+        let mut cmd = host::command(program);
+        cmd.args(args)
             .current_dir(project)
+            .envs(ansible_env(project))
             .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("{}: {e}", program.display()))?;
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // Registrado como una ejecución: cortar también para la instalación.
+        let marks: Vec<PathBuf> = workspace_of(project).into_iter().collect();
+        let (id, child) = ansible::spawn_tracked(&mut cmd, &marks).map_err(|e| format!("{}: {e}", program.display()))?;
+        let out = child.wait_with_output();
+        if ansible::finish_tracked(&id) {
+            return Err("interrupted".into());
+        }
+        let out = out.map_err(|e| format!("{}: {e}", program.display()))?;
         if out.status.success() {
             return Ok(());
         }
@@ -589,9 +675,12 @@ pub fn install_dependencies(project: &Path) -> Result<(), String> {
     if !project.join(REQUIREMENTS).is_file() {
         return Err(format!("the package has no {REQUIREMENTS}"));
     }
-    step(Path::new(&python), &["-m", "venv", VENV])?;
+    // `-I`: un `venv.py` en la raíz del paquete no se importa.
+    step(Path::new(&python), &["-I", "-m", "venv", VENV])?;
     let bin = project.join(VENV).join("bin");
-    step(&bin.join("pip"), &["install", "--disable-pip-version-check", "-r", REQUIREMENTS])?;
+    // Sólo ruedas: compilar un paquete correría su `setup.py` antes de que
+    // nadie haya aprobado nada.
+    step(&bin.join("pip"), &["install", "--disable-pip-version-check", "--only-binary=:all:", "-r", REQUIREMENTS])?;
     if let Ok(text) = std::fs::read_to_string(project.join(COLLECTIONS)) {
         let doc: serde_yaml::Value = serde_yaml::from_str(&text).map_err(|e| format!("{COLLECTIONS}: {e}"))?;
         let galaxy = bin.join("ansible-galaxy");

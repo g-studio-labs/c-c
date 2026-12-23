@@ -222,8 +222,8 @@ son `true` o `false` (ni `yes` ni `"true"`) y no hay claves `<<`. Y además:
 Antes del primer ensayo de una versión, el cliente:
 
 ```sh
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+python3 -I -m venv .venv
+.venv/bin/pip install --only-binary=:all: -r requirements.txt
 .venv/bin/ansible-galaxy collection install -r requirements.yml -p ./collections
 ```
 
@@ -316,6 +316,16 @@ config apunta a un paquete, `--folder` es un error. El MCP publica con
 Lo que publicó un token levanta `agent-package`: lo aprueba una persona, también
 una lectura limpia.
 
+Cortar (Ctrl-C, SIGTERM, cerrar la terminal) termina el grupo de Ansible o de
+la instalación (TERM y, si no, KILL), marca la corrida como cancelada y borra
+la copia y las variables. Si `cac-mcp` muere de golpe, lo siguiente que corra
+`provision` borra esos ficheros cuando Ansible ya no viva. Lo mismo con una
+carpeta local.
+
+La instalación sólo acepta ruedas (nada se compila) y no usa el
+`~/.ansible.cfg` de la persona. Si la versión la publicó un token, quien pide
+lo ve antes de instalar.
+
 En la máquina que corre hacen falta `git` para publicar y `python3` con `venv`
 para correr. Las apps todavía no corren desde un paquete
 (command-and-control-752): en un servidor con paquete, correr desde su carpeta
@@ -333,7 +343,7 @@ demasiadas entradas cortan en el primero.
 | `manifest-missing`, `bad-manifest` | El manifiesto de §7.2; `detail` dice qué regla y dónde |
 | `requirements-missing`, `requirement-not-pinned` | Las dependencias de §7.2; `line` dice dónde |
 | `excluded-file` | Llegó algo que `exclude` deja fuera |
-| `too-many-secret-names` | Más de 20 000 nombres con pinta de secreto en todo el paquete: no se sigue revisando |
+| `too-many-secret-names` | Más de 20 000 candidatos en todo el paquete (nombres con pinta de secreto, URL, banderas, plantillas o cabeceras): no se sigue revisando y no se acepta |
 | `bad-archive` | No es un tar.gz legible |
 | `empty-package` | No trae ningún fichero |
 | `package-too-large`, `file-too-large`, `too-many-files` | Los topes de §7.2 |

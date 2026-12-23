@@ -19,6 +19,7 @@ pub struct Fixture {
     pub cache: PathBuf,
     bin: PathBuf,
     log: PathBuf,
+    source: std::cell::Cell<&'static str>,
 }
 
 pub fn script(path: &Path, body: &str) {
@@ -47,7 +48,7 @@ impl Fixture {
         }
         let log = base.join("log");
         std::fs::write(&log, "").unwrap();
-        let fx = Fixture { base, repo, cache: cache.canonicalize().unwrap(), bin, log };
+        let fx = Fixture { base, repo, cache: cache.canonicalize().unwrap(), bin, log, source: std::cell::Cell::new("app") };
         fx.write_python("");
         git(&fx.repo, &["init", "-q"]);
         std::fs::write(fx.repo.join("cac.playbooks.yml"), MANIFEST).unwrap();
@@ -84,6 +85,15 @@ impl Fixture {
 
     pub fn make_playbook_edit_the_copy(&self) {
         self.write_python("echo changed >> check.yml");
+    }
+
+    /// Quién dice cac que publicó la versión.
+    pub fn published_by(&self, source: &'static str) {
+        self.source.set(source);
+    }
+
+    pub fn source(&self) -> &'static str {
+        self.source.get()
     }
 
     pub fn bin(&self) -> &Path {
