@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"path"
 	"regexp"
+	"sort"
 	"strings"
+	"unicode"
 )
 
 // A net for the usual accidents, not a proof that a file holds no secret: a
@@ -50,6 +52,10 @@ var (
 // full of matches costs its length squared.
 const secretWindow = 4 << 10
 
+// Secret-looking names examined in one upload. A real folder has a few hundred;
+// a crafted file with millions would keep a processor busy for minutes.
+const maxSecretNames = 20000
+
 // Values of a secret-looking name that are settings, not secrets.
 var notSecretValues = map[string]bool{
 	"true": true, "false": true, "yes": true, "no": true, "on": true, "off": true,
@@ -58,7 +64,7 @@ var notSecretValues = map[string]bool{
 	"*": true, "!": true, "!!": true,
 }
 
-func scanForSecrets(name string, content []byte) (code string, line int) {
+func scanForSecrets(name string, content []byte, budget *int) (code string, line int) {
 	if loc := privateKeyMarker.FindIndex(content); loc != nil {
 		return ViolationPrivateKey, lineAt(content, loc[0])
 	}
@@ -71,8 +77,11 @@ func scanForSecrets(name string, content []byte) (code string, line int) {
 	kind := textKindOf(name, content)
 	structured := isStructured(name)
 	for i, l := range strings.Split(string(content), "\n") {
-		if lineHasSecret(l, kind, structured) {
+		if lineHasSecret(l, kind, structured, budget) {
 			return ViolationPlaintextSecret, i + 1
+		}
+		if *budget < 0 {
+			return ViolationTooManySecretNames, i + 1
 		}
 	}
 	return "", 0
@@ -143,15 +152,24 @@ func namesAResource(key, value string) bool {
 // longEnough: under four characters it is a setting or a test fixture.
 func longEnough(v string) bool { return len(v) >= 4 && !isPlaceholder(v) }
 
-// hasTemplateLiteral looks for a value written into the template that follows
-// a secret name.
-func hasTemplateLiteral(segment string, isName func(string) bool) bool {
-	if !strings.Contains(segment, "(") && !strings.Contains(segment, "{{") {
+// hasTemplateLiteral looks for a value written into a template after a secret
+// name: it belongs to the closest name before it. One pass over the line,
+// however many names it has.
+func hasTemplateLiteral(line string, names [][]int, isName func(match []int, value string) bool) bool {
+	if len(names) == 0 || (!strings.Contains(line, "(") && !strings.Contains(line, "{{")) {
 		return false
 	}
 	for _, re := range []*regexp.Regexp{templateDefault, templateLiteral} {
-		for _, m := range re.FindAllStringSubmatch(segment, -1) {
-			if v := m[1] + m[2]; longEnough(v) && !isName(v) {
+		for _, m := range re.FindAllStringSubmatchIndex(line, maxSecretNames) {
+			start, value := m[2], ""
+			if start < 0 {
+				start = m[4]
+			}
+			if start >= 0 {
+				value = line[start:max(m[3], m[5])]
+			}
+			n := sort.Search(len(names), func(i int) bool { return names[i][1] > start }) - 1
+			if n >= 0 && start-names[n][1] < secretWindow && longEnough(value) && !isName(names[n], value) {
 				return true
 			}
 		}
@@ -159,13 +177,15 @@ func hasTemplateLiteral(segment string, isName func(string) bool) bool {
 	return false
 }
 
-func lineHasSecret(line string, kind textKind, structured bool) bool {
-	for _, m := range urlCredential.FindAllStringSubmatch(line, -1) {
+// lineHasSecret spends one of `budget` per name it examines and stops when
+// there is none left: reading around each one is what costs.
+func lineHasSecret(line string, kind textKind, structured bool, budget *int) bool {
+	for _, m := range urlCredential.FindAllStringSubmatch(line, maxSecretNames) {
 		if !isPlaceholder(m[1]) {
 			return true
 		}
 	}
-	for _, m := range authorizationHeader.FindAllStringSubmatch(line, -1) {
+	for _, m := range authorizationHeader.FindAllStringSubmatch(line, maxSecretNames) {
 		if longEnough(m[1]) {
 			return true
 		}
@@ -176,36 +196,35 @@ func lineHasSecret(line string, kind textKind, structured bool) bool {
 	comment := strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") || strings.HasPrefix(trimmed, "//")
 	oneWordOnly := kind == textWords || kind == textProse || comment
 	prose := comment || kind == textProse
-	for _, m := range secretFlag.FindAllStringIndex(line, -1) {
+	for _, m := range secretFlag.FindAllStringIndex(line, maxSecretNames) {
 		rest := line[m[1]:min(len(line), m[1]+secretWindow)]
 		value, ok := literalValue(rest, true, true)
 		if !ok || strings.HasPrefix(value, "-") {
 			continue
 		}
 		// In prose, «pass --token when asked» goes on with more words.
-		if words := strings.Fields(rest); prose && len(words) > 1 && !strings.HasPrefix(words[1], "-") && words[1] != `\` {
-			continue
+		if _, after := cutWord(rest); prose {
+			if next, _ := cutWord(after); next != "" && !strings.HasPrefix(next, "-") && next != `\` {
+				continue
+			}
 		}
 		return true
 	}
-	matches := secretAssignment.FindAllStringSubmatchIndex(line, -1)
-	for n, m := range matches {
-		key := strings.ToLower(line[m[2]:m[3]])
+	matches := secretAssignment.FindAllStringSubmatchIndex(line, *budget+1)
+	if *budget -= len(matches); *budget < 0 {
+		return false
+	}
+	isName := func(m []int, value string) bool {
+		return structured && line[m[6]:m[7]] == ":" && namesAResource(strings.ToLower(line[m[2]:m[3]]), value)
+	}
+	if hasTemplateLiteral(line, matches, isName) {
+		return true
+	}
+	for _, m := range matches {
 		sep := line[m[6]:m[7]]
 		// With `:` the name must start a key (line, list item or inline map);
 		// «name: set the password: …» is a sentence.
 		before := line[max(0, m[2]-secretWindow):m[2]]
-		isName := func(v string) bool { return structured && sep == ":" && namesAResource(key, v) }
-		// The template of this name ends where the next key starts.
-		end := min(len(line), m[1]+secretWindow)
-		if n+1 < len(matches) {
-			if next := matches[n+1][2]; next < end && followsComma(line[max(0, next-secretWindow):next]) {
-				end = next
-			}
-		}
-		if hasTemplateLiteral(line[m[1]:end], isName) {
-			return true
-		}
 		if sep == ":" && !startsKey(before) {
 			continue
 		}
@@ -223,7 +242,7 @@ func lineHasSecret(line string, kind textKind, structured bool) bool {
 				rest = rest[:i]
 			}
 		}
-		if value, ok := literalValue(rest, oneWordOnly, sep == "="); ok && !isName(value) {
+		if value, ok := literalValue(rest, oneWordOnly, sep == "="); ok && !isName(m, value) {
 			return true
 		}
 	}
@@ -249,12 +268,6 @@ func startsKey(before string) bool {
 	b = strings.TrimSpace(strings.TrimLeft(b, "#;/ "))
 	return b == "" || b == "-" || b == "export" || b == "- export" ||
 		inInlineMap(before)
-}
-
-// followsComma: the next key of an inline map. Not `{`, which also opens a
-// template.
-func followsComma(before string) bool {
-	return strings.HasSuffix(strings.TrimSpace(strings.TrimRight(before, `"'`)), ",")
 }
 
 // inInlineMap: the key follows the `{` or `,` of a YAML or JSON map. The `{`
@@ -283,10 +296,10 @@ func literalValue(rest string, oneWordOnly, assigns bool) (string, bool) {
 			rest = rest[:i]
 		}
 		value = strings.TrimSpace(rest)
-		if words := strings.Fields(value); len(words) > 1 {
+		if word, more := cutWord(value); strings.TrimSpace(more) != "" {
 			// After `=` the value is one word (`key=value other=value`).
 			if assigns {
-				value = words[0]
+				value = word
 			} else if oneWordOnly {
 				return "", false
 			}
@@ -298,6 +311,15 @@ func literalValue(rest string, oneWordOnly, assigns bool) (string, bool) {
 	}
 	value = strings.TrimSpace(value)
 	return value, longEnough(value)
+}
+
+// cutWord splits off the first word without copying the rest of the line.
+func cutWord(s string) (word, rest string) {
+	s = strings.TrimLeftFunc(s, unicode.IsSpace)
+	if i := strings.IndexFunc(s, unicode.IsSpace); i >= 0 {
+		return s[:i], s[i:]
+	}
+	return s, ""
 }
 
 // isPlaceholder: a reference, a template, a setting or a path — anything but

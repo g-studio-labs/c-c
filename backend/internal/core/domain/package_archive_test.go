@@ -9,10 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 type tarFile struct {
@@ -347,7 +349,8 @@ func TestPackagePlaintextSecrets(t *testing.T) {
 		{"v.yml", "client_secret: abc-def-123"},
 		{"v.yml", "existing_secret: Hunter22!"},
 	} {
-		code, line := scanForSecrets(c.name, []byte("---\n"+c.line+"\n"))
+		budget := maxSecretNames
+		code, line := scanForSecrets(c.name, []byte("---\n"+c.line+"\n"), &budget)
 		if code != ViolationPlaintextSecret || line != 2 {
 			t.Errorf("%s %q → %q line %d", c.name, c.line, code, line)
 		}
@@ -395,7 +398,8 @@ func TestPackagePlaintextSecrets(t *testing.T) {
 		{"notes.md", "password: the one in the vault"},
 		{"x.yml", "url: postgres://app:{{ pw }}@db.internal/app"},
 	} {
-		if code, _ := scanForSecrets(c.name, []byte(c.line+"\n")); code != "" {
+		budget := maxSecretNames
+		if code, _ := scanForSecrets(c.name, []byte(c.line+"\n"), &budget); code != "" {
 			t.Errorf("%s %q was rejected (%s)", c.name, c.line, code)
 		}
 	}
@@ -446,10 +450,84 @@ func TestPackageOriginCarriesNoCredentials(t *testing.T) {
 }
 
 // One huge line full of names that look secret is read once, not once per name.
-func TestPackageScanIsBoundedOnAHugeLine(t *testing.T) {
-	line := strings.Repeat("password=a ", MaxPackageFileBytes/11)
-	if _, err := InspectPackage(tarGz(t, tarFile{name: "a.ini", body: line})); err != nil {
-		t.Errorf("short values are not secrets: %v", err)
+// Crafted files must not keep the server busy nor eat its memory: up to 8 MiB
+// of them end fast and allocate little, and say why. The small size goes first
+// so a detector without its limit fails before it gets large.
+func TestPackageScanIsBoundedOnAHugeUpload(t *testing.T) {
+	units := map[string]string{
+		"assignments":       "password=a ",
+		"open templates":    "token=a{{ x ",
+		"repeated lines":    "token=a{{ x \n",
+		"inline map":        "{token: a{{ x, ",
+		"unbroken":          "token=",
+		"template literals": "password={{ '' }} ",
+		"flags":             "--token $x ",
+		"urls":              "a://u:$p@h ",
+	}
+	for _, size := range []int{400 << 10, MaxPackageFileBytes - 1} {
+		for label, unit := range units {
+			body := strings.Repeat(unit, size/len(unit))
+			var files []tarFile
+			for i := range 4 {
+				files = append(files, tarFile{name: strconv.Itoa(i) + ".ini", body: body})
+			}
+			upload := tarGz(t, files...)
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			start := time.Now()
+			_, err := InspectPackage(upload)
+			took := time.Since(start)
+			runtime.ReadMemStats(&after)
+			if mb := (after.TotalAlloc - before.TotalAlloc) >> 20; took > 10*time.Second || mb > 600 {
+				t.Fatalf("%s, %d bytes: %v and %d MiB allocated", label, size, took, mb)
+			}
+			// Flags and URLs that carry references are not names to count.
+			if label == "flags" || label == "urls" {
+				continue
+			}
+			var r *PackageRejection
+			if !errors.As(err, &r) || r.Violations[0].Code != ViolationTooManySecretNames && r.Violations[0].Code != ViolationPlaintextSecret {
+				t.Fatalf("%s, %d bytes: %v", label, size, err)
+			}
+		}
+	}
+}
+
+// The limit is for the whole upload, and a real folder is far below it.
+func TestPackageSecretNamesAreCounted(t *testing.T) {
+	half := strings.Repeat("token: {{ t }}\n", maxSecretNames/2)
+	if _, err := InspectPackage(tarGz(t, tarFile{name: "a.yml", body: half}, tarFile{name: "b.yml", body: half})); err != nil {
+		t.Errorf("exactly the limit: %v", err)
+	}
+	got := violations(t, tarGz(t, tarFile{name: "a.yml", body: half}, tarFile{name: "b.yml", body: half + "token: {{ t }}\n"}))
+	if len(got) != 1 || got[0].Path != "b.yml" || got[0].Code != ViolationTooManySecretNames {
+		t.Errorf("one over: %+v", got)
+	}
+}
+
+// A variable named like a secret carries no literal default, marked or not.
+func TestPackageManifestSecretNamedVarsHaveNoDefault(t *testing.T) {
+	publish := func(variable string) error {
+		body := "version: 2\nplaybooks:\n  - id: site\n    name: Site\n    file: site.yml\n    risk: read\n    vars:\n      - " + variable + "\n"
+		_, err := InspectPackage(tarGz(t, tarFile{name: PackageManifestFile, body: body}))
+		return err
+	}
+	for _, v := range []string{
+		"{ name: db_password, default: hunter22 }", "{ name: API_TOKEN, default: abcd1234 }",
+		"{ name: redis_pass, default: 12345678 }", "{ name: client_secret, type: list, default: [hunter22] }",
+		"{ name: token, default: { a: hunter22 } }",
+	} {
+		if publish(v) == nil {
+			t.Errorf("accepted %s", v)
+		}
+	}
+	for _, v := range []string{
+		"{ name: db_password }", "{ name: db_password, default: '' }", "{ name: db_password, default: '{{ other }}' }",
+		"{ name: token_ttl, default: 3600 }", "{ name: use_token, default: true }", "{ name: port, default: 5432 }",
+	} {
+		if err := publish(v); err != nil {
+			t.Errorf("refused %s", v)
+		}
 	}
 }
 

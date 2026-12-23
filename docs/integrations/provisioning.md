@@ -208,8 +208,9 @@ son `true` o `false` (ni `yes` ni `"true"`) y no hay claves `<<`. Y además:
   `file` que esté en el paquete y `risk`;
 - un `change` o `destructive` nombra un `verify` que es un playbook `read` y un
   `rollback` que es un playbook o `manual`;
-- `become_password_from` y `from` son nombres de secreto; una variable secreta
-  no tiene `default`; `type` sólo es `list` y su `default` una lista.
+- `become_password_from` y `from` son nombres de secreto; una variable secreta,
+  o con nombre de secreto (`*password`, `*token`, `*secret`…), no tiene un
+  `default` literal; `type` sólo es `list` y su `default` una lista.
 
 **Dependencias.** Quien corre las instala en **su copia**; no se publican.
 
@@ -291,8 +292,9 @@ corre nada:
 
 La copia se extrae **una vez** por versión y, **justo antes de cada ensayo o
 ejecución**, se comprueba cada entrada de `files` (`sha256`, modo y destino del
-enlace); si una no coincide, no se corre. `.venv`, `collections/` y `roles/` no
-son entradas de `files`.
+enlace); si una no coincide, no se corre. Los `roles/` del propio paquete **son**
+entradas de `files` y se comprueban; lo que instala quien corre (`.venv`, y lo
+que Galaxy pone en `collections/` y `roles/`) no lo es.
 
 Al pedir y al correr, `project` es el **nombre del paquete**.
 
@@ -308,6 +310,7 @@ demasiadas entradas cortan en el primero.
 | `manifest-missing`, `bad-manifest` | El manifiesto de §7.2; `detail` dice qué regla y dónde |
 | `requirements-missing`, `requirement-not-pinned` | Las dependencias de §7.2; `line` dice dónde |
 | `excluded-file` | Llegó algo que `exclude` deja fuera |
+| `too-many-secret-names` | Más de 20 000 nombres con pinta de secreto en todo el paquete: no se sigue revisando |
 | `bad-archive` | No es un tar.gz legible |
 | `empty-package` | No trae ningún fichero |
 | `package-too-large`, `file-too-large`, `too-many-files` | Los topes de §7.2 |
@@ -329,7 +332,8 @@ rutas no cuentan. Tampoco cuenta el **nombre** de un Secret de Kubernetes
 **sólo en YAML o JSON y con `:`**; un UUID no es un nombre. Ahí
 `secret: correct-horse-battery-9` no se distingue de un nombre y **se acepta**.
 Tampoco cuenta la comparación con un estado (`'token=present' not in salida`:
-`present`, `absent`, `missing`, `set`, `unset`, `empty`, `defined`). Sí cuentan
+`present`, `absent`, `missing`, `set`, `unset`, `empty`, `defined`, `undefined`).
+Sí cuentan
 `{{ 'literal' }}` y `{{ x or 'literal' }}` tras un nombre de secreto. No se puede marcar una
 línea como revisada: se cambia, o el archivo se deja fuera con `exclude`.
 **Es una red, no una garantía**: pasan, entre otros, un secreto bajo un nombre
