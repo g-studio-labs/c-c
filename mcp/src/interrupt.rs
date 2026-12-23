@@ -20,6 +20,14 @@ pub fn signal() -> i32 {
 /// ensayo) que el hilo principal tiene que cerrar antes de salir.
 pub struct Busy;
 
+/// Para el hilo principal cuando hubo señal: la salida es de quien está
+/// terminando los procesos, y sólo cuando acabe.
+pub fn wait_for_exit() -> ! {
+    loop {
+        std::thread::park();
+    }
+}
+
 pub fn busy() -> Busy {
     BUSY.fetch_add(1, Ordering::SeqCst);
     Busy
@@ -66,15 +74,11 @@ pub fn watch() {}
 #[cfg(unix)]
 fn stop(number: i32) {
     SIGNAL.store(number, Ordering::SeqCst);
-    let running = crate::ansible::terminate_all();
+    // No vuelve hasta que todo lo lanzado ha muerto.
+    crate::ansible::terminate_all();
     let start = Instant::now();
     while BUSY.load(Ordering::SeqCst) > 0 && start.elapsed() < REPORT {
         std::thread::sleep(Duration::from_millis(50));
-    }
-    // El hilo principal suele salir él solo; esto es para cuando está parado
-    // esperando a la red o a su entrada.
-    if running > 0 {
-        std::thread::sleep(Duration::from_millis(500));
     }
     crate::package::remove_own();
     std::process::exit(128 + number);

@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 type Seen = Arc<Mutex<Vec<(String, String, Value)>>>;
 
-fn fake_cac() -> (String, Seen) {
+fn fake_cac(marks: PathBuf) -> (String, Seen) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let seen: Seen = Default::default();
@@ -56,7 +56,12 @@ fn fake_cac() -> (String, Seen) {
                 ("POST", "/api/v1/servers/s1/provisioning-runs") => json!({ "id": "run-1" }),
                 _ => Value::Null,
             };
-            let sent = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            let mut sent: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            // Si al cerrar la corrida quedaba alguien de ella vivo.
+            if method == "PATCH" {
+                let member = std::fs::read_to_string(marks.join("child")).ok().and_then(|p| p.trim().parse().ok());
+                sent["memberAlive"] = json!(member.is_some_and(alive));
+            }
             log.lock().unwrap().push((method, path, sent));
             let answer = json!({ "data": data }).to_string();
             let _ = write!(
@@ -70,13 +75,30 @@ fn fake_cac() -> (String, Seen) {
 }
 
 struct World {
+    own_session: bool,
     base: PathBuf,
     url: String,
     seen: Seen,
 }
 
+/// El Ansible de mentira: si su proceso principal ignora TERM, y cómo se lanza
+/// su hijo.
+struct Fake {
+    stubborn_leader: bool,
+    deaf_child: bool,
+    own_session: bool,
+}
+
+/// Ni el líder ni su hijo hacen caso de TERM, y el hijo está en su propia
+/// sesión, como los trabajadores de Ansible.
+const STUBBORN: Fake = Fake { stubborn_leader: true, deaf_child: true, own_session: true };
+
 impl World {
     fn new(name: &str) -> World {
+        World::with(name, STUBBORN)
+    }
+
+    fn with(name: &str, fake: Fake) -> World {
         use std::os::unix::fs::PermissionsExt;
         let base = std::env::temp_dir().join(format!("cac-interrupt-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
@@ -91,22 +113,28 @@ impl World {
         .unwrap();
         std::fs::write(project.join("site.yml"), "- hosts: all\n").unwrap();
         std::fs::write(project.join("check.yml"), "- hosts: all\n").unwrap();
-        // Ni el líder ni su hijo hacen caso de TERM: sólo KILL los para. Y el
-        // hijo está en su propia sesión, como los trabajadores de Ansible.
+        // El hijo no hereda las tuberías: cac no puede notar por ellas que
+        // sigue vivo, como con los trabajadores de Ansible.
         let marks = base.join("marks");
         let playbook = project.join(".venv/bin/ansible-playbook");
         std::fs::write(
             &playbook,
             format!(
-                "#!/bin/sh\ntrap '' TERM INT HUP\nfor a in \"$@\"; do case \"$a\" in @*) echo \"${{a#@}}\" > {m}/vars;; esac; done\n\
-                 $(command -v setsid) sleep 300 & echo $! > {m}/child\necho $$ > {m}/leader\nwait\n",
-                m = marks.display()
+                "#!/bin/sh\n{trap}\nfor a in \"$@\"; do case \"$a\" in @*) echo \"${{a#@}}\" > {m}/vars;; esac; done\n\
+                 {deafen}\n{session}sleep 300 >/dev/null 2>&1 & echo $! > {m}/child\n{restore}\necho $$ > {m}/leader\nwait\n",
+                m = marks.display(),
+                trap = if fake.stubborn_leader { "trap '' TERM INT HUP" } else { "" },
+                // Una señal ignorada se hereda: el hijo nace ya sordo, sin
+                // carrera con la prueba.
+                deafen = if fake.deaf_child { "trap '' TERM" } else { "" },
+                restore = if fake.deaf_child && !fake.stubborn_leader { "trap - TERM" } else { "" },
+                session = if fake.own_session { "$(command -v setsid) " } else { "" }
             ),
         )
         .unwrap();
         std::fs::set_permissions(&playbook, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let (url, seen) = fake_cac();
-        World { base, url, seen }
+        let (url, seen) = fake_cac(base.join("marks"));
+        World { own_session: fake.own_session, base, url, seen }
     }
 
     fn command(&self, args: &[&str]) -> Command {
@@ -136,6 +164,10 @@ impl World {
             assert!(exited.is_none(), "cac-mcp exited {exited:?}: {}", std::fs::read_to_string(&log).unwrap_or_default());
             self.mark("leader").is_some()
         });
+        if self.own_session {
+            let (leader, member) = (self.mark("leader").unwrap(), self.mark("child").unwrap());
+            wait_for("the child to have its own session", || group_of(member) != group_of(leader));
+        }
         Running {
             child,
             leader: self.mark("leader").unwrap(),
@@ -185,6 +217,11 @@ fn signal(sig: &str, target: &str) -> bool {
     Command::new("kill").args([sig, "--", target]).stderr(Stdio::null()).status().unwrap().success()
 }
 
+fn group_of(pid: u32) -> String {
+    let out = Command::new("ps").args(["-o", "pgid=", "-p", &pid.to_string()]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
 /// Vivo y no zombi.
 fn alive(pid: u32) -> bool {
     let out = Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().unwrap();
@@ -228,6 +265,32 @@ fn a_cut_run_leaves_nothing_behind_and_says_so() {
         assert_eq!(closed[0]["status"], "cancelled", "{sig}");
         // La verificación no arranca después del corte.
         assert_eq!(w.sent("POST", "/provisioning-runs").len(), 1, "{sig}");
+    }
+}
+
+// Lo normal en Ansible: el proceso principal muere con el primer TERM. Lo suyo
+// que no lo haga no puede quedar vivo cuando cac sale. Roturas que atrapa: salir
+// sin esperar al KILL, o buscar el árbol cuando el líder ya no existe.
+#[test]
+fn a_leader_that_dies_at_once_does_not_leave_its_children() {
+    for (name, deaf_child, own_session) in [("deaf", true, false), ("session", false, true), ("both", true, true)] {
+        let fake = || Fake { stubborn_leader: false, deaf_child, own_session };
+        for (sig, number) in [("-INT", 2), ("-TERM", 15)] {
+            let w = World::with(&format!("{name}{number}"), fake());
+            let mut run = w.start(&["run", "--grant", "req-1"]);
+            // Una segunda corrida a la que no se le toca nada.
+            let other = World::with(&format!("other-{name}{number}"), fake());
+            let other_run = other.start(&["run", "--grant", "req-1"]);
+
+            assert_eq!(cut(&mut run, sig), Some(128 + number), "{name} {sig}");
+            assert!(!alive(run.leader) && !alive(run.member), "{name} {sig}: something is still alive");
+            assert!(!run.vars.exists(), "{name} {sig}: the vars file is still there");
+            let closed = &w.sent("PATCH", "/provisioning-runs/run-1")[0];
+            assert_eq!(closed["status"], "cancelled");
+            assert_eq!(closed["memberAlive"], false, "{name} {sig}: said cancelled with something alive");
+            assert!(alive(other_run.leader) && alive(other_run.member), "{name} {sig}: cut the other run");
+            assert!(other_run.vars.is_file());
+        }
     }
 }
 

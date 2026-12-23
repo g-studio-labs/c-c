@@ -1042,6 +1042,7 @@ pub enum AnsibleEvent {
 struct Running {
     pid: u32,
     cancelled: bool,
+    ended: std::sync::Arc<std::sync::OnceLock<()>>,
 }
 
 static RUNS: Mutex<Option<HashMap<String, Running>>> = Mutex::new(None);
@@ -1212,14 +1213,15 @@ pub fn run_playbook(spec: RunSpec, on_event: Sink) -> Result<String, String> {
 
 /// Cancela una ejecución: el grupo entero, con `ssh` y `sudo` dentro.
 pub fn ansible_cancel(run_id: String) -> Result<(), String> {
-    let pid = runs(|m| {
+    let run = runs(|m| {
         m.get_mut(&run_id).map(|r| {
             r.cancelled = true;
-            r.pid
+            (r.pid, r.ended.clone())
         })
     })
     .ok_or("that run is not running")?;
-    signal_group("-TERM", pid);
+    // Sin hacer esperar a quien pulsa «cancelar».
+    std::thread::spawn(move || end_run(run));
     Ok(())
 }
 
@@ -1275,20 +1277,34 @@ fn tree_groups(leader: u32) -> Vec<u32> {
     groups
 }
 
-/// TERM al líder, una espera corta y KILL a lo que siga de su árbol. Los grupos
-/// se apuntan antes: muerto el líder, sus hijos ya no se le pueden seguir.
+/// TERM, una espera corta y KILL a lo que quede. La lista de grupos se apunta
+/// antes del TERM: muerto el líder, sus hijos ya no se le pueden seguir. No
+/// vuelve hasta que han muerto.
 fn end_group(pid: u32) {
     let groups = tree_groups(pid);
-    let start = std::time::Instant::now();
-    signal_group("-TERM", pid);
-    while groups.iter().any(|g| group_alive(*g)) && start.elapsed() < GRACE {
-        std::thread::sleep(std::time::Duration::from_millis(100));
+    let alive = || groups.iter().any(|g| group_alive(*g));
+    let wait = |limit: std::time::Duration| {
+        let start = std::time::Instant::now();
+        while alive() && start.elapsed() < limit {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
+    for group in &groups {
+        signal_group("-TERM", *group);
     }
-    for group in groups {
-        if group_alive(group) {
-            signal_group("-KILL", group);
+    wait(GRACE);
+    for group in &groups {
+        if group_alive(*group) {
+            signal_group("-KILL", *group);
         }
     }
+    wait(std::time::Duration::from_secs(2));
+}
+
+/// El corte de una corrida tiene un solo dueño: el primero que llega la
+/// termina y los demás esperan a que acabe antes de borrar nada o salir.
+fn end_run((pid, ended): (u32, std::sync::Arc<std::sync::OnceLock<()>>)) {
+    ended.get_or_init(|| end_group(pid));
 }
 
 /// Arranca en su propio grupo de procesos (cancelar alcanza también a los `ssh`
@@ -1310,37 +1326,40 @@ pub(crate) fn spawn_tracked(cmd: &mut Command, marks: &[PathBuf]) -> Result<(Str
         for dir in marks {
             let _ = std::fs::write(dir.join(format!("group-{}", child.id())), "");
         }
-        m.insert(id.clone(), Running { pid: child.id(), cancelled: false });
+        m.insert(id.clone(), Running { pid: child.id(), cancelled: false, ended: Default::default() });
         Ok(child)
     })?;
     Ok((id, child))
 }
 
-/// Saca la ejecución del registro. Si se canceló, no vuelve hasta que su grupo
-/// ha muerto.
+/// Saca la ejecución del registro. Si se canceló, no vuelve hasta que su corte
+/// ha terminado.
 pub(crate) fn finish_tracked(id: &str) -> bool {
-    let Some(run) = runs(|m| m.get(id).map(|r| (r.pid, r.cancelled))) else { return false };
-    if run.1 {
-        end_group(run.0);
+    let Some((cancelled, run)) = runs(|m| m.get(id).map(|r| (r.cancelled, (r.pid, r.ended.clone())))) else {
+        return false;
+    };
+    if cancelled {
+        end_run(run);
     }
     runs(|m| m.remove(id));
-    run.1
+    cancelled
 }
 
-/// El corte por una señal: cancela todo y espera a que muera. Cuántas había.
-pub(crate) fn terminate_all() -> usize {
-    let pids: Vec<u32> = runs(|m| {
+/// El corte por una señal: cancela todo y espera a que muera.
+pub(crate) fn terminate_all() {
+    let all: Vec<_> = runs(|m| {
         m.values_mut()
             .map(|r| {
                 r.cancelled = true;
-                r.pid
+                (r.pid, r.ended.clone())
             })
             .collect()
     });
-    for pid in &pids {
-        end_group(*pid);
+    // A la vez: la espera es por corrida y no se suma.
+    let ending: Vec<_> = all.into_iter().map(|run| std::thread::spawn(move || end_run(run))).collect();
+    for thread in ending {
+        let _ = thread.join();
     }
-    pids.len()
 }
 
 /// Al cerrar la ventana: nada sigue tocando un servidor sin nadie mirando.

@@ -125,11 +125,9 @@ pub fn pick_server(servers: &Value, wanted: &str) -> Result<Value, String> {
 pub fn main(args: Vec<String>) -> i32 {
     crate::interrupt::watch();
     let result = run(args);
-    // Cortado: el código es el de la señal, pase lo que pase con lo demás.
-    let signal = crate::interrupt::signal();
-    if signal != 0 {
-        package::remove_own();
-        return 128 + signal;
+    // Cortado: se sale cuando no quede nada vivo, con el código de la señal.
+    if crate::interrupt::signal() != 0 {
+        crate::interrupt::wait_for_exit();
     }
     match result {
         Ok(code) => code,
