@@ -185,6 +185,52 @@ pub struct EffectiveConfig {
     #[serde(deserialize_with = "null_vec")]
     pub missing: Vec<String>,
     pub connection: ServerConnection,
+    /// El paquete fijado; sin él los playbooks salen de una carpeta.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package: Option<PinnedPackage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(default)]
+pub struct PinnedPackage {
+    pub id: String,
+    pub name: String,
+    pub seq: i64,
+    pub hash: String,
+}
+
+/// Lo que se elige de una versión de un paquete, sacado de su manifiesto.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(default)]
+pub struct PackagePlaybook {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub risk: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(default)]
+pub struct PackageVersion {
+    pub seq: i64,
+    pub note: String,
+    #[serde(deserialize_with = "null_vec")]
+    pub playbooks: Vec<PackagePlaybook>,
+}
+
+/// Un paquete de la organización. La lista trae `current`; uno solo, sus `versions`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(default)]
+pub struct ProvisioningPackage {
+    pub id: String,
+    pub name: String,
+    pub current: Option<PackageVersion>,
+    #[serde(deserialize_with = "null_vec")]
+    pub versions: Vec<PackageVersion>,
 }
 
 impl EffectiveConfig {
@@ -937,6 +983,11 @@ pub struct ProvisionState {
     /// Sin ella (un backend de antes, o un fallo), no se corre con config.
     pub effective: Option<EffectiveConfig>,
     pub templates: Vec<ServerTemplate>,
+    /// Los paquetes de la organización; `None` mientras no se han leído.
+    pub packages: Option<Vec<ProvisioningPackage>>,
+    pub packages_failed: bool,
+    /// El paquete que se mira, con sus versiones.
+    pub package: Option<ProvisioningPackage>,
     pub runs: Vec<ProvisionRun>,
     pub requests: Vec<ProvisioningRequest>,
     pub error: Option<String>,
@@ -956,6 +1007,21 @@ impl ProvisionState {
 
     pub fn request(&self, id: &str) -> Option<&ProvisioningRequest> {
         self.requests.iter().find(|r| r.id == id)
+    }
+
+    pub fn pinned(&self) -> Option<&PinnedPackage> {
+        self.effective.as_ref()?.package.as_ref()
+    }
+
+    /// Los playbooks de la versión **fijada**, no de la más nueva.
+    pub fn package_playbooks(&self) -> &[PackagePlaybook] {
+        let Some(pinned) = self.pinned() else { return &[] };
+        self.package
+            .as_ref()
+            .filter(|package| package.id == pinned.id)
+            .and_then(|package| package.versions.iter().find(|version| version.seq == pinned.seq))
+            .map(|version| version.playbooks.as_slice())
+            .unwrap_or_default()
     }
 
     /// El playbook elegido, o el primero.
@@ -1180,6 +1246,7 @@ impl Platform {
         let requests = tokio::spawn(async move { platform.reload_requests().await });
         let (config, templates) = (super::flatten(config.await), super::flatten(templates.await));
         let _ = (effective.await, runs.await, requests.await);
+        self.load_packages().await;
         let error = config.as_ref().err().or(templates.as_ref().err()).cloned();
         self.edit_provision(&server.id, |provision| {
             if let Ok(config) = config {
@@ -1199,6 +1266,56 @@ impl Platform {
         let answer = self.core.get::<Value>(&format!("/api/v1/servers/{}/config/effective", server.id)).await;
         let effective = answer.ok().filter(|value| value.get("connection").is_some()).and_then(|value| serde_json::from_value::<EffectiveConfig>(value).ok());
         self.edit_provision(&server.id, |provision| provision.effective = effective);
+    }
+
+    pub async fn load_packages(&self) {
+        let Some(server) = self.open() else { return };
+        let path = format!("/api/v1/organizations/{}/provisioning-packages", server.org_id);
+        let packages = self.core.get_list::<ProvisioningPackage>(&path).await;
+        self.edit_provision(&server.id, |provision| {
+            provision.packages_failed = packages.is_err();
+            if let Ok(packages) = packages {
+                provision.packages = Some(packages);
+            }
+        });
+        let pinned = self.state().provision.as_ref().and_then(|p| p.pinned().map(|pinned| pinned.id.clone()));
+        if let Some(id) = pinned {
+            self.open_package(&id).await;
+        }
+    }
+
+    /// Las versiones de un paquete, para elegir una.
+    pub async fn open_package(&self, package_id: &str) {
+        let Some(server) = self.open() else { return };
+        let path = format!("/api/v1/organizations/{}/provisioning-packages/{package_id}", server.org_id);
+        match self.core.get::<ProvisioningPackage>(&path).await {
+            Ok(package) => self.edit_provision(&server.id, |provision| provision.package = Some(package)),
+            Err(_) => self.edit_provision(&server.id, |provision| provision.packages_failed = true),
+        }
+    }
+
+    /// Fija una versión. Sólo viaja el paquete: el backend conserva lo demás.
+    pub async fn pin_package(&self, package_id: &str, seq: i64, note: &str) -> Result<(), ProvisionError> {
+        let server = self.admin_on_open()?;
+        self.put_config(&server, serde_json::json!({ "packageId": package_id, "packageSeq": seq, "note": note })).await
+    }
+
+    pub async fn unpin_package(&self, note: &str) -> Result<(), ProvisionError> {
+        let server = self.admin_on_open()?;
+        self.put_config(&server, serde_json::json!({ "packageId": "", "note": note })).await
+    }
+
+    /// Si la guía de esa pantalla ya le salió a quien mira, en esta máquina.
+    pub fn guide_seen(&self, guide: &str) -> bool {
+        self.core.inner.storage.get(&self.guide_key(guide)).is_some()
+    }
+
+    pub fn mark_guide_seen(&self, guide: &str) {
+        let _ = self.core.inner.storage.set(&self.guide_key(guide), "1");
+    }
+
+    fn guide_key(&self, guide: &str) -> String {
+        format!("guide-seen:{}:{guide}", self.me())
     }
 
     pub async fn reload_runs(&self) {

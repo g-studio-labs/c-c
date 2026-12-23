@@ -686,6 +686,8 @@ impl Render for ConfigPanel {
             )
             .child(secrets)
             .children(problem)
+            .when(!editable, |column| column.child(div().id("provision-config-readonly").leading_xs().text_color(cx.theme().muted_foreground).child(tr(cx, "common:provisionSource.adminOnly")).test_support()))
+            .when(editable && !self.busy && draft.is_ok() && !dirty, |column| column.child(div().id("provision-config-clean").leading_xs().text_color(cx.theme().muted_foreground).child(tr(cx, "common:serverConfig.nothingToSave")).test_support()))
             .when(editable, |column| {
                 column.child(
                     div()

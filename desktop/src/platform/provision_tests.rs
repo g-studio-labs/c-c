@@ -14,6 +14,10 @@ struct FakeEngine {
     runs: Mutex<Vec<(String, bool)>>,
     manifest: Mutex<Option<AnsibleManifest>>,
     manifest_reads: Mutex<usize>,
+    /// Con esto puesto, una ejecución se queda corriendo: su salida se guarda
+    /// sin cerrar (soltarla la daría por terminada).
+    hold: Mutex<bool>,
+    held: Mutex<Vec<EngineSink>>,
 }
 
 fn manifest() -> AnsibleManifest {
@@ -45,6 +49,10 @@ impl AnsibleEngine for FakeEngine {
     fn run_with_config(&self, _project_dir: &str, playbook_id: &str, _effective: &str, check: bool, sink: EngineSink) -> Result<String, String> {
         self.runs.lock().unwrap().push((playbook_id.to_string(), check));
         let id = playbook_id.to_string();
+        if *self.hold.lock().unwrap() {
+            self.held.lock().unwrap().push(sink);
+            return Ok(format!("run-{playbook_id}"));
+        }
         std::thread::spawn(move || {
             sink(EngineEvent::Line(format!("TASK [{id}]")));
             sink(EngineEvent::Line("PLAY RECAP *****".into()));
@@ -77,6 +85,17 @@ fn request_row(id: &str, risk: &str, status: &str, flags: serde_json::Value) -> 
 /// plantilla y una petición; la pestaña Provisioning abierta con ese papel y
 /// la carpeta del proyecto ya escrita.
 fn provision_as(role: &str, requests: serde_json::Value, cx: &mut TestAppContext) -> (FakeServer, AnyWindowHandle, Arc<FakeEngine>) {
+    let (server, window, engine) = open_provision(role, requests, true, |_| {}, cx);
+    wait_until(cx, "abre la pestaña", |cx| on_screen(window, "provision-project", cx));
+    click(window, "provision-project", cx);
+    type_text(window, "/home/ana/infra/ansible", cx);
+    cx.simulate_keystrokes(window, "enter");
+    wait_until(cx, "lee el manifiesto", |cx| on_screen(window, "provision-playbook-swarm", cx));
+    (server, window, engine)
+}
+
+/// La pestaña recién abierta. `seen`: si la guía ya salió antes (es modal).
+fn open_provision(role: &str, requests: serde_json::Value, seen: bool, extra: impl FnOnce(&FakeServer), cx: &mut TestAppContext) -> (FakeServer, AnyWindowHandle, Arc<FakeEngine>) {
     let engine = Arc::new(FakeEngine::default());
     let shared: Arc<dyn AnsibleEngine> = engine.clone();
     cx.update(|cx| cx.set_global(crate::platform::provision_engine::LocalEngine(shared)));
@@ -97,12 +116,11 @@ fn provision_as(role: &str, requests: serde_json::Value, cx: &mut TestAppContext
         { "id": "x1", "playbook": "swarm", "status": "succeeded", "startedAt": "2026-11-20T10:00:00Z", "configSeq": 3, "target": "pixel-vps", "startedByName": "Ana", "applied": { "vars": { "domain": "x.dev" }, "opRefs": {} } }
     ]))));
     server.mount(first("/api/v1/servers/s1/provisioning-requests", ok(requests)));
+    extra(&server);
+    if seen {
+        cx.update(|cx| Backend::core(cx).platform().mark_guide_seen("provision"));
+    }
     click(window, "server-tab-provision", cx);
-    wait_until(cx, "abre la pestaña", |cx| on_screen(window, "provision-project", cx));
-    click(window, "provision-project", cx);
-    type_text(window, "/home/ana/infra/ansible", cx);
-    cx.simulate_keystrokes(window, "enter");
-    wait_until(cx, "lee el manifiesto", |cx| on_screen(window, "provision-playbook-swarm", cx));
     (server, window, engine)
 }
 
@@ -178,6 +196,7 @@ fn an_admin_approves_a_destructive_only_with_the_exact_name(cx: &mut TestAppCont
             .respond_with(ok(approved)),
     );
     wait_until(cx, "llega la bandeja", |cx| on_screen(window, "request-approve-r1", cx));
+    reveal(window, "server-body", "request-approve-r1", cx);
     click(window, "request-approve-r1", cx);
     assert!(cx.pending_prompt().is_none(), "se pudo aprobar sin nombre ni bandera");
 
@@ -445,5 +464,90 @@ fn run_now_re_reads_manifest_and_separates_missing_playbook_from_risk_change(cx:
     );
     assert_eq!(risk_msg, expected_risk);
     assert_ne!(missing_msg, risk_msg);
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
+/// Roturas que atrapa: que la guía no salga la primera vez, que vuelva a salir
+/// sola, que Escape no la quite, que no se pueda reabrir, o que el recorrido
+/// señale un control que no está (aquí no hay peticiones).
+#[gpui_kit::test]
+fn the_guide_shows_once_and_its_tour_only_points_at_what_is_there(cx: &mut TestAppContext) {
+    let (_server, window, _) = open_provision("member", json!([]), false, |_| {}, cx);
+    wait_until(cx, "sale sola", |cx| on_screen(window, "guide-slides", cx));
+    assert!(cx.update(|cx| Backend::core(cx).platform().guide_seen("provision")), "no se apuntó al salir");
+    cx.simulate_keystrokes(window, "escape");
+    wait_until(cx, "Escape la quita", |cx| !on_screen(window, "guide-slides", cx));
+
+    click(window, "server-tab-overview", cx);
+    click(window, "server-tab-provision", cx);
+    wait_until(cx, "vuelve a la pestaña", |cx| on_screen(window, "guide-open", cx));
+    cx.run_until_parked();
+    assert!(!on_screen(window, "guide-slides", cx), "volvió a salir sola");
+
+    click(window, "guide-open", cx);
+    for _ in 0..5 {
+        click(window, "guide-next", cx);
+    }
+    wait_until(cx, "empieza el recorrido", |cx| on_screen(window, "guide-card", cx));
+    // Sin carpeta no hay botón de ensayar, y sin peticiones no hay bandeja.
+    assert_eq!(label(window, "guide-step", cx), "Paso 1 de 5");
+    click(window, "guide-skip", cx);
+    wait_until(cx, "se cierra", |cx| !on_screen(window, "guide-card", cx));
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
+/// Rotura que atrapa: ofrecer o dejar la guía encima de una corrida.
+#[gpui_kit::test]
+fn the_guide_stays_out_of_the_way_of_a_run(cx: &mut TestAppContext) {
+    let (server, window, engine) = provision_as("member", json!([]), cx);
+    server.mount(Mock::given(method("POST")).and(path("/api/v1/servers/s1/provisioning-requests")).respond_with(ok(request_row("r9", "change", "checking", json!([])))));
+    *engine.hold.lock().unwrap() = true;
+    wait_until(cx, "lo que falta se calculó", |cx| on_screen(window, "provision-with-config", cx));
+    click(window, "provision-run", cx);
+    cx.simulate_prompt_answer("Ensayar");
+    wait_until(cx, "corre", |cx| on_screen(window, "guide-blocked", cx));
+    click(window, "guide-open", cx);
+    cx.run_until_parked();
+    assert!(!on_screen(window, "guide-slides", cx), "la guía se abrió sobre la corrida");
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
+/// El servidor con `infra` v2 fijado y una v3 publicada después.
+fn pinned_package(server: &FakeServer) {
+    let first = |route: &str, answer: wiremock::ResponseTemplate| Mock::given(method("GET")).and(path(route.to_string())).respond_with(answer).with_priority(1);
+    let playbook = |id: &str| json!({ "id": id, "name": id, "risk": "read" });
+    server.mount(first("/api/v1/servers/s1/config/effective", ok(json!({
+        "serverId": "s1", "configSeq": 4, "connection": { "name": "pixel-vps", "host": "h", "sshPort": 22, "sshUser": "deploy" },
+        "package": { "id": "p1", "name": "infra", "seq": 2, "hash": "h2" }
+    }))));
+    server.mount(first("/api/v1/organizations/o1/provisioning-packages", ok(json!([{ "id": "p1", "name": "infra", "current": { "seq": 3 } }]))));
+    server.mount(first("/api/v1/organizations/o1/provisioning-packages/p1", ok(json!({ "id": "p1", "name": "infra", "versions": [
+        { "seq": 3, "playbooks": [playbook("newer")] }, { "seq": 2, "playbooks": [playbook("base")] }
+    ] }))));
+}
+
+/// Roturas que atrapa: ofrecer los playbooks de la última versión en vez de la
+/// fijada, dejar ensayar la carpeta sobre un paquete, o quitar el paquete sin
+/// preguntar o mandando algo más que el paquete vacío.
+#[gpui_kit::test]
+fn a_pinned_package_offers_its_version_and_leaves_only_on_confirmation(cx: &mut TestAppContext) {
+    let (server, window, engine) = open_provision("admin", json!([]), true, pinned_package, cx);
+    server.mount(Mock::given(method("PUT")).and(path("/api/v1/servers/s1/config")).respond_with(ok(json!({}))));
+    wait_until(cx, "lee el paquete", |cx| on_screen(window, "provision-playbook-base", cx));
+    assert!(!on_screen(window, "provision-playbook-newer", cx));
+    assert!(!on_screen(window, "provision-project", cx), "con paquete no hay carpeta");
+    assert!(on_screen(window, "provision-newer", cx));
+    assert!(on_screen(window, "provision-why", cx), "apagado sin decir por qué");
+    click(window, "provision-run", cx);
+    assert!(cx.pending_prompt().is_none() && engine.runs.lock().unwrap().is_empty());
+
+    click(window, "provision-unpin", cx);
+    cx.simulate_prompt_answer("Cancelar");
+    cx.run_until_parked();
+    assert!(writes(&server).is_empty(), "quitó el paquete al cancelar");
+    click(window, "provision-unpin", cx);
+    cx.simulate_prompt_answer("Quitar el paquete");
+    wait_until(cx, "guarda", |_| !writes(&server).is_empty());
+    assert_eq!(writes(&server)[0].2, Some(json!({ "packageId": "", "note": "Sin paquete" })));
     cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
 }

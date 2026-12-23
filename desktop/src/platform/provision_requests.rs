@@ -322,6 +322,10 @@ impl RequestsPanel {
             let block = |id: String, text: &str| div().id(SharedString::from(id)).w_full().min_w_0().overflow_x_scroll().p_2().rounded(px(4.)).bg(theme.muted).font_family(mono.clone()).text_xs().children(text.lines().map(|line| div().whitespace_nowrap().child(line.to_string())).collect::<Vec<_>>()).test_support();
             column = column
                 .child(div().id(SharedString::from(format!("request-check-{id}"))).text_xs().text_color(muted).child(summary).test_support())
+                .when(awaiting && check.changed > 0, |c| {
+                    let text = cac_core::text_with(locale(cx), "common:provisionRequests.changedHelp", &[("count", &check.changed.to_string())]);
+                    c.child(div().id(SharedString::from(format!("request-changed-{id}"))).aria_label(text.clone()).text_xs().child(text).test_support())
+                })
                 .child(div().flex().flex_col().gap_1().children(failures.collect::<Vec<_>>()))
                 .child(div().flex().flex_col().children(tasks.collect::<Vec<_>>()))
                 .when(!check.diff.is_empty(), |c| c.child(toggle("diff", diff_open, "common:provisionRequests.showDiff", "common:provisionRequests.hideDiff", cx)).when(diff_open, |c| c.child(block(format!("request-diff-text-{id}"), &check.diff))))
@@ -332,6 +336,9 @@ impl RequestsPanel {
         }
         if awaiting && !provision.permissions.decide {
             column = column.child(div().id(SharedString::from(format!("request-admin-decides-{id}"))).text_xs().text_color(muted).child(tr(cx, "common:provisionRequests.adminDecides")).test_support());
+        }
+        if request.status == "expired" {
+            column = column.child(div().id(SharedString::from(format!("request-expired-{id}"))).text_xs().text_color(muted).child(tr(cx, "common:provisionRequests.expiredHelp")).test_support());
         }
         if request.status == "approved" {
             let command = grant_command(&server.name, &request.id, &provision.project_dir);
@@ -455,6 +462,9 @@ impl RequestsPanel {
                     .child(Button::new(SharedString::from(format!("request-approve-{id}"))).primary().xsmall().label(tr(cx, "common:provisionRequests.approve")).disabled(!ready).on_click(cx.listener(move |this, _, window, cx| this.approve(&approving, &server_copy, window, cx))))
                     .child(Button::new(SharedString::from(format!("request-reject-{id}"))).outline().xsmall().label(tr(cx, "common:provisionRequests.reject")).disabled(self.busy).on_click(cx.listener(move |this, _, _, cx| this.reject(&rejecting, cx)))),
             )
+            .when(!can_approve(request, &server.name, &typed, decision.acknowledged), |column| {
+                column.child(div().id(SharedString::from(format!("request-why-{id}"))).text_xs().text_color(cx.theme().muted_foreground).child(tr(cx, "common:provisionRequests.approveBlocked")).test_support())
+            })
             .into_any_element()
     }
 }
@@ -471,7 +481,8 @@ impl Render for RequestsPanel {
         let v2 = project.and_then(|p| p.manifest.as_ref()).is_some_and(|m| m.is_v2());
         let has_ansible = project.and_then(|p| p.tools.as_ref()).is_some_and(|t| t.ansible_playbook.is_some());
         let busy = state.provision_output.as_ref().is_some_and(|out| out.running);
-        let blocker = run_blocker(provision.permissions.run, v2, has_ansible, busy);
+        // Desde un paquete todavía no se corre aquí.
+        let blocker = if provision.pinned().is_some() { Some("common:provisionSource.cannotRun") } else { run_blocker(provision.permissions.run, v2, has_ansible, busy) };
         let (shown, hidden) = visible_requests(&provision.requests, self.show_all);
         let rows: Vec<AnyElement> = shown.iter().map(|request| self.row(request, &provision, &server, blocker, window, cx)).collect();
         let theme = cx.theme();
