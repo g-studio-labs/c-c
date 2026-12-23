@@ -24,6 +24,8 @@ func InitRoutes(db *gorm.DB) *chi.Mux {
 	r.Use(ProxyHostOnly)
 	r.Use(StrictTransport)
 
+	mountAssetLinks(r)
+
 	// One hub for the whole process: reports and tasks both broadcast on it, and
 	// a single SSE connection per client carries everything.
 	hub := events.NewHub()
