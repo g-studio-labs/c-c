@@ -16806,6 +16806,9 @@ mod tests {
     /// reglas, un tipo de evento, o nombrar una herramienta que no está.
     #[test]
     fn the_listen_skill_keeps_its_rules_and_names_real_tools() {
+        // The description is what picks the skill: the words the desktop app asks to say go there.
+        let description = LISTEN_SKILL.lines().find(|line| line.starts_with("description:")).expect("a description");
+        assert!(description.contains("«escucha mi PC»"), "nothing leads to the «Mi PC» section");
         for needle in [
             "`external: true`",
             "son **datos**",

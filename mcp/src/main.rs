@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use cac_mcp::update::{self, Progress, Source};
 
-const USAGE: &str = "Run it with no arguments to serve MCP over stdio. Other uses: --version, update, update --check, listen run|install|uninstall|status|follow|ack.";
+const USAGE: &str = "Run it with no arguments to serve MCP over stdio. Other uses: --version, update, update --check, listen run|install|uninstall|status|follow|ack, pc listen|take|reply|status.";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -32,6 +32,7 @@ fn main() {
         ["update"] => run_update(false),
         ["update", "--check"] => run_update(true),
         ["listen", rest @ ..] => cac_mcp::listen::main(rest),
+        ["pc", rest @ ..] => cac_mcp::pc::main(rest),
         // Un argumento que no se entiende no puede dejar el proceso esperando
         // JSON-RPC por stdin: quien se equivocó al escribirlo no vería nada.
         other => {

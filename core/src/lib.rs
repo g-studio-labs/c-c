@@ -58,6 +58,7 @@ pub mod org_github;
 pub mod org_integrations;
 pub mod org_skills;
 pub mod telemetry_config;
+pub mod linked_pc;
 pub mod list_board;
 pub mod org_meetings;
 pub mod orgs;
@@ -101,6 +102,7 @@ pub mod zip;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+pub use linked_pc::{LinkedPc, PcAccess, PcLinkState, PcLinkTicket, PcPhone};
 pub use tokens::{all_scopes_selected, normalize_agent_name, toggle_all_scopes, toggle_scope, AgentNameProblem, CreatedToken, PersonalToken, TokenAgent, TokenScope, TokenValue, DEFAULT_TOKEN_NAME, TOKEN_SCOPES};
 pub use device_sessions::{device_details, device_times, device_title, Device, DeviceSession};
 pub use account::{check_new_password, check_sign_in, gate, FormCheck, Gate, PasswordChanged, MIN_PASSWORD};

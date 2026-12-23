@@ -1,6 +1,6 @@
 [package]
 name = "cac-desktop"
-version = "0.1.22"
+version = "0.1.23"
 license = "AGPL-3.0-or-later"
 description = "cac de escritorio, nativo: la interfaz en GPUI sobre cac-core"
 edition = "2021"
@@ -26,6 +26,8 @@ cac-ops = { path = "../ops" }
 # Los diagramas mermaid de los docs, dibujados aquí dentro como PNG
 # (command-and-control-573).
 cac-diagram = { path = "../diagram" }
+# The QR of «Conectar esta PC» (command-and-control-738): only the matrix, painted here.
+qrcode = { version = "0.14", default-features = false }
 # GPUI y sus componentes. Versión **exacta**: cada release puede cambiar la API
 # de GPUI por debajo (su propio manifiesto lo avisa), así que subirla es una
 # tarea aparte, no algo que pasa con un `cargo update`.

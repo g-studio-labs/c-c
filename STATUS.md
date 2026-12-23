@@ -13,6 +13,13 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**22-dic, «Mi PC» desde la computadora** (command-and-control-738): el
+escritorio tiene «Conectar esta PC» (QR, confirmar el teléfono, quitarlo,
+desconectar) y `cac-mcp pc listen|take|reply|status` recibe y contesta. Sale con
+el escritorio 0.1.23 y el MCP 1.51.0, sin publicar. El 0.1.23 no se publica
+hasta que «Dispositivos» (#187) esté en producción y `/api/v1/auth/sessions`
+conteste 401: antes, un teléfono quitado sigue entrando hasta 60 min.
+
 **22-dic, «Dispositivos»** (command-and-control-743/744, en PR, sin fusionar):
 ver dónde está abierta la cuenta y cerrar una sesión o las demás, en la web y en
 la nativa. Cerrar tiene efecto en la siguiente petición. Migración: tabla

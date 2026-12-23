@@ -1759,6 +1759,13 @@
     "removeZip": "Quitar ZIP"
   },
   "pc": {
+    "why": "Sirve para escribirle desde tu teléfono a las sesiones de Claude de esta computadora.",
+    "loading": "Comprobando si esta computadora ya está conectada…",
+    "checkFailed": "No se pudo comprobar si esta computadora ya está conectada.",
+    "retry": "Reintentar",
+    "working": "Un momento: esperando respuesta de cac.",
+    "waitingPhone": "Aceptado. Esperando a que el teléfono entre…",
+    "offline": "No hay respuesta de cac. Se vuelve a intentar.",
     "title": "Mi PC",
     "none": "Ninguna computadora conectada. Conéctala desde cac en tu computadora.",
     "listening": "Escuchando: {{sessions}}",
