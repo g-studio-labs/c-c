@@ -44,3 +44,6 @@ image = "0.25"
 webp = "0.3"
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4", "v7"] }
+
+[dev-dependencies]
+minijinja = "2"

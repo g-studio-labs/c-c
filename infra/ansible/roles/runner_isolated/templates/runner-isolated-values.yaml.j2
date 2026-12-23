@@ -1,6 +1,6 @@
 # {{ ansible_managed }}
 # Runner scale set de otra org, sin Docker (ver roles/runner_isolated). Los
-# workflows lo usan con `runs-on: {{ runner_isolated_name }}`.
+# workflows lo usan con `runs-on: {{ lane.name }}`.
 githubConfigUrl: "{{ runner_isolated_github_config_url }}"
 githubConfigSecret: arc-github
 
@@ -8,9 +8,9 @@ controllerServiceAccount:
   namespace: arc-systems
   name: arc-gha-rs-controller
 
-runnerScaleSetName: "{{ runner_isolated_name }}"
+runnerScaleSetName: "{{ lane.name }}"
 minRunners: 0
-maxRunners: {{ runner_isolated_max }}
+maxRunners: {{ lane.max }}
 
 # Un job con `container:` o `services:` corre en un pod aparte que crea el hook
 # de ARC, sin privilegios; el chart le da a la cuenta del runner un Role SÓLO
@@ -27,6 +27,9 @@ containerMode:
 
 template:
   spec:
+    # Below everything else on the node and never preempts: when cac needs
+    # room, a CI pod is what goes.
+    priorityClassName: build-low
     containers:
       - name: runner
         image: "{{ runner_image }}"
@@ -36,8 +39,28 @@ template:
           # privilegiado; exigirlo obligaría a reescribir cada job sencillo.
           - name: ACTIONS_RUNNER_REQUIRE_JOB_CONTAINER
             value: "false"
+          - name: ACTIONS_RUNNER_CONTAINER_HOOK_TEMPLATE
+            value: /home/runner/hook-template/job.yaml
+          # With nodeName set (the hook's default) a job pod skips the
+          # scheduler: on a full node the kubelet refuses it and the job fails.
+          # Through the scheduler it waits Pending, pinned to the runner's node.
+          - name: ACTIONS_RUNNER_USE_KUBE_SCHEDULER
+            value: "true"
+          - name: ACTIONS_RUNNER_PREPARE_JOB_TIMEOUT_SECONDS
+            value: "1800"
+        volumeMounts:
+          - name: hook-template
+            mountPath: /home/runner/hook-template
+            readOnly: true
         resources:
           # Reserva, no tope: si la CPU está libre la usa entera. Lo que se
           # reserva aquí se le quita a cac para desplegar (gstd: 12 CPU).
-          requests: {cpu: 500m, memory: 2Gi}
-          limits: {memory: 6Gi}
+          requests:
+            cpu: "{{ (lane.cpu | float * 1000) | int }}m"
+            memory: "{{ (lane.memory_gi | float * 1024) | int }}Mi"
+          limits:
+            memory: "{{ (lane.memory_limit_gi | float * 1024) | int }}Mi"
+    volumes:
+      - name: hook-template
+        configMap:
+          name: hook-template
