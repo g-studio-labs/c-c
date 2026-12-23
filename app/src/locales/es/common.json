@@ -996,13 +996,13 @@
     "rehearse": "Ensayar",
     "rehearseTemplate": "Ensayar la plantilla",
     "rehearseTitle": "¿Ensayar «{{playbook}}» en {{server}}?",
-    "rehearseBody": "Corre {{files}} con --check --diff y la versión {{seq}} de la config: no cambia nada en el servidor. Queda una petición por playbook con lo que cambiaría y sus banderas; la aprueba un admin abajo y después se corre desde aquí o desde la terminal.",
+    "rehearseBody": "Prueba {{files}} con la versión {{seq}} de la configuración, sin cambiar nada en el servidor. Queda un pedido por playbook con lo que cambiaría y sus avisos; lo aprueba un admin abajo y después se corre desde aquí o desde la terminal.",
     "rehearsed": "Ensayo enviado a cac: revisa la petición abajo",
     "rehearseCancelled": "Se canceló el ensayo",
     "noRisk": "«{{id}}» no declara su riesgo en cac.playbooks.yml",
     "playbookNotInManifest": "«{{playbook}}» no está en el manifiesto de tu carpeta (¿falta un git pull?).",
     "riskChanged": "«{{playbook}}» ya no tiene en el manifiesto el riesgo con el que se aprobó: hay que pedirlo otra vez.",
-    "confirmGrant": "Corre con la autorización aprobada y la versión {{seq}} de la config, y después su verificación ({{verify}}). Los secretos se leen de 1Password aquí; en cac queda lo aplicado, nunca un valor.",
+    "confirmGrant": "Corre con la aprobación ya dada y la versión {{seq}} de la configuración, y después su verificación ({{verify}}). Los secretos se leen de 1Password en esta computadora; en cac queda lo aplicado, nunca un valor.",
     "confirmVerifyOnly": "«{{playbook}}» ya se aplicó; esto corre sólo su verificación. Es de lectura: no cambia nada en el servidor.",
     "project": "Proyecto de Ansible",
     "pick": "Elegir carpeta",
@@ -1059,7 +1059,9 @@
       "vars": "Falta llenar: {{names}}",
       "extra": "Revisa las variables extra.",
       "sudo": "Falta la contraseña de sudo."
-    }
+    },
+    "rehearsing": "Ensayando…",
+    "notAFolder": "{{path}} no es una carpeta."
   },
   "provisionRequests": {
     "title": "Peticiones de ejecución",
@@ -1114,13 +1116,13 @@
     "failures": "Qué falló",
     "showLog": "Ver el final de la salida",
     "hideLog": "Ocultar la salida",
-    "acknowledge": "Vi las banderas rojas y apruebo igual",
+    "acknowledge": "Vi los avisos rojos y apruebo igual",
     "typeServer": "Escribe «{{name}}» para confirmar",
     "note": "Nota (opcional)",
     "approve": "Aprobar",
     "reject": "Rechazar",
     "approveTitle": "¿Aprobar {{playbook}} en {{server}}?",
-    "approveBody": "Se autoriza una sola ejecución con la config v{{seq}}, durante {{minutes}} minutos, y después su verificación.",
+    "approveBody": "Se autoriza una sola ejecución con la versión {{seq}} de la configuración, durante {{minutes}} minutos, y después su verificación.",
     "approved": "Aprobada",
     "rejected": "Rechazada",
     "adminDecides": "La aprueba o rechaza un admin de la organización.",
@@ -1141,7 +1143,7 @@
     "runVerify": "Correr la verificación",
     "rollbackHint": "Rollback propuesto: {{rollback}}. Es otra petición; no corre solo.",
     "decisionNote": "{{name}}: {{note}}",
-    "changedHelp": "El ensayo dice que cambiaría {{count}} cosas. Todavía no cambió nada.",
+    "changedHelp": "El ensayo encontró cambios: {{count}}. Todavía no cambió nada.",
     "approveBlocked": "Para aprobar, marca que viste los avisos rojos o escribe el nombre del servidor.",
     "expiredHelp": "La autorización venció. Ensaya otra vez para pedir una nueva."
   },
@@ -1214,7 +1216,10 @@
     "restoreBody": "Se guarda como versión nueva lo que decía la {{seq}}. Ninguna se borra.",
     "restoredNote": "Restaurada la v{{seq}}",
     "cancel": "Cancelar",
-    "nothingToSave": "No hay cambios que guardar."
+    "nothingToSave": "No hay cambios que guardar.",
+    "required": "Obligatoria",
+    "optional": "Opcional",
+    "byDefault": "por omisión: {{value}}"
   },
   "secrets": {
     "title": "Secrets en el servidor (1Password)",
@@ -1920,8 +1925,8 @@
       "body": "El pedido dice qué tarea falló y por qué. Corrige la causa y vuelve a ensayar.\nDeshacer es otro pedido que alguien aprueba: nunca corre solo."
     },
     "phone": {
-      "title": "En el teléfono se revisa, no se corre",
-      "body": "Aquí puedes ver los pedidos, lo que cambió el ensayo y el historial.\nEnsayar y correr se hace desde la computadora."
+      "title": "Con la pantalla angosta, a revisar",
+      "body": "Aquí la guía enseña a revisar: los pedidos, lo que cambiaría el ensayo y el historial.\nCómo ensayar y correr se explica en una ventana ancha de la computadora."
     },
     "phoneApprove": {
       "title": "Aprobar desde aquí",
@@ -1991,9 +1996,15 @@
     "folderLead": "Escribe la ruta y pulsa Enter, o búscala.",
     "noPlaybooks": "No se pudieron leer los playbooks de esta versión.",
     "choosePlaybooks": "Elige un paquete o una carpeta para ver sus playbooks.",
-    "useFolder": "Usar una carpeta de esta computadora (avanzado)",
     "prepares": "Antes de correr, esta computadora baja la versión fijada e instala sus dependencias (hace falta Python 3). Puede tardar unos minutos.",
     "byToken": "Esta versión la publicó un agente o una terminal, no una persona desde la app.",
-    "approvedOther": "Lo aprobado no es el paquete de esa configuración: pide de nuevo."
+    "approvedOther": "Lo aprobado no es el paquete de esa configuración: pide de nuevo.",
+    "preparing": "Preparando el paquete…",
+    "preparingOutput": "Bajando el paquete e instalando sus dependencias. El servidor todavía no se toca.",
+    "prepareCancelled": "Cancelado: no se corrió nada.",
+    "loadingVersions": "Leyendo la versión…",
+    "manifestFailed": "No se pudieron leer las variables de esta versión.",
+    "copyChanged": "La copia del paquete no es lo publicado: no corrió nada.",
+    "useFolder": "Usar una carpeta de esta computadora (avanzado)"
   }
 }

@@ -43,13 +43,13 @@ pub struct ProvisionView {
     /// Para qué playbook, versión de la config y carpeta se calculó lo que
     /// falta: si cambia cualquiera, se vuelve a calcular.
     gaps_for: Option<(String, i64, String)>,
+    /// Lo mismo para la versión fijada de un paquete: su hash y la config.
+    declared_for: Option<(String, i64)>,
     /// Cómo acabó lo último que se pidió: la frase y si falló.
     line: Option<(String, bool)>,
     /// La ejecución del historial cuya config aplicada se mira.
     open_run: Option<String>,
     logs: LogBox,
-    /// La salida de ejemplo de la guía no comparte desplazamiento con la de verdad.
-    example_logs: LogBox,
     /// La config del servidor y la bandeja de peticiones, del servidor de
     /// esta vista (`servers.rs` la rehace al cambiar de servidor).
     config: Option<Entity<ConfigPanel>>,
@@ -93,13 +93,13 @@ impl ProvisionView {
             vars_of: None,
             project_shown: None,
             gaps_for: None,
+            declared_for: None,
             line: None,
             open_run: None,
             logs: LogBox::new(),
             config: None,
             requests: None,
             guide: guide_with_examples(cx),
-            example_logs: LogBox::new(),
             folder_open: None,
             chosen_package: None,
             chosen_seq: None,
@@ -108,7 +108,11 @@ impl ProvisionView {
     }
 
     fn project_typed(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let typed = self.project.read(cx).value().trim().to_string();
+        let mut typed = self.project.read(cx).value().trim().to_string();
+        // El motor no expande `~`, y es lo que propone el propio campo.
+        if let (Some(rest), Ok(home)) = (typed.strip_prefix("~/"), std::env::var("HOME")) {
+            typed = format!("{}/{rest}", home.trim_end_matches('/'));
+        }
         let current = Backend::snapshot(cx).read(cx).platform.provision.as_ref().map(|p| p.project_dir.clone());
         if current.as_deref() != Some(typed.as_str()) {
             self.use_project(typed, cx);
@@ -366,7 +370,7 @@ impl ProvisionView {
             let versions = package.versions.iter().map(|version| {
                 let number = version.seq;
                 let label = [format!("v{number}"), if Some(number) == latest { tr(cx, "common:provisionSource.latest") } else { String::new() }, version.note.clone()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
-                chip(format!("provision-version-{number}"), label, Some(number) == seq)
+                chip(format!("provision-package-version-{number}"), label, Some(number) == seq)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.chosen_seq = Some(number);
                         cx.notify();
@@ -443,21 +447,72 @@ impl ProvisionView {
         }
         let output = state.provision_output.as_ref().filter(|out| out.server_id == server.id);
         let busy = state.provision_output.as_ref().is_some_and(|out| out.running);
-        let why = if !provision.permissions.run {
-            Some("common:provisionSource.adminOnly")
+        let loading = provision.package_playbooks().is_empty()
+            && !provision.packages_failed
+            && !provision.package.as_ref().zip(provision.pinned()).is_some_and(|(package, pinned)| package.id == pinned.id);
+        let declared = provision.declared.as_ref().filter(|d| provision.pinned().is_some_and(|p| p.hash == d.hash));
+        let language = locale(cx);
+        // Lo que le impide correr esos playbooks, además de lo del botón.
+        let package_why = |ids: &[String]| -> Option<String> {
+            let gaps = |pick: fn(&cac_core::PlanGaps) -> &Vec<String>| {
+                let mut names: Vec<String> = Vec::new();
+                for name in ids.iter().filter_map(|id| declared?.gaps.get(id)).flat_map(pick) {
+                    if !names.contains(name) {
+                        names.push(name.clone());
+                    }
+                }
+                names.join(", ")
+            };
+            if declared.is_some_and(|d| d.failed) {
+                return Some(cac_core::text(language, "common:provisionSource.manifestFailed"));
+            }
+            let missing = [("common:provision.missingVars", gaps(|g| &g.vars)), ("common:provision.missingSecrets", gaps(|g| &g.secrets))]
+                .into_iter()
+                .filter(|(_, names)| !names.is_empty())
+                .map(|(key, names)| cac_core::text_with(language, key, &[("names", &names)]))
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !missing.is_empty() {
+                Some(missing)
+            } else if !provision.effective.as_ref().is_some_and(|e| e.config_seq > 0) {
+                Some(cac_core::text(language, "common:provision.why.noConfig"))
+            } else {
+                declared.is_none().then(|| cac_core::text(language, "common:provision.why.checking"))
+            }
+        };
+        let blocked = if !provision.permissions.run {
+            Some(tr(cx, "common:provisionSource.adminOnly"))
+        } else if loading {
+            Some(tr(cx, "common:provisionSource.loadingVersions"))
         } else if chosen.is_none() {
-            Some("common:provisionSource.noPlaybooks")
+            Some(tr(cx, "common:provisionSource.noPlaybooks"))
         } else if busy {
-            Some("common:provision.why.busy")
-        } else if !provision.effective.as_ref().is_some_and(|e| e.config_seq > 0) {
-            Some("common:provision.why.noConfig")
+            Some(tr(cx, "common:provision.why.busy"))
         } else {
             None
         };
-        let text = tr(cx, why.unwrap_or("common:provisionSource.prepares"));
+        let why = blocked.clone().or_else(|| chosen.and_then(|p| package_why(std::slice::from_ref(&p.id))));
+        let template = provision.effective.as_ref().map(|e| e.playbooks.clone()).unwrap_or_default();
+        let template_why = blocked.or_else(|| package_why(&template));
+        let text = why.clone().unwrap_or_else(|| tr(cx, "common:provisionSource.prepares"));
         let id = chosen.map(|playbook| playbook.id.clone());
         let (run_server, run_provision) = (server.clone(), provision.clone());
-        let label = tr(cx, if busy { "common:provision.running" } else { "common:provision.rehearse" });
+        let rehearsing = state.provision_output.as_ref().is_some_and(|out| out.running && out.kind == cac_core::RunKind::Rehearse);
+        let label = tr(cx, if rehearsing { "common:provision.rehearsing" } else if busy { "common:provision.running" } else { "common:provision.rehearse" });
+        let whole = (template.len() > 1).then(|| {
+            let (server, provision, ids) = (server.clone(), provision.clone(), template.clone());
+            Button::new("provision-rehearse-template").outline().small().label(tr(cx, "common:provision.rehearseTemplate")).disabled(template_why.is_some()).on_click(cx.listener(move |this, _, window, cx| {
+                this.rehearse(&server, &provision, ids.clone(), window, cx);
+            }))
+        });
+        let retry = (provision.packages_failed || declared.is_some_and(|d| d.failed)).then(|| {
+            Button::new("provision-package-retry").outline().small().label(tr(cx, "common:provisionSource.retry")).on_click(cx.listener(|this, _, _, cx| {
+                this.declared_for = None;
+                let engine = engine(cx);
+                Backend::run(cx, |core| async move { core.platform().retry_package(engine).await });
+                cx.notify();
+            }))
+        });
         let cancel = output.is_some_and(|out| out.cancellable).then(|| {
             Button::new("provision-cancel").danger().small().label(tr(cx, "common:provision.cancel")).on_click(cx.listener(|_, _, _, cx| {
                 let engine = engine(cx);
@@ -471,11 +526,13 @@ impl ProvisionView {
                 .flex()
                 .flex_col()
                 .gap_1()
+                .children(retry)
                 .child(rehearse_button(label).disabled(why.is_some()).on_click(cx.listener(move |this, _, window, cx| {
                     if let Some(id) = &id {
                         this.rehearse(&run_server, &run_provision, vec![id.clone()], window, cx);
                     }
                 })))
+                .children(whole)
                 .children(cancel)
                 .child(div().id("provision-why").aria_label(text.clone()).leading_xs().text_color(muted).child(text).test_support()),
         ));
@@ -718,7 +775,7 @@ impl ProvisionView {
             .into_any_element()
     }
 
-    fn output(&self, server: &Server, state: &PlatformState, logs: &LogBox, cx: &mut Context<Self>) -> AnyElement {
+    fn output(&self, server: &Server, state: &PlatformState, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (danger, mono) = (theme.danger, theme.mono_font_family.clone());
         let output = state.provision_output.as_ref().filter(|out| out.server_id == server.id);
@@ -739,7 +796,7 @@ impl ProvisionView {
             .gap_1()
             .child(div().flex().items_center().gap_2().child(div().font_weight(FontWeight::MEDIUM).leading_sm().child(tr(cx, "common:provision.output"))).children(ended))
             .children(error)
-            .child(logs.render("provision-output", &lines, tr(cx, "common:provision.noOutput"), mono))
+            .child(self.logs.render("provision-output", &lines, tr(cx, "common:provision.noOutput"), mono))
             .into_any_element()
     }
 
@@ -920,6 +977,12 @@ impl Render for ProvisionView {
             let engine = engine(cx);
             Backend::run(cx, move |core| async move { core.platform().refresh_gaps(engine).await });
         }
+        let declared = provision.pinned().zip(provision.effective.as_ref()).map(|(p, e)| (p.hash.clone(), e.config_seq));
+        if declared.is_some() && self.declared_for != declared {
+            self.declared_for = declared;
+            let engine = engine(cx);
+            Backend::run(cx, move |core| async move { core.platform().load_declared(engine).await });
+        }
         let line = self.line.clone().map(|(phrase, failed)| div().id("provision-line").aria_label(phrase.clone()).leading_xs().text_color(if failed { danger } else { muted }).child(phrase).test_support());
         let error = provision.error.clone().map(|error| div().id("provision-error").leading_xs().text_color(danger).child(error).test_support());
         let busy = state.provision_output.as_ref().is_some_and(|out| out.running);
@@ -950,7 +1013,7 @@ impl Render for ProvisionView {
             .child(target(&targets, "playbook", playbook))
             .children(line)
             .child(target(&targets, "config", config));
-        let output = self.output(&server, &state, &self.logs, cx);
+        let output = self.output(&server, &state, cx);
         let history = self.history(&provision, cx);
         let right = div().flex_1().min_w_0().flex().flex_col().gap_4().child(target(&targets, "output", output)).child(target(&targets, "requests", requests)).child(target(&targets, "history", history));
         div().id("server-provision").flex().flex_col().gap_3().child(self.guide.clone()).children(error).child(div().flex().items_start().gap_4().child(left).child(right)).test_support().into_any_element()

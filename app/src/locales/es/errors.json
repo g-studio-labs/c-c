@@ -417,5 +417,6 @@
   "passkey-none": "Todavía no tienes passkeys; usa tu contraseña.",
   "passkey-not-found": "Esa passkey ya no existe.",
   "passkey-error": "Falló el pedido de la passkey.",
-  "reauth-failed": "No se pudo confirmar que eres tú. Revisa la contraseña o la passkey."
+  "reauth-failed": "No se pudo confirmar que eres tú. Revisa la contraseña o la passkey.",
+  "package-mismatch": "El ensayo no es del paquete que fija la configuración: ensaya de nuevo."
 }

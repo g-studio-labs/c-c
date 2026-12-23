@@ -237,7 +237,7 @@ impl RequestsPanel {
         });
     }
 
-    pub(super) fn row(&mut self, request: &ProvisioningRequest, provision: &ProvisionState, server: &Server, blocker: Option<&'static str>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&mut self, request: &ProvisioningRequest, provision: &ProvisionState, server: &Server, blocker: Option<&'static str>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let awaiting = request.status == "awaiting_approval";
         if awaiting && provision.permissions.decide {
             self.decision(&request.id, &server.name, window, cx);

@@ -41,6 +41,14 @@ impl AnsibleEngine for FakeEngine {
         self.prepared.lock().unwrap().push((files.to_string(), hash.to_string(), archive.to_vec()));
         Ok("/copy".into())
     }
+    fn package_manifest(&self, _files: &str, _hash: &str, _archive: &[u8]) -> Result<AnsibleManifest, String> {
+        self.manifest(_hash)
+    }
+    fn manifest_gaps(&self, manifest: &AnsibleManifest, playbook_id: &str, effective: &str) -> Result<PlanGaps, String> {
+        let effective: serde_json::Value = serde_json::from_str(effective).map_err(|error| error.to_string())?;
+        let vars = manifest.playbook(playbook_id).into_iter().flat_map(|p| &p.vars);
+        Ok(PlanGaps { vars: vars.filter(|v| v.required && v.default.is_none() && effective["vars"].get(&v.name).is_none()).map(|v| v.name.clone()).collect(), secrets: vec![] })
+    }
     fn release_package(&self, dir: &str) {
         self.released.lock().unwrap().push(dir.to_string());
     }
@@ -508,24 +516,22 @@ fn the_guide_shows_once_and_its_tour_only_points_at_what_is_there(cx: &mut TestA
     cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
 }
 
-/// Roturas que atrapa: una pantalla sin su componente, o un ejemplo que se deja
-/// pulsar y aprueba de mentira contra el servidor.
+/// Roturas que atrapa: una pantalla sin su dibujo, o un ejemplo hecho con los
+/// controles de la pantalla.
 #[gpui_kit::test]
-fn the_guide_shows_each_step_with_an_inert_example(cx: &mut TestAppContext) {
-    let (server, window, _) = open_provision("admin", json!([]), false, |_| {}, cx);
+fn the_guide_shows_each_step_with_a_drawn_example(cx: &mut TestAppContext) {
+    let (_server, window, _) = open_provision("admin", json!([]), false, |_| {}, cx);
     wait_until(cx, "sale con ejemplo", |cx| on_screen(window, "guide-example", cx));
-    assert!(on_screen(window, "provision-run-example", cx));
-    for shown in ["provision-pinned", "provision-run", "request-example"] {
-        click(window, "guide-next", cx);
-        wait_until(cx, shown, |cx| on_screen(window, shown, cx));
+    for n in 0..5 {
+        let drawing = format!("guide-drawing-{n}");
+        wait_until(cx, "el dibujo del paso", |cx| on_screen(window, &drawing, cx));
+        for control in ["provision-run-example", "request-approve-example", "request-example"] {
+            assert!(!on_screen(window, control, cx), "paso {n}: {control}");
+        }
+        if n < 4 {
+            click(window, "guide-next", cx);
+        }
     }
-    let before = writes(&server).len();
-    click(window, "request-approve-example", cx);
-    cx.run_until_parked();
-    assert!(cx.pending_prompt().is_none());
-    assert_eq!(writes(&server).len(), before);
-    click(window, "guide-next", cx);
-    wait_until(cx, "la que falló", |cx| on_screen(window, "request-example", cx) && !on_screen(window, "request-approve-example", cx));
     cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
 }
 
@@ -561,6 +567,15 @@ fn pinned_package(server: &FakeServer) {
     ] }))));
 }
 
+fn pinned_package_with_its_vars(server: &FakeServer) {
+    let answer = ok(json!({
+        "serverId": "s1", "configSeq": 4, "vars": { "domain": "example.test" }, "connection": { "name": "pixel-vps", "host": "h", "sshPort": 22, "sshUser": "deploy" },
+        "package": { "id": "p1", "name": "infra", "seq": 2, "hash": "h2" }
+    }));
+    server.mount(Mock::given(method("GET")).and(path("/api/v1/servers/s1/config/effective")).respond_with(answer).with_priority(1));
+    pinned_package(server);
+}
+
 /// Roturas que atrapa: ofrecer los playbooks de la última versión en vez de la
 /// fijada, dejar ensayar la carpeta sobre un paquete, o quitar el paquete sin
 /// preguntar o mandando algo más que el paquete vacío.
@@ -589,7 +604,7 @@ fn a_pinned_package_offers_its_version_and_leaves_only_on_confirmation(cx: &mut 
 /// versión fijada, no decir qué versión se ensayó o dejar la copia en disco.
 #[gpui_kit::test]
 fn a_rehearsal_from_a_package_runs_on_a_copy_that_is_then_deleted(cx: &mut TestAppContext) {
-    let (server, window, engine) = open_provision("member", json!([]), true, pinned_package, cx);
+    let (server, window, engine) = open_provision("member", json!([]), true, pinned_package_with_its_vars, cx);
     server.mount(Mock::given(method("POST")).and(path("/api/v1/servers/s1/provisioning-requests")).respond_with(ok(request_row("r9", "change", "checking", json!([])))));
     server.mount(Mock::given(method("PUT")).and(path("/api/v1/servers/s1/provisioning-requests/r9/check")).respond_with(ok(request_row("r9", "change", "awaiting_approval", json!([])))));
     wait_until(cx, "lee el paquete", |cx| on_screen(window, "provision-playbook-swarm", cx));
@@ -642,4 +657,111 @@ fn an_approved_request_runs_only_on_the_package_it_was_approved_for(cx: &mut Tes
         }
         cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
     }
+}
+
+fn press(window: AnyWindowHandle, key: &str, cx: &mut TestAppContext) {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.press(key, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+/// Desde la pantalla `slide`, Tab y Espacio `tabs` veces: nada puede preguntar,
+/// escribir ni preparar una copia. Si el espacio cierra la guía, se reabre.
+fn press_around_the_guide(slide: usize, tabs: usize, window: AnyWindowHandle, server: &FakeServer, engine: &FakeEngine, cx: &mut TestAppContext) {
+    let open = |cx: &mut TestAppContext| {
+        click(window, "guide-open", cx);
+        for _ in 0..slide {
+            click(window, "guide-next", cx);
+        }
+    };
+    for n in 1..=tabs {
+        if !on_screen(window, "guide-slides", cx) && !on_screen(window, "guide-card", cx) {
+            open(cx);
+        }
+        for _ in 0..n {
+            press(window, "tab", cx);
+        }
+        press(window, "space", cx);
+        assert!(cx.pending_prompt().is_none(), "pantalla {}, {n} Tab: preguntó {:?}", slide + 1, cx.pending_prompt());
+        assert!(writes(server).is_empty(), "pantalla {}, {n} Tab: escribió {:?}", slide + 1, writes(server));
+        assert!(engine.prepared.lock().unwrap().is_empty(), "pantalla {}, {n} Tab: preparó el paquete", slide + 1);
+    }
+}
+
+/// Rotura que atrapa: un ejemplo de la guía con controles de verdad, a los que
+/// se llega con el teclado y que escriben sobre el servidor abierto.
+#[gpui_kit::test]
+fn the_guide_examples_cannot_write_even_from_the_keyboard(cx: &mut TestAppContext) {
+    let (server, window, engine) = open_provision("admin", json!([]), false, pinned_package, cx);
+    wait_until(cx, "sale la guía", |cx| on_screen(window, "guide-slides", cx));
+    press(window, "escape", cx);
+    for slide in [1, 2, 3, 4] {
+        press_around_the_guide(slide, 6, window, &server, &engine, cx);
+        press(window, "escape", cx);
+    }
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
+/// Rotura que atrapa: que Tab salga de la guía o del recorrido y lo de debajo
+/// responda (quitar el paquete, ensayar, restaurar una versión).
+#[gpui_kit::test]
+fn with_the_guide_open_the_keyboard_never_reaches_the_screen_below(cx: &mut TestAppContext) {
+    let (server, window, engine) = open_provision("admin", json!([]), false, pinned_package, cx);
+    wait_until(cx, "sale la guía", |cx| on_screen(window, "guide-slides", cx));
+    press(window, "escape", cx);
+    press_around_the_guide(0, 24, window, &server, &engine, cx);
+    press(window, "escape", cx);
+    click(window, "guide-open", cx);
+    for _ in 0..5 {
+        click(window, "guide-next", cx);
+    }
+    wait_until(cx, "el recorrido", |cx| on_screen(window, "guide-card", cx));
+    for n in 1..=24 {
+        if !on_screen(window, "guide-card", cx) {
+            break;
+        }
+        press(window, "tab", cx);
+        press(window, "space", cx);
+        assert!(cx.pending_prompt().is_none() && writes(&server).is_empty(), "recorrido, paso {n}: lo de debajo respondió");
+    }
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
+/// Rotura que atrapa: con un paquete, dejar ensayar sin las variables que pide
+/// el manifiesto de la versión fijada, o no decir cuáles faltan.
+#[gpui_kit::test]
+fn a_pinned_package_blocks_the_rehearsal_and_names_the_missing_vars(cx: &mut TestAppContext) {
+    let (_server, window, engine) = open_provision("admin", json!([]), true, pinned_package, cx);
+    wait_until(cx, "lee el paquete", |cx| on_screen(window, "provision-playbook-swarm", cx));
+    wait_until(cx, "dice qué falta", |cx| on_screen(window, "provision-why", cx) && label(window, "provision-why", cx).contains("domain"));
+    click(window, "provision-run", cx);
+    cx.run_until_parked();
+    assert!(cx.pending_prompt().is_none(), "dejó ensayar sin las variables");
+    assert!(engine.runs.lock().unwrap().is_empty());
+    assert!(on_screen(window, "provision-config-field-domain", cx), "no hay campo para llenarla");
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
+/// Roturas que atrapa: fijar una versión sin confirmar, o que mirar los
+/// ejemplos de la guía le pida paquetes al servidor.
+#[gpui_kit::test]
+fn a_version_is_pinned_only_after_confirming_and_the_examples_ask_for_nothing(cx: &mut TestAppContext) {
+    let (server, window, _engine) = open_provision("admin", json!([]), true, pinned_package, cx);
+    wait_until(cx, "se ven las versiones", |cx| on_screen(window, "provision-package-version-3", cx));
+    let packages = |server: &FakeServer| server.requests().iter().filter(|r| r.url.path().contains("provisioning-packages")).count();
+    let asked = packages(&server);
+    click(window, "guide-open", cx);
+    for _ in 1..5 {
+        click(window, "guide-next", cx);
+    }
+    press(window, "escape", cx);
+    assert_eq!(packages(&server), asked);
+    click(window, "provision-package-version-3", cx);
+    click(window, "provision-pin", cx);
+    cx.simulate_prompt_answer("Cancelar");
+    cx.run_until_parked();
+    assert!(writes(&server).is_empty(), "{:?}", writes(&server));
 }

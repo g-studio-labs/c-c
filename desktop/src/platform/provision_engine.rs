@@ -48,6 +48,19 @@ impl AnsibleEngine for SystemEngine {
         cac_mcp::package::release(dir)
     }
 
+    fn package_manifest(&self, files: &str, hash: &str, archive: &[u8]) -> Result<AnsibleManifest, String> {
+        let files: Vec<cac_mcp::package::Entry> = serde_json::from_str(files).map_err(|error| format!("the package's file list: {error}"))?;
+        let manifest = cac_mcp::package::read_manifest(&files, hash, archive)?;
+        serde_json::to_value(manifest).and_then(serde_json::from_value).map_err(|error| error.to_string())
+    }
+
+    fn manifest_gaps(&self, manifest: &AnsibleManifest, playbook_id: &str, effective: &str) -> Result<PlanGaps, String> {
+        let manifest = serde_json::to_value(manifest).and_then(serde_json::from_value).map_err(|error| error.to_string())?;
+        let effective = serde_json::from_str(effective).map_err(|error| error.to_string())?;
+        let gaps = engine::manifest_gaps(&manifest, playbook_id, &effective)?;
+        Ok(PlanGaps { vars: gaps.vars, secrets: gaps.secrets })
+    }
+
     fn run_with_config(&self, project_dir: &str, playbook_id: &str, effective: &str, check: bool, sink: EngineSink) -> Result<String, String> {
         let effective = serde_json::from_str(effective).map_err(|error| error.to_string())?;
         engine::ansible_run_with_config(project_dir.to_string(), playbook_id.to_string(), effective, Some(check), to_engine(sink)).map(|started| started.run_id)

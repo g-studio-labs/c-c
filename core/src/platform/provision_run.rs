@@ -72,6 +72,13 @@ pub trait AnsibleEngine: Send + Sync {
         Err("this engine cannot run from a package".into())
     }
     fn release_package(&self, _dir: &str) {}
+    /// El manifiesto de una versión, sin instalar nada ni dejar copia.
+    fn package_manifest(&self, _files: &str, _hash: &str, _archive: &[u8]) -> Result<AnsibleManifest, String> {
+        Err("this engine cannot run from a package".into())
+    }
+    fn manifest_gaps(&self, _manifest: &AnsibleManifest, _playbook_id: &str, _effective: &str) -> Result<PlanGaps, String> {
+        Err("this engine cannot run from a package".into())
+    }
     /// La salida de un ensayo como la evalúa cac (`domain.ProvisioningCheck`).
     fn check_report(&self, lines: &[String], exit_code: i32) -> Value;
 }
@@ -366,6 +373,46 @@ impl Platform {
                 project.gaps = gaps;
             }
         });
+    }
+
+    /// Lee lo que declara la versión fijada y qué le falta a la config. El
+    /// paquete se baja una vez por hash.
+    pub async fn load_declared(&self, engine: Arc<dyn AnsibleEngine>) {
+        let (Some(server), Some(provision)) = (self.open(), self.provision_state()) else { return };
+        let (Some(pinned), Some(effective)) = (provision.pinned().cloned(), provision.effective.clone()) else { return };
+        let known = provision.declared.as_ref().filter(|d| d.hash == pinned.hash).and_then(|d| d.manifest.clone());
+        let manifest = match known {
+            Some(manifest) => Some(manifest),
+            None => match self.core.download_package(&server.org_id, &pinned.id, pinned.seq).await {
+                Ok(download) => {
+                    let (reading, files, hash) = (engine.clone(), download.files.to_string(), pinned.hash.clone());
+                    tokio::task::spawn_blocking(move || reading.package_manifest(&files, &hash, &download.archive)).await.ok().and_then(Result::ok)
+                }
+                Err(_) => None,
+            },
+        };
+        let effective_json = effective.to_json();
+        let gaps = manifest
+            .iter()
+            .flat_map(|manifest| manifest.playbooks.iter().map(move |playbook| (manifest, playbook.id.clone())))
+            .filter_map(|(manifest, id)| engine.manifest_gaps(manifest, &id, &effective_json).ok().map(|gaps| (id, gaps)))
+            .collect();
+        self.edit_provision(&server.id, |state| {
+            if state.pinned().is_some_and(|now| now.hash == pinned.hash) {
+                state.declared = Some(super::DeclaredPackage { hash: pinned.hash.clone(), config_seq: effective.config_seq, failed: manifest.is_none(), manifest, gaps });
+            }
+        });
+    }
+
+    /// Volver a leer las versiones y lo declarado, tras un fallo.
+    pub async fn retry_package(&self, engine: Arc<dyn AnsibleEngine>) {
+        let Some(server) = self.open() else { return };
+        self.edit_provision(&server.id, |state| {
+            state.declared = None;
+            state.packages_failed = false;
+        });
+        self.load_packages().await;
+        self.load_declared(engine).await;
     }
 
     fn begin_run(&self, server: &Server, playbook: &str, kind: RunKind) -> Result<Busy, ProvisionError> {

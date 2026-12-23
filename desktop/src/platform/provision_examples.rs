@@ -1,80 +1,72 @@
-//! Lo que la guía de Aprovisionar enseña junto a cada pantalla: los mismos
-//! métodos que pintan la pantalla, con datos inventados.
+//! Lo que la guía de Aprovisionar enseña junto a cada pantalla: dibujos. No
+//! hay botones, ni foco, ni el servidor abierto: desde un ejemplo no hay nada
+//! que se pueda pulsar ni escribir.
 
-use cac_core::ProvisioningRequest;
-use serde_json::json;
+use gpui_kit::component::ActiveTheme;
 
+use super::super::services::pill;
 use super::*;
 
 pub(super) fn guide_with_examples(cx: &mut Context<ProvisionView>) -> Entity<PageGuide> {
-    let view = cx.weak_entity();
     cx.new(|cx| {
         PageGuide::new("provision", super::super::provision_guide::SCREENS, super::super::provision_guide::STEPS, cx)
-            .with_example(std::rc::Rc::new(move |n, window, cx| view.update(cx, |view, cx| view.example(n, window, cx)).ok().flatten()))
+            .with_example(std::rc::Rc::new(|n, _, cx| Some(example(n, cx))))
     })
 }
 
-/// Un dato de ejemplo desde JSON; el escritorio no depende de `serde` para
-/// poder escribir esto como función genérica.
-macro_rules! sample {
-    ($($json:tt)*) => {
-        serde_json::from_value(json!($($json)*)).unwrap_or_default()
-    };
+/// Algo con la forma de un botón, que no lo es.
+fn drawn_button(label: String, primary: bool, cx: &App) -> Div {
+    let theme = cx.theme();
+    let (background, color) = if primary { (theme.primary, theme.primary_foreground) } else { (theme.secondary, theme.secondary_foreground) };
+    div().flex().child(div().px_3().py_1().rounded(px(6.)).bg(background).text_color(color).text_xs().leading_xs().child(label))
 }
 
-impl ProvisionView {
-    fn example(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let state = Backend::snapshot(cx).read(cx).platform.clone();
-        let mut server = state.open_server.as_ref().and_then(|id| state.servers.iter().find(|server| &server.id == id)).cloned()?;
-        let mut provision = state.provision.clone().filter(|p| p.server_id == server.id)?;
-        server.name = "demo-vps".into();
-        let version = json!({ "seq": 2, "hash": "example", "playbooks": [
-            { "id": "base", "name": "Base", "risk": "change" },
-            { "id": "swarm", "name": "Swarm", "risk": "change" },
-        ]});
-        let package: ProvisioningPackage = sample!({ "id": "infra", "name": "infra", "current": version, "versions": [version] });
-        provision.effective = serde_json::from_value(json!({ "serverId": server.id, "configSeq": 4, "package": { "id": "infra", "name": "infra", "seq": 2, "hash": "example" } })).ok();
-        provision.package = Some(package.clone());
-        provision.playbook_id = "base".into();
-        provision.permissions.edit_config = true;
-        provision.permissions.run = true;
-        provision.permissions.decide = true;
-        let now = chrono::Utc::now().to_rfc3339();
-        match n {
-            0 => {
-                let run: ProvisionRun = sample!({ "id": "example", "playbook": "base", "target": "demo-vps", "status": "succeeded", "startedByName": "Ana", "startedAt": now, "summary": "demo-vps : ok=12 changed=2 failed=0" });
-                Some(div().rounded(px(8.)).border_1().border_color(cx.theme().border).leading_sm().child(self.history_row(&run, cx)).into_any_element())
-            }
-            1 => {
-                let chosen = (self.chosen_package.take(), self.chosen_seq.take());
-                let choice = self.package_choice(&server, &provision, std::slice::from_ref(&package), false, cx);
-                (self.chosen_package, self.chosen_seq) = chosen;
-                let playbooks = provision.package_playbooks();
-                let chips = playbook_chips(playbooks, playbooks.first(), cx);
-                Some(div().flex().flex_col().gap_3().child(choice).child(chips).into_any_element())
-            }
-            2 => {
-                let mut running = state.clone();
-                running.provision_output = Some(Default::default());
-                if let Some(output) = running.provision_output.as_mut() {
-                    output.server_id = server.id.clone();
-                    output.lines = ["TASK [firewall]", "changed: [demo-vps]", "PLAY RECAP", "demo-vps : ok=12 changed=2 failed=0"].map(|line| cac_core::LogLine { spans: cac_core::ansi_spans(line) }).to_vec();
-                }
-                let button = rehearse_button(tr(cx, "common:provision.rehearse"));
-                let output = self.output(&server, &running, &self.example_logs, cx);
-                Some(div().flex().flex_col().gap_3().child(button).child(output).into_any_element())
-            }
-            _ => {
-                let failed = n == 4;
-                let failures = if failed { json!([{ "host": "demo-vps", "task": "docker", "message": tr(cx, "common:guide.sampleFailure") }]) } else { json!([]) };
-                let request: ProvisioningRequest = sample!({
-                    "id": "example", "serverId": server.id, "playbook": "base", "project": "infra", "risk": "change", "configSeq": 4,
-                    "requestedByName": "Ana", "source": "app", "status": if failed { "failed" } else { "awaiting_approval" }, "createdAt": now,
-                    "check": { "hosts": ["demo-vps"], "ok": 12, "changed": if failed { 0 } else { 2 }, "changedTasks": if failed { json!([]) } else { json!(["firewall", "docker"]) }, "failures": failures },
-                });
-                let panel = self.requests.clone()?;
-                Some(panel.update(cx, |panel, cx| panel.row(&request, &provision, &server, None, window, cx)))
+fn drawn_box(cx: &App) -> Div {
+    div().flex().flex_col().gap_2().p_3().rounded(px(8.)).border_1().border_color(cx.theme().border).leading_sm()
+}
+
+fn example(n: usize, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let (muted, secondary, secondary_fg, mono) = (theme.muted_foreground, theme.secondary, theme.secondary_foreground, theme.mono_font_family.clone());
+    let language = locale(cx);
+    let badge = |key: &str| pill(tr(cx, key), secondary, secondary_fg);
+    let title = |playbook: &str| div().font_weight(FontWeight::MEDIUM).child(format!("{playbook} · demo-vps"));
+    let output = |lines: &[&str]| {
+        div().p_2().rounded(px(6.)).bg(secondary).font_family(mono.clone()).text_xs().children(lines.iter().map(|line| div().child(line.to_string())).collect::<Vec<_>>())
+    };
+    let drawing = match n {
+        0 => drawn_box(cx).child(title("base")).child(badge("common:provision.status.succeeded")).child(div().text_xs().text_color(muted).child("demo-vps : ok=12 changed=2 failed=0")),
+        1 => {
+            let pinned = cac_core::text_with(language, "common:provisionSource.pinned", &[("name", "infra"), ("seq", "2")]);
+            let pin = cac_core::text_with(language, "common:provisionSource.pin", &[("seq", "2")]);
+            drawn_box(cx)
+                .child(pinned)
+                .child(div().flex().gap_1().child(badge_text("infra", cx)).child(badge_text("v2", cx)))
+                .child(drawn_button(pin, true, cx))
+                .child(div().flex().gap_1().child(badge_text("Base", cx)).child(badge_text("Swarm", cx)))
+        }
+        2 => drawn_box(cx)
+            .child(drawn_button(tr(cx, "common:provision.rehearse"), true, cx))
+            .child(output(&["TASK [firewall]", "changed: [demo-vps]", "PLAY RECAP", "demo-vps : ok=12 changed=2 failed=0"])),
+        _ => {
+            let failed = n == 4;
+            let summary = cac_core::text_with(language, "common:provisionRequests.checkSummary", &[("hosts", "demo-vps"), ("changed", if failed { "0" } else { "2" }), ("ok", "12")]);
+            let card = drawn_box(cx)
+                .child(title("base"))
+                .child(badge(if failed { "common:provisionRequests.status.failed" } else { "common:provisionRequests.status.awaiting_approval" }))
+                .child(div().text_xs().child(summary));
+            if failed {
+                card.child(output(&["demo-vps · docker", &tr(cx, "common:guide.sampleFailure")]))
+            } else {
+                card.child(output(&["firewall", "docker"]))
+                    .child(div().flex().gap_2().child(drawn_button(tr(cx, "common:provisionRequests.approve"), true, cx)).child(drawn_button(tr(cx, "common:provisionRequests.reject"), false, cx)))
             }
         }
-    }
+    };
+    drawing.id(SharedString::from(format!("guide-drawing-{n}"))).test_support().into_any_element()
+}
+
+fn badge_text(text: &str, cx: &App) -> Div {
+    let theme = cx.theme();
+    pill(text.to_string(), theme.secondary, theme.secondary_foreground)
 }

@@ -975,6 +975,19 @@ pub fn provision_permissions(role: &str, superadmin: bool) -> ProvisionPermissio
     ProvisionPermissions { edit_config: admin, decide: admin, run: admin || role == "member" }
 }
 
+/// Lo que declara la versión fijada: de ahí sale el formulario, y qué le falta
+/// a la config para cada playbook.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase", default)]
+pub struct DeclaredPackage {
+    pub hash: String,
+    pub config_seq: i64,
+    pub failed: bool,
+    pub manifest: Option<AnsibleManifest>,
+    pub gaps: std::collections::HashMap<String, PlanGaps>,
+}
+
 /// Provisioning del servidor abierto, desde que se miró su pestaña.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
@@ -1002,6 +1015,7 @@ pub struct ProvisionState {
     pub limit: String,
     /// Lo leído de la carpeta con el motor de Ansible.
     pub project: Option<ProjectInfo>,
+    pub declared: Option<DeclaredPackage>,
 }
 
 impl ProvisionState {
@@ -1165,6 +1179,18 @@ pub enum ProvisionError {
     Api(#[from] ApiError),
 }
 
+/// Los rechazos del motor, que escribe en inglés, dichos a quien lee.
+fn engine_phrase(locale: Locale, message: &str) -> String {
+    let changed = ["is not what the package says", "carries files its list does not name", "does not match the hash"];
+    if changed.iter().any(|part| message.contains(part)) {
+        return text(locale, "common:provisionSource.copyChanged");
+    }
+    match message.strip_suffix(" is not a folder") {
+        Some(path) => text_with(locale, "common:provision.notAFolder", &[("path", path)]),
+        None => message.to_string(),
+    }
+}
+
 /// Un fallo de Provisioning, dicho para quien lo lee.
 pub fn provision_phrase(locale: Locale, error: &ProvisionError, fallback_key: &str) -> String {
     match error {
@@ -1191,7 +1217,7 @@ pub fn provision_phrase(locale: Locale, error: &ProvisionError, fallback_key: &s
         ProvisionError::Cancelled => text(locale, "common:provision.rehearseCancelled"),
         ProvisionError::BadVars(lines) => text_with(locale, "common:provision.badVars", &[("lines", lines)]),
         ProvisionError::MissingVars(names) => text_with(locale, "common:provision.missingVars", &[("names", names)]),
-        ProvisionError::Engine(message) => message.clone(),
+        ProvisionError::Engine(message) => engine_phrase(locale, message),
         ProvisionError::Api(error) => error_phrase(locale, error, Some(fallback_key)),
     }
 }

@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable};
+use gpui_kit::component::{ActiveTheme, Disableable, FocusTrapElement, Icon, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -101,12 +101,13 @@ pub(crate) struct PageGuide {
     blocked: bool,
     offered: bool,
     focus: FocusHandle,
+    trap: FocusHandle,
     example: Option<Example>,
 }
 
 impl PageGuide {
     pub fn new(id: &'static str, screens: &'static [GuideScreen], steps: &'static [TourStep], cx: &mut Context<Self>) -> Self {
-        PageGuide { id, screens, steps, mode: Mode::Closed, present: Vec::new(), targets: Targets::default(), scroll: ScrollHandle::new(), scroll_due: false, blocked: false, offered: false, focus: cx.focus_handle(), example: None }
+        PageGuide { id, screens, steps, mode: Mode::Closed, present: Vec::new(), targets: Targets::default(), scroll: ScrollHandle::new(), scroll_due: false, blocked: false, offered: false, focus: cx.focus_handle(), trap: cx.focus_handle(), example: None }
     }
 
     pub fn with_example(mut self, example: Example) -> Self {
@@ -173,6 +174,8 @@ impl PageGuide {
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "escape" => self.go(Mode::Closed, window, cx),
+            // Con el foco en un botón de la guía, Intro es de ese botón.
+            "enter" if !self.focus.is_focused(window) => {}
             "right" | "enter" => self.next(window, cx),
             "left" => self.back(window, cx),
             _ => {}
@@ -194,6 +197,12 @@ impl PageGuide {
             .children(close)
             .child(Button::new("guide-back").outline().small().label(tr(cx, "common:guide.back")).disabled(first).on_click(cx.listener(|this, _, window, cx| this.back(window, cx))))
             .child(Button::new("guide-next").primary().small().label(tr(cx, next)).on_click(cx.listener(|this, _, window, cx| this.next(window, cx))))
+    }
+
+    /// Tab es una acción de gpui, no una tecla: sólo la trampa de foco la
+    /// retiene. Va por fuera porque cambia el id de lo que envuelve.
+    fn trap(&self, id: &'static str, content: impl IntoElement, size: Size<Pixels>) -> impl IntoElement {
+        div().w(size.width).h(size.height).child(content).focus_trap(id, &self.trap)
     }
 
     fn slides(&self, n: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -231,8 +240,7 @@ impl PageGuide {
                 .border_dashed()
                 .border_color(theme.border)
                 .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(theme.muted_foreground).child(label))
-                // El paño de encima se queda con el ratón: el ejemplo se mira, no se pulsa.
-                .child(div().relative().flex().flex_col().gap_3().child(example).child(div().absolute().top_0().left_0().size_full().occlude()))
+                .child(example)
                 .test_support()
         });
         div()
@@ -282,6 +290,7 @@ impl PageGuide {
             )
             .child(self.footer(n == 0, next, None, cx).p_4().border_t_1().border_color(theme.border).bg(theme.muted.opacity(0.5)))
             .test_support()
+            .map(|slides| self.trap("guide-trap", slides, size))
             .into_any_element()
     }
 
@@ -349,6 +358,7 @@ impl PageGuide {
             .child(div().absolute().left(px(left)).top(px(top)).w(px(right - left)).h(px(bottom - top)).rounded(px(10.)).border_2().border_color(theme.ring))
             .child(card)
             .test_support()
+            .map(|tour| self.trap("tour-trap", tour, size))
             .into_any_element()
     }
 }
