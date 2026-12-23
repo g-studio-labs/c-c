@@ -9,9 +9,9 @@ const { post, get, patch, create, assert } = vi.hoisted(() => ({
   create: vi.fn(),
   assert: vi.fn(),
 }));
-vi.mock("@/lib/api", () => ({
+vi.mock("@/lib/api", async (original) => ({
+  ...(await original<typeof import("@/lib/api")>()),
   api: { post, get, patch },
-  codigoDe: (e: unknown) => (e as { code?: string })?.code ?? "",
 }));
 
 const { PasskeysSection } = await import("./PasskeysSection");

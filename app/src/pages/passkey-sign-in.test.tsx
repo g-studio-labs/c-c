@@ -7,9 +7,9 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
  * the suggestion in the username field, and what the person is told.
  */
 const { post, get, create } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), create: vi.fn() }));
-vi.mock("@/lib/api", () => ({
+vi.mock("@/lib/api", async (original) => ({
+  ...(await original<typeof import("@/lib/api")>()),
   api: { post, get: vi.fn(), patch: vi.fn() },
-  codigoDe: (e: unknown) => (e as { code?: string })?.code ?? "",
 }));
 vi.mock("@/lib/platform", () => ({ isWebBuild: true, isTauri: false, isWeb: true }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ login: vi.fn() }), startSession: vi.fn() }));
