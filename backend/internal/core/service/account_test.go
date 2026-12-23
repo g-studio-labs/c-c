@@ -119,7 +119,7 @@ func accountSetup(t *testing.T, mail Mailer) *accountFixture {
 		}
 	})
 	if err := db.AutoMigrate(&domain.User{}, &domain.Organization{}, &domain.OrgMembership{},
-		&domain.OrgInvitation{}, &domain.AccountLink{}, &domain.RefreshSession{}, &domain.LinkedPC{}, &domain.PCSession{}, &domain.PCLink{}); err != nil {
+		&domain.OrgInvitation{}, &domain.AccountLink{}, &domain.RefreshSession{}, &domain.SessionFamily{}, &domain.LinkedPC{}, &domain.PCSession{}, &domain.PCLink{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := repository.EnsureUserIndexes(db); err != nil {

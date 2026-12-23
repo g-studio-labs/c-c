@@ -27,9 +27,18 @@ func saveRefreshIn(db *gorm.DB, userID, familyID string, pair *domain.TokenPair)
 	if familyID == "" {
 		familyID = pair.RefreshID
 	}
-	return db.Create(&domain.RefreshSession{
-		ID: pair.RefreshID, UserID: userID, FamilyID: familyID, ExpiresAt: pair.RefreshExpiresAt,
-	}).Error
+	now := pair.IssuedAt
+	if now.IsZero() {
+		now = time.Now()
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := touchFamily(tx, userID, familyID, pair.Device, now); err != nil {
+			return err
+		}
+		return tx.Create(&domain.RefreshSession{
+			ID: pair.RefreshID, UserID: userID, FamilyID: familyID, ExpiresAt: pair.RefreshExpiresAt,
+		}).Error
+	})
 }
 
 // ClaimRefresh canjea un refresh: lo marca rotado y devuelve su familia, para
@@ -74,15 +83,20 @@ func (r *AuthRepository) ClaimRefresh(claims *domain.ClaimsRefresh, now time.Tim
 			return ErrRefreshRevoked
 		}
 		familyID = s.FamilyID
+		var closed int64
+		if err := tx.Model(&domain.SessionFamily{}).Where("family_id = ? AND revoked_at IS NOT NULL", familyID).
+			Count(&closed).Error; err != nil {
+			return err
+		}
 		switch {
+		case closed > 0:
+			return ErrRefreshRevoked
 		case s.RotatedAt == nil:
 			return tx.Model(&s).Update("rotated_at", now).Error
 		case now.Sub(*s.RotatedAt) <= domain.RefreshReuseGrace:
 			return nil
 		default:
-			if err := tx.Model(&domain.RefreshSession{}).
-				Where("family_id = ? AND revoked_at IS NULL", s.FamilyID).
-				Update("revoked_at", now).Error; err != nil {
+			if err := revokeFamilies(tx, s.UserID, []string{s.FamilyID}, now); err != nil {
 				return err
 			}
 			stolen = true
@@ -108,9 +122,9 @@ func (r *AuthRepository) RevokeRefreshFamily(tokenID string, now time.Time) erro
 		}
 		return err
 	}
-	return r.db.Model(&domain.RefreshSession{}).
-		Where("family_id = ? AND revoked_at IS NULL", s.FamilyID).
-		Update("revoked_at", now).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		return revokeFamilies(tx, s.UserID, []string{s.FamilyID}, now)
+	})
 }
 
 // RevokeAllRefresh cierra todas las sesiones de una persona: cada familia de
@@ -124,14 +138,21 @@ func (r *AuthRepository) RevokeAllRefresh(userID string, now time.Time) error {
 		if err := disconnectPCs(tx, now, "user_id = ?", userID); err != nil {
 			return err
 		}
-		return tx.Model(&domain.RefreshSession{}).
-			Where("user_id = ? AND revoked_at IS NULL", userID).
-			Update("revoked_at", now).Error
+		var ids []string
+		if err := tx.Model(&domain.RefreshSession{}).Where("user_id = ? AND revoked_at IS NULL", userID).
+			Distinct().Pluck("family_id", &ids).Error; err != nil || len(ids) == 0 {
+			return err
+		}
+		return revokeFamilies(tx, userID, ids, now)
 	})
 }
 
 // PruneRefresh borra los que ya caducaron hace un día. Una fila caducada no
 // vale para nada —el JWT tampoco— y sin esto la tabla sólo crece.
 func (r *AuthRepository) PruneRefresh(now time.Time) error {
-	return r.db.Where("expires_at < ?", now.Add(-24*time.Hour)).Delete(&domain.RefreshSession{}).Error
+	if err := r.db.Where("expires_at < ?", now.Add(-24*time.Hour)).Delete(&domain.RefreshSession{}).Error; err != nil {
+		return err
+	}
+	return r.db.Where("NOT EXISTS (SELECT 1 FROM refresh_sessions r WHERE r.family_id = session_families.family_id)").
+		Delete(&domain.SessionFamily{}).Error
 }

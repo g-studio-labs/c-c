@@ -49,6 +49,9 @@ type LinkedPC struct {
 	OS        string `gorm:"type:varchar(16)"`
 	TokenHash []byte `gorm:"type:bytea;not null;uniqueIndex"`
 	RevokedAt *time.Time
+	// ConnectedBy is the session family that gave this computer its access:
+	// closing that session disconnects it.
+	ConnectedBy string `gorm:"type:varchar(36);not null;default:''"`
 	// LastSessionID: la que venía en la conversación.
 	LastSessionID string `gorm:"type:varchar(80)"`
 }

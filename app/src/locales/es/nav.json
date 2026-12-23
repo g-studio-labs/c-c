@@ -69,6 +69,31 @@
     "openLogs": "Abrir la carpeta de logs",
     "logsUnavailable": "Esta máquina no dice dónde guardar los logs."
   },
+  "devices": {
+    "title": "Dispositivos",
+    "lead": "Dónde está abierta tu cuenta. Cierra la que no reconozcas.",
+    "unknown": "Dispositivo desconocido",
+    "kind": {
+      "web": "Web",
+      "desktop": "App de escritorio",
+      "android": "Android",
+      "ios": "iPhone y iPad"
+    },
+    "current": "Este dispositivo",
+    "signedIn": "Entró el {{date}}",
+    "lastUsed": "Último uso: {{date}}",
+    "close": "Cerrar sesión",
+    "closeTitle": "¿Cerrar la sesión de este dispositivo?",
+    "closeBody": "{{name}} tendrá que entrar otra vez.",
+    "closeOthers": "Cerrar las demás sesiones",
+    "closeOthersTitle": "¿Cerrar las demás sesiones?",
+    "closeOthersBody": "Todos los dispositivos menos éste tendrán que entrar otra vez.",
+    "empty": "No hay dispositivos que mostrar.",
+    "errList": "No se pudieron cargar tus dispositivos",
+    "errClose": "No se pudo cerrar la sesión",
+    "retry": "Reintentar",
+    "loading": "Cargando…"
+  },
   "profile": {
     "title": "Perfil",
     "lead": "Cómo te ve el resto del equipo.",

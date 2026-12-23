@@ -449,6 +449,7 @@ impl Core {
         bearer: Option<&str>,
         extra: &[(&str, &str)],
     ) -> Result<Reply, ApiError> {
+        let body = self.with_device(path, body);
         let mut headers = vec![("Content-Type".to_string(), "application/json".to_string())];
         if let Some(token) = bearer {
             headers.push(("Authorization".to_string(), format!("Bearer {token}")));

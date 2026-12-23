@@ -22,6 +22,7 @@ pub mod comms_text;
 pub mod comms_wire;
 pub mod counters;
 pub mod dates;
+pub mod device_sessions;
 pub mod error;
 pub mod doc_edit;
 pub mod editor_menu;
@@ -103,6 +104,7 @@ use std::time::Duration;
 
 pub use linked_pc::{LinkedPc, PcAccess, PcLinkState, PcLinkTicket, PcPhone};
 pub use tokens::{all_scopes_selected, normalize_agent_name, toggle_all_scopes, toggle_scope, AgentNameProblem, CreatedToken, PersonalToken, TokenAgent, TokenScope, TokenValue, DEFAULT_TOKEN_NAME, TOKEN_SCOPES};
+pub use device_sessions::{device_details, device_times, device_title, Device, DeviceSession};
 pub use account::{check_new_password, check_sign_in, gate, FormCheck, Gate, PasswordChanged, MIN_PASSWORD};
 pub use image_zoom::{wheel_factor, ArrowResult, Frame, ImageZoom, ZoomKey, ARROW_PAN, WHEEL_LINE_PIXELS, ZOOM_MAX, ZOOM_STEP};
 pub use chat::{
@@ -281,6 +283,8 @@ pub struct Config {
     /// Qué cliente es, tal como lo espera el login (`desktop`, `web`). El
     /// servidor decide con eso qué rutas le abre.
     pub client: Option<String>,
+    /// What this client says it is, for the owner's list of devices.
+    pub device: Option<Device>,
     /// El plazo de cada petición.
     pub request_timeout: Duration,
     /// Cuánto vale por reciente un documento que se acaba de leer: al
@@ -318,6 +322,7 @@ impl Config {
         Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
             client: None,
+            device: None,
             request_timeout: Duration::from_secs(12),
             doc_fresh_for: Duration::from_secs(5),
             stream_silence: Duration::from_secs(60),

@@ -399,5 +399,9 @@
   "link-expired": "El código para enlazar ya venció. Genera otro en tu PC.",
   "link-used": "Ese código ya se usó. Genera otro en tu PC.",
   "link-pending": "Falta que apruebes el enlace en tu PC.",
-  "link-rejected": "El enlace se rechazó en tu PC."
+  "link-rejected": "El enlace se rechazó en tu PC.",
+  "session-not-found": "Ese dispositivo ya no tiene la sesión abierta.",
+  "expired-token": "Tu sesión caducó. Vuelve a entrar.",
+  "sessions-failed": "No se pudo consultar tu lista de dispositivos.",
+  "session-check-failed": "No se pudo comprobar tu sesión. Inténtalo de nuevo."
 }

@@ -148,9 +148,9 @@ func (r *LinkedPCRepository) Disconnect(pcID string, now time.Time) error {
 // teléfonos que entraron con ellos. La fila de la PC primero, que es la que
 // bloquea el reparto; luego las de los QR, esperando a un canje a medias para
 // cerrar también la sesión que saque.
-func disconnectPCs(tx *gorm.DB, now time.Time, where string, arg string) error {
+func disconnectPCs(tx *gorm.DB, now time.Time, where string, args ...any) error {
 	var ids []string
-	if err := tx.Model(&domain.LinkedPC{}).Where(where, arg).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
+	if err := tx.Model(&domain.LinkedPC{}).Where(where, args...).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
 		return err
 	}
 	if err := tx.Model(&domain.LinkedPC{}).Where("id IN ? AND revoked_at IS NULL", ids).Update("revoked_at", now).Error; err != nil {
@@ -212,6 +212,11 @@ func (r *LinkedPCRepository) RevokeFamily(familyID string, now time.Time) error 
 	if familyID == "" {
 		return nil
 	}
-	return r.db.Model(&domain.RefreshSession{}).Where("family_id = ? AND revoked_at IS NULL", familyID).
-		Update("revoked_at", now).Error
+	var s domain.RefreshSession
+	if err := r.db.Where("family_id = ?", familyID).Limit(1).Find(&s).Error; err != nil || s.ID == "" {
+		return err
+	}
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		return revokeFamilies(tx, s.UserID, []string{familyID}, now)
+	})
 }

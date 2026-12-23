@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -254,6 +255,15 @@ func AuthMiddleware(next http.Handler) http.Handler {
 		claims, err := repository.ValidateAccessToken(tokenString)
 		if err != nil {
 			handler.SendErrorResponse(w, http.StatusUnauthorized, "Unauthorized", err.Error())
+			return
+		}
+
+		if err := handler.SessionAlive(claims); err != nil {
+			if errors.Is(err, handler.ErrSessionClosed) {
+				handler.SendErrorResponse(w, http.StatusUnauthorized, "Unauthorized", err.Error())
+				return
+			}
+			handler.SendErrorResponse(w, http.StatusInternalServerError, "Could not check the session", "session-check-failed")
 			return
 		}
 

@@ -31,6 +31,7 @@ mod crash_report;
 mod connect;
 mod linked_pc;
 mod decision_form;
+mod devices;
 mod decision_links;
 mod diagrams;
 mod doc_manage;
@@ -184,6 +185,12 @@ fn main() {
     let server_url = system::server_url(var);
     let mut config = Config::new(server_url.clone());
     config.client = Some("desktop".to_string());
+    config.device = Some(cac_core::Device {
+        kind: "desktop".into(),
+        name: system::device_name(),
+        os: system::Os::current().wire_name().into(),
+        version: env!("CARGO_PKG_VERSION").into(),
+    });
     let system_language = system::system_language(system::Os::current(), var, system::preferred_languages);
 
     // El «abrir URL» del sistema (macOS lo manda así, no en los argumentos,
