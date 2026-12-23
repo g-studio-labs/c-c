@@ -24,6 +24,10 @@ import { useServerContext } from "./ServerLayout";
 import ServerConfigPanel, { stableJson } from "./ServerConfigPanel";
 import ProvisioningRequests from "@/components/servers/ProvisioningRequests";
 import { useOrgsStore } from "@/store/orgs.store";
+import PageGuide from "@/components/guide/PageGuide";
+import PackageSource, { usePackageVersions } from "@/components/servers/PackageSource";
+import { provisionGuide } from "@/components/servers/provision-guide";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useAuthStore } from "@/store/auth.store";
 import Picker from "@/components/ui/picker";
 
@@ -105,6 +109,9 @@ export default function ServerProvision() {
   // leer algo, se queda donde está.
   const following = useRef(true);
   const converter = useMemo(() => new AnsiToHtml({ escapeXML: true }), []);
+  const phone = useIsMobile();
+  // Lo escrito en el campo de la carpeta, hasta que se da por bueno.
+  const [dirDraft, setDirDraft] = useState<string | null>(null);
 
   // Algo que quedó a medias de antes (la app se cerró o se recargó).
   useEffect(() => {
@@ -150,9 +157,15 @@ export default function ServerProvision() {
     }
   }, []);
 
+  // Con un paquete fijado, la carpeta de esta máquina no cuenta.
+  const pinned = effective?.package ?? null;
+  const folder = pinned ? "" : prefs.projectDir;
   useEffect(() => {
-    void loadProject(prefs.projectDir);
-  }, [prefs.projectDir, loadProject]);
+    void loadProject(folder);
+  }, [folder, loadProject]);
+  const { versions } = usePackageVersions(server.orgId, pinned?.id ?? "");
+  const packagePlaybooks = versions?.find((v) => v.seq === pinned?.seq)?.playbooks ?? [];
+  const packagePlaybook = packagePlaybooks.find((p) => p.id === prefs.playbookId) ?? packagePlaybooks[0];
 
   // Sólo se desplaza el cuadro de la salida. Con `scrollIntoView` se
   // desplazaba también la página para enseñarlo, y durante una ejecución cada
@@ -183,16 +196,51 @@ export default function ServerProvision() {
   const missing = (playbook?.vars ?? []).filter((v) => v.required && !v.from && !values[v.name]?.trim());
   const needsBecomePw = !!playbook?.become && !playbook.becomePasswordRef;
   const busy = !!inFlight || starting;
-  const canRun = v2
-    ? !!playbook && !!tools?.ansiblePlaybook && !busy && !!effective && !!gaps && gaps.vars.length === 0 && gaps.secrets.length === 0
-    : !!playbook && !!tools?.ansiblePlaybook && !busy && missing.length === 0 && extraParsed.bad.length === 0 && (!needsBecomePw || !!becomePw);
+  /** Por qué no se puede correr nada todavía, o vacío. Un botón apagado siempre lo dice. */
+  const hostBlock = busy
+    ? t("common:provision.why.busy")
+    : tools && !tools.platformSupported
+      ? tools.reason
+      : !tools?.ansiblePlaybook
+        ? t("common:provision.why.noAnsible")
+        : "";
+  const runBlock = !playbook
+    ? t("common:provision.why.noPlaybook")
+    : hostBlock ||
+      (v2
+        ? !effective
+          ? t("common:provision.why.noConfig")
+          : !gaps
+            ? t("common:provision.why.checking")
+            : gaps.vars.length || gaps.secrets.length
+              ? t("common:provision.why.missing")
+              : ""
+        : missing.length
+          ? t("common:provision.why.vars", { names: missing.map((v) => v.name).join(", ") })
+          : extraParsed.bad.length
+            ? t("common:provision.why.extra")
+            : needsBecomePw && !becomePw
+              ? t("common:provision.why.sudo")
+              : "");
+  const canRun = !runBlock;
+  const templateBlock = effective && effective.missing.length > 0 ? t("common:provision.why.missing") : hostBlock;
+  const canEdit = superadmin || isAdmin;
+  const guide = provisionGuide(t, phone);
+
+  const commitFolder = () => {
+    if (dirDraft === null) return;
+    if (dirDraft.trim() !== prefs.projectDir) setPrefs(server.id, { projectDir: dirDraft.trim(), playbookId: "" });
+    setDirDraft(null);
+  };
 
   const pickFolder = async () => {
     // Sin carpeta recordada, la de casa: sin `defaultPath`, GTK abre en el
     // directorio del proceso, que en la AppImage es su montaje en /tmp.
     const start = prefs.projectDir || (await homeDir().catch(() => undefined));
     const dir = await openDialog({ directory: true, multiple: false, defaultPath: start }).catch(() => null);
-    if (typeof dir === "string") setPrefs(server.id, { projectDir: dir, playbookId: "" });
+    if (typeof dir !== "string") return;
+    setDirDraft(null);
+    setPrefs(server.id, { projectDir: dir, playbookId: "" });
   };
 
   /**
@@ -506,34 +554,83 @@ export default function ServerProvision() {
   };
 
   return (
+    <div className="flex min-h-0 flex-col gap-2">
+      <PageGuide id="provision" screens={guide.screens} steps={guide.steps} blocked={busy} />
     <div className="grid min-h-0 gap-4 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
-      <div className="space-y-4">
-        {/* La carpeta primero: la plantilla, la config y los playbooks se leen de ella. */}
-        <Card>
+      <div className="min-w-0 space-y-4">
+        {/* La fuente primero: los playbooks se leen de ella. */}
+        <Card data-guide="source">
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium">{t("common:provision.project")}</CardTitle>
+            <CardTitle className="text-sm font-medium">{t("common:provisionSource.title")}</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-2 text-sm">
-            <div className="flex gap-2">
-              <Input
-                aria-label={t("common:provision.project")}
-                className="font-mono text-xs"
-                placeholder="~/projects/ansible/contabo"
-                value={prefs.projectDir}
-                onChange={(e) => setPrefs(server.id, { projectDir: e.target.value })}
-              />
-              <Button variant="outline" size="sm" onClick={() => void pickFolder()} aria-label={t("common:provision.pick")}>
-                <FolderOpen className="size-4" />
-              </Button>
-            </div>
+          <CardContent className="space-y-3 text-sm">
+            <PackageSource server={server} pinned={pinned} canEdit={canEdit} busy={busy} onChanged={() => void loadEffective()} />
+            {!pinned && (
+              <details open={!!prefs.projectDir}>
+                <summary className="cursor-pointer text-xs font-medium">{t("common:provisionSource.folderAdvanced")}</summary>
+                <div className="space-y-2 pt-2">
+                  <p className="text-xs text-muted-foreground">{t("common:provisionSource.folderLead")}</p>
+                  <div className="flex gap-2">
+                    <Input
+                      aria-label={t("common:provision.project")}
+                      className="font-mono text-xs"
+                      placeholder="~/projects/infra/ansible"
+                      value={dirDraft ?? prefs.projectDir}
+                      onChange={(e) => setDirDraft(e.target.value)}
+                      onBlur={commitFolder}
+                      onKeyDown={(e) => e.key === "Enter" && commitFolder()}
+                    />
+                    <Button variant="outline" size="sm" onClick={() => void pickFolder()} aria-label={t("common:provision.pick")}>
+                      <FolderOpen className="size-4" />
+                    </Button>
+                  </div>
+                </div>
+              </details>
+            )}
             {tools && !tools.platformSupported && <p className="text-destructive">{tools.reason}</p>}
             {tools?.platformSupported && !tools.ansiblePlaybook && <p className="text-destructive">{t("common:provision.noAnsible")}</p>}
             {manifestError && <p className="text-destructive">{manifestError}</p>}
             {manifest?.discovered && <p className="text-xs text-muted-foreground">{t("common:provision.noManifest")}</p>}
           </CardContent>
         </Card>
-        {manifest && manifest.playbooks.length > 0 && playbook && (
-          <Card>
+        {pinned && (
+          <Card data-guide="playbook">
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm font-medium">{t("common:provision.playbook")}</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3 text-sm">
+              {packagePlaybook ? (
+                <>
+                  <Picker
+                    aria-label={t("common:provision.playbook")}
+                    value={packagePlaybook.id}
+                    onChange={(v) => setPrefs(server.id, { playbookId: v })}
+                    options={packagePlaybooks.map((p) => ({ value: p.id, label: p.name }))}
+                    className="w-full"
+                  />
+                  {packagePlaybook.description && <p className="text-xs text-muted-foreground">{packagePlaybook.description}</p>}
+                  <p className="text-xs text-muted-foreground">{t(`common:provision.riskHelp.${packagePlaybook.risk}`)}</p>
+                </>
+              ) : (
+                <p className="text-xs text-muted-foreground">{t("common:provisionSource.noPlaybooks")}</p>
+              )}
+              <div data-guide="rehearse" className="space-y-1">
+                <Button className="w-full" disabled>
+                  <Play className="mr-1 size-4" />
+                  {t("common:provision.rehearse")}
+                </Button>
+                <p className="text-xs text-muted-foreground">{t("common:provisionSource.cannotRehearse")}</p>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+        {!pinned && !playbook && (
+          <Card data-guide="playbook">
+            <CardContent className="text-xs text-muted-foreground">{t("common:provisionSource.choosePlaybooks")}</CardContent>
+          </Card>
+        )}
+        {!pinned && manifest && manifest.playbooks.length > 0 && playbook && (
+          <Card data-guide="playbook">
             <CardHeader className="pb-2">
               <CardTitle className="text-sm font-medium">{t("common:provision.playbook")}</CardTitle>
             </CardHeader>
@@ -549,6 +646,9 @@ export default function ServerProvision() {
                 className="w-full"
               />
               {playbook.description && <p className="text-xs text-muted-foreground">{playbook.description}</p>}
+              {(playbook.risk === "read" || playbook.risk === "change" || playbook.risk === "destructive") && (
+                <p className="text-xs text-muted-foreground">{t(`common:provision.riskHelp.${playbook.risk}`)}</p>
+              )}
 
               {v2 ? (
                 <div className="space-y-2">
@@ -627,7 +727,7 @@ export default function ServerProvision() {
               </>
               )}
 
-              <div className="flex flex-wrap gap-2">
+              <div data-guide="rehearse" className="flex flex-wrap gap-2">
                 <Button className="min-w-32 flex-1" disabled={!canRun} onClick={() => void run()}>
                   {busy ? <Loader2 className="mr-1 size-4 animate-spin" /> : <Play className="mr-1 size-4" />}
                   {busy ? t("common:provision.running") : t(v2 ? "common:provision.rehearse" : "common:provision.run")}
@@ -635,7 +735,7 @@ export default function ServerProvision() {
                 {v2 && effective && effective.playbooks.length > 1 && (
                   <Button
                     variant="outline"
-                    disabled={!tools?.ansiblePlaybook || busy || effective.missing.length > 0}
+                    disabled={!!templateBlock}
                     onClick={() => void rehearse(effective.playbooks)}
                     title={effective.playbooks.join(" → ")}
                   >
@@ -650,17 +750,21 @@ export default function ServerProvision() {
                   </Button>
                 )}
               </div>
+              {runBlock && <p className="text-xs text-muted-foreground">{runBlock}</p>}
               <p className="text-xs text-muted-foreground">{t("common:provision.redactionNote")}</p>
             </CardContent>
           </Card>
         )}
-        <ServerConfigPanel server={server} manifest={manifest} effective={effective} onChanged={() => void loadEffective()} />
+        <div data-guide="config">
+          <ServerConfigPanel key={pinned ? `${pinned.id}:${pinned.seq}` : "folder"} server={server} manifest={manifest} effective={effective} onChanged={() => void loadEffective()} />
+        </div>
       </div>
 
       <div className="min-w-0 space-y-4">
         {/* La salida se queda a la vista mientras se baja por la bandeja y el
             historial. */}
         <pre
+          data-guide="output"
           ref={log}
           aria-label={t("common:provision.output")}
           onScroll={(e) => {
@@ -676,6 +780,7 @@ export default function ServerProvision() {
           )}
         </pre>
 
+        <div data-guide="requests" className="space-y-1">
         <ProvisioningRequests
           server={server}
           canDecide={isAdmin || superadmin}
@@ -685,10 +790,12 @@ export default function ServerProvision() {
             void loadEffective();
           }}
           onRun={v2 && tools?.ansiblePlaybook && !busy ? (r) => void runGrant(r) : undefined}
+          runBlocked={pinned ? t("common:provisionSource.cannotRun") : hostBlock || t("common:provision.why.noPlaybook")}
         />
+        </div>
 
 
-        <div className="space-y-1">
+        <div data-guide="history" className="space-y-1">
           <p className="text-sm font-medium">{t("common:provision.history")}</p>
           {history.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t("common:provision.noHistory")}</p>
@@ -711,6 +818,7 @@ export default function ServerProvision() {
                       {[r.startedByName, desde(r.startedAt)].filter(Boolean).join(" · ")}
                     </span>
                   </div>
+                  {r.status === "cancelled" && <p className="text-xs text-muted-foreground">{t("common:provision.cancelledHelp")}</p>}
                   {r.summary && <pre className="overflow-x-auto font-mono text-[11px] text-muted-foreground">{r.summary}</pre>}
                   {openRun === r.id && r.applied && (
                     <pre className="max-h-64 overflow-auto rounded bg-muted p-2 font-mono text-[11px]" aria-label={t("common:provision.applied")}>
@@ -723,6 +831,7 @@ export default function ServerProvision() {
           )}
         </div>
       </div>
+    </div>
     </div>
   );
 }

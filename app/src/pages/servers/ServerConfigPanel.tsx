@@ -410,12 +410,15 @@ export default function ServerConfigPanel({
           </div>
         </div>
 
+        {!canEdit && <p className="text-xs text-muted-foreground">{t("common:provisionSource.adminOnly")}</p>}
+
         {canEdit && (
           <div className="space-y-2">
             <Input aria-label={t("common:serverConfig.note")} placeholder={t("common:serverConfig.note")} value={note} onChange={(e) => setNote(e.target.value)} />
             <Button className="w-full" disabled={saving || "error" in draft || !dirty} onClick={save}>
               {t("common:serverConfig.saveVersion")}
             </Button>
+            {!saving && !("error" in draft) && !dirty && <p className="text-xs text-muted-foreground">{t("common:serverConfig.nothingToSave")}</p>}
           </div>
         )}
 
