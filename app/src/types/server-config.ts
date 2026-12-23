@@ -127,6 +127,8 @@ export interface ProvisioningFailure {
 }
 
 export interface ProvisioningRequest {
+  /** La versión del paquete que se ensayó; vacía si fue desde una carpeta. */
+  packageHash?: string;
   id: string;
   serverId: string;
   playbook: string;

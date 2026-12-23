@@ -68,15 +68,88 @@ describe("provisioning from a package", () => {
     expect(api.put).not.toHaveBeenCalled();
   });
 
-  it("does not use the folder, and says why it cannot rehearse or change the pin yet", async () => {
+  it("does not use the folder, and says what rehearsing from the package will do", async () => {
     serve();
     render(<ServerProvision />);
     await screen.findByText("Baseline");
     expect(screen.queryByLabelText(en.provision.project)).toBeNull();
-    expect(button(en.provision.rehearse).disabled).toBe(true);
-    expect(screen.getByText(en.provisionSource.cannotRehearse)).toBeTruthy();
+    expect(screen.getByText(en.provisionSource.prepares)).toBeTruthy();
     expect(button(en.provisionSource.pin.replace("{{seq}}", "2")).disabled).toBe(true);
     expect(screen.getByText(en.provisionSource.alreadyPinned)).toBeTruthy();
+  });
+
+  /** Un motor de mentira: la copia vive en `/copy` y Ansible acaba bien en el acto. */
+  function engine({ risk = "read" } = {}) {
+    const manifest = { version: 2, inventory: "", discovered: false, playbooks: [{ id: "base", file: "base.yml", name: "Baseline", risk, vars: [] }] };
+    invoke.mockReset().mockImplementation(async (cmd: string, args: { onEvent?: { onmessage: (e: unknown) => void } }) => {
+      if (cmd === "package_prepare") return "/copy";
+      if (cmd === "ansible_manifest") return manifest;
+      if (cmd === "ansible_tools") return { platformSupported: true, reason: "", ansiblePlaybook: null, op: null };
+      if (cmd === "ansible_plan_gaps") return { vars: [], secrets: [] };
+      if (cmd === "ansible_check_report") return { exitCode: 0 };
+      if (cmd === "ansible_run_with_config") {
+        queueMicrotask(() => args.onEvent!.onmessage({ event: "exit", data: { code: 0, cancelled: false } }));
+        return { runId: "r" };
+      }
+      return null;
+    });
+  }
+  const called = (cmd: string) => invoke.mock.calls.filter(([name]) => name === cmd).map(([, args]) => args);
+
+  // Roturas que atrapa: ensayar sobre la carpeta, sin avisar de lo que se
+  // instala, sin decir qué versión se ensayó o dejando la copia en disco.
+  it("rehearses on a copy of the pinned version, reports its hash and deletes it", async () => {
+    serve();
+    engine();
+    api.post.mockReset().mockResolvedValue({ success: true, data: { id: "req-1" } });
+    render(<ServerProvision />);
+    await screen.findByText("Baseline");
+    await waitFor(() => expect(button(en.provision.rehearse).disabled).toBe(false));
+    fireEvent.click(button(en.provision.rehearse));
+    await waitFor(() => expect(called("package_release")).toEqual([{ dir: "/copy" }]));
+    expect(confirmMock.mock.calls[0][0].description).toContain(en.provisionSource.prepares);
+    expect(called("package_prepare")).toEqual([{ orgId: "org-1", packageId: "p1", seq: 2, hash: "h2" }]);
+    expect(api.post.mock.calls[0][1]).toMatchObject({ project: "infra", risk: "read", configSeq: 4 });
+    expect(called("ansible_run_with_config")[0]).toMatchObject({ projectDir: "/copy", check: true });
+    expect(api.put).toHaveBeenCalledWith("/api/v1/servers/srv-1/provisioning-requests/req-1/check", { exitCode: 0, packageHash: "h2" }, true);
+  });
+
+  const approved = (packageHash: string) => ({
+    id: "req-1", playbook: "base", project: "infra", risk: "change", verify: "", rollback: "", status: "approved", configSeq: 4, packageHash,
+    flags: [], requestedByName: "Ana", createdAt: new Date().toISOString(), grantExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+  });
+  function serveGrant(packageHash: string) {
+    serve();
+    const base = api.get.getMockImplementation()!;
+    api.get.mockImplementation(async (url: string) => {
+      if (url.endsWith("/versions/2")) return { success: true, data: { ...versions[1], source: "mcp", playbooks: [playbook("base", "Baseline")] } };
+      if (url.endsWith("/provisioning-requests")) return { success: true, data: [approved(packageHash)] };
+      return base(url);
+    });
+  }
+
+  // Roturas que atrapa: gastar la autorización sin el hash (el backend la
+  // rechaza), no decir que la versión la publicó un agente o dejar la copia.
+  it("runs an approved request from the package and says an agent published it", async () => {
+    serveGrant("h2");
+    engine({ risk: "change" });
+    api.post.mockReset().mockResolvedValue({ success: true, data: { id: "run-1" } });
+    api.patch.mockReset().mockResolvedValue({ success: true, data: {} });
+    render(<ServerProvision />);
+    fireEvent.click(await screen.findByRole("button", { name: en.provisionRequests.runNow }));
+    await waitFor(() => expect(called("package_release")).toHaveLength(1));
+    expect(confirmMock.mock.calls[0][0].description).toContain(en.provisionSource.byToken);
+    expect(api.post.mock.calls[0][1]).toMatchObject({ requestId: "req-1", project: "infra", packageHash: "h2" });
+    expect(called("ansible_run_with_config")[0]).toMatchObject({ projectDir: "/copy", check: false });
+  });
+
+  it("does not run a request approved for another version of the package", async () => {
+    serveGrant("other");
+    engine({ risk: "change" });
+    render(<ServerProvision />);
+    fireEvent.click(await screen.findByRole("button", { name: en.provisionRequests.runNow }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(en.provisionSource.approvedOther));
+    expect(called("package_prepare")).toEqual([]);
   });
 
   it("does not paint the folder's playbooks even when the folder answers", async () => {

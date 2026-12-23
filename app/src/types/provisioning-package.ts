@@ -16,6 +16,8 @@ export interface PackageVersion {
   note?: string;
   commit?: string;
   playbooks: PackagePlaybook[];
+  /** `mcp`: la publicó un agente o una terminal, no una persona. */
+  source?: string;
 }
 
 export interface ProvisioningPackage {

@@ -365,3 +365,25 @@ fn leftovers_named_by_a_live_process_are_kept() {
     assert!(!dir.exists());
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// La copia que preparan las apps: se abre sólo si es la versión fijada, se
+/// vuelve a comprobar antes de correr y desaparece al soltarla.
+///
+/// Roturas que atrapa: abrir con otro hash, no notar un fichero cambiado o
+/// dejar la copia en disco.
+#[test]
+fn an_app_copy_is_the_pinned_version_until_released() {
+    let fx = Fixture::new("prepared");
+    let packed = fx.packed();
+    let (files, bytes) = (packed.entries(), archive(&packed).unwrap());
+    let hash = package_hash(&files);
+    assert!(prepare_with(&files, "other", &bytes, |_| Ok(())).is_err());
+
+    let dir = prepare_with(&files, &hash, &bytes, |_| Ok(())).unwrap();
+    assert_eq!(check_prepared(&dir), Ok(true));
+    assert_eq!(check_prepared(&fx.repo.to_string_lossy()), Ok(false));
+    std::fs::write(Path::new(&dir).join("site.yml"), "changed\n").unwrap();
+    assert!(check_prepared(&dir).is_err());
+    release(&dir);
+    assert!(!Path::new(&dir).exists());
+}

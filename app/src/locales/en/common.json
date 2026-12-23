@@ -1984,12 +1984,13 @@
     "loadFailed": "Packages could not be read.",
     "retry": "Try again",
     "emptyTitle": "Your organization has no packages yet",
-    "emptyBody": "Someone has to publish the playbook folder to cac, and this version doesn't include a way to do that yet. Meanwhile, use a folder on this computer, below.",
+    "emptyBody": "Someone publishes the playbook folder from a terminal (cac-mcp provision publish) or asks an agent to. Meanwhile, use a folder on this computer, below.",
     "folderAdvanced": "Use a folder on this computer (advanced)",
     "folderLead": "Type the path and press Enter, or browse for it.",
     "noPlaybooks": "The playbooks of this version could not be read.",
     "choosePlaybooks": "Pick a package or a folder to see its playbooks.",
-    "cannotRehearse": "This version of cac can't rehearse from a package yet. To rehearse today, remove the package and use a folder.",
-    "cannotRun": "A package can't be run from here yet."
+    "prepares": "Before running, this computer downloads the pinned version and installs its dependencies (it needs Python 3). It can take a few minutes.",
+    "byToken": "This version was published by an agent or a terminal, not by a person in the app.",
+    "approvedOther": "What was approved is not the package of that configuration: request it again."
   }
 }

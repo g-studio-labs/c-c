@@ -822,7 +822,12 @@ pub fn ansible_run_with_config(
     check: Option<bool>,
     on_event: Sink,
 ) -> Result<StartedRun, String> {
-    let manifest = ansible_manifest(project_dir.clone())?;
+    let mut manifest = ansible_manifest(project_dir.clone())?;
+    // La copia de un paquete se comprueba antes de cada corrida, y corre con
+    // su venv: nunca con el Ansible del sistema.
+    if crate::package::check_prepared(&project_dir)? {
+        manifest.venv = Some(crate::package::VENV.into());
+    }
     let (mut spec, gaps) = plan_run(&project_dir, &manifest, &playbook_id, &effective)?;
     gaps.check()?;
     // El ensayo del protocolo (`--check --diff`): la app lo corre antes de

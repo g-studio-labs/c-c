@@ -27,6 +27,7 @@ import { useOrgsStore } from "@/store/orgs.store";
 import PageGuide from "@/components/guide/PageGuide";
 import PackageSource, { usePackageVersions } from "@/components/servers/PackageSource";
 import { provisionGuide } from "@/components/servers/provision-guide";
+import type { PackageVersion, PinnedPackage } from "@/types/provisioning-package";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useAuthStore } from "@/store/auth.store";
 import Picker from "@/components/ui/picker";
@@ -42,6 +43,8 @@ const NADA: never[] = [];
 export const live: { backendRunId: string | null } = { backendRunId: null };
 
 /** Cómo acabó algo que se lanzó: su estado, su código y su salida (tachada). */
+/** La carpeta desde la que se corre, y cómo soltarla. */
+type Source = { dir: string; project: string; manifest: AnsibleManifest; release: () => Promise<void> };
 type Ended = { status: "succeeded" | "failed" | "cancelled"; code: number | null; lines: string[] };
 
 const projectName = (dir: string) => dir.split("/").filter(Boolean).pop() ?? "";
@@ -163,6 +166,14 @@ export default function ServerProvision() {
   useEffect(() => {
     void loadProject(folder);
   }, [folder, loadProject]);
+  // Con paquete no hay carpeta que diga si aquí se puede correr Ansible.
+  const fromPackage = !!pinned;
+  useEffect(() => {
+    if (!fromPackage) return;
+    void invoke<AnsibleTools>("ansible_tools", { projectDir: "", venv: null })
+      .then(setTools)
+      .catch(() => {});
+  }, [fromPackage]);
   const { versions } = usePackageVersions(server.orgId, pinned?.id ?? "");
   const packagePlaybooks = versions?.find((v) => v.seq === pinned?.seq)?.playbooks ?? [];
   const packagePlaybook = packagePlaybooks.find((p) => p.id === prefs.playbookId) ?? packagePlaybooks[0];
@@ -223,6 +234,11 @@ export default function ServerProvision() {
               ? t("common:provision.why.sudo")
               : "");
   const canRun = !runBlock;
+  // Un paquete trae su Ansible: sólo pide una plataforma que lo corra.
+  const packageHostBlock = busy ? t("common:provision.why.busy") : tools && !tools.platformSupported ? tools.reason : "";
+  const packageBlock = !packagePlaybook
+    ? t("common:provisionSource.noPlaybooks")
+    : packageHostBlock || (!effective || effective.configSeq < 1 ? t("common:provision.why.noConfig") : "");
   const templateBlock = effective && effective.missing.length > 0 ? t("common:provision.why.missing") : hostBlock;
   const canEdit = superadmin || isAdmin;
   const guide = provisionGuide(t, phone);
@@ -393,25 +409,33 @@ export default function ServerProvision() {
    * también se dice.
    */
   const rehearse = async (ids: string[]) => {
-    if (!manifest || !effective || ids.length === 0) return;
-    const names = ids.map((id) => manifest.playbooks.find((p) => p.id === id)?.name ?? id);
+    if (!effective || ids.length === 0 || (!pinned && !manifest)) return;
+    const known = pinned ? packagePlaybooks : manifest!.playbooks;
+    const names = ids.map((id) => known.find((p) => p.id === id)?.name ?? id);
+    const body = t("common:provision.rehearseBody", { seq: effective.configSeq, files: ids.join(" → ") });
     const ok = await confirm({
       title: t("common:provision.rehearseTitle", { playbook: names.join(" → "), server: server.name }),
-      description: t("common:provision.rehearseBody", { seq: effective.configSeq, files: ids.join(" → ") }),
+      description: pinned ? [body, ...packageNotice(versions?.find((v) => v.seq === pinned.seq)?.source)].join(" ") : body,
       confirmText: t("common:provision.rehearse"),
     });
     if (!ok) return;
     setStarting(true);
+    let source: Source | null = null;
     try {
+      source = await openSource(pinned, manifest);
+      const { dir } = source;
       for (const id of ids) {
-        const pb = manifest.playbooks.find((p) => p.id === id);
+        const pb = source.manifest.playbooks.find((p) => p.id === id);
         if (!pb) throw new Error(id);
         if (!pb.risk) throw new Error(t("common:provision.noRisk", { id }));
+        // Con paquete los huecos sólo se saben con la copia delante, y se
+        // miran antes de abrir la petición.
+        if (pinned) await requireComplete(dir, id, effective);
         const res = await api.post<APIResponse<ProvisioningRequest>>(
           `/api/v1/servers/${server.id}/provisioning-requests`,
           {
             playbook: id,
-            project: projectName(prefs.projectDir),
+            project: source.project,
             risk: pb.risk,
             verify: pb.verify ?? "",
             rollback: pb.rollback ?? "",
@@ -424,7 +448,7 @@ export default function ServerProvision() {
         const checkPath = `/api/v1/servers/${server.id}/provisioning-requests/${res.data.id}/check`;
         const { ended } = await execute(null, (channel) =>
           invoke<StartedRun>("ansible_run_with_config", {
-            projectDir: prefs.projectDir,
+            projectDir: dir,
             playbookId: id,
             effective,
             check: true,
@@ -436,13 +460,13 @@ export default function ServerProvision() {
           // quedaba «ensayando» hasta caducar. Se cierra como ensayo fallido,
           // con el porqué, y no se puede aprobar sin reconocerlo.
           const report = await invoke<unknown>("ansible_check_report", { lines: [String(e instanceof Error ? e.message : e)], exitCode: -1 }).catch(() => null);
-          if (report) await api.put(checkPath, report, true).catch(() => {});
+          if (report) await api.put(checkPath, pinned ? { ...(report as object), packageHash: pinned.hash } : report, true).catch(() => {});
           throw e;
         });
         const { status, code, lines: out } = await ended;
         if (status === "cancelled") throw new Error(t("common:provision.rehearseCancelled"));
-        const report = await invoke<unknown>("ansible_check_report", { lines: out, exitCode: code ?? -1 });
-        await api.put(checkPath, report, true);
+        const report = await invoke<Record<string, unknown>>("ansible_check_report", { lines: out, exitCode: code ?? -1 });
+        await api.put(checkPath, pinned ? { ...report, packageHash: pinned.hash } : report, true);
         setRequestsKey((k) => k + 1);
         if (code !== 0) break;
       }
@@ -450,9 +474,42 @@ export default function ServerProvision() {
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
+      await source?.release();
       setStarting(false);
       setRequestsKey((k) => k + 1);
     }
+  };
+
+  const packageNotice = (source?: string) => [
+    t("common:provisionSource.prepares"),
+    ...(source === "mcp" ? [t("common:provisionSource.byToken")] : []),
+  ];
+
+  /**
+   * De dónde se corre: la carpeta de esta máquina o una copia comprobada del
+   * paquete, que se borra al soltarla (como `cac-mcp provision`).
+   */
+  const openSource = async (from: PinnedPackage | null, folderManifest: AnsibleManifest | null): Promise<Source> => {
+    if (!from) {
+      if (!folderManifest) throw new Error(t("common:provision.why.noPlaybook"));
+      return { dir: prefs.projectDir, project: projectName(prefs.projectDir), manifest: folderManifest, release: async () => {} };
+    }
+    const dir = await invoke<string>("package_prepare", { orgId: server.orgId, packageId: from.id, seq: from.seq, hash: from.hash });
+    const release = async () => {
+      await invoke("package_release", { dir }).catch(() => {});
+    };
+    try {
+      return { dir, project: from.name, manifest: await invoke<AnsibleManifest>("ansible_manifest", { projectDir: dir }), release };
+    } catch (e) {
+      await release();
+      throw e;
+    }
+  };
+
+  const requireComplete = async (dir: string, playbookId: string, config: EffectiveConfig) => {
+    const found = await invoke<PlanGaps>("ansible_plan_gaps", { projectDir: dir, playbookId, effective: config });
+    if (found.vars.length) throw new Error(t("common:provision.missingVars", { names: found.vars.join(", ") }));
+    if (found.secrets.length) throw new Error(t("common:provision.missingSecrets", { names: found.secrets.join(", ") }));
   };
 
   /**
@@ -462,15 +519,39 @@ export default function ServerProvision() {
    * pide otra vez (como `cac provision run --grant`).
    */
   const runGrant = async (req: ProvisioningRequest) => {
-    if (!manifest) return;
+    // La config con la que se aprobó dice de dónde se corre: carpeta o paquete.
+    const eff = await api.get<APIResponse<EffectiveConfig>>(`/api/v1/servers/${server.id}/config/effective?seq=${req.configSeq}`, true).catch(() => null);
+    const at = eff?.data;
+    if (!at) {
+      toast.error(eff?.error ?? "config/effective");
+      return;
+    }
+    const from = at.package ?? null;
     let activeManifest = manifest;
-    let pb = activeManifest.playbooks.find((p) => p.id === req.playbook);
-    if (!pb && prefs.projectDir) {
+    let playbooks: { id: string; name: string; risk?: string | null }[] = activeManifest?.playbooks ?? [];
+    let publishedBy: string | undefined;
+    if (from) {
+      if (req.packageHash !== from.hash) {
+        toast.error(t("common:provisionSource.approvedOther"));
+        return;
+      }
+      const version = await api
+        .get<APIResponse<PackageVersion>>(`/api/v1/organizations/${server.orgId}/provisioning-packages/${from.id}/versions/${from.seq}`, true)
+        .catch(() => null);
+      playbooks = version?.data?.playbooks ?? [];
+      publishedBy = version?.data?.source;
+    } else if (!activeManifest) {
+      toast.error(t("common:provision.why.noPlaybook"));
+      return;
+    }
+    let pb = playbooks.find((p) => p.id === req.playbook);
+    if (!pb && !from && prefs.projectDir) {
       // The manifest in memory may predate a commit that added this playbook; re-read from disk before refusing.
       const fresh = await invoke<AnsibleManifest>("ansible_manifest", { projectDir: prefs.projectDir }).catch(() => null);
       if (fresh) {
         setManifest(fresh);
         activeManifest = fresh;
+        playbooks = fresh.playbooks;
         pb = fresh.playbooks.find((p) => p.id === req.playbook);
       }
     }
@@ -482,41 +563,48 @@ export default function ServerProvision() {
       toast.error(t("common:provision.riskChanged", { playbook: req.playbook }));
       return;
     }
+    const body =
+      req.status === "verifying"
+        ? t("common:provision.confirmVerifyOnly", { playbook: pb.name })
+        : t("common:provision.confirmGrant", { seq: req.configSeq, verify: req.verify || "—" });
     const ok = await confirm({
       title: t("common:provision.confirmTitle", {
-        playbook: req.status === "verifying" ? (activeManifest.playbooks.find((p) => p.id === req.verify)?.name ?? req.verify) : pb.name,
+        playbook: req.status === "verifying" ? (playbooks.find((p) => p.id === req.verify)?.name ?? req.verify) : pb.name,
         server: server.name,
       }),
-      description:
-        req.status === "verifying"
-          ? t("common:provision.confirmVerifyOnly", { playbook: pb.name })
-          : t("common:provision.confirmGrant", { seq: req.configSeq, verify: req.verify || "—" }),
+      description: from ? [body, ...packageNotice(publishedBy)].join(" ") : body,
       confirmText: t("common:provision.run"),
       destructive: req.risk === "destructive",
     });
     if (!ok) return;
     setStarting(true);
+    let source: Source | null = null;
     try {
-      const eff = await api.get<APIResponse<EffectiveConfig>>(`/api/v1/servers/${server.id}/config/effective?seq=${req.configSeq}`, true);
-      const at = eff?.data;
-      if (!at) throw new Error(eff?.error ?? "config/effective");
+      source = await openSource(from, activeManifest);
+      const { dir, project } = source;
+      const runManifest = source.manifest;
+      // Antes de gastar la autorización: el riesgo del que se va a correr.
+      if (from && runManifest.playbooks.find((p) => p.id === req.playbook)?.risk !== req.risk) {
+        throw new Error(t("common:provision.riskChanged", { playbook: req.playbook }));
+      }
       const one = async (id: string) => {
-        const p = activeManifest.playbooks.find((x) => x.id === id);
+        const p = runManifest.playbooks.find((x) => x.id === id);
         const varNames = [...new Set([...(p?.vars ?? []).map((v) => v.name), ...Object.keys(at.vars)])].sort();
         const { ended } = await execute(
           {
             kind: "playbook",
-            project: projectName(prefs.projectDir),
+            project,
             // Con autorización, el backend la casa por el id del playbook.
             playbook: id,
             target: at.connection.name,
             varNames,
             configSeq: req.configSeq,
             requestId: req.id,
+            ...(from ? { packageHash: from.hash } : {}),
           },
           (channel) =>
             invoke<StartedRun>("ansible_run_with_config", {
-              projectDir: prefs.projectDir,
+              projectDir: dir,
               playbookId: id,
               effective: at,
               check: false,
@@ -536,6 +624,7 @@ export default function ServerProvision() {
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
+      await source?.release();
       setStarting(false);
       setRequestsKey((k) => k + 1);
     }
@@ -614,13 +703,19 @@ export default function ServerProvision() {
               ) : (
                 <p className="text-xs text-muted-foreground">{t("common:provisionSource.noPlaybooks")}</p>
               )}
-              <div data-guide="rehearse" className="space-y-1">
-                <Button className="w-full" disabled>
-                  <Play className="mr-1 size-4" />
-                  {t("common:provision.rehearse")}
+              <div data-guide="rehearse" className="flex flex-wrap gap-2">
+                <Button className="min-w-32 flex-1" disabled={!!packageBlock} onClick={() => void rehearse([packagePlaybook!.id])}>
+                  {busy ? <Loader2 className="mr-1 size-4 animate-spin" /> : <Play className="mr-1 size-4" />}
+                  {busy ? t("common:provision.running") : t("common:provision.rehearse")}
                 </Button>
-                <p className="text-xs text-muted-foreground">{t("common:provisionSource.cannotRehearse")}</p>
+                {inFlight?.serverId === server.id && (
+                  <Button variant="destructive" onClick={cancel}>
+                    <Square className="mr-1 size-4" />
+                    {t("common:provision.cancel")}
+                  </Button>
+                )}
               </div>
+              <p className="text-xs text-muted-foreground">{packageBlock || t("common:provisionSource.prepares")}</p>
             </CardContent>
           </Card>
         )}
@@ -789,8 +884,8 @@ export default function ServerProvision() {
             void loadHistory(server.id).catch(() => {});
             void loadEffective();
           }}
-          onRun={v2 && tools?.ansiblePlaybook && !busy ? (r) => void runGrant(r) : undefined}
-          runBlocked={pinned ? t("common:provisionSource.cannotRun") : hostBlock || t("common:provision.why.noPlaybook")}
+          onRun={(pinned ? !packageHostBlock : v2 && tools?.ansiblePlaybook && !busy) ? (r) => void runGrant(r) : undefined}
+          runBlocked={pinned ? packageHostBlock : hostBlock || t("common:provision.why.noPlaybook")}
         />
         </div>
 
