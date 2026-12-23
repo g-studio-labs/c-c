@@ -761,3 +761,32 @@ func TestPackageManifestBooleansAreTheClients(t *testing.T) {
 		}
 	}
 }
+
+// Llegar al tope en cualquier patrón rechaza: lo que no se miró no se acepta.
+// Roturas que atrapa: volver a recortar en silencio las URL, las banderas, las
+// plantillas o las cabeceras.
+func TestPackageScanNeverAcceptsWhatItDidNotRead(t *testing.T) {
+	const over = maxSecretNames + 100
+	fill := func(harmless, secret string) string { return strings.Repeat(harmless, over) + secret }
+	cases := map[string]struct{ name, line string }{
+		"url":     {"a.yml", fill("https://u:{{p}}@h ", "https://u:Inv3nted-value@h")},
+		"flag":    {"a.sh", fill("cmd --token $T ; ", "cmd --token Inv3nted-value")},
+		"header":  {"a.yml", fill("Authorization: Bearer /etc/tok; ", "Authorization: Bearer Inv3nted-value")},
+		"name":    {"a.ini", fill("token={{t}} ", "token=Inv3nted-value")},
+		"or":      {"a.ini", "password={{ a }}" + fill("{{ 'no' }} ", "{{ x or 'Inv3nted-value' }}")},
+		"default": {"a.ini", "password={{ a }}" + fill("{{ d('no') }} ", "{{ x | default('Inv3nted-value') }}")},
+	}
+	for label, c := range cases {
+		budget := maxSecretNames
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		code, _ := scanForSecrets(c.name, []byte(c.line+"\n"), &budget)
+		runtime.ReadMemStats(&after)
+		if code != ViolationTooManySecretNames {
+			t.Errorf("%s: got %q, want %q", label, code, ViolationTooManySecretNames)
+		}
+		if got := after.TotalAlloc - before.TotalAlloc; got > 100<<20 {
+			t.Errorf("%s: allocated %d MiB", label, got>>20)
+		}
+	}
+}

@@ -52,8 +52,9 @@ var (
 // full of matches costs its length squared.
 const secretWindow = 4 << 10
 
-// Secret-looking names examined in one upload. A real folder has a few hundred;
-// a crafted file with millions would keep a processor busy for minutes.
+// Candidates examined in one upload, across every pattern. A real folder has a
+// few hundred; a crafted file with millions would keep a processor busy for
+// minutes. Past it the package is refused: what was not read is never accepted.
 const maxSecretNames = 20000
 
 // Values of a secret-looking name that are settings, not secrets.
@@ -152,15 +153,26 @@ func namesAResource(key, value string) bool {
 // longEnough: under four characters it is a setting or a test fixture.
 func longEnough(v string) bool { return len(v) >= 4 && !isPlaceholder(v) }
 
+// spend takes what a pattern found out of the budget. Every search asks for one
+// more than what is left, so a truncated result always ends below zero.
+func spend(found int, budget *int) bool {
+	*budget -= found
+	return *budget >= 0
+}
+
 // hasTemplateLiteral looks for a value written into a template after a secret
 // name: it belongs to the closest name before it. One pass over the line,
 // however many names it has.
-func hasTemplateLiteral(line string, names [][]int, isName func(match []int, value string) bool) bool {
+func hasTemplateLiteral(line string, names [][]int, budget *int, isName func(match []int, value string) bool) bool {
 	if len(names) == 0 || (!strings.Contains(line, "(") && !strings.Contains(line, "{{")) {
 		return false
 	}
 	for _, re := range []*regexp.Regexp{templateDefault, templateLiteral} {
-		for _, m := range re.FindAllStringSubmatchIndex(line, maxSecretNames) {
+		found := re.FindAllStringSubmatchIndex(line, *budget+1)
+		if !spend(len(found), budget) {
+			return false
+		}
+		for _, m := range found {
 			start, value := m[2], ""
 			if start < 0 {
 				start = m[4]
@@ -177,15 +189,23 @@ func hasTemplateLiteral(line string, names [][]int, isName func(match []int, val
 	return false
 }
 
-// lineHasSecret spends one of `budget` per name it examines and stops when
-// there is none left: reading around each one is what costs.
+// lineHasSecret spends one of `budget` per candidate and stops when there is
+// none left; the caller then refuses the package.
 func lineHasSecret(line string, kind textKind, structured bool, budget *int) bool {
-	for _, m := range urlCredential.FindAllStringSubmatch(line, maxSecretNames) {
+	urls := urlCredential.FindAllStringSubmatch(line, *budget+1)
+	if !spend(len(urls), budget) {
+		return false
+	}
+	for _, m := range urls {
 		if !isPlaceholder(m[1]) {
 			return true
 		}
 	}
-	for _, m := range authorizationHeader.FindAllStringSubmatch(line, maxSecretNames) {
+	headers := authorizationHeader.FindAllStringSubmatch(line, *budget+1)
+	if !spend(len(headers), budget) {
+		return false
+	}
+	for _, m := range headers {
 		if longEnough(m[1]) {
 			return true
 		}
@@ -196,7 +216,11 @@ func lineHasSecret(line string, kind textKind, structured bool, budget *int) boo
 	comment := strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") || strings.HasPrefix(trimmed, "//")
 	oneWordOnly := kind == textWords || kind == textProse || comment
 	prose := comment || kind == textProse
-	for _, m := range secretFlag.FindAllStringIndex(line, maxSecretNames) {
+	flags := secretFlag.FindAllStringIndex(line, *budget+1)
+	if !spend(len(flags), budget) {
+		return false
+	}
+	for _, m := range flags {
 		rest := line[m[1]:min(len(line), m[1]+secretWindow)]
 		value, ok := literalValue(rest, true, true)
 		if !ok || strings.HasPrefix(value, "-") {
@@ -211,14 +235,17 @@ func lineHasSecret(line string, kind textKind, structured bool, budget *int) boo
 		return true
 	}
 	matches := secretAssignment.FindAllStringSubmatchIndex(line, *budget+1)
-	if *budget -= len(matches); *budget < 0 {
+	if !spend(len(matches), budget) {
 		return false
 	}
 	isName := func(m []int, value string) bool {
 		return structured && line[m[6]:m[7]] == ":" && namesAResource(strings.ToLower(line[m[2]:m[3]]), value)
 	}
-	if hasTemplateLiteral(line, matches, isName) {
+	if hasTemplateLiteral(line, matches, budget, isName) {
 		return true
+	}
+	if *budget < 0 {
+		return false
 	}
 	for _, m := range matches {
 		sep := line[m[6]:m[7]]
