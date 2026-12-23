@@ -2,16 +2,20 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { Brand } from "@/components/brand/Brand";
+import { PasskeyButton } from "@/components/PasskeyButton";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/ui/password-input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { usePasskeySignIn } from "@/hooks/use-passkey-sign-in";
 import { codigoDe } from "@/lib/api";
 import { tokenFromHash } from "@/lib/call-link";
 import { LOOPBACK_REDIRECT, desktopSignIn, type DesktopSignInInfo } from "@/lib/desktop-sign-in";
 import { useT } from "@/lib/i18n";
+import { passkeyErrorText } from "@/lib/passkey-errors";
+import { passkeyApi } from "@/lib/passkeys";
 import { phraseFor } from "@/lib/server-errors";
 
 /**
@@ -19,8 +23,9 @@ import { phraseFor } from "@/lib/server-errors";
  *
  * Fuera de `ProtectedRoute`: aquí no hay sesión ni se abre una. El `#` se lee y
  * se quita de la barra en el acto. Mirar el pedido no autoriza nada: se enseña
- * a qué equipo se daría acceso, y sólo el botón aprueba, con usuario y
- * contraseña (los campos llevan `autocomplete` para que 1Password los rellene).
+ * a qué equipo se daría acceso, y sólo un gesto de la persona aprueba: usuario y
+ * contraseña (los campos llevan `autocomplete` para que 1Password los rellene)
+ * o una passkey con verificación.
  */
 export default function DesktopAuthorize() {
   const { t } = useT();
@@ -55,27 +60,46 @@ export default function DesktopAuthorize() {
 
   const ready = username.trim() !== "" && password !== "";
 
+  const goBack = (redirect: string) => {
+    if (!LOOPBACK_REDIRECT.test(redirect)) {
+      setError(t("errors:code-invalid"));
+      return;
+    }
+    setDone(true);
+    window.location.replace(redirect);
+  };
+
+  /** A request that no longer works replaces the form; anything else stays on it. */
+  const refused = (err: unknown, otherwise: string) => {
+    const code = codigoDe(err) || (err instanceof Error ? err.message : "");
+    if (code === "request-expired" || code === "request-unknown") setGone("errors:request-expired");
+    else if (code === "already-approved") setGone("errors:already-approved");
+    else setError(otherwise);
+  };
+
   const submit = async () => {
     if (!ready || busy) return;
     setBusy(true);
     setError(null);
     try {
-      const redirect = await desktopSignIn.approve(requestId, username.trim(), password);
-      if (!LOOPBACK_REDIRECT.test(redirect)) {
-        setError(t("errors:code-invalid"));
-        return;
-      }
-      setDone(true);
-      window.location.replace(redirect);
+      goBack(await desktopSignIn.approve(requestId, username.trim(), password));
     } catch (err) {
       const code = codigoDe(err) || (err instanceof Error ? err.message : "");
-      if (code === "request-expired" || code === "request-unknown") setGone("errors:request-expired");
-      else if (code === "already-approved") setGone("errors:already-approved");
-      else setError(phraseFor(code, t("common:misc.authFailed")));
+      refused(err, phraseFor(code, t("common:misc.authFailed")));
     } finally {
       setBusy(false);
     }
   };
+
+  const passkey = usePasskeySignIn({
+    enabled: !!info && !gone && !done,
+    begin: () => passkeyApi.desktopOptions(requestId),
+    finish: async (answer) => {
+      setError(null);
+      goBack((await passkeyApi.desktopApprove(requestId, answer)).redirect);
+    },
+    onError: (err) => refused(err, passkeyErrorText(err)),
+  });
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background p-4">
@@ -123,7 +147,7 @@ export default function DesktopAuthorize() {
                 <Input
                   id="username"
                   name="username"
-                  autoComplete="username"
+                  autoComplete={passkey.supported ? "username webauthn" : "username"}
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
@@ -149,9 +173,14 @@ export default function DesktopAuthorize() {
                 </p>
               )}
 
-              <Button type="submit" className="w-full" disabled={!ready || busy}>
-                {t("common:account.authorizeSubmit")}
-              </Button>
+              <div>
+                <Button type="submit" className="w-full" disabled={!ready || busy}>
+                  {t("common:account.authorizeSubmit")}
+                </Button>
+                {passkey.supported && (
+                  <PasskeyButton busy={passkey.busy} label={t("common:passkey.authorize")} onClick={() => void passkey.start()} />
+                )}
+              </div>
 
               <Link
                 to="/login"

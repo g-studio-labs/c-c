@@ -57,4 +57,11 @@ describe("cambiar la contraseña", () => {
     await waitFor(() => expect(onDone).toHaveBeenCalled());
     expect(refreshAccessToken).toHaveBeenCalled();
   });
+
+  // Changing the password leaves passkeys working, and whoever changes it
+  // because someone else got in has to be told.
+  it("says that passkeys keep working", () => {
+    render(<ChangePasswordForm />);
+    expect(screen.getByText(/passkeys/i)).toBeTruthy();
+  });
 });

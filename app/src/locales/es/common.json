@@ -1114,7 +1114,12 @@
     "requestId": "Id: {{id}}",
     "copyId": "Copiar el id",
     "tokenHint": "En una terminal necesita CAC_TOKEN (Conectar Claude Code) y Ansible en esa máquina.",
-    "blocked": {"permission": "Tu cuenta no puede correr playbooks.", "manifest": "El proyecto Ansible elegido no es v2: elígelo en la pestaña Provisioning.", "ansible": "No se encuentra ansible-playbook: crea el venv del proyecto (make create-venv).", "busy": "Hay otra ejecución en curso."},
+    "blocked": {
+      "permission": "Tu cuenta no puede correr playbooks.",
+      "manifest": "El proyecto Ansible elegido no es v2: elígelo en la pestaña Provisioning.",
+      "ansible": "No se encuentra ansible-playbook: crea el venv del proyecto (make create-venv).",
+      "busy": "Hay otra ejecución en curso."
+    },
     "verifyPending": "Aplicada; falta correr su verificación ({{verify}}).",
     "runVerify": "Correr la verificación",
     "rollbackHint": "Rollback propuesto: {{rollback}}. Es otra petición; no corre solo.",
@@ -1693,7 +1698,11 @@
     "download": "Descargar para {{os}}",
     "others": "Otras plataformas",
     "dismiss": "No, gracias",
-    "os": { "windows": "Windows", "mac": "macOS", "linux": "Linux" }
+    "os": {
+      "windows": "Windows",
+      "mac": "macOS",
+      "linux": "Linux"
+    }
   },
   "openInApp": {
     "title": "¿Abrir esto en la app de escritorio?",
@@ -1705,7 +1714,11 @@
     "install": "instala la app",
     "remember": "Recordar mi elección",
     "setting": "Abrir enlaces en",
-    "choice": { "ask": "Preguntar", "app": "App", "web": "Web" }
+    "choice": {
+      "ask": "Preguntar",
+      "app": "App",
+      "web": "Web"
+    }
   },
   "zip": {
     "title": "Archivo ZIP",
@@ -1790,5 +1803,37 @@
     "phones": "Teléfonos vinculados",
     "removePhone": "Quitar",
     "howTo": "En cada sesión de Claude que quiera recibir tus mensajes: «escucha mi PC»."
+  },
+  "passkey": {
+    "keptOnPasswordChange": "Tus passkeys siguen sirviendo para entrar. Si alguien más pudo usar tu cuenta, revísalas en tu perfil de la web.",
+    "signIn": "Entrar con passkey",
+    "authorize": "Autorizar con passkey",
+    "cancelled": "Se cerró el pedido de la passkey antes de terminar.",
+    "title": "Passkeys",
+    "lead": "Entra con tu huella, tu cara, una llave de seguridad o tu gestor de contraseñas en vez de escribir la contraseña. La contraseña sigue funcionando.",
+    "empty": "Todavía no tienes passkeys.",
+    "add": "Agregar una passkey",
+    "addTitle": "Agregar una passkey",
+    "addLead": "Primero confirma que eres tú. Después tu navegador o tu gestor de contraseñas preguntará dónde guardarla.",
+    "name": "Nombre",
+    "namePlaceholder": "1Password, portátil…",
+    "confirm": "Tu contraseña",
+    "continue": "Continuar",
+    "withPasskey": "Mejor confirmar con una passkey",
+    "rename": "Cambiar nombre",
+    "renameNamed": "Cambiar el nombre de {{name}}",
+    "remove": "Quitar",
+    "removeNamed": "Quitar {{name}}",
+    "removeTitle": "¿Quitar «{{name}}»?",
+    "removeLead": "Dejará de servir para entrar. Tu gestor de contraseñas puede seguir guardándola hasta que la borres ahí. Confirma que eres tú.",
+    "save": "Guardar",
+    "cancel": "Cancelar",
+    "added": "Passkey guardada",
+    "removed": "Passkey quitada",
+    "created": "Agregada el {{date}}",
+    "lastUsed": "Usada por última vez el {{date}}",
+    "neverUsed": "Todavía sin usar",
+    "loadFailed": "No se pudieron cargar tus passkeys",
+    "retry": "Reintentar"
   }
 }

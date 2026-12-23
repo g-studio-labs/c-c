@@ -82,6 +82,9 @@ func (r *AuthRepository) DeleteUser(id string) error {
 		if err := tx.Where("user_id = ?", id).Delete(&domain.OrgMembership{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("user_id = ?", id).Delete(&domain.Passkey{}).Error; err != nil {
+			return err
+		}
 		return tx.Delete(&domain.User{}, "id = ?", id).Error
 	})
 }

@@ -20,6 +20,12 @@ la nativa. Cerrar tiene efecto en la siguiente petición. Migración: tabla
 `backend/rollback/device_sessions.sql`. Android manda su nombre cuando su
 fachada ponga `Config.device`.
 
+**22-dic, passkeys** (command-and-control-745 y 746), en PR: entrar y autorizar
+el escritorio con passkey en la web, administrarlas en el perfil y, en la
+nativa, el navegador como botón principal. El RP ID y el origen salen de
+`PUBLIC_WEB_URL`; tablas nuevas `passkeys` y `passkey_ceremonies`, con
+`backend/rollback/passkeys.sql`. Sin desplegar.
+
 **7-dic, los backlinks salen de `graph_links`** (command-and-control-685):
 «Referenciado desde» de una página ya no hace un `LIKE '%page=<id>%'` en cada
 lectura; lee las aristas de texto que se escriben al guardar. Las pestañas

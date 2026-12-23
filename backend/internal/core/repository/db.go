@@ -127,6 +127,8 @@ func DBConnection() {
 		&domain.RefreshSession{},
 		&domain.SessionFamily{},
 		&domain.DesktopSignInRequest{},
+		&domain.Passkey{},
+		&domain.PasskeyCeremony{},
 		&domain.LinkedPC{},
 		&domain.PCMessage{},
 		&domain.PCSession{},
