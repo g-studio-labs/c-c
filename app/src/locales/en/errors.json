@@ -108,6 +108,7 @@
   "payload-too-large": "What was sent is too large.",
   "per-server-not-required": "A per-server secret has to be one the template requires.",
   "profile-not-saved": "Your profile couldn't be saved.",
+  "package-failed": "Couldn't complete it with this package. Try again in a moment.",
   "provisioning-not-running": "That run was already closed.",
   "push-off": "This server doesn't send notifications to devices.",
   "push-subscribe-failed": "Couldn't turn on notifications on this device.",
