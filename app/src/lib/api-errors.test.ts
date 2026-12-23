@@ -131,6 +131,31 @@ describe("las etiquetas de error", () => {
   });
 
   // Sin código —hay respuestas que no lo traen— tampoco puede quedarse en blanco.
+  it.each(["ansible-var-not-allowed", "bad-ansible-value", "template-in-vars"])(
+    "%s dice qué variable, en los dos idiomas",
+    async (code) => {
+      const before = i18next.language;
+      const said: string[] = [];
+      for (const locale of ["en", "es"]) {
+        await i18next.changeLanguage(locale);
+        const phrase = phraseFor(code, "Invalid configuration: variable ops_user");
+        expect(phrase).toContain("ops_user");
+        expect(phrase).toContain(i18next.t(`errors:${code as "template-in-vars"}`));
+        said.push(phrase);
+      }
+      await i18next.changeLanguage(before);
+      expect(said[0]).not.toBe(said[1]);
+    },
+  );
+
+  // El nombre sale de la frase del servidor: sólo con la forma de un nombre.
+  it("lo que no es un nombre de variable no se copia", () => {
+    for (const message of ["Invalid configuration: variable <img src=x>", "variable ops_user", "Invalid configuration"]) {
+      expect(phraseFor("template-in-vars", message)).toBe(i18next.t("errors:template-in-vars"));
+    }
+    expect(phraseFor("not-found", "Invalid configuration: variable ops_user")).toBe(i18next.t("errors:not-found"));
+  });
+
   it("sin código, la frase del servidor", () => {
     expect(phraseFor("", "Request failed")).toBe("Request failed");
   });

@@ -44,7 +44,7 @@
     - name: Emisor y nombres del certificado
       ansible.builtin.shell:
         cmd: >-
-          echo | openssl s_client -connect {{ public_ip }}:443 -servername whoami.{{ base_domain }} 2>/dev/null
+          echo | openssl s_client -connect {{ (public_ip ~ ':443') | quote }} -servername {{ ('whoami.' ~ base_domain) | quote }} 2>/dev/null
           | openssl x509 -noout -issuer -ext subjectAltName
       register: cert
       changed_when: false
