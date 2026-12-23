@@ -387,5 +387,17 @@
   "org-skill-invalid": "Los datos de la skill de la organización no son válidos.",
   "org-skill-slug-taken": "Ya existe una skill con ese slug en esta organización.",
   "org-skill-invalid-version": "La versión de la skill tiene que ser un entero positivo.",
-  "bad-query": "Alguno de los parámetros de la consulta no es válido."
+  "bad-query": "Alguno de los parámetros de la consulta no es válido.",
+  "needs-a-person": "Esto solo lo haces tú, desde la app. Un token no puede.",
+  "linked-pc-failed": "No se pudo completar con tu PC. Inténtalo de nuevo.",
+  "session-key": "Esa sesión no trae una clave válida.",
+  "session-in-use": "Otra PC ya usa esa sesión.",
+  "too-many-sessions": "Ya hay demasiadas sesiones abiertas en esta PC. Cierra una e inténtalo de nuevo.",
+  "assigned-elsewhere": "Esa sesión está asignada a otra PC.",
+  "session-gone": "Esa sesión ya se cerró.",
+  "empty-message": "Escribe algo antes de enviar.",
+  "link-expired": "El código para enlazar ya venció. Genera otro en tu PC.",
+  "link-used": "Ese código ya se usó. Genera otro en tu PC.",
+  "link-pending": "Falta que apruebes el enlace en tu PC.",
+  "link-rejected": "El enlace se rechazó en tu PC."
 }
