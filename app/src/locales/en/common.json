@@ -1114,7 +1114,12 @@
     "requestId": "Id: {{id}}",
     "copyId": "Copy the id",
     "tokenHint": "In a terminal it needs CAC_TOKEN (Connect Claude Code) and Ansible on that machine.",
-    "blocked": {"permission": "Your account cannot run playbooks.", "manifest": "The chosen Ansible project is not v2: pick it in the Provisioning tab.", "ansible": "ansible-playbook not found: create the project venv (make create-venv).", "busy": "Another run is in progress."},
+    "blocked": {
+      "permission": "Your account cannot run playbooks.",
+      "manifest": "The chosen Ansible project is not v2: pick it in the Provisioning tab.",
+      "ansible": "ansible-playbook not found: create the project venv (make create-venv).",
+      "busy": "Another run is in progress."
+    },
     "verifyPending": "Applied; its verification ({{verify}}) has not run yet.",
     "runVerify": "Run the verification",
     "rollbackHint": "Proposed rollback: {{rollback}}. It is another request; it never runs by itself.",
@@ -1693,7 +1698,11 @@
     "download": "Download for {{os}}",
     "others": "Other platforms",
     "dismiss": "No, thanks",
-    "os": { "windows": "Windows", "mac": "macOS", "linux": "Linux" }
+    "os": {
+      "windows": "Windows",
+      "mac": "macOS",
+      "linux": "Linux"
+    }
   },
   "openInApp": {
     "title": "Open this in the desktop app?",
@@ -1705,7 +1714,11 @@
     "install": "install the app",
     "remember": "Remember my choice",
     "setting": "Open links in",
-    "choice": { "ask": "Ask", "app": "App", "web": "Web" }
+    "choice": {
+      "ask": "Ask",
+      "app": "App",
+      "web": "Web"
+    }
   },
   "zip": {
     "title": "ZIP archive",
@@ -1790,5 +1803,36 @@
     "phones": "Linked phones",
     "removePhone": "Remove",
     "howTo": "In each Claude session that should get your messages: «listen to my PC»."
+  },
+  "passkey": {
+    "signIn": "Sign in with a passkey",
+    "authorize": "Authorize with a passkey",
+    "cancelled": "The passkey request was closed before finishing.",
+    "title": "Passkeys",
+    "lead": "Sign in with your fingerprint, face, security key or password manager instead of typing the password. The password keeps working.",
+    "empty": "You have no passkeys yet.",
+    "add": "Add a passkey",
+    "addTitle": "Add a passkey",
+    "addLead": "First confirm it is you. Then your browser or password manager will ask where to save it.",
+    "name": "Name",
+    "namePlaceholder": "1Password, laptop…",
+    "confirm": "Your password",
+    "continue": "Continue",
+    "withPasskey": "Confirm with a passkey instead",
+    "rename": "Rename",
+    "renameNamed": "Rename {{name}}",
+    "remove": "Remove",
+    "removeNamed": "Remove {{name}}",
+    "removeTitle": "Remove “{{name}}”?",
+    "removeLead": "It will stop working for signing in. Your password manager may still keep it until you delete it there. Confirm it is you.",
+    "save": "Save",
+    "cancel": "Cancel",
+    "added": "Passkey saved",
+    "removed": "Passkey removed",
+    "created": "Added {{date}}",
+    "lastUsed": "Last used {{date}}",
+    "neverUsed": "Not used yet",
+    "loadFailed": "Could not load your passkeys",
+    "retry": "Try again"
   }
 }

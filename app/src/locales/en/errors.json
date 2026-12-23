@@ -403,5 +403,14 @@
   "session-not-found": "That device is no longer signed in.",
   "expired-token": "Your session expired. Sign in again.",
   "sessions-failed": "Couldn't reach your list of devices.",
-  "session-check-failed": "Couldn't check your session. Try again."
+  "session-check-failed": "Couldn't check your session. Try again.",
+  "passkey-failed": "That passkey did not work.",
+  "passkey-expired": "That took too long. Try again.",
+  "passkey-invalid": "That passkey could not be saved. It has to verify you with a PIN, fingerprint or face.",
+  "passkey-exists": "That passkey is already saved.",
+  "passkey-limit": "You already have the maximum number of passkeys.",
+  "passkey-none": "You have no passkeys yet; use your password.",
+  "passkey-not-found": "That passkey no longer exists.",
+  "passkey-error": "The passkey request failed.",
+  "reauth-failed": "Could not confirm it is you. Check the password or the passkey."
 }

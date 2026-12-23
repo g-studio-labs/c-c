@@ -403,5 +403,14 @@
   "session-not-found": "Ese dispositivo ya no tiene la sesión abierta.",
   "expired-token": "Tu sesión caducó. Vuelve a entrar.",
   "sessions-failed": "No se pudo consultar tu lista de dispositivos.",
-  "session-check-failed": "No se pudo comprobar tu sesión. Inténtalo de nuevo."
+  "session-check-failed": "No se pudo comprobar tu sesión. Inténtalo de nuevo.",
+  "passkey-failed": "Esa passkey no sirvió.",
+  "passkey-expired": "Tardó demasiado. Inténtalo de nuevo.",
+  "passkey-invalid": "No se pudo guardar esa passkey. Tiene que comprobar que eres tú con PIN, huella o cara.",
+  "passkey-exists": "Esa passkey ya está guardada.",
+  "passkey-limit": "Ya tienes el máximo de passkeys.",
+  "passkey-none": "Todavía no tienes passkeys; usa tu contraseña.",
+  "passkey-not-found": "Esa passkey ya no existe.",
+  "passkey-error": "Falló el pedido de la passkey.",
+  "reauth-failed": "No se pudo confirmar que eres tú. Revisa la contraseña o la passkey."
 }
