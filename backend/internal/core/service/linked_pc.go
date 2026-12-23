@@ -640,7 +640,8 @@ func (s *LinkedPCService) DecideLink(pcID, userID, linkID string, ok bool) error
 	if _, err := s.repo.Owned(pcID, userID); err != nil {
 		return err
 	}
-	return s.repo.LinkLocked(pcID, linkID, func(tx *repository.LinkedPCRepository, l *domain.PCLink) error {
+	entered := false
+	err := s.repo.LinkLocked(pcID, linkID, func(tx *repository.LinkedPCRepository, l *domain.PCLink) error {
 		now := s.now()
 		if l.ClaimedAt == nil {
 			return ErrPCLinkUsed
@@ -648,6 +649,7 @@ func (s *LinkedPCService) DecideLink(pcID, userID, linkID string, ok bool) error
 		if !ok {
 			l.RejectedAt = &now
 			if l.ExchangedAt != nil {
+				entered = true
 				l.RevokedAt = &now
 				if err := tx.RevokeFamily(l.RefreshID, now); err != nil {
 					return err
@@ -664,6 +666,10 @@ func (s *LinkedPCService) DecideLink(pcID, userID, linkID string, ok bool) error
 		l.ConfirmedAt = &now
 		return tx.Save(l)
 	})
+	if err == nil && entered {
+		s.auth.cutStreams(userID)
+	}
+	return err
 }
 
 func pcCheckCode() (string, error) {

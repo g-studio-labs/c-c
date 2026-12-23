@@ -333,13 +333,18 @@ async fn back_off(failures: &mut u32, error: &str) {
 /// until the server stops counting it as alive (45 s).
 const LOST_REGISTRATION_HOLDS: Duration = Duration::from_secs(75);
 
+/// Whether «in use» can still be our own lost attempt and not another listener.
+fn held_by_our_lost_attempt(code: &str, since_lost: Option<Duration>) -> bool {
+    code == "session-in-use" && since_lost.is_some_and(|since| since < LOST_REGISTRATION_HOLDS)
+}
+
 async fn register_until_reached(api: &Api, o: &Options, out: &mut dyn Write) -> Result<String, String> {
     let mut failures = 0;
     let mut lost: Option<Instant> = None;
     loop {
         match register(api, o).await {
             Ok(Ok(key)) => return Ok(key),
-            Ok(Err(refused)) if refused.code == "session-in-use" && lost.is_some_and(|at| at.elapsed() < LOST_REGISTRATION_HOLDS) => {
+            Ok(Err(refused)) if held_by_our_lost_attempt(&refused.code, lost.map(|at| at.elapsed())) => {
                 back_off(&mut failures, "the session id is still held by the attempt that got no answer").await;
             }
             Ok(Err(refused)) => return Err(give_up(&refused, out)),
@@ -542,5 +547,14 @@ mod tests {
         assert!(!file.exists(), "the older file would win over the keychain");
         assert!(marker.exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_session_held_too_long_after_a_lost_answer_is_somebody_else() {
+        let held = |seconds| held_by_our_lost_attempt("session-in-use", Some(Duration::from_secs(seconds)));
+        assert!(held(74));
+        assert!(!held(76), "the listener would insist for ever");
+        assert!(!held_by_our_lost_attempt("session-in-use", None));
+        assert!(!held_by_our_lost_attempt("pc-too-many", Some(Duration::ZERO)));
     }
 }

@@ -23,6 +23,26 @@ const QR_LIFE: Duration = Duration::from_secs(120);
 
 pub struct LinkedPcClosed;
 
+/// What the dialog is asking before doing it.
+#[derive(Clone, Copy)]
+enum Asked {
+    Disconnect,
+    Forget,
+}
+
+/// Says what stays in cac: deleting the access here unlinks nothing.
+fn forget_question(locale: cac_core::Locale) -> Question {
+    let text = |key| cac_core::text_with(locale, key, &[]);
+    let devices = text("nav:devices.title");
+    Question {
+        title: text("common:pc.forget"),
+        body: cac_core::text_with(locale, "common:pc.forgetAsk", &[("devices", &devices)]),
+        warning: None,
+        confirm: text("common:pc.forgetConfirm"),
+        cancel: text("common:action.cancel"),
+    }
+}
+
 /// Why it could not be known whether this computer is connected.
 enum Unchecked {
     /// Already worded for the reader.
@@ -61,7 +81,7 @@ pub struct LinkedPcView {
     focus: FocusHandle,
     question_focus: FocusHandle,
     /// Disconnecting is being asked about.
-    asking: bool,
+    asking: Option<Asked>,
     /// An answer that arrives after closing must not start a new QR.
     open: bool,
     /// Asks about the QR while the dialog is open; dropping it stops it.
@@ -87,13 +107,13 @@ async fn off_runtime<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'stati
 
 impl LinkedPcView {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        Self { pc: None, loaded: false, stored: None, ticket: None, link: None, phones: Vec::new(), busy: false, problem: None, unchecked: None, offline: false, focus: cx.focus_handle(), question_focus: cx.focus_handle(), asking: false, open: false, poll: None }
+        Self { pc: None, loaded: false, stored: None, ticket: None, link: None, phones: Vec::new(), busy: false, problem: None, unchecked: None, offline: false, focus: cx.focus_handle(), question_focus: cx.focus_handle(), asking: None, open: false, poll: None }
     }
 
     pub fn opened(&mut self, cx: &mut Context<Self>) {
         (self.pc, self.stored, self.ticket, self.link) = (None, None, None, None);
         (self.loaded, self.busy, self.problem) = (false, false, None);
-        (self.open, self.asking) = (true, false);
+        (self.open, self.asking) = (true, None);
         (self.unchecked, self.offline, self.poll) = (None, false, None);
         self.phones.clear();
         let answer = Backend::ask(cx, |core| async move {
@@ -299,11 +319,19 @@ impl LinkedPcView {
         });
     }
 
-    fn answer_disconnect(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.asking = false;
+    fn ask(&mut self, what: Asked, window: &mut Window, cx: &mut Context<Self>) {
+        self.asking = Some(what);
+        window.focus(&self.question_focus, cx);
+        cx.notify();
+    }
+
+    fn answer(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let asked = self.asking.take();
         window.focus(&self.focus, cx);
-        if yes {
-            self.disconnect(cx);
+        match asked.filter(|_| yes) {
+            Some(Asked::Disconnect) => self.disconnect(cx),
+            Some(Asked::Forget) => self.forget_damaged(cx),
+            None => {}
         }
         cx.notify();
     }
@@ -423,21 +451,24 @@ fn qr_code(text: &str) -> AnyElement {
 
 impl Render for LinkedPcView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let asking = self.asking.then(|| {
+        let asking = self.asking.map(|asked| {
             let view = cx.entity().downgrade();
-            let question = Question {
-                title: tr(cx, "common:pc.disconnect"),
-                body: tr(cx, "common:pc.disconnectAsk"),
-                warning: None,
-                confirm: tr(cx, "common:pc.disconnect"),
-                cancel: tr(cx, "common:action.cancel"),
+            let question = match asked {
+                Asked::Forget => forget_question(locale(cx)),
+                Asked::Disconnect => Question {
+                    title: tr(cx, "common:pc.disconnect"),
+                    body: tr(cx, "common:pc.disconnectAsk"),
+                    warning: None,
+                    confirm: tr(cx, "common:pc.disconnect"),
+                    cancel: tr(cx, "common:action.cancel"),
+                },
             };
             crate::ask::question_dialog(
                 "pc-ask",
                 question,
                 &self.question_focus,
                 move |yes, window, cx| {
-                    let _ = view.update(cx, |this, cx| this.answer_disconnect(yes, window, cx));
+                    let _ = view.update(cx, |this, cx| this.answer(yes, window, cx));
                 },
                 window,
                 cx,
@@ -458,7 +489,7 @@ impl Render for LinkedPcView {
                     Unchecked::Local(error) => small("pc-reason", tr(cx, load_reason_key(error))),
                 }))
                 .child(div().flex().child(if matches!(self.unchecked, Some(Unchecked::Local(LoadError::Damaged(_)))) {
-                    Button::new("pc-forget").primary().small().label(tr(cx, "common:pc.forget")).on_click(cx.listener(|this, _, _, cx| this.forget_damaged(cx)))
+                    Button::new("pc-forget").primary().small().label(tr(cx, "common:pc.forget")).on_click(cx.listener(|this, _, window, cx| this.ask(Asked::Forget, window, cx)))
                 } else {
                     Button::new("pc-retry").primary().small().label(tr(cx, "common:pc.retry")).on_click(cx.listener(|this, _, _, cx| {
                         this.opened(cx);
@@ -505,11 +536,7 @@ impl Render for LinkedPcView {
                             .small()
                             .label(tr(cx, "common:pc.disconnect"))
                             .disabled(self.busy)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.asking = true;
-                                window.focus(&this.question_focus, cx);
-                                cx.notify();
-                            })),
+                            .on_click(cx.listener(|this, _, window, cx| this.ask(Asked::Disconnect, window, cx))),
                     ))
             }
         };
@@ -560,7 +587,6 @@ impl Render for LinkedPcView {
 mod tests {
     use super::qr_runs;
 
-    /// A run shifted by one gives a QR no camera reads.
     #[test]
     fn two_phones_with_the_same_name_are_told_apart_by_when_they_were_linked() {
         let first = super::linked_when(cac_core::Locale::Es, "2026-01-02T03:04:05Z").expect("a date");
@@ -581,6 +607,17 @@ mod tests {
         }
     }
 
+    /// Deleting the access must not read as unlinking: the computer and its
+    /// phones stay, and the reader is told where to remove them.
+    #[test]
+    fn deleting_the_damaged_access_says_what_stays_in_cac() {
+        for (locale, stays, devices) in [(cac_core::Locale::Es, "siguen vinculados", "«Dispositivos»"), (cac_core::Locale::En, "stay linked", "“Devices”")] {
+            let body = super::forget_question(locale).body;
+            assert!(body.contains(stays) && body.contains(devices), "{body}");
+        }
+    }
+
+    /// A run shifted by one gives a QR no camera reads.
     #[test]
     fn the_runs_paint_exactly_the_dark_modules() {
         let text = "cac-link:0b6f0b9e-1111-2222-3333-444455556666:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";

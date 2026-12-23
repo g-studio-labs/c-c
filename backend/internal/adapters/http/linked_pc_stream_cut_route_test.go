@@ -14,12 +14,15 @@ import (
 	"github.com/guz-studio/cac/backend/internal/core/service"
 )
 
-// The stream of a phone that lost the computer must end at once: the heartbeat
-// (25 s) would otherwise let notices through in the meantime.
+// A phone that loses the computer has its stream ended at once, cannot open
+// another, and nobody else is signed out.
 func TestLosingTheComputerEndsThePhonesOpenStream(t *testing.T) {
 	cuts := map[string]func(f *pcFixture, owner device, pc testPC, linkID string) (int, []byte){
 		"the phone is removed": func(f *pcFixture, owner device, pc testPC, linkID string) (int, []byte) {
 			return f.authCall("DELETE", "/api/v1/linked-pc/"+pc.id+"/phones/"+linkID, owner.access, "", "")
+		},
+		"the computer says no after it entered": func(f *pcFixture, owner device, pc testPC, linkID string) (int, []byte) {
+			return f.authCall("POST", "/api/v1/linked-pc/"+pc.id+"/links/"+linkID+"/reject", owner.access, "", "")
 		},
 		"the computer is disconnected": func(f *pcFixture, owner device, pc testPC, _ string) (int, []byte) {
 			return f.authCall("DELETE", "/api/v1/linked-pc/"+pc.id, owner.access, "", "")
@@ -68,6 +71,42 @@ func TestLosingTheComputerEndsThePhonesOpenStream(t *testing.T) {
 			if lines.Err() != nil || !strings.Contains(strings.Join(seen, "\n"), "event: "+service.SessionRevokedEvent) {
 				t.Fatalf("the stream stays open: %v %q", lines.Err(), seen)
 			}
+
+			// Already cancelled: a stream that opens anyway returns at once with 200.
+			gone, stop := context.WithCancel(context.Background())
+			stop()
+			reopen := func(access string) int {
+				again := httptest.NewRequest("GET", streamRoute, nil).WithContext(gone)
+				again.Header.Set("Authorization", "Bearer "+access)
+				w := httptest.NewRecorder()
+				f.r.ServeHTTP(w, again)
+				return w.Code
+			}
+			if got := reopen(phone.access); got != http.StatusUnauthorized {
+				t.Errorf("the phone opens another stream: %d", got)
+			}
+			if code, _ := f.renew("", "", phone); code != http.StatusUnauthorized {
+				t.Errorf("the phone renews: %d", code)
+			}
+			if got := reopen(owner.access); got != http.StatusOK {
+				t.Errorf("the owner cannot reopen: %d", got)
+			}
+			if code, _ := f.renew("", "", owner); code != http.StatusOK {
+				t.Errorf("the owner was signed out: %d", code)
+			}
 		})
+	}
+}
+
+// What the desktop app says before deleting a damaged access.
+func TestConnectingAgainKeepsThePhones(t *testing.T) {
+	f := deviceSetup(t)
+	pc := f.connect(t)
+	f.phone(t, pc)
+	again := f.connect(t)
+	_, raw := f.authCall("GET", "/api/v1/linked-pc/"+again.id+"/phones", f.ana, "", "")
+	var phones domain.APIResponse[[]domain.PCPhoneView]
+	if err := json.Unmarshal(raw, &phones); err != nil || again.id != pc.id || len(phones.Data) != 1 {
+		t.Fatalf("connecting again: %v %s", err, raw)
 	}
 }

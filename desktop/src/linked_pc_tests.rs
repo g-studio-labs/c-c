@@ -157,9 +157,18 @@ fn a_computer_that_cannot_be_checked_is_never_offered_to_connect(cx: &mut TestAp
     wait_until(cx, "it offers to delete the damaged access", |cx| on_screen(window, "pc-forget", cx));
     assert!(!on_screen(window, "pc-connect", cx), "an unreadable access read as «not connected»");
 
+    click(window, "pc-forget", cx);
+    wait_until(cx, "it asks first", |cx| on_screen(window, "pc-ask-yes", cx));
+    assert!(kept.exists(), "deleted without asking");
+    click(window, "pc-ask-no", cx);
+    wait_until(cx, "the question goes away", |cx| !on_screen(window, "pc-ask-yes", cx));
+    assert!(kept.exists(), "deleted after saying no");
+
     // Deleting it looks again, and now the server fails.
     let asked = server.hits("/api/v1/linked-pc");
     click(window, "pc-forget", cx);
+    wait_until(cx, "it asks again first", |cx| on_screen(window, "pc-ask-yes", cx));
+    click(window, "pc-ask-yes", cx);
     wait_until(cx, "it asks again", |_| server.hits("/api/v1/linked-pc") > asked);
     wait_until(cx, "it says it could not check", |cx| on_screen(window, "pc-retry", cx));
     assert!(!on_screen(window, "pc-connect", cx), "no network read as «not connected»");
