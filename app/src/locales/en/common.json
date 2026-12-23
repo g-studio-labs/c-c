@@ -1948,7 +1948,8 @@
       },
       "requests": {
         "title": "Requests",
-        "body": "Read each rehearsal here, approve it and run it."
+        "body": "Read each rehearsal here, approve it and run it.",
+        "phoneBody": "Read each rehearsal here and, if you are an admin, approve or reject it."
       },
       "history": {
         "title": "History",

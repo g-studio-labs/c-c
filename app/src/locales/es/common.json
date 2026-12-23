@@ -1948,7 +1948,8 @@
       },
       "requests": {
         "title": "Los pedidos",
-        "body": "Aquí se lee cada ensayo, se aprueba y se corre."
+        "body": "Aquí se lee cada ensayo, se aprueba y se corre.",
+        "phoneBody": "Aquí se lee cada ensayo y, si eres admin, se aprueba o se rechaza."
       },
       "history": {
         "title": "El historial",

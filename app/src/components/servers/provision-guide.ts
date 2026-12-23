@@ -19,7 +19,8 @@ export function provisionGuide(t: ReturnType<typeof useT>["t"], phone: boolean):
   if (phone) {
     return {
       screens: [screen("what", ServerCog), screen("phone", Smartphone), screen("phoneApprove", BadgeCheck)],
-      steps: [step("requests"), step("history")],
+      // En el teléfono los pedidos no «se corren»: ese texto es el de la computadora.
+      steps: [{ ...step("requests"), body: t("common:provisionGuide.tour.requests.phoneBody") }, step("history")],
     };
   }
   return {

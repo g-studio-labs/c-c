@@ -13,13 +13,15 @@ export interface TourStep {
 
 const find = (target: string) => document.querySelector<HTMLElement>(`[data-guide="${target}"]`);
 
-/** La tarjeta, debajo del control si cabe y si no encima, sin salirse de la ventana. */
-export function cardPosition(rect: { top: number; bottom: number; left: number }, view: { width: number; height: number }) {
+/** La tarjeta, debajo del control; si no cabe, encima o al lado, sin salirse de la ventana ni taparlo si hay sitio. */
+export function cardPosition(rect: { top: number; bottom: number; left: number; right: number }, view: { width: number; height: number }) {
   const width = Math.min(352, view.width - 16);
   const left = Math.max(8, Math.min(rect.left, view.width - width - 8));
   const below = rect.bottom + 12;
   if (below + 200 <= view.height) return { width, left, top: below };
   if (rect.top - 212 >= 0) return { width, left, bottom: view.height - rect.top + 12 };
+  if (rect.right + 12 + width + 8 <= view.width) return { width, left: rect.right + 12, bottom: 8 };
+  if (rect.left - 12 - width >= 8) return { width, left: rect.left - 12 - width, bottom: 8 };
   return { width, left, bottom: 8 };
 }
 

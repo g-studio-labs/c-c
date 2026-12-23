@@ -96,6 +96,7 @@ describe("provisioning guide content", () => {
     const phone = provisionGuide(t, true);
     expect(phone.screens.map((s) => s.id)).toEqual(["what", "phone", "phoneApprove"]);
     expect(phone.steps.map((s) => s.target)).toEqual(["requests", "history"]);
+    expect(phone.steps[0].body).toBe(enCommon.provisionGuide.tour.requests.phoneBody);
   });
 
   it("has a written title and body for every screen and step, in both languages", async () => {
@@ -115,11 +116,17 @@ describe("provisioning guide content", () => {
 describe("tour card", () => {
   const view = { width: 390, height: 800 };
 
+  it("goes beside a tall control when there is room, instead of covering it", () => {
+    const wide = { width: 1280, height: 800 };
+    expect(cardPosition({ top: 20, bottom: 790, left: 16, right: 430 }, wide)).toMatchObject({ left: 442 });
+    expect(cardPosition({ top: 20, bottom: 790, left: 850, right: 1260 }, wide)).toMatchObject({ left: 486 });
+  });
+
   it("stays inside a phone window, under the control or above it", () => {
-    const under = cardPosition({ top: 10, bottom: 60, left: 300 }, view);
+    const under = cardPosition({ top: 10, bottom: 60, left: 300, right: 380 }, view);
     expect(under.left + under.width).toBeLessThanOrEqual(382);
     expect(under).toMatchObject({ top: 72 });
-    expect(cardPosition({ top: 700, bottom: 780, left: 0 }, view)).toMatchObject({ bottom: 112, left: 8 });
-    expect(cardPosition({ top: 20, bottom: 790, left: 0 }, view)).toMatchObject({ bottom: 8 });
+    expect(cardPosition({ top: 700, bottom: 780, left: 0, right: 100 }, view)).toMatchObject({ bottom: 112, left: 8 });
+    expect(cardPosition({ top: 20, bottom: 790, left: 0, right: 390 }, view)).toMatchObject({ bottom: 8 });
   });
 });
