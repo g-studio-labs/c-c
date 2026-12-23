@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/guz-studio/cac/backend/internal/adapters/handler"
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	"github.com/guz-studio/cac/backend/internal/core/repository"
@@ -281,11 +283,80 @@ func TestASubscriptionCrossingACloseDoesNotSurviveIt(t *testing.T) {
 	id := current(t, f.devices(t, android)).ID
 
 	var closed int
-	f.interleave(t, "push_subscriptions",
+	// It stops inside the transaction, after the session was checked: an earlier
+	// read of the table would let the close finish before the check.
+	inTransaction := func(db *gorm.DB) bool {
+		_, ok := db.Statement.ConnPool.(gorm.TxCommitter)
+		return ok && db.Statement.Table == "push_subscriptions"
+	}
+	f.interleaveWhen(t, inTransaction, "push_subscriptions",
 		func() { f.subscribe(android, "phone") },
 		func() { closed, _ = f.authCall("DELETE", sessionsRoute+"/"+id, web.access, "", "") })
 
 	if got := notified("u-ana"); closed != http.StatusOK || got != "" {
 		t.Fatalf("close %d, and the closed phone still gets pushes: %q", closed, got)
+	}
+}
+
+// A subscription saved with a token from before sessions were recorded has none,
+// so a close drops it: the one who closes sends it again and keeps exactly that.
+func TestTheOneWhoClosesKeepsOnePushAfterSendingItAgain(t *testing.T) {
+	for _, others := range []bool{false, true} {
+		f := deviceSetup(t)
+		notified := f.withPush()
+		here := f.signIn(t, "ana", firefoxLinux, `,"client":"web"`)
+		gone := f.signIn(t, "ana", "", phone)
+		f.mustSubscribe(t, gone, "gone")
+		f.oldSubscription(t, "u-ana", "here")
+		code, here := f.renew(firefoxLinux, "", here)
+		if code != http.StatusOK {
+			t.Fatalf("renew: %d", code)
+		}
+
+		if others {
+			if code, raw := f.authCall("DELETE", sessionsRoute, here.access, "", ""); code != http.StatusOK {
+				t.Fatalf("close the others: %d %s", code, raw)
+			}
+		} else {
+			f.close(t, here, gone)
+		}
+		f.mustSubscribe(t, here, "here")
+
+		if got := notified("u-ana"); got != "here" {
+			t.Fatalf("closing others=%v, pushes go to %q", others, got)
+		}
+	}
+}
+
+// The family row already shuts a closed session out; the mark on its tokens is
+// what keeps it shut after device_sessions.sql drops that table.
+func TestClosingADeviceRevokesItsRefreshTokens(t *testing.T) {
+	f := deviceSetup(t)
+	web := f.signIn(t, "ana", firefoxLinux, `,"client":"web"`)
+	android := f.signIn(t, "ana", "", phone)
+	id := current(t, f.devices(t, android)).ID
+
+	f.close(t, web, android)
+
+	var live int64
+	if err := f.db.Raw("SELECT count(*) FROM refresh_sessions WHERE family_id = ? AND revoked_at IS NULL", id).
+		Scan(&live).Error; err != nil || live != 0 {
+		t.Fatalf("%d refresh tokens of the closed device still work (%v)", live, err)
+	}
+}
+
+func TestClosingTheOthersWithNoneLeftStillClearsStrayPushes(t *testing.T) {
+	f := deviceSetup(t)
+	notified := f.withPush()
+	web := f.signIn(t, "ana", firefoxLinux, `,"client":"web"`)
+	f.mustSubscribe(t, web, "web")
+	f.oldSubscription(t, "u-ana", "stray")
+
+	if code, raw := f.authCall("DELETE", sessionsRoute, web.access, "", ""); code != http.StatusOK {
+		t.Fatalf("close the others: %d %s", code, raw)
+	}
+
+	if got := notified("u-ana"); got != "web" {
+		t.Fatalf("pushes go to %q", got)
 	}
 }

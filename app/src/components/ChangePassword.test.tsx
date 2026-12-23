@@ -7,15 +7,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
  * devuelve el servidor en vez de renovar con la vieja (sería un 401 y sacaría a
  * quien la acaba de cambiar). Mutantes: no guardar los tokens; renovar igual.
  */
-const { post, refreshAccessToken, refreshSession, renewPush } = vi.hoisted(() => ({
-  renewPush: vi.fn(async () => {}),
+const { post, refreshAccessToken, refreshSession } = vi.hoisted(() => ({
   post: vi.fn(),
   refreshAccessToken: vi.fn(async () => {}),
   refreshSession: vi.fn(async () => {}),
 }));
 vi.mock("@/lib/api", () => ({ api: { post }, refreshAccessToken, refreshSession }));
-vi.mock("@/lib/push", () => ({ renewPush }));
-vi.mock("@/lib/platform", async (original) => ({ ...(await original<object>()), isWebBuild: true }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn() } }));
 
 const { ChangePasswordForm } = await import("./ChangePassword");
@@ -25,7 +22,6 @@ const { useOrgsStore } = await import("@/store/orgs.store");
 beforeEach(() => {
   post.mockReset();
   refreshAccessToken.mockClear();
-  renewPush.mockClear();
   useAuthStore.setState({ session: { id: "u-1", username: "ana" }, accessToken: "a-viejo", refreshToken: "r-viejo" } as never);
   useOrgsStore.setState({ fetchOrgs: vi.fn(async () => {}) } as never);
 });
@@ -51,8 +47,6 @@ describe("cambiar la contraseña", () => {
     expect(useAuthStore.getState().accessToken).toBe("a-nuevo");
     expect(refreshAccessToken).not.toHaveBeenCalled();
     expect(refreshSession).toHaveBeenCalled();
-    // The push subscription belongs to the new session from now on.
-    expect(renewPush).toHaveBeenCalledWith("u-1");
   });
 
   it("con un servidor de antes, renueva como siempre", async () => {

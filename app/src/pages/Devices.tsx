@@ -8,6 +8,9 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { fecha, fechaYHora } from "@/lib/fechas";
 import { useT } from "@/lib/i18n";
+import { isWebBuild } from "@/lib/platform";
+import { renewPush } from "@/lib/push";
+import { useAuthStore } from "@/store/auth.store";
 import type { APIResponse } from "@/types/auth";
 
 const ROUTE = "/api/v1/auth/sessions";
@@ -39,6 +42,7 @@ const SYSTEMS: Record<string, string> = {
 export default function Devices() {
   const { t } = useT();
   const confirm = useConfirm();
+  const userId = useAuthStore((s) => s.session?.id);
   const [sessions, setSessions] = useState<DeviceSession[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -83,6 +87,9 @@ export default function Devices() {
     setBusy(true);
     try {
       await api.delete<APIResponse<unknown>>(session ? `${ROUTE}/${session.id}` : ROUTE);
+      // Closing also drops subscriptions the server cannot tie to a session,
+      // and this browser's may be one of them.
+      if (isWebBuild && userId) void renewPush(userId);
     } catch (e) {
       toast.error(t("nav:devices.errClose"), {
         description: e instanceof Error ? e.message : String(e),

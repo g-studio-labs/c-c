@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 
 const { renewPush, platform } = vi.hoisted(() => ({
   renewPush: vi.fn(async () => {}),
@@ -11,8 +11,9 @@ vi.mock("@/lib/platform", () => platform);
 const { usePushRenewal } = await import("./use-push-renewal");
 const { useAuthStore } = await import("@/store/auth.store");
 
-const signedIn = (id: string | null) =>
-  useAuthStore.setState({ session: id ? { id, username: "ana" } : null } as never);
+const token = (sid: string, exp = 1) => `h.${btoa(JSON.stringify({ sid, exp }))}.s`;
+const signedIn = (id: string | null, accessToken = token("first")) =>
+  useAuthStore.setState({ session: id ? { id, username: "ana" } : null, accessToken } as never);
 
 beforeEach(() => {
   renewPush.mockClear();
@@ -36,6 +37,22 @@ describe("renewing the push subscription", () => {
     platform.isWebBuild = false;
     signedIn("u-ana");
     renderHook(() => usePushRenewal());
+    expect(renewPush).not.toHaveBeenCalled();
+  });
+
+  it("happens again when the same person gets a new session without reloading", () => {
+    signedIn("u-ana");
+    renderHook(() => usePushRenewal());
+    renewPush.mockClear();
+    act(() => void signedIn("u-ana", token("second")));
+    expect(renewPush).toHaveBeenCalledWith("u-ana");
+  });
+
+  it("does not happen on each hourly token of the same session", () => {
+    signedIn("u-ana");
+    renderHook(() => usePushRenewal());
+    renewPush.mockClear();
+    act(() => void signedIn("u-ana", token("first", 2)));
     expect(renewPush).not.toHaveBeenCalled();
   });
 });

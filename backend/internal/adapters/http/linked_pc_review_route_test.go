@@ -18,11 +18,17 @@ import (
 // bloqueo. El cruce sale siempre igual, sin depender de cuánto tarda nada.
 func (f *pcFixture) interleave(t *testing.T, table string, first, second func()) {
 	t.Helper()
+	f.interleaveWhen(t, func(db *gorm.DB) bool { return db.Statement.Table == table }, table, first, second)
+}
+
+// interleaveWhen is interleave stopping at the first query `stop` picks.
+func (f *pcFixture) interleaveWhen(t *testing.T, stop func(*gorm.DB) bool, table string, first, second func()) {
+	t.Helper()
 	read, resume := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	name := "test:interleave"
 	if err := f.db.Callback().Query().After("gorm:query").Register(name, func(db *gorm.DB) {
-		if db.Statement.Table != table {
+		if !stop(db) {
 			return
 		}
 		held := false
