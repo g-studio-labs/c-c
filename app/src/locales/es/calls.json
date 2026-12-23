@@ -1,4 +1,5 @@
 {
+  "micWaiting": "Esperando el permiso del micrófono. Nadie te oye todavía.",
   "guestBadge": "Invitado",
   "removeGuest": "Sacar a {{name}} de la llamada",
   "removeGuestTitle": "¿Sacar a {{name}}?",

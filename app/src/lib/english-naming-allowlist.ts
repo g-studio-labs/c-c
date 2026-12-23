@@ -1669,7 +1669,6 @@ export const LEGACY_SPANISH_IDENTIFIERS: readonly string[] = [
   "pages/JoinCall.tsx:paseDe",
   "pages/JoinCall.tsx:seguir",
   "pages/JoinCall.tsx:setConCamara",
-  "pages/JoinCall.tsx:setConMic",
   "pages/JoinCall.tsx:setEntrando",
   "pages/JoinCall.tsx:setEntro",
   "pages/JoinCall.tsx:setEsperando",

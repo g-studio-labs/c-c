@@ -183,7 +183,7 @@
   "voice-removed": "Te sacaron de la llamada.",
   "voice-room-closed": "La llamada se cerró.",
   "voice-joined-elsewhere": "Entraste a esta llamada desde otro sitio, así que esta ventana salió.",
-  "voice-mic-denied-web": "El navegador no dio permiso para el micrófono. Permítelo desde la barra de direcciones y vuelve a entrar.",
+  "voice-mic-denied-web": "El navegador no dio permiso para el micrófono. Permítelo desde la barra de direcciones y vuelve a pulsar el micrófono.",
   "voice-camera-denied-web": "El navegador no dio permiso para la cámara. Permítela desde la barra de direcciones y vuelve a intentarlo.",
   "voice-share-cancelled": "Se canceló compartir pantalla.",
   "voice-no-camera": "No se encontró ninguna cámara.",

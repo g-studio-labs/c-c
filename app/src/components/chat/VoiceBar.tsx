@@ -16,6 +16,7 @@ export default function VoiceBar({ spaceId }: { spaceId: string }) {
   const enSala = useVoice((s) => s.spaceId);
   const estado = useVoice((s) => s.estado);
   const mic = useVoice((s) => s.mic);
+  const micLive = useVoice((s) => s.micLive);
   const error = useVoice((s) => s.error);
   const errorSpaceId = useVoice((s) => s.errorSpaceId);
   const ocupacion = useVoice((s) => s.ocupacion);
@@ -40,14 +41,14 @@ export default function VoiceBar({ spaceId }: { spaceId: string }) {
             justo el retraso que hace que te oigan. */}
         <button
           onClick={() => void alternarMic()}
-          title={mic ? t("common:last.mute") : t("common:last.unmute")}
+          title={micLive ? t("common:last.mute") : mic ? t("common:last.micWaiting") : t("common:last.unmute")}
           aria-pressed={!mic}
           className={cn(
             "motion-press grid size-8 place-items-center rounded-lg border bg-card hover:bg-accent",
             !mic && "border-destructive/40 text-destructive",
           )}
         >
-          {mic ? <Mic className="size-3.5" /> : <MicOff className="size-3.5" />}
+          {micLive ? <Mic className="size-3.5" /> : <MicOff className="size-3.5" />}
         </button>
       </span>
     );

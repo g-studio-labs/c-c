@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 /**
  * La sala tiene que decir tres cosas de un vistazo: quién está, quién habla, y
@@ -33,6 +33,7 @@ const base = {
   hablando: [] as string[],
   yo: "u-ana",
   mic: true,
+  micLive: true,
   sordo: false,
   mudos: {} as Record<string, boolean>,
   latencia: null as number | null,
@@ -56,6 +57,36 @@ beforeEach(() => {
   };
 });
 afterEach(cleanup);
+
+// La rotura que atrapa: enseñar abierto un micrófono que el navegador todavía
+// no ha dado, sin que nada diga que nadie te oye.
+describe("con el permiso del micrófono sin contestar", () => {
+  const notice = "Waiting for microphone permission. Nobody can hear you yet.";
+  const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("tu recuadro sale silenciado, el botón lo dice y hay un aviso", () => {
+    estado.current = { ...estado.current, micLive: false };
+    render(<Escenario spaceName="general" />);
+    expect(screen.getByTitle("You is muted")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Waiting for microphone permission" })).toBeTruthy();
+    // El permiso ya dado se abre en nada: el aviso no parpadea al entrar.
+    expect(screen.queryByText(notice)).toBeNull();
+    wait(1000);
+    expect(screen.getByText(notice)).toBeTruthy();
+  });
+
+  it("abierto o silenciado a propósito no espera nada", () => {
+    for (const own of [{ mic: true, micLive: true }, { mic: false, micLive: false }]) {
+      estado.current = { ...estado.current, ...own };
+      render(<Escenario spaceName="general" />);
+      wait(1000);
+      expect(screen.queryByText(notice)).toBeNull();
+      cleanup();
+    }
+  });
+});
 
 describe("la pantalla de la sala", () => {
   it("dice quién está por su nombre, no un número", () => {
@@ -111,7 +142,7 @@ describe("la pantalla de la sala", () => {
   });
 
   it("tu propio micrófono sale de lo que pulsaste, no del servidor", () => {
-    estado.current = { ...estado.current, mic: false, mudos: {} };
+    estado.current = { ...estado.current, mic: false, micLive: false, mudos: {} };
     render(<Escenario spaceName="general" />);
     expect(screen.getByTitle("You is muted")).toBeTruthy();
   });
@@ -278,7 +309,7 @@ describe("la pantalla de la sala", () => {
   });
 
   it("los mandos dicen su estado sin depender del color", () => {
-    estado.current = { ...estado.current, mic: false, sordo: true };
+    estado.current = { ...estado.current, mic: false, micLive: false, sordo: true };
     render(<Escenario spaceName="general" />);
     // Un tinte rojo no lo ve todo el mundo, y sobre negro se lee igual de
     // «activo» que de «roto». El icono y el aria-pressed sí se leen.

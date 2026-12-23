@@ -86,6 +86,7 @@ function Round({
 
 export default function VoiceControls({
   mic,
+  micLive = mic,
   deafened,
   cam,
   sharing,
@@ -100,7 +101,10 @@ export default function VoiceControls({
   recordingInFlight,
   canReport = true,
 }: {
+  /** Lo que pediste. */
   mic: boolean;
+  /** Si de verdad se te oye: entre pedirlo y abrirse puede haber un permiso. */
+  micLive?: boolean;
   deafened: boolean;
   cam: boolean;
   sharing: boolean;
@@ -120,6 +124,7 @@ export default function VoiceControls({
 }) {
   const { t } = useT();
   const [reportando, setReportando] = useState(false);
+  const micLabel = micLive ? t("common:voice.mute") : mic ? t("common:servers.micWaiting") : t("common:voice.unmute");
   const mobile = useIsMobile();
 
   // En el teléfono no caben ocho botones redondos: se cortaban por los dos
@@ -145,8 +150,8 @@ export default function VoiceControls({
     return (
       <div className="flex h-21 shrink-0 items-center justify-center gap-3 border-t bg-sidebar pb-[env(safe-area-inset-bottom)]">
         <Round
-          icon={mic ? Mic : MicOff}
-          label={mic ? t("common:voice.mute") : t("common:voice.unmute")}
+          icon={micLive ? Mic : MicOff}
+          label={micLabel}
           active={!mic}
           onClick={onMic}
         />
@@ -202,8 +207,8 @@ export default function VoiceControls({
   return (
     <div className="flex h-21 shrink-0 items-center justify-center gap-2.5 border-t bg-sidebar">
       <Round
-        icon={mic ? Mic : MicOff}
-        label={mic ? t("common:voice.mute") : t("common:voice.unmute")}
+        icon={micLive ? Mic : MicOff}
+        label={micLabel}
         active={!mic}
         onClick={onMic}
       />

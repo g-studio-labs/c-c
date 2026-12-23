@@ -58,12 +58,15 @@ export default function JoinCall() {
   const [fallo, setFallo] = useState<string | null>(null);
   const [nombre, setNombre] = useState(() => leer(globalThis.localStorage, NOMBRE));
   const [conCamara, setConCamara] = useState(false);
-  const [conMic, setConMic] = useState(true);
   const [entrando, setEntrando] = useState(false);
   const [entro, setEntro] = useState(false);
   // En la sala de espera: pidió entrar y nadie de dentro ha decidido todavía.
   const [esperando, setEsperando] = useState(false);
 
+  // El mismo micrófono de la llamada, no una copia: lo que se elige aquí vale
+  // desde que se entra, y volver a entrar tras un corte no lo reabre.
+  const conMic = useVoice((s) => !s.selfMuted);
+  const toggleMic = useVoice((s) => s.alternarMic);
   const estado = useVoice((s) => s.estado);
   const errorDeLlamada = useVoice((s) => s.error);
   const entrarComoInvitado = useVoice((s) => s.entrarComoInvitado);
@@ -100,7 +103,6 @@ export default function JoinCall() {
     });
     const v = useVoice.getState();
     if (v.estado === "dentro") {
-      if (!conMic && v.mic) await v.alternarMic();
       if (conCamara && !v.cam) await v.alternarCam();
     }
   };
@@ -251,7 +253,7 @@ export default function JoinCall() {
         >
           <Vista camara={conCamara} />
           <div className="flex gap-2">
-            <Alternar activo={conMic} onClick={() => setConMic((v) => !v)} on={Mic} off={MicOff}>
+            <Alternar activo={conMic} onClick={() => void toggleMic()} on={Mic} off={MicOff}>
               {t("calls:microphone")}
             </Alternar>
             <Alternar activo={conCamara} onClick={() => setConCamara((v) => !v)} on={Video} off={VideoOff}>

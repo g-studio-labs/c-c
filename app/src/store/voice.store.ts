@@ -233,6 +233,17 @@ interface VoiceState {
   mudanza: { inviteId: string; title: string } | null;
   yo: string | null;
   mic: boolean;
+  /**
+   * La persona cerró su micrófono (silenciándose o ensordeciéndose). Manda
+   * también antes de estar dentro y al pasar de una sala a otra: sólo lo borra
+   * abrirlo o colgar.
+   */
+  selfMuted: boolean;
+  /**
+   * Tu micrófono está abierto **de verdad**: el motor lo confirmó. `mic` es lo
+   * que pediste; entre los dos puede haber un permiso sin contestar.
+   */
+  micLive: boolean;
   /** Sordera: ni oyes ni te oyen. */
   sordo: boolean;
   /** Tu cámara. */
@@ -351,6 +362,7 @@ const VACIO = {
   llamando: null,
   yo: null,
   mic: true,
+  micLive: false,
   sordo: false,
   cam: false,
   // Salir de la sala apaga el chip. Está en `VACIO` a propósito: si se quedara
@@ -417,6 +429,38 @@ function rutaDelTimbre(s: { spaceId: string | null; meetId: string | null }): st
 }
 
 export const useVoice = create<VoiceState>((set, get) => {
+  /** Sin sala, pero con el micrófono como lo dejó la persona. */
+  const blank = () => ({ ...VACIO, mic: !get().selfMuted });
+
+  /** Cierra el micrófono en pantalla; el motor, quien llama. */
+  const closeMic = () =>
+    set((s) => ({ mic: false, micLive: false, selfMuted: true, mudos: s.yo ? { ...s.mudos, [s.yo]: true } : s.mudos }));
+
+  /** Pide abrirlo, y sólo lo da por abierto cuando el motor contesta. */
+  const openMic = async () => {
+    const turn = intento;
+    try {
+      await engine.setMic(true);
+      if (turn === intento) set((s) => ({ micLive: s.mic, error: null, errorSpaceId: null }));
+    } catch (e) {
+      // Sin permiso se sigue dentro, oyendo, con el micrófono cerrado y dicho.
+      if (turn !== intento || !get().mic) return;
+      closeMic();
+      set({ error: deRust(e), errorSpaceId: get().spaceId });
+    }
+  };
+
+  /** Dejar la sala para ir a otra, sin olvidar cómo estaba el micrófono. */
+  const hangUp = async () => {
+    // Colgar mientras llamas a alguien tiene que callarle el teléfono: si no,
+    // le sigue sonando veinte segundos una invitación a una sala vacía.
+    if (get().llamando) await get().cancelarTimbre();
+    pararReloj("saliente");
+    intento++;
+    set({ ...blank() });
+    await engine.leave().catch(() => {});
+  };
+
   /** Conectar con un token ya pedido. Común a canal, reunión e invitado. */
   const conectar = async (
     url: string,
@@ -435,16 +479,22 @@ export const useVoice = create<VoiceState>((set, get) => {
         void engine.leave().catch(() => {});
         return;
       }
-      set({ estado: "dentro", yo, mic: true });
+      // El motor entra con el micrófono cerrado. Aquí se aplica lo que la
+      // persona eligió, también mientras conectaba: hasta ahora sólo estaba en
+      // pantalla.
+      set((s) => ({ estado: "dentro", yo, mudos: s.mic ? s.mudos : { ...s.mudos, [yo]: true } }));
+      if (get().sordo) await engine.setDeaf(true);
+      if (get().mic) await openMic();
     } catch (e) {
       if (mio !== intento) return;
-      set({ ...VACIO, error: deRust(e), errorSpaceId });
+      set({ ...blank(), error: deRust(e), errorSpaceId });
       void engine.leave().catch(() => {});
     }
   };
 
   return {
   ...VACIO,
+  selfMuted: false,
   entrante: null,
   mudanza: null,
   // Fuera de `VACIO` a propósito: salir de una sala no vacía los demás canales.
@@ -456,7 +506,7 @@ export const useVoice = create<VoiceState>((set, get) => {
     if (get().spaceId === spaceId && get().estado !== "fuera") return;
     // En otra: se sale primero. Dos micrófonos abiertos a la vez es un fallo
     // que sólo se nota cuando alguien te oye desde donde no estabas.
-    if (get().estado !== "fuera") await get().salir();
+    if (get().estado !== "fuera") await hangUp();
     const mio = ++intento;
 
     // El escenario se abre ya, mientras conecta: entrar a una llamada lleva un
@@ -466,7 +516,7 @@ export const useVoice = create<VoiceState>((set, get) => {
       orgId: donde?.orgId ?? useOrgsStore.getState().currentOrgId,
       spaceName: donde?.spaceName ?? useTasksStore.getState().tree.find((e) => e.id === spaceId)?.name ?? null,
     };
-    set({ ...VACIO, spaceId, orgId: meta.orgId, spaceName: meta.spaceName, estado: "entrando", escenario: true });
+    set({ ...blank(), spaceId, orgId: meta.orgId, spaceName: meta.spaceName, estado: "entrando", escenario: true });
     type Entrada = {
       url: string;
       token: string;
@@ -483,7 +533,7 @@ export const useVoice = create<VoiceState>((set, get) => {
       );
       if (!res.success || !res.data) throw new Error(res.error ?? "no se pudo pedir la entrada");
     } catch (e) {
-      if (mio === intento) set({ ...VACIO, error: deRust(e), errorSpaceId: spaceId });
+      if (mio === intento) set({ ...blank(), error: deRust(e), errorSpaceId: spaceId });
       return;
     }
     // Puede haberse pulsado «salir» mientras se pedía; entonces esto ya no es
@@ -515,16 +565,16 @@ export const useVoice = create<VoiceState>((set, get) => {
 
   entrarEnReunion: async (inviteId) => {
     if (get().meetId === inviteId && get().estado !== "fuera") return;
-    if (get().estado !== "fuera") await get().salir();
+    if (get().estado !== "fuera") await hangUp();
     const mio = ++intento;
-    set({ ...VACIO, meetId: inviteId, estado: "entrando", escenario: true });
+    set({ ...blank(), meetId: inviteId, estado: "entrando", escenario: true });
     let t: MeetToken;
     try {
       const res = await api.post<APIResponse<MeetToken>>(`/api/v1/call-invites/${inviteId}/voice/token`, {}, true);
       if (!res.success || !res.data) throw new Error(res.error ?? "no se pudo pedir la entrada");
       t = res.data;
     } catch (e) {
-      if (mio === intento) set({ ...VACIO, error: deRust(e) });
+      if (mio === intento) set({ ...blank(), error: deRust(e) });
       return;
     }
     if (mio !== intento) return;
@@ -542,10 +592,10 @@ export const useVoice = create<VoiceState>((set, get) => {
   },
 
   entrarComoInvitado: async (entrada) => {
-    if (get().estado !== "fuera") await get().salir();
+    if (get().estado !== "fuera") await hangUp();
     const mio = ++intento;
     set({
-      ...VACIO,
+      ...blank(),
       visitor: true,
       title: entrada.title,
       estado: "entrando",
@@ -582,7 +632,7 @@ export const useVoice = create<VoiceState>((set, get) => {
       return;
     }
     set({
-      ...VACIO,
+      ...blank(),
       spaceId,
       meetId,
       title: r.meta?.title ?? null,
@@ -598,6 +648,8 @@ export const useVoice = create<VoiceState>((set, get) => {
       escenario: false,
       yo: r.yo,
       mic: !r.silenciado,
+      micLive: !r.silenciado,
+      selfMuted: r.silenciado,
       sordo: r.sordo,
       cam: r.camara,
       compartiendo: r.compartiendo,
@@ -607,13 +659,9 @@ export const useVoice = create<VoiceState>((set, get) => {
   },
 
   salir: async () => {
-    // Colgar mientras llamas a alguien tiene que callarle el teléfono: si no,
-    // le sigue sonando veinte segundos una invitación a una sala vacía.
-    if (get().llamando) await get().cancelarTimbre();
-    pararReloj("saliente");
-    intento++;
-    set({ ...VACIO });
-    await engine.leave().catch(() => {});
+    // Colgar a mano acaba la llamada, y con ella lo que se eligió en ella.
+    set({ selfMuted: false });
+    await hangUp();
   },
 
   abrirEscenario: () => {
@@ -649,10 +697,16 @@ export const useVoice = create<VoiceState>((set, get) => {
     const yo = get().yo;
     set((s) => ({
       mic: siguiente,
+      micLive: false,
+      selfMuted: !siguiente,
       mudos: yo ? { ...s.mudos, [yo]: !siguiente } : s.mudos,
     }));
+    // Conectando no hay pista que abrir ni cerrar: `conectar` lo aplica al
+    // entrar.
+    if (get().estado !== "dentro") return;
+    if (siguiente) return openMic();
     await engine
-      .setMic(siguiente)
+      .setMic(false)
       .then(() => set({ error: null, errorSpaceId: null }))
       .catch(() => {});
   },
@@ -667,7 +721,9 @@ export const useVoice = create<VoiceState>((set, get) => {
    */
   alternarSordera: async () => {
     const siguiente = !get().sordo;
-    set(siguiente ? { sordo: true, mic: false } : { sordo: false });
+    set({ sordo: siguiente });
+    if (siguiente) closeMic();
+    if (get().estado !== "dentro") return;
     await engine.setDeaf(siguiente).catch(() => {});
     if (siguiente) await engine.setMic(false).catch(() => {});
   },
@@ -894,6 +950,9 @@ export const useVoice = create<VoiceState>((set, get) => {
           gente: s.gente.some((p) => p.identity === ev.identity)
             ? s.gente
             : [...s.gente, { identity: ev.identity, name: ev.name }],
+          // Sin pista de micrófono no se le oye: silenciado, hasta que el motor
+          // diga que publicó una.
+          mudos: { ...s.mudos, [ev.identity]: s.mudos[ev.identity] ?? true },
         }));
         break;
       case "left":
@@ -919,6 +978,9 @@ export const useVoice = create<VoiceState>((set, get) => {
         break;
       case "muted":
         set((s) => ({ mudos: { ...s.mudos, [ev.identity]: ev.muted } }));
+        break;
+      case "micLive":
+        set((s) => ({ micLive: ev.live && s.mic }));
         break;
       case "recording":
         set({
@@ -966,7 +1028,7 @@ export const useVoice = create<VoiceState>((set, get) => {
         const { spaceId, visitor, title } = get();
         intento++;
         set({
-          ...VACIO,
+          ...blank(),
           ...(visitor ? { visitor, title } : {}),
           error: motivoDeSalida(ev.reason),
           errorSpaceId: spaceId,

@@ -15,6 +15,8 @@ export type VoiceEvent =
   | { kind: "left"; identity: string }
   | { kind: "speaking"; identities: string[] }
   | { kind: "muted"; identity: string; muted: boolean }
+  /** Tu propia pista de micrófono apareció o se fue sin que lo pidieras. */
+  | { kind: "micLive"; live: boolean }
   | { kind: "latency"; ms: number }
   | { kind: "video"; identity: string; source: "camera" | "screen"; enabled: boolean }
   | { kind: "selfSpeaking"; speaking: boolean }
@@ -90,7 +92,11 @@ export interface MicReading {
 }
 
 export interface VoiceEngine {
-  /** Entra a la sala. Devuelve tu identidad. */
+  /**
+   * Entra a la sala **con el micrófono cerrado y oyendo**. Lo abre el store,
+   * con `setMic`, si la persona no se silenció mientras conectaba. Devuelve tu
+   * identidad.
+   */
   join(a: { url: string; token: string; meta: VoiceMeta; onEvent: (e: VoiceEvent) => void }): Promise<string>;
   /**
    * Engancharse a la llamada que ya estaba en curso, tras recargar la página.

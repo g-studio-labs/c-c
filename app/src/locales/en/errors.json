@@ -183,7 +183,7 @@
   "voice-removed": "You were removed from the call.",
   "voice-room-closed": "The call was closed.",
   "voice-joined-elsewhere": "You joined this call from somewhere else, so this window left it.",
-  "voice-mic-denied-web": "The browser didn't allow the microphone. Allow it from the address bar and join again.",
+  "voice-mic-denied-web": "The browser didn't allow the microphone. Allow it from the address bar and press the microphone again.",
   "voice-camera-denied-web": "The browser didn't allow the camera. Allow it from the address bar and try again.",
   "voice-share-cancelled": "Screen sharing was cancelled.",
   "voice-no-camera": "No camera was found.",
