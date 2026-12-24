@@ -32,6 +32,7 @@ pub mod image;
 pub mod listen;
 pub mod listen_launchd;
 pub mod listen_service;
+mod listen_wait;
 pub mod op;
 pub mod interrupt;
 pub mod package;
