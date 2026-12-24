@@ -302,7 +302,7 @@ func TestUnlistedEndpointsAreUnreachable(t *testing.T) {
 		req(http.MethodPost, "/api/v1/organizations/o1/basecamp/connect"),
 		req(http.MethodDelete, "/api/v1/organizations/o1/basecamp/"),
 		req(http.MethodPut, "/api/v1/organizations/o1/basecamp/projects/42"),
-		req(http.MethodPut, "/api/v1/organizations/o1/basecamp/people/7"),
+		req(http.MethodPut, "/api/v1/organizations/o1/basecamp/people/7/extra"),
 		req(http.MethodPost, "/api/v1/organizations/o1/basecamp/backfill/extra"),
 	}
 	for _, r := range unreachable {
