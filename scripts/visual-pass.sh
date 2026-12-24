@@ -27,6 +27,10 @@ declare -A LINKS=(
   [goals-list]="cac://goals"
   [goals]="cac://goals?goal=3c9e5a7d-1f2b-4c8e-8a6d-9b4f2e1d7c35"
   [doc]="cac://tasks?doc=space:a"
+  [doc-page]="cac://tasks?doc=space:a&page=pg1"
+  [task-links]="cac://tasks?task=11111111-2222-4333-8444-555555555555"
+  [task-links-inherited]="cac://tasks?task=22222222-3333-4444-8555-666666666666"
+  [task-links-missing]="cac://tasks?task=33333333-4444-4555-8666-777777777777"
 )
 # Screens whose session is a superadmin's: the review's verdicts (sign, request
 # changes) are only offered to one (command-and-control-616).

@@ -18,6 +18,7 @@ pub mod channel_tabs;
 pub mod collections;
 pub mod chat;
 pub mod comms;
+pub mod coverage;
 pub mod comms_text;
 pub mod comms_wire;
 pub mod counters;
@@ -235,6 +236,8 @@ pub use tree::{doc_key, find_folder, list_pinned_line, folder_list_ids, node_nam
 pub use tree_rows::{filter_tree, tree_rows, tree_rows_matching, TreeRow};
 pub use storage::{FileStorage, Storage};
 pub use stream::{backoff, parse_frame, Connection, ConnectionState, FrameBuffer, ServerEvent, Stream};
+pub use coverage::{coverage_sheet, CoverageBlock, CoverageRow, CoverageSheet};
+pub use task::{LinkRelation, LinkTarget, SheetLink, SheetLinkGroup, SheetLinks};
 pub use task::{
     can_transition, canonical_priority, canonical_status, clean_verdict_block, due_instant, flow_for, new_task_body, open_subtasks_block, patch_body,
     status_refusal, status_refusal_phrase, NEEDS_CLEAN_VERDICT, SUBTASKS_OPEN,

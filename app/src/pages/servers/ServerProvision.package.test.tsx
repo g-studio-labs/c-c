@@ -77,10 +77,20 @@ describe("provisioning from a package", () => {
 
   it("does not use the folder, and says what rehearsing from the package will do", async () => {
     serve();
+    // Held until asked: the same line says «checking» while the manifest is on
+    // its way, and «Baseline» is painted before it arrives.
+    let answer = (_: unknown) => {};
+    const manifest = new Promise((resolve) => (answer = resolve));
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "package_manifest") return manifest;
+      throw new Error("no tauri");
+    });
     render(<ServerProvision />);
     await screen.findByText("Baseline");
     expect(screen.queryByLabelText(en.provision.project)).toBeNull();
-    expect(screen.getByText(en.provisionSource.prepares)).toBeTruthy();
+    expect(screen.getByText(en.provision.why.checking)).toBeTruthy();
+    answer({ version: 2, inventory: "", discovered: false, playbooks: [] });
+    expect(await screen.findByText(en.provisionSource.prepares)).toBeTruthy();
     expect(button(en.provisionSource.pin.replace("{{seq}}", "2")).disabled).toBe(true);
     expect(screen.getByText(en.provisionSource.alreadyPinned)).toBeTruthy();
   });
