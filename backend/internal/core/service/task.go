@@ -698,6 +698,9 @@ func (s *TaskService) CreateTask(ctx context.Context, list *domain.TaskList, org
 		if err != nil {
 			return nil, err
 		}
+		if parent.OrgID != orgID {
+			return nil, repository.ErrTaskNotFound
+		}
 		if parent.ListID != list.ID {
 			return nil, ErrParentOther
 		}
