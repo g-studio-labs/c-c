@@ -28,7 +28,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from cac_hooks import go_test_index, guards_for, above_link, account, pick_link  # noqa: E402
+from cac_hooks import go_test_index, guards_for, above_link, account, pick_link, place  # noqa: E402
 
 ANSWERS = {}
 # Lo que los hooks mandan a cac (path, cuerpo), en orden.
@@ -844,6 +844,126 @@ class Links(unittest.TestCase):
             self.assertEqual((got or {}).get("spaceId", ""), case["want"], case["name"])
             over = above_link(table["links"], at)
             self.assertEqual((over or {}).get("spaceId", ""), case.get("above", ""), case["name"])
+
+
+class Places(unittest.TestCase):
+    """Cuándo una carpeta puede heredar la liga de arriba: los mismos casos que
+    corre `links.rs`, con un git de mentira (command-and-control-760)."""
+
+    def test_the_shared_cases_of_when_a_folder_inherits(self):
+        with open(os.path.join(HERE, "link_cases.json"), encoding="utf-8") as f:
+            cases = json.load(f)["places"]
+        for case in cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                top = os.path.realpath(tmp)
+                for entry in case["make"]:
+                    path = os.path.join(top, entry)
+                    os.makedirs(os.path.dirname(path.rstrip("/")), exist_ok=True)
+                    if entry.endswith("/"):
+                        os.makedirs(path, exist_ok=True)
+                    else:
+                        with open(path, "w") as f:
+                            f.write("x")
+
+                def answers(cwd, *args, said=case["git"]):
+                    if said is None:
+                        return None
+                    root = os.path.join(top, said["toplevel"])
+                    if args == ("rev-parse", "--show-toplevel"):
+                        return root
+                    if args == ("rev-parse", "--git-common-dir"):
+                        return os.path.join(root, ".git")
+                    return said["remotes"] if args == ("remote",) else None
+
+                links = [{"folder": os.path.join(top, case["link"]).rstrip("/"), "spaceId": "s"}]
+                at = place(os.path.join(top, case["dir"]), run=answers)
+                got = "confirm" if above_link(links, at) else ""
+                if pick_link(links, at):
+                    got = "own" if case["link"] else "inherit"
+                self.assertEqual(got, case["want"], case["name"])
+
+
+class Unclear(unittest.TestCase):
+    """Git que no puede contestar dentro del repo de otra organización, bajo una
+    carpeta ligada: las sondas de la revisión."""
+
+    setUpClass = classmethod(lambda cls: Linked.setUpClass.__func__(cls))
+    tearDownClass = classmethod(lambda cls: Hooks.tearDownClass.__func__(cls))
+
+    def setUp(self):
+        Hooks.setUp(self)
+        import shutil
+        shutil.rmtree(os.path.join(self.tmp.name, ".cache"), ignore_errors=True)
+        for kind, data in (("context?spaceId=s-acme", {"space": {"name": "Acme", "orgId": "o-acme"},
+                                                       "inProgress": [{"ref": "acme-3", "title": "Carrito"}]}),
+                           ("incidents/?orgId=o-acme", {"incidents": []})):
+            ANSWERS["/api/v1/" + kind] = (200, data)
+        ANSWERS["/api/v1/context?repo="] = (404, None, "context-repo-not-linked")
+        with open(self.links, "w", encoding="utf-8") as f:
+            json.dump({"version": 1, "links": [{"folder": os.path.realpath(self.work), "spaceId": "s-acme"}]}, f)
+
+    def other(self, name):
+        path = os.path.join(self.work, name)
+        if not os.path.exists(path):
+            git_repo(path, "feat: algo")
+            subprocess.run(["git", "-C", path, "remote", "set-url", "origin", "git@github.com:globex/site.git"], check=True)
+        return path
+
+    def bare_folder(self):
+        folder = os.path.join(self.work, "trees")
+        if not os.path.exists(folder):
+            os.makedirs(folder)
+            subprocess.run(["git", "clone", "-q", "--bare", self.other("source"), os.path.join(folder, ".bare")], check=True)
+            with open(os.path.join(folder, ".git"), "w") as f:
+                f.write("gitdir: ./.bare\n")
+        return folder
+
+    def nothing_of_the_folder(self, cwd, env=None, hooks=("cac-session", "cac-prompt")):
+        for n, hook in enumerate(hooks):
+            payload = {"cwd": cwd, "session_id": f"u-{n}-{len(GETS)}", "prompt": "sigue acme-3"}
+            r = run_hook(hook, payload, dict(self.env, **(env or {})))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotIn("acme-3 ", r.stdout, f"{hook} en {cwd}")
+            self.assertNotIn("Acme (", r.stdout, f"{hook} en {cwd}")
+        asked = [g for g in GETS if "s-acme" in g or "o-acme" in g]
+        self.assertEqual(asked, [], cwd)
+
+    def path_with(self, git_script):
+        folder = tempfile.mkdtemp(dir=self.tmp.name)
+        if git_script:
+            with open(os.path.join(folder, "git"), "w") as f:
+                f.write("#!/bin/sh\n" + git_script + "\n")
+            os.chmod(os.path.join(folder, "git"), 0o755)
+        return folder
+
+    def test_a_checkout_git_refuses_to_read(self):
+        self.nothing_of_the_folder(self.other("site"), {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"})
+
+    def test_git_is_not_there(self):
+        self.nothing_of_the_folder(self.other("site"), {"PATH": self.path_with("")})
+
+    def test_git_takes_too_long(self):
+        slow = self.path_with("exec /bin/sleep 7") + os.pathsep + os.environ["PATH"]
+        self.nothing_of_the_folder(self.other("site"), {"PATH": slow}, hooks=("cac-session",))
+
+    def test_a_folder_of_worktrees_and_inside_dot_git(self):
+        self.nothing_of_the_folder(self.bare_folder())
+        self.nothing_of_the_folder(os.path.join(self.other("site"), ".git"))
+
+    def test_it_says_how_to_confirm(self):
+        site = self.other("site")
+        out = run_hook("cac-session", {"cwd": site, "session_id": "u-say"},
+                       dict(self.env, GIT_TEST_ASSUME_DIFFERENT_OWNER="1")).stdout
+        self.assertIn(f"link_space con folder {os.path.realpath(site)}", out)
+
+    def test_a_links_file_edited_into_nonsense_does_not_break_the_hooks(self):
+        for link in ({"folder": 5, "spaceId": "s-acme"}, {"folder": "a\0b", "spaceId": "s-acme"},
+                     {"folder": self.work, "spaceId": 7}):
+            with open(self.links, "w", encoding="utf-8") as f:
+                json.dump({"version": 1, "links": [link]}, f)
+            for hook in ("cac-session", "cac-prompt"):
+                r = run_hook(hook, {"cwd": self.work, "session_id": "u-bad", "prompt": "sigue acme-3"}, self.env)
+                self.assertEqual((r.returncode, r.stderr), (0, ""), f"{hook} {link}")
 
 
 class Linked(unittest.TestCase):

@@ -10865,8 +10865,13 @@ fn work_context(cfg: &Cfg, args: &Value, extra: &[String]) -> Result<(Value, Opt
     let found = crate::links::find(&at)?;
     if let Some(over) = found.above {
         let name = over.space_name.as_deref().unwrap_or(&over.space_id);
+        let why = if at.unclear {
+            "there is a repository here and git could not say which"
+        } else {
+            "this repository has its own remote"
+        };
         return Err(format!(
-            "No cac context: the folder above ({}) is linked to the space {name}, and this repository has its own remote, so it does not take it. If it is the same client's, confirm it: call link_space with folder {} and spaceId {}.",
+            "No cac context: the folder above ({}) is linked to the space {name}, and {why}, so it does not take it. If it is the same client's, confirm it: call link_space with folder {} and spaceId {}.",
             over.folder.as_deref().unwrap_or_default(),
             at.main,
             over.space_id

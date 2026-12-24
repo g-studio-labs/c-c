@@ -11,7 +11,10 @@
 //! casos que las dos partes corren están en `.claude/hooks/link_cases.json`.
 
 use serde::{Deserialize, Serialize};
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
 
 pub const ENV_FILE: &str = "CAC_LINKS_FILE";
 
@@ -48,6 +51,9 @@ pub struct Place {
     /// lo contiene.
     #[serde(default)]
     pub remote: bool,
+    /// Hay señales de un repo y git no pudo decir cuál es ni si tiene remoto.
+    #[serde(default)]
+    pub unclear: bool,
 }
 
 /// La liga que vale y, si no vale ninguna, la de arriba que queda por confirmar.
@@ -178,35 +184,78 @@ pub fn above<'a>(links: &'a [Link], at: &Place) -> Option<&'a Link> {
     over.filter(|_| at.remote && own.is_none())
 }
 
+const GIT_PATIENCE: Duration = Duration::from_secs(5);
+
+/// Lo que escribe la orden, o `None` si no contestó: no está, tardó o falló.
+fn answer_within(mut command: std::process::Command, patience: Duration) -> Option<String> {
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let deadline = Instant::now() + patience;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    // Ya terminó, y lo que se le pregunta a git cabe en la tubería.
+    let mut out = String::new();
+    child.stdout.take()?.read_to_string(&mut out).ok()?;
+    Some(out.trim().to_string())
+}
+
+/// Si está. Lo que no se puede mirar cuenta como que sí.
+fn exists(path: &Path) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    !matches!(path.symlink_metadata(), Err(e) if matches!(e.kind(), NotFound | NotADirectory))
+}
+
+/// La carpeta más cercana, de `here` hacia arriba, con señales de ser un repo
+/// (`.git`, `.bare` o un repo desnudo). Se mira en disco: que git calle no
+/// quiere decir que no lo haya.
+fn repo_signal(here: &Path) -> Option<PathBuf> {
+    let found = here.ancestors().find(|folder| {
+        exists(&folder.join(".git")) || exists(&folder.join(".bare")) || ["HEAD", "objects", "refs"].iter().all(|part| exists(&folder.join(part)))
+    })?;
+    // Dentro de `.git` o de `.bare`, el repo es la carpeta que lo tiene.
+    let inner = found.file_name().is_some_and(|name| name == ".git" || name == ".bare");
+    Some(if inner { found.parent()? } else { found }.to_path_buf())
+}
+
 /// El sitio de `dir`; `repo` lo pone quien sabe leer el remote.
 pub fn place(dir: &str, repo: &str) -> Place {
+    place_with(dir, repo, &|here, args| {
+        let mut command = crate::host::command("git");
+        command.arg("-C").arg(here).args(args);
+        answer_within(command, GIT_PATIENCE)
+    })
+}
+
+/// Sólo se puede heredar la liga de arriba si no hay señal de repo o git
+/// contesta con claridad que no tiene remoto. Si hay señal y git no contesta
+/// (o habla de otro checkout), `unclear`: se trata como uno con remoto.
+fn place_with(dir: &str, repo: &str, git: &dyn Fn(&str, &[&str]) -> Option<String>) -> Place {
     let here = real(Path::new(dir));
-    let git = |args: &[&str]| {
-        crate::host::command("git")
-            .arg("-C")
-            .arg(&here)
-            .args(args)
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .unwrap_or_default()
+    let seen = repo_signal(Path::new(&here)).map(|p| p.to_string_lossy().into_owned());
+    let root = git(&here, &["rev-parse", "--show-toplevel"]).filter(|top| !top.is_empty()).map(|top| real(Path::new(&top)));
+    let remotes = root.as_ref().filter(|root| seen.as_ref().map_or(true, |seen| *root == seen)).and_then(|root| git(root, &["remote"]));
+    let repo = repo.to_string();
+    if let (Some(seen), None) = (&seen, &remotes) {
+        return Place { dir: here, root: seen.clone(), main: seen.clone(), repo, remote: true, unclear: true };
+    }
+    let Some(root) = root else {
+        return Place { dir: here, repo, ..Place::default() };
     };
-    let root = git(&["rev-parse", "--show-toplevel"]);
-    let (root, main) = if root.is_empty() {
-        (String::new(), String::new())
-    } else {
-        let root = real(Path::new(&root));
-        let common = git(&["rev-parse", "--git-common-dir"]);
-        let common = PathBuf::from(real(&Path::new(&here).join(common)));
-        let main = match (common.file_name(), common.parent()) {
-            (Some(name), Some(parent)) if name == ".git" => parent.to_string_lossy().into_owned(),
-            _ => root.clone(),
-        };
-        (root, main)
+    let common = git(&here, &["rev-parse", "--git-common-dir"]).unwrap_or_default();
+    let common = PathBuf::from(real(&Path::new(&here).join(common)));
+    let main = match (common.file_name(), common.parent()) {
+        (Some(name), Some(parent)) if name == ".git" => parent.to_string_lossy().into_owned(),
+        _ => root.clone(),
     };
-    let remote = !root.is_empty() && !git(&["remote"]).is_empty();
-    Place { dir: here, root, main, repo: repo.to_string(), remote }
+    Place { dir: here, root, main, repo, remote: remotes.is_some_and(|r| !r.is_empty()), unclear: false }
 }
 
 /// La liga de este sitio en el fichero de la persona, con las carpetas ya
@@ -273,5 +322,83 @@ mod tests {
         std::fs::write(&path, "{ no").unwrap();
         assert!(load(&path).is_err());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Roturas que detecta: heredar la liga de arriba donde hay señales de un
+    /// repo y git no contesta con claridad, aquí o en `cac_hooks.py`.
+    #[test]
+    fn the_shared_cases_of_when_a_folder_inherits() {
+        #[derive(Deserialize)]
+        struct Said {
+            toplevel: String,
+            remotes: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct Case {
+            name: String,
+            make: Vec<String>,
+            dir: String,
+            git: Option<Said>,
+            link: String,
+            want: String,
+        }
+        #[derive(Deserialize)]
+        struct Table {
+            places: Vec<Case>,
+        }
+        let table: Table = serde_json::from_str(include_str!("../../.claude/hooks/link_cases.json")).unwrap();
+        for (n, case) in table.places.iter().enumerate() {
+            let top = std::env::temp_dir().join(format!("cac-places-{}-{n}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&top);
+            std::fs::create_dir_all(&top).unwrap();
+            let top = PathBuf::from(real(&top));
+            for entry in &case.make {
+                let path = top.join(entry);
+                if entry.ends_with('/') {
+                    std::fs::create_dir_all(path).unwrap();
+                } else {
+                    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    std::fs::write(path, "x").unwrap();
+                }
+            }
+            let text = |p: PathBuf| p.to_string_lossy().into_owned();
+            let at = place_with(&text(top.join(&case.dir)), "", &|_, args| {
+                let said = case.git.as_ref()?;
+                let root = top.join(&said.toplevel);
+                match args {
+                    ["rev-parse", "--show-toplevel"] => Some(text(root)),
+                    ["rev-parse", "--git-common-dir"] => Some(text(root.join(".git"))),
+                    ["remote"] => said.remotes.clone(),
+                    _ => None,
+                }
+            });
+            let folder = if case.link.is_empty() { top.clone() } else { top.join(&case.link) };
+            let links = [Link { folder: Some(text(folder)), space_id: "s".into(), ..Link::default() }];
+            let got = match (pick(&links, &at), above(&links, &at)) {
+                (Some(_), _) if case.link.is_empty() => "inherit",
+                (Some(_), _) => "own",
+                (None, Some(_)) => "confirm",
+                (None, None) => "",
+            };
+            assert_eq!(got, case.want, "{}", case.name);
+            let _ = std::fs::remove_dir_all(top);
+        }
+    }
+
+    /// Roturas que detecta: esperar a git sin límite, o tomar por contestado lo
+    /// que falló.
+    #[cfg(unix)]
+    #[test]
+    fn a_command_that_takes_too_long_or_fails_gives_no_answer() {
+        let sh = |script: &str| {
+            let mut command = std::process::Command::new("sh");
+            command.args(["-c", script]);
+            command
+        };
+        let started = Instant::now();
+        assert_eq!(answer_within(sh("exec sleep 5"), Duration::from_millis(100)), None);
+        assert!(started.elapsed() < Duration::from_secs(4));
+        assert_eq!(answer_within(sh("echo no; exit 1"), GIT_PATIENCE), None);
+        assert_eq!(answer_within(sh("echo ' si '"), GIT_PATIENCE).as_deref(), Some("si"));
     }
 }

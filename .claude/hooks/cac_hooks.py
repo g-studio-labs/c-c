@@ -46,12 +46,17 @@ TIMEOUT = 5
 VOCAB_TTL = 15 * 60
 
 
-def git(cwd, *args):
+def git_answer(cwd, *args):
+    """Lo que contesta git, o `None` si no contestó: no está, tardó o falló."""
     try:
         out = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=TIMEOUT)
     except (OSError, subprocess.SubprocessError):
-        return ""
-    return out.stdout.strip() if out.returncode == 0 else ""
+        return None
+    return out.stdout.strip() if out.returncode == 0 else None
+
+
+def git(cwd, *args):
+    return git_answer(cwd, *args) or ""
 
 
 def github_repo(url):
@@ -146,13 +151,19 @@ def links_path():
     return os.path.join(base, "cac", "links.json")
 
 
+def _usable(link):
+    """Sólo textos, y sin nulos: un fichero editado a mano no tumba un hook."""
+    fields = [link.get(name) for name in ("folder", "repo", "spaceId", "spaceName")]
+    return bool(link.get("spaceId")) and all(f is None or (isinstance(f, str) and "\0" not in f) for f in fields)
+
+
 def load_links():
     """(las ligas, por qué no se pudieron leer). Sin fichero no hay ligas."""
     path = links_path()
     try:
         with open(path, encoding="utf-8") as f:
             found = json.load(f)["links"]
-        return [link for link in found if isinstance(link, dict) and link.get("spaceId")], ""
+        return [link for link in found if isinstance(link, dict) and _usable(link)], ""
     except FileNotFoundError:
         return [], ""
     except (OSError, ValueError, KeyError, TypeError):
@@ -207,20 +218,59 @@ def above_link(links, at):
     return over if at.get("remote") and not own else None
 
 
-def place(cwd):
+def _exists(path):
+    """Si está. Lo que no se puede mirar cuenta como que sí."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def repo_signal(here):
+    """La carpeta más cercana, de `here` hacia arriba, con señales de ser un
+    repo (`.git`, `.bare` o un repo desnudo), o vacío si no hay ninguna. Se mira
+    en disco: que git calle no quiere decir que no lo haya."""
+    folder = here
+    while True:
+        if (_exists(os.path.join(folder, ".git")) or _exists(os.path.join(folder, ".bare"))
+                or all(_exists(os.path.join(folder, part)) for part in ("HEAD", "objects", "refs"))):
+            # Dentro de `.git` o de `.bare`, el repo es la carpeta que lo tiene.
+            return os.path.dirname(folder) if os.path.basename(folder) in (".git", ".bare") else folder
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            return ""
+        folder = parent
+
+
+def place(cwd, run=None):
     """Dónde se trabaja: la carpeta, la raíz de su checkout, la del checkout
-    principal (otra si es un worktree) y el repo de GitHub."""
+    principal (otra si es un worktree), el repo de GitHub y si tiene remoto.
+
+    Sólo se puede heredar la liga de arriba si no hay señal de repo o git
+    contesta con claridad que no tiene remoto. Si hay señal y git no contesta
+    (o habla de otro checkout), `unclear`: se trata como uno con remoto."""
+    run = run or git_answer
     here = os.path.realpath(cwd or os.getcwd())
     while not os.path.isdir(here) and os.path.dirname(here) != here:
         here = os.path.dirname(here)
-    root, repo = repo_of(here)
-    main = ""
-    if root:
-        root = os.path.realpath(root)
-        common = git(here, "rev-parse", "--git-common-dir")
-        common = os.path.realpath(os.path.join(here, common)) if common else ""
-        main = os.path.dirname(common) if os.path.basename(common) == ".git" else root
-    return {"dir": here, "root": root, "main": main, "repo": repo, "remote": bool(root and git(root, "remote"))}
+    seen = repo_signal(here)
+    top = run(here, "rev-parse", "--show-toplevel")
+    root = os.path.realpath(top) if top else ""
+    remotes = None
+    if root and (not seen or root == seen):
+        remotes = run(root, "remote")
+    if seen and remotes is None:
+        return {"dir": here, "root": seen, "main": seen, "repo": "", "remote": True, "unclear": True}
+    if not root:
+        return {"dir": here, "root": "", "main": "", "repo": "", "remote": False, "unclear": False}
+    common = run(here, "rev-parse", "--git-common-dir")
+    common = os.path.realpath(os.path.join(here, common)) if common else ""
+    main = os.path.dirname(common) if os.path.basename(common) == ".git" else root
+    repo = github_repo(run(root, "remote", "get-url", "origin") or "")
+    return {"dir": here, "root": root, "main": main, "repo": repo, "remote": bool(remotes), "unclear": False}
 
 
 def local_link(at):
@@ -254,7 +304,9 @@ def context_for(cfg, at, only, get=None):
     link, over, broken = local_link(at)
     if over:
         name = over.get("spaceName") or over["spaceId"]
-        reason = (f"la carpeta de arriba ({over['folder']}) está ligada a {name}, y este repo tiene su propio remoto, "
+        why = ("aquí hay un repositorio y git no pudo decir cuál es" if at.get("unclear")
+               else "este repo tiene su propio remoto")
+        reason = (f"la carpeta de arriba ({over['folder']}) está ligada a {name}, y {why}, "
                   f"así que no la toma. Si es del mismo cliente, confírmalo: link_space con folder {at['main']} "
                   f"y spaceId {over['spaceId']}")
     if not link:
