@@ -996,17 +996,17 @@
     "rehearse": "Ensayar",
     "rehearseTemplate": "Ensayar la plantilla",
     "rehearseTitle": "¿Ensayar «{{playbook}}» en {{server}}?",
-    "rehearseBody": "Corre {{files}} con --check --diff y la versión {{seq}} de la config: no cambia nada en el servidor. Queda una petición por playbook con lo que cambiaría y sus banderas; la aprueba un admin abajo y después se corre desde aquí o desde la terminal.",
+    "rehearseBody": "Prueba {{files}} con la versión {{seq}} de la configuración, sin cambiar nada en el servidor. Queda un pedido por playbook con lo que cambiaría y sus avisos; lo aprueba un admin abajo y después se corre desde aquí o desde la terminal.",
     "rehearsed": "Ensayo enviado a cac: revisa la petición abajo",
     "rehearseCancelled": "Se canceló el ensayo",
     "noRisk": "«{{id}}» no declara su riesgo en cac.playbooks.yml",
     "playbookNotInManifest": "«{{playbook}}» no está en el manifiesto de tu carpeta (¿falta un git pull?).",
     "riskChanged": "«{{playbook}}» ya no tiene en el manifiesto el riesgo con el que se aprobó: hay que pedirlo otra vez.",
-    "confirmGrant": "Corre con la autorización aprobada y la versión {{seq}} de la config, y después su verificación ({{verify}}). Los secretos se leen de 1Password aquí; en cac queda lo aplicado, nunca un valor.",
+    "confirmGrant": "Corre con la aprobación ya dada y la versión {{seq}} de la configuración, y después su verificación ({{verify}}). Los secretos se leen de 1Password en esta computadora; en cac queda lo aplicado, nunca un valor.",
     "confirmVerifyOnly": "«{{playbook}}» ya se aplicó; esto corre sólo su verificación. Es de lectura: no cambia nada en el servidor.",
     "project": "Proyecto de Ansible",
     "pick": "Elegir carpeta",
-    "noAnsible": "No se encuentra ansible-playbook: crea el venv del proyecto (make create-venv).",
+    "noAnsible": "No se encuentra ansible-playbook en esta computadora. En la carpeta del proyecto, corre make create-venv.",
     "noManifest": "Este repo no tiene cac.playbooks.yml: se listan los playbooks de sus carpetas y se pasan variables a mano.",
     "playbook": "Playbook",
     "target": "Contra qué",
@@ -1037,12 +1037,31 @@
       "interrupted": "Interrumpido"
     },
     "withConfig": "Con la config v{{seq}} de cac, contra {{host}}.",
-    "noConfig": "Este servidor no tiene config en cac todavía: guárdala arriba.",
-    "missingVars": "Faltan variables en la config: {{names}}",
-    "missingSecrets": "Faltan referencias de 1Password en la config: {{names}}",
+    "noConfig": "Este servidor no tiene config en cac todavía: guárdala en «Configuración del servidor».",
+    "missingVars": "Faltan variables en la config: {{names}}.",
+    "missingSecrets": "Faltan referencias de 1Password en la config: {{names}}.",
     "configVersion": "config v{{seq}}",
     "fromTerminal": "terminal",
-    "applied": "Lo aplicado"
+    "applied": "Lo aplicado",
+    "cancelledHelp": "Se paró a medias: lo que alcanzó a hacer quedó hecho. Vuelve a ensayar para ver qué falta.",
+    "riskHelp": {
+      "read": "Solo lee: no cambia el servidor. Un ensayo limpio ya queda autorizado.",
+      "change": "Cambia el servidor: un admin tiene que aprobarlo.",
+      "destructive": "Puede borrar cosas: un admin lo aprueba escribiendo el nombre del servidor."
+    },
+    "why": {
+      "busy": "Hay una corrida en curso.",
+      "noAnsible": "Falta Ansible en esta computadora.",
+      "noPlaybook": "Primero elige de dónde salen los playbooks.",
+      "noConfig": "Falta guardar la configuración del servidor.",
+      "checking": "Revisando la configuración…",
+      "missing": "Faltan datos en la configuración del servidor.",
+      "vars": "Falta llenar: {{names}}",
+      "extra": "Revisa las variables extra.",
+      "sudo": "Falta la contraseña de sudo."
+    },
+    "rehearsing": "Ensayando…",
+    "notAFolder": "{{path}} no es una carpeta."
   },
   "provisionRequests": {
     "title": "Peticiones de ejecución",
@@ -1097,13 +1116,13 @@
     "failures": "Qué falló",
     "showLog": "Ver el final de la salida",
     "hideLog": "Ocultar la salida",
-    "acknowledge": "Vi las banderas rojas y apruebo igual",
+    "acknowledge": "Vi los avisos rojos y apruebo igual",
     "typeServer": "Escribe «{{name}}» para confirmar",
     "note": "Nota (opcional)",
     "approve": "Aprobar",
     "reject": "Rechazar",
     "approveTitle": "¿Aprobar {{playbook}} en {{server}}?",
-    "approveBody": "Se autoriza una sola ejecución con la config v{{seq}}, durante {{minutes}} minutos, y después su verificación.",
+    "approveBody": "Se autoriza una sola ejecución con la versión {{seq}} de la configuración, durante {{minutes}} minutos, y después su verificación.",
     "approved": "Aprobada",
     "rejected": "Rechazada",
     "adminDecides": "La aprueba o rechaza un admin de la organización.",
@@ -1123,7 +1142,12 @@
     "verifyPending": "Aplicada; falta correr su verificación ({{verify}}).",
     "runVerify": "Correr la verificación",
     "rollbackHint": "Rollback propuesto: {{rollback}}. Es otra petición; no corre solo.",
-    "decisionNote": "{{name}}: {{note}}"
+    "decisionNote": "{{name}}: {{note}}",
+    "changedHelp": "El ensayo encontró cambios: {{count}}. Todavía no cambió nada.",
+    "approveBlocked": "Para aprobar, marca que viste los avisos rojos o escribe el nombre del servidor.",
+    "expiredHelp": "La autorización venció. Ensaya otra vez para pedir una nueva.",
+    "rejectTitle": "¿Rechazar {{playbook}} en {{server}}?",
+    "rejectBody": "El pedido se cierra sin correr. Para correrlo habrá que ensayar de nuevo."
   },
   "serverConfig": {
     "templateLead": "Una plantilla es la receta que comparten varios servidores: qué etapas se montan, en qué orden, y con qué valores. Lo propio de cada servidor (su dominio, su IP, sus llaves) no va aquí: va en la config de cada uno.",
@@ -1193,7 +1217,12 @@
     "restoreTitle": "¿Restaurar la versión {{seq}}?",
     "restoreBody": "Se guarda como versión nueva lo que decía la {{seq}}. Ninguna se borra.",
     "restoredNote": "Restaurada la v{{seq}}",
-    "cancel": "Cancelar"
+    "cancel": "Cancelar",
+    "nothingToSave": "No hay cambios que guardar.",
+    "required": "Obligatoria",
+    "optional": "Opcional",
+    "byDefault": "por omisión: {{value}}",
+    "secretVar": "{{names}}: el paquete lo declara secreto. No se guarda su valor: pon su referencia op:// en Secretos."
   },
   "secrets": {
     "title": "Secrets en el servidor (1Password)",
@@ -1863,5 +1892,123 @@
     "neverUsed": "Todavía sin usar",
     "loadFailed": "No se pudieron cargar tus passkeys",
     "retry": "Reintentar"
+  },
+  "guide": {
+    "open": "Ver guía",
+    "skip": "Saltar guía",
+    "back": "Atrás",
+    "next": "Siguiente",
+    "done": "Listo",
+    "close": "Cerrar",
+    "show": "Enséñame en la pantalla",
+    "step": "Paso {{current}} de {{total}}",
+    "blocked": "La guía espera a que termine la corrida.",
+    "example": "Ejemplo",
+    "sampleFailure": "El puerto 80 ya está en uso."
+  },
+  "provisionGuide": {
+    "what": {
+      "title": "Aprovisionar es dejar un servidor configurado",
+      "body": "cac corre una receta (un «playbook» de Ansible) desde tu computadora y la receta cambia el servidor: instala, configura y arranca cosas.\nQueda escrito quién lo hizo, cuándo y cómo acabó."
+    },
+    "choose": {
+      "title": "Elige el paquete y el playbook",
+      "body": "Un paquete es la carpeta de recetas guardada en cac. Este servidor se queda en la versión que elijas hasta que alguien la cambie.\nUn playbook es una receta: solo lee, o cambia el servidor."
+    },
+    "rehearse": {
+      "title": "Ensaya: no cambia nada",
+      "body": "El ensayo mira qué cambiaría y lo deja en un pedido, con sus avisos.\nLee la lista de cambios y las marcas rojas antes de aprobar."
+    },
+    "approve": {
+      "title": "Aprueba y corre",
+      "body": "Si el playbook cambia algo, un admin lo aprueba en persona.\nLa autorización sirve una vez y dura 15 minutos. Después de correr, cac lo verifica."
+    },
+    "failure": {
+      "title": "Si algo falla",
+      "body": "El pedido dice qué tarea falló y por qué. Corrige la causa y vuelve a ensayar.\nDeshacer es otro pedido que alguien aprueba: nunca corre solo."
+    },
+    "phone": {
+      "title": "Con la pantalla angosta, a revisar",
+      "body": "Aquí la guía enseña a revisar: los pedidos, lo que cambiaría el ensayo y el historial.\nCómo ensayar y correr se explica en una ventana ancha de la computadora."
+    },
+    "phoneApprove": {
+      "title": "Aprobar desde aquí",
+      "body": "Si eres admin, puedes aprobar o rechazar un pedido después de leer su ensayo. Luego alguien lo corre desde su computadora, antes de 15 minutos."
+    },
+    "tour": {
+      "source": {
+        "title": "De dónde salen los playbooks",
+        "body": "Elige el paquete y la versión. La carpeta de tu computadora es la opción avanzada."
+      },
+      "config": {
+        "title": "La configuración del servidor",
+        "body": "Sus variables y dónde está cada secreto en 1Password. Si falta algo, aquí se llena."
+      },
+      "playbook": {
+        "title": "La receta",
+        "body": "Qué playbook se va a correr, y si solo lee o cambia el servidor."
+      },
+      "rehearse": {
+        "title": "Ensayar",
+        "body": "Prueba sin cambiar nada. Si está apagado, debajo dice por qué."
+      },
+      "output": {
+        "title": "La salida",
+        "body": "Lo que va diciendo Ansible mientras corre."
+      },
+      "requests": {
+        "title": "Los pedidos",
+        "body": "Aquí se lee cada ensayo, se aprueba y se corre.",
+        "phoneBody": "Aquí se lee cada ensayo y, si eres admin, se aprueba o se rechaza."
+      },
+      "history": {
+        "title": "El historial",
+        "body": "Lo que ya se aplicó a este servidor, y cómo acabó."
+      }
+    }
+  },
+  "provisionSource": {
+    "title": "Playbooks",
+    "package": "Paquete",
+    "version": "Versión",
+    "pickPackage": "Elige un paquete",
+    "latest": "la última",
+    "pinned": "Fijado: {{name}} v{{seq}}",
+    "newer": "Hay una versión nueva (v{{seq}}). Este servidor no cambia hasta que la elijas.",
+    "pin": "Usar la v{{seq}}",
+    "pinNone": "Usar versión",
+    "unpin": "Quitar el paquete",
+    "pinTitle": "¿Usar {{name}} v{{seq}} en {{server}}?",
+    "pinBody": "Se guarda una versión nueva de la config. No corre nada en el servidor.",
+    "unpinTitle": "¿Quitar el paquete de {{server}}?",
+    "unpinBody": "Los playbooks vuelven a salir de una carpeta de tu computadora. No corre nada en el servidor.",
+    "note": "Paquete {{name}} v{{seq}}",
+    "unpinNote": "Sin paquete",
+    "saved": "Guardado",
+    "adminOnly": "Solo un admin de la organización puede cambiar esto.",
+    "busy": "Espera a que termine la corrida.",
+    "pickFirst": "Elige un paquete primero.",
+    "noVersions": "Este paquete todavía no tiene versiones.",
+    "alreadyPinned": "Este servidor ya usa esa versión.",
+    "loading": "Leyendo paquetes…",
+    "loadFailed": "No se pudieron leer los paquetes.",
+    "retry": "Reintentar",
+    "emptyTitle": "Tu organización no tiene paquetes todavía",
+    "emptyBody": "Alguien publica la carpeta de playbooks desde una terminal (cac-mcp provision publish) o se lo pide a un agente. Mientras, usa una carpeta de esta computadora, aquí abajo.",
+    "folderAdvanced": "Usar una carpeta de esta computadora (avanzado)",
+    "folderLead": "Escribe la ruta y pulsa Enter, o búscala.",
+    "noPlaybooks": "No se pudieron leer los playbooks de esta versión.",
+    "choosePlaybooks": "Elige un paquete o una carpeta para ver sus playbooks.",
+    "prepares": "Antes de correr, esta computadora baja la versión fijada e instala sus dependencias (hace falta Python 3). Puede tardar unos minutos.",
+    "byToken": "Esta versión la publicó un agente o una terminal, no una persona desde la app.",
+    "approvedOther": "Lo aprobado no es el paquete de esa configuración: pide de nuevo.",
+    "preparing": "Preparando…",
+    "preparingOutput": "Bajando el paquete y sus dependencias.",
+    "prepareCancelled": "Cancelado: no se corrió nada.",
+    "loadingVersions": "Leyendo la versión…",
+    "manifestFailed": "No se pudieron leer las variables de esta versión.",
+    "copyChanged": "La copia del paquete no es lo publicado: no corrió nada.",
+    "useFolder": "Usar una carpeta de esta computadora (avanzado)",
+    "serverUntouched": "El servidor todavía no se toca."
   }
 }

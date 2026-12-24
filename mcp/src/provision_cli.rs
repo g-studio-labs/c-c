@@ -239,33 +239,14 @@ fn fetch_package(c: &Cfg, org: &str, pinned: &Value) -> Result<PackageCopy, Stri
     let version = api_get(c, &base)?;
     let files: Vec<package::Entry> =
         serde_json::from_value(version["files"].clone()).map_err(|e| format!("the package's file list: {e}"))?;
+    // Antes de bajar nada.
     if hash.is_empty() || package::package_hash(&files) != hash {
         return Err("the package's file list does not match the hash the config pins: nothing runs".into());
     }
     let (bytes, _, _) = api_download(c, &format!("{base}/archive"))?;
-    let workspace = package::Workspace::create()?;
-    let dir = workspace.project();
-    package::extract(&bytes, &dir)?;
-    // El hash de lo extraído: la lista entera y nada más.
-    package::verify(&dir, &files)?;
-    if count_entries(&dir)? != files.len() {
-        return Err("the package carries files its list does not name: nothing runs".into());
-    }
+    let workspace = package::open(&files, &hash, &bytes)?;
     let by_token = version["source"].as_str() == Some("mcp");
     Ok(PackageCopy { workspace, files, hash, by_token })
-}
-
-fn count_entries(dir: &std::path::Path) -> Result<usize, String> {
-    let mut n = 0;
-    for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        if entry.file_type().map_err(|e| e.to_string())?.is_dir() {
-            n += count_entries(&entry.path())?;
-        } else {
-            n += 1;
-        }
-    }
-    Ok(n)
 }
 
 impl Context {
