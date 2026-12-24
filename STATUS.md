@@ -13,6 +13,12 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**24-dic, `basecamp_mark_person` con token personal**
+(command-and-control-768): la marca «no se espera respuesta» se puede poner con
+`tasks:manage` y siendo admin de la organización; emparejar a una persona con un
+usuario sigue pidiendo una sesión de persona. En PR en borrador, sin publicar:
+basta con desplegar el backend.
+
 **24-dic, enlaces con tipo de tarea a documentación** (command-and-control-764
 y 765): `satisfies`, `planned_in` y `documents`, a página o sección, con la
 versión leída; `get_task` trae primero lo que hay que cumplir, con su texto, y

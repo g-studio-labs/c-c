@@ -255,6 +255,12 @@ func (h *BasecampHandler) MatchPerson(w http.ResponseWriter, r *http.Request) {
 		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", "userId or noReplyExpected is required")
 		return
 	}
+	// Un token llega aquí sólo para la marca: emparejar a una persona con un
+	// usuario lo decide alguien en persona.
+	if user, ok := currentUser(r); ok && user.ViaToken && req.UserID != nil {
+		SendErrorResponse(w, http.StatusForbidden, "Matching a person needs someone signed in", "match-needs-a-person")
+		return
+	}
 	personID := int64Param(r, "personId")
 	var p *domain.BasecampPerson
 	if req.UserID != nil {
