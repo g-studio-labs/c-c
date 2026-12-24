@@ -177,7 +177,7 @@ pub(crate) fn surface_requirements(d: &mut Value) {
 /// parent) that links no requirement. It warns; nothing is blocked.
 pub(crate) fn missing_requirement(detail: &Value) -> Option<&'static str> {
     let parent = detail.pointer("/task/parentId").and_then(Value::as_str).unwrap_or("");
-    let has = detail.get("links").and_then(Value::as_array).is_some_and(|l| l.iter().any(|x| x["rel"] == "satisfies"));
+    let has = detail.get("links").and_then(Value::as_array).is_some_and(|l| l.iter().any(|x| x["rel"] == "satisfies" && x["removed"] != true));
     (parent.is_empty() && !has).then_some(
         "This deliverable links no requirement. Link the section it has to meet: update_task links [{rel: \"satisfies\", pageId, section}].",
     )

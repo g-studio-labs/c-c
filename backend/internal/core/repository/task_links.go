@@ -326,8 +326,8 @@ func linkURL(t linkTarget) string {
 }
 
 // TaskLinks: the typed links of a task, plus the requirements of the
-// deliverables above it, marked as inherited. A target the task links itself
-// is not repeated.
+// deliverables above it, marked as inherited. A requirement is said once; what
+// the task links for another purpose does not hide it.
 func (r *TaskRepository) TaskLinks(task *domain.Task) ([]domain.TaskDocLink, error) {
 	chain, _ := r.taskAncestorChain(task, true)
 	ids := make([]string, len(chain))
@@ -364,14 +364,14 @@ func (r *TaskRepository) TaskLinks(task *domain.Task) ([]domain.TaskDocLink, err
 	for _, n := range chain[1:] {
 		refs[n.task.ID] = r.taskDisplayRef(n.task)
 	}
-	seen := map[string]bool{}
+	required := map[string]bool{}
 	var out []domain.TaskDocLink
 	for _, l := range rows {
 		inherited := l.FromID != task.ID
-		if seen[l.ToID] || (inherited && l.Rel != domain.RelSatisfies) {
+		if inherited && (l.Rel != domain.RelSatisfies || required[l.ToID]) {
 			continue
 		}
-		seen[l.ToID] = true
+		required[l.ToID] = required[l.ToID] || l.Rel == domain.RelSatisfies
 		t, ok := targets[l.ToID]
 		if !ok {
 			// Hard-deleted: what the link remembers is all there is.

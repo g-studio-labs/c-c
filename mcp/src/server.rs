@@ -7096,9 +7096,6 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                     json!({ "tagIds": ids }),
                 )?;
             }
-            if let (false, Some(id)) = (links.is_empty(), data.get("id").and_then(|v| v.as_str())) {
-                links.apply(cfg, id).map_err(|e| format!("The task {id} was created, but linking failed: {e}. Link it with update_task."))?;
-            }
             // La checklist en la misma llamada: antes eran N+1 llamadas, una
             // por línea. Cada subtarea lleva su clave derivada de la del padre,
             // así que reintentar entera no duplica ni el padre ni las líneas.
@@ -7132,6 +7129,9 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                         }
                     }
                 }
+            }
+            if let (false, Some(id)) = (links.is_empty(), data.get("id").and_then(|v| v.as_str())) {
+                links.apply(cfg, id).map_err(|e| format!("The task {id} was created (with its subtasks), but linking failed: {e}. Link it with update_task."))?;
             }
             // La referencia para los commits la da el detalle: el folio o la
             // clave del espacio, que la respuesta de crear no trae.
@@ -13382,6 +13382,17 @@ mod tests {
         assert!(msgs[1].get("sentUrl").is_none());
     }
 
+    /// The checklist is created before the links, so a link that fails does not
+    /// lose it.
+    #[test]
+    fn create_task_links_after_its_checklist() {
+        let (cfg, seen) = fake_cac(|_, _, _| json!({ "id": "t1", "task": { "id": "t1", "seq": 1 } }));
+        call(&cfg, "create_task", json!({ "listId": "l1", "title": "x", "subtasks": ["step"], "links": [{ "rel": "planned_in", "section": "00000000-0000-0000-0000-000000000000" }] }));
+        let calls = seen.lock().unwrap();
+        let at = |needle: &str| calls.iter().position(|c| format!("{c:?}").contains(needle)).unwrap();
+        assert!(at("\"step\"") < at("/api/v1/tasks/t1/links"), "{calls:?}");
+    }
+
     /// A heading becomes its section id, the link goes after the task exists,
     /// and a wrong heading writes nothing.
     #[test]
@@ -13436,7 +13447,7 @@ mod tests {
 
     #[test]
     fn starting_a_deliverable_without_a_requirement_warns_and_a_subtask_does_not() {
-        for (parent, links, warns) in [("", json!([]), true), ("t0", json!([]), false), ("", json!([{ "rel": "satisfies" }]), false), ("", json!([{ "rel": "planned_in" }]), true)] {
+        for (parent, links, warns) in [("", json!([]), true), ("t0", json!([]), false), ("", json!([{ "rel": "satisfies" }]), false), ("", json!([{ "rel": "satisfies", "removed": true }]), true), ("", json!([{ "rel": "planned_in" }]), true)] {
             let (cfg, _) = fake_cac(move |_, _, _| json!({ "task": { "id": "t1", "parentId": parent }, "links": links.clone() }));
             let out = call(&cfg, "update_task", json!({ "id": "t1", "claim": true }));
             assert_eq!(out.get("warning").is_some(), warns, "{parent} {out}");

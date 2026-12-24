@@ -308,7 +308,6 @@ func TestTypedTaskLinks(t *testing.T) {
 	})
 }
 
-// A task with 200 links opens in at most twice the time it took without them.
 // What a task with many links costs is checked without a clock: as many queries
 // as with one link, and no more text than the caps allow.
 func TestTaskDetailWithTwoHundredLinks(t *testing.T) {
