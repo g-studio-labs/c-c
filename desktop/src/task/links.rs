@@ -7,7 +7,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Escape, Input};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Icon, Selectable as _, Sizable};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -352,11 +352,11 @@ impl TaskView {
                     Some(relation) => (format!("task-link-as-{}", relation.wire()), tr(cx, relation.label_key())),
                     None => ("task-link-as-mention".to_string(), tr(cx, "work:task.docLinks.mention")),
                 };
+                let button = Button::new(SharedString::from(format!("{id}-button")));
+                let button = if kind == link_as { button.primary() } else { button.ghost() };
                 div().id(SharedString::from(id.clone())).test_support().child(
-                    Button::new(SharedString::from(format!("{id}-button")))
-                        .ghost()
+                    button
                         .xsmall()
-                        .selected(kind == link_as)
                         .label(label)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.link_as = kind;

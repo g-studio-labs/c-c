@@ -2377,7 +2377,7 @@ impl Render for DocsView {
                 })
                 .test_support()
         };
-        let foot_bar = || div().id("doc-foot").flex().flex_none().items_center().gap_2().px_4().py_2().border_t_1().border_color(border);
+        let foot_bar = || div().id("doc-foot").flex().flex_wrap().flex_none().items_center().gap_2().px_4().py_2().border_t_1().border_color(border);
         // Quién cumple lo que se lee: lo ve también quien sólo lee.
         let coverage_of = (docs.target.as_ref().map(|target| target.id.clone()).unwrap_or_default(), docs.page_id.clone(), docs.tab.clone());
         if self.coverage.as_ref().is_some_and(|(panel, _)| panel.read(cx).of() != &coverage_of) {

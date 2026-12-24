@@ -140,6 +140,10 @@ async fn run() {
                 l["pageId"] = json!("pg3");
                 l["removed"] = json!(true);
             }),
+            link("l6", "documents", None, "Old shift notes", None, |l| {
+                l["pageId"] = json!("pg5");
+                l["removed"] = json!(true);
+            }),
         ]),
         json!([{ "pageId": "pg4", "title": "Meeting notes", "ownerKind": "space", "ownerId": "a", "path": "Product", "url": "/tasks?doc=space:a&page=pg4" }]),
     );
