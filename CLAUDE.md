@@ -447,7 +447,10 @@ espacio —el repo de un cliente sin la App, o una carpeta que no es un repo— 
 persona lo liga en su máquina con `link_space`, en `~/.config/cac/links.json`
 (`%APPDATA%\cac` en Windows): sin token y nunca dentro del repo. Un repo atado
 en cac sigue mandando; después gana la liga más específica, y un worktree hereda
-las de su checkout principal. La regla está **dos veces**, en
+las de su checkout principal. Un checkout **con remoto propio no toma la de una
+carpeta de arriba** (puede ser de otro cliente): se le dice cuál es y cómo
+confirmarla con `link_space` en su carpeta; las carpetas sin repo sí heredan. Y
+no se liga la carpeta personal, `/` ni nada que las contenga. La regla está **dos veces**, en
 `mcp/src/links.rs` (`get_context`, `search`, `install_skill`) y en
 `cac_hooks.py` (los hooks), y las dos corren los casos de
 `.claude/hooks/link_cases.json`: si cambias una, cambia la otra. Sin contexto,

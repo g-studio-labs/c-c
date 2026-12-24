@@ -171,11 +171,8 @@ def _inside(path, folder):
     return path == folder or path.startswith(folder + "/")
 
 
-def pick_link(links, at):
-    """La liga que vale en `at` (`dir`, `root`, `main`, `repo`), la más
-    específica: la de una carpeta dentro del checkout, o dentro del checkout
-    principal si `dir` está en un worktree; si no, la del repo; y si no, la de
-    una carpeta por encima."""
+def _links_at(links, at):
+    """(las ligas propias del sitio, la de una carpeta por encima)."""
     here, root, main = _norm(at.get("dir")), _norm(at.get("root")), _norm(at.get("main"))
     mirrored = main + here[len(root):] if root and main and main != root and _inside(here, root) else ""
     folders = sorted(
@@ -189,14 +186,25 @@ def pick_link(links, at):
     repo = (at.get("repo") or "").lower()
     by_repo = next((link for link in links if repo and str(link.get("repo") or "").lower() == repo), None)
     if not root:
-        return deepest(here, lambda _: True) or by_repo
-    return (
-        deepest(here, lambda f: _inside(f, root))
-        or deepest(mirrored, lambda f: _inside(f, main))
-        or by_repo
-        or deepest(here, lambda _: True)
-        or deepest(mirrored, lambda _: True)
-    )
+        return deepest(here, lambda _: True) or by_repo, None
+    own = deepest(here, lambda f: _inside(f, root)) or deepest(mirrored, lambda f: _inside(f, main)) or by_repo
+    return own, deepest(here, lambda _: True) or deepest(mirrored, lambda _: True)
+
+
+def pick_link(links, at):
+    """La liga que vale en `at` (`dir`, `root`, `main`, `repo`, `remote`), la
+    más específica: la de una carpeta dentro del checkout, o dentro del checkout
+    principal si `dir` está en un worktree; si no, la del repo; y si no, la de
+    una carpeta por encima, que un checkout con remoto propio no toma: puede ser
+    de otro cliente."""
+    own, over = _links_at(links, at)
+    return own or (None if at.get("remote") else over)
+
+
+def above_link(links, at):
+    """La liga de arriba que este repo tiene sin confirmar."""
+    own, over = _links_at(links, at)
+    return over if at.get("remote") and not own else None
 
 
 def place(cwd):
@@ -212,15 +220,16 @@ def place(cwd):
         common = git(here, "rev-parse", "--git-common-dir")
         common = os.path.realpath(os.path.join(here, common)) if common else ""
         main = os.path.dirname(common) if os.path.basename(common) == ".git" else root
-    return {"dir": here, "root": root, "main": main, "repo": repo}
+    return {"dir": here, "root": root, "main": main, "repo": repo, "remote": bool(root and git(root, "remote"))}
 
 
 def local_link(at):
+    """(la liga, la de arriba sin confirmar, por qué no se pudo leer)."""
     links, broken = load_links()
     for link in links:
         if link.get("folder"):
             link["folder"] = os.path.realpath(link["folder"])
-    return pick_link(links, at), broken
+    return pick_link(links, at), above_link(links, at), broken
 
 
 def _why(status):
@@ -242,7 +251,12 @@ def context_for(cfg, at, only, get=None):
         if code != "context-repo-not-linked":
             return {"failure": _why(status)}
         reason = f"el repo {at['repo']} no está ligado a un espacio en cac ni en esta máquina"
-    link, broken = local_link(at)
+    link, over, broken = local_link(at)
+    if over:
+        name = over.get("spaceName") or over["spaceId"]
+        reason = (f"la carpeta de arriba ({over['folder']}) está ligada a {name}, y este repo tiene su propio remoto, "
+                  f"así que no la toma. Si es del mismo cliente, confírmalo: link_space con folder {at['main']} "
+                  f"y spaceId {over['spaceId']}")
     if not link:
         return {"failure": broken or reason, "unlinked": not broken}
     status, data, _ = get(f"/api/v1/context?spaceId={link['spaceId']}&only={only}")
@@ -332,6 +346,11 @@ def fold(s):
     return "".join(c for c in s if not unicodedata.combining(c))
 
 
+def account(cfg):
+    """De quién es lo cacheado: servidor y token, sin guardar el token."""
+    return hashlib.sha256("|".join(cfg).encode()).hexdigest()[:16]
+
+
 def incidents(cfg, org_id):
     """Los incidentes vigentes de la org del repo, cacheados por org. Sin cuerpo.
 
@@ -342,7 +361,7 @@ def incidents(cfg, org_id):
     if not org_id:
         return []
     safe = re.sub(r"[^A-Za-z0-9_-]", "", org_id)[:80]
-    path = os.path.join(cache_dir(), f"incidents-{safe}.json")
+    path = os.path.join(cache_dir(), f"incidents-{account(cfg)}-{safe}.json")
     try:
         with open(path, encoding="utf-8") as f:
             cached = json.load(f)
@@ -373,10 +392,10 @@ def repo_context(cfg, cwd):
     no contesta. La caché va por repo y liga, así que ligar o desligar se nota
     al momento."""
     at = place(cwd)
-    link, _ = local_link(at)
+    link, _, _ = local_link(at)
     if not at["repo"] and not link:
         return None
-    key = f"{cfg[0]}|{at['repo']}|{(link or {}).get('spaceId', '')}"
+    key = f"{account(cfg)}|{at['repo']}|{(link or {}).get('spaceId', '')}"
     path = os.path.join(cache_dir(), f"context-{hashlib.sha256(key.encode()).hexdigest()[:32]}.json")
     try:
         with open(path, encoding="utf-8") as f:

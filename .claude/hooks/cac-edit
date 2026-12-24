@@ -56,7 +56,7 @@ def main():
         at = place(cwd)
     root = at["root"]
     if not root:
-        link, _ = local_link(at)
+        link, _, _ = local_link(at)
         root = (link or {}).get("folder") or ""
     if not root:
         return

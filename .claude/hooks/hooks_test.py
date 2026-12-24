@@ -28,7 +28,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from cac_hooks import go_test_index, guards_for, pick_link  # noqa: E402
+from cac_hooks import go_test_index, guards_for, above_link, account, pick_link  # noqa: E402
 
 ANSWERS = {}
 # Lo que los hooks mandan a cac (path, cuerpo), en orden.
@@ -358,7 +358,7 @@ class Hooks(unittest.TestCase):
         # Lo cacheado está vacío y fresco: aunque cac ya tenga uno, no se pide.
         ANSWERS["/api/v1/incidents/?orgId=org-1&"] = (200, {"incidents": self.INCIDENTS})
         self.assertEqual(self.prompt("gstd", session="s-5"), "")
-        path = os.path.join(self.tmp.name, ".cache", "cac-hooks", "incidents-org-1.json")
+        path = os.path.join(self.tmp.name, ".cache", "cac-hooks", f"incidents-{account((self.url, 't-prueba'))}-org-1.json")
         with open(path) as f:
             cached = json.load(f)
         cached["at"] -= 3600
@@ -839,9 +839,11 @@ class Links(unittest.TestCase):
         with open(os.path.join(HERE, "link_cases.json"), encoding="utf-8") as f:
             table = json.load(f)
         for case in table["cases"]:
-            at = {k: case[k] for k in ("dir", "root", "main", "repo")}
+            at = {k: case[k] for k in ("dir", "root", "main", "repo", "remote")}
             got = pick_link(table["links"], at)
             self.assertEqual((got or {}).get("spaceId", ""), case["want"], case["name"])
+            over = above_link(table["links"], at)
+            self.assertEqual((over or {}).get("spaceId", ""), case.get("above", ""), case["name"])
 
 
 class Linked(unittest.TestCase):
@@ -868,7 +870,9 @@ class Linked(unittest.TestCase):
 
     def setUp(self):
         Hooks.setUp(self)
-        self.link([{"folder": os.path.realpath(self.work), "spaceId": "s-acme"}])
+        # La carpeta del cliente y, confirmado, su repo (que tiene remoto).
+        self.link([{"folder": os.path.realpath(self.work), "spaceId": "s-acme"},
+                   {"folder": os.path.realpath(self.client), "spaceId": "s-acme"}])
         import shutil
         shutil.rmtree(os.path.join(self.tmp.name, ".cache"), ignore_errors=True)
         ANSWERS["/api/v1/context?repo=acme%2Fshop"] = self.UNLINKED
@@ -957,6 +961,50 @@ class Linked(unittest.TestCase):
         self.assertEqual(run_hook("cac-prompt", payload, self.env).stdout, "")
         self.link([{"folder": os.path.realpath(self.work), "spaceId": "s-acme"}])
         self.assertIn("acme-3", run_hook("cac-prompt", payload, self.env).stdout)
+
+    def test_a_repo_under_a_linked_folder_is_not_given_its_space_until_confirmed(self):
+        """Dos organizaciones: la carpeta es de una y dentro hay un repo de la
+        otra, sin atar en cac."""
+        self.space([{"ref": "acme-3", "title": "Carrito"}])
+        other = os.path.join(self.work, "globex")
+        git_repo(other, "feat: algo")
+        subprocess.run(["git", "-C", other, "remote", "set-url", "origin", "git@github.com:globex/site.git"], check=True)
+        ANSWERS["/api/v1/context?repo=globex%2Fsite"] = self.UNLINKED
+        self.link([{"folder": os.path.realpath(self.work), "spaceId": "s-acme", "spaceName": "Acme"}])
+        out = self.session(other)
+        self.assertNotIn("acme-3", out)
+        self.assertNotIn("/api/v1/context?spaceId=s-acme", " ".join(GETS))
+        self.assertIn("Acme", out)
+        self.assertIn(f"link_space con folder {os.path.realpath(other)}", out)
+        r = run_hook("cac-prompt", {"cwd": other, "session_id": "p-9", "prompt": "sigue acme-3"}, self.env)
+        self.assertEqual(r.stdout, "", r.stderr)
+
+    def test_the_cache_tells_links_apart(self):
+        payload = lambda n, ref: {"cwd": self.work, "session_id": n, "prompt": f"sigue {ref}"}
+        self.space([{"ref": "acme-3", "title": "Carrito"}])
+        self.assertIn("acme-3", run_hook("cac-prompt", payload("c-1", "acme-3"), self.env).stdout)
+        self.space([{"ref": "other-4", "title": "Otra"}], space="s-other")
+        self.link([{"folder": os.path.realpath(self.work), "spaceId": "s-other"}])
+        self.assertIn("other-4", run_hook("cac-prompt", payload("c-2", "other-4"), self.env).stdout)
+
+    def test_the_cache_tells_accounts_apart(self):
+        self.space([{"ref": "acme-3", "title": "Carrito"}])
+        ANSWERS["/api/v1/incidents/?orgId=o-acme"] = (200, {"incidents": [
+            {"id": "i-one", "title": "Del primero", "status": "open", "areas": ["cobros"]}]})
+        payload = {"cwd": self.work, "session_id": "a-1", "prompt": "sigue acme-3 cobros"}
+        self.assertIn("i-one", run_hook("cac-prompt", payload, self.env).stdout)
+        second = os.path.join(self.tmp.name, "cfg-two")
+        os.makedirs(second, exist_ok=True)
+        with open(os.path.join(second, ".claude.json"), "w") as f:
+            json.dump({"mcpServers": {"cac": {"env": {"CAC_URL": self.url, "CAC_TOKEN": "t-dos"}}}}, f)
+        ANSWERS.clear()
+        ANSWERS["/api/v1/context?repo=acme%2Fshop"] = self.UNLINKED
+        self.space([{"ref": "acme-9", "title": "Lo del segundo"}])
+        payload = {"cwd": self.work, "session_id": "a-2", "prompt": "sigue acme-3 acme-9 cobros"}
+        out = run_hook("cac-prompt", payload, dict(self.env, CLAUDE_CONFIG_DIR=second)).stdout
+        self.assertIn("acme-9", out)
+        self.assertNotIn("Carrito", out)
+        self.assertNotIn("i-one", out)
 
     def test_stop_asks_the_handoff_in_a_linked_folder_that_is_no_repo(self):
         ANSWERS["/api/v1/auth/me"] = (200, {"username": "ana"})

@@ -10862,7 +10862,17 @@ fn work_context(cfg: &Cfg, args: &Value, extra: &[String]) -> Result<(Value, Opt
             answer => return answer.map(|map| (map, None)),
         }
     }
-    let Some(link) = crate::links::find(&at)? else {
+    let found = crate::links::find(&at)?;
+    if let Some(over) = found.above {
+        let name = over.space_name.as_deref().unwrap_or(&over.space_id);
+        return Err(format!(
+            "No cac context: the folder above ({}) is linked to the space {name}, and this repository has its own remote, so it does not take it. If it is the same client's, confirm it: call link_space with folder {} and spaceId {}.",
+            over.folder.as_deref().unwrap_or_default(),
+            at.main,
+            over.space_id
+        ));
+    }
+    let Some(link) = found.link else {
         let what = if at.repo.is_empty() {
             format!("{dir} is not linked to a space on this machine, nor is it a GitHub repository linked in cac")
         } else {
@@ -10916,7 +10926,14 @@ fn link_space_tool(cfg: Option<&Cfg>, args: &Value) -> Result<Value, String> {
             if !path.is_dir() && !arg_bool(args, "remove") {
                 return Err(format!("{folder} is not a folder of this machine."));
             }
-            crate::links::Link { folder: Some(crate::links::real(&path)), ..Default::default() }
+            let real = crate::links::real(&path);
+            let home = home_dir().map(|home| crate::links::real(&home));
+            if let Some(home) = home.filter(|home| !arg_bool(args, "remove") && std::path::Path::new(home).starts_with(&real)) {
+                return Err(format!(
+                    "{folder} holds your home folder, so everything in it would get this space. Link the folder of that one client inside {home}, or the folder of its repository."
+                ));
+            }
+            crate::links::Link { folder: Some(real), ..Default::default() }
         }
     };
     let same = |l: &crate::links::Link| match (&link.folder, &link.repo) {
@@ -10948,7 +10965,7 @@ fn link_space_tool(cfg: Option<&Cfg>, args: &Value) -> Result<Value, String> {
         "file": shown,
         "linked": link,
         "dryRun": arg_bool(args, "dryRun"),
-        "note": "Subfolders and worktrees are covered, the most specific link wins and a repository linked in cac still comes first. The hooks use it from the next session or prompt; if they are older than this server, offer install_hooks.",
+        "note": "Subfolders and worktrees are covered, the most specific link wins and a repository linked in cac still comes first. A repository with its own remote inside a linked folder does not take that link: link its folder too. The hooks use it from the next session or prompt; if they are older than this server, offer install_hooks.",
     }))
 }
 
@@ -10962,8 +10979,10 @@ static WORK_ORGS: std::sync::Mutex<Option<std::collections::HashMap<(String, Str
 /// member of and asks for orgId: never a search across all of them.
 fn work_org(cfg: &Cfg, args: &Value) -> Result<String, String> {
     let (at, _) = work_place(args);
-    let resolved = crate::links::find(&at).and_then(|link| {
-        let space = link.map(|l| l.space_id).unwrap_or_default();
+    // Un fichero de ligas roto no estorba a un repo atado en cac: `work_context`
+    // lo dice si hace falta la liga.
+    let resolved = (|| {
+        let space = crate::links::find(&at).ok().and_then(|found| found.link).map(|l| l.space_id).unwrap_or_default();
         let folder = if at.repo.is_empty() { at.dir.as_str() } else { "" };
         let key = (cfg.base.clone(), format!("{}|{folder}|{space}", at.repo));
         if let Some(org) = WORK_ORGS.lock().unwrap().as_ref().and_then(|m| m.get(&key)) {
@@ -10977,8 +10996,8 @@ fn work_org(cfg: &Cfg, args: &Value) -> Result<String, String> {
             .map(str::to_string)
             .ok_or_else(|| format!("the repo {} is not linked to any space in cac", at.repo))?;
         WORK_ORGS.lock().unwrap().get_or_insert_with(Default::default).insert(key, org.clone());
-        Ok(org)
-    });
+        Ok::<String, String>(org)
+    })();
     resolved.map_err(|why| {
         let orgs = api_get(cfg, "/api/v1/organizations/")
             .ok()
@@ -15149,6 +15168,17 @@ mod tests {
         let saved = std::fs::read_to_string(dir.join("links.json")).unwrap();
         assert!(!saved.contains("cac_pat_test"), "{saved}");
 
+        // El repo tiene remoto propio: la carpeta de arriba no le alcanza.
+        call_tool(&cfg, "get_context", &at(&work)).unwrap();
+        for folder in [&repo, &tree] {
+            let e = call_tool(&cfg, "get_context", &at(folder)).unwrap_err();
+            assert!(e.contains("Acme") && e.contains(&crate::links::real(&repo)) && !e.contains('\n'), "{e}");
+            assert!(call_tool(&cfg, "search", &json!({ "query": "cart", "path": folder.to_str().unwrap() })).is_err());
+        }
+        let asked = log.lock().unwrap().iter().filter(|r| r.1.contains("orgId=o-acme")).count();
+        assert_eq!(asked, 0, "buscó en la organización de la carpeta");
+        link_space_tool(Some(&cfg), &json!({ "folder": repo.to_str().unwrap(), "spaceId": "s-acme" })).unwrap();
+
         for folder in [&work, &repo, &tree] {
             let map = call_tool(&cfg, "get_context", &at(folder)).unwrap();
             assert_eq!(map["space"]["name"], "Acme", "{}", folder.display());
@@ -15162,6 +15192,7 @@ mod tests {
         let e = call_tool(&cfg, "get_context", &json!({ "repo": "acme/other760" })).unwrap_err();
         assert!(e.contains("acme/other760"), "{e}");
 
+        link_space_tool(None, &json!({ "folder": repo.to_str().unwrap(), "remove": true })).unwrap();
         link_space_tool(None, &json!({ "folder": folder, "remove": true })).unwrap();
         assert!(call_tool(&cfg, "get_context", &at(&work)).is_err());
         assert_eq!(link_space_tool(None, &json!({ "list": true })).unwrap()["links"], json!([]));
@@ -15202,6 +15233,45 @@ mod tests {
         });
         let map = call_tool(&unlinked, "get_context", &json!({ "repo": "acme/client760" })).unwrap();
         assert_eq!(map["space"]["name"], "Local");
+        crate::links::TEST_FILE.with(|f| *f.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(repo);
+    }
+
+    /// Breakages caught: linking the home folder, the root or anything that
+    /// holds them, which would give every repo of every client that space.
+    #[test]
+    fn a_folder_that_holds_the_home_folder_is_not_linked() {
+        let dir = links_tmp("home");
+        let (cfg, _) = unlinked_cac();
+        let home = home_dir().expect("HOME");
+        let above = home.parent().unwrap_or(&home).to_path_buf();
+        for folder in [home.clone(), above, std::path::PathBuf::from("/")] {
+            let e = link_space_tool(Some(&cfg), &json!({ "folder": folder.to_str().unwrap(), "spaceId": "s-acme" })).unwrap_err();
+            assert!(e.contains("home folder") && e.contains("inside"), "{}: {e}", folder.display());
+        }
+        assert!(!dir.join("links.json").exists());
+        crate::links::TEST_FILE.with(|f| *f.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Breakage caught: a broken links file taking search down in a repository
+    /// that cac itself links.
+    #[test]
+    fn a_broken_links_file_does_not_stop_search_in_a_linked_repository() {
+        let dir = links_tmp("broken");
+        std::fs::write(dir.join("links.json"), "{ no").unwrap();
+        let repo = checkout_of("broken760", "acme/bound760");
+        let (cfg, log) = fake_cac(|_, p, _| {
+            if p.starts_with("/api/v1/context?") {
+                json!({ "space": { "name": "Bound", "orgId": "o-bound" } })
+            } else {
+                json!({ "tasks": [], "notes": [], "docs": [] })
+            }
+        });
+        call_tool(&cfg, "search", &json!({ "query": "cart", "path": repo.to_str().unwrap() })).unwrap();
+        let last = log.lock().unwrap().last().unwrap().1.clone();
+        assert!(last.contains("orgId=o-bound"), "{last}");
         crate::links::TEST_FILE.with(|f| *f.borrow_mut() = None);
         let _ = std::fs::remove_dir_all(dir);
         let _ = std::fs::remove_dir_all(repo);

@@ -44,6 +44,17 @@ pub struct Place {
     pub main: String,
     #[serde(default)]
     pub repo: String,
+    /// El checkout tiene algún remoto: es un proyecto aparte de la carpeta que
+    /// lo contiene.
+    #[serde(default)]
+    pub remote: bool,
+}
+
+/// La liga que vale y, si no vale ninguna, la de arriba que queda por confirmar.
+#[derive(Debug, Default)]
+pub struct Found {
+    pub link: Option<Link>,
+    pub above: Option<Link>,
 }
 
 fn links_path_in(os: &str, env: &dyn Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
@@ -122,10 +133,8 @@ fn inside(path: &str, folder: &str) -> bool {
     path.strip_prefix(folder).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-/// La liga que vale en `at`, la más específica: la de una carpeta dentro del
-/// checkout, o dentro del principal si se está en un worktree; si no, la del
-/// repo; y si no, la de una carpeta por encima.
-pub fn pick<'a>(links: &'a [Link], at: &Place) -> Option<&'a Link> {
+/// (las ligas propias del sitio, la de una carpeta por encima).
+fn split<'a>(links: &'a [Link], at: &Place) -> (Option<&'a Link>, Option<&'a Link>) {
     let (here, root, main) = (norm(&at.dir), norm(&at.root), norm(&at.main));
     let mirrored = match here.strip_prefix(&root) {
         Some(rest) if !root.is_empty() && !main.is_empty() && main != root && inside(&here, &root) => {
@@ -146,13 +155,27 @@ pub fn pick<'a>(links: &'a [Link], at: &Place) -> Option<&'a Link> {
         .iter()
         .find(|l| !at.repo.is_empty() && l.repo.as_deref().is_some_and(|r| r.eq_ignore_ascii_case(&at.repo)));
     if root.is_empty() {
-        return deepest(&here, &|_| true).or(by_repo);
+        return (deepest(&here, &|_| true).or(by_repo), None);
     }
-    deepest(&here, &|f| inside(f, &root))
+    let own = deepest(&here, &|f| inside(f, &root))
         .or_else(|| deepest(&mirrored, &|f| inside(f, &main)))
-        .or(by_repo)
-        .or_else(|| deepest(&here, &|_| true))
-        .or_else(|| deepest(&mirrored, &|_| true))
+        .or(by_repo);
+    (own, deepest(&here, &|_| true).or_else(|| deepest(&mirrored, &|_| true)))
+}
+
+/// La liga que vale en `at`, la más específica: la de una carpeta dentro del
+/// checkout, o dentro del principal si se está en un worktree; si no, la del
+/// repo; y si no, la de una carpeta por encima, que un checkout con remoto
+/// propio no toma: puede ser de otro cliente.
+pub fn pick<'a>(links: &'a [Link], at: &Place) -> Option<&'a Link> {
+    let (own, over) = split(links, at);
+    own.or(over.filter(|_| !at.remote))
+}
+
+/// La liga de arriba que este repo tiene sin confirmar.
+pub fn above<'a>(links: &'a [Link], at: &Place) -> Option<&'a Link> {
+    let (own, over) = split(links, at);
+    over.filter(|_| at.remote && own.is_none())
 }
 
 /// El sitio de `dir`; `repo` lo pone quien sabe leer el remote.
@@ -182,20 +205,21 @@ pub fn place(dir: &str, repo: &str) -> Place {
         };
         (root, main)
     };
-    Place { dir: here, root, main, repo: repo.to_string() }
+    let remote = !root.is_empty() && !git(&["remote"]).is_empty();
+    Place { dir: here, root, main, repo: repo.to_string(), remote }
 }
 
 /// La liga de este sitio en el fichero de la persona, con las carpetas ya
 /// resueltas (un enlace que apunta a la carpeta ligada cuenta).
-pub fn find(at: &Place) -> Result<Option<Link>, String> {
-    let Some(path) = links_path() else { return Ok(None) };
+pub fn find(at: &Place) -> Result<Found, String> {
+    let Some(path) = links_path() else { return Ok(Found::default()) };
     let mut links = load(&path)?;
     for link in &mut links {
         if let Some(folder) = &mut link.folder {
             *folder = real(Path::new(folder));
         }
     }
-    Ok(pick(&links, at).cloned())
+    Ok(Found { link: pick(&links, at).cloned(), above: above(&links, at).cloned() })
 }
 
 #[cfg(test)]
@@ -210,6 +234,8 @@ mod tests {
         struct Case {
             name: String,
             want: String,
+            #[serde(default)]
+            above: String,
             #[serde(flatten)]
             at: Place,
         }
@@ -222,6 +248,8 @@ mod tests {
         for case in table.cases {
             let got = pick(&table.links, &case.at).map(|l| l.space_id.clone()).unwrap_or_default();
             assert_eq!(got, case.want, "{}", case.name);
+            let over = above(&table.links, &case.at).map(|l| l.space_id.clone()).unwrap_or_default();
+            assert_eq!(over, case.above, "{}", case.name);
         }
     }
 
