@@ -1,0 +1,21 @@
+---
+# Sólo lectura: no quedan ni el release, ni el scale set, ni su listener, y el
+# secreto de la App sigue (con él se vuelve a aplicar y no se borra al quitar).
+- name: Verificar que el runner aislado ya no está
+  hosts: k8s_control_plane
+  become: true
+  gather_facts: false
+  vars:
+    ns: "arc-runners-{{ runner_isolated_name }}"
+  tasks:
+    - name: Restos
+      ansible.builtin.shell:
+        cmd: >-
+          helm -n {{ ns }} list -a -q -f '^{{ runner_isolated_name }}$' &&
+          kubectl -n {{ ns }} get autoscalingrunnersets.actions.github.com {{ runner_isolated_name }} --ignore-not-found -o name &&
+          kubectl -n arc-systems get autoscalinglisteners.actions.github.com -o name
+          -l actions.github.com/scale-set-name={{ runner_isolated_name }},actions.github.com/scale-set-namespace={{ ns }}
+      register: left
+      changed_when: false
+      check_mode: false
+      failed_when: left.rc != 0 or left.stdout | trim | length > 0
