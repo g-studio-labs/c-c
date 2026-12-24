@@ -128,7 +128,7 @@
   "room-empty": "There's nobody in this call yet.",
   "rotation-needs-deploy": "Secrets are only rotated on a service that cac deploys.",
   "same-password": "The new password has to differ from the current one.",
-  "secret-in-vars": "That looks like a secret: secrets go as a 1Password reference, never as a variable.",
+  "secret-in-vars": "That looks like a secret: it goes as a 1Password reference (op://…), never as a variable.",
   "self-delete": "You can't delete yourself.",
   "server-template-name-taken": "There's already a template with that name.",
   "server-template-not-found": "That template doesn't exist in this organization.",
@@ -417,5 +417,6 @@
   "passkey-none": "You have no passkeys yet; use your password.",
   "passkey-not-found": "That passkey no longer exists.",
   "passkey-error": "The passkey request failed.",
-  "reauth-failed": "Could not confirm it is you. Check the password or the passkey."
+  "reauth-failed": "Could not confirm it is you. Check the password or the passkey.",
+  "package-mismatch": "The rehearsal is not from the package the configuration pins: rehearse again."
 }

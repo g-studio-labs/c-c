@@ -14,6 +14,16 @@ struct FakeEngine {
     runs: Mutex<Vec<(String, bool)>>,
     manifest: Mutex<Option<AnsibleManifest>>,
     manifest_reads: Mutex<usize>,
+    /// Con esto puesto, una ejecución se queda corriendo: su salida se guarda
+    /// sin cerrar (soltarla la daría por terminada).
+    hold: Mutex<bool>,
+    held: Mutex<Vec<EngineSink>>,
+    /// Las copias de paquete preparadas (lista, hash, bytes) y las soltadas.
+    prepared: Mutex<Vec<(String, String, Vec<u8>)>>,
+    released: Mutex<Vec<String>>,
+    dirs: Mutex<Vec<String>>,
+    /// Con esto puesto, preparar el paquete no vuelve hasta que la prueba lo suelta.
+    stall: std::sync::atomic::AtomicBool,
 }
 
 fn manifest() -> AnsibleManifest {
@@ -21,7 +31,7 @@ fn manifest() -> AnsibleManifest {
         "version": 2,
         "playbooks": [
             { "id": "swarm", "file": "swarm.yml", "name": "Swarm", "risk": "change", "verify": "swarm-check", "become": true, "becomePasswordFrom": "OPS_PASSWORD",
-              "vars": [ { "name": "domain", "required": true }, { "name": "traefik_version", "default": "3.1" } ] },
+              "vars": [ { "name": "domain", "required": true }, { "name": "traefik_version", "default": "3.1" }, { "name": "api_token", "from": "API_TOKEN" }, { "name": "admin_password", "secret": true } ] },
             { "id": "swarm-check", "file": "swarm-check.yml", "name": "Comprobar swarm", "risk": "read" },
         ]
     }))
@@ -29,6 +39,24 @@ fn manifest() -> AnsibleManifest {
 }
 
 impl AnsibleEngine for FakeEngine {
+    fn prepare_package(&self, files: &str, hash: &str, archive: &[u8]) -> Result<String, String> {
+        self.prepared.lock().unwrap().push((files.to_string(), hash.to_string(), archive.to_vec()));
+        while self.stall.load(std::sync::atomic::Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        Ok("/copy".into())
+    }
+    fn package_manifest(&self, _files: &str, _hash: &str, _archive: &[u8]) -> Result<AnsibleManifest, String> {
+        self.manifest(_hash)
+    }
+    fn manifest_gaps(&self, manifest: &AnsibleManifest, playbook_id: &str, effective: &str) -> Result<PlanGaps, String> {
+        let effective: serde_json::Value = serde_json::from_str(effective).map_err(|error| error.to_string())?;
+        let vars = manifest.playbook(playbook_id).into_iter().flat_map(|p| &p.vars);
+        Ok(PlanGaps { vars: vars.filter(|v| v.required && v.default.is_none() && effective["vars"].get(&v.name).is_none()).map(|v| v.name.clone()).collect(), secrets: vec![] })
+    }
+    fn release_package(&self, dir: &str) {
+        self.released.lock().unwrap().push(dir.to_string());
+    }
     fn manifest(&self, _project_dir: &str) -> Result<AnsibleManifest, String> {
         *self.manifest_reads.lock().unwrap() += 1;
         Ok(self.manifest.lock().unwrap().clone().unwrap_or_else(manifest))
@@ -42,9 +70,14 @@ impl AnsibleEngine for FakeEngine {
     fn plan_gaps(&self, _project_dir: &str, _playbook_id: &str, _effective: &str) -> Result<PlanGaps, String> {
         Ok(PlanGaps::default())
     }
-    fn run_with_config(&self, _project_dir: &str, playbook_id: &str, _effective: &str, check: bool, sink: EngineSink) -> Result<String, String> {
+    fn run_with_config(&self, project_dir: &str, playbook_id: &str, _effective: &str, check: bool, sink: EngineSink) -> Result<String, String> {
+        self.dirs.lock().unwrap().push(project_dir.to_string());
         self.runs.lock().unwrap().push((playbook_id.to_string(), check));
         let id = playbook_id.to_string();
+        if *self.hold.lock().unwrap() {
+            self.held.lock().unwrap().push(sink);
+            return Ok(format!("run-{playbook_id}"));
+        }
         std::thread::spawn(move || {
             sink(EngineEvent::Line(format!("TASK [{id}]")));
             sink(EngineEvent::Line("PLAY RECAP *****".into()));
@@ -77,6 +110,17 @@ fn request_row(id: &str, risk: &str, status: &str, flags: serde_json::Value) -> 
 /// plantilla y una petición; la pestaña Provisioning abierta con ese papel y
 /// la carpeta del proyecto ya escrita.
 fn provision_as(role: &str, requests: serde_json::Value, cx: &mut TestAppContext) -> (FakeServer, AnyWindowHandle, Arc<FakeEngine>) {
+    let (server, window, engine) = open_provision(role, requests, true, |_| {}, cx);
+    wait_until(cx, "abre la pestaña", |cx| on_screen(window, "provision-project", cx));
+    click(window, "provision-project", cx);
+    type_text(window, "/home/ana/infra/ansible", cx);
+    cx.simulate_keystrokes(window, "enter");
+    wait_until(cx, "lee el manifiesto", |cx| on_screen(window, "provision-playbook-swarm", cx));
+    (server, window, engine)
+}
+
+/// La pestaña recién abierta. `seen`: si la guía ya salió antes (es modal).
+fn open_provision(role: &str, requests: serde_json::Value, seen: bool, extra: impl FnOnce(&FakeServer), cx: &mut TestAppContext) -> (FakeServer, AnyWindowHandle, Arc<FakeEngine>) {
     let engine = Arc::new(FakeEngine::default());
     let shared: Arc<dyn AnsibleEngine> = engine.clone();
     cx.update(|cx| cx.set_global(crate::platform::provision_engine::LocalEngine(shared)));
@@ -97,12 +141,11 @@ fn provision_as(role: &str, requests: serde_json::Value, cx: &mut TestAppContext
         { "id": "x1", "playbook": "swarm", "status": "succeeded", "startedAt": "2026-11-20T10:00:00Z", "configSeq": 3, "target": "pixel-vps", "startedByName": "Ana", "applied": { "vars": { "domain": "x.dev" }, "opRefs": {} } }
     ]))));
     server.mount(first("/api/v1/servers/s1/provisioning-requests", ok(requests)));
+    extra(&server);
+    if seen {
+        cx.update(|cx| Backend::core(cx).platform().mark_guide_seen("provision"));
+    }
     click(window, "server-tab-provision", cx);
-    wait_until(cx, "abre la pestaña", |cx| on_screen(window, "provision-project", cx));
-    click(window, "provision-project", cx);
-    type_text(window, "/home/ana/infra/ansible", cx);
-    cx.simulate_keystrokes(window, "enter");
-    wait_until(cx, "lee el manifiesto", |cx| on_screen(window, "provision-playbook-swarm", cx));
     (server, window, engine)
 }
 
@@ -178,6 +221,7 @@ fn an_admin_approves_a_destructive_only_with_the_exact_name(cx: &mut TestAppCont
             .respond_with(ok(approved)),
     );
     wait_until(cx, "llega la bandeja", |cx| on_screen(window, "request-approve-r1", cx));
+    reveal(window, "server-body", "request-approve-r1", cx);
     click(window, "request-approve-r1", cx);
     assert!(cx.pending_prompt().is_none(), "se pudo aprobar sin nombre ni bandera");
 
@@ -307,7 +351,7 @@ fn a_new_template_comes_from_the_chosen_stages(cx: &mut TestAppContext) {
     click(window, "template-save", cx);
     wait_until(cx, "crea", |_| writes(&server).iter().any(|(_, route, _)| route.contains("server-templates")));
     let body = writes(&server).into_iter().find(|(_, route, _)| route.contains("server-templates")).and_then(|(_, _, body)| body).unwrap();
-    assert_eq!((body["name"].clone(), body["playbooks"].clone(), body["vars"].clone(), body["requires"].clone(), body["perServer"].clone()), (json!("Nueva"), json!(["swarm"]), json!({ "traefik_version": "3.1" }), json!(["OPS_PASSWORD"]), json!(["OPS_PASSWORD"])));
+    assert_eq!((body["name"].clone(), body["playbooks"].clone(), body["vars"].clone(), body["requires"].clone(), body["perServer"].clone()), (json!("Nueva"), json!(["swarm"]), json!({ "traefik_version": "3.1" }), json!(["API_TOKEN", "OPS_PASSWORD"]), json!(["OPS_PASSWORD"])));
     wait_until(cx, "se cierra", |cx| !on_screen(window, "template-dialog", cx));
     cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
 }
@@ -445,5 +489,361 @@ fn run_now_re_reads_manifest_and_separates_missing_playbook_from_risk_change(cx:
     );
     assert_eq!(risk_msg, expected_risk);
     assert_ne!(missing_msg, risk_msg);
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
+/// Roturas que atrapa: que la guía no salga la primera vez, que vuelva a salir
+/// sola, que Escape no la quite, que no se pueda reabrir, o que el recorrido
+/// señale un control que no está (aquí no hay peticiones).
+#[gpui_kit::test]
+fn the_guide_shows_once_and_its_tour_only_points_at_what_is_there(cx: &mut TestAppContext) {
+    let (_server, window, _) = open_provision("member", json!([]), false, |_| {}, cx);
+    wait_until(cx, "sale sola", |cx| on_screen(window, "guide-slides", cx));
+    assert!(cx.update(|cx| Backend::core(cx).platform().guide_seen("provision")), "no se apuntó al salir");
+    cx.simulate_keystrokes(window, "escape");
+    wait_until(cx, "Escape la quita", |cx| !on_screen(window, "guide-slides", cx));
+
+    click(window, "server-tab-overview", cx);
+    click(window, "server-tab-provision", cx);
+    wait_until(cx, "vuelve a la pestaña", |cx| on_screen(window, "guide-open", cx));
+    cx.run_until_parked();
+    assert!(!on_screen(window, "guide-slides", cx), "volvió a salir sola");
+
+    click(window, "guide-open", cx);
+    for _ in 0..5 {
+        click(window, "guide-next", cx);
+    }
+    wait_until(cx, "empieza el recorrido", |cx| on_screen(window, "guide-card", cx));
+    // Sin carpeta no hay botón de ensayar, y sin peticiones no hay bandeja.
+    assert_eq!(label(window, "guide-step", cx), "Paso 1 de 5");
+    click(window, "guide-skip", cx);
+    wait_until(cx, "se cierra", |cx| !on_screen(window, "guide-card", cx));
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
+/// Roturas que atrapa: una pantalla sin su dibujo, o un ejemplo hecho con los
+/// controles de la pantalla.
+#[gpui_kit::test]
+fn the_guide_shows_each_step_with_a_drawn_example(cx: &mut TestAppContext) {
+    let (_server, window, _) = open_provision("admin", json!([]), false, |_| {}, cx);
+    wait_until(cx, "sale con ejemplo", |cx| on_screen(window, "guide-example", cx));
+    for n in 0..5 {
+        let drawing = format!("guide-drawing-{n}");
+        wait_until(cx, "el dibujo del paso", |cx| on_screen(window, &drawing, cx));
+        for control in ["provision-run-example", "request-approve-example", "request-example"] {
+            assert!(!on_screen(window, control, cx), "paso {n}: {control}");
+        }
+        if n < 4 {
+            click(window, "guide-next", cx);
+        }
+    }
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
+/// Rotura que atrapa: ofrecer o dejar la guía encima de una corrida.
+#[gpui_kit::test]
+fn the_guide_stays_out_of_the_way_of_a_run(cx: &mut TestAppContext) {
+    let (server, window, engine) = provision_as("member", json!([]), cx);
+    server.mount(Mock::given(method("POST")).and(path("/api/v1/servers/s1/provisioning-requests")).respond_with(ok(request_row("r9", "change", "checking", json!([])))));
+    *engine.hold.lock().unwrap() = true;
+    wait_until(cx, "lo que falta se calculó", |cx| on_screen(window, "provision-with-config", cx));
+    click(window, "provision-run", cx);
+    cx.simulate_prompt_answer("Ensayar");
+    wait_until(cx, "corre", |cx| on_screen(window, "guide-blocked", cx));
+    click(window, "guide-open", cx);
+    cx.run_until_parked();
+    assert!(!on_screen(window, "guide-slides", cx), "la guía se abrió sobre la corrida");
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
+/// El servidor con `infra` v2 fijado y una v3 publicada después.
+fn pinned_package(server: &FakeServer) {
+    let first = |route: &str, answer: wiremock::ResponseTemplate| Mock::given(method("GET")).and(path(route.to_string())).respond_with(answer).with_priority(1);
+    let playbook = |id: &str| json!({ "id": id, "name": id, "risk": "change" });
+    server.mount(first("/api/v1/servers/s1/config/effective", ok(json!({
+        "serverId": "s1", "configSeq": 4, "connection": { "name": "pixel-vps", "host": "h", "sshPort": 22, "sshUser": "deploy" },
+        "package": { "id": "p1", "name": "infra", "seq": 2, "hash": "h2" }
+    }))));
+    server.mount(first("/api/v1/organizations/o1/provisioning-packages", ok(json!([{ "id": "p1", "name": "infra", "current": { "seq": 3 } }]))));
+    server.mount(first("/api/v1/organizations/o1/provisioning-packages/p1/versions/2", ok(json!({ "files": [{ "path": "swarm.yml" }] }))));
+    server.mount(first("/api/v1/organizations/o1/provisioning-packages/p1/versions/2/archive", wiremock::ResponseTemplate::new(200).set_body_bytes(b"tgz".to_vec())));
+    server.mount(first("/api/v1/organizations/o1/provisioning-packages/p1", ok(json!({ "id": "p1", "name": "infra", "versions": [
+        { "seq": 3, "hash": "h3", "playbooks": [playbook("newer")] }, { "seq": 2, "hash": "h2", "source": "mcp", "playbooks": [playbook("swarm")] }
+    ] }))));
+}
+
+fn pinned_package_with_its_vars(server: &FakeServer) {
+    let answer = ok(json!({
+        "serverId": "s1", "configSeq": 4, "vars": { "domain": "example.test" }, "connection": { "name": "pixel-vps", "host": "h", "sshPort": 22, "sshUser": "deploy" },
+        "package": { "id": "p1", "name": "infra", "seq": 2, "hash": "h2" }
+    }));
+    server.mount(Mock::given(method("GET")).and(path("/api/v1/servers/s1/config/effective")).respond_with(answer).with_priority(1));
+    pinned_package(server);
+}
+
+/// Roturas que atrapa: ofrecer los playbooks de la última versión en vez de la
+/// fijada, dejar ensayar la carpeta sobre un paquete, o quitar el paquete sin
+/// preguntar o mandando algo más que el paquete vacío.
+#[gpui_kit::test]
+fn a_pinned_package_offers_its_version_and_leaves_only_on_confirmation(cx: &mut TestAppContext) {
+    let (server, window, _engine) = open_provision("admin", json!([]), true, pinned_package, cx);
+    server.mount(Mock::given(method("PUT")).and(path("/api/v1/servers/s1/config")).respond_with(ok(json!({}))));
+    wait_until(cx, "lee el paquete", |cx| on_screen(window, "provision-playbook-swarm", cx));
+    assert!(!on_screen(window, "provision-playbook-newer", cx));
+    assert!(!on_screen(window, "provision-project", cx), "con paquete no hay carpeta");
+    assert!(on_screen(window, "provision-newer", cx));
+    assert!(on_screen(window, "provision-why", cx), "no dice qué va a pasar");
+
+    click(window, "provision-unpin", cx);
+    cx.simulate_prompt_answer("Cancelar");
+    cx.run_until_parked();
+    assert!(writes(&server).is_empty(), "quitó el paquete al cancelar");
+    click(window, "provision-unpin", cx);
+    cx.simulate_prompt_answer("Quitar el paquete");
+    wait_until(cx, "guarda", |_| !writes(&server).is_empty());
+    assert_eq!(writes(&server)[0].2, Some(json!({ "packageId": "", "note": "Sin paquete" })));
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
+/// Roturas que atrapa: ensayar sobre la carpeta, preparar otra cosa que la
+/// versión fijada, no decir qué versión se ensayó o dejar la copia en disco.
+#[gpui_kit::test]
+fn a_rehearsal_from_a_package_runs_on_a_copy_that_is_then_deleted(cx: &mut TestAppContext) {
+    let (server, window, engine) = open_provision("member", json!([]), true, pinned_package_with_its_vars, cx);
+    server.mount(Mock::given(method("POST")).and(path("/api/v1/servers/s1/provisioning-requests")).respond_with(ok(request_row("r9", "change", "checking", json!([])))));
+    server.mount(Mock::given(method("PUT")).and(path("/api/v1/servers/s1/provisioning-requests/r9/check")).respond_with(ok(request_row("r9", "change", "awaiting_approval", json!([])))));
+    wait_until(cx, "lee el paquete", |cx| on_screen(window, "provision-playbook-swarm", cx));
+    click(window, "provision-run", cx);
+    cx.simulate_prompt_answer("Ensayar");
+    wait_until(cx, "manda el informe y suelta la copia", |_| !engine.released.lock().unwrap().is_empty() && server.hits("/api/v1/servers/s1/provisioning-requests/r9/check") == 1);
+    assert_eq!(*engine.prepared.lock().unwrap(), [(r#"[{"path":"swarm.yml"}]"#.to_string(), "h2".to_string(), b"tgz".to_vec())]);
+    assert_eq!(*engine.dirs.lock().unwrap(), ["/copy"]);
+    assert_eq!(*engine.released.lock().unwrap(), ["/copy"]);
+    let sent = writes(&server);
+    assert_eq!(sent[0].2.as_ref().unwrap()["project"], "infra");
+    assert_eq!(sent[1].2.as_ref().unwrap()["packageHash"], "h2");
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
+/// Una autorizada sobre el paquete `package_hash`.
+fn approved_for(package_hash: &str) -> serde_json::Value {
+    let mut row = request_row("r1", "change", "approved", json!([]));
+    row["packageHash"] = json!(package_hash);
+    row["verify"] = json!("");
+    row["grantExpiresAt"] = json!((chrono::Utc::now() + chrono::Duration::minutes(10)).to_rfc3339());
+    row
+}
+
+/// Roturas que atrapa: gastar la autorización sin el hash, o correr lo que se
+/// aprobó para otra versión.
+#[gpui_kit::test]
+fn an_approved_request_runs_only_on_the_package_it_was_approved_for(cx: &mut TestAppContext) {
+    for (hash, runs) in [("h2", true), ("other", false)] {
+        let (server, window, engine) = open_provision("member", json!([approved_for(hash)]), true, pinned_package_with_its_vars, cx);
+        server.mount(Mock::given(method("GET")).and(path("/api/v1/servers/s1/config/effective")).and(wiremock::matchers::query_param("seq", "4")).respond_with(ok(json!({
+            "serverId": "s1", "configSeq": 4, "connection": { "name": "pixel-vps", "host": "h", "sshPort": 22, "sshUser": "deploy" },
+            "package": { "id": "p1", "name": "infra", "seq": 2, "hash": "h2" }
+        }))).with_priority(1));
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/servers/s1/provisioning-runs")).respond_with(ok(json!({ "id": "run1" }))));
+        server.mount(Mock::given(method("PATCH")).and(path("/api/v1/servers/s1/provisioning-runs/run1")).respond_with(ok(json!({}))));
+        wait_until(cx, "llega la bandeja", |cx| on_screen(window, "request-run-r1", cx));
+        reveal(window, "server-body", "request-run-r1", cx);
+        click(window, "request-run-r1", cx);
+        cx.simulate_prompt_answer("Aplicar");
+        if runs {
+            wait_until(cx, "corre y suelta la copia", |_| !engine.released.lock().unwrap().is_empty());
+            let sent = writes(&server);
+            let body = sent[0].2.as_ref().unwrap();
+            assert_eq!((&body["packageHash"], &body["project"]), (&json!("h2"), &json!("infra")));
+            assert_eq!(*engine.dirs.lock().unwrap(), ["/copy"]);
+        } else {
+            wait_until(cx, "lo dice", |cx| on_screen(window, "requests-line", cx));
+            assert!(engine.prepared.lock().unwrap().is_empty() && writes(&server).is_empty());
+        }
+        cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+    }
+}
+
+fn press(window: AnyWindowHandle, key: &str, cx: &mut TestAppContext) {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.press(key, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+/// Desde la pantalla `slide`, Tab y Espacio `tabs` veces: nada puede preguntar,
+/// escribir ni preparar una copia. Si el espacio cierra la guía, se reabre.
+fn press_around_the_guide(slide: usize, tabs: usize, window: AnyWindowHandle, server: &FakeServer, engine: &FakeEngine, cx: &mut TestAppContext) {
+    let open = |cx: &mut TestAppContext| {
+        click(window, "guide-open", cx);
+        for _ in 0..slide {
+            click(window, "guide-next", cx);
+        }
+    };
+    for n in 1..=tabs {
+        if !on_screen(window, "guide-slides", cx) && !on_screen(window, "guide-card", cx) {
+            open(cx);
+        }
+        for _ in 0..n {
+            press(window, "tab", cx);
+        }
+        press(window, "space", cx);
+        assert!(cx.pending_prompt().is_none(), "pantalla {}, {n} Tab: preguntó {:?}", slide + 1, cx.pending_prompt());
+        assert!(writes(server).is_empty(), "pantalla {}, {n} Tab: escribió {:?}", slide + 1, writes(server));
+        assert!(engine.prepared.lock().unwrap().is_empty(), "pantalla {}, {n} Tab: preparó el paquete", slide + 1);
+    }
+}
+
+/// Rotura que atrapa: un ejemplo de la guía con controles de verdad, a los que
+/// se llega con el teclado y que escriben sobre el servidor abierto.
+#[gpui_kit::test]
+fn the_guide_examples_cannot_write_even_from_the_keyboard(cx: &mut TestAppContext) {
+    let (server, window, engine) = open_provision("admin", json!([]), false, pinned_package, cx);
+    wait_until(cx, "sale la guía", |cx| on_screen(window, "guide-slides", cx));
+    press(window, "escape", cx);
+    for slide in [1, 2, 3, 4] {
+        press_around_the_guide(slide, 6, window, &server, &engine, cx);
+        press(window, "escape", cx);
+    }
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
+/// Rotura que atrapa: que Tab salga de la guía o del recorrido y lo de debajo
+/// responda (quitar el paquete, ensayar, restaurar una versión).
+#[gpui_kit::test]
+fn with_the_guide_open_the_keyboard_never_reaches_the_screen_below(cx: &mut TestAppContext) {
+    let (server, window, engine) = open_provision("admin", json!([]), false, pinned_package, cx);
+    wait_until(cx, "sale la guía", |cx| on_screen(window, "guide-slides", cx));
+    press(window, "escape", cx);
+    press_around_the_guide(0, 24, window, &server, &engine, cx);
+    press(window, "escape", cx);
+    click(window, "guide-open", cx);
+    for _ in 0..5 {
+        click(window, "guide-next", cx);
+    }
+    wait_until(cx, "el recorrido", |cx| on_screen(window, "guide-card", cx));
+    for n in 1..=24 {
+        if !on_screen(window, "guide-card", cx) {
+            break;
+        }
+        press(window, "tab", cx);
+        press(window, "space", cx);
+        assert!(cx.pending_prompt().is_none() && writes(&server).is_empty(), "recorrido, paso {n}: lo de debajo respondió");
+    }
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
+/// Rotura que atrapa: con un paquete, dejar ensayar sin las variables que pide
+/// el manifiesto de la versión fijada, o no decir cuáles faltan.
+#[gpui_kit::test]
+fn a_pinned_package_blocks_the_rehearsal_and_names_the_missing_vars(cx: &mut TestAppContext) {
+    let (_server, window, engine) = open_provision("admin", json!([]), true, pinned_package, cx);
+    wait_until(cx, "lee el paquete", |cx| on_screen(window, "provision-playbook-swarm", cx));
+    wait_until(cx, "dice qué falta", |cx| on_screen(window, "provision-why", cx) && label(window, "provision-why", cx).contains("domain"));
+    click(window, "provision-run", cx);
+    cx.run_until_parked();
+    assert!(cx.pending_prompt().is_none(), "dejó ensayar sin las variables");
+    assert!(engine.runs.lock().unwrap().is_empty());
+    assert!(on_screen(window, "provision-config-field-domain", cx), "no hay campo para llenarla");
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
+/// Roturas que atrapa: fijar una versión sin confirmar, o que mirar los
+/// ejemplos de la guía le pida paquetes al servidor.
+#[gpui_kit::test]
+fn a_version_is_pinned_only_after_confirming_and_the_examples_ask_for_nothing(cx: &mut TestAppContext) {
+    let (server, window, _engine) = open_provision("admin", json!([]), true, pinned_package, cx);
+    wait_until(cx, "se ven las versiones", |cx| on_screen(window, "provision-package-version-3", cx));
+    let packages = |server: &FakeServer| server.requests().iter().filter(|r| r.url.path().contains("provisioning-packages")).count();
+    let asked = packages(&server);
+    click(window, "guide-open", cx);
+    for _ in 1..5 {
+        click(window, "guide-next", cx);
+    }
+    press(window, "escape", cx);
+    assert_eq!(packages(&server), asked);
+    click(window, "provision-package-version-3", cx);
+    click(window, "provision-pin", cx);
+    cx.simulate_prompt_answer("Cancelar");
+    cx.run_until_parked();
+    assert!(writes(&server).is_empty(), "{:?}", writes(&server));
+}
+
+/// Roturas que atrapa: guardar en claro lo que el paquete declara secreto,
+/// venga el nombre con `secret` o con `from`.
+#[gpui_kit::test]
+fn a_value_for_a_secret_variable_of_the_package_cannot_be_saved(cx: &mut TestAppContext) {
+    for name in ["api_token", "admin_password"] {
+        let (server, window, _) = open_provision("admin", json!([]), true, |server| {
+            let version = json!({ "id": "v4", "seq": 4, "vars": { name: "made-up" }, "opRefs": {}, "source": "app", "createdByName": "Ana", "createdAt": "2026-11-20T10:00:00Z" });
+            server.mount(Mock::given(method("GET")).and(path("/api/v1/servers/s1/config")).respond_with(ok(json!({ "current": version, "versions": [version] }))).with_priority(1));
+            pinned_package(server);
+        }, cx);
+        wait_until(cx, "dice que es secreta", |cx| on_screen(window, "provision-config-secret", cx));
+        assert!(label(window, "provision-config-secret", cx).contains(name));
+        reveal(window, "server-body", "provision-secret-ref-0", cx);
+        click(window, "provision-secret-ref-0", cx);
+        type_text(window, "op://v/i/f", cx);
+        cx.run_until_parked();
+        reveal(window, "server-body", "provision-config-save", cx);
+        click(window, "provision-config-save", cx);
+        cx.run_until_parked();
+        assert!(!writes(&server).iter().any(|(verb, _, _)| verb == "PUT"), "guardó el valor de una secreta");
+        cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+    }
+}
+
+/// Roturas que atrapa: ofrecer «Correr ahora» sin lo obligatorio, o bajar el
+/// paquete antes de mirarlo.
+#[gpui_kit::test]
+fn run_now_checks_the_variables_before_downloading_the_package(cx: &mut TestAppContext) {
+    let (server, window, engine) = open_provision("member", json!([approved_for("h2")]), true, pinned_package, cx);
+    wait_until(cx, "dice qué falta", |cx| on_screen(window, "request-missing-r1", cx));
+    reveal(window, "server-body", "request-run-r1", cx);
+    click(window, "request-run-r1", cx);
+    cx.run_until_parked();
+    assert!(cx.pending_prompt().is_none());
+    assert!(engine.prepared.lock().unwrap().is_empty() && writes(&server).is_empty());
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
+/// Rotura que atrapa: rechazar un pedido sin preguntar.
+#[gpui_kit::test]
+fn rejecting_a_request_asks_first(cx: &mut TestAppContext) {
+    let (server, window, _) = open_provision("admin", json!([request_row("r1", "change", "awaiting_approval", json!([]))]), true, |_| {}, cx);
+    server.mount(Mock::given(method("POST")).and(path("/api/v1/servers/s1/provisioning-requests/r1/decision")).respond_with(ok(request_row("r1", "change", "rejected", json!([])))));
+    wait_until(cx, "llega la bandeja", |cx| on_screen(window, "request-reject-r1", cx));
+    reveal(window, "server-body", "request-reject-r1", cx);
+    click(window, "request-reject-r1", cx);
+    cx.simulate_prompt_answer("Cancelar");
+    cx.run_until_parked();
+    assert!(writes(&server).is_empty(), "{:?}", writes(&server));
+    click(window, "request-reject-r1", cx);
+    cx.simulate_prompt_answer("Rechazar");
+    wait_until(cx, "rechaza", |_| server.hits("/api/v1/servers/s1/provisioning-requests/r1/decision") == 1);
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
+/// Rotura que atrapa: bajar el paquete sin decir que el servidor no se toca.
+#[gpui_kit::test]
+fn while_the_package_is_fetched_the_server_is_said_untouched(cx: &mut TestAppContext) {
+    let (_server, window, engine) = open_provision("admin", json!([]), true, pinned_package_with_its_vars, cx);
+    wait_until(cx, "lee el paquete", |cx| on_screen(window, "provision-playbook-swarm", cx));
+    // Se suelta también si la prueba falla: si no, el hilo retenido la cuelga.
+    struct Release(Arc<FakeEngine>);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            self.0.stall.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    engine.stall.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _release = Release(engine.clone());
+    reveal(window, "server-body", "provision-run", cx);
+    click(window, "provision-run", cx);
+    cx.simulate_prompt_answer("Ensayar");
+    wait_until(cx, "dice que prepara", |cx| on_screen(window, "provision-output-preparing", cx));
+    assert!(label(window, "provision-output-preparing", cx).contains("El servidor todavía no se toca."));
     cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
 }

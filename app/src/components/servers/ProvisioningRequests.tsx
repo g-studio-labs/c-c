@@ -97,6 +97,8 @@ export default function ProvisioningRequests({
   server,
   canDecide,
   onRun,
+  runBlocked,
+  blockedFor,
   onUpdated,
   refreshKey = 0,
 }: {
@@ -104,6 +106,10 @@ export default function ProvisioningRequests({
   canDecide: boolean;
   /** Run an authorized request from here (desktop app, v2 manifest). Without it, only the CLI command is shown. */
   onRun?: (req: ProvisioningRequest) => void;
+  /** Why it cannot be run from here, when there is no `onRun`. */
+  runBlocked?: string;
+  /** Why this particular request cannot run yet, or empty. */
+  blockedFor?: (req: ProvisioningRequest) => string;
   /** Fired when polled requests appear or change state after the initial load. */
   onUpdated?: () => void;
   /** Bumped when the tab rehearsed or ran something so requests reload immediately. */
@@ -178,7 +184,7 @@ export default function ProvisioningRequests({
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
         {shown.map((r) => (
-          <RequestRow key={r.id} req={r} server={server} canDecide={canDecide} onRun={onRun} onChanged={() => void load()} />
+          <RequestRow key={r.id} req={r} server={server} canDecide={canDecide} onRun={onRun} runBlocked={runBlocked} blocked={blockedFor?.(r)} onChanged={() => void load()} />
         ))}
         {(hidden > 0 || showAll) && (
           <Button variant="ghost" size="sm" className="h-7 w-full text-xs" onClick={() => setShowAll((v) => !v)}>
@@ -190,17 +196,21 @@ export default function ProvisioningRequests({
   );
 }
 
-function RequestRow({
+export function RequestRow({
   req,
   server,
   canDecide,
   onRun,
+  runBlocked,
+  blocked,
   onChanged,
 }: {
   req: ProvisioningRequest;
   server: { id: string; name: string };
   canDecide: boolean;
   onRun?: (req: ProvisioningRequest) => void;
+  runBlocked?: string;
+  blocked?: string;
   onChanged: () => void;
 }) {
   const { t } = useT();
@@ -266,6 +276,15 @@ function RequestRow({
         description: t("common:provisionRequests.approveBody", { seq: req.configSeq, minutes: 15 }),
         confirmText: t("common:provisionRequests.approve"),
         destructive: req.risk === "destructive",
+      });
+      if (!ok) return;
+    } else {
+      const ok = await confirm({
+        title: t("common:provisionRequests.rejectTitle", { playbook: req.playbook, server: server.name }),
+        description: t("common:provisionRequests.rejectBody"),
+        confirmText: t("common:provisionRequests.reject"),
+        destructive: true,
+        focusCancel: true,
       });
       if (!ok) return;
     }
@@ -335,6 +354,9 @@ function RequestRow({
               ok: check.ok,
             })}
           </p>
+          {check.changed > 0 && req.status === "awaiting_approval" && (
+            <p>{t("common:provisionRequests.changedHelp", { count: check.changed })}</p>
+          )}
           {(check.failures ?? []).length > 0 && (
             <ul className="space-y-1" aria-label={t("common:provisionRequests.failures")}>
               {(check.failures ?? []).map((f, i) => (
@@ -386,6 +408,9 @@ function RequestRow({
             </div>
           )}
           <Input aria-label={t("common:provisionRequests.note")} placeholder={t("common:provisionRequests.note")} value={note} onChange={(e) => setNote(e.target.value)} />
+          {!canApprove(req, server.name, typed, ack) && (
+            <p className="text-xs text-muted-foreground">{t("common:provisionRequests.approveBlocked")}</p>
+          )}
           <div className="flex gap-2">
             <Button size="sm" disabled={busy || !canApprove(req, server.name, typed, ack)} onClick={() => void decide(true)}>
               {t("common:provisionRequests.approve")}
@@ -408,7 +433,7 @@ function RequestRow({
           <div className="flex items-center gap-1">
             <code className="min-w-0 flex-1 truncate rounded bg-muted px-1.5 py-1 font-mono text-[11px]">{grantCommand(server.name, req.id)}</code>
             {onRun && (
-              <Button size="sm" onClick={() => onRun(req)}>
+              <Button size="sm" disabled={!!blocked} onClick={() => onRun(req)}>
                 {t("common:provisionRequests.runNow")}
               </Button>
             )}
@@ -421,8 +446,11 @@ function RequestRow({
               <Copy className="size-3.5" />
             </Button>
           </div>
+          {!onRun && runBlocked && <p className="text-muted-foreground">{runBlocked}</p>}
+          {onRun && blocked && <p className="text-destructive">{blocked}</p>}
         </div>
       )}
+      {req.status === "expired" && <p className="text-xs text-muted-foreground">{t("common:provisionRequests.expiredHelp")}</p>}
       {/* Aplicada, pero su verificación no llegó a arrancar (la app se cerró, o
           la carrera de antes del 2-nov-2026): se corre aquí, sin otra aprobación. */}
       {req.status === "verifying" && req.verify && !req.verifyRunId && onRun && (

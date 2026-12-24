@@ -177,6 +177,10 @@ mod tests {
         assert!(detail_box.size.width <= boxed.size.width, "el detalle se sale de su caja");
         assert!(detail_box.size.height > one_line * 2.5, "el detalle no partió línea, o perdió la de las cuentas");
 
+        // Enter no confirma nada: la pregunta abre sin ningún botón elegido.
+        cx.update_window(window, |_, window, cx| window.press("enter", cx)).unwrap();
+        assert!(said.borrow().is_empty(), "Enter contestó solo");
+
         cx.update_window(window, |_, window, cx| {
             window.click("prompt-answer-1", cx);
             window.click("prompt-answer-0", cx);

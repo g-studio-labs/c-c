@@ -38,6 +38,8 @@ export interface EffectiveConfig {
   perServer: string[];
   missing: string[];
   connection: { name: string; host: string; sshPort: number; sshUser: string };
+  /** El paquete fijado; ausente si los playbooks salen de una carpeta. */
+  package?: { id: string; name: string; seq: number; hash: string };
 }
 
 export interface ServerTemplateVersion {
@@ -125,6 +127,8 @@ export interface ProvisioningFailure {
 }
 
 export interface ProvisioningRequest {
+  /** La versión del paquete que se ensayó; vacía si fue desde una carpeta. */
+  packageHash?: string;
   id: string;
   serverId: string;
   playbook: string;

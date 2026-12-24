@@ -540,3 +540,55 @@ func TestPublishNeverLogsTheArchive(t *testing.T) {
 		t.Errorf("the insert reached the log")
 	}
 }
+
+const secretVarsManifest = `version: 2
+playbooks:
+  - id: site
+    name: Site
+    file: site.yml
+    risk: read
+    vars:
+      - { name: db_url, secret: true, from: DATABASE_URL }
+      - { name: admin_login, secret: true }
+      - { name: mail_key, from: MAIL_KEY }
+      - { name: bucket, required: true }
+`
+
+// Lo que el manifiesto de la versión fijada declara secreto va como referencia:
+// su valor no se guarda, venga de quien guarda, de la plantilla o de lo que ya
+// había al fijar. Mutantes: no leer el manifiesto; mirar sólo `secret`; mirar
+// sólo lo que llega en la petición.
+func TestAPinnedPackageKeepsValuesOfItsSecretVarsOut(t *testing.T) {
+	p, cleanup := newPackages(t)
+	defer cleanup()
+	id := p.create("infra")
+	p.publish(id, map[string]string{domain.PackageManifestFile: secretVarsManifest, "site.yml": "- hosts: all\n"}, person())
+	refused := func(body, name string) {
+		t.Helper()
+		rec := saveConfig(p.config, "srv-1", body, person())
+		expect(t, rec, http.StatusBadRequest, "secret-in-vars", body)
+		if !strings.Contains(rec.Body.String(), "variable "+name+" must be an op:// reference, not a value") || strings.Contains(rec.Body.String(), "made-up") {
+			t.Errorf("%s: %s", body, rec.Body)
+		}
+	}
+
+	p.save(`{"packageId":"` + id + `"}`)
+	for _, name := range []string{"db_url", "admin_login", "mail_key"} {
+		refused(`{"vars":{"`+name+`":"made-up"}}`, name)
+	}
+	refused(`{"vars":{"DB_URL":"made-up"}}`, "DB_URL")
+	refused(`{"vars":{"database-url":"made-up"}}`, "database-url")
+	refused(`{"vars":{"extra":[{"db_url":"made-up"}]}}`, "db_url")
+	p.save(`{"vars":{"bucket":"made-up","db_url":""},"opRefs":{"DATABASE_URL":"op://v/i/f"}}`)
+
+	// Lo que ya estaba guardado antes de fijar el paquete.
+	p.save(`{"packageId":""}`)
+	p.save(`{"vars":{"db_url":"made-up"}}`)
+	refused(`{"packageId":"`+id+`"}`, "db_url")
+	p.save(`{"packageId":""}`)
+	p.save(`{"vars":{"extra":{"Database_URL":"made-up"}}}`)
+	refused(`{"packageId":"`+id+`"}`, "Database_URL")
+	// Y lo que pondría la plantilla.
+	tpl := createTemplate(t, p.config, `{"name":"T","playbooks":["site"],"vars":{"mail_key":"made-up"}}`)
+	refused(`{"packageId":"`+id+`","templateId":"`+tpl.ID+`"}`, "mail_key")
+}

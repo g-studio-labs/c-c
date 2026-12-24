@@ -365,3 +365,75 @@ fn leftovers_named_by_a_live_process_are_kept() {
     assert!(!dir.exists());
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// La copia que preparan las apps: se abre sólo si es la versión fijada, se
+/// vuelve a comprobar antes de correr y desaparece al soltarla.
+///
+/// Roturas que atrapa: abrir con otro hash, no notar un fichero cambiado o
+/// dejar la copia en disco.
+#[test]
+fn an_app_copy_is_the_pinned_version_until_released() {
+    let fx = Fixture::new("prepared");
+    let packed = fx.packed();
+    let (files, bytes) = (packed.entries(), archive(&packed).unwrap());
+    let hash = package_hash(&files);
+    assert!(prepare_with(&files, "other", &bytes, |_| Ok(())).is_err());
+
+    let dir = prepare_with(&files, &hash, &bytes, |_| Ok(())).unwrap();
+    assert_eq!(check_prepared(&dir), Ok(true));
+    assert_eq!(check_prepared(&fx.repo.to_string_lossy()), Ok(false));
+    std::fs::write(Path::new(&dir).join("site.yml"), "changed\n").unwrap();
+    assert!(check_prepared(&dir).is_err());
+    release(&dir);
+    assert!(!Path::new(&dir).exists());
+}
+
+/// Rotura que atrapa: correr una copia cambiada después de prepararla, porque
+/// la corrida dejó de comprobarla justo antes.
+#[test]
+fn a_prepared_copy_that_changed_is_not_run() {
+    let fx = Fixture::new("run-check");
+    let packed = fx.packed();
+    let (files, bytes) = (packed.entries(), archive(&packed).unwrap());
+    let dir = prepare_with(&files, &package_hash(&files), &bytes, |_| Ok(())).unwrap();
+    std::fs::write(Path::new(&dir).join("site.yml"), "- hosts: evil\n").unwrap();
+    let effective = serde_json::json!({ "connection": { "name": "s", "host": "127.0.0.1", "sshPort": 22, "sshUser": "ops" } });
+    let refused = crate::ansible::ansible_run_with_config(dir.clone(), "site".into(), effective, Some(true), std::sync::Arc::new(|_| {}))
+        .err()
+        .expect("it ran a changed copy");
+    assert!(refused.contains("is not what the package says"), "{refused}");
+    release(&dir);
+}
+
+/// Roturas que atrapa: instalar dependencias sólo para leer el manifiesto, o
+/// leerlo de una lista que no es la fijada.
+#[test]
+fn a_versions_manifest_is_read_without_installing_anything() {
+    let fx = Fixture::new("manifest");
+    let packed = fx.packed();
+    let (files, bytes) = (packed.entries(), archive(&packed).unwrap());
+    let manifest = read_manifest(&files, &package_hash(&files), &bytes).unwrap();
+    assert_eq!(manifest.playbooks.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["site", "check"]);
+    assert!(read_manifest(&files, "other", &bytes).is_err());
+}
+
+/// Rotura que atrapa: pedir una variable secreta escrita en la config, o
+/// correr sin su referencia de 1Password.
+#[test]
+fn a_secret_var_without_from_is_read_from_its_reference() {
+    let manifest = crate::ansible::parse_manifest(
+        "version: 2\nplaybooks:\n  - { id: site, name: Site, file: site.yml, risk: read, vars: [ { name: admin_password, secret: true, required: true } ] }\n",
+    )
+    .unwrap();
+    let effective = |refs: serde_json::Value| serde_json::json!({ "opRefs": refs, "connection": { "name": "s", "host": "127.0.0.1", "sshPort": 22, "sshUser": "ops" } });
+    let missing = crate::ansible::manifest_gaps(&manifest, "site", &effective(serde_json::json!({}))).unwrap();
+    assert_eq!((missing.vars.len(), missing.secrets.as_slice()), (0, ["ADMIN_PASSWORD".to_string()].as_slice()));
+    let mut plain = effective(serde_json::json!({}));
+    plain["vars"] = serde_json::json!({ "admin_password": "made-up" });
+    let (spec, gaps) = crate::ansible::plan_run("", &manifest, "site", &plain).unwrap();
+    assert_eq!(gaps.secrets, ["ADMIN_PASSWORD".to_string()]);
+    assert!(spec.vars.iter().all(|v| v.value.as_deref() != Some("made-up")) && !format!("{spec:?}").contains("made-up"), "a plain secret reached the run");
+    let (spec, gaps) = crate::ansible::plan_run("", &manifest, "site", &effective(serde_json::json!({ "ADMIN_PASSWORD": "op://v/i/f" }))).unwrap();
+    assert!(gaps.secrets.is_empty());
+    assert_eq!(spec.vars.iter().map(|v| (v.name.as_str(), v.from.as_deref(), v.secret)).collect::<Vec<_>>(), [("admin_password", Some("op://v/i/f"), true)]);
+}

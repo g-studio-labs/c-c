@@ -342,9 +342,16 @@ La instalación sólo acepta ruedas (nada se compila) y no usa el
 lo ve antes de instalar.
 
 En la máquina que corre hacen falta `git` para publicar y `python3` con `venv`
-para correr. Las apps todavía no corren desde un paquete
-(command-and-control-752): en un servidor con paquete, correr desde su carpeta
-da 409 `package-mismatch`.
+para correr. Las apps (la de escritorio y la nativa) ensayan y corren desde la
+versión fijada: arman el formulario de variables con su manifiesto, y sólo al
+ensayar o correr preparan la copia. En un servidor con paquete, correr desde una
+carpeta da 409 `package-mismatch`.
+
+Con un paquete fijado, lo que su manifiesto declara secreto (`secret` o `from`)
+no se guarda como variable: `PUT /servers/{id}/config` contesta 400
+`secret-in-vars` nombrando la variable. Va como referencia `op://` en `opRefs`. El nombre se
+compara sin mayúsculas ni separadores (`-`, `_`, `.`), también con el de su
+`from`, y a cualquier profundidad.
 
 ### 7.4 Lo que se rechaza
 

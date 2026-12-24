@@ -70,6 +70,26 @@ func (s *ServerConfigService) pinPackage(server *domain.ServerResponse, req doma
 	return nil
 }
 
+// checkPackageSecrets: lo que se guardaría, contra lo que la versión fijada
+// declara secreto.
+func (s *ServerConfigService) checkPackageSecrets(v *domain.ServerConfigVersion, vars map[string]any) error {
+	if v.PackageID == "" || len(vars) == 0 {
+		return nil
+	}
+	if s.packages == nil {
+		return repository.ErrPackageNotFound
+	}
+	version, err := s.packages.Archive(v.PackageID, v.PackageSeq)
+	if err != nil {
+		return err
+	}
+	secret, err := domain.SecretVars(version.Archive)
+	if err != nil {
+		return err
+	}
+	return domain.CheckSecretVars(vars, secret)
+}
+
 // keepRest: a PUT that carries only the package keeps everything else the
 // server had, the template version included.
 func (s *ServerConfigService) keepRest(server *domain.ServerResponse, req domain.PutServerConfigRequest, v *domain.ServerConfigVersion) error {
@@ -145,6 +165,7 @@ func (s *ServerConfigService) Save(server *domain.ServerResponse, user *domain.C
 		v.OpRefs[k] = strings.TrimSpace(ref)
 	}
 	var requires []string
+	var templateVars map[string]any
 	if v.TemplateID != "" {
 		if _, err := s.repo.Template(server.OrgID, v.TemplateID); err != nil {
 			return nil, err
@@ -153,7 +174,7 @@ func (s *ServerConfigService) Save(server *domain.ServerResponse, user *domain.C
 		if err != nil {
 			return nil, err
 		}
-		v.TemplateSeq, requires = tv.Seq, tv.Requires
+		v.TemplateSeq, requires, templateVars = tv.Seq, tv.Requires, tv.Vars
 	} else {
 		v.TemplateSeq = 0
 	}
@@ -161,6 +182,10 @@ func (s *ServerConfigService) Save(server *domain.ServerResponse, user *domain.C
 		return nil, ErrTooManyRefs
 	}
 	if err := domain.ValidateOpRefs(v.OpRefs); err != nil {
+		return nil, err
+	}
+	// Antes que las reglas por nombre: ésta sabe decir cuál es.
+	if err := s.checkPackageSecrets(v, domain.MergeVars(templateVars, v.Vars)); err != nil {
 		return nil, err
 	}
 	if err := domain.ValidateConfigVars(v.Vars, requires); err != nil {

@@ -1791,7 +1791,6 @@ export const LEGACY_SPANISH_IDENTIFIERS: readonly string[] = [
   "pages/servers/ServerProvision.test.tsx:confirmar",
   "pages/servers/ServerProvision.test.tsx:rellenar",
   "pages/servers/ServerProvision.tsx:NADA",
-  "pages/servers/ServerProvision.tsx:VARIANTE",
   "pages/servers/ServerServices.test.tsx:conRol",
   "pages/servers/ServerServices.test.tsx:hay",
   "pages/servers/ServerServices.test.tsx:montar",
