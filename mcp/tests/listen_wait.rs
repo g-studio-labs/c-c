@@ -183,7 +183,7 @@ fn wait_returns_only_when_something_new_arrives_and_loses_nothing_between_calls(
     let dir = scratch("events");
     let fake = FakeCac::start(TOKEN);
     let _service = service(&dir, &fake);
-    let wait = || binary(&dir, &["listen", "wait", "--consumer", "tcg"]).spawn().unwrap();
+    let wait = || binary(&dir, &["listen", "wait", "--consumer", "shop"]).spawn().unwrap();
 
     let mut first = wait();
     std::thread::sleep(Duration::from_secs(3));
@@ -197,7 +197,7 @@ fn wait_returns_only_when_something_new_arrives_and_loses_nothing_between_calls(
     fake.push(ev(2));
     let events = dir.join("cache").join("cac").join("events.jsonl");
     eventually("el servicio escribe el 2", || std::fs::read_to_string(&events).unwrap_or_default().contains("evento 2"));
-    assert!(binary(&dir, &["listen", "ack", "--consumer", "tcg", "1"]).status().unwrap().success());
+    assert!(binary(&dir, &["listen", "ack", "--consumer", "shop", "1"]).status().unwrap().success());
     let out = finish(wait(), "da el 2 al momento");
     assert_eq!(lines(&out).iter().map(|l| l["seq"].clone()).collect::<Vec<_>>(), [json!(2)]);
 }
@@ -207,13 +207,13 @@ fn wait_returns_only_when_something_new_arrives_and_loses_nothing_between_calls(
 #[test]
 fn wait_says_why_it_cannot_wait() {
     let dir = scratch("nothing");
-    let out = finish(binary(&dir, &["listen", "wait", "--consumer", "tcg"]).spawn().unwrap(), "sin servicio termina");
+    let out = finish(binary(&dir, &["listen", "wait", "--consumer", "shop"]).spawn().unwrap(), "sin servicio termina");
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("listen install"), "{out:?}");
 
     let fake = FakeCac::start(TOKEN);
     let _service = service(&dir, &fake);
-    let out = finish(binary(&dir, &["listen", "wait", "--consumer", "tcg", "--pc", "--session", "s-1"]).spawn().unwrap(), "sin vincular termina");
+    let out = finish(binary(&dir, &["listen", "wait", "--consumer", "shop", "--pc", "--session", "s-1"]).spawn().unwrap(), "sin vincular termina");
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("not linked"), "{out:?}");
     assert_eq!(binary(&dir, &["listen", "wait"]).status().unwrap().code(), Some(2));
@@ -385,7 +385,7 @@ fn an_older_service_is_told_apart_from_none() {
     let dir = scratch("older");
     std::fs::create_dir_all(dir.join("state")).unwrap();
     std::fs::write(dir.join("state").join("listen.status.json"), json!({ "pid": std::process::id() }).to_string()).unwrap();
-    let out = finish(binary(&dir, &["listen", "wait", "--consumer", "tcg"]).spawn().unwrap(), "termina");
+    let out = finish(binary(&dir, &["listen", "wait", "--consumer", "shop"]).spawn().unwrap(), "termina");
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("restart"), "{out:?}");
 }
