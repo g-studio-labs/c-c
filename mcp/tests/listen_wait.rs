@@ -219,6 +219,16 @@ fn wait_says_why_it_cannot_wait() {
     assert_eq!(binary(&dir, &["listen", "wait"]).status().unwrap().code(), Some(2));
 }
 
+/// El `wait` de una sesión con su propio proceso dueño. Dos con el mismo dueño
+/// son una sesión y lo que dejó un `/clear`: la segunda saca a la primera.
+/// Enlace y no copia: ejecutar un binario recién escrito puede dar ETXTBSY.
+fn waiting_from_another_process(dir: &Path, session: &str) -> Child {
+    let host = dir.join("claude-host");
+    std::os::unix::fs::symlink("/bin/sh", &host).unwrap();
+    let script = format!("'{BIN}' listen wait --consumer {session} --pc --session {session}; true");
+    prepare(Command::new(&host), dir).args(["-c", &script]).spawn().unwrap()
+}
+
 /// Roturas que atrapa: que la sesión deje de estar escuchando en cuanto `wait`
 /// vuelve (la app diría «ninguna» mientras trabaja), que un mensaje ya tomado
 /// vuelva, que uno sin tomar se pierda, que dos sesiones reciban el mismo, o
@@ -232,8 +242,9 @@ fn phone_messages_reach_their_session_which_stays_listening_while_it_works() {
     let wait = |session: &str| binary(&dir, &["listen", "wait", "--consumer", session, "--pc", "--session", session]).spawn().unwrap();
 
     let first = wait("s-1");
-    let mut other = wait("s-2");
-    eventually("las dos quedan registradas", || polls(&pc, "s-1") > 0 && polls(&pc, "s-2") > 0);
+    eventually("s-1 queda registrada", || polls(&pc, "s-1") > 0);
+    let mut other = waiting_from_another_process(&dir, "s-2");
+    eventually("s-2 queda registrada", || polls(&pc, "s-2") > 0);
     say(&pc, "s-1", "m1");
     let out = finish(first, "s-1 recibe");
     let got = lines(&out);

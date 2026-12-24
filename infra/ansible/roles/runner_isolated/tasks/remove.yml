@@ -1,0 +1,189 @@
+---
+# Quita el scale set que puso este rol sin dejar jobs colgados. El orden:
+#   1. negarse si hay jobs corriendo o asignados (clúster y GitHub);
+#   2. drenar: maxRunners y minRunners a 0, «will not create new runner pods»
+#      https://docs.github.com/en/actions/how-tos/manage-runners/use-actions-runner-controller/deploy-runner-scale-sets
+#   3. confirmar otra vez, varias lecturas seguidas; si algo entró, devolver el máximo;
+#   4. desinstalar el chart del scale set y esperar la limpieza (mismo orden que
+#      «Upgrading ARC» de la misma página: primero los scale sets). El controlador
+#      es de `runner` y no se toca.
+# No borra volúmenes, el namespace ni el secreto de la App. Volver a aplicar
+# `runner-isolated` lo deja como estaba.
+
+- name: Nombres
+  ansible.builtin.set_fact:
+    runner_isolated_namespace: "arc-runners-{{ runner_isolated_name }}"
+    runner_isolated_values: "{{ runner_isolated_etc | default('/etc/cac') }}/runner-isolated-{{ runner_isolated_name }}-values.yaml"
+    runner_isolated_check: >-
+      python3 - arc-runners-{{ runner_isolated_name }} {{ runner_isolated_name }}
+      --api-url {{ runner_isolated_github_api_url | default('https://api.github.com') }}
+    # Lo que hay que saber si una corrida anterior lo dejó drenado.
+    runner_isolated_stuck: >-
+      El máximo de {{ runner_isolated_name }} está en 0: ningún runner toma trabajos. Dos salidas: terminar de quitarlo
+      (volver a correr runner-isolated-remove cuando GitHub no le cuente trabajos) o aplicar runner-isolated, que le
+      devuelve su máximo.
+
+- name: Scale sets del namespace
+  ansible.builtin.command:
+    argv: [kubectl, -n, "{{ runner_isolated_namespace }}", get, autoscalingrunnersets.actions.github.com, -o, json]
+  register: runner_isolated_sets
+  changed_when: false
+  check_mode: false
+
+- name: Release de helm
+  ansible.builtin.command:
+    argv: [helm, -n, "{{ runner_isolated_namespace }}", list, -a, -f, "^{{ runner_isolated_name }}$", -o, json]
+  register: runner_isolated_releases
+  changed_when: false
+  check_mode: false
+
+- name: Qué hay
+  ansible.builtin.set_fact:
+    runner_isolated_set: >-
+      {{ (runner_isolated_sets.stdout | from_json)['items'] | selectattr('metadata.name', 'eq', runner_isolated_name) | list }}
+    runner_isolated_others: >-
+      {{ (runner_isolated_sets.stdout | from_json)['items'] | rejectattr('metadata.name', 'eq', runner_isolated_name)
+         | map(attribute='metadata.name') | list }}
+    runner_isolated_release: "{{ runner_isolated_releases.stdout | from_json }}"
+
+- name: Se niega si hay trabajos
+  ansible.builtin.command:
+    cmd: "{{ runner_isolated_check }}"
+    stdin: "{{ lookup('ansible.builtin.file', role_path ~ '/files/scale_set_jobs.py') }}"
+  register: runner_isolated_idle
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  when: runner_isolated_set | length > 0
+
+- name: No se quita
+  ansible.builtin.fail:
+    msg: >-
+      {{ runner_isolated_idle.stdout or runner_isolated_idle.stderr }}
+      {{ runner_isolated_stuck if runner_isolated_set[0].spec.maxRunners | default(-1) == 0 else '' }}
+  when: runner_isolated_idle.rc | default(0) != 0
+
+- name: Ensayo, lo que se haría
+  ansible.builtin.debug:
+    msg:
+      - "{{ runner_isolated_idle.stdout | default('No hay scale set: nada que drenar.') }}"
+      - "Scale set: {{ 'maxRunners/minRunners a 0, confirmar con GitHub' if runner_isolated_set | length > 0 else 'no está' }}"
+      - "Helm: {{ 'uninstall ' ~ runner_isolated_name if runner_isolated_release | length > 0 else 'sin release' }}"
+      - >-
+        {{ 'Se quedan política, cuota y límites: otro scale set usa el namespace (' ~ runner_isolated_others | join(', ') ~ ')'
+           if runner_isolated_others | length > 0
+           else 'Se borran: CiliumNetworkPolicy ci-isolated, ResourceQuota ci, LimitRange ci' }}
+      - "Se borra {{ runner_isolated_values }}. Se quedan: namespace, secreto arc-github, volúmenes, controlador."
+  when: ansible_check_mode
+
+- name: Drenar y confirmar
+  when:
+    - not ansible_check_mode
+    - runner_isolated_set | length > 0
+    - runner_isolated_release | length > 0
+  block:
+    - name: Deja de tomar trabajos
+      ansible.builtin.command:
+        argv:
+          - helm
+          - upgrade
+          - "{{ runner_isolated_name }}"
+          - oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set
+          - --version
+          - "{{ runner_isolated_release[0].chart | regex_replace('^gha-runner-scale-set-', '') }}"
+          - -n
+          - "{{ runner_isolated_namespace }}"
+          - --reuse-values
+          - --set
+          - maxRunners=0,minRunners=0
+      changed_when: true
+
+    # Hasta que el listener nuevo, el que anuncia capacidad 0, esté corriendo.
+    - name: El listener ya anuncia capacidad 0
+      ansible.builtin.command:
+        cmd: >-
+          kubectl -n arc-systems get autoscalinglisteners.actions.github.com,pods
+          -l actions.github.com/scale-set-name={{ runner_isolated_name }},actions.github.com/scale-set-namespace={{ runner_isolated_namespace }}
+          -o json
+      register: runner_isolated_listener
+      changed_when: false
+      when: not ansible_check_mode
+      until: >-
+        (runner_isolated_listener.stdout | from_json)['items']
+        | selectattr('kind', 'eq', 'AutoscalingListener') | map(attribute='spec.maxRunners', default=0) | list == [0]
+        and
+        (runner_isolated_listener.stdout | from_json)['items']
+        | selectattr('kind', 'eq', 'Pod') | selectattr('metadata.deletionTimestamp', 'undefined')
+        | map(attribute='status.phase') | list == ['Running']
+      retries: "{{ runner_isolated_wait_retries | default(36) }}"
+      delay: "{{ runner_isolated_wait_delay | default(5) }}"
+
+    - name: GitHub no le dejó ningún trabajo
+      ansible.builtin.command:
+        cmd: >-
+          {{ runner_isolated_check }} --checks {{ runner_isolated_drain_checks | default(4) }}
+          --interval {{ runner_isolated_drain_interval | default(20) }}
+        stdin: "{{ lookup('ansible.builtin.file', role_path ~ '/files/scale_set_jobs.py') }}"
+      register: runner_isolated_drained
+      changed_when: false
+  rescue:
+    - name: Devolver el release como estaba
+      ansible.builtin.command:
+        argv: [helm, rollback, "{{ runner_isolated_name }}", "{{ runner_isolated_release[0].revision }}", -n, "{{ runner_isolated_namespace }}"]
+      changed_when: true
+      failed_when: false
+
+    # El que hay de verdad: tras un corte, la revisión anterior ya podía estar en 0.
+    - name: Máximo que quedó
+      ansible.builtin.command:
+        argv: [kubectl, -n, "{{ runner_isolated_namespace }}", get, autoscalingrunnersets.actions.github.com,
+               "{{ runner_isolated_name }}", --ignore-not-found, -o, "jsonpath={.spec.maxRunners}"]
+      register: runner_isolated_max_left
+      changed_when: false
+      failed_when: false
+
+    - name: No se quitó
+      ansible.builtin.fail:
+        msg: >-
+          No se quitó {{ runner_isolated_name }}.
+          {{ runner_isolated_stuck if runner_isolated_max_left.stdout == '0'
+             else 'Su máximo quedó en ' ~ runner_isolated_max_left.stdout if runner_isolated_max_left.stdout
+             else 'No se pudo leer su máximo: compruébelo o aplique runner-isolated.' }}
+          {{ runner_isolated_drained.stdout | default('Falló el drenaje: mire la tarea que falló arriba.') }}
+
+- name: Desinstalar el scale set
+  ansible.builtin.command:
+    argv: [helm, uninstall, "{{ runner_isolated_name }}", -n, "{{ runner_isolated_namespace }}", --wait, --timeout, 10m]
+  when: runner_isolated_release | length > 0
+  changed_when: true
+
+# El controlador necesita el secreto para darlo de baja en GitHub: hasta que no
+# queden sus objetos no se quita nada más.
+- name: El controlador terminó de limpiarlo
+  ansible.builtin.shell:
+    cmd: >-
+      kubectl -n {{ runner_isolated_namespace }} get autoscalingrunnersets.actions.github.com {{ runner_isolated_name }} --ignore-not-found -o name &&
+      kubectl -n arc-systems get autoscalinglisteners.actions.github.com -o name
+      -l actions.github.com/scale-set-name={{ runner_isolated_name }},actions.github.com/scale-set-namespace={{ runner_isolated_namespace }}
+  register: runner_isolated_left
+  changed_when: false
+  until: runner_isolated_left.rc == 0 and runner_isolated_left.stdout | trim == ''
+  retries: "{{ runner_isolated_wait_retries | default(60) }}"
+  delay: "{{ runner_isolated_wait_delay | default(10) }}"
+  when: not ansible_check_mode
+
+- name: Política, cuota y límites que puso el rol
+  ansible.builtin.command:
+    argv: [kubectl, -n, "{{ runner_isolated_namespace }}", delete, "{{ item.kind }}", "{{ item.name }}", --ignore-not-found, -o, name]
+  loop:
+    - {kind: ciliumnetworkpolicies.cilium.io, name: ci-isolated}
+    - {kind: resourcequota, name: ci}
+    - {kind: limitrange, name: ci}
+  register: runner_isolated_deleted
+  changed_when: runner_isolated_deleted.stdout | trim != ''
+  when: runner_isolated_others | length == 0
+
+- name: Values del scale set
+  ansible.builtin.file:
+    path: "{{ runner_isolated_values }}"
+    state: absent

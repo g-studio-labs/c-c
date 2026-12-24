@@ -90,6 +90,10 @@ jobs:
           "$RUNNER_TEMP/ansible/bin/ansible-galaxy" collection install -r ../infra/ansible/requirements.yml -p ../infra/ansible/collections
           echo "ANSIBLE_PLAYBOOK=$RUNNER_TEMP/ansible/bin/ansible-playbook" >> "$GITHUB_ENV"
 
+      # runner-isolated-remove, run by Ansible against a fake kubectl, helm and GitHub.
+      - name: runner-isolated-remove
+        run: python3 ../infra/ansible/roles/runner_isolated/tests/remove_test.py
+
       - name: Test
         run: cargo test --locked
 

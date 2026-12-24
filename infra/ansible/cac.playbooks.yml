@@ -501,8 +501,7 @@ playbooks:
     hosts: k8s_control_plane
     risk: change
     verify: runner-isolated-verify
-    # Quitarlo es desinstalar el chart y borrar su namespace; se decide a mano.
-    rollback: manual
+    rollback: runner-isolated-remove
     become: true
     become_password_from: OPS_PASSWORD
     vars:
@@ -533,6 +532,34 @@ playbooks:
       Listener conectado, sin Docker privilegiado, la cuenta del runner sin
       permisos fuera de su namespace, y un pod de prueba (se borra solo) que no
       llega a Postgres, Valkey ni cac pero sí al API y a internet.
+    hosts: k8s_control_plane
+    risk: read
+    become: true
+    become_password_from: OPS_PASSWORD
+    vars:
+      - { name: runner_isolated_name, required: true }
+
+  - id: runner-isolated-remove
+    file: playbooks/runner-isolated-remove.yml
+    name: Quitar el runner aislado de otra org
+    description: >-
+      Se niega si el scale set tiene jobs corriendo o asignados, y dice cuáles.
+      Si no, lo drena (máximo 0), lo confirma con GitHub, desinstala el chart y
+      quita la política, la cuota y los límites. Deja el namespace, el secreto
+      de la App, los volúmenes y el controlador. El ensayo sólo enseña.
+    hosts: k8s_control_plane
+    risk: destructive
+    verify: runner-isolated-remove-verify
+    rollback: runner-isolated
+    become: true
+    become_password_from: OPS_PASSWORD
+    vars:
+      - { name: runner_isolated_name, description: "El nombre del scale set que puso runner-isolated.", required: true }
+
+  - id: runner-isolated-remove-verify
+    file: playbooks/runner-isolated-remove-verify.yml
+    name: Verificar que el runner aislado ya no está
+    description: No quedan el release, el scale set ni su listener. No cambia nada.
     hosts: k8s_control_plane
     risk: read
     become: true
