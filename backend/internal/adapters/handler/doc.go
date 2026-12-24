@@ -19,6 +19,7 @@ import (
 )
 
 type DocHandler interface {
+	Coverage(http.ResponseWriter, *http.Request)
 	Get(w http.ResponseWriter, r *http.Request)
 	Save(w http.ResponseWriter, r *http.Request)
 	SaveTab(w http.ResponseWriter, r *http.Request)

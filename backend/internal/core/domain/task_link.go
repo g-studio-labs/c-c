@@ -22,6 +22,12 @@ func IsTaskDocRelation(r Relation) bool {
 	return false
 }
 
+// Caps of TaskDocLink.Text, in characters.
+const (
+	RequirementTextMax      = 1500
+	RequirementTextTotalMax = 6000
+)
+
 // TaskDocLink: one typed link as `GET /tasks/{id}` returns it, in `links`.
 // The target is a page, a section of a page, or a section of a home tab.
 type TaskDocLink struct {
@@ -35,8 +41,12 @@ type TaskDocLink struct {
 	// Title and Heading are the current ones; a removed target keeps its last.
 	Title   string `json:"title"`
 	Heading string `json:"heading,omitempty"`
-	Path    string `json:"path"`
-	URL     string `json:"url"`
+	// Text: what the task has to meet. Only on `satisfies` links to a section,
+	// capped per link and per task; TextTruncated says something was left out.
+	Text          string `json:"text,omitempty"`
+	TextTruncated bool   `json:"textTruncated,omitempty"`
+	Path          string `json:"path"`
+	URL           string `json:"url"`
 	// LinkedHash is the version read when linking (or last reviewing): a hash
 	// of the content under the title, so renaming does not count as a change.
 	LinkedHash string     `json:"linkedHash"`

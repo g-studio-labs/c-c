@@ -618,6 +618,11 @@ pub struct TaskDocLink {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heading: Option<String>,
+    /// The requirement itself: only on `satisfies` links to a section, capped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub text_truncated: bool,
     #[serde(default)]
     pub path: String,
     #[serde(default)]

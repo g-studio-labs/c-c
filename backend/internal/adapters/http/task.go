@@ -220,6 +220,10 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 		r.Get("/by-url", h.GetTaskByURL)
 		r.Get("/{id}", h.GetTask)
 		r.Get("/{id}/sources", h.TaskSources)
+		// Typed links to pages and sections (command-and-control-764).
+		r.Put("/{id}/links", h.SetTaskLink)
+		r.Delete("/{id}/links/{linkId}", h.DeleteTaskLink)
+		r.Post("/{id}/links/{linkId}/review", h.ReviewTaskLink)
 		// Lo de GitHub enlazado a la tarea, para que el panel se refresque solo
 		// con el evento `task:git` sin volver a pedir el detalle entero.
 		r.Get("/{id}/git", h.TaskGit)
@@ -333,6 +337,8 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 		r.Get("/{kind}/{ownerId}/pages", docH.PageTree) // ?trashed=1, la papelera
 		r.Post("/{kind}/{ownerId}/pages", docH.CreatePage)
 		r.Get("/{kind}/{ownerId}/pages/{pageId}", docH.GetPage)
+		r.Get("/{kind}/{ownerId}/pages/{pageId}/coverage", docH.Coverage)
+		r.Get("/{kind}/{ownerId}/tabs/{tab}/coverage", docH.Coverage)
 		r.Put("/{kind}/{ownerId}/pages/{pageId}", docH.SavePage)
 		r.Delete("/{kind}/{ownerId}/pages/{pageId}", docH.TrashPage)
 		r.Post("/{kind}/{ownerId}/pages/{pageId}/append", docH.AppendPage)

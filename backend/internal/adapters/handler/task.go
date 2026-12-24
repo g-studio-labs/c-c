@@ -19,6 +19,9 @@ import (
 )
 
 type TaskHandler interface {
+	SetTaskLink(http.ResponseWriter, *http.Request)
+	DeleteTaskLink(http.ResponseWriter, *http.Request)
+	ReviewTaskLink(http.ResponseWriter, *http.Request)
 	Tree(w http.ResponseWriter, r *http.Request)
 	ListOpen(w http.ResponseWriter, r *http.Request)
 	CreateSpace(w http.ResponseWriter, r *http.Request)

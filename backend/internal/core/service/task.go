@@ -1404,6 +1404,10 @@ func (s *TaskService) Detail(id string) (*domain.TaskDetail, error) {
 		}
 	}
 	detail.OutboundMessages = OutboundMessagesOfTask(s.repo.RequestRepo(), id)
+	// Like the decisions: if they fail, the task still opens.
+	if links, err := s.repo.TaskLinks(t); err == nil {
+		detail.Links = links
+	}
 	// What this card is when it arrived through a client's channel. Guarded on
 	// ProjectID rather than on the fields being non-empty: an internal task must
 	// never be handed a folio, because a folio names a number in a client's

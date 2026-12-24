@@ -389,6 +389,8 @@
       "ownerId": "sp1",
       "title": "Time clock requirements",
       "heading": "Overtime",
+      "text": "Over 8 hours is paid double.",
+      "textTruncated": true,
       "path": "Command and control",
       "url": "/tasks?doc=space:sp1\u0026page=pg1\u0026section=sec1",
       "linkedHash": "9f2c",

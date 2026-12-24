@@ -24,6 +24,11 @@ import (
 
 func taskDocPagesDB(t *testing.T) *gorm.DB {
 	t.Helper()
+	return namedTaskDB(t, "cac_test_task_doc_pages")
+}
+
+func namedTaskDB(t *testing.T, name string) *gorm.DB {
+	t.Helper()
 	if repository.GetEnv("DB_HOST", "") == "" {
 		t.Skip("no database configured")
 	}
@@ -37,7 +42,6 @@ func taskDocPagesDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("DB_HOST is set but database does not answer: %v", err)
 	}
-	const name = "cac_test_task_doc_pages"
 	admin.Exec("DROP DATABASE IF EXISTS " + name)
 	if err := admin.Exec("CREATE DATABASE " + name).Error; err != nil {
 		t.Fatalf("cannot create throwaway database: %v", err)

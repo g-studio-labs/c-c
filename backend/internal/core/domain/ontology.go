@@ -122,6 +122,13 @@ type GraphLink struct {
 	Source    string     `gorm:"type:varchar(10);not null" json:"source"`
 	Via       string     `gorm:"type:varchar(20)" json:"via,omitempty"`
 	CreatedAt time.Time  `json:"createdAt"`
+	// Only typed task links (see task_link.go): the content version they read,
+	// the last titles of the target, and who reviewed it.
+	LinkedHash string     `gorm:"type:varchar(64)" json:"-"`
+	ToTitle    string     `gorm:"type:text" json:"-"`
+	ToHeading  string     `gorm:"type:text" json:"-"`
+	ReviewedAt *time.Time `json:"-"`
+	ReviewedBy string     `gorm:"type:varchar(36)" json:"-"`
 }
 
 func (GraphLink) TableName() string { return "graph_links" }

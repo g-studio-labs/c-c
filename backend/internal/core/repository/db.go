@@ -267,6 +267,10 @@ func DBConnection() {
 		lg.Error("backup indexes: " + err.Error())
 	}
 
+	// One typed link per task and target. See task_links.go.
+	if err := EnsureTaskLinkIndex(db); err != nil {
+		lg.Error("task link index: " + err.Error())
+	}
 	// La búsqueda de texto completo de la documentación. Ver search_index.go.
 	if err := EnsureSearchIndexes(db); err != nil {
 		lg.Error("search indexes: " + err.Error())
