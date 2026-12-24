@@ -16,6 +16,8 @@ use std::io::{BufRead, Write};
 
 const PROTOCOL_VERSION: &str = "2024-11-05";
 
+use crate::task_links;
+
 #[derive(Clone)]
 pub(crate) struct Cfg {
     base: String,
@@ -524,7 +526,7 @@ fn api_upload(
     })
 }
 
-fn api_delete(cfg: &Cfg, path: &str) -> Result<Value, String> {
+pub(crate) fn api_delete(cfg: &Cfg, path: &str) -> Result<Value, String> {
     let url = format!("{}{}", cfg.base, path);
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -2653,6 +2655,14 @@ fn apply_doc_page_links(
     }
 }
 
+fn task_org(cfg: &Cfg, id: &str) -> Result<String, String> {
+    let task = api_get(cfg, &format!("/api/v1/tasks/{}", urlencode(id)))?;
+    task.pointer("/task/orgId")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .ok_or_else(|| "Could not tell which organization this task belongs to".into())
+}
+
 fn task_is_client_visible(task: &Value) -> bool {
     let has_project = task
         .get("projectId")
@@ -3120,7 +3130,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "get_context",
-            "description": "START HERE when you begin work in a repository. One call returns what the team knows about its project, without any bodies: the space's tree (folders and lists, with `path`; a list with `projectId` belongs to a client), for each node with a document the headings of its tabs (overview, runbook, decisions, links; up to level 3, with their size in `chars`), its subpages and its decisions still in force (id and title; the body with get_decision), the markdown files of the repos linked to the space, and the tasks already in progress — each with its `ref`, who is on it (`assignees`), its `handoff`: where it was left, by whom and when, so you don't open every task to find out, and `openRequests` {count, waitingOn} when it waits on a person. `myRequests` {count, top} are the open requests waiting on the token's owner, in all their organizations: tell them how many are pending (get_request by `code`). A task in progress whose linked commits have all gone out in a GitHub release carries `shipped` {tag, at}: move it to done with a comment saying so (cac marks it; it never moves it). Each node's `incidents` are the ones still open (id, title, servers, areas; the body with get_incident) and `fixedIncidents` counts the fixed ones (list_incidents by server or area when you touch them); an open one with `shippedIn` has its fix released: tell the user. `truncated` names anything cut for size.\n\nWith no arguments it reads the git remote of the folder you are working in and finds the space that GitHub repo is linked to; failing that, the space this folder or repo is linked to on this machine (link_space), and the answer says so in `linkedBy`. Then read only the sections you need: get_doc with kind, ownerId (the node's id), tab and section (a heading's text); get_doc_page for a subpage; get_repo_doc for a repo file.",
+            "description": "START HERE when you begin work in a repository. One call returns what the team knows about its project, without any bodies: the space's tree (folders and lists, with `path`; a list with `projectId` belongs to a client), for each node with a document the headings of its tabs (overview, runbook, decisions, links; up to level 3, with their size in `chars`), its subpages and its decisions still in force (id and title; the body with get_decision), the markdown files of the repos linked to the space, and the tasks already in progress — each with its `ref`, who is on it (`assignees`), its `handoff`: where it was left, by whom and when, so you don't open every task to find out, and `openRequests` {count, waitingOn} when it waits on a person. `myRequests` {count, top} are the open requests waiting on the token's owner, in all their organizations: tell them how many are pending (get_request by `code`). A task in progress whose linked commits have all gone out in a GitHub release carries `shipped` {tag, at}: move it to done with a comment saying so (cac marks it; it never moves it). Each node's `incidents` are the ones still open (id, title, servers, areas; the body with get_incident) and `fixedIncidents` counts the fixed ones (list_incidents by server or area when you touch them); an open one with `shippedIn` has its fix released: tell the user. `truncated` names anything cut for size.\n\nWith no arguments it reads the git remote of the folder you are working in and finds the space that GitHub repo is linked to; failing that, the space this folder or repo is linked to on this machine (link_space), and the answer says so in `linkedBy`. Then read only the sections you need: get_doc with kind, ownerId (the node's id), tab and section (a heading's text); get_doc_page for a subpage; get_repo_doc for a repo file. Each task in progress carries `requirements` {linked, changed}: `linked: 0` is a deliverable with no requirement.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -3184,7 +3194,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "get_task",
-            "description": "Full detail of one task, with its `ref` — how to name it in a commit message, branch or PR so cac links it by itself: its space key and number (`proteus-12`), or a client's folio (`acme-7`): its `handoff` (where the last session left it: read this before the thread), `tracker` when the task IS an outside ticket (`tickets`: the keys on its **Jira:** line, or in its title; `since`: when the handoff was written — read that ticket's comments after it with the tracker's own tool), what it waits for (`blockedBy`, each with whether it is still open; `openRequests` {count, waitingOn, codes}: the requests waiting on a person, read with get_request), `outboundMessages` (approved `approve_message` drafts on the task, each with its `requestCode`, `destination`, `destinationUrl`, exact `finalText`, `approvedBy`, `approvedAt`, and `sentUrl`/`sentAt` once sent), the decisions that apply to it (`decisions`; one superseded says by which, read with get_decision), `pages` (`[{pageId, title, ownerKind, ownerId, path, url}]`: live metadata for same-org doc pages linked from the description or comments, ready for get_doc_page without searching), its markdown description, status, priority, tags, assignees, attachments, the comment thread (people and agents only: GitHub's commit notes are left out, they are the same commits as `git.commits`), its subtasks — which are its checklist — and `git`: the GitHub branches, pull requests (with state open/draft/merged/closed) and commits linked to it, by the task named in a commit/PR or by the branch name (cac-12-…, acme-7-…); each commit carries `releasedIn` {tag, at, url} once it went out in a GitHub release of its repo. get_board does not list subtasks; it only shows how many are done.",
+            "description": "Full detail of one task, with its `ref` — how to name it in a commit message, branch or PR so cac links it by itself: its space key and number (`proteus-12`), or a client's folio (`acme-7`): its `handoff` (where the last session left it: read this before the thread), `tracker` when the task IS an outside ticket (`tickets`: the keys on its **Jira:** line, or in its title; `since`: when the handoff was written — read that ticket's comments after it with the tracker's own tool), what it waits for (`blockedBy`, each with whether it is still open; `openRequests` {count, waitingOn, codes}: the requests waiting on a person, read with get_request), `outboundMessages` (approved `approve_message` drafts on the task, each with its `requestCode`, `destination`, `destinationUrl`, exact `finalText`, `approvedBy`, `approvedAt`, and `sentUrl`/`sentAt` once sent), the decisions that apply to it (`decisions`; one superseded says by which, read with get_decision), `pages` (`[{pageId, title, ownerKind, ownerId, path, url}]`: live metadata for same-org doc pages linked from the description or comments, ready for get_doc_page without searching), its markdown description, status, priority, tags, assignees, attachments, the comment thread (people and agents only: GitHub's commit notes are left out, they are the same commits as `git.commits`), its subtasks — which are its checklist — and `git`: the GitHub branches, pull requests (with state open/draft/merged/closed) and commits linked to it, by the task named in a commit/PR or by the branch name (cac-12-…, acme-7-…); each commit carries `releasedIn` {tag, at, url} once it went out in a GitHub release of its repo. get_board does not list subtasks; it only shows how many are done. Typed links come in `links`; what the task has to meet comes first, in `requirements`, with the text of each linked section (capped) and whether it changed since linked; a subtask inherits its deliverable's (`inherited`).",
             "inputSchema": {
                 "type": "object",
                 "properties": { "id": { "type": "string", "description": "The task id, or its ref as people write it: `proteus-12` (space key and number) or a client's folio `acme-7`. A tracker key in capitals (`PROTEUS-165`, Jira) resolves to the task that names it in its title or description — numbered apart from refs, so `proteus-165` is another task; several tasks naming it are listed instead. A full Basecamp or GitHub URL (to-do, message, document, pull request, issue, commit) resolves to the task linked to it, or else to the one that cites it in its title, description or thread; several are listed instead. `cac#12` does not resolve: a number without its space." } },
@@ -3217,6 +3227,7 @@ fn tool_defs() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "links": task_links::links_schema(),
                     "listId": { "type": "string", "description": "Target list (from list_task_spaces)." },
                     "title": { "type": "string" },
 "subtasks": { "type": "array", "items": { "type": "string" }, "description": "Optional. The task's checklist, created in the same call as subtasks (titles, up to 30). Retrying with the same idempotencyKey finishes it without duplicates." },
@@ -3273,6 +3284,9 @@ fn tool_defs() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "links": task_links::links_schema(),
+                    "unlink": { "type": "array", "items": { "type": "string" }, "description": "Typed link ids to remove (get_task: links[].id). Inherited ones are removed on the deliverable." },
+                    "reviewLinks": { "type": "array", "items": { "type": "string" }, "description": "Link ids whose changed requirement was read again: clears `changed` and records who and when." },
                     "id": { "type": "string", "description": "The task: its id, or its ref (proteus-12)." },
                     "title": { "type": "string" },
                     "description": { "type": "string", "description": "Markdown. Replaces the current body — read it with get_task first if you mean to add to it. Supports [[pageId]] tokens for same-org doc pages." },
@@ -3366,6 +3380,7 @@ fn tool_defs() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "links": task_links::links_schema(),
                     "id": { "type": "string" },
                     "body": { "type": "string", "description": "Markdown. Supports [[pageId]] tokens for same-org doc pages." },
                     "pages": {
@@ -4370,7 +4385,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "get_doc_page",
-            "description": "One subpage. Without `section`: its outline — title, breadcrumb, `bodyHash`, headings each with a `sectionHash`, its `sectionId` and the decisions that apply to it, and its children. With `section` (a heading's text or its sectionId): that heading and what's under it, with its decisions. With `full`: the whole body too. If a person requested changes on its document, every read carries `changesRequested` {at, by, note}: what to fix.",
+            "description": "One subpage. Without `section`: its outline — title, breadcrumb, `bodyHash`, headings each with a `sectionHash`, its `sectionId` and the decisions that apply to it, and its children. With `section` (a heading's text or its sectionId): that heading and what's under it, with its decisions. With `full`: the whole body too. If a person requested changes on its document, every read carries `changesRequested` {at, by, note}: what to fix. The outline says which tasks link each section (`linkedTasks`) and which sections have none.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -6431,6 +6446,7 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             hoist_handoff(&mut d);
             tracker_hint(&mut d);
             attach_goal(cfg, &mut d);
+            task_links::surface_requirements(&mut d);
             Ok(d)
         }
 
@@ -7056,6 +7072,10 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                     }
                 }
             }
+            let links = task_links::Changes::read(cfg, args, || {
+                let spaces = api_get(cfg, "/api/v1/task-spaces/")?;
+                org_of_list(&spaces, &list_id).ok_or_else(|| format!("List {list_id} is not in any space you can see"))
+            })?;
             // El ensayo, después de resolver los nombres: un responsable o una
             // etiqueta que no existe falla igual que al crear.
             if arg_bool(args, "dryRun") {
@@ -7075,6 +7095,9 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                     &format!("/api/v1/tasks/{}", urlencode(id)),
                     json!({ "tagIds": ids }),
                 )?;
+            }
+            if let (false, Some(id)) = (links.is_empty(), data.get("id").and_then(|v| v.as_str())) {
+                links.apply(cfg, id).map_err(|e| format!("The task {id} was created, but linking failed: {e}. Link it with update_task."))?;
             }
             // La checklist en la misma llamada: antes eran N+1 llamadas, una
             // por línea. Cada subtarea lleva su clave derivada de la del padre,
@@ -7203,8 +7226,12 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                         resolve_doc_pages_in_org(cfg, org_id, &all_page_ids)?;
                     }
                 }
+                task_links::Changes::read(cfg, args, || task_org(cfg, &id))?;
                 return dry_run(cfg, "tasks:manage", target);
             }
+            // Read before the claim: a heading that does not exist fails with
+            // the task untouched.
+            let links = task_links::Changes::read(cfg, args, || task_org(cfg, &id))?;
             // Reclamar va antes que nada: es una operación del servidor (responsable
             // + en curso, de una vez), y si la tarea ya es de otro no se toca nada.
             // Qué agente escribe: va en cada escritura de la tarea, no sólo en
@@ -7305,9 +7332,9 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             // `ifStatus` solo no es un cambio: acompaña a otro.
             let only_guard = body.as_object().map(|o| o.keys().all(|k| k == "ifStatus")).unwrap_or(true);
             let release = arg_bool(args, "release");
-            if only_guard && status_id.is_none() && !claimed && !release && comment.is_none() {
+            if only_guard && status_id.is_none() && !claimed && !release && comment.is_none() && links.is_empty() {
                 return Err(
-                    "Nothing to change: send at least one of title, description, priority, visibility, tags, assignees, agents, dueAt, handoff, blockedBy, listId, claim, release, status, statusId or comment"
+                    "Nothing to change: send at least one of title, description, priority, visibility, tags, assignees, agents, dueAt, handoff, blockedBy, listId, claim, release, status, statusId, links, unlink, reviewLinks or comment"
                         .into(),
                 );
             }
@@ -7349,15 +7376,21 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 }
                 changed.push("release");
             }
+            if !links.is_empty() {
+                links.apply(cfg, &id)?;
+                changed.push("links");
+            }
             // El comentario, al final: dice lo que ya quedó hecho.
             if let Some(c) = comment {
                 api_post(cfg, &format!("/api/v1/tasks/{}/comments", urlencode(&id)), comment_body(&c, args, "commentVisibility")?)?;
                 changed.push("comment");
             }
             let after = api_get(cfg, &format!("/api/v1/tasks/{}", urlencode(&id)))?;
+            let starts_or_ends = claimed || matches!(arg_str(args, "status").as_deref(), Some("in_progress" | "done" | "closed"));
+            let warning = starts_or_ends.then(|| task_links::missing_requirement(&after)).flatten();
             // La ref, siempre: al cambiar de espacio es otra, y es la que van a
             // llevar los commits desde ahora.
-            Ok(json!({
+            let mut out = json!({
                 "updated": changed,
                 "ref": task_ref(&after),
                 "task": {
@@ -7369,7 +7402,11 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                     "column": after.get("status").and_then(|st| st.get("name")),
                     "columnKind": after.get("status").and_then(|st| st.get("kind")),
                 }
-            }))
+            });
+            if let Some(w) = warning {
+                out["warning"] = json!(w);
+            }
+            Ok(out)
         }
 
         "create_task_space" => {
@@ -7512,8 +7549,10 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                         resolve_doc_pages_in_org(cfg, org_id, &all_page_ids)?;
                     }
                 }
+                task_links::Changes::read(cfg, args, || task_org(cfg, &id))?;
                 return dry_run(cfg, "tasks:write", target);
             }
+            let links = task_links::Changes::read(cfg, args, || task_org(cfg, &id))?;
             if !all_page_ids.is_empty() {
                 let current = api_get(cfg, &format!("/api/v1/tasks/{}", urlencode(&id)))?;
                 let org_id = current
@@ -7531,6 +7570,7 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 &format!("/api/v1/tasks/{}/comments", urlencode(&id)),
                 comment_body(&body_md, args, "visibility")?,
             )?;
+            links.apply(cfg, &id).map_err(|e| format!("The comment was added, but linking failed: {e}. Link with update_task."))?;
             let comments = detail.get("comments").and_then(|v| v.as_array());
             let added = comments.and_then(|c| c.last());
             Ok(json!({
@@ -8305,6 +8345,7 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 out["body"] = json!(body);
             }
             attach_points(cfg, &kind, &id, &page, body, &mut out);
+            task_links::attach_coverage(cfg, &kind, &id, &page, &mut out);
             Ok(out)
         }
 
@@ -13341,6 +13382,80 @@ mod tests {
         assert!(msgs[1].get("sentUrl").is_none());
     }
 
+    /// A heading becomes its section id, the link goes after the task exists,
+    /// and a wrong heading writes nothing.
+    #[test]
+    fn typed_links_are_resolved_before_anything_is_written() {
+        let (cfg, seen) = fake_cac(|method, path, _| {
+            if method == "GET" && path.starts_with("/api/v1/docs/pages?") {
+                return json!([{ "id": "p1", "ownerKind": "space", "ownerId": "sp1" }]);
+            }
+            if method == "GET" && path == "/api/v1/docs/space/sp1/pages/p1" {
+                return json!({ "page": { "id": "p1", "sections": [{ "id": "s-over", "heading": "Overtime", "index": 0 }] } });
+            }
+            json!({ "task": { "id": "t1", "orgId": "o1", "seq": 1 }, "comments": [{ "id": "c1" }] })
+        });
+        let out = call(&cfg, "update_task", json!({ "id": "t1", "links": [{ "rel": "satisfies", "pageId": "p1", "section": "## overtime" }], "unlink": ["l9"], "reviewLinks": ["l8"] }));
+        assert_eq!(out["updated"], json!(["links"]));
+        let calls = format!("{:?}", seen.lock().unwrap());
+        for needle in ["PUT", "/api/v1/tasks/t1/links", "s-over", "/api/v1/tasks/t1/links/l8/review", "/api/v1/tasks/t1/links/l9"] {
+            assert!(calls.contains(needle), "{needle}: {calls}");
+        }
+        seen.lock().unwrap().clear();
+        let err = call_tool(&cfg, "add_task_comment", &json!({ "id": "t1", "body": "x", "links": [{ "rel": "satisfies", "pageId": "p1", "section": "Holidays" }] })).unwrap_err();
+        assert!(err.contains("Overtime"), "{err}");
+        assert!(!format!("{:?}", seen.lock().unwrap()).contains("POST"), "nothing is written");
+    }
+
+    #[test]
+    fn get_task_puts_the_requirement_first_and_changed_ones_on_top() {
+        let (cfg, _) = fake_cac(|_, _, _| {
+            json!({
+                "task": { "id": "t1", "seq": 1 },
+                "comments": [],
+                "links": [
+                    { "id": "l1", "rel": "satisfies", "sectionId": "s1", "pageId": "p1", "ownerKind": "space", "ownerId": "sp1", "text": "Old rule", "textTruncated": false, "changed": false },
+                    { "id": "l2", "rel": "satisfies", "sectionId": "s2", "pageId": "p1", "ownerKind": "space", "ownerId": "sp1", "text": "New rule", "textTruncated": true, "changed": true },
+                    { "id": "l3", "rel": "satisfies", "pageId": "p2", "changed": false },
+                    { "id": "l4", "rel": "planned_in", "pageId": "p3" }
+                ]
+            })
+        });
+        let out = call(&cfg, "get_task", json!({ "id": "t1" }));
+        assert_eq!(out.as_object().unwrap().keys().next().unwrap(), "requirements");
+        let items = out["requirements"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0]["id"], "l2");
+        assert_eq!(items[0]["readTheRest"]["tool"], "get_doc_page");
+        assert!(out["requirements"]["changed"].is_string() && out["requirements"]["hint"].is_string());
+        assert!(out["links"][0].get("text").is_none(), "the text is said once");
+    }
+
+    #[test]
+    fn starting_a_deliverable_without_a_requirement_warns_and_a_subtask_does_not() {
+        for (parent, links, warns) in [("", json!([]), true), ("t0", json!([]), false), ("", json!([{ "rel": "satisfies" }]), false), ("", json!([{ "rel": "planned_in" }]), true)] {
+            let (cfg, _) = fake_cac(move |_, _, _| json!({ "task": { "id": "t1", "parentId": parent }, "links": links.clone() }));
+            let out = call(&cfg, "update_task", json!({ "id": "t1", "claim": true }));
+            assert_eq!(out.get("warning").is_some(), warns, "{parent} {out}");
+        }
+    }
+
+    #[test]
+    fn a_doc_page_says_which_sections_no_task_covers() {
+        let (cfg, _) = fake_cac(|_, path, _| {
+            if path.ends_with("/coverage") {
+                return json!({ "tasks": [], "sections": [
+                    { "heading": "Overtime", "tasks": [{ "ref": "x-1", "rel": "satisfies", "status": "pending", "changed": true }] },
+                    { "heading": "Holidays", "tasks": [] }
+                ] });
+            }
+            json!({ "page": { "id": "p1", "title": "R", "body": "## Overtime\n\n## Holidays\n" } })
+        });
+        let out = call(&cfg, "get_doc_page", json!({ "kind": "space", "ownerId": "sp1", "pageId": "p1" }));
+        assert_eq!(out["linkedTasks"]["sectionsWithNone"], json!(["Holidays"]));
+        assert_eq!(out["linkedTasks"]["sections"][0]["tasks"][0], "x-1 (satisfies pending, changed since linked)");
+    }
+
     // ── Autoridad de los pedidos (command-and-control-605) ──────────────────
 
     /// El catálogo anuncia las cuatro herramientas nuevas con lo que piden,
@@ -16914,7 +17029,7 @@ mod tests {
     fn every_tool_the_work_and_board_skills_name_exists() {
         let defs = tool_defs();
         let known: Vec<&str> = defs.as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
-        let not_tools = ["in_progress"];
+        let not_tools = ["in_progress", "planned_in"];
         let mut checked = 0;
         for (skill, text) in [("cac-work", WORK_SKILL), ("cac-tablero", BOARD_SKILL)] {
             for (i, piece) in text.split('`').enumerate() {
