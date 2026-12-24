@@ -29,6 +29,9 @@ fn links_are_grouped_by_what_they_are_for_and_say_what_happened_to_them() {
     assert!(changed.url.contains("section=sec1"));
     assert_eq!(changed.reviewed, None, "a review is stale once the section changed again");
 
+    let settled = sheet(&detail(|detail| detail["links"][0]["changed"] = false.into()), true).links;
+    assert!(!settled.groups[0].links[0].can_review, "nothing changed, nothing to review");
+
     let gone = &links.groups[1].links[0];
     assert_eq!(gone.removed.as_deref(), Some("Esta sección ya no existe"));
     assert_eq!(gone.inherited.as_deref(), Some("Del entregable command-and-control-1"));
