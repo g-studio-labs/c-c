@@ -250,6 +250,13 @@ type ContextRepoDoc struct {
 	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
 }
 
+// ContextRequirements: the requirements a deliverable links, and how many
+// changed since they were read.
+type ContextRequirements struct {
+	Linked  int `json:"linked"`
+	Changed int `json:"changed,omitempty"`
+}
+
 type ContextTask struct {
 	ID  string `json:"id"`
 	Seq int    `json:"seq"`
@@ -276,6 +283,9 @@ type ContextTask struct {
 	HandoffAgent *AgentSignature `json:"handoffAgent,omitempty"`
 	HandoffVia   string          `json:"-"`
 	HandoffStamp AgentStamp      `json:"-"`
+	// Requirements: only on tasks in progress; `linked: 0` is a deliverable
+	// with no requirement.
+	Requirements *ContextRequirements `json:"requirements,omitempty"`
 	// Shipped: todos sus commits enlazados ya salieron en una release (ver
 	// Release). Es la tarea que la sesión cierra al poner el tablero al día;
 	// cac no la mueve (command-and-control-295).

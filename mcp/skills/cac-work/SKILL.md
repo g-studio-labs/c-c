@@ -45,10 +45,9 @@ código, gana el código.
 ## 3 · Poner el tablero al día antes de empezar
 
 Mira `inProgress` **sólo en las listas que vas a tocar**: una con `shipped` se
-cierra (`status: "done"` y cómo lo viste); una cuyo `handoff` dice que lo que
-faltaba ya pasó y puedes comprobarlo, también; lo que depende de una persona se
-lo dices al usuario. El método completo, y ordenar o agrupar todo el tablero,
-está en `cac-tablero`.
+cierra (`status: "done"` y cómo lo viste), igual que una cuyo `handoff` espera
+algo que ya pasó y puedes comprobar; lo que depende de una persona se lo dices
+al usuario. Ordenar o agrupar todo el tablero está en `cac-tablero`.
 
 ## 4 · La tarea: una, no dos
 
@@ -62,14 +61,16 @@ está en `cac-tablero`.
 3. `create_task`: título que diga el resultado, el porqué en dos líneas,
    `idempotencyKey` `<repo>:<tema>`, los pasos en `subtasks`. Una lista con
    `projectId` es de un cliente: nace **interna**, se publica sólo si lo piden.
+   Liga sus documentos con `links`, a la sección: `satisfies` lo que pidieron
+   y la tarea tiene que cumplir (`get_task` lo trae primero; si cambió, léelo y
+   `reviewLinks`), `planned_in` el plan, `documents` lo que dejó escrito.
 4. Reclámala (`claim: true`) con `agent.session`: tu línea «Tu sesión en cac:
    …» del arranque, nunca el del orquestador. Con `claimed: false`, comenta en
    ella. Si no la terminas, `release: true` con su handoff.
 
-Lo que descubras va en `add_task_comment` (nota interna; al cliente sólo con
-`visibility: "public"` y si el usuario vio las palabras). Los pendientes son
-subtareas. Para hablar con alguien, `send_message`: lo que pidió el usuario, o
-sus palabras antes de mandar.
+Lo que descubras va en `add_task_comment` (al cliente sólo con `visibility:
+"public"` y si el usuario vio las palabras). Los pendientes son subtareas. Para
+hablar con alguien, `send_message`: lo que pidió, o sus palabras antes de mandar.
 
 ## 5 · Cada commit nombra su tarea
 
@@ -112,9 +113,8 @@ tracker (Jira, Basecamp), cac manda: cada movimiento allí se refleja en la
 tarea **en el mismo turno**.
 
 Otras skills: `cac-tablero` (ordenar el tablero), `cac-consolidar` (la pasada semanal) y `cac-catch-up` (lo que pasó fuera).
-
 No cierres lo que no está terminado «para que quede limpio», no pegues secretos
 ni datos de clientes, no tomes una tarea que otro lleva, y no construyas sin
 diseño aprobado.
 
-<!-- cac-work v35 -->
+<!-- cac-work v36 -->

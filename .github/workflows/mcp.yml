@@ -31,6 +31,7 @@ on:
       - ".claude/hooks/**"
       - "infra/ansible/**"
       - "backend/internal/core/domain/testdata/headings.json"
+      - "backend/internal/adapters/middleware/middleware.go"
       - ".github/workflows/mcp.yml"
   pull_request:
     paths:
@@ -46,6 +47,7 @@ on:
       - ".claude/hooks/**"
       - "infra/ansible/**"
       - "backend/internal/core/domain/testdata/headings.json"
+      - "backend/internal/adapters/middleware/middleware.go"
       - ".github/workflows/mcp.yml"
   workflow_dispatch:
   # Para quien quiera estas pruebas por delante de publicar algo.

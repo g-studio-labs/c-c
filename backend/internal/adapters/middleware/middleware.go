@@ -417,6 +417,11 @@ var patWritable = []struct {
 	// Enlazar a mano una PR a una tarea: añade un enlace y una línea al hilo,
 	// no pisa nada. Lo que se lee de GitHub lo lee la App de la org.
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/tasks/[^/]+/git/prs/?$`), domain.ScopeTasksWrite},
+	// Typed links of a task to its documentation (command-and-control-764):
+	// link, review and remove, the same three the MCP calls.
+	{http.MethodPut, regexp.MustCompile(`^/api/v1/tasks/[^/]+/links/?$`), domain.ScopeTasksWrite},
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/tasks/[^/]+/links/[^/]+/review/?$`), domain.ScopeTasksWrite},
+	{http.MethodDelete, regexp.MustCompile(`^/api/v1/tasks/[^/]+/links/[^/]+$`), domain.ScopeTasksWrite},
 	// Enlazar una tarea con su to-do, mensaje o tarjeta de Basecamp (MCP
 	// `link_basecamp`): añade un enlace, como el de una PR. Soltarlo quita lo
 	// que alguien dejó, así que pide manage. El id es el del recording, un

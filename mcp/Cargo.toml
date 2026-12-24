@@ -51,3 +51,6 @@ base64 = "0.22"
 flate2 = "1"
 tar = "0.4"
 uuid = { version = "1", features = ["v4", "v7"] }
+
+[dev-dependencies]
+regex = "1"

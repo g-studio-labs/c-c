@@ -47,7 +47,7 @@ pub use reported::{decision_href, describe_agent, reported_rows, sheet_decisions
 pub use sheet::{reaches_no_one, client_reads, can_change_comment, is_agent_note, says_something, task_sheet, task_sheet_with_access, SheetActivity, SheetBlocker, SheetComment, SheetFile, SheetSubtask, SheetTag, StatusChoice, TaskSheet};
 pub use types::{
     AgentSignature, CommentAuthor, DecisionRef, DocPageHit, GitSummary, OutboundMessage, ReleaseRef, Task, TaskAttachment, TaskBlocker, TaskCard,
-    TaskComment, TaskDetail, TaskDocPage, TaskGitLink, TaskGitLinks, TaskAgent, TaskStatus, TaskTag, UserSummary,
+    TaskComment, TaskDetail, TaskDocPage, TaskDocLink, CoverageSection, CoverageTask, DocCoverage, TaskGitLink, TaskGitLinks, TaskAgent, TaskStatus, TaskTag, UserSummary,
 };
 
 use crate::dates::due_day;

@@ -591,4 +591,110 @@ pub struct TaskDetail {
     pub pages: Vec<TaskDocPage>,
     #[serde(default, deserialize_with = "or_empty", skip_serializing_if = "Vec::is_empty")]
     pub outbound_messages: Vec<OutboundMessage>,
+    /// Typed links to pages and sections (command-and-control-764).
+    #[serde(default, deserialize_with = "or_empty", skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<TaskDocLink>,
+    /// Linked requirements whose text did not fit under the total cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requirements_without_text: Option<u32>,
+}
+
+/// One typed link of a task. `rel` is `satisfies`, `planned_in` or `documents`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct TaskDocLink {
+    pub id: String,
+    pub rel: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section_id: Option<String>,
+    #[serde(default)]
+    pub owner_kind: String,
+    #[serde(default)]
+    pub owner_id: String,
+    /// The current title and heading; a removed target keeps its last one.
+    #[serde(default)]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading: Option<String>,
+    /// The requirement itself: only on `satisfies` links to a section, capped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub text_truncated: bool,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub url: String,
+    /// The version read when linking, or when last reviewed.
+    #[serde(default)]
+    pub linked_hash: String,
+    #[serde(default)]
+    pub linked_at: String,
+    #[serde(default)]
+    pub changed: bool,
+    #[serde(default)]
+    pub removed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed_by: Option<String>,
+    #[serde(default)]
+    pub inherited: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_task_ref: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct CoverageTask {
+    pub link_id: String,
+    pub rel: String,
+    pub task_id: String,
+    #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub changed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct CoverageSection {
+    pub section_id: String,
+    #[serde(default)]
+    pub heading: String,
+    #[serde(default)]
+    pub level: i64,
+    #[serde(default, deserialize_with = "or_empty")]
+    pub tasks: Vec<CoverageTask>,
+}
+
+/// Which tasks point at a page or tab, section by section. A section with an
+/// empty list is one no task covers.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct DocCoverage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab: Option<String>,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default, deserialize_with = "or_empty")]
+    pub tasks: Vec<CoverageTask>,
+    #[serde(default, deserialize_with = "or_empty")]
+    pub sections: Vec<CoverageSection>,
 }

@@ -13,6 +13,14 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**24-dic, enlaces con tipo de tarea a documentación** (command-and-control-764
+y 765): `satisfies`, `planned_in` y `documents`, a página o sección, con la
+versión leída; `get_task` trae primero lo que hay que cumplir, con su texto, y
+si cambió. En PR en borrador, sin publicar: falta la revisión independiente,
+desplegar el backend y después publicar el MCP. Migración: columnas nuevas en
+`graph_links` e índice `idx_graph_links_typed`, sola al arrancar. Deshacer:
+`DELETE FROM graph_links WHERE rel IN ('satisfies','planned_in','documents'); DROP INDEX IF EXISTS idx_graph_links_typed; ALTER TABLE graph_links DROP COLUMN IF EXISTS linked_hash, DROP COLUMN IF EXISTS to_title, DROP COLUMN IF EXISTS to_heading, DROP COLUMN IF EXISTS reviewed_at, DROP COLUMN IF EXISTS reviewed_by;`
+
 **23-dic, contexto de cac en el repo de un cliente** (command-and-control-760):
 una carpeta o un repo se liga a un espacio en la máquina (`link_space`); los
 hooks y `get_context` lo usan, y sin contexto se dice en una línea.
