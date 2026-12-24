@@ -373,7 +373,7 @@ func checkRequirements(entries map[string]*packageEntry, in *inspector) {
 
 // SecretVars: los nombres que el manifiesto de una versión publicada declara
 // secretos, por `secret` o porque su valor sale de una referencia (`from`).
-func SecretVars(archive []byte) (map[string]bool, error) {
+func SecretVars(archive []byte) (SecretNames, error) {
 	gz, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {
 		return nil, err
@@ -398,11 +398,14 @@ func SecretVars(archive []byte) (map[string]bool, error) {
 		if err := decodeOneDocument(content, &manifest); err != nil {
 			return nil, err
 		}
-		names := map[string]bool{}
+		names := SecretNames{}
 		for _, playbook := range manifest.Playbooks {
 			for _, v := range playbook.Vars {
 				if secret, _ := clientBool(v.Secret); secret || v.From != nil {
-					names[v.Name] = true
+					names.Add(v.Name)
+					if v.From != nil {
+						names.Add(*v.From)
+					}
 				}
 			}
 		}

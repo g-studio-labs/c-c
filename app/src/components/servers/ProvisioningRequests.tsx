@@ -284,6 +284,7 @@ export function RequestRow({
         description: t("common:provisionRequests.rejectBody"),
         confirmText: t("common:provisionRequests.reject"),
         destructive: true,
+        focusCancel: true,
       });
       if (!ok) return;
     }

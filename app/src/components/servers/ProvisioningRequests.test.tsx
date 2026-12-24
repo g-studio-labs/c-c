@@ -129,6 +129,7 @@ describe("aprobar sigue el protocolo", () => {
     render(<ProvisioningRequests server={server} canDecide />);
     fireEvent.click(await screen.findByRole("button", { name: en.reject }));
     await waitFor(() => expect(confirmar).toHaveBeenCalledTimes(1));
+    expect(confirmar.mock.calls[0][0]).toMatchObject({ focusCancel: true });
     await new Promise((r) => setTimeout(r, 0));
     expect(api.post).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: en.reject }));

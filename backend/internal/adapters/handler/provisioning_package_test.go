@@ -576,12 +576,18 @@ func TestAPinnedPackageKeepsValuesOfItsSecretVarsOut(t *testing.T) {
 	for _, name := range []string{"db_url", "admin_login", "mail_key"} {
 		refused(`{"vars":{"`+name+`":"made-up"}}`, name)
 	}
+	refused(`{"vars":{"DB_URL":"made-up"}}`, "DB_URL")
+	refused(`{"vars":{"database-url":"made-up"}}`, "database-url")
+	refused(`{"vars":{"extra":[{"db_url":"made-up"}]}}`, "db_url")
 	p.save(`{"vars":{"bucket":"made-up","db_url":""},"opRefs":{"DATABASE_URL":"op://v/i/f"}}`)
 
 	// Lo que ya estaba guardado antes de fijar el paquete.
 	p.save(`{"packageId":""}`)
 	p.save(`{"vars":{"db_url":"made-up"}}`)
 	refused(`{"packageId":"`+id+`"}`, "db_url")
+	p.save(`{"packageId":""}`)
+	p.save(`{"vars":{"extra":{"Database_URL":"made-up"}}}`)
+	refused(`{"packageId":"`+id+`"}`, "Database_URL")
 	// Y lo que pondría la plantilla.
 	tpl := createTemplate(t, p.config, `{"name":"T","playbooks":["site"],"vars":{"mail_key":"made-up"}}`)
 	refused(`{"packageId":"`+id+`","templateId":"`+tpl.ID+`"}`, "mail_key")

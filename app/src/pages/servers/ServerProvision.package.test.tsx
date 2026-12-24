@@ -367,4 +367,16 @@ describe("provisioning from a package", () => {
     fireEvent.click(button(en.provision.rehearse));
     await waitFor(() => expect(api.put).toHaveBeenCalledWith("/api/v1/servers/srv-1/provisioning-requests/req-1/check", { exitCode: 0, packageHash: "h2" }, true));
   });
+
+  it("says the server isn't touched while the package is being prepared", async () => {
+    serve();
+    engine();
+    const base = invoke.getMockImplementation()!;
+    invoke.mockImplementation((cmd: string, args: never) => (cmd === "package_prepare" ? new Promise(() => {}) : base(cmd, args)));
+    render(<ServerProvision />);
+    await screen.findByText("Baseline");
+    await waitFor(() => expect(button(en.provision.rehearse).disabled).toBe(false));
+    fireEvent.click(button(en.provision.rehearse));
+    expect(await screen.findByText(en.provisionSource.serverUntouched, { exact: false })).toBeTruthy();
+  });
 });

@@ -137,6 +137,10 @@ describe("las etiquetas de error", () => {
     expect(phrase).toContain("op://");
   });
 
+  it("names a secret variable written with dashes", () => {
+    expect(phraseFor("secret-in-vars", "Invalid configuration: variable Database-URL must be an op:// reference, not a value")).toContain("Database-URL");
+  });
+
   it.each(["ansible-var-not-allowed", "bad-ansible-value", "template-in-vars"])(
     "%s dice qué variable, en los dos idiomas",
     async (code) => {

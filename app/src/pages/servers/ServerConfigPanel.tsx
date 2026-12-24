@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
 import { Copy, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { exposedSecrets } from "@/lib/secret-vars";
 import { useT } from "@/lib/i18n";
 import { api } from "@/lib/api";
 import { desde } from "@/lib/desde";
@@ -159,10 +160,8 @@ export default function ServerConfigPanel({
   const current = summary?.current ?? null;
   // Lo que el paquete declara secreto no se guarda con su valor: el servidor
   // lo rechaza, y aquí se dice antes.
-  const secretNames = new Set(
-    (playbooks ? (manifest?.playbooks ?? []) : []).flatMap((p) => p.vars.filter((v) => v.secret || v.from).map((v) => v.name)),
-  );
-  const exposed = "body" in draft ? Object.entries(draft.body.vars ?? {}).filter(([k, v]) => secretNames.has(k) && v !== null && v !== "").map(([k]) => k) : [];
+  const declared = playbooks ? (manifest?.playbooks ?? []).flatMap((p) => p.vars) : [];
+  const exposed = "body" in draft ? exposedSecrets(draft.body.vars ?? {}, declared) : [];
   const empty = { templateId: "", vars: {}, opRefs: {} };
   const dirty = "body" in draft && asText(draft.body) !== asText(current ?? empty);
   const template = templates.find((x) => x.id === templateId) ?? null;
