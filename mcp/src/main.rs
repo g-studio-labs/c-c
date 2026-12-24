@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use cac_mcp::update::{self, Progress, Source};
 
-const USAGE: &str = "Run it with no arguments to serve MCP over stdio. Other uses: --version, update, update --check, listen run|install|uninstall|status|follow|ack, pc listen|take|reply|status, provision plan|request|run|publish|link.";
+const USAGE: &str = "Run it with no arguments to serve MCP over stdio. Other uses: --version, update, update --check, listen run|install|uninstall|status|wait|follow|ack, pc listen|take|reply|status, provision plan|request|run|publish|link.";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

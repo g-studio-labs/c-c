@@ -216,6 +216,7 @@ pub fn install(setup: &Setup, sys: Control) -> Report {
     if listen::credentials().is_err() {
         out.push_str("Note: there is no cac token yet, so it will wait; connect Claude Code to cac (mcpServers.cac in .claude.json) and it picks it up by itself.\n");
     }
+    out.push_str("If this computer is linked («Mi PC»), it also receives what is written from the phone, for the sessions that run `cac-mcp listen wait --pc`.\n");
     out.push_str("It listens while you are logged in (no linger); when you come back it catches up from cac's journal.\nCheck it with `cac-mcp listen status`; remove it with `cac-mcp listen uninstall`.\n");
     Report::ok(out)
 }

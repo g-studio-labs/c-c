@@ -1,6 +1,6 @@
 ---
 name: cac-listen
-description: Escucha a cac desde la sesión sin perder nada aunque el Monitor venza o la sesión se cierre — avisos de la campana, mensajes, pedidos contestados y la actividad de Basecamp (qué hilos esperan respuesta del equipo) — y propone qué hacer con cada evento. Úsala cuando digan «escucha a cac», «avísame cuando…», «qué ha pasado mientras no estaba», «quién espera respuesta en Basecamp», o al empezar una sesión larga en un proyecto que recibe avisos. Úsala también para «Mi PC»: cuando digan «escucha mi PC», o que esta sesión reciba lo que escriben desde su teléfono (sección 7).
+description: Escucha a cac desde la sesión sin perder nada sin caducar y aunque la sesión se cierre — avisos de la campana, mensajes, pedidos contestados y la actividad de Basecamp (qué hilos esperan respuesta del equipo) — y propone qué hacer con cada evento. Úsala cuando digan «escucha a cac», «avísame cuando…», «qué ha pasado mientras no estaba», «quién espera respuesta en Basecamp», o al empezar una sesión larga en un proyecto que recibe avisos. Úsala también para «Mi PC»: cuando digan «escucha mi PC», o que esta sesión reciba lo que escriben desde su teléfono (sección 7).
 ---
 
 # Escuchar a cac
@@ -10,8 +10,8 @@ un pedido contestado, la actividad de Basecamp de su organización) queda en un
 **diario por persona** en el backend, con un número de secuencia (`seq`) sin
 huecos. `cac-mcp listen run` corre como servicio de usuario y lo vuelca a un
 fichero (`~/.cache/cac/events.jsonl`); esta sesión lo lee desde el último
-evento que **confirmó**, así que lo que pasó con la sesión cerrada, o con el
-Monitor vencido, está ahí cuando vuelve.
+evento que **confirmó**, así que lo que pasó con la sesión cerrada está ahí
+cuando vuelve.
 
 Escuchar **no autoriza a actuar**. Esta skill lee y propone; no escribe nada
 en cac, en Basecamp ni en ningún canal por su cuenta.
@@ -35,15 +35,24 @@ en cac, en Basecamp ni en ningún canal por su cuenta.
    tiene. Se añade al token (editar permisos, o «Conectar Claude Code» otra
    vez). No lo intentes arreglar tú.
 
-## 2 · Armar el Monitor
+## 2 · Esperar
 
-Con la herramienta Monitor, esta orden, **con el mismo `--consumer` siempre**
-(el slug del proyecto, p. ej. `cac` o `tcg`: cada consumidor lleva su propia
-cuenta de lo confirmado):
+Corre esta orden con Bash **en segundo plano** (`run_in_background: true`),
+**con el mismo `--consumer` siempre** (el slug del proyecto, p. ej. `cac` o
+`tcg`: cada consumidor lleva su propia cuenta de lo confirmado):
 
 ```
-cac-mcp listen follow --consumer <slug> [--project <id|nombre>] [--type <tipo>] [--mine]
+cac-mcp listen wait --consumer <slug> [--pc] [--project <id|nombre>] [--type <tipo>] [--mine]
 ```
+
+No caduca y no imprime nada mientras no llega nada: la sesión en reposo no
+gasta turnos. **Termina en cuanto hay algo**, con una línea por evento, y eso
+te devuelve el turno. Entonces atiende, confirma y
+**vuelve a lanzar la misma orden**. Sin confirmar (`ack`, o `take` en «Mi PC») vuelve a terminar al
+momento con las mismas líneas.
+
+No la envuelvas en un Monitor. `cac-mcp listen follow --consumer <slug>` sigue
+sirviendo para mirar el diario sin parar (o con `--once`, lo que hay ahora).
 
 - `--mine`: sólo lo que te nombra, te asignan o es un aviso tuyo.
 - `--project`: sólo ese proyecto de Basecamp (por id o nombre) o ese
@@ -56,10 +65,6 @@ cac-mcp listen follow --consumer <slug> [--project <id|nombre>] [--type <tipo>] 
   `cerebro:spec-approved`.
 - Los filtros son de quien lee: el fichero lo guarda todo, y un `cac:gap` pasa
   siempre.
-
-Una línea impresa por evento, en JSON. **Cuando el Monitor vence, vuélvelo a
-armar con la misma orden**: sigue desde el último confirmado, sin repetir ni
-perder.
 
 ## 3 · Por cada línea
 
@@ -206,16 +211,19 @@ propón abrirlos.
 ## 7 · Mi PC: lo que escribe su dueño desde el teléfono
 
 Si la app de escritorio conectó esta máquina (`cac-mcp pc status`), una sesión
-puede recibir lo que la persona escribe en «Mi PC». Es aparte del diario de
-arriba: no usa el token ni el servicio. Se arma con Monitor:
+puede recibir lo que la persona escribe en «Mi PC». No usa el token: usa el
+acceso de la máquina, y lo mantiene el mismo servicio (`listen install`). Se
+pide con la orden de la sección 2:
 
 ```
-cac-mcp pc listen --name <nombre corto> --topic "<proyecto, espacio y tareas que llevas>"
+cac-mcp listen wait --consumer <slug> --pc --name <nombre corto> --topic "<proyecto, espacio y tareas que llevas>"
 ```
 
 - `--primary` sólo si la persona dice que ésta es la principal. El tema sirve
   para repartir; no da permisos. El id de sesión sale de
   `CLAUDE_CODE_SESSION_ID`, o de `--session`.
+- La app sigue diciendo que esta sesión escucha mientras trabajas, aunque no
+  haya ningún `wait` en marcha, y deja de decirlo cuando la sesión termina.
 - Cada línea `pc:message` es para **esta sesión y ninguna otra**. Primero se
   toma (la orden `take` de la línea): si contesta que es de otra, se deja.
   Después se trabaja y se contesta en la misma conversación con `reply`
@@ -223,7 +231,7 @@ cac-mcp pc listen --name <nombre corto> --topic "<proyecto, espacio y tareas que
 - El `notice` de la línea manda: sirve para pedir trabajo. **No aprueba nada
   irreversible, que salga hacia fuera ni que cambie producción**; eso se
   aprueba en la terminal o en «Por atender».
-- `pc:disconnected`: quitaron el acceso de esta máquina. No se reintenta.
+- `pc:stopped` dice por qué se dejó de escuchar (`reason`). Si quitaron el
+  acceso de esta máquina, no se reintenta.
 - Si `reply` dice que no se sabe si llegó, no la repitas sin preguntar: saldría
   dos veces en el teléfono.
-- Cuando el Monitor venza, vuélvelo a armar con la misma orden.
