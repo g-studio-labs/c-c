@@ -19,10 +19,13 @@ from cac_hooks import (  # noqa: E402
     TIMEOUT,
     api,
     cac_config,
+    context_for,
+    fetch,
     git,
+    local_link,
     parse_instant,
+    place,
     read_input,
-    repo_of,
     session_start,
     shadowed,
 )
@@ -48,6 +51,13 @@ def call(cfg, path):
     if left < 0.5:
         return None
     return api(cfg, path, timeout=min(TIMEOUT, left))
+
+
+def call_status(cfg, path):
+    left = DEADLINE[0] - time.monotonic()
+    if left < 0.5:
+        return 0, None, ""
+    return fetch(cfg, path, timeout=min(TIMEOUT, left))
 
 
 def recent_refs(root):
@@ -88,13 +98,15 @@ def pending(cfg, refs):
     return out
 
 
-def my_open_tasks(cfg, repo):
+def my_open_tasks(cfg, at):
     """Las tareas en curso del espacio de quien trabaja (el mapa y quién es:
     dos peticiones, las mismas para los dos avisos de abajo). Sin caché: al
     parar hace falta lo de ahora."""
     me = (call(cfg, "/api/v1/auth/me") or {}).get("username") or ""
-    data = call(cfg, "/api/v1/context?repo=" + repo.replace("/", "%2F") + "&only=inProgress")
-    if not me or not data:
+    if not me:
+        return []
+    data = context_for(cfg, at, "inProgress", get=lambda path: call_status(cfg, path)).get("data")
+    if not data:
         return []
     return [t for t in data.get("inProgress") or [] if me in (t.get("assignees") or [])]
 
@@ -152,13 +164,15 @@ def main():
     inp = read_input()
     if inp.get("stop_hook_active") or shadowed(inp):
         return
-    root, repo = repo_of(inp.get("cwd") or os.getcwd())
-    if not root:
+    at = place(inp.get("cwd") or os.getcwd())
+    # Una carpeta que no es un repo también cuenta, si está ligada.
+    known = bool(at["repo"] or local_link(at)[0])
+    if not at["root"] and not known:
         return
-    refs = recent_refs(root)
+    refs = recent_refs(at["root"]) if at["root"] else {}
     started = session_start(inp.get("session_id") or "")
     session_id = inp.get("session_id") or ""
-    if not refs and (started is None or not repo):
+    if not refs and (started is None or not known):
         return
     cfg = cac_config()
     if not cfg:
@@ -167,7 +181,7 @@ def main():
     missing = pending(cfg, refs) if refs else []
     parts = [f"{ref} (último commit {sha}: {subject[:60]})" for ref, sha, subject in missing]
     seen = set(refs)
-    mine = my_open_tasks(cfg, repo) if repo and started is not None else []
+    mine = my_open_tasks(cfg, at) if known and started is not None else []
     if started is not None:
         touched = touched_without_handoff(mine, started, seen)
         parts += [f"{ref} («{title[:60]}», tocada en esta sesión)" for ref, title in touched]

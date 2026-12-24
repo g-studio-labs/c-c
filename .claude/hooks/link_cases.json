@@ -1,0 +1,22 @@
+{
+  "links": [
+    {"folder": "/home/ana/work", "spaceId": "outer"},
+    {"folder": "/home/ana/work/shop", "spaceId": "checkout"},
+    {"folder": "/home/ana/work/shop/web", "spaceId": "sub"},
+    {"repo": "acme/shop", "spaceId": "by-repo"},
+    {"folder": "/home/ana/elsewhere/wt-linked/", "spaceId": "worktree"}
+  ],
+  "cases": [
+    {"name": "a plain folder takes the link above it", "dir": "/home/ana/work/notes", "root": "", "main": "", "repo": "", "want": "outer"},
+    {"name": "a sibling that only shares a prefix is not inside", "dir": "/home/ana/workshop", "root": "", "main": "", "repo": "", "want": ""},
+    {"name": "the deepest folder wins", "dir": "/home/ana/work/shop/web/src", "root": "", "main": "", "repo": "", "want": "sub"},
+    {"name": "a folder inside the repo beats the repo link", "dir": "/home/ana/work/shop/web", "root": "/home/ana/work/shop", "main": "/home/ana/work/shop", "repo": "acme/shop", "want": "sub"},
+    {"name": "the repo link beats a folder above the checkout", "dir": "/home/ana/work/other", "root": "/home/ana/work/other", "main": "/home/ana/work/other", "repo": "Acme/Shop", "want": "by-repo"},
+    {"name": "a worktree outside takes the link of its main checkout", "dir": "/tmp/wt/api", "root": "/tmp/wt", "main": "/home/ana/work/shop", "repo": "", "want": "checkout"},
+    {"name": "a worktree takes the subfolder link of its main checkout", "dir": "/tmp/wt/web", "root": "/tmp/wt", "main": "/home/ana/work/shop", "repo": "acme/shop", "want": "sub"},
+    {"name": "a link on the worktree itself wins over the main checkout", "dir": "/home/ana/elsewhere/wt-linked", "root": "/home/ana/elsewhere/wt-linked", "main": "/home/ana/work/shop", "repo": "acme/shop", "want": "worktree"},
+    {"name": "a worktree with no link inside inherits the folder above the main checkout", "dir": "/tmp/wt", "root": "/tmp/wt", "main": "/home/ana/work/tool", "repo": "acme/tool", "want": "outer"},
+    {"name": "a repo named without a checkout takes its link", "dir": "", "root": "", "main": "", "repo": "acme/shop", "want": "by-repo"},
+    {"name": "nothing linked", "dir": "/srv/x", "root": "/srv/x", "main": "/srv/x", "repo": "acme/none", "want": ""}
+  ]
+}

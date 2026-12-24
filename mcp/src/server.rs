@@ -3120,7 +3120,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "get_context",
-            "description": "START HERE when you begin work in a repository. One call returns what the team knows about its project, without any bodies: the space's tree (folders and lists, with `path`; a list with `projectId` belongs to a client), for each node with a document the headings of its tabs (overview, runbook, decisions, links; up to level 3, with their size in `chars`), its subpages and its decisions still in force (id and title; the body with get_decision), the markdown files of the repos linked to the space, and the tasks already in progress — each with its `ref`, who is on it (`assignees`), its `handoff`: where it was left, by whom and when, so you don't open every task to find out, and `openRequests` {count, waitingOn} when it waits on a person. `myRequests` {count, top} are the open requests waiting on the token's owner, in all their organizations: tell them how many are pending (get_request by `code`). A task in progress whose linked commits have all gone out in a GitHub release carries `shipped` {tag, at}: move it to done with a comment saying so (cac marks it; it never moves it). Each node's `incidents` are the ones still open (id, title, servers, areas; the body with get_incident) and `fixedIncidents` counts the fixed ones (list_incidents by server or area when you touch them); an open one with `shippedIn` has its fix released: tell the user. `truncated` names anything cut for size.\n\nWith no arguments it reads the git remote of the folder you are working in and finds the space that GitHub repo is linked to. Then read only the sections you need: get_doc with kind, ownerId (the node's id), tab and section (a heading's text); get_doc_page for a subpage; get_repo_doc for a repo file.",
+            "description": "START HERE when you begin work in a repository. One call returns what the team knows about its project, without any bodies: the space's tree (folders and lists, with `path`; a list with `projectId` belongs to a client), for each node with a document the headings of its tabs (overview, runbook, decisions, links; up to level 3, with their size in `chars`), its subpages and its decisions still in force (id and title; the body with get_decision), the markdown files of the repos linked to the space, and the tasks already in progress — each with its `ref`, who is on it (`assignees`), its `handoff`: where it was left, by whom and when, so you don't open every task to find out, and `openRequests` {count, waitingOn} when it waits on a person. `myRequests` {count, top} are the open requests waiting on the token's owner, in all their organizations: tell them how many are pending (get_request by `code`). A task in progress whose linked commits have all gone out in a GitHub release carries `shipped` {tag, at}: move it to done with a comment saying so (cac marks it; it never moves it). Each node's `incidents` are the ones still open (id, title, servers, areas; the body with get_incident) and `fixedIncidents` counts the fixed ones (list_incidents by server or area when you touch them); an open one with `shippedIn` has its fix released: tell the user. `truncated` names anything cut for size.\n\nWith no arguments it reads the git remote of the folder you are working in and finds the space that GitHub repo is linked to; failing that, the space this folder or repo is linked to on this machine (link_space), and the answer says so in `linkedBy`. Then read only the sections you need: get_doc with kind, ownerId (the node's id), tab and section (a heading's text); get_doc_page for a subpage; get_repo_doc for a repo file.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -3130,6 +3130,21 @@ fn tool_defs() -> Value {
                     "since": { "type": "string", "description": "Optional. An RFC 3339 instant (2026-10-22T08:00:00Z): adds `changes`, what moved since then — tasks touched (with status, ref and handoff), decisions recorded, tabs and pages edited, repo files updated. What the next session of a piece of work wants to know." },
                     "only": { "type": "array", "items": { "type": "string", "enum": ["tree", "docs", "repoDocs", "inProgress", "changes", "ready", "orgSkills"] }, "description": "Optional. Which parts to return; the tree always comes. Use it to ask again for what `truncated` cut, or to keep a big space's map small. `ready` (only when named) lists the open tasks that wait for no open task: where to start." },
                     "node": { "type": "string", "description": "Optional. Only this node's document (space, folder or list id)." }
+                }
+            }
+        },
+        {
+            "name": "link_space",
+            "description": "Link a folder of this machine (or a GitHub repo, owner/name) to a cac space, for work cac cannot find by itself: a client's repository where cac's GitHub App is not installed, or a folder that is not a repository. With the link, the hooks and get_context without arguments show that space there, in every subfolder and worktree; the most specific link wins and a repository linked in cac still comes first. It writes only the person's own links file (~/.config/cac/links.json, or %APPDATA%\\cac on Windows), with no token and nothing inside the repository. `list: true` shows the links; `remove: true` deletes one. ASK THE USER FIRST which space, unless they already said. Needs no write scope.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "spaceId": { "type": "string", "description": "The space to link to (list_task_spaces). Not needed to list or remove." },
+                    "folder": { "type": "string", "description": "Optional. The folder to link. Defaults to the folder Claude Code opened." },
+                    "repo": { "type": "string", "description": "Optional. owner/name, instead of a folder: every checkout of that repo on this machine." },
+                    "remove": { "type": "boolean", "description": "Delete the link of that folder or repo." },
+                    "list": { "type": "boolean", "description": "Only show the links of this machine." },
+                    "dryRun": { "type": "boolean", "description": "Check and report without writing." }
                 }
             }
         },
@@ -8221,12 +8236,7 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
         }
 
         "get_context" => {
-            let target = if let Some(space) = arg_str(args, "spaceId") {
-                format!("spaceId={}", urlencode(&space))
-            } else {
-                format!("repo={}", urlencode(&work_repo(args)?))
-            };
-            let mut parts = vec![target];
+            let mut parts = vec![];
             push_q(&mut parts, "since", arg_str(args, "since"));
             push_q(&mut parts, "node", arg_str(args, "node"));
             if let Some(only) = args.get("only").and_then(|v| v.as_array()) {
@@ -8236,7 +8246,19 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 }
             }
             let only_names: Vec<String> = args.get("only").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|v| v.as_str()).map(str::to_string).collect()).unwrap_or_default();
-            let mut map = api_get(cfg, &format!("/api/v1/context?{}", parts.join("&")))?;
+            let mut map = match arg_str(args, "spaceId") {
+                Some(space) => {
+                    parts.insert(0, format!("spaceId={}", urlencode(&space)));
+                    api_get(cfg, &format!("/api/v1/context?{}", parts.join("&")))?
+                }
+                None => {
+                    let (mut map, link) = work_context(cfg, args, &parts)?;
+                    if let Some(link) = link {
+                        map["linkedBy"] = json!(link);
+                    }
+                    map
+                }
+            };
             for pointer in ["/inProgress", "/ready", "/changes/tasks"] {
                 if let Some(tasks) = map.pointer_mut(pointer).and_then(|v| v.as_array_mut()) {
                     tasks.iter_mut().for_each(sign_handoff);
@@ -9590,6 +9612,8 @@ fn handle(req: &Value, cfg: &Result<Cfg, String>) -> Option<Value> {
                 Err(e)
             } else if name == "install_skill" {
                 install_skill_tool(cfg.as_ref().ok(), &args)
+            } else if name == "link_space" {
+                link_space_tool(cfg.as_ref().ok(), &args)
             } else if LOCAL_TOOLS.contains(&name) {
                 call_local_tool(name, &args)
             } else {
@@ -10809,17 +10833,123 @@ fn move_target(args: &Value) -> Result<Option<String>, String> {
     }
 }
 
-/// The GitHub repo of the work: `repo` if given, otherwise the git remote of
-/// the folder (`path`, or where the session was opened). get_context and
-/// search resolve the space and its org through it.
-fn work_repo(args: &Value) -> Result<String, String> {
-    if let Some(r) = arg_str(args, "repo") {
-        return Ok(r);
-    }
+/// Where the work happens: the folder and the GitHub repo. `repo` alone (no
+/// `path`) is a repo named from outside: no folder of this machine speaks for it.
+fn work_place(args: &Value) -> (crate::links::Place, String) {
+    let named = arg_str(args, "repo");
     let dir = context_dir(args, original_dir(host(), std::env::var("OWD").ok()));
-    let url = git_remote(&dir)?;
-    github_repo_from_remote(&url)
-        .ok_or_else(|| format!("The git remote of {dir} ({url}) is not a GitHub repository. Pass spaceId."))
+    if let (Some(repo), None) = (&named, arg_str(args, "path")) {
+        return (crate::links::Place { repo: repo.clone(), ..Default::default() }, dir);
+    }
+    let repo = named.or_else(|| git_remote(&dir).ok().and_then(|url| github_repo_from_remote(&url)));
+    (crate::links::place(&dir, &repo.unwrap_or_default()), dir)
+}
+
+/// The space of the work in course, as /context answers it: the repo linked in
+/// cac, and otherwise this machine's link (`link_space`), which is returned too.
+/// get_context, search and install_skill resolve through here; the hooks apply
+/// the same rules.
+fn work_context(cfg: &Cfg, args: &Value, extra: &[String]) -> Result<(Value, Option<crate::links::Link>), String> {
+    let (at, dir) = work_place(args);
+    let get = |target: String| {
+        let mut parts = vec![target];
+        parts.extend_from_slice(extra);
+        api_get(cfg, &format!("/api/v1/context?{}", parts.join("&")))
+    };
+    if !at.repo.is_empty() {
+        match get(format!("repo={}", urlencode(&at.repo))) {
+            Err(e) if e.contains("context-repo-not-linked") => {}
+            answer => return answer.map(|map| (map, None)),
+        }
+    }
+    let Some(link) = crate::links::find(&at)? else {
+        let what = if at.repo.is_empty() {
+            format!("{dir} is not linked to a space on this machine, nor is it a GitHub repository linked in cac")
+        } else {
+            format!("the repository {} is not linked to a space, neither in cac nor on this machine", at.repo)
+        };
+        return Err(format!(
+            "No cac context: {what}. To link it, call link_space with folder (or repo) and spaceId (list_task_spaces), or pass spaceId."
+        ));
+    };
+    let map = get(format!("spaceId={}", urlencode(&link.space_id))).map_err(|e| {
+        let name = link.space_name.as_deref().unwrap_or(&link.space_id);
+        format!("No cac context: this is linked on this machine to the space {name}, and cac answered: {e}")
+    })?;
+    Ok((map, Some(link)))
+}
+
+/// `~/x` as a shell would read it: an agent writes folders that way.
+fn expand_home(path: &str) -> std::path::PathBuf {
+    match (path.strip_prefix("~/"), home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => std::path::PathBuf::from(path),
+    }
+}
+
+fn home_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
+/// `link_space`: writes the person's links file, never anything inside a repo.
+fn link_space_tool(cfg: Option<&Cfg>, args: &Value) -> Result<Value, String> {
+    let file = crate::links::links_path().ok_or("Could not find the user config folder (no HOME).")?;
+    let mut links = crate::links::load(&file)?;
+    let shown = file.display().to_string();
+    if arg_bool(args, "list") {
+        return Ok(json!({ "file": shown, "links": links }));
+    }
+    let mut link = match (arg_str(args, "folder"), arg_str(args, "repo")) {
+        (Some(_), Some(_)) => return Err("Pass folder or repo, not both.".into()),
+        (None, Some(repo)) => {
+            let repo = github_repo_from_remote(&format!("github.com/{repo}"))
+                .ok_or_else(|| format!("repo must be owner/name, not \"{repo}\""))?;
+            crate::links::Link { repo: Some(repo), ..Default::default() }
+        }
+        (folder, None) => {
+            let folder = folder.unwrap_or_else(|| context_dir(args, original_dir(host(), std::env::var("OWD").ok())));
+            let path = expand_home(&folder);
+            // Una carpeta que ya no está se puede desligar, no ligar.
+            if !path.is_dir() && !arg_bool(args, "remove") {
+                return Err(format!("{folder} is not a folder of this machine."));
+            }
+            crate::links::Link { folder: Some(crate::links::real(&path)), ..Default::default() }
+        }
+    };
+    let same = |l: &crate::links::Link| match (&link.folder, &link.repo) {
+        (Some(folder), _) => l.folder.as_ref() == Some(folder),
+        (_, Some(repo)) => l.repo.as_ref().is_some_and(|r| r.eq_ignore_ascii_case(repo)),
+        _ => false,
+    };
+    let before = links.len();
+    links.retain(|l| !same(l));
+    let existed = links.len() != before;
+    if arg_bool(args, "remove") {
+        if !existed {
+            return Err(format!("Nothing was linked there. See link_space with list: true ({shown})."));
+        }
+        if !arg_bool(args, "dryRun") {
+            crate::links::save(&file, &links)?;
+        }
+        return Ok(json!({ "file": shown, "removed": link, "dryRun": arg_bool(args, "dryRun") }));
+    }
+    link.space_id = arg_str(args, "spaceId").ok_or("spaceId is required (list_task_spaces says which there are)")?;
+    let cfg = cfg.ok_or("CAC_TOKEN is not set: cannot check that the space exists.")?;
+    let map = api_get(cfg, &format!("/api/v1/context?spaceId={}&only=tree", urlencode(&link.space_id)))?;
+    link.space_name = map.pointer("/space/name").and_then(Value::as_str).map(str::to_string);
+    links.push(link.clone());
+    if !arg_bool(args, "dryRun") {
+        crate::links::save(&file, &links)?;
+    }
+    Ok(json!({
+        "file": shown,
+        "linked": link,
+        "dryRun": arg_bool(args, "dryRun"),
+        "note": "Subfolders and worktrees are covered, the most specific link wins and a repository linked in cac still comes first. The hooks use it from the next session or prompt; if they are older than this server, offer install_hooks.",
+    }))
 }
 
 /// Org per (server, repo), resolved once per process: the repo of a session
@@ -10831,18 +10961,21 @@ static WORK_ORGS: std::sync::Mutex<Option<std::collections::HashMap<(String, Str
 /// the repo. Unknown → an error that lists the organizations the token is a
 /// member of and asks for orgId: never a search across all of them.
 fn work_org(cfg: &Cfg, args: &Value) -> Result<String, String> {
-    let resolved = work_repo(args).and_then(|repo| {
-        let key = (cfg.base.clone(), repo.clone());
+    let (at, _) = work_place(args);
+    let resolved = crate::links::find(&at).and_then(|link| {
+        let space = link.map(|l| l.space_id).unwrap_or_default();
+        let folder = if at.repo.is_empty() { at.dir.as_str() } else { "" };
+        let key = (cfg.base.clone(), format!("{}|{folder}|{space}", at.repo));
         if let Some(org) = WORK_ORGS.lock().unwrap().as_ref().and_then(|m| m.get(&key)) {
             return Ok(org.clone());
         }
-        let map = api_get(cfg, &format!("/api/v1/context?repo={}&only=tree", urlencode(&repo)))?;
+        let (map, _) = work_context(cfg, args, &["only=tree".to_string()])?;
         let org = map
             .pointer("/space/orgId")
             .and_then(Value::as_str)
             .filter(|o| !o.is_empty())
             .map(str::to_string)
-            .ok_or_else(|| format!("the repo {repo} is not linked to any space in cac"))?;
+            .ok_or_else(|| format!("the repo {} is not linked to any space in cac", at.repo))?;
         WORK_ORGS.lock().unwrap().get_or_insert_with(Default::default).insert(key, org.clone());
         Ok(org)
     });
@@ -11254,7 +11387,7 @@ fn instructions(state: Option<SkillState>) -> String {
          feature needs all of it.\n\
          1. READ FIRST. For a question, search first (two or three nouns, no articles, or the question in a few words: it matches by words and by meaning) and read \
          only the `section` of the hit with get_doc, get_doc_page or get_repo_doc. To work in a repository, call \
-         get_context first (no arguments: it finds the project from the folder's git remote); it returns the index of \
+         get_context first (no arguments: it finds the project from the folder's git remote, or from this machine's link: link_space); it returns the index of \
          what the team knows (the tree, the headings of each document, decisions, repo docs, tasks in progress) \
          without bodies. Then read the section \"Trampas que ya han mordido\" of the node you will touch and \"Antes \
          de dar algo por hecho\" of the runbook, when they exist, and before touching a server or an area, what \
@@ -11551,12 +11684,10 @@ fn resolve_org_skill_sync_targets(cfg: &Cfg, args: &Value) -> Result<Vec<(String
             .to_string();
         return Ok(vec![(org_id, Some(space_id))]);
     }
-    if let Ok(repo) = work_repo(args) {
-        if let Ok(map) = api_get(cfg, &format!("/api/v1/context?repo={}&only=tree", urlencode(&repo))) {
-            if let Some(org_id) = map.pointer("/space/orgId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                let space_id = map.pointer("/space/id").and_then(Value::as_str).map(str::to_string);
-                return Ok(vec![(org_id.to_string(), space_id)]);
-            }
+    if let Ok((map, _)) = work_context(cfg, args, &["only=tree".to_string()]) {
+        if let Some(org_id) = map.pointer("/space/orgId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            let space_id = map.pointer("/space/id").and_then(Value::as_str).map(str::to_string);
+            return Ok(vec![(org_id.to_string(), space_id)]);
         }
     }
     let orgs = api_get(cfg, "/api/v1/organizations/")?;
@@ -11696,7 +11827,58 @@ fn install_skill_tool(cfg: Option<&Cfg>, args: &Value) -> Result<Value, String> 
         arg_str(args, "path")
     };
     let roots = skill_roots_for(&scope, project_path.as_deref())?;
-    install_skills_to_roots(&roots, cfg, args)
+    if scope == "project" {
+        return install_skills_to_roots(&roots, cfg, args);
+    }
+    install_into_user_roots(&roots, home_dir().as_deref(), cfg, args)
+}
+
+/// The person's own skills folders: one that is a link (two Claude accounts
+/// sharing skills) is followed while it stays inside their home, and the answer
+/// says where it really wrote. A project's folders are never followed: they come
+/// with a repository someone else wrote.
+fn install_into_user_roots(
+    roots: &[std::path::PathBuf],
+    home: Option<&std::path::Path>,
+    cfg: Option<&Cfg>,
+    args: &Value,
+) -> Result<Value, String> {
+    let mut real = Vec::with_capacity(roots.len());
+    let mut followed = Vec::new();
+    for root in roots {
+        let is_link = std::fs::symlink_metadata(root).is_ok_and(|m| m.file_type().is_symlink());
+        let target = if is_link { follow_own_link(root, home)? } else { root.clone() };
+        if is_link {
+            followed.push(json!({ "link": root.display().to_string(), "writtenTo": target.display().to_string() }));
+        }
+        if !real.contains(&target) {
+            real.push(target);
+        }
+    }
+    let mut out = install_skills_to_roots(&real, cfg, args)?;
+    if !followed.is_empty() {
+        out["linkedFolders"] = json!(followed);
+    }
+    Ok(out)
+}
+
+fn follow_own_link(link: &std::path::Path, home: Option<&std::path::Path>) -> Result<std::path::PathBuf, String> {
+    let refuse = |why: &str| format!("Refusing symlink at {}: {why}", link.display());
+    let home = home.ok_or_else(|| refuse("there is no home folder to compare it with"))?;
+    let home = home.canonicalize().map_err(|_| refuse("the home folder cannot be read"))?;
+    let target = link.canonicalize().map_err(|_| refuse("it points to nothing"))?;
+    if !target.starts_with(&home) || !target.is_dir() {
+        return Err(refuse("it does not point to a folder inside your home"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let owner = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.uid()).ok();
+        if owner(&target).is_none() || owner(&target) != owner(&home) {
+            return Err(refuse("the folder belongs to another user"));
+        }
+    }
+    Ok(target)
 }
 
 fn check_org_skills_staleness_in_roots(map: &mut Value, roots: &[std::path::PathBuf]) {
@@ -14904,6 +15086,170 @@ mod tests {
         let desc = tool(&defs, "search")["inputSchema"]["properties"]["orgId"]["description"].as_str().unwrap().to_string();
         assert!(desc.contains("never across") && desc.contains("get_context"), "{desc}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// cac where no repo is linked: only the space `s-acme` answers.
+    fn unlinked_cac() -> (Cfg, std::sync::Arc<std::sync::Mutex<Vec<(String, String, Value)>>>) {
+        fake_cac(|_, p, _| {
+            if p.starts_with("/api/v1/context?repo=") {
+                json!({ "__status": 404, "error": "context-repo-not-linked" })
+            } else if p.starts_with("/api/v1/context?spaceId=s-acme") {
+                json!({ "space": { "id": "s-acme", "name": "Acme", "orgId": "o-acme" }, "nodes": [] })
+            } else if p.starts_with("/api/v1/context?spaceId=") {
+                json!({ "__status": 404, "error": "not-found" })
+            } else {
+                json!({ "tasks": [], "notes": [], "docs": [] })
+            }
+        })
+    }
+
+    fn links_tmp(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("cac-link-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("work")).unwrap();
+        crate::links::TEST_FILE.with(|f| *f.borrow_mut() = Some(d.join("links.json")));
+        d
+    }
+
+    /// A client's repo and a plain folder, linked on this machine.
+    ///
+    /// Breakages caught: get_context or search not using the link; a worktree
+    /// outside the linked folder not inheriting it; linking a space the token
+    /// does not see; writing on a dry run; the error not saying how to link;
+    /// remove leaving the link.
+    #[test]
+    fn a_linked_folder_gives_context_where_cac_has_no_repo() {
+        let dir = links_tmp("context");
+        let work = dir.join("work");
+        let repo = work.join("shop");
+        let tree = dir.join("wt-shop");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str]| {
+            let done = std::process::Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
+            assert!(done.status.success(), "{args:?}: {}", String::from_utf8_lossy(&done.stderr));
+        };
+        git(&["init", "-q"]);
+        git(&["remote", "add", "origin", "git@github.com:acme/shop760.git"]);
+        git(&["-c", "user.name=x", "-c", "user.email=x@y.z", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x"]);
+        git(&["worktree", "add", "-q", "--detach", tree.to_str().unwrap()]);
+        let (cfg, log) = unlinked_cac();
+        let at = |p: &std::path::Path| json!({ "path": p.to_str().unwrap() });
+
+        for folder in [&work, &repo] {
+            let e = call_tool(&cfg, "get_context", &at(folder)).unwrap_err();
+            assert!(e.contains("link_space") && !e.contains('\n'), "{e}");
+        }
+        let folder = work.to_str().unwrap();
+        let e = link_space_tool(Some(&cfg), &json!({ "folder": folder, "spaceId": "s-nobody" })).unwrap_err();
+        assert!(e.contains("not-found"), "{e}");
+        link_space_tool(Some(&cfg), &json!({ "folder": folder, "spaceId": "s-acme", "dryRun": true })).unwrap();
+        assert!(!dir.join("links.json").exists(), "a dry run writes");
+        let done = link_space_tool(Some(&cfg), &json!({ "folder": folder, "spaceId": "s-acme" })).unwrap();
+        assert_eq!(done["linked"]["spaceName"], "Acme");
+        let saved = std::fs::read_to_string(dir.join("links.json")).unwrap();
+        assert!(!saved.contains("cac_pat_test"), "{saved}");
+
+        for folder in [&work, &repo, &tree] {
+            let map = call_tool(&cfg, "get_context", &at(folder)).unwrap();
+            assert_eq!(map["space"]["name"], "Acme", "{}", folder.display());
+            assert_eq!(map["linkedBy"]["spaceId"], "s-acme");
+        }
+        call_tool(&cfg, "search", &json!({ "query": "cart", "path": tree.to_str().unwrap() })).unwrap();
+        let last = log.lock().unwrap().last().unwrap().1.clone();
+        assert!(last.starts_with("/api/v1/search/") && last.contains("orgId=o-acme"), "{last}");
+
+        // Una repo nombrada de fuera no hereda la carpeta donde se está.
+        let e = call_tool(&cfg, "get_context", &json!({ "repo": "acme/other760" })).unwrap_err();
+        assert!(e.contains("acme/other760"), "{e}");
+
+        link_space_tool(None, &json!({ "folder": folder, "remove": true })).unwrap();
+        assert!(call_tool(&cfg, "get_context", &at(&work)).is_err());
+        assert_eq!(link_space_tool(None, &json!({ "list": true })).unwrap()["links"], json!([]));
+        crate::links::TEST_FILE.with(|f| *f.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Breakages caught: the machine's link winning over a repo linked in cac;
+    /// a failing cac answered with the link's space as if it were the repo's;
+    /// a repo link not working, or accepting something that is not owner/name.
+    #[test]
+    fn a_repo_linked_in_cac_wins_over_this_machine_and_a_failure_is_not_unlinked() {
+        let dir = links_tmp("wins");
+        let repo = checkout_of("link760", "acme/wins760");
+        let path = json!({ "path": repo.to_str().unwrap() });
+        let (cfg, _) = fake_cac(|_, p, _| {
+            if p.starts_with("/api/v1/context?repo=acme%2Fwins760") {
+                json!({ "space": { "name": "Server" } })
+            } else if p.starts_with("/api/v1/context?repo=acme%2Fbroken") {
+                json!({ "__status": 500, "error": "boom" })
+            } else {
+                json!({ "space": { "id": "s-local", "name": "Local" } })
+            }
+        });
+        assert!(link_space_tool(Some(&cfg), &json!({ "repo": "no-slash", "spaceId": "s-local" })).is_err());
+        link_space_tool(Some(&cfg), &json!({ "repo": "Acme/Wins760", "spaceId": "s-local" })).unwrap();
+        link_space_tool(Some(&cfg), &json!({ "repo": "acme/broken", "spaceId": "s-local" })).unwrap();
+        link_space_tool(Some(&cfg), &json!({ "repo": "acme/client760", "spaceId": "s-local" })).unwrap();
+        assert_eq!(call_tool(&cfg, "get_context", &path).unwrap()["space"]["name"], "Server");
+        let e = call_tool(&cfg, "get_context", &json!({ "repo": "acme/broken" })).unwrap_err();
+        assert!(e.contains("boom"), "{e}");
+        let (unlinked, _) = fake_cac(|_, p, _| {
+            if p.starts_with("/api/v1/context?repo=") {
+                json!({ "__status": 404, "error": "context-repo-not-linked" })
+            } else {
+                json!({ "space": { "name": "Local" } })
+            }
+        });
+        let map = call_tool(&unlinked, "get_context", &json!({ "repo": "acme/client760" })).unwrap();
+        assert_eq!(map["space"]["name"], "Local");
+        crate::links::TEST_FILE.with(|f| *f.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(repo);
+    }
+
+    /// The tool is listed, asks first and runs without a token to list.
+    #[test]
+    fn link_space_is_listed_and_asks_first() {
+        let defs = annotate(tool_defs());
+        let t = tool(&defs, "link_space");
+        assert!(t["description"].as_str().unwrap().contains("ASK THE USER FIRST"));
+        assert_eq!(t["annotations"]["readOnlyHint"], false);
+        assert!(known_args("link_space", &json!({ "spaceId": "s", "folder": "f", "list": false })).is_ok());
+    }
+
+    /// Two Claude accounts share their skills with a link.
+    ///
+    /// Breakages caught: refusing the link; writing through one that leaves
+    /// the home, or that points nowhere; not saying the real folder; writing
+    /// twice when both roots are the same folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_skills_folder_linked_inside_the_home_is_written_in_its_real_folder() {
+        use std::os::unix::fs::symlink;
+        let base = skills_tmp("linked-root");
+        let home = base.join("home");
+        let real = home.join(".claude").join("skills");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::create_dir_all(home.join(".claude-two")).unwrap();
+        let linked = home.join(".claude-two").join("skills");
+        symlink(&real, &linked).unwrap();
+
+        let out = install_into_user_roots(&[linked.clone(), real.clone()], Some(&home), None, &json!({})).unwrap();
+        let written = real.canonicalize().unwrap();
+        assert_eq!(out["linkedFolders"][0]["writtenTo"], written.display().to_string());
+        assert_eq!(out["roots"].as_array().unwrap().len(), 1, "{out}");
+        assert!(real.join(WORK_SKILL_NAME).join("SKILL.md").is_file());
+
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        for (name, target) in [("out", outside.clone()), ("gone", home.join("nothing"))] {
+            let link = home.join(name);
+            symlink(&target, &link).unwrap();
+            let e = install_into_user_roots(&[link], Some(&home), None, &json!({})).unwrap_err();
+            assert!(e.contains("symlink"), "{e}");
+        }
+        assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
+        let _ = std::fs::remove_dir_all(base);
     }
 
     /// When the work's org is not known (the repo is linked to no space, or

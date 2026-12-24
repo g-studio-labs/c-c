@@ -28,7 +28,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from cac_hooks import go_test_index, guards_for  # noqa: E402
+from cac_hooks import go_test_index, guards_for, pick_link  # noqa: E402
 
 ANSWERS = {}
 # Lo que los hooks mandan a cac (path, cuerpo), en orden.
@@ -51,12 +51,15 @@ class FakeCac(BaseHTTPRequestHandler):
         GETS.append(self.path)
         if self.hold is not None and self.path.startswith("/api/v1/authority/classify"):
             self.hold.wait(10)
-        for prefix, (code, body) in ANSWERS.items():
+        for prefix, (code, body, *rest) in ANSWERS.items():
             if self.path.startswith(prefix):
                 self.send_response(code)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
-                self.wfile.write(json.dumps({"success": code == 200, "data": body}).encode())
+                answer = {"success": code == 200, "data": body}
+                if rest:
+                    answer["error"] = rest[0]
+                self.wfile.write(json.dumps(answer).encode())
                 return
         self.send_response(404)
         self.end_headers()
@@ -161,12 +164,29 @@ class Hooks(unittest.TestCase):
             self.assertIn("Tu sesión en cac", text, rel)
             self.assertRegex(text, r"(?i)nunca el del\s+orquestador|never the orchestrator", rel)
 
-    def test_session_says_nothing_when_the_repo_is_not_linked_or_there_is_no_repo(self):
-        ANSWERS["/api/v1/context"] = (404, {"error": "context-repo-not-linked"})
-        r = run_hook("cac-session", {"cwd": self.repo}, self.env)
-        self.assertEqual((r.returncode, r.stdout), (0, ""))
-        r = run_hook("cac-session", {"cwd": self.tmp.name}, self.env)
-        self.assertEqual((r.returncode, r.stdout), (0, ""))
+    def test_session_says_in_one_line_why_there_is_no_context_and_how_to_link(self):
+        """Nunca calla (command-and-control-760). Roturas que atrapa: salir en
+        silencio; no decir la razón o cómo ligar; confundir cac caído o un
+        token rechazado con «no está ligado»."""
+        unlinked = (404, None, "context-repo-not-linked")
+        for answer, cwd, reason in (
+            (unlinked, self.repo, "guz-studio/cac no está ligado"),
+            (unlinked, self.tmp.name, "esta carpeta no está ligada"),
+            ((500, None), self.repo, "cac no contestó"),
+            ((401, None), self.repo, "no acepta el token"),
+        ):
+            ANSWERS.clear()
+            ANSWERS["/api/v1/context"] = answer
+            r = run_hook("cac-session", {"cwd": cwd}, self.env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            lines = [line for line in r.stdout.splitlines() if line]
+            self.assertEqual(len(lines), 1, r.stdout)
+            self.assertIn("sin contexto", lines[0])
+            if cwd == self.repo or "carpeta" in reason:
+                self.assertIn(reason, lines[0])
+            self.assertIn("link_space", lines[0])
+        r = run_hook("cac-session", {"cwd": self.repo}, dict(self.env, CLAUDE_CONFIG_DIR=self.tmp.name))
+        self.assertIn("CAC_TOKEN", r.stdout)
 
     def test_session_shows_what_is_still_open_in_the_space(self):
         ANSWERS["/api/v1/context?repo=guz-studio%2Fcac"] = (200, {"space": {"id": "sp-1", "name": "cac"}, "inProgress": []})
@@ -807,6 +827,143 @@ class Wrote(unittest.TestCase):
             self.assertFalse(re.fullmatch(wrote[0]["matcher"], "mcp__claude_ai_Atlassian_MCP__editJiraIssue"), rel)
         self.assertEqual(texts[0], texts[1])
         self.assertEqual(texts[0], texts[2])
+
+
+class Links(unittest.TestCase):
+    """La liga local de una carpeta o un repo con un espacio
+    (command-and-control-760)."""
+
+    def test_the_shared_cases_of_which_link_wins(self):
+        """Los mismos casos que corre `links.rs` del MCP: si una regla cambia
+        en un lado y no en el otro, uno de los dos se pone rojo."""
+        with open(os.path.join(HERE, "link_cases.json"), encoding="utf-8") as f:
+            table = json.load(f)
+        for case in table["cases"]:
+            at = {k: case[k] for k in ("dir", "root", "main", "repo")}
+            got = pick_link(table["links"], at)
+            self.assertEqual((got or {}).get("spaceId", ""), case["want"], case["name"])
+
+
+class Linked(unittest.TestCase):
+    """Los hooks en el repo de un cliente y en una carpeta que no es un repo,
+    ligados en la máquina."""
+
+    UNLINKED = (404, None, "context-repo-not-linked")
+
+    @classmethod
+    def setUpClass(cls):
+        Hooks.setUpClass.__func__(cls)
+        cls.work = os.path.join(cls.tmp.name, "work")
+        cls.client = os.path.join(cls.work, "shop")
+        git_repo(cls.client, "feat: algo")
+        subprocess.run(["git", "-C", cls.client, "remote", "set-url", "origin", "git@github.com:acme/shop.git"], check=True)
+        cls.outside = os.path.join(cls.tmp.name, "wt-shop")
+        subprocess.run(["git", "-C", cls.client, "worktree", "add", "-q", "--detach", cls.outside], check=True)
+        cls.links = os.path.join(cls.tmp.name, "links.json")
+        cls.env = dict(cls.env, CAC_LINKS_FILE=cls.links)
+
+    @classmethod
+    def tearDownClass(cls):
+        Hooks.tearDownClass.__func__(cls)
+
+    def setUp(self):
+        Hooks.setUp(self)
+        self.link([{"folder": os.path.realpath(self.work), "spaceId": "s-acme"}])
+        import shutil
+        shutil.rmtree(os.path.join(self.tmp.name, ".cache"), ignore_errors=True)
+        ANSWERS["/api/v1/context?repo=acme%2Fshop"] = self.UNLINKED
+
+    def link(self, links):
+        with open(self.links, "w", encoding="utf-8") as f:
+            json.dump({"version": 1, "links": links}, f)
+
+    def space(self, tasks=(), name="Acme", space="s-acme", **extra):
+        ANSWERS[f"/api/v1/context?spaceId={space}"] = (200, dict({
+            "space": {"id": space, "name": name, "key": "acme", "orgName": "Acme Inc", "orgId": "o-acme"},
+            "inProgress": list(tasks),
+        }, **extra))
+
+    def session(self, cwd):
+        r = run_hook("cac-session", {"cwd": cwd, "session_id": "s-1"}, self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def test_the_client_repo_its_worktrees_and_a_plain_folder_show_the_linked_space(self):
+        self.space()
+        os.makedirs(os.path.join(self.client, "web"), exist_ok=True)
+        for cwd in (self.work, self.client, os.path.join(self.client, "web"), self.outside):
+            out = self.session(cwd)
+            self.assertIn("Acme (acme)", out, cwd)
+            self.assertIn("ligad", out.splitlines()[0])
+            self.assertIn("cac-work", out, "dice con qué skills empezar")
+
+    def test_a_repo_linked_in_cac_still_wins(self):
+        self.space()
+        ANSWERS["/api/v1/context?repo=acme%2Fshop"] = (200, {"space": {"name": "Server", "orgName": "x"}, "inProgress": []})
+        out = self.session(self.client)
+        self.assertIn("cac · Server", out)
+        self.assertNotIn("Acme", out)
+
+    def test_a_link_to_a_space_the_token_does_not_see_says_so(self):
+        ANSWERS["/api/v1/context?spaceId=s-acme"] = (404, None, "not-found")
+        out = self.session(self.work)
+        self.assertIn("sin contexto", out)
+        self.assertIn("no existe o tu token no lo ve", out)
+
+    def test_a_broken_links_file_is_said_not_swallowed(self):
+        with open(self.links, "w") as f:
+            f.write("{ esto no")
+        out = self.session(self.work)
+        self.assertIn("sin contexto", out)
+        self.assertIn(self.links, out)
+
+    def test_thirty_tasks_fit_and_the_ones_of_the_open_repo_come_first(self):
+        long = "palabra " * 60
+        tasks = [{"ref": f"acme-{n}", "title": long, "assignees": ["ana"], "listId": "l-other",
+                  "handoff": long, "handoffBy": "Ana", "handoffAt": "2026-12-01T00:00:00Z"} for n in range(30)]
+        tasks[27]["listId"] = "l-shop"
+        tasks[28]["title"] = "Arreglar el carrito de shop"
+        traps = [{"id": f"i{n}", "title": long, "areas": ["k8s"]} for n in range(9)]
+        self.space(tasks, nodes=[{"id": "l-shop", "name": "Shop", "path": "Acme › Shop"},
+                                 {"id": "l-other", "name": "Otra", "path": "Acme › Otra"}])
+        ANSWERS["/api/v1/incidents/?spaceId=s-acme"] = (200, {"incidents": traps})
+        out = self.session(self.client)
+        summary = out.split("\nTu sesión en cac")[0]
+        self.assertLessEqual(len(summary), 5200, len(summary))
+        listed = [line.split()[1] for line in out.splitlines() if line.startswith("- acme-")]
+        self.assertEqual(listed[:2], ["acme-27", "acme-28"], out)
+        self.assertIn(f"y {30 - len(listed)} más", out)
+
+    def test_a_prompt_and_an_edit_use_the_link(self):
+        task = {"id": "t1", "ref": "acme-3", "title": "Carrito", "handoff": "Falta probar.", "handoffBy": "Ana"}
+        self.space([task])
+        ANSWERS["/api/v1/incidents/?orgId=o-acme"] = (200, {"incidents": [
+            {"id": "i-guard", "title": "Se duplicó el cobro", "status": "open", "areas": ["cobros"], "guards": ["cart.test.ts"]},
+        ]})
+        r = run_hook("cac-prompt", {"cwd": self.work, "session_id": "p-1", "prompt": "sigue acme-3"}, self.env)
+        self.assertIn("Falta probar.", r.stdout, r.stderr)
+        for n, path in enumerate((os.path.join(self.client, "cart.ts"), os.path.join(self.work, "new-dir", "cart.ts"))):
+            r = run_hook("cac-edit", {"cwd": self.work, "session_id": f"e-{n}", "tool_input": {"file_path": path}}, self.env)
+            self.assertIn("i-guard", r.stdout, f"{path}: {r.stderr}")
+        # Una sesión abierta fuera de todo lo ligado: manda el fichero que edita.
+        r = run_hook("cac-edit", {"cwd": self.tmp.name, "session_id": "e-far",
+                                  "tool_input": {"file_path": os.path.join(self.client, "cart.ts")}}, self.env)
+        self.assertIn("i-guard", r.stdout, r.stderr)
+
+    def test_linking_takes_effect_without_waiting_for_the_cache(self):
+        self.link([])
+        self.space([{"id": "t1", "ref": "acme-3", "title": "Carrito"}])
+        payload = {"cwd": self.work, "session_id": "p-2", "prompt": "sigue acme-3"}
+        self.assertEqual(run_hook("cac-prompt", payload, self.env).stdout, "")
+        self.link([{"folder": os.path.realpath(self.work), "spaceId": "s-acme"}])
+        self.assertIn("acme-3", run_hook("cac-prompt", payload, self.env).stdout)
+
+    def test_stop_asks_the_handoff_in_a_linked_folder_that_is_no_repo(self):
+        ANSWERS["/api/v1/auth/me"] = (200, {"username": "ana"})
+        self.space([{"ref": "acme-3", "title": "Carrito", "assignees": ["ana"], "updatedAt": "2999-01-01T00:00:00Z"}])
+        self.session(self.work)
+        r = run_hook("cac-handoff", {"cwd": self.work, "session_id": "s-1"}, self.env)
+        self.assertIn("acme-3", r.stdout, r.stderr)
 
 
 class Guards(unittest.TestCase):

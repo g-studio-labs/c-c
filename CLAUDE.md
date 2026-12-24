@@ -442,6 +442,19 @@ scripts/remote.sh --off                          # la apaga; si no, sola a las 2
   (una `Gate` que retiene la respuesta hasta que la prueba la suelta, ver
   command-and-control-436); subir un plazo o reintentar no es arreglarla.
 
+**La liga local** (command-and-control-760). Donde cac no puede saber el
+espacio —el repo de un cliente sin la App, o una carpeta que no es un repo— la
+persona lo liga en su máquina con `link_space`, en `~/.config/cac/links.json`
+(`%APPDATA%\cac` en Windows): sin token y nunca dentro del repo. Un repo atado
+en cac sigue mandando; después gana la liga más específica, y un worktree hereda
+las de su checkout principal. La regla está **dos veces**, en
+`mcp/src/links.rs` (`get_context`, `search`, `install_skill`) y en
+`cac_hooks.py` (los hooks), y las dos corren los casos de
+`.claude/hooks/link_cases.json`: si cambias una, cambia la otra. Sin contexto,
+`cac-session` lo dice en una línea; no calla.
+→ Guardianes: `links::tests::the_shared_cases_of_which_link_wins` y
+`Links.test_the_shared_cases_of_which_link_wins` (`hooks_test.py`).
+
 **Los hooks de cac** (`.claude/hooks/`) corren en cada sesión de Claude Code:
 al arrancar meten en el contexto el espacio, lo que está en curso con su
 «dónde quedó» y las trampas abiertas; en cada prompt que nombra un servidor o

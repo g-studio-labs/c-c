@@ -37,9 +37,9 @@ feature: todo esto, y el diseño escrito y aprobado antes de construir.
 Antes de tocar algo, lee primero «Trampas que ya han mordido» del nodo y
 `list_incidents` del servidor o área, y en el runbook «Antes de dar algo por
 hecho». Llama a **`get_context` sin argumentos** y lee sólo lo que toca (la tarea en curso trae su `handoff`); el
-cuerpo de una decisión, con `get_decision`. Si el repo no está atado a un
-espacio (`context-repo-not-linked`), mira «Tareas en cac» de su `CLAUDE.md` o
-`list_task_spaces` y pregunta; no inventes listas. Si lo leído contradice el
+cuerpo de una decisión, con `get_decision`. Si cac no halla el espacio (repo de
+un cliente, carpeta sin repo), pregunta cuál (`list_task_spaces`, o «Tareas en
+cac» de su `CLAUDE.md`) y lígalo con `link_space`. Si lo leído contradice el
 código, gana el código.
 
 ## 3 · Poner el tablero al día antes de empezar
@@ -117,4 +117,4 @@ No cierres lo que no está terminado «para que quede limpio», no pegues secret
 ni datos de clientes, no tomes una tarea que otro lleva, y no construyas sin
 diseño aprobado.
 
-<!-- cac-work v34 -->
+<!-- cac-work v35 -->
