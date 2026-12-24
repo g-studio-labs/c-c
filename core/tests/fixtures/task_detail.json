@@ -378,5 +378,45 @@
       "sentUrl": "https://3.basecamp.com/1/buckets/2/messages/9#__recording_10",
       "sentAt": "2026-11-14T20:17:40Z"
     }
+  ],
+  "links": [
+    {
+      "id": "l1",
+      "rel": "satisfies",
+      "pageId": "pg1",
+      "sectionId": "sec1",
+      "ownerKind": "space",
+      "ownerId": "sp1",
+      "title": "Time clock requirements",
+      "heading": "Overtime",
+      "path": "Command and control",
+      "url": "/tasks?doc=space:sp1\u0026page=pg1\u0026section=sec1",
+      "linkedHash": "9f2c",
+      "linkedAt": "2026-11-14T20:17:40Z",
+      "changed": true,
+      "removed": false,
+      "reviewedAt": "2026-11-14T20:17:40Z",
+      "reviewedBy": "Ana Pérez",
+      "inherited": false
+    },
+    {
+      "id": "l2",
+      "rel": "planned_in",
+      "tab": "runbook",
+      "sectionId": "sec2",
+      "ownerKind": "space",
+      "ownerId": "sp1",
+      "title": "runbook",
+      "heading": "Rollout",
+      "path": "Command and control",
+      "url": "/tasks?doc=space:sp1\u0026tab=runbook\u0026section=sec2",
+      "linkedHash": "11aa",
+      "linkedAt": "2026-11-14T20:17:40Z",
+      "changed": false,
+      "removed": true,
+      "inherited": true,
+      "fromTaskId": "t0",
+      "fromTaskRef": "command-and-control-1"
+    }
   ]
 }

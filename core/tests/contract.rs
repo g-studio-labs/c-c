@@ -16,7 +16,7 @@ use cac_core::{
     Brief,
     ChatLatest, ChatMessage, ChatUnread, DmMessage, DmReadEvent, DmSummary, InboxFeed, Person,
     IncomingRing, MeetToken, VoiceToken,
-    can_transition, canonical_priority, clean_verdict_block, flow_for, open_subtasks_block, DocDecision, DocInfo, DocMark, DocPageView, DocTab, Flow, Goal, GoalDetail, OpenTask, Organization, Session, SpaceTree, TaskDetail,
+    can_transition, canonical_priority, clean_verdict_block, flow_for, open_subtasks_block, DocCoverage, DocDecision, DocInfo, DocMark, DocPageView, DocTab, Flow, Goal, GoalDetail, OpenTask, Organization, Session, SpaceTree, TaskDetail,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
@@ -648,4 +648,16 @@ fn a_share_from_before_the_answers_is_read_and_only_reads() {
     let old: cac_core::DocShare = serde_json::from_value(serde_json::json!({ "id": "s1", "pageId": "p1", "expiresAt": "2026-12-24T15:00:00Z", "createdBy": "u1", "createdByName": "Ana Ruiz", "link": "s1.firma" })).unwrap();
     assert!(!old.accepts_answers());
     assert_eq!((old.roster.len(), old.response_count, old.task_id), (0, 0, None));
+}
+
+#[test]
+fn a_page_coverage_is_read_whole() {
+    let coverage: DocCoverage = reads_every_field(&fixture("doc_coverage.json"));
+
+    assert_eq!(coverage.sections[0].tasks[0].rel, "satisfies");
+    assert!(coverage.sections[1].tasks.is_empty());
+
+    let detail: TaskDetail = reads_every_field(&fixture("task_detail.json"));
+    assert_eq!((detail.links[0].rel.as_str(), detail.links[0].changed), ("satisfies", true));
+    assert!(detail.links[1].inherited && detail.links[1].removed);
 }

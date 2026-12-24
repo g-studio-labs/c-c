@@ -818,11 +818,11 @@ func DecisionIsAddressed(r DecisionRequest) bool {
 // doesn't need. The streaming and authorization code is shared.
 type DocAttachment struct {
 	BaseModel
-	DocID       string `gorm:"type:varchar(36);index;not null" json:"docId"`
-	URL         string `gorm:"type:text;not null"              json:"url"`
-	Path        string `gorm:"type:text"                       json:"-"`
-	FileName    string `gorm:"type:varchar(255)"               json:"fileName"`
-	ContentType string `gorm:"type:varchar(120)"               json:"contentType"`
+	DocID       string         `gorm:"type:varchar(36);index;not null" json:"docId"`
+	URL         string         `gorm:"type:text;not null"              json:"url"`
+	Path        string         `gorm:"type:text"                       json:"-"`
+	FileName    string         `gorm:"type:varchar(255)"               json:"fileName"`
+	ContentType string         `gorm:"type:varchar(120)"               json:"contentType"`
 	Bytes       int64          `json:"bytes"`
 	UploadedBy  string         `gorm:"type:varchar(36)" json:"uploadedBy"`
 	DeletedAt   gorm.DeletedAt `gorm:"index" json:"-"`
@@ -1395,6 +1395,8 @@ type TaskDetail struct {
 	Pages []TaskDocPage `json:"pages,omitempty"`
 	// OutboundMessages: approved approve_message requests on this task.
 	OutboundMessages []OutboundMessage `json:"outboundMessages,omitempty"`
+	// Links: the typed links to pages and sections (see TaskDocLink).
+	Links []TaskDocLink `json:"links,omitempty"`
 }
 
 // TaskDocPage is a live-resolved documentation page linked from a task.

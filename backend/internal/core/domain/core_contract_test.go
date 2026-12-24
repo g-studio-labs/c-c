@@ -374,6 +374,7 @@ func TestTheCoreReadsWhatTheServerWrites(t *testing.T) {
 		"doc_points.json":     docPointsContract(),
 		"doc_point_wire.json": docPointWireContract(),
 		"day_brief.json":      briefContract(),
+		"doc_coverage.json":   coverageContract(),
 	}
 
 	dir := filepath.Join("..", "..", "..", "..", "core", "tests", "fixtures")
@@ -527,6 +528,17 @@ func fullTaskDetail(day time.Time) TaskDetail {
 			PageID: "pg1", Title: "Architecture", OwnerKind: "space", OwnerID: "sp1",
 			Path: "Command and control", URL: "/tasks?doc=space:sp1&page=pg1",
 		}},
+		Links: []TaskDocLink{{
+			ID: "l1", Rel: RelSatisfies, PageID: "pg1", SectionID: "sec1", OwnerKind: "space", OwnerID: "sp1",
+			Title: "Time clock requirements", Heading: "Overtime", Path: "Command and control",
+			URL: "/tasks?doc=space:sp1&page=pg1&section=sec1", LinkedHash: "9f2c", LinkedAt: at,
+			Changed: true, ReviewedAt: &at, ReviewedBy: "Ana Pérez",
+		}, {
+			ID: "l2", Rel: RelPlannedIn, Tab: "runbook", SectionID: "sec2", OwnerKind: "space", OwnerID: "sp1",
+			Title: "runbook", Heading: "Rollout", Path: "Command and control",
+			URL: "/tasks?doc=space:sp1&tab=runbook&section=sec2", LinkedHash: "11aa", LinkedAt: at,
+			Removed: true, Inherited: true, FromTaskID: "t0", FromTaskRef: "command-and-control-1",
+		}},
 		OutboundMessages: []OutboundMessage{{
 			RequestCode:    "req-7k2m9x",
 			Destination:    "Basecamp thread",
@@ -540,6 +552,18 @@ func fullTaskDetail(day time.Time) TaskDetail {
 			SentURL:        "https://3.basecamp.com/1/buckets/2/messages/9#__recording_10",
 			SentAt:         &at,
 		}},
+	}
+}
+
+func coverageContract() DocCoverage {
+	task := CoverageTask{LinkID: "l1", Rel: RelSatisfies, TaskID: "t1", Ref: "command-and-control-12",
+		Title: "Overtime is counted", Status: ReportInProgress, Changed: true}
+	return DocCoverage{
+		PageID: "pg1", Tab: "runbook", Title: "Time clock requirements", Tasks: []CoverageTask{task},
+		Sections: []CoverageSection{
+			{SectionID: "sec1", Heading: "Overtime", Level: 2, Tasks: []CoverageTask{task}},
+			{SectionID: "sec2", Heading: "Holidays", Level: 2, Tasks: []CoverageTask{}},
+		},
 	}
 }
 

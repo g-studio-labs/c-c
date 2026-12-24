@@ -239,7 +239,7 @@ pub use task::{
     can_transition, canonical_priority, canonical_status, clean_verdict_block, due_instant, flow_for, new_task_body, open_subtasks_block, patch_body,
     status_refusal, status_refusal_phrase, NEEDS_CLEAN_VERDICT, SUBTASKS_OPEN,
     AgentSignature, CommentAuthor, DecisionRef, DocPageHit, DueChange, Flow, GitSummary, NewTask, OutboundMessage, ReleaseRef, StatusOption, Task,
-    TaskAttachment, TaskBlocker, TaskCard, TaskComment, TaskDetail, TaskDocPage, TaskGitLink, TaskGitLinks, TaskPatch,
+    TaskAttachment, TaskBlocker, TaskCard, TaskComment, CoverageSection, CoverageTask, DocCoverage, TaskDetail, TaskDocLink, TaskDocPage, TaskGitLink, TaskGitLinks, TaskPatch,
     TaskAgent, TaskState, TaskStatus, TaskTag, Tasks, UserSummary,
 };
 pub use task::{attachment_fits, attachment_path, citation, file_citation, image_type, is_image, multipart, named_image, safe_file_name, size_label, thumbnail_size,

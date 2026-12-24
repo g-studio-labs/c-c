@@ -79,6 +79,9 @@ var RelationEnds = map[Relation]struct{ From, To []EntityKind }{
 	RelParentOf:   {From: []EntityKind{EntityTask}, To: []EntityKind{EntityTask}},
 	RelSupersedes: {From: []EntityKind{EntityDecision, EntityIncident}, To: []EntityKind{EntityDecision, EntityIncident}},
 	RelBitOn:      {From: []EntityKind{EntityIncident}, To: []EntityKind{EntityServer}},
+	RelSatisfies:  {From: []EntityKind{EntityTask}, To: []EntityKind{EntityPage, EntitySection}},
+	RelPlannedIn:  {From: []EntityKind{EntityTask}, To: []EntityKind{EntityPage, EntitySection}},
+	RelDocuments:  {From: []EntityKind{EntityTask}, To: []EntityKind{EntityPage, EntitySection}},
 }
 
 // Allows dice si la relación puede unir esos dos tipos.
