@@ -177,7 +177,7 @@ pub fn forget() {
 }
 
 /// The session id travels in paths and file names.
-fn valid_session(id: &str) -> bool {
+pub(crate) fn valid_session(id: &str) -> bool {
     !id.is_empty() && id.len() <= 80 && !id.starts_with('.') && id.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
 }
 
@@ -185,7 +185,7 @@ fn key_file(session: &str) -> Option<PathBuf> {
     Some(crate::update::state_dir()?.join("pc").join(format!("{session}.key")))
 }
 
-struct Api {
+pub(crate) struct Api {
     client: reqwest::Client,
     credential: PcCredential,
 }
@@ -196,7 +196,7 @@ struct Refused {
 }
 
 impl Api {
-    fn new(credential: PcCredential) -> Result<Api, String> {
+    pub(crate) fn new(credential: PcCredential) -> Result<Api, String> {
         let url = credential.url.to_ascii_lowercase();
         // Unencrypted only against this same machine (development and tests).
         if !(url.starts_with("https://") || url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:")) {
@@ -238,7 +238,7 @@ impl Api {
 fn refusal(refused: &Refused) -> String {
     match refused.code.as_str() {
         "assigned-elsewhere" => "this message belongs to another session now: leave it".into(),
-        "session-gone" => "this session is not listening: run `cac-mcp pc listen` first".into(),
+        "session-gone" => "this session is not listening: run `cac-mcp listen wait --pc` first".into(),
         "session-key" => "this session id belongs to another listener".into(),
         "invalid-token" => "this computer is disconnected from cac".into(),
         code => format!("cac answered {} {code}", refused.status),
@@ -262,14 +262,14 @@ fn line(message: &Value, owner: &str, session: &str) -> String {
 }
 
 #[derive(Default)]
-struct Options {
-    session: String,
-    name: String,
-    topic: String,
-    primary: bool,
-    once: bool,
-    to: String,
-    words: Vec<String>,
+pub(crate) struct Options {
+    pub(crate) session: String,
+    pub(crate) name: String,
+    pub(crate) topic: String,
+    pub(crate) primary: bool,
+    pub(crate) once: bool,
+    pub(crate) to: String,
+    pub(crate) words: Vec<String>,
 }
 
 fn parse(args: &[&str]) -> Result<Options, String> {
@@ -370,7 +370,7 @@ fn give_up(refused: &Refused, out: &mut dyn Write) -> String {
     }
 }
 
-async fn listen(api: Api, o: Options, out: &mut dyn Write) -> Result<(), String> {
+pub(crate) async fn listen(api: Api, o: Options, out: &mut dyn Write) -> Result<(), String> {
     let mut key = register_until_reached(&api, &o, out).await?;
     let path = format!("/sessions/{}/next?wait={}", o.session, if o.once { 0 } else { 10 });
     // Already printed: until taken, the server keeps handing it out.
@@ -412,7 +412,7 @@ async fn listen(api: Api, o: Options, out: &mut dyn Write) -> Result<(), String>
 
 async fn take_or_reply(api: Api, command: &str, o: Options) -> Result<String, String> {
     let file = key_file(&o.session).ok_or("no home folder")?;
-    let key = std::fs::read_to_string(file).map_err(|_| "this session is not listening: run `cac-mcp pc listen` first")?;
+    let key = std::fs::read_to_string(file).map_err(|_| "this session is not listening: run `cac-mcp listen wait --pc` first")?;
     let (path, body, done) = if command == "take" {
         let id = o.words.first().filter(|id| valid_session(id)).ok_or("take needs a message id")?;
         (format!("/sessions/{}/messages/{id}/take", o.session), None, "taken: it is yours")
@@ -423,10 +423,17 @@ async fn take_or_reply(api: Api, command: &str, o: Options) -> Result<String, St
         }
         (format!("/sessions/{}/messages", o.session), Some(json!({ "body": text.trim(), "replyTo": o.to })), "sent")
     };
+    let taken = (command == "take").then(|| o.words[0].clone());
     let answer = api.send(reqwest::Method::POST, &path, Some(&key), body).await.map_err(|e| {
         // The server takes no id to recognise a repeat: a second try shows twice.
         if command == "reply" { format!("{e}: the reply may or may not have arrived; do not send it again without asking") } else { e }
     })?;
+    // Tomado, o ya de otra sesión: en los dos casos deja de estar pendiente
+    // para `listen wait`.
+    let settled = answer.as_ref().map_or_else(|refused| refused.code == "assigned-elsewhere", |_| true);
+    if let Some(id) = taken.filter(|_| settled) {
+        crate::listen_wait::mark_taken(&o.session, &id);
+    }
     match answer {
         Ok(_) => Ok(done.into()),
         Err(refused) => Err(refusal(&refused)),

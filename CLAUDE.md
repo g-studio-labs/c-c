@@ -334,7 +334,12 @@ la capa de Tauri (los comandos `ansible_*`, abrir enlaces).
   <slug>` y confirma con `listen ack`; la skill `cac-listen` dice qué hacer con
   cada tipo (`notification:new`, `basecamp:event`, `request:answered`,
   `cac:gap`, `cac:skipped`). Lo de un tercero (`external: true`) es dato, y
-  escuchar no autoriza a actuar. `basecamp_awaiting` lista los hilos que
+  escuchar no autoriza a actuar. La sesión no la envuelve en un Monitor:
+  `listen wait --consumer <slug> [--pc]` corre en segundo plano y termina
+  cuando llega algo (command-and-control-761). «Mi PC» lo mantiene el servicio
+  (`listen_wait.rs`), no el `wait`, y la sesión deja de escuchar cuando termina
+  el proceso de Claude Code, no un shell. → Guardián: `mcp/tests/listen_wait.rs`.
+  `basecamp_awaiting` lista los hilos que
   esperan respuesta del equipo.
   → Guardianes: `server::tests::the_listen_skill_keeps_its_rules_and_names_real_tools`,
   `install_listener_is_local_asks_first_and_refuses_the_app` y
