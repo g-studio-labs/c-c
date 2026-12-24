@@ -17,6 +17,11 @@
     runner_isolated_check: >-
       python3 - arc-runners-{{ runner_isolated_name }} {{ runner_isolated_name }}
       --api-url {{ runner_isolated_github_api_url | default('https://api.github.com') }}
+    # Lo que hay que saber si una corrida anterior lo dejó drenado.
+    runner_isolated_stuck: >-
+      El máximo de {{ runner_isolated_name }} está en 0: ningún runner toma trabajos. Dos salidas: terminar de quitarlo
+      (volver a correr runner-isolated-remove cuando GitHub no le cuente trabajos) o aplicar runner-isolated, que le
+      devuelve su máximo.
 
 - name: Scale sets del namespace
   ansible.builtin.command:
@@ -48,8 +53,15 @@
   register: runner_isolated_idle
   changed_when: false
   check_mode: false
-  failed_when: runner_isolated_idle.rc != 0
+  failed_when: false
   when: runner_isolated_set | length > 0
+
+- name: No se quita
+  ansible.builtin.fail:
+    msg: >-
+      {{ runner_isolated_idle.stdout or runner_isolated_idle.stderr }}
+      {{ runner_isolated_stuck if runner_isolated_set[0].spec.maxRunners | default(-1) == 0 else '' }}
+  when: runner_isolated_idle.rc | default(0) != 0
 
 - name: Ensayo, lo que se haría
   ansible.builtin.debug:
@@ -119,11 +131,24 @@
       ansible.builtin.command:
         argv: [helm, rollback, "{{ runner_isolated_name }}", "{{ runner_isolated_release[0].revision }}", -n, "{{ runner_isolated_namespace }}"]
       changed_when: true
+      failed_when: false
+
+    # El que hay de verdad: tras un corte, la revisión anterior ya podía estar en 0.
+    - name: Máximo que quedó
+      ansible.builtin.command:
+        argv: [kubectl, -n, "{{ runner_isolated_namespace }}", get, autoscalingrunnersets.actions.github.com,
+               "{{ runner_isolated_name }}", --ignore-not-found, -o, "jsonpath={.spec.maxRunners}"]
+      register: runner_isolated_max_left
+      changed_when: false
+      failed_when: false
 
     - name: No se quitó
       ansible.builtin.fail:
         msg: >-
-          No se quitó {{ runner_isolated_name }}; su máximo quedó como estaba.
+          No se quitó {{ runner_isolated_name }}.
+          {{ runner_isolated_stuck if runner_isolated_max_left.stdout == '0'
+             else 'Su máximo quedó en ' ~ runner_isolated_max_left.stdout if runner_isolated_max_left.stdout
+             else 'No se pudo leer su máximo: compruébelo o aplique runner-isolated.' }}
           {{ runner_isolated_drained.stdout | default('Falló el drenaje: mire la tarea que falló arriba.') }}
 
 - name: Desinstalar el scale set

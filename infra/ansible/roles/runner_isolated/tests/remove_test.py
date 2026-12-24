@@ -42,10 +42,11 @@ if tool == "helm":
     elif args[0] == "rollback":
         if args[2] != "3":
             sys.exit("rollback to a revision that was not the one before")
-        state["set"]["spec"]["maxRunners"] = 5
+        state["set"]["spec"]["maxRunners"] = state["rollback_to"]
         save()
     elif args[0] == "upgrade":
         values = dict(v.split("=") for v in args[args.index("--set") + 1].split(","))
+        state["rollback_to"] = state["set"]["spec"]["maxRunners"]
         state["set"]["spec"]["maxRunners"] = int(values["maxRunners"])
         if state.get("job_lands_on_drain") and values["maxRunners"] == "0":
             state["assigned"] = 1
@@ -63,7 +64,9 @@ if verb == "delete":
         print(kind + "/" + args[2])
 elif kind.startswith("autoscalingrunnersets"):
     mine = [state["set"]] if state["set"] else []
-    if "name" in args:
+    if "jsonpath={.spec.maxRunners}" in args:
+        print(*[s["spec"]["maxRunners"] for s in mine], end="")
+    elif "name" in args:
         print(*["autoscalingrunnerset/" + s["metadata"]["name"] for s in mine], sep="\n")
     else:
         items(mine + state["other_sets"])
@@ -231,9 +234,29 @@ class Remove(unittest.TestCase):
         code, out = self.run_play()
         self.assertNotEqual(code, 0, out)
         self.assertIn("No se quitó", out)
+        self.assertIn("Su máximo quedó en 5", out)
+        self.assertNotIn("está en 0", out)
         state = self.state()
         self.assertEqual((state["release"], state["set"]["spec"]["maxRunners"]), (True, 5), out)
         self.assertFalse([l for l in self.mutations() if "uninstall" in l or "delete" in l])
+
+    def assert_says_drained(self, out):
+        for text in ("está en 0", "ningún runner toma trabajos", "terminar de quitarlo", "aplicar runner-isolated"):
+            self.assertIn(text, out)
+
+    def resume_drained(self, **changes):
+        self.write(set={**self.state()["set"], "spec": {**self.state()["set"]["spec"], "maxRunners": 0}}, **changes)
+        code, out = self.run_play()
+        self.assertNotEqual(code, 0, out)
+        self.assertEqual(self.state()["set"]["spec"]["maxRunners"], 0, out)
+        self.assert_says_drained(out)
+        return out
+
+    def test_resuming_a_drained_one_that_has_jobs_says_it_is_at_zero(self):
+        self.assertIn("1 assigned", self.resume_drained(assigned=1))
+
+    def test_resuming_a_drained_one_that_fails_while_draining_says_it_is_at_zero(self):
+        self.assertIn("No se quitó", self.resume_drained(job_lands_on_drain=True))
 
     def test_keeps_what_another_scale_set_in_the_namespace_uses(self):
         self.write(other_sets=[{"metadata": {"name": "other"}, "spec": {}}])
