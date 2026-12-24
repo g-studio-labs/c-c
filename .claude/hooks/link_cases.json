@@ -37,6 +37,7 @@
     {"name": "a bare repository", "make": ["beta/HEAD", "beta/objects/", "beta/refs/"], "dir": "beta", "git": null, "link": "", "want": "confirm"},
     {"name": "git names the checkout but not its remotes", "make": ["beta/.git/"], "dir": "beta", "git": {"toplevel": "beta", "remotes": null}, "link": "", "want": "confirm"},
     {"name": "git answers for another checkout than the one seen", "make": ["beta/.git/", "beta/lib/.git/"], "dir": "beta/lib", "git": {"toplevel": "beta", "remotes": ""}, "link": "", "want": "confirm"},
-    {"name": "a link on the checkout itself holds even when git does not answer", "make": ["beta/.git/"], "dir": "beta", "git": null, "link": "beta", "want": "own"}
+    {"name": "a link on the checkout itself holds even when git does not answer", "make": ["beta/.git/"], "dir": "beta", "git": null, "link": "beta", "want": "own"},
+    {"name": "a confirmed checkout also holds from inside its .git", "make": ["beta/.git/refs/"], "dir": "beta/.git/refs", "git": null, "link": "beta", "want": "own"}
   ]
 }

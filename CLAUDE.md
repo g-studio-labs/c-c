@@ -454,7 +454,12 @@ persona lo liga en su máquina con `link_space`, en `~/.config/cac/links.json`
 en cac sigue mandando; después gana la liga más específica, y un worktree hereda
 las de su checkout principal. Un checkout **con remoto propio no toma la de una
 carpeta de arriba** (puede ser de otro cliente): se le dice cuál es y cómo
-confirmarla con `link_space` en su carpeta; las carpetas sin repo sí heredan. Y
+confirmarla con `link_space` en su carpeta; las carpetas sin repo sí heredan.
+**«No es un repo» se comprueba en disco, no se deduce de que git calle**: si
+hacia arriba hay `.git`, `.bare` o un repo desnudo y git no contesta con
+claridad (falla, tarda más de 5 s, no está, habla de otro checkout), no se
+hereda y se pide confirmar. Fue dos veces el fallo de revisión, y las dos
+mezclaba organizaciones. Y
 no se liga la carpeta personal, `/` ni nada que las contenga. La regla está **dos veces**, en
 `mcp/src/links.rs` (`get_context`, `search`, `install_skill`) y en
 `cac_hooks.py` (los hooks), y las dos corren los casos de
