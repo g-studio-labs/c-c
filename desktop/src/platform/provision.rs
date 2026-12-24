@@ -793,7 +793,8 @@ impl ProvisionView {
             .child(div().flex().items_center().gap_2().child(div().font_weight(FontWeight::MEDIUM).leading_sm().child(tr(cx, "common:provision.output"))).children(ended))
             .children(error)
             .when(output.is_some_and(|out| out.running && out.preparing), |column| {
-                column.children(["common:provisionSource.preparingOutput", "common:provisionSource.serverUntouched"].map(|key| div().leading_xs().child(tr(cx, key))))
+                let lines = ["common:provisionSource.preparingOutput", "common:provisionSource.serverUntouched"].map(|key| tr(cx, key));
+                column.child(div().id("provision-output-preparing").aria_label(lines.join(" ")).flex().flex_col().gap_1().children(lines.map(|line| div().leading_xs().child(line))).test_support())
             })
             .child(self.logs.render("provision-output", &lines, tr(cx, "common:provision.noOutput"), mono))
             .into_any_element()

@@ -22,6 +22,8 @@ struct FakeEngine {
     prepared: Mutex<Vec<(String, String, Vec<u8>)>>,
     released: Mutex<Vec<String>>,
     dirs: Mutex<Vec<String>>,
+    /// Con esto puesto, preparar el paquete no vuelve hasta que la prueba lo suelta.
+    stall: std::sync::atomic::AtomicBool,
 }
 
 fn manifest() -> AnsibleManifest {
@@ -39,6 +41,9 @@ fn manifest() -> AnsibleManifest {
 impl AnsibleEngine for FakeEngine {
     fn prepare_package(&self, files: &str, hash: &str, archive: &[u8]) -> Result<String, String> {
         self.prepared.lock().unwrap().push((files.to_string(), hash.to_string(), archive.to_vec()));
+        while self.stall.load(std::sync::atomic::Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         Ok("/copy".into())
     }
     fn package_manifest(&self, _files: &str, _hash: &str, _archive: &[u8]) -> Result<AnsibleManifest, String> {
@@ -818,5 +823,27 @@ fn rejecting_a_request_asks_first(cx: &mut TestAppContext) {
     click(window, "request-reject-r1", cx);
     cx.simulate_prompt_answer("Rechazar");
     wait_until(cx, "rechaza", |_| server.hits("/api/v1/servers/s1/provisioning-requests/r1/decision") == 1);
+    cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
+}
+
+/// Rotura que atrapa: bajar el paquete sin decir que el servidor no se toca.
+#[gpui_kit::test]
+fn while_the_package_is_fetched_the_server_is_said_untouched(cx: &mut TestAppContext) {
+    let (_server, window, engine) = open_provision("admin", json!([]), true, pinned_package_with_its_vars, cx);
+    wait_until(cx, "lee el paquete", |cx| on_screen(window, "provision-playbook-swarm", cx));
+    // Se suelta también si la prueba falla: si no, el hilo retenido la cuelga.
+    struct Release(Arc<FakeEngine>);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            self.0.stall.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    engine.stall.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _release = Release(engine.clone());
+    reveal(window, "server-body", "provision-run", cx);
+    click(window, "provision-run", cx);
+    cx.simulate_prompt_answer("Ensayar");
+    wait_until(cx, "dice que prepara", |cx| on_screen(window, "provision-output-preparing", cx));
+    assert!(label(window, "provision-output-preparing", cx).contains("El servidor todavía no se toca."));
     cx.update(|cx| Backend::run(cx, |core| async move { core.stream().stop() }));
 }

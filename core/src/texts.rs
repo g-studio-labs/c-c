@@ -212,8 +212,12 @@ fn refused_variable<'a>(code: &str, message: &'a str) -> Option<&'a str> {
         return None;
     }
     let name = message.strip_prefix("Invalid configuration: variable ")?;
-    let name = name.strip_suffix(" must be an op:// reference, not a value").unwrap_or(name);
-    let plain = (1..=64).contains(&name.len()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    // Una secreta puede venir escrita con guiones o puntos.
+    let (name, extra): (&str, &[char]) = match name.strip_suffix(" must be an op:// reference, not a value") {
+        Some(name) => (name, &['_', '-', '.']),
+        None => (name, &['_']),
+    };
+    let plain = (1..=64).contains(&name.len()) && name.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(&c));
     plain.then_some(name)
 }
 

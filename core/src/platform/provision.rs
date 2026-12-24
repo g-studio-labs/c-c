@@ -13,6 +13,8 @@
 //! ordenadas: así cruzan UniFFI, y una config sin tocar no parece cambiada
 //! porque Postgres devuelva sus claves en otro orden.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
@@ -888,12 +890,56 @@ pub fn config_changed(body: &Value, current: Option<&ServerConfigVersion>) -> bo
     drafted != now
 }
 
-/// Las variables que el paquete declara secretas y que el texto trae con su
-/// valor: el servidor las rechaza, y se dice antes de guardar.
+/// Lo que el texto trae con su valor y el paquete declara secreto. La regla es
+/// la del backend (`ExposedSecrets`) y se prueba con los mismos casos
+/// (`testdata/secret_vars.json`): sin mayúsculas ni separadores, contra el
+/// nombre y contra el `from`, a cualquier profundidad.
 pub fn exposed_secrets(manifest: &AnsibleManifest, vars_text: &str) -> Vec<String> {
     let Ok(Value::Object(vars)) = serde_json::from_str::<Value>(vars_text) else { return Vec::new() };
-    let secret = |name: &str| manifest.playbooks.iter().flat_map(|p| &p.vars).any(|v| v.name == name && (v.secret || v.from.is_some()));
-    vars.iter().filter(|(name, value)| !value.is_null() && value.as_str() != Some("") && secret(name)).map(|(name, _)| name.clone()).collect()
+    let secret: HashSet<String> = manifest
+        .playbooks
+        .iter()
+        .flat_map(|p| &p.vars)
+        .filter(|v| v.secret || v.from.is_some())
+        .flat_map(|v| std::iter::once(&v.name).chain(v.from.as_ref()))
+        .filter(|name| !name.is_empty())
+        .map(|name| fold_name(name))
+        .collect();
+    let mut found = Vec::new();
+    for (key, value) in sorted(&vars) {
+        visit_secret(&secret, key, key, value, &mut found);
+    }
+    found
+}
+
+fn fold_name(name: &str) -> String {
+    name.to_lowercase().replace(['-', '_', '.'], "")
+}
+
+fn sorted(map: &serde_json::Map<String, Value>) -> Vec<(&String, &Value)> {
+    let mut entries: Vec<_> = map.iter().collect();
+    entries.sort_by(|a, b| a.0.cmp(b.0));
+    entries
+}
+
+fn visit_secret(secret: &HashSet<String>, top: &str, key: &str, value: &Value, found: &mut Vec<String>) {
+    if secret.contains(&fold_name(key)) && !value.is_null() && value.as_str() != Some("") {
+        let plain = (1..=64).contains(&key.len()) && !key.starts_with(|c: char| c.is_ascii_digit()) && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        let name = if key == top || plain { key } else { top }.to_string();
+        if !found.contains(&name) {
+            found.push(name);
+        }
+        return;
+    }
+    walk_secrets(secret, top, value, found);
+}
+
+fn walk_secrets(secret: &HashSet<String>, top: &str, value: &Value, found: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => sorted(map).into_iter().for_each(|(key, value)| visit_secret(secret, top, key, value, found)),
+        Value::Array(items) => items.iter().for_each(|item| walk_secrets(secret, top, item, found)),
+        _ => {}
+    }
 }
 
 /// Las filas, más una vacía por cada secreto que pide la plantilla y no está.
@@ -1800,5 +1846,22 @@ mod tests {
         let effective: EffectiveConfig = serde_json::from_value(serde_json::json!({ "configSeq": 4, "vars": { "x": 1 }, "opRefs": { "A": "op://v/i/a" }, "connection": { "name": "gstd", "host": "h", "sshPort": 22, "sshUser": "ops" } })).unwrap();
         let back: Value = serde_json::from_str(&effective.to_json()).unwrap();
         assert_eq!((back["vars"]["x"].clone(), back["opRefs"]["A"].clone(), back["connection"]["sshPort"].clone()), (serde_json::json!(1), serde_json::json!("op://v/i/a"), serde_json::json!(22)));
+    }
+}
+
+#[cfg(test)]
+mod secret_tests {
+    use super::{exposed_secrets, AnsibleManifest};
+    use serde_json::{json, Value};
+
+    /// La misma tabla que leen el backend y la app.
+    #[test]
+    fn exposed_secrets_answers_like_the_server() {
+        let table: Value = serde_json::from_str(include_str!("../../../backend/internal/core/domain/testdata/secret_vars.json")).unwrap();
+        let manifest: AnsibleManifest = serde_json::from_value(json!({ "version": 2, "playbooks": [{ "id": "p", "name": "P", "file": "p.yml", "vars": table["declared"] }] })).unwrap();
+        for case in table["cases"].as_array().unwrap() {
+            let want: Vec<String> = serde_json::from_value(case["want"].clone()).unwrap();
+            assert_eq!(exposed_secrets(&manifest, &case["vars"].to_string()), want, "{}", case["vars"]);
+        }
     }
 }
