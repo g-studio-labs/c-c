@@ -13,26 +13,33 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**24-dic, versión única: MCP 1.52.0 y app nativa 0.1.24** (command-and-control-762):
+relaciones con tipo (764-766), ligar carpeta o repo a un espacio (760),
+`listen wait` con «Mi PC» (761) y marcar «no se espera respuesta» (768). Subida
+de versión en PR; publicar (`mcp-release.yml`, después `desktop-release.yml` con
+los tres sistemas) lo hace una persona. La app de Tauri (`vX.Y.Z`) y la de
+Android no salen en esta tanda. Deshacer el aviso de versión: revertir
+`mcp/VERSION` y `desktop/VERSION` en `main`.
+
 **24-dic, `basecamp_mark_person` con token personal**
 (command-and-control-768): la marca «no se espera respuesta» se puede poner con
 `tasks:manage` y siendo admin de la organización; emparejar a una persona con un
-usuario sigue pidiendo una sesión de persona. En PR en borrador, sin publicar:
-basta con desplegar el backend.
+usuario sigue pidiendo una sesión de persona. En `main` (#206); basta con
+el backend desplegado.
 
 **24-dic, enlaces con tipo de tarea a documentación** (command-and-control-764
 y 765): `satisfies`, `planned_in` y `documents`, a página o sección, con la
 versión leída; `get_task` trae primero lo que hay que cumplir, con su texto, y
-si cambió. En PR en borrador, sin publicar: falta la revisión independiente,
-desplegar el backend y después publicar el MCP. Migración: columnas nuevas en
+si cambió. En `main` (#204, #207), revisado y con el backend desplegado; el MCP
+y la nativa salen en la versión de arriba. Migración: columnas nuevas en
 `graph_links` e índice `idx_graph_links_typed`, sola al arrancar. Deshacer:
 `DELETE FROM graph_links WHERE rel IN ('satisfies','planned_in','documents'); DROP INDEX IF EXISTS idx_graph_links_typed; ALTER TABLE graph_links DROP COLUMN IF EXISTS linked_hash, DROP COLUMN IF EXISTS to_title, DROP COLUMN IF EXISTS to_heading, DROP COLUMN IF EXISTS reviewed_at, DROP COLUMN IF EXISTS reviewed_by;`
 
 **23-dic, contexto de cac en el repo de un cliente** (command-and-control-760):
 una carpeta o un repo se liga a un espacio en la máquina (`link_space`); los
 hooks y `get_context` lo usan, y sin contexto se dice en una línea.
-`install_skill` sigue la carpeta de skills enlazada dentro del home. En PR, sin
-publicar: necesita release del MCP (1.52.0, sin subir aún), `install_hooks` y
-ligar la carpeta.
+`install_skill` sigue la carpeta de skills enlazada dentro del home. En `main`
+(#201): tras instalar el MCP 1.52.0 faltan `install_hooks` y ligar la carpeta.
 
 **23-dic, «Mi PC», lo que dejó la revisión** (command-and-control-757): quitar
 un teléfono o desconectar corta su stream al momento; la escucha aguanta un
