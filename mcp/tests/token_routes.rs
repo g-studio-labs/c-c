@@ -13,10 +13,6 @@ const BY_HAND: &[(&str, &str, &[&str])] = &[
     ("edit_message", "&url", &["/api/v1/task-spaces/{}/chat/{}", "/api/v1/dm/{}/messages/{}"]),
 ];
 
-/// Routes that answer a token 403 today, older than this test. Do not add to it
-/// without saying so: each one is a tool that only works with a person's session.
-const STILL_CLOSED: &[(&str, &str)] = &[("PUT", "/api/v1/organizations/{}/basecamp/people/{}")];
-
 struct Call {
     file: String,
     line: usize,
@@ -187,7 +183,7 @@ fn every_route_the_mcp_writes_to_is_open_to_tokens() {
                 lost.push(format!("{}:{} {} {}", call.file, call.line, call.method, call.expr));
             }
             for path in found {
-                if !reaches(&call.method, &path) && !STILL_CLOSED.contains(&(call.method.as_str(), path.as_str())) {
+                if !reaches(&call.method, &path) {
                     closed.push(format!("{}:{} {} {path}", call.file, call.line, call.method));
                 }
             }

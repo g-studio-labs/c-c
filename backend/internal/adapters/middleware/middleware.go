@@ -433,6 +433,11 @@ var patWritable = []struct {
 	// «por contestar» que lee todo el equipo; el ensayo va por la misma ruta,
 	// y el handler pide además ser admin de la org.
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/organizations/[^/]+/basecamp/backfill/?$`), domain.ScopeTasksManage},
+	// La marca «no se espera respuesta» de una persona de Basecamp (MCP
+	// `basecamp_mark_person`, command-and-control-768). Manage: quita hilos de
+	// lo que el equipo ve como pendiente. El handler pide admin de la org y deja
+	// el emparejado con un usuario, que comparte esta ruta, para una persona.
+	{http.MethodPut, regexp.MustCompile(`^/api/v1/organizations/[^/]+/basecamp/people/[0-9]+$`), domain.ScopeTasksManage},
 	// Documentación: añadir al final de una sección y registrar una decisión.
 	//
 	// Las dos sólo añaden. `append` concatena en la base sin leer antes, así que
