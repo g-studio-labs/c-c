@@ -12,12 +12,22 @@ name: app
 # cuenta como fallo del proceso. Encenderla así habría sido un rojo permanente
 # desde el primer día, que es la forma más rápida de que se aprenda a ignorarlo.
 # Está tapado en `src/test-setup.ts` y tiene su guardián.
+# Y en los PR. El backend entra porque `api-errors.test.ts` lee sus códigos de
+# error: uno nuevo sin texto dejaba `main` en rojo sin que el PR lo dijera
+# (command-and-control-766).
 on:
   push:
     branches: [main]
     paths:
       - "app/**"
       - "core/**"
+      - "backend/internal/**/*.go"
+      - ".github/workflows/app.yml"
+  pull_request:
+    paths:
+      - "app/**"
+      - "core/**"
+      - "backend/internal/**/*.go"
       - ".github/workflows/app.yml"
   workflow_dispatch:
   workflow_call:
