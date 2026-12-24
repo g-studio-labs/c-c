@@ -29,6 +29,7 @@ pub mod files;
 pub mod hooks_install;
 pub mod host;
 pub mod image;
+pub mod links;
 pub mod listen;
 pub mod listen_launchd;
 pub mod listen_service;

@@ -13,6 +13,13 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**23-dic, contexto de cac en el repo de un cliente** (command-and-control-760):
+una carpeta o un repo se liga a un espacio en la máquina (`link_space`); los
+hooks y `get_context` lo usan, y sin contexto se dice en una línea.
+`install_skill` sigue la carpeta de skills enlazada dentro del home. En PR, sin
+publicar: necesita release del MCP (1.52.0, sin subir aún), `install_hooks` y
+ligar la carpeta.
+
 **23-dic, «Mi PC», lo que dejó la revisión** (command-and-control-757): quitar
 un teléfono o desconectar corta su stream al momento; la escucha aguanta un
 registro cuya respuesta se perdió; el diálogo dice en el idioma de quien lee por

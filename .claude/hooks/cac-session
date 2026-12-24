@@ -5,13 +5,59 @@ su «dónde quedó», y lo que sigue abierto y puede morder (los incidentes
 abiertos del espacio). Lo que imprime entra en el contexto de Claude.
 """
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from cac_hooks import api, cac_config, mark_session_start, read_input, repo_of, shadowed  # noqa: E402
+from cac_hooks import (  # noqa: E402
+    api,
+    cac_config,
+    context_for,
+    fold,
+    mark_session_start,
+    place,
+    read_input,
+    shadowed,
+)
 
 MAX_TASKS = 12
+MIN_TASKS = 3
 MAX_TRAPS = 8
+# Lo que ocupa como mucho el resumen: con 30 tareas en curso no cabía a la
+# vista (command-and-control-760).
+MAX_CHARS = 5200
+TITLE_CHARS = 90
+HANDOFF_CHARS = 150
+
+SKILLS_LINE = (
+    "Para empezar, las skills de cac: /cac-work <ref> (leer el contexto, tomar la tarea y cerrarla) y "
+    "/cac-tablero (poner el tablero al día). Si no las tienes: install_skill."
+)
+HOW_TO_LINK = (
+    "Para ligarla: la herramienta link_space del MCP de cac con folder (o repo) y el spaceId de "
+    "list_task_spaces."
+)
+
+
+def cut(text, limit):
+    text = str(text or "")
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def repo_first(data, repo):
+    """Las tareas en curso, con las del repo abierto delante: las de una lista
+    que lo nombra y las que lo nombran en su título o su «dónde quedó»."""
+    tasks = data.get("inProgress") or []
+    name = fold(repo.rsplit("/", 1)[-1])
+    if not name:
+        return tasks
+    word = re.compile(r"(?<![a-z0-9])" + re.escape(name) + r"(?![a-z0-9])")
+    lists = {n.get("id") for n in data.get("nodes") or [] if word.search(fold(n.get("path") or n.get("name") or ""))}
+
+    def elsewhere(t):
+        return t.get("listId") not in lists and not word.search(fold(f"{t.get('title', '')} {t.get('handoff', '')}"))
+
+    return sorted(tasks, key=elsewhere)
 
 
 # Lo que se espera al modo: es un extra, y el resumen ya salió.
@@ -79,42 +125,54 @@ def brief_line(data):
     )
 
 
-def summary(data, repo):
+def summary(data, repo, linked=""):
+    shown = MAX_TASKS
+    while True:
+        text = render(data, repo, linked, shown)
+        if len(text) <= MAX_CHARS or shown <= MIN_TASKS:
+            return text
+        shown -= 1
+
+
+def render(data, repo, linked, shown):
     sp = data.get("space") or {}
     head = f"cac · {sp.get('name', '?')}" + (f" ({sp.get('key')})" if sp.get("key") else "")
-    head += f" · {sp.get('orgName', '')} · repo {repo}"
-    tasks = data.get("inProgress") or []
+    head += f" · {sp.get('orgName', '')}" + (f" · repo {repo}" if repo else "")
+    if linked:
+        head += f" · ligado en esta máquina ({linked})"
+    tasks = repo_first(data, repo)
     lines = [head]
     if not tasks:
         lines.append("En curso: nada.")
     else:
         lines.append(f"En curso ({len(tasks)}):")
-        for t in tasks[:MAX_TASKS]:
+        for t in tasks[:shown]:
             who = ", ".join(t.get("assignees") or []) or "sin responsable"
-            line = f"- {t.get('ref') or '#' + str(t.get('seq'))} {t.get('title', '')} — {who}"
+            line = f"- {t.get('ref') or '#' + str(t.get('seq'))} {cut(t.get('title'), TITLE_CHARS)} — {who}"
             if t.get("handoff"):
-                first = t["handoff"].strip().splitlines()[0]
+                first = cut(t["handoff"].strip().splitlines()[0], HANDOFF_CHARS)
                 when = (t.get("handoffAt") or "")[:10]
                 line += f" · dónde quedó: {first} ({t.get('handoffBy', '')}, {when})"
             lines.append(line)
-        if len(tasks) > MAX_TASKS:
-            lines.append(f"… y {len(tasks) - MAX_TASKS} más (get_context).")
+        if len(tasks) > shown:
+            lines.append(f"… y {len(tasks) - shown} más (get_context).")
     # Las que cac vio salir enteras en una release: la sesión las cierra
     # (command-and-control-295). cac no las mueve.
-    shipped = [t for t in tasks if t.get("shipped")]
-    if shipped:
+    done = [t for t in tasks if t.get("shipped")]
+    if done:
         lines.append("Ya salieron (ciérralas con status done y un comentario):")
-        for t in shipped:
+        for t in done[:MAX_TRAPS]:
             lines.append(f"- {t.get('ref') or '#' + str(t.get('seq'))} · {t['shipped'].get('tag', '')}")
     traps = data.get("openIncidents") or []
     if traps:
         lines.append(f"Trampas abiertas ({len(traps)}):")
         for i in traps[:MAX_TRAPS]:
             where = ", ".join([s.get("name", "") for s in i.get("servers") or []] + list(i.get("areas") or []))
-            line = f"- {where or 'sin servidor'} · {i.get('title', '')} ({i.get('id')})"
+            line = f"- {where or 'sin servidor'} · {cut(i.get('title'), HANDOFF_CHARS)} ({i.get('id')})"
             if i.get("shipped"):
                 line += f" · arreglo publicado en {i['shipped'].get('tag', '')}"
             lines.append(line)
+    lines.append(SKILLS_LINE)
     lines.append(
         "Para el mapa entero: get_context sin argumentos. Para una pregunta: search con expand. "
         "Antes de tocar un servidor o un área: list_incidents. Lo que te muerda: record_incident. "
@@ -123,20 +181,27 @@ def summary(data, repo):
     return "\n".join(lines)
 
 
+def no_context(reason):
+    return f"cac · sin contexto: {reason}. {HOW_TO_LINK}"
+
+
 def main():
     inp = read_input()
     if shadowed(inp):
         return
     mark_session_start(inp.get("session_id") or "")
-    root, repo = repo_of(inp.get("cwd") or os.getcwd())
-    if not repo:
-        return
     cfg = cac_config()
     if not cfg:
+        print("cac · sin contexto: no encuentro CAC_URL y CAC_TOKEN del MCP de cac en .claude.json.")
         return
-    data = api(cfg, "/api/v1/context?repo=" + repo.replace("/", "%2F") + "&only=tree,inProgress")
+    at = place(inp.get("cwd") or os.getcwd())
+    found = context_for(cfg, at, "tree,inProgress")
+    data = found.get("data")
     if not data:
+        print(no_context(found["failure"]))
         return
+    link = found["link"] or {}
+    linked = link.get("folder") or link.get("repo") or ""
     # Lo que sigue abierto y puede morder, del espacio. Un extra: si falla, la
     # sesión arranca sin ello.
     sp = (data.get("space") or {}).get("id")
@@ -144,7 +209,7 @@ def main():
         inc = api(cfg, f"/api/v1/incidents/?spaceId={sp}&status=open&limit={MAX_TRAPS + 1}")
         if inc:
             data["openIncidents"] = inc.get("incidents") or []
-    print(summary(data, repo), flush=True)
+    print(summary(data, at["repo"], linked), flush=True)
     line = brief_line(data)
     if line:
         print(line, flush=True)

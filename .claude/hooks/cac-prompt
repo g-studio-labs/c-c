@@ -13,7 +13,7 @@ tocar pixel-vps no los iba a encontrar sin saber que estaban ahí
 
 Determinista y barato a propósito: sin modelo y sin buscar por significado.
 El vocabulario son los nombres de servidores y áreas que **tienen** incidentes
-en la org del repo, se pide a cac una vez cada `VOCAB_TTL` segundos y se
+en la org del espacio, se pide a cac una vez cada `VOCAB_TTL` segundos y se
 compara en local. Lo que imprime entra en el contexto; si no casa nada, no
 imprime nada. Ante cualquier fallo, calla.
 
@@ -44,10 +44,9 @@ from cac_hooks import (  # noqa: E402
     load_seen,
     read_input,
     report_shown,
-    repo_of,
-    repo_org,
     save_seen,
     shadowed,
+    space_org,
 )
 
 MAX_LINES = 8
@@ -177,14 +176,14 @@ def main():
     session = inp.get("session_id") or ""
     seen = load_seen(session)
     out, shown, targets = [], [], []
-    _, repo = repo_of(inp.get("cwd") or os.getcwd())
-    tasks = in_progress(cfg, repo)
+    cwd = inp.get("cwd") or os.getcwd()
+    tasks = in_progress(cfg, cwd)
     if tasks:
         lines, ids, refs = task_lines_for(prompt, tasks, seen)
         out += lines
         shown += ids
         targets += refs
-    found = incidents(cfg, repo_org(cfg, repo))
+    found = incidents(cfg, space_org(cfg, cwd))
     if found:
         lines, ids = lines_for(prompt, found, seen)
         out += lines

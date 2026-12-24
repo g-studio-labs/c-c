@@ -29,12 +29,13 @@ from cac_hooks import (  # noqa: E402
     guards_for,
     incidents,
     load_seen,
+    local_link,
+    place,
     read_input,
     report_shown,
-    repo_of,
-    repo_org,
     save_seen,
     shadowed,
+    space_org,
 )
 
 MAX_LINES = 5
@@ -47,7 +48,16 @@ def main():
     path = (inp.get("tool_input") or {}).get("file_path") or ""
     if not path:
         return
-    root, repo = repo_of(inp.get("cwd") or os.path.dirname(path) or os.getcwd())
+    cwd = inp.get("cwd") or os.path.dirname(path) or os.getcwd()
+    at = place(cwd)
+    if not at["root"]:
+        # La sesión está en una carpeta que no es un repo: manda el fichero.
+        cwd = os.path.dirname(path) or cwd
+        at = place(cwd)
+    root = at["root"]
+    if not root:
+        link, _, _ = local_link(at)
+        root = (link or {}).get("folder") or ""
     if not root:
         return
     path = os.path.realpath(path)
@@ -60,7 +70,7 @@ def main():
         return
     session = inp.get("session_id") or ""
     seen = load_seen(session)
-    found = [i for i in incidents(cfg, repo_org(cfg, repo)) if i.get("id") not in seen]
+    found = [i for i in incidents(cfg, space_org(cfg, cwd)) if i.get("id") not in seen]
     if not found:
         return
     c = guard_candidates(rel)
