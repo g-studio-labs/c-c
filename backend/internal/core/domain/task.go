@@ -1397,6 +1397,9 @@ type TaskDetail struct {
 	OutboundMessages []OutboundMessage `json:"outboundMessages,omitempty"`
 	// Links: the typed links to pages and sections (see TaskDocLink).
 	Links []TaskDocLink `json:"links,omitempty"`
+	// RequirementsWithoutText counts the linked requirements whose text did
+	// not fit under RequirementTextTotalMax.
+	RequirementsWithoutText int `json:"requirementsWithoutText,omitempty"`
 }
 
 // TaskDocPage is a live-resolved documentation page linked from a task.

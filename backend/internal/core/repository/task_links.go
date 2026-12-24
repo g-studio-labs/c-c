@@ -41,6 +41,9 @@ type linkTarget struct {
 	Level             int
 	Hash              string
 	Removed           bool
+	// Text is a section's content, already clipped to the per-requirement cap.
+	Text    string
+	Clipped bool
 }
 
 func contentHash(s string) string {
@@ -66,8 +69,9 @@ func parseBody(body string) *parsedBody {
 	return &parsedBody{parsed: domain.SplitSections(body), lines: strings.Split(body, "\n")}
 }
 
-// pageHashes remembers the section hashes of a page version (its id and
-// BodyHash), so opening a task does not load and parse the same pages again.
+// pageHashes remembers the sections of a page version (its id and BodyHash), so
+// opening a task does not load and parse the same pages again, and costs the
+// same number of queries with one link as with hundreds.
 var pageHashes = struct {
 	sync.Mutex
 	byVersion map[string]map[int]sectionHash
@@ -75,14 +79,19 @@ var pageHashes = struct {
 
 const pageHashesMax = 2000
 
-type sectionHash struct{ heading, hash string }
+type sectionHash struct {
+	heading, hash, text string
+	clipped             bool
+}
 
 func hashSections(body string) map[int]sectionHash {
 	b := parseBody(body)
 	out := make(map[int]sectionHash, len(b.parsed))
 	for i, p := range b.parsed {
 		content, _ := sectionContent(b.lines, p)
-		out[i] = sectionHash{heading: p.Heading, hash: contentHash(content)}
+		text, _, clipped := domain.ClipRunes(strings.TrimSpace(content), domain.RequirementTextMax)
+		// Cloned: a slice of the body would keep the whole page in the cache.
+		out[i] = sectionHash{heading: p.Heading, hash: contentHash(content), text: strings.Clone(text), clipped: clipped}
 	}
 	return out
 }
@@ -236,7 +245,7 @@ func (r *TaskRepository) targets(orgID string, pageIDs, sectionIDs []string) (ma
 		if !t.Removed {
 			h, ok := current[s.Ordinal]
 			t.Removed = !ok || h.heading != s.Heading
-			t.Hash = h.hash
+			t.Hash, t.Text, t.Clipped = h.hash, h.text, h.clipped
 		}
 		out[s.ID] = t
 	}
@@ -390,15 +399,13 @@ func (r *TaskRepository) TaskLinks(task *domain.Task) ([]domain.TaskDocLink, err
 		}
 		out = append(out, link)
 	}
-	if err := r.addRequirementText(task.OrgID, out); err != nil {
-		return nil, err
-	}
+	addRequirementText(out, targets)
 	return out, nil
 }
 
 // addRequirementText puts the text of each required section on its link, the
 // ones that changed first, until the caps are spent.
-func (r *TaskRepository) addRequirementText(orgID string, links []domain.TaskDocLink) error {
+func addRequirementText(links []domain.TaskDocLink, targets map[string]linkTarget) {
 	var wanted []int
 	for i, l := range links {
 		if l.Rel == domain.RelSatisfies && l.SectionID != "" && !l.Removed {
@@ -406,47 +413,17 @@ func (r *TaskRepository) addRequirementText(orgID string, links []domain.TaskDoc
 		}
 	}
 	sort.SliceStable(wanted, func(i, j int) bool { return links[wanted[i]].Changed && !links[wanted[j]].Changed })
-	bodies := map[string]*parsedBody{}
 	left := domain.RequirementTextTotalMax
 	for _, i := range wanted {
 		if left == 0 {
 			links[i].TextTruncated = true
 			continue
 		}
-		var s domain.DocSection
-		if err := r.db.Select("doc_id, tab, page_id, ordinal").
-			Where("id = ? AND org_id = ?", links[i].SectionID, orgID).Take(&s).Error; err != nil {
-			return err
-		}
-		key := s.DocID + "/" + string(s.Tab)
-		if s.PageID != nil {
-			key = *s.PageID
-		}
-		b := bodies[key]
-		if b == nil {
-			var body string
-			q := r.db.Table("doc_tabs").Where("doc_id = ? AND key = ?", s.DocID, s.Tab)
-			if s.PageID != nil {
-				q = r.db.Table("doc_pages").Where("id = ? AND org_id = ?", *s.PageID, orgID)
-			}
-			if err := q.Select("body").Scan(&body).Error; err != nil {
-				return err
-			}
-			b = parseBody(body)
-			bodies[key] = b
-		}
-		if s.Ordinal >= len(b.parsed) {
-			continue
-		}
-		content, _ := sectionContent(b.lines, b.parsed[s.Ordinal])
-		text, total, cut := domain.ClipRunes(strings.TrimSpace(content), min(left, domain.RequirementTextMax))
-		links[i].Text, links[i].TextTruncated = text, cut
-		if cut {
-			total = len([]rune(text))
-		}
-		left -= total
+		t := targets[links[i].SectionID]
+		text, _, cut := domain.ClipRunes(t.Text, left)
+		links[i].Text, links[i].TextTruncated = text, cut || t.Clipped
+		left -= len([]rune(text))
 	}
-	return nil
 }
 
 // RequirementCounts: per task, how many requirements it links itself and how

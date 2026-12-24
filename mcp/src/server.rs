@@ -13417,7 +13417,8 @@ mod tests {
                     { "id": "l1", "rel": "satisfies", "sectionId": "s1", "pageId": "p1", "ownerKind": "space", "ownerId": "sp1", "text": "Old rule", "textTruncated": false, "changed": false },
                     { "id": "l2", "rel": "satisfies", "sectionId": "s2", "pageId": "p1", "ownerKind": "space", "ownerId": "sp1", "text": "New rule", "textTruncated": true, "changed": true },
                     { "id": "l3", "rel": "satisfies", "pageId": "p2", "changed": false },
-                    { "id": "l4", "rel": "planned_in", "pageId": "p3" }
+                    { "id": "l4", "rel": "planned_in", "pageId": "p3" },
+                    { "id": "l5", "rel": "satisfies", "sectionId": "s5", "textTruncated": true, "changed": false }
                 ]
             })
         });
@@ -13428,6 +13429,8 @@ mod tests {
         assert_eq!(items[0]["id"], "l2");
         assert_eq!(items[0]["readTheRest"]["tool"], "get_doc_page");
         assert!(out["requirements"]["changed"].is_string() && out["requirements"]["hint"].is_string());
+        assert!(out["requirements"]["withoutText"].as_str().unwrap().starts_with("1 more"));
+        assert_eq!(out["links"][4]["textTruncated"], true);
         assert!(out["links"][0].get("text").is_none(), "the text is said once");
     }
 

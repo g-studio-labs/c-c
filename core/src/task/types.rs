@@ -594,6 +594,9 @@ pub struct TaskDetail {
     /// Typed links to pages and sections (command-and-control-764).
     #[serde(default, deserialize_with = "or_empty", skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<TaskDocLink>,
+    /// Linked requirements whose text did not fit under the total cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requirements_without_text: Option<u32>,
 }
 
 /// One typed link of a task. `rel` is `satisfies`, `planned_in` or `documents`.

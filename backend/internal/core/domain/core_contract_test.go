@@ -528,6 +528,7 @@ func fullTaskDetail(day time.Time) TaskDetail {
 			PageID: "pg1", Title: "Architecture", OwnerKind: "space", OwnerID: "sp1",
 			Path: "Command and control", URL: "/tasks?doc=space:sp1&page=pg1",
 		}},
+		RequirementsWithoutText: 1,
 		Links: []TaskDocLink{{
 			ID: "l1", Rel: RelSatisfies, PageID: "pg1", SectionID: "sec1", OwnerKind: "space", OwnerID: "sp1",
 			Title: "Time clock requirements", Heading: "Overtime", Text: "Over 8 hours is paid double.",

@@ -121,11 +121,18 @@ pub(crate) fn surface_requirements(d: &mut Value) {
     };
     let mut items = vec![];
     let mut whole_page = false;
+    let mut without_text = 0;
     for link in links.iter_mut().filter(|l| l["rel"] == "satisfies") {
         let mut item = link.clone();
         let Some(fields) = item.as_object_mut() else { continue };
         for noise in ["rel", "linkedHash", "linkedAt", "ownerKind", "ownerId", "path"] {
             fields.shift_remove(noise);
+        }
+        // Over the total cap: counted, and left in `links`, so that hundreds
+        // of links are not said twice.
+        if link["textTruncated"] == true && link.get("text").is_none() && link["changed"] != true {
+            without_text += 1;
+            continue;
         }
         if link.get("sectionId").is_none() {
             whole_page = true;
@@ -143,7 +150,7 @@ pub(crate) fn surface_requirements(d: &mut Value) {
             l.shift_remove("textTruncated");
         }
     }
-    if items.is_empty() {
+    if items.is_empty() && without_text == 0 {
         return;
     }
     items.sort_by_key(|i| i["changed"] != true);
@@ -153,10 +160,14 @@ pub(crate) fn surface_requirements(d: &mut Value) {
         block.insert("changed".into(), json!("A requirement changed since it was linked: read it again before going on, then pass its id in update_task reviewLinks."));
     }
     block.insert("items".into(), Value::Array(items));
+    if without_text > 0 {
+        block.insert("withoutText".into(), json!(format!("{without_text} more requirements did not fit here: they are in links[] with textTruncated; read each section with get_doc_page or get_doc.")));
+    }
     if whole_page {
         block.insert("hint".into(), json!("A whole page is linked, so its text does not come here: link the section (links[].section)."));
     }
     let Some(detail) = d.as_object_mut() else { return };
+    detail.shift_remove("requirementsWithoutText");
     let rest = std::mem::take(detail);
     detail.insert("requirements".into(), Value::Object(block));
     detail.extend(rest);

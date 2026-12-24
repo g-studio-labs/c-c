@@ -420,5 +420,6 @@
       "fromTaskId": "t0",
       "fromTaskRef": "command-and-control-1"
     }
-  ]
+  ],
+  "requirementsWithoutText": 1
 }

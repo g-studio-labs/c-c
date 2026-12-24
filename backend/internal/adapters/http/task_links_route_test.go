@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -308,54 +309,72 @@ func TestTypedTaskLinks(t *testing.T) {
 }
 
 // A task with 200 links opens in at most twice the time it took without them.
+// What a task with many links costs is checked without a clock: as many queries
+// as with one link, and no more text than the caps allow.
 func TestTaskDetailWithTwoHundredLinks(t *testing.T) {
 	r := newLinkRig(t)
 	task := r.task("Big deliverable", nil)
 	for i := range 20 {
 		var body strings.Builder
 		for j := range 10 {
-			fmt.Fprintf(&body, "## Rule %d\n\n%s\n\n", j, strings.Repeat("Some requirement text. ", 30))
+			// The first section is short, so the budget is not spent on the first links.
+			fmt.Fprintf(&body, "## Rule %d\n\n%s\n\n", j, strings.Repeat("Some requirement text. ", 1+j*20))
 		}
 		r.page(fmt.Sprintf("Requirements %d", i), body.String())
 	}
-	// "Today" is a task in use, not an empty one: a description and a thread.
-	r.db.Model(task).Update("description", strings.Repeat("What has to be done. ", 100))
-	for range 30 {
-		if code, out := r.call(http.MethodPost, "/api/v1/tasks/"+task.ID+"/comments", r.member,
-			`{"body":"`+strings.Repeat("What was found. ", 40)+`"}`); code >= 300 {
-			t.Fatalf("comment → %d: %s", code, out)
-		}
-	}
 	var ids []string
-	r.db.Model(&domain.DocSection{}).Where("org_id = ?", r.org).Pluck("id", &ids)
-	measure := func() time.Duration {
-		best := time.Duration(1<<63 - 1)
-		for range 60 {
-			start := time.Now()
-			// The request only: decoding in this test is not the server's time.
-			r.call(http.MethodGet, "/api/v1/tasks/"+task.ID, r.member, "")
-			best = min(best, time.Since(start))
+	r.db.Model(&domain.DocSection{}).Where("org_id = ?", r.org).Order("page_id, ordinal").Pluck("id", &ids)
+
+	var queries atomic.Int64
+	count := func(*gorm.DB) { queries.Add(1) }
+	for _, err := range []error{
+		r.db.Callback().Query().After("gorm:query").Register("count_query", count),
+		r.db.Callback().Row().After("gorm:row").Register("count_row", count),
+		r.db.Callback().Raw().After("gorm:raw").Register("count_raw", count),
+	} {
+		if err != nil {
+			t.Fatal(err)
 		}
-		return best
 	}
-	before := measure()
-	for _, id := range ids {
+	open := func() int64 {
+		r.links(task) // warms the section cache
+		queries.Store(0)
+		r.links(task)
+		return queries.Load()
+	}
+
+	r.put(task, `{"rel":"satisfies","sectionId":"`+ids[0]+`"}`)
+	one := open()
+	for _, id := range ids[1:] {
 		r.put(task, `{"rel":"satisfies","sectionId":"`+id+`"}`)
 	}
-	// Minimums of a few milliseconds are noisy on a shared machine.
-	after := measure()
-	for range 3 {
-		if after <= 2*before {
-			break
+	if many := open(); one == 0 || many != one {
+		t.Errorf("queries: %d with one link, %d with 200", one, many)
+	}
+
+	code, out := r.call(http.MethodGet, "/api/v1/tasks/"+task.ID, r.member, "")
+	var got struct {
+		Data domain.TaskDetail `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil || code != http.StatusOK {
+		t.Fatalf("get → %d: %v", code, err)
+	}
+	total, without := 0, 0
+	for _, l := range got.Data.Links {
+		n := len([]rune(l.Text))
+		total += n
+		if n == 0 {
+			without++
 		}
-		after = min(after, measure())
+		if n > domain.RequirementTextMax {
+			t.Errorf("%s: %d characters", l.Heading, n)
+		}
 	}
-	if n := len(r.links(task)); n != 200 {
-		t.Fatalf("links: %d", n)
+	if len(got.Data.Links) != 200 || total != domain.RequirementTextTotalMax {
+		t.Errorf("%d links, %d characters", len(got.Data.Links), total)
 	}
-	t.Logf("get task: %v without links, %v with 200", before, after)
-	if after > 2*before {
-		t.Errorf("with 200 links it takes %v, more than twice %v", after, before)
+	if without == 0 || got.Data.RequirementsWithoutText != without {
+		t.Errorf("%d without text, the answer says %d", without, got.Data.RequirementsWithoutText)
 	}
 }
 
