@@ -7,7 +7,11 @@
 //! página, y el canal por el que le llega la salida.
 
 use cac_mcp::ansible::{self as engine, AnsibleEvent, AnsibleTools, InventoryHost, Manifest, PlanGaps, RunSpec, StartedRun};
+use cac_mcp::package;
 use tauri::ipc::Channel;
+use tauri::State;
+
+use crate::core_bridge::CoreSlot;
 
 pub use engine::close_all;
 
@@ -23,6 +27,37 @@ fn to_window(on_event: Channel<AnsibleEvent>) -> engine::Sink {
 #[tauri::command]
 pub fn ansible_plan_gaps(project_dir: String, playbook_id: String, effective: serde_json::Value) -> Result<PlanGaps, String> {
     engine::ansible_plan_gaps(project_dir, playbook_id, effective)
+}
+
+/// Lo que declara la versión fijada de un paquete, para pintar su formulario.
+#[tauri::command]
+pub async fn package_manifest(slot: State<'_, CoreSlot>, org_id: String, package_id: String, seq: i64, hash: String) -> Result<Manifest, String> {
+    let core = slot.get()?.clone();
+    let version = core.download_package(&org_id, &package_id, seq).await.map_err(|e| e.to_string())?;
+    let files: Vec<package::Entry> = serde_json::from_value(version.files).map_err(|e| format!("the package's file list: {e}"))?;
+    tauri::async_runtime::spawn_blocking(move || package::read_manifest(&files, &hash, &version.archive)).await.map_err(|e| e.to_string())?
+}
+
+/// Qué le falta a la config para un playbook de ese manifiesto.
+#[tauri::command]
+pub fn package_plan_gaps(manifest: Manifest, playbook_id: String, effective: serde_json::Value) -> Result<PlanGaps, String> {
+    engine::manifest_gaps(&manifest, &playbook_id, &effective)
+}
+
+/// Deja en esta máquina la copia comprobada de una versión de un paquete, con
+/// sus dependencias, y contesta su carpeta. La baja Rust porque es binaria.
+#[tauri::command]
+pub async fn package_prepare(slot: State<'_, CoreSlot>, org_id: String, package_id: String, seq: i64, hash: String) -> Result<String, String> {
+    let core = slot.get()?.clone();
+    let version = core.download_package(&org_id, &package_id, seq).await.map_err(|e| e.to_string())?;
+    let files: Vec<package::Entry> = serde_json::from_value(version.files).map_err(|e| format!("the package's file list: {e}"))?;
+    tauri::async_runtime::spawn_blocking(move || package::prepare(&files, &hash, &version.archive)).await.map_err(|e| e.to_string())?
+}
+
+/// Borra la copia. Fuera del hilo de la ventana: es un árbol entero con su venv.
+#[tauri::command]
+pub async fn package_release(dir: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || package::release(&dir)).await.map_err(|e| e.to_string())
 }
 
 /// Corre un playbook con la config de cac de un servidor; con `check`, sólo

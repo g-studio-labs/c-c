@@ -141,6 +141,7 @@ export function VarInput({
   onChange,
   readOnly,
   idPrefix,
+  described,
 }: {
   field: VarField;
   value: unknown;
@@ -148,7 +149,10 @@ export function VarInput({
   onChange: (v: unknown) => void;
   readOnly?: boolean;
   idPrefix: string;
+  /** Con paquete nadie tiene el manifiesto a la vista: dice si es obligatoria y con qué nace. */
+  described?: boolean;
 }) {
+  const { t } = useT();
   const id = `${idPrefix}-${field.name}`;
   const list = field.list || Array.isArray(value);
   return (
@@ -170,6 +174,16 @@ export function VarInput({
         />
       )}
       {field.description && <p className="text-[11px] text-muted-foreground">{field.description}</p>}
+      {described && (
+        <p className="text-[11px] text-muted-foreground">
+          {[
+            t(field.required ? "common:serverConfig.required" : "common:serverConfig.optional"),
+            field.default !== undefined ? t("common:serverConfig.byDefault", { value: listPreview(field.default) }) : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      )}
     </div>
   );
 }

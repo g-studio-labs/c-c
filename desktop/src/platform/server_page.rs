@@ -24,12 +24,14 @@ pub(crate) struct Panels {
     pub secrets: Option<AnyElement>,
     pub provision: Option<AnyElement>,
     pub backups: Option<AnyElement>,
+    /// El desplazamiento del cuerpo, para la pestaña que necesite moverlo.
+    pub scroll: Option<ScrollHandle>,
     /// Las terminales de un swarm (uno de kubernetes no lleva SSH aquí).
     pub terminal: Option<Entity<super::terminal::TerminalPanel>>,
 }
 
 pub(crate) fn page(server: &Server, state: &PlatformState, agent_actions: Option<AnyElement>, panels: Panels, cx: &App) -> AnyElement {
-    let Panels { services, stats, k8s, deploy, secrets, provision, backups, terminal } = panels;
+    let Panels { services, stats, k8s, deploy, secrets, provision, backups, scroll, terminal } = panels;
     // Maximizada, la terminal se queda con todo el alto.
     let hidden = terminal.as_ref().is_some_and(|terminal| terminal.read(cx).maximized());
     let theme = cx.theme();
@@ -50,6 +52,7 @@ pub(crate) fn page(server: &Server, state: &PlatformState, agent_actions: Option
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .when_some(scroll, |body, scroll| body.track_scroll(&scroll))
                 .p_4()
                 .test_support()
                 .child(match state.tab {

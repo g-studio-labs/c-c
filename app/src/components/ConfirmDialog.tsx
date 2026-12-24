@@ -18,6 +18,8 @@ export interface ConfirmOptions {
   confirmText?: string;
   cancelText?: string;
   destructive?: boolean;
+  /** Para lo que no tiene vuelta: Enter cancela en vez de confirmar. */
+  focusCancel?: boolean;
 }
 
 type ConfirmFn = (opts: ConfirmOptions) => Promise<boolean>;
@@ -83,13 +85,13 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
             )}
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => settle(false)}>
+            <Button variant="outline" onClick={() => settle(false)} autoFocus={opts.focusCancel}>
               {opts.cancelText ?? t("common:action.cancel")}
             </Button>
             <Button
               variant={opts.destructive ? "destructive" : "default"}
               onClick={() => settle(true)}
-              autoFocus
+              autoFocus={!opts.focusCancel}
             >
               {opts.confirmText ?? t("common:action.confirm")}
             </Button>

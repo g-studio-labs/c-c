@@ -698,6 +698,82 @@ pub fn install_dependencies(project: &Path) -> Result<(), String> {
     Ok(())
 }
 
+// ─── Desde las apps ───────────────────────────────────────────────────────────
+
+/// La copia comprobada de una versión: la lista tiene que dar el hash fijado, y
+/// lo extraído ser la lista y nada más.
+pub fn open(files: &[Entry], hash: &str, archive: &[u8]) -> Result<Workspace, String> {
+    if hash.is_empty() || package_hash(files) != hash {
+        return Err("the package's file list does not match the hash the config pins: nothing runs".into());
+    }
+    let workspace = Workspace::create()?;
+    let dir = workspace.project();
+    extract(archive, &dir)?;
+    verify(&dir, files)?;
+    if count_entries(&dir)? != files.len() {
+        return Err("the package carries files its list does not name: nothing runs".into());
+    }
+    Ok(workspace)
+}
+
+fn count_entries(dir: &Path) -> Result<usize, String> {
+    let mut n = 0;
+    for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if entry.file_type().map_err(|e| e.to_string())?.is_dir() {
+            n += count_entries(&entry.path())?;
+        } else {
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
+/// Las copias que una app tiene preparadas, por su carpeta. La app corre varios
+/// pasos sobre la misma (huecos, ensayo, verificación) y la suelta al acabar.
+static PREPARED: std::sync::Mutex<BTreeMap<PathBuf, (Workspace, Vec<Entry>)>> = std::sync::Mutex::new(BTreeMap::new());
+
+fn prepared() -> std::sync::MutexGuard<'static, BTreeMap<PathBuf, (Workspace, Vec<Entry>)>> {
+    PREPARED.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// El manifiesto de una versión, para saber qué variables pide: comprueba lo
+/// bajado, no instala nada y no deja copia.
+pub fn read_manifest(files: &[Entry], hash: &str, archive: &[u8]) -> Result<crate::ansible::Manifest, String> {
+    let workspace = open(files, hash, archive)?;
+    crate::ansible::require_manifest(&workspace.project().to_string_lossy())
+}
+
+/// Deja una versión lista para correr y contesta su carpeta.
+pub fn prepare(files: &[Entry], hash: &str, archive: &[u8]) -> Result<String, String> {
+    if cfg!(windows) {
+        return Err("Ansible doesn't run on Windows".into());
+    }
+    prepare_with(files, hash, archive, install_dependencies)
+}
+
+fn prepare_with(files: &[Entry], hash: &str, archive: &[u8], install: impl FnOnce(&Path) -> Result<(), String>) -> Result<String, String> {
+    let workspace = open(files, hash, archive)?;
+    let dir = workspace.project();
+    install(&dir)?;
+    prepared().insert(dir.clone(), (workspace, files.to_vec()));
+    Ok(dir.to_string_lossy().into_owned())
+}
+
+/// Borra la copia.
+pub fn release(dir: &str) {
+    prepared().remove(Path::new(dir));
+}
+
+/// Justo antes de correr: si `dir` es una copia preparada, sigue siendo la
+/// versión. `false`: es una carpeta cualquiera.
+pub fn check_prepared(dir: &str) -> Result<bool, String> {
+    match prepared().get(Path::new(dir)) {
+        Some((_, files)) => verify(Path::new(dir), files).map(|()| true),
+        None => Ok(false),
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod fixtures;
 #[cfg(test)]

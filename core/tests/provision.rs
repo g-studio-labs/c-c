@@ -495,6 +495,8 @@ async fn missing_playbook_re_reads_manifest_and_errors_separately_from_risk_chan
         "version": 2,
         "playbooks": [{ "id": "swarm", "file": "swarm.yml", "name": "Swarm", "risk": "destructive" }]
     }));
+    // La config aprobada se lee antes de mirar la carpeta: dice si es de un paquete.
+    get("/api/v1/servers/s/config/effective").respond_with(ok(effective())).mount(&rig.server).await;
     let err = rig.core.platform().run_grant(engine.clone(), "r5").await.unwrap_err();
     assert_eq!(
         err,

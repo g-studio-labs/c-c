@@ -740,6 +740,10 @@ pub fn plan_run(
             vars.insert(k.clone(), v.clone());
         }
     }
+    // El valor en claro de una secreta no se usa: sólo cuenta su referencia.
+    for v in pb.vars.iter().filter(|v| v.secret || v.from.is_some()) {
+        vars.remove(&v.name);
+    }
     // Una lista que llegó como texto (una sola llave pegada en el JSON, o por
     // MCP) se vuelve lista: una por línea.
     for v in pb.vars.iter().filter(|v| v.kind.as_deref() == Some(VAR_KIND_LIST)) {
@@ -753,6 +757,17 @@ pub fn plan_run(
     let mut gaps = PlanGaps::default();
     let mut run_vars = Vec::new();
     for v in &pb.vars {
+        // Una secreta sin `from` no se escribe en la config: se lee de la
+        // referencia guardada con su nombre en mayúsculas.
+        if v.secret && v.from.is_none() {
+            let name = v.name.to_uppercase();
+            match ref_of(&name) {
+                Some(r) => run_vars.push(RunVar { name: v.name.clone(), value: None, from: Some(r), secret: true }),
+                None if v.required => gaps.secrets.push(name),
+                None => {}
+            }
+            continue;
+        }
         match &v.from {
             Some(name) => match ref_of(name) {
                 Some(r) => run_vars.push(RunVar { name: v.name.clone(), value: None, from: Some(r), secret: true }),
@@ -805,6 +820,12 @@ pub fn ansible_plan_gaps(project_dir: String, playbook_id: String, effective: se
     Ok(plan_run(&project_dir, &manifest, &playbook_id, &effective)?.1)
 }
 
+/// Lo mismo, con el manifiesto ya leído: el de la versión fijada de un
+/// paquete, que todavía no tiene copia en disco.
+pub fn manifest_gaps(manifest: &Manifest, playbook_id: &str, effective: &serde_json::Value) -> Result<PlanGaps, String> {
+    Ok(plan_run("", manifest, playbook_id, effective)?.1)
+}
+
 /// Corre un playbook con la config de cac de un servidor. Devuelve el id con
 /// el que se cancela y los nombres de las variables (para el registro).
 #[derive(Serialize)]
@@ -822,7 +843,12 @@ pub fn ansible_run_with_config(
     check: Option<bool>,
     on_event: Sink,
 ) -> Result<StartedRun, String> {
-    let manifest = ansible_manifest(project_dir.clone())?;
+    let mut manifest = ansible_manifest(project_dir.clone())?;
+    // La copia de un paquete se comprueba antes de cada corrida, y corre con
+    // su venv: nunca con el Ansible del sistema.
+    if crate::package::check_prepared(&project_dir)? {
+        manifest.venv = Some(crate::package::VENV.into());
+    }
     let (mut spec, gaps) = plan_run(&project_dir, &manifest, &playbook_id, &effective)?;
     gaps.check()?;
     // El ensayo del protocolo (`--check --diff`): la app lo corre antes de

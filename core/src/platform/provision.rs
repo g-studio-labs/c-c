@@ -13,6 +13,8 @@
 //! ordenadas: así cruzan UniFFI, y una config sin tocar no parece cambiada
 //! porque Postgres devuelva sus claves en otro orden.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
@@ -185,6 +187,55 @@ pub struct EffectiveConfig {
     #[serde(deserialize_with = "null_vec")]
     pub missing: Vec<String>,
     pub connection: ServerConnection,
+    /// El paquete fijado; sin él los playbooks salen de una carpeta.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package: Option<PinnedPackage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(default)]
+pub struct PinnedPackage {
+    pub id: String,
+    pub name: String,
+    pub seq: i64,
+    pub hash: String,
+}
+
+/// Lo que se elige de una versión de un paquete, sacado de su manifiesto.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(default)]
+pub struct PackagePlaybook {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub risk: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(default)]
+pub struct PackageVersion {
+    pub seq: i64,
+    pub hash: String,
+    /// `mcp`: la publicó un agente o una terminal, no una persona.
+    pub source: String,
+    pub note: String,
+    #[serde(deserialize_with = "null_vec")]
+    pub playbooks: Vec<PackagePlaybook>,
+}
+
+/// Un paquete de la organización. La lista trae `current`; uno solo, sus `versions`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(default)]
+pub struct ProvisioningPackage {
+    pub id: String,
+    pub name: String,
+    pub current: Option<PackageVersion>,
+    #[serde(deserialize_with = "null_vec")]
+    pub versions: Vec<PackageVersion>,
 }
 
 impl EffectiveConfig {
@@ -361,6 +412,8 @@ pub struct ProvisioningRequest {
     pub risk: Risk,
     pub verify: String,
     pub rollback: String,
+    /// El paquete que se ensayó; vacío si fue desde una carpeta.
+    pub package_hash: String,
     pub config_seq: i64,
     pub reason: String,
     pub requested_by: String,
@@ -837,6 +890,58 @@ pub fn config_changed(body: &Value, current: Option<&ServerConfigVersion>) -> bo
     drafted != now
 }
 
+/// Lo que el texto trae con su valor y el paquete declara secreto. La regla es
+/// la del backend (`ExposedSecrets`) y se prueba con los mismos casos
+/// (`testdata/secret_vars.json`): sin mayúsculas ni separadores, contra el
+/// nombre y contra el `from`, a cualquier profundidad.
+pub fn exposed_secrets(manifest: &AnsibleManifest, vars_text: &str) -> Vec<String> {
+    let Ok(Value::Object(vars)) = serde_json::from_str::<Value>(vars_text) else { return Vec::new() };
+    let secret: HashSet<String> = manifest
+        .playbooks
+        .iter()
+        .flat_map(|p| &p.vars)
+        .filter(|v| v.secret || v.from.is_some())
+        .flat_map(|v| std::iter::once(&v.name).chain(v.from.as_ref()))
+        .filter(|name| !name.is_empty())
+        .map(|name| fold_name(name))
+        .collect();
+    let mut found = Vec::new();
+    for (key, value) in sorted(&vars) {
+        visit_secret(&secret, key, key, value, &mut found);
+    }
+    found
+}
+
+fn fold_name(name: &str) -> String {
+    name.to_lowercase().replace(['-', '_', '.'], "")
+}
+
+fn sorted(map: &serde_json::Map<String, Value>) -> Vec<(&String, &Value)> {
+    let mut entries: Vec<_> = map.iter().collect();
+    entries.sort_by(|a, b| a.0.cmp(b.0));
+    entries
+}
+
+fn visit_secret(secret: &HashSet<String>, top: &str, key: &str, value: &Value, found: &mut Vec<String>) {
+    if secret.contains(&fold_name(key)) && !value.is_null() && value.as_str() != Some("") {
+        let plain = (1..=64).contains(&key.len()) && !key.starts_with(|c: char| c.is_ascii_digit()) && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        let name = if key == top || plain { key } else { top }.to_string();
+        if !found.contains(&name) {
+            found.push(name);
+        }
+        return;
+    }
+    walk_secrets(secret, top, value, found);
+}
+
+fn walk_secrets(secret: &HashSet<String>, top: &str, value: &Value, found: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => sorted(map).into_iter().for_each(|(key, value)| visit_secret(secret, top, key, value, found)),
+        Value::Array(items) => items.iter().for_each(|item| walk_secrets(secret, top, item, found)),
+        _ => {}
+    }
+}
+
 /// Las filas, más una vacía por cada secreto que pide la plantilla y no está.
 pub fn with_required(rows: &[SecretRef], requires: &[String]) -> Vec<SecretRef> {
     let mut out = rows.to_vec();
@@ -924,6 +1029,19 @@ pub fn provision_permissions(role: &str, superadmin: bool) -> ProvisionPermissio
     ProvisionPermissions { edit_config: admin, decide: admin, run: admin || role == "member" }
 }
 
+/// Lo que declara la versión fijada: de ahí sale el formulario, y qué le falta
+/// a la config para cada playbook.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase", default)]
+pub struct DeclaredPackage {
+    pub hash: String,
+    pub config_seq: i64,
+    pub failed: bool,
+    pub manifest: Option<AnsibleManifest>,
+    pub gaps: std::collections::HashMap<String, PlanGaps>,
+}
+
 /// Provisioning del servidor abierto, desde que se miró su pestaña.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
@@ -937,6 +1055,11 @@ pub struct ProvisionState {
     /// Sin ella (un backend de antes, o un fallo), no se corre con config.
     pub effective: Option<EffectiveConfig>,
     pub templates: Vec<ServerTemplate>,
+    /// Los paquetes de la organización; `None` mientras no se han leído.
+    pub packages: Option<Vec<ProvisioningPackage>>,
+    pub packages_failed: bool,
+    /// El paquete que se mira, con sus versiones.
+    pub package: Option<ProvisioningPackage>,
     pub runs: Vec<ProvisionRun>,
     pub requests: Vec<ProvisioningRequest>,
     pub error: Option<String>,
@@ -946,6 +1069,7 @@ pub struct ProvisionState {
     pub limit: String,
     /// Lo leído de la carpeta con el motor de Ansible.
     pub project: Option<ProjectInfo>,
+    pub declared: Option<DeclaredPackage>,
 }
 
 impl ProvisionState {
@@ -956,6 +1080,37 @@ impl ProvisionState {
 
     pub fn request(&self, id: &str) -> Option<&ProvisioningRequest> {
         self.requests.iter().find(|r| r.id == id)
+    }
+
+    pub fn pinned(&self) -> Option<&PinnedPackage> {
+        self.effective.as_ref()?.package.as_ref()
+    }
+
+    /// Lo que le falta a la config con la que se aprobó un pedido, cuando es la
+    /// de ahora y sale de un paquete.
+    pub fn missing_for(&self, request: &ProvisioningRequest) -> Option<PlanGaps> {
+        let current = self.pinned().zip(self.effective.as_ref()).zip(self.declared.as_ref());
+        let ((pinned, effective), declared) = current?;
+        if declared.hash != pinned.hash || effective.config_seq != request.config_seq {
+            return None;
+        }
+        declared.gaps.get(&request.playbook).filter(|gaps| !gaps.vars.is_empty() || !gaps.secrets.is_empty()).cloned()
+    }
+
+    /// Los playbooks de la versión **fijada**, no de la más nueva.
+    pub fn package_playbooks(&self) -> &[PackagePlaybook] {
+        let Some(pinned) = self.pinned() else { return &[] };
+        self.package
+            .as_ref()
+            .filter(|package| package.id == pinned.id)
+            .and_then(|package| package.versions.iter().find(|version| version.seq == pinned.seq))
+            .map(|version| version.playbooks.as_slice())
+            .unwrap_or_default()
+    }
+
+    /// La versión con ese hash, entre las que se han leído.
+    pub fn package_version(&self, hash: &str) -> Option<&PackageVersion> {
+        self.package.as_ref()?.versions.iter().find(|version| version.hash == hash)
     }
 
     /// El playbook elegido, o el primero.
@@ -1059,6 +1214,9 @@ pub enum ProvisionError {
     /// Sin carpeta o sin manifiesto que leer.
     #[error("no-project")]
     NoProject,
+    /// Lo aprobado no es el paquete de la config con la que se aprobó.
+    #[error("approved-other-package")]
+    ApprovedOther,
     /// El servidor no tiene config en cac.
     #[error("no-config")]
     NoConfig,
@@ -1086,6 +1244,28 @@ pub enum ProvisionError {
     Api(#[from] ApiError),
 }
 
+/// Los rechazos del motor, que escribe en inglés, dichos a quien lee.
+fn engine_phrase(locale: Locale, message: &str) -> String {
+    let changed = ["is not what the package says", "carries files its list does not name", "does not match the hash"];
+    if changed.iter().any(|part| message.contains(part)) {
+        return text(locale, "common:provisionSource.copyChanged");
+    }
+    match message.strip_suffix(" is not a folder") {
+        Some(path) => text_with(locale, "common:provision.notAFolder", &[("path", path)]),
+        None => message.to_string(),
+    }
+}
+
+/// Lo que le falta a una config para correr, con sus nombres.
+pub fn missing_phrase(locale: Locale, vars: &[String], secrets: &[String]) -> String {
+    [("common:provision.missingVars", vars), ("common:provision.missingSecrets", secrets)]
+        .into_iter()
+        .filter(|(_, names)| !names.is_empty())
+        .map(|(key, names)| text_with(locale, key, &[("names", &names.join(", "))]))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Un fallo de Provisioning, dicho para quien lo lee.
 pub fn provision_phrase(locale: Locale, error: &ProvisionError, fallback_key: &str) -> String {
     match error {
@@ -1107,11 +1287,12 @@ pub fn provision_phrase(locale: Locale, error: &ProvisionError, fallback_key: &s
                 format!("{base} ({manifest_path})")
             }
         }
+        ProvisionError::ApprovedOther => text(locale, "common:provisionSource.approvedOther"),
         ProvisionError::RiskChanged(id) => text_with(locale, "common:provision.riskChanged", &[("playbook", id)]),
         ProvisionError::Cancelled => text(locale, "common:provision.rehearseCancelled"),
         ProvisionError::BadVars(lines) => text_with(locale, "common:provision.badVars", &[("lines", lines)]),
         ProvisionError::MissingVars(names) => text_with(locale, "common:provision.missingVars", &[("names", names)]),
-        ProvisionError::Engine(message) => message.clone(),
+        ProvisionError::Engine(message) => engine_phrase(locale, message),
         ProvisionError::Api(error) => error_phrase(locale, error, Some(fallback_key)),
     }
 }
@@ -1180,6 +1361,7 @@ impl Platform {
         let requests = tokio::spawn(async move { platform.reload_requests().await });
         let (config, templates) = (super::flatten(config.await), super::flatten(templates.await));
         let _ = (effective.await, runs.await, requests.await);
+        self.load_packages().await;
         let error = config.as_ref().err().or(templates.as_ref().err()).cloned();
         self.edit_provision(&server.id, |provision| {
             if let Ok(config) = config {
@@ -1199,6 +1381,56 @@ impl Platform {
         let answer = self.core.get::<Value>(&format!("/api/v1/servers/{}/config/effective", server.id)).await;
         let effective = answer.ok().filter(|value| value.get("connection").is_some()).and_then(|value| serde_json::from_value::<EffectiveConfig>(value).ok());
         self.edit_provision(&server.id, |provision| provision.effective = effective);
+    }
+
+    pub async fn load_packages(&self) {
+        let Some(server) = self.open() else { return };
+        let path = format!("/api/v1/organizations/{}/provisioning-packages", server.org_id);
+        let packages = self.core.get_list::<ProvisioningPackage>(&path).await;
+        self.edit_provision(&server.id, |provision| {
+            provision.packages_failed = packages.is_err();
+            if let Ok(packages) = packages {
+                provision.packages = Some(packages);
+            }
+        });
+        let pinned = self.state().provision.as_ref().and_then(|p| p.pinned().map(|pinned| pinned.id.clone()));
+        if let Some(id) = pinned {
+            self.open_package(&id).await;
+        }
+    }
+
+    /// Las versiones de un paquete, para elegir una.
+    pub async fn open_package(&self, package_id: &str) {
+        let Some(server) = self.open() else { return };
+        let path = format!("/api/v1/organizations/{}/provisioning-packages/{package_id}", server.org_id);
+        match self.core.get::<ProvisioningPackage>(&path).await {
+            Ok(package) => self.edit_provision(&server.id, |provision| provision.package = Some(package)),
+            Err(_) => self.edit_provision(&server.id, |provision| provision.packages_failed = true),
+        }
+    }
+
+    /// Fija una versión. Sólo viaja el paquete: el backend conserva lo demás.
+    pub async fn pin_package(&self, package_id: &str, seq: i64, note: &str) -> Result<(), ProvisionError> {
+        let server = self.admin_on_open()?;
+        self.put_config(&server, serde_json::json!({ "packageId": package_id, "packageSeq": seq, "note": note })).await
+    }
+
+    pub async fn unpin_package(&self, note: &str) -> Result<(), ProvisionError> {
+        let server = self.admin_on_open()?;
+        self.put_config(&server, serde_json::json!({ "packageId": "", "note": note })).await
+    }
+
+    /// Si la guía de esa pantalla ya le salió a quien mira, en esta máquina.
+    pub fn guide_seen(&self, guide: &str) -> bool {
+        self.core.inner.storage.get(&self.guide_key(guide)).is_some()
+    }
+
+    pub fn mark_guide_seen(&self, guide: &str) {
+        let _ = self.core.inner.storage.set(&self.guide_key(guide), "1");
+    }
+
+    fn guide_key(&self, guide: &str) -> String {
+        format!("guide-seen:{}:{guide}", self.me())
     }
 
     pub async fn reload_runs(&self) {
@@ -1614,5 +1846,22 @@ mod tests {
         let effective: EffectiveConfig = serde_json::from_value(serde_json::json!({ "configSeq": 4, "vars": { "x": 1 }, "opRefs": { "A": "op://v/i/a" }, "connection": { "name": "gstd", "host": "h", "sshPort": 22, "sshUser": "ops" } })).unwrap();
         let back: Value = serde_json::from_str(&effective.to_json()).unwrap();
         assert_eq!((back["vars"]["x"].clone(), back["opRefs"]["A"].clone(), back["connection"]["sshPort"].clone()), (serde_json::json!(1), serde_json::json!("op://v/i/a"), serde_json::json!(22)));
+    }
+}
+
+#[cfg(test)]
+mod secret_tests {
+    use super::{exposed_secrets, AnsibleManifest};
+    use serde_json::{json, Value};
+
+    /// La misma tabla que leen el backend y la app.
+    #[test]
+    fn exposed_secrets_answers_like_the_server() {
+        let table: Value = serde_json::from_str(include_str!("../../../backend/internal/core/domain/testdata/secret_vars.json")).unwrap();
+        let manifest: AnsibleManifest = serde_json::from_value(json!({ "version": 2, "playbooks": [{ "id": "p", "name": "P", "file": "p.yml", "vars": table["declared"] }] })).unwrap();
+        for case in table["cases"].as_array().unwrap() {
+            let want: Vec<String> = serde_json::from_value(case["want"].clone()).unwrap();
+            assert_eq!(exposed_secrets(&manifest, &case["vars"].to_string()), want, "{}", case["vars"]);
+        }
     }
 }

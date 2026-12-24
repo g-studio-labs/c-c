@@ -1,7 +1,9 @@
 package domain
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"errors"
 	"fmt"
 	"io"
@@ -366,5 +368,47 @@ func checkRequirements(entries map[string]*packageEntry, in *inspector) {
 		}
 	default:
 		unpinned(root.Line)
+	}
+}
+
+// SecretVars: los nombres que el manifiesto de una versión publicada declara
+// secretos, por `secret` o porque su valor sale de una referencia (`from`).
+func SecretVars(archive []byte) (SecretNames, error) {
+	gz, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		return nil, err
+	}
+	tr := tar.NewReader(gz)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil, errors.New("the package has no manifest")
+		}
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimPrefix(h.Name, "./") != PackageManifestFile {
+			continue
+		}
+		content, err := io.ReadAll(io.LimitReader(tr, maxManifestBytes))
+		if err != nil {
+			return nil, err
+		}
+		var manifest packageManifest
+		if err := decodeOneDocument(content, &manifest); err != nil {
+			return nil, err
+		}
+		names := SecretNames{}
+		for _, playbook := range manifest.Playbooks {
+			for _, v := range playbook.Vars {
+				if secret, _ := clientBool(v.Secret); secret || v.From != nil {
+					names.Add(v.Name)
+					if v.From != nil {
+						names.Add(*v.From)
+					}
+				}
+			}
+		}
+		return names, nil
 	}
 }
