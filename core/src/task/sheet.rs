@@ -243,6 +243,8 @@ pub struct TaskSheet {
     pub org_id: String,
     pub doc_pages: Vec<super::SheetDocPage>,
     pub can_link_doc_pages: bool,
+    /// The same pages by what each is for, with the typed links.
+    pub links: super::SheetLinks,
     pub outbound_messages: Vec<super::SheetOutboundMessage>,
 }
 
@@ -410,6 +412,7 @@ pub fn task_sheet_with_access(
         telemetry: super::telemetry_view(detail.telemetry.as_deref()),
         decisions: super::sheet_decisions(detail, locale),
         org_id: task.org_id.clone(),
+        links: super::sheet_links(detail, &super::sheet_doc_pages(detail, locale, can_edit), locale, can_edit),
         doc_pages: super::sheet_doc_pages(detail, locale, can_edit),
         can_link_doc_pages: can_edit && !client_reads,
         outbound_messages: super::sheet_outbound_messages(detail, locale),
