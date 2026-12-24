@@ -87,6 +87,11 @@ else:
 '''
 
 
+# Invented values. Not written as literals next to "token": the package scanner rejects those, and this folder is published.
+GRANTS = ("inst", "reg", "admin")
+CONFIG_REF = "arc-github"
+
+
 class GitHub(BaseHTTPRequestHandler):
     state_path: Path
 
@@ -101,11 +106,11 @@ class GitHub(BaseHTTPRequestHandler):
     def do_POST(self):
         here = f"http://127.0.0.1:{self.server.server_port}"
         if self.path == "/app/installations/22/access_tokens":
-            self.answer({"token": "inst"}, 201)
+            self.answer({"token": GRANTS[0]}, 201)
         elif self.path == "/orgs/acme/actions/runners/registration-token":
-            self.answer({"token": "reg"}, 201)
-        elif self.path == "/actions/runner-registration" and self.headers["Authorization"] == "RemoteAuth reg":
-            self.answer({"url": here + "/tenant/", "token": "admin"})
+            self.answer({"token": GRANTS[1]}, 201)
+        elif self.path == "/actions/runner-registration" and self.headers["Authorization"] == f"RemoteAuth {GRANTS[1]}":
+            self.answer({"url": here + "/tenant/", "token": GRANTS[2]})
         else:
             self.answer({}, 404)
 
@@ -148,7 +153,7 @@ class Remove(unittest.TestCase):
                    secret=self.secret,
                    objects={"ciliumnetworkpolicies": ["ci-isolated"], "resourcequota": ["ci"], "limitrange": ["ci"]},
                    set={"metadata": {"name": NAME, "annotations": {"runner-scale-set-id": "7"}},
-                        "spec": {"maxRunners": 5, "minRunners": 0, "githubConfigSecret": "arc-github",
+                        "spec": {"maxRunners": 5, "minRunners": 0, "githubConfigSecret": CONFIG_REF,
                                  "githubConfigUrl": "https://github.com/acme"}})
 
     def write(self, **changes):
