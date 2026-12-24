@@ -403,6 +403,8 @@ pub struct DocsView {
     /// las plantillas.
     blank_for: Option<String>,
     zip: Option<(Entity<crate::zip_viewer::ZipViewer>, Subscription)>,
+    /// «Quién la cumple», while it is open.
+    coverage: Option<(Entity<crate::doc_coverage::CoveragePanel>, Subscription)>,
 }
 
 /// Qué hacer con el panel de respuestas cuando la página que se lee es
@@ -500,6 +502,7 @@ impl DocsView {
             review: None,
             blank_for: None,
             zip: None,
+            coverage: None,
         }
     }
 
@@ -573,6 +576,16 @@ impl DocsView {
             cx.notify();
         });
         self.share_link = Some((share, closed));
+        cx.notify();
+    }
+
+    fn open_coverage(&mut self, of: (String, Option<String>, String), cx: &mut Context<Self>) {
+        let panel = cx.new(|cx| crate::doc_coverage::CoveragePanel::new(of, cx));
+        let closing = cx.subscribe(&panel, |this, _, _: &crate::doc_coverage::CloseCoverage, cx| {
+            this.coverage = None;
+            cx.notify();
+        });
+        self.coverage = Some((panel, closing));
         cx.notify();
     }
 
@@ -2365,12 +2378,25 @@ impl Render for DocsView {
                 .test_support()
         };
         let foot_bar = || div().id("doc-foot").flex().flex_none().items_center().gap_2().px_4().py_2().border_t_1().border_color(border);
+        // Quién cumple lo que se lee: lo ve también quien sólo lee.
+        let coverage_of = (docs.target.as_ref().map(|target| target.id.clone()).unwrap_or_default(), docs.page_id.clone(), docs.tab.clone());
+        if self.coverage.as_ref().is_some_and(|(panel, _)| panel.read(cx).of() != &coverage_of) {
+            self.coverage = None;
+        }
+        let mut coverage_button = (has_text && !on_decisions && (docs.page.is_some() || !on_page)).then(|| {
+            let of = coverage_of.clone();
+            ghost_button("doc-coverage-open", Lucide::ListChecks, tr(cx, "work:docs.coverage.show"), cx)
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.open_coverage(of.clone(), cx)))
+                .test_support()
+        });
         let foot = if docs.page.is_some() {
             // El de una página (`DocPageView.tsx`): editar si hay texto, su
             // historial y, al fondo, mandarla a la papelera.
             Some(
                 foot_bar()
                     .when(has_text && editable, |this| this.child(edit_button()))
+                    .children(coverage_button.take())
                     .child(
                         ghost_button("doc-page-history", Lucide::RotateCcwClock, tr(cx, "work:docs.history"), cx).h_6().gap_1p5().leading_xs().cursor_pointer().on_click(cx.listener(|this, _, window, cx| this.open_manage(ManageWhat::History, window, cx))).test_support(),
                     )
@@ -2391,12 +2417,12 @@ impl Render for DocsView {
             Some(foot_bar().child(ghost_button("doc-record-decision", Lucide::Gavel, tr(cx, "work:decisions.record"), cx).cursor_pointer().on_click(cx.listener(|this, _, window, cx| this.open_decision_form(window, cx))).test_support()))
         } else if has_text && editable {
             Some(
-                foot_bar().child(edit_button()).child(
+                foot_bar().children(coverage_button.take()).child(edit_button()).child(
                     ghost_button("doc-tab-history", Lucide::RotateCcwClock, tr(cx, "work:docs.history"), cx).h_6().gap_1p5().leading_xs().cursor_pointer().on_click(cx.listener(|this, _, window, cx| this.open_manage(ManageWhat::TabHistory, window, cx))).test_support(),
                 ),
             )
         } else {
-            None
+            coverage_button.take().map(|button| foot_bar().child(button))
         };
 
         // La hoja «Páginas», encima de todo mientras está abierta.
@@ -2524,6 +2550,7 @@ impl Render for DocsView {
             .children(link_failure)
             .children(sheet)
             .children(responses_panel)
+            .children(self.coverage.as_ref().map(|(panel, _)| panel.clone()))
             .children(question)
             .children(share_link)
             .children(manage)
@@ -4368,5 +4395,25 @@ mod tests {
         assert_eq!(draft(cx).map(|edit| edit.what), Some(cac_core::DocEditWhat::NewPage { parent_id: None }));
         assert_eq!(label_of(window, "doc-editing-what", cx), "Página nueva");
         stop(cx);
+    }
+
+    #[gpui_kit::test]
+    fn who_meets_each_section_is_asked_for_and_closes_with_the_page(cx: &mut TestAppContext) {
+        let (server, _) = server("viewer");
+        let coverage: Value = serde_json::from_str(include_str!("../../core/tests/fixtures/doc_coverage.json")).unwrap();
+        server.mount(Mock::given(method("GET")).and(path("/api/v1/docs/space/a/pages/p1/coverage")).respond_with(ok(coverage)));
+        let (window, _view) = open(&server, 1200., cx);
+        cx.update(|cx| Backend::run(cx, |core| async move { core.docs().open_page("p1").await }));
+        wait_until(cx, "the page offers it", |cx| on_screen(window, "doc-page-children", cx) && on_screen(window, "doc-coverage-open", cx));
+        assert!(!on_screen(window, "doc-coverage", cx), "not in the way until asked");
+        assert_eq!(server.hits("/api/v1/docs/space/a/pages/p1/coverage"), 0);
+
+        click(window, "doc-coverage-open", cx);
+        wait_until(cx, "the coverage arrives", |cx| on_screen(window, "doc-coverage-summary", cx));
+        assert!(on_screen(window, "doc-coverage-task-sec1-t1", cx));
+        assert!(on_screen(window, "doc-coverage-empty-sec2", cx), "a section nobody meets says so");
+
+        cx.update(|cx| Backend::core(cx).docs().close_page());
+        wait_until(cx, "leaving the page closes it", |cx| !on_screen(window, "doc-coverage", cx));
     }
 }

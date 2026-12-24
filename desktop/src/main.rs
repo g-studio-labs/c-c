@@ -34,6 +34,7 @@ mod decision_form;
 mod devices;
 mod decision_links;
 mod diagrams;
+mod doc_coverage;
 mod doc_manage;
 mod doc_points;
 mod doc_review;
