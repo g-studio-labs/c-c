@@ -9,7 +9,7 @@
 //! fichero y la suelta cuando ese proceso termina.
 
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -122,27 +122,35 @@ fn alive(owner: &Owner) -> bool {
 
 // ── Lo pendiente de «Mi PC» ─────────────────────────────────────────────────
 
-/// Lo dicho a la sesión que todavía no se tomó, una vez cada uno. El servicio
-/// sólo añade al final y `take` sólo apunta: nadie reescribe.
-fn pending(state: &Path, session: &str) -> Vec<(String, String)> {
-    let taken: HashSet<String> = fs::read_to_string(pc_file(state, session, "taken")).unwrap_or_default().lines().map(String::from).collect();
-    let mut seen = HashSet::new();
-    fs::read_to_string(pc_file(state, session, "inbox"))
-        .unwrap_or_default()
-        .split_inclusive('\n')
-        // La última línea puede estar a medio escribir.
-        .filter(|line| line.ends_with('\n'))
-        .filter_map(|line| {
-            let id = serde_json::from_str::<Value>(line).ok()?["id"].as_str()?.to_string();
-            (!taken.contains(&id) && seen.insert(id.clone())).then(|| (id, line.to_string()))
-        })
-        .collect()
+/// La última respuesta del servidor para una sesión. Manda él: lo que vuelve a
+/// ofrecer se vuelve a dar.
+#[derive(Default, Serialize, Deserialize)]
+struct Offered {
+    asked: u64,
+    lines: Vec<(String, String)>,
 }
 
-fn append(path: &Path, text: &str) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
+pub(crate) fn now() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or_default()
+}
+
+/// Lo que ofrece el servidor y la sesión no ha tomado ni contestado **después**
+/// de esa pregunta: una respuesta anterior a un `take` todavía lo lista.
+fn pending(state: &Path, session: &str) -> Vec<(String, String)> {
+    let offered: Offered = fs::read_to_string(pc_file(state, session, "inbox")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let settled: HashMap<String, u64> = fs::read_to_string(pc_file(state, session, "taken"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.split_once(' ').and_then(|(id, at)| Some((id.to_string(), at.parse().ok()?))))
+        .collect();
+    offered.lines.into_iter().filter(|(id, _)| settled.get(id).map_or(true, |at| offered.asked > *at)).collect()
+}
+
+/// `pc take` y `pc reply`: hasta que el servidor lo vuelva a ofrecer, ese
+/// mensaje ya no está pendiente.
+pub(crate) fn settle(session: &str, id: &str) {
+    let Some(state) = crate::update::state_dir() else { return };
+    let path = pc_file(&state, session, "taken");
     let mut options = fs::OpenOptions::new();
     options.append(true).create(true);
     #[cfg(unix)]
@@ -150,32 +158,19 @@ fn append(path: &Path, text: &str) -> io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    options.open(path)?.write_all(text.as_bytes())
+    if let Some(dir) = path.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    let _ = options.open(path).and_then(|mut file| writeln!(file, "{id} {}", now()));
 }
 
-/// `pc take`: ese mensaje ya no está pendiente para la sesión.
-pub(crate) fn mark_taken(session: &str, id: &str) {
-    if let Some(state) = crate::update::state_dir() {
-        let _ = append(&pc_file(&state, session, "taken"), &format!("{id}\n"));
+fn forget(state: &Path, session: &str, kinds: &[&str]) {
+    for kind in kinds {
+        let _ = fs::remove_file(pc_file(state, session, kind));
     }
 }
 
 // ── El lado del servicio ────────────────────────────────────────────────────
-
-struct Inbox(PathBuf, Vec<u8>);
-
-impl Write for Inbox {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.1.extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    /// Líneas enteras de una vez: quien lee no ve media.
-    fn flush(&mut self) -> io::Result<()> {
-        let text = String::from_utf8_lossy(&std::mem::take(&mut self.1)).into_owned();
-        append(&self.0, &text)
-    }
-}
 
 struct Listening {
     want: Want,
@@ -183,19 +178,30 @@ struct Listening {
     thread: std::thread::JoinHandle<()>,
 }
 
-/// Registra la sesión y le va dejando sus mensajes hasta que se le pida parar.
-/// Un «no» del servidor se le dice a la sesión y se deja de intentar.
+/// Registra la sesión y va dejando lo que se le ofrece hasta que se le pida
+/// parar. Un «no» del servidor se le dice a la sesión y se deja de intentar.
 fn listen_for(state: PathBuf, session: String, want: Want, stop: Arc<AtomicBool>) {
     let inbox = pc_file(&state, &session, "inbox");
     let run = || -> Result<(), String> {
         let credential = pc::load().map_err(|e| e.to_string())?.ok_or("this computer is not linked")?;
         let api = pc::Api::new(credential)?;
-        let options = pc::Options { session: session.clone(), name: want.name.clone(), topic: want.topic.clone(), primary: want.primary, ..Default::default() };
+        let keep: pc::Keep = Box::new(move |asked, lines| {
+            let value = serde_json::to_value(Offered { asked, lines }).map_err(io::Error::other)?;
+            listen::write_atomic(&inbox, &value)
+        });
+        let options = pc::Options {
+            session: session.clone(),
+            name: want.name.clone(),
+            topic: want.topic.clone(),
+            primary: want.primary,
+            keep: Some(keep),
+            ..Default::default()
+        };
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
-        let mut out = Inbox(inbox.clone(), Vec::new());
+        let mut silent = io::sink();
         runtime.block_on(async {
             tokio::select! {
-                done = pc::listen(api, options, &mut out) => done,
+                done = pc::listen(api, options, &mut silent) => done,
                 () = async {
                     while !stop.load(Ordering::Relaxed) {
                         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -205,9 +211,9 @@ fn listen_for(state: PathBuf, session: String, want: Want, stop: Arc<AtomicBool>
         })
     };
     if let Err(reason) = run() {
-        let id = format!("stopped-{}", SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default());
-        let _ = append(&inbox, &format!("{}\n", json!({ "type": "pc:stopped", "id": id, "reason": reason })));
-        let _ = fs::remove_file(pc_file(&state, &session, "want.json"));
+        let said = json!({ "type": "pc:stopped", "reason": reason });
+        let _ = listen::write_atomic(&pc_file(&state, &session, "stopped"), &said);
+        forget(&state, &session, &["want.json", "inbox"]);
     }
 }
 
@@ -224,15 +230,22 @@ fn wanted(state: &Path) -> HashMap<String, Want> {
         .collect()
 }
 
+/// Sólo cambia la hora del fichero: escribirlo de nuevo cada segundo forzaría
+/// un viaje al disco.
+fn mark_alive(path: &Path) {
+    let touched = fs::OpenOptions::new().write(true).open(path).and_then(|file| file.set_modified(SystemTime::now()));
+    if touched.is_err() {
+        let _ = listen::write_atomic(path, &json!({ "pid": std::process::id() }));
+    }
+}
+
 fn keep(state: &Path, listening: &mut HashMap<String, Listening>) {
-    let _ = listen::write_atomic(&state.join(ALIVE), &json!({ "pid": std::process::id() }));
+    mark_alive(&state.join(ALIVE));
     let mut wants = wanted(state);
     wants.retain(|session, want| {
         let lives = alive(&want.owner);
         if !lives {
-            for kind in ["want.json", "inbox", "taken"] {
-                let _ = fs::remove_file(pc_file(state, session, kind));
-            }
+            forget(state, session, &["want.json", "inbox", "taken", "stopped"]);
         }
         lives
     });
@@ -245,6 +258,14 @@ fn keep(state: &Path, listening: &mut HashMap<String, Listening>) {
         // la vez de la misma sesión se pelearían por la llave.
         !running.thread.is_finished()
     });
+    // Lo que dejó una sesión que ya no pide escuchar.
+    for entry in fs::read_dir(state.join("pc")).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(session) = name.strip_suffix(".inbox").or_else(|| name.strip_suffix(".taken")) else { continue };
+        if !wants.contains_key(session) && !listening.contains_key(session) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
     for (session, want) in wants {
         listening.entry(session.clone()).or_insert_with(|| {
             let stop = Arc::new(AtomicBool::new(false));
@@ -328,14 +349,26 @@ fn service_is_alive(state: &Path) -> bool {
     true
 }
 
+/// Uno que escribe eventos (dejó su estado y su proceso vive) pero no marca que
+/// vive: es anterior a `wait`.
+fn an_older_service_runs(state: &Path) -> bool {
+    let status = fs::read_to_string(listen::status_file(state)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    status.and_then(|s| s["pid"].as_u64()).is_some_and(|pid| process(pid as u32).is_some())
+}
+
 /// Apunta que esta sesión escucha «Mi PC». Un proceso de Claude Code tiene una
 /// sesión cada vez: la que dejó atrás (`/clear`) deja de escuchar.
 fn ask_to_listen(state: &Path, asked: &Asked, owner: Owner) -> Result<(), String> {
     for (session, want) in wanted(state) {
         if session != asked.session && want.owner == owner {
-            let _ = fs::remove_file(pc_file(state, &session, "want.json"));
+            forget(state, &session, &["want.json", "stopped"]);
         }
     }
+    // Una petición nueva empieza limpia: lo de una escucha anterior es viejo.
+    if !wanted(state).contains_key(&asked.session) {
+        forget(state, &asked.session, &["inbox"]);
+    }
+    forget(state, &asked.session, &["stopped"]);
     let want = Want { name: asked.name.clone(), topic: asked.topic.clone(), primary: asked.primary, owner };
     let value = serde_json::to_value(want).map_err(|e| e.to_string())?;
     listen::write_atomic(&pc_file(state, &asked.session, "want.json"), &value).map_err(|e| format!("could not write the request to listen: {e}"))
@@ -357,7 +390,11 @@ impl<W: Write> Write for Noting<'_, W> {
 
 fn wait(asked: &Asked, events: &Path, state: &Path) -> Result<(), String> {
     if !service_is_alive(state) {
-        return Err("the listener service is not running: install it with `cac-mcp listen install` (or leave `cac-mcp listen run` open)".into());
+        return Err(if an_older_service_runs(state) {
+            "the running listener service is from an earlier version: restart it with `cac-mcp listen uninstall` and `cac-mcp listen install`".into()
+        } else {
+            "the listener service is not running: install it with `cac-mcp listen install` (or leave `cac-mcp listen run` open)".into()
+        });
     }
     let owner = owner();
     if asked.pc {
@@ -370,23 +407,28 @@ fn wait(asked: &Asked, events: &Path, state: &Path) -> Result<(), String> {
     let printed = Cell::new(false);
     let stdout = io::stdout();
     let mut out = Noting(stdout.lock(), &printed);
+    let stopped = pc_file(state, &asked.session, "stopped");
     let keep_waiting = || {
-        !printed.get() && !(asked.pc && !pending(state, &asked.session).is_empty()) && owner.as_ref().map_or(true, alive)
+        let said = asked.pc && (stopped.exists() || !pending(state, &asked.session).is_empty());
+        !printed.get() && !said && owner.as_ref().map_or(true, alive)
     };
     let gone = |e: io::Error| if e.kind() == io::ErrorKind::BrokenPipe { Ok(()) } else { Err(e.to_string()) };
     if let Err(e) = listen::follow(events, state, &asked.consumer, &asked.filter, false, &mut out, Duration::from_millis(500), &keep_waiting) {
         return gone(e);
     }
     if asked.pc {
-        for (id, line) in pending(state, &asked.session) {
-            if let Err(e) = out.write_all(line.as_bytes()).and_then(|()| out.flush()) {
+        for (_, line) in pending(state, &asked.session) {
+            if let Err(e) = writeln!(out, "{line}").and_then(|()| out.flush()) {
                 return gone(e);
             }
-            // Un aviso de que se dejó de escuchar se da una vez; un mensaje,
-            // hasta que se toma.
-            if id.starts_with("stopped-") {
-                mark_taken(&asked.session, &id);
+        }
+        // Que se dejó de escuchar se dice una vez.
+        if let Ok(said) = fs::read_to_string(&stopped) {
+            let said = serde_json::from_str::<Value>(&said).map_err(|e| e.to_string())?;
+            if let Err(e) = writeln!(out, "{said}").and_then(|()| out.flush()) {
+                return gone(e);
             }
+            let _ = fs::remove_file(&stopped);
         }
     }
     Ok(())

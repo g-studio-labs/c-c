@@ -261,6 +261,10 @@ fn line(message: &Value, owner: &str, session: &str) -> String {
     .to_string()
 }
 
+/// Recibe cada respuesta del servidor entera: cuándo se preguntó (nanosegundos)
+/// y, por cada mensaje sin tomar, su id y su línea.
+pub(crate) type Keep = Box<dyn FnMut(u64, Vec<(String, String)>) -> io::Result<()>>;
+
 #[derive(Default)]
 pub(crate) struct Options {
     pub(crate) session: String,
@@ -270,6 +274,8 @@ pub(crate) struct Options {
     pub(crate) once: bool,
     pub(crate) to: String,
     pub(crate) words: Vec<String>,
+    /// Sin él, cada mensaje se imprime una vez en `out`.
+    pub(crate) keep: Option<Keep>,
 }
 
 fn parse(args: &[&str]) -> Result<Options, String> {
@@ -370,25 +376,31 @@ fn give_up(refused: &Refused, out: &mut dyn Write) -> String {
     }
 }
 
-pub(crate) async fn listen(api: Api, o: Options, out: &mut dyn Write) -> Result<(), String> {
+pub(crate) async fn listen(api: Api, mut o: Options, out: &mut dyn Write) -> Result<(), String> {
     let mut key = register_until_reached(&api, &o, out).await?;
     let path = format!("/sessions/{}/next?wait={}", o.session, if o.once { 0 } else { 10 });
     // Already printed: until taken, the server keeps handing it out.
     let mut printed: HashSet<String> = HashSet::new();
     let mut failures = 0u32;
     loop {
+        let asked = crate::listen_wait::now();
         match api.send(reqwest::Method::GET, &path, Some(&key), None).await {
             Ok(Ok(data)) => {
                 failures = 0;
                 let messages = data["messages"].as_array().cloned().unwrap_or_default();
                 let owner = data["owner"].as_str().unwrap_or_default();
-                let now: HashSet<String> = messages.iter().filter_map(|m| m["id"].as_str().map(String::from)).collect();
-                for message in &messages {
-                    if !printed.contains(message["id"].as_str().unwrap_or_default()) {
-                        writeln!(out, "{}", line(message, owner, &o.session)).and_then(|()| out.flush()).map_err(|e| e.to_string())?;
+                if let Some(keep) = o.keep.as_mut() {
+                    let lines = messages.iter().filter_map(|m| Some((m["id"].as_str()?.to_string(), line(m, owner, &o.session)))).collect();
+                    keep(asked, lines).map_err(|e| e.to_string())?;
+                } else {
+                    let now: HashSet<String> = messages.iter().filter_map(|m| m["id"].as_str().map(String::from)).collect();
+                    for message in &messages {
+                        if !printed.contains(message["id"].as_str().unwrap_or_default()) {
+                            writeln!(out, "{}", line(message, owner, &o.session)).and_then(|()| out.flush()).map_err(|e| e.to_string())?;
+                        }
                     }
+                    printed = now;
                 }
-                printed = now;
                 if o.once {
                     return Ok(());
                 }
@@ -423,16 +435,17 @@ async fn take_or_reply(api: Api, command: &str, o: Options) -> Result<String, St
         }
         (format!("/sessions/{}/messages", o.session), Some(json!({ "body": text.trim(), "replyTo": o.to })), "sent")
     };
-    let taken = (command == "take").then(|| o.words[0].clone());
+    // Contestar también lo da por tomado en el servidor.
+    let taken = if command == "take" { o.words.first() } else { Some(&o.to).filter(|to| !to.is_empty()) }.cloned();
     let answer = api.send(reqwest::Method::POST, &path, Some(&key), body).await.map_err(|e| {
         // The server takes no id to recognise a repeat: a second try shows twice.
         if command == "reply" { format!("{e}: the reply may or may not have arrived; do not send it again without asking") } else { e }
     })?;
-    // Tomado, o ya de otra sesión: en los dos casos deja de estar pendiente
-    // para `listen wait`.
+    // Tomado, o ya de otra sesión: en los dos casos `listen wait` deja de darlo
+    // hasta que el servidor lo vuelva a ofrecer.
     let settled = answer.as_ref().map_or_else(|refused| refused.code == "assigned-elsewhere", |_| true);
     if let Some(id) = taken.filter(|_| settled) {
-        crate::listen_wait::mark_taken(&o.session, &id);
+        crate::listen_wait::settle(&o.session, &id);
     }
     match answer {
         Ok(_) => Ok(done.into()),

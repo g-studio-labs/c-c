@@ -96,6 +96,8 @@ struct Pc {
     pending: Vec<(String, Value)>,
     /// Método y ruta de cada petición.
     asked: Vec<String>,
+    /// `take` contesta que el mensaje ya es de otra sesión.
+    taken_elsewhere: bool,
 }
 
 fn fake_pc(dir: &Path) -> Arc<Mutex<Pc>> {
@@ -131,24 +133,33 @@ fn fake_pc(dir: &Path) -> Arc<Mutex<Pc>> {
                 let _ = reader.read_exact(&mut body);
                 let path = path.split('?').next().unwrap().trim_start_matches("/api/v1/linked-pc-agent").to_string();
                 let steps: Vec<&str> = path.trim_matches('/').split('/').collect();
-                let data = {
+                let reply_to = serde_json::from_slice::<Value>(&body).ok().and_then(|v| v["replyTo"].as_str().map(String::from));
+                let (status, data) = {
                     let mut pc = shared.lock().unwrap();
                     pc.asked.push(format!("{method} {path}"));
+                    let ok = |data: Value| ("200 OK", json!({ "success": true, "data": data }));
+                    let conflict = |code: &str| ("409 Conflict", json!({ "success": false, "error": code }));
                     match steps.as_slice() {
-                        ["sessions"] => json!({ "key": "session-key" }),
+                        ["sessions"] if String::from_utf8_lossy(&body).contains("s-refused") => conflict("session-in-use"),
+                        ["sessions"] => ok(json!({ "key": "session-key" })),
                         ["sessions", id, "next"] => {
                             let messages: Vec<Value> = pc.pending.iter().filter(|(s, _)| s == id).map(|(_, m)| m.clone()).collect();
-                            json!({ "owner": "Ana", "messages": messages })
+                            ok(json!({ "owner": "Ana", "messages": messages }))
                         }
                         ["sessions", _, "messages", id, "take"] => {
                             pc.pending.retain(|(_, m)| m["id"] != *id);
-                            json!({})
+                            if pc.taken_elsewhere { conflict("assigned-elsewhere") } else { ok(json!({})) }
                         }
-                        _ => json!({}),
+                        // El de verdad da por tomado lo que se contesta.
+                        ["sessions", _, "messages"] => {
+                            pc.pending.retain(|(_, m)| m["id"].as_str() != reply_to.as_deref());
+                            ok(json!({}))
+                        }
+                        _ => ok(json!({})),
                     }
                 };
-                let out = json!({ "success": true, "data": data }).to_string();
-                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len());
+                let out = data.to_string();
+                let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len());
             });
         }
     });
@@ -287,4 +298,94 @@ fn the_session_stops_listening_when_whoever_opened_it_is_gone() {
     assert_eq!(polls(&pc, "s-9"), after, "sigue preguntando por una sesión que terminó");
     let waiting = Command::new("pgrep").args(["-f", "--", "--session s-9"]).status().unwrap();
     assert!(!waiting.success(), "quedó un `wait` huérfano");
+}
+
+fn ids(out: &Output) -> Vec<String> {
+    lines(out).iter().map(|l| l["id"].as_str().unwrap_or_default().to_string()).collect()
+}
+
+/// Deja pasar consultas enteras del servicio.
+fn after_polls(pc: &Arc<Mutex<Pc>>, session: &str) {
+    let before = polls(pc, session);
+    eventually("el servicio vuelve a preguntar", || polls(pc, session) > before + 1);
+}
+
+/// Un servicio, «Mi PC» y la sesión `s-1` con `m1` ya entregado.
+fn delivered(name: &str) -> (PathBuf, FakeCac, Arc<Mutex<Pc>>, Service) {
+    let dir = scratch(name);
+    let fake = FakeCac::start(TOKEN);
+    let pc = fake_pc(&dir);
+    let service = service(&dir, &fake);
+    let first = waiting(&dir, "s-1");
+    eventually("registrada", || polls(&pc, "s-1") > 0);
+    say(&pc, "s-1", "m1");
+    assert_eq!(ids(&finish(first, "recibe m1")), ["m1"]);
+    (dir, fake, pc, service)
+}
+
+fn waiting(dir: &Path, session: &str) -> Child {
+    binary(dir, &["listen", "wait", "--consumer", session, "--pc", "--session", session]).spawn().unwrap()
+}
+
+/// Rotura que atrapa: recordar para siempre lo tomado. La persona puede volver a
+/// dárselo a la misma sesión.
+#[test]
+fn a_message_the_server_hands_out_again_arrives_again() {
+    let (dir, _fake, pc, _service) = delivered("again");
+    assert!(binary(&dir, &["pc", "take", "m1", "--session", "s-1"]).status().unwrap().success());
+    after_polls(&pc, "s-1");
+    say(&pc, "s-1", "m1");
+    assert_eq!(ids(&finish(waiting(&dir, "s-1"), "vuelve a llegar")), ["m1"]);
+}
+
+/// Rotura que atrapa: la compu dormida. El servidor contesta «es de otra» antes
+/// de que el servicio vuelva a preguntar, y luego se lo devuelve.
+#[test]
+fn a_message_refused_as_elsewhere_arrives_when_it_comes_back() {
+    let (dir, _fake, pc, _service) = delivered("asleep");
+    pc.lock().unwrap().taken_elsewhere = true;
+    assert!(!binary(&dir, &["pc", "take", "m1", "--session", "s-1"]).status().unwrap().success());
+    after_polls(&pc, "s-1");
+    say(&pc, "s-1", "m1");
+    assert_eq!(ids(&finish(waiting(&dir, "s-1"), "vuelve a llegar")), ["m1"]);
+}
+
+/// Rotura que atrapa: contestar sin `take` y que el mensaje salga otra vez.
+#[test]
+fn a_message_answered_without_taking_it_does_not_come_back() {
+    let (dir, _fake, pc, _service) = delivered("answered");
+    assert!(binary(&dir, &["pc", "reply", "--to", "m1", "--session", "s-1", "hecho"]).status().unwrap().success());
+    let mut idle = waiting(&dir, "s-1");
+    after_polls(&pc, "s-1");
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(!exited(&mut idle), "lo contestado volvió");
+    let _ = idle.kill();
+    let _ = idle.wait();
+}
+
+/// Roturas que atrapa: que un «no» del servidor no se le diga a la sesión, que
+/// se le repita para siempre, o que lo de antes de un `/clear` se quede en disco.
+#[test]
+fn a_refusal_is_told_once_and_a_cleared_session_leaves_nothing_behind() {
+    let (dir, _fake, _pc, _service) = delivered("cleared");
+    let out = finish(waiting(&dir, "s-refused"), "dice por qué no escucha");
+    let got = lines(&out);
+    assert_eq!(got.len(), 1, "{out:?}");
+    assert_eq!(got[0]["type"], "pc:stopped");
+    assert!(got[0]["reason"].as_str().unwrap().contains("session id"), "{got:?}");
+    let pc_dir = dir.join("state").join("pc");
+    assert!(!pc_dir.join("s-refused.stopped").exists());
+    eventually("se borra lo de la sesión anterior", || !pc_dir.join("s-1.inbox").exists());
+}
+
+/// Rotura que atrapa: con el servicio de una versión anterior en marcha, decir
+/// que no está corriendo en vez de que hay que reiniciarlo.
+#[test]
+fn an_older_service_is_told_apart_from_none() {
+    let dir = scratch("older");
+    std::fs::create_dir_all(dir.join("state")).unwrap();
+    std::fs::write(dir.join("state").join("listen.status.json"), json!({ "pid": std::process::id() }).to_string()).unwrap();
+    let out = finish(binary(&dir, &["listen", "wait", "--consumer", "tcg"]).spawn().unwrap(), "termina");
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("restart"), "{out:?}");
 }
