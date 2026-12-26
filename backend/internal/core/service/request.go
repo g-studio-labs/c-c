@@ -149,6 +149,10 @@ func (s *RequestService) Create(task *domain.Task, callerID, via string, req dom
 	if err := s.gate(task, of, req, body); err != nil {
 		return nil, err
 	}
+	sources, err := domain.NormalizeSources(req.Sources)
+	if err != nil {
+		return nil, err
+	}
 	q := &domain.Request{
 		CreatorSession: strings.TrimSpace(req.Session),
 		OrgID:          task.OrgID, TaskID: task.ID, Kind: req.Kind, Summary: summary, Body: body,
@@ -156,6 +160,9 @@ func (s *RequestService) Create(task *domain.Task, callerID, via string, req dom
 		Status: domain.RequestOpen,
 	}
 	pol.apply(q)
+	if len(sources) > 0 {
+		q.Sources, _ = json.Marshal(sources)
+	}
 	if err := s.repo.Create(q); err != nil {
 		return nil, err
 	}
@@ -251,6 +258,13 @@ func (s *RequestService) Update(q *domain.Request, callerID, via string, req dom
 		}
 		fields["requested_of_id"] = of
 	}
+	if req.Sources != nil {
+		sources, err := domain.NormalizeSources(req.Sources)
+		if err != nil {
+			return nil, err
+		}
+		fields["sources"], _ = json.Marshal(sources)
+	}
 	declares := req.Action != nil || req.Surface != nil || req.MinClass != nil || req.Context != nil
 	if len(fields) == 3 && kind == q.Kind && !declares {
 		return nil, &domain.RequestBodyError{Msg: "nothing to change: send summary, body, kind, requestedOf, action, surface, minClass or context"}
@@ -331,6 +345,13 @@ func (s *RequestService) answerVia(q *domain.Request, callerID, answeredVia stri
 	clean, err := a.Normalize(q.Kind, body)
 	if err != nil {
 		return nil, err
+	}
+	// The draft as it stands cannot be approved once its sources moved; a text
+	// the person rewrote is theirs.
+	if clean.Approved != nil && *clean.Approved && !clean.Edited {
+		if seal := s.seal(q); seal != nil && seal.State == domain.SealStale {
+			return nil, domain.ErrSealStale
+		}
 	}
 	raw, _ := json.Marshal(clean)
 	if err := s.repo.Settle(q.ID, map[string]any{
@@ -484,6 +505,7 @@ func (s *RequestService) Publish(q *domain.Request, callerID, url string) (*doma
 	if err != nil {
 		return nil, err
 	}
+	stale := s.seal(q)
 	if err := s.repo.SetPublished(q.ID, cleanURL, s.now()); err != nil {
 		return nil, err
 	}
@@ -500,6 +522,10 @@ func (s *RequestService) Publish(q *domain.Request, callerID, url string) (*doma
 		}
 	}
 	v := s.View(fresh, callerID, false)
+	// Sent after something changed: recorded all the same, and said.
+	if stale != nil && stale.State == domain.SealStale && !a.Edited {
+		v.Warnings = append(v.Warnings, domain.ErrSealStale.Error())
+	}
 	return &v, nil
 }
 
@@ -547,6 +573,7 @@ func (s *RequestService) views(rows []domain.Request, viewerID string) []domain.
 	tasks := map[string]*requestTask{}
 	for i := range rows {
 		v := s.view(&rows[i], viewerID, false, refs, names)
+		v.Seal = s.seal(&rows[i])
 		s.decorate(&v, tasks)
 		v.Body.WithoutFileContents()
 		out = append(out, v)
@@ -558,6 +585,7 @@ func (s *RequestService) views(rows []domain.Request, viewerID string) []domain.
 // de la tarea, que es lo que una sesión necesita para seguir con él.
 func (s *RequestService) View(q *domain.Request, viewerID string, detail bool) domain.RequestView {
 	v := s.view(q, viewerID, detail, map[string]domain.RequestTaskRef{}, map[string]string{})
+	v.Seal = s.seal(q)
 	s.decorate(&v, map[string]*requestTask{})
 	return v
 }

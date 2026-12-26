@@ -29,6 +29,25 @@ func (h *RequestHandler) WithLinkedPC(pcs *service.LinkedPCService) *RequestHand
 	return h
 }
 
+// SourceCheck: POST /api/v1/requests/{id}/source-check {verdict, what, session}.
+func (h *RequestHandler) SourceCheck(w http.ResponseWriter, r *http.Request) {
+	q, user, ok := h.request(w, r, true)
+	if !ok {
+		return
+	}
+	req, err := ValidateRequest[domain.SourceCheckRequest](r)
+	if err != nil {
+		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
+		return
+	}
+	v, err := h.svc.CheckSources(q, user.UserID, req)
+	if err != nil {
+		agentRequestError(w, err)
+		return
+	}
+	sendRequest(w, http.StatusOK, v)
+}
+
 // Ask: POST /api/v1/requests/{id}/questions {text}. From the person's app only:
 // a session does not ask itself.
 func (h *RequestHandler) Ask(w http.ResponseWriter, r *http.Request) {
@@ -62,6 +81,17 @@ func agentRequestError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, repository.ErrRequestNotFound), errors.Is(err, service.ErrRequestTask):
 		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
+	case errors.Is(err, domain.ErrSourcesMissing):
+		SendErrorResponse(w, http.StatusBadRequest,
+			"A question to a client says where you looked first: sources [{kind: thread|hub|cerebro|cac, name, url, date, found}].", "request-sources-missing")
+	case errors.Is(err, domain.ErrSourceInvalid):
+		SendErrorResponse(w, http.StatusBadRequest,
+			"Each source has a kind (thread, hub, cerebro, cac) and a name; a check has verdict PASA or FALLA, what and session.", "request-source-invalid")
+	case errors.Is(err, domain.ErrSourceCheckOwn):
+		SendErrorResponse(w, http.StatusConflict, "The session that wrote the request does not check its own sources.", "source-check-own")
+	case errors.Is(err, domain.ErrSealStale):
+		SendErrorResponse(w, http.StatusConflict,
+			"Something arrived after the sources were checked: read it, update the request if needed and have it checked again.", "source-check-stale")
 	case errors.Is(err, service.ErrNoLinkedPC):
 		SendErrorResponse(w, http.StatusConflict, "No computer is linked in «Mi PC».", "no-linked-pc")
 	case errors.Is(err, domain.ErrRequestDuplicate):

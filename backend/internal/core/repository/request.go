@@ -405,3 +405,33 @@ func (r *RequestRepository) Questions(requestID string, liveSince time.Time) (ms
 	err = r.db.Where("pc_id IN ? AND last_seen_at > ?", pcs, liveSince).Find(&live).Error
 	return
 }
+
+// TouchedThreads: of these recordings, the ones written on after `since`.
+func (r *RequestRepository) TouchedThreads(orgID string, recordings []int64, since time.Time) []domain.BasecampThread {
+	var out []domain.BasecampThread
+	if len(recordings) > 0 {
+		r.db.Where("org_id = ? AND recording_id IN ? AND last_touched_at > ?", orgID, recordings, since).
+			Order("last_touched_at DESC").Find(&out)
+	}
+	return out
+}
+
+func (r *RequestRepository) PagesUpdatedSince(orgID string, ids []string, since time.Time) []domain.DocPage {
+	var out []domain.DocPage
+	if len(ids) > 0 {
+		r.db.Select("id", "title", "updated_at").Where("org_id = ? AND id IN ? AND updated_at > ?", orgID, ids, since).Find(&out)
+	}
+	return out
+}
+
+func (r *RequestRepository) SetSourceCheck(id string, raw []byte) error {
+	return r.db.Model(&domain.Request{}).Where("id = ?", id).Update("source_check", raw).Error
+}
+
+// CheckedUnpublished: requests with a check whose message has not been sent.
+func (r *RequestRepository) CheckedUnpublished(orgID string) ([]domain.Request, error) {
+	var out []domain.Request
+	err := r.db.Where("org_id = ? AND source_check IS NOT NULL AND status <> ? AND COALESCE(published_url, '') = ''",
+		orgID, domain.RequestWithdrawn).Find(&out).Error
+	return out, err
+}

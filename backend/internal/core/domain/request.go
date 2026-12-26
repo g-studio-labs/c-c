@@ -105,6 +105,8 @@ type Request struct {
 	WithdrawNote   string `gorm:"type:text" json:"-"`
 	// CreatorSession: the agent session that asked, where a question goes back to.
 	CreatorSession string `gorm:"type:varchar(80)" json:"-"`
+	Sources        []byte `gorm:"type:jsonb" json:"-"`
+	SourceCheck    []byte `gorm:"type:jsonb" json:"-"`
 }
 
 func (Request) TableName() string { return "requests" }
@@ -416,8 +418,8 @@ type RequestAnswer struct {
 	// run: lo que salió, pegado (con pasos a mano, sólo la nota).
 	Output string `json:"output,omitempty"`
 	// Declined: the person will not run it; Reason says why.
-	Declined bool `json:"declined,omitempty"`
-	Note   string `json:"note,omitempty"`
+	Declined bool   `json:"declined,omitempty"`
+	Note     string `json:"note,omitempty"`
 }
 
 var ErrRequestAnswer = errors.New("request-answer-invalid")
@@ -512,8 +514,9 @@ type CreateRequestRequest struct {
 	MinClass int             `json:"minClass"`
 	Context  *RequestContext `json:"context"`
 	// Rules: RequestRules from a client that knows the gates.
-	Rules   int    `json:"rules"`
-	Session string `json:"session" validate:"max=80"`
+	Rules   int             `json:"rules"`
+	Session string          `json:"session" validate:"max=80"`
+	Sources []RequestSource `json:"sources"`
 }
 
 // UpdateRequestRequest rehace un pedido abierto; lo que no se manda se queda.
@@ -526,6 +529,8 @@ type UpdateRequestRequest struct {
 	Surface     *string         `json:"surface" validate:"omitempty,max=120"`
 	MinClass    *int            `json:"minClass"`
 	Context     *RequestContext `json:"context"`
+	// Sources replaces the list; nil leaves it.
+	Sources []RequestSource `json:"sources"`
 }
 
 type PublishedRequest struct {
@@ -627,6 +632,7 @@ type RequestView struct {
 	Deliverable *RequestTaskRef     `json:"deliverable,omitempty"`
 	// Questions asked from the card, oldest first. Only its recipient sees them.
 	Questions []RequestQuestion `json:"questions,omitempty"`
+	Seal      *RequestSeal      `json:"seal,omitempty"`
 	// CanAnswer: quien mira es a quien se le pidió y sigue abierto. En
 	// «Equipo» se ven los de los demás sin poder contestarlos por ellos.
 	CanAnswer bool   `json:"canAnswer"`

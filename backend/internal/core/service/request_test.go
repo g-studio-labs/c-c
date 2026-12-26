@@ -72,7 +72,7 @@ func newRequestFixture(t *testing.T) *requestFixture {
 	})
 	if err := db.AutoMigrate(
 		&domain.Organization{}, &domain.TaskSpace{}, &domain.TaskList{}, &domain.Item{}, &domain.User{},
-		&domain.OrgMembership{}, &domain.ReportProject{}, &domain.Request{}, &domain.RequestVersion{}, &domain.LinkedPC{}, &domain.PCSession{}, &domain.PCMessage{},
+		&domain.OrgMembership{}, &domain.ReportProject{}, &domain.Request{}, &domain.RequestVersion{}, &domain.LinkedPC{}, &domain.PCSession{}, &domain.PCMessage{}, &domain.BasecampThread{},
 		// Lo que leen el detalle de la tarea, el tablero y el mapa de contexto.
 		&domain.ItemAssignee{}, &domain.ItemBlock{}, &domain.ItemWatcher{}, &domain.TaskTag{}, &domain.TaskTagLink{},
 		&domain.ItemComment{}, &domain.ItemAttachment{}, &domain.TaskGitLink{},

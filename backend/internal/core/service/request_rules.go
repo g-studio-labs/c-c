@@ -20,6 +20,9 @@ func (s *RequestService) gate(task *domain.Task, of string, req domain.CreateReq
 	if req.Context == nil || strings.TrimSpace(req.Context.Checked) == "" {
 		return domain.ErrRequestNotRead
 	}
+	if len(req.Sources) == 0 && domain.AsksAClient(req.Kind, b, req.Surface) {
+		return domain.ErrSourcesMissing
+	}
 	// Built and left off: it takes both `enforce` and the organization's switch.
 	if strings.TrimSpace(req.Action) == "" && s.authority.Mode(task.OrgID) == domain.PolicyEnforce &&
 		s.authority.repo.RequiresAction(task.OrgID) {
