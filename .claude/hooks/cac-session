@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """SessionStart: lo pequeño del mapa de cac, en el contexto desde el primer
 mensaje y sin ninguna llamada del agente: el espacio, lo que está en curso con
-su «dónde quedó», y lo que sigue abierto y puede morder (los incidentes
+su «dónde quedó», y lo que sigue abierto (los incidentes
 abiertos del espacio). Lo que imprime entra en el contexto de Claude.
 """
 import os
@@ -165,7 +165,7 @@ def render(data, repo, linked, shown):
             lines.append(f"- {t.get('ref') or '#' + str(t.get('seq'))} · {t['shipped'].get('tag', '')}")
     traps = data.get("openIncidents") or []
     if traps:
-        lines.append(f"Trampas abiertas ({len(traps)}):")
+        lines.append(f"Incidentes abiertos ({len(traps)}):")
         for i in traps[:MAX_TRAPS]:
             where = ", ".join([s.get("name", "") for s in i.get("servers") or []] + list(i.get("areas") or []))
             line = f"- {where or 'sin servidor'} · {cut(i.get('title'), HANDOFF_CHARS)} ({i.get('id')})"
@@ -175,7 +175,7 @@ def render(data, repo, linked, shown):
     lines.append(SKILLS_LINE)
     lines.append(
         "Para el mapa entero: get_context sin argumentos. Para una pregunta: search con expand. "
-        "Antes de tocar un servidor o un área: list_incidents. Lo que te muerda: record_incident. "
+        "Antes de tocar un servidor o un área: list_incidents. Si algo falla, regístralo: record_incident. "
         "Antes de parar: el handoff de tu tarea (update_task handoff)."
     )
     return "\n".join(lines)
@@ -202,7 +202,7 @@ def main():
         return
     link = found["link"] or {}
     linked = link.get("folder") or link.get("repo") or ""
-    # Lo que sigue abierto y puede morder, del espacio. Un extra: si falla, la
+    # Los incidentes abiertos del espacio. Un extra: si falla, la
     # sesión arranca sin ello.
     sp = (data.get("space") or {}).get("id")
     if sp:

@@ -194,7 +194,7 @@ class Hooks(unittest.TestCase):
             {"id": "inc-1", "title": "pixel-vps corre cert-manager 1.14", "servers": [{"name": "pixel-vps"}], "areas": ["cert-manager"]},
         ]})
         r = run_hook("cac-session", {"cwd": self.repo}, self.env)
-        self.assertIn("Trampas abiertas (1):", r.stdout)
+        self.assertIn("Incidentes abiertos (1):", r.stdout)
         self.assertIn("- pixel-vps, cert-manager · pixel-vps corre cert-manager 1.14 (inc-1)", r.stdout)
 
     def test_session_says_the_policy_mode_of_the_organization(self):

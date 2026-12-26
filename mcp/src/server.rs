@@ -1368,7 +1368,14 @@ fn locate_section(body: &str, server: Option<&Value>, wanted: &str) -> Result<(u
             _ => Err("That section moved since cac last indexed it. Read the outline again with get_doc.".into()),
         };
     }
-    let sec = find_section(body, wanted)?;
+    let sec = find_section(body, wanted).or_else(|missing| {
+        let plain = wanted.trim().trim_start_matches('#').trim();
+        let titled = |name: &&str| name.eq_ignore_ascii_case(plain);
+        if !INCIDENT_TITLES.iter().any(|n| titled(&n)) {
+            return Err(missing);
+        }
+        INCIDENT_TITLES.iter().find_map(|n| find_section(body, n).ok()).ok_or(missing)
+    })?;
     let idx = all.iter().position(|s| s.start == sec.start).unwrap_or(0);
     Ok((idx, sec))
 }
@@ -1626,7 +1633,7 @@ fn repo_doc_view(d: &Value, section: Option<&str>, full: bool) -> Result<Value, 
         return Ok(out);
     }
     if let Some(wanted) = section {
-        let sec = find_section(body, wanted)?;
+        let (_, sec) = locate_section(body, None, wanted)?;
         out["section"] = json!(sec.heading);
         out["text"] = json!(&body[sec.start..sec.end]);
         return Ok(out);
@@ -3185,7 +3192,7 @@ fn tool_defs() -> Value {
                 "type": "object",
                 "properties": {
                     "query": { "type": "string", "description": "At least 2 characters." },
-                    "orgId": { "type": "string", "description": "Optional. A search looks in ONE organization, never across them. Without it, the organization of the work in course: the one get_context resolves from the repo's git remote. If that is not known, the answer lists your organizations and asks for orgId. Pass it to search another organization explicitly." },
+                    "orgId": { "type": "string", "description": "Optional. A search looks in ONE organization, never across them. Without it, the organization of the work in course: the one get_context resolves from the repo's git remote; with no repo, that of the tasks and spaces this session opened or claimed, or your only organization. With two candidates the answer lists your organizations and asks for orgId. The answer says which one it searched (`searchedOrg`). Pass it to search another organization explicitly." },
                     "limit": { "type": "integer", "description": "Hits per kind, 1–20. Default 8." },
                     "expand": { "type": "boolean", "description": "Also read the matching section of the first three doc hits (`text`, up to 1500 characters each): a question answered in one call instead of search + get_doc. A hit that could not be read says why in `expandError`." }
                 },
@@ -3194,10 +3201,10 @@ fn tool_defs() -> Value {
         },
         {
             "name": "get_task",
-            "description": "Full detail of one task, with its `ref` — how to name it in a commit message, branch or PR so cac links it by itself: its space key and number (`proteus-12`), or a client's folio (`acme-7`): its `handoff` (where the last session left it: read this before the thread), `tracker` when the task IS an outside ticket (`tickets`: the keys on its **Jira:** line, or in its title; `since`: when the handoff was written — read that ticket's comments after it with the tracker's own tool), what it waits for (`blockedBy`, each with whether it is still open; `openRequests` {count, waitingOn, codes}: the requests waiting on a person, read with get_request), `outboundMessages` (approved `approve_message` drafts on the task, each with its `requestCode`, `destination`, `destinationUrl`, exact `finalText`, `approvedBy`, `approvedAt`, and `sentUrl`/`sentAt` once sent), the decisions that apply to it (`decisions`; one superseded says by which, read with get_decision), `pages` (`[{pageId, title, ownerKind, ownerId, path, url}]`: live metadata for same-org doc pages linked from the description or comments, ready for get_doc_page without searching), its markdown description, status, priority, tags, assignees, attachments, the comment thread (people and agents only: GitHub's commit notes are left out, they are the same commits as `git.commits`), its subtasks — which are its checklist — and `git`: the GitHub branches, pull requests (with state open/draft/merged/closed) and commits linked to it, by the task named in a commit/PR or by the branch name (cac-12-…, acme-7-…); each commit carries `releasedIn` {tag, at, url} once it went out in a GitHub release of its repo. get_board does not list subtasks; it only shows how many are done. Typed links come in `links`; what the task has to meet comes first, in `requirements`, with the text of each linked section (capped) and whether it changed since linked; a subtask inherits its deliverable's (`inherited`).",
+            "description": "Full detail of one task, with its `ref` — how to name it in a commit message, branch or PR so cac links it by itself: its space key and number (`proteus-12`), or a client's folio (`acme-7`): its `handoff` (where the last session left it: read this before the thread), `tracker` when the task IS an outside ticket (`tickets`: the keys on its **Jira:** line, or in its title; `since`: when the handoff was written — read that ticket's comments after it with the tracker's own tool), what it waits for (`blockedBy`, each with whether it is still open; `openRequests` {count, waitingOn, codes}: the requests waiting on a person, read with get_request), `outboundMessages` (approved `approve_message` drafts on the task, each with its `requestCode`, `destination`, `destinationUrl`, exact `finalText`, `approvedBy`, `approvedAt`, and `sentUrl`/`sentAt` once sent), the decisions that apply to it (`decisions`; one superseded says by which, read with get_decision), `pages` (`[{pageId, title, ownerKind, ownerId, path, url}]`: live metadata for same-org doc pages linked from the description or comments, ready for get_doc_page without searching), its markdown description, status, priority, tags, assignees, attachments, the end of the comment thread (the last 3, plus up to 8 newer than the handoff; older ones are counted and listed by first line in `commentsOmitted`, and `full: true` returns them all; people and agents only: GitHub's commit notes are left out, they are the same commits as `git.commits`), its subtasks — which are its checklist — and `git`: the GitHub branches, pull requests (with state open/draft/merged/closed) and commits linked to it, by the task named in a commit/PR or by the branch name (cac-12-…, acme-7-…); each commit carries `releasedIn` {tag, at, url} once it went out in a GitHub release of its repo. get_board does not list subtasks; it only shows how many are done. Typed links come in `links`; what the task has to meet comes first, in `requirements`, with the text of each linked section (capped) and whether it changed since linked; a subtask inherits its deliverable's (`inherited`).",
             "inputSchema": {
                 "type": "object",
-                "properties": { "id": { "type": "string", "description": "The task id, or its ref as people write it: `proteus-12` (space key and number) or a client's folio `acme-7`. A tracker key in capitals (`PROTEUS-165`, Jira) resolves to the task that names it in its title or description — numbered apart from refs, so `proteus-165` is another task; several tasks naming it are listed instead. A full Basecamp or GitHub URL (to-do, message, document, pull request, issue, commit) resolves to the task linked to it, or else to the one that cites it in its title, description or thread; several are listed instead. `cac#12` does not resolve: a number without its space." } },
+                "properties": { "id": { "type": "string", "description": "The task id, or its ref as people write it: `proteus-12` (space key and number) or a client's folio `acme-7`. A tracker key in capitals (`PROTEUS-165`, Jira) resolves to the task that names it in its title or description — numbered apart from refs, so `proteus-165` is another task; several tasks naming it are listed instead. A full Basecamp or GitHub URL (to-do, message, document, pull request, issue, commit) resolves to the task linked to it, or else to the one that cites it in its title, description or thread; several are listed instead. `cac#12` does not resolve: a number without its space." }, "full": { "type": "boolean", "description": "The whole comment thread instead of its end." } },
                 "required": ["id"]
             }
         },
@@ -3691,7 +3698,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "install_hooks",
-            "description": "Install (or update) the cac hooks for Claude Code on this machine, for every repository: at start the project's map and what is in progress, a prompt that names a task or a server brings where it was left and what already bit there, editing a file brings the incidents its tests guard, each write to cac shows a line in the terminal, and stopping asks for the task's handoff. Writes the scripts shipped inside this MCP server to hooks/cac/ in the Claude Code config folder and adds their entries to its settings.json, leaving every other hook as it is; installing twice changes nothing. Needs python3. ASK THE USER FIRST; call it only when they agreed. It takes effect in the next session. Needs no scope; it never touches cac.",
+            "description": "Install (or update) the cac hooks for Claude Code on this machine, for every repository: at start the project's map and what is in progress, a prompt that names a task or a server brings where it was left and the incidents recorded there, editing a file brings the incidents its tests guard, each write to cac shows a line in the terminal, and stopping asks for the task's handoff. Writes the scripts shipped inside this MCP server to hooks/cac/ in the Claude Code config folder and adds their entries to its settings.json, leaving every other hook as it is; installing twice changes nothing. Needs python3. ASK THE USER FIRST; call it only when they agreed. It takes effect in the next session. Needs no scope; it never touches cac.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -3922,7 +3929,7 @@ fn tool_defs() -> Value {
                     "ownerId": { "type": "string" },
                     "tab": { "type": "string", "enum": ["overview", "runbook", "decisions", "links"] },
                     "text": { "type": "string", "description": "Markdown. Lands after a blank line, so it reads as a new paragraph or section." },
-                    "section": { "type": "string", "description": "Optional. The heading text of the section to add to, e.g. \"Trampas que ya han mordido\"; the text goes at the end of that section, before the next heading of its level. If the tab has no such section it is created at the end." },
+                    "section": { "type": "string", "description": "Optional. The heading text of the section to add to, e.g. \"Incidentes\"; the text goes at the end of that section, before the next heading of its level. If the tab has no such section it is created at the end." },
                     "dryRun": { "type": "boolean", "description": "Validate the target and the token's permission without writing." }
                 },
                 "required": ["kind", "ownerId", "tab", "text"]
@@ -3953,19 +3960,19 @@ fn tool_defs() -> Value {
         },
         {
             "name": "record_incident",
-            "description": "Record something that already BIT someone and will bite the next one: what failed, on which server or in which area, the commit that fixes it and the test that guards it. It is how the next agent finds it without knowing in which task it happened: list_incidents by server or area, search, get_server_config and the map all show it, and a session that names that server gets it in front of it. Hangs from a node (space, folder or list: where it shows, under \"Trampas que ya han mordido\"). One incident per thing that bit, not one per task. Title and body cannot be edited afterwards, so write them as they should read in a year: what happened, why, how it ended. If it was wrong, record a new one with `supersedes`. What changes later goes with update_incident (status; commits and guards are added). Not for decisions (record_decision) or loose facts (remember). Needs `docs:write`.",
+            "description": "Record an incident, something that already went wrong and can happen again: what failed, on which server or in which area, the commit that fixes it and the test that guards it. It is how the next agent finds it without knowing in which task it happened: list_incidents by server or area, search, get_server_config and the map all show it, and a session that names that server gets it in front of it. Hangs from a node (space, folder or list: where it shows, under \"Incidentes\"). One per thing that went wrong, not one per task. Title and body cannot be edited afterwards, so write them as they should read in a year: what happened, why, how it ended. If it was wrong, record a new one with `supersedes`. What changes later goes with update_incident (status; commits and guards are added). Not for decisions (record_decision) or loose facts (remember). Needs `docs:write`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "kind": { "type": "string", "enum": ["space", "folder", "list"] },
                     "ownerId": { "type": "string", "description": "The node's id, or its path as the map shows it." },
-                    "title": { "type": "string", "description": "What bit, in one line, with the names someone would search: «cert-manager < 1.16.4 no limpia el reto DNS-01 en Cloudflare»." },
+                    "title": { "type": "string", "description": "What failed, in one line, with the names someone would search: «cert-manager < 1.16.4 no limpia el reto DNS-01 en Cloudflare»." },
                     "body": { "type": "string", "description": "Markdown: what happened, why, how it was fixed or worked around, and what to do if it shows up again." },
                     "servers": { "type": "array", "items": { "type": "string" }, "description": "Servers of the same organization, by name or id (list_servers). An unknown name fails and lists the ones that exist." },
                     "areas": { "type": "array", "items": { "type": "string" }, "description": "What it is about, as short words someone touching it would use: k8s, cert-manager, ssh, ansible, webkit… Normalized to lowercase with dashes." },
                     "commits": { "type": "array", "items": { "type": "string" }, "description": "The commits that fix it: a sha (7 to 40 hex) or owner/repo@sha. A commit cac already saw comes back with its title and link." },
                     "guards": { "type": "array", "items": { "type": "string" }, "description": "The tests that guard it, as they are found in the repo: `ansible::tests::cert_manager_can_clean_its_cloudflare_challenge`." },
-                    "status": { "type": "string", "enum": ["open", "fixed"], "description": "open (default) while it can still bite; fixed once the fix is in." },
+                    "status": { "type": "string", "enum": ["open", "fixed"], "description": "open (default) while it can still happen; fixed once the fix is in." },
                     "originTaskId": { "type": "string", "description": "The task it happened in (ref like command-and-control-283, or id), of the same organization." },
                     "supersedes": { "type": "string", "description": "The id of an incident this one replaces (it was wrong or incomplete). The old one leaves the map, the list and search." },
                     "dryRun": { "type": "boolean" }
@@ -3975,7 +3982,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "list_incidents",
-            "description": "What already bit, filtered: by server (name or id), by area (k8s, cert-manager…), by status, by space, or since an instant. Open ones first, then the newest. No bodies: read one with get_incident. Call it BEFORE touching a server or an area — it is the cheapest way not to step on the same thing twice. Without orgId it looks in every organization the token is a member of.",
+            "description": "Recorded incidents, filtered: by server (name or id), by area (k8s, cert-manager…), by status, by space, or since an instant. Open ones first, then the newest. No bodies: read one with get_incident. Call it BEFORE touching a server or an area — it is the cheapest way not to step on the same thing twice. Without orgId it looks in every organization the token is a member of.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -4017,7 +4024,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "get_related",
-            "description": "Everything that touches one thing, in both directions, in one call: for a task, the decisions that apply to it, the incidents that came out of it, the pages, tabs, decisions, incidents and tasks whose text names it (by its ref or a link), what it blocks and what blocks it, its parent and subtasks; for a decision, what it applies to and what it supersedes; for an incident, its task, its servers and what it names; for a server, what bit on it; for a page, what it names and what names it (the links between pages, tabs, sections and tasks are stored on save: `rel: mentions` walks just that graph); for a rule of the space's registry (`R-012`), the tasks, decisions and pages that cite it. Each neighbour with `rel` (mentions, applies_to, origin, blocks, parent_of, supersedes, bit_on, relates_to), `dir` (out: this → it; in: it → this), kind, id, title, status and ref — no bodies: open the one you need. Use it before touching something to see what already hangs from it.",
+            "description": "Everything that touches one thing, in both directions, in one call: for a task, the decisions that apply to it, the incidents that came out of it, the pages, tabs, decisions, incidents and tasks whose text names it (by its ref or a link), what it blocks and what blocks it, its parent and subtasks; for a decision, what it applies to and what it supersedes; for an incident, its task, its servers and what it names; for a server, its incidents; for a page, what it names and what names it (the links between pages, tabs, sections and tasks are stored on save: `rel: mentions` walks just that graph); for a rule of the space's registry (`R-012`), the tasks, decisions and pages that cite it. Each neighbour with `rel` (mentions, applies_to, origin, blocks, parent_of, supersedes, bit_on, relates_to), `dir` (out: this → it; in: it → this), kind, id, title, status and ref — no bodies: open the one you need. Use it before touching something to see what already hangs from it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -4105,7 +4112,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "remember",
-            "description": "Write down one fact for whoever works on this space next: a measured number, a trick that worked, a dead end, a command. It goes as one dated line into the space's \"Notas de agentes\" page (created the first time), which search covers like any page. Something that already BIT and will bite the next one is not a note: record it with record_incident (server, area, commit, guard), so whoever touches that server finds it. Not for decisions (record_decision), not for how things are done (the runbook), not for what belongs in a task's thread (add_task_comment). With `as: \"map\"` it is not a note but a line of the node's «Mapa» page: where something lives (a URL, an id, a path) so the next session finds it by searching for it. Needs `docs:write`.",
+            "description": "Write down one fact for whoever works on this space next: a measured number, a trick that worked, a dead end, a command. It goes as one dated line into the space's \"Notas de agentes\" page (created the first time), which search covers like any page. An incident (something that went wrong and can happen again) is not a note: record it with record_incident (server, area, commit, guard), so whoever touches that server finds it. Not for decisions (record_decision), not for how things are done (the runbook), not for what belongs in a task's thread (add_task_comment). With `as: \"map\"` it is not a note but a line of the node's «Mapa» page: where something lives (a URL, an id, a path) so the next session finds it by searching for it. Needs `docs:write`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -6438,6 +6445,7 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 format!("/api/v1/tasks/{}", urlencode(&id))
             };
             let mut d = api_get(cfg, &path)?;
+            note_session_org(cfg, &d);
             if let Some(r) = task_ref(&d) {
                 d["ref"] = json!(r);
             }
@@ -6447,6 +6455,9 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             tracker_hint(&mut d);
             attach_goal(cfg, &mut d);
             task_links::surface_requirements(&mut d);
+            if !arg_bool(args, "full") {
+                shorten_thread(&mut d);
+            }
             Ok(d)
         }
 
@@ -6990,13 +7001,19 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             // the repo, and with none known it asks instead of searching them
             // all. Membership is still enforced by the server (#119).
             let mut args = args.clone();
-            if arg_str(&args, "orgId").is_none() {
-                args["orgId"] = json!(work_org(cfg, &args)?);
-            }
+            let searched = match arg_str(&args, "orgId") {
+                Some(id) => ReadingOrg { id, name: None, from: "argument" },
+                None => reading_org(cfg, &args)?,
+            };
+            args["orgId"] = json!(searched.id);
             let args = &args;
             let q = search_query(args)?;
             let data = api_get(cfg, &format!("/api/v1/search/{q}"))?;
             let mut out = search_results(&data);
+            out["searchedOrg"] = json!({ "id": searched.id, "from": searched.from });
+            if let Some(name) = searched.name {
+                out["searchedOrg"]["name"] = json!(name);
+            }
             if arg_bool(args, "expand") {
                 expand_doc_hits(cfg, &mut out);
             }
@@ -7135,15 +7152,15 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             }
             // La referencia para los commits la da el detalle: el folio o la
             // clave del espacio, que la respuesta de crear no trae.
-            let reference = data
+            let created = data
                 .get("id")
                 .and_then(|v| v.as_str())
-                .and_then(|id| api_get(cfg, &format!("/api/v1/tasks/{}", urlencode(id))).ok())
-                .and_then(|d| task_ref(&d))
-                .or_else(|| task_ref(&json!({ "task": data })));
+                .and_then(|id| api_get(cfg, &format!("/api/v1/tasks/{}", urlencode(id))).ok());
+            let reference = created.as_ref().and_then(task_ref).or_else(|| task_ref(&json!({ "task": data })));
+            let suggested = created.as_ref().and_then(|d| task_links::suggest(cfg, args, d));
             // Echo back what was created, including the sequence number, so the
             // caller can refer to the task without another round trip.
-            Ok(json!({
+            let mut out = json!({
                 "ref": reference,
                 "subtasks": created_subtasks,
                 "id": data.get("id"),
@@ -7156,7 +7173,11 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 // padre. Pedir `parentId` y recibir un eco sin él es la única
                 // señal de que algo se perdió por el camino.
                 "parentId": data.get("parentId"),
-            }))
+            });
+            if let Some(s) = suggested {
+                out["suggestedLinks"] = s;
+            }
+            Ok(out)
         }
 
         "update_task" => {
@@ -7251,7 +7272,10 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                     claim["agent"] = a.clone();
                 }
                 match api_post(cfg, &format!("/api/v1/tasks/{}/claim", urlencode(&id)), claim) {
-                    Ok(_) => claimed = true,
+                    Ok(detail) => {
+                        claimed = true;
+                        note_session_org(cfg, &detail);
+                    }
                     Err(e) => return task_conflict(cfg, &id, &e, "claimed").ok_or(e).map(Ok)?,
                 }
             }
@@ -7405,6 +7429,9 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             });
             if let Some(w) = warning {
                 out["warning"] = json!(w);
+            }
+            if let Some(s) = task_links::suggest(cfg, args, &after) {
+                out["suggestedLinks"] = s;
             }
             Ok(out)
         }
@@ -8289,7 +8316,9 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             let mut map = match arg_str(args, "spaceId") {
                 Some(space) => {
                     parts.insert(0, format!("spaceId={}", urlencode(&space)));
-                    api_get(cfg, &format!("/api/v1/context?{}", parts.join("&")))?
+                    let map = api_get(cfg, &format!("/api/v1/context?{}", parts.join("&")))?;
+                    note_session_org(cfg, &map);
+                    map
                 }
                 None => {
                     let (mut map, link) = work_context(cfg, args, &parts)?;
@@ -8838,7 +8867,7 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
         "list_org_skills" => {
             let org_id = match arg_str(args, "orgId") {
                 Some(id) if !id.trim().is_empty() => id,
-                _ => work_org(cfg, args)?,
+                _ => reading_org(cfg, args)?.id,
             };
             let mut parts = Vec::new();
             push_q(&mut parts, "spaceId", arg_str(args, "spaceId"));
@@ -8853,7 +8882,7 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             let slug_or_id = arg_str(args, "slugOrId").ok_or("slugOrId is required")?;
             let org_id = match arg_str(args, "orgId") {
                 Some(id) if !id.trim().is_empty() => id,
-                _ => work_org(cfg, args)?,
+                _ => reading_org(cfg, args)?.id,
             };
             let mut parts = Vec::new();
             if let Some(v) = arg_i64(args, "version") {
@@ -9846,9 +9875,12 @@ fn is_destructive(name: &str) -> bool {
     name.starts_with("delete_") || matches!(name, "write_doc_tab" | "write_doc_page" | "revoke_doc_share" | "withdraw_request" | "edit_message" | "withdraw_message")
 }
 
-/// La sección del overview donde va lo que ya mordió a alguien. El nombre es
+/// La sección del overview donde van los incidentes. El nombre es
 /// el que buscan la skill cac-work y las instrucciones del MCP.
-const TRAPS_SECTION: &str = "Trampas que ya han mordido";
+const TRAPS_SECTION: &str = "Incidentes";
+/// Names the section has had. Documents keep the old one until they are
+/// renamed, and a session may ask by either.
+const INCIDENT_TITLES: [&str; 3] = [TRAPS_SECTION, "Incidents", "Trampas que ya han mordido"];
 
 /// Tools that run entirely on this machine and never call cac, so they work
 /// with no token configured at all.
@@ -9881,6 +9913,48 @@ fn drop_mirrored_commit_notes(d: &mut Value) {
             "note": "GitHub's own commit notes are left out of the thread; those commits are in `git.commits`.",
         });
     }
+}
+
+/// Comments `get_task` always carries, and the ceiling when more are newer than
+/// the handoff. Threads were three quarters of an average answer.
+const THREAD_RECENT: usize = 3;
+const THREAD_NEWS: usize = 8;
+
+/// Keeps the end of the thread; what it drops is counted and listed by first
+/// line, never cut in silence.
+fn shorten_thread(d: &mut Value) {
+    let handoff_at = d.pointer("/task/handoffAt").and_then(Value::as_str).unwrap_or_default().to_string();
+    let Some(comments) = d.get_mut("comments").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let text = |c: &Value, key: &str| c.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+    // RFC 3339 in UTC sorts as text.
+    let newer = |c: &Value| !handoff_at.is_empty() && text(c, "createdAt") > handoff_at;
+    // Status moves ride along but do not take the place of what somebody wrote.
+    let written = |c: &Value| c.get("kind").and_then(Value::as_str) != Some("system");
+    let keep = comments.iter().filter(|c| written(c) && newer(c)).count().clamp(THREAD_RECENT, THREAD_NEWS);
+    let Some((cut, _)) = comments.iter().enumerate().rev().filter(|(_, c)| written(c)).nth(keep - 1) else {
+        return;
+    };
+    if cut == 0 {
+        return;
+    }
+    let omitted: Vec<Value> = comments.drain(..cut).collect();
+    let lines: Vec<String> = omitted
+        .iter()
+        .map(|c| {
+            let first: String = text(c, "body").trim().lines().next().unwrap_or_default().chars().take(90).collect();
+            let day: String = text(c, "createdAt").chars().take(10).collect();
+            format!("{day} {}: {first}", text(c, "authorName"))
+        })
+        .collect();
+    let unread = omitted.iter().filter(|c| newer(c)).count();
+    d["commentsOmitted"] = json!({
+        "count": omitted.len(),
+        "newerThanHandoff": unread,
+        "earlier": lines,
+        "note": "Older comments, one line each. get_task with full: true returns the whole thread.",
+    });
 }
 
 /// El «dónde quedó» de la tarea, arriba del todo y con quién y cuándo: es lo
@@ -10550,7 +10624,7 @@ fn agent_notes_page(cfg: &Cfg, kind: &str, id: &str) -> Result<(String, bool), S
     }
     let created = api_post(cfg, &format!("/api/v1/docs/{kind}/{id}/pages"), json!({
         "title": AGENT_NOTES_TITLE,
-        "body": "Lo que los agentes descubren al trabajar aquí y no es una decisión ni cambia cómo se hace algo: un dato medido, un truco, un callejón sin salida. Una línea por nota, con su fecha. Lo que resulte ser una trampa sube a «Trampas que ya han mordido».\n",
+        "body": "Lo que los agentes descubren al trabajar aquí y no es una decisión ni cambia cómo se hace algo: un dato medido, un truco, un callejón sin salida. Una línea por nota, con su fecha. Lo que resulte ser un incidente sube a «Incidentes».\n",
     }))?;
     created
         .get("id")
@@ -10724,7 +10798,7 @@ fn server_incidents(cfg: &Cfg, server_id: &str) -> Value {
                 })).collect()
             }).unwrap_or_default();
             let open = list.iter().filter(|i| i["status"] == "open").count();
-            json!({ "open": open, "list": list, "note": "What already bit on this server. Read one with get_incident before touching what it names." })
+            json!({ "open": open, "list": list, "note": "Incidents on this server. Read one with get_incident before touching what it names." })
         }
         Err(_) => Value::Null,
     }
@@ -11020,44 +11094,94 @@ fn link_space_tool(cfg: Option<&Cfg>, args: &Value) -> Result<Value, String> {
 static WORK_ORGS: std::sync::Mutex<Option<std::collections::HashMap<(String, String), String>>> =
     std::sync::Mutex::new(None);
 
-/// The organization of the work in course, as get_context resolves it from
-/// the repo. Unknown → an error that lists the organizations the token is a
-/// member of and asks for orgId: never a search across all of them.
-fn work_org(cfg: &Cfg, args: &Value) -> Result<String, String> {
+/// Organizations of the tasks and spaces this process opened or claimed, per
+/// server: what a session in a folder with no repo is working on.
+static SESSION_ORGS: std::sync::Mutex<Option<std::collections::HashMap<String, std::collections::BTreeSet<String>>>> =
+    std::sync::Mutex::new(None);
+
+fn note_session_org(cfg: &Cfg, detail: &Value) {
+    let org = detail.pointer("/task/orgId").or_else(|| detail.pointer("/space/orgId"));
+    let Some(org) = org.and_then(Value::as_str).filter(|o| !o.is_empty()) else {
+        return;
+    };
+    let mut seen = SESSION_ORGS.lock().unwrap();
+    seen.get_or_insert_with(Default::default).entry(cfg.base.clone()).or_default().insert(org.into());
+}
+
+/// The organization of the repo or linked folder, as get_context resolves it.
+fn repo_org(cfg: &Cfg, args: &Value) -> Result<String, String> {
     let (at, _) = work_place(args);
     // Un fichero de ligas roto no estorba a un repo atado en cac: `work_context`
     // lo dice si hace falta la liga.
-    let resolved = (|| {
-        let space = crate::links::find(&at).ok().and_then(|found| found.link).map(|l| l.space_id).unwrap_or_default();
-        let folder = if at.repo.is_empty() { at.dir.as_str() } else { "" };
-        let key = (cfg.base.clone(), format!("{}|{folder}|{space}", at.repo));
-        if let Some(org) = WORK_ORGS.lock().unwrap().as_ref().and_then(|m| m.get(&key)) {
-            return Ok(org.clone());
+    let space = crate::links::find(&at).ok().and_then(|found| found.link).map(|l| l.space_id).unwrap_or_default();
+    let folder = if at.repo.is_empty() { at.dir.as_str() } else { "" };
+    let key = (cfg.base.clone(), format!("{}|{folder}|{space}", at.repo));
+    if let Some(org) = WORK_ORGS.lock().unwrap().as_ref().and_then(|m| m.get(&key)) {
+        return Ok(org.clone());
+    }
+    let (map, _) = work_context(cfg, args, &["only=tree".to_string()])?;
+    let org = map
+        .pointer("/space/orgId")
+        .and_then(Value::as_str)
+        .filter(|o| !o.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| format!("the repo {} is not linked to any space in cac", at.repo))?;
+    WORK_ORGS.lock().unwrap().get_or_insert_with(Default::default).insert(key, org.clone());
+    Ok(org)
+}
+
+/// The organizations the token is a member of, as (id, name).
+fn member_orgs(cfg: &Cfg) -> Vec<(String, String)> {
+    api_get(cfg, "/api/v1/organizations/")
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter(|o| o.get("role").and_then(Value::as_str).is_some_and(|r| !r.is_empty()))
+        .map(|o| (o["id"].as_str().unwrap_or("?").to_string(), o["name"].as_str().unwrap_or("?").to_string()))
+        .collect()
+}
+
+fn org_unknown(why: &str, orgs: &[(String, String)]) -> String {
+    let list = orgs.iter().map(|(id, name)| format!("{name} (orgId {id})")).collect::<Vec<_>>().join(", ");
+    let list = if list.is_empty() { "none found".to_string() } else { list };
+    format!(
+        "search needs orgId: the organization of this work is not known ({why}). A search does not cross organizations. Pass orgId, one of: {list}."
+    )
+}
+
+/// The organization of the work in course, from the repo alone: what a write
+/// may assume. Unknown → an error that asks for orgId.
+fn work_org(cfg: &Cfg, args: &Value) -> Result<String, String> {
+    repo_org(cfg, args).map_err(|why| org_unknown(&why, &member_orgs(cfg)))
+}
+
+struct ReadingOrg {
+    id: String,
+    name: Option<String>,
+    from: &'static str,
+}
+
+/// What a read may assume: the repo, else the single organization of the tasks
+/// this session touched, else the only one of the token. Two candidates are a
+/// question, never a guess: a search does not cross organizations.
+fn reading_org(cfg: &Cfg, args: &Value) -> Result<ReadingOrg, String> {
+    let why = match repo_org(cfg, args) {
+        Ok(id) => return Ok(ReadingOrg { id, name: None, from: "repo" }),
+        Err(why) => why,
+    };
+    let seen = SESSION_ORGS.lock().unwrap().as_ref().and_then(|m| m.get(&cfg.base).cloned()).unwrap_or_default();
+    if seen.len() == 1 {
+        let id = seen.into_iter().next().unwrap();
+        return Ok(ReadingOrg { id, name: None, from: "what this session opened" });
+    }
+    let orgs = member_orgs(cfg);
+    match &orgs[..] {
+        [(id, name)] if seen.is_empty() => {
+            Ok(ReadingOrg { id: id.clone(), name: Some(name.clone()), from: "your only organization" })
         }
-        let (map, _) = work_context(cfg, args, &["only=tree".to_string()])?;
-        let org = map
-            .pointer("/space/orgId")
-            .and_then(Value::as_str)
-            .filter(|o| !o.is_empty())
-            .map(str::to_string)
-            .ok_or_else(|| format!("the repo {} is not linked to any space in cac", at.repo))?;
-        WORK_ORGS.lock().unwrap().get_or_insert_with(Default::default).insert(key, org.clone());
-        Ok::<String, String>(org)
-    })();
-    resolved.map_err(|why| {
-        let orgs = api_get(cfg, "/api/v1/organizations/")
-            .ok()
-            .and_then(|v| v.as_array().cloned())
-            .unwrap_or_default()
-            .iter()
-            .filter(|o| o.get("role").and_then(Value::as_str).is_some_and(|r| !r.is_empty()))
-            .map(|o| format!("{} (orgId {})", o["name"].as_str().unwrap_or("?"), o["id"].as_str().unwrap_or("?")))
-            .collect::<Vec<_>>();
-        let list = if orgs.is_empty() { "none found".to_string() } else { orgs.join(", ") };
-        format!(
-            "search needs orgId: the organization of this work is not known ({why}). A search does not cross organizations. Pass orgId, one of: {list}."
-        )
-    })
+        _ => Err(org_unknown(&why, &orgs)),
+    }
 }
 
 /// La URL del remote `origin` del repo en `dir` (o del primero que haya).
@@ -11454,9 +11578,9 @@ fn instructions(state: Option<SkillState>) -> String {
          only the `section` of the hit with get_doc, get_doc_page or get_repo_doc. To work in a repository, call \
          get_context first (no arguments: it finds the project from the folder's git remote, or from this machine's link: link_space); it returns the index of \
          what the team knows (the tree, the headings of each document, decisions, repo docs, tasks in progress) \
-         without bodies. Then read the section \"Trampas que ya han mordido\" of the node you will touch and \"Antes \
+         without bodies. Then read the section \"Incidentes\" of the node you will touch and \"Antes \
          de dar algo por hecho\" of the runbook, when they exist, and before touching a server or an area, what \
-         already bit there (list_incidents by server or area); anything else only as you need it; a decision's \
+         went wrong there before (list_incidents by server or area); anything else only as you need it; a decision's \
          body is read with get_decision. If the repo is not linked to a space, the repository's CLAUDE.md may name \
          its list under \"Tareas en cac\"; otherwise ask the user.\n\
          2. THE BOARD. Before working, bring the board up to date, only in the lists you will touch: each task in \
@@ -11469,8 +11593,8 @@ fn instructions(state: Option<SkillState>) -> String {
          comment instead of taking it). What it waits for goes in blockedBy, not in a comment. End every commit message with its ref, e.g. (proteus-12), so cac links the commit to it; in \
          a repository cac is not connected to, such as a client's own GitHub organization, leave the commit clean \
          and note the repo and sha in the task instead. Record findings as task comments and decisions with \
-         record_decision (a decision that changes supersedes the old one; it is not rewritten); what bit you and \
-         will bite the next one goes with record_incident (its server or area, the commit that fixes it, the test \
+         record_decision (a decision that changes supersedes the old one; it is not rewritten); what went wrong and \
+         can happen again goes with record_incident (its server or area, the commit that fixes it, the test \
          that guards it), not as a comment in a long task; a fact useful to whoever comes next, whatever their \
          task, goes with remember. When the project also lives in a tracker (Jira, Basecamp), cac is the source \
          of truth: every move there is mirrored in the cac task in the same turn, and tell the user in one line what \
@@ -15471,7 +15595,7 @@ mod tests {
             if p.starts_with("/api/v1/context") {
                 json!({ "nodes": [] })
             } else if p.starts_with("/api/v1/organizations") {
-                json!([{ "id": "o1", "name": "Uno", "role": "member" }, { "id": "o2", "name": "Ajena", "role": "" }])
+                json!([{ "id": "o1", "name": "Uno", "role": "member" }, { "id": "o2", "name": "Ajena", "role": "" }, { "id": "o3", "name": "Tres", "role": "admin" }])
             } else {
                 json!({ "tasks": [], "notes": [], "docs": [] })
             }
@@ -15537,6 +15661,211 @@ mod tests {
         assert_eq!(civil_date(951_782_400), "2000-02-29");
         assert_eq!(civil_date(1_767_225_599), "2025-12-31");
         assert_eq!(civil_date(1_792_627_200), "2026-10-22");
+    }
+
+    fn thread(handoff_at: Option<&str>, days: std::ops::RangeInclusive<u32>) -> Cfg {
+        let comments: Vec<Value> = days
+            .map(|d| json!({ "createdAt": format!("2026-01-{d:02}T00:00:00Z"), "authorName": "Ana", "body": format!("note {d}\nsecond line") }))
+            .collect();
+        let task = json!({ "id": "t1", "handoffAt": handoff_at });
+        fake_cac(move |_, _, _| json!({ "task": task, "comments": comments })).0
+    }
+
+    fn days_of(out: &Value) -> Vec<String> {
+        out["comments"].as_array().unwrap().iter().map(|c| c["body"].as_str().unwrap().lines().next().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn get_task_keeps_the_end_of_the_thread_and_says_what_it_left_out() {
+        let cfg = thread(None, 1..=6);
+        let out = call_tool(&cfg, "get_task", &json!({ "id": "t1" })).unwrap();
+        assert_eq!(days_of(&out), ["note 4", "note 5", "note 6"]);
+        let omitted = &out["commentsOmitted"];
+        assert_eq!((omitted["count"].as_u64(), omitted["newerThanHandoff"].as_u64()), (Some(3), Some(0)));
+        assert_eq!(omitted["earlier"][0], "2026-01-01 Ana: note 1");
+        assert!(omitted["note"].as_str().unwrap().contains("full: true"));
+        let all = call_tool(&cfg, "get_task", &json!({ "id": "t1", "full": true })).unwrap();
+        assert_eq!(all["comments"].as_array().unwrap().len(), 6);
+        assert!(all.get("commentsOmitted").is_none());
+        let short = call_tool(&thread(None, 1..=3), "get_task", &json!({ "id": "t1" })).unwrap();
+        assert!(short.get("commentsOmitted").is_none());
+    }
+
+    #[test]
+    fn get_task_keeps_what_is_newer_than_the_handoff_up_to_a_ceiling() {
+        let out = call_tool(&thread(Some("2026-01-05T12:00:00Z"), 1..=10), "get_task", &json!({ "id": "t1" })).unwrap();
+        assert_eq!(days_of(&out), ["note 6", "note 7", "note 8", "note 9", "note 10"]);
+        let out = call_tool(&thread(Some("2026-01-02T12:00:00Z"), 1..=20), "get_task", &json!({ "id": "t1" })).unwrap();
+        assert_eq!(out["comments"].as_array().unwrap().len(), 8);
+        assert_eq!(out["commentsOmitted"]["newerThanHandoff"], 10);
+    }
+
+    #[test]
+    fn get_task_does_not_let_status_moves_take_the_place_of_comments() {
+        let mut comments: Vec<Value> = (1..=5).map(|d| json!({ "createdAt": format!("2026-01-{d:02}T00:00:00Z"), "authorName": "Ana", "body": format!("note {d}") })).collect();
+        comments.extend((6..=9).map(|d| json!({ "createdAt": format!("2026-01-{d:02}T00:00:00Z"), "kind": "system", "source": "app", "body": format!("moved {d}") })));
+        let cfg = fake_cac(move |_, _, _| json!({ "task": { "id": "t1" }, "comments": comments })).0;
+        let out = call_tool(&cfg, "get_task", &json!({ "id": "t1" })).unwrap();
+        assert_eq!(days_of(&out)[..3], ["note 3", "note 4", "note 5"]);
+        assert_eq!(out["commentsOmitted"]["count"], 2);
+    }
+
+    #[test]
+    fn a_repo_doc_section_is_found_by_either_incidents_title() {
+        let doc = json!({ "body": "# P\n\n## Incidentes\n\n- one\n" });
+        let out = repo_doc_view(&doc, Some("Trampas que ya han mordido"), false).unwrap();
+        assert_eq!(out["section"], "Incidentes");
+    }
+
+    const P1: &str = "11111111-1111-4111-8111-111111111111";
+    const P2: &str = "22222222-2222-4222-8222-222222222222";
+
+    fn cac_with_pages(title: &'static str) -> (Cfg, std::sync::Arc<std::sync::Mutex<Vec<(String, String, Value)>>>) {
+        fake_cac(move |_, p, _| {
+            if p.starts_with("/api/v1/docs/pages?") {
+                json!([{ "id": P1, "title": title, "ownerKind": "space", "ownerId": "s1", "url": "/x" }, { "id": P2, "title": "Widget notes", "ownerKind": "space", "ownerId": "s1", "url": "/y" }])
+            } else if p.starts_with("/api/v1/task-spaces") {
+                json!([{ "id": "s1", "orgId": "o1", "lists": [{ "id": "l1" }] }])
+            } else {
+                json!({ "id": "t1", "task": { "id": "t1", "orgId": "o1", "status": "pending" }, "links": [], "comments": [] })
+            }
+        })
+    }
+
+    fn suggested(title: &'static str, args: Value) -> Value {
+        let (cfg, log) = cac_with_pages(title);
+        let out = call_tool(&cfg, "update_task", &args).unwrap();
+        assert!(log.lock().unwrap().iter().all(|(m, p, _)| !(m == "PUT" && p.ends_with("/links"))), "a suggestion was saved");
+        out["suggestedLinks"]["links"].clone()
+    }
+
+    #[test]
+    fn a_cited_page_without_links_comes_back_as_a_suggestion_and_is_not_saved() {
+        let cite = |field: &str| json!({ "id": "t1", field: format!("see [[{P1}]]") });
+        let rel = |title, args| suggested(title, args)[0]["rel"].as_str().unwrap().to_string();
+        assert_eq!(rel("Widget requirements", cite("description")), "satisfies");
+        assert_eq!(rel("Plan · widget", cite("handoff")), "planned_in");
+        assert_eq!(rel("Widget notes", cite("handoff")), "documents");
+        assert_eq!(rel("Widget notes", cite("description")), "planned_in");
+        assert_eq!(rel("Explanation of widgets", cite("handoff")), "documents");
+        let by_url = json!({ "id": "t1", "handoff": format!("https://cac.test/app/tasks?doc=space:s1&page={P2}") });
+        assert_eq!(suggested("Plan", by_url)[0]["pageId"], P2);
+        let mut with_links = cite("handoff");
+        with_links["links"] = json!([{ "rel": "documents", "pageId": P2 }]);
+        let (cfg, _) = cac_with_pages("Plan");
+        assert!(call_tool(&cfg, "update_task", &with_links).unwrap().get("suggestedLinks").is_none());
+        assert!(suggested("Plan", json!({ "id": "t1", "handoff": "no pages here" })).is_null());
+    }
+
+    #[test]
+    fn create_task_suggests_the_link_of_the_page_it_cites() {
+        let (cfg, _) = cac_with_pages("Widget requirements");
+        let out = call_tool(&cfg, "create_task", &json!({ "listId": "l1", "title": "Widget", "pages": [P1] })).unwrap();
+        assert_eq!(out["suggestedLinks"]["links"], json!([{ "rel": "satisfies", "pageId": P1, "title": "Widget requirements" }]));
+    }
+
+    #[test]
+    fn a_page_already_linked_is_not_suggested_again() {
+        let (cfg, _) = fake_cac(|_, p, _| {
+            if p.starts_with("/api/v1/docs/pages?") {
+                json!([{ "id": P1, "title": "Plan", "ownerKind": "space", "ownerId": "s1", "url": "/x" }])
+            } else {
+                json!({ "task": { "id": "t1", "orgId": "o1" }, "links": [{ "pageId": P1, "rel": "planned_in" }], "comments": [] })
+            }
+        });
+        let out = call_tool(&cfg, "update_task", &json!({ "id": "t1", "handoff": format!("[[{P1}]]") })).unwrap();
+        assert!(out.get("suggestedLinks").is_none(), "{out}");
+    }
+
+    /// cac with no repo linked, two organizations (or one) and a task in each.
+    fn cac_with_tasks(orgs: &'static [&'static str]) -> (Cfg, std::sync::Arc<std::sync::Mutex<Vec<(String, String, Value)>>>) {
+        fake_cac(move |_, p, _| {
+            if p.starts_with("/api/v1/context") {
+                json!({ "nodes": [] })
+            } else if p.starts_with("/api/v1/organizations") {
+                json!(orgs.iter().map(|id| json!({ "id": id, "name": format!("Org {id}"), "role": "member" })).collect::<Vec<_>>())
+            } else if p.starts_with("/api/v1/tasks/") {
+                let org = if p.contains("/t-b") { "o-b" } else { "o-a" };
+                json!({ "task": { "id": "t1", "orgId": org, "status": "in_progress" }, "comments": [] })
+            } else {
+                json!({ "tasks": [], "notes": [], "docs": [] })
+            }
+        })
+    }
+
+    fn bare_folder(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("cac-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn search_takes_the_org_of_the_task_the_session_read_and_never_guesses_between_two() {
+        let dir = bare_folder("session-org");
+        let search = json!({ "query": "widget", "path": dir.to_str().unwrap() });
+        let (cfg, log) = cac_with_tasks(&["o-a", "o-b"]);
+        assert!(call_tool(&cfg, "search", &search).unwrap_err().contains("orgId"));
+
+        call_tool(&cfg, "get_task", &json!({ "id": "t-a" })).unwrap();
+        let out = call_tool(&cfg, "search", &search).unwrap();
+        assert_eq!(out["searchedOrg"], json!({ "id": "o-a", "from": "what this session opened" }));
+        assert!(log.lock().unwrap().iter().any(|(_, p, _)| p.starts_with("/api/v1/search/") && p.contains("orgId=o-a")));
+
+        call_tool(&cfg, "get_task", &json!({ "id": "t-b" })).unwrap();
+        assert!(call_tool(&cfg, "search", &search).unwrap_err().contains("Org o-b (orgId o-b)"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn opening_a_space_tells_search_its_org() {
+        let dir = bare_folder("space-org");
+        let (cfg, _) = fake_cac(|_, p, _| {
+            if p.starts_with("/api/v1/context?repo=") {
+                json!({ "__status": 404, "error": "context-repo-not-linked" })
+            } else if p.starts_with("/api/v1/context?spaceId=") {
+                json!({ "space": { "id": "s1", "orgId": "o-space" }, "nodes": [] })
+            } else {
+                json!({ "tasks": [], "notes": [], "docs": [] })
+            }
+        });
+        call_tool(&cfg, "get_context", &json!({ "spaceId": "s1" })).unwrap();
+        let out = call_tool(&cfg, "search", &json!({ "query": "widget", "path": dir.to_str().unwrap() })).unwrap();
+        assert_eq!(out["searchedOrg"]["id"], "o-space");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn claiming_a_task_tells_search_its_org() {
+        let dir = bare_folder("claim-org");
+        let (cfg, _) = cac_with_tasks(&["o-a", "o-b"]);
+        call_tool(&cfg, "update_task", &json!({ "id": "t-b", "claim": true })).unwrap();
+        let out = call_tool(&cfg, "search", &json!({ "query": "widget", "path": dir.to_str().unwrap() })).unwrap();
+        assert_eq!(out["searchedOrg"]["id"], "o-b");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn search_takes_the_only_org_of_the_token_but_a_write_does_not_assume_it() {
+        let dir = bare_folder("only-org");
+        let path = dir.to_str().unwrap();
+        let (cfg, _) = cac_with_tasks(&["o-only"]);
+        let out = call_tool(&cfg, "search", &json!({ "query": "widget", "path": path })).unwrap();
+        assert_eq!(out["searchedOrg"], json!({ "id": "o-only", "name": "Org o-only", "from": "your only organization" }));
+        let write = json!({ "slug": "a-skill", "body": "x", "path": path });
+        assert!(call_tool(&cfg, "upsert_org_skill", &write).unwrap_err().contains("orgId"));
+        let out = call_tool(&cfg, "search", &json!({ "query": "widget", "orgId": "o-x", "path": path })).unwrap();
+        assert_eq!(out["searchedOrg"], json!({ "id": "o-x", "from": "argument" }));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_incidents_section_is_found_under_its_old_and_new_names() {
+        for (written, asked) in [("Trampas que ya han mordido", "Incidentes"), ("Incidentes", "## Trampas que ya han mordido"), ("Incidents", "incidentes")] {
+            let body = format!("# P\n\n## {written}\n\n- one\n");
+            assert_eq!(locate_section(&body, None, asked).unwrap().1.heading, written, "{asked}");
+        }
+        let body = "# P\n\n## Incidentes\n\n- one\n";
+        assert!(locate_section(body, None, "Enlaces").is_err());
     }
 
     /// `search_misses` brings the map proposals next to the misses. Breakages
@@ -15680,7 +16009,7 @@ mod tests {
         assert_eq!(log.len(), 1, "{log:?}");
         let (m, p, body) = &log[0];
         assert_eq!((m.as_str(), p.as_str()), ("POST", "/api/v1/docs/space/s1/tabs/overview/append"));
-        assert_eq!(body["section"], "Trampas que ya han mordido");
+        assert_eq!(body["section"], "Incidentes");
         assert_eq!(body["body"], "- El 404 de un adjunto era el token personal.");
     }
 
@@ -16975,7 +17304,7 @@ mod tests {
             ("Scale it to the work", "## Cuánto, según el trabajo"),
             ("search first", "**`search` primero**"),
             ("call get_context", "Llama a **`get_context` sin argumentos**"),
-            ("Trampas que ya han mordido", "Trampas que ya han mordido"),
+            ("Incidentes", "Incidentes"),
             ("only in the lists you will touch", "sólo en las listas que vas a tocar"),
             ("carries its handoff", "su `handoff`"),
             ("write the task's handoff", "## 7 · Al terminar: el handoff y el estado honesto"),
@@ -17108,7 +17437,7 @@ mod tests {
         assert_eq!(skill_version("x\n<!-- cac-work v7 -->\n"), Some(7));
         assert_eq!(skill_version("sin marca"), None);
         assert!(WORK_SKILL.starts_with("---\nname: cac-work\n"), "el nombre de la skill es el de su carpeta");
-        assert_eq!(skill_version_for(WORKSTREAMS_SKILL_NAME, WORKSTREAMS_SKILL), Some(1));
+        assert_eq!(skill_version_for(WORKSTREAMS_SKILL_NAME, WORKSTREAMS_SKILL), Some(2));
         assert_eq!(skill_version_for(WORKSTREAMS_SKILL_NAME, "x\n<!-- cac-workstreams v2 -->\n"), Some(2));
     }
 
@@ -17326,11 +17655,15 @@ mod tests {
     #[test]
     fn the_workstreams_skill_teaches_deliverables_gate_and_internal_autonomy() {
         assert!(WORKSTREAMS_SKILL.starts_with("---\nname: cac-workstreams\n"));
-        assert!(WORKSTREAMS_SKILL.trim_end().ends_with("<!-- cac-workstreams v1 -->"));
+        assert!(WORKSTREAMS_SKILL.trim_end().ends_with("<!-- cac-workstreams v2 -->"));
         for needle in [
             "parallel deliverables",
             "requirements gate",
-            "stop before building",
+            "Decide with a recommendation and keep going",
+            "Search before asking",
+            "Without that the question does not go out",
+            "exactly one outcome",
+            "Order of work",
             "decision.stack",
             "decision.architecture",
             "decision.infra",
@@ -17345,6 +17678,7 @@ mod tests {
         ] {
             assert!(WORKSTREAMS_SKILL.contains(needle), "cac-workstreams missing {needle}");
         }
+        assert!(!WORKSTREAMS_SKILL.contains("stop before building"), "open business questions no longer stop a deliverable");
         let defs = tool_defs();
         let known: Vec<&str> = defs.as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
         let mut checked = 0;

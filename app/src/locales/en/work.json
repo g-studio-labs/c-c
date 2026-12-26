@@ -730,7 +730,7 @@
     "component": {
       "name": "Component",
       "hint": "A piece of the system: what it does, what it depends on and how to change it.",
-      "body": "## What it is\n\nOne sentence: what it does and for whom.\n\n## Where it lives\n\n- Repo:\n- Deployment:\n- Owner:\n\n## What it depends on\n\n- \n\n## What depends on it\n\n- \n\n## How to change it\n\nWhat to know before touching it. The traps that have already bitten.\n\n## How to tell it's healthy\n\nWhat to look at, and what is normal.\n"
+      "body": "## What it is\n\nOne sentence: what it does and for whom.\n\n## Where it lives\n\n- Repo:\n- Deployment:\n- Owner:\n\n## What it depends on\n\n- \n\n## What depends on it\n\n- \n\n## How to change it\n\nWhat to know before touching it. Past incidents.\n\n## How to tell it's healthy\n\nWhat to look at, and what is normal.\n"
     },
     "procedure": {
       "name": "Procedure",
@@ -771,13 +771,13 @@
     "zone": "{{city}} time"
   },
   "incidents": {
-    "title": "What already bit here",
+    "title": "Incidents",
     "open": "Open",
     "fixed": "Fixed",
-    "none": "Nothing has bitten here yet. What bites is recorded from the MCP with record_incident.",
+    "none": "No incidents here yet. They are recorded from the MCP with record_incident.",
     "recordedBy": "Recorded by {{who}} on {{when}}",
     "fromTask": "in {{ref}}",
-    "serverTitle": "What has bitten here"
+    "serverTitle": "Incidents here"
   },
   "sharedDoc": {
     "loading": "Opening the shared page…",

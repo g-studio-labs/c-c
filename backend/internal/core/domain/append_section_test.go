@@ -33,3 +33,17 @@ func TestAppendToSectionLandsInItsSection(t *testing.T) {
 		t.Errorf("con un bloque de código: %q", got)
 	}
 }
+
+func TestAppendToSectionFindsTheIncidentsSectionUnderAnyOfItsNames(t *testing.T) {
+	for _, c := range []struct{ written, asked string }{
+		{"Trampas que ya han mordido", "Incidentes"},
+		{"Incidentes", "Trampas que ya han mordido"},
+		{"Incidents", "incidentes"},
+	} {
+		got := AppendToSection("## "+c.written+"\n\n- one\n\n## Links\n", c.asked, "- two")
+		want := "## " + c.written + "\n\n- one\n\n- two\n\n## Links\n"
+		if got != want {
+			t.Errorf("%s asked as %s:\n%q\nwant\n%q", c.written, c.asked, got, want)
+		}
+	}
+}

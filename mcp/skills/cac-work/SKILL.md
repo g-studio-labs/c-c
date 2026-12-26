@@ -30,11 +30,11 @@ feature: todo esto, y el diseño escrito y aprobado antes de construir.
 | Un dato útil a cualquiera | `remember` | Una línea fechada que `search` encuentra |
 | Dónde vive algo que otra sesión va a buscar (un to-do, un PR, un id, una ruta) | `remember` con `as: "map"` (`what`, `where`, `task`) | Una línea en la página «Mapa» del nodo; `search` encuentra el id o la URL y `get_task` acepta la URL de un to-do o PR |
 | Una decisión | `record_decision` | Queda con su porqué y enlazada a lo que aplica; si cambia, `supersedes` |
-| Algo que mordió | `record_incident` | Lo encuentra quien toque ese servidor o área, sin saber en qué tarea pasó (`list_incidents`) |
+| Un incidente | `record_incident` | Lo encuentra quien toque ese servidor o área, sin saber en qué tarea pasó (`list_incidents`) |
 | Lo que no encontraste | dilo en la tarea | `search_misses` (admin) junta lo que nadie halló, para escribirlo |
 | Estar al tanto | `cac-mcp listen`; `basecamp_awaiting` | Sólo si aplica: eventos sin perderlos, e hilos que esperan al equipo |
 
-Antes de tocar algo, lee primero «Trampas que ya han mordido» del nodo y
+Antes de tocar algo, lee primero «Incidentes» del nodo y
 `list_incidents` del servidor o área, y en el runbook «Antes de dar algo por
 hecho». Llama a **`get_context` sin argumentos** y lee sólo lo que toca (la tarea en curso trae su `handoff`); el
 cuerpo de una decisión, con `get_decision`. Si cac no halla el espacio (repo de
@@ -117,4 +117,4 @@ No cierres lo que no está terminado «para que quede limpio», no pegues secret
 ni datos de clientes, no tomes una tarea que otro lleva, y no construyas sin
 diseño aprobado.
 
-<!-- cac-work v36 -->
+<!-- cac-work v37 -->

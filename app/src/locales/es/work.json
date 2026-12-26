@@ -730,7 +730,7 @@
     "component": {
       "name": "Componente",
       "hint": "Una pieza del sistema: qué hace, de qué depende y cómo se toca.",
-      "body": "## Qué es\n\nUna frase: qué hace y para quién.\n\n## Dónde vive\n\n- Repo:\n- Despliegue:\n- Quién lo lleva:\n\n## De qué depende\n\n- \n\n## Quién depende de él\n\n- \n\n## Cómo se toca\n\nLo que hay que saber antes de cambiarlo. Las trampas que ya han mordido.\n\n## Cómo se sabe que está bien\n\nQué mirar, y qué es normal.\n"
+      "body": "## Qué es\n\nUna frase: qué hace y para quién.\n\n## Dónde vive\n\n- Repo:\n- Despliegue:\n- Quién lo lleva:\n\n## De qué depende\n\n- \n\n## Quién depende de él\n\n- \n\n## Cómo se toca\n\nLo que hay que saber antes de cambiarlo. Los incidentes que ya hubo.\n\n## Cómo se sabe que está bien\n\nQué mirar, y qué es normal.\n"
     },
     "procedure": {
       "name": "Procedimiento",
@@ -771,13 +771,13 @@
     "zone": "hora de {{city}}"
   },
   "incidents": {
-    "title": "Lo que ya mordió aquí",
+    "title": "Incidentes",
     "open": "Abierto",
     "fixed": "Arreglado",
-    "none": "Aquí no ha mordido nada todavía. Lo que muerde se apunta desde el MCP con record_incident.",
+    "none": "Aquí no hay incidentes todavía. Se registran desde el MCP con record_incident.",
     "recordedBy": "Lo apuntó {{who}} el {{when}}",
     "fromTask": "en {{ref}}",
-    "serverTitle": "Lo que ha mordido aquí"
+    "serverTitle": "Incidentes aquí"
   },
   "sharedDoc": {
     "loading": "Abriendo la página compartida…",
