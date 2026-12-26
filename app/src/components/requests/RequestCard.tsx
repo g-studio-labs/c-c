@@ -15,6 +15,7 @@ import { openExternal } from "@/lib/platform";
 import { buildAnswer, KIND_LABEL, type AgentRequest, type AnswerDraft } from "@/lib/requests";
 import { cn } from "@/lib/utils";
 import { useAgentRequestsStore } from "@/store/agent-requests.store";
+import { useAuthStore } from "@/store/auth.store";
 import type { APIResponse } from "@/types/auth";
 
 /**
@@ -406,8 +407,30 @@ function AnswerControls({ request: r }: { request: AgentRequest }) {
 function Outcome({ request: r }: { request: AgentRequest }) {
   const { t } = useT();
   const a = r.answer;
+  const reopen = useAgentRequestsStore((s) => s.reopen);
+  const myId = useAuthStore((s) => s.session?.id);
+  const [busy, setBusy] = useState(false);
+  // cac withdrew it on its own, on a fact: only that can be brought back.
+  const retired =
+    r.status !== "withdrawn" ? null
+    : r.withdrawReason === "task_done" ? t("work:requests.outcome.withdrawReason.task_done")
+    : r.withdrawReason === "already_published" ? t("work:requests.outcome.withdrawReason.already_published")
+    : null;
+  const bringBack = async () => {
+    setBusy(true);
+    try {
+      await reopen(r.code);
+    } catch {
+      toast.error(t("work:requests.errAnswer"));
+    } finally {
+      setBusy(false);
+    }
+  };
   let line: string;
-  if (r.status === "withdrawn") line = t("work:requests.outcome.withdrawn");
+  if (retired) line = t("work:requests.outcome.retiredItself", { reason: retired });
+  else if (r.status === "withdrawn")
+    line = t(r.withdrawReason === "already_done" ? "work:requests.outcome.alreadyDone" : "work:requests.outcome.withdrawn");
+  else if (a?.declined) line = t("work:requests.outcome.declined", { reason: a.reason ?? "" });
   else if (r.kind === "approve_message")
     line = a?.approved
       ? t(a.edited ? "work:requests.outcome.approvedEdited" : "work:requests.outcome.approved")
@@ -420,6 +443,11 @@ function Outcome({ request: r }: { request: AgentRequest }) {
   return (
     <div className="flex flex-col gap-1 rounded-md bg-muted p-3">
       <span className="font-medium">{line}</span>
+      {retired && r.requestedOf.id === myId && (
+        <Button variant="outline" size="sm" className="self-start" disabled={busy} onClick={() => void bringBack()}>
+          {t("work:requests.reopen")}
+        </Button>
+      )}
       {a?.note && r.kind !== "test" && <span className="whitespace-pre-wrap">{a.note}</span>}
       {a?.output && <pre className="overflow-x-auto whitespace-pre-wrap text-xs">{a.output}</pre>}
       {a?.finalText && a.edited && <pre className="whitespace-pre-wrap font-sans text-xs">{a.finalText}</pre>}

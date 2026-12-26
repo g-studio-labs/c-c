@@ -21,6 +21,8 @@ vi.mock("@/lib/clipboard", () => ({ copyText: async (t: string) => void copied.p
 
 const { MemoryRouter } = await import("react-router-dom");
 const { default: RequestCard } = await import("@/components/requests/RequestCard");
+const { useAuthStore } = await import("@/store/auth.store");
+const { useAgentRequestsStore } = await import("@/store/agent-requests.store");
 import type { AgentRequest, RequestKind } from "@/lib/requests";
 
 function base(kind: RequestKind): AgentRequest {
@@ -135,5 +137,48 @@ describe("contestar un pedido", () => {
     mount({ ...base("obtain"), body: { what: "la llave", from: "Bea" }, canAnswer: false, requestedOf: { id: "bea", name: "Bea" } });
     expect(screen.queryByRole("button", { name: "Got it" })).toBeNull();
     expect(screen.getByText("Asked of Bea: only they can answer it.")).toBeTruthy();
+  });
+});
+
+/**
+ * Breakages caught: a declined command read as «Done»; a withdrawal cac made on
+ * its own blamed on the agent; «Reopen» offered for what an agent withdrew or to
+ * someone else; a reopen that leaves it among the resolved.
+ */
+describe("closed requests", () => {
+  const me = () => useAuthStore.setState({ session: { id: "me", username: "jose" } });
+  const gone = (withdrawReason: string): AgentRequest => ({ ...base("run"), status: "withdrawn", canAnswer: false, withdrawReason, body: { command: "make drill" } });
+
+  it("a declined command says it will not run, and why", () => {
+    mount({ ...base("run"), status: "answered", canAnswer: false, body: { command: "make drill" }, answer: { declined: true, reason: "not today" } });
+    expect(screen.getByText("Won't be run: not today")).toBeTruthy();
+    expect(screen.queryByText("Done")).toBeNull();
+  });
+
+  it("what cac withdrew on its own says why and reopens", async () => {
+    me();
+    for (const [reason, said] of [["task_done", "the task was finished"], ["already_published", "that message was already published"]]) {
+      mount(gone(reason));
+      expect(screen.getByText(`Withdrawn on its own: ${said}`)).toBeTruthy();
+      cleanup();
+    }
+    const request = gone("task_done");
+    useAgentRequestsStore.setState({ open: [], closed: [request], mineOpen: [] });
+    post.mockResolvedValueOnce({ success: true, data: { ...request, status: "open" } as never });
+    mount(request);
+    fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
+    await waitFor(() => expect(useAgentRequestsStore.getState().open.map((r) => r.code)).toEqual([request.code]));
+    expect(useAgentRequestsStore.getState().closed).toEqual([]);
+    expect(post.mock.calls[0]?.[0]).toBe("/api/v1/requests/req-7k2m9x/reopen");
+  });
+
+  it("offers no reopen for an agent's withdrawal nor to someone else", () => {
+    me();
+    mount(gone("replaced"));
+    expect(screen.getByText("Withdrawn by the agent")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Reopen" })).toBeNull();
+    cleanup();
+    mount({ ...gone("task_done"), requestedOf: { id: "other", name: "Ana" } });
+    expect(screen.queryByRole("button", { name: "Reopen" })).toBeNull();
   });
 });

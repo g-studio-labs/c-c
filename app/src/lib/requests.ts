@@ -53,6 +53,8 @@ export interface RequestAnswer {
   option?: string;
   output?: string;
   note?: string;
+  /** A command the person will not run; `reason` says why. */
+  declined?: boolean;
 }
 
 export interface RequestPerson {
@@ -82,6 +84,7 @@ export interface AgentRequest {
   publishedUrl?: string;
   publishedAt?: string;
   withdrawnAt?: string;
+  withdrawReason?: string;
   canAnswer: boolean;
   link: string;
 }
@@ -124,6 +127,13 @@ export async function answerRequest(code: string, answer: RequestAnswer): Promis
     true,
   );
   if (!res.data) throw new Error(res.error ?? "answer failed");
+  return res.data;
+}
+
+/** Brings back what cac withdrew on its own. */
+export async function reopenRequest(code: string): Promise<AgentRequest> {
+  const res = await api.post<APIResponse<AgentRequest>>(`/api/v1/requests/${encodeURIComponent(code)}/reopen`, {}, true);
+  if (!res.data) throw new Error(res.error ?? "reopen failed");
   return res.data;
 }
 
