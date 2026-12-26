@@ -17415,7 +17415,7 @@ mod tests {
         assert_eq!(skill_version("x\n<!-- cac-work v7 -->\n"), Some(7));
         assert_eq!(skill_version("sin marca"), None);
         assert!(WORK_SKILL.starts_with("---\nname: cac-work\n"), "el nombre de la skill es el de su carpeta");
-        assert_eq!(skill_version_for(WORKSTREAMS_SKILL_NAME, WORKSTREAMS_SKILL), Some(1));
+        assert_eq!(skill_version_for(WORKSTREAMS_SKILL_NAME, WORKSTREAMS_SKILL), Some(2));
         assert_eq!(skill_version_for(WORKSTREAMS_SKILL_NAME, "x\n<!-- cac-workstreams v2 -->\n"), Some(2));
     }
 
@@ -17633,11 +17633,15 @@ mod tests {
     #[test]
     fn the_workstreams_skill_teaches_deliverables_gate_and_internal_autonomy() {
         assert!(WORKSTREAMS_SKILL.starts_with("---\nname: cac-workstreams\n"));
-        assert!(WORKSTREAMS_SKILL.trim_end().ends_with("<!-- cac-workstreams v1 -->"));
+        assert!(WORKSTREAMS_SKILL.trim_end().ends_with("<!-- cac-workstreams v2 -->"));
         for needle in [
             "parallel deliverables",
             "requirements gate",
-            "stop before building",
+            "Decide with a recommendation and keep going",
+            "Search before asking",
+            "Without that the question does not go out",
+            "exactly one outcome",
+            "Order of work",
             "decision.stack",
             "decision.architecture",
             "decision.infra",
@@ -17652,6 +17656,7 @@ mod tests {
         ] {
             assert!(WORKSTREAMS_SKILL.contains(needle), "cac-workstreams missing {needle}");
         }
+        assert!(!WORKSTREAMS_SKILL.contains("stop before building"), "open business questions no longer stop a deliverable");
         let defs = tool_defs();
         let known: Vec<&str> = defs.as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
         let mut checked = 0;

@@ -17,6 +17,16 @@ description: Organize work in cac by parallel deliverables and workstreams over 
 | Parallel implementation piece | Subtask (`create_task` with `parentId`) or goal piece (`split_goal`) | Owns its branch/PR and disjoint `touches`; never one task per fragmented client ticket |
 | Client-facing progress | Read-only shared page (`share_doc_page`) | Summarizes deliverable status without internal codes; regenerated, never hand-edited |
 
+**Every incoming request gets exactly one outcome.** Read it whole at its source first (notices arrive cut).
+
+| It is | Do |
+|---|---|
+| Work a deliverable already covers | Link it inside that task; no new task |
+| Really new work | Add the deliverable to the plan (source, dependency), then its task |
+| A question | Answer in its thread with what already works; no task |
+| Duplicate, delivered or moot | Close it with one line and the evidence |
+| The client's own to do | No task; if a deliverable of ours depends on it, record the wait inside that deliverable |
+
 - If an external integration auto-creates a mirror task per tracker ticket, link the ticket inside the deliverable task and close the mirror task as absorbed.
 - Before creating a deliverable, check `get_context`, `search`, and `get_related` so duplicate tasks are avoided and dependencies (`blockedBy`) are explicit.
 
@@ -26,7 +36,11 @@ Before splitting a workstream or launching any builder on a deliverable:
 
 1. **Load the governing sources first.** Read the space index (`get_context`), relevant doc pages (`get_doc_page`), attachments (`get_attachment`), active decisions (`get_decision`), and any synced external sources (`get_space_sources`).
 2. **Cite every requirement.** Every deliverable brief and architectural contract must cite the exact document and section (or decision id) it comes from.
-3. **Halt at the specification gate on business ambiguities.** If the governing sources leave open business rules, conflicting expectations, or undefined edge cases that change what the client sees or pays, **stop before building**. Do not let builders guess client behavior or send piecemeal questions. Return a single consolidated requirements-gap summary to the coordinator (`add_task_comment` or `report_to_task`) listing every open business question together with citations.
+3. **Cross the plan with the sources before dispatching.** A plan ages in days: look for new decisions, work already covered and asks that no longer apply.
+4. **Carry what matters in each brief**, so whoever builds does not need to ask.
+5. **Decide with a recommendation and keep going.** Open business questions do not stop the deliverable: record the recommended choice, build on it, and report it in one consolidated list. Only what spends money, deletes data or needs an account the client alone can open waits, isolated in its own subtask while the rest moves.
+
+**Search before asking.** Before any question to the client, search their thread, their documents and the knowledge base, and say in the request where you looked, with link and date. Without that the question does not go out. Before answering or asking, read the whole thread and what it points to (threads it names, task, decisions, pages), not only the last comment, and reread it right before publishing.
 
 ## 3. Technical and stack autonomy
 
@@ -37,11 +51,27 @@ Engineering choices are owned internally and **never** delegated to clients. Alw
 - **Hard client boundary (forbidden):** Asking a client to decide stack, engineering architecture, or infrastructure (`decision.stack`, `decision.architecture`, `decision.infra` on `client:*` or `tcg:*`) is strictly forbidden.
 - **What actually goes to the client:** Only consolidated, non-blocking questions that change what the client sees or pays (`question.client` with `changesWhatClientSeesOrPays: true` and `why`), deleting client data, or accounts/credentials/billing only the client controls. Anything else stays inside (`decide-internally`).
 
-## 4. Parallel execution and verification
+## 4. Order of work and the coordinator round
+
+1. **Close what is already won** (passed its test, answered elsewhere, duplicate).
+2. **Answer** every open question.
+3. **Finish before starting:** first the deliverable closest to its real-use test with most external items hanging from it.
+4. **Start in parallel** everything that does not depend on another deliverable.
+
+At the start and end of each round: closes, answers, every "in progress" task either closed, current or stopped with its reason, progress page regenerated, handoff written in the coordination task.
+
+| Sign of disorder | Fix |
+|---|---|
+| Hundreds of open tasks in a list | They are mirrors: link to the deliverable and close as absorbed |
+| Task without a deliverable in the plan | Attach it, or add the deliverable to the plan |
+| Work launched without opening the plan | Stop, open the plan, link |
+| Reviewing tracker item by item | Go back to the plan and review by deliverable |
+
+## 5. Parallel execution and verification
 
 1. **Disjoint ownership:** Assign each parallel builder its own worktree and disjoint `touches` (paths/modules) so streams never collide. Isolate any genuinely blocked item into a paused subtask so the rest of the workstream keeps moving.
 2. **Model pairing:** Route well-specified building to a small, fast model; pair it with an independent, stronger verifier/auditor who opens the diff, branch, and tests clean (without trusting the builder's summary).
 3. **Independent verdict:** Require `record_verdict` (`PASA` or `FALLA`) backed by real test commands, output, and mutation checks before closing a piece. A `FALLA` returns to a builder as a finding; the verifier never patches its own findings.
 4. **Honest close:** Close a deliverable (`update_task` with `status: "done"`) only after real end-to-end verification passes in the target environment, recording how it was verified and how to roll back. In the same pass, close/update all linked external tracker items with links to evidence and regenerate the workstream progress page.
 
-<!-- cac-workstreams v1 -->
+<!-- cac-workstreams v2 -->
