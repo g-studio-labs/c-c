@@ -90,6 +90,66 @@ impl Changes {
     }
 }
 
+/// The doc pages a text cites, as `[[id]]` or as a cac link with `page=id`.
+fn cited(text: &str) -> impl Iterator<Item = &str> {
+    let bracketed = text.split("[[").skip(1).filter_map(|rest| rest.split_once("]]").map(|(id, _)| id.trim()));
+    let linked = text.split("page=").skip(1).filter_map(|rest| rest.get(..36));
+    bracketed.chain(linked).filter(|id| looks_like_id(id))
+}
+
+/// The relation a page's title hints at. A requirement is only proposed when
+/// the title says so: a wrong one is worse than none.
+fn guess_relation(title: &str, written_about: bool) -> &'static str {
+    let title = title.to_lowercase();
+    let has = |words: &[&str]| title.split(|c: char| !c.is_alphanumeric()).any(|t| words.iter().any(|w| t.starts_with(w)));
+    if has(&["requerimiento", "requisito", "requirement", "especificaci", "specification"]) {
+        "satisfies"
+    } else if has(&["plan", "propuesta", "proposal", "diseño", "design"]) || !written_about {
+        "planned_in"
+    } else {
+        "documents"
+    }
+}
+
+/// Links ready to accept for the pages a write cited without `links`. Nothing
+/// is saved, and failing to look a page up never fails the write.
+pub(crate) fn suggest(cfg: &Cfg, args: &Value, detail: &Value) -> Option<Value> {
+    if args.get("links").is_some_and(|l| !l.is_null()) {
+        return None;
+    }
+    let mut found: Vec<(&str, bool)> = vec![];
+    let explicit = args.get("pages").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+    let described = args.get("description").and_then(Value::as_str).into_iter().flat_map(cited).chain(explicit);
+    let written = ["handoff", "comment"].into_iter().filter_map(|k| args.get(k).and_then(Value::as_str)).flat_map(cited);
+    for (id, after_the_fact) in described.map(|id| (id, false)).chain(written.map(|id| (id, true))) {
+        if !found.iter().any(|(seen, _)| *seen == id) {
+            found.push((id, after_the_fact));
+        }
+    }
+    let linked = detail.get("links").and_then(Value::as_array);
+    found.retain(|(id, _)| !linked.is_some_and(|l| l.iter().any(|x| x["pageId"] == *id)));
+    let org = detail.pointer("/task/orgId").and_then(Value::as_str)?;
+    if found.is_empty() {
+        return None;
+    }
+    let ids = found.iter().map(|(id, _)| *id).collect::<Vec<_>>().join(",");
+    let pages = api_get(cfg, &format!("/api/v1/docs/pages?orgId={}&ids={}", urlencode(org), urlencode(&ids))).ok()?;
+    let links: Vec<Value> = found
+        .iter()
+        .filter_map(|(id, after_the_fact)| {
+            let page = pages.as_array()?.iter().find(|p| p["id"] == *id)?;
+            let title = page["title"].as_str().unwrap_or_default();
+            Some(json!({ "rel": guess_relation(title, *after_the_fact), "pageId": id, "title": title }))
+        })
+        .collect();
+    (!links.is_empty()).then(|| {
+        json!({
+            "note": "Cited but not linked, and nothing was saved. Check each rel (satisfies = what the task has to meet, planned_in = the plan, documents = what it left written), add `section` when only part of a page applies, and send them: update_task {id, links}.",
+            "links": links,
+        })
+    })
+}
+
 fn looks_like_id(s: &str) -> bool {
     s.len() == 36 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
 }

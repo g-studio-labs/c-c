@@ -7145,15 +7145,15 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             }
             // La referencia para los commits la da el detalle: el folio o la
             // clave del espacio, que la respuesta de crear no trae.
-            let reference = data
+            let created = data
                 .get("id")
                 .and_then(|v| v.as_str())
-                .and_then(|id| api_get(cfg, &format!("/api/v1/tasks/{}", urlencode(id))).ok())
-                .and_then(|d| task_ref(&d))
-                .or_else(|| task_ref(&json!({ "task": data })));
+                .and_then(|id| api_get(cfg, &format!("/api/v1/tasks/{}", urlencode(id))).ok());
+            let reference = created.as_ref().and_then(task_ref).or_else(|| task_ref(&json!({ "task": data })));
+            let suggested = created.as_ref().and_then(|d| task_links::suggest(cfg, args, d));
             // Echo back what was created, including the sequence number, so the
             // caller can refer to the task without another round trip.
-            Ok(json!({
+            let mut out = json!({
                 "ref": reference,
                 "subtasks": created_subtasks,
                 "id": data.get("id"),
@@ -7166,7 +7166,11 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 // padre. Pedir `parentId` y recibir un eco sin él es la única
                 // señal de que algo se perdió por el camino.
                 "parentId": data.get("parentId"),
-            }))
+            });
+            if let Some(s) = suggested {
+                out["suggestedLinks"] = s;
+            }
+            Ok(out)
         }
 
         "update_task" => {
@@ -7418,6 +7422,9 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             });
             if let Some(w) = warning {
                 out["warning"] = json!(w);
+            }
+            if let Some(s) = task_links::suggest(cfg, args, &after) {
+                out["suggestedLinks"] = s;
             }
             Ok(out)
         }
@@ -15676,6 +15683,66 @@ mod tests {
         let out = call_tool(&thread(Some("2026-01-02T12:00:00Z"), 1..=20), "get_task", &json!({ "id": "t1" })).unwrap();
         assert_eq!(out["comments"].as_array().unwrap().len(), 8);
         assert_eq!(out["commentsOmitted"]["newerThanHandoff"], 10);
+    }
+
+    const P1: &str = "11111111-1111-4111-8111-111111111111";
+    const P2: &str = "22222222-2222-4222-8222-222222222222";
+
+    fn cac_with_pages(title: &'static str) -> (Cfg, std::sync::Arc<std::sync::Mutex<Vec<(String, String, Value)>>>) {
+        fake_cac(move |_, p, _| {
+            if p.starts_with("/api/v1/docs/pages?") {
+                json!([{ "id": P1, "title": title, "ownerKind": "space", "ownerId": "s1", "url": "/x" }, { "id": P2, "title": "Widget notes", "ownerKind": "space", "ownerId": "s1", "url": "/y" }])
+            } else if p.starts_with("/api/v1/task-spaces") {
+                json!([{ "id": "s1", "orgId": "o1", "lists": [{ "id": "l1" }] }])
+            } else {
+                json!({ "id": "t1", "task": { "id": "t1", "orgId": "o1", "status": "pending" }, "links": [], "comments": [] })
+            }
+        })
+    }
+
+    fn suggested(title: &'static str, args: Value) -> Value {
+        let (cfg, log) = cac_with_pages(title);
+        let out = call_tool(&cfg, "update_task", &args).unwrap();
+        assert!(log.lock().unwrap().iter().all(|(m, p, _)| !(m == "PUT" && p.ends_with("/links"))), "a suggestion was saved");
+        out["suggestedLinks"]["links"].clone()
+    }
+
+    #[test]
+    fn a_cited_page_without_links_comes_back_as_a_suggestion_and_is_not_saved() {
+        let cite = |field: &str| json!({ "id": "t1", field: format!("see [[{P1}]]") });
+        let rel = |title, args| suggested(title, args)[0]["rel"].as_str().unwrap().to_string();
+        assert_eq!(rel("Widget requirements", cite("description")), "satisfies");
+        assert_eq!(rel("Plan · widget", cite("handoff")), "planned_in");
+        assert_eq!(rel("Widget notes", cite("handoff")), "documents");
+        assert_eq!(rel("Widget notes", cite("description")), "planned_in");
+        assert_eq!(rel("Explanation of widgets", cite("handoff")), "documents");
+        let by_url = json!({ "id": "t1", "handoff": format!("https://cac.test/app/tasks?doc=space:s1&page={P2}") });
+        assert_eq!(suggested("Plan", by_url)[0]["pageId"], P2);
+        let mut with_links = cite("handoff");
+        with_links["links"] = json!([{ "rel": "documents", "pageId": P2 }]);
+        let (cfg, _) = cac_with_pages("Plan");
+        assert!(call_tool(&cfg, "update_task", &with_links).unwrap().get("suggestedLinks").is_none());
+        assert!(suggested("Plan", json!({ "id": "t1", "handoff": "no pages here" })).is_null());
+    }
+
+    #[test]
+    fn create_task_suggests_the_link_of_the_page_it_cites() {
+        let (cfg, _) = cac_with_pages("Widget requirements");
+        let out = call_tool(&cfg, "create_task", &json!({ "listId": "l1", "title": "Widget", "pages": [P1] })).unwrap();
+        assert_eq!(out["suggestedLinks"]["links"], json!([{ "rel": "satisfies", "pageId": P1, "title": "Widget requirements" }]));
+    }
+
+    #[test]
+    fn a_page_already_linked_is_not_suggested_again() {
+        let (cfg, _) = fake_cac(|_, p, _| {
+            if p.starts_with("/api/v1/docs/pages?") {
+                json!([{ "id": P1, "title": "Plan", "ownerKind": "space", "ownerId": "s1", "url": "/x" }])
+            } else {
+                json!({ "task": { "id": "t1", "orgId": "o1" }, "links": [{ "pageId": P1, "rel": "planned_in" }], "comments": [] })
+            }
+        });
+        let out = call_tool(&cfg, "update_task", &json!({ "id": "t1", "handoff": format!("[[{P1}]]") })).unwrap();
+        assert!(out.get("suggestedLinks").is_none(), "{out}");
     }
 
     /// cac with no repo linked, two organizations (or one) and a task in each.
