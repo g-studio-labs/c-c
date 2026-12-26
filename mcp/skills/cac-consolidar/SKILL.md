@@ -19,7 +19,7 @@ Con `get_context` del espacio, y `since` de hace siete días (o desde la última
 consolidación, si el usuario la nombra):
 
 - `changes.tasks`: las que pasaron a hechas o cerradas. De cada una, `get_task`
-  y leer el `handoff` y los comentarios de personas y agentes (los avisos de
+  con `full: true` y leer el `handoff` y los comentarios de personas y agentes (los avisos de
   commit no vienen).
 - La página **«Notas de agentes»** del espacio (`get_doc_page`, o `search`
   «notas de agentes»): lo que los agentes apuntaron con `remember`.
@@ -106,4 +106,4 @@ Sólo lo aprobado, punto por punto, con las herramientas de siempre:
 Y una línea en «Notas de agentes» al final: «Consolidado el <fecha>: N trampas,
 N decisiones, N secciones, N líneas de mapa», para que la siguiente sepa desde cuándo mirar.
 
-<!-- cac-consolidar v2 -->
+<!-- cac-consolidar v3 -->

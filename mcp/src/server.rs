@@ -3194,10 +3194,10 @@ fn tool_defs() -> Value {
         },
         {
             "name": "get_task",
-            "description": "Full detail of one task, with its `ref` — how to name it in a commit message, branch or PR so cac links it by itself: its space key and number (`proteus-12`), or a client's folio (`acme-7`): its `handoff` (where the last session left it: read this before the thread), `tracker` when the task IS an outside ticket (`tickets`: the keys on its **Jira:** line, or in its title; `since`: when the handoff was written — read that ticket's comments after it with the tracker's own tool), what it waits for (`blockedBy`, each with whether it is still open; `openRequests` {count, waitingOn, codes}: the requests waiting on a person, read with get_request), `outboundMessages` (approved `approve_message` drafts on the task, each with its `requestCode`, `destination`, `destinationUrl`, exact `finalText`, `approvedBy`, `approvedAt`, and `sentUrl`/`sentAt` once sent), the decisions that apply to it (`decisions`; one superseded says by which, read with get_decision), `pages` (`[{pageId, title, ownerKind, ownerId, path, url}]`: live metadata for same-org doc pages linked from the description or comments, ready for get_doc_page without searching), its markdown description, status, priority, tags, assignees, attachments, the comment thread (people and agents only: GitHub's commit notes are left out, they are the same commits as `git.commits`), its subtasks — which are its checklist — and `git`: the GitHub branches, pull requests (with state open/draft/merged/closed) and commits linked to it, by the task named in a commit/PR or by the branch name (cac-12-…, acme-7-…); each commit carries `releasedIn` {tag, at, url} once it went out in a GitHub release of its repo. get_board does not list subtasks; it only shows how many are done. Typed links come in `links`; what the task has to meet comes first, in `requirements`, with the text of each linked section (capped) and whether it changed since linked; a subtask inherits its deliverable's (`inherited`).",
+            "description": "Full detail of one task, with its `ref` — how to name it in a commit message, branch or PR so cac links it by itself: its space key and number (`proteus-12`), or a client's folio (`acme-7`): its `handoff` (where the last session left it: read this before the thread), `tracker` when the task IS an outside ticket (`tickets`: the keys on its **Jira:** line, or in its title; `since`: when the handoff was written — read that ticket's comments after it with the tracker's own tool), what it waits for (`blockedBy`, each with whether it is still open; `openRequests` {count, waitingOn, codes}: the requests waiting on a person, read with get_request), `outboundMessages` (approved `approve_message` drafts on the task, each with its `requestCode`, `destination`, `destinationUrl`, exact `finalText`, `approvedBy`, `approvedAt`, and `sentUrl`/`sentAt` once sent), the decisions that apply to it (`decisions`; one superseded says by which, read with get_decision), `pages` (`[{pageId, title, ownerKind, ownerId, path, url}]`: live metadata for same-org doc pages linked from the description or comments, ready for get_doc_page without searching), its markdown description, status, priority, tags, assignees, attachments, the end of the comment thread (the last 3, plus up to 8 newer than the handoff; older ones are counted and listed by first line in `commentsOmitted`, and `full: true` returns them all; people and agents only: GitHub's commit notes are left out, they are the same commits as `git.commits`), its subtasks — which are its checklist — and `git`: the GitHub branches, pull requests (with state open/draft/merged/closed) and commits linked to it, by the task named in a commit/PR or by the branch name (cac-12-…, acme-7-…); each commit carries `releasedIn` {tag, at, url} once it went out in a GitHub release of its repo. get_board does not list subtasks; it only shows how many are done. Typed links come in `links`; what the task has to meet comes first, in `requirements`, with the text of each linked section (capped) and whether it changed since linked; a subtask inherits its deliverable's (`inherited`).",
             "inputSchema": {
                 "type": "object",
-                "properties": { "id": { "type": "string", "description": "The task id, or its ref as people write it: `proteus-12` (space key and number) or a client's folio `acme-7`. A tracker key in capitals (`PROTEUS-165`, Jira) resolves to the task that names it in its title or description — numbered apart from refs, so `proteus-165` is another task; several tasks naming it are listed instead. A full Basecamp or GitHub URL (to-do, message, document, pull request, issue, commit) resolves to the task linked to it, or else to the one that cites it in its title, description or thread; several are listed instead. `cac#12` does not resolve: a number without its space." } },
+                "properties": { "id": { "type": "string", "description": "The task id, or its ref as people write it: `proteus-12` (space key and number) or a client's folio `acme-7`. A tracker key in capitals (`PROTEUS-165`, Jira) resolves to the task that names it in its title or description — numbered apart from refs, so `proteus-165` is another task; several tasks naming it are listed instead. A full Basecamp or GitHub URL (to-do, message, document, pull request, issue, commit) resolves to the task linked to it, or else to the one that cites it in its title, description or thread; several are listed instead. `cac#12` does not resolve: a number without its space." }, "full": { "type": "boolean", "description": "The whole comment thread instead of its end." } },
                 "required": ["id"]
             }
         },
@@ -6448,6 +6448,9 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             tracker_hint(&mut d);
             attach_goal(cfg, &mut d);
             task_links::surface_requirements(&mut d);
+            if !arg_bool(args, "full") {
+                shorten_thread(&mut d);
+            }
             Ok(d)
         }
 
@@ -9893,6 +9896,43 @@ fn drop_mirrored_commit_notes(d: &mut Value) {
             "note": "GitHub's own commit notes are left out of the thread; those commits are in `git.commits`.",
         });
     }
+}
+
+/// Comments `get_task` always carries, and the ceiling when more are newer than
+/// the handoff. Threads were three quarters of an average answer.
+const THREAD_RECENT: usize = 3;
+const THREAD_NEWS: usize = 8;
+
+/// Keeps the end of the thread; what it drops is counted and listed by first
+/// line, never cut in silence.
+fn shorten_thread(d: &mut Value) {
+    let handoff_at = d.pointer("/task/handoffAt").and_then(Value::as_str).unwrap_or_default().to_string();
+    let Some(comments) = d.get_mut("comments").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let text = |c: &Value, key: &str| c.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+    // RFC 3339 in UTC sorts as text.
+    let newer = |c: &Value| !handoff_at.is_empty() && text(c, "createdAt") > handoff_at;
+    let keep = comments.iter().filter(|c| newer(c)).count().clamp(THREAD_RECENT, THREAD_NEWS);
+    if comments.len() <= keep {
+        return;
+    }
+    let omitted: Vec<Value> = comments.drain(..comments.len() - keep).collect();
+    let lines: Vec<String> = omitted
+        .iter()
+        .map(|c| {
+            let first: String = text(c, "body").trim().lines().next().unwrap_or_default().chars().take(90).collect();
+            let day: String = text(c, "createdAt").chars().take(10).collect();
+            format!("{day} {}: {first}", text(c, "authorName"))
+        })
+        .collect();
+    let unread = omitted.iter().filter(|c| newer(c)).count();
+    d["commentsOmitted"] = json!({
+        "count": omitted.len(),
+        "newerThanHandoff": unread,
+        "earlier": lines,
+        "note": "Older comments, one line each. get_task with full: true returns the whole thread.",
+    });
 }
 
 /// El «dónde quedó» de la tarea, arriba del todo y con quién y cuándo: es lo
@@ -15599,6 +15639,43 @@ mod tests {
         assert_eq!(civil_date(951_782_400), "2000-02-29");
         assert_eq!(civil_date(1_767_225_599), "2025-12-31");
         assert_eq!(civil_date(1_792_627_200), "2026-10-22");
+    }
+
+    fn thread(handoff_at: Option<&str>, days: std::ops::RangeInclusive<u32>) -> Cfg {
+        let comments: Vec<Value> = days
+            .map(|d| json!({ "createdAt": format!("2026-01-{d:02}T00:00:00Z"), "authorName": "Ana", "body": format!("note {d}\nsecond line") }))
+            .collect();
+        let task = json!({ "id": "t1", "handoffAt": handoff_at });
+        fake_cac(move |_, _, _| json!({ "task": task, "comments": comments })).0
+    }
+
+    fn days_of(out: &Value) -> Vec<String> {
+        out["comments"].as_array().unwrap().iter().map(|c| c["body"].as_str().unwrap().lines().next().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn get_task_keeps_the_end_of_the_thread_and_says_what_it_left_out() {
+        let cfg = thread(None, 1..=6);
+        let out = call_tool(&cfg, "get_task", &json!({ "id": "t1" })).unwrap();
+        assert_eq!(days_of(&out), ["note 4", "note 5", "note 6"]);
+        let omitted = &out["commentsOmitted"];
+        assert_eq!((omitted["count"].as_u64(), omitted["newerThanHandoff"].as_u64()), (Some(3), Some(0)));
+        assert_eq!(omitted["earlier"][0], "2026-01-01 Ana: note 1");
+        assert!(omitted["note"].as_str().unwrap().contains("full: true"));
+        let all = call_tool(&cfg, "get_task", &json!({ "id": "t1", "full": true })).unwrap();
+        assert_eq!(all["comments"].as_array().unwrap().len(), 6);
+        assert!(all.get("commentsOmitted").is_none());
+        let short = call_tool(&thread(None, 1..=3), "get_task", &json!({ "id": "t1" })).unwrap();
+        assert!(short.get("commentsOmitted").is_none());
+    }
+
+    #[test]
+    fn get_task_keeps_what_is_newer_than_the_handoff_up_to_a_ceiling() {
+        let out = call_tool(&thread(Some("2026-01-05T12:00:00Z"), 1..=10), "get_task", &json!({ "id": "t1" })).unwrap();
+        assert_eq!(days_of(&out), ["note 6", "note 7", "note 8", "note 9", "note 10"]);
+        let out = call_tool(&thread(Some("2026-01-02T12:00:00Z"), 1..=20), "get_task", &json!({ "id": "t1" })).unwrap();
+        assert_eq!(out["comments"].as_array().unwrap().len(), 8);
+        assert_eq!(out["commentsOmitted"]["newerThanHandoff"], 10);
     }
 
     /// cac with no repo linked, two organizations (or one) and a task in each.
