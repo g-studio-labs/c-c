@@ -477,6 +477,35 @@ impl RequestsView {
         .detach();
     }
 
+    /// The two answers to «maybe no longer needed».
+    fn settle_doubt(&mut self, code: String, keep: bool, cx: &mut Context<Self>) {
+        if !self.busy.insert(code.clone()) {
+            return;
+        }
+        self.problems.remove(&code);
+        cx.notify();
+        let asked = code.clone();
+        let done = Backend::ask(cx, move |core| async move {
+            match keep {
+                true => core.requests().still_needed(&asked).await,
+                false => core.requests().no_longer_needed(&asked).await,
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(result) = done.await else { return };
+            this.update(cx, |this, cx| {
+                this.busy.remove(&code);
+                if let Err(error) = result {
+                    let said = error_text(cx, &error, "work:requests.errAnswer");
+                    this.problems.insert(code, said);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn reopen(&mut self, code: String, cx: &mut Context<Self>) {
         if !self.busy.insert(code.clone()) {
             return;
@@ -1105,6 +1134,21 @@ impl RequestsView {
                         .aria_label(line.clone())
                         .child(div().text_color(theme.warning).child(line))
                         .child(div().text_color(muted).child(tr(cx, "work:requests.doubtNote")))
+                        .when(request.can_answer, |this| {
+                            let busy = self.busy.contains(&code);
+                            let button = |name: &str, label: &str, keep: bool, cx: &mut Context<Self>| {
+                                let asked = code.clone();
+                                Button::new(SharedString::from(format!("request-{name}-{code}")))
+                                    .outline()
+                                    .small()
+                                    .label(tr(cx, label))
+                                    .disabled(busy)
+                                    .on_click(cx.listener(move |this, _, _, cx| this.settle_doubt(asked.clone(), keep, cx)))
+                            };
+                            let gone = button("unneeded", "work:requests.noLongerNeeded", false, cx);
+                            let still = button("needed", "work:requests.stillNeeded", true, cx);
+                            this.child(div().flex().flex_wrap().gap_2().pt_1().child(gone).child(still))
+                        })
                         .test_support(),
                 )
             })
@@ -4024,6 +4068,37 @@ mod tests {
         click(window, "request-reopen-req-x1", cx);
         wait_until(cx, "it is asked to reopen", |_| server.hits("/api/v1/requests/req-x1/reopen") == 1);
         wait_until(cx, "it leaves «Resueltos»", |cx| !on_screen(window, "request-reopen-req-x1", cx));
+        stop(cx);
+    }
+
+    /// A doubtful request is settled by its recipient: withdrawn as already
+    /// done, or kept, which drops the doubt.
+    ///
+    /// Breakages caught: a button that calls the other route; a withdrawal
+    /// without its reason; the mark staying after «Sigue haciendo falta».
+    #[gpui_kit::test]
+    fn a_doubtful_request_is_withdrawn_or_kept(cx: &mut TestAppContext) {
+        let doubtful = |code: &str| {
+            let mut value = approve(code, "one");
+            value["doubt"] = json!("task_done");
+            value
+        };
+        let (server, _) = one_of(vec![doubtful("req-d1"), doubtful("req-d2")]);
+        let mut gone = approve("req-d1", "one");
+        gone["status"] = json!("withdrawn");
+        gone["withdrawReason"] = json!("already_done");
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/requests/req-d1/withdraw")).respond_with(ok(gone)));
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/requests/req-d2/keep")).respond_with(ok(approve("req-d2", "one"))));
+        let window = open_sized(&server, 2400., cx);
+        show_list(window, "req-d1", cx);
+        click(window, "request-unneeded-req-d1", cx);
+        wait_until(cx, "it leaves the open ones", |cx| !on_screen(window, "request-unneeded-req-d1", cx));
+        let sent: Vec<Value> = server.requests().iter().filter(|request| request.url.path() == "/api/v1/requests/req-d1/withdraw").map(|request| serde_json::from_slice(&request.body).unwrap()).collect();
+        assert_eq!(sent, [json!({ "reason": "already_done" })]);
+        click(window, "request-needed-req-d2", cx);
+        wait_until(cx, "the mark goes", |cx| !on_screen(window, "request-doubt-req-d2", cx));
+        assert!(on_screen(window, "request-approve-req-d2", cx), "kept, still to be answered");
+        assert_eq!(server.hits("/api/v1/requests/req-d2/keep"), 1);
         stop(cx);
     }
 }

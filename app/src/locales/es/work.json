@@ -1001,7 +1001,8 @@
         "task_done": "la tarea se terminó",
         "already_published": "ese mensaje ya se publicó"
       },
-      "retiredItself": "Se retiró solo: {{reason}}"
+      "retiredItself": "Se retiró solo: {{reason}}",
+      "alreadyDone": "Retirado: ya estaba hecho"
     },
     "class": {
       "1": "Actúa solo",
@@ -1121,7 +1122,9 @@
       "staleWhen": "{{when}} en",
       "staleBefore": "Comprobado a las {{when}}, antes de ese cambio. La sesión que lo redactó ya recibió el aviso.",
       "staleHint": "«Aprobar» vuelve cuando otra sesión lo compruebe de nuevo. «Editar y aprobar» lo publicas tú, sin sello."
-    }
+    },
+    "noLongerNeeded": "Ya no hace falta",
+    "stillNeeded": "Sigue haciendo falta"
   },
   "goals": {
     "title": "Metas",

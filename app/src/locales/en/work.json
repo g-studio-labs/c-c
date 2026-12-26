@@ -1001,7 +1001,8 @@
         "task_done": "the task was finished",
         "already_published": "that message was already published"
       },
-      "retiredItself": "Withdrawn on its own: {{reason}}"
+      "retiredItself": "Withdrawn on its own: {{reason}}",
+      "alreadyDone": "Withdrawn: it was already done"
     },
     "class": {
       "1": "Acts alone",
@@ -1121,7 +1122,9 @@
       "staleWhen": "{{when}} in",
       "staleBefore": "Checked at {{when}}, before that change. The session that wrote it has been told.",
       "staleHint": "«Approve» returns when another session checks it again. With «Edit and approve» you publish it yourself, without the seal."
-    }
+    },
+    "noLongerNeeded": "No longer needed",
+    "stillNeeded": "Still needed"
   },
   "goals": {
     "title": "Goals",

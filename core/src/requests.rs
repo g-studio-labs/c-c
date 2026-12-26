@@ -934,6 +934,8 @@ pub fn request_outcome(request: &AgentRequest, locale: Locale) -> String {
     if request.status == RequestStatus::Withdrawn {
         let reason = match request.withdraw_reason.as_str() {
             "" => return text(locale, "work:requests.outcome.withdrawn"),
+            // The person can give this one too, from the doubt mark.
+            "already_done" => return text(locale, "work:requests.outcome.alreadyDone"),
             own @ ("task_done" | "already_published") => {
                 let reason = text(locale, &format!("work:requests.outcome.withdrawReason.{own}"));
                 return text_with(locale, "work:requests.outcome.retiredItself", &[("reason", &reason)]);
@@ -1627,6 +1629,21 @@ impl Requests {
         Ok(done)
     }
 
+    /// «No longer needed» on a doubtful request: it is withdrawn as already done.
+    pub async fn no_longer_needed(&self, code: &str) -> Result<AgentRequest, ApiError> {
+        let body = serde_json::json!({ "reason": "already_done" });
+        let done: AgentRequest = self.core.call("POST", &format!("/api/v1/requests/{code}/withdraw"), Some(body)).await?;
+        self.settle(done.clone());
+        Ok(done)
+    }
+
+    /// «Still needed»: the server drops the doubt.
+    pub async fn still_needed(&self, code: &str) -> Result<AgentRequest, ApiError> {
+        let done: AgentRequest = self.core.call("POST", &format!("/api/v1/requests/{code}/keep"), None).await?;
+        self.change(|data| Self::replace(data, &done));
+        Ok(done)
+    }
+
     /// Brings back what cac withdrew on its own.
     pub async fn reopen(&self, code: &str) -> Result<AgentRequest, ApiError> {
         let done: AgentRequest = self.core.call("POST", &format!("/api/v1/requests/{code}/reopen"), None).await?;
@@ -2187,7 +2204,8 @@ mod tests {
         assert_eq!(request_outcome(&run, Locale::Es), "Retirado por el agente");
         for (wire, said) in [("agent_resolved", "lo resolvió el agente"), ("already_done", "ya estaba hecho"), ("plan_changed", "cambió el plan"), ("replaced", "lo reemplazó otro pedido"), ("badly_made", "estaba mal hecho"), ("other", "otro motivo"), ("something_new", "otro motivo")] {
             run.withdraw_reason = wire.into();
-            assert_eq!(request_outcome(&run, Locale::Es), format!("Retirado por el agente: {said}"));
+            let who = if wire == "already_done" { "Retirado" } else { "Retirado por el agente" };
+            assert_eq!(request_outcome(&run, Locale::Es), format!("{who}: {said}"));
         }
     }
 
