@@ -1,6 +1,6 @@
 ---
 name: cac-consolidar
-description: Pasa por lo que entró en cac en la última semana (tareas cerradas, notas de agentes, decisiones, docs editados) y propone qué pasa al registro de incidentes (lo que mordió), qué decisión falta registrar, qué sección del runbook quedó vieja, qué páginas se duplican y qué líneas del «Mapa» están muertas, duplicadas o sin tarea. No escribe nada hasta que el usuario aprueba. Úsala cuando digan «consolida», «limpia cac», «qué se nos quedó sin apuntar», o una vez por semana por espacio.
+description: Pasa por lo que entró en cac en la última semana (tareas cerradas, notas de agentes, decisiones, docs editados) y propone qué pasa al registro de incidentes, qué decisión falta registrar, qué sección del runbook quedó vieja, qué páginas se duplican y qué líneas del «Mapa» están muertas, duplicadas o sin tarea. No escribe nada hasta que el usuario aprueba. Úsala cuando digan «consolida», «limpia cac», «qué se nos quedó sin apuntar», o una vez por semana por espacio.
 ---
 
 # Consolidar cac
@@ -40,7 +40,7 @@ vuelve a hacer.
 Una lista corta, agrupada así, cada punto con **de dónde sale** (la tarea, la
 nota, la fecha) y **el texto propuesto** tal cual iría:
 
-1. **Es un incidente.** Algo que mordió a alguien y le morderá al
+1. **Es un incidente.** Algo que le falló a alguien y le puede fallar al
    siguiente —un fallo de plataforma, un comportamiento no documentado, una
    suposición que resultó falsa— y que está como comentario o como nota en
    vez de en el registro. Proponer el `record_incident` entero: título,
@@ -58,7 +58,7 @@ nota, la fecha) y **el texto propuesto** tal cual iría:
    mismo (el mapa marca las copias exactas con `mirrorOf`; las parecidas hay
    que leerlas). Proponer cuál manda: el repo, si está ahí.
 5. **Notas que ya cumplieron.** Líneas de «Notas de agentes» que subieron a
-   Trampas o al runbook: proponer quitarlas de la página, para que no crezca
+   Incidentes o al runbook: proponer quitarlas de la página, para que no crezca
    sin fin.
 
 6. **El mapa.** Cada semana, la página «Mapa» del espacio. Una línea es
@@ -103,7 +103,7 @@ Sólo lo aprobado, punto por punto, con las herramientas de siempre:
 - Notas cumplidas: reescribir la página «Notas de agentes» sin esas líneas
   (`write_doc_page` con su `bodyHash`).
 
-Y una línea en «Notas de agentes» al final: «Consolidado el <fecha>: N trampas,
+Y una línea en «Notas de agentes» al final: «Consolidado el <fecha>: N incidentes,
 N decisiones, N secciones, N líneas de mapa», para que la siguiente sepa desde cuándo mirar.
 
-<!-- cac-consolidar v3 -->
+<!-- cac-consolidar v4 -->

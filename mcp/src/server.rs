@@ -1368,7 +1368,14 @@ fn locate_section(body: &str, server: Option<&Value>, wanted: &str) -> Result<(u
             _ => Err("That section moved since cac last indexed it. Read the outline again with get_doc.".into()),
         };
     }
-    let sec = find_section(body, wanted)?;
+    let sec = find_section(body, wanted).or_else(|missing| {
+        let plain = wanted.trim().trim_start_matches('#').trim();
+        let titled = |name: &&str| name.eq_ignore_ascii_case(plain);
+        if !INCIDENT_TITLES.iter().any(|n| titled(&n)) {
+            return Err(missing);
+        }
+        INCIDENT_TITLES.iter().find_map(|n| find_section(body, n).ok()).ok_or(missing)
+    })?;
     let idx = all.iter().position(|s| s.start == sec.start).unwrap_or(0);
     Ok((idx, sec))
 }
@@ -3691,7 +3698,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "install_hooks",
-            "description": "Install (or update) the cac hooks for Claude Code on this machine, for every repository: at start the project's map and what is in progress, a prompt that names a task or a server brings where it was left and what already bit there, editing a file brings the incidents its tests guard, each write to cac shows a line in the terminal, and stopping asks for the task's handoff. Writes the scripts shipped inside this MCP server to hooks/cac/ in the Claude Code config folder and adds their entries to its settings.json, leaving every other hook as it is; installing twice changes nothing. Needs python3. ASK THE USER FIRST; call it only when they agreed. It takes effect in the next session. Needs no scope; it never touches cac.",
+            "description": "Install (or update) the cac hooks for Claude Code on this machine, for every repository: at start the project's map and what is in progress, a prompt that names a task or a server brings where it was left and the incidents recorded there, editing a file brings the incidents its tests guard, each write to cac shows a line in the terminal, and stopping asks for the task's handoff. Writes the scripts shipped inside this MCP server to hooks/cac/ in the Claude Code config folder and adds their entries to its settings.json, leaving every other hook as it is; installing twice changes nothing. Needs python3. ASK THE USER FIRST; call it only when they agreed. It takes effect in the next session. Needs no scope; it never touches cac.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -3922,7 +3929,7 @@ fn tool_defs() -> Value {
                     "ownerId": { "type": "string" },
                     "tab": { "type": "string", "enum": ["overview", "runbook", "decisions", "links"] },
                     "text": { "type": "string", "description": "Markdown. Lands after a blank line, so it reads as a new paragraph or section." },
-                    "section": { "type": "string", "description": "Optional. The heading text of the section to add to, e.g. \"Trampas que ya han mordido\"; the text goes at the end of that section, before the next heading of its level. If the tab has no such section it is created at the end." },
+                    "section": { "type": "string", "description": "Optional. The heading text of the section to add to, e.g. \"Incidentes\"; the text goes at the end of that section, before the next heading of its level. If the tab has no such section it is created at the end." },
                     "dryRun": { "type": "boolean", "description": "Validate the target and the token's permission without writing." }
                 },
                 "required": ["kind", "ownerId", "tab", "text"]
@@ -3953,13 +3960,13 @@ fn tool_defs() -> Value {
         },
         {
             "name": "record_incident",
-            "description": "Record something that already BIT someone and will bite the next one: what failed, on which server or in which area, the commit that fixes it and the test that guards it. It is how the next agent finds it without knowing in which task it happened: list_incidents by server or area, search, get_server_config and the map all show it, and a session that names that server gets it in front of it. Hangs from a node (space, folder or list: where it shows, under \"Trampas que ya han mordido\"). One incident per thing that bit, not one per task. Title and body cannot be edited afterwards, so write them as they should read in a year: what happened, why, how it ended. If it was wrong, record a new one with `supersedes`. What changes later goes with update_incident (status; commits and guards are added). Not for decisions (record_decision) or loose facts (remember). Needs `docs:write`.",
+            "description": "Record an incident, something that already went wrong and can happen again: what failed, on which server or in which area, the commit that fixes it and the test that guards it. It is how the next agent finds it without knowing in which task it happened: list_incidents by server or area, search, get_server_config and the map all show it, and a session that names that server gets it in front of it. Hangs from a node (space, folder or list: where it shows, under \"Incidentes\"). One per thing that went wrong, not one per task. Title and body cannot be edited afterwards, so write them as they should read in a year: what happened, why, how it ended. If it was wrong, record a new one with `supersedes`. What changes later goes with update_incident (status; commits and guards are added). Not for decisions (record_decision) or loose facts (remember). Needs `docs:write`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "kind": { "type": "string", "enum": ["space", "folder", "list"] },
                     "ownerId": { "type": "string", "description": "The node's id, or its path as the map shows it." },
-                    "title": { "type": "string", "description": "What bit, in one line, with the names someone would search: «cert-manager < 1.16.4 no limpia el reto DNS-01 en Cloudflare»." },
+                    "title": { "type": "string", "description": "What failed, in one line, with the names someone would search: «cert-manager < 1.16.4 no limpia el reto DNS-01 en Cloudflare»." },
                     "body": { "type": "string", "description": "Markdown: what happened, why, how it was fixed or worked around, and what to do if it shows up again." },
                     "servers": { "type": "array", "items": { "type": "string" }, "description": "Servers of the same organization, by name or id (list_servers). An unknown name fails and lists the ones that exist." },
                     "areas": { "type": "array", "items": { "type": "string" }, "description": "What it is about, as short words someone touching it would use: k8s, cert-manager, ssh, ansible, webkit… Normalized to lowercase with dashes." },
@@ -3975,7 +3982,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "list_incidents",
-            "description": "What already bit, filtered: by server (name or id), by area (k8s, cert-manager…), by status, by space, or since an instant. Open ones first, then the newest. No bodies: read one with get_incident. Call it BEFORE touching a server or an area — it is the cheapest way not to step on the same thing twice. Without orgId it looks in every organization the token is a member of.",
+            "description": "Recorded incidents, filtered: by server (name or id), by area (k8s, cert-manager…), by status, by space, or since an instant. Open ones first, then the newest. No bodies: read one with get_incident. Call it BEFORE touching a server or an area — it is the cheapest way not to step on the same thing twice. Without orgId it looks in every organization the token is a member of.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -4017,7 +4024,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "get_related",
-            "description": "Everything that touches one thing, in both directions, in one call: for a task, the decisions that apply to it, the incidents that came out of it, the pages, tabs, decisions, incidents and tasks whose text names it (by its ref or a link), what it blocks and what blocks it, its parent and subtasks; for a decision, what it applies to and what it supersedes; for an incident, its task, its servers and what it names; for a server, what bit on it; for a page, what it names and what names it (the links between pages, tabs, sections and tasks are stored on save: `rel: mentions` walks just that graph); for a rule of the space's registry (`R-012`), the tasks, decisions and pages that cite it. Each neighbour with `rel` (mentions, applies_to, origin, blocks, parent_of, supersedes, bit_on, relates_to), `dir` (out: this → it; in: it → this), kind, id, title, status and ref — no bodies: open the one you need. Use it before touching something to see what already hangs from it.",
+            "description": "Everything that touches one thing, in both directions, in one call: for a task, the decisions that apply to it, the incidents that came out of it, the pages, tabs, decisions, incidents and tasks whose text names it (by its ref or a link), what it blocks and what blocks it, its parent and subtasks; for a decision, what it applies to and what it supersedes; for an incident, its task, its servers and what it names; for a server, its incidents; for a page, what it names and what names it (the links between pages, tabs, sections and tasks are stored on save: `rel: mentions` walks just that graph); for a rule of the space's registry (`R-012`), the tasks, decisions and pages that cite it. Each neighbour with `rel` (mentions, applies_to, origin, blocks, parent_of, supersedes, bit_on, relates_to), `dir` (out: this → it; in: it → this), kind, id, title, status and ref — no bodies: open the one you need. Use it before touching something to see what already hangs from it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -4105,7 +4112,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "remember",
-            "description": "Write down one fact for whoever works on this space next: a measured number, a trick that worked, a dead end, a command. It goes as one dated line into the space's \"Notas de agentes\" page (created the first time), which search covers like any page. Something that already BIT and will bite the next one is not a note: record it with record_incident (server, area, commit, guard), so whoever touches that server finds it. Not for decisions (record_decision), not for how things are done (the runbook), not for what belongs in a task's thread (add_task_comment). With `as: \"map\"` it is not a note but a line of the node's «Mapa» page: where something lives (a URL, an id, a path) so the next session finds it by searching for it. Needs `docs:write`.",
+            "description": "Write down one fact for whoever works on this space next: a measured number, a trick that worked, a dead end, a command. It goes as one dated line into the space's \"Notas de agentes\" page (created the first time), which search covers like any page. An incident (something that went wrong and can happen again) is not a note: record it with record_incident (server, area, commit, guard), so whoever touches that server finds it. Not for decisions (record_decision), not for how things are done (the runbook), not for what belongs in a task's thread (add_task_comment). With `as: \"map\"` it is not a note but a line of the node's «Mapa» page: where something lives (a URL, an id, a path) so the next session finds it by searching for it. Needs `docs:write`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -9868,9 +9875,12 @@ fn is_destructive(name: &str) -> bool {
     name.starts_with("delete_") || matches!(name, "write_doc_tab" | "write_doc_page" | "revoke_doc_share" | "withdraw_request" | "edit_message" | "withdraw_message")
 }
 
-/// La sección del overview donde va lo que ya mordió a alguien. El nombre es
+/// La sección del overview donde van los incidentes. El nombre es
 /// el que buscan la skill cac-work y las instrucciones del MCP.
-const TRAPS_SECTION: &str = "Trampas que ya han mordido";
+const TRAPS_SECTION: &str = "Incidentes";
+/// Names the section has had. Documents keep the old one until they are
+/// renamed, and a session may ask by either.
+const INCIDENT_TITLES: [&str; 3] = [TRAPS_SECTION, "Incidents", "Trampas que ya han mordido"];
 
 /// Tools that run entirely on this machine and never call cac, so they work
 /// with no token configured at all.
@@ -10609,7 +10619,7 @@ fn agent_notes_page(cfg: &Cfg, kind: &str, id: &str) -> Result<(String, bool), S
     }
     let created = api_post(cfg, &format!("/api/v1/docs/{kind}/{id}/pages"), json!({
         "title": AGENT_NOTES_TITLE,
-        "body": "Lo que los agentes descubren al trabajar aquí y no es una decisión ni cambia cómo se hace algo: un dato medido, un truco, un callejón sin salida. Una línea por nota, con su fecha. Lo que resulte ser una trampa sube a «Trampas que ya han mordido».\n",
+        "body": "Lo que los agentes descubren al trabajar aquí y no es una decisión ni cambia cómo se hace algo: un dato medido, un truco, un callejón sin salida. Una línea por nota, con su fecha. Lo que resulte ser un incidente sube a «Incidentes».\n",
     }))?;
     created
         .get("id")
@@ -10783,7 +10793,7 @@ fn server_incidents(cfg: &Cfg, server_id: &str) -> Value {
                 })).collect()
             }).unwrap_or_default();
             let open = list.iter().filter(|i| i["status"] == "open").count();
-            json!({ "open": open, "list": list, "note": "What already bit on this server. Read one with get_incident before touching what it names." })
+            json!({ "open": open, "list": list, "note": "Incidents on this server. Read one with get_incident before touching what it names." })
         }
         Err(_) => Value::Null,
     }
@@ -11563,9 +11573,9 @@ fn instructions(state: Option<SkillState>) -> String {
          only the `section` of the hit with get_doc, get_doc_page or get_repo_doc. To work in a repository, call \
          get_context first (no arguments: it finds the project from the folder's git remote, or from this machine's link: link_space); it returns the index of \
          what the team knows (the tree, the headings of each document, decisions, repo docs, tasks in progress) \
-         without bodies. Then read the section \"Trampas que ya han mordido\" of the node you will touch and \"Antes \
+         without bodies. Then read the section \"Incidentes\" of the node you will touch and \"Antes \
          de dar algo por hecho\" of the runbook, when they exist, and before touching a server or an area, what \
-         already bit there (list_incidents by server or area); anything else only as you need it; a decision's \
+         went wrong there before (list_incidents by server or area); anything else only as you need it; a decision's \
          body is read with get_decision. If the repo is not linked to a space, the repository's CLAUDE.md may name \
          its list under \"Tareas en cac\"; otherwise ask the user.\n\
          2. THE BOARD. Before working, bring the board up to date, only in the lists you will touch: each task in \
@@ -11578,8 +11588,8 @@ fn instructions(state: Option<SkillState>) -> String {
          comment instead of taking it). What it waits for goes in blockedBy, not in a comment. End every commit message with its ref, e.g. (proteus-12), so cac links the commit to it; in \
          a repository cac is not connected to, such as a client's own GitHub organization, leave the commit clean \
          and note the repo and sha in the task instead. Record findings as task comments and decisions with \
-         record_decision (a decision that changes supersedes the old one; it is not rewritten); what bit you and \
-         will bite the next one goes with record_incident (its server or area, the commit that fixes it, the test \
+         record_decision (a decision that changes supersedes the old one; it is not rewritten); what went wrong and \
+         can happen again goes with record_incident (its server or area, the commit that fixes it, the test \
          that guards it), not as a comment in a long task; a fact useful to whoever comes next, whatever their \
          task, goes with remember. When the project also lives in a tracker (Jira, Basecamp), cac is the source \
          of truth: every move there is mirrored in the cac task in the same turn, and tell the user in one line what \
@@ -15826,6 +15836,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[test]
+    fn the_incidents_section_is_found_under_its_old_and_new_names() {
+        for (written, asked) in [("Trampas que ya han mordido", "Incidentes"), ("Incidentes", "## Trampas que ya han mordido"), ("Incidents", "incidentes")] {
+            let body = format!("# P\n\n## {written}\n\n- one\n");
+            assert_eq!(locate_section(&body, None, asked).unwrap().1.heading, written, "{asked}");
+        }
+        let body = "# P\n\n## Incidentes\n\n- one\n";
+        assert!(locate_section(body, None, "Enlaces").is_err());
+    }
+
     /// `search_misses` brings the map proposals next to the misses. Breakages
     /// caught: dropping `mapProposals` or asking for them on the wrong path.
     #[test]
@@ -15967,7 +15987,7 @@ mod tests {
         assert_eq!(log.len(), 1, "{log:?}");
         let (m, p, body) = &log[0];
         assert_eq!((m.as_str(), p.as_str()), ("POST", "/api/v1/docs/space/s1/tabs/overview/append"));
-        assert_eq!(body["section"], "Trampas que ya han mordido");
+        assert_eq!(body["section"], "Incidentes");
         assert_eq!(body["body"], "- El 404 de un adjunto era el token personal.");
     }
 
@@ -17262,7 +17282,7 @@ mod tests {
             ("Scale it to the work", "## Cuánto, según el trabajo"),
             ("search first", "**`search` primero**"),
             ("call get_context", "Llama a **`get_context` sin argumentos**"),
-            ("Trampas que ya han mordido", "Trampas que ya han mordido"),
+            ("Incidentes", "Incidentes"),
             ("only in the lists you will touch", "sólo en las listas que vas a tocar"),
             ("carries its handoff", "su `handoff`"),
             ("write the task's handoff", "## 7 · Al terminar: el handoff y el estado honesto"),

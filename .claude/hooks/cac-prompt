@@ -115,7 +115,7 @@ def lines_for(prompt, found, seen):
         words.extend(w for w in matched if w not in words)
     if not hits:
         return [], []
-    out = [f"cac · lo que ya mordió en lo que nombras ({', '.join(words)}):"]
+    out = [f"cac · incidentes en lo que nombras ({', '.join(words)}):"]
     for inc in hits[:MAX_LINES]:
         state = "abierto" if inc.get("status") == "open" else "arreglado"
         where = ", ".join([s.get("name", "") for s in inc.get("servers") or []] + list(inc.get("areas") or []))
