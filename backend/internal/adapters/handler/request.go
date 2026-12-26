@@ -20,6 +20,37 @@ import (
 // en ella, y contestar, además, ser la persona a quien se le pidió.
 type RequestHandler struct {
 	svc *service.RequestService
+	pcs *service.LinkedPCService
+}
+
+// WithLinkedPC lets the card ask questions.
+func (h *RequestHandler) WithLinkedPC(pcs *service.LinkedPCService) *RequestHandler {
+	h.pcs = pcs
+	return h
+}
+
+// Ask: POST /api/v1/requests/{id}/questions {text}. From the person's app only:
+// a session does not ask itself.
+func (h *RequestHandler) Ask(w http.ResponseWriter, r *http.Request) {
+	q, user, ok := h.request(w, r, false)
+	if !ok {
+		return
+	}
+	if fromSession(r, user) || h.pcs == nil {
+		SendErrorResponse(w, http.StatusForbidden, "Questions are asked from the app.", "request-ask-person")
+		return
+	}
+	req, err := ValidateRequest[domain.AskRequest](r)
+	if err != nil {
+		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
+		return
+	}
+	v, err := h.svc.Ask(h.pcs, q, user.UserID, req.Text)
+	if err != nil {
+		agentRequestError(w, err)
+		return
+	}
+	sendRequest(w, http.StatusOK, v)
 }
 
 func NewRequestHandler(svc *service.RequestService) *RequestHandler {
@@ -31,6 +62,8 @@ func agentRequestError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, repository.ErrRequestNotFound), errors.Is(err, service.ErrRequestTask):
 		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
+	case errors.Is(err, service.ErrNoLinkedPC):
+		SendErrorResponse(w, http.StatusConflict, "No computer is linked in «Mi PC».", "no-linked-pc")
 	case errors.Is(err, domain.ErrRequestDuplicate):
 		SendErrorResponse(w, http.StatusConflict, err.Error(), "request-duplicate")
 	case errors.Is(err, domain.ErrRequestNotRead):

@@ -17,6 +17,7 @@ func mountRequestRoutes(r chi.Router, h *handler.RequestHandler) {
 		r.Get("/{id}", h.Get)
 		r.Patch("/{id}", h.Update)
 		r.Post("/{id}/answer", h.Answer)
+		r.Post("/{id}/questions", h.Ask)
 		r.Post("/{id}/withdraw", h.Withdraw)
 		r.Post("/{id}/misrouted", h.Misrouted)
 		r.Post("/{id}/published", h.Published)

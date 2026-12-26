@@ -388,3 +388,20 @@ func (r *RequestRepository) HasDoneSubtask(taskID string) bool {
 	r.db.Model(&domain.Task{}).Where("parent_id = ? AND status = ?", taskID, domain.ReportResolved).Count(&n)
 	return n > 0
 }
+
+// Questions: what was asked from a request's card, the replies, and which
+// sessions of those computers are alive.
+func (r *RequestRepository) Questions(requestID string, liveSince time.Time) (msgs, replies []domain.PCMessage, live []domain.PCSession, err error) {
+	if err = r.db.Where("request_id = ? AND from_pc = ?", requestID, false).Order("created_at ASC").Find(&msgs).Error; err != nil || len(msgs) == 0 {
+		return
+	}
+	ids, pcs := make([]string, len(msgs)), make([]string, len(msgs))
+	for i, m := range msgs {
+		ids[i], pcs[i] = m.ID, m.PCID
+	}
+	if err = r.db.Where("reply_to_id IN ? AND from_pc = ?", ids, true).Order("created_at ASC").Find(&replies).Error; err != nil {
+		return
+	}
+	err = r.db.Where("pc_id IN ? AND last_seen_at > ?", pcs, liveSince).Find(&live).Error
+	return
+}

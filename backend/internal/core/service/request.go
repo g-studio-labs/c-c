@@ -627,6 +627,9 @@ func (s *RequestService) view(q *domain.Request, viewerID string, detail bool,
 		refs[q.TaskID] = ref
 	}
 	v.Task = ref
+	if q.RequestedOfID == viewerID && (q.Status == domain.RequestOpen || detail) {
+		v.Questions = s.questions(q)
+	}
 	if detail {
 		if hist, err := s.repo.History(q.ID); err == nil {
 			for _, h := range hist {

@@ -625,6 +625,8 @@ type RequestView struct {
 	TaskContext *RequestTaskContext `json:"taskContext,omitempty"`
 	Stage       string              `json:"stage,omitempty"`
 	Deliverable *RequestTaskRef     `json:"deliverable,omitempty"`
+	// Questions asked from the card, oldest first. Only its recipient sees them.
+	Questions []RequestQuestion `json:"questions,omitempty"`
 	// CanAnswer: quien mira es a quien se le pidió y sigue abierto. En
 	// «Equipo» se ven los de los demás sin poder contestarlos por ellos.
 	CanAnswer bool   `json:"canAnswer"`
