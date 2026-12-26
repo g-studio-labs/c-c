@@ -72,6 +72,9 @@ type Organization struct {
 	// authority.go). Vacío vale off. No se cambia por la API de la
 	// organización: es un UPDATE con su respaldo, al desplegar.
 	ActionPolicyMode string `gorm:"type:varchar(10);not null;default:'off'" json:"actionPolicyMode"`
+	// ActionRequired: with `enforce`, a new request has to declare its action
+	// (command-and-control-779). Turned on by hand, like the mode.
+	ActionRequired bool `gorm:"not null;default:false" json:"-"`
 
 	// DailyBrief: su gente recibe el brief de la mañana (command-and-control-601).
 	// Apagado por omisión, y no se cambia por la API de la organización: se

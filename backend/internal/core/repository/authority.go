@@ -41,6 +41,14 @@ func EnsureAuthorityIndexes(db *gorm.DB) error {
 }
 
 // PolicyMode: el modo de la organización. Vacío o desconocido vale off.
+// RequiresAction: whether this organization refuses a request that does not
+// declare its action (command-and-control-779). Off unless someone turns it on.
+func (r *AuthorityRepository) RequiresAction(orgID string) bool {
+	var on bool
+	r.db.Table("organizations").Select("action_required").Where("id = ?", orgID).Scan(&on)
+	return on
+}
+
 func (r *AuthorityRepository) PolicyMode(orgID string) string {
 	var mode string
 	r.db.Table("organizations").Select("action_policy_mode").Where("id = ?", orgID).Scan(&mode)

@@ -100,6 +100,11 @@ type Request struct {
 	RoutedAt     *time.Time `json:"-"`
 	// Misrouted: la marca «no debió llegarme» (fase 3).
 	Misrouted []byte `gorm:"type:jsonb" json:"-"`
+	// command-and-control-779.
+	WithdrawReason string `gorm:"type:varchar(40)" json:"-"`
+	WithdrawNote   string `gorm:"type:text" json:"-"`
+	// CreatorSession: the agent session that asked, where a question goes back to.
+	CreatorSession string `gorm:"type:varchar(80)" json:"-"`
 }
 
 func (Request) TableName() string { return "requests" }
@@ -494,6 +499,9 @@ type CreateRequestRequest struct {
 	Surface  string          `json:"surface" validate:"max=120"`
 	MinClass int             `json:"minClass"`
 	Context  *RequestContext `json:"context"`
+	// Rules: RequestRules from a client that knows the gates.
+	Rules   int    `json:"rules"`
+	Session string `json:"session" validate:"max=80"`
 }
 
 // UpdateRequestRequest rehace un pedido abierto; lo que no se manda se queda.
@@ -597,6 +605,9 @@ type RequestView struct {
 	Published   string         `json:"publishedUrl,omitempty"`
 	PublishedAt *time.Time     `json:"publishedAt,omitempty"`
 	WithdrawnAt *time.Time     `json:"withdrawnAt,omitempty"`
+	// Why it was withdrawn; empty for requests withdrawn without saying.
+	WithdrawReason string `json:"withdrawReason,omitempty"`
+	WithdrawNote   string `json:"withdrawNote,omitempty"`
 	// CanAnswer: quien mira es a quien se le pidió y sigue abierto. En
 	// «Equipo» se ven los de los demás sin poder contestarlos por ellos.
 	CanAnswer bool   `json:"canAnswer"`

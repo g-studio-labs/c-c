@@ -31,6 +31,20 @@ func agentRequestError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, repository.ErrRequestNotFound), errors.Is(err, service.ErrRequestTask):
 		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
+	case errors.Is(err, domain.ErrRequestDuplicate):
+		SendErrorResponse(w, http.StatusConflict, err.Error(), "request-duplicate")
+	case errors.Is(err, domain.ErrRequestNotRead):
+		SendErrorResponse(w, http.StatusBadRequest,
+			"context.checked says what you read before asking: the destination thread or page and the task.", "request-destination-not-read")
+	case errors.Is(err, domain.ErrRequestActionMissing):
+		SendErrorResponse(w, http.StatusBadRequest,
+			"action is required: what you will do if the answer is yes (get_authority_map lists them).", "request-action-missing")
+	case errors.Is(err, domain.ErrWithdrawReason):
+		SendErrorResponse(w, http.StatusBadRequest,
+			"reason is agent_resolved, already_done, plan_changed, replaced, badly_made or other", "request-withdraw-reason")
+	case errors.Is(err, domain.ErrWithdrawAnswerChat):
+		SendErrorResponse(w, http.StatusConflict,
+			"If the person told you in the chat, that is their answer: record it with answer_request instead of withdrawing.", "request-answer-instead")
 	case errors.Is(err, service.ErrRequestKind):
 		SendErrorResponse(w, http.StatusBadRequest, "kind is approve_message, test, decide, run or obtain", "request-kind")
 	case errors.Is(err, domain.ErrRequestBody), errors.Is(err, domain.ErrRequestAnswer):
@@ -270,7 +284,17 @@ func (h *RequestHandler) Withdraw(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	v, err := h.svc.Withdraw(q, user.UserID)
+	// An older client posts `{}` or nothing.
+	var why domain.WithdrawRequest
+	if r.ContentLength != 0 {
+		req, err := ValidateRequest[domain.WithdrawRequest](r)
+		if err != nil {
+			SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
+			return
+		}
+		why = req
+	}
+	v, err := h.svc.Withdraw(q, user.UserID, why)
 	if err != nil {
 		agentRequestError(w, err)
 		return

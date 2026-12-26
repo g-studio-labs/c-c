@@ -146,8 +146,12 @@ func (s *RequestService) Create(task *domain.Task, callerID, via string, req dom
 	if err != nil {
 		return nil, err
 	}
+	if err := s.gate(task, of, req, body); err != nil {
+		return nil, err
+	}
 	q := &domain.Request{
-		OrgID: task.OrgID, TaskID: task.ID, Kind: req.Kind, Summary: summary, Body: body,
+		CreatorSession: strings.TrimSpace(req.Session),
+		OrgID:          task.OrgID, TaskID: task.ID, Kind: req.Kind, Summary: summary, Body: body,
 		Version: 1, RequestedOfID: pol.requestedOf, RequestedByID: callerID, Via: domain.NormalizeVia(via),
 		Status: domain.RequestOpen,
 	}
@@ -417,9 +421,22 @@ func (s *RequestService) AnswerFromBasecamp(orgID, taskID, userID, text string) 
 }
 
 // Withdraw: el agente ya no lo necesita. Cualquiera que escriba en la org: la
-// sesión que lo retira no tiene por qué ser la que lo pidió.
-func (s *RequestService) Withdraw(q *domain.Request, callerID string) (*domain.RequestView, error) {
-	if err := s.repo.Settle(q.ID, map[string]any{"status": domain.RequestWithdrawn, "withdrawn_at": s.now()}); err != nil {
+// sesión que lo retira no tiene por qué ser la que lo pidió. An empty reason
+// is an older client's.
+func (s *RequestService) Withdraw(q *domain.Request, callerID string, why ...domain.WithdrawRequest) (*domain.RequestView, error) {
+	var w domain.WithdrawRequest
+	if len(why) > 0 {
+		w = why[0]
+	}
+	w.Reason, w.Note = strings.TrimSpace(w.Reason), strings.TrimSpace(w.Note)
+	switch {
+	case w.Reason == domain.WithdrawAnsweredInChat:
+		return nil, domain.ErrWithdrawAnswerChat
+	case w.Reason != "" && !domain.ValidWithdrawReason(w.Reason):
+		return nil, domain.ErrWithdrawReason
+	}
+	if err := s.repo.Settle(q.ID, map[string]any{"status": domain.RequestWithdrawn, "withdrawn_at": s.now(),
+		"withdraw_reason": w.Reason, "withdraw_note": w.Note}); err != nil {
 		return nil, err
 	}
 	fresh, err := s.repo.Find(q.ID)
@@ -566,7 +583,8 @@ func (s *RequestService) view(q *domain.Request, viewerID string, detail bool,
 		CanAnswer: q.Status == domain.RequestOpen && q.RequestedOfID == viewerID,
 		Link:      domain.RequestLink(q.Code),
 		Action:    q.Action, Surface: q.Surface, RuleID: q.RuleID, RoutedReason: q.RoutedReason,
-		Context: storedContext(q.Context),
+		Context:        storedContext(q.Context),
+		WithdrawReason: q.WithdrawReason, WithdrawNote: q.WithdrawNote,
 	}
 	if len(q.Misrouted) > 0 {
 		var m domain.RequestMisrouted
