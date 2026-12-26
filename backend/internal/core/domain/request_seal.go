@@ -115,7 +115,7 @@ func SealHash(kind RequestKind, b RequestBody, sources []RequestSource) string {
 
 // AsksAClient: a message that leaves towards a client and asks something.
 func AsksAClient(kind RequestKind, b RequestBody, surface string) bool {
-	if kind != RequestApproveMessage || !strings.ContainsAny(b.Draft, "?¿") {
+	if kind != RequestApproveMessage || !strings.ContainsAny(b.Draft, "?\u00bf") {
 		return false
 	}
 	return IsOutward(surface) || SafeBasecampURL(b.DestinationURL) != ""

@@ -424,5 +424,14 @@
   "passkey-not-found": "Esa passkey ya no existe.",
   "passkey-error": "Falló el pedido de la passkey.",
   "reauth-failed": "No se pudo confirmar que eres tú. Revisa la contraseña o la passkey.",
-  "package-mismatch": "El ensayo no es del paquete que fija la configuración: ensaya de nuevo."
+  "package-mismatch": "El ensayo no es del paquete que fija la configuración: ensaya de nuevo.",
+  "request-ask-person": "Las preguntas se hacen desde la app.",
+  "request-sources-missing": "A una pregunta para un cliente le faltan las fuentes consultadas.",
+  "request-source-invalid": "Una fuente o la comprobación está incompleta.",
+  "source-check-own": "La sesión que escribió el pedido no comprueba sus propias fuentes.",
+  "request-duplicate": "Ya hay un pedido abierto para esta tarea y este destino.",
+  "request-destination-not-read": "Falta decir qué se leyó antes de pedir.",
+  "request-action-missing": "Falta decir qué acción es.",
+  "request-withdraw-reason": "Ese motivo de retiro no existe.",
+  "request-answer-instead": "Si ya te contestaron, registra la respuesta en vez de retirar."
 }

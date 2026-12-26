@@ -424,5 +424,14 @@
   "passkey-not-found": "That passkey no longer exists.",
   "passkey-error": "The passkey request failed.",
   "reauth-failed": "Could not confirm it is you. Check the password or the passkey.",
-  "package-mismatch": "The rehearsal is not from the package the configuration pins: rehearse again."
+  "package-mismatch": "The rehearsal is not from the package the configuration pins: rehearse again.",
+  "request-ask-person": "Questions are asked from the app.",
+  "request-sources-missing": "A question to a client needs the sources you checked.",
+  "request-source-invalid": "A source or the check is incomplete.",
+  "source-check-own": "The session that wrote the request does not check its own sources.",
+  "request-duplicate": "There is already an open request for this task and destination.",
+  "request-destination-not-read": "Say what you read before asking.",
+  "request-action-missing": "Say which action this is.",
+  "request-withdraw-reason": "That withdrawal reason does not exist.",
+  "request-answer-instead": "If you got an answer, record it instead of withdrawing."
 }
